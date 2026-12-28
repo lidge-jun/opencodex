@@ -57,9 +57,11 @@ async function signOutLoginOnly(provider: string, remove: RemoveCredential, deps
   const { getAccountSet } = await import("../oauth/store");
   // The route does not say whether there was an account.
   if (!getAccountSet(provider)) return { outcome: "not-found" };
-  const { viaProxy } = await import("./colab-shared");
+  const { viaProxy, operatorRequest } = await import("./colab-shared");
+  const path = logoutPath(provider, preventSwitch);
+  const target = preventSwitch ? { deps, headers: undefined } : await operatorRequest(deps, "POST", path);
   const { outcome, success, warning, accountInUse, cleanupIncomplete } = await viaProxy<Partial<LocalLogout> & { success?: boolean }>(
-    deps, logoutPath(provider, preventSwitch), { method: "POST", redirect: "error" }, () => signOutLoginOnlyHere(provider, remove, preventSwitch),
+    target.deps, path, { method: "POST", headers: target.headers, redirect: "error" }, () => signOutLoginOnlyHere(provider, remove, preventSwitch),
   );
   if (!outcome && success !== true) throw new Error("Unverified logout result");
   return { outcome: outcome ?? "removed", warning, accountInUse, cleanupIncomplete };
@@ -92,9 +94,12 @@ export async function handleLogoutCommand(argv: string[], deps: LogoutCommandDep
     if (live) {
       const { isPublicOAuthProvider } = await import("../oauth");
       if (!isPublicOAuthProvider(oauthCredentialSlot(provider))) throw new CliUsageError("Live logout requires a public OAuth provider; Codex and native-main logout are not supported.");
-      const pinned = { ...deps, baseUrl: await runtimeBaseUrl(deps) };
-      const data = await runtimeRequest<unknown>(logoutPath(provider, preventSwitch), {
-        method: "POST", redirect: "error",
+      const path = logoutPath(provider, preventSwitch);
+      const target = isLoginOnlyProviderId(provider) && !preventSwitch
+        ? await (await import("./colab-shared")).operatorRequest(deps, "POST", path) : { deps, headers: undefined };
+      const pinned = { ...target.deps, baseUrl: await runtimeBaseUrl(target.deps) };
+      const data = await runtimeRequest<unknown>(path, {
+        method: "POST", headers: target.headers, redirect: "error",
       }, pinned);
       if (!data || typeof data !== "object" || Array.isArray(data) || (data as Record<string, unknown>).success !== true) {
         throw new Error("Unverified logout result");

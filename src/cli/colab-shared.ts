@@ -6,6 +6,42 @@ export const PLAN_LABELS: Readonly<Record<ColabPlan, string>> = {
   free: "Free", pro: "Pro", pro_plus: "Pro+", unknown: "not reported by Google",
 };
 
+/** Only explicit user commands request this additional per-action proof. Keep discovery
+ * and the actual operation on one target. An absent proxy retains the local settings path. */
+export async function operatorRequest<T extends Pick<RuntimeApiDeps, "baseUrl" | "findLiveProxy">>(
+  deps: T, method: "PUT" | "DELETE" | "POST", path: string, selectionBody?: string,
+) {
+  if (deps.baseUrl) return { deps, headers: undefined };
+  const live = await (deps.findLiveProxy ?? (await import("../server/proxy-liveness")).findLiveProxy)();
+  const pinned = { ...deps, findLiveProxy: async () => live };
+  if (live?.source === "runtime" && live.pid !== null && live.role !== "client") {
+    const record = (await import("../config/process-state")).readRuntimePort(live.pid);
+    if (record?.attestationSecret && record.port === live.port) {
+      if (method === "PUT" && path === "/api/oauth/accounts/active" && selectionBody !== undefined) {
+        // Use the same body-bound, single-use account switch as the desktop.
+        const { createLocalAttestationChallenge } = await import("../lib/local-management-attestation");
+        const local = await import("../lib/local-management-capability");
+        const { createLocalAccountSwitchCapability, accountSwitchBodyDigest, LOCAL_ACCOUNT_SWITCH_BODY_HEADER } = await import("../lib/local-account-switch-capability");
+        const nonce = createLocalAttestationChallenge();
+        const expires = Date.now() + local.LOCAL_MANAGEMENT_CAPABILITY_TTL_MS;
+        const digest = accountSwitchBodyDigest(new TextEncoder().encode(selectionBody));
+        const proof = createLocalAccountSwitchCapability(record.attestationSecret, nonce, method, path, live.pid, live.port, expires, digest);
+        if (proof) return { deps: pinned, headers: {
+          [local.LOCAL_MANAGEMENT_EXPECTED_PID_HEADER]: String(live.pid),
+          [local.LOCAL_MANAGEMENT_NONCE_HEADER]: nonce,
+          [local.LOCAL_MANAGEMENT_CAPABILITY_EXPIRES_AT_HEADER]: String(expires),
+          [local.LOCAL_MANAGEMENT_CAPABILITY_HEADER]: proof,
+          [LOCAL_ACCOUNT_SWITCH_BODY_HEADER]: digest,
+        } };
+      }
+      const { colabOperatorHeaders } = await import("../lib/colab-operator");
+      const headers = colabOperatorHeaders({ attestationSecret: record.attestationSecret, pid: live.pid, port: live.port }, method, path);
+      return { deps: pinned, headers };
+    }
+  }
+  return { deps: pinned, headers: undefined };
+}
+
 /**
  * The running proxy does the work when there is one. This process uses the same files itself when
  * none runs, when the listener of this machine leads to a hub or a Home and serves no management,

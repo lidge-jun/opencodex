@@ -23,6 +23,8 @@ export interface LedgerRow {
   id: string;
   /** The Google account it belongs to, as the ID of the stored account. That is a digest. */
   account: string;
+  /** Local digest of the registration at creation. Older rows lack this field. */
+  registrationTag?: string;
   /** The process that looks after it, in the form of `src/lib/process-holder.mjs`. */
   owner: { pid: number; startTime?: string; ownerScope?: unknown };
   hardware: ColabHardware;
@@ -43,6 +45,7 @@ function isRow(value: unknown): value is LedgerRow {
   const { variant, accelerator, highMemory } = value.hardware;
   return typeof value.id === "string" && /^ocx-[0-9a-f]{12}$/.test(value.id)
     && typeof value.account === "string" && value.account !== ""
+    && (value.registrationTag === undefined || (typeof value.registrationTag === "string" && /^[a-f0-9]{64}$/.test(value.registrationTag)))
     && Number.isSafeInteger(value.owner.pid)
     && (variant === "CPU" || variant === "GPU" || variant === "TPU")
     && (accelerator === null || typeof accelerator === "string") && typeof highMemory === "boolean"
@@ -103,6 +106,17 @@ export async function changeLedger(change: (rows: LedgerRow[]) => LedgerRow[] | 
   }
 }
 
-export function dropLedgerRow(id: string): Promise<void> {
-  return changeLedger(rows => rows.some(row => row.id === id) ? rows.filter(row => row.id !== id) : null);
+/** An asynchronous result for an older runtime must never remove its replacement. */
+export function sameRuntime(a: LedgerRow, b: LedgerRow): boolean {
+  return a.id === b.id && a.account === b.account && a.createdAt === b.createdAt
+    && a.owner.pid === b.owner.pid && a.owner.startTime === b.owner.startTime
+    && JSON.stringify(a.owner.ownerScope) === JSON.stringify(b.owner.ownerScope)
+    && a.registrationTag === b.registrationTag;
+}
+
+export function dropLedgerRow(expected: LedgerRow): Promise<void> {
+  return changeLedger(rows => {
+    const kept = rows.filter(row => !sameRuntime(row, expected));
+    return kept.length === rows.length ? null : kept;
+  });
 }

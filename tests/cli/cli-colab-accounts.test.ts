@@ -11,6 +11,9 @@ import { importColabClient, removeColabClient } from "../../src/colab/state";
 import { colabLedgerPath } from "../../src/lib/colab-ledger-path";
 import { OAUTH_PROVIDERS, removeOAuthAccount } from "../../src/oauth";
 import { getAccountSet, listAccounts, saveAccountCredential, setAccountAlias, setAccountPlan, setActiveAccount } from "../../src/oauth/store";
+import { getRuntimePortPath } from "../../src/config/process-state";
+import { createLocalAttestationSecret } from "../../src/lib/local-management-attestation";
+import { managementPrincipal, requireManagementAuth, type ManagementAuthState } from "../../src/server/management-auth";
 import { handleManagementAPI } from "../../src/server/management-api";
 import { clientFile, ColabFixture, MARKER } from "../helpers/google-colab-fixture";
 import { ManagementRequest } from "../helpers/management-auth";
@@ -47,7 +50,10 @@ function proxy() {
   const fetchImpl = (async (url: string, init: RequestInit = {}) => {
     const request = new ManagementRequest(url, init);
     requests.push(`${request.method} ${new URL(url).pathname}`);
-    return await handleManagementAPI(request, new URL(url), { port: 10100, defaultProvider: "openai", providers: {} }, {}, "admin-token");
+    // This stand-in supplies the user controls. The tests below also exercise
+    // the real management gate with and without the body-bound CLI proof.
+    const operator = new URL(url).pathname === "/api/oauth/accounts/active" || url.includes("&id=") || url.includes("/logout?provider=");
+    return await handleManagementAPI(request, new URL(url), { port: 10100, defaultProvider: "openai", providers: {} }, {}, operator ? "gui-session" : "admin-token");
   }) as unknown as typeof fetch;
   return { requests, deps: { baseUrl: "http://127.0.0.1:1", fetchImpl, agentDriven: () => false } };
 }
@@ -205,6 +211,43 @@ describe("ocx colab use", () => {
     }
     expect(inUse()).toBe(1);
     expect(listAccounts(ID)).toHaveLength(2);
+  });
+
+  test("both human CLI selectors bind the chosen account, and a rejected proof never switches locally", async () => {
+    const local = { pid: 12345, port: 10100, attestationSecret: createLocalAttestationSecret() };
+    writeFileSync(getRuntimePortPath(), JSON.stringify(local));
+    const auth: ManagementAuthState = { available: true, source: "environment", token: "fixture-operator", sessions: new Map(), pairingGrants: new Map() };
+    const config = { port: local.port, defaultProvider: "openai", providers: {} };
+    let mode = "normal";
+    const roles: string[] = [];
+    const deps = {
+      agentDriven: () => false,
+      findLiveProxy: async () => ({ source: "runtime" as const, pid: local.pid, port: local.port }),
+      fetchImpl: (async (url: string, init: RequestInit) => {
+        const headers = mode === "unsigned" ? new Headers() : new Headers(init.headers);
+        headers.set("x-opencodex-api-key", auth.token);
+        const body = mode === "changed" ? JSON.stringify({ provider: ID, accountId: ids[0] }) : init.body;
+        const req = new ManagementRequest(url, { ...init, body, headers });
+        expect(requireManagementAuth(req, auth, config, local)).toBeNull();
+        const principal = managementPrincipal(req, auth, config, local)!;
+        roles.push(principal);
+        return await handleManagementAPI(req, new URL(url), config, {}, principal);
+      }) as unknown as typeof fetch,
+    };
+    for (const action of ["unsigned", "changed"]) {
+      mode = action;
+      expect((await colab(["use", "2"], deps)).code).not.toBe(0);
+      expect(inUse()).toBe(1);
+    }
+    mode = "normal";
+    expect((await colab(["use", "2"], deps)).code).toBe(0);
+    expect(inUse()).toBe(2);
+    expect((await capture(() => cmdAccount(["use", ID, "1"], deps))).code).toBe(0);
+    expect(inUse()).toBe(1);
+    expect(roles).toEqual(["admin-token", ...Array(3).fill("local-account-switch-capability")]);
+    expect((await capture(() => handleLogoutCommand([ID, "--live"], deps))).code).toBe(0);
+    expect(roles.at(-1)).toBe("local-colab-operator");
+    expect(inUse()).toBe(2);
   });
 
   test("goes through a running proxy, and around one that does not know Google Colab", async () => {

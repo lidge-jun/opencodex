@@ -161,12 +161,13 @@ export async function apiJson(
   method: "GET" | "PUT" | "POST" | "DELETE",
   path: string,
   body?: unknown,
-  options: { signal?: AbortSignal; redirect?: RequestRedirect; poolCircuits?: boolean } = {},
+  options: { signal?: AbortSignal; redirect?: RequestRedirect; poolCircuits?: boolean; colabOperator?: string } = {},
 ): Promise<ApiResult> {
   if (baseUrl === LINK_HOME_BASE) return linkHomeApiJson(deps, method, path);
   const fetchImpl = deps.fetchImpl ?? fetch;
   try {
     const headers = runningProxyUpdateHeaders();
+    if (options.colabOperator && method === "DELETE") headers.set("x-opencodex-colab-operator", options.colabOperator);
     if (options.poolCircuits && method === "GET") {
       headers.set("X-OpenCodex-Pool-Circuits", "1");
     }

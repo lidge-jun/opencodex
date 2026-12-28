@@ -316,8 +316,10 @@ Meta Muse is advertised only to `gui-session`; discovery does not grant authorit
 POST checks remain independent. The direct CLI provider roster and consent policy are unchanged. The list also leaves out login-only accounts such as [Google Colab](colab.md).
 
 For Colab, `local-colab-operator` supplements a valid admin token with a short-lived single-use proof
-bound to the serving PID, port, method and path. Only the user CLI requests one for a resume or
-a named saved-account stop. A resume accepts no limit change. Limit edits require `gui-session`.
+bound to the serving PID, port, method and exact target. The user CLI requests one to resume,
+stop a named saved-account runtime or allow selection to change on logout or removal. A resume
+accepts no limit change. Editing limits requires a human dashboard session. Account selection
+uses that session or the existing body-bound `local-account-switch-capability`.
 This separates the granted management actions. It cannot isolate programs with the same OS file access., which bring no models; the login, status and logout routes accept them.
 
 `src/oauth/login-flow-state.ts` retains one transient `hint` per active provider login. The

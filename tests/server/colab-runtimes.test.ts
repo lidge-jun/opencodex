@@ -420,6 +420,55 @@ describe("giving a runtime back", () => {
     rmSync(colabLedgerPath(ocx.google.home));
   });
 
+  test.each(["maintenance", "cancellation"])("lost ledger and a late create after %s retain cleanup ownership", async entry => {
+    neverFinished();
+    const { runtimes } = ocx.service;
+    const pending = await runtimes.start({}, 30);
+    await settle();
+    expect(colab.creations).toHaveLength(1);
+    rmSync(colabLedgerPath());
+    if (entry === "cancellation") {
+      expect(await runtimes.jobEnded(pending, "waiting", "always")).toBe(false);
+    } else {
+      await colab.clock.advance(15 * SECOND);
+    }
+    expect(runtimes.view(pending)).toMatchObject({ state: "stopping" });
+    expect(ocx.ledger.runtimes).toEqual([expect.objectContaining({ id: pending.id, confirmed: false, stopWanted: true })]);
+    colab.addRuntime(pending.id);
+    await colab.clock.advance(15 * SECOND);
+    expect(colab.creations).toHaveLength(1);
+    expect(deletions()).toHaveLength(2);
+    expect([runtimes.view(pending), colab.runtimes.size, ocx.ledger.runtimes]).toEqual([null, 0, []]);
+  });
+
+  test("an absent create without its ledger settles at twenty minutes", async () => {
+    neverFinished();
+    const { runtimes } = ocx.service;
+    const pending = await runtimes.start({}, 30);
+    await settle();
+    rmSync(colabLedgerPath());
+    await colab.clock.advance(20 * MINUTE - SECOND);
+    expect(runtimes.view(pending)).toMatchObject({ state: "stopping" });
+    await colab.clock.advance(SECOND);
+    expect([runtimes.view(pending), ocx.ledger.runtimes]).toEqual([null, []]);
+  });
+
+  test("cleanup cannot erase a replacement row arriving during a delete", async () => {
+    const id = await ocx.ready();
+    const answer = Promise.withResolvers<Response>();
+    const entered = Promise.withResolvers<void>();
+    colab.onRest = method => { if (method === "DELETE") { entered.resolve(); return answer.promise; } };
+    const stop = ocx.call("DELETE", `/api/colab/runtimes/${id}`);
+    try {
+      await entered.promise;
+      await changeLedger(rows => rows.map(row => ({ ...row, owner: { pid: 2 } })));
+    } finally { answer.resolve(new Response(null, { status: 204 })); }
+    await stop;
+    expect(ocx.ledger.runtimes).toEqual([expect.objectContaining({ id, owner: { pid: 2 } })]);
+    expect(deletions()).toHaveLength(1);
+    colab.onRest = undefined;
+  });
+
   test("a runtime whose row went with a damaged ledger gets it back while it runs", async () => {
     const id = await ocx.ready({ idleMinutes: 5 });
     rmSync(colabLedgerPath(ocx.google.home));
@@ -881,6 +930,26 @@ describe("the end of the sign-in", () => {
     expect(body).toEqual({ success: true, removed: true, cleanupIncomplete: true, warning: expect.stringContaining("could not read its list of Colab runtimes") });
     rmSync(colabLedgerPath(ocx.google.home));
     expect(getCredential("google-colab")).toBeNull();
+  });
+
+  test("a surviving unmarked row warns after a failed stop and a fresh registration", async () => {
+    const id = await ocx.ready();
+    const path = colabLedgerPath();
+    const saved = readFileSync(path, "utf8");
+    await ocx.google.signInAs("one");
+    expect((await status()).cleanupIncomplete).toBeUndefined();
+    writeFileSync(path, "{");
+    colab.onRest = method => method === "DELETE" ? new Response(null, { status: 403 }) : undefined;
+    expect(await ocx.call("POST", "/api/oauth/logout?provider=google-colab")).toMatchObject({
+      status: 200, body: { cleanupIncomplete: true },
+    });
+    writeFileSync(path, saved);
+    ocx.restart();
+    await ocx.google.signInAs("one");
+    expect(await status()).toMatchObject({ cleanupIncomplete: true, runtimes: [{ id }] });
+    colab.onRest = undefined;
+    expect((await ocx.call("DELETE", `/api/colab/runtimes/${id}`)).status).toBe(200);
+    expect((await status()).cleanupIncomplete).toBeUndefined();
   });
 
   test("a runtime whose account is not saved any more is left alone, and forgotten once Google must have ended it", async () => {

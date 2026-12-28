@@ -5,7 +5,7 @@ import type { ColabClientSummary, ColabSettingsChange, ColabState } from "../col
 import type { ColabStatus } from "../colab/status";
 import type { ColabAccountDeps } from "./colab-accounts";
 import { isAgentDriven } from "./agent-driven";
-import { PLAN_LABELS, viaProxy } from "./colab-shared";
+import { operatorRequest, PLAN_LABELS, viaProxy } from "./colab-shared";
 import { CliUsageError, printData, runCliAction, RuntimeApiError, runtimeRequest, takeFlag, type RuntimeApiDeps } from "./runtime-api";
 
 /** Runtimes of saved accounts that are not in use. The running proxy may predate the field. */
@@ -147,23 +147,6 @@ async function localSettings(change?: ColabSettingsChange): Promise<ColabSetting
     if (error instanceof state.ColabSettingsError) throw new RuntimeApiError(error.message, error.httpStatus, null);
     throw error;
   }
-}
-
-/** Only explicit user commands request this additional per-action proof. Keep discovery
- * and the actual operation on one target. An absent proxy retains the local settings path. */
-async function operatorRequest(deps: ColabAccountDeps, method: "PUT" | "DELETE", path: string) {
-  if (deps.baseUrl) return { deps, headers: undefined };
-  const live = await (deps.findLiveProxy ?? (await import("../server/proxy-liveness")).findLiveProxy)();
-  const pinned = { ...deps, findLiveProxy: async () => live };
-  if (live?.source === "runtime" && live.pid !== null && live.role !== "client") {
-    const record = (await import("../config/process-state")).readRuntimePort(live.pid);
-    if (record?.attestationSecret && record.port === live.port) {
-      const { colabOperatorHeaders } = await import("../lib/colab-operator");
-      const headers = colabOperatorHeaders({ attestationSecret: record.attestationSecret, pid: live.pid, port: live.port }, method, path);
-      return { deps: pinned, headers };
-    }
-  }
-  return { deps: pinned, headers: undefined };
 }
 
 /** Without on or off: whether agents may use Colab, and which clients have the tools. */

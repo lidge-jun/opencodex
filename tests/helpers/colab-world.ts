@@ -4,6 +4,7 @@
  * `google-colab-server.ts` behind them. Time is real here, so the tests keep it short.
  */
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
+import { finished } from "node:stream/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -59,6 +60,7 @@ export class ColabWorld {
   #proxy?: Child;
   #stop?: (response: Response) => void;
   readonly #agents: ColabMcpSession[] = [];
+  readonly #outputReaders: Promise<unknown>[] = [];
   readonly #front = Bun.serve<{ accept: AcceptSocket; end?: ServerEnd }>({
     hostname: "127.0.0.1", port: 0, idleTimeout: 0, maxRequestBodySize: 32 * 1024 * 1024,
     fetch: (request, server) => {
@@ -114,8 +116,15 @@ export class ColabWorld {
     };
   }
 
+  #collect<T>(read: Promise<T>): Promise<T> {
+    this.#outputReaders.push(read);
+    // Keep the original rejection for dispose even when the process is long lived.
+    void read.catch(() => {});
+    return read;
+  }
+
   #record(stream: ReadableStream<Uint8Array>): Promise<string> {
-    return new Response(stream).text().then(text => { this.output += text; return text; });
+    return this.#collect(new Response(stream).text().then(text => { this.output += text; return text; }));
   }
 
   get #runtimeFile(): string {
@@ -162,7 +171,11 @@ export class ColabWorld {
     const transport = new StdioClientTransport({
       command: process.execPath, args: [...PRELOAD, "colab", "mcp"], cwd: this.project, env: this.#env(false), stderr: "pipe",
     });
-    transport.stderr?.on("data", chunk => { this.agentOutput += String(chunk); });
+    const stderr = transport.stderr;
+    if (stderr) {
+      this.#collect(finished(stderr, { readable: true, writable: false, cleanup: true }));
+      stderr.on("data", chunk => { this.agentOutput += String(chunk); });
+    }
     const session = new ColabMcpSession(client, text => { this.agentOutput += `${text}\n`; });
     this.#agents.push(session);
     await client.connect(transport);
@@ -172,8 +185,13 @@ export class ColabWorld {
   async dispose(): Promise<void> {
     for (const { client } of this.#agents) await client.close();
     if (this.#proxy?.exitCode === null) await this.kill();
-    await this.#front.stop(true);
-    await this.google.dispose();
-    removeTreeWithRetry(this.root);
+    try {
+      const readers = await Promise.allSettled(this.#outputReaders);
+      for (const result of readers) if (result.status === "rejected") throw result.reason;
+    } finally {
+      await this.#front.stop(true);
+      await this.google.dispose();
+      removeTreeWithRetry(this.root);
+    }
   }
 }

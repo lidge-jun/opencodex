@@ -176,7 +176,10 @@ leaves the previous account's runtimes running and applies the limit separately 
 ## Remove it
 
 Disconnect the tools, sign out of the current account and remove the imported client file.
-Signing out asks Google to stop only the runtimes OpenCodex created in that account.
+Signing out asks Google to stop only the runtimes OpenCodex tracks in that account.
+It does not stop notebooks you started yourself. If OpenCodex cannot read the runtime
+ledger, it blocks new starts. After a restart it may no longer list previously started
+runtimes. Check **Manage sessions** in Colab with the account that started them.
 Save any results you need first. Switching between saved accounts keeps earlier jobs readable.
 Removing an account ends access to its old job results, even if you add it again.
 While OpenCodex removes a Colab account, other clients sharing the same OpenCodex home may
@@ -197,7 +200,7 @@ command. It could sign out another account. To remove multiple accounts, select 
 
 If OpenCodex closes before you see the warning, check the Google Colab card or run
 `ocx colab status`. The warning survives a restart or account switch while the runtime
-record has a pending stop or no saved account. Signing in again lets OpenCodex retry cleanup
+record has a pending stop or a missing or replaced account registration. Signing in again lets OpenCodex retry cleanup
 and does not by itself confirm a stop. Check **Manage sessions** in Colab
 with the original account. An expired local record cannot confirm that a runtime stopped.
 

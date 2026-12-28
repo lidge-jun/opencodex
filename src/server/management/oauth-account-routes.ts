@@ -468,7 +468,8 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
     if (!isPublicOAuthProvider(provider)) return jsonResponse({ error: "unknown oauth provider" }, 400);
     let logout: Awaited<ReturnType<typeof signOutOfOAuthAccount>>;
     try {
-      logout = await signOutOfOAuthAccount(provider, undefined, preventSwitch);
+      const guarded = isLoginOnlyProviderId(provider) && !hasHumanDashboardSession(ctx) && principal !== "local-colab-operator";
+      logout = await signOutOfOAuthAccount(provider, undefined, preventSwitch || guarded);
     } catch (error) {
       if (error instanceof AccountSwitchRefusedError) return switchRefusal();
       if (error instanceof LoginChangedDuringRemovalError) return jsonResponse({ error: error.message, code: "login_changed" }, 409);
@@ -610,6 +611,8 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
     if (!isPublicOAuthProvider(provider)) return jsonResponse({ error: "unknown oauth provider" }, 400);
     if (provider === "anthropic2" && !configuredAnthropicInstance(config, provider)) return jsonResponse({ error: "Anthropic pool instance is not configured" }, 409);
     if (!body.accountId) return jsonResponse({ error: "missing accountId" }, 400);
+    if (isLoginOnlyProviderId(provider) && !hasHumanDashboardSession(ctx)
+      && principal !== "local-account-switch-capability") return switchRefusal();
     const { getAccountCredentialWithStatus, setActiveAccount } = await import("../../oauth/store");
     const current = getAccountCredentialWithStatus(provider, body.accountId);
     if (!current) return jsonResponse({ error: "account not found" }, 404);
@@ -1039,7 +1042,8 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
     // removeOAuthAccount holds the selection reservation across runtime cleanup and commit.
     let result: Awaited<ReturnType<typeof removeOAuthAccount>>;
     try {
-      result = await removeOAuthAccount(provider, id, preventSwitch);
+      const guarded = isLoginOnlyProviderId(provider) && !hasHumanDashboardSession(ctx) && principal !== "local-colab-operator";
+      result = await removeOAuthAccount(provider, id, preventSwitch || guarded);
     } catch (error) {
       if (error instanceof AccountSwitchRefusedError) return switchRefusal();
       if (error instanceof LoginChangedDuringRemovalError) return jsonResponse({ error: error.message, code: "login_changed" }, 409);

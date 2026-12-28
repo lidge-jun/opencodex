@@ -1,5 +1,5 @@
 /** Supplement an authenticated local CLI request. This never replaces management
- * authentication. A grant covers only a resume or one named runtime stop. */
+ * authentication. A grant covers one resume, runtime stop, logout or removal. */
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { createLocalAttestationChallenge, isLocalAttestationSecret } from "./local-management-attestation";
 import { LOCAL_MANAGEMENT_CAPABILITY_TTL_MS } from "./local-management-capability";
@@ -8,7 +8,9 @@ export const COLAB_OPERATOR_HEADER = "x-opencodex-colab-operator";
 type Target = { attestationSecret: string; pid: number; port: number };
 
 function permitted(method: string, path: string): boolean {
-  return (method === "PUT" && path === "/api/colab/settings")
+  return (method === "POST" && path === "/api/oauth/logout?provider=google-colab")
+    || (method === "DELETE" && /^\/api\/oauth\/accounts\?provider=google-colab&id=[a-zA-Z0-9._%-]{1,256}$/.test(path))
+    || (method === "PUT" && path === "/api/colab/settings")
     || (method === "DELETE" && /^\/api\/colab\/runtimes\/[a-z0-9-]{1,63}$/.test(path));
 }
 
@@ -31,13 +33,14 @@ export function admitColabOperator(req: Request, local: Target | undefined, now 
   const header = req.headers.get(COLAB_OPERATOR_HEADER);
   if (!header || !local || !isLocalAttestationSecret(local.attestationSecret) || req.headers.has("origin")) return false;
   const { pathname, search } = new URL(req.url);
-  if (search || !permitted(req.method, pathname)) return false;
+  const path = pathname + search;
+  if (!permitted(req.method, path)) return false;
   const [expiry, nonce, proof, extra] = header.split(".");
   if (extra !== undefined || !expiry || !/^[1-9]\d{0,15}$/.test(expiry)
     || !isLocalAttestationSecret(nonce) || !isLocalAttestationSecret(proof)) return false;
   const until = Number(expiry);
   if (until <= now || until > now + LOCAL_MANAGEMENT_CAPABILITY_TTL_MS) return false;
-  const expected = mac(local, req.method, pathname, expiry, nonce);
+  const expected = mac(local, req.method, path, expiry, nonce);
   if (!timingSafeEqual(Buffer.from(proof), Buffer.from(expected))) return false;
   for (const [value, end] of used) if (end <= now) used.delete(value);
   if (used.size >= 256 || used.has(proof)) return false;

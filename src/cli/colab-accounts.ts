@@ -13,7 +13,7 @@ import { getLoginStatus, loginOnlySignInEnded } from "../oauth/index";
 import { getAccountCredential, setActiveAccount } from "../oauth/store";
 import { GOOGLE_COLAB_PROVIDER_ID } from "../providers/login-only";
 import { isAgentDriven } from "./agent-driven";
-import { PLAN_LABELS, viaProxy } from "./colab-shared";
+import { operatorRequest, PLAN_LABELS, viaProxy } from "./colab-shared";
 import { CliUsageError, printData, RuntimeApiError, runtimeRequest, terminalSafeText, type RuntimeApiDeps } from "./runtime-api";
 
 export interface ColabAccountDeps extends RuntimeApiDeps {
@@ -152,8 +152,11 @@ export async function useAccount(text: string | undefined, json: boolean, deps: 
   if ("error" in account) throw new RuntimeApiError(account.error, account.status, null);
 
   const before = accounts.find(candidate => candidate.inUse)?.id;
-  const { needsReauth = false } = await viaProxy<{ needsReauth?: boolean }>(deps, "/api/oauth/accounts/active", {
-    method: "PUT", body: JSON.stringify({ provider: GOOGLE_COLAB_PROVIDER_ID, accountId: account.id }),
+  const path = "/api/oauth/accounts/active";
+  const body = JSON.stringify({ provider: GOOGLE_COLAB_PROVIDER_ID, accountId: account.id });
+  const target = await operatorRequest(deps, "PUT", path, body);
+  const { needsReauth = false } = await viaProxy<{ needsReauth?: boolean }>(target.deps, path, {
+    method: "PUT", body, headers: target.headers, redirect: "error",
   }, () => switchLocally(account.id));
   const changed = account.id !== before;
   const left = changed && before !== undefined ? runtimesOf(before) : [];

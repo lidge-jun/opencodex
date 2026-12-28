@@ -435,7 +435,11 @@ export async function cmdRemove(args: string[], deps: AccountDeps): Promise<numb
   if (before.networkDown) return fail("Proxy not reachable. Start it with 'ocx start' or 'ocx ensure'.");
   if (before.errorJson) return fail(errorText(before.errorJson, `failed to verify ${name} before removal`), before.status);
   if (!before.rows.some(row => row.id === id)) return reportAccountSelectorError("not_found", `account or key "${requestedId}" was not found`, wantsJson);
-  const response = await apiJson(deps, baseUrl, "DELETE", deletePath(classified.type, name, id, preventSwitch));
+  const path = deletePath(classified.type, name, id, preventSwitch);
+  const operator = isLoginOnlyProviderId(name) && !preventSwitch
+    ? await (await import("./colab-shared")).operatorRequest(deps, "DELETE", path) : undefined;
+  const colabOperator = new Headers(operator?.headers).get("x-opencodex-colab-operator") ?? undefined;
+  const response = await apiJson(deps, baseUrl, "DELETE", path, undefined, operator ? { colabOperator, redirect: "error" } : {});
   if (response.status === 0) return fail("Proxy not reachable. Start it with 'ocx start' or 'ocx ensure'.");
   if (response.status !== 200) return fail(errorText(response.json, `failed to remove ${requestedId}`), response.status);
   const catalogRefreshPending = classified.type === "codex"

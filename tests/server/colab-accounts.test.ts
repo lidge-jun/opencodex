@@ -39,6 +39,21 @@ const expire = (accountId: string) => {
 const revoked = () => Response.json({ error: "invalid_grant" }, { status: 400 });
 
 describe("switching", () => {
+  test("a management token cannot select the next Colab account or induce a switch on removal", async () => {
+    for (const provider of [ID, ID.toUpperCase()]) {
+      const blocked = await ocx.raw("PUT", "/api/oauth/accounts/active", { json: { provider, accountId: second } });
+      expect(blocked.status).toBe(409);
+      expect(await blocked.json()).toMatchObject({ code: "agent_consent_required" });
+      expect(inUse()).toBe(first);
+    }
+    expect((await ocx.raw("POST", `/api/oauth/logout?provider=${ID}`)).status).toBe(409);
+    expect((await ocx.raw("DELETE", `/api/oauth/accounts?provider=${ID}&id=${first}`)).status).toBe(409);
+    expect(inUse()).toBe(first);
+    expect(listAccounts(ID)).toHaveLength(2);
+    expect((await use(second)).status).toBe(200);
+    expect(inUse()).toBe(second);
+  });
+
   test("a login saves an account, and only the user puts it in use", async () => {
     expect(inUse()).toBe(first);
     const one = await ocx.ready();

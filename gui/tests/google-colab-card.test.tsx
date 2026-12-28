@@ -364,6 +364,7 @@ test("removing the account in use asks once and names the next one", async () =>
   await click("Remove — f***@example.test");
   await until("the question", () => doc().querySelector("dialog.modal-overlay"));
   expect(actionDialogText(doc())).toContain("Remove f***@example.test?");
+  expect(actionDialogText(doc())).toContain("requests a stop for the runtimes it tracks on this account");
   await act(async () => { dismissActionDialog(doc()); });
   expect(changes()).toEqual([]);
   await click("Remove — f***@example.test");

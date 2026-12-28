@@ -9,7 +9,7 @@
  * Several Google accounts can be saved. New work goes to the one in use, but a runtime stays with the
  * account that started it: every request about it uses that account's token, whichever is in use.
  */
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { observeRecordedHolder, selfHolderIdentity } from "../lib/process-holder.mjs";
 import { OAuthFileLockError, OAuthMutationBusyError, withLoginOnlyAdmission } from "../oauth/store";
 import { GOOGLE_COLAB_PROVIDER_ID } from "../providers/login-only";
@@ -19,8 +19,11 @@ import {
   ColabApiError, colabRegistrations, colabRuntimeExists, currentColabAccount, deleteColabRuntime, listColabRuntimeSpecs, pollColabOperation, requestColabRuntime, savedColabAccounts,
   type ColabApiErrorCode, type ColabHardware, type ColabRuntimeSpec,
 } from "./google-api";
-import { changeLedger, dropLedgerRow, readLedger, type LedgerRow } from "./ledger";
+import { changeLedger, dropLedgerRow, readLedger, sameRuntime, type LedgerRow } from "./ledger";
 import { ColabSettingsError, readColabState, type ColabLimits } from "./state";
+
+// Reauthentication keeps this identity. Removing and adding the same account does not.
+const registrationTag = (registration: string): string => createHash("sha256").update(registration).digest("hex");
 
 const MINUTE_MS = 60_000;
 export const DEFAULT_IDLE_MINUTES = 30;
@@ -238,8 +241,23 @@ export class ColabRuntimes {
   }
 
   /** What this process knows without the ledger: its own runtimes. */
+  #ownRow(runtime: OwnRuntime): LedgerRow {
+    const { id, account, hardware, idleMinutes, createdAt, confirmed, registrationId } = runtime;
+    return { id, account, owner: this.#owner, hardware, idleMinutes, createdAt, confirmed, registrationTag: registrationTag(registrationId),
+      ...(runtime.state === "stopping" ? { stopWanted: true } : {}) };
+  }
+
   #ownRows(): LedgerRow[] {
-    return [...this.#own.values()].map(({ id, account, hardware, idleMinutes, createdAt, confirmed }) => ({ id, account, owner: this.#owner, hardware, idleMinutes, createdAt, confirmed }));
+    return [...this.#own.values()].map(runtime => this.#ownRow(runtime));
+  }
+
+  /** Restore only this process's missing row under the original registration. */
+  async #restoreRow(runtime: OwnRuntime): Promise<void> {
+    await changeLedger(rows => {
+      if (this.#own.get(runtime.id) !== runtime || colabRegistrations().saved.get(runtime.account) !== runtime.registrationId) return null;
+      if (rows.some(row => row.id === runtime.id)) return null;
+      return [...rows, this.#ownRow(runtime)];
+    });
   }
 
   #rows(): LedgerRow[] {
@@ -247,9 +265,9 @@ export class ColabRuntimes {
   }
 
   /** Remove the row of a runtime that is gone. In a file that cannot be read it stays, and the look after that removes it. */
-  async #dropRow(id: string): Promise<void> {
+  async #dropRow(row: LedgerRow): Promise<void> {
     try {
-      await dropLedgerRow(id);
+      await dropLedgerRow(row);
     } catch (error) {
       if (!(error instanceof ColabSettingsError) || this.#ledger() !== null) throw error;
     }
@@ -281,12 +299,18 @@ export class ColabRuntimes {
     const views = (account: string | null = selected): RuntimeView[] =>
       rows.filter(row => account === null || row.account === account).map(row => {
         const own = this.#own.get(row.id);
-        if (!own || own.account !== row.account || own.createdAt !== row.createdAt) return this.#view(row);
+        if (!own || !sameRuntime(row, this.#ownRow(own))) return this.#view(row);
         if (saved.get(own.account) === own.registrationId) return this.#view(row, own);
         // Preserve cleanup status, but never show old sessions to a replacement registration.
         return { ...this.#view(row), state: own.state === "stopping" ? "stopping" : "unknown" };
       });
-    return { views, cleanupIncomplete: rows.some(row => row.stopWanted === true || !saved.has(row.account)) };
+    const cleanupIncomplete = rows.some(row => {
+      const current = saved.get(row.account);
+      // A failed ledger write at sign-out may have lost stopWanted. A fresh
+      // registration alone cannot confirm cleanup of the older one.
+      return row.stopWanted === true || !current || (row.registrationTag !== undefined && row.registrationTag !== registrationTag(current));
+    });
+    return { views, cleanupIncomplete };
   }
 
   /** The runtimes of the account in use. While signed out, every one that Google did not confirm to be gone. */
@@ -365,7 +389,7 @@ export class ColabRuntimes {
     const hardware = chooseHardware(await listColabRuntimeSpecs(account), wish);
     const createdAt = this.#clock.now();
     const row: LedgerRow = {
-      id: `ocx-${randomUUID().replaceAll("-", "").slice(0, 12)}`, account, owner: this.#owner, hardware, idleMinutes, createdAt, confirmed: false,
+      id: `ocx-${randomUUID().replaceAll("-", "").slice(0, 12)}`, account, registrationTag: registrationTag(registrationId), owner: this.#owner, hardware, idleMinutes, createdAt, confirmed: false,
     };
     try {
       await withLoginOnlyAdmission(GOOGLE_COLAB_PROVIDER_ID, () => changeLedger(rows => {
@@ -404,7 +428,7 @@ export class ColabRuntimes {
       if (!saved.has(account)) throw new ColabApiError("not_signed_in");
       if (saved.get(account) !== loginId) throw new ColabApiError("account_changed");
       const current = readLedger().find(entry => entry.id === id && entry.account === account);
-      if (!current || current.stopWanted) throw stoppedElsewhere();
+      if (!current || !sameRuntime(current, row) || current.stopWanted) throw stoppedElsewhere();
     };
     let operation: string | null = null;
     /** Grows with every failure, also when Google accepted a request in between. */
@@ -445,8 +469,7 @@ export class ColabRuntimes {
           detached = colabRegistrations().saved.get(account) !== runtime.registrationId;
           throw stoppedElsewhere();
         }
-        if (current.account !== account || current.createdAt !== row.createdAt || current.owner.pid !== row.owner.pid
-          || current.owner.startTime !== row.owner.startTime || JSON.stringify(current.owner.ownerScope) !== JSON.stringify(row.owner.ownerScope)) {
+        if (!sameRuntime(current, row)) {
           detached = true;
           throw stoppedElsewhere();
         }
@@ -475,7 +498,7 @@ export class ColabRuntimes {
     if (mayExist) await this.#release(runtime, reason);
     else {
       this.#leave(runtime, reason);
-      await this.#dropRow(runtime.id);
+      await this.#dropRow(this.#ownRow(runtime));
     }
     return reason;
   }
@@ -526,7 +549,7 @@ export class ColabRuntimes {
   async confirmGone(runtime: OwnRuntime): Promise<boolean> {
     if (await colabRuntimeExists(runtime.id, runtime.account)) return false;
     this.#leave(runtime, new ColabRequestError("runtime_not_found", "The Colab runtime has stopped, and its files and variables are gone. Google ends runtimes at the limits of the plan, and the user can stop them in Colab."));
-    await this.#dropRow(runtime.id);
+    await this.#dropRow(this.#ownRow(runtime));
     return true;
   }
 
@@ -548,30 +571,39 @@ export class ColabRuntimes {
   /** End a runtime that Google does not have (any more). */
   #leave(runtime: OwnRuntime, reason: unknown): void {
     this.#end(runtime, reason);
-    this.#own.delete(runtime.id);
+    if (this.#own.get(runtime.id) === runtime) this.#own.delete(runtime.id);
   }
 
   /** Ask Google to delete a runtime. Throws when that failed, and answers false while Google may still be creating it. */
   async #delete(id: string, signal?: AbortSignal, activeAccount?: string): Promise<boolean> {
-    // An own one without a row may still run: the user can have moved the file away.
-    const row = [...this.#rows(), ...this.#ownRows()].find(candidate => candidate.id === id);
+    const own = this.#own.get(id);
+    const row = this.#rows().find(candidate => candidate.id === id) ?? (own && this.#ownRow(own));
     if (row) {
-      const check = activeAccount === undefined ? undefined : () => {
-        if (row.account !== activeAccount || currentColabAccount() !== activeAccount) {
+      const check = () => {
+        if (activeAccount !== undefined && (row.account !== activeAccount || currentColabAccount() !== activeAccount)) {
           throw new ColabRequestError("runtime_not_found");
         }
+        const current = this.#rows().find(candidate => candidate.id === id);
+        if (current ? !sameRuntime(current, row) || (own && !sameRuntime(current, this.#ownRow(own)))
+          : !own || this.#own.get(id) !== own || colabRegistrations().saved.get(row.account) !== own.registrationId) {
+          throw stoppedElsewhere();
+        }
       };
-      check?.();
+      check();
       const outcome = await deleteColabRuntime(id, row.account, signal, check);
       const settled = row.confirmed || this.#clock.now() - row.createdAt >= CREATE_SETTLED_MS;
-      const pending = outcome === "absent" && !settled && this.#rows().some(candidate => candidate.id === id);
-      if (pending) check?.();
-      const own = this.#own.get(id);
-      if (check && own) this.#end(own, new ColabRequestError("runtime_not_found", "The Colab runtime was stopped."));
-      if (pending) return false;
-      await this.#dropRow(id);
+      if (outcome === "absent" && !settled) {
+        check();
+        if (own) {
+          this.#end(own, stoppedElsewhere());
+          await this.#restoreRow(own);
+        }
+        return false;
+      }
+      if (activeAccount !== undefined && own) this.#end(own, new ColabRequestError("runtime_not_found", "The Colab runtime was stopped."));
+      await this.#dropRow(row);
     }
-    this.#own.delete(id);
+    if (this.#own.get(id) === own) this.#own.delete(id);
     this.#refused.delete(id);
     return true;
   }
@@ -637,7 +669,7 @@ export class ColabRuntimes {
       if (await this.#delete(id, undefined, activeOnly ? row.account : undefined)) return;
       if (!own) await changeLedger(rows => {
         if (activeOnly && currentColabAccount() !== row.account) throw new ColabRequestError("runtime_not_found");
-        return rows.map(other => other.id === id && other.account === row.account ? { ...other, stopWanted: true } : other);
+        return rows.map(other => sameRuntime(other, row) ? { ...other, stopWanted: true } : other);
       });
       this.look();
       throw new ColabRequestError("runtime_busy", "Google is still creating this runtime. OpenCodex stops it as soon as that is over.");
@@ -768,10 +800,14 @@ export class ColabRuntimes {
     const saved = savedColabAccounts();
     const now = this.#clock.now();
     const known = ledger ?? this.#ownRows();
-    await Promise.all(known.filter(row => now - row.createdAt > FORGET_AFTER_MS && (!saved.has(row.account) || this.#refused.has(row.id))).map(row => this.#forget(row.id)));
+    await Promise.all(known.filter(row => now - row.createdAt > FORGET_AFTER_MS && (!saved.has(row.account) || this.#refused.has(row.id))).map(row => this.#forget(row)));
     const work: Promise<boolean>[] = [];
     for (const runtime of this.#own.values()) {
       const row = known.find(candidate => candidate.id === runtime.id);
+      if (row && !sameRuntime(row, this.#ownRow(runtime))) {
+        this.#leave(runtime, stoppedElsewhere());
+        continue;
+      }
       if (this.#pausing(runtime.id, saved.get(runtime.account), now)) continue;
       if (!row) work.push(this.#withoutRow(runtime, saved.has(runtime.account)));
       else if (saved.has(runtime.account)) work.push(row.stopWanted ? this.#release(runtime, stoppedElsewhere()) : this.#lookAt(runtime, limits, now));
@@ -783,11 +819,11 @@ export class ColabRuntimes {
   }
 
   /** Stop following a runtime that Google must have ended long ago. */
-  async #forget(id: string): Promise<void> {
-    const own = this.#own.get(id);
-    if (own) this.#leave(own, new ColabRequestError("runtime_not_found"));
-    this.#refused.delete(id);
-    await this.#dropRow(id);
+  async #forget(row: LedgerRow): Promise<void> {
+    const own = this.#own.get(row.id);
+    if (own && sameRuntime(this.#ownRow(own), row)) this.#leave(own, new ColabRequestError("runtime_not_found"));
+    this.#refused.delete(row.id);
+    await this.#dropRow(row);
   }
 
   /**
@@ -796,9 +832,15 @@ export class ColabRuntimes {
    */
   async #withoutRow(runtime: OwnRuntime, saved: boolean): Promise<boolean> {
     try {
-      if (saved && await colabRuntimeExists(runtime.id, runtime.account)) {
-        const row = this.#ownRows().find(candidate => candidate.id === runtime.id);
-        if (row) await changeLedger(rows => rows.some(other => other.id === row.id) ? null : [...rows, row]);
+      if (!saved || colabRegistrations().saved.get(runtime.account) !== runtime.registrationId) {
+        this.#leave(runtime, stoppedElsewhere());
+        return true;
+      }
+      // A 404 during creation is provisional. Stop admitting work and keep
+      // ownership until a DELETE succeeds or the settlement window expires.
+      if (!runtime.confirmed || runtime.state === "stopping") return this.#release(runtime, stoppedElsewhere());
+      if (await colabRuntimeExists(runtime.id, runtime.account)) {
+        await this.#restoreRow(runtime);
         return true;
       }
     } catch (error) {

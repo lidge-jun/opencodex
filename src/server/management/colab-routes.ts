@@ -23,6 +23,7 @@ import { GOOGLE_COLAB_PROVIDER_ID } from "../../providers/login-only";
 import { jsonResponse } from "../auth-cors";
 import { DecompressedBodyTooLargeError, readBoundedRequestBodyBytes } from "../request-decompress";
 import { isJsonObject, readManagementJsonBodyOr } from "./body";
+import { hasHumanDashboardSession } from "./consent-session";
 import type { ManagementContext } from "./context";
 
 /** The browser step started with the stored client, so replacing it now would waste that sign-in. */
@@ -265,13 +266,13 @@ function operatorRequired(): Response {
   return jsonResponse({ code: "operator_required", error: "Use the Google Colab dashboard or your own local OpenCodex terminal for this action." }, 403);
 }
 
-function changeSettings(change: unknown, principal: ManagementContext["principal"]): Response {
+function changeSettings(change: unknown, ctx: ManagementContext): Response {
   const parsed = parseColabSettingsChange(change)
     ?? invalid("The body may have agentAccess (true or false) and limits with maxRuntimes and maxRuntimeMinutes, each a whole number from 1 or null for none.");
   // The local grant means exactly "resume". Limits always require the dashboard.
   // An admin token alone can still pause work, even while machines are running.
-  if (principal !== "gui-session") {
-    const toggle = principal === "local-colab-operator" ? true : principal === "admin-token" ? false : null;
+  if (!hasHumanDashboardSession(ctx)) {
+    const toggle = ctx.principal === "local-colab-operator" ? true : ctx.principal === "admin-token" || ctx.principal === "gui-session" ? false : null;
     if (parsed.agentAccess !== toggle || Object.keys(parsed.limits ?? {}).length) return operatorRequired();
   }
   return jsonResponse({ ok: true, ...updateColabSettings(parsed) });
@@ -317,7 +318,7 @@ export async function handleColabRoutes(ctx: ManagementContext): Promise<Respons
   }
 
   if (url.pathname === "/api/colab/settings" && req.method === "PUT") {
-    return answered(async () => changeSettings(await readManagementJsonBodyOr(req, null), ctx.principal));
+    return answered(async () => changeSettings(await readManagementJsonBodyOr(req, null), ctx));
   }
 
   if (url.pathname === "/api/colab/run" && req.method === "POST") {
@@ -330,7 +331,7 @@ export async function handleColabRoutes(ctx: ManagementContext): Promise<Respons
 
   const [, agent, runtimeId, files] = /^\/api\/colab\/(agent\/)?runtimes\/([a-z0-9-]{1,63})(\/files)?$/.exec(url.pathname) ?? [];
   if (runtimeId && !files && req.method === "DELETE") {
-    if (!agent && ctx.principal !== "gui-session" && ctx.principal !== "local-colab-operator") return operatorRequired();
+    if (!agent && !hasHumanDashboardSession(ctx) && ctx.principal !== "local-colab-operator") return operatorRequired();
     return answered(async () => {
       await colabService().runtimes.stop(runtimeId, agent ? "active" : "saved");
       return jsonResponse({ ok: true, stopped: true });

@@ -35,8 +35,9 @@ beforeAll(async () => {
 }, COLD_SPAWN_BUDGET_MS + 2 * SPAWN_BUDGET_MS);
 
 afterAll(async () => {
-  const { output, agentOutput } = world;
   await world.dispose();
+  // Proxy output includes its last messages only after both pipes have closed.
+  const { output, agentOutput } = world;
   expect(output + agentOutput).not.toContain(MARKER);
   // The user's own commands may name these, an agent's tools never do.
   for (const secret of ["123456789012", "example.com", "127.0.0.1", "other saved"]) expect(agentOutput.toLowerCase()).not.toContain(secret);

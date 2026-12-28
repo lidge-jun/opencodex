@@ -40262,10 +40262,13 @@
 1	a safe integer outside the Date range is a damaged ledger, not a projection error
 1	a stopping proxy asks again as long as it has time, and names what is left
 1	a stopping proxy does it too, and says no to new work
+1	an absent create without its ledger settles at twenty minutes
+1	cleanup cannot erase a replacement row arriving during a delete
 2	goes on when a sign-in has to be renewed while colab.json is %s
 1	goes on while colab.json is damaged, with the limits as they were
 1	goes on while the ledger is damaged
 1	happens after the idle time, counted from the end of the last job or call
+2	lost ledger and a late create after %s retain cleanup ownership
 1	on request ends its jobs, also when agents have no access
 1	release_after waits for the last job and tells whether Google confirmed it
 # global fast switch lists -fast identities outside Codex
@@ -48037,6 +48040,7 @@
 1	local status also withholds the address after agent access is turned off
 1	prints the link that enables the API
 # ocx colab use
+1	both human CLI selectors bind the chosen account, and a rejected proof never switches locally
 1	changes nothing when the text is unclear, matches nobody or is no account
 1	goes through a running proxy, and around one that does not know Google Colab
 1	is refused to an agent, which is pointed to the user
@@ -61943,6 +61947,7 @@
 1	at the 60-minute deadline a streaming turn finishes and nothing more is admitted
 # switching
 1	a login saves an account, and only the user puts it in use
+1	a management token cannot select the next Colab account or induce a switch on removal
 1	a switch to an expired sign-in says so at once
 1	nothing switches by itself: not at a limit, not without the hardware, not when the sign-in has expired
 1	one shared limit of one runtime is enforced separately for each account
@@ -62831,6 +62836,7 @@
 1	a runtime whose account is not saved any more is left alone, and forgotten once Google must have ended it
 1	a second proxy cannot admit a runtime while logout releases the first one
 1	a start waiting for specs cannot use a replacement login after sign-out
+1	a surviving unmarked row warns after a failed stop and a fresh registration
 1	gives every runtime back first, while a job runs and one is starting
 1	names what Google did not confirm, and cleans it up after the same account signs in again
 1	ocx logout gives back the runtimes of a proxy as well

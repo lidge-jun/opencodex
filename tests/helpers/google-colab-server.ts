@@ -99,7 +99,7 @@ export class FakeColab<Clock extends ColabClock = FakeClock> {
   /** Replaces the answer to a creation. Undefined creates the runtime at once. */
   onCreate?: (id: string, attempt: number) => Response | undefined | Promise<Response | undefined>;
   /** Replaces the answer to any other REST request. */
-  onRest?: (method: string, path: string) => Response | undefined;
+  onRest?: (method: string, path: string) => Response | Promise<Response> | undefined;
   /** Runs code once per start. The variables belong to its session. */
   python: Python = code => ({ stdout: `ran ${code}\n` });
   /** Replaces the answer to a request to a runtime's address. */
@@ -317,7 +317,9 @@ export class ColabHarness {
   async call<T = Record<string, unknown>>(method: string, path: string, json?: unknown): Promise<Answer<T>> {
     // Tests drive operator controls through a dashboard session. Raw tool requests
     // and the agent stop route keep the management-token boundary.
-    const operator = path === "/api/colab/settings" || (method === "DELETE" && path.startsWith("/api/colab/runtimes/"));
+    const operator = path === "/api/colab/settings" || (method === "DELETE" && path.startsWith("/api/colab/runtimes/"))
+      || path === "/api/oauth/accounts/active" || path.startsWith("/api/oauth/logout?provider=")
+      || (method === "DELETE" && path.startsWith("/api/oauth/accounts?provider=") && path.includes("&id="));
     const response = await this.raw(method, path, { json, principal: operator ? "gui-session" : "admin-token" });
     return { status: response.status, body: await response.json() as T };
   }
