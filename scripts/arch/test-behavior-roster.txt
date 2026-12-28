@@ -498,6 +498,7 @@
 1	Child reads write nothing; enrollment saves the defaults they project
 1	Child route apply and disconnect leave locally owned Copilot Desktop settings alone
 1	Child-initiated links have no routes to edit
+1	Child-owned tunnel readiness rechecks a refusal without a data request and survives failed proof
 1	Claude 5.6 models are in scope and keep a change point instead of rewriting the effort
 3	Claude Auto edits clear persisted %s while retaining activation intent
 1	Claude Code import for an organization lands in that organization's row, not a legacy one
@@ -752,6 +753,7 @@
 1	Home gateway writer refusal leaves the mode and fingerprint unchanged
 2	Home off restores before discovery fails or stalls (failure %s)
 1	Home stale gateway apply rechecks first-party mode at write admission
+1	Home swap during overlapping preflights cannot restore an earlier generation
 1	Home writes are not recorded
 2	Home-local Claude off preserves shared Messages exposure (%s)
 1	Hub rejects generic clients before reading a credential or attempting connect
@@ -837,6 +839,9 @@
 1	Lite declarations, choice, schemas and 190 client call/result pairs survive repeated native Sol turns
 1	Live upgrade disconnect releases admission while resolution remains pending
 1	Logs detail renders a route-decision section with an honest empty state
+1	M05/M07 Home keeps legacy v2 and signs sorted exact bytes for bounded offers
+1	M06–M08 authenticated body selection is per socket even with a warm unsigned hint
+1	M09 signed unknown requirement blocks HTTP, readiness and WS before data or fallback
 1	MCP allowed-tools null name preserves its raw selector without accepting function null names
 1	MESSAGE cache remains isolated by message type, account, parent and sender
 1	MESSAGE recovery reaches the provider and survives tool-result replay
@@ -1112,6 +1117,7 @@
 1	T3CODE_HOME binds detection, apply and Undo to the same relocated file
 1	TLS accepts claude.ai and rejects an off-host leaf issued by the picker root
 1	TLS rejects an IP-address leaf issued by the picker root
+1	TS and Rust share a proof vector and inclusive 8/64/80 limits
 1	TTL boundary admits at five minutes and refuses just beyond it
 1	TTL, total entry limit and config-home/provider scope are bounded
 1	TTY refuses without adding input listeners
@@ -3733,7 +3739,9 @@
 1	a new shared selection aborts obsolete model work and refuses its late publication
 1	a new steer cannot rescue an expired submission when timers are delayed
 2	a newer 429 %s fences the catalog candidate
+1	a newer Child's bound parity report ignores extensions and still validates every known field
 1	a newer OAuth format is unavailable even to explicit login and buffer observation
+1	a newer authenticated refusal blocks older HTTP and WebSocket attempts before dispatch
 1	a newer client's opaque active selection survives unrelated writes until an explicit switch
 1	a newer pool format blocks refresh, deletion and login recovery even when truncated
 1	a newer refusal replaces the earned backoff and is read on the next sweep
@@ -4097,6 +4105,7 @@
 1	a refused gateway cleanup restores the previous settings env
 1	a refused helper gives back only its seed and preserves a pending parent booking
 3	a refused image_gen iteration stops and meters usage: %j
+1	a refused newer preflight publishes its verified generation and fences a delayed older answer
 1	a refused or reparse prefix-local Node is not treated as absent for PATH fallback
 1	a refused port change leaves the port of the open socket
 1	a refused proxy cannot reap live children and a post-SIGKILL restart reaps every managed child
@@ -4667,6 +4676,7 @@
 1	a vision sidecar edit while a describe probe waits for its credential applies to the next request
 1	a waiting step holds removal for its own path
 1	a waiting step rechecks remembered state before starting
+1	a warm zstd hint never sends coded bytes on an unsigned or tampered connection
 1	a watch whose pidfile turns unreadable does not lift the block when its process ends
 1	a web-search sidecar send carries the routed account's credential
 1	a webSearchSidecar backend with no credential does not fall through to another paid backend
@@ -5345,6 +5355,7 @@
 1	an ssh client that is not OpenSSH blocks multi-route links without probing, keeping their routes
 1	an unacknowledged steer keeps its deadline during a tool wait for another steer
 1	an unanswered loadCodeAssist leaves the stored Antigravity plan in place
+1	an unanswered successor cannot hide an authenticated refusal from cached readiness or relay
 1	an unarmed config saves without reconciliation
 2	an unarmed file-backed caller rejects stale discovery (detached baseline: %s)
 1	an unauthenticated request gets 401 when only the forward provider exists
@@ -5565,6 +5576,7 @@
 1	auth mutation owner publishes pause, reauth, replacement and deletion without JEV loading
 1	auth refusals on one route are retried at most once per five minutes even while the other route flaps
 1	auth retries reach the Home's sshd at most 12 times in any hour
+1	auth upgrade waits for another verified socket and cannot cross a key, restart, reconnect or late reply
 1	auth, host-key, and forwarding failures become terminal until spawned again
 1	authMode-only PUT triggers system-env reconciliation (audit R2 #1)
 1	authenticated job reads require an active turn and remain available after the creation workflow fills
@@ -7624,6 +7636,7 @@
 1	invalid selected Pool bearer is refused before send and releases its probe lease
 1	invalid settings are preserved and a competing preference blocks replay
 4	invalid short %j reports effective fallback
+1	invalid signed extensions preserve refusal while a genuine v2-only rollback recovers
 1	invalid state, symlinked state or definition, EACCES and unstable reads refuse
 1	invalid timing or token values never poison a valid throughput sample
 1	invalid usage allocates no timer, socket, helper or runtime-selection work
@@ -7792,6 +7805,7 @@
 1	legacy missing inbound policy is response-only; invalid consent is never coerced
 1	legacy no-map observations delete/recreate without reviving a pre-deletion attempt
 1	legacy owned env infers Desktop only without CLI intent
+1	legacy peer self-report omits new optional IDs and unknown fields cannot replace known facts
 1	legacy prepaid reports record the first physical send as well as later sends
 1	legacy records without per-key evidence cannot guess ownership from comments
 1	legacy recovery surfaces its full destructive scope before execution
@@ -9593,6 +9607,7 @@
 1	refunded seed with failed forgetting refuses the retry helper before fetch and recovers NORMAL admission
 1	refusal cancellation starts before replacement selection without awaiting deferred disposal
 1	refusal guidance is static and points to manual service status
+1	refusal order follows authenticated answers per key while only the newest attempt can publish auth
 1	refusal-aware first admission prefers a sibling that lists the model
 1	refusals expose fixed diagnostics and preserve upstream channel restrictions
 6	refuses %s before mkdir or mock registration
@@ -41040,6 +41055,10 @@
 1	the generated headless document is healthy, scoped and free of interactive pieces
 1	the interactive document is unchanged and still reads as interactive
 1	the interactive shape refuses the same duplicated settings
+# headless CLI parity selection
+1	changes outside gui/src do not force parity
+1	deleting a file under gui/src selects parity even with no budget
+1	modifying an imported GUI source selects parity even with no budget
 # headless GUI parity CLI
 1	API key create returns the one-time key through the access command
 1	Grok include edits the persisted exclusion set before apply
