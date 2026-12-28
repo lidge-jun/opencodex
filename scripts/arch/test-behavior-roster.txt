@@ -1316,6 +1316,7 @@
 3	`${id} uses an independent native path and refuses relative overrides`
 4	`${ingress} combo ${pool ? "pool" : "gateway"} genuine upstream 429 remains rate-limit evidence`
 4	`${ingress} combo ${pool ? "pool" : "gateway"} reset keeps synthetic replay-refusal attribution`
+8	`${installer} restart ${failure} preserves health evidence with unsupervised=${unsupervised}`
 10	`${instance}: ${change} while awaiting the token response preserves ownership and the equal-ID sibling`
 4	`${instance}: ${kind} sidecar recovers the same account refusal before output`
 4	`${instance}: ${mutation} during request build invalidates the old send binding`
@@ -2504,6 +2505,7 @@
 17	`send-budget constructor bounds destination case=${expected} input=${input.includes(destinationSentinel) ? "sentinel" : input}`
 4	`serialized adoption guard catches queued ${mutation} after the profile recheck`
 9	`served-connection guard rechecks ${mutation} at each write and freezes its snapshot`
+6	`service restart after ${phase} capability misses requires evidence when ${outcome}`
 3	`settlement retry stops when the ${changed} guard changes while waiting`
 2	`shared ${shared} preserves metadata without minting stale bearer proof`
 16	`shared sync/async verifier: ${name}, ${defect}`

@@ -1270,7 +1270,7 @@ function restartFailureHint(port: number, installer: Installer): string {
 
 type AwaitHealthyResult =
   | { ok: true }
-  | { ok: false; reason: "timeout" | "flapped" };
+  | { ok: false; reason: "timeout" | "flapped" | "unverified" };
 
 /**
  * Wait for an identity-checked /healthz on the captured listen target, then require a short
@@ -1283,16 +1283,21 @@ async function awaitRestartedProxyHealthy(
 ): Promise<AwaitHealthyResult> {
   // Fresh post-update starts are busy with catalog sync / OAuth; a single 750ms
   // /healthz miss must not fail the job. Use a longer probe and tolerate brief blips.
+  const { port, hostname } = captured;
   const capabilities = new RuntimeCapabilityCache();
-  const probe = io.probeProxy ?? (async (port: number, hostname?: string) => (
-    !!(await defaultProbeProxyIdentity(port, hostname, { timeoutMs: 2_000, attempts: 3, capabilities }))
-  ));
+  const probe = async (): Promise<boolean | "unverified"> => {
+    try {
+      if (io.probeProxy) return await io.probeProxy(port, hostname);
+      return !!(await defaultProbeProxyIdentity(port, hostname, { timeoutMs: 2_000, attempts: 3, capabilities }));
+    } catch (error) {
+      if (error instanceof RuntimeDiscoveryUnavailable) return "unverified";
+      throw error;
+    }
+  };
   const sleep = io.sleepMs ?? (async (ms: number) => {
     await new Promise(resolve => setTimeout(resolve, ms));
   });
   const now = io.now ?? (() => Date.now());
-  const port = captured.port;
-  const hostname = captured.hostname;
   const startDeadline = now() + (io.healthTimeoutMs ?? RESTART_HEALTH_TIMEOUT_MS);
   /** Consecutive failed probes before the stability window counts as a flap. */
   const stabilityMissLimit = 3;
@@ -1301,13 +1306,19 @@ async function awaitRestartedProxyHealthy(
     // Always make one identity-aware probe at or after the boundary. A replacement
     // becoming healthy on the final tick must not be mistaken for a timeout.
     const finalProbe = now() >= startDeadline;
-    if (await probe(port, hostname)) {
+    const arrival = await probe();
+    if (arrival === true) {
       updateJob(job, {}, `Proxy reported healthy on ${hostname}:${port}; confirming it stays up...`);
       const stableUntil = now() + RESTART_STABILITY_WINDOW_MS;
       let misses = 0;
+      let verificationPending = false;
       while (now() < stableUntil) {
-        if (await probe(port, hostname)) {
+        const observation = await probe();
+        if (observation !== false) {
+          // A responding listener breaks a run of health failures. Only a verified
+          // response clears uncertainty from an earlier missed capability read.
           misses = 0;
+          verificationPending = observation === "unverified";
         } else {
           misses += 1;
           if (misses >= stabilityMissLimit) {
@@ -1317,14 +1328,13 @@ async function awaitRestartedProxyHealthy(
         }
         await sleep(500);
       }
+      if (verificationPending) return { ok: false, reason: "unverified" };
       updateJob(job, {}, `Proxy stayed healthy for ${Math.trunc(RESTART_STABILITY_WINDOW_MS / 1000)}s after restart.`);
       return { ok: true };
     }
-    if (finalProbe) break;
+    if (finalProbe) return { ok: false, reason: arrival === "unverified" ? "unverified" : "timeout" };
     await sleep(Math.min(250, Math.max(0, startDeadline - now())));
   }
-
-  return { ok: false, reason: "timeout" };
 }
 
 /**
@@ -1337,6 +1347,7 @@ async function confirmRestartedProxy(
   job: UpdateJobState,
   captured: { port: number; hostname: string },
   io: RestartIo = {},
+  unsupervised = false,
 ): Promise<boolean> {
   /* [Decision Log]
   - 목적과 의도: GUI update job이 detached restart 요청만 보고 성공 처리하지 않도록, 실제 프록시 복귀 여부를 확인한다.
@@ -1348,16 +1359,15 @@ async function confirmRestartedProxy(
   */
   const result = await awaitRestartedProxyHealthy(job, captured, io);
   if (result.ok) return true;
+  if (result.reason === "unverified") return unverifiedRestart(job, unsupervised);
   const port = captured.port;
   const hostname = captured.hostname;
-  const error = result.reason === "flapped"
+  const reason = result.reason === "flapped"
     ? `proxy restart became unhealthy on ${hostname}:${port}`
     : `proxy restart never became healthy on ${hostname}:${port}`;
-  updateJob(job, {
-    status: "failed",
-    restarted: false,
-    error,
-  }, restartFailureHint(port, job.installer));
+  const error = unsupervised ? `${reason}.${UNSUPERVISED_RISK}` : reason;
+  updateJob(job, { status: "failed", restarted: false, error },
+    unsupervised ? `Update installed, but ${error}` : restartFailureHint(port, job.installer));
   return false;
 }
 
@@ -1395,7 +1405,6 @@ async function defaultProbeProxyIdentity(
     return identity;
   } catch (error) {
     capabilities?.clear();
-    if (!final && error instanceof RuntimeDiscoveryUnavailable) return null;
     throw error;
   }
 }
@@ -1435,11 +1444,13 @@ async function finalRestartIdentity(
   return lastMiss;
 }
 
+const UNSUPERVISED_RISK = " Service supervision is unconfirmed. A direct fallback may be running UNSUPERVISED. "
+  + "After checking ownership, run 'ocx service repair'.";
+
 function unverifiedRestart(job: UpdateJobState, unsupervised = false): false {
   const message = "Update installed, but the proxy restart could not be verified. "
     + "Run 'ocx status' and 'ocx service status' to check the serving runtime and its owner before restarting manually."
-    + (unsupervised ? " Service supervision is unconfirmed. A direct fallback may be running UNSUPERVISED. "
-      + "After checking ownership, run 'ocx service repair'." : "");
+    + (unsupervised ? UNSUPERVISED_RISK : "");
   updateJob(job, { status: "failed", restarted: false, error: message }, message);
   return false;
 }
@@ -1504,7 +1515,8 @@ export const npmSelfUpdateRestartEvidence = packageManagerSelfUpdateRestartEvide
  * calls `stopWindows()` on that healthy listener, then often fails elevation from the
  * non-interactive worker — leaving the captured port (default 10100) dead until a manual
  * restart. Prefer confirming the package-manager self-update's own restart first; only re-run restart
- * when that probe fails. Bun/source installs still always take the explicit restart path.
+ * for a failed health check or verified stale identity, never for capability uncertainty.
+ * Bun/source installs still always take the explicit restart path.
  *
  * Probe-first applies only to service-managed npm/pnpm installs: without a service, `ocx.mjs`
  * only prints `ocx start` and never brings the proxy back, so waiting would always burn
@@ -1568,6 +1580,8 @@ export async function finishGuiUpdateRestart(
             {},
             `${installer} self-update left a healthy proxy but ${evidence.reason}; performing explicit restart...`,
           );
+        } else if (already.reason === "unverified") {
+          return unverifiedRestart(job);
         } else {
           updateJob(job, {}, `${installer} self-update did not leave a healthy proxy; performing explicit restart...`);
         }
@@ -1582,7 +1596,7 @@ export async function finishGuiUpdateRestart(
   try {
     confirmed = usesNodeLauncher(installer) || io.probeProxyIdentity
       ? await confirmPackageManagerExplicitRestart(job, captured, io, unsupervised)
-      : await confirmRestartedProxy(job, captured, io);
+      : await confirmRestartedProxy(job, captured, io, unsupervised);
   } catch (error) {
     if (!unsupervised) throw error;
     return unverifiedRestart(job, true);
@@ -1603,20 +1617,7 @@ async function confirmPackageManagerExplicitRestart(
   io: RestartIo,
   unsupervised: boolean,
 ): Promise<boolean> {
-  const healthy = await awaitRestartedProxyHealthy(job, captured, io);
-  if (!healthy.ok) {
-    const port = captured.port;
-    const hostname = captured.hostname;
-    const error = healthy.reason === "flapped"
-      ? `proxy restart became unhealthy on ${hostname}:${port}`
-      : `proxy restart never became healthy on ${hostname}:${port}`;
-    updateJob(job, {
-      status: "failed",
-      restarted: false,
-      error,
-    }, restartFailureHint(port, job.installer));
-    return false;
-  }
+  if (!await confirmRestartedProxy(job, captured, io, unsupervised)) return false;
 
   const identity = await finalRestartIdentity(captured, io);
   if (identity === "unverified") return unverifiedRestart(job, unsupervised);

@@ -275,3 +275,30 @@ async function checkFinalIdentity(sequence: "down throughout" | "uncertain then 
 test("pnpm still recovers a listener confirmed down after the stability window", () => checkFinalIdentity("down throughout"));
 test("pnpm recovers when confirmed absence follows transient uncertainty", () => checkFinalIdentity("uncertain then down"));
 test("pnpm refuses a second restart when uncertainty follows absence", () => checkFinalIdentity("down then uncertain"));
+
+for (const installer of ["bun", "npm"] as const) {
+  for (const failure of ["timeout", "flap"] as const) {
+    for (const unsupervised of [true, false]) {
+      test(`${installer} restart ${failure} preserves health evidence with unsupervised=${unsupervised}`, async () => {
+        const job = freshJob("failed-confirmation");
+        job.installer = installer;
+        let elapsed = 0, probes = 0, starts = 0;
+        const ok = await finishGuiUpdateRestart(job, { port: 19107, hostname: "127.0.0.1" }, installer, {
+          serviceInstalledFn: () => true, listListenPidsFn: () => [],
+          restartAfterUpdateFn: async () => { starts++; return unsupervised ? "unsupervised" : undefined; },
+          probeProxy: async () => failure === "flap" && probes++ === 0,
+          now: () => elapsed, sleepMs: async ms => { elapsed += ms; }, healthTimeoutMs: 500,
+        });
+        expect(ok).toBe(false);
+        expect(starts).toBe(1);
+        const saved = readUpdateJob(job.id);
+        expect(saved).toMatchObject({ status: "failed", restarted: false });
+        expect(saved?.error).toContain(failure === "flap" ? "became unhealthy" : "never became healthy");
+        expect(saved?.error?.includes("UNSUPERVISED")).toBe(unsupervised);
+        expect(saved?.error?.includes("ocx service repair")).toBe(unsupervised);
+        expect(saved?.log.at(-1)?.includes("ocx service repair")).toBe(unsupervised);
+        expect(JSON.stringify(saved)).not.toContain("is running UNSUPERVISED");
+      });
+    }
+  }
+}

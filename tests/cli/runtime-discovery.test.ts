@@ -235,7 +235,7 @@ for (const outage of ["single reset", "record replaced", "three resets"] as cons
       });
       expect(result).toBe(true);
       expect(reads).toBeGreaterThan(3);
-      expect(restarts).toBe(outage === "three resets" ? 1 : 0);
+      expect(restarts).toBe(0);
     } finally { transport.mockRestore(); await server.stop(); }
   });
 }
@@ -378,3 +378,57 @@ test("unverified Bun fallback retains the UNSUPERVISED warning without certifyin
     expect(JSON.stringify(saved)).not.toContain("unsupported-feature");
   } finally { await server.stop(); }
 });
+
+for (const phase of ["arrival", "stability"] as const) {
+  for (const outcome of ["unverified", "down", "stale"] as const) {
+    test(`service restart after ${phase} capability misses requires evidence when ${outcome}`, async () => {
+      const server = await listener();
+      const request = direct.directLocalHttpFetch;
+      let elapsed = 0, restarts = 0, misses = 0, verified = 0, failedHealth = 0;
+      const transport = spyOn(direct, "directLocalHttpFetch").mockImplementation(async (url, init, io) => {
+        if (outcome === "down" && misses >= 3 && String(url).endsWith("/healthz")) {
+          failedHealth++;
+          return new Response(null, { status: 503 });
+        }
+        if (String(url).endsWith("/api/system/capabilities")) {
+          if ((phase === "arrival" || verified > 0) && (outcome === "unverified" || misses < 3)) {
+            misses++;
+            throw new Error("connection reset");
+          }
+          verified++;
+        }
+        return request(url, init, io);
+      });
+      try {
+        const now = new Date().toISOString();
+        const job: UpdateJobState = {
+          id: "service-evidence", status: "restarting", startedAt: now, updatedAt: now, currentVersion: "2.0.0",
+          latestVersion: future.version, channel: "latest", installer: "pnpm", restart: true, command: "", log: [], releaseNotesUrl: "",
+        };
+        writeFileSync(updateJobPath(), JSON.stringify(job));
+        const ok = await finishGuiUpdateRestart(job, {
+          port: server.live.port, hostname: "127.0.0.1", oldPid: outcome === "stale" ? process.pid : process.pid + 1,
+        }, "pnpm", {
+          serviceInstalledFn: () => true, scanListenPidsFn: () => ({ ok: false, error: "unavailable" }),
+          now: () => elapsed, sleepMs: async ms => { elapsed += ms; }, healthTimeoutMs: 1500,
+          restartAfterUpdateFn: async () => { restarts++; return false; },
+        });
+        expect(ok).toBe(false);
+        expect(misses).toBeGreaterThanOrEqual(3);
+        expect(restarts).toBe(outcome === "unverified" ? 0 : 1);
+        const saved = readUpdateJob(job.id);
+        if (outcome === "unverified") {
+          expect(elapsed).toBe(phase === "arrival" ? 1500 : 15_000);
+          expect(saved).toMatchObject({ status: "failed", restarted: false });
+          expect(saved?.error).toMatch(/installed.*restart.*verified.*ocx status/i);
+          expect(saved?.log.join(" ")).not.toContain("performing explicit restart");
+        } else if (outcome === "stale") {
+          expect(saved?.log.join(" ")).toContain("still the pre-update PID");
+        } else {
+          expect(saved?.log.join(" ")).toContain("did not leave a healthy proxy");
+          expect(failedHealth).toBeGreaterThanOrEqual(3);
+        }
+      } finally { transport.mockRestore(); await server.stop(); }
+    });
+  }
+}
