@@ -55,7 +55,7 @@ const PROVIDER_FIELDS_SAFE_TO_ADD = new Set([
   "modelPriceReferences", "priceMultiplier", "forwardClientHeaders", "modelPreferHostedTools", "modelMaxInputTokens",
   "modelAutoCompactTokenLimits", "modelSupportsReasoningSummaries", "modelSupportsVerbosity", "modelReasoningSummaryDelivery",
   "minMaxOutputTokens", "creditPriceUsd", "defaultMaxOutputTokens", "modelMaxOutputTokens", "accountAutoPause",
-  "cacheAffinity",
+  "cacheAffinity", "pinnedReasoningEffort", "modelPinnedReasoningEfforts",
 ]);
 const STATE_ROLLBACKS = new Set(["keep", "never", "rebuild", "restore"]);
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._+-]{7,127}$/;
@@ -724,6 +724,17 @@ function validateStrictPolicies(config) {
   }
 }
 
+/** What v2.100.38 accepts as a pinned effort (isDeclaredReasoningEffort in its src/reasoning-effort.ts). */
+const DECLARED_REASONING_EFFORTS = new Set(["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]);
+/** The rules of modelPinnedEffortsConfigError in v2.100.38 (src/config/provider-validation.ts). */
+function validModelPins(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const models = Object.keys(value).map(key => key.trim());
+  return new Set(models).size === models.length
+    && models.every(model => model && !["__proto__", "prototype", "constructor"].includes(model))
+    && Object.values(value).every(effort => DECLARED_REASONING_EFFORTS.has(effort));
+}
+
 function validateConfigShape(bytes) {
   let config;
   try { config = JSON.parse(bytes); } catch { fail("current config.json is invalid JSON"); }
@@ -811,6 +822,8 @@ function validateConfigShape(bytes) {
     if (Object.hasOwn(provider, "modelDisplayNames") && (!provider.modelDisplayNames || typeof provider.modelDisplayNames !== "object" || Array.isArray(provider.modelDisplayNames)
       || Object.values(provider.modelDisplayNames).some(value => typeof value !== "string"))) fail("a current provider: modelDisplayNames has an invalid shape");
     if (Object.hasOwn(provider, "models") && (!Array.isArray(provider.models) || provider.models.some(value => typeof value !== "string" || value.trim() !== value || !value))) fail("a current provider: models has an invalid shape");
+    if (Object.hasOwn(provider, "pinnedReasoningEffort") && !DECLARED_REASONING_EFFORTS.has(provider.pinnedReasoningEffort)) fail("a current provider: pinnedReasoningEffort has an invalid value");
+    if (Object.hasOwn(provider, "modelPinnedReasoningEfforts") && !validModelPins(provider.modelPinnedReasoningEfforts)) fail("a current provider: modelPinnedReasoningEfforts has an invalid value");
     if (Object.hasOwn(provider, "defaultModel") && (typeof provider.defaultModel !== "string" || !provider.defaultModel.trim())) fail("a current provider: defaultModel has an invalid value");
     if (Object.hasOwn(provider, "modelDisplayNames") && Object.values(provider.modelDisplayNames).some(value => !value.trim() || value.includes("/"))) fail("a current provider: modelDisplayNames has an invalid value");
     if (Object.hasOwn(provider, "proxy") && !validProxyValue(provider.proxy)) fail("a current provider: proxy has an invalid value");
@@ -900,7 +913,7 @@ function publishedBytesFor(entry, bytes, target, manifest, restoredStoreIds) {
  * How far the restore of a finished snapshot got: "not-started", "interrupted" or "restored". Read-only,
  * and it throws for an attempt that cannot be read. "interrupted" means that some stores may be back and
  * others not, so the home must not be started before restoreState ran again and returned ok. The npm
- * launcher refuses such a start; the startup selector covers services that do not pass it.
+ * launcher and the CLI refuse such a start.
  */
 export function inspectStateRestore(snapshotDir) {
   const { attemptId } = readSnapshotManifest(snapshotDir);
@@ -1049,9 +1062,17 @@ export function restoreState(options) {
   const { currentManifest, compatibilityManifest, entries, plans } = planned;
   // Starts after validation, because the Windows identity query can take seconds of its own.
   const aclDeadline = process.platform === "win32" ? Date.now() + 30_000 : undefined;
-  const receipt = { schema: 1, attemptId: manifest.attemptId, entries: {} };
-  let changed = 0;
+  const receipt = { schema: 1, attemptId: manifest.attemptId, createdByRestore: [], entries: {} };
+  let changed = 0, receiptKnown = false;
   try {
+    // "live" keeps what a restore replaces, but a file that the new version did not have leaves nothing there. So its
+    // name is on disk before the first change, and a repeated restore keeps the names that an interrupted one wrote.
+    const earlier = readRegular(receiptPath);
+    const names = earlier ? JSON.parse(earlier.bytes).createdByRestore : [];
+    if (!Array.isArray(names)) fail("the receipt of an earlier restore attempt is invalid");
+    receiptKnown = true;
+    receipt.createdByRestore = [...new Set([...names, ...plans.filter(({ needs, bytes, target }) => needs && bytes !== null && !target).map(({ entry }) => entry.root + "/" + entry.source)])].sort();
+    writeJsonAtomic(receiptPath, receipt);
     for (const plan of plans) {
       const { entry, bytes, target, needs, publishedBytes } = plan;
       const root = targetRoot(rootPaths, entry.root);
@@ -1108,7 +1129,7 @@ export function restoreState(options) {
   } catch (error) {
     receipt.state = "failed";
     receipt.error = String(error?.message ?? error);
-    try { writeJsonAtomic(receiptPath, receipt); } catch { /* the fence below decides, the receipt only explains */ }
+    try { if (receiptKnown) writeJsonAtomic(receiptPath, receipt); } catch { /* the fence below decides, the receipt only explains */ }
     recordFailure(error);
     return { ok: false, attemptId: manifest.attemptId, changed, error: receipt.error, relativePath: `backups/update-${manifest.attemptId}` };
   }

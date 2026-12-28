@@ -10,6 +10,9 @@ import { signedSupplyReview } from "./update-review-signed-supply";
 const baseHelperControlContracts: readonly Contract[] = [
   ["src/lib/desktop-cli-handoff.mjs","runDesktopCliHandoff","launch.onSpawn(child.pid)",1,"pre-mutation: publish the sync lease delegate for the launched child"],
   ["src/lib/desktop-cli-handoff.mjs","runDesktopCliHandoff","child.kill()",1,"pre-mutation: terminate the exact handoff child when delegate publication fails"],
+  ["src/service/start-refusal-pacing.mjs","writeState","writeFileSync(temporary, text,",1,"count of refused service starts beside the service log; the launcher exits right after and starts nothing"],
+  ["src/service/start-refusal-pacing.mjs","writeState","renameSync(temporary, path)",1,"publish that count"],
+  ["src/service/start-refusal-pacing.mjs","writeState","rmSync(temporary, { force: true })",1,"clean up this process's own temporary count file"],
   ["src/service/ownership-mutation-lease.mjs","createLeaseHandle","writeFileSync(temporary, `${JSON.stringify(next)}\\n`, { flag: \"wx\", mode: 0o600 })",1,"pre-mutation: publish a delegate only for the verified held lease"],
   ["src/service/ownership-mutation-lease.mjs","createLeaseHandle","renameSync(temporary, observed.ownerPath)",1,"pre-mutation: replace the verified held lease delegate record"],
   ["src/service/ownership-mutation-lease.mjs","createLeaseHandle","unlinkSync(temporary)",1,"pre-mutation: clean up this lease delegate temporary file"],

@@ -78,6 +78,8 @@ type NpmUpdateResult = {
   code?: string;
   backup?: string;
   snapshot?: string;
+  /** With phase "state-restore": the folder that holds the state from before the update. */
+  snapshotDir?: string;
   snapshotFailed?: boolean;
 };
 export function transactionalNpmUpdate(args: NpmUpdateOptions): NpmUpdateResult;

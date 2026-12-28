@@ -106,6 +106,18 @@ describe("U-06 transactional snapshot hook", () => {
     const guidance = npmUpdateFailureGuidance({ ...result, pkgName: PKG, version: "2.0.0" });
     expect(guidance.previousVersionKept).toBe(false);
     expect(guidance.lines.join(" ")).not.toContain("npm install");
+    // The live package may lack its launcher, so the advice names the folder itself and works without it.
+    expect(result.snapshotDir).toBe("/snapshot");
+    expect(guidance.lines).toContain("They are saved in this folder: /snapshot");
+    expect(guidance.lines.join(" ")).not.toContain("ocx start");
+    // The live package failed its check, so its version alone is no reason to skip the install. The folder that keeps
+    // every start refused goes after it.
+    const step = (text: string) => guidance.lines.findIndex(line => line.includes(text));
+    expect(step("also if it is already installed")).toBeGreaterThan(step("Put one complete set of files in place"));
+    expect(step("move the folder out of 'backups'")).toBeGreaterThan(step("also if it is already installed"));
+    // A running proxy may be the very reason for this failure.
+    expect(guidance.lines.join(" ")).toContain("no proxy of this OpenCodex home is running");
+    for (const record of ['"present": false', '"createdByRestore"']) expect(guidance.lines.join(" ")).toContain(record);
   });
 
   test("snapshot failure leaves the live package untouched", () => {
@@ -162,8 +174,30 @@ describe("U-06 transactional snapshot hook", () => {
     expect(version()).toBe("2.0.0");
   });
 
+  test.each(["win32", "linux"] as const)("the steps for %s name the scheduled task only on Windows", platform => {
+    const lines = npmUpdateFailureGuidance({ phase: "state-restore", snapshotDir: "/snapshot", pkgName: PKG, platform }).lines;
+    // The task script puts a package backup in place without reading the fence.
+    expect(lines.filter(line => line.includes("scheduled task")).length).toBe(platform === "win32" ? 2 : 0);
+    const first = lines.find(line => line.startsWith("  1. "))!;
+    expect(first).toMatch(platform === "win32" ? /disable and end it first.*Then stop every background service/ : /^  1\. Stop every background service/);
+    expect(first).toContain("Keep all of them stopped and do not sign out or restart the computer until the last step");
+    // It cleans up Link files that belong to one of the two sets.
+    expect(first).toContain("Do not use 'ocx stop'");
+    // Another home may run its own proxy, which has nothing to do with this restore.
+    expect(first).toContain("no proxy of this OpenCodex home is running");
+    // A set can include files of the Codex home, which the copy of the OpenCodex home does not hold.
+    expect(lines.find(line => line.startsWith("  2. "))).toContain("lists outside of it");
+    // A previous version from before this check starts whatever the fence says, so nobody is promised otherwise.
+    expect(lines.join(" ")).toContain("Until then the new version refuses to start");
+    expect(lines.at(-2)).toContain("update-failed/#if-an-update-could-not-put-your-settings-back");
+  });
+
   test("a failed state restore is reported as such and starts nothing", () => {
-    expect(npmRollbackFailure({ ok: false, phase: "state-restore", error: "disk full" })).toEqual({
+    const failure = npmRollbackFailure({ ok: false, phase: "state-restore", error: "disk full" }, "/home/backups/update-1");
+    expect(failure.advice).toContain("They are saved in this folder: /home/backups/update-1");
+    expect(failure.advice!.join(" ")).not.toContain("ocx start");
+    expect(failure).toEqual({
+      advice: expect.any(Array),
       childOutcome: { phase: "failed", rollbackPerformed: false, stateRestoreFailed: true }, restart: false, reason: expect.stringContaining("(disk full)"),
     });
   });

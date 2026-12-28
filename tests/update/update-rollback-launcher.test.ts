@@ -4,7 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { createIsolatedTestEnvironment } from "../../scripts/test";
@@ -170,6 +170,8 @@ esac
     const run = launch("update");
     expect(run.status, run.output).toBe(1);
     expect(run.output).toContain("could not be restored");
+    expect(run.output).toContain("They are saved in this folder: " + realpathSync.native(join(isolated.env.OPENCODEX_HOME!, "backups", snapshots()[0]!)));
+    expect(run.output.slice(run.output.indexOf("v2.0.0 did not start"))).not.toContain("ocx start");
     expect(versionOf(live)).toBe("2.0.0");
     expect(versionOf(join(scopeDir, backups()[0]!, "opencodex"))).toBe("1.0.0");
     expect(readFileSync(config, "utf8")).toBe("damaged");
@@ -186,10 +188,15 @@ esac
       const run = launch(...args);
       expect(run.status, run.output).toBe(1);
       expect(run.output).toContain("Nothing was started");
-      expect(run.output).toContain(attempt);
+      expect(run.output).toContain(realpathSync.native(attempt));
     }
     expect(await health()).toBeNull();
     expect(launch("status", "--json").output).toContain('"proxy"');
+    // systemd and launchd may run this launcher, and they repeat a failed start within seconds.
+    const service = spawnSync(node, [join(live, "bin", "ocx.mjs"), "start", "--port", String(port)], { cwd: isolated.root, encoding: "utf8", timeout: 40_000,
+      env: { ...isolated.env, PATH: join(isolated.root, "fake-bin") + ":" + (isolated.env.PATH ?? ""), OCX_SERVICE: "1", OCX_NO_DESKTOP_HANDOFF: "1", OPENCODEX_BUN_PATH: process.execPath } });
+    expect(service.status, service.stdout + service.stderr).toBe(1);
+    expect(service.stderr).toContain("waiting 5s before exiting");
   }, 60_000);
 
   test("a home that only a project .env names is checked as well", async () => {
@@ -203,7 +210,7 @@ esac
     const { OPENCODEX_HOME: _unset, ...env } = isolated.env;
     const run = spawnSync(node, [join(live, "bin", "ocx.mjs"), "start", "--port", String(port)], { cwd: project, encoding: "utf8", timeout: 40_000,
       env: { ...env, PATH: `${join(isolated.root, "fake-bin")}:${env.PATH ?? ""}`, OCX_NO_DESKTOP_HANDOFF: "1", OPENCODEX_BUN_PATH: process.execPath } });
-    expect(run.stderr).toContain(attempt);
+    expect(run.stderr).toContain(realpathSync.native(attempt));
     expect(run.status, run.stdout + run.stderr).toBe(1);
     expect(await health()).toBeNull();
   }, 60_000);

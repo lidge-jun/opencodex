@@ -1251,7 +1251,7 @@ function* npmUpdateTransaction({
       catch (error) { restored = { ok: false, error: error?.message ?? String(error) }; }
       if (restored?.ok !== true) {
         discardStage();
-        return { ok: false, phase: "state-restore", rolledBack: false, backup: backupPackage, error: "live tree failed post-swap verification: " + liveCheck.failures.join("; ")
+        return { ok: false, phase: "state-restore", rolledBack: false, backup: backupPackage, snapshotDir: snapshot.path, error: "live tree failed post-swap verification: " + liveCheck.failures.join("; ")
           + "; the user state from before the update could not be restored (" + (restored?.error ?? "no result") + "), so nothing was started. The previous version is kept in " + backupPackage };
       }
     }

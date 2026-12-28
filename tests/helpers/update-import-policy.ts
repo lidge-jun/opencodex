@@ -63,6 +63,8 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     // Rollback of an npm swap whose new version did not start; the caller authorizes the live rename.
     'import { rollbackUnhealthyUpdate, settleFailedStart } from "../src/update/update-rollback.mjs";',
     'import { createNpmStateSnapshotIfAllowed, interruptedRestoreRefusal, markStateSnapshotSwapped, npmRollbackFailure, restoreNpmState, retireNpmStateSnapshot, retireNpmStateSnapshotIfHealthy, startAuthorizer } from "../src/update/npm-state-snapshot.mjs";',
+    // Only waits before the launcher exits, and keeps the count of refused starts.
+    "import { serviceRefusalStateFile, waitBeforeRefusedServiceExit } from \"../src/service/start-refusal-pacing.mjs\";",
     "import { dashboardStopMarker, manualUpdateFailureGuidance, npmUpdateFailureGuidance, takeDashboardStopToken } from \"../src/update/update-failure-guidance.mjs\";",
     "import { captureCodexCliTransportEnv, CODEX_CLI_TRANSPORT_ENV_KEYS, CODEX_CLI_VERSION_MANAGER_ROOT_ENV_SLOTS, codexCliInspectionLookupSeeds, carriesCodexCliUpdateInspectionContext, isCodexCliUpdateInspectionArgv, launchContextCarriesEnvNames, } from \"../src/update/codex-cli-update-launch-policy.mjs\";",
     "import { freshServingPid, hasRestartableServiceManager, readParentPid, readServiceManagerPid, restartServiceManagerJob, supervisionVerdict, unsettledManagerWarning, unsupervisedRuntimeWarning, } from \"../src/update/supervised-recovery.mjs\";"
@@ -510,6 +512,8 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { createStateSnapshot, markStateSnapshotSwapped, retireStateSnapshot } from \"./state-snapshot.mjs\";",
     "import { inspectStateRestore, previousVersionReadsState, restoreState } from \"./state-restore.mjs\";",
     "import { SNAPSHOT_FENCE_FILENAME, SNAPSHOT_MANIFEST_FILENAME } from \"./state-snapshot-registry.mjs\";",
+    // Text only: the offline steps after a failed state restore.
+    "import { stateRestoreRecoverySteps } from \"./update-failure-guidance.mjs\";",
   ],
   "src/update/state-compatibility.mjs": [
     "import { readFileSync } from \"node:fs\";",

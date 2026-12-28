@@ -96,7 +96,7 @@ function stateCallAllowed(node: ts.CallExpression, file: string): boolean {
     "src/update/state-restore.mjs": {
       chmodSync: [164], closeSync: [102, 167], existsSync: [531], fsyncSync: [100, 166],
       lstatSync: [80, 84, 121, 178], mkdirSync: [158], openSync: [100, 161], readFileSync: [184],
-      renameSync: [168], statSync: [149], unlinkSync: [1075], writeFileSync: [165],
+      renameSync: [168], statSync: [149], unlinkSync: [1096], writeFileSync: [165],
       spawnSync: [128, 135, 142],
     },
   }[file]?.[name] ?? [];

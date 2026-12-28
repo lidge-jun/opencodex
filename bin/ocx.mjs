@@ -77,6 +77,7 @@ import { handoffWindowsTrayForUpdate, planWindowsTrayUpdate, windowsTrayStopConf
 import { bootRestoreProbe, launcherUsableAfterNpmUpdate, transactionalNpmUpdate as transactionalNpmUpdateSync, transactionalNpmUpdateAsync } from "../src/update/transactional-install.mjs";
 import { rollbackUnhealthyUpdate, settleFailedStart } from "../src/update/update-rollback.mjs";
 import { createNpmStateSnapshotIfAllowed, interruptedRestoreRefusal, markStateSnapshotSwapped, npmRollbackFailure, restoreNpmState, retireNpmStateSnapshot, retireNpmStateSnapshotIfHealthy, startAuthorizer } from "../src/update/npm-state-snapshot.mjs";
+import { serviceRefusalStateFile, waitBeforeRefusedServiceExit } from "../src/service/start-refusal-pacing.mjs";
 import { dashboardStopMarker, manualUpdateFailureGuidance, npmUpdateFailureGuidance, takeDashboardStopToken } from "../src/update/update-failure-guidance.mjs";
 import {
   captureCodexCliTransportEnv,
@@ -873,7 +874,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
     if (!started || !backup) return;
     const packageDir = resolve(here, "..");
     const target = latest ? `v${latest}` : "the new version";
-    const keep = reason => console.error(`opencodex: ${target} did not start, and v${current} was not restored automatically: ${reason}. It is kept in ${backup}.`);
+    const keep = (reason, advice = []) => console.error([`opencodex: ${target} did not start, and v${current} was not restored automatically: ${reason}. It is kept in ${backup}.`, ...advice].join("\n"));
     const settled = await settleFailedStart(started, { isLive: () => currentPackageRuntimeLiveness() === "live" });
     if (settled === "live") {
       console.warn(`opencodex: ${target} answered after the recovery deadline and stays installed. Check 'ocx status'.`);
@@ -910,10 +911,10 @@ async function runPackageManagerSelfUpdate(manager, child) {
           deps: latestStateSnapshot ? { restoreState: () => restoreNpmState({ snapshot: latestStateSnapshot, home: configDir() }) } : {} })
         : { ok: false, phase: "service", error: "the background service or the tray could not be stopped" };
       if (!rollback.ok) {
-        const failure = npmRollbackFailure(rollback);
+        const failure = npmRollbackFailure(rollback, latestStateSnapshot?.path);
         if (rollback.phase === "double-fault") postUpdateLauncherUsable = false;
         if (failure.childOutcome) childOutcome = failure.childOutcome;
-        keep(failure.reason);
+        keep(failure.reason, failure.advice);
         if (failure.restart && (serviceWasInstalled || trayBeforeUpdate.refreshAfterReplacement)) startInstalledVersion();
         return;
       }
@@ -1707,7 +1708,7 @@ if (codexCliUpdateInspection && typeof process.versions.bun === "string") {
 }
 
 const interruptedRestore = interruptedRestoreRefusal(process.argv.slice(2), configDir());
-if (interruptedRestore) { console.error(interruptedRestore); process.exit(1); }
+if (interruptedRestore) { console.error(interruptedRestore); if (process.argv[2] === "start" && process.env.OCX_SERVICE) await waitBeforeRefusedServiceExit({ path: serviceRefusalStateFile(configDir()) }); process.exit(1); }
 const { launchProof, launchContext, inheritedEnv } = createNodeLaunchContext();
 delete inheritedEnv.OCX_SYNC_MUTEX_HELD_BY;
 // The parsed child capability was removed from process.env; only the Bun CLI handoff of this same child receives it.
@@ -1784,10 +1785,9 @@ function updaterIsRunning() {
   try { return inspectUpdateSyncMutex(configDir()) === "update"; } catch { return false; }
 }
 
-// #1849 boot probe: a prior update that lost power (or double-faulted) mid-swap leaves a
-// backup sibling and a broken live tree. Restore before anything tries to run from the
-// broken tree, but not over half-restored user state. A complete live tree keeps its backups: nothing has started yet, so the
-// serving proxy removes them once it is healthy (src/update/backup-confirmation.ts).
+// #1849 boot probe: a prior update that lost power (or double-faulted) mid-swap leaves a backup sibling and a broken
+// live tree. Restore before anything tries to run from it, but not over half-restored user state. A complete live tree
+// keeps its backups: the serving proxy removes them once it is healthy (src/update/backup-confirmation.ts).
 if (process.argv[2] !== "sync" && !orchestratedUpdate && !passiveDiscovery && !codexCliUpdateInspection && installMethod === "npm" && isNodeModulesInstall() && !isBunGlobalInstall() && !updaterIsRunning() && !interruptedRestoreRefusal(["start"], configDir())) {
   try {
     const probe = bootRestoreProbe(resolve(here, ".."));

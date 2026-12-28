@@ -107,6 +107,7 @@
 5	%s does not admit
 2	%s does not renew the retained blocking window's age
 2	%s downgrade to v2.100.38 verifies the registered home and refreshes the service
+6	%s driver %s when its post-install identity probe throws
 2	%s driver retains verified install when its post-install identity probe throws
 2	%s drops the cached report on a plain dashboard read once the sign-in cache expires
 5	%s during pacing rebuilds the serving binding correctly
@@ -3164,6 +3165,7 @@
 1	a direct call of a state primitive is judged by its own review
 1	a direct caller's own bearer keeps the process-wide route under a provider proxy
 1	a direct reader exception quoting overflow wording does not gain an overflow code
+1	a direct start is refused before the config is read
 1	a direct stop still reaches the proxy while a service mutation owns the lock
 1	a direct target replacing itself with identical bytes still advances the generation
 1	a directory at the credential path is not a credential
@@ -4059,6 +4061,7 @@
 1	a receipt for another endpoint does not defer this proxy's stop
 1	a receipt for the port this listener is bound to is honoured without its runtime record, whatever port is configured
 1	a receipt keeps the operation that claimed it, refuses a malformed one, and still reads without one
+1	a receipt that cannot be read stops the restore before its first change
 1	a receipt whose owning entry was pruned is finished only by a plain revoke, never by a journalled one
 1	a receipt with no raw metadata starts a chat
 1	a recent lock whose owner cannot be signalled is held, not cleared
@@ -4139,6 +4142,7 @@
 1	a refused retry and a measured send total the measured cost on the summary
 1	a refused second stop after wrapper cleanup says the proxy is unsupervised and starts nothing
 1	a refused service restart reports the service's own reason, not its log path
+1	a refused service start waits, so that its manager does not repeat it at once
 1	a refused signal stop can reschedule a canceled recycle after disconnect recovery
 1	a refused spend lock cannot sweep and a corrupt registry prevents managed launches
 1	a refused stop keeps the proxy serving and never reports a completed restart
@@ -7398,6 +7402,7 @@
 1	held ordinary text survives malformed SSE and pending-call truncation
 1	held response stays pending until its owner releases it
 4	help resolves executable route-to leaves: $path
+1	help still works
 1	helper cancellation joins TERM/KILL cleanup, releases aggregate reservations and never prints stderr
 1	hidden filter self-test succeeds without streaming stdin
 1	hidden ordinary bare native rows qualify while account-only rows do not
@@ -10807,6 +10812,7 @@
 1	the Linux bundle directory and the resource path follow the desktop Tauri config
 1	the Messages surface replaces the adapter detail with the fixed condition copy
 1	the Node launcher classifies orchestration before package-manager update and boot recovery
+1	the Node launcher keeps the same record without the config module
 1	the Node launcher's npm apply asks its Bun plan for the same downgrade permission
 1	the Node launcher's npm apply refusal also names its reason on stderr
 1	the Node sharedObjects resolver drives the real probe path and fails closed when it rejects
@@ -25556,6 +25562,7 @@
 4	a refusal because of %s names nothing from the config
 1	a snapshot that could not be completed keeps no copies of user state and does not pile up
 1	an attempt directory left empty by a killed updater goes, and one that holds anything stays
+1	an attempt whose folder cannot be made durable leaves no empty folder behind
 1	an update that retires its snapshot late keeps the snapshot of the later update
 2	an updater killed before it writes %s leaves nothing behind after the next update
 1	copies only config, manifest, and registered restore rows with hashes and modes
@@ -25574,6 +25581,7 @@
 1	keeps a newly added provider structurally valid while restoring incompatible config
 1	keeps defaultProvider aligned with providers retained during restore
 1	keeps deleted credentials and providers deleted during probation
+8	keeps effort pins that were added after the update only if the previous version reads them (%j)
 1	keeps readable legacy selectors for providers removed during probation
 1	keeps the current provider endpoint with rotated credentials
 6	keeps the snapshot while %s
@@ -25611,6 +25619,7 @@
 7	is refused when the fence %s
 2	is refused while the fence says %s, and allowed after the folder was moved away
 1	knows every CLI file that starts a proxy
+1	names the folder as the snapshot recorded it, also when the home is reached through another path
 # U-06 transactional snapshot hook
 1	a failed state restore is reported as such and starts nothing
 1	a new package that fails its check after the swap was live: the state goes back first, and the snapshot stays
@@ -25622,6 +25631,7 @@
 1	reports snapshot failures as keeping the previous package
 1	runs after staging and before the first live-tree rename
 1	snapshot failure leaves the live package untouched
+2	the steps for %s name the scheduled task only on Windows
 1	the swap is recorded while neither version is live, and a failed record puts the previous one back
 1	without a snapshot there is no state to restore, and the previous package still returns
 # Ultra Fast Pool eligibility

@@ -5,6 +5,7 @@ import { codexFastPathReason, isClaudeShimMaintenance } from "../lib/forwarded-a
 import { createStateSnapshot, markStateSnapshotSwapped, retireStateSnapshot } from "./state-snapshot.mjs";
 import { inspectStateRestore, previousVersionReadsState, restoreState } from "./state-restore.mjs";
 import { SNAPSHOT_FENCE_FILENAME, SNAPSHOT_MANIFEST_FILENAME } from "./state-snapshot-registry.mjs";
+import { stateRestoreRecoverySteps } from "./update-failure-guidance.mjs";
 
 function currentRoots() {
   return { "codex-home": effectiveCodexHome(), "user-home": homedir() };
@@ -113,6 +114,12 @@ function absent(path) {
   catch (error) { return error?.code === "ENOTDIR" || error?.code === "ENOENT" && absent(dirname(path)); }
 }
 
+/** The spelling that the snapshot records and the updater prints: no link and no Windows short name (RUNNER~1). */
+function canonicalHome(home) {
+  try { return realpathSync.native(home); }
+  catch { return home; } // a home that is not there has no backups either, and the caller finds that out
+}
+
 /** "interrupted", "unknown" when that cannot be ruled out, or null. */
 function unfinishedRestore(dir) {
   try { return inspectStateRestore(dir).state === "interrupted" ? "interrupted" : null; }
@@ -142,32 +149,25 @@ export function previousPackageMayReturn(snapshotDir) {
 /**
  * Why this command may not run now, or null. While a state restore is unfinished, some stores hold the
  * state from before the update and others the state after it, so no version may start on them, and an
- * update may not take its snapshot of them. Services
- * that do not pass this launcher are covered by the startup selector (U-07b, U-08b).
+ * update may not take its snapshot of them. The Node launcher asks this, and src/cli/root.ts asks it
+ * again for every start, also for the services and helpers that do not pass that launcher.
  */
 export function interruptedRestoreRefusal(args, home) {
   if (!mayStartProxy(args)) return null;
+  const backups = join(canonicalHome(home), "backups");
   let names;
-  try { names = readdirSync(join(home, "backups")); }
+  try { names = readdirSync(backups); }
   catch (error) {
-    if (error?.code === "ENOTDIR" || error?.code === "ENOENT" && absent(join(home, "backups"))) return null;
-    return `opencodex: the update backups in ${join(home, "backups")} cannot be read (${error?.code ?? "unknown error"}), so an unfinished state restore cannot be ruled out. Nothing was started or updated.`;
+    if (error?.code === "ENOTDIR" || error?.code === "ENOENT" && absent(backups)) return null;
+    return `opencodex: the update backups in ${backups} cannot be read (${error?.code ?? "unknown error"}), so an unfinished state restore cannot be ruled out. Nothing was started or updated.`;
   }
-  const found = names.filter(name => name.startsWith("update-")).map(name => join(home, "backups", name))
+  const found = names.filter(name => name.startsWith("update-")).map(name => join(backups, name))
     .map(path => ({ dir: path, state: unfinishedRestore(path) })).filter(({ state }) => state);
   const { dir, state } = found.find(entry => entry.state === "interrupted") ?? found[0] ?? {};
   if (!dir) return null;
-  if (state === "unknown") return [
-    "opencodex: the record of an earlier update cannot be read, so an unfinished state restore cannot be ruled out. Nothing was started or updated.",
-    "  Make the files in this folder readable, or move it out of 'backups', and start again:",
-    "  " + dir,
-  ].join("\n");
-  return [
-    "opencodex: a failed update was putting your previous settings back and did not finish, so your files may be partly from before the update and partly from after it. Nothing was started or updated.",
-    "  The files from before the update are in " + join(dir, "files") + ", and the ones they replaced are in " + join(dir, "live") + ".",
-    "  Put the ones you want in place, or keep the files as they are now. Then move this folder out of 'backups' and start again:",
-    "  " + dir,
-  ].join("\n");
+  return stateRestoreRecoverySteps(dir, state === "unknown"
+    ? "opencodex: the record of an earlier update cannot be read, so an unfinished state restore cannot be ruled out. Nothing was started or updated. First make the files in the folder below readable and start again. If that does not help, settle your files by hand. Those from before the update may be in that folder."
+    : "opencodex: a failed update was putting your previous settings back and did not finish, so your files may be partly from before the update and partly from after it. Nothing was started or updated.").join("\n");
 }
 
 /**
@@ -190,13 +190,15 @@ export function retireNpmStateSnapshot(snapshot) {
   try { retireStateSnapshot(snapshot); } catch { /* retention cleanup is best effort */ }
 }
 
-export function npmRollbackFailure(rollback) {
+/** What a failed rollback means for the rest of the update. "snapshotDir" is where the state from before it is kept. */
+export function npmRollbackFailure(rollback, snapshotDir) {
   // Without a live package there is nothing to start.
   if (rollback.phase === "double-fault") return { childOutcome: { phase: "failed", rollbackPerformed: false }, reason: rollback.error, restart: false };
   if (rollback.phase !== "state-restore") return { reason: rollback.error, restart: true };
   return {
     childOutcome: { phase: "failed", rollbackPerformed: false, stateRestoreFailed: true },
     reason: `the user state from before the update could not be restored (${rollback.error}), so the package was left as it is and nothing was started`,
+    advice: stateRestoreRecoverySteps(snapshotDir),
     restart: false,
   };
 }

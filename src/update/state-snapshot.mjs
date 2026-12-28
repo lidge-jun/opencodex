@@ -318,8 +318,8 @@ export function createStateSnapshot(options) {
   const attemptDir = join(rootPaths["opencodex-home"], SNAPSHOT_RELATIVE_PREFIX, `update-${attemptId}`);
   if (existsSync(attemptDir)) fail(`snapshot attempt already exists: ${attemptId}`, "EEXIST");
   mkdirSync(attemptDir, { recursive: true, mode: 0o700 });
-  syncDirectoryChain(rootPaths["opencodex-home"], attemptDir);
   try {
+    syncDirectoryChain(rootPaths["opencodex-home"], attemptDir);
     applyWindowsPrivateAcl(attemptDir, aclDeadline);
   } catch (error) {
     try { rmSync(attemptDir, { recursive: true, force: true }); } catch { /* still empty; the next update removes it */ }

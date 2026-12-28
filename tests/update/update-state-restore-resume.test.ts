@@ -40,22 +40,37 @@ function changedHome(name: string, packageDir?: string, changed = true) {
   const state = (note: string) => put("child/state.json", { linkId: LINK, tokenFingerprint: createHash("sha256").update("key").digest("hex"), note });
   const link = (alias: string) => put("link/client-link.json", { linkId: LINK, alias, hubHostKeyFingerprint: "SHA256:" + "a".repeat(32), peerListenerPort: 1001, tunnelPort: 2001 });
   writeFileSync(join(home, "child/link-key"), "key\n", { mode: 0o600 });
-  config("before", "old"); state("before"); link("before"); put("state-manifest.json", manifest(2));
+  config("before", "old"); state("before"); link("before"); put("child/last-catalog.json", { note: "before" }); put("state-manifest.json", manifest(2));
   const roots = { "codex-home": codexHome, "user-home": base };
   const snapshot = packageDir ? createNpmStateSnapshot({ home, roots, packageDir, readerVersion: "1.0.0" })
     : createStateSnapshot({ home, roots, readerContract, attemptId: "resume-0001" });
   if (changed) {
     config("after", "rotated"); state("after"); link("after"); put("state-manifest.json", manifest(3));
     put("child/codex-routing.json", { addedBy: "the new version" });
+    rmSync(join(home, "child/last-catalog.json"));
   }
   return { home, roots, snapshotDir: snapshot.path };
 }
 type Home = ReturnType<typeof changedHome>;
 
 const read = (path: string) => existsSync(path) ? readFileSync(path, "utf8") : null;
-const files = ["config.json", "state-manifest.json", "child/state.json", "child/codex-routing.json", "link/client-link.json"];
+const files = ["config.json", "state-manifest.json", "child/state.json", "child/codex-routing.json", "child/last-catalog.json", "link/client-link.json"];
 const published = ({ home }: Home) => Object.fromEntries(files.map(file => [file, read(join(home, file))]));
 const preserved = ({ snapshotDir }: Home) => Object.fromEntries(files.map(file => [file, read(join(snapshotDir, "live/opencodex-home", file))]));
+
+/** The manual steps of the troubleshooting page, applied to a copy of an interrupted home. */
+function settledByHand(home: Home, version: "previous" | "new") {
+  const copy = join(root, "settled");
+  rmSync(copy, { recursive: true, force: true });
+  cpSync(home.home, copy, { recursive: true });
+  const record = (name: string) => JSON.parse(read(join(home.snapshotDir, name)) ?? "{}");
+  const source = join(home.snapshotDir, version === "previous" ? "files" : "live", "opencodex-home");
+  if (existsSync(source)) cpSync(source, copy, { recursive: true });
+  const aside: string[] = version === "new" ? record("update-snapshot-receipt.json").createdByRestore ?? []
+    : record("update-snapshot-manifest.json").entries.filter((entry: { present: boolean }) => !entry.present).map((entry: { root: string; source: string }) => entry.root + "/" + entry.source);
+  for (const name of aside) if (name.startsWith("opencodex-home/")) rmSync(join(copy, name.slice("opencodex-home/".length)), { force: true });
+  return Object.fromEntries(files.map(file => [file, read(join(copy, file))]));
+}
 
 const restoreScript = (options: Home) => "import { restoreState } from " + JSON.stringify(pathToFileURL(repoPath("src/update/state-restore.mjs")).href) + ";"
   + "const result = restoreState(" + JSON.stringify(options) + "); if (!result.ok) { console.error(result.error); process.exit(3); }";
@@ -73,6 +88,9 @@ const restoreKilledAt = (options: Home, rename: number) => runKilledAt(restoreSc
 
 test("a restore killed before any of its writes is reported and can be finished", () => {
   const reference = changedHome("reference"), before = published(reference);
+  const old = published(changedHome("old", undefined, false));
+  expect(old["child/last-catalog.json"]).not.toBeNull();
+  expect(before["child/last-catalog.json"]).toBeNull();
   expect(inspectStateRestore(reference.snapshotDir)).toEqual({ attemptId: "resume-0001", state: "not-started" });
   expect(restoreState(reference).ok).toBe(true);
   expect(inspectStateRestore(reference.snapshotDir)).toEqual({ attemptId: "resume-0001", state: "restored" });
@@ -98,7 +116,12 @@ test("a restore killed before any of its writes is reported and can be finished"
     if (rename === 1) expect(published(home)).toEqual(before);
     const now = published(home);
     if (files.some(file => now[file] === expected[file]) && files.some(file => now[file] !== expected[file])) mixed++;
+    // Wherever it stopped, a person can put either complete set of files in place.
+    expect(settledByHand(home, "new"), "rename " + rename).toEqual(before);
+    expect(settledByHand(home, "previous"), "rename " + rename).toEqual(old);
     expect(restoreState(home), "rename " + rename).toMatchObject({ ok: true });
+    // The repeated restore still knows what the interrupted one created.
+    expect(settledByHand(home, "new"), "rename " + rename).toEqual(before);
     expect(published(home), "rename " + rename).toEqual(expected);
     expect(preserved(home), "rename " + rename).toEqual(before);
     expect(inspectStateRestore(home.snapshotDir).state).toBe("restored");
@@ -173,14 +196,31 @@ test.skipIf(process.platform === "win32")("a folder that a restore creates again
   expect(file).toBeGreaterThan(parent);
 });
 
-test("a failed write leaves the restore interrupted, and a repeated restore changes nothing", () => {
-  const home = changedHome("failed");
-  // The receipt cannot be replaced by a directory of the same name, so the first store is published and then the restore stops.
-  const receipt = join(home.snapshotDir, "update-snapshot-receipt.json");
-  mkdirSync(join(receipt, "blocker"), { recursive: true });
-  expect(restoreState(home).ok).toBe(false);
+test("a receipt that cannot be read stops the restore before its first change", () => {
+  const home = changedHome("receipt"), before = published(home), receipt = join(home.snapshotDir, "update-snapshot-receipt.json");
+  for (const damaged of ["damaged", '{"schema":1}']) {
+    writeFileSync(receipt, damaged);
+    expect(restoreState(home).ok).toBe(false);
+    expect(published(home)).toEqual(before);
+    // It may name files that an earlier attempt created, so it is not written over.
+    expect(readFileSync(receipt, "utf8")).toBe(damaged);
+    expect(inspectStateRestore(home.snapshotDir).state).toBe("interrupted");
+  }
+  // Once the cause is gone, the restore finishes, and a repeated one changes nothing.
+  rmSync(receipt);
+  expect(restoreState(home).ok).toBe(true);
+  const done = published(home);
+  expect(restoreState(home)).toMatchObject({ ok: true, changed: 0 });
+  expect(published(home)).toEqual(done);
+});
+
+// A folder without write permission stops the restore after it has published the stores before it.
+test.skipIf(process.platform === "win32")("a failed write leaves the restore interrupted, and a repeated restore changes nothing", () => {
+  const home = changedHome("failed"), before = published(home), blocked = join(home.home, "link");
+  chmodSync(blocked, 0o500);
+  try { expect(restoreState(home).ok).toBe(false); } finally { chmodSync(blocked, 0o700); }
+  expect(published(home)).not.toEqual(before);
   expect(inspectStateRestore(home.snapshotDir).state).toBe("interrupted");
-  rmSync(receipt, { recursive: true });
   expect(restoreState(home).ok).toBe(true);
   const done = published(home);
   expect(restoreState(home)).toMatchObject({ ok: true, changed: 0 });

@@ -23,6 +23,10 @@ değiştirme yapılmaz: önceki sürüm kurulu ve çalıştırılabilir kalır. 
 çıkmadan önce eski arka plan servisini veya proxy'yi yeniden başlatır. Çalışan
 proxy'ye dönmek için yeniden kurmanız gerekmez.
 
+Terminal, güncellemeden önceki ayarlarınızın geri yüklenmediğini söylüyorsa henüz yeniden denemeyin ve
+yeniden kurmayın. Önce
+[Güncelleme ayarlarınızı geri yükleyemediyse](#if-an-update-could-not-put-your-settings-back) bölümünü izleyin.
+
 Kontrol edin:
 
 ```bash
@@ -36,6 +40,9 @@ Diğer hatalarda ayrıntıları görmek için terminalde `ocx update` çalışt�
 npm veya pnpm güncellemesi, Windows Görev Zamanlayıcı'da kayıtlı bir görev için güncel işlem listesine ihtiyaç duyduğunda listeyi bir kez okur. Görevi durdurmak ve sonucu doğrulamak için yeterli süre kalıyorsa bu okumanın normalde beş saniye olan sınırı on saniyeye kadar çıkabilir. `ocx stop` doğrudan çalıştırıldığında sınır beş saniyedir.
 
 ## Güncellemeyi tamamlama
+
+OpenCodex ayarlarınızın geri yüklenmesinin tamamlanmadığını bildiriyorsa bu adımları atlayın. Bkz.
+[Güncelleme ayarlarınızı geri yükleyemediyse](#if-an-update-could-not-put-your-settings-back).
 
 1. OpenCodex dosyalarını çalıştırabilecek uygulamaları kapatın: Codex uygulaması,
    `ocx` veya `bunx` başlatan terminaller ve OpenCodex sistem tepsisi uygulaması.
@@ -56,6 +63,98 @@ npm veya pnpm güncellemesi, Windows Görev Zamanlayıcı'da kayıtlı bir göre
    Kurulumdan sonra yöneten servis veya masaüstü uygulamasıyla başlatın; bağımsız
    çalıştırıyorsanız `ocx start` kullanın. Önizleme kanalındaysanız `latest` yerine `preview` yazın.
 
+<a id="if-an-update-could-not-put-your-settings-back"></a>
+
+## Güncelleme ayarlarınızı geri yükleyemediyse
+
+`ocx update`, OpenCodex'in npm kurulumunu değiştirmeden önce ayarlarınızı ve diğer durum dosyalarını bir anlık
+görüntü klasörüne kaydeder. Yeni sürüm başarısız olursa güncelleyici önce bu dosyaları, sonra önceki sürümü geri
+yükler. İlk adım başarısız olur veya yarıda kesilirse bazı dosyalar güncellemeden önceki, bazıları sonraki hâlinde
+kalabilir. Bu durumda güncelleyici hiçbir şey başlatmaz ve önceki sürümü ayrı bir yerde saklar.
+
+Dosyaları düzeltene kadar OpenCodex, `ocx update` komutunu ve proxy'yi başlatan veya yeniden başlatan tüm
+komutları reddeder. Arka plan servisleri, sistem tepsisi ve istemci başlatıcıları da reddedilir. İleti, anlık görüntü
+klasörünü belirtir. `ocx status`, `ocx stop`, `ocx update --plan` ve `ocx help` çalışmaya devam eder. Paketi yeniden
+kurmak bu durumu gidermez.
+
+Anlık görüntü klasörü, OpenCodex ana dizinindeki `backups/update-<id>` klasörüdür (Windows'ta
+`%USERPROFILE%\.opencodex`, diğer sistemlerde `~/.opencodex` veya `OPENCODEX_HOME` ile belirtilen klasör):
+
+| Anlık görüntü klasöründeki yol | İçerik |
+| --- | --- |
+| `files/` | Güncellemeden önceki dosyalarınız |
+| `live/` | Geri yüklemenin değiştirdiği daha yeni dosyalar. Hiçbir dosya değiştirilmediyse bu klasör yoktur |
+| `update-snapshot-manifest.json` | Kaydedilen dosyaların listesi. `"present": false`, güncellemeden önce var olmayan bir dosyayı gösterir |
+| `update-snapshot-receipt.json` | Geri yüklemenin yaptıkları. `createdByRestore`, yeni sürümde bulunmayan dosyaları listeler. Geri yükleme ilk değişikliğinden önce durduysa bu dosya olmayabilir |
+
+Her iki klasör de dosyaların ait olduğu yere göre ayrılır: `opencodex-home` OpenCodex ana dizini, `codex-home` Codex
+ana dizini (genellikle `~/.codex`), `user-home` ise kullanıcı klasörünüzdür. API anahtarları ve başka kimlik bilgileri
+içerebilirler; bu yüzden paylaşmayın ve bir yere yüklemeyin.
+
+Bu adımlar için çalışan bir `ocx` komutu gerekmez:
+
+1. OpenCodex'i başlatabilecek her şeyi durdurun ve 6. adıma kadar durdurulmuş tutun. Anlık görüntü klasörü `backups`
+   içinde olduğu sürece yeni sürüm başlamayı reddeder, ancak önceki sürümde bu denetim bulunmayabilir.
+
+   Windows'ta zamanlanmış görevle başlayın. Görevin betiği, yeni sürümün dosyaları eksik olduğunda ayarlarınıza
+   bakmadan önceki sürümü kendiliğinden geri getirebilir.
+
+   | Arka plan servisi | Komutlar |
+   |---|---|
+   | Windows, zamanlanmış görev | `schtasks /change /tn opencodex-proxy /disable`, ardından `schtasks /end /tn opencodex-proxy` |
+   | Windows, yerel servis (yönetici olarak açılmış terminal) | `sc.exe stop opencodex-proxy-native` |
+   | macOS | `launchctl bootout gui/$(id -u)/com.opencodex.proxy` ve `launchctl bootout user/$(id -u)/com.opencodex.proxy` |
+   | Linux | `systemctl --user stop opencodex-proxy` |
+
+   Kullanmadığınız bir servisin komutu, servisin bulunmadığını bildirir. Bunu yok sayabilirsiniz. Ardından masaüstü
+   uygulamasını, sistem tepsisini ve `ocx codex` veya OpenCodex shim'i kullanan Codex gibi `ocx` üzerinden başlattığınız
+   istemcileri kapatın.
+
+   Bu ana dizine ait çalışan proxy kalmadığını kontrol edin. OpenCodex ana dizinindeki `runtime-port.json`, son proxy'nin
+   `pid` ve `port` değerlerini gösterir. Dosya yoksa kayıtlı proxy de yoktur. `http://127.0.0.1:<port>/healthz` adresini
+   açın. Dosyadaki `hostname` başka bir adres gösteriyorsa onu kullanın:
+
+   - Yanıt yoksa bu proxy durmuştur.
+   - `"service":"opencodex"` ve aynı `pid` değerini içeren yanıt bu ana dizinin proxy'sinden gelir. Bu işlemi
+     `kill -9 <pid>` ile, Windows'ta `taskkill /f /pid <pid>` ile sonlandırın. Windows'ta önce komut satırında bu ana
+     dizindeki `opencodex-service.cmd` geçen `wscript.exe` veya `cmd.exe` işlemini sonlandırın, çünkü bu işlem proxy'yi
+     yeniden başlatır. Ardından yeniden kontrol edin.
+   - Başka her yanıt, başka bir OpenCodex ana dizininden veya başka bir programdan gelir. O işleme dokunmayın.
+
+   Bunun için `ocx stop` veya normal bir `kill` kullanmayın. İkisi de proxy'nin aşağıda açıklanan sürümlere ait
+   dosyaları, örneğin bir Remote Link bağlantısının dosyalarını değiştirmesine yol açabilir. 6. adımdan önce oturumu
+   kapatmayın ve bilgisayarı yeniden başlatmayın, çünkü oturum açtığınızda servis yeniden başlayabilir. Yine de olursa
+   1. adımı, ardından 3. adımı yineleyin.
+2. Anlık görüntü klasörünü de içeren OpenCodex ana dizininin tamamını güvenli bir yere kopyalayın. Listede `codex-home`
+   veya `user-home` altında dosyalar varsa oradaki güncel dosyaları da kopyalayın.
+3. Hangi sürümü istediğinize karar verin ve onun için tek bir dosya kümesi kullanın:
+   - Önceki sürüm için `files/` içindeki dosyaları ait oldukları yere kopyalayın ve listede `"present": false` ile
+     gösterilen dosyaları başka yere taşıyın. Güncellemeden sonra eklediğiniz bir API anahtarı yalnızca daha yeni
+     `config.json` dosyasındadır.
+   - Yeni sürüm için `live/` içindeki dosyaları ait oldukları yere kopyalayın ve `update-snapshot-receipt.json` dosyasının
+     `createdByRestore` altında listelediği dosyaları başka yere taşıyın. `live/` klasörü de bu liste de yoksa dosyalarınız hâlâ
+     yeni sürümün dosyalarıdır.
+
+   Bunun dışında dosyaları olduğu gibi bırakmayın; iki sürümün karışımı olabilirler.
+4. Bu dosyalara uyan sürümü, zaten kurulu olsa bile npm ile yeniden kurun; çünkü o paket eksik olabilir.
+   Sürümü belirtin:
+
+   ```bash
+   npm install -g --allow-scripts=bun @bitkyc08/opencodex@<version>
+   ```
+
+5. Anlık görüntü klasörünü ancak şimdi `backups` dışına taşıyın. OpenCodex böylece dosyaların düzeltildiğini anlar.
+   Klasörü kurulumdan önce taşırsanız bir `ocx` komutu eksik yeni sürümün yerine önceki sürümü koyabilir. O sürüm daha yeni dosyaları okuyamayabilir.
+6. OpenCodex'i servisiyle, masaüstü uygulamasıyla veya `ocx start` ile başlatın. Windows'ta zamanlanmış görevi devre
+   dışı bıraktıysanız önce onu etkinleştirin:
+
+   ```bat
+   schtasks /change /tn opencodex-proxy /enable
+   ```
+
+OpenCodex, son başarılı güncellemenin ve başarısız olan her güncellemenin anlık görüntüsünü saklar. OpenCodex yeniden
+düzgün çalıştığında başarısız güncellemenin anlık görüntüsünü silebilirsiniz.
+
 ## Kalan klasörler
 
 Bunlar npm'in genel klasöründe paketin yanında bulunur; Windows'ta genellikle
@@ -65,10 +164,11 @@ Bunlar npm'in genel klasöründe paketin yanında bulunur; Windows'ta genellikle
 | --- | --- | --- |
 | `.opencodex-<random>` | Doğrudan `npm install -g` sırasında paketi değiştiren npm | İçinden OpenCodex işlemi çalışmadığında silin. |
 | `.ocx-staging-<timestamp>` | OpenCodex güncelleyicisinin hazırlık kurulumu | İşaretli ve yarım saatten eski klasör bildirilir ama silinmez. İçinden OpenCodex işlemi çalışmadığında elle silin. `.ocx-update-owner.json` işareti yoksa kökeni doğrulanmamıştır: yarım kalan güncelleme de aynı öneki kullanan başka bir şey de oluşturmuş olabilir. Silmeden önce OpenCodex'e ait olduğunu doğrulayın. |
-| `.ocx-backup-<timestamp>` | Güncelleyicinin önceki sürüm kopyası | Bırakın; yeni sürüm sağlıklı başlayınca otomatik silinir, başlamazsa geri yüklenir. |
+| `.ocx-backup-<timestamp>` | Güncelleyicinin önceki sürüm kopyası | Bırakın; yeni sürüm sağlıklı başlayınca otomatik silinir, başlamazsa geri yüklenir. Ayarlarınız geri yüklenemediyse siz [dosyaları düzeltene](#if-an-update-could-not-put-your-settings-back) kadar kalır. |
 
-Her deneme yeni klasör kullandığı için bu adlar sonraki güncellemeyi doğrudan
-engellemez. Ancak artıklar disk tüketir ve birikirse sonraki hazırlık `ENOSPC`
+Her deneme yeni klasör kullandığı için bu tablodaki adlar sonraki güncellemeyi doğrudan
+engellemez. OpenCodex ana dizinindeki `backups/update-<id>` klasöründe tamamlanmamış bir geri yükleme ise engeller;
+bkz. [Güncelleme ayarlarınızı geri yükleyemediyse](#if-an-update-could-not-put-your-settings-back). Ancak artıklar disk tüketir ve birikirse sonraki hazırlık `ENOSPC`
 ile başarısız olabilir. Güncelleyici sonraki güncellemelerde de bunları yerinde
 bırakır; sahiplik işaretini kontrol edip yarım saatten eski işaretli klasörleri
 bildirir. Yalnızca içinden OpenCodex işlemi çalışmadığını doğruladıktan sonra silin.

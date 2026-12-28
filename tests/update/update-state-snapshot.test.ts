@@ -216,10 +216,25 @@ describe("U-06 Node state snapshots", () => {
         const refusal = interruptedRestoreRefusal(args, home);
         expect(refusal, args.join(" ")).toContain("Nothing was started");
         expect(refusal).toContain(path);
+        // The files may be mixed, so keeping them as they are is never offered.
+        expect(refusal).toContain("Put one complete set of files in place");
+        expect(refusal).not.toContain("as they are now");
       }
       for (const args of NO_START) expect(interruptedRestoreRefusal(args, home), args.join(" ")).toBeNull();
       renameSync(path, join(root, "moved"));
       expect(interruptedRestoreRefusal(["start"], home)).toBeNull();
+    });
+
+    test("names the folder as the snapshot recorded it, also when the home is reached through another path", () => {
+      seed();
+      const { path } = take("needed-0001"), alias = join(root, "alias");
+      fence(path, "failed");
+      // As with a short Windows name (RUNNER~1), the same folder has a second spelling.
+      symlinkSync(home, alias, process.platform === "win32" ? "junction" : "dir");
+      const refusal = interruptedRestoreRefusal(["start"], alias);
+      expect(refusal).toContain(path);
+      expect(refusal).not.toContain(alias);
+      expect(refusal).toBe(interruptedRestoreRefusal(["start"], home));
     });
 
     test("is refused for an attempt whose manifest cannot be read, but not for one that never swapped", () => {
@@ -529,6 +544,43 @@ describe("U-06 Node state snapshots", () => {
     const fence = readFileSync(join(snapshot.path, "update-snapshot-fence.json"), "utf8");
     expect(JSON.parse(fence)).toMatchObject({ state: "failed", error: result.error });
     expect(fence).not.toContain("acme");
+  });
+
+  // The rules of v2.100.38, which reads both fields: src/config/provider-validation.ts there.
+  test.each([
+    [{ pinnedReasoningEffort: "high", modelPinnedReasoningEfforts: { "model-a": "none", "model-b": "ultra" } }, null],
+    [{ pinnedReasoningEffort: "persistent" }, "pinnedReasoningEffort"],
+    [{ pinnedReasoningEffort: null }, "pinnedReasoningEffort"],
+    [{ modelPinnedReasoningEfforts: ["high"] }, "modelPinnedReasoningEfforts"],
+    [{ modelPinnedReasoningEfforts: { "model-a": "future" } }, "modelPinnedReasoningEfforts"],
+    [{ modelPinnedReasoningEfforts: { " ": "high" } }, "modelPinnedReasoningEfforts"],
+    [{ modelPinnedReasoningEfforts: { "model-a": "high", "model-a ": "low" } }, "modelPinnedReasoningEfforts"],
+    [{ modelPinnedReasoningEfforts: { constructor: "high" } }, "modelPinnedReasoningEfforts"],
+  ] as [object, string | null][])("keeps effort pins that were added after the update only if the previous version reads them (%j)", (pins, refused) => {
+    seed();
+    const snapshot = createStateSnapshot({ home, roots: roots(), readerContract: contract, attemptId: "attempt-0005r" });
+    write(join(home, "config.json"), { providers: { mine: { adapter: "openai", baseUrl: "https://old.example", ...pins } } });
+    write(join(home, "state-manifest.json"), manifestWith({ config: { format: 3, minReader: 3, kind: "authoritative", rollback: "keep" } }));
+    const result = restoreNpmState({ snapshot, home, roots: roots() });
+    if (refused) expect(result).toMatchObject({ ok: false, error: "a current provider: " + refused + " has an invalid value" });
+    else {
+      expect(result).toMatchObject({ ok: true });
+      expect(JSON.parse(readFileSync(join(home, "config.json"), "utf8")).providers.mine).toMatchObject(pins);
+    }
+  });
+
+  test.skipIf(process.platform === "win32")("an attempt whose folder cannot be made durable leaves no empty folder behind", () => {
+    seed();
+    const preload = join(root, "sync-fails.cjs");
+    writeFileSync(preload, "const fs = require('node:fs'), open = fs.openSync, sync = fs.fsyncSync, paths = new Map();"
+      + "fs.openSync = (path, ...rest) => { const fd = open(path, ...rest); paths.set(fd, String(path)); return fd; };"
+      + "fs.fsyncSync = fd => { if (/update-attempt-\\d+$/.test(paths.get(fd))) throw Object.assign(new Error('sync failed'), { code: 'EIO' }); return sync(fd); };"
+      + "require('node:module').syncBuiltinESMExports();");
+    const script = "import { createStateSnapshot } from " + JSON.stringify(repoPath("src/update/state-snapshot.mjs")) + ";"
+      + "for (let i = 1; i <= 3; i++) try { createStateSnapshot({ home: " + JSON.stringify(home) + ", attemptId: 'attempt-000' + i }); process.exit(3); } catch (error) { if (error.code !== 'EIO') throw error; }";
+    const run = spawnSync("node", ["--require", preload, "--input-type=module", "-e", script], { encoding: "utf8" });
+    expect(run.status, run.stderr).toBe(0);
+    expect(readdirSync(join(home, "backups"))).toEqual([]);
   });
 
   test("fails closed when current routing sections reference a deleted provider", () => {

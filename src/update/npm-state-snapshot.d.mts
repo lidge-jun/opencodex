@@ -13,9 +13,11 @@ export declare function interruptedRestoreRefusal(args: readonly string[], home:
 export declare function startAuthorizer(authorizeMutation: import("./mutation-guard.mjs").UpdateMutationAuthorizer, home: () => string): import("./mutation-guard.mjs").UpdateMutationAuthorizer;
 export { markStateSnapshotSwapped } from "./state-snapshot.mjs";
 export declare function retireNpmStateSnapshot(snapshot?: Snapshot | null): void;
-export declare function npmRollbackFailure(rollback: Rollback): {
+export declare function npmRollbackFailure(rollback: Rollback, snapshotDir?: string): {
   childOutcome?: { phase: string; rollbackPerformed: boolean; stateRestoreFailed?: boolean };
   reason?: string;
+  /** Offline steps to print after a failed state restore. */
+  advice?: string[];
   restart: boolean;
 };
 export declare function retireNpmStateSnapshotIfHealthy(snapshot: Snapshot | null | undefined, outcome: {

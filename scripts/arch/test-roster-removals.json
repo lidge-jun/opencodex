@@ -1,6 +1,12 @@
 {
   "removals": [
     {
+      "name": "%s driver retains verified install when its post-install identity probe throws",
+      "count": 2,
+      "reason": "renamed: the same table now also covers a failed state restore, with the outcome in the name",
+      "replacedBy": "%s driver %s when its post-install identity probe throws"
+    },
+    {
       "name": "U-06 transactional snapshot hook > keeps N's rejected package when state restore fails",
       "reason": "the rollback now restores the state before it moves a package, so a failed restore leaves both packages in place",
       "replacedBy": "U-06 transactional snapshot hook > a state restore that %s leaves both packages where they are"
