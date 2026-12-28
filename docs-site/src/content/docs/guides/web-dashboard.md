@@ -102,6 +102,9 @@ you trust, list the exact origins:
   `192.168.0.0/16`) and the port you type in the browser. Host names, public addresses, wildcards
   and paths are refused.
 - The setting is honored only on a non-loopback bind of a standalone instance. A Hub ignores it.
+- Keep the address reserved for this machine. If another service gets the same address and port, a
+  browser that opens it sends the device cookie there and lets that page read the stored proof.
+  Revoke the devices, as described next, before you give the address up.
 - Removing an origin and restarting blocks its remembered devices, but does not delete them: listing
   the origin again within the 30 days lets them back in. To revoke every remembered device for good,
   stop OpenCodex, delete `dashboard-sessions.json` in the OpenCodex home, and start it again. Do this
