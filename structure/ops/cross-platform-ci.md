@@ -236,7 +236,7 @@ or contradicts itself, and for a nonzero exit code. It sets `CI=true`, with whic
 The script finds a suite in that folder by its source text. The file has to contain one of the words `unshare`,
 `namespaceGate`, `namespaceCommand`, `namespaceUnavailableReason`, `requireNamespace` or `isInNamespace` (`NAMESPACE_USE` in the
 script). Such a suite needs no edit there. One that reaches a namespace only through another module or program is not found, so
-check that a new suite appears in the job summary. The script requires the home swap, runner and simulator suites.
+check that a new suite appears in the job summary. The script requires the home swap, runner, simulator, ACP and link suites.
 The discovery test also checks for `tests/e2e-style/parity-pool-d12.test.ts`, which runs nine real-process
 cases and three controls. The test simulating a denied namespace lives in `tests/ci-workflows/parity-pool-netns.test.ts`.
 A suite that starts a child `bun test` writes the child's report to `OCX_NETNS_REPORT_DIR`, where its cases are
@@ -278,6 +278,14 @@ oracle paths, so that a pull request which fixes the engine can remove its lines
 `check-oracle-protection.ts` compares the list at both commits and rejects an engine change that adds or changes a line
 or a group. The trusted PR gate sees only file names, so it rejects any edit of the list next to an engine change. Two TypeScript runs may not differ at all.
 A change under `src/` can make lines stale or add new ones, so start the workflow by hand from `dev` after a batch of such changes.
+
+Three more groups of cases start real child processes below one proxy and are run as Bun tests instead:
+`cases/pool/` (Antigravity account pool), `cases/acp/` (Grok, Vibe, Codex app-server, Claude Code and Muse) and `cases/link/`
+(a Home and the compiled `ocx-child`, against the rows of `tests/fixtures/link/ocx-child-conformance.json`). The last two
+skip where no network namespace is available, unless `OCX_REQUIRE_NETNS=1` is set. Then
+they fail. `tests/e2e-style/parity-link-child.test.ts` builds `ocx-child`
+with Cargo first and never uses an older binary. A missing Cargo counts like a missing namespace. The harness's supervisor collects ended orphans while the main process runs
+(`tests/e2e-style/parity-harness-orphans.test.ts`), so an engine that waits for a process group sees it end.
 
 The npm package contains the source of `ocx-child` and the remote-workspace helper. The `packaged rust
 sources` job of the same workflow runs `tests/ci-workflows/package-native-sources.test.ts` for any change under

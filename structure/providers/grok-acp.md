@@ -75,7 +75,10 @@ tool calls, their endpoint and the account switch rules are described in [parked
   with parked/live session reuse, capture-only client-tool interception hooks, `session/cancel`
   on abort, and isolated `--leader-socket` launches for named profiles. Launches pass
   `--permission-mode default` before `agent --no-leader stdio` so capture-only permission
-  interception stays active even on profiles with custom approval defaults.
+  interception stays active even on profiles with custom approval defaults. On POSIX the
+  CLI's process group is ended when its exit is reported and gets no signal after that. A turn waits
+  one more second for `close`, which a helper outside of the group can hold up, and then ends
+  (`tests/adapters/cli-exit-descendants.test.ts`).
 
 ## xAI Grok (Legacy OAuth) (`src/providers/grok-legacy-oauth.ts`)
 

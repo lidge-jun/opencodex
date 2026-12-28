@@ -242,7 +242,7 @@ type ManagedChild = {
   kill(signal: NodeJS.Signals): unknown;
 };
 
-function exited(child: ManagedChild): boolean {
+function exited(child: Pick<ManagedChild, "exitCode" | "signalCode">): boolean {
   return child.exitCode != null || child.signalCode != null;
 }
 
@@ -336,21 +336,29 @@ export function createOwnedProcessShutdownRegistry(
   };
 }
 
-type TrackedChild = { pid?: number; once(event: "exit", listener: () => void): unknown };
+type TrackedChild = Pick<ManagedChild, "pid" | "exitCode" | "signalCode"> & { once(event: "exit", listener: () => void): unknown };
 
 /** Install one last-resort exit hook per adapter, and discard the PID as soon as its leader exits. */
-export function createChildShutdownHooks() {
-  const registry = createOwnedProcessShutdownRegistry();
+export function createChildShutdownHooks(kill: (pid: number) => void = killOwnedProcessTreeSync) {
+  const children = new Set<TrackedChild>();
+  const killAll = () => {
+    for (const child of children) {
+      // Another "exit" listener can end this process before the child is released. Its PID is free by then.
+      if (!child.pid || exited(child)) continue;
+      try { kill(child.pid); } catch { /* best effort at process exit */ }
+    }
+  };
   let installed = false;
   return {
-    killAll: registry.killAll,
+    killAll,
     track(child: TrackedChild, override?: Pick<OwnedProcessShutdownRegistry, "track">): () => void {
       if (!child.pid || child.pid < 1) return () => {};
       if (!override && !installed) {
         installed = true;
-        process.once("exit", registry.killAll);
+        process.once("exit", killAll);
       }
-      const release = (override ?? registry).track(child.pid);
+      if (!override) children.add(child);
+      const release = override ? override.track(child.pid) : () => { children.delete(child); };
       child.once("exit", release);
       return release;
     },
