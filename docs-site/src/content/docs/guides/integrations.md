@@ -499,6 +499,19 @@ a damaged record, or an edit to one of the files after the interruption, stops t
 A damaged record, or one whose directory is missing, also stops every other change to Cline. The message names the record. Delete it
 only when the two files are in order or the directory is gone for good.
 
+### Before you go back to an older opencodex version
+
+An older version cannot read what a newer one left behind. Do this with the newer version first:
+
+1. Run `ocx start` or **Retry** until no client shows as recovering. Version 2.100.38 and older ignore the records of interrupted
+   changes, and their `ocx uninstall` would delete them.
+2. Turn off every client the older version does not have, such as Gemini CLI. Their `ocx uninstall` refuses while such a
+   client is still connected.
+
+The history keeps the entries of those clients. Version 2.100.38 and older cannot finish an interrupted Cline change beside such an
+entry. If that happens, start the newer version again to settle it. Versions that include Gemini CLI report a record of a client they
+do not know at every start, and their `ocx uninstall` stops instead of deleting it.
+
 ## Hermes session affinity
 
 The generated `providers.opencodex` block includes `session_affinity_header: session-id` for all
@@ -1037,8 +1050,9 @@ other sign-in modes. A `GEMINI_API_KEY` you already have there stays and is neve
 
 If you change one of the three settings while connected, turning the switch off removes the others and leaves yours.
 
-If opencodex stopped between the two files and you edited `~/.gemini/.env` before the next start, **Retry** can name lines it cannot
-attribute. Delete the lines it names, keep everything else, and retry.
+If opencodex stopped between the two files and you edited `~/.gemini/.env` before the next start, **Retry** can name lines
+that hold what opencodex was writing. If you still need one of those values, save it first. Delete the lines it names, keep everything
+else, retry, and then put your own value back.
 
 ## omo (Codex / LazyCodex) role models
 

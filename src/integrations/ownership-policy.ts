@@ -68,7 +68,7 @@ export function fragmentFingerprintsOf({ clientId, fragments }: ManagedContribut
 }
 
 /** The record for the paths that pass, as if only they had been written. Null when none does. */
-export function narrowRecord(
+function narrowRecord(
   record: OwnershipRecord,
   document: unknown,
   keeps: (fragment: ManagedFragment, index: number) => boolean,
@@ -87,11 +87,16 @@ export function narrowRecord(
   };
 }
 
-/** What is left of a record whose settings can be told apart, once the ones the user changed are theirs. */
-export function ownedRemainder(record: OwnershipRecord, document: unknown): OwnershipRecord | null {
+/** What is left of a record whose settings can be told apart, once the ones the user changed, and any in "released", are theirs. */
+export function ownedRemainder(
+  record: OwnershipRecord,
+  document: unknown,
+  released: readonly (readonly string[])[] = [],
+): OwnershipRecord | null {
   const { clientId, fragmentFingerprints } = record;
-  return narrowRecord(record, document, (fragment, index) =>
-    fragmentFingerprints === undefined || fragmentFingerprints[index] === fragmentFingerprint(clientId, fragment));
+  const theirs = new Set(released.map(path => path.join("\u0000")));
+  return narrowRecord(record, document, (fragment, index) => !theirs.has(fragment.path.join("\u0000"))
+    && (fragmentFingerprints === undefined || fragmentFingerprints[index] === fragmentFingerprint(clientId, fragment)));
 }
 
 function removeDroidNormalizationFields(row: Record<string, unknown>): boolean {

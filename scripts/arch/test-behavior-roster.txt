@@ -27009,6 +27009,7 @@
 # a history file that ends in a torn row
 1	a finished change whose pending file stayed does not take back what followed it
 1	a row an earlier version glued to a torn one stays uncertain
+1	a row of a client this version does not know hides no commit of the others
 1	a row of a newer version stays in history, and retention keeps its backup
 1	a stored backup without its path is no row
 1	a torn row proves its own operation was not committed
@@ -27437,6 +27438,11 @@
 1	a runtime record still naming the pre-restart process is not the restarted proxy
 # a restore never launders a foreign edit into owned content
 1	undoing a confirmed drift-restore leaves the user's edit protected
+# a restore of files that nothing of ours describes
+1	a restore that reached one file only is taken back, not recorded as done
+1	recovery never claims a value the user had changed before the interrupted restore
+1	settings that are not JSON come back, and a crash after both files is settled
+1	with an edit nobody can attribute both files stay, and the backup can be reached
 # a rolling window's natural creep is not a reset
 1	a baseline written before observedAt existed fails OPEN
 1	a deadline that jumps a whole window is still a surprise reset
@@ -37947,6 +37953,7 @@
 1	the registry is the only source of the numbers under test
 1	the structure ops record carries the same split
 # dotenv source
+1	a long run of empty lines is read in one pass
 1	changes single lines and leaves the rest of the text
 11	reads %j as dotenv does
 # dotted namespace restoration uses the declaration collision boundary
@@ -40165,8 +40172,11 @@
 1	follows GEMINI_CLI_HOME and refuses a relative one
 1	needs loopback and never writes a real key
 1	reads JSON with comments, and refuses settings that are not JSON
+# gemini-cli and a byte order mark in front of our lines
+1	refresh and disconnect leave it
 # gemini-cli files beside the two
 4	%s refuses the connection, and disconnect still works
+1	a mode the user enforces does not hide another one the system file selects
 1	a selected mode in the system defaults is below the person's and does not count
 1	names the system files as Gemini CLI finds them
 1	never hides variables in ~/.env
@@ -40174,7 +40184,10 @@
 1	a value the person deleted does not block disconnect
 1	disconnect leaves a changed value and takes the others out
 1	with every value changed, disconnect gives up the ownership and writes neither file
+# gemini-cli settings the person deletes while connected
+1	with none of the three left, disconnect gives up the ownership and an uninstall can finish
 # gemini-cli writes that fail between the two files
+1	a file the change leaves alone still has to be the one it knows
 1	an edit made in between is never lost, and the state says that something is left
 1	the first file is put back
 # generated model metadata stays in sync with its source
@@ -42692,7 +42705,8 @@
 1	a journalled force revoke whose first intent cannot be written leaves the tunnel running
 1	a purge receipt that cannot be written stops the revoke before the key, unknown, with no tunnel restart toward the purged Child
 # json source patching
-12	adds and removes a member in %s without a trace
+18	adds and removes a member in %s without a trace
+1	empty lines somebody added around our only member stay
 1	gives up on what it cannot tell apart
 1	keeps a container we made when somebody left a comment in it
 1	random documents keep their meaning and every comment
@@ -64743,6 +64757,7 @@
 1	a block the crash left without ownership is removed too
 1	a client directory that disappears while its change is being settled stops the uninstall too
 1	a client directory that is away stops the uninstall, because the block comes back with it
+1	a pending change of a client this version does not know stops the uninstall and is reported at a start
 1	an interrupted change that cannot be settled keeps the recovery state
 # uninstall after a full fill
 1	builds, manifest, markers, a stale lock and leftover temps all go, and uninstall ends removed

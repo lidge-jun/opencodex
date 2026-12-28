@@ -270,6 +270,8 @@ propres valeurs par défaut à ces lignes.
 | `droid` | `~/.factory/settings.json` (`%USERPROFILE%\.factory\settings.json` on Windows) | `factory-settings.json` | boucle locale uniquement ; aucune variable d’environnement |
 | `gemini-cli` | deux lignes pour `~/.gemini/.env` (`GEMINI_CLI_HOME` change l’emplacement) ; nécessite aussi `security.auth.selectedType: gemini-api-key` dans `settings.json` | `gemini-cli.env` | aucune — valeur fictive de boucle locale |
 
+L'export Gemini CLI ne contient pas de liste de modèles et indique 0 modèle. Choisissez le modèle au lancement avec `gemini -m <provider>/<model>`. Si `~/.gemini/.env` contient déjà une `GEMINI_API_KEY`, gardez-la et ajoutez seulement l'autre ligne. Si ce fichier n'existe pas et que `~/.env` contient des variables, copiez dans le nouveau fichier celles dont Gemini CLI a besoin, car il ne lit que le premier trouvé. Voir la [section Gemini CLI en anglais](/guides/integrations/#gemini-cli).
+
 Ces chemins sont les valeurs par défaut. Un `dataBaseDir` absolu dans `~/.zcode/v2/setting.json`, toujours dans le dossier personnel par défaut, déplace le stockage vers `<dataBaseDir>/.zcode/v2/provider_config.json`. `ZCODE_DATA_DIR` désigne directement la racine `.zcode` et prime sur ce réglage ; `ZCODE_PERSONAL_PROVIDER_CONFIG_FILE` prime pour le fichier des fournisseurs. Un réglage illisible, mal formé ou relatif bloque les nouvelles applications et actualisations. Les droits de propriété et les données de restauration existants sont conservés. Voir les [règles de chemin et de restauration en anglais](https://opencodex.me/guides/integrations/#zcode-314-and-later).
 
 L'exportation Raycast est un document `providers.yaml` autonome contenant un seul élément `id: opencodex`

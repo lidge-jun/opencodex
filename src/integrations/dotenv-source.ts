@@ -3,9 +3,12 @@
  *
  * The grammar is the one of its reader: Gemini CLI parses its file with `dotenv` (BSD-2-Clause, Scott Motte), whose
  * expression this repeats. A line it does not read as a variable means nothing to it, and is left alone here.
+ *
+ * One difference: white space before a name is only looked for on its own line. The result is the same, because a later line
+ * begins a match of its own, and a long run of empty lines is not read again from each of them.
  */
 
-const ENTRY = /^\s*(?:export\s+)?([\w.-]+)(?:\s*=\s*?|:\s+?)(\s*'(?:\\'|[^'])*'|\s*"(?:\\"|[^"])*"|\s*`(?:\\`|[^`])*`|[^#\r\n]+)?\s*(?:#.*)?$/dgm;
+const ENTRY = /^[^\S\r\n\u2028\u2029]*(?:export\s+)?([\w.-]+)(?:\s*=\s*?|:\s+?)(\s*'(?:\\'|[^'])*'|\s*"(?:\\"|[^"])*"|\s*`(?:\\`|[^`])*`|[^#\r\n]+)?\s*(?:#.*)?$/dgm;
 
 interface DotenvEntry {
   key: string;
@@ -22,9 +25,10 @@ function entries(text: string): DotenvEntry[] {
     const [keyStart, keyEnd] = match.indices![1]!;
     const value = match.indices![2];
     const end = value ? value[0] + raw.trimEnd().length : keyEnd + text.slice(keyEnd).search(/[=:]/) + 1;
-    // The expression runs over empty lines before and after an entry. Those are not part of it.
+    // The indentation goes with the entry. A byte order mark belongs to the file.
     let start = keyStart;
-    while (start > 0 && !/[\n\r]/.test(text[start - 1]!)) start -= 1;
+    while (start > 0 && !/[\n\r\u2028\u2029]/.test(text[start - 1]!)) start -= 1;
+    if (text[start] === "\uFEFF") start += 1;
     return { key, value: valueOf(raw.replace(/\r\n?/g, "\n")), start, end };
   });
 }

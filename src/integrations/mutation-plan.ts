@@ -1067,11 +1067,11 @@ export function observeIntegration(
   let classified = classify(record, contribution);
   /*
    * A client whose entries are single settings can still be disconnected after the user changed one: that one is theirs,
-   * and only the others come out. With none left, the ownership is all there is to give up.
+   * and only the others come out. With none left, changed or deleted, the ownership is all there is to give up.
    */
   let owned = record;
   let retiresOwnership = false;
-  if (operation === "disable" && classified.state === "conflict" && record?.fragmentFingerprints) {
+  if (operation === "disable" && (classified.state === "conflict" || classified.state === "absent") && record?.fragmentFingerprints) {
     owned = ownedRemainder(record, parsed);
     retiresOwnership = owned === null;
     const paths = new Set(owned?.fragmentPaths.map(path => path.join("\u0000")));

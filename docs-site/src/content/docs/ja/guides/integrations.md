@@ -27,7 +27,7 @@ Windows で絶対パスが必要なオーバーライドには、ドライブ文
 | Kilo | `~/.config/kilo` 内で最初に存在する `kilo.jsonc`、`kilo.json`、`opencode.jsonc`、`opencode.json`、`config.json`（`XDG_CONFIG_HOME` でディレクトリを変更可能。どれもなければ `kilo.jsonc` を作成） | JSONC | 新しいセッション | `OPENCODEX_KILO_API_KEY` |
 | Command Code | `~/.commandcode/providers.json` (Windows の既定ホームを使用する場合: `HOME ?? USERPROFILE` が空文字列や空白のみではなく Windows の絶対パスの場合に限り使用し、それ以外は `homedir()`。別途指定されたホームは保持。その配下の `.commandcode\providers.json`) | JSON | Command Code の次回起動時 | なし — キー不要のループバック (`apiKey: false`)。デスクトップアプリは独自のサインインが必要で、opencodex は `auth.json` を書き込みません |
 | Factory Droid | `~/.factory/settings.json` (`%USERPROFILE%\.factory\settings.json` Windows の場合) | JSON | ファイル変更を即時反映 | キー不要のループバック |
-| Gemini CLI | `~/.gemini/.env` + `settings.json` (`GEMINI_CLI_HOME`) | dotenv + JSON | 次回の起動 | ループバック用プレースホルダー、または既存のキー |
+| [Gemini CLI](/guides/integrations/#gemini-cli) | `~/.gemini/.env` + `settings.json` (`GEMINI_CLI_HOME`) | dotenv + JSON | 次回の起動 | ループバック用プレースホルダー、または既存のキー |
 
 生成されるカタログには、各プロバイダーの選択で有効なモデルのみが含まれます。これはダウンロードと管理対象の統合の両方に適用され、Pi と Aside も対象です。管理画面のモデル一覧にはすべてのモデルが表示されるため、追加のモデルを有効にできます。
 
@@ -103,6 +103,8 @@ Windows x64 で npm またはソースから OpenCodex を実行している場�
 - クライアントごとにバックアップを 10 件保持します。それを超えると最古のスナップショットファイルが削除され、履歴行には **Backup expired** と表示されます。
 
 Disable は opencodex が自身のものとして記録した項目だけを削除します。書き込み後にファイルが変更された場合の動作は、管理対象項目が無傷かどうかとファイル形式によって異なります。厳密な JSON 設定（Pi など）では、管理対象ブロックの*隣*に MCP サーバーや独自プロバイダーを追加すると **Update needed** と表示されます。更新時はそれらの項目を維持しながらマージしますが、書式は正規化されることがあります。例外は JSON が正確に書き直せない値です。`1e999` のような非有限数、書き直しで丸められる数（非常に大きな整数やゼロに潰れるほど小さい数）、`-0`、同一オブジェクト内で重複するキー、1000 階層を超える入れ子はスイッチをロックし、値が黙って変更・欠落するのを防ぎます。**OpenCode、OpenClaw、OMP、DSH、Hermes、Kimi Code、Gemini CLI** は別の理由で隣接する編集の影響を受けません。各書き込み処理が管理対象プロバイダーの範囲だけをバイト単位で変更し、ファイルの残りを書き直さないためです。コメントを含められる残りの形式（gjc、MiniMax Code、Raycast。ソース保持のない一般的な YAML）、あるいは管理対象項目自体が編集された場合は、どの編集を残したいか推測せず、スイッチをロックして Disable を拒否します。
+
+Gemini CLI は例外です。接続中に 3 つの設定のいずれかを変更しても、スイッチをオフにできます。変更した設定は残り、opencodex のほかの項目だけが削除されます。`gemini -m <provider>/<model>` で起動してください。独自の `.env` があるプロジェクトや、Gemini CLI が信頼していないフォルダーでは、この接続は使われません。設定方法と制限は[英語版の Gemini CLI の説明](/guides/integrations/#gemini-cli)を参照してください。
 
 ロックされても操作不能ではありません。競合したクライアントには、概要カードとクライアントページの両方で、スイッチの横に **Replace** が表示されます。管理対象設定が置かれている内容を opencodex のブロックで置き換える操作で、先に確認を求めます。ダイアログにはファイル名、失われる内容、元に戻すためのスナップショットが示されます。スイッチ自体はロックされたままです。どの編集を維持するか判断できるのは利用者だけだからです。それ以外の制約は緩めません。解析できないファイルや、構造を安全に判断できないファイルは引き続き拒否されます。
 

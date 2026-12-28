@@ -39,13 +39,16 @@ export function createGeminiCliIO(base: IntegrationIO, configPath: string, env: 
       base.writeText(paths[name], text, expected);
     }
   };
-  /** Write the files that differ. When one fails, the one before it is put back, unless somebody changed it since. */
+  /**
+   * Write the files that differ, while the other one still holds the text this change knows. When a step fails, the file
+   * written before it is put back, unless somebody changed it since.
+   */
   const replaceFiles = (expected: GeminiCliFiles, next: GeminiCliFiles): void => {
     const written: FileName[] = [];
     try {
       for (const name of GEMINI_CLI_FILES) {
-        // A roll back can find a file that was never written.
-        if (expected[name] === next[name] || readFile(paths[name]) === next[name]) continue;
+        // Nothing to change, or a roll back of a file that was never written.
+        if (readFile(paths[name]) === next[name]) continue;
         replaceFile(name, expected[name], next[name]);
         written.push(name);
       }
@@ -92,32 +95,57 @@ export function createGeminiCliIO(base: IntegrationIO, configPath: string, env: 
     settlePartialWrite: ({ before, nextText, record, priorRecord }): SettledPartialWrite | null => {
       const old = decodeGeminiCliFiles(before);
       const wanted = decodeGeminiCliFiles(nextText);
-      // A change to one file leaves nothing in between.
-      if (old.env === wanted.env || old.settings === wanted.settings) return null;
+      const changed = GEMINI_CLI_FILES.filter(name => old[name] !== wanted[name]);
+      const current = readFiles();
+      const is = (state: GeminiCliFiles, name: FileName): boolean => current[name] === state[name];
+      // Nothing changed but the ownership, or both files hold one of the two texts. That needs no reading, and a restored
+      // text may be none that can be read.
+      if (changed.length === 0 || [old, wanted].some(state => GEMINI_CLI_FILES.every(name => is(state, name)))) return null;
+
       const managed = [record, priorRecord].flatMap(owner => owner?.fragmentPaths ?? []);
       const pathsIn = (name: FileName) => managed.filter(path => path[0] === name);
-      const current = readFiles();
-      if (parseConfig(encodeGeminiCliFiles(current), "dotenv+json") === PARSE_FAILED) throw new Error(`${paths.settings} is not valid JSON`);
-      const valuesIn = (files: GeminiCliFiles, name: FileName): unknown[] => {
+      /** Null for a file that cannot be read. */
+      const valuesIn = (files: GeminiCliFiles, name: FileName): unknown[] | null => {
         const document = parseConfig(encodeGeminiCliFiles({ env: null, settings: null, [name]: files[name] }), "dotenv+json");
-        return pathsIn(name).map(path => document === PARSE_FAILED ? PARSE_FAILED : readPath(document, path));
+        return document === PARSE_FAILED ? null : pathsIn(name).map(path => readPath(document, path));
       };
-      const holds = (state: GeminiCliFiles, name: FileName): boolean =>
-        current[name] === state[name] || Bun.deepEquals(valuesIn(current, name), valuesIn(state, name));
+      const sameValues = (left: GeminiCliFiles, right: GeminiCliFiles, name: FileName): boolean => {
+        const [one, other] = [valuesIn(left, name), valuesIn(right, name)];
+        return one !== null && other !== null && Bun.deepEquals(one, other);
+      };
+      /** Whether the managed values tell the two texts apart. Without a managed path in the file they never do. */
+      const valuesTell = (name: FileName): boolean => pathsIn(name).length > 0 && !sameValues(old, wanted, name);
+      const stateOf = (name: FileName): GeminiCliFiles | null => {
+        for (const state of [wanted, old]) if (is(state, name)) return state;
+        return valuesTell(name) ? [wanted, old].find(state => sameValues(current, state, name)) ?? null : null;
+      };
+      // A change to one file leaves nothing in between, and an edit to the other one says nothing about it.
+      if (changed.length === 1) {
+        const state = stateOf(changed[0]!);
+        return { landed: state && state === wanted, released: [] };
+      }
 
       // ".env" is written first, so a "settings.json" with our exact text proves that it was written too.
-      const written = current.settings === wanted.settings;
-      if (current.env !== old.env && current.env !== wanted.env && !written) {
-        const [now, ...ours] = [current, old, wanted].map(files => valuesIn(files, "env"));
-        const left = pathsIn("env").filter((_, index) => now![index] !== undefined && ours.some(values => values[index] === now![index]));
+      const written = is(wanted, "settings");
+      if (!is(old, "settings") && !written && pathsIn("settings").length > 0 && valuesIn(current, "settings") === null) {
+        throw new Error(`${paths.settings} is not valid JSON`);
+      }
+      if (!is(old, "env") && !is(wanted, "env") && !written) {
+        const [now, was, ours] = [current, old, wanted].map(files => valuesIn(files, "env")!);
+        // Only what the change brought. A value that was there before is the user's.
+        const left = pathsIn("env").filter((_, index) => now![index] !== undefined && now![index] === ours![index] && now![index] !== was![index]);
         if (left.length > 0) {
           const names = [...new Set(left.map(path => path[1]))].join(" and ");
           throw new Error(`${paths.env} was edited since and still holds ${names}. Take ${left.length > 1 ? "those lines" : "that line"} out of it and try again`);
         }
       }
-      const envHolds = holds(wanted, "env");
-      const landed = envHolds ? holds(wanted, "settings") : written;
-      if (!landed && current.env === wanted.env) {
+      const [env, settings] = [stateOf("env"), stateOf("settings")];
+      const landed = written ? true
+        : env === old ? false
+          : env === wanted && settings === wanted ? true
+            // Only the exact text can be put back.
+            : is(wanted, "env") && (settings === old || valuesTell("settings")) ? false : null;
+      if (landed === false && is(wanted, "env")) {
         replaceFile("env", wanted.env, old.env);
         current.env = old.env;
       }
@@ -125,7 +153,7 @@ export function createGeminiCliIO(base: IntegrationIO, configPath: string, env: 
       return {
         landed,
         // The sign-in mode is an ordinary word. In an edited file nothing tells who wrote it.
-        released: [...(holds(state, "env") ? [] : pathsIn("env")), ...(current.settings === state.settings ? [] : pathsIn("settings"))],
+        released: [...(is(state, "env") || sameValues(current, state, "env") ? [] : pathsIn("env")), ...(is(state, "settings") ? [] : pathsIn("settings"))],
       };
     },
   };
@@ -151,9 +179,11 @@ function applyRefusal(
     catch { return refuse(`${path} can set the sign-in mode of Gemini CLI and cannot be read, so nothing was changed`); }
   }
   const [overrides, defaults] = system;
-  const enforced = overrides?.enforcedType ?? signIn(files.settings).enforcedType ?? defaults?.enforcedType ?? overrides?.selectedType;
-  if (enforced !== undefined && enforced !== GEMINI_CLI_SIGN_IN_MODE) {
-    return refuse(`Gemini CLI is set to require the sign-in mode "${String(enforced)}", and it only uses OpenCodex with "${GEMINI_CLI_SIGN_IN_MODE}"`);
+  // Two settings of their own: a mode somebody enforces does not take back the one the organisation selects.
+  const enforced = overrides?.enforcedType ?? signIn(files.settings).enforcedType ?? defaults?.enforcedType;
+  const other = [enforced, overrides?.selectedType].find(mode => mode !== undefined && mode !== GEMINI_CLI_SIGN_IN_MODE);
+  if (other !== undefined) {
+    return refuse(`Gemini CLI is set to require the sign-in mode "${String(other)}", and it only uses OpenCodex with "${GEMINI_CLI_SIGN_IN_MODE}"`);
   }
   if (files.env === null) {
     // Gemini CLI reads the first of these two files it finds, and only that one.

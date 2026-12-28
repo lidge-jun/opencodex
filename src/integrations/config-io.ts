@@ -273,8 +273,8 @@ export interface IntegrationTransaction {
 }
 
 export interface SettledPartialWrite {
-  /** Whether the change counts as finished. */
-  landed: boolean;
+  /** Whether the change counts as finished. Null when nothing tells, as in the table for a single file. */
+  landed: boolean | null;
   /** Managed paths the record that is kept may not claim. */
   released: readonly (readonly string[])[];
 }

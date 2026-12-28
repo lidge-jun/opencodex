@@ -29,7 +29,7 @@ Windows'ta mutlak yol gerektiren geçersiz kılmalar bir sürücü harfi (`C:\Us
 | Kilo | `~/.config/kilo` altında ilk bulunan `kilo.jsonc`, `kilo.json`, `opencode.jsonc`, `opencode.json` veya `config.json` (`XDG_CONFIG_HOME` bu dizini taşır; hiçbiri yoksa `kilo.jsonc` oluşturulur) | JSONC | yeni oturumlarda | `OPENCODEX_KILO_API_KEY` |
 | Command Code | `~/.commandcode/providers.json` (Windows’ta varsayılan ana dizin kullanılırken: `HOME ?? USERPROFILE` değerini yalnızca boş veya sırf boşluklardan oluşmayan mutlak bir Windows yoluysa kullanır, aksi halde `homedir()` kullanılır; ayrıca verilen ana dizin korunur; sonuna `.commandcode\providers.json` eklenir) | JSON | Command Code'un sonraki başlatılmasında | yok — anahtarsız geri döngü (`apiKey: false`); masaüstü uygulaması kendi oturum açmasını gerektirir ve opencodex `auth.json` dosyasına hiçbir zaman yazmaz |
 | Factory Droid | `~/.factory/settings.json` (`%USERPROFILE%\.factory\settings.json` Windows'ta) | JSON | dosya değişince hemen | anahtarsız geri döngü |
-| Gemini CLI | `~/.gemini/.env` + `settings.json` (`GEMINI_CLI_HOME`) | dotenv + JSON | sonraki başlatmada | loopback yer tutucusu veya zaten var olan anahtar |
+| [Gemini CLI](/guides/integrations/#gemini-cli) | `~/.gemini/.env` + `settings.json` (`GEMINI_CLI_HOME`) | dotenv + JSON | sonraki başlatmada | loopback yer tutucusu veya zaten var olan anahtar |
 
 Desteklenen akıl yürütme düzeylerine sahip GJC modelleri, GJC'nin düzey seçimi sunabilmesi için `reasoning: true`, `thinking.levels` ve `compat.supportsReasoningEffort` alanlarını dışa aktarır. Yerel Codex modelleri, katalogda belirtilmese bile standart düzeylerini alır. Bilinen düzeyi olmayan modellerde bu alanlar bulunmaz. `none` düzey göndermez ve `ultra` gönderimde `max` düzeyine dönüşür; bu yüzden seçeneklerde yer almazlar. Model seçeneklerini güncellemek için entegrasyonu yenileyin.
 
@@ -180,6 +180,8 @@ zaman yeniden yazılmaz. Yorum taşıyabilen diğer biçimlerde (gjc,
 MiniMax Code, Raycast — bütün belge olarak yazılan YAML) veya
 kendi girdilerimiz düzenlenmişse, anahtar kilitlenir ve hangi düzenlemelerin
 size ait olduğunu tahmin etmek yerine devre dışı bırakmayı reddeder.
+
+Gemini CLI istisnadır. Bağlıyken üç ayardan birini değiştirseniz bile anahtarı kapatabilirsiniz: değiştirdiğiniz ayar kalır, yalnızca opencodex'in diğer girdileri kaldırılır. `gemini -m <provider>/<model>` ile başlatın. Kendi `.env` dosyası olan bir projede veya Gemini CLI'nin güvenmediği bir klasörde bu bağlantı kullanılmaz. Kurulum ve sınırlar için [İngilizce Gemini CLI bölümüne](/guides/integrations/#gemini-cli) bakın.
 
 Hermes istisnası: yönetilen bloğa yalnızca `session_affinity_header: session-id` eklenmişse **Apply** ile benimsenebilir; diğer yönetilen alan değişiklikleri çakışma olarak kalır. Uygulanana kadar arka plandaki model listesi güncellemeleri de bekletilir. Ayar provider içindeki tüm modeller için geçerlidir ve bu özelliği destekleyen bir Hermes sürümü gerektirir; önbellek isabet oranı garanti edilmez. [İngilizce yükseltme açıklamasına](/guides/integrations/#hermes-session-affinity) bakın.
 

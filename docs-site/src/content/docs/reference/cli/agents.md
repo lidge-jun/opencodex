@@ -1278,7 +1278,12 @@ client applies its own defaults for those).
 | `kilo` | first existing `kilo.jsonc`, `kilo.json`, `opencode.jsonc`, `opencode.json`, or `config.json` under `~/.config/kilo` (`XDG_CONFIG_HOME` relocates that directory); uses `kilo.jsonc` when none exists | `kilo.jsonc` | `OPENCODEX_KILO_API_KEY` |
 | `commandcode` | `~/.commandcode/providers.json` (on Windows with the default home: use `HOME ?? USERPROFILE` only if nonblank and Windows-absolute, otherwise `homedir()`; a separately supplied home is preserved; append `.commandcode\providers.json`) | `providers.json` | loopback only; `apiKey: false`; no environment variable; never writes `~/.commandcode/auth.json` — the desktop app requires its own sign-in |
 | `droid` | `~/.factory/settings.json` (`%USERPROFILE%\.factory\settings.json` on Windows) | `factory-settings.json` | loopback only; no environment variable |
-| `gemini-cli` | two lines to add to `~/.gemini/.env` (`GEMINI_CLI_HOME` moves it); also needs `security.auth.selectedType: gemini-api-key` in `settings.json` | `gemini-cli.env` | none — loopback placeholder |
+| `gemini-cli` | two lines to add to `~/.gemini/.env` (`GEMINI_CLI_HOME` moves it); also needs `security.auth.selectedType: gemini-api-key` in `settings.json`. See the note below | `gemini-cli.env` | none — loopback placeholder |
+
+The Gemini CLI export has no model list and reports 0 models. Choose the model when you start it, with
+`gemini -m <provider>/<model>`. If `~/.gemini/.env` already has a `GEMINI_API_KEY`, keep yours and add only the other line. If that
+file does not exist and `~/.env` holds variables, copy the ones Gemini CLI needs into the new file, because it reads only the first
+one it finds. See [Gemini CLI](/guides/integrations/#gemini-cli).
 
 The managed DSH export requires DSH 0.1.0-rc.6 or newer and owns only
 `llm-pi-ai.providers.opencodex`. DSH hot reloads that provider; the user's default model and

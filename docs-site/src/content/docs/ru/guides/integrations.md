@@ -29,7 +29,7 @@ description: Подключайте opencodex к OpenCode, Pi, OMP, Hermes, Open
 | Kilo | первый существующий файл среди `kilo.jsonc`, `kilo.json`, `opencode.jsonc`, `opencode.json` и `config.json` в `~/.config/kilo` (`XDG_CONFIG_HOME` переносит каталог; если файлов нет, создаётся `kilo.jsonc`) | JSONC | в новых сессиях | `OPENCODEX_KILO_API_KEY` |
 | Command Code | `~/.commandcode/providers.json` (в Windows при использовании домашнего каталога по умолчанию: использовать `HOME ?? USERPROFILE`, только если значение не пустое, не состоит из пробелов и является абсолютным путём Windows, иначе `homedir()`; отдельно переданный домашний каталог сохраняется; добавить `.commandcode\providers.json`) | JSON | при следующем запуске Command Code | нет — loopback без ключа (`apiKey: false`); настольному приложению нужен собственный вход, а opencodex никогда не записывает `auth.json` |
 | Factory Droid | `~/.factory/settings.json` (`%USERPROFILE%\.factory\settings.json` в Windows) | JSON | сразу при изменении файла | loopback без ключа |
-| Gemini CLI | `~/.gemini/.env` + `settings.json` (`GEMINI_CLI_HOME`) | dotenv + JSON | при следующем запуске | заполнитель для loopback или уже имеющийся ключ |
+| [Gemini CLI](/guides/integrations/#gemini-cli) | `~/.gemini/.env` + `settings.json` (`GEMINI_CLI_HOME`) | dotenv + JSON | при следующем запуске | заполнитель для loopback или уже имеющийся ключ |
 
 Создаваемые каталоги включают только модели, включённые в настройках каждого
 провайдера. Это относится и к скачиваемым файлам, и к управляемым интеграциям,
@@ -260,6 +260,8 @@ opencodex применяет настройку, остановка возвра
 форматов с комментариями (gjc, MiniMax Code, Raycast —
 обычный YAML без сохранения исходника), а также при изменении наших собственных записей, переключатель
 блокируется и отключение отказывается угадывать, какие правки ваши.
+
+Gemini CLI — исключение. Если за время подключения вы изменили одну из трёх настроек, переключатель всё равно можно выключить: ваша настройка останется, а остальные записи opencodex будут удалены. Запускайте его командой `gemini -m <provider>/<model>`. В проекте с собственным `.env` и в папке, которой Gemini CLI не доверяет, это подключение не используется. Настройка и ограничения описаны в [английском разделе о Gemini CLI](/guides/integrations/#gemini-cli).
 
 Такая блокировка не является тупиком. Рядом с переключателем конфликтующего
 клиента, на общей карточке и его странице, появляется **Replace**. Действие

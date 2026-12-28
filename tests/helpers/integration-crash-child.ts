@@ -37,6 +37,10 @@ export interface IntegrationCrashChildInput {
   step?: CrashStep;
   /** For "restore". */
   opId?: string;
+  /** For "restore" over a file that changed since. */
+  confirmDrift?: boolean;
+  /** What the client resolves its paths and settings from. Nothing of this machine by default. */
+  env?: Record<string, string>;
   /** For a client with two files: which of the files it writes the step is about. The first one when omitted. */
   file?: number;
   /** Behave like a version that knows nothing of pending files. */
@@ -114,7 +118,7 @@ if (import.meta.main) {
   const current = createIntegrationStateStore(input.storeRoot);
   const store = input.older ? olderVersion(current) : current;
   const write = {
-    clientId: input.clientId, models: [CRASH_MODEL], config: CRASH_CONFIG, port: CRASH_CONFIG.port!, env: {}, home: input.home,
+    clientId: input.clientId, models: [CRASH_MODEL], config: CRASH_CONFIG, port: CRASH_CONFIG.port!, env: input.env ?? {}, home: input.home,
     ...(input.step === undefined ? { store } : crashing(store, input.step, input.file)),
   };
   const outcome = await {
@@ -122,7 +126,7 @@ if (import.meta.main) {
     refresh: () => refreshIntegrationCoordinated(write),
     overwrite: () => overwriteIntegrationCoordinated(write),
     disable: () => disableIntegrationCoordinated(write),
-    restore: () => restoreIntegrationCoordinated({ ...write, opId: input.opId! }),
+    restore: () => restoreIntegrationCoordinated({ ...write, opId: input.opId!, ...(input.confirmDrift ? { confirmDrift: true } : {}) }),
   }[input.operation]();
   console.log(JSON.stringify(outcome));
 }

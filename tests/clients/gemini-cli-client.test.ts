@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { cleanupOwnedIntegrationsBeforeUninstall } from "../../src/cli/uninstall-integrations";
 import { buildClientConfigText, EXPORT_CLIENTS } from "../../src/clients/config-export";
 import { geminiCliSystemSettingsPaths } from "../../src/clients/config-export/gemini-cli";
 import type { IntegrationIO } from "../../src/integrations/config-io";
@@ -196,6 +197,24 @@ describe("gemini-cli settings the person changes while connected", () => {
   });
 });
 
+describe("gemini-cli settings the person deletes while connected", () => {
+  test("with none of the three left, disconnect gives up the ownership and an uninstall can finish", async () => {
+    write(".env", "MINE=1\n");
+    write("settings.json", '{"mine":1}');
+    const before = both();
+    await connect();
+    write(".env", before.env!);
+    write("settings.json", before.settings!);
+    expect(status()).toMatchObject({ state: "absent", unifiedState: "off" });
+    expect(previewIntegration(input(), { operation: "disable" })).toMatchObject({ canApply: true, willChange: true });
+    expect(await cleanupOwnedIntegrationsBeforeUninstall({
+      createStore: () => input().store, loadConfig: () => config, loadModels: async () => [], disable: disableIntegrationCoordinated,
+      env: environment(), home,
+    })).toEqual({ attempted: 1, changed: 1 });
+    expect({ files: both(), records: input().store.readRecordsStrict() }).toEqual({ files: before, records: {} });
+  });
+});
+
 describe("gemini-cli files beside the two", () => {
   const system = (name: string, document: unknown) => {
     mkdirSync(join(home, "system"), { recursive: true });
@@ -215,6 +234,18 @@ describe("gemini-cli files beside the two", () => {
     expect(await applyIntegrationCoordinated(moved)).toMatchObject({ ok: false, reason: "unsafe" });
     expect(both()).toEqual({ env: LINES, settings: API_KEY_MODE });
     expect((await disableIntegrationCoordinated(input())).ok).toBe(true);
+  });
+
+  test("a mode the user enforces does not hide another one the system file selects", async () => {
+    const enforced = '{"security":{"auth":{"enforcedType":"gemini-api-key"}}}';
+    write("settings.json", enforced);
+    system("settings.json", { security: { auth: { selectedType: "oauth-personal" } } });
+    const refused = await applyIntegrationCoordinated(input());
+    expect(refused).toMatchObject({ ok: false, reason: "unsafe" });
+    expect(refused.message).toContain("oauth-personal");
+    expect(both()).toEqual({ env: null, settings: enforced });
+    system("settings.json", { security: { auth: { selectedType: "gemini-api-key" } } });
+    expect((await applyIntegrationCoordinated(input())).ok).toBe(true);
   });
 
   test("a selected mode in the system defaults is below the person's and does not count", async () => {
@@ -260,6 +291,24 @@ describe("gemini-cli writes that fail between the two files", () => {
     expect(status().unifiedState).toBe("off");
   });
 
+  test("a file the change leaves alone still has to be the one it knows", async () => {
+    await connect();
+    const base = input().store.io();
+    const settings = '{"security":{"auth":{"selectedType":"oauth-personal"}}}';
+    // The refresh only moves the endpoint. The person signs in with Google meanwhile.
+    const failed = await applyIntegrationCoordinated(input({ port: 10999, io: { ...base, writeText: (path, text, expected) => {
+      base.writeText(path, text, expected);
+      if (path.endsWith(".env") && text.includes("10999")) write("settings.json", settings);
+    } } }));
+    expect(failed).toMatchObject({ ok: false, reason: "write_failed" });
+    // The endpoint is back. The next change finds that nothing of this one is left.
+    expect(both()).toEqual({ env: LINES, settings });
+    expect(status().unifiedState).toBe("recovering");
+    expect((await disableIntegrationCoordinated(input())).ok).toBe(true);
+    expect(both()).toEqual({ env: null, settings });
+    expect(input().store.listOperations("gemini-cli").map(({ kind }) => kind)).toEqual(["disable", "apply"]);
+  });
+
   test("an edit made in between is never lost, and the state says that something is left", async () => {
     write(".env", "MINE=1\n");
     const failed = await applyIntegrationCoordinated(failing(() => write(".env", `MINE=2\n${LINES}`)));
@@ -269,7 +318,26 @@ describe("gemini-cli writes that fail between the two files", () => {
   });
 });
 
+describe("gemini-cli and a byte order mark in front of our lines", () => {
+  test("refresh and disconnect leave it", async () => {
+    await connect();
+    write(".env", `\uFEFF${LINES}# mine\r\n`);
+    expect((await applyIntegrationCoordinated(input({ port: 10999 }))).ok).toBe(true);
+    expect(read(".env")).toBe(`\uFEFF${LINES.replace("10100", "10999")}# mine\r\n`);
+    expect((await disableIntegrationCoordinated(input({ port: 10999 }))).ok).toBe(true);
+    expect(read(".env")).toBe("\uFEFF# mine\r\n");
+  });
+});
+
 describe("dotenv source", () => {
+  test("a long run of empty lines is read in one pass", () => {
+    // Scanning the rest of the run again from every line would take minutes here.
+    for (const space of ["\n", "\r\n", " \n", "\u2028"]) {
+      expect(parseDotenv(space.repeat(400_000) + "# end\n")).toEqual({});
+      expect(parseDotenv(space.repeat(1_000) + "A='1\n\n2'\n")).toEqual({ A: "1\n\n2" });
+    }
+  });
+
   test.each([
     ["A=1", { A: "1" }], ["export A = 'x y' # c", { A: "x y" }], ['A="l1\\nl2"', { A: "l1\nl2" }], ['A="l1\nl2"\nB=2', { A: "l1\nl2", B: "2" }],
     ["A: yaml", { A: "yaml" }], ["A=\nB=", { A: "", B: "" }], ["A=1\nA=2", { A: "2" }], ["not a variable\n#A=1", {}], ["export = 1", { export: "1" }],

@@ -19,6 +19,12 @@ describe("json source patching", () => {
     ["an empty container of the person's", '{\n  "provider": {}\n}\n', true],
     ["a container that holds only a comment", '{\n  "provider": {\n    // keep\n  }\n}\n', true],
     ["one line with only a comment", "{ /* mine */ }", false],
+    ["an empty object with spaces", "{  }\n", false],
+    ["an empty object over two lines", "{\n}\n", false],
+    ["an empty object with empty lines", "{\n\n\t\n}\n", false],
+    ["an empty container with spaces", '{"provider":{  }}\n', true],
+    ["an empty container with empty lines", '{\n  "a": 1,\n  "provider": {\n\n  }\n}\n', true],
+    ["Windows line ends in an empty container", '{\r\n  "provider": {\r\n  }\r\n}\r\n', true],
     ["braces and slashes in strings", '{"a":"}//{","b":"/*"}', false],
   ])("adds and removes a member in %s without a trace", (_name, text, containerIsUsers) => {
     const added = add(text)!.text;
@@ -30,6 +36,10 @@ describe("json source patching", () => {
     const text = '{\n  "provider": {\n    "opencodex": { "old": 1 }, // ours\n    "mine": 1\n  }\n}\n';
     const { text: replaced } = patchJsonMembers(text, [PATH], [{ path: PATH, value: { now: 2 } }], () => true)!;
     expect(replaced).toBe('{\n  "provider": {\n    "opencodex": {\n      "now": 2\n    }, // ours\n    "mine": 1\n  }\n}\n');
+  });
+
+  test("empty lines somebody added around our only member stay", () => {
+    expect(remove('{\n  "provider": {\n\n    "opencodex": {}\n\n  }\n}\n', true)!.text).toBe('{\n  "provider": {\n\n  }\n}\n');
   });
 
   test("removes a member between others and leaves every comment", () => {

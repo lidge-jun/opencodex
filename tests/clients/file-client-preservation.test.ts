@@ -116,7 +116,7 @@ describe.each(Object.entries(FILES) as [IntegrationClientId, UserFile[]][])("%s"
   };
   const read = () => files.map(file => existsSync(pathOf(file)) ? readFileSync(pathOf(file), "utf8") : null);
   const input = (port = 10100) => ({
-    clientId, models: [model], config, port, env: {}, home, store: createIntegrationStateStore(join(home, "store", "integrations")),
+    clientId, models: [model], config, port, home, env: { GEMINI_CLI_SYSTEM_SETTINGS_PATH: join(home, "system", "settings.json") }, store: createIntegrationStateStore(join(home, "store", "integrations")),
   });
   const start = (eol = "\n") => {
     mkdirSync(spec.detectDir({}, home), { recursive: true });

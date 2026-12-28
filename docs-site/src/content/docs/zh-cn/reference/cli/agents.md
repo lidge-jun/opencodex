@@ -227,6 +227,8 @@ ocx export --client opencode --out ~/opencodex-opencode.json
 | `droid` | `~/.factory/settings.json` (`%USERPROFILE%\.factory\settings.json` on Windows) | `factory-settings.json` | 仅限回环；无需环境变量 |
 | `gemini-cli` | 添加到 `~/.gemini/.env` 的两行（`GEMINI_CLI_HOME` 可更改位置）；`settings.json` 中还需要 `security.auth.selectedType: gemini-api-key` | `gemini-cli.env` | 无 — 回环占位符 |
 
+Gemini CLI 的导出不含模型列表，模型数显示为 0。启动时用 `gemini -m <provider>/<model>` 选择模型。如果 `~/.gemini/.env` 中已有 `GEMINI_API_KEY`，请保留它，只添加另一行。如果该文件不存在，而 `~/.env` 中有变量，请把 Gemini CLI 需要的变量复制到新文件，因为它只读取最先找到的一个文件。参见[英文版 Gemini CLI 说明](/guides/integrations/#gemini-cli)。
+
 以上路径为默认值。在默认主目录的 `~/.zcode/v2/setting.json` 中设置绝对路径 `dataBaseDir` 后，存储路径变为 `<dataBaseDir>/.zcode/v2/provider_config.json`。`ZCODE_DATA_DIR` 直接指定 `.zcode` 根目录并优先于设置；`ZCODE_PERSONAL_PROVIDER_CONFIG_FILE` 优先指定提供商文件。设置格式错误、不可读或使用相对路径时，新应用和刷新会被拒绝。已有所有权和恢复记录保留。参见[路径与恢复规则的英文原文](https://opencodex.me/guides/integrations/#zcode-314-and-later)。
 
 Raycast 导出是一份独立的 `providers.yaml` 文档，在 `providers` 序列中只有一个 `id: opencodex` 元素：`name: OpenCodex`、代理的 `/v1` 基础 URL，以及每个已路由模型及其 `abilities`（`tools` 与 `system_message` 始终支持，`vision` 取自目录的输入模态，`reasoning_effort` 在模型有 effort 阶梯时设置，`temperature` 对推理模型关闭）。Custom Providers 是 Raycast Pro 功能，且 Raycast 会监视该文件，因此保存后的更改无需重启即可生效。格式见 [manual.raycast.com/ai/custom-providers](https://manual.raycast.com/ai/custom-providers)。不会写入任何 `api_keys` 条目，所以该导出仅限回环，非回环绑定会被拒绝。

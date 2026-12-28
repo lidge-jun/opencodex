@@ -299,6 +299,8 @@ için kendi varsayılanlarını uygular) gelir.
 | `droid` | `~/.factory/settings.json` (`%USERPROFILE%\.factory\settings.json` on Windows) | `factory-settings.json` | yalnızca loopback; ortam değişkeni gerekmez |
 | `gemini-cli` | `~/.gemini/.env` dosyasına eklenecek iki satır (`GEMINI_CLI_HOME` konumu değiştirir); `settings.json` içinde `security.auth.selectedType: gemini-api-key` de gerekir | `gemini-cli.env` | yok — loopback yer tutucusu |
 
+Gemini CLI dışa aktarımında model listesi yoktur ve model sayısı 0 görünür. Modeli başlatırken `gemini -m <provider>/<model>` ile seçin. `~/.gemini/.env` dosyasında zaten bir `GEMINI_API_KEY` varsa onu koruyun ve yalnızca diğer satırı ekleyin. Bu dosya yoksa ve `~/.env` içinde değişkenler varsa, Gemini CLI'nin ihtiyaç duyduklarını yeni dosyaya kopyalayın; çünkü yalnızca bulduğu ilk dosyayı okur. [İngilizce Gemini CLI bölümüne](/guides/integrations/#gemini-cli) bakın.
+
 Bu yollar varsayılandır. Varsayılan ev dizininde kalan `~/.zcode/v2/setting.json` içindeki mutlak `dataBaseDir`, depoyu `<dataBaseDir>/.zcode/v2/provider_config.json` konumuna taşır. `ZCODE_DATA_DIR` doğrudan `.zcode` kökünü belirtir ve ayardan önceliklidir; `ZCODE_PERSONAL_PROVIDER_CONFIG_FILE` sağlayıcı dosyası için önceliklidir. Okunamayan, bozuk veya göreli ayarlar yeni uygulamaları ve yenilemeleri engeller. Mevcut sahiplik ve geri alma kayıtları korunur. [İngilizce yol ve geri alma kurallarına](https://opencodex.me/guides/integrations/#zcode-314-and-later) bakın.
 
 Raycast dışa aktarımı, `providers` dizisinde tek bir `id: opencodex` öğesi içeren bağımsız

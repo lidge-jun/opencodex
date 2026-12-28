@@ -223,6 +223,8 @@ ocx export --client opencode --out ~/opencodex-opencode.json
 | `droid` | `~/.factory/settings.json` (`%USERPROFILE%\.factory\settings.json` on Windows) | `factory-settings.json` | ループバックのみ・環境変数不要 |
 | `gemini-cli` | `~/.gemini/.env` に追加する 2 行（`GEMINI_CLI_HOME` で移動）。`settings.json` に `security.auth.selectedType: gemini-api-key` も必要 | `gemini-cli.env` | なし — ループバック用プレースホルダー |
 
+Gemini CLI のエクスポートにはモデル一覧がなく、モデル数は 0 と表示されます。起動時に `gemini -m <provider>/<model>` でモデルを選びます。`~/.gemini/.env` にすでに `GEMINI_API_KEY` がある場合はそのまま残し、もう 1 行だけを追加してください。このファイルがなく `~/.env` に変数がある場合は、Gemini CLI に必要な変数を新しいファイルにコピーしてください。Gemini CLI は最初に見つけた 1 つだけを読み込みます。[英語版の Gemini CLI の説明](/guides/integrations/#gemini-cli)を参照してください。
+
 上記のパスは既定値です。既定のホームにある `~/.zcode/v2/setting.json` に絶対パスの `dataBaseDir` を指定すると、保存先は `<dataBaseDir>/.zcode/v2/provider_config.json` に移ります。`ZCODE_DATA_DIR` は `.zcode` ルートそのものを指定して設定値より優先され、`ZCODE_PERSONAL_PROVIDER_CONFIG_FILE` はプロバイダーファイルのパスで優先されます。不正な設定、読み取れない設定、相対パスでは新しい適用と更新を拒否します。既存の所有権と復元記録は保持されます。[パスと復元規則の原文](https://opencodex.me/guides/integrations/#zcode-314-and-later)を参照してください。
 
 Raycast のエクスポートは、`providers` シーケンスに `id: opencodex` 要素を 1 つだけ持つ独立した `providers.yaml` 文書です。内容は `name: OpenCodex`、プロキシの `/v1` ベース URL、および `abilities` 付きのルーティング済み全モデルです (`tools` と `system_message` は常にサポート、`vision` はカタログの入力モダリティから、`reasoning_effort` はモデルに effort ラダーがある場合、`temperature` は推論モデルではオフ)。Custom Providers は Raycast Pro の機能で、Raycast はこのファイルを監視しているため、保存した変更は再起動なしで反映されます。形式は [manual.raycast.com/ai/custom-providers](https://manual.raycast.com/ai/custom-providers) に記載されています。`api_keys` エントリは書き込まれないため、このエクスポートは loopback 専用で、loopback 以外のバインドは拒否されます。

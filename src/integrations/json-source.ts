@@ -167,6 +167,18 @@ function lineIndent(text: string, position: number): string {
   return text.slice(start, end);
 }
 
+/**
+ * What {@link putMember} added to an empty object, and nothing else. Into one without any white space it put the member on a
+ * line of its own, so one line break goes on each side. Into any other it put the member right behind the brace.
+ */
+function removeOnlyMember(text: string, container: JsonNode, member: JsonMember): string {
+  const before = text.slice(container.start + 1, member.keyStart);
+  let after = text.slice(member.comma === null ? member.value.end : member.comma + 1, container.end - 1);
+  if (before !== "") after = after.replace(/^[^\S\n\r\u2028\u2029]*(?:\r\n|[\n\r\u2028\u2029])?[^\S\n\r\u2028\u2029]*/, "");
+  return text.slice(0, container.start + 1)
+    + before.replace(/(?:\r\n|[\n\r\u2028\u2029])?[^\S\n\r\u2028\u2029]*$/, "") + after + text.slice(container.end - 1);
+}
+
 function removeMember(source: JsonSource, path: readonly string[]): string {
   const { text } = source;
   const container = objectAt(source, path.slice(0, -1));
@@ -174,9 +186,7 @@ function removeMember(source: JsonSource, path: readonly string[]): string {
   if (!container || !member) return text;
   // The managed values hold no comment of ours, so this one is a person's. Leaving it behind alone would say nothing.
   if (commentsIn(source, { start: member.keyStart, end: member.value.end })) throw new UnsupportedLayoutError();
-  if (container.members.length === 1 && !commentsIn(source, container)) {
-    return cut(text, [{ start: container.start + 1, end: container.end - 1 }]);
-  }
+  if (container.members.length === 1 && !commentsIn(source, container)) return removeOnlyMember(text, container, member);
   const index = container.members.indexOf(member);
   const previous = container.members[index - 1];
   const spans: Span[] = [];
@@ -262,8 +272,11 @@ function putMember(source: JsonSource, path: readonly string[], value: unknown):
       return text.slice(0, contentEnd) + lead + closes + text.slice(contentEnd);
     }
     const minified = root.members!.length > 0 && !NEWLINE.test(text.trim());
-    return text.slice(0, container.start + 1) + (minified ? `${name}:${compact(nested)}` : `${lead}${eol}${outer}`)
-      + text.slice(container.end - 1);
+    const inside = text.slice(container.start + 1, container.end - 1);
+    const member = minified ? `${name}:${compact(nested)}` : inside === "" ? `${lead}${eol}${outer}`
+      // White space somebody left in it stays as it is, behind the member (removeOnlyMember).
+      : `${name}: ${render(nested, outer, unit, eol)}`;
+    return text.slice(0, container.start + 1) + member + inside + text.slice(container.end - 1);
   }
   const space = isSpace(text[last.colon + 1]) ? " " : "";
   const indent = ownLineIndent(text, last.keyStart) ?? lineIndent(text, container.start) + unit;

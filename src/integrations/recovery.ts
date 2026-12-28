@@ -16,7 +16,7 @@ import { PARSE_FAILED, loadTarget, parseConfig, type IntegrationIO } from "./con
 import type { PendingOperation } from "./journal";
 import { AmbiguousSelectorError, InvalidSelectorError, readPath } from "./merge";
 import { semanticContribution, type OwnershipRecord } from "./ownership";
-import { narrowRecord } from "./ownership-policy";
+import { ownedRemainder } from "./ownership-policy";
 import type { TargetFormat } from "./serialize";
 import type { IntegrationStateStore } from "./store";
 
@@ -136,11 +136,10 @@ export function settlePendingOperation(recovery: PendingRecovery): boolean {
     // Any other record was written by an operation whose row did not reach history.
     if (stored === null || ownsNew || ownsOld) {
       // Ownership is only written after the client file, so finding it there answers what the file cannot.
-      const landed = partial?.landed ?? hasLanded(recovery, target.before) ?? (ownsNew && !ownsOld ? true : null);
+      const landed = partial ? partial.landed : hasLanded(recovery, target.before) ?? (ownsNew && !ownsOld ? true : null);
       let wanted = landed === null ? stored : landed ? record : priorRecord;
-      if (partial && wanted) {
-        const released = new Set(partial.released.map(path => path.join("\u0000")));
-        wanted = narrowRecord(wanted, parseConfig(target.before, recovery.format), ({ path }) => !released.has(path.join("\u0000")));
+      if (partial && partial.released.length > 0 && wanted) {
+        wanted = ownedRemainder(wanted, parseConfig(target.before, recovery.format), partial.released);
       }
       if (!sameRecord(stored, wanted)) {
         if (wanted) io.putRecord(wanted);

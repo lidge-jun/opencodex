@@ -259,6 +259,8 @@ ocx export --client opencode --out ~/opencodex-opencode.json
 | `droid` | `~/.factory/settings.json` (`%USERPROFILE%\.factory\settings.json` on Windows) | `factory-settings.json` | 루프백 전용, 환경 변수 불필요 |
 | `gemini-cli` | `~/.gemini/.env`에 추가할 두 줄(`GEMINI_CLI_HOME`으로 위치 변경). `settings.json`에 `security.auth.selectedType: gemini-api-key`도 필요 | `gemini-cli.env` | 없음 — 루프백 자리표시자 |
 
+Gemini CLI 내보내기에는 모델 목록이 없어 모델 수가 0으로 표시됩니다. 시작할 때 `gemini -m <provider>/<model>`로 모델을 고르세요. `~/.gemini/.env`에 이미 `GEMINI_API_KEY`가 있으면 그대로 두고 다른 한 줄만 추가하세요. 이 파일이 없고 `~/.env`에 변수가 있으면 Gemini CLI에 필요한 변수를 새 파일로 복사하세요. Gemini CLI는 먼저 찾은 파일 하나만 읽습니다. [영문 Gemini CLI 안내](/guides/integrations/#gemini-cli)를 참고하세요.
+
 위 경로는 기본값입니다. 기본 홈의 `~/.zcode/v2/setting.json`에 절대 경로 `dataBaseDir`를 지정하면 저장소는 `<dataBaseDir>/.zcode/v2/provider_config.json`으로 이동합니다. `ZCODE_DATA_DIR`는 `.zcode` 루트 자체를 지정하며 설정값보다 우선하고, `ZCODE_PERSONAL_PROVIDER_CONFIG_FILE`는 제공자 파일 경로에 우선합니다. 잘못되거나 읽을 수 없는 설정, 상대 경로는 새 적용과 갱신을 거부합니다. 기존 소유권과 복구 기록은 보존됩니다. [경로와 복구 규칙의 원문](https://opencodex.me/guides/integrations/#zcode-314-and-later)을 참고하세요.
 
 Raycast 내보내기는 `providers` 시퀀스에 `id: opencodex` 요소 하나만 담은 독립 `providers.yaml` 문서입니다. 내용은 `name: OpenCodex`, proxy의 `/v1` base URL, 그리고 `abilities`가 붙은 라우팅된 모든 모델입니다(`tools`와 `system_message`는 항상 지원, `vision`은 카탈로그의 입력 모달리티를 따름, `reasoning_effort`는 모델에 effort 사다리가 있을 때, `temperature`는 추론 모델에서 꺼짐). Custom Providers는 Raycast Pro 기능이며, Raycast가 이 파일을 감시하므로 저장한 변경은 재시작 없이 적용됩니다. 형식은 [manual.raycast.com/ai/custom-providers](https://manual.raycast.com/ai/custom-providers)에 문서화되어 있습니다. `api_keys` 항목은 쓰지 않으므로 이 내보내기는 loopback 전용이며, loopback이 아닌 bind는 거부됩니다.

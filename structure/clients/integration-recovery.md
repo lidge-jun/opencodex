@@ -118,19 +118,39 @@ still waits for the earlier one. Without a marker, a Cline path that cannot be u
 
 [Gemini CLI](gemini-cli.md) keeps the connection in `.env` and `settings.json`, written in this order. A change to both can stop between
 them. It uses the ordinary pending file, whose texts hold both files. While the ownership is still the one from before the change,
-`settlePartialWrite` in `src/integrations/gemini-cli-io.ts` answers first:
+`settlePartialWrite` in `src/integrations/gemini-cli-io.ts` answers. Two files that both hold the exact old or both the exact new text
+follow the table above, without being parsed. A change to only one of the files is judged by that file alone. Otherwise the first
+row that matches counts:
 
 | `.env` | `settings.json` | Result |
 | --- | --- | --- |
-| Is the new text, or holds the new managed values | The same | Finished |
 | Anything | Is the new text | Finished, because `.env` is written before it |
-| Is the new text | Anything else | Undone: `.env` gets its old text back |
-| Edited since, and still holds a value of the change | Not the new text | Refused, and the change stays pending. The message names the lines to take out |
-| Anything else | Anything else | Undone, both files stay |
+| Anything | Edited since, no valid JSON, and holds a managed path | Refused, and the change stays pending |
+| Edited since, and still holds a value the change brought | Anything else | Refused, and the change stays pending. The message names the lines to take out |
+| Is the old text, or was edited and holds the old managed values | Anything else | Undone, both files stay |
+| Is the new text, or was edited and holds the new managed values | The same | Finished |
+| Is the new text | Is the old text, or was edited and its managed values tell the two texts apart | Undone: `.env` gets its old text back |
+| Anything else | Anything else | Nothing tells. Both files and the ownership stay, and the row is added, so the backup can be reached by an undo |
+
+Managed values only answer for a file that has a managed path. A restore between two states without an owner has none, so only its exact
+texts count.
 
 The ownership that is kept claims no value nobody can attribute: none in `.env` when the values there are not the ones of the result,
-and no sign-in mode when `settings.json` was edited. That mode is an ordinary word a user writes too. A `settings.json` that is not valid
-JSON refuses. As for every client, a file that holds exactly the text or the values of the change counts as written by it.
+no sign-in mode when `settings.json` was edited, because that mode is an ordinary word a user writes too, and in both cases nothing the
+user had changed before. As for every client, a file that holds exactly the text or the values of the change counts as written by it.
+
+## Clients of a newer version
+
+A version reads only the pending files of the clients it knows. For any other client `listUnknownPendingOperations` in
+`src/integrations/journal.ts` names the file, in the root store and in the profile stores. A start reports it, and `ocx uninstall`
+refuses before it disconnects anything, because the file can be the only trace of a half-written change. Nothing settles or deletes it.
+The strict history reader the Cline recovery uses skips the rows of unknown clients. A damaged row of a known client still stops it.
+
+Version 2.100.38 and older have neither rule, and no pending files at all. Their uninstall refuses for the ownership record of an
+unknown client, but deletes a pending file without a word, and one history row of Gemini CLI stops their Cline recovery. So before such a
+downgrade every pending change has to be settled and Gemini CLI disconnected, both with the newer version. Disconnecting leaves rows in
+the history. A Cline change that is interrupted under the older version afterwards waits until a newer one runs again. The
+[public guide](../../docs-site/src/content/docs/guides/integrations.md) tells users the same.
 
 ## Retry
 

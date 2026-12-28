@@ -328,6 +328,27 @@ describe("a history file that ends in a torn row", () => {
     expect(store.hasOperationRow("11111111-1111-4111-8111-111111111111")).toBe(false);
   });
 
+  test("a row of a client this version does not know hides no commit of the others", async () => {
+    await applied();
+    const [entry] = store.listOperations("opencode");
+    const journal = join(store.root, "journal.jsonl");
+    const future = { ...entry!, opId: "future-op", clientId: "future-cli", priorRecord: { ...store.readRecordsStrict().opencode!, clientId: "future-cli" } };
+    writeFileSync(journal, `${JSON.stringify(future)}
+${readFileSync(journal, "utf8")}
+${JSON.stringify({ ...future, opId: "future-2", kind: "merge" })}
+`);
+    expect(store.findCommittedOperation(entry!.opId)).toEqual(entry!);
+    expect(store.findCommittedOperation("absent")).toBeNull();
+    expect(store.findCommittedOperation("future-op")).toMatchObject({ clientId: "future-cli" });
+    // A line that is no row of any version, or a damaged row of a known client, still proves nothing.
+    for (const damaged of [{ clientId: "future-cli" }, { ...entry!, resultFingerprint: "x" }]) {
+      writeFileSync(journal, `${JSON.stringify(damaged)}
+${JSON.stringify(entry)}
+`);
+      expect(() => store.findCommittedOperation(entry!.opId)).toThrow(/invalid recovery metadata/);
+    }
+  });
+
   test("a row an earlier version glued to a torn one stays uncertain", () => {
     mkdirSync(store.root, { recursive: true });
     writeFileSync(join(store.root, "journal.jsonl"), `${torn}{"opId":"glued","clientId":"opencode"}\n`);

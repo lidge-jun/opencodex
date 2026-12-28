@@ -248,7 +248,7 @@ afterEach(async () => {
 
 async function mountClient(
   active = true,
-  client: "hermes" | "dsh" | "kilo" | "droid" | "qoder" = "hermes",
+  client: "hermes" | "dsh" | "kilo" | "droid" | "qoder" | "gemini-cli" = "hermes",
 ): Promise<void> {
   const [{ createRoot }, { LanguageProvider }, { default: FileIntegrationPage }] = await Promise.all([
     import("react-dom/client"),
@@ -290,7 +290,7 @@ test("mounted Qoder retains Advisor installation guidance", async () => {
  * replays the first response and the new `stateResponse` has no effect. Rotating
  * the base is what makes a state sweep in a single test possible at all.
  */
-async function remountClient(client: "hermes" | "dsh" | "kilo" | "droid" = "hermes"): Promise<void> {
+async function remountClient(client: "hermes" | "dsh" | "kilo" | "droid" | "gemini-cli" = "hermes"): Promise<void> {
   if (root) {
     const current = root;
     await act(async () => { current.unmount(); });
