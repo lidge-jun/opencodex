@@ -5,6 +5,7 @@
 resolver = "3"
 members = [
   "crates/goat2-secret-redaction",
+  "crates/goat2-usage",
 ]
 
 [workspace.package]

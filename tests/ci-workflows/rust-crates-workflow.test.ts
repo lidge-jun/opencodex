@@ -35,7 +35,7 @@ const all = selectCrates(crates, null);
 const checked = all.filter(dir => !CHECKED_BY_CI_YML.includes(dir));
 const select = (...changed: string[]): string[] => selectCrates(crates, changed);
 
-const copies = ["agents/grok_xai_oauth.rs", "agents/grok_xai_oauth_tests.rs", "usage_grok.rs"]
+const copies = ["agents/grok_xai_oauth.rs", "agents/grok_xai_oauth_tests.rs"]
   .map(name => "native/ocx-acp/src/engine_acp/" + name);
 
 describe("Rust port policy", () => {
