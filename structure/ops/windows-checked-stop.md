@@ -34,6 +34,9 @@ The service API stays unavailable on Windows ARM64, other platforms and simulate
 without an injected API.
 `src/service/windows-process-evidence.ts` is the facade the operations use. Its process snapshot is
 one capped PowerShell snapshot that emits UTF-8 JSON and uses ISO UTC for `CreationDate`.
+It turns module auto-loading off and imports its two system modules by path
+(`src/lib/powershell-system-modules.ts`), because the search through all installed modules that a new
+user profile starts can use up the cap (`tests/windows/windows-helper-module-loading.test.ts`).
 It reads owner SIDs for command lines carrying this home's launcher or service script as complete
 tokens first, then other wrapper images, unreadable images, and command lines containing the fixed
 `opencodex-service` basename prefix. Owner enrichment admits at most 32 candidates within

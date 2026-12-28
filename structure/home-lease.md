@@ -144,6 +144,15 @@ server takes the lease with role `cli` for that one write transaction. The comma
 it exits, because commands such as `ocx service install` and `ocx restart` start a server and wait for it.
 Read-only commands take no lease.
 
+A transaction that only checks state uses `withConfigMutationCheckSync()`. `ocx stop` repeats its ownership check
+before each client file it restores and before it ends a process. A check takes the same exclusive lock, waits for
+the same owners and open config transactions, and has the same refusals. It leaves the epoch, the `holder` record,
+`home-lease.json` and the fence alone, because they order writes and it makes no authoritative one. It publishes
+no epoch, so it does not wait for `holdWriterEpoch()`. Claiming the home costs three synced commits, about 0.2
+seconds on a hosted Windows runner. A mutation started inside a check is refused. Loading the config is allowed
+and can save its backup of a damaged file, which takes no lease anywhere.
+`tests/lib/home-lease-check.test.ts` covers it.
+
 Commands with a management route use it while a server runs. The others write directly beside a server of
 the same engine, as before. `config-mutation.sqlite` orders those writes, and they carry the server's epoch.
 A direct write is refused when another engine holds the home, or when the holder cannot be identified for

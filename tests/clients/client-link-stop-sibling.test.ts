@@ -47,6 +47,8 @@ test("ocx stop refuses a new process incarnation after an unanswered Link stop",
   const report = await runStop({ mode: "file-stop", fileClients: ["pi"], startIdentityChanges: "request", expectedUnsupportedStop: true });
   expect(report.result).toEqual({ exitCode: 1, calls: { service: 1, killed: 0 }, bound: true, stopping: true });
   expect(report.fileAfter.pi).not.toContain("127.0.0.1");
+  // Only the stop fence is written. Its end is not recorded for a process that changed.
+  expect(report.writerEpoch).toBe(1);
 }, 20_000);
 
 test.skipIf(process.platform === "win32")("ocx stop refuses escalation when the Child incarnation changes after SIGTERM", async () => {
@@ -59,6 +61,9 @@ test("ocx stop rechecks Link ownership before forced fallback after an unanswere
   const report = await runStop({ mode: "file-stop", fileClients: ["pi"], driftDuringFallback: true, expectedUnsupportedStop: true });
   expect(report.result).toEqual({ exitCode: 1, calls: { service: 1, killed: 0 }, bound: true, stopping: true });
   expect(report.fileAfter.pi).not.toContain("127.0.0.1");
+  // The stop fence and its end are the only home writes. The 34 ownership checks in between once claimed the
+  // home as well, at three synced commits each, which took this case from 3 to 15 seconds on hosted Windows.
+  expect(report.writerEpoch).toBe(2);
 }, 20_000);
 
 test("the legacy Link refusal gives a connection-preserving recovery in execution order", async () => {
