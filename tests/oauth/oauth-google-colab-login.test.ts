@@ -415,6 +415,16 @@ describe("google-colab token renewal", () => {
     expect(getCredential(ID)).toMatchObject({ refresh: "FAKE-REFRESH-one-MARKER", email: "person.one@example.com", accountId: "sub-one" });
   });
 
+  test.each([429, 503])("invalid_grant with HTTP %i does not retire the registration", async status => {
+    await expireToken();
+    google.token = () => Response.json({ error: "invalid_grant" }, { status });
+    await failure(getLoginOnlyAccessSnapshot(ID));
+    expect(getAccountSet(ID)!.accounts[0]!.needsReauth).toBeFalsy();
+    google.token = () => tokenAnswer("one");
+    expect((await getLoginOnlyAccessSnapshot(ID)).accessToken).toBe("FAKE-ACCESS-one-MARKER");
+    expect(google.calls).toHaveLength(2);
+  });
+
   test("invalid_grant marks the account for a new sign-in and stops asking Google", async () => {
     await expireToken();
     google.token = () => Response.json({ error: "invalid_grant", error_description: `Token ${MARKER} revoked.` }, { status: 400 });

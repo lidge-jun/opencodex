@@ -26,7 +26,7 @@ export interface ColabStatus {
    * user, who may want to stop one. Agents are not told that other accounts are saved.
    */
   savedAccountRuntimes: (RuntimeView & { account: string })[];
-  /** A runtime with no saved account may still consume units. For the user only. */
+  /** A runtime with no saved account or an unconfirmed stop may still consume units. For the user only. */
   cleanupIncomplete?: true;
   /** Jobs of the last 30 minutes, without their output. */
   jobs: JobView[];

@@ -9,6 +9,10 @@ import { listColabClients } from "../../src/colab/client-connect";
 import { getColabStatePath, readColabClient, readColabState, updateColabSettings } from "../../src/colab/state";
 import type { ColabStatus } from "../../src/colab/status";
 import { getCredential } from "../../src/oauth/store";
+import { getRuntimePortPath } from "../../src/config/process-state";
+import { managementPrincipal, requireManagementAuth, type ManagementAuthState } from "../../src/server/management-auth";
+import { COLAB_OPERATOR_HEADER, colabOperatorHeaders } from "../../src/lib/colab-operator";
+import { createLocalAttestationSecret } from "../../src/lib/local-management-attestation";
 import { handleManagementAPI } from "../../src/server/management-api";
 import type { LiveProxy } from "../../src/server/proxy-liveness";
 import { clientFile, ColabFixture, FAKE_CLIENT_ID, googleError, MARKER, proAccountApi } from "../helpers/google-colab-fixture";
@@ -159,6 +163,77 @@ describe("with a running proxy", () => {
     return { requests, deps: { baseUrl: "http://127.0.0.1:1", fetchImpl } };
   }
 
+  test("only an authenticated user command adds a one-use Colab grant for the selected runtime", async () => {
+    const target = { pid: 12345, port: 10100, attestationSecret: createLocalAttestationSecret() };
+    writeFileSync(getRuntimePortPath(), JSON.stringify(target));
+    updateColabSettings({ agentAccess: false, limits: { maxRuntimes: 1 } });
+    const auth: ManagementAuthState = {
+      available: true, source: "environment", token: "fixture-operator", sessions: new Map(), pairingGrants: new Map(),
+    };
+    const config = { port: target.port, defaultProvider: "openai", providers: {} };
+    const calls: string[] = [];
+    const deps = {
+      agentDriven: () => false,
+      findLiveProxy: async (): Promise<LiveProxy> => ({ source: "runtime", pid: target.pid, port: target.port }),
+      fetchImpl: (async (url: string, init: RequestInit = {}) => {
+        const path = new URL(url).pathname;
+        calls.push(path);
+        const headers = new Headers(init.headers);
+        headers.set("x-opencodex-api-key", auth.token);
+        expect(init.redirect).toBe("error");
+        expect(headers.has(COLAB_OPERATOR_HEADER)).toBe(true);
+        const make = (address = url) => new ManagementRequest(address, { ...init, headers });
+        const req = make();
+        expect(requireManagementAuth(req, auth, config, target)).toBeNull();
+        const principal = managementPrincipal(req, auth, config, target);
+        expect(principal).toBe("local-colab-operator");
+        expect(managementPrincipal(make(), auth, config, target)).toBe("admin-token");
+        if (init.method === "DELETE") return Response.json({ ok: true });
+        return await handleManagementAPI(req, new URL(url), config, {}, principal ?? undefined);
+      }) as unknown as typeof fetch,
+    };
+    const command = (args: string[], agent = false) => run([], () => handleColabCommand(args, { ...deps, agentDriven: () => agent }));
+    expect((await command(["agents", "on"], true)).code).toBe(1);
+    expect(calls).toHaveLength(0);
+    expect((await command(["agents", "on"])).code).toBe(0);
+    expect(readColabState()).toMatchObject({ agentAccess: true, limits: { maxRuntimes: 1 } });
+    expect((await command(["stop", "ocx-saved"])).code).toBe(0);
+    expect(calls).toEqual(["/api/colab/settings", "/api/colab/runtimes/ocx-saved"]);
+  });
+
+  test("a Colab grant is not a login or permission to change targets or limits", async () => {
+    const target = { pid: 12345, port: 10100, attestationSecret: createLocalAttestationSecret() };
+    const auth: ManagementAuthState = {
+      available: true, source: "environment", token: "fixture-operator", sessions: new Map(), pairingGrants: new Map(),
+    };
+    const path = "/api/colab/runtimes/ocx-one";
+    const make = (route = path, verb = "DELETE", now = Date.now()) => {
+      const headers = new Headers(colabOperatorHeaders(target, "DELETE", path, now));
+      headers.set("x-opencodex-api-key", auth.token);
+      return new ManagementRequest("http://localhost" + route, { method: verb, headers });
+    };
+    const unsigned = make();
+    unsigned.headers.delete("x-opencodex-api-key");
+    expect(managementPrincipal(unsigned, auth, undefined, target)).toBeNull();
+    for (const request of [make(path + "x"), make(path + "?x=1"), make(path, "PUT"), make(path, "DELETE", 1)]) {
+      expect(managementPrincipal(request, auth, undefined, target)).toBe("admin-token");
+    }
+    expect(managementPrincipal(make(), auth, undefined, { ...target, pid: 12346 })).toBe("admin-token");
+    expect(managementPrincipal(make(), auth, undefined, { ...target, port: 10101 })).toBe("admin-token");
+    const p = "/api/colab/settings";
+    const headers = new Headers(colabOperatorHeaders(target, "PUT", p));
+    headers.set("x-opencodex-api-key", auth.token);
+    headers.set("content-type", "application/json");
+    const request = new ManagementRequest("http://localhost" + p, {
+      method: "PUT", headers, body: JSON.stringify({ agentAccess: true, limits: { maxRuntimes: null } }),
+    });
+    const principal = managementPrincipal(request, auth, undefined, target);
+    expect(principal).toBe("local-colab-operator");
+    const result = await handleManagementAPI(request, new URL(request.url),
+      { port: target.port, defaultProvider: "openai", providers: {} }, {}, principal ?? undefined);
+    expect(result?.status).toBe(403);
+  });
+
   test("setup and status go through its routes", async () => {
     const { requests, deps } = proxy();
     const path = google.writeClientFile();
@@ -252,7 +327,7 @@ describe("ocx colab status", () => {
       const request = new ManagementRequest("http://localhost/api/colab/settings", {
         method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ limits }),
       });
-      const saved = await handleManagementAPI(request, new URL(request.url), { port: 10100, defaultProvider: "openai", providers: {} }, {}, "admin-token");
+      const saved = await handleManagementAPI(request, new URL(request.url), { port: 10100, defaultProvider: "openai", providers: {} }, {}, "gui-session");
       expect(saved?.status).toBe(200);
       expect(readColabState()).toMatchObject({ agentAccess: false, limits });
       expect((await run(["agents", "on"])).code).toBe(0);

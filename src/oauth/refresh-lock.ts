@@ -91,7 +91,7 @@ function terminal(error:unknown):boolean{
   // ChatGPT carries the pool classifier's verdict on the error itself: revoked and
   // expired grants are terminal; unknown/transient failures stay retryable.
   if(error instanceof ChatGptTokenError)return error.terminal;
-  if(error instanceof GoogleAuthError)return error.oauthError==="invalid_grant";
+  if(error instanceof GoogleAuthError)return (error.status===400||error.status===401)&&error.oauthError==="invalid_grant";
   // Local durable-write/read/cleanup failures are operational, not credential
   // death: the provider credential was never rejected or consumed. Never mark
   // the account needsReauth for broken local persistence infrastructure.

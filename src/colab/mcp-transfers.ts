@@ -153,8 +153,14 @@ export async function startUpload(transfers: Transfers, send: SendToColab, { pat
         };
         const response = await send(filesPath(runtime, { path: remote, part, last: part === parts ? 1 : 0, upload, client }), { method: "PUT", bytes, continuation, signal, timeoutMs: FILE_PART_TIMEOUT_MS });
         continuation = response.headers.get("x-ocx-colab-next");
-        const answer = await response.json() as { path?: unknown };
-        if (typeof answer.path === "string") stored = answer.path;
+        // The PUT may have committed before a success body was lost or truncated.
+        // Explicit refusals are thrown by send and keep their own error codes.
+        const answer: unknown = await response.json().catch(() => null);
+        if (!answer || typeof answer !== "object" || !("path" in answer)
+          || typeof answer.path !== "string" || !answer.path.trim()) {
+          throw new ColabToolError("no_answer", "OpenCodex did not confirm where the upload was stored.");
+        }
+        stored = answer.path;
         progress.doneBytes += bytes.byteLength;
       }
       return { remote_path: stored, bytes: file.size };

@@ -296,7 +296,7 @@ async function cmdList(rest: string[], deps: AccountDeps): Promise<number> {
   const leftover = leftoverArgsError(rest);
   if (leftover) return usage(leftover);
   const agent = (deps.agentDriven ?? isAgentDriven)();
-  if (agent && name && isLoginOnlyProviderId(name)) {
+  if (agent && name && isLoginOnlyProviderId(name.trim().toLowerCase())) {
     console.error("Error: Only the user can list saved Google Colab accounts (agent_consent_required). Check availability with: ocx colab status");
     return 1;
   }
@@ -318,7 +318,7 @@ async function cmdList(rest: string[], deps: AccountDeps): Promise<number> {
   } else {
     const seen = new Set<string>();
     const push = (n: string, provenance: TargetProvenance) => {
-      if (seen.has(n) || (agent && isLoginOnlyProviderId(n))) return;
+      if (seen.has(n) || (agent && isLoginOnlyProviderId(n.trim().toLowerCase()))) return;
       seen.add(n);
       const c = classifyAccount(config, n);
       if ("error" in c) return; // fan-out silently skips no-credential providers

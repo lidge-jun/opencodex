@@ -424,7 +424,7 @@ export async function cmdRemove(args: string[], deps: AccountDeps): Promise<numb
   } else if (isLoginOnlyProviderId(name)) {
     const { agentRemovalRefusal, findSavedAccount } = await import("./colab-accounts");
     const found = findSavedAccount(requestedId, undefined, deps.agentDriven);
-    if ("error" in found) return fail(found.error);
+    if ("error" in found) return reportAccountSelectorError(found.status === 404 ? "not_found" : "ambiguous", found.error, wantsJson);
     id = found.id;
     preventSwitch = (deps.agentDriven ?? isAgentDriven)();
     hideAccountId = preventSwitch && !found.inUse;
@@ -1042,10 +1042,7 @@ export async function cmdAlias(args: string[], deps: AccountDeps): Promise<numbe
     id = target.id;
   } else if (isLoginOnlyProviderId(name)) {
     const found = (await import("./colab-accounts")).findSavedAccount(requestedId, undefined, deps.agentDriven);
-    if ("error" in found) {
-      console.error(`Error: ${found.error}`);
-      return 1;
-    }
+    if ("error" in found) return reportAccountSelectorError(found.status === 404 ? "not_found" : "ambiguous", found.error, wantsJson);
     id = found.id;
     hideAccountId = !found.inUse && (deps.agentDriven ?? isAgentDriven)();
   }

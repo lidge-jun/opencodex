@@ -387,6 +387,14 @@ describe("a transfer that takes longer than one call", () => {
     };
     expect(await messageOf(new ColabToolError("no_answer", "OpenCodex did not answer in time."))).toMatch(/^OpenCodex did not answer in time\. .*Check the remote file before retrying/);
     expect(await messageOf(new LocalFileError("file_changed", "big.bin became shorter."))).toContain("Check the remote file before retrying");
+    for (const body of ['{"path":', "null", "{}", '{"path":""}']) {
+      let attempts = 0;
+      const id = await upload(then(async () => { attempts++; return new Response(body); }));
+      await expect(transfers.wait(id, 5_000)).rejects.toMatchObject({
+        code: "no_answer", message: expect.stringContaining("Check the remote file before retrying"),
+      });
+      expect(attempts).toBe(1);
+    }
     // A refusal of the route already says what is there.
     expect(await messageOf(new ColabToolError("transfer_failed", "The runtime refused the last part."))).toBe("The runtime refused the last part.");
   });

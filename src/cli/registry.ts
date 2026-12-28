@@ -62,7 +62,7 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
       "setup --remove [--json]   Forget the imported client. Changing or removing it needs a sign-out first.",
       "accounts [--json]   List the saved Google accounts with a number, the plan if it is known, and the one in use.",
       "use [<number>|<alias>|<part of the address>] [--json]   Use another saved account, at once and without a browser. In a terminal it shows the list and asks when no account is given. Only you switch: an agent-driven run is refused (agent_consent_required), and nothing switches by itself.",
-      "agents [on|off] [--json]   Show or change whether agents may use Colab, and list the coding clients. It is on after signing in.",
+      "agents [on|off] [--json]   Show or change whether agents may use Colab, and list the coding clients. Access is on by default. Signing in preserves your previous setting.",
       "connect [<client>...] [--root <folder>]... [--json]   Add the Colab tools to codex, claude, opencode, cline, qoder, qoder-cn, workbuddy, workbuddy-ai or commandcode; without a name, to every client found. Local files are read and written only in the client's project folder, or in the folders given with --root.",
       "disconnect [<client>...] [--json]   Remove exactly the entry that connect wrote; without a name, from every connected client.",
       "stop [<runtime>] [--json]   Stop one runtime, or all of them. Only runtimes that OpenCodex created; your own notebooks are never touched.",

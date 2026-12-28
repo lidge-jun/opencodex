@@ -27,16 +27,29 @@ const config = (extra: Partial<OcxConfig> = {}): OcxConfig => ({
 });
 
 /** One management request. Whatever it answers, no made-up credential may be in it. */
-async function call(method: string, path: string, body?: unknown, cfg = config()): Promise<{ status: number; body: Record<string, unknown> }> {
+async function call(method: string, path: string, body?: unknown, cfg = config(), principal: "admin-token" | "gui-session" = "admin-token"): Promise<{ status: number; body: Record<string, unknown> }> {
   const request = new Request(`http://localhost${path}`, {
     method, ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
   });
-  const response = await handleManagementAPI(request, new URL(request.url), cfg, {}, "admin-token");
+  const response = await handleManagementAPI(request, new URL(request.url), cfg, {}, principal);
   expect(response).not.toBeNull();
   const text = await response!.text();
   expect(text).not.toContain(MARKER);
   return { status: response!.status, body: JSON.parse(text) };
 }
+
+test("a management token can pause Colab but cannot resume or rewrite limits", async () => {
+  const path = "/api/colab/settings";
+  const limits = { maxRuntimes: 1, maxRuntimeMinutes: 30 };
+  expect((await call("PUT", path, { limits }, config(), "gui-session")).status).toBe(200);
+  expect((await call("PUT", path, { agentAccess: false })).status).toBe(200);
+  for (const update of [{ agentAccess: true }, { limits: { maxRuntimes: null } }, { agentAccess: false, limits: { maxRuntimeMinutes: 50 } }]) {
+    expect(await call("PUT", path, update)).toMatchObject({ status: 403, body: { code: "operator_required" } });
+  }
+  expect(await status()).toMatchObject({ agentAccess: false, limits });
+  expect((await call("PUT", path, { agentAccess: true }, config(), "gui-session")).status).toBe(200);
+  expect(await status()).toMatchObject({ agentAccess: true, limits });
+});
 
 const status = async (cfg?: OcxConfig) => (await call("GET", "/api/colab", undefined, cfg)).body as unknown as ColabStatus;
 
@@ -83,7 +96,7 @@ describe("GET /api/colab", () => {
     expect((await call("PUT", "/api/colab/settings", { agentAccess: false })).status).toBe(200);
     expect(await access()).toMatchObject({ status: 403, body: { code: "agent_access_off" } });
     expect(await publication()).toMatchObject({ status: 403, body: { code: "agent_access_off" } });
-    expect((await call("PUT", "/api/colab/settings", { agentAccess: true })).status).toBe(200);
+    expect((await call("PUT", "/api/colab/settings", { agentAccess: true }, config(), "gui-session")).status).toBe(200);
     expect((await publication()).body).not.toEqual(allowed.body);
     writeFileSync(join(google.home, "colab.json"), "{");
     expect((await access()).body).toMatchObject({ code: "settings_damaged" });

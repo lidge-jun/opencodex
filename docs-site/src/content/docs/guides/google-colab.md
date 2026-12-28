@@ -100,10 +100,16 @@ It chooses the hardware and the running time itself.
 If a connection breaks after submission, OpenCodex checks the job without sending the code again.
 If it reports `run_unclear`, check the job and its outputs before deciding whether to repeat it.
 A failed file replacement can leave both copies in the runtime. Check the names in the error
-before moving or removing either copy.
+before moving or removing either copy. If an upload ends without a readable confirmation,
+check the remote file before trying again.
 
 An agent can stop runtimes that OpenCodex started in the account currently in use. Your own
 notebooks appear only as a count. You can still stop a runtime in another saved account from the dashboard.
+
+Agent access defaults to on. Signing in again keeps your existing setting.
+Use the dashboard to change limits. To resume access or stop a runtime in a different saved
+account, use the dashboard or run the command in your own terminal on the proxy computer.
+If the CLI cannot verify the local proxy, use the dashboard.
 
 To pause access without signing out, turn off **Let agents use Colab** or run `ocx colab agents off`.
 Agents can still cancel jobs and stop runtimes in the selected account. OpenCodex withholds job
@@ -190,8 +196,9 @@ runtimes might still use compute units. Check **Manage sessions** in Colab. Do n
 command. It could sign out another account. To remove multiple accounts, select each in the dashboard.
 
 If OpenCodex closes before you see the warning, check the Google Colab card or run
-`ocx colab status`. While a runtime record remains for a removed account, the warning also
-appears after a restart or a switch to another account. Check **Manage sessions** in Colab
+`ocx colab status`. The warning survives a restart or account switch while the runtime
+record has a pending stop or no saved account. Signing in again lets OpenCodex retry cleanup
+and does not by itself confirm a stop. Check **Manage sessions** in Colab
 with the original account. An expired local record cannot confirm that a runtime stopped.
 
 `ocx uninstall` takes the tools out of the clients as well.

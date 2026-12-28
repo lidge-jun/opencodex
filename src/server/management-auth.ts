@@ -74,6 +74,7 @@ import {
 } from "./gui-session";
 import { hasLocalDesktopSnapshotCapability } from "./local-desktop-snapshot-auth";
 import { forgetGuiDevice, rememberGuiDevice, rememberedGuiSessionIsCurrent, resumeGuiDevice } from "./persistent-gui-session";
+import { admitColabOperator } from "../lib/colab-operator";
 import { hasLocalAccountSwitchCapability } from "./local-account-switch-auth";
 import { authorizationCredential } from "../lib/authorization-scheme";
 import { authorizeDesktopSession, desktopSessionAuthorized } from "./gui-desktop-authorization";
@@ -367,6 +368,7 @@ export type ManagementPrincipal =
   | "local-read-capability"
   | "local-desktop-snapshot-capability"
   | "local-account-switch-capability"
+  | "local-colab-operator"
   | "local-provider-reload-capability"
   | "local-aside-sync-capability"
   | "system-restart-capability";
@@ -602,7 +604,9 @@ function resolveManagementAdmission(
   else if (hasLocalReadCapability(req, local)) principal = "local-read-capability";
   else if (hasGuiPairCapability(req, local)) principal = "gui-pair-capability";
   else if (state.available) {
-    if (actual && equalSecret(actual, state.token)) principal = "admin-token";
+    if (actual && equalSecret(actual, state.token)) {
+      principal = admitColabOperator(req, local) ? "local-colab-operator" : "admin-token";
+    }
     else if (actual && isOpencodeCatalogRequest(req) && equalSecret(actual, opencodeCatalogToken(state.token))) {
       principal = "opencode-catalog-token";
     }

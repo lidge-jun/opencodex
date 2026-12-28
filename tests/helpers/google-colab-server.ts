@@ -296,7 +296,7 @@ export class ColabHarness {
   }
 
   /** One management request, whose answer must not contain any made-up credential. */
-  async raw(method: string, path: string, init: { json?: unknown; bytes?: Uint8Array; signal?: AbortSignal; continuation?: string | null; publication?: string | null } = {}): Promise<Response> {
+  async raw(method: string, path: string, init: { principal?: "gui-session" | "admin-token"; json?: unknown; bytes?: Uint8Array; signal?: AbortSignal; continuation?: string | null; publication?: string | null } = {}): Promise<Response> {
     const body = init.json === undefined ? init.bytes as Uint8Array<ArrayBuffer> | undefined : new TextEncoder().encode(JSON.stringify(init.json));
     const request = new ManagementRequest(`http://localhost${path}`, {
       method, signal: init.signal,
@@ -308,14 +308,17 @@ export class ColabHarness {
       },
       ...(body ? { body } : {}),
     });
-    const response = (await handleManagementAPI(request, new URL(request.url), this.#config, {}, "admin-token"))!;
+    const response = (await handleManagementAPI(request, new URL(request.url), this.#config, {}, init.principal ?? "admin-token"))!;
     expect(await response.clone().text()).not.toContain(MARKER);
     expect(JSON.stringify([...response.headers])).not.toContain(MARKER);
     return response;
   }
 
   async call<T = Record<string, unknown>>(method: string, path: string, json?: unknown): Promise<Answer<T>> {
-    const response = await this.raw(method, path, { json });
+    // Tests drive operator controls through a dashboard session. Raw tool requests
+    // and the agent stop route keep the management-token boundary.
+    const operator = path === "/api/colab/settings" || (method === "DELETE" && path.startsWith("/api/colab/runtimes/"));
+    const response = await this.raw(method, path, { json, principal: operator ? "gui-session" : "admin-token" });
     return { status: response.status, body: await response.json() as T };
   }
 

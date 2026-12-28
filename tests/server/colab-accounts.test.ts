@@ -345,6 +345,10 @@ describe("a runtime of an account that is not in use", () => {
     expect(await ocx.call("DELETE", `/api/colab/agent/runtimes/${id}`)).toMatchObject({ status: 404, body: { code: "runtime_not_found" } });
     expect(askedAs()).toEqual([]);
     expect(colab.runtimes.has(id)).toBe(true);
+    // Selecting the other URL must not confer broader authority.
+    expect((await ocx.raw("DELETE", `/api/colab/runtimes/${id}`)).status).toBe(403);
+    expect(askedAs()).toEqual([]);
+    expect(colab.runtimes.has(id)).toBe(true);
     // The user may still stop their other account's machine explicitly.
     expect((await ocx.call("DELETE", `/api/colab/runtimes/${id}`)).status).toBe(200);
     expect(colab.runtimes.has(id)).toBe(false);
@@ -691,6 +695,16 @@ describe("removing an account", () => {
     expect(current).toMatchObject({ cleanupIncomplete: true, runtimes: [], savedAccountRuntimes: [] });
     expect(JSON.stringify(current)).not.toContain(id);
     expect(ocx.google.calls.some(call => call.url.includes(id))).toBe(false);
+    // Restoring a credential makes cleanup retryable, not complete.
+    await ocx.google.signInAs("one");
+    expect(inUse()).toBe(second);
+    await ocx.service.runtimes.lookOnce();
+    expect(colab.runtimes.has(id)).toBe(true);
+    expect(await status()).toMatchObject({ cleanupIncomplete: true, savedAccountRuntimes: [{ id }] });
+    colab.onRest = undefined;
+    expect((await ocx.call("DELETE", `/api/colab/runtimes/${id}`)).status).toBe(200);
+    expect((await status()).cleanupIncomplete).toBeUndefined();
+    expect(colab.runtimes.has(id)).toBe(false);
   });
 
   test("gives back only its runtimes, with its own token, and leaves the account in use", async () => {

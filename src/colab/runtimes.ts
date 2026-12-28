@@ -286,7 +286,7 @@ export class ColabRuntimes {
         // Preserve cleanup status, but never show old sessions to a replacement registration.
         return { ...this.#view(row), state: own.state === "stopping" ? "stopping" : "unknown" };
       });
-    return { views, cleanupIncomplete: rows.some(row => !saved.has(row.account)) };
+    return { views, cleanupIncomplete: rows.some(row => row.stopWanted === true || !saved.has(row.account)) };
   }
 
   /** The runtimes of the account in use. While signed out, every one that Google did not confirm to be gone. */

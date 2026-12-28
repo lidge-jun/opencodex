@@ -69,7 +69,7 @@ function statusLines(status: FullStatus): string[] {
     ...(runtimes.length > 0 ? [`Runtimes:      ${runtimes.map(runtimeLabel).join(", ")}`] : []),
     ...savedAccountRuntimes.map(runtime => `Other account: ${runtimeLabel(runtime)} in ${runtime.account}`),
     ...(runtimes.length + savedAccountRuntimes.length > 0 ? ["               Stop them with: ocx colab stop [<runtime>]"] : []),
-    ...(status.cleanupIncomplete ? ["Warning:       A runtime from a removed account may still use Colab units. Check Manage sessions in Colab with that account."] : []),
+    ...(status.cleanupIncomplete ? ["Warning:       A runtime may still use Colab units. Check Manage sessions in Colab with the account that started it."] : []),
     ...(problem ? [`Problem:       ${problem.message}`] : []),
     ...(problem?.enableUrl ? [`               ${problem.enableUrl}`] : []),
     ...(next ? [next] : []),
@@ -149,6 +149,23 @@ async function localSettings(change?: ColabSettingsChange): Promise<ColabSetting
   }
 }
 
+/** Only explicit user commands request this additional per-action proof. Keep discovery
+ * and the actual operation on one target. An absent proxy retains the local settings path. */
+async function operatorRequest(deps: ColabAccountDeps, method: "PUT" | "DELETE", path: string) {
+  if (deps.baseUrl) return { deps, headers: undefined };
+  const live = await (deps.findLiveProxy ?? (await import("../server/proxy-liveness")).findLiveProxy)();
+  const pinned = { ...deps, findLiveProxy: async () => live };
+  if (live?.source === "runtime" && live.pid !== null && live.role !== "client") {
+    const record = (await import("../config/process-state")).readRuntimePort(live.pid);
+    if (record?.attestationSecret && record.port === live.port) {
+      const { colabOperatorHeaders } = await import("../lib/colab-operator");
+      const headers = colabOperatorHeaders({ attestationSecret: record.attestationSecret, pid: live.pid, port: live.port }, method, path);
+      return { deps: pinned, headers };
+    }
+  }
+  return { deps: pinned, headers: undefined };
+}
+
 /** Without on or off: whether agents may use Colab, and which clients have the tools. */
 async function agents(args: string[], json: boolean, deps: ColabAccountDeps): Promise<void> {
   const value = args.shift();
@@ -165,7 +182,11 @@ async function agents(args: string[], json: boolean, deps: ColabAccountDeps): Pr
     throw new RuntimeApiError("Only the user may enable Google Colab for agents (agent_consent_required). Run ocx colab agents on in your own terminal.", 403, null);
   }
   const change = { agentAccess: value === "on" };
-  const { agentAccess, limits } = await viaProxy(deps, "/api/colab/settings", { method: "PUT", body: JSON.stringify(change) }, () => localSettings(change));
+  const path = "/api/colab/settings";
+  const target = change.agentAccess ? await operatorRequest(deps, "PUT", path) : { deps, headers: undefined };
+  const { agentAccess, limits } = await viaProxy(target.deps, path, {
+    method: "PUT", body: JSON.stringify(change), headers: target.headers, redirect: "error",
+  }, () => localSettings(change));
   printData({ ok: true, agentAccess, limits }, json, agentAccess
     ? ["Agents may use Google Colab.", "Give them the tools with: ocx colab connect"]
     : ["Agents can no longer use Google Colab.", "Stop running machines with: ocx colab stop"]);
@@ -183,7 +204,9 @@ async function stop(args: string[], json: boolean, deps: ColabAccountDeps): Prom
   let failure: unknown;
   for (const id of ids) {
     try {
-      await runtimeRequest(`${prefix}${encodeURIComponent(id)}`, { method: "DELETE" }, deps);
+      const path = prefix + encodeURIComponent(id);
+      const target = agent ? { deps, headers: undefined } : await operatorRequest(deps, "DELETE", path);
+      await runtimeRequest(path, { method: "DELETE", headers: target.headers, redirect: "error" }, target.deps);
       stopped.push(id);
     } catch (error) {
       failure ??= error;

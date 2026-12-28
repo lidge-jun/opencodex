@@ -1,6 +1,7 @@
 /** `ocx colab accounts` and `ocx colab use`, and what the other account commands do for Google Colab. */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { writeFileSync } from "node:fs";
+import { handleInspectCommand } from "../../src/cli/inspect";
 import { cmdAccount } from "../../src/cli/account";
 import { handleAccountAuthCommand } from "../../src/cli/account-auth";
 import { handleColabCommand } from "../../src/cli/colab";
@@ -62,6 +63,40 @@ beforeEach(async () => {
 afterEach(async () => { await google.dispose(); });
 
 describe("ocx colab accounts", () => {
+  test("both diagnostics commands guard saved accounts before requesting the roster", async () => {
+    const { deps, requests } = proxy();
+    const agent = { ...deps, agentDriven: () => true };
+    for (const provider of [ID, ID.toUpperCase()]) {
+      for (const flags of [[], ["--json"]]) {
+        for (const result of [
+          await capture(() => cmdAccount(["diagnostics", provider, ...flags], agent)),
+          await capture(() => handleInspectCommand(["accounts", "--provider", provider, ...flags], agent)),
+        ]) {
+          expect(result).toMatchObject({ code: 1, out: "", err: expect.stringContaining("agent_consent_required") });
+          for (const id of ids) expect(result.err).not.toContain(id);
+        }
+      }
+    }
+    expect(requests).toEqual([]);
+    const user = await capture(() => cmdAccount(["diagnostics", ID, "--json"], deps));
+    expect(user.code).toBe(0);
+    expect(JSON.parse(user.out).accounts.map((row: { id: string }) => row.id)).toEqual(ids);
+  });
+
+  test("missing and ambiguous Colab selectors use the account exit and JSON contracts", async () => {
+    const { deps, requests } = proxy();
+    for (const [name, code, reason] of [["99", 4, "account_not_found"], ["example.com", 2, "invalid_arguments"]] as const) {
+      for (const args of [["remove", ID, name, "--yes"], ["alias", ID, name, "new"]]) {
+        const result = await capture(() => cmdAccount([...args, "--json"], deps));
+        expect(result).toMatchObject({ code, err: "" });
+        expect(JSON.parse(result.out)).toMatchObject({ ok: false, code: reason, reason });
+        expect(await capture(() => cmdAccount(args, deps))).toMatchObject({ code, out: "", err: expect.stringContaining("Error:") });
+      }
+    }
+    expect(requests.filter(r => !r.startsWith("GET "))).toEqual([]);
+    expect(listAccounts(ID).map(row => row.id)).toEqual(ids);
+  });
+
   test("an agent cannot list saved accounts through either command or an ambiguous match", async () => {
     const { deps, requests } = proxy();
     const agent = { ...deps, agentDriven: () => true };
