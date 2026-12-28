@@ -247,6 +247,8 @@ export interface GuardedEventStreamOptions {
   /** Buffered translations own event leases even when one text block becomes two. */
   bufferedBudget?: TranslatorBudget;
   maxAutoContinuations?: number;
+  /** False: never re-ask because a reply sounds like an announcement. Browser markers are still handled. */
+  reaskAnnouncements?: boolean;
   /**
    * Receives the usage of the legs the guard re-asked, so the caller can meter them. When it is
    * set, a successful terminal carries only the final leg's usage: clients size their context
@@ -358,7 +360,7 @@ export async function* guardTerminalEventStream(options: GuardedEventStreamOptio
             usage: mergeUsage(accumulatedUsage, event.usage, continuationSent()) };
           return;
         }
-        const analysis = analysisEnabled && !browser?.matched && !awaitingBrowserAnswer
+        const analysis = analysisEnabled && options.reaskAnnouncements !== false && !browser?.matched && !awaitingBrowserAnswer
           ? analyzeTerminalTurn(parsed, seen)
           : { decision: "pass" as const };
         const normalStop = event.stopReason !== "max_tokens" && event.stopReason !== "content_filter";

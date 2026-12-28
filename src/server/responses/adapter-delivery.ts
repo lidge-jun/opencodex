@@ -60,7 +60,7 @@ export async function deliverAdapterResponse(
   >,
   completionPolicy: Pick<ResponsesCompletionPolicy, "emptyCompletionGuardEnabled">,
   adapterExchange: Pick<AdapterExchange, "upstreamResponse" | "upstream" | "cleanupUpstreamAbort" | "localUpstream" | "thinkingSignatureRecovery" | "refetchThinkingSignature">,
-  continuationState: Pick<AdapterContinuations, "terminalGuardEnabled" | "continuationSends" | "observeContinuationResponse" | "fetchTerminalGuardContinuation" | "fetchGuardedEmptyCompletionRetry" | "isContinuationBodyStall">,
+  continuationState: Pick<AdapterContinuations, "terminalGuardEnabled" | "reaskAnnouncements" | "continuationSends" | "observeContinuationResponse" | "fetchTerminalGuardContinuation" | "fetchGuardedEmptyCompletionRetry" | "isContinuationBodyStall">,
 ): Promise<Response> {
   const { logCtx, options, config } = requestContext;
   const {
@@ -75,6 +75,7 @@ export async function deliverAdapterResponse(
   const replayAllowed = !isAutomaticReplayBlocked(upstreamResponse);
   const {
     terminalGuardEnabled,
+    reaskAnnouncements,
     continuationSends,
     fetchTerminalGuardContinuation,
     fetchGuardedEmptyCompletionRetry,
@@ -213,6 +214,7 @@ export async function deliverAdapterResponse(
           inboundWire: options.inboundWire,
           adapterName: transportState.activeAdapter.name,
           maxAutoContinuations: 1,
+          reaskAnnouncements,
           continuation: next => fetchTerminalGuardContinuation(next, undefined, !parsed.stream),
           continuationSends,
           onHiddenUsage,
@@ -382,6 +384,7 @@ export async function deliverAdapterResponse(
           bufferedBudget: translatorBudget,
           adapterName: transportState.activeAdapter.name,
           maxAutoContinuations: 1,
+          reaskAnnouncements,
           continuation: next => fetchTerminalGuardContinuation(next, undefined, !parsed.stream),
           continuationSends,
           onHiddenUsage,

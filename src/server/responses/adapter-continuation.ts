@@ -186,10 +186,12 @@ export function createAdapterContinuations(
   // One bounded internal continuation re-ask for clean end_turn turns that announced an edit
   // without emitting a tool call. Anthropic gets this by default; openai-chat providers opt in
   // per-provider via `terminalContinuationGuard` (the heuristic was tuned on Anthropic turns,
-  // so it stays off for the shared openai-chat adapter unless a provider enables it).
+  // so it stays off for the shared openai-chat adapter unless a provider enables it). Explicit
+  // `false` turns the heuristic off for Anthropic too, but not the browser completion marker.
   const terminalGuardEnabled = (transportState.activeAdapter.name === "anthropic"
       || (transportState.activeAdapter.name === "openai-chat" && route.provider.terminalContinuationGuard === true))
     && !options.comboAttempt && !routedCompaction;
+  const reaskAnnouncements = route.provider.terminalContinuationGuard !== false;
   let continuationReplayVetoed = false;
   // Sends across every continuation of this request, so each guard can tell a leg that reached
   // the provider from one refused while it was being built or paced.
@@ -939,6 +941,7 @@ export function createAdapterContinuations(
           bufferedBudget: parsed.stream ? undefined : translatorBudget,
           adapterName: transportState.activeAdapter.name,
           maxAutoContinuations: 1,
+          reaskAnnouncements,
           continuation: next => fetchTerminalGuardContinuation(next, undefined, !parsed.stream),
           continuationSends,
           onHiddenUsage,
@@ -957,6 +960,7 @@ export function createAdapterContinuations(
 
   return {
     terminalGuardEnabled,
+    reaskAnnouncements,
     continuationSends,
     observeContinuationResponse,
     fetchTerminalGuardContinuation,
