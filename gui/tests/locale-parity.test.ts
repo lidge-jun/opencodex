@@ -119,8 +119,6 @@ const ZH_TW_KEEP_ENGLISH: ReadonlySet<string> = new Set([
   "dash.mem.arrayBuffers",
   "dash.mem.external",
   "dash.mem.jsHeapArena",
-  "logs.badge.claude",
-  "logs.badge.grok",
   "logs.col.estimatedCost",
   "logs.col.tokPerSec",
   "logs.detail.ttft",

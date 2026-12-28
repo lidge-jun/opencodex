@@ -7,9 +7,9 @@ import { validRefreshablePaths } from "./ownership-policy";
 const FRAGMENTS = [["catalog", "providers", "opencodex"], ["settings", "providers", "opencodex"]];
 const CONTAINERS = new Set(["catalog", "settings", "catalog\0providers", "settings\0providers"]);
 
-function clineRecord(value: unknown, configPath: string): value is OwnershipRecord | null {
+function clineRecord(value: unknown): value is OwnershipRecord | null {
   if (value === null) return true;
-  if (!isOwnershipRecord(value) || value.clientId !== "cline" || value.configPath !== configPath) return false;
+  if (!isOwnershipRecord(value) || value.clientId !== "cline") return false;
   if (value.fragmentPaths.length !== FRAGMENTS.length
     || !FRAGMENTS.every(expected => value.fragmentPaths.some(path =>
       path.length === expected.length && path.every((segment, index) => segment === expected[index])))) return false;
@@ -26,8 +26,10 @@ export function parseClineTransaction(text: string, configPath: string): Integra
     || value.entry.clientId !== "cline" || value.entry.configPath !== configPath
     || !(typeof value.before === "string" || value.before === null)
     || !(typeof value.nextText === "string" || value.nextText === null)
-    || !clineRecord(value.record, configPath) || !clineRecord(value.priorRecord, configPath)
-    || !clineRecord(value.entry.priorRecord, configPath)
+    // An undo can replace the ownership of a file in another directory, or give it back. Any other change ends up owning
+    // the file it wrote.
+    || !clineRecord(value.record) || !clineRecord(value.priorRecord) || !clineRecord(value.entry.priorRecord)
+    || (value.record !== null && value.record.configPath !== configPath && value.entry.kind !== "restore")
     || JSON.stringify(value.entry.priorRecord) !== JSON.stringify(value.priorRecord)
     || (value.record !== null && (value.record.opId !== value.entry.opId || value.record.appliedAt !== value.entry.at))) {
     throw new Error("invalid Cline transaction metadata");

@@ -1,8 +1,8 @@
 /**
  * The sidebar's rows, in order.
  *
- * A row is a navigation group, not a page. Most rows hold one page; Usage & Logs,
- * Route and Remote Link each hold several existing pages, reached through the section switcher
+ * A row is a navigation group, not a page. Most rows hold one page. Home, Route, Usage & Logs,
+ * and Remote Link each hold several existing pages, reached through the section switcher
  * App renders above the page. Grouping changes no route: every member keeps the hash it
  * always had, so bookmarks and deep links still open the same page, and the row that
  * owns that page lights up.

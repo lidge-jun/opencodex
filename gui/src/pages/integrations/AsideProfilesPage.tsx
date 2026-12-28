@@ -16,11 +16,13 @@ import {
   bindingFor,
   IntegrationApiError,
   previewIntegrationMutation,
+  recoverIntegration,
   loadIntegrationState,
   toggleIntegration,
   type IntegrationMutationPlan,
 } from "./integration-api";
 import { loadAsideProfiles, syncAsideProfiles, type AsideProfileStatus } from "./aside-profile-api";
+import { unifiedStateOf } from "./integration-api";
 
 const PROFILE_APPLY_COPY: ConsequenceCopy = {
   titleKey: "integrations.dialog.apply.title", changesKey: "integrations.dialog.apply.changes",
@@ -62,6 +64,8 @@ export default function AsideProfilesPage({ apiBase, active = true }: { apiBase:
   });
   const data = resource.state.data;
   const profiles = data?.profiles ?? [];
+  // Only a listed profile can be settled here. A change left by a profile Aside removed must not lock the others for good.
+  const recoveryPending = profiles.some(profile => unifiedStateOf(profile) === "recovering");
   const loadError = resource.state.showError || Boolean(data?.error);
   const busy = pending !== null || resource.state.refreshing || planned !== null;
   const label = (profile: AsideProfileStatus) => profile.name || t("integrations.aside.profile", { id: profile.profileId });
@@ -102,6 +106,22 @@ export default function AsideProfilesPage({ apiBase, active = true }: { apiBase:
     }
     finally {
       // Even a refused writer may have durably saved desired sync preferences.
+      resource.refresh();
+      pendingRef.current = false;
+      setPending(null);
+    }
+  };
+  /** Settle the interrupted change only. What the profile should become stays with its switch. */
+  const recoverProfile = async (profileId: number) => {
+    if (pendingRef.current) return;
+    pendingRef.current = true;
+    setPending(profileId);
+    setFailure(null);
+    try {
+      await recoverIntegration(apiBase, "aside", { profileId });
+      reconcileOutcomes([{ profileId, ok: true }]);
+    } catch (error) { failed(error, profileId); }
+    finally {
       resource.refresh();
       pendingRef.current = false;
       setPending(null);
@@ -195,10 +215,10 @@ export default function AsideProfilesPage({ apiBase, active = true }: { apiBase:
       <p className="page-sub">{t("integrations.aside.profilesHint")}</p>
       <div className="aside-profile-toolbar">
         <Switch on={data?.allEnabled ?? false} mixed={Boolean(data && data.enabledCount > 0 && data.enabledCount < data.total)}
-          onClick={() => void mutate(!data?.allEnabled)} disabled={busy || loadError || profiles.length === 0}
+          onClick={() => void mutate(!data?.allEnabled)} disabled={busy || loadError || recoveryPending || profiles.length === 0}
           label={t("integrations.aside.all")} showLabel />
         <span className="text-caption muted">{t("integrations.aside.applied", { count: data?.appliedCount ?? 0, total: data?.total ?? 0 })}</span>
-        <button type="button" className="btn" disabled={busy || loadError || !data?.enabledCount} onClick={() => void sync()}>
+        <button type="button" className="btn" disabled={busy || loadError || recoveryPending || !data?.enabledCount} onClick={() => void sync()}>
           {t("integrations.aside.syncNow")}
         </button>
       </div>
@@ -226,9 +246,11 @@ export default function AsideProfilesPage({ apiBase, active = true }: { apiBase:
         <div className="aside-profile-list">
           {profiles.map(profile => {
             const name = label(profile);
-            const applied = profile.state === "current" || profile.state === "stale";
-            const needsUpdate = profile.enabled !== applied || (profile.enabled && profile.state === "stale");
-            const locked = (!profile.installed || profile.state === "unsafe" || profile.state === "conflict") && !profile.enabled;
+            const state = unifiedStateOf(profile);
+            const applied = state === "on" || state === "modified";
+            const needsUpdate = state === "recovering" || profile.enabled !== applied || (profile.enabled && state === "modified");
+            const recovering = state === "recovering";
+            const locked = recovering || ((!profile.installed || state === "unavailable" || state === "conflict") && !profile.enabled);
             return (
               <div className="aside-profile-row" key={profile.profileId} aria-busy={pending === profile.profileId}>
                 <div className="aside-profile-info">
@@ -245,9 +267,10 @@ export default function AsideProfilesPage({ apiBase, active = true }: { apiBase:
                   {profileFailures.has(profile.profileId) && <Notice tone="err"><span className="aside-profile-failure">{profileFailures.get(profile.profileId)}</span></Notice>}
                 </div>
                 <div className="aside-profile-controls">
-                  <IntegrationStateBadge state={profile.state} installed={profile.installed} id={`aside-profile-state-${profile.profileId}`} />
+                  <IntegrationStateBadge state={state} installed={profile.installed} id={`aside-profile-state-${profile.profileId}`} />
                   {needsUpdate && <button type="button" className="btn btn-ghost btn-sm" disabled={busy || loadError}
-                    aria-label={t("integrations.aside.retry", { name })} onClick={() => void requestProfileMutation(profile, profile.enabled)}>
+                    aria-label={t("integrations.aside.retry", { name })}
+                    onClick={() => void (recovering ? recoverProfile(profile.profileId) : requestProfileMutation(profile, profile.enabled))}>
                     {t("common.retry")}
                   </button>}
                   <Switch on={profile.enabled} onClick={() => void requestProfileMutation(profile, !profile.enabled)}

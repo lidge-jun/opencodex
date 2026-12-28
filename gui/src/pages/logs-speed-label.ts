@@ -12,7 +12,7 @@ export function autoSpeedName(tier: string, t: TFn): string {
   }
 }
 
-// The classic dashboard calls the shared badge helper without a translator.
+// The shared badge helper has a catalog-backed fallback when no translator is supplied.
 const activeSpeedName: TFn = key => catalogValue(getActiveLocale(), key);
 
 /**

@@ -70,6 +70,11 @@ export interface JournalEntry {
    * adopt a user's own `opencodex/...` entry.
    */
   priorRecord: OwnershipRecord | null;
+  /**
+   * A restore only: the operation it undoes. Its own "opId" names the undo, so an interrupted undo could not be offered
+   * again without this. Absent in rows older versions wrote.
+   */
+  restores?: string;
 }
 
 export const SNAPSHOT_RETENTION = 10;
@@ -486,7 +491,8 @@ export function endPendingOperation(
 ): void {
   const path = pendingOperationPath(entry, dir);
   rmSync(path, { force: true });
-  rmSync(pendingMarkerPath(entry, dir), { force: true });
+  // The change is settled from here on. Reporting a leftover empty marker as a failure would lose that answer.
+  try { rmSync(pendingMarkerPath(entry, dir), { force: true }); } catch { /* the next cleanup of the folder collects it */ }
   syncParentDirectory(path);
 }
 

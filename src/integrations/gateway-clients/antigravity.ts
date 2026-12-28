@@ -8,7 +8,7 @@ import {
   assertClientSize, checkedClientDestination, clientRefusal, inspectClientFile, inspectStashPresence, isRestoreFile, mutateClient,
   readClientFile, readStash, removeCreatedClientFile, rmdirsIfEmpty, sha256, writeClientFile, writeStash, type ClientFile,
 } from "./io";
-import { GATEWAY_NOTE_TEXT, gatewayNote, type GatewayClientConnector, type GatewayClientContext, type GatewayClientResult, type GatewayClientStatus, type GatewayNoteCode, type GatewayTarget } from "./types";
+import { GATEWAY_NOTE_TEXT, gatewayNote, type GatewayClientConnector, type GatewayClientContext, type GatewayClientResult, type GatewayClientSafetyStatus, type GatewayNoteCode, type GatewayTarget } from "./types";
 
 type Json = Record<string, unknown>;
 interface Prior { present: boolean; value?: unknown }
@@ -74,7 +74,7 @@ function ours(gw: unknown, target?: GatewayTarget): "match" | "other-url" | "no"
   return gw.apiKey === GATEWAY_PLACEHOLDER_KEY ? "other-url" : "no";
 }
 
-function status(ctx: GatewayClientContext, target?: GatewayTarget): GatewayClientStatus {
+function status(ctx: GatewayClientContext, target?: GatewayTarget): GatewayClientSafetyStatus {
   const settings = settingsPaths(ctx).map(path => {
     const file = inspectClientFile(ctx, path);
     const parsed = parseSettings(file?.bytes ?? null);
@@ -82,10 +82,31 @@ function status(ctx: GatewayClientContext, target?: GatewayTarget): GatewayClien
     return { path, file, parsed, match: ours(gw, target) };
   });
   const hasRecord = inspectStashPresence(ctx, ID);
+  let pending = false;
+  let unavailableEvidence = false;
+  try {
+    pending = [...checkedStashes(ctx).values()].some(stash => stash.pending !== undefined);
+  } catch {
+    unavailableEvidence = true;
+    try {
+      const saved = readStash<Stash | { version: 1; files: Stash[] }>(ctx, ID);
+      const records = saved === null ? [] : "files" in saved ? saved.files : [saved];
+      const digest = (value: unknown): boolean => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+      const validPending = (value: unknown): boolean => {
+        if (!value || typeof value !== "object") return false;
+        const row = value as Written;
+        return digest(row.writtenSha256) && !!row.written && typeof row.written === "object";
+      };
+      pending = Array.isArray(records) && records.some(record =>
+        !!record && typeof record === "object" && validPending((record as Stash).pending));
+    } catch {
+      // The strict reader already marked the record unavailable.
+    }
+  }
   const match = settings.every(s => s.match === "match");
   const drifted = hasRecord || settings.some(s => s.file === undefined || s.match !== "no");
   const state = match ? "connected" : drifted ? "drifted" : "disconnected";
-  const overrides: GatewayClientStatus["overrides"] = [];
+  const overrides: GatewayClientSafetyStatus["overrides"] = [];
   const admin = adminGatewayOverride(ctx);
   if (admin) overrides.push(admin);
   const env = envGatewayOverride(ctx, target?.url);
@@ -100,7 +121,10 @@ function status(ctx: GatewayClientContext, target?: GatewayTarget): GatewayClien
     return typeof models?.defaultModelId === "string" ? models.defaultModelId : undefined;
   }).find(model => model !== undefined);
   const files = settings.map(({ path, file }) => ({ path, role: "user settings", exists: file !== null }));
-  return { id: ID, label: "Antigravity", state, files, overrides, notes, ...(defaultModel ? { defaultModel } : {}) };
+  return { id: ID, label: "Antigravity", state, files, overrides, notes,
+    ...(pending ? { pending: true } : {}),
+    ...((unavailableEvidence || settings.some(({ file, parsed }) => file === undefined || typeof parsed === "string")) ? { unavailableEvidence: true } : {}),
+    ...(defaultModel ? { defaultModel } : {}) };
 }
 
 function checkedStashes(ctx: GatewayClientContext): Map<string, Stash> {
@@ -110,8 +134,27 @@ function checkedStashes(ctx: GatewayClientContext): Map<string, Stash> {
   if (!Array.isArray(records)) throw new Error("Invalid Antigravity restore records");
   const allowed = settingsPaths(ctx);
   const stashes = new Map<string, Stash>();
+  const digest = (value: unknown, empty = false): boolean => typeof value === "string" && (empty && value === "" || /^[0-9a-f]{64}$/.test(value));
+  const validPayload = (value: unknown): value is Written["written"] => {
+    if (!value || typeof value !== "object") return false;
+    const row = value as Written["written"];
+    return Object.hasOwn(row, "gateway") && Object.hasOwn(row, "defaultModelId")
+      && (row.gateway === null || typeof row.gateway === "object")
+      && (row.defaultModelId === null || typeof row.defaultModelId === "string");
+  };
+  const validPrior = (value: unknown): boolean => {
+    if (!value || typeof value !== "object") return false;
+    const prior = value as Stash["prior"];
+    const field = (row: unknown) => !!row && typeof row === "object"
+      && typeof (row as { present?: unknown }).present === "boolean"
+      && (!(row as { present: boolean }).present || Object.hasOwn(row, "value"));
+    return field(prior.gateway) && field(prior.defaultModelId) && field(prior.list) && typeof prior.modelsPresent === "boolean";
+  };
   for (const stash of records) {
-    if (!stash || !allowed.includes(stash.path) || stashes.has(stash.path) || !isRestoreFile(ctx.home, stash.path, stash)) {
+    if (!stash || !allowed.includes(stash.path) || stashes.has(stash.path) || !isRestoreFile(ctx.home, stash.path, stash)
+      || !digest(stash.writtenSha256, true) || !validPayload(stash.written)
+      || (stash.pending !== undefined && (!digest(stash.pending.writtenSha256) || !validPayload(stash.pending.written)))
+      || !validPrior(stash.prior)) {
       throw new Error("Antigravity restore record does not name an expected settings file");
     }
     stashes.set(stash.path, stash);

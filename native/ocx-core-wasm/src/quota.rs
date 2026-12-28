@@ -1,5 +1,8 @@
 //! Pure zero-I/O quota types, official usage output parser, and failure classifier.
 //!
+//! The imported crate goat2-usage reads the buckets and their times. This module keeps what is
+//! OpenCodex's own: the groups, the wire format and the error codes.
+//!
 //! Wire format matches `native/ocx-acp` (`camelCase` struct fields, `snake_case` enums,
 //! Unix epoch millisecond timestamps, absent optional fields omitted) while adding
 //! finite-float normalization (`-0.0 -> 0.0`) and JS safe-integer checks for exact
@@ -7,8 +10,11 @@
 
 use std::collections::BTreeSet;
 
+use goat2_usage::time::parse_rfc3339_ms;
+use goat2_usage::usage::UsageWindowKind;
+use goat2_usage::usage_antigravity::usage_windows;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// JavaScript `Number.MAX_SAFE_INTEGER` (`2^53 - 1`).
 pub const MAX_SAFE_JS_INTEGER: u64 = 9_007_199_254_740_991;
@@ -240,83 +246,68 @@ fn parse_group(group: &Value) -> Option<QuotaGroup> {
     })
 }
 
+/// Read one bucket with goat2-usage.
+///
+/// Each bucket goes in as an answer of its own. goat2-usage returns one list for all groups, in which a
+/// later bucket replaces an earlier one with the same id, while here the first one of a group stays.
 fn parse_bucket(bucket: &Value) -> Option<QuotaBucket> {
-    let remaining = bucket.get("remaining_fraction")?.as_f64()?;
-    if !remaining.is_finite() {
-        return None;
-    }
-    let raw_window = label(bucket, "window");
-    let window = match raw_window.as_deref() {
-        Some("5h") => QuotaWindow::FiveHour,
-        Some("weekly") => QuotaWindow::Weekly,
-        _ => QuotaWindow::Other,
-    };
+    // goat2-usage falls back to counts when there is no fraction. Such a bucket is not readable here.
+    let remaining = bucket.get("remaining_fraction")?;
+    let remaining_fraction = normalize_fraction(remaining.as_f64()?);
+    let id = label(bucket, "id").or_else(|| label(bucket, "window"))?;
+    let reset_time = bucket
+        .get("reset_time")
+        .and_then(Value::as_str)
+        .filter(|text| is_utc_to_the_second(text));
+    let answer = json!({
+        "status": "SUCCESS",
+        "num_turns": 0,
+        "command": { "name": "usage", "data": { "groups": [{ "buckets": [{
+            "id": id,
+            // The whole text, because cutting it could leave a known window and spaces to trim.
+            "window": bucket.get("window"),
+            "remaining_fraction": remaining,
+            "reset_time": reset_time,
+        }] }] } },
+    });
+    let window = usage_windows(&answer)?.pop()?;
     Some(QuotaBucket {
-        id: label(bucket, "id").or(raw_window)?,
-        window,
-        remaining_fraction: normalize_fraction(remaining),
-        reset_at_ms: bucket
-            .get("reset_time")
-            .and_then(Value::as_str)
-            .and_then(parse_utc_ms)
-            .filter(|ms| *ms > 0 && *ms <= MAX_SAFE_JS_INTEGER),
+        // Not the id of the window, which goat2-usage trims again after the cut to MAX_LABEL_CHARS.
+        id,
+        window: match window.kind {
+            UsageWindowKind::Session => QuotaWindow::FiveHour,
+            UsageWindowKind::Weekly => QuotaWindow::Weekly,
+            _ => QuotaWindow::Other,
+        },
+        // Not taken from the used percentage, because the way back does not give the same double.
+        remaining_fraction,
+        // An untouched window reports the epoch, which goat2-usage reads as no reset. A four-digit
+        // year stays far below MAX_SAFE_JS_INTEGER.
+        reset_at_ms: window
+            .resets_at
+            .as_deref()
+            .and_then(parse_rfc3339_ms)
+            .and_then(|ms| u64::try_from(ms).ok()),
     })
+}
+
+/// Whether a time has the shape of `YYYY-MM-DDTHH:MM:SS[.fraction]Z`.
+///
+/// goat2-usage checks the digits and the calendar, but it also reads offsets, lowercase letters, a missing
+/// second, hour 24 and second 60. The wire contract and its TypeScript copy take those as no reset.
+fn is_utc_to_the_second(text: &str) -> bool {
+    let time = text.trim().as_bytes();
+    time.len() >= "YYYY-MM-DDTHH:MM:SSZ".len()
+        && time[10] == b'T'
+        && time[16] == b':'
+        && time.ends_with(b"Z")
+        && &time[11..13] != b"24"
+        && &time[17..19] != b"60"
 }
 
 fn label(value: &Value, key: &str) -> Option<String> {
     let text = value.get(key)?.as_str()?.trim();
     (!text.is_empty()).then(|| text.chars().take(MAX_LABEL_CHARS).collect())
-}
-
-/// Parse strict `YYYY-MM-DDTHH:MM:SS[.fraction]Z` UTC timestamps into epoch milliseconds.
-pub(crate) fn parse_utc_ms(text: &str) -> Option<u64> {
-    let (date, time) = text.trim().strip_suffix('Z')?.split_once('T')?;
-    let (clock, fraction) = match time.split_once('.') {
-        Some((clock, fraction)) => (clock, Some(fraction)),
-        None => (time, None),
-    };
-    let [year, month, day] = fields(date, '-', [4, 2, 2])?;
-    let [hour, minute, second] = fields(clock, ':', [2, 2, 2])?;
-    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-    let month_days = match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 if leap => 29,
-        2 => 28,
-        _ => return None,
-    };
-    if year < 1970 || day == 0 || day > month_days || hour > 23 || minute > 59 || second > 59 {
-        return None;
-    }
-    let millis = match fraction {
-        None => 0,
-        Some(digits) if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) => {
-            format!("{digits:0<3}")[..3].parse::<u64>().ok()?
-        }
-        Some(_) => return None,
-    };
-    let shifted_year = if month > 2 { year } else { year - 1 };
-    let shifted_month = (month + 9) % 12;
-    let days = 365 * shifted_year + shifted_year / 4 - shifted_year / 100
-        + shifted_year / 400
-        + (153 * shifted_month + 2) / 5
-        + day
-        - 1
-        - 719_468;
-    Some((((days * 24 + hour) * 60 + minute) * 60 + second) * 1000 + millis)
-}
-
-fn fields(text: &str, separator: char, widths: [usize; 3]) -> Option<[u64; 3]> {
-    let mut parts = text.split(separator);
-    let mut out = [0; 3];
-    for (slot, width) in out.iter_mut().zip(widths) {
-        let part = parts.next()?;
-        if part.len() != width || !part.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-        *slot = part.parse().ok()?;
-    }
-    parts.next().is_none().then_some(out)
 }
 
 /// Classify failed usage command output into a privacy-safe [`QuotaStatus`].

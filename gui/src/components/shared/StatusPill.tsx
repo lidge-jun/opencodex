@@ -26,7 +26,7 @@ interface StatusPillProps {
   children: ReactNode;
   /**
    * `"v2"` uses Tailwind v2 pill tokens; `"legacy"` emits `.badge` classes so surfaces
-   * shared with the classic build and integration selectors stay compatible.
+   * shared with older integration surfaces and selectors stay compatible.
    */
   surface?: "v2" | "legacy";
   id?: string;

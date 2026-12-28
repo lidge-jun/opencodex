@@ -1,3 +1,4 @@
+import { bunProbeFlags, launcherProbeDirectory } from "../update/bun-probe-policy.mjs";
 import { spawnSync } from "node:child_process";
 import { accessSync, constants, lstatSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -76,7 +77,7 @@ function trustedPosixCandidate(candidate, canonical, io) {
 
 /** Discover the first absolute PATH Bun passing version-policy and identity checks. */
 export function findPathBun({
-  env = process.env, platform = process.platform, pinnedVersion,
+  env = process.env, platform = process.platform, pinnedVersion, launcherPath,
   deadlineMs = 750, io = {},
 }) {
   const pin = stableVersion(pinnedVersion);
@@ -91,6 +92,7 @@ export function findPathBun({
   const access = io.access ?? accessSync;
   const validate = io.isRealBunBinary ?? isRealBunBinary;
   const spawn = io.spawnSync ?? spawnSync;
+  const cwd = launcherProbeDirectory(launcherPath);
   const key = platform === "win32"
     ? Object.keys(env).find(name => name.toLowerCase() === "path") : "PATH";
   const directories = (env[key ?? "PATH"] ?? "").split(platform === "win32" ? ";" : ":");
@@ -99,7 +101,7 @@ export function findPathBun({
     const remaining = Math.floor(end - now());
     if (remaining <= 0) return null;
     const result = spawn(path, args, {
-      env, encoding: "utf8", timeout: remaining, maxBuffer: MAX_VERSION_BYTES,
+      cwd, env, encoding: "utf8", timeout: remaining, maxBuffer: MAX_VERSION_BYTES,
       killSignal: "SIGKILL", shell: false, windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -127,7 +129,7 @@ export function findPathBun({
       const candidate = stableVersion(version);
       if (!candidate || candidate[0] !== pin[0] || candidate[1] < pin[1]
         || (candidate[1] === pin[1] && candidate[2] < pin[2])) continue;
-      if (probe(path, ["-e", IDENTITY_PROBE]) !== version) continue;
+      if (probe(path, [...bunProbeFlags(cwd), "-e", IDENTITY_PROBE]) !== version) continue;
       return { path, version };
     } catch {
       // Unreadable, unexecutable, vanished or invalid: try the next absolute candidate.

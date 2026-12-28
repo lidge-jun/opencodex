@@ -65,6 +65,23 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+const isAway = ({ configPath }: Pick<InterruptedChange, "configPath">) => configPath !== null && !existsSync(dirname(configPath));
+
+/** Why recovery left a change alone without refusing it: no lock could be taken for its file. */
+export function unreachableReason({ configPath, file }: Pick<InterruptedChange, "configPath" | "file">): string {
+  return isAway({ configPath })
+    ? `${dirname(configPath!)} is missing. If it is gone for good, delete ${file}`
+    : `${configPath ?? "its client file"} is not a file this configuration names, or its directory accepts no new file. Its record is ${file}`;
+}
+
+/** The interrupted changes one store holds for one client. */
+export function interruptedChangesOf(store: IntegrationStateStore, clientId: IntegrationClientId): Array<Pick<InterruptedChange, "configPath" | "file">> {
+  return [
+    ...changesIn(store).filter(change => change.clientId === clientId),
+    ...(clientId === "cline" ? listClineMarkers(store).map(({ path, configPath }) => ({ file: path, configPath })) : []),
+  ];
+}
+
 /** Every interrupted change. A profile storage that cannot be read is a failure of its own client only. */
 function interruptedChanges(
   root: IntegrationStateStore,
@@ -131,7 +148,6 @@ export async function recoverInterruptedIntegrations(input: InterruptedRecoveryI
   const root = input.store ?? createIntegrationStateStore();
   const failures = new Map<IntegrationClientId, string>();
   const seen = new Set<string>();
-  const isAway = ({ configPath }: InterruptedChange) => configPath !== null && !existsSync(dirname(configPath));
   const seams = input.lockSeams ?? defaultIntegrationWriterLockSeams;
   const startedAt = seams.now();
   const elapsed = () => seams.now() - startedAt;
@@ -158,10 +174,9 @@ export async function recoverInterruptedIntegrations(input: InterruptedRecoveryI
   const away: UnsettledIntegration[] = [];
   for (const change of found.length === 0 ? [] : interruptedChanges(root, failures)) {
     if (isAway(change)) {
-      const directory = dirname(change.configPath!);
-      away.push({ client: change.clientId, away: true, reason: `${directory} is missing. If it is gone for good, delete ${change.file}` });
+      away.push({ client: change.clientId, away: true, reason: unreachableReason(change) });
     } else if (!failures.has(change.clientId)) {
-      failures.set(change.clientId, `${change.configPath ?? "its client file"} is not a file this configuration names, or its directory accepts no new file. Its record is ${change.file}`);
+      failures.set(change.clientId, unreachableReason(change));
     }
   }
   return [...[...failures].map(([client, reason]) => ({ client, reason })), ...away];

@@ -10,7 +10,7 @@ async function apiKeysSources(): Promise<string> {
   return `${page}\n${panels}\n${endpointsPanel}\n${workspace}`;
 }
 
-test("ApiKeys uses workspace shell (no classic layout toggle)", async () => {
+test("ApiKeys uses the workspace shell without a layout toggle", async () => {
   const page = await Bun.file(new URL("../src/pages/ApiKeys.tsx", import.meta.url)).text();
   const app = await Bun.file(new URL("../src/App.tsx", import.meta.url)).text();
   const css = await Bun.file(new URL("../src/styles.css", import.meta.url)).text();
@@ -20,7 +20,6 @@ test("ApiKeys uses workspace shell (no classic layout toggle)", async () => {
   expect(page).not.toContain("readViewMode");
   expect(page).not.toContain("ocx-apikeys-view");
   expect(page).not.toContain("pws.workspaceToggle");
-  expect(page).not.toContain("pws.classicToggle");
 
   // ApiKeys is no longer rendered by App directly: WP5 made it one panel of
   // the Integrations tab strip, which is what passes `active` so a hidden

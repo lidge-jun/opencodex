@@ -14,8 +14,11 @@ import {
 } from "../../src/integrations/ownership";
 import { INTEGRATION_CLIENT_IDS, isLoopbackOnly } from "../../src/integrations/registry";
 import { classifyIntegration, readIntegrationState } from "../../src/integrations/state";
+import { unifiedIntegrationState, UNIFIED_INTEGRATION_STATES } from "../../src/integrations/unified-state";
 import { createIntegrationStateStore } from "../../src/integrations/store";
+import { applyIntegrationCoordinated } from "../../src/integrations/writer";
 import type { OcxConfig } from "../../src/types";
+import { interruptLatestChange } from "../helpers/interrupted-integration";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 /**
@@ -183,6 +186,42 @@ describe("the five states, each triggered directly", () => {
     const status = readIntegrationState(input());
     expect(status.state).toBe("unsafe");
     expect(status.reason).toBe("unparseable");
+  });
+});
+
+describe("the unified six-state status contract", () => {
+  test("projects every detailed condition into the same six values", () => {
+    const cases = [
+      [{ safetyState: "absent" as const, installed: true, pending: false }, "off"],
+      [{ safetyState: "current" as const, installed: true, pending: false }, "on"],
+      [{ safetyState: "stale" as const, installed: true, pending: false }, "modified"],
+      [{ safetyState: "conflict" as const, installed: true, pending: false }, "conflict"],
+      [{ safetyState: "current" as const, installed: true, pending: true }, "recovering"],
+      [{ safetyState: "unsafe" as const, installed: true, pending: false }, "unavailable"],
+      [{ safetyState: "absent" as const, installed: false, pending: false }, "unavailable"],
+    ] as const;
+    expect(cases.map(([input]) => unifiedIntegrationState(input))).toEqual(cases.map(([, state]) => state));
+    expect(new Set(cases.map(([, state]) => state))).toEqual(new Set(UNIFIED_INTEGRATION_STATES));
+  });
+
+  test("a pending journal takes precedence over a missing client directory", () => {
+    expect(unifiedIntegrationState({ safetyState: "absent", installed: false, pending: true })).toBe("recovering");
+  });
+
+  test("a P3-5b pending journal is reported as recovering by the reader", async () => {
+    mkdirSync(join(home, ".pi", "agent"), { recursive: true });
+    expect((await applyIntegrationCoordinated(input())).ok).toBe(true);
+    const configPath = join(home, ".pi", "agent", "models.json");
+    const current = readFileSync(configPath, "utf8");
+    interruptLatestChange(store(), "pi", current);
+    expect(readIntegrationState(input()).unifiedState).toBe("recovering");
+  });
+
+  test("the projection is client-independent for every registered integration", () => {
+    for (const clientId of INTEGRATION_CLIENT_IDS) {
+      expect({ clientId, state: unifiedIntegrationState({ safetyState: "current", installed: true, pending: false }) })
+        .toEqual({ clientId, state: "on" });
+    }
   });
 });
 

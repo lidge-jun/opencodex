@@ -42,7 +42,7 @@ function writePackage(dir: string, version: string, homeKind: string): void {
     writeFileSync(path, source.replace(from, () => to));
   };
   // This host's real service registration must not decide the outcome.
-  patch("bin/ocx.mjs", "function readNodeUpdateHome(launcherPath) {", `function readNodeUpdateHome(launcherPath) {\n  return { kind: ${homeKind} };`);
+  patch("bin/ocx.mjs", "function readNodeUpdateHome(launcherPath, requireLegacy = false) {", `function readNodeUpdateHome(launcherPath, requireLegacy = false) {\n  return { kind: ${homeKind} };`);
   patch("bin/ocx.mjs", "const UPDATE_RECOVERY_READY_MS = 30_000;", "const UPDATE_RECOVERY_READY_MS = 12_000;");
   patch("src/update/backup-confirmation.ts", "CONFIRMATION_INTERVAL_MS = 5_000", "CONFIRMATION_INTERVAL_MS = 500");
 }

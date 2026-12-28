@@ -1,35 +1,10 @@
 import { expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { Window } from "happy-dom";
 import { act, useLayoutEffect } from "react";
 import { LanguageProvider } from "../src/i18n/provider";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
 import { useDashboardData } from "../src/pages/use-dashboard-data";
 import { DashboardCodexSection } from "../src/pages/dashboard-overview-sections";
-
-// Resolve the same classic-over-shared imports as the production classic bundle.
-const classicRoot = join(import.meta.dir, "../classic/src");
-const sharedRoot = join(import.meta.dir, "../src");
-Bun.plugin({
-  name: "classic-replay-setting-overlay",
-  setup(build) {
-    build.onLoad({ filter: /gui[\\/]classic[\\/]src[\\/].*\.tsx$/ }, ({ path }) => {
-      const contents = readFileSync(path, "utf8").replace(/(from\s+["'])(\.[^"']+)(["'])/g, (_match, prefix: string, specifier: string, quote: string) => {
-        const shared = join(sharedRoot, path.slice(classicRoot.length + 1), "..", specifier);
-        for (const suffix of [".ts", ".tsx", "/index.ts", "/index.tsx"]) {
-          const candidate = shared + suffix;
-          const classic = join(classicRoot, candidate.slice(sharedRoot.length + 1));
-          if (existsSync(classic)) return prefix + classic.replaceAll("\\", "/") + quote;
-          if (existsSync(candidate)) return prefix + candidate.replaceAll("\\", "/") + quote;
-        }
-        throw new Error("Cannot resolve classic fixture import");
-      });
-      return { contents, loader: "tsx" };
-    });
-  },
-});
-const { DashboardSidecarPanels } = await import("../classic/src/pages/dashboard-overview-sections");
 
 const GLOBAL_KEYS = ["window", "document", "navigator", "sessionStorage", "localStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
 type Dashboard = ReturnType<typeof useDashboardData>;
@@ -47,7 +22,6 @@ async function withDashboard(
   onPut: (patch: SettingsPatch) => Promise<Response>,
   run: (view: { data: () => Dashboard; control: () => HTMLButtonElement; puts: SettingsPatch[]; posts: string[] }) => Promise<void>,
   getSettings: () => Response | Promise<Response> = () => Response.json({ codexAutoStart: true, replayRefusalRetryable: false }),
-  surface: "current" | "classic" = "current",
 ) {
   const previous = new Map(GLOBAL_KEYS.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
   const win = new Window({ url: "http://localhost/" });
@@ -83,7 +57,7 @@ async function withDashboard(
   function Probe() {
     const current = useDashboardData("/settings-fixture");
     useLayoutEffect(() => { data = current; });
-    return surface === "classic" ? <DashboardSidecarPanels d={current} /> : <DashboardCodexSection d={current} />;
+    return <DashboardCodexSection d={current} />;
   }
   try {
     await act(async () => root.render(<LanguageProvider><Probe /></LanguageProvider>));
@@ -109,9 +83,8 @@ async function withDashboard(
   }
 }
 
-test.each(["current", "classic"] as const)("the %s dashboard saves only the retry flag, holds the control while pending, and toggles it back without sync", async surface => {
-  // The classic edition is frozen, so its Switch still reports a pressed button.
-  const state = surface === "classic" ? "aria-pressed" : "aria-checked";
+test("the dashboard saves only the retry flag, holds the control while pending, and toggles it back without sync", async () => {
+  const state = "aria-checked";
   let release: (() => void) | undefined;
   let first = true;
   await withDashboard(async patch => {
@@ -133,7 +106,7 @@ test.each(["current", "classic"] as const)("the %s dashboard saves only the retr
     expect(view.control().getAttribute(state)).toBe("false");
     expect(view.puts).toEqual([{ replayRefusalRetryable: true }, { replayRefusalRetryable: false }]);
     expect(view.posts).toEqual([]);
-  }, undefined, surface);
+  });
 });
 
 test("a failed retry-setting save restores the visible committed value", async () => {

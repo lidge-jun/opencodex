@@ -42,6 +42,13 @@ export async function runStatusCommand(argv: string[]): Promise<void> {
     console.log(`❌ Proxy: ${status.proxyLabel}${local}`);
   }
   if (status.json.proxy.engine) console.log(`   Engine: ${terminalSafeText(status.json.proxy.engine)}${local}`);
+  const selection = status.json.engineSelection;
+  if (selection) {
+    console.log(`   Engine selection: ${selection.engine} (requested: ${terminalSafeText(selection.requested) || '""'})${local}`);
+    for (const { kind, id, message } of selection.blockers) console.log(`     Blocker ${kind}/${id}: ${message}`);
+  } else if (status.json.engineSelectionUnavailable) {
+    console.log(`   Engine selection: unavailable. Check config.json.${local}`);
+  }
   console.log(`   Health: ${status.healthLabel}${local}`);
   if (status.json.claudeDesktop.desiredEnabled && !status.json.claudeDesktop.policy.ok) {
     console.log(`   ⚠️  Claude Desktop 3P health: ${status.json.claudeDesktop.policy.status}`);
