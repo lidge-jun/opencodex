@@ -10,18 +10,21 @@ const updater = read("desktop/src-tauri/src/updater.rs");
 const tray = read("desktop/src-tauri/src/tray.rs");
 const windowPolicy = read("desktop/src-tauri/src/window.rs");
 
-function evaluatePage(invoke?: (name: string) => Promise<unknown>, userAgent?: string) {
+function evaluatePage(invoke?: (name: string, args?: { version?: string }) => Promise<unknown>, userAgent?: string) {
   const script = page.match(/<script nonce="__TAURI_SCRIPT_NONCE__">([\s\S]*?)<\/script>/)?.[1];
   if (!script) throw new Error("update page script missing");
   const handlers = new Map<string, (event?: unknown) => void>();
-  const nodes = new Map(["titlebar", "state", "error", "manual", "release", "check", "install", "back"].map(id => [id, {
+  const nodes = new Map(["titlebar", "state", "error", "manual", "release", "check", "install", "back", "back-error"].map(id => [id, {
     textContent: "", hidden: true, disabled: false, href: "",
     addEventListener: (name: string, callback: (event?: unknown) => void) => { handlers.set(`${id}:${name}`, callback); },
   }]));
   const timers = new Map<number, () => void>();
   let nextTimer = 0;
   runInNewContext(script, {
-    window: { __TAURI__: invoke ? { core: { invoke } } : undefined },
+    window: {
+      __TAURI__: invoke ? { core: { invoke } } : undefined,
+      addEventListener: (name: string, callback: () => void) => { handlers.set(`window:${name}`, callback); },
+    },
     document: { querySelector: (selector: string) => nodes.get(selector.slice(1)) },
     // No `navigator` key at all when absent: several node vm contexts lack the binding,
     // and that bare-identifier crash is exactly what this harness must keep covered.
@@ -33,7 +36,7 @@ function evaluatePage(invoke?: (name: string) => Promise<unknown>, userAgent?: s
   return { nodes, timers, handlers };
 }
 
-async function settle() { for (let i = 0; i < 5; i += 1) await Promise.resolve(); }
+async function settle() { for (let i = 0; i < 20; i += 1) await Promise.resolve(); }
 
 describe("bundled desktop update surface", () => {
   test("ships a nonce-bearing app page with only four native commands", () => {
@@ -48,8 +51,8 @@ describe("bundled desktop update surface", () => {
   test("keeps install authority on the app page and shares the install claim", () => {
     expect(lib).toContain("window::require_update_page(&window)?");
     expect(windowPolicy).toContain('url.path() == "/update.html"');
-    expect(tray).toContain("updater::install_pending(&app).await");
-    expect(lib).toContain("updater::install_pending(&app).await");
+    expect(tray).toContain("updater::install_pending(&app, &version).await");
+    expect(lib).toContain("updater::install_pending(&app, &version)");
     expect(tray).toContain("updater::check_and_show(&app).await");
     expect(lib).toContain("updater::check_and_show(&app).await");
     expect(updater).toContain("pub fn claim_install(");
@@ -107,7 +110,9 @@ describe("bundled desktop update surface", () => {
     let installing = false;
     const status = { currentVersion: "2.65.0", latestVersion: "2.66.0", available: true, installing: false, checking: false };
     const { nodes, timers, handlers } = evaluatePage(name => {
-      if (name === "update_status") return Promise.resolve({ ...status, installing });
+      // The app takes the pending update when it starts to install, so it names no version until it is done.
+      if (name === "update_status") return Promise.resolve(installing
+        ? { ...status, latestVersion: null, available: false, installing } : status);
       if (name === "update_install") { installing = true; return new Promise(() => {}); }
       return Promise.reject(new Error("unexpected command"));
     });
@@ -116,8 +121,12 @@ describe("bundled desktop update surface", () => {
     timers.values().next().value?.();
     await settle();
     expect(nodes.get("error")?.textContent).toContain("600000 ms");
+    expect(nodes.get("error")?.hidden).toBe(false);
     expect(nodes.get("install")?.disabled).toBe(true);
     expect(nodes.get("manual")?.hidden).toBe(true);
+    handlers.get("window:ocx-update-status")?.();
+    await settle();
+    expect(nodes.get("error")?.hidden).toBe(false);
   });
   test("a failed download offers the known version's manual installer", async () => {
     const status = { currentVersion: "2.65.0", latestVersion: "2.66.0-preview.1", available: true, installing: false, checking: false };
@@ -156,7 +165,8 @@ describe("bundled desktop update surface", () => {
     expect(nodes.get("manual")?.hidden).toBe(false);
     handlers.get("back:click")?.();
     await settle();
-    expect(nodes.get("error")?.textContent).toBe("return_to_dashboard failed");
+    expect(nodes.get("back-error")?.textContent).toBe("return_to_dashboard failed");
+    expect(nodes.get("error")?.hidden).toBe(true);
     expect(nodes.get("manual")?.hidden).toBe(true);
     handlers.get("check:click")?.();
     await settle();
@@ -239,6 +249,301 @@ describe("bundled desktop update surface", () => {
     expect(restart).toContain("readiness.recovery(tray_available)");
     expect(restart).not.toContain("diagnostic:");
     expect(updater).toContain("if readiness != RestartReadiness::Ready {");
+  });
+  describe("a change made outside the page", () => {
+    const current = { currentVersion: "2.101.0", latestVersion: null, available: false, installing: false, checking: false };
+    const preview = { ...current, latestVersion: "2.102.0-preview.20261228.1", available: true };
+    const announced = "window:ocx-update-status";
+
+    test("withdraws an update that the page still offers", async () => {
+      let native: object = preview;
+      const { nodes, timers, handlers } = evaluatePage(() => Promise.resolve(native));
+      await settle();
+      expect(nodes.get("install")?.disabled).toBe(false);
+      native = current; // previews were turned off in the tray
+      handlers.get(announced)?.();
+      await settle();
+      expect(nodes.get("install")?.disabled).toBe(true);
+      expect(nodes.get("state")?.textContent).not.toContain("preview");
+      expect(timers.size).toBe(0);
+    });
+
+    test("shows an update that was found in the background", async () => {
+      let native: object = current;
+      const { nodes, handlers } = evaluatePage(() => Promise.resolve(native));
+      await settle();
+      native = preview;
+      handlers.get(announced)?.();
+      await settle();
+      expect(nodes.get("install")?.disabled).toBe(false);
+    });
+
+    test("an older answer never replaces a newer one", async () => {
+      const answers: Array<(value: object) => void> = [];
+      const { nodes, handlers } = evaluatePage(() => new Promise(resolve => { answers.push(resolve); }));
+      answers.shift()!(preview);
+      await settle();
+      handlers.get(announced)?.();
+      handlers.get(announced)?.();
+      answers[1]!(current);
+      await settle();
+      answers[0]!(preview);
+      await settle();
+      expect(nodes.get("install")?.disabled).toBe(true);
+    });
+
+    test("one that arrives during an action is read after it", async () => {
+      let finish: (value: object) => void = () => {};
+      const { nodes, handlers } = evaluatePage(name => name === "update_check"
+        ? new Promise(resolve => { finish = resolve; }) : Promise.resolve(current));
+      await settle();
+      handlers.get("check:click")?.();
+      handlers.get(announced)?.();
+      finish(preview);
+      await settle();
+      await settle();
+      expect(nodes.get("install")?.disabled).toBe(true);
+    });
+
+    test("keeps the reason of a failed install only while that version is offered", async () => {
+      let native: object = preview;
+      const { nodes, handlers } = evaluatePage(name => name === "update_install"
+        ? Promise.reject({ message: "download failed", manualDownload: true }) : Promise.resolve(native));
+      await settle();
+      handlers.get("install:click")?.();
+      await settle();
+      handlers.get(announced)?.();
+      await settle();
+      expect(nodes.get("error")?.hidden).toBe(false);
+      expect(nodes.get("manual")?.hidden).toBe(false);
+      native = { ...current, installing: true }; // retried from the tray
+      handlers.get(announced)?.();
+      await settle();
+      expect(nodes.get("error")?.hidden).toBe(true);
+    });
+
+    test("withdraws the reason of a failed install with its version", async () => {
+      let native: object = preview;
+      const { nodes, handlers } = evaluatePage(name => name === "update_install"
+        ? Promise.reject({ message: "download failed", manualDownload: true }) : Promise.resolve(native));
+      await settle();
+      handlers.get("install:click")?.();
+      await settle();
+      expect(nodes.get("manual")?.hidden).toBe(false);
+      native = current; // previews were turned off in the tray
+      handlers.get(announced)?.();
+      await settle();
+      expect(nodes.get("error")?.hidden).toBe(true);
+      expect(nodes.get("manual")?.hidden).toBe(true);
+    });
+
+    test("is announced by the app for every published state, to its own page only", () => {
+      const publisher = updater.slice(updater.indexOf("pub fn start_snapshot_publisher"), updater.indexOf("pub struct PendingUpdate"));
+      expect(publisher.indexOf("announce_update_status(&app)")).toBeGreaterThan(publisher.indexOf("borrow_and_update()"));
+      expect(publisher.indexOf("announce_update_status(&app)")).toBeLessThan(publisher.indexOf("post_desktop_snapshot"));
+      const announce = windowPolicy.slice(windowPolicy.indexOf("pub fn announce_update_status"));
+      expect(announce.slice(0, announce.indexOf("\n}\n"))).toContain("require_update_page(&window).is_ok()");
+      expect(announce).toContain("new Event('ocx-update-status')");
+      expect(page).toContain('"ocx-update-status"');
+    });
+
+    test("a failed check is reported until a later check or a change of channel replaces it", async () => {
+      const failure = { ...current, checkFailed: true };
+      let native: object = preview;
+      const { nodes, handlers } = evaluatePage(name => {
+        if (name !== "update_check") return Promise.resolve(native);
+        native = failure;
+        return Promise.reject("the update check failed; try again");
+      });
+      const announce = async (status: object) => { native = status; handlers.get(announced)?.(); await settle(); };
+      await settle();
+      handlers.get("check:click")?.();
+      handlers.get(announced)?.();
+      await settle();
+      await settle();
+      expect(nodes.get("error")?.hidden).toBe(false);
+      expect(nodes.get("error")?.textContent).toContain("check failed");
+      expect(nodes.get("state")?.textContent).not.toContain("up to date");
+      await announce({ ...current, checking: true }); // previews were turned off in the tray
+      expect(nodes.get("error")?.hidden).toBe(true);
+      await announce(current);
+      expect(nodes.get("error")?.hidden).toBe(true);
+      expect(nodes.get("state")?.textContent).toContain("up to date");
+      await announce(failure); // a check from the tray or the background
+      expect(nodes.get("error")?.hidden).toBe(false);
+      expect(nodes.get("error")?.textContent).toContain("check failed");
+    });
+
+    test("a check that answers after the page stopped waiting replaces the timeout", async () => {
+      let native: object = current;
+      const { nodes, timers, handlers } = evaluatePage(name => name === "update_check"
+        ? new Promise(() => {}) : Promise.resolve(native));
+      await settle();
+      handlers.get("check:click")?.();
+      native = { ...current, checking: true };
+      handlers.get(announced)?.();
+      timers.values().next().value?.();
+      await settle();
+      await settle();
+      expect(nodes.get("state")?.textContent).toBe("Checking for updates…");
+      expect(nodes.get("error")?.hidden).toBe(false);
+      expect(nodes.get("error")?.textContent).toContain("60000 ms");
+      [...timers.values()].at(-1)?.(); // the page asks again while the app still checks
+      await settle();
+      expect(nodes.get("error")?.hidden).toBe(false);
+      native = preview;
+      handlers.get(announced)?.();
+      await settle();
+      expect(nodes.get("error")?.hidden).toBe(true);
+      expect(nodes.get("install")?.disabled).toBe(false);
+    });
+
+    test("a dashboard that does not open and a failed check are both reported", async () => {
+      const failure = { ...current, checkFailed: true };
+      let native: object = current;
+      const { nodes, handlers } = evaluatePage(name => name === "return_to_dashboard"
+        ? Promise.reject(new Error("no dashboard")) : Promise.resolve(native));
+      const announce = async (status: object) => { native = status; handlers.get(announced)?.(); await settle(); };
+      await settle();
+      handlers.get("back:click")?.();
+      await settle();
+      for (const [status, failed] of [[current, false], [failure, true], [{ ...current, checking: true }, false]] as const) {
+        await announce(status);
+        expect(nodes.get("back-error")?.hidden).toBe(false);
+        expect(nodes.get("back-error")?.textContent).toBe("no dashboard");
+        expect(nodes.get("error")?.hidden).toBe(!failed);
+      }
+      handlers.get("check:click")?.();
+      expect(nodes.get("back-error")?.hidden).toBe(true);
+    });
+
+    test("a status that cannot be read never hides that a check is still unanswered", async () => {
+      let answers = true;
+      let native: object = current;
+      const { nodes, timers, handlers } = evaluatePage(name => name === "update_check" || !answers
+        ? new Promise(() => {}) : Promise.resolve(native));
+      const fire = async () => { [...timers.values()].at(-1)?.(); await settle(); await settle(); };
+      await settle();
+      handlers.get("check:click")?.();
+      native = { ...current, checking: true };
+      handlers.get(announced)?.();
+      await fire(); // the check deadline
+      answers = false;
+      await fire(); // the next poll
+      await fire(); // and its deadline
+      expect(nodes.get("error")?.textContent).toContain("60000 ms");
+      answers = true;
+      await fire();
+      expect(nodes.get("error")?.hidden).toBe(false);
+      expect(nodes.get("error")?.textContent).toContain("60000 ms");
+      native = current;
+      await fire();
+      expect(nodes.get("error")?.hidden).toBe(true);
+    });
+
+    test("an installation that fails after the page stopped waiting shows its reason", async () => {
+      let native: object = preview;
+      let fail: (cause: object) => void = () => {};
+      const { nodes, timers, handlers } = evaluatePage(name => name === "update_install"
+        ? new Promise((_, reject) => { fail = reject; }) : Promise.resolve(native));
+      const announce = async () => { handlers.get(announced)?.(); await settle(); };
+      await settle();
+      handlers.get("install:click")?.();
+      native = { ...current, installing: true };
+      timers.values().next().value?.();
+      await settle();
+      await announce();
+      expect(nodes.get("error")?.textContent).toContain("600000 ms");
+      native = preview; // the app offers the version again just before it answers
+      await announce();
+      fail({ message: "download failed", manualDownload: true });
+      await settle();
+      await announce();
+      expect(nodes.get("error")?.hidden).toBe(false);
+      expect(nodes.get("error")?.textContent).toContain("download failed");
+      expect(nodes.get("release")?.textContent).toContain("2.102.0-preview.20261228.1");
+      expect(nodes.get("install")?.disabled).toBe(false);
+      native = current; // previews were turned off in the tray
+      await announce();
+      expect(nodes.get("error")?.hidden).toBe(true);
+    });
+
+    test("a late answer explains an offered version and brings back no withdrawn one", async () => {
+      for (const withdrawn of [true, false]) {
+        let native: object = preview;
+        let fail: (cause: object) => void = () => {};
+        const { nodes, timers, handlers } = evaluatePage(name => name === "update_install"
+          ? new Promise((_, reject) => { fail = reject; })
+          : name === "return_to_dashboard" ? Promise.reject(new Error("no dashboard")) : Promise.resolve(native));
+        const announce = async () => { handlers.get(announced)?.(); await settle(); };
+        await settle();
+        handlers.get("install:click")?.();
+        native = { ...current, installing: true };
+        timers.values().next().value?.();
+        await settle();
+        handlers.get("back:click")?.();
+        await settle();
+        expect(nodes.get("error")?.textContent).toContain("600000 ms");
+        expect(nodes.get("error")?.hidden).toBe(false);
+        native = withdrawn ? current : preview; // the installation failed, and the person may have opted out since
+        await announce();
+        expect(nodes.get("error")?.hidden).toBe(withdrawn);
+        fail({ message: "download failed", manualDownload: true });
+        await settle();
+        await announce();
+        expect(nodes.get("error")?.hidden).toBe(withdrawn);
+        if (!withdrawn) expect(nodes.get("error")?.textContent).toContain("download failed");
+        expect(nodes.get("back-error")?.textContent).toBe("no dashboard");
+        expect(nodes.get("back-error")?.hidden).toBe(false);
+      }
+    });
+
+    test("a status read before the late answer cannot remove its reason", async () => {
+      let fail: (cause: object) => void = () => {};
+      const reads: Array<(value: object) => void> = [];
+      const { nodes, timers, handlers } = evaluatePage(name => name === "update_install"
+        ? new Promise((_, reject) => { fail = reject; }) : new Promise(resolve => { reads.push(resolve); }));
+      reads.shift()!(preview);
+      await settle();
+      handlers.get("install:click")?.();
+      timers.values().next().value?.();
+      await settle(); // the page reads the status after the timeout
+      fail({ message: "download failed", manualDownload: true });
+      await settle();
+      reads.shift()!({ ...current, installing: true });
+      await settle();
+      await settle();
+      reads.shift()!(preview);
+      await settle();
+      expect(nodes.get("error")?.hidden).toBe(false);
+      expect(nodes.get("error")?.textContent).toContain("download failed");
+      expect(nodes.get("install")?.disabled).toBe(false);
+    });
+
+    test("an update that can be installed during a check is named", async () => {
+      const { nodes } = evaluatePage(() => Promise.resolve({ ...preview, checking: true }));
+      await settle();
+      expect(nodes.get("install")?.disabled).toBe(false);
+      expect(nodes.get("state")?.textContent).toContain(preview.latestVersion);
+    });
+
+    test("an installation names the version that the person saw", async () => {
+      const installs: unknown[] = [];
+      const { handlers } = evaluatePage((name, args) => {
+        if (name === "update_install") installs.push(args);
+        return Promise.resolve(preview);
+      });
+      await settle();
+      handlers.get("install:click")?.();
+      await settle();
+      expect(installs).toEqual([{ version: preview.latestVersion }]);
+    });
+
+    test("gets a failed check from the phase that every check and change of channel sets", () => {
+      const status = updater.slice(updater.indexOf("pub fn page_status"), updater.indexOf("pub fn page_status") + 1200);
+      expect(status).toContain('check_failed: phase == "error"');
+      expect(status).toContain('checking: phase == "checking"');
+    });
   });
   test("a page check superseded by a tray check stays checking until the tray result settles", async () => {
     const current = { currentVersion: "2.65.0", latestVersion: null, available: false, installing: false, checking: false };

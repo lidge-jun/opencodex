@@ -114,6 +114,7 @@
 6	%s executor cannot authorize a native socket
 2	%s executor preserves normal native socket turns
 31	%s exposes and forwards every measured effort
+2	%s fails closed without a namespace only when explicitly requested
 3	%s family-only rejection leaves Sonnet manual and affinity on A
 2	%s first-party success registers the routed roster before responding
 2	%s first-party with injection disabled prunes only marker-owned definitions
@@ -965,6 +966,9 @@
 1	PATH Bun validation runs the real identity expression outside the project
 1	PATH manager shim cannot authorize stopping or spawning when trusted systemd is active
 1	PH-12 published home swap namespace bootstrap round-trips a published home and preserves accounts and unknown fields | fails the round-trip contract when a transition drops an unknown field | checks preservation after current before a later engine can restore it | ignores object key order while checking preserved JSON | rejects a server that exits before the driver sends SIGTERM | bounds a readiness probe that never replies | refuses a future state format with identical bytes and SHA-256 | requires an engine refusal before returning a future-format refusal | rejects a refusal that changes only the isolated root mode | rejects a real user home before materializing or starting anything | strictly rejects a duplicate key and a non-future format in a home case | rejects port 10100 at the driver boundary
+1	PH-13 ACP names every case of the runner
+1	PH-13 link names every case of the runner
+5	PH-13 link refuses a fixture that %s
 1	PID markers are invisible until complete atomic publication
 1	POSIX T3CODE_HOME keeps rooted paths and tilde expansion
 1	POSIX config reads still apply private directory and file permissions
@@ -10424,6 +10428,7 @@
 1	signature updates replace across heartbeats without manufacturing a second progress block
 1	signed client tool search keeps the real result and normalizes its turn group
 1	signed early items reconstruct the exact buffered second-turn request
+1	signed names are accepted exactly as by the app
 1	signed progress preceding image generation remains thinking on the internal replay
 1	signed zero is distinct in both complete comparison and completed replay
 1	signing out while code runs stops its runtime and ends the job
@@ -10857,6 +10862,7 @@
 1	the advisory projection carries the same monthly window as the display, without a reset
 1	the aggregate gate expects the job instead of ignoring it
 1	the agy-acp forced tool choice refusal keeps its 400 and its text on the direct fold
+1	the app's updater uses the same endpoints and redirect hosts
 1	the applied routing digest reaches status only on ?routing=1; an older five-key report still lands
 1	the apply parent reads a real plan outside the project and refuses a mismatched token
 1	the asset snapshot restores changed bytes and removes an asset that did not exist
@@ -10953,6 +10959,7 @@
 1	the exact 32 MiB JSON response boundary is accepted
 1	the execFile translation classifies exit codes, timeouts, and spawn failures
 1	the exit fallback signals a tree only while its leader has not exited
+1	the exit hook signals only children that have not exited
 1	the expiry sweep schedules persistence only when it prunes durable rows
 1	the explicitly raised public singleton admits eight tiny parsed bodies with live responses
 1	the exported native fingerprint retains its SHA-256 contract
@@ -23571,6 +23578,10 @@
 1	requires an engine refusal before returning a future-format refusal
 1	round-trips a published home and preserves accounts and unknown fields
 1	strictly rejects a duplicate key and a non-future format in a home case
+# PH-13 real CLI processes
+1	%s
+# PH-13 real Home and ocx-child
+6	%s
 # POSIX plant scripts keep a binary another relay uses
 1	a receipt proves nothing while a planted file remains or its directory cannot be read
 1	the enrollment rollback purge leaves a binary the Child kept
@@ -26783,6 +26794,11 @@
 1	an owned catalog that is missing is reported, and one that exists is not
 1	the commands it names are real
 1	the report names the file and both ways out
+# a Grok CLI that ends during a turn while its helper holds its stdout
+2	closes its end of the output when the CLI %s and the helper has left the group
+1	ends the turn with an error and leaves no helper
+1	sends no late signal to the group when the helper has left it
+1	still delivers an answer that was written just before the end
 # a Home downgrade never leaves a Child behind
 1	a Child that connects on its own blocks only when it is known to be newer
 1	a Child that is newer than the target blocks; one that went first does not
@@ -26845,6 +26861,8 @@
 1	while the code goes on is followed again
 # a bulk routing reset fences every in-flight refresh
 1	a pre-reset failure is ignored while a post-reset failure still counts
+# a bundle without a feed
+1	cannot be published, and is allowed for a dry run and for a resume of an unsigned release
 # a busy ownership lock (#8093)
 1	a usage row is persisted while another process holds the ownership lock
 1	an already listed path is still accepted while another process holds the lock
@@ -26971,6 +26989,8 @@
 6	`${form}, ${spacing}: a same-value save is a byte-identical no-op`
 1	a next-line comment is not migrated onto the limit across a backend switch
 1	the limit's own trailing comment is still carried across a backend switch
+# a complete signed bundle
+2	`${version} passes in every mode without warnings`
 # a configured ladder is bounded by the request budget
 1	a configured one-send total cannot draw the final recovery reserve
 1	a configured total is measured against what the request already sent
@@ -27234,6 +27254,11 @@
 1	the hub's models become ocx-*.md even when their provider is absent locally
 1	the local roster is ignored entirely when a hub roster is supplied
 1	the roster cap still applies to a longer hub roster
+# a kept Claude Code CLI that ends by itself
+1	between two turns leaves no helper
+1	during a turn ends the turn and the helper that holds its stdout, and keeps what it wrote
+1	ends the turn when the helper that holds its stdout has left the group
+1	is not the target of a Windows tree kill once it has exited
 # a late failure from the replaced credential cannot re-cool the new one
 1	a stale fence is ignored and a current one still counts
 1	the refresh flight captures the fence before it settles
@@ -27402,6 +27427,9 @@
 # a pool login
 1	refuses a token that names only an organization, before any request or write
 1	stores the claimed workspace in the pool and leaves the generic ChatGPT login alone
+# a preview is refused before it is offered
+1	changed payload bytes are refused after the download
+11	name
 # a preview reads only a roster an authoritative load already finished
 1	a cold process has none, and an ordinary load leaves the final projection behind
 1	a completed discovery retires the snapshot even though the config never changed
@@ -27864,6 +27892,10 @@
 1	plaintext V2 answer with an unsupported content type keeps a header veto
 # a withheld dispatch reaches the client as a bounded refusal
 1	it answers 429 with Retry-After and never borrows the quota-cooldown wording
+# a wrong feed is refused in every mode
+1	a signature for another version or for another file
+1	a signed file that is not an AppImage
+6	name
 # abliteration credits quota probe
 1	a custom-named provider on the canonical host reads /v1/credits into creditsUsd
 1	a malformed successful reply keeps the last-good row
@@ -31329,6 +31361,24 @@
 1	navigation and check failures clear a previous manual hint
 1	ships a nonce-bearing app page with only four native commands
 1	the macOS grip drags and zooms, and stays hidden elsewhere
+# bundled desktop update surface > a change made outside the page
+1	a check that answers after the page stopped waiting replaces the timeout
+1	a dashboard that does not open and a failed check are both reported
+1	a failed check is reported until a later check or a change of channel replaces it
+1	a late answer explains an offered version and brings back no withdrawn one
+1	a status read before the late answer cannot remove its reason
+1	a status that cannot be read never hides that a check is still unanswered
+1	an installation names the version that the person saw
+1	an installation that fails after the page stopped waiting shows its reason
+1	an older answer never replaces a newer one
+1	an update that can be installed during a check is named
+1	gets a failed check from the phase that every check and change of channel sets
+1	is announced by the app for every published state, to its own page only
+1	keeps the reason of a failed install only while that version is offered
+1	one that arrives during an action is read after it
+1	shows an update that was found in the background
+1	withdraws an update that the page still offers
+1	withdraws the reason of a failed install with its version
 # bundled-skill elision for routed models (devlog 260712 060)
 4	`text-block carrier: ${prefix} marker path at ${pathLength} characters`
 1	claude-api result body is stubbed by default; pairing and other tools intact
@@ -32040,6 +32090,12 @@
 # change point position through the real serializer (round 13)
 1	developer item in the new suffix: the index still lands before the user message
 1	tool loop: the change point lands after the tool result and before the new user message
+# channel round trip
+1	a pinned preview needs the preview channel
+1	a preview installation back on stable waits for stable B and takes it
+1	a stable release from before versions were signed is not an error while it is not newer
+1	an opted-in app goes from stable A to preview B and on to stable B
+1	the default channel never asks for previews and moves from stable to stable
 # character policy
 1	a well-formed surrogate pair is not flagged
 1	accepts printable text, newlines, non-BMP and U+2028/U+2029
@@ -37481,6 +37537,7 @@
 1	an absent session is unknown desktop state, never package state
 1	new sessions evict the oldest after the fixed entry limit
 1	rejects extra fields, malformed values and forged availability
+1	the channel is the one the app reports, whatever version is installed or offered
 1	two desktop sessions do not see one another
 # desktop executor platform shell (devlog 260715_cross_platform_audit/020)
 1	POSIX invocation stays byte-identical to sh -c for both configured commands
@@ -41556,6 +41613,16 @@
 1	canonical and dotted selectors are unaffected for a helper name
 1	the fence is the spelling, not the namespace that declared it
 1	the withheld name is exactly what would have turned helper normalization on
+# helpers of a coding-agent CLI after the turn
+3	$label: a helper is ended when the CLI exits by itself
+1	a CLI that fails ends the turn with its exit code, also while a helper out of reach holds its output
+1	a group whose leader's pid was given to another process is left alone
+1	a helper is ended when the CLI fails in the middle of a turn
+1	a helper that ignores SIGTERM is ended after an answered turn
+1	a turn that is still running ends with the process that runs it
+1	everything the CLI wrote before its exit arrives, also while the helper holds its output open
+1	no later signal goes to the group after the CLI's exit, also while its output stays open
+1	the Windows tree kill is not aimed at the pid of a CLI that has already exited
 # hermes
 1	HERMES_HOME wins over the platform default
 1	a non-loopback bind adds the admission header, loopback does not
@@ -50805,6 +50872,9 @@
 1	releasing a half-open request adds no evidence and permits another probe
 1	retention pressure never evicts an active admission lease
 1	the retention cap evicts the stalest unleased origin
+# opting in is explicit
+1	--tag preview is per run and stable is the default
+1	a Home on a preview never opts a linked Child in
 # option list
 1	auth-slot options carry the slot flag; list is stably sorted
 1	persisted now-illegal model is display-grandfathered; new writes still rejected
@@ -50995,6 +51065,9 @@
 1	preflights every candidate before issuing the first delete
 1	preserves an orphan while a live run head branch still contains its workflow file
 1	workflow is default-branch-only, least-privilege, bounded, and pinned
+# orphans below the harness's supervisor
+1	an ended orphan is collected while the main process runs
+1	orphans that end together with the main process do not cost it its exit code
 # other Windows shim consumers refuse an invalid record
 1	a fresh install refuses an empty launcher instead of recording an unusable backup
 1	a side-by-side launcher that is a hard link to another file is never written through
@@ -51576,6 +51649,7 @@
 6	%s is refused as a form and as a path
 17	%s is reported
 1	an engine import behind another harness file is reported
+1	the ACP and link cases and their executable child reach nothing outside the harness
 1	the D12 runner and its executable child reach nothing outside the harness
 1	the generator guard rejects a dynamic engine import
 1	the real-Bun semantics generator has no engine import
@@ -56403,6 +56477,13 @@
 # release feed
 9	`refuses ${name}`
 1	selects the exact Windows x64 MSI asset
+# release index
+1	a tag whose release is still a draft is skipped for the next preview
+1	an answer that is not the whole list of this repository is a failed check, not an empty list
+1	an unreadable preview channel still offers a newer stable release and otherwise reports the failure
+1	lists only well-formed previews, newest first
+1	previews at or below the installed or the stable version are not requested
+1	text inside release notes is not an entry
 # release metadata parsers
 1	accepts full SHA-1 and SHA-256 object ids
 1	fails closed on malformed git-log records
@@ -56522,6 +56603,9 @@
 1	increments same-day previews and never reuses a version
 1	refuses a higher published preview and clock regression
 1	starts the next preview above a published stable
+# release wiring
+1	the bundler and the Windows re-signing record the version they sign
+1	verify-release always checks the feed, before anything binds or publishes the bundle
 # release workflow Windows signing gates
 1	every SignPath step is pinned, gated on the decision, and can never fail the release
 1	signing is decided once per Windows leg from the token and repository variables
@@ -61158,6 +61242,8 @@
 1	an explicit openai sidecar backend keeps its model on an openai bridge
 1	an unset global sidecar backend resolves to openai and matches only an openai bridge
 1	reasoning, timeout, and describeImages still come from the sidecar block, the plan, and the context
+# signatures from before versions were signed
+1	pass only when a published source is resumed
 # signed artifact swap (scripts/ci/apply-signed-windows-artifact.ps1)
 1	-FailOnError turns the same failure into a failed step
 1	a verified installer is swapped in with an updater signature over the signed bytes
@@ -64434,6 +64520,8 @@
 1	absence of the journal is evidence, not a hole
 1	every authority field moves the id
 1	intent follows the persisted switch
+# the stable channel refuses a prerelease
+2	`one served on the stable feed ends the check on ${channel}`
 # the startup gate
 1	a catalog-sync warning leaves the gate ready; only ok=false fails it
 1	a hub with an unauthenticated loopback listener syncs only enabled local clients (#3306)
@@ -65182,6 +65270,10 @@
 1	standalone aggregate translator bytes admit exactly 32 MiB and fail one byte over
 1	translator observed snapshot maps activeCalls to active and omits internal overflows
 1	translator overflow terminates with response.failed, no truncated done item, and one upstream cancel
+# transport
+1	a missing file carries its HTTP status
+1	a preview feed is never read through a redirect to another place
+1	the index is one exact first request and never a redirect target
 # transport finalize race (hidden parallel sibling)
 1	a complete compressed sibling in the live transport survives a tool grace deadline
 1	an admission backlog places snapshots after complete frames and before a partial suffix
