@@ -72,12 +72,51 @@ const alive = () => [...children].filter(([pid, id]) => startIdentityOf(pid) ===
 const registry = () => join(home, "owned-processes.json");
 const read = () => JSON.parse(readFileSync(registry(), "utf8")) as { children: Array<{pid: number; startId: string}> };
 
+// Preserve the original lease, boot identity and registration metadata. Some Windows
+// runners end all six descendants along with the server. In that case model surviving
+// children with real, bounded processes owned by this test, never external PIDs.
+async function crashOwner(holder: Awaited<ReturnType<typeof start>>, initial?: ReturnType<typeof read>) {
+  const rows = process.platform === "win32" ? initial ?? read() : undefined;
+  if (rows) {
+    expect(alive()).toHaveLength(names.length);
+    expect(rows.children).toHaveLength(names.length);
+    for (const [pid, startId] of children) {
+      expect(rows.children).toContainEqual(expect.objectContaining({ pid, startId, ownerPid: holder.pid }));
+    }
+  }
+  holder.kill("SIGKILL");
+  await holder.exited;
+  if (!rows) return;
+  const survivors = alive();
+  if (survivors.length === names.length) return;
+
+  // A partial exit or an unreadable identity must not turn into a passing recovery.
+  expect(survivors).toEqual([]);
+  for (const pid of children.keys()) {
+    let code: string | undefined;
+    try { process.kill(pid, 0); } catch (error) { code = (error as NodeJS.ErrnoException).code; }
+    expect(code).toBe("ESRCH");
+  }
+  expect(read()).toEqual(rows);
+  children.clear();
+  for (const row of rows.children) {
+    const child = Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 90000)"]);
+    servers.push(child);
+    const id = startIdentityOf(child.pid);
+    if (!id) throw new Error("missing fixture process creation identity");
+    children.set(child.pid, id);
+    row.pid = child.pid;
+    row.startId = id;
+  }
+  writeFileSync(registry(), JSON.stringify(rows));
+  expect(alive()).toHaveLength(names.length);
+}
+
 test("a refused proxy cannot reap live children and a post-SIGKILL restart reaps every managed child", async () => {
   const holder = await start("spawn");
   await start("contend");
   expect(alive()).toHaveLength(names.length);
-  holder.kill("SIGKILL");
-  await holder.exited;
+  await crashOwner(holder);
   expect(alive()).toHaveLength(names.length);
   const disabled = await start("disabled");
   expect(alive()).toHaveLength(names.length);
@@ -99,8 +138,7 @@ test("a live unrelated PID with a mismatched startId survives recovery", async (
   for (const id of ["lnk_0123456789abcdef", "lnk_1123456789abcdef"]) {
     expect(existsSync(join(home, "link", id + ".pid"))).toBe(false);
   }
-  holder.kill("SIGKILL");
-  await holder.exited;
+  await crashOwner(holder, data);
   const other = Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 90000)"]);
   servers.push(other);
   const startId = startIdentityOf(other.pid)!;
@@ -115,8 +153,7 @@ test("a live unrelated PID with a mismatched startId survives recovery", async (
 
 test("a refused spend lock cannot sweep and a corrupt registry prevents managed launches", async () => {
   const holder = await start("spawn");
-  holder.kill("SIGKILL");
-  await holder.exited;
+  await crashOwner(holder);
   const original = readFileSync(registry(), "utf8");
   const lock = new Database(join(home, "spend-ledger-owner.sqlite"));
   lock.exec("BEGIN IMMEDIATE");
@@ -211,8 +248,7 @@ test("no lock or disabled recovery leaves legacy SSH records and processes untou
 
 test("replacing a registry between observation and signal protects its live target", async () => {
   const holder = await start("spawn");
-  holder.kill("SIGKILL");
-  await holder.exited;
+  await crashOwner(holder);
   const replacement = '{"schema":1,"children":[]}';
   const kill = process.kill.bind(process);
   let replaced = false;
@@ -236,8 +272,7 @@ test("replacing a registry between observation and signal protects its live targ
 
 test("a lock-unsupported home records a real managed child privately and leaves other owners untouched", async () => {
   const holder = await start("spawn");
-  holder.kill("SIGKILL");
-  await holder.exited;
+  await crashOwner(holder);
   const previous = readFileSync(registry(), "utf8");
   const exec = Database.prototype.exec;
   const unsupported = spyOn(Database.prototype, "exec").mockImplementation(function (this: Database, sql: string, ...args: never[]) {
