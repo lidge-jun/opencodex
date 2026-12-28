@@ -20,7 +20,7 @@ import { assertNotRealHomeUnderTest } from "../lib/test-home-guard";
 import { isHomeId, readManifestHomeId } from "../state/home-id";
 import {
   currentHolder, describeHolder, descriptorSignature, HOME_LEASE_DESCRIPTOR_FILENAME, HOME_LEASE_DESCRIPTOR_TEMP_FILENAME,
-  HOME_LOCK_UNSUPPORTED, isWriterEpoch, observeHolder, parseHolder, readHomeLeaseDescriptor, removeHomeLeaseDescriptor,
+  HOME_LOCK_UNSUPPORTED, isWriterEpoch, nextWriterEpoch, observeHolder, parseHolder, readHomeLeaseDescriptor, removeHomeLeaseDescriptor,
   sameHolder, writeHomeLeaseDescriptor, type HomeLeaseDescriptor, type HomeLeaseHolder, type HomeLeaseRole,
 } from "./home-lease-descriptor";
 import {
@@ -44,6 +44,20 @@ export class HomeLeaseError extends Error {
   constructor(readonly code: HomeLeaseErrorCode, message: string, options?: ErrorOptions) {
     super(message, options);
     this.name = "HomeLeaseError";
+  }
+}
+
+/** The token writer must distinguish this refusal from a busy fence, which can clear. */
+export class WriterFenceUnavailableError extends HomeLeaseError {
+  constructor(options?: ErrorOptions) {
+    super("HOME_LEASE_UNAVAILABLE", "The writer epoch could not be read. The write was refused.", options);
+  }
+}
+
+/** An active SQLite writer can temporarily exclude a reader. Preserve the public refusal code. */
+export class WriterFenceBusyError extends HomeLeaseError {
+  constructor() {
+    super("HOME_LEASE_UNAVAILABLE", "The writer epoch of this OpenCodex home could not be checked, so this write was refused. Retry.");
   }
 }
 
@@ -244,7 +258,9 @@ function claimWithoutLock(home: Home, holder: HomeLeaseHolder): ActiveLease {
   if (previous && !sameHolder(previous, holder) && observeHolder(previous) === "running") throw busyError(home);
   // Locks may have worked here before. An epoch below one published then would refuse this server's own writes.
   const recorded = readWithoutLock(join(home.directory, HOME_LEASE_FILENAME), readLeaseRecord);
-  const writerEpoch = Math.max(previous?.writerEpoch ?? 0, recorded?.writerEpoch ?? 0, readFenceWithoutLock(home.directory)) + 1;
+  let writerEpoch: number;
+  try { writerEpoch = nextWriterEpoch(previous?.writerEpoch ?? 0, recorded?.writerEpoch ?? 0, readFenceWithoutLock(home.directory)); }
+  catch (cause) { throw unavailable(cause); }
   const homeId = resolveHomeId(home, recorded, previous);
   if (holder.role === "server") {
     publishDescriptor(home, holder, homeId, writerEpoch, true);
@@ -410,9 +426,10 @@ function assertAuthority(authority: WriteAuthority, fence?: FenceReading): void 
     if (lease) lease.lost = true;
     throw staleEpochError();
   }
-  if (published === "busy") {
-    throw new HomeLeaseError("HOME_LEASE_UNAVAILABLE", "The writer epoch of this OpenCodex home could not be checked, so this write was refused. Retry.");
+  if (published === "unavailable" && lease?.database !== null) {
+    throw new WriterFenceUnavailableError();
   }
+  if (published === "busy") throw new WriterFenceBusyError();
   if (lease) lease.acceptedEvidence = signature;
 }
 
@@ -501,7 +518,8 @@ function acquireWriteAuthority(configDir: string): { authority: WriteAuthority; 
 export function withHomeWriteAuthority<T>(configDir: string, write: () => T): T {
   const held = authorityFor(homeAt(configDir));
   if (held || !cliWritesTakeLease) {
-    if (held) assertAuthority(held);
+    // Opening the transaction can fail even when the cached file signature has not changed.
+    if (held) assertAuthority(held, readFence(held.home.directory));
     return write();
   }
   const { authority, end } = acquireWriteAuthority(configDir);
@@ -511,6 +529,12 @@ export function withHomeWriteAuthority<T>(configDir: string, write: () => T): T 
   } finally {
     end();
   }
+}
+
+/** Probe fresh write authority just before spending a refresh grant. Never hold it over network I/O. */
+export function assertRefreshAdmission(home: string, epoch: number | null): void {
+  if (home !== getConfigDir() || homeLeaseSnapshot(home).writerEpoch !== epoch) throw staleEpochError();
+  withHomeWriteAuthority(home, () => {});
 }
 
 /** The id of a home this process holds, for the state manifest. */

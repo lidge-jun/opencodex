@@ -12,6 +12,8 @@ import { Button } from "@/components/ui-v2/button";
 import { cn } from "@/lib/utils";
 import { Banner, IconButton } from "../components/v2-startup/primitives";
 import { SheetSteps } from "../components/v2-startup/remote-link-parts";
+import { Switch } from "../ui";
+import type { ExplicitRouteDraft } from "./RemoteLink";
 
 export interface LinkActionErrorView {
   readonly key: TKey;
@@ -44,6 +46,8 @@ export interface RemoteLinkSheetProps {
   probe: LinkProbeView | null;
   checkedFingerprint: boolean;
   onCheckedFingerprintChange: (checked: boolean) => void;
+  explicitRoute?: ExplicitRouteDraft;
+  onExplicitRouteChange?: (next: ExplicitRouteDraft) => void;
   confirmation: LinkConfirmHostView | null;
   busy: "candidates" | "probe" | "confirm" | "apply" | "join" | "remove" | "reconnect" | null;
   sheetOpen: boolean;
@@ -127,7 +131,7 @@ function ConfirmationCard({ confirmation, isChildFlow, childSelectable, busy, on
 
 export function RemoteLinkSheet({
   sheetRef, role, standaloneRuntime, childSelectable, discovery, candidates, alias, onAliasChange, probe, checkedFingerprint,
-  onCheckedFingerprintChange, confirmation, busy, sheetOpen, actionError, failedAction, onClose, onRescan, onProbe, onConfirmHost,
+  onCheckedFingerprintChange, explicitRoute, onExplicitRouteChange, confirmation, busy, sheetOpen, actionError, failedAction, onClose, onRescan, onProbe, onConfirmHost,
   onApplyLink, onJoinLink, onRetryFailedAction,
 }: RemoteLinkSheetProps): ReactElement {
   const t = useT();
@@ -193,6 +197,23 @@ export function RemoteLinkSheet({
               <label className="flex items-center gap-2 text-[13px]"><input type="checkbox" checked={checkedFingerprint} onChange={event => onCheckedFingerprintChange(event.target.checked)} /> {t("link.confirmFingerprint")}</label>
               <Button variant="primary" className="self-start" onClick={onConfirmHost} disabled={!checkedFingerprint || busy !== null}>{busy === "confirm" ? t("link.confirming") : t("link.confirm")}</Button>
             </div>
+          )}
+          {role === "home" && explicitRoute && onExplicitRouteChange && (
+            <details className="rounded-[10px] bg-surface ring-1 ring-line">
+              <summary className="cursor-pointer list-none px-3 py-2.5 text-[13px] font-medium focus-visible:outline-2 focus-visible:outline-highlight"><span>{t("remoteLinkParity.explicitTitle")}</span>{explicitRoute.enabled && <code className="ml-2 max-w-full break-all text-[11px] text-fg-subtle">{explicitRoute.user}@{explicitRoute.proxyCommand}:{explicitRoute.port}</code>}</summary>
+              <div className="flex min-w-0 flex-col gap-2 border-t border-line px-3 py-3">
+                <p className="m-0 text-[12px] leading-5 text-fg-muted">{t("remoteLinkParity.explicitHint")}</p>
+                <p className="m-0 text-[12px] leading-5 text-fg-subtle">{t("remoteLinkParity.explicitAuthorityHint")}</p>
+                <Switch on={explicitRoute.enabled} showLabel label={t("remoteLinkParity.explicitEnable")} onClick={() => onExplicitRouteChange({ ...explicitRoute, enabled: !explicitRoute.enabled })} />
+                {explicitRoute.enabled && <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
+                  <label className="flex min-w-0 flex-col gap-1 text-[12px] font-medium text-fg-muted sm:col-span-2">{t("remoteLinkParity.explicitProxy")}<input className="input min-w-0 font-mono" value={explicitRoute.proxyCommand} onChange={event => onExplicitRouteChange({ ...explicitRoute, proxyCommand: event.target.value })} /></label>
+                  <label className="flex min-w-0 flex-col gap-1 text-[12px] font-medium text-fg-muted">{t("remoteLinkParity.explicitUser")}<input className="input min-w-0" value={explicitRoute.user} onChange={event => onExplicitRouteChange({ ...explicitRoute, user: event.target.value })} /></label>
+                  <label className="flex min-w-0 flex-col gap-1 text-[12px] font-medium text-fg-muted">{t("remoteLinkParity.explicitPort")}<input className="input min-w-0" inputMode="numeric" value={explicitRoute.port} onChange={event => onExplicitRouteChange({ ...explicitRoute, port: event.target.value })} /></label>
+                  <label className="flex min-w-0 flex-col gap-1 text-[12px] font-medium text-fg-muted sm:col-span-2">{t("remoteLinkParity.explicitIdentity")}<input className="input min-w-0 font-mono" value={explicitRoute.identityFile} onChange={event => onExplicitRouteChange({ ...explicitRoute, identityFile: event.target.value })} /></label>
+                  <p className="m-0 text-[12px] leading-5 text-fg-subtle sm:col-span-2">{t("remoteLinkParity.explicitExclusiveHint")}</p>
+                </div>}
+              </div>
+            </details>
           )}
           {confirmation && <ConfirmationCard confirmation={confirmation} isChildFlow={isChildFlow} childSelectable={childSelectable} busy={busy} onApplyLink={onApplyLink} onJoinLink={onJoinLink} />}
           {sheetOpen && discovery !== "failed" && actionError && <LinkErrorNotice error={actionError} />}

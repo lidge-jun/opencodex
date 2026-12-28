@@ -136,7 +136,7 @@ function openDialog(host: HTMLElement): HTMLDialogElement {
 test("status is requested with children=1", async () => {
   const calls = installFetch(() => response(status([row("lnk_0000000000000011", "box-one", childBlock())])));
   await mount();
-  expect(calls[0]?.path).toBe("/api/link/status?children=1");
+  expect(calls[0]?.path).toBe("/api/link/status?children=1&routes=1");
 });
 
 test("an older Home renders today's row with no child controls", async () => {

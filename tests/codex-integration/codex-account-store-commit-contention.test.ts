@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { acquireHomeLease } from "../../src/runtime/home-lease";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -152,6 +153,135 @@ afterEach(async () => {
 });
 
 describe("rotated Codex credential under config lock contention", () => {
+  test("a refused post-exchange fence keeps the successor and never resends the spent grant", async () => {
+    const lease = acquireHomeLease({ role: "server" });
+    const exec = Database.prototype.exec;
+    let unavailable = false;
+    const fault = spyOn(Database.prototype, "exec").mockImplementation(function (this: Database, sql: string, ...args: never[]) {
+      if (unavailable && sql.endsWith("; BEGIN")) throw Object.assign(new Error("open failed"), { code: "SQLITE_CANTOPEN" });
+      return exec.call(this, sql, ...args);
+    });
+    try {
+      saveCodexAccountCredential("fenced", credential("fenced"));
+      const sent = singleUseTokenEndpoint(() => { unavailable = true; });
+      const expected = { cause: { code: "HOME_LEASE_UNAVAILABLE" } };
+      expect(await failure(getValidCodexToken("fenced"))).toMatchObject(expected);
+      expect(storedRefreshToken("fenced")).toBe("fenced-grant-1");
+      const second = await failure(getValidCodexToken("fenced", { signal: AbortSignal.timeout(500) }));
+      unavailable = false;
+      expect(second).toMatchObject(expected);
+      const result = await getValidCodexToken("fenced", { signal: AbortSignal.timeout(2_000) });
+      expect(result).toMatchObject({ accessToken: "fenced-access-2", generation: 2 });
+      expect(storedRefreshToken("fenced")).toBe("fenced-grant-2");
+      expect(sent).toEqual(["fenced-grant-1"]);
+    } finally {
+      fault.mockRestore();
+      lease.release();
+    }
+  });
+
+  for (const takeover of [false, true]) {
+    test(`a refused forced refresh settles only after repair or takeover (takeover=${takeover})`, async () => {
+      const lease = acquireHomeLease({ role: "server" });
+      const path = join(home, "config-mutation.sqlite");
+      const outcomes: ForcedRefreshOutcome[] = [];
+      try {
+        saveCodexAccountCredential("guarded", credential("guarded", { expiresAt: Date.now() + HOUR }));
+        const sent = singleUseTokenEndpoint(() => {
+          renameSync(path, path + ".saved");
+          mkdirSync(path);
+        });
+        const error = await failure(forceRefreshCodexPoolToken("guarded", {
+          rejectedGeneration: 1,
+          rejectedAccessToken: "guarded-access-1",
+          onSettled: outcome => { outcomes.push(outcome); },
+        }));
+        expect(error).toMatchObject({ cause: { code: "HOME_LEASE_UNAVAILABLE" } });
+        expect(outcomes).toEqual([]);
+        expect(isForcedCodexRefreshRunning("guarded")).toBe(true);
+        rmSync(path, { recursive: true });
+        renameSync(path + ".saved", path);
+        if (takeover) {
+          const db = new Database(path);
+          try { db.exec("UPDATE home_writer_epoch SET value = value + 1"); } finally { db.close(); }
+        }
+        await waitUntil(() => outcomes.length === 1 && !isForcedCodexRefreshRunning("guarded"));
+        expect(outcomes[0]).toMatchObject(takeover
+          ? { kind: "failed", error: { cause: { code: "HOME_LEASE_STALE_EPOCH" } } }
+          : { kind: "resolved", generation: 2, rotated: true });
+        expect(storedRefreshToken("guarded")).toBe(takeover ? "guarded-grant-1" : "guarded-grant-2");
+        expect(sent).toEqual(["guarded-grant-1"]);
+      } finally { lease.release(); }
+    });
+  }
+
+  test("Codex rechecks the writer fence between grant lock admission and exchange", async () => {
+    const lease = acquireHomeLease({ role: "server" });
+    const exec = Database.prototype.exec;
+    const sent = singleUseTokenEndpoint();
+    saveCodexAccountCredential("preflight", credential("preflight"));
+    let refused = false;
+    const fault = spyOn(Database.prototype, "exec").mockImplementation(function (this: Database, sql: string, ...args: never[]) {
+      if (!refused && sql.endsWith("; BEGIN") && readdirSync(home).some(name => name.startsWith("codex-refresh-") && name.endsWith(".lock"))) {
+        refused = true;
+        throw Object.assign(new Error("open failed"), { code: "SQLITE_CANTOPEN" });
+      }
+      return exec.call(this, sql, ...args);
+    });
+    try {
+      const error = await failure(getValidCodexToken("preflight"));
+      expect(refused).toBe(true);
+      expect(sent).toEqual([]);
+      expect(error).toMatchObject({ code: "HOME_LEASE_UNAVAILABLE" });
+      expect(storedRefreshToken("preflight")).toBe("preflight-grant-1");
+    } finally { fault.mockRestore(); lease.release(); }
+  });
+
+  test("refresh admission still waits for actual writer-fence contention", async () => {
+    const lease = acquireHomeLease({ role: "server" });
+    saveCodexAccountCredential("busy-fence", credential("busy-fence"));
+    const sent = singleUseTokenEndpoint();
+    const exec = Database.prototype.exec;
+    let busy = true;
+    const fault = spyOn(Database.prototype, "exec").mockImplementation(function (this: Database, sql: string, ...args: never[]) {
+      if (busy && sql.endsWith("; BEGIN")) {
+        busy = false;
+        throw Object.assign(new Error("database is locked"), { code: "SQLITE_BUSY" });
+      }
+      return exec.call(this, sql, ...args);
+    });
+    try {
+      expect(await getValidCodexToken("busy-fence")).toMatchObject({ generation: 2 });
+      expect(busy).toBe(false);
+      expect(sent).toEqual(["busy-fence-grant-1"]);
+    } finally {
+      fault.mockRestore();
+      lease.release();
+    }
+  });
+
+  for (const code of ["HOME_LEASE_UNAVAILABLE", "HOME_LEASE_STALE_EPOCH"]) {
+    test(`refresh admission surfaces ${code} without waiting for contention`, async () => {
+      const lease = acquireHomeLease({ role: "server" });
+      const path = join(home, "config-mutation.sqlite");
+      try {
+        saveCodexAccountCredential("admission", credential("admission"));
+        const sent = singleUseTokenEndpoint();
+        if (code === "HOME_LEASE_UNAVAILABLE") {
+          rmSync(path);
+          mkdirSync(path);
+        } else {
+          const db = new Database(path);
+          try { db.exec("UPDATE home_writer_epoch SET value = value + 1"); } finally { db.close(); }
+        }
+        const error = await failure(getValidCodexToken("admission", { signal: AbortSignal.timeout(500) }));
+        expect(error).toMatchObject({ cause: { code } });
+        expect(sent).toEqual([]);
+        expect(storedRefreshToken("admission")).toBe("admission-grant-1");
+      } finally { lease.release(); }
+    });
+  }
+
   test("a rotated refresh token is stored once the busy lock is released", async () => {
     saveCodexAccountCredential("solo", credential("solo"));
     const sent = singleUseTokenEndpoint(() => { setTimeout(holdConfigLock(), 150); });

@@ -34,13 +34,16 @@ function keyEvent(key: string): ReactKeyboardEvent & { prevented: boolean } {
   return e as unknown as ReactKeyboardEvent & { prevented: boolean };
 }
 
-function mountTabs() {
+function mountTabs(includeHistory = false) {
   const logs = testWindow.document.createElement("button");
   logs.id = "logs-tab-logs";
   const debug = testWindow.document.createElement("button");
   debug.id = "logs-tab-debug";
+  const history = testWindow.document.createElement("button");
+  history.id = "logs-tab-history";
   testWindow.document.body.append(logs, debug);
-  return { logs, debug };
+  if (includeHistory) testWindow.document.body.append(history);
+  return { logs, debug, history };
 }
 
 test("readTabFromHash maps logs and logs/debug hashes", () => {
@@ -61,6 +64,12 @@ test("readTabFromHash maps logs and logs/debug hashes", () => {
 
   testWindow.location.hash = "#logs/other";
   expect(readTabFromHash()).toBe("logs");
+
+  testWindow.location.hash = "#logs/history";
+  expect(readTabFromHash()).toBe("history");
+
+  testWindow.location.hash = "#/logs/history";
+  expect(readTabFromHash()).toBe("history");
 });
 
 test("selectLogsTab writes the matching hash", () => {
@@ -69,6 +78,9 @@ test("selectLogsTab writes the matching hash", () => {
 
   selectLogsTab("logs");
   expect(testWindow.location.hash).toBe("#logs");
+
+  selectLogsTab("history");
+  expect(testWindow.location.hash).toBe("#logs/history");
 });
 
 test("ArrowLeft and Home select logs and focus the logs tab", () => {
@@ -108,4 +120,20 @@ test("unrelated keys do not navigate or preventDefault", () => {
   logsTabKeyDown(e);
   expect(e.prevented).toBe(false);
   expect(testWindow.location.hash).toBe("#logs");
+});
+
+test("three-tab history navigation wraps and focuses the requested tab", () => {
+  const { logs, debug, history } = mountTabs(true);
+  debug.focus();
+  testWindow.location.hash = "#logs/debug";
+  const toHistory = keyEvent("ArrowRight");
+  logsTabKeyDown(toHistory);
+  expect(toHistory.prevented).toBe(true);
+  expect(testWindow.location.hash).toBe("#logs/history");
+  expect(testWindow.document.activeElement).toBe(history);
+
+  const toLogs = keyEvent("ArrowRight");
+  logsTabKeyDown(toLogs);
+  expect(testWindow.location.hash).toBe("#logs");
+  expect(testWindow.document.activeElement).toBe(logs);
 });
