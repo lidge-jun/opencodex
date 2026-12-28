@@ -699,6 +699,15 @@ Es una medida de compatibilidad, no una afirmación de que cada backend personal
 
 **Taxonomía de error:** 400 `invalid_request_error`, 401 `authentication_error`, 402 `billing_error`, 403 `permission_error`, 404 `not_found_error`, 409 `conflict_error`, 413 `request_too_large`, 429 `rate_limit_error`, 504 `timeout_error`, 529 `overloaded_error`, otros 5xx `api_error`. El encabezado `Retry-After` se envía como segundos enteros (una fecha HTTP se convierte en los segundos restantes, trasladando un segundo intercalar de fin de mes `23:59:60` al día UTC siguiente), con un máximo de ocho días.
 
+### Turnos que solo producen razonamiento oculto
+
+Algunos modelos de Responses devuelven el razonamiento oculto como un bloque `thinking` vacío y firmado. OpenCodex entrega
+estos bloques y los reenvía en la siguiente solicitud para que el modelo conserve su razonamiento. Si un proveedor
+transmite más de 256 seguidos, incluidos los bloques `redacted_thinking`, sin texto visible ni llamadas a herramientas, OpenCodex detiene el turno con el
+código de error `empty_reasoning_loop_detected`. De lo contrario, Claude Code no mostraría ningún avance mientras su
+historial seguiría creciendo. El error se marca como no reintentable. Envía un mensaje nuevo para continuar o elige
+otro modelo con `/model` si vuelve a ocurrir.
+
 <a id="prompt-caching-and-token-usage"></a>
 
 ## Uso rápido de caché y token
@@ -763,7 +772,7 @@ eliminarlos mientras hay clientes en ejecución puede romper la coordinación en
 
 **"Los conectores claude.ai están deshabilitados"** - Un `ANTHROPIC_API_KEY` o `ANTHROPIC_AUTH_TOKEN` se establece en su cáscara. `ocx claude` deliberadamente NO establece `ANTHROPIC_API_KEY`; si lo tiene exportado, elimina esa variable del entorno. `ocx claude` inyecta `ANTHROPIC_BASE_URL`, descubrimiento, auto-contexto y ranuras de modelo configuradas, pero nunca `ANTHROPIC_API_KEY`.
 
-**Modelos que no aparecen en /modelo selector** - Verificar que `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1` está configurado (automático con `ocx claude`). Ejecute `ocx claude` para actualizar la caché del modelo de puerta de enlace en `~/.claude/cache/gateway-models.json`. Compruebe `claudeCode.enabled` no es `false`.
+**Modelos que no aparecen en /modelo selector** - Verifique que `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1` esté configurado (automático con `ocx claude`). Si desea usar la puerta de enlace, primero active Messages en la página API (`apiSurfaces.messages.enabled`) y compruebe que el enrutamiento de Claude esté activado (`claudeCode.enabled` no es `false`). Para la lista de modelos, la configuración explícita de Messages tiene prioridad. Si no está definida, se aplica el valor heredado: la lista está habilitada salvo que `claudeCode.enabled` sea `false`. `claudeCode.enabled` controla el enrutamiento de forma independiente. Después, ejecute `ocx claude` para actualizar la caché en `~/.claude/cache/gateway-models.json`.
 
 **Entorno estanco después del cambio de puerto** - Si el puerto proxy ha cambiado, los shells antiguos pueden tener un `ANTHROPIC_BASE_URL` obsoleto. Abra una nueva terminal o vuelva a ejecutar `ocx claude`.
 

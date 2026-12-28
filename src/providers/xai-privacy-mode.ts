@@ -8,7 +8,7 @@ const MAX_PROBE_ERROR_BYTES = 16_384;
 export const XAI_LEGACY_PRIVACY_MESSAGE = "The xAI account uses Legacy (no storage), which blocks Grok Build. Switch the xAI account to Privacy Mode in the xAI/Grok privacy settings, then retry.";
 
 export function isXaiGrokOAuth(providerName: string, provider: Pick<OcxProviderConfig, "authMode">): boolean {
-  return providerName === "xai" && provider.authMode === "oauth";
+  return (providerName === "xai" || providerName === "grok-legacy-oauth") && provider.authMode === "oauth";
 }
 
 /** Callers must have a bounded error body from the Grok OAuth endpoint. */

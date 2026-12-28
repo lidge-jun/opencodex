@@ -6,10 +6,12 @@
  * operation id per confirmation. Unconfirmed delivery stops posting and keeps
  * that attempt in the account controller across modal close/reopen.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useI18n, type Locale, type TFn, type TKey } from "../../i18n/shared";
 import { IconAlert, IconTicket } from "../../icons";
-import { daysUntil, formatCreditDate, formatCreditDateTime } from "../codex-account-pool-utils";
+import { ResetTicketBadge } from "../quota/ResetTicketBadge";
+import { CreditExpiry } from "../codex-account-pool-helpers";
+import { formatCreditDate } from "../codex-account-pool-utils";
 import { ResetSessionNotice } from "../reset-session-notice";
 import type { GrokCouponEntry, GrokResetCoupon, GrokResetCouponController } from "../../hooks/useGrokResetCoupons";
 
@@ -51,30 +53,21 @@ export function GrokCouponBadge({ entry, onClick, t }: {
   t: TFn;
 }) {
   if (entry === undefined || entry.status === "loading") {
-    // Reserve the width so the row does not shift when the count lands. Same
-    // aria-hidden placeholder the Codex ticket badge uses.
-    return (
-      <span className="badge badge-muted codex-ticket-badge-slot" aria-hidden="true">
-        <IconTicket width={12} />0
-      </span>
-    );
+    return <ResetTicketBadge status="loading" />;
   }
   const count = entry.status === "ready" ? entry.coupons.length : null;
   const label = count === null
     ? t("grokCoupon.badgeErrorAria")
     : t("grokCoupon.badgeAria", { count: String(count) });
   return (
-    <button
-      type="button"
-      className={`badge ${count ? "badge-amber" : "badge-muted"} badge-clickable`}
-      data-grok-coupon-badge={count === null ? "error" : String(count)}
-      onClick={event => { event.stopPropagation(); onClick(); }}
-      aria-label={label}
-      title={label}
-    >
-      <IconTicket width={12} />
-      {count === null ? <IconAlert width={11} /> : count}
-    </button>
+    <ResetTicketBadge
+      status={count === null ? "error" : "ready"}
+      count={count ?? 0}
+      spendable={Boolean(count)}
+      ariaLabel={label}
+      dataAttributes={{ "data-grok-coupon-badge": count === null ? "error" : String(count) }}
+      onClick={onClick}
+    />
   );
 }
 
@@ -85,7 +78,6 @@ function GrokCouponItem({ coupon, index, isNext, locale, t }: {
   locale: Locale;
   t: TFn;
 }) {
-  const days = coupon.validityEnd ? daysUntil(coupon.validityEnd) : null;
   return (
     <div className={`credit-item${isNext ? " credit-next" : ""}`}>
       <div className="credit-item-head">
@@ -101,11 +93,7 @@ function GrokCouponItem({ coupon, index, isNext, locale, t }: {
       </div>
       <div className="credit-item-dates">
         {coupon.validityStart && <span>{t("grokCoupon.validFrom", { date: formatCreditDate(coupon.validityStart, locale) })}</span>}
-        {days !== null && (
-          <span className={days <= 7 ? "credit-urgent" : ""}>
-            {t("grokCoupon.expires", { date: formatCreditDateTime(coupon.validityEnd, locale), days: String(days) })}
-          </span>
-        )}
+        {coupon.validityEnd && <CreditExpiry expiresAt={coupon.validityEnd} template="grokCoupon.expires" locale={locale} t={t} />}
       </div>
     </div>
   );
@@ -148,6 +136,11 @@ export function GrokResetCouponModal({ accountId, accountLabel, entry, controlle
   const coupons = couponsOf(entry);
   const next = coupons[0];
   const sessionBlocked = entry?.status === "ready" && !entry.sessionCanSpend;
+  const noticeId = useId();
+  const blockedBy = sessionBlocked ? noticeId : undefined;
+  const blockedNotice = sessionBlocked && (
+    <ResetSessionNotice id={noticeId} t={t} pairing={entry.sessionPairing} onPaired={() => { void controller.refresh(accountId); }} />
+  );
 
   const startConfirm = () => {
     if (unknown || sessionBlocked) return;
@@ -268,9 +261,9 @@ export function GrokResetCouponModal({ accountId, accountLabel, entry, controlle
                       <GrokCouponItem key={coupon.tokenId} coupon={coupon} index={index} isNext={index === 0} locale={locale} t={t} />
                     ))}
                   </div>
-                  {sessionBlocked && <ResetSessionNotice t={t} />}
+                  {blockedNotice}
                   <button type="button" className="btn btn-primary" style={{ marginTop: 12, width: "100%" }}
-                    onClick={startConfirm} disabled={redeeming || sessionBlocked}>
+                    onClick={startConfirm} disabled={redeeming || sessionBlocked} aria-describedby={blockedBy}>
                     {t("grokCoupon.useOne")}
                   </button>
                   <p className="card-sub text-caption" style={{ marginTop: 8, textAlign: "center" }}>{t("grokCoupon.fifoNote")}</p>
@@ -296,13 +289,14 @@ export function GrokResetCouponModal({ accountId, accountLabel, entry, controlle
                 </p>
               )}
               <p className="faint text-label">{t("grokCoupon.irreversible")}</p>
-              {sessionBlocked ? <ResetSessionNotice t={t} /> : outcome && message(outcome)}
+              {blockedNotice || (outcome && message(outcome))}
             </div>
             <div className="modal-actions">
               <button type="button" className="btn btn-ghost" onClick={() => setConfirming(false)} disabled={redeeming}>
                 {t("common.cancel")}
               </button>
-              <button ref={redeemRef} type="button" className="btn btn-primary" onClick={() => { void redeem(); }} disabled={redeeming || sessionBlocked}>
+              <button ref={redeemRef} type="button" className="btn btn-primary" onClick={() => { void redeem(); }}
+                disabled={redeeming || sessionBlocked} aria-describedby={blockedBy}>
                 {redeeming ? t("grokCoupon.redeeming") : t("grokCoupon.redeem")}
               </button>
             </div>

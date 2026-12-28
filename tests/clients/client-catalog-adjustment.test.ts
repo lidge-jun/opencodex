@@ -65,6 +65,7 @@ describe("a catalog with a level this Codex cannot use (#10018)", () => {
     const result = adjusted(catalog(row("vendor/a", ["low"]), row("vendor/only", ["future"], "future")))!;
     expect(result.models.map(model => model.slug)).toEqual(["vendor/a"]);
     expect(result.adjustment.omittedModels).toEqual(["vendor/only"]);
+    expect(result.adjustment.omittedContextWindows).toEqual({ "vendor/only": 1000 });
     expect(adjusted(catalog(row("vendor/only", ["future"])))).toBeUndefined();
   });
 
@@ -72,6 +73,20 @@ describe("a catalog with a level this Codex cannot use (#10018)", () => {
     const result = adjusted(catalog(row("gpt-5.5", ["future"]), row("codex-auto-review", ["low"]), row("vendor/a", ["low"])))!;
     expect(result.models.map(model => model.slug)).toEqual(["vendor/a"]);
     expect(result.adjustment.omittedModels).toEqual(["gpt-5.5", "codex-auto-review"]);
+    expect(result.adjustment.omittedContextWindows).toEqual({ "gpt-5.5": 1000, "codex-auto-review": 1000 });
+  });
+
+  test("omittedContextWindows records positive finite windows for omitted models and skips missing or invalid ones (#10035)", () => {
+    const million = { ...row("vendor/new", ["future"]), context_window: 1_000_000 };
+    const noWindow = { slug: "vendor/no-window", supported_reasoning_levels: [{ effort: "future", description: "future" }] };
+    const zeroWindow = { ...row("vendor/zero-window", ["future"]), context_window: 0 };
+    const result = adjusted(catalog(row("vendor/a", ["low"]), million, noWindow, zeroWindow))!;
+    expect(result.models.map(model => model.slug)).toEqual(["vendor/a"]);
+    expect(result.adjustment.omittedModels).toEqual(["vendor/new", "vendor/no-window", "vendor/zero-window"]);
+    expect(result.adjustment.omittedContextWindows).toEqual({ "vendor/new": 1_000_000 });
+    // Catalog without omitted models does not carry omittedContextWindows.
+    const kept = adjusted(catalog(row("vendor/a", ["low", "future"])))!;
+    expect(kept.adjustment.omittedContextWindows).toBeUndefined();
   });
 
   test("a model with an empty level name is left out as a whole, and the message names it", () => {
@@ -146,7 +161,13 @@ describe("the catalog gate", () => {
     const body = catalog(known, row("vendor/new", ["low", "high", "future"], "future"), row("vendor/only", ["future"]));
     const result = JSON.parse(written(body, unknown));
     expect(result.models).toEqual([known, row("vendor/new", ["low", "high"], "low")]);
-    expect(result.opencodex_adjusted).toEqual({ removedLevels: ["future"], changedModels: [{ model: "vendor/new", defaultLevel: "low" }], omittedModels: ["vendor/only"], unknownCodex: true });
+    expect(result.opencodex_adjusted).toEqual({
+      removedLevels: ["future"],
+      changedModels: [{ model: "vendor/new", defaultLevel: "low" }],
+      omittedModels: ["vendor/only"],
+      omittedContextWindows: { "vendor/only": 1000 },
+      unknownCodex: true,
+    });
     expect(catalogAdjustmentNotice(result.opencodex_adjusted, "/nonexistent")).toBe("OpenCodex could not find out whether this Codex can use the reasoning level future. "
       + "Removed from vendor/new. New default level: vendor/new (low). Left out, because no usable level remains: vendor/only. "
       + "Run `ocx doctor` to see which Codex was found, then `ocx sync` to restore the full list.");

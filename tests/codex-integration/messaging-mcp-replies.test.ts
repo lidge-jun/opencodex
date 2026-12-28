@@ -172,7 +172,7 @@ describe.skipIf(process.platform === "win32")("opt-in MCP stored turn replies", 
   test("a complete snapshot reports its own arrival timeliness, not a later frame's", async () => {
     const f = queueMcpFixture("reply-wait-timely-close");
     try {
-      const waitMs = 6_000, seen: boolean[] = [], started = performance.now();
+      const waitMs = 4_000, seen: boolean[] = [], started = performance.now();
       writeFileSync(join(f.root, "deadline"), String(Date.now() + waitMs));
       const result = payload(await queueMcpReadReply({ ...f.options, allowReplyRead: true }, input, undefined, {
         onObservedFailure: () => { throw new Error("unexpected failure"); },

@@ -122,11 +122,11 @@ describe("files that no module imports", () => {
     expect(names(plan.selected)).toEqual(["tests/a/literal.test.ts"]);
   });
 
-  test("a comment is not a dependency, and the layout maps reach only their guards", () => {
+  test("a comment is not a dependency, and guard data reaches only its guards", () => {
     const plan = planAffectedTests(sources({
       "tests/helpers/root.ts": '/**\n * See scripts/ci/tool.sh\n */\n// scripts/ci/tool.sh\nexport const fixtures = join(root, "tests", "fixtures");',
       "tests/a/any.test.ts": 'import { fixtures } from "../helpers/root";', "tests/test-layout.test.ts": "",
-    }), ["scripts/ci/tool.sh", "tests/fixtures/test-layout-expected-cli.json", "scripts/test-layout/layout.json"], new Map());
+    }), ["scripts/ci/tool.sh", "tests/fixtures/file-size-baseline.json", "scripts/arch/test-behavior-roster.txt"], new Map());
     expect(names(plan.selected)).toEqual(["tests/test-layout.test.ts"]);
   });
 
@@ -193,16 +193,15 @@ describe("imports", () => {
   }, SPAWN_BUDGET_MS);
 });
 
-test("every test that loads the layout map or the size baseline always runs", () => {
+test("every test that loads the size baseline always runs, and so does the layout guard", () => {
   const all = repositorySources();
   const always = new Set(names(planAffectedTests(all, [], new Map()).selected));
-  for (const reader of ["scripts/test-layout/schema.ts", "scripts/file-size-ratchet.ts"]) {
-    const plan = planAffectedTests(all, [reader], new Map());
-    // This file names both paths without reading what they load.
-    const readers = names([...plan.selected, ...plan.deferred].filter(candidate => candidate.reason !== "names"));
-    expect(readers.filter(path => !always.has(path))).toEqual([]);
-  }
+  const plan = planAffectedTests(all, ["scripts/file-size-ratchet.ts"], new Map());
+  // This file names the path without reading what it loads.
+  const readers = names([...plan.selected, ...plan.deferred].filter(candidate => candidate.reason !== "names"));
+  expect(readers.filter(path => !always.has(path))).toEqual([]);
   expect([...always]).toContain("tests/ci-workflows/fixture-dir-uniqueness.test.ts");
+  expect([...always]).toContain("tests/test-layout.test.ts");
 }, SPAWN_BUDGET_MS);
 
 test("modules that tests import from outside src are in the real graph", () => {

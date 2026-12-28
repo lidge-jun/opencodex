@@ -15,6 +15,60 @@ El enrutamiento convierte el ID de modelo enviado por un cliente en un proveedor
 | `combos?` | `Record<string, OcxComboConfig>` | `{}` | Modelos virtuales `combo/<id>` construidos a partir de objetivos de proveedor/modelo ordenados. |
 | `routingProfiles?` | `Record<string, OcxRoutingProfileConfig>` | `{}` | Modelos virtuales `policy/<id>` que seleccionan entre una lista de permisos de candidatos explícitos utilizando requisitos de capacidad dura y puntuación determinista. |
 
+<a id="routed-compaction-protection"></a>
+
+### Protección de compactación enrutada
+
+`compactionProtection` es una política opcional, desactivada por defecto, para rutas de
+Responses no operadas por OpenAI. Acota el texto de usuario retenido más antiguo en la entrada
+saliente del modelo y detiene las compactaciones automáticas rápidas repetidas para la misma tarea:
+
+```json
+{
+  "compactionProtection": {
+    "sourceModels": ["gateway/model-id"],
+    "historyMaxTokens": 12000,
+    "maxRapidCompactions": 3
+  }
+}
+```
+
+`sourceModels` requiere selectores resueltos exactos `provider/model` o `provider/*`.
+`historyMaxTokens` es un entero de 256 a 100000; `maxRapidCompactions` es un entero de 1 a 10,
+por defecto 3. Las ediciones manuales malformadas deshabilitan solo este bloque con una advertencia;
+las escrituras de configuración las rechazan. Las demás rutas no cambian.
+La elegibilidad del presupuesto de historial es independiente de la identidad del carril. El rechazo
+de compactación rápida requiere además un carril de afinidad: `thread-id`, `session_id` /
+`session-id`, o `x-codex-parent-thread-id` (el padre califica al hijo cuando existen ambos),
+luego `x-opencode-session` y después un respaldo utilizable de ID de conversación.
+Los resúmenes de respaldo de Hermes solo para registro no establecen un carril. Las solicitudes
+autenticadas también deben tener un principal admitido. Sin un carril utilizable, el presupuesto de
+historial se sigue aplicando, pero esta protección no rechaza las compactaciones rápidas.
+
+El presupuesto de historial conserva solicitudes de usuario completas de solo texto más antiguas
+de la más reciente a la más antigua antes del último punto de control legible. Siempre preserva la
+última solicitud original anterior a ese punto de control, el punto de control en sí, las entradas
+posteriores, las envolturas de reglas/contexto, los adjuntos y los elementos de herramienta. El
+texto omitido se reemplaza por un aviso. Este es un **presupuesto de historial heurístico, no un
+límite de contexto total**: la entrada protegida puede superarlo.
+La sesión original y la reproducción canónica de continuación no se editan ni eliminan.
+La elegibilidad proviene de los elementos de usuario originales antes de la reparación de salidas de
+herramientas; los resultados de herramientas reparados no pueden convertirse en solicitudes
+eliminables ni desplazar la tarea protegida.
+
+Con el límite rápido predeterminado, una cuarta compactación automática se rechaza localmente
+cuando la misma tarea se compacta con menos de diez minutos de diferencia y con menos de ocho
+solicitudes ordinarias aceptadas entre compactaciones. La aceptación HTTP no prueba progreso en la
+tarea. La respuesta es HTTP 400 con código `compaction_loop_detected`, no un error de desbordamiento
+de contexto; no reintentes la solicitud automática sin cambios. Revisa el presupuesto y luego envía
+una nueva instrucción en la misma conversación o ejecuta un `/compact` manual. Una nueva tarea, un
+nuevo turno explícito, una compactación manual, ocho solicitudes ordinarias aceptadas o el intervalo
+de diez minutos reinician la cadena. El estado de la protección es local al proceso, limitado a 1024
+carriles con un TTL de 30 minutos, y se borra al reiniciar.
+La identidad de la tarea incluye mensajes de usuario multimodales y sobres de tareas externas
+reconocidos; no se restringe al historial de solo texto elegible para eliminación. El primer ID de
+turno explícito también inicia una nueva cadena después de solicitudes sin ID de turno.
+
 <a id="model-alias-discovery"></a>
 
 ### Alias de modelo descubrimiento

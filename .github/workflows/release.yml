@@ -189,21 +189,11 @@ jobs:
             }
           fi
 
-
-  # Every publication precondition the dispatch can already decide, checked before any runner
-  # starts packaging: channel and dist-tag, every version source, the tag, the GitHub release,
-  # npm and the global tag ordering (scripts/ci/release-preflight.sh).
-  #
-  # Run 35783865160 packaged 2.62.0 for nineteen minutes and then failed the ordering gate in
-  # `publish` on v2.63.0-preview.20260923. That tag already existed when the run's first job
-  # started: the workflow-level `release` concurrency group above is one constant slot for every
-  # ref, so the stable run had waited for the preview run to finish. The runs were serialised;
-  # the check was in the wrong place. Because of that shared slot, this job sees whatever the
-  # previous release run published.
-  #
-  # It is an early answer, not the final one. Tags, releases and registry state can still move
-  # while a run packages (a hand-pushed tag, a first local publish), so `publish` repeats every
-  # one of these checks immediately before `npm publish`.
+  # Every publication precondition the dispatch can already decide, before any runner starts packaging
+  # (scripts/ci/release-preflight.sh): channel and dist-tag, version sources, the tag, the GitHub release, npm,
+  # global tag ordering and stale patches of imported crates. All release runs share the `release` concurrency
+  # slot, so this sees what the previous run published. Tags, releases and registry state can still move while
+  # a run packages, so `publish` repeats every one of these checks immediately before `npm publish`.
   preflight:
     name: release preflight
     needs: validate-dispatch
@@ -1053,6 +1043,7 @@ jobs:
       contents: read
     outputs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      native_set_sha256: ${{ steps.native-set.outputs.manifest_sha256 }}
     env:
       SOURCE_SHA: ${{ needs.validate-dispatch.outputs.source_sha }}
       WORKFLOW_SHA: ${{ needs.validate-dispatch.outputs.workflow_sha }}
@@ -1090,6 +1081,10 @@ jobs:
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
+
+      - name: Build the native set
+        id: native-set
+        uses: ./trusted-release-policy/.github/actions/build-native-set
 
       - name: Build npm package
         run: |
@@ -1287,6 +1282,7 @@ jobs:
       WORKFLOW_SHA: ${{ needs.validate-dispatch.outputs.workflow_sha }}
       RELEASE_VERSION: ${{ needs.validate-dispatch.outputs.version }}
       UPDATER_SIGNING_CONFIGURED: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+      NATIVE_SET_SHA256: ${{ needs.package-npm.outputs.native_set_sha256 }}
     steps:
       - name: Checkout trusted workflow revision
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
@@ -1323,6 +1319,9 @@ jobs:
         with:
           artifact-ids: ${{ needs.package-npm.outputs.artifact_id }}
           path: npm-artifact
+
+      - name: Verify the packed native set
+        run: bash scripts/ci/verify-packed-native-set.sh npm-artifact/package.tgz
 
       - name: Verify release assets
         env:
@@ -1727,6 +1726,7 @@ jobs:
           fi
           if [ "$RESUME" = true ] && [ -n "$existing_tag_sha" ]; then allow="--allow-existing-tag-at-head"; fi
           git tag --list 'v*' | bun scripts/version-line.ts assert-releasable "$RELEASE_VERSION" ${allow:+"$allow"}
+          [ "$RESUME" = true ] || bun scripts/family/release-gate.ts --source "$SOURCE_SHA" --before "$RELEASE_VERSION"
 
       # What the Windows legs recorded about signing (#7207). A failed download leaves no records, and the notes then
       # claim no signature (scripts/release-signing-footer.ts). A record counts only when its digest is the one the

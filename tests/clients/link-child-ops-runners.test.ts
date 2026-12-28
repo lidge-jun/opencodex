@@ -6,11 +6,12 @@ import { APPLY_GRACE_MS, APPLY_MUTATION_BOUND_MAX_MS, CLOCK_SKEW_HINT, LAUNCHER_
   UNCERTAIN_RECOVERY_WINDOW_MS } from "../../src/link/child-ops-runners";
 import { debChildUpdateHint } from "../../src/update/deb-ownership";
 import type { ChildOpsEnv, ChildRestart, ChildTrigger, ItemRunner } from "../../src/link/child-ops-types";
-import type { ChildObservation } from "../../src/link/child-observations";
+import { DamagedObservationsError, readChildObservations, updateChildObservations, type ChildObservation } from "../../src/link/child-observations";
+import * as replant from "../../src/link/child-replant";
 import type { ObserveOutcome } from "../../src/link/child-observe";
 import type { PlanClassification } from "../../src/link/child-update-contract";
 import { SshRunnerError, type SshRunResult } from "../../src/link/ssh-runner";
-import type { LinkRecord } from "../../src/link/store";
+import { writeLinkStore, type LinkRecord } from "../../src/link/store";
 
 const LINK = "lnk_0123456789abcdef";
 const TOKEN = "AbCdEfGhIjKlMnOpQrStUvWxYz012345_-";
@@ -319,6 +320,70 @@ describe("restart-codex runner", () => {
   });
 });
 
+describe("the version on record is cleared before a check or an update", () => {
+  const observed = (installedVersion: string | null): ChildObservation => ({ observedAt: "2026-11-11T00:00:00.000Z", source: "plan", installedVersion, installKind: "npm",
+    runtimeOwner: "service", updateRoute: "orchestrated", updateReason: null, targetVersion: "2.100.0", catalogPulledAt: null, lastOperation: null, suppressedTarget: null,
+    catalogPulledEtag: null, catalogSyncedEtag: null, autoUpdateAttempts: null, updateInFlight: false, pendingUpdateRecovery: null });
+
+  test("a check clears it before it asks, and asks nothing when that fails", async () => {
+    const order: string[] = [];
+    const base = { observe: async () => { order.push("observe"); return { state: "succeeded" as const, reason: null, observation: observed("2.100.30"), probe: null }; } };
+    const { env, writes } = makeEnv(fakeSsh(), { ...base, forgetChildBuild: () => { order.push("clear"); } });
+    // The save of the answer can be lost; what was on record before is gone already.
+    expect(await run(runObserveItem, record(), job("observe"), env)).toEqual({ state: "succeeded", reason: null });
+    expect(order).toEqual(["clear", "observe"]);
+    expect(writes[0]).toMatchObject({ installedVersion: "2.100.30" });
+
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      order.length = 0;
+      let tries = 0;
+      const locked = makeEnv(fakeSsh(), { ...base, forgetChildBuild: () => { tries++; throw new Error("busy"); } });
+      expect(await run(runObserveItem, record(), job("observe"), locked.env)).toMatchObject({ state: "busy", reason: "record-not-cleared" });
+      expect([order, locked.writes]).toEqual([[], []]);
+      expect(tries).toBeGreaterThan(1);
+      const ssh = fakeSsh({ sync: [SYNCED] });
+      expect(await run(runUpdateItem, record(), job("update"), makeEnv(ssh, { ...base, forgetChildBuild: () => { throw new Error("busy"); } }).env)).toMatchObject({ state: "busy", reason: "record-not-cleared" });
+      expect([order, ssh.kinds()]).toEqual([[], ["sync"]]);
+      // A damaged file is set aside by what the check writes; the downgrade guard blocks either way.
+      const damaged = makeEnv(fakeSsh(), { ...base, forgetChildBuild: () => { throw new DamagedObservationsError("x"); } });
+      expect((await run(runObserveItem, record(), job("observe"), damaged.env)).state).toBe("succeeded");
+    } finally { warn.mockRestore(); }
+  });
+
+  test("an update clears whatever is on record right before it is sent, and only an answer with a version records one", async () => {
+    for (const [answer, version] of [[applied(12, { ...RESULT, healthy: false }), undefined], [new SshRunnerError("timeout", "x"), undefined], [applied(10, { ...RESULT, applied: false, error: "plan-mismatch" }), undefined],
+      [applied(0, { ...RESULT, applied: false, toVersion: "2.100.0" }), "2.100.0"], [applied(0), "2.100.0"], [applied(0, { ...RESULT, toVersion: null }), null]] as const) {
+      const ssh = fakeSsh({ sync: [SYNCED], apply: [answer] });
+      const cleared: string[][] = [];
+      const { env, writes } = makeEnv(ssh, { observe: async () => ({ ...observedPlan(plan()), observation: observed("2.98.0") }), forgetChildBuild: () => { cleared.push(ssh.kinds()); } });
+      await run(runUpdateItem, record(), job("update"), env);
+      expect(cleared).toEqual([["sync"], ["sync"]]);
+      expect(writes.slice(1).filter(write => "installedVersion" in write).map(write => write.installedVersion)).toEqual(version === undefined ? [] : [version]);
+    }
+  });
+
+  test("a check that gets no answer leaves no version on record, also for a link never marked as an ocx-child", async () => {
+    const previous = process.env.OPENCODEX_HOME, dir = mkdtempSync(join(tmpdir(), "ocx-clear-"));
+    process.env.OPENCODEX_HOME = dir;
+    try {
+      const link = record({ childKind: undefined });
+      mkdirSync(join(dir, "link"), { mode: 0o700 });
+      writeLinkStore(join(dir, "link", "links.json"), { version: 1, listenerPort: 18181, links: [link] });
+      const { env } = makeEnv(fakeSsh(), { observe: async () => ({ state: "offline", reason: "ssh-failed", observation: null, probe: null }) });
+      // The Home's own version goes as well: once this Home is updated it would allow the way back.
+      for (const version of ["2.99.0", env.homeVersion]) {
+        updateChildObservations(file => { file.children[link.id] = { ...observed(version), installKind: "ocx-child", updateRoute: "replant" }; });
+        expect(await run(runObserveItem, link, job("observe"), env)).toEqual({ state: "offline", reason: "ssh-failed" });
+        expect(readChildObservations().children[link.id]).toMatchObject({ installedVersion: null, installKind: "ocx-child", observedAt: "2026-11-11T00:00:00.000Z" });
+      }
+    } finally {
+      if (previous === undefined) delete process.env.OPENCODEX_HOME; else process.env.OPENCODEX_HOME = previous;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("update runner", () => {
   const updateEnv = (ssh: ReturnType<typeof fakeSsh>, outcome: ObserveOutcome, overrides: Partial<ChildOpsEnv> = {}) =>
     makeEnv(ssh, { observe: async () => outcome, ...overrides });
@@ -486,7 +551,7 @@ describe("update runner", () => {
     expect(ssh.kinds()).toEqual(["sync", "apply"]);
   });
 
-  test("final L3: a succeeded update records the version the Child reports, else the Home target", async () => {
+  test("final L3: a succeeded update records the version the Child reports, else none", async () => {
     const reported = fakeSsh({ sync: [SYNCED], apply: [applied(0, { ...RESULT, toVersion: "2.100.1" })] });
     const first = updateEnv(reported, observedPlan(plan()));
     await run(runUpdateItem, record(), job("update"), first.env);
@@ -494,7 +559,7 @@ describe("update runner", () => {
     const silent = fakeSsh({ sync: [SYNCED], apply: [applied(0, { ...RESULT, toVersion: null })] });
     const second = updateEnv(silent, observedPlan(plan()));
     await run(runUpdateItem, record(), job("update"), second.env);
-    expect(second.writes.at(-1)).toMatchObject({ installedVersion: "2.100.0", targetVersion: "2.100.0" });
+    expect(second.writes.at(-1)).toMatchObject({ installedVersion: null, targetVersion: "2.100.0" });
   });
 
   test("F8: an apply argv the builder refuses fails before anything is sent and records no recovery", async () => {
@@ -565,7 +630,9 @@ describe("hints (final L4)", () => {
     "child-ocx-version-unknown", "child-platform-unsupported", "child-sync-skipped"];
 
   test("every hint a runner can write fits the job document's 256-character strings", () => {
-    const hints = [...SKIP_REASONS.map(reason => syncSkipHint(reason)), LAUNCHER_HINT, CLOCK_SKEW_HINT, postUpdateSyncHint("lnk_ffffffffffffffff")];
+    const hints = [...SKIP_REASONS.map(reason => syncSkipHint(reason)), LAUNCHER_HINT, CLOCK_SKEW_HINT, postUpdateSyncHint("lnk_ffffffffffffffff"),
+      ...Object.entries(replant).flatMap(([name, value]) => name.endsWith("_HINT") ? [value as string] : [])];
+    expect(hints.length).toBeGreaterThan(SKIP_REASONS.length + 8);
     for (const hint of hints) {
       expect(hint.length).toBeLessThanOrEqual(256);
       expect(hint.endsWith(".")).toBe(true);

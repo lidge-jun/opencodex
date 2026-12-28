@@ -33,6 +33,7 @@ const SALVAGEABLE_CONFIG_SECTIONS = ["routingProfiles", "combos"] as const;
 const SALVAGEABLE_OPTIONAL_FIELDS: ReadonlyArray<readonly [string, string]> = [
   ["claudeCode", "desktopProfile"],
   ["claudeCode", "desktopModelVisibility"],
+  ["claudeCode", "cliModelVisibility"],
   ["claudeCode", "appendOnlyToolLoadingModels"],
   ["claudeCode", "chatToolDispatchModels"],
 ];

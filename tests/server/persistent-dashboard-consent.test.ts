@@ -11,6 +11,7 @@ import {
 } from "../../src/server/management-auth";
 import { MANAGEMENT_ROUTES } from "../../src/server/management/route-registry";
 import { trustedLoopbackForIngress } from "../../src/server/index/serve-options";
+import { codexRuntimeStateEpoch } from "../../src/codex/runtime";
 import * as jobs from "../../src/codex/cli-update-job";
 import * as workers from "../../src/codex/cli-update-job-worker";
 import { consumeGuiPairingGrant, createGuiPairingGrant } from "../../src/server/gui-session";
@@ -179,6 +180,19 @@ test("a redeemed local pairing session admits one confirmed CLI update", async (
   expect(effects).toEqual(["admit", "run", "worker"]);
   expect(jobs.admitCodexCliUpdateJob).toHaveBeenCalledTimes(1);
   expect(workers.runCodexCliUpdateApplyInWorker).toHaveBeenCalledTimes(1);
+});
+
+test("a completed CLI update invalidates the settings runtime even at the same path", async () => {
+  const device = pairLocalDashboard();
+  spyOn(workers, "runCodexCliUpdateApplyInWorker").mockResolvedValueOnce({
+    outcome: "applied", reason: "verified", planId: APPLY.planId,
+    installedVersion: "0.201.0", targetVersion: "0.201.0", installerExitCode: 0,
+    leaseRetained: false, verificationPid: null, cleanupErrors: [],
+  });
+  const before = codexRuntimeStateEpoch();
+  const response = await dispatch(sessionRequest(device, "/api/codex/cli-update/apply", "POST", APPLY));
+  expect(response.status).toBe(202);
+  expect(codexRuntimeStateEpoch()).toBe(before + 1);
 });
 
 test("paired CLI apply retains confirmation, ingress, origin, CSRF and current-session gates", async () => {

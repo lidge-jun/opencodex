@@ -5,7 +5,6 @@
   font-size: var(--text-caption);
   font-weight: 500;
   color: var(--muted);
-  margin-left: var(--space-2);
 }
 .pws-first-response {
   display: grid;

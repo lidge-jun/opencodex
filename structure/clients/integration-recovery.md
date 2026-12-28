@@ -1,0 +1,131 @@
+# Integration Crash Recovery
+
+This document owns what happens to a client configuration change whose process dies before it finished: the pending file,
+when it is settled, and what the result is. Which process may write is owned by
+[Integration Writer Lock](integration-writer-lock.md), and what a change contains by [Client Integrations](integrations.md).
+
+## Order of a change
+
+`commit` in `src/integrations/writer.ts` writes in this order, and flushes each file before the next one starts:
+
+1. the backup of the client file;
+2. the pending file;
+3. the client file, as a private temporary file that replaces it in one step;
+4. the ownership record in `records.json`;
+5. the row in `journal.jsonl`, which commits the change;
+6. the removal of the pending file.
+
+An error between two steps is compensated in the process, as before. When the compensation fails as well, the pending file
+stays. A flush that the file system refuses fails the change for a replaced file and is ignored for the row and for
+directories.
+
+## Pending file
+
+`pending-<client id>-<key>.json` in the integration store. The key is a hash of the client file's path. Mode `0600`, because
+it holds both texts of the client file and with them the user's credentials.
+
+| Field | Meaning |
+| --- | --- |
+| `version` | `1`. |
+| `pid` | The writing process. It is part of the name of its temporary files. |
+| `backups` | The files in the client's backup folder when the change began. One of them is the empty marker `<operation id>.pending`. |
+| `entry` | The history row this change will append. |
+| `before`, `nextText` | The client file before and after. `null` means no file. |
+| `record`, `priorRecord` | The ownership after and before. |
+
+Rules for a reader:
+
+- Unknown fields of `entry`, `record` and `priorRecord` are kept: recovery writes the objects it read. An unknown field at
+  the top level lives as long as the pending file. Information that has to outlive the change belongs in the entry or
+  the record.
+- A field that an older reader may ignore needs no new version. A format it would misunderstand does. A reader never
+  changes a file with a higher version, and refuses changes to that client file until the newer version ran again.
+- A file that is not valid is renamed to `<name>.corrupt` and decides nothing.
+- An existing pending file is never replaced by another change.
+
+An older opencodex ignores pending files. A later change it makes wins. Two signs in the backup folder tell of one, and both
+hold when that operation was interrupted as well or the history file was damaged:
+
+- a file `backups` does not list, because every operation stores its backup before it touches anything;
+- a missing marker, because a cleanup of the folder ran. It deletes what history does not list: the backup of an
+  interrupted operation, and with it the marker.
+
+## Settling
+
+`src/integrations/recovery.ts` settles one change. It never writes the client file: that file is always whole, and it may
+hold edits made after the crash.
+
+With the row of the change in history, or a sign of a later operation of the same client, only the pending file is removed.
+Ownership stays as it is, even when the client file holds the text of the change: the user may have written it again after
+a later disable. Ownership that is missing costs a question. Ownership that is wrong would let the next disable delete the
+user's own block. Otherwise:
+
+| Client file | Ownership record | Result |
+| --- | --- | --- |
+| Is the new text, or holds the new managed values | Before or after the change | Finished: ownership and row are written |
+| Is the old text, or holds the old managed values | Before or after the change | Undone: the old ownership is put back and the unused backup dropped |
+| Neither | After the change | Finished, because ownership is only written after the client file |
+| Neither | Before the change | Client file and ownership stay. The row is added, so the backup can be reached by an undo, which asks for confirmation |
+| Any | Neither of the two | Everything stays, the pending file is removed |
+| Unreadable, or `records.json` or `journal.jsonl` cannot be read | Any | Nothing changes and the change that asked is refused |
+
+Managed values are the values at the recorded fragment paths. When old and new hold the same values there, or the current
+ones match neither, the presence of the paths is compared the same way.
+
+Temporary files of the dead process beside the client file are removed when the name carries its PID and the content is the
+beginning of one of the two texts.
+
+## When it runs
+
+| Entry | Scope |
+| --- | --- |
+| Every coordinated change, with all locks held and before the confirmation is validated again | This client |
+| `ocx start` (`src/cli/start-interrupted-integrations.ts`), also on a machine connected to a hub, there under the start lease and before its runtime | Every store: the root, Aside profiles, named Hermes profiles, and every Cline marker |
+| `ocx uninstall` (`src/cli/uninstall-integrations.ts`), before it reads ownership | Every store. A change that cannot be settled stops the uninstall |
+
+The file of a pending change is one of the files the change locks, and a pending change is only settled while the lock of
+its own file is held. When ZCode's data root changes in between, the lock is taken first and everything starts over.
+`src/integrations/interrupted.ts` goes through the same
+locks and profile guards as an ordinary change, and reports what it could not settle without stopping the other clients. A
+client whose directory is missing keeps its pending file: a start leaves it silently, and an uninstall refuses and names
+the pending file, because the block would come back with the directory. That is judged by what is left at the end, so a
+directory that disappears during the recovery counts as missing too. Reading a status never settles anything, because it
+holds no lock. What a person does about a refusal is in the [public guide](../../docs-site/src/content/docs/guides/integrations.md).
+
+A start is bounded, because the runtime of a connected machine and others wait for it: all lock waits together take at most two
+seconds, after which every lock still gets one attempt, and no further change is begun after five seconds. What is left keeps
+its pending file and is reported. An uninstall has no such limit.
+
+## Cline
+
+Cline replaces two files, so its change can stop between them. `src/integrations/cline-io.ts` keeps its own marker and rolls
+the pair back. It has no pending file. `ocx start` and `ocx uninstall` run that recovery too, and only while they hold
+the lock of the settings file. They look at every marker in the store, because `CLINE_DIR` and its relatives can have changed
+since. A marker of another path stays and is reported. Without a marker, a Cline path that cannot be used matters to nobody.
+
+## History file
+
+A process killed during an append leaves a torn row. Clients that hold different locks share the file, so every row brings the
+newline before it along instead of looking for a torn one. Readers skip the blank lines. A line is a history row when
+it holds the fields every reader uses: `opId`, `clientId`, `configPath`, `at`, `snapshot.kind`, and `snapshot.relPath` for a stored
+backup. History shows exactly these lines, and recovery counts exactly these as committed, so it never adds a second row and
+never leaves none. A row with a kind only a newer version knows is one of them, and its backup is kept. A line with these
+fields is a row even when it also has a `tombstone` field. The Cline recovery and the removal of a backup are stricter: any
+line that is neither a valid row nor torn keeps them waiting.
+
+## Not covered
+
+- A process that dies between the backup and the pending file leaves the backup and the marker. The next change to that
+  client collects them.
+- The signs of a later operation can also come from this version: deleting a history entry of the client cleans the backup
+  folder, and undoing an imported Aside operation adds a backup to it. When that happens before the change is settled, the
+  block stays without an owner. The client then reports a conflict, which an explicit overwrite resolves.
+- A power loss is covered as far as the file system keeps the order of flushed writes. Windows has no directory flush.
+- `records.json` is shared by clients that hold different locks.
+
+## Verification
+
+`tests/integrations/integration-crash-recovery.test.ts` kills real processes at every step and compares the restarted state
+with the untouched and the completed one, with and without edits in between.
+`tests/integrations/pending-operation.test.ts` covers the format, versions, damage and failures inside the process.
+`tests/integrations/interrupted-integrations.test.ts` covers start, uninstall, profile stores, the Copilot database and Cline.

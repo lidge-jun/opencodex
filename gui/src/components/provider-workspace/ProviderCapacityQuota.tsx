@@ -4,7 +4,7 @@
  * rows, current-account breakdown). Shared by the aggregate dashboard and the
  * single-provider Overview so both surfaces present the same capacity semantics.
  */
-import { useT, useI18n, type Locale } from "../../i18n/shared";
+import { useT, useI18n } from "../../i18n/shared";
 import {
   accountQuotaFromReport,
   capacityAggregationFromReport,
@@ -12,37 +12,14 @@ import {
   type CapacityWindowView,
   type ProviderQuotaReportView,
 } from "../../provider-workspace/report";
+import { bcp47ForLocale, normalizeResetEpochMs } from "../../quota/unified-model";
 import { type QuotaWindowKey } from "../QuotaBars";
 import QuotaBars from "../QuotaBars";
 import { WorkBuddyCredits } from "./WorkBuddyCredits";
 
-function bcp47(locale: Locale): string {
-  switch (locale) {
-    case "en": return "en-GB";
-    case "de": return "de-DE";
-    case "fr": return "fr-FR";
-    case "es": return "es-ES";
-    case "ko": return "ko-KR";
-    case "zh": return "zh-CN";
-    case "zh-TW": return "zh-TW";
-    case "ru": return "ru-RU";
-    case "ja": return "ja-JP";
-    case "tr": return "tr-TR";
-    case "vi": return "vi-VN";
-    case "pt": return "pt-BR";
-    default: {
-      const _exhaustive: never = locale;
-      return _exhaustive;
-    }
-  }
-}
-
-// `Intl.DateTimeFormat.format()` throws a RangeError on a time value outside ±8.64e15 ms.
-// These timestamps come from provider APIs and persisted cache, so one unrepresentable value
-// would take down the whole capacity panel. Resolve to null and omit the line instead.
 function asDate(value: number): Date | null {
-  const date = new Date(value > 10_000_000_000 ? value : value * 1000);
-  return Number.isFinite(date.getTime()) ? date : null;
+  const ms = normalizeResetEpochMs(value);
+  return ms === null ? null : new Date(ms);
 }
 
 export function ProviderCapacityQuota({ report, pending }: { report: ProviderQuotaReportView; pending: boolean }) {
@@ -78,7 +55,7 @@ export function ProviderCapacityQuota({ report, pending }: { report: ProviderQuo
       timeStyle: "short",
     }).format(date);
   };
-  const localeTag = bcp47(locale);
+  const localeTag = bcp47ForLocale(locale);
   const formatCredits = (value: number) => new Intl.NumberFormat(localeTag, {
     style: "currency",
     currency: "USD",

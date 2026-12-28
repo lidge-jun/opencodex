@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Choose a pull request's test lane (changes.outputs.fast in ci.yml).
 #
-# fast=true: the pull request runs `gates` plus `test changed` (the tests closest
-# to the diff, up to a time budget) instead of the five full Ubuntu shards.
+# fast=true: the pull request runs `static`, `gates` and `test changed` (the tests
+# closest to the diff, up to a time budget) instead of the two full Ubuntu shards.
 # Merged batches are verified by a manual dev dispatch (MAINTAINERS.md
-# "Batched merges"). fast=false keeps the five shards. It is false on every
+# "Batched merges"). fast=false keeps the two shards. It is false on every
 # event other than pull_request, on an out-of-scope pull request, when the
 # pull request carries the `ci:full` label, and when the diff touches an input
 # the import graph cannot follow (the harness itself, golden fixtures read as
@@ -24,7 +24,7 @@ emit() {
   printf 'test lane: %s (%s)\n' "$([ "$1" = true ] && echo fast || echo full)" "$2"
   if [ "$event" = "pull_request" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     if [ "$1" = "true" ]; then
-      printf '**Fast test lane**: gates + `test changed`. Add the `ci:full` label to run the five full shards.\n' >> "$GITHUB_STEP_SUMMARY"
+      printf '**Fast test lane**: static + gates + `test changed`. Add the `ci:full` label to run the two full shards.\n' >> "$GITHUB_STEP_SUMMARY"
     else
       printf '**Full test lane** (%s).\n' "$2" >> "$GITHUB_STEP_SUMMARY"
     fi
@@ -63,10 +63,10 @@ changed="$(mktemp)"
 trap 'rm -f "$changed" "$changed.lane"' EXIT
 git diff --name-only 'HEAD^1' HEAD -- > "$changed"
 
-# The generated layout maps and the file-size baseline change with almost every new test file. Their
-# readers always run in the fast lane (scripts/ci/affected-tests.ts), so they do not select the full one.
+# The file-size baseline changes whenever a large file shrinks. Its readers always run in the fast lane
+# (scripts/ci/affected-tests.ts), so it does not select the full one.
 status=0
-grep -Ev '^tests/fixtures/(test-layout-expected[^/]*|file-size-baseline)\.json$' "$changed" > "$changed.lane" || status=$?
+grep -Ev '^tests/fixtures/file-size-baseline\.json$' "$changed" > "$changed.lane" || status=$?
 if [ "$status" -gt 1 ]; then
   echo "::error::grep failed while selecting the test lane (exit $status)" >&2
   exit 1

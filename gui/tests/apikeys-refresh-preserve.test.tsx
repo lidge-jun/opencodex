@@ -236,3 +236,712 @@ test("successful key delete keeps last-good keys visible when follow-up refresh 
     testWindow.close();
   }
 });
+
+test("a budget edit starts from the list the server confirmed, not from a refresh still in flight", async () => {
+  const testWindow = new Window({ url: "http://localhost/" });
+  const container = testWindow.document.createElement("div");
+  testWindow.document.body.appendChild(container);
+  Object.defineProperties(globalThis, {
+    document: { configurable: true, value: testWindow.document },
+    window: { configurable: true, value: testWindow },
+    localStorage: { configurable: true, value: testWindow.localStorage },
+    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
+  });
+
+  const budget = (id: string, limit: number) => ({
+    id, metric: "usd", limit, period: "month", used: 0, unpricedRequests: 0,
+    periodStart: "2026-12-01T00:00:00.000Z", resetsAt: "2027-01-01T00:00:00.000Z", exhausted: false,
+  });
+  const patches: Array<Record<string, unknown>> = [];
+  let keysGets = 0;
+  globalThis.fetch = (async (input, init) => {
+    const url = String(input);
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (url.endsWith("/v1/models")) return Response.json({ data: [] });
+    if (url.includes("/api/usage")) return Response.json({ summary: { requests: 0 }, models: [] });
+    if (url.endsWith("/api/keys") && method === "GET") {
+      keysGets += 1;
+      if (keysGets === 1) {
+        return Response.json({ ...KEYS_OK, keys: [{ ...EXISTING_KEY, status: "active", budgets: [budget("b1", 10), budget("b2", 20)] }] });
+      }
+      // The follow-up refresh never lands: only the PATCH answer can tell the pane what was saved.
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+      });
+    }
+    if (url.endsWith("/api/keys") && method === "PATCH") {
+      const body = JSON.parse(String(init?.body)) as { id: string; budgets: Array<{ id: string; limit: number }> | null };
+      patches.push(body);
+      const kept = (body.budgets ?? []).map(entry => budget(entry.id, entry.limit));
+      return Response.json({
+        id: body.id, name: EXISTING_KEY.name, createdAt: EXISTING_KEY.createdAt, status: "active",
+        ...(kept.length > 0 ? { budgets: kept } : {}),
+      });
+    }
+    return new Response(null, { status: 404 });
+  }) as typeof fetch;
+
+  const { createRoot } = await import("react-dom/client");
+  let root!: Root;
+  const settle = () => act(async () => {
+    await new Promise<void>((resolve) => testWindow.setTimeout(resolve, 0));
+    await Promise.resolve();
+  });
+  try {
+    await act(async () => {
+      root = createRoot(container);
+      root.render(
+        <LanguageProvider>
+          <ApiKeys apiBase="http://localhost" />
+        </LanguageProvider>,
+      );
+    });
+    await settle();
+    const keyRow = [...container.querySelectorAll<HTMLButtonElement>(".awi-keylist-name")]
+      .find((button) => button.textContent?.includes("existing-key"));
+    await act(async () => { keyRow!.click(); });
+    await settle();
+
+    const removeButtons = () => [...container.querySelectorAll<HTMLButtonElement>(".akp-budget-remove")];
+    expect(removeButtons()).toHaveLength(2);
+    await act(async () => { removeButtons()[0]!.click(); });
+    await settle();
+    expect(patches.at(-1)?.budgets).toEqual([{ id: "b2", metric: "usd", limit: 20, period: "month" }]);
+    expect(removeButtons()).toHaveLength(1);
+
+    // Removing the last budget sends an empty list; building it from the pre-save entry
+    // would resurrect the budget removed a moment ago.
+    await act(async () => { removeButtons()[0]!.click(); });
+    await settle();
+    expect(patches.at(-1)?.budgets).toBeNull();
+    expect(removeButtons()).toHaveLength(0);
+    expect(container.textContent).toContain("No budget. This key can spend without limit.");
+  } finally {
+    await act(async () => root.unmount());
+    testWindow.close();
+  }
+});
+
+
+test("an older PATCH answer arriving last does not undo a field another section saved since", async () => {
+  const testWindow = new Window({ url: "http://localhost/" });
+  const container = testWindow.document.createElement("div");
+  testWindow.document.body.appendChild(container);
+  Object.defineProperties(globalThis, {
+    document: { configurable: true, value: testWindow.document },
+    window: { configurable: true, value: testWindow },
+    localStorage: { configurable: true, value: testWindow.localStorage },
+    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
+  });
+
+  const budget = (id: string, limit: number) => ({
+    id, metric: "usd", limit, period: "month", used: 0, unpricedRequests: 0,
+    periodStart: "2026-12-01T00:00:00.000Z", resetsAt: "2027-01-01T00:00:00.000Z", exhausted: false,
+  });
+  const patches: Array<Record<string, unknown>> = [];
+  let answerDisable: (() => void) | undefined;
+  let keysGets = 0;
+  globalThis.fetch = (async (input, init) => {
+    const url = String(input);
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (url.endsWith("/v1/models")) return Response.json({ data: [] });
+    if (url.includes("/api/usage")) return Response.json({ summary: { requests: 0 }, models: [] });
+    if (url.endsWith("/api/keys") && method === "GET") {
+      keysGets += 1;
+      if (keysGets === 1) {
+        return Response.json({ ...KEYS_OK, keys: [{ ...EXISTING_KEY, status: "active", budgets: [budget("b1", 10), budget("b2", 20)] }] });
+      }
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+      });
+    }
+    if (url.endsWith("/api/keys") && method === "PATCH") {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      patches.push(body);
+      const head = { id: body.id, name: EXISTING_KEY.name, createdAt: EXISTING_KEY.createdAt };
+      if (body.disabled === true) {
+        // Committed before the budget edit, so its whole-policy answer still lists both budgets.
+        return new Promise<Response>(resolve => {
+          answerDisable = () => resolve(Response.json({
+            ...head, status: "disabled", disabled: true, budgets: [budget("b1", 10), budget("b2", 20)],
+          }));
+        });
+      }
+      const kept = ((body.budgets ?? []) as Array<{ id: string; limit: number }>).map(entry => budget(entry.id, entry.limit));
+      return Response.json({ ...head, status: "active", ...(kept.length > 0 ? { budgets: kept } : {}) });
+    }
+    return new Response(null, { status: 404 });
+  }) as typeof fetch;
+
+  const { createRoot } = await import("react-dom/client");
+  let root!: Root;
+  const settle = () => act(async () => {
+    await new Promise<void>((resolve) => testWindow.setTimeout(resolve, 0));
+    await Promise.resolve();
+  });
+  try {
+    await act(async () => {
+      root = createRoot(container);
+      root.render(
+        <LanguageProvider>
+          <ApiKeys apiBase="http://localhost" />
+        </LanguageProvider>,
+      );
+    });
+    await settle();
+    const keyRow = [...container.querySelectorAll<HTMLButtonElement>(".awi-keylist-name")]
+      .find((button) => button.textContent?.includes("existing-key"));
+    await act(async () => { keyRow!.click(); });
+    await settle();
+
+    const disable = [...container.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Disable");
+    await act(async () => { disable!.click(); });
+    await settle();
+    const removeButtons = () => [...container.querySelectorAll<HTMLButtonElement>(".akp-budget-remove")];
+    await act(async () => { removeButtons()[0]!.click(); });
+    await settle();
+    expect(removeButtons()).toHaveLength(1);
+
+    await act(async () => { answerDisable!(); });
+    await settle();
+    // The late lifecycle answer sets the status and leaves the budgets the later save confirmed.
+    expect(container.querySelector(".akp-title-row .badge")?.textContent).toBe("Disabled");
+    expect(removeButtons()).toHaveLength(1);
+    await act(async () => { removeButtons()[0]!.click(); });
+    await settle();
+    expect(patches.at(-1)?.budgets).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    testWindow.close();
+  }
+});
+
+
+test("a late lifecycle answer leaves the status the merged lifecycle fields give", async () => {
+  const testWindow = new Window({ url: "http://localhost/" });
+  const container = testWindow.document.createElement("div");
+  testWindow.document.body.appendChild(container);
+  Object.defineProperties(globalThis, {
+    document: { configurable: true, value: testWindow.document },
+    window: { configurable: true, value: testWindow },
+    localStorage: { configurable: true, value: testWindow.localStorage },
+    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
+  });
+  let answerExpiry: (() => void) | undefined;
+  let keysGets = 0;
+  globalThis.fetch = (async (input, init) => {
+    const url = String(input);
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (url.endsWith("/v1/models")) return Response.json({ data: [] });
+    if (url.includes("/api/usage")) return Response.json({ summary: { requests: 0 }, models: [] });
+    if (url.endsWith("/api/keys") && method === "GET") {
+      keysGets += 1;
+      if (keysGets === 1) return Response.json({ ...KEYS_OK, keys: [{ ...EXISTING_KEY, status: "active" }] });
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+      });
+    }
+    if (url.endsWith("/api/keys") && method === "PATCH") {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      const head = { id: body.id, name: EXISTING_KEY.name, createdAt: EXISTING_KEY.createdAt };
+      if (typeof body.expiresAt === "string") {
+        // Committed before the disable, so its answer still reads the key as active.
+        return new Promise<Response>(resolve => {
+          answerExpiry = () => resolve(Response.json({ ...head, status: "active", expiresAt: body.expiresAt }));
+        });
+      }
+      return Response.json({ ...head, status: "disabled", disabled: true });
+    }
+    return new Response(null, { status: 404 });
+  }) as typeof fetch;
+
+  const { createRoot } = await import("react-dom/client");
+  let root!: Root;
+  const settle = () => act(async () => {
+    await new Promise<void>((resolve) => testWindow.setTimeout(resolve, 0));
+    await Promise.resolve();
+  });
+  const button = (label: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find(candidate => candidate.textContent === label)!;
+  try {
+    await act(async () => {
+      root = createRoot(container);
+      root.render(
+        <LanguageProvider>
+          <ApiKeys apiBase="http://localhost" />
+        </LanguageProvider>,
+      );
+    });
+    await settle();
+    await act(async () => { container.querySelector<HTMLButtonElement>(".awi-keylist-name")!.click(); });
+    await settle();
+    await act(async () => { button("Set a date").click(); });
+    const date = container.querySelector<HTMLInputElement>('input[type="date"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(testWindow.HTMLInputElement.prototype, "value")!.set!.call(date, "2099-03-15");
+      date.dispatchEvent(new testWindow.Event("input", { bubbles: true }) as unknown as Event);
+    });
+    await act(async () => { button("Save date").click(); });
+    await act(async () => { button("Disable").click(); });
+    await settle();
+    const badge = () => container.querySelector(".akp-title-row .badge")?.textContent;
+    expect(badge()).toBe("Disabled");
+    await act(async () => { answerExpiry!(); });
+    await settle();
+    expect(badge()).toBe("Disabled");
+  } finally {
+    await act(async () => root.unmount());
+    testWindow.close();
+  }
+});
+
+test("a save whose answer cannot be read resolves only once the committed list is read", async () => {
+  const testWindow = new Window({ url: "http://localhost/" });
+  const container = testWindow.document.createElement("div");
+  testWindow.document.body.appendChild(container);
+  Object.defineProperties(globalThis, {
+    document: { configurable: true, value: testWindow.document },
+    window: { configurable: true, value: testWindow },
+    localStorage: { configurable: true, value: testWindow.localStorage },
+    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
+  });
+  const budget = (id: string, limit: number) => ({
+    id, metric: "usd", limit, period: "month", used: 0, unpricedRequests: 0,
+    periodStart: "2026-12-01T00:00:00.000Z", resetsAt: "2027-01-01T00:00:00.000Z", exhausted: false,
+  });
+  let committed = [budget("b1", 10), budget("b2", 20)];
+  let readsFail = false;
+  let reads = 0;
+  globalThis.fetch = (async (input, init) => {
+    const url = String(input);
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (url.endsWith("/v1/models")) return Response.json({ data: [] });
+    if (url.includes("/api/usage")) return Response.json({ summary: { requests: 0 }, models: [] });
+    if (url.endsWith("/api/keys") && method === "GET") {
+      reads += 1;
+      // The refresh that follows the save fails, so only the read standing in for the answer reports.
+      if (readsFail || reads === 3) return new Response(null, { status: 500 });
+      return Response.json({
+        ...KEYS_OK,
+        // The history import is still counting by the time the save is read back.
+        ...(reads > 1 ? { budgetHistory: "importing" } : {}),
+        keys: [{ ...EXISTING_KEY, status: "active", ...(committed.length > 0 ? { budgets: committed } : {}) }],
+      });
+    }
+    if (url.endsWith("/api/keys") && method === "PATCH") {
+      const body = JSON.parse(String(init?.body)) as { budgets: Array<{ id: string; limit: number }> | null };
+      committed = (body.budgets ?? []).map(entry => budget(entry.id, entry.limit));
+      // Saved, but the answer's body never arrives intact.
+      return new Response("{truncated", { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return new Response(null, { status: 404 });
+  }) as typeof fetch;
+
+  const { createRoot } = await import("react-dom/client");
+  let root!: Root;
+  const settle = () => act(async () => {
+    await new Promise<void>((resolve) => testWindow.setTimeout(resolve, 0));
+    await Promise.resolve();
+  });
+  try {
+    await act(async () => {
+      root = createRoot(container);
+      root.render(
+        <LanguageProvider>
+          <ApiKeys apiBase="http://localhost" />
+        </LanguageProvider>,
+      );
+    });
+    await settle();
+    await act(async () => { container.querySelector<HTMLButtonElement>(".awi-keylist-name")!.click(); });
+    await settle();
+    const removeButtons = () => [...container.querySelectorAll<HTMLButtonElement>(".akp-budget-remove")];
+    await act(async () => { removeButtons()[0]!.click(); });
+    await settle();
+    // The committed list was read in place of the answer.
+    expect(removeButtons()).toHaveLength(1);
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    // So was the history import's state, which the page shows and keeps polling.
+    expect(container.textContent).toContain("Counting this key's earlier usage.");
+
+    readsFail = true;
+    await act(async () => { removeButtons()[0]!.click(); });
+    await settle();
+    // Neither the answer nor a read confirmed the list, so the save is not reported as done.
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe("Could not save the change. Try again.");
+  } finally {
+    await act(async () => root.unmount());
+    testWindow.close();
+  }
+});
+
+
+test("a read standing in for an unreadable answer does not undo a save another section made since", async () => {
+  const testWindow = new Window({ url: "http://localhost/" });
+  const container = testWindow.document.createElement("div");
+  testWindow.document.body.appendChild(container);
+  Object.defineProperties(globalThis, {
+    document: { configurable: true, value: testWindow.document },
+    window: { configurable: true, value: testWindow },
+    localStorage: { configurable: true, value: testWindow.localStorage },
+    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
+  });
+  const budget = (id: string, limit: number) => ({
+    id, metric: "usd", limit, period: "month", used: 0, unpricedRequests: 0,
+    periodStart: "2026-12-01T00:00:00.000Z", resetsAt: "2027-01-01T00:00:00.000Z", exhausted: false,
+  });
+  const patches: Array<Record<string, unknown>> = [];
+  let keysGets = 0;
+  let answerStaleRead: (() => void) | undefined;
+  globalThis.fetch = (async (input, init) => {
+    const url = String(input);
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (url.endsWith("/v1/models")) return Response.json({ data: [] });
+    if (url.includes("/api/usage")) return Response.json({ summary: { requests: 0 }, models: [] });
+    if (url.endsWith("/api/keys") && method === "GET") {
+      keysGets += 1;
+      if (keysGets === 1) return Response.json({ ...KEYS_OK, keys: [{ ...EXISTING_KEY, status: "active", budgets: [budget("b1", 10), budget("b2", 20)] }] });
+      if (keysGets === 2) {
+        // The read that stands in for the expiry answer, taken before the budget removal committed.
+        return new Promise<Response>(resolve => {
+          answerStaleRead = () => resolve(Response.json({ ...KEYS_OK, keys: [{
+            ...EXISTING_KEY, status: "active", expiresAt: "2099-03-16T00:00:00.000Z", budgets: [budget("b1", 10), budget("b2", 20)],
+          }] }));
+        });
+      }
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+      });
+    }
+    if (url.endsWith("/api/keys") && method === "PATCH") {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      patches.push(body);
+      if (typeof body.expiresAt === "string") return new Response("{truncated", { status: 200 });
+      const kept = ((body.budgets ?? []) as Array<{ id: string; limit: number }>).map(entry => budget(entry.id, entry.limit));
+      return Response.json({ id: body.id, name: EXISTING_KEY.name, createdAt: EXISTING_KEY.createdAt, status: "active", ...(kept.length > 0 ? { budgets: kept } : {}) });
+    }
+    return new Response(null, { status: 404 });
+  }) as typeof fetch;
+
+  const { createRoot } = await import("react-dom/client");
+  let root!: Root;
+  const settle = () => act(async () => {
+    await new Promise<void>((resolve) => testWindow.setTimeout(resolve, 0));
+    await Promise.resolve();
+  });
+  const button = (label: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find(candidate => candidate.textContent === label)!;
+  try {
+    await act(async () => {
+      root = createRoot(container);
+      root.render(
+        <LanguageProvider>
+          <ApiKeys apiBase="http://localhost" />
+        </LanguageProvider>,
+      );
+    });
+    await settle();
+    await act(async () => { container.querySelector<HTMLButtonElement>(".awi-keylist-name")!.click(); });
+    await settle();
+    await act(async () => { button("Set a date").click(); });
+    const date = container.querySelector<HTMLInputElement>('input[type="date"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(testWindow.HTMLInputElement.prototype, "value")!.set!.call(date, "2099-03-15");
+      date.dispatchEvent(new testWindow.Event("input", { bubbles: true }) as unknown as Event);
+    });
+    await act(async () => { button("Save date").click(); });
+    await settle();
+    const removeButtons = () => [...container.querySelectorAll<HTMLButtonElement>(".akp-budget-remove")];
+    await act(async () => { removeButtons()[0]!.click(); });
+    await settle();
+    expect(removeButtons()).toHaveLength(1);
+
+    await act(async () => { answerStaleRead!(); });
+    await settle();
+    // The stale read confirmed the expiry and left the budgets the later save confirmed.
+    expect(removeButtons()).toHaveLength(1);
+    await act(async () => { removeButtons()[0]!.click(); });
+    await settle();
+    expect(patches.at(-1)?.budgets).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    testWindow.close();
+  }
+});
+
+
+test("a read standing in for an answer never ends the history import's polling on its own", async () => {
+  const testWindow = new Window({ url: "http://localhost/" });
+  const container = testWindow.document.createElement("div");
+  testWindow.document.body.appendChild(container);
+  Object.defineProperties(globalThis, {
+    document: { configurable: true, value: testWindow.document },
+    window: { configurable: true, value: testWindow },
+    localStorage: { configurable: true, value: testWindow.localStorage },
+    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
+  });
+  let patched = false;
+  let readsAfterPatch = 0;
+  globalThis.fetch = (async (input, init) => {
+    const url = String(input);
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (url.endsWith("/v1/models")) return Response.json({ data: [] });
+    if (url.includes("/api/usage")) return Response.json({ summary: { requests: 0 }, models: [] });
+    if (url.endsWith("/api/keys") && method === "GET") {
+      if (!patched) return Response.json({ ...KEYS_OK, budgetHistory: "importing", keys: [{ ...EXISTING_KEY, status: "active" }] });
+      readsAfterPatch += 1;
+      // The read standing in for the answer sees the import done; the refresh after it fails.
+      if (readsAfterPatch === 1) return Response.json({ ...KEYS_OK, budgetHistory: "complete", keys: [{ ...EXISTING_KEY, status: "active", expiresAt: "2099-03-16T00:00:00.000Z" }] });
+      return new Response(null, { status: 500 });
+    }
+    if (url.endsWith("/api/keys") && method === "PATCH") {
+      patched = true;
+      return new Response("{truncated", { status: 200 });
+    }
+    return new Response(null, { status: 404 });
+  }) as typeof fetch;
+
+  const { createRoot } = await import("react-dom/client");
+  let root!: Root;
+  const settle = () => act(async () => {
+    await new Promise<void>((resolve) => testWindow.setTimeout(resolve, 0));
+    await Promise.resolve();
+  });
+  const button = (label: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find(candidate => candidate.textContent === label)!;
+  try {
+    await act(async () => {
+      root = createRoot(container);
+      root.render(
+        <LanguageProvider>
+          <ApiKeys apiBase="http://localhost" />
+        </LanguageProvider>,
+      );
+    });
+    await settle();
+    await act(async () => { container.querySelector<HTMLButtonElement>(".awi-keylist-name")!.click(); });
+    await settle();
+    expect(container.textContent).toContain("Counting this key's earlier usage.");
+    await act(async () => { button("Set a date").click(); });
+    const date = container.querySelector<HTMLInputElement>('input[type="date"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(testWindow.HTMLInputElement.prototype, "value")!.set!.call(date, "2099-03-15");
+      date.dispatchEvent(new testWindow.Event("input", { bubbles: true }) as unknown as Event);
+    });
+    await act(async () => { button("Save date").click(); });
+    await settle();
+    // No full read has published the imported figures yet, so the import is still shown and polled.
+    expect(container.textContent).toContain("Counting this key's earlier usage.");
+  } finally {
+    await act(async () => root.unmount());
+    testWindow.close();
+  }
+});
+
+
+test("while budget history is importing the page reads the key list again until it completes", async () => {
+  const testWindow = new Window({ url: "http://localhost/" });
+  const container = testWindow.document.createElement("div");
+  testWindow.document.body.appendChild(container);
+  Object.defineProperties(globalThis, {
+    document: { configurable: true, value: testWindow.document },
+    window: { configurable: true, value: testWindow },
+    localStorage: { configurable: true, value: testWindow.localStorage },
+    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
+  });
+
+  const budget = {
+    id: "b1", metric: "usd", limit: 10, period: "month", used: 0, unpricedRequests: 0,
+    periodStart: "2026-12-01T00:00:00.000Z", resetsAt: "2027-01-01T00:00:00.000Z", exhausted: false,
+  };
+  let keysGets = 0;
+  globalThis.fetch = (async (input, init) => {
+    const url = String(input);
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (url.endsWith("/v1/models")) return Response.json({ data: [] });
+    if (url.includes("/api/usage")) return Response.json({ summary: { requests: 0 }, models: [] });
+    if (url.endsWith("/api/keys") && method === "GET") {
+      keysGets += 1;
+      return Response.json({
+        ...KEYS_OK,
+        keys: [{ ...EXISTING_KEY, status: "active", budgets: [budget] }],
+        budgetHistory: keysGets === 1 ? "importing" : "complete",
+      });
+    }
+    return new Response(null, { status: 404 });
+  }) as typeof fetch;
+
+  const importing = "Counting this key's earlier usage.";
+  const { createRoot } = await import("react-dom/client");
+  let root!: Root;
+  const wait = (ms: number) => act(async () => {
+    await new Promise<void>((resolve) => testWindow.setTimeout(resolve, ms));
+  });
+  try {
+    await act(async () => {
+      root = createRoot(container);
+      root.render(
+        <LanguageProvider>
+          <ApiKeys apiBase="http://localhost" />
+        </LanguageProvider>,
+      );
+    });
+    await wait(0);
+    const keyRow = [...container.querySelectorAll<HTMLButtonElement>(".awi-keylist-name")]
+      .find((button) => button.textContent?.includes("existing-key"));
+    await act(async () => { keyRow!.click(); });
+    await wait(0);
+    expect(container.textContent).toContain(importing);
+
+    // One poll interval later the re-read reports the import finished.
+    await wait(2_500);
+    expect(keysGets).toBe(2);
+    expect(container.textContent).not.toContain(importing);
+
+    // Once complete, the list is not read again on a timer.
+    await wait(2_500);
+    expect(keysGets).toBe(2);
+  } finally {
+    await act(async () => root.unmount());
+    testWindow.close();
+  }
+}, 15_000);
+
+test("a PATCH the server refuses shows its reason, and any other failure offers a retry", async () => {
+  const testWindow = new Window({ url: "http://localhost/" });
+  const container = testWindow.document.createElement("div");
+  testWindow.document.body.appendChild(container);
+  Object.defineProperties(globalThis, {
+    document: { configurable: true, value: testWindow.document },
+    window: { configurable: true, value: testWindow },
+    localStorage: { configurable: true, value: testWindow.localStorage },
+    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
+  });
+
+  const patchAnswers = [
+    Response.json({ error: "budgets: Too big: expected number to be <=1000000000000" }, { status: 400 }),
+    new Response("upstream unavailable", { status: 503 }),
+  ];
+  globalThis.fetch = (async (input, init) => {
+    const url = String(input);
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (url.endsWith("/v1/models")) return Response.json({ data: [] });
+    if (url.includes("/api/usage")) return Response.json({ summary: { requests: 0 }, models: [] });
+    if (url.endsWith("/api/keys") && method === "GET") {
+      return Response.json({ ...KEYS_OK, keys: [{ ...EXISTING_KEY, status: "active" }] });
+    }
+    if (url.endsWith("/api/keys") && method === "PATCH") return patchAnswers.shift()!;
+    return new Response(null, { status: 404 });
+  }) as typeof fetch;
+
+  const { createRoot } = await import("react-dom/client");
+  let root!: Root;
+  const settle = () => act(async () => {
+    await new Promise<void>((resolve) => testWindow.setTimeout(resolve, 0));
+    await Promise.resolve();
+  });
+  const disable = () => [...container.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Disable")!;
+  try {
+    await act(async () => {
+      root = createRoot(container);
+      root.render(
+        <LanguageProvider>
+          <ApiKeys apiBase="http://localhost" />
+        </LanguageProvider>,
+      );
+    });
+    await settle();
+    const keyRow = [...container.querySelectorAll<HTMLButtonElement>(".awi-keylist-name")]
+      .find((button) => button.textContent?.includes("existing-key"));
+    await act(async () => { keyRow!.click(); });
+    await settle();
+
+    await act(async () => { disable().click(); });
+    await settle();
+    const alert = () => container.querySelector('[role="alert"]');
+    expect(alert()?.textContent).toBe("The server rejected this change. budgets: Too big: expected number to be <=1000000000000");
+
+    await act(async () => { disable().click(); });
+    await settle();
+    expect(alert()?.textContent).toBe("Could not save the change. Try again.");
+  } finally {
+    await act(async () => root.unmount());
+    testWindow.close();
+  }
+});
+
+test("after an access save the section shows the saved access with nothing left to save", async () => {
+  const testWindow = new Window({ url: "http://localhost/" });
+  const container = testWindow.document.createElement("div");
+  testWindow.document.body.appendChild(container);
+  Object.defineProperties(globalThis, {
+    document: { configurable: true, value: testWindow.document },
+    window: { configurable: true, value: testWindow },
+    localStorage: { configurable: true, value: testWindow.localStorage },
+    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
+  });
+
+  const patches: Array<Record<string, unknown>> = [];
+  let keysGets = 0;
+  globalThis.fetch = (async (input, init) => {
+    const url = String(input);
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (url.endsWith("/v1/models")) return Response.json({ data: [{ id: "test/gpt-test", owned_by: "test" }] });
+    if (url.includes("/api/usage")) return Response.json({ summary: { requests: 0 }, models: [] });
+    if (url.endsWith("/api/keys") && method === "GET") {
+      keysGets += 1;
+      if (keysGets === 1) return Response.json({ ...KEYS_OK, keys: [{ ...EXISTING_KEY, status: "active" }] });
+      // The follow-up refresh never lands: the PATCH answer alone has to reset the draft.
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+      });
+    }
+    if (url.endsWith("/api/keys") && method === "PATCH") {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      patches.push(body);
+      return Response.json({
+        id: body.id, name: EXISTING_KEY.name, createdAt: EXISTING_KEY.createdAt, status: "active",
+        ...(Array.isArray(body.allowedProviders) ? { allowedProviders: body.allowedProviders } : {}),
+        ...(body.allowMeteredComboTargets === true ? { allowMeteredComboTargets: true } : {}),
+      });
+    }
+    return new Response(null, { status: 404 });
+  }) as typeof fetch;
+
+  const { createRoot } = await import("react-dom/client");
+  let root!: Root;
+  const settle = () => act(async () => {
+    await new Promise<void>((resolve) => testWindow.setTimeout(resolve, 0));
+    await Promise.resolve();
+  });
+  const button = (label: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find(candidate => candidate.textContent === label);
+  try {
+    await act(async () => {
+      root = createRoot(container);
+      root.render(
+        <LanguageProvider>
+          <ApiKeys apiBase="http://localhost" />
+        </LanguageProvider>,
+      );
+    });
+    await settle();
+    const keyRow = [...container.querySelectorAll<HTMLButtonElement>(".awi-keylist-name")]
+      .find((candidate) => candidate.textContent?.includes("existing-key"));
+    await act(async () => { keyRow!.click(); });
+    await settle();
+
+    await act(async () => { button("Selected providers")!.click(); });
+    const chip = container.querySelector<HTMLInputElement>(".akp-chip input")!;
+    await act(async () => { chip.click(); });
+    await act(async () => { container.querySelector<HTMLButtonElement>('[role="switch"]')!.click(); });
+    await act(async () => { button("Save access")!.click(); });
+    await settle();
+
+    expect(patches.at(-1)).toMatchObject({ allowedProviders: ["test"], allowMeteredComboTargets: true });
+    expect(button("Save access")).toBeUndefined();
+    expect(button("Discard changes")).toBeUndefined();
+    expect(button("Selected providers")!.getAttribute("aria-pressed")).toBe("true");
+    expect(container.querySelector<HTMLInputElement>(".akp-chip input")!.checked).toBe(true);
+    expect(container.querySelector('[role="switch"]')!.getAttribute("aria-checked")).toBe("true");
+  } finally {
+    await act(async () => root.unmount());
+    testWindow.close();
+  }
+});

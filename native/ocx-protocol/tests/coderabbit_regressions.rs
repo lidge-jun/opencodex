@@ -2,10 +2,9 @@
 //! Written first to prove red-before-fix, then updated for API-tightening items.
 
 use ocx_protocol::{
-    BoundaryClose, CommitDecision, CommitReason, DispatchIntent, ExecutionBudget,
-    OutputCommitGate, OutputCommitGateOptions, SealReason, SendClass, SseDecoder,
-    SseDecoderOptions, SseFrameBuffer, TerminalBoundary, TerminalKind, TurnCoordinatorState,
-    TurnReplaySeal, is_body_replay_veto,
+    BoundaryClose, CommitDecision, CommitReason, DispatchIntent, ExecutionBudget, OutputCommitGate,
+    OutputCommitGateOptions, SealReason, SendClass, SseDecoder, SseDecoderOptions, SseFrameBuffer,
+    TerminalBoundary, TerminalKind, TurnCoordinatorState, TurnReplaySeal, is_body_replay_veto,
 };
 
 #[test]
@@ -120,7 +119,10 @@ fn cr05_releasing_first_b_permit_preserves_transition_when_second_b_survives() {
     assert!(budget.use_permit(&pa));
 
     let pb1 = budget
-        .reserve(&DispatchIntent::new(SendClass::AccountFailover, "B"), unsealed)
+        .reserve(
+            &DispatchIntent::new(SendClass::AccountFailover, "B"),
+            unsealed,
+        )
         .unwrap();
     let pb2 = budget
         .reserve(&DispatchIntent::new(SendClass::Transient, "B"), unsealed)
@@ -132,7 +134,10 @@ fn cr05_releasing_first_b_permit_preserves_transition_when_second_b_survives() {
     assert_eq!(budget.alternate_target_sends(), 1);
     assert!(
         budget
-            .reserve(&DispatchIntent::new(SendClass::ComboFailover, "C"), unsealed)
+            .reserve(
+                &DispatchIntent::new(SendClass::ComboFailover, "C"),
+                unsealed
+            )
             .is_err()
     );
 }
@@ -140,11 +145,12 @@ fn cr05_releasing_first_b_permit_preserves_transition_when_second_b_survives() {
 #[test]
 fn cr06_frame_buffer_preserves_cyber_policy_error_before_trailing_overflow() {
     let mut buf = SseFrameBuffer::try_new(96).unwrap();
-    let mut chunk =
-        br#"data: {"type":"error","code":"cyber_policy","message":"blocked"}"#.to_vec();
+    let mut chunk = br#"data: {"type":"error","code":"cyber_policy","message":"blocked"}"#.to_vec();
     chunk.extend_from_slice(b"\n\n");
     chunk.extend_from_slice(&[b'x'; 97]);
-    let frames = buf.feed(&chunk).expect("cyber_policy terminal should survive overflow");
+    let frames = buf
+        .feed(&chunk)
+        .expect("cyber_policy terminal should survive overflow");
     assert_eq!(frames.len(), 1);
     assert!(buf.is_disposed());
 
@@ -261,7 +267,9 @@ fn cr14_terminal_boundary_strips_block_leading_bom_for_classification() {
     let mut b = TerminalBoundary::new();
     let mut input = vec![0xEF, 0xBB, 0xBF];
     input.extend_from_slice(br#"data: {"type":"response.completed"}"#);
-    input.extend_from_slice(b"\n\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"late\"}\n\n");
+    input.extend_from_slice(
+        b"\n\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"late\"}\n\n",
+    );
     let frames = b.feed(&input).unwrap();
     assert_eq!(frames.len(), 1);
     assert!(frames[0].block.starts_with(&[0xEF, 0xBB, 0xBF]));
@@ -339,7 +347,8 @@ fn cr18_oversized_event_commits_before_body_veto_parsing() {
             max_buffered_chunks: 4,
         },
     );
-    let payload = r#"{"type":"response.failed","response":{"output":[],"error":{"retryable":false}}}"#;
+    let payload =
+        r#"{"type":"response.failed","response":{"output":[],"error":{"retryable":false}}}"#;
     let d = coord.observe_sse_event(Some("response.failed"), payload, payload.len());
     assert!(matches!(
         d,

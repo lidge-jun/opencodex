@@ -111,7 +111,7 @@ async function mountModal(onAdded: (name: string) => void = () => {}) {
     root = createRoot(host);
     root.render(
       <LanguageProvider>
-        <AddProviderModal apiBase="" existingNames={[]} initialTier="paid" onClose={() => {}} onAdded={onAdded} />
+        <AddProviderModal apiBase="" existingNames={[]} initialTier="accounts" onClose={() => {}} onAdded={onAdded} />
       </LanguageProvider>,
     );
   });
@@ -339,7 +339,7 @@ test("a target change resets the add-provider modal's busy state and device URL"
       root ??= createRoot(host);
       root.render(
         <LanguageProvider>
-          <AddProviderModal apiBase="" targetKey={targetKey} existingNames={[]} initialTier="paid" onClose={() => {}} onAdded={() => {}} />
+          <AddProviderModal apiBase="" targetKey={targetKey} existingNames={[]} initialTier="accounts" onClose={() => {}} onAdded={() => {}} />
         </LanguageProvider>,
       );
     });

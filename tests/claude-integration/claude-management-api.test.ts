@@ -931,6 +931,7 @@ test.each([
   ["smallFastModel", ""],
   ["model", ""],
   ["tierModels", { opus: "mock/test-model" }],
+  ["tierModelEdits", { opus: "mock/test-model" }],
   ["maxContextTokens", 1_000_000],
   ["alwaysEnableEffort", true],
   ["autoContext", false],

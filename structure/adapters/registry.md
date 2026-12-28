@@ -53,7 +53,7 @@ Some adapters share another adapter's routed-tool semantics while retaining inde
 The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMeta.beforePhysicalSend` fence after awaited tool-bridge setup and before spending its dispatch permit or spawning. Cancellation and stale selections produce no child process; cleanup still returns permits and removes temporary tool files.
 
 - `cursor` stays direct because its `runTurn` transport and gated native-file fallback are distinct.
-- ACP session creation and resume carry `disabledTools` for native `schedule` (also `run_workflow` on CLI 1.4.2–1.4.5); when client tools are staged via the `opencodex` MCP server, or on every routed-provider session under the [delegation opt-in](#antigravity-acp-delegation-opt-in), `disabledTools` also disables built-in local file, command, and subagent tools (`read_file`, `write_file`, `edit_file`, `run_command`, `manage_task`, `run_workflow`, `define_subagent`, `invoke_subagent`, `manage_subagents`, `send_message`, `ask_question`, `update_steps`, `swarm`, `list_resources`, `read_resource`) while keeping `search_web` enabled. Metadata coexists with appended system instructions, and live discovery uses the plain creation frame. The bounded leading envelope gate maps a whole-turn upstream INVALID_ARGUMENT to a fixed 400 without exposing child text. Opt-in provider debug reports every translated prompt's replay mode (full-replay or resume-delta) and bounded byte, block, image and latest-user preservation facts, reports clipping as byte and block counts, image count and latest-user preservation flags, and reports fixed failure codes without prompt or child content or content hashes.
+- ACP session creation and resume carry `disabledTools` for native `schedule` (also `run_workflow` on CLI 1.4.2–1.4.5); every routed-provider session, with or without client tools staged via the `opencodex` MCP server, also disables built-in local file, command, and subagent tools (`read_file`, `write_file`, `edit_file`, `run_command`, `manage_task`, `run_workflow`, `define_subagent`, `invoke_subagent`, `manage_subagents`, `send_message`, `ask_question`, `update_steps`, `swarm`, `list_resources`, `read_resource`) while keeping `search_web` enabled. Metadata coexists with appended system instructions, and live discovery uses the plain creation frame. The bounded leading envelope gate maps a whole-turn upstream INVALID_ARGUMENT to a fixed 400 without exposing child text. Opt-in provider debug reports every translated prompt's replay mode (full-replay or resume-delta) and bounded byte, block, image and latest-user preservation facts, reports clipping as byte and block counts, image count and latest-user preservation flags, and reports fixed failure codes without prompt or child content or content hashes.
 - `agy-acp` is direct and `runTurn`-only: it starts the official Antigravity CLI (`agy acp --sandbox`) as a local
   child and drives Agent Client Protocol sessions with CLI 1.5.3 or later (`src/adapters/agy-acp/`; #8480, plan 080 of the
   Google protocol parity unit in lidge-jun/opencodex#8771). When `initialize` advertises `sessionCapabilities.resume`,
@@ -82,43 +82,16 @@ The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMe
   and print a single numeric version at or above the minimum. The verdict binds to the executable’s
   real path, device, inode, size, modification time and change time. The adapter checks this identity
   after workspace setup, re-probes a replacement and launches the verified real path. A cancelled request reaps its uncached probe without recording a verdict. The CLI owns its Google sign-in,
-  and `src/adapters/agy-acp/profiles.ts` resolves the explicitly selected local CLI home once per turn. The default inherits the host login; named accounts on POSIX use agy-owned private file storage and fail closed if unavailable. OpenCodex checks file metadata only. Thus the `antigravity-acp` row is keyless (`authKind: "key"`, `keyOptional`). Live discovery opens an empty ACP session for the selected CLI profile, reads the model selector, and collects the thought levels only from states acknowledging each requested Gemini or Claude model. The process exits before any prompt. Missing thought selectors produce empty effort lists. A confirmed model with no thought option runs with CLI-managed thinking even if the client sends a global effort. Advertised selectors still require acknowledgement. Cache entries and cooldowns are scoped to the selected profile directory identity, including when a label is deleted and registered again. Manual refresh also converges the Codex catalog. The init wizard skips the key question
+  and the [account pool](../providers/antigravity-acp.md#account-pool) chooses the local CLI home for each turn. The default inherits the host login; named accounts on POSIX use agy-owned private file storage and fail closed if unavailable. OpenCodex checks file metadata only. Thus the `antigravity-acp` row is keyless (`authKind: "key"`, `keyOptional`). Live discovery opens an empty ACP session for the selected CLI profile, reads the model selector, and collects the thought levels only from states acknowledging each requested Gemini or Claude model. The process exits before any prompt. Missing thought selectors produce empty effort lists. A confirmed model with no thought option runs with CLI-managed thinking even if the client sends a global effort. Advertised selectors still require acknowledgement. Cache entries and cooldowns are scoped to the selected profile directory identity, including when a label is deleted and registered again. Manual refresh also converges the Codex catalog. The init wizard skips the key question
   and omits the key field for ACP. The login command prints the host sign-in command, and API-key validation
   refuses ACP before any request. Key-optional LiteLLM still accepts a key or an environment reference. Structural config validation
   `src/adapters/agy-acp/binary.ts` honors the absolute override and PATH first. POSIX fallback checks root or effective-user ownership through every link and rejects group or other write access on directories and the executable.
-  The quota dashboard reads selected-profile usage through `src/providers/quota/agy-acp.ts`: CLI 1.5.20 or newer is required before the local `/usage` command runs, and its windows are display-only. Probes for one selected profile and binary run one at a time, and concurrent requests share a flight only for the same proxy route; cached reports are invalidated when that identity changes. An unconfirmed process-tree cleanup keeps the probe workspace. On Windows a probe whose `agy -p` exited by itself keeps its answer without a tree confirmation, because taskkill can only address a live leader.
+  Account quota comes from the CLI's own usage command, described in [account quota](../providers/antigravity-acp.md#account-quota).
   (`src/config/schema/agy-acp-references.ts`) shares the static model roster in `src/providers/registry/agy-acp-models.ts`
-  with the registry and refuses keys, pools, account settings,
-  non-Gemini/Claude models and any use as a combo target, a combo's `decisionModel`, a subagent fallback, a managed subagent default, automatic compaction, a `memoryModels` phase or the
-  `shadowCallIntercept` target. Validation masks credential-shaped diagnostic path segments. A disk
-  read drops an ACP memory phase and ACP subagent fallback entries, disables an ACP shadow-call target or
-  managed subagent default sync, and removes the automatic trigger from an ACP compaction override. Per-model fallback chains emptied by the repair are removed individually. File diagnostics
-  report the repairs. Candidate writes reject those selectors, including
-  matches from an ACP provider's built-in aliases or model alias template. Canonical OpenAI model routing retains
-  precedence for bare native OpenAI IDs when the OpenAI row is enabled. The use policy
-  (`src/adapters/agy-acp/policy.ts`) refuses subagent turns (`x-codex-parent-thread-id`), turns Codex labels as spawned threads (`isThreadSpawnRequest`) or as
-  its memory pipeline (`detectMemoryModelPhase`, `x-openai-subagent: memory_consolidation`, `x-openai-memgen-request`), or as automatic compaction (`request_kind: "compaction"` with `trigger: "auto"`; manual compaction runs).
-  Chat Completions and routed Compact classify the original HTTP headers and body before bridging them to Responses.
-  Responses captures its own HTTP header classification at ingress. The policy carries that decision as a typed
-  flag to preflight and `runTurn`, independently of the upstream header allowlist and body serialization.
-  A spawn label in the WebSocket frame body is sufficient. Explicit user-turn metadata there supersedes a stale spawn
-  label from the upgrade's turn metadata. A connection labeled `collab_spawn` still refuses every frame. A spawn
-  label in the upgrade's turn metadata still refuses frames without explicit user provenance. An HTTP memory label in the header is sufficient even
-  when the body metadata is malformed. For WebSocket memory turns, the frame's metadata decides independently
-  of memory headers from the handshake.
-  The policy also refuses combo members, a combo's internal
-  decision call (`IncomingMeta.internalDecisionCall`, set only by the JEV decision invoke), routes chosen by subagent
-  fallback (`IncomingMeta.subagentFallback`, set only where request-prepare's fallback moves the route), and requests
-  classified as remote. Locality uses the observed connection at the listener and recognized forwarding headers
-  (`src/lib/request-peer-scope.ts`, recorded per HTTP request and per WebSocket). Declared `dashboardTrustedProxy`
-  peers are treated as remote on the public listener only. A loopback relay that carries no recognized forwarding
-  headers can appear local. For refused turns,
-  `src/server/responses/agy-acp-preflight.ts` answers those with a 403 before sidecars run, and `runTurn` repeats the
-  check before any probe or spawn. Chat preserves both ACP refusal codes. Direct unattended
-  Compact turns are refused before reasoning retention can write an archive. In a combo, the
-  preflight refusal excludes the candidate without treating it as an attempted send.
-  The interactive-only and local-only request refusals in this entry are defaults that the
-  [delegation opt-in](#antigravity-acp-delegation-opt-in) lifts. The selector checks and load repairs above apply in both modes.
+  with the registry and refuses keys, pools, account settings and
+  non-Gemini/Claude models. Validation masks credential-shaped diagnostic path segments. Requests are open to every
+  admitted client by default. The opt-out, its request checks, its selector rules and load repairs, and the process
+  override are described in [Antigravity CLI (ACP) use policy](../providers/antigravity-acp.md#use-policy).
   Each `session/prompt` reserves and reports one physical inference send from
   the shared request budget, including a retried turn. Model selection is phase-aware and fails closed when the selected Gemini or Claude model is not
   confirmed against the current complete selector, including after a reply that reuses an opaque model ID.
@@ -283,30 +256,6 @@ Codex Spark retirement removes model-specific exceptions from the Responses adap
 changing contract inheritance or generic Responses Lite handling; see
 [Responses transport](../transports/responses.md#responses-httpsse).
 
-## Antigravity ACP delegation opt-in
-
-The published Node launcher (`bin/ocx.mjs`) passes a literal 1 only for the parent's explicit opt-in
-and reserves the variable with 0 otherwise. Other project settings still load normally in Bun.
-Direct Bun and standalone launches use the same rule. When Bun sees a 1, `src/adapters/agy-acp/delegation.ts`
-checks that single value in the OS environment. If the check fails, delegation stays off.
-`src/cli/agy-delegation-env.ts` pins the result before detached starts and restarts inherit the environment.
-
-Setting `OCX_AGY_ACP_DELEGATION=1` at process startup (`AGY_ACP_DELEGATION` re-exported by `src/adapters/agy-acp/acp.ts`, read
-once at module load and imported by `src/adapters/agy-acp/policy.ts`) makes `agyAcpPolicyRefusal` return no refusal,
-which lifts both the interactive-only and local-only refusals for every request that authentication and admission
-accept and whose route resolves to this provider. Direct and hub-linked subagent turns that select the provider can
-therefore reach it. Because those turns can arrive without a client tool catalog, the adapter passes the flag to
-`sessionNewFrame` and `sessionResumeFrame`, which then disable the `AGY_CLIENT_TOOL_DISABLED_BUILTINS` set on
-every routed-provider session, so no turn inherits the CLI profile's local actions. Explicit `agy-task` delegation
-(`src/agy-delegation/runner.ts`) builds its own frame without the flag and keeps the CLI's tools. The opt-in adds no selector. Config rules do not change:
-`src/config/schema/agy-acp-references.ts` still refuses the provider as a direct combo target, combo `decisionModel`
-and unattended selector, disk loads still repair those selectors, and salvage still drops a hand-edited combo that
-names it. An unqualified model ID or an existing redirect that already resolves to the provider can still reach it.
-Provider field checks, authentication, admission and quotas are unchanged. Every admitted client can then use the
-quota on the selected Google account, so the opt-in is for one user's own clients. The flag lives in the process
-environment, so opting out takes a stop and a fresh start without it. Saved config needs no change. Unset, or with any
-other value, the policy is the default described above.
-
 ## Wrapper-cycle and runtime validation policy
 
 `effectiveAdapterContract()` follows `contractParent` links at runtime with a visited set. Unknown parents and cycles fail closed. This is intentionally runtime validation: registry/config values can originate in persisted files written by older or hand-edited installations, so compile-time typing alone is not an adequate boundary.
@@ -450,8 +399,9 @@ an input-kind name, never client content. For the Chat audio path it calls the s
 `audioContentFromRaw` predicate as the parser to decide whether an inline attachment has a
 lossless carrier; the payload is not returned, logged, or included in an error.
 
-Inline WAV/MP3 audio is supported only on the effective `openai-chat` wire, in user message
-content and tool output. `src/responses/audio.ts` accepts a data URL, or raw base64 with an
+Inline WAV/MP3 audio is supported on the effective `openai-chat` wire, in user message content and
+tool output, and on the `codex-app-server` wire in user message content only (see
+[native turn input](../providers/codex-app-server.md#native-turn-input-options-and-limits)). `src/responses/audio.ts` accepts a data URL, or raw base64 with an
 explicit `wav`/`mp3` format, and produces an `OcxAudioContent` part. The parser in
 `src/responses/parser-content.ts` preserves that part, and
 `src/adapters/openai-chat/messages.ts` emits it as an `input_audio` content part. A tool-result
@@ -467,7 +417,8 @@ Apart from that marker, remote audio, unsupported formats, the
 top-level `audio` spelling, developer audio, and audio in system or assistant content are
 refused. Native Responses, including both Azure aliases, forwards the original body; native Chat
 keeps its existing wire; the separate Chat-to-Responses projection still rejects audio/file
-parts, as described in the inbound compatibility contract.
+parts, as described in the inbound compatibility contract, except user audio for a union combo or
+a route that is and stays `codex-app-server`.
 
 A document that carries its own base64 bytes is the other lossless carrier, and only in user or
 developer message content: `src/responses/inline-document.ts` decodes it into the
@@ -519,7 +470,8 @@ code (`tests/responses/responses-combo-video-hop.test.ts`). The Gemini and Chat 
 write a video text marker.
 
 `src/adapters/input-media-guard.ts` guards adapters created by the registry after effective
-wire selection. It enables the audio exemption only for `openai-chat`. A translated
+wire selection. It enables the user-audio exemption for `openai-chat` and `codex-app-server`, and the
+tool-output exemption for `openai-chat` alone. A translated
 `buildRequest` refuses unsupported inputs through the existing 400 error path; `runTurn` emits
 one nonretryable `unsupported_input_modality` error without starting its underlying transport.
 `localTerminal` declines a success shortcut for such a request, letting the guarded builder

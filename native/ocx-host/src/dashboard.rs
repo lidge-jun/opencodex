@@ -217,7 +217,10 @@ pub fn handle_providers(state: &HostState) -> Response<RespBody> {
             let mut row = Map::new();
             row.insert("name".into(), json!(name));
             row.extend(provider_dto(p));
-            row.insert("models".into(), models_json(p.models.as_deref().unwrap_or_default()));
+            row.insert(
+                "models".into(),
+                models_json(p.models.as_deref().unwrap_or_default()),
+            );
             row.insert("disabled".into(), json!(false));
             Value::Object(row)
         })

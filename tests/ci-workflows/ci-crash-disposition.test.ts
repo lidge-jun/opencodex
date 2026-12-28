@@ -91,10 +91,34 @@ describe.skipIf(process.platform === "win32")("the shared Bun crash classifier, 
     ["Bun's internal epoll WriteStream failure", 1, EPOLL_LOG, "CRASH"],
     ["the same EEXIST without the WriteStream frame", 1, PARTIAL_EPOLL_LOG, "TEST"],
     ["the banner in upper case", 1, "OH NO: BUN HAS CRASHED.\n", "CRASH"],
+    // With --parallel Bun exits 1 when a worker dies, and an outside signal prints no banner.
+    ["a killed parallel worker", 1, "✗ tests/a.test.ts (worker crashed: SIGKILL)\n", "CRASH"],
+    ["a parallel worker that ended early", 1, "✗ tests/a.test.ts (worker crashed: exit code 3)\n", "CRASH"],
   ];
 
   test.each(cases)("%s", (_name, status, log, expected) => {
     expect(classify(status, log)).toBe(expected);
+  }, SPAWN_BUDGET_MS);
+
+  // The wording belongs to Bun, so an upgrade that changes it has to fail here. One file alone starts no worker.
+  test.each([
+    ["dies from a signal", 'process.kill(process.pid, "SIGKILL")', "CRASH"],
+    ["ends early", "process.exit(3)", "CRASH"],
+    ["reports a failed test", 'throw new Error("ordinary")', "TEST"],
+  ] as const)("a real parallel worker that %s", (_name, statement, expected) => {
+    const directory = mkdtempSync(join(tmpdir(), "ocx-parallel-worker-"));
+    try {
+      for (const name of ["one", "two", "three"]) {
+        writeFileSync(join(directory, name + ".test.ts"), 'import { test } from "bun:test"; test("passes", () => {});');
+      }
+      writeFileSync(join(directory, "bad.test.ts"), 'import { test } from "bun:test"; test("bad", () => { ' + statement + "; });");
+      const result = Bun.spawnSync([process.execPath, "test", "--isolate", "--parallel=4"], { cwd: directory, stdout: "pipe", stderr: "pipe" });
+      const output = decode(result.stdout) + decode(result.stderr);
+      expect(result.exitCode, output).toBe(1);
+      expect(classify(1, output), output).toBe(expected);
+    } finally {
+      removeTreeWithRetry(directory);
+    }
   }, SPAWN_BUDGET_MS);
 });
 
@@ -195,6 +219,11 @@ const FAKE_BUN = [
   '    report "$@"',
   "    exit 1",
   "    ;;",
+  // What Bun does when one parallel worker dies: a complete report, exit 1. A repeat would pass.
+  "  worker-crash)",
+  '    if [ "$(attempt "$@")" = 1 ]; then echo "(worker crashed: SIGKILL)"; report "$@"; exit 1; fi',
+  "    exit 0",
+  "    ;;",
   // Fails the first time. The repeat passes, crashes, or hangs until the deadline.
   "  flaky|repeat-crash|repeat-hang)",
   '    if [ "$(attempt "$@")" = 1 ]; then',
@@ -247,7 +276,7 @@ type RunnerOptions = {
 
 function runBatches(
   mode: "green" | "crash" | "timeout" | "assert" | "isolated-assert" | "hang" | "hang-ignore-term"
-    | "flaky" | "repeat-crash" | "repeat-hang" | "assert-then-crash",
+    | "flaky" | "worker-crash" | "repeat-crash" | "repeat-hang" | "assert-then-crash",
   fileScope: "general" | "all" | "windows" = "general",
   options: RunnerOptions = {},
 ): RunnerResult {
@@ -548,6 +577,15 @@ describe.skipIf(process.platform === "win32")("the hosted batch runner, executed
     expect(batchCalls(run)).toHaveLength(2);
     expect(run.output).toContain("report does not account for every file");
     expect(run.output).not.toContain("Flaky test");
+  }, SPAWN_BUDGET_MS);
+
+  test("a dead parallel worker stops the shard and is never repeated", () => {
+    const run = runBatches("worker-crash", "general", { parallel: "4" });
+    expect(`status:${run.status}`, run.output).toBe("status:1");
+    expect(batchCalls(run)).toHaveLength(1);
+    expect(run.output).toContain("Bun runtime crash");
+    expect(run.output).not.toContain("Flaky test");
+    expect(run.summary).toContain("- batch 1 stopped the shard: runtime (exit 1)");
   }, SPAWN_BUDGET_MS);
 
   test("a crash while a batch is repeated keeps the shard red", () => {

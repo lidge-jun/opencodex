@@ -1,3 +1,4 @@
+import { codexAccountCircuitState, type PoolCircuitState } from "../../providers/account-pool/circuit-state";
 import { cachedCodexUltraFastModelsByAccount } from "../model-entitlements";
 import { getMainAccountExternalUsageWarning, type MainAccountExternalUsageWarning } from "../main-account-external-usage";
 import { codexCreditsDtoField, hasCodexCreditsObservation, pruneCodexCredits } from "../credits";
@@ -32,7 +33,7 @@ import type { AdmissionLease } from "../../lib/admission";
 import { tryAcquireNativeMainProfileClaim } from "../native-main-admission";
 import { withNativeMainCredentialClaim, isNativeMainClaimUnavailable, isNativeMainObservationUnavailable } from "./http";
 import { fetchMainAccountInfoAttempt, EMPTY_MAIN_ACCOUNT_INFO, mainResetCreditsForCurrentIdentity } from "./main-account-probe";
-import { fetchPoolAccountQuota, PoolQuotaProbeBusyError, POOL_QUOTA_REFRESH_CONCURRENCY } from "./pool-quota-probe";
+import { cachedPoolAccountQuota, fetchPoolAccountQuota, PoolQuotaProbeBusyError, POOL_QUOTA_REFRESH_CONCURRENCY } from "./pool-quota-probe";
 import type { PoolQuotaResult } from "./pool-quota-probe";
 import { getRuntimeConfig, configuredPoolAccount, mapWithConcurrency } from "./runtime-config";
 import { isPassiveRead } from "../../lib/passive-read";
@@ -150,6 +151,7 @@ export function poolAccountDto(
     : rawReauthReason;
   const health = projectCodexAccountHealth({
     accountId: account.id,
+    storeRecord,
     needsReauth,
     reauthReason: needsReauth ? healthReason : undefined,
   });
@@ -195,6 +197,7 @@ export function poolAccountDto(
     } : {}),
     hasCredential,
     ...(quotaResult.quotaProbeSkipped ? { quotaProbeSkipped: true as const } : {}),
+    circuitState: codexAccountCircuitState(account.id),
     ...oauthAccountHealthFields("codex", account.id, health),
   };
 }
@@ -237,6 +240,7 @@ export interface CodexAuthAccountDto {
   selectionExcludedAction?: string;
   selectionExcludedPlan?: string;
   hasCredential: boolean;
+  circuitState: PoolCircuitState;
   health: OAuthAccountHealth;
   healthLabel: OAuthHealthLabel;
   healthSummary: string;
@@ -325,6 +329,33 @@ export function ultraFastAccountDto(config: OcxConfig, accountId: string, observ
     ...(models !== undefined ? { models: [...models] } : {}) };
 }
 
+// A fully cached listing can finish synchronously. On a miss, let the probe workers
+// read live credentials at dispatch and reload the store after they all settle.
+function cachedPoolListing(accounts: CodexAccount[], passive: boolean, showCredits: boolean) {
+  const records = loadCodexAccountRecordSnapshot();
+  const rows: { accountId: string; quotaResult: PoolQuotaResult }[] = [];
+  for (const { id } of accounts) {
+    const record = codexAccountRecordFromSnapshot(records, id);
+    if (!record?.credential || record.deletedAt != null) {
+      rows.push({ accountId: id, quotaResult: { quota: null, needsReauth: true } });
+      continue;
+    }
+    const quota = getAccountQuota(id);
+    if (passive) {
+      rows.push({ accountId: id, quotaResult: {
+        quota, needsReauth: false, credentialGeneration: record.generation, quotaProbeSkipped: true,
+      } });
+      continue;
+    }
+    const identity = showCredits ? poolQuotaHistoryIdentityOf(record) : undefined;
+    if (identity && !hasCodexCreditsObservation(id, identity)) return null;
+    const quotaResult = cachedPoolAccountQuota(quota, record);
+    if (!quotaResult) return null;
+    rows.push({ accountId: id, quotaResult });
+  }
+  return { records, rows };
+}
+
 export async function listCodexAuthAccountsSnapshot(
   config: OcxConfig,
   forceRefresh = false,
@@ -344,18 +375,12 @@ export async function listCodexAuthAccountsSnapshot(
       identityGeneration: captureMainAccountIdentityGeneration() }
     : await fetchMainAccountInfoAttempt(forceRefresh, 1, undefined, false, forceRefresh, false, runtimeConfig);
   const observedMainMember = getObservedMainCodexMember();
-  const refreshedPool = await mapWithConcurrency(poolAccounts, POOL_QUOTA_REFRESH_CONCURRENCY, async account => {
+  const cached = passive || !forceRefresh ? cachedPoolListing(poolAccounts, passive, runtimeConfig.showCodexCredits === true) : null;
+  const refreshedPool = cached?.rows ?? await mapWithConcurrency(poolAccounts, POOL_QUOTA_REFRESH_CONCURRENCY, async account => {
     const cred = getCodexAccountCredential(account.id);
     let quotaResult: PoolQuotaResult;
     if (!cred) {
       quotaResult = { quota: null, needsReauth: true };
-    } else if (passive) {
-      quotaResult = {
-        quota: getAccountQuota(account.id),
-        needsReauth: false,
-        credentialGeneration: readCodexAccountRecord(account.id)?.generation,
-        quotaProbeSkipped: true,
-      };
     } else {
       try {
         // Credits are process-local while pool quota is hydrated from disk, so right after a
@@ -391,11 +416,12 @@ export async function listCodexAuthAccountsSnapshot(
 
   // One store snapshot for every row's history identity and credential generation, read after
   // the probes settle so a refresh during them is already visible.
-  const storeRecords = loadCodexAccountRecordSnapshot();
+  const storeRecords = cached?.records ?? loadCodexAccountRecordSnapshot();
   const withQuota = refreshedPool.flatMap(({ accountId, quotaResult }) => {
     const currentAccount = configuredPoolAccount(runtimeConfig, accountId);
     if (!currentAccount) return [];
-    const currentCredential = getCodexAccountCredential(accountId);
+    const record = codexAccountRecordFromSnapshot(storeRecords, accountId);
+    const currentCredential = record?.deletedAt == null ? record?.credential : null;
     if (!currentCredential) {
       return [poolAccountDto(
         runtimeConfig,
@@ -406,12 +432,12 @@ export async function listCodexAuthAccountsSnapshot(
         getCodexAccountPriority(runtimeConfig, accountId),
         maskEmails,
         undefined,
-        codexAccountRecordFromSnapshot(storeRecords, accountId),
+        record,
       )];
     }
     const resultGeneration = quotaResult.credentialGeneration ?? quotaResult.freshCredentialGeneration;
     const generationLive = resultGeneration === undefined
-      || isCodexAccountGenerationLive(accountId, resultGeneration);
+      || record?.generation === resultGeneration;
     const effectiveQuotaResult = !generationLive
       ? { quota: null, needsReauth: false }
       : quotaResult;
@@ -429,7 +455,7 @@ export async function listCodexAuthAccountsSnapshot(
       getCodexAccountPriority(runtimeConfig, accountId),
       maskEmails,
       codexBearerAccountKey(identitySecret, currentCredential.chatgptAccountId, currentCredential.accessToken),
-      codexAccountRecordFromSnapshot(storeRecords, accountId),
+      record,
     )];
   });
   const projectSnapshot = (mainRefreshRefused = false): CodexAuthAccountsSnapshot => {
@@ -488,6 +514,7 @@ export async function listCodexAuthAccountsSnapshot(
         ? quotaForPlan(mainQuotaWithCarriedResetCredits(mainInfo.quota), mainInfo.plan)
         : null,
       ...codexCreditsDtoField(runtimeConfig, MAIN_CODEX_ACCOUNT_ID, getObservedMainCodexCollisionIdentity()?.accountId ?? null),
+      circuitState: codexAccountCircuitState(MAIN_CODEX_ACCOUNT_ID),
       ...oauthAccountHealthFields("codex", MAIN_CODEX_ACCOUNT_ID, mainHealth),
     };
     const observedUltraFast = cachedCodexUltraFastModelsByAccount(runtimeConfig);

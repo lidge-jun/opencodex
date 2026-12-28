@@ -91,6 +91,7 @@ const WRITE_ERROR_STATUS: Record<WriteError, number> = {
   unsafe: 422,
   import_body_changed: 409,
   unsupported_form: 409,
+  client_writers_disabled: 409,
 };
 
 /** Read-only view for the route test that asserts every mapping is a client error. */

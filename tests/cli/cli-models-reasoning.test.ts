@@ -148,21 +148,62 @@ describe("ocx models add persists reasoning metadata into config.json", () => {
     return JSON.parse(readFileSync(join(home, "config.json"), "utf8"));
   }
 
+  test("missing models add arguments show custom, inherited and empty effort forms", () => {
+    const result = Bun.spawnSync({
+      cmd: [process.execPath, join(import.meta.dir, "../../src/cli/index.ts"), "models", "add"],
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(result.exitCode).toBe(1);
+    const error = result.stderr.toString();
+    expect(error).toContain("Usage: ocx models add");
+    expect(error).toContain("--reasoning-efforts <level[,level...]|-> | --reasoning-efforts=");
+    expect(error).toContain("--default-reasoning-effort <level>");
+  });
+
   test("a ladder with a member default is stored canonicalized", async () => {
-    await handleModels(["add", "deepseek", "m1", "--reasoning-efforts", "max,low,high", "--default-reasoning-effort", "high"]);
+    await handleModels(["add", "deepseek", "m1", "--reasoning-efforts", "max,low,high", "--default-reasoning-effort", "high"], { findLiveProxy: async () => null });
     const entry = readConfig().customModels!.find(model => model.modelId === "m1")!;
     expect(entry.reasoningEfforts).toEqual(["low", "high", "max"]);
     expect(entry.defaultReasoningEffort).toBe("high");
   });
 
   test('"-" omits the reasoning fields entirely (inherit)', async () => {
-    await handleModels(["add", "deepseek", "m2", "--reasoning-efforts", "-"]);
+    await handleModels(["add", "deepseek", "m2", "--reasoning-efforts", "-"], { findLiveProxy: async () => null });
     const entry = readConfig().customModels!.find(model => model.modelId === "m2")!;
     expect(entry.reasoningEfforts).toBeUndefined();
     expect(entry.defaultReasoningEffort).toBeUndefined();
   });
 
-  test("list-custom renders the stored ladder columns", async () => {
+  test("list-custom distinguishes empty, inherited, and configured efforts", async () => {
+    const fixtures = [
+      { model: "efforts-empty", args: ["--reasoning-efforts="], cell: "[]" },
+      { model: "efforts-inherited", args: [], cell: "-" },
+      { model: "efforts-configured", args: ["--reasoning-efforts", "low,high"], cell: "low,high" },
+    ];
+    const lines: string[] = [];
+    const originalLog = console.log;
+    console.log = (...args: unknown[]) => { lines.push(args.map(String).join(" ")); };
+    try {
+      for (const { model, args } of fixtures) {
+        await handleModels(["add", "deepseek", model, ...args], { findLiveProxy: async () => null });
+      }
+      lines.length = 0;
+      await handleModels(["list-custom"]);
+    } finally {
+      console.log = originalLog;
+    }
+    const header = lines.find(line => line.includes("DEFAULT EFFORT"))!;
+    const start = header.indexOf("EFFORTS");
+    const end = header.indexOf("DEFAULT EFFORT");
+    for (const { model, cell } of fixtures) {
+      const row = lines.find(line => line.includes(`  ${model}  `))!;
+      expect(row.slice(start, end).trim()).toBe(cell);
+    }
+  });
+
+  test("list-custom keeps columns aligned after a Korean display name", async () => {
+    await handleModels(["add", "deepseek", "m3", "--display-name", "회사 모델 🚀", "--reasoning-efforts", "low,high"], { findLiveProxy: async () => null });
     const lines: string[] = [];
     const originalLog = console.log;
     console.log = (...args: unknown[]) => { lines.push(args.map(String).join(" ")); };
@@ -171,9 +212,11 @@ describe("ocx models add persists reasoning metadata into config.json", () => {
     } finally {
       console.log = originalLog;
     }
-    const table = lines.join("\n");
-    expect(table).toContain("EFFORTS");
-    expect(table).toContain("low,high,max");
-    expect(table).toContain("-"); // m2 has no ladder -> dash cell
+    const column = (row: string, text: string) => {
+      const line = lines.find(candidate => candidate.includes(row))!;
+      return Bun.stringWidth(line.slice(0, line.indexOf(text)));
+    };
+    expect(column("회사 모델", "low,high")).toBe(column("DISPLAY NAME", "EFFORTS"));
+    expect(column("m1", "low,high,max")).toBe(column("DISPLAY NAME", "EFFORTS"));
   });
 });

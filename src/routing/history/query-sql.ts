@@ -2,10 +2,12 @@
 import type { Database } from "bun:sqlite";
 import { encodePersistedRequestedModel } from "../../usage/log";
 import { logConversationLookupKeys } from "../../usage/log-conversation-id";
+import type { ClassifierStageFilter } from "../../usage/classifier-stage";
 import type { HistoryCursor } from "./cursor";
 import { NAME_REF_SQL } from "./names";
 
 export interface RequestHistoryFilters {
+  classifierStage?: ClassifierStageFilter;
   provider?: string;
   model?: string;
   requestedModel?: string;
@@ -47,6 +49,12 @@ export function historyWhere(filters: RequestHistoryFilters): { clauses: string[
   // same way — short selectors encode to themselves and still match verbatim.
   add(`requested_model_ref = ${NAME_REF_SQL}`,
     filters.requestedModel === undefined ? undefined : encodePersistedRequestedModel(filters.requestedModel));
+  if (filters.classifierStage === "all") {
+    clauses.push("classifier_stage IN (?, ?)");
+    values.push("stage1", "stage2");
+  } else {
+    add("classifier_stage = ?", filters.classifierStage);
+  }
   add("status = ?", filters.status);
   add(`surface_ref = ${NAME_REF_SQL}`, filters.surface);
   add(`inbound_protocol_ref = ${NAME_REF_SQL}`, filters.inboundProtocol);

@@ -218,7 +218,7 @@ describe("start and ensure journal ownership (#1230)", () => {
           serviceStatePaths: () => ({}),
           serviceChildOwnershipDecisionForClassifiedChild: () => ({ kind: "proceed" }),
           isSupervisedServiceChild: () => scenario === "supervised", serviceStayOutExitCode: () => 0,
-          forgetUpdateTeardownHandover() {}, updateRestartChild: null,
+          forgetUpdateTeardownHandover() {}, startBackupConfirmation() {}, updateRestartChild: null,
           startupDataPlaneToken: () => null, isApiAuthRequired: () => false, loadConfig: () => ({}),
           parseStartCliOptions: () => ({ port: scenario === "sibling" ? 10101 : undefined }),
           honorSiblingMarker: () => null, consumeSiblingHandoff() {},

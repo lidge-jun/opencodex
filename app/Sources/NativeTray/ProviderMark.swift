@@ -62,6 +62,7 @@ struct NativeTrayProviderMark: View {
 /// AppKit-backed `ProgressView` tinted a fixed green, which showed a 100% window as healthy.
 struct NativeTrayQuotaBar: View {
     let window: NativeTrayProvider.Window
+    var display: NativeTrayQuotaDisplay = .used
 
     private var color: Color {
         switch NativeTrayFormat.severity(window.value) {
@@ -75,15 +76,16 @@ struct NativeTrayQuotaBar: View {
         GeometryReader { geometry in
             ZStack(alignment: .leading) {
                 Capsule().fill(Color.primary.opacity(0.1))
-                if let value = window.value {
+                if window.value != nil {
+                    let fill = window.fill(display)
                     Capsule().fill(color)
-                        .frame(width: value > 0 ? max(6, geometry.size.width * window.fill) : 0)
+                        .frame(width: fill > 0 ? max(6, geometry.size.width * fill) : 0)
                 }
             }
         }
         .frame(height: 6)
         .accessibilityElement()
         .accessibilityLabel(window.label)
-        .accessibilityValue(NativeTrayFormat.percentDescription(window.value))
+        .accessibilityValue(NativeTrayFormat.percentDescription(window.value, display: display))
     }
 }

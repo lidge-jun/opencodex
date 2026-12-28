@@ -1,20 +1,17 @@
 import { CodexStaleBanner } from "../components/codex-stale-banner";
-import ModelCatalogSettingsPanels from "../components/ModelCatalogSettingsPanels";
 import ModelDisplayNameDialog from "../components/ModelDisplayNameDialog";
 import ModelPriceDialog from "../components/ModelPriceDialog";
-import PriceSourceChip from "../components/PriceSourceChip";
 import ModelSettingsDialog from "../components/ModelSettingsDialog";
 import { fetchCodexAppServerState, type AppServerStateOutcome } from "../codex-app-server-state";
 import { ModelsReloadFocusBoundary } from "./models-reload-focus-boundary";
 import { useCodexRestart } from "../use-codex-restart";
 import { confirmAction } from "../action-dialogs";
 import { editModelAlias, editProviderAlias } from "./models-alias-editing";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Switch, Notice, EmptyState, Select, Tooltip, type NoticeTone } from "../ui";
-import { IconChevron, IconBoxes, IconInfo, IconCheck, IconAlert, IconRefresh, IconPencil } from "../icons";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Switch, Notice, Select, Tooltip, type NoticeTone } from "../ui";
+import { IconChevron, IconInfo, IconRefresh, IconPencil } from "../icons";
 import { useT } from "../i18n/shared";
 import type { TFn, TKey } from "../i18n/shared";
-import { modelLabel } from "../model-display";
 import { formatProviderDisplayName, providerDisplaySlug } from "../provider-icons";
 import { readJsonIfOk, readJsonOrThrow } from "../fetch-json";
 import { ownRecordValue } from "../own-record-value";
@@ -24,10 +21,6 @@ import { ModelsOverallPanel } from "./models-overall/ModelsOverallPanel";
 import { readSessionListCache, writeSessionListCache } from "../session-list-cache";
 import { setClientResourceData } from "../client-resource";
 import { createBoundedFetch, type BoundedFetch } from "../bounded-fetch";
-import {
-  isModelPickerUsage, isPickerOrderSaved, isPickerOrderSettings, modelPickerOrder, modelPickerOrderMode,
-  type ModelPickerOrderMode, type PickerOrderSettings, type PickerOrderSaved, type ModelPickerUsage,
-} from "../model-picker-order";
 import { startVisibilityPoll } from "../visibility-poll";
 import { useModelVisibility } from "../use-model-visibility";
 import { useDataSurface } from "../data-surface";
@@ -37,7 +30,6 @@ import Combos from "./Combos";
 import RoutingProfiles from "./RoutingProfiles";
 import CompatibilityMatrix from "./CompatibilityMatrix";
 import { ModelsTabStrip } from "./models-tab-strip";
-import { ProviderFastRow } from "./models-fast-row";
 import {
   modelsPanelDomId,
   modelsTabDomId,
@@ -73,16 +65,11 @@ import {
   PAGE,
   readCollapsedProviders,
   threadLimitToChildCount,
-  THREAD_OPTION_SET,
-  THREAD_OPTIONS,
   writeCollapsedProviders,
   discoveryFailureLabel,
   filterFreeModelRows,
   freeOnlyInForce,
   modelPricingKnown,
-  REASONING_EFFORT_LEVELS,
-  reasoningLevelChoices,
-  reasoningLevelLabel,
   routedModelOptions,
   parseContextWindowDraft,
   normalizeV2Status,
@@ -91,14 +78,13 @@ import {
   type ProviderContextCapsResponse,
   type V2Status,
 } from "./models-shared";
-import { DiscoveryDependencyHint, EmptyProviderHint } from "./models-provider-hints";
 import PlaintextV2ConsentModal from "../components/PlaintextV2ConsentModal";
 import SubagentSurfaceWarningModal from "../components/SubagentSurfaceWarningModal";
 import { SUBAGENT_SURFACE_GUIDE_URL, confirmsPlaintextV2Mode, readSubagentSurfaceAdvisory, subagentSurfaceModes, type SubagentSurfaceMode } from "../subagent-surface";
 import { shadowCallModelOptions } from "./dashboard-shared";
 import { ShadowCallSettingsRow } from "./shadow-call-settings-row";
 import { ModelCatalogDelivery } from "./models-catalog-state";
-import { CustomModelsSummary, InfoHint, ModelsSettingsPanel, SettingsRow } from "./models-settings-panel";
+import { ModelsSettingsPanel, SettingsRow } from "./models-settings-panel";
 import { modelsSettingsSummary } from "./models-settings-summary";
 import { useAutoReviewSettings } from "./use-auto-review-settings";
 import { useShadowCallSettings } from "./use-shadow-call-settings";
@@ -106,6 +92,23 @@ import { Button } from "@/components/ui-v2/button";
 import { ModelsAbout } from "../components/v2-models/models-about";
 import { ModelsProviderRail } from "../components/v2-models/models-provider-rail";
 import { ProviderMark } from "../components/v2-models/provider-mark";
+import { CustomModelDialog, type CustomModelDialogTarget } from "../components/models/CustomModelDialog";
+import { ModelCatalogRow } from "../components/models/ModelCatalogRow";
+import {
+  ModelsAliasesCard,
+  ModelsGlobalCapRow,
+  ModelsV2HelpModal,
+  ModelsV2ThreadsRow,
+} from "../components/models/ModelsGlobalControls";
+import { ModelsPickerOrderRow } from "../components/models/ModelsPickerOrderRow";
+import {
+  ModelsActionToast,
+  ModelsCollapseBar,
+  ModelsEmptyCatalogState,
+  ModelsProviderFilters,
+  ModelsSearchEmptyState,
+} from "../components/models/ModelsProviderFilters";
+import { useModelsPickerOrder } from "../components/models/use-models-picker-order";
 
 type CachedModelsPage = {
   models: ModelRow[];
@@ -258,48 +261,6 @@ export default function Models({ apiBase, restartEpoch = 0, connected = false, c
   const [contextCaps, setContextCaps] = useState<Record<string, number>>(() => cached?.contextCaps ?? {});
   const [contextCapValues, setContextCapValues] = useState<Record<string, number>>(() => cached?.contextCapValues ?? {});
   const [contextCapValue, setContextCapValue] = useState(() => cached?.contextCapValue ?? 350_000);
-  const pickerCacheKey = `${cacheKey}:picker-order`;
-  const cachedPicker = useMemo(() => {
-    const value = readSessionListCache<unknown>(pickerCacheKey);
-    return isPickerOrderSettings(value) ? value : undefined;
-  }, [pickerCacheKey]);
-  const [pickerDraft, setPickerDraft] = useState<ModelPickerOrderMode | null>(null);
-  const [pickerBusy, setPickerBusy] = useState(false);
-  const pickerFlight = useRef<BoundedFetch | null>(null);
-  const pickerGeneration = useRef(0);
-  const pickerResource = useDataSurface<PickerOrderSettings>(
-    pickerCacheKey, [apiBase],
-    useCallback(async (signal: AbortSignal) => {
-      const response = await fetch(`${apiBase}/api/subagent-models`, { signal });
-      const data = await readJsonOrThrow<unknown>(response);
-      if (!isPickerOrderSettings(data)) throw new Error("picker settings payload missing");
-      if (signal.aborted) throw new Error("picker settings request aborted");
-      writeSessionListCache(pickerCacheKey, data);
-      return data;
-    }, [apiBase, pickerCacheKey]),
-    { isEmpty: () => false, enabled: catalogActive, deadlineMs: 15_000, initialData: cachedPicker },
-  );
-  const pickerSettings = pickerResource.state.data;
-  const pickerMode = pickerDraft ?? modelPickerOrderMode(
-    pickerSettings?.pickerAvailable ?? [], pickerSettings?.pickerOrder ?? [], pickerSettings?.pickerOrderMode,
-  );
-  useLayoutEffect(() => {
-    pickerGeneration.current++;
-    setPickerDraft(null);
-    setPickerBusy(false);
-    return () => {
-      pickerGeneration.current++;
-      pickerFlight.current?.controller.abort();
-      pickerFlight.current?.clear();
-      pickerFlight.current = null;
-    };
-  }, [apiBase, catalogActive]);
-  useLayoutEffect(() => {
-    // Pin inferred Custom before any late GET can switch mode and unmount its draft.
-    if (catalogActive && pickerDraft === null && pickerMode === "custom") setPickerDraft("custom");
-  }, [catalogActive, pickerDraft, pickerMode]);
-  const [customCap, setCustomCap] = useState("");
-  const [showCustom, setShowCustom] = useState(false);
   const [providerCapCustomOpen, setProviderCapCustomOpen] = useState<Record<string, boolean>>({});
   const [providerCapCustomDraft, setProviderCapCustomDraft] = useState<Record<string, string>>({});
   const initialCollapsed = readCollapsedProviders();
@@ -321,6 +282,15 @@ export default function Models({ apiBase, restartEpoch = 0, connected = false, c
   // Reviewer override settings publish through the same toast channel.
   const { data: autoReview, saving: autoReviewSaving, load: loadAutoReview, save: saveAutoReview } =
     useAutoReviewSettings(apiBase, t, publishFeedback);
+  const picker = useModelsPickerOrder({
+    apiBase,
+    cacheKey,
+    catalogActive,
+    models,
+    t,
+    publishFeedback,
+    reloadAppServerState,
+  });
   useEffect(() => {
     if (catalogActive) return;
     // A hidden mounted panel may still hold the previous server's reviewer settings.
@@ -370,13 +340,13 @@ export default function Models({ apiBase, restartEpoch = 0, connected = false, c
   // across a completed write is discarded instead of reverting the fresher state.
   const v2ReadSeqRef = useRef(0);
   const v2WriteSeqRef = useRef(0);
-  const [threadsCustom, setThreadsCustom] = useState("");
-  const [showThreadsCustom, setShowThreadsCustom] = useState(false);
   const [v2HelpOpen, setV2HelpOpen] = useState(false);
   /** A base/v2 selection waiting on the approval dialog. Null while nothing is pending. */
   const [pendingSurface, setPendingSurface] = useState<"default" | "v2" | null>(null);
   const [plaintextConsent, setPlaintextConsent] = useState<string | null>(null);
-  const [customModalOpen, setCustomModalOpen] = useState(false);
+  const [customModalTarget, setCustomModalTarget] = useState<CustomModelDialogTarget | null>(null);
+  const customModalTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const providerSearchRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const [displayNameModel, setDisplayNameModel] = useState<ModelRow | null>(null);
   const [priceModel, setPriceModel] = useState<ModelRow | null>(null);
   const priceTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -420,23 +390,6 @@ export default function Models({ apiBase, restartEpoch = 0, connected = false, c
     });
     if (response.ok) await reloadAliases();
   };
-  const [customModalMode, setCustomModalMode] = useState<"add" | "edit">("add");
-  const [customModalProvider, setCustomModalProvider] = useState("");
-  const [customModalId, setCustomModalId] = useState("");
-  const [customFormModelId, setCustomFormModelId] = useState("");
-  const [customFormDisplayName, setCustomFormDisplayName] = useState("");
-  const [customFormContextWindow, setCustomFormContextWindow] = useState("");
-  const [customFormShowCustomCtx, setCustomFormShowCustomCtx] = useState(false);
-  const [customFormModalities, setCustomFormModalities] = useState<string[]>(["text"]);
-  const [customFormReasoning, setCustomFormReasoning] = useState(false);
-  const [customFormReasoningEfforts, setCustomFormReasoningEfforts] = useState<string[]>([]);
-  // Whether the ladder has been seeded at least once. `[]` is a MEANINGFUL explicit
-  // no-reasoning override, so initialization is tracked separately from the array contents:
-  // once seeded (an edit's stored ladder — including an explicit empty one — or a new form's
-  // first enable), re-enabling the override preserves the current array even when empty.
-  const customFormReasoningInitializedRef = useRef(false);
-  const [customSaving, setCustomSaving] = useState(false);
-  const [customError, setCustomError] = useState("");
   const [contextModalProvider, setContextModalProvider] = useState<string | null>(null);
   const [contextModalModels, setContextModalModels] = useState<string[]>([]);
   const [contextModelId, setContextModelId] = useState("");
@@ -593,7 +546,7 @@ export default function Models({ apiBase, restartEpoch = 0, connected = false, c
       // Follow-up mutation refreshes retain their existing awaitable contract while publishing
       // the result through the same shared store used by the initial catalog subscription.
       setClientResourceData(cacheKey, next);
-      pickerResource.refresh();
+      picker.refreshPicker();
       return true;
     } catch {
       return false;
@@ -602,7 +555,7 @@ export default function Models({ apiBase, restartEpoch = 0, connected = false, c
         loadPendingRef.current = false;
       }
     }
-  }, [applyCatalog, cacheKey, fetchCatalog, pickerResource.refresh]);
+  }, [applyCatalog, cacheKey, fetchCatalog, picker.refreshPicker]);
 
   const finishDisplayNameEdit = useCallback(() => {
     const trigger = displayNameTriggerRef.current;
@@ -1055,20 +1008,6 @@ export default function Models({ apiBase, restartEpoch = 0, connected = false, c
     void putCap({ provider, enabled: true, value });
   };
 
-  const onSelectCap = (raw: string) => {
-    if (raw === CUSTOM_OPTION) { setShowCustom(true); setCustomCap(String(contextCapValue)); return; }
-    setShowCustom(false);
-    const value = Number(raw);
-    if (Number.isSafeInteger(value) && value > 0 && value !== contextCapValue) setGlobalCap(value);
-  };
-
-  const applyCustomCap = () => {
-    const value = Number(customCap.replace(/[_,\s]/g, ""));
-    if (!Number.isSafeInteger(value) || value <= 0) { publishFeedback(false, t("models.capSaveFailed")); return; }
-    setShowCustom(false);
-    setGlobalCap(value);
-  };
-
   const setAll = () => { void putCap({ setAll: !allCapped }); };
 
   /**
@@ -1219,12 +1158,12 @@ export default function Models({ apiBase, restartEpoch = 0, connected = false, c
     ? threadLimitToChildCount(v2.maxConcurrentThreadsPerSession, v2.enabled)
     : null;
 
-  const putV2Threads = async (value: number) => {
+  const putV2Threads = async (value: number): Promise<boolean> => {
     // Validate both child and backend units before the single-flight write.
-    if (!v2 || v2BusyRef.current) return;
+    if (!v2 || v2BusyRef.current) return false;
     const threadLimit = childCountToThreadLimit(value, v2.enabled);
-    if (!Number.isSafeInteger(value) || value < 1 || !Number.isSafeInteger(threadLimit)) { publishFeedback(false, t("models.v2ThreadsInvalid")); return; }
-    if (v2ThreadsChildren === value) return;
+    if (!Number.isSafeInteger(value) || value < 1 || !Number.isSafeInteger(threadLimit)) { publishFeedback(false, t("models.v2ThreadsInvalid")); return false; }
+    if (v2ThreadsChildren === value) return true;
     setV2Busy(true);
     v2BusyRef.current = true;
     v2WriteSeqRef.current++;
@@ -1241,28 +1180,24 @@ export default function Models({ apiBase, restartEpoch = 0, connected = false, c
         if (!data || typeof data.enabled !== "boolean") {
           setOk(false);
           setStatus(t("models.saveFailed"));
-          return;
+          return false;
         }
         setV2(normalizeV2Status(data));
         setOk(true);
         setStatus(t("models.v2ThreadsApplied"));
-        setShowThreadsCustom(false);
+        return true;
       } catch (e) {
         setOk(false);
         setStatus(e instanceof Error ? e.message : t("models.saveFailed"));
+        return false;
       }
     } catch {
       setOk(false); setStatus(t("models.networkError"));
+      return false;
     } finally {
       setV2Busy(false);
       v2BusyRef.current = false;
     }
-  };
-
-  const onSelectThreads = (raw: string) => {
-    if (raw === CUSTOM_OPTION) { setShowThreadsCustom(true); setThreadsCustom(String(v2ThreadsChildren ?? "")); return; }
-    setShowThreadsCustom(false);
-    void putV2Threads(Number(raw));
   };
 
   const onRowEnter = (namespaced: string, el: HTMLElement) => {
@@ -1286,59 +1221,12 @@ export default function Models({ apiBase, restartEpoch = 0, connected = false, c
     if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
   };
 
-  const addCustomModel = async (
-    provider: string,
-    modelId: string,
-    displayName?: string,
-    contextWindow?: number,
-    inputModalities?: string[],
-    reasoningEfforts?: string[],
-  ) => {
-    setCustomSaving(true);
-    setCustomError("");
-    try {
-      const r = await fetch(`${apiBase}/api/custom-models`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ provider, modelId, displayName, contextWindow, inputModalities, reasoningEfforts }),
-      });
-      try {
-        await readJsonOrThrow(r, t("models.customSaveFailed"));
-        setCustomModalOpen(false);
-        publishFeedback(true, t("models.customAdded"));
-        await load(true);
-      } catch (e) {
-        setCustomError(e instanceof Error ? e.message : t("models.customSaveFailed"));
-      }
-    } catch {
-      setCustomError(t("models.networkError"));
-    } finally {
-      setCustomSaving(false);
-    }
-  };
-
-  const updateCustomModel = async (id: string, patch: Record<string, unknown>) => {
-    setCustomSaving(true);
-    setCustomError("");
-    try {
-      const r = await fetch(`${apiBase}/api/custom-models/${encodeURIComponent(id)}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(patch),
-      });
-      try {
-        await readJsonOrThrow(r, t("models.customSaveFailed"));
-        setCustomModalOpen(false);
-        publishFeedback(true, t("models.customUpdated"));
-        await load(true);
-      } catch (e) {
-        setCustomError(e instanceof Error ? e.message : t("models.customSaveFailed"));
-      }
-    } catch {
-      setCustomError(t("models.networkError"));
-    } finally {
-      setCustomSaving(false);
-    }
+  const closeCustomModal = () => {
+    const trigger = customModalTriggerRef.current;
+    setCustomModalTarget(null);
+    window.setTimeout(() => {
+      if (trigger?.isConnected) trigger.focus();
+    }, 0);
   };
 
   const deleteCustomModel = async (id: string, name: string) => {
@@ -1521,7 +1409,7 @@ export default function Models({ apiBase, restartEpoch = 0, connected = false, c
           >
           <IconChevron style={{ width: 14, height: 14, color: "var(--muted)", transform: isCollapsed ? "none" : "rotate(90deg)", transition: "transform .12s" }} />
           <ProviderMark name={provider} />
-          <span className="text-body font-semibold" style={{ whiteSpace: "nowrap" }}>{providerDisplaySlug(provider)}</span>
+          <span className="text-body font-semibold" title={providerDisplaySlug(provider)} style={{ whiteSpace: "nowrap" }}>{providerDisplaySlug(provider)}</span>
           {aliases.providers[provider] && <span className="models-chip models-chip--identifier mono text-caption">{aliases.providers[provider]}</span>}
           {nativeProviderGroup && <span className="models-chip muted mono text-caption">{t("models.nativeGroupLabel")}</span>}
          {discoveryFailure && (
@@ -1559,23 +1447,12 @@ export default function Models({ apiBase, restartEpoch = 0, connected = false, c
                 className="btn btn-ghost btn-sm text-caption"
                 onClick={(e) => {
                   e.stopPropagation();
-                  setCustomModalMode("add");
-                   setCustomModalProvider(provider);
-                   setCustomModalId("");
-                   setCustomFormModelId("");
-                   setCustomFormDisplayName("");
-                   setCustomFormContextWindow("");
-                   setCustomFormShowCustomCtx(false);
-                   setCustomFormModalities(["text"]);
-                   setCustomFormReasoning(false);
-                   setCustomFormReasoningEfforts([]);
-                   customFormReasoningInitializedRef.current = false;
-                   setCustomError("");
-                   setCustomModalOpen(true);
-                 }}
+                  customModalTriggerRef.current = e.currentTarget;
+                  setCustomModalTarget({ mode: "add", provider });
+                }}
                 aria-haspopup="dialog"
               ><span aria-hidden="true">+</span> {t("models.customAdd")}</button>
-             }
+            }
             <div className="models-cap-cluster">
               {/* The label names the FUNCTION. It used to be `models.capValue` -
                   "기본 128k" - which is a value masquerading as a name: even a
@@ -1652,230 +1529,97 @@ export default function Models({ apiBase, restartEpoch = 0, connected = false, c
         {!isCollapsed && (
           <div className="models-provider-body">
             {nativeProviderGroup && <p className="muted text-label models-provider-hint">{t("models.nativeHint")}</p>}
-            {rows.length === 0 && (
-              <EmptyProviderHint liveModels={liveModels} discovery={discovery} showFailureBadge={false} />
-            )}
-            {/* A group WITH rows and a failed fetch got the amber header badge and nothing that
-                explains the dependency; #4075 is the reporter having to discover on their own
-                that turning discovery off is what makes a manually added model usable. */}
-            {rows.length > 0 && discoveryFailure && <DiscoveryDependencyHint />}
-            {/* One filter bar over the list: find, narrow to free rows, and how new rows arrive. */}
-            {(rows.length > PAGE / 2 || pricingKnown || (!nativeProviderGroup && modelDiscovery)) && <div className="row models-provider-filters">
-              {rows.length > PAGE / 2 && (
-                <input
-                  className="input"
-                  placeholder={t("models.search")}
-                  value={search[provider] ?? ""}
-                  onChange={e => setSearch(prev => ({ ...prev, [provider]: e.target.value }))}
-                  aria-label={t("models.search")}
-                />
-              )}
-              {pricingKnown && (
-                <Switch
-                  on={freeOnlyOn}
-                  onClick={() => setFreeOnly(prev => ({ ...prev, [provider]: !freeOnlyOn }))}
-                  label={t("models.freeOnly")}
-                  showLabel
-                />
-              )}
-              {!nativeProviderGroup && modelDiscovery && (
-                <div className="row models-provider-hint">
-                  <span className="muted text-label">{t("models.newPolicyProvider")}</span>
-                  <div className="segmented models-segmented" role="radiogroup" aria-label={t("models.newPolicyProvider")}>
-                    {(["off", "on", "admit"] as const).map(mode => (
-                      <button key={mode} type="button" role="radio"
-                        aria-checked={(modelDiscovery.providers[provider] ?? "inherit") === mode}
-                        className={`btn btn-sm${(modelDiscovery.providers[provider] ?? "inherit") === mode ? " btn-primary" : " btn-ghost"}`}
-                        onClick={() => void saveModelDiscovery(mode, provider)}>
-                        {t(`models.newPolicy_${mode}` as TKey)}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>}
-            {!nativeProviderGroup && <ProviderFastRow summary={providers.find(p => p.name === provider)} apiBase={apiBase}
-              onSaved={(saved, message) => { publishFeedback(saved, message); if (saved) void load(true); }} />}
+            <ModelsProviderFilters
+              rowCount={rows.length}
+              searchInputRef={el => { providerSearchRefs.current[provider] = el; }}
+              nativeProviderGroup={nativeProviderGroup}
+              liveModels={liveModels}
+              discovery={discovery}
+              discoveryFailure={discoveryFailure}
+              pricingKnown={pricingKnown}
+              freeOnlyOn={freeOnlyOn}
+              searchQuery={search[provider] ?? ""}
+              discoveryPolicy={modelDiscovery?.providers[provider]}
+              hasDiscoveryState={modelDiscovery !== null}
+              providerSummary={providers.find(p => p.name === provider)}
+              apiBase={apiBase}
+              t={t}
+              onSearchChange={value => setSearch(prev => ({ ...prev, [provider]: value }))}
+              onToggleFreeOnly={() => setFreeOnly(prev => ({ ...prev, [provider]: !freeOnlyOn }))}
+              onSaveDiscoveryPolicy={mode => void saveModelDiscovery(mode, provider)}
+              onFastSaved={(saved, message) => { publishFeedback(saved, message); if (saved) void load(true); }}
+            />
             {/* Reads `scoped`, not `filtered`: with a search term that matches nothing, the
                 honest message is the search one, not "this provider has no free models". */}
             {freeOnlyActive && scoped.length === 0 && rows.length > 0 && (
               <p className="muted text-label" role="status">{t("models.noFreeMatch")}</p>
             )}
-             {visible.map(m => {
-               // The row reflects the same final-visibility answer as the count and the picker.
-               const off = !isVisible(m);
-               return (
-                 <div
-                   key={m.namespaced}
-                   className="model-row-wrap"
-                   onMouseEnter={(e) => onRowEnter(m.namespaced, e.currentTarget)}
-                   onMouseLeave={onRowLeave}
-                   onFocus={(e) => onRowFocus(m.namespaced, e.currentTarget)}
-                   onBlur={(e) => {
-                     if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setHoveredModel(null);
-                   }}
-                 >
-                   <div className="row models-model-row">
-                     <Switch on={!off} onClick={() => void applyVisibility("models", provider, [{ id: m.id, native: m.native === true }], off)} disabled={(busy && !visibility.pending) || m.initialSelectionPending} label={m.native ? m.id : m.namespaced} />
-                    <span className="models-model-main">
-                    {aliases.models[provider]?.[m.id] && <strong className="mono text-control">{aliases.models[provider][m.id].alias}</strong>}
-                    <span className="models-model-identity">
-                      <code className="mono text-control" style={{ color: off ? "var(--faint)" : "var(--text)", textDecoration: off ? "line-through" : "none" }}>{m.native ? modelLabel(m.id) : m.namespaced}</code>
-                      {!m.native && m.displayName?.trim() && m.displayName.trim() !== m.namespaced && (
-                        <span className="models-model-friendly text-caption">{m.displayName.trim()}</span>
-                      )}
-                    </span>
-                    {m.initialSelectionPending && <span className="models-chip muted" role="status">{t("models.initialSelectionPending")}</span>}
-                    {/* #1711: listed and selectable, but every usable target is out of credit.
-                        Not a visibility change and not the operator's disable flag — the row is
-                        still offered, which is what the issue asks for. */}
-                    {m.quotaInactiveReason === "no_credit" && (
-                      <span className="models-chip muted" role="status" title={t("models.inactiveNoCreditHint")}>
-                        {t("models.inactiveNoCredit")}
-                      </span>
-                    )}
-                    {aliases.models[provider]?.[m.id]?.source === "builtin" && <span className="models-chip muted text-caption">{t("models.aliasAuto")}</span>}
-                    {m.custom && <span className="models-chip muted mono text-caption">{t("models.customBadge")}</span>}
-                    {!m.native && m.provider !== "combo" && <PriceSourceChip price={m.price} manualPricing={m.manualPricing} />}
-                    {!m.custom && recentIds.has(m.id) && <span className="badge badge-amber">{t("models.newBadge")}</span>}
-                    {m.contextCapped && <span className="models-chip muted mono text-caption">{t("models.contextCappedValue", { value: fmtK(m.contextCap ?? contextCapValue) })}</span>}
-                    </span>
-                    {/* Per-model edits, right-aligned like a table's action column. */}
-                    <span className="models-model-actions" role="group" aria-label={t("modelsV2.modelActions")}>
-                     <button type="button" className="btn btn-ghost btn-sm" aria-label={t("models.editModelAlias")} title={t("models.editModelAlias")} onClick={() => void saveModelAlias(provider, m.id)}><IconPencil style={{ width: 13, height: 13 }} /></button>
-                     {!m.native && !m.custom && (
-                       <button
-                         type="button"
-                         className="btn btn-ghost btn-sm text-caption models-display-name-trigger"
-                         aria-haspopup="dialog"
-                         aria-label={t("models.displayNameActionLabel", { model: m.namespaced })}
-                         onClick={event => {
-                           displayNameTriggerRef.current = event.currentTarget;
-                           setDisplayNameRequestError(null);
-                           setDisplayNameRecovery(null);
-                           setDisplayNameCurrentPending(false);
-                           setDisplayNameModel(m);
-                         }}
-                       >
-                         {t("models.displayNameAction")}
-                       </button>
-                     )}
-                     {!m.native && m.provider !== "combo" && (
-                       <button
-                         type="button"
-                         className="btn btn-ghost btn-sm text-caption models-display-name-trigger"
-                         aria-haspopup="dialog"
-                         aria-label={t("pricing.override.actionLabel", { model: m.namespaced })}
-                         onClick={event => {
-                           priceTriggerRef.current = event.currentTarget;
-                           setPriceModel(m);
-                         }}
-                       >
-                         {t("pricing.override.action")}
-                       </button>
-                     )}
-                     {!m.native && !m.custom && m.provider !== "combo" && <button type="button" className="btn btn-ghost btn-sm text-caption models-display-name-trigger" aria-haspopup="dialog" aria-label={t("models.settingsTitle", { model: m.namespaced })} onClick={() => setSettingsModel(m)}>{t("models.customEdit")}</button>}
-                    </span>
-                   </div>
-                   {hoveredModel?.namespaced === m.namespaced && (() => {
-                     const r = hoveredModel.rect;
-                     const tipTop = r.bottom + 4;
-                     const flipUp = tipTop + 360 > window.innerHeight;
-                     return (
-                       <div
-                         className={`model-tip${m.custom ? " has-actions" : ""}${flipUp ? " flip-up" : ""}`}
-                         role="tooltip"
-                         style={{
-                           position: "fixed",
-                           left: r.left + 24,
-                           ...(flipUp
-                             ? { bottom: window.innerHeight - r.top + 4 }
-                             : { top: tipTop }),
-                         }}
-                         onMouseEnter={keepRowTipOpen}
-                         onMouseLeave={onRowLeave}
-                       >
-                          <div className="model-tip-id">{m.native ? m.id : m.namespaced}</div>
-                         {m.displayName && <div className="model-tip-display">{m.displayName}</div>}
-                         {m.custom && (
-                           <span className="models-chip models-chip--tip muted mono text-caption">
-                             {t("models.customBadge")}
-                           </span>
-                         )}
-                         <div className="model-tip-grid">
-                           <span className="model-tip-key">{t("models.tipProvider")}</span>
-                           <span className="model-tip-val">{formatProviderDisplayName(m.provider, t)}</span>
-                           {(m.contextWindow || m.contextCap) && (
-                             <>
-                               <span className="model-tip-key">{t("models.tipContext")}</span>
-                               <span className="model-tip-val">{fmtK(m.contextWindow ?? m.contextCap ?? 0)}</span>
-                             </>
-                           )}
-                           {m.inputModalities && m.inputModalities.length > 0 && (
-                             <>
-                               <span className="model-tip-key">{t("models.tipModalities")}</span>
-                               <span className="model-tip-val">{m.inputModalities.join(", ")}</span>
-                             </>
-                           )}
-                           <span className="model-tip-key">{t("models.tipStatus")}</span>
-                           <span className="model-tip-val">{off ? t("models.tipDisabled") : t("models.tipActive")}</span>
-                         </div>
-                         {m.custom && m.customId && (
-                           <div className="model-tip-actions">
-                             <button
-                               type="button"
-                               className="btn btn-ghost btn-sm text-caption"
-                               onClick={() => {
-                                 setCustomModalMode("edit");
-                                 setCustomModalProvider(m.provider);
-                                 setCustomModalId(m.customId!);
-                                 setCustomFormModelId(m.id);
-                                 setCustomFormDisplayName(m.displayName ?? "");
-                                 setCustomFormContextWindow(m.contextWindow ? String(m.contextWindow) : "");
-                                 setCustomFormShowCustomCtx(false);
-                                 setCustomFormModalities(m.inputModalities ?? ["text"]);
-                                 // Only a STORED ladder counts as "configured": an inherited one
-                                 // would show a phantom override that saves "inherit" over the
-                                 // provider row's current metadata.
-                                 setCustomFormReasoning(Array.isArray(m.reasoningEfforts));
-                                 setCustomFormReasoningEfforts(m.reasoningEfforts ?? []);
-                                 // A stored ladder — even an explicit empty one — is a real
-                                 // configuration: re-enabling must preserve it, not reseed.
-                                 customFormReasoningInitializedRef.current = Array.isArray(m.reasoningEfforts);
-                                 setCustomError("");
-                                 setCustomModalOpen(true);
-                                 setHoveredModel(null);
-                               }}
-                             >{t("models.customEdit")}</button>
-                             <button
-                               type="button"
-                               className="btn btn-ghost btn-sm text-caption"
-                               style={{ color: "var(--red)" }}
-                              onClick={() => {
-                                // Hover is cleared AFTER the dialog closes, not before it
-                                // opens: dropping it first unmounts this button, and the
-                                // dialog then has nothing to return focus to.
-                                void deleteCustomModel(m.customId!, m.displayName ?? m.id)
-                                  .finally(() => setHoveredModel(null));
-                              }}
-                             >{t("models.customDelete")}</button>
-                           </div>
-                         )}
-                       </div>
-                     );
-                   })()}
-                 </div>
-               );
-             })}
-             {remaining > 0 && (
-               <button
-                 type="button"
-                 onClick={() => setLimit(prev => ({ ...prev, [provider]: shown + PAGE }))}
-                 className="btn btn-ghost btn-sm models-show-more"
-               >{t("models.showMore", { n: remaining })}</button>
-             )}
-           </div>
-         )}
+            {q && filtered.length === 0 && scoped.length > 0 && (
+              <ModelsSearchEmptyState
+                query={search[provider] ?? ""}
+                t={t}
+                onClear={() => {
+                  setSearch(prev => ({ ...prev, [provider]: "" }));
+                  window.setTimeout(() => {
+                    const input = providerSearchRefs.current[provider];
+                    if (input?.isConnected) input.focus();
+                  }, 0);
+                }}
+              />
+            )}
+            {visible.map(m => {
+              const rowVisible = isVisible(m);
+              return (
+                <ModelCatalogRow
+                  key={m.namespaced}
+                  model={m}
+                  visible={rowVisible}
+                  alias={aliases.models[provider]?.[m.id]}
+                  isRecent={recentIds.has(m.id)}
+                  contextCapValue={contextCapValue}
+                  switchDisabled={(busy && !visibility.pending) || m.initialSelectionPending === true}
+                  tooltipRect={hoveredModel?.namespaced === m.namespaced ? hoveredModel.rect : null}
+                  t={t}
+                  onToggleVisible={() => void applyVisibility("models", provider, [{ id: m.id, native: m.native === true }], !rowVisible)}
+                  onRowEnter={el => onRowEnter(m.namespaced, el)}
+                  onRowFocus={el => onRowFocus(m.namespaced, el)}
+                  onRowLeave={onRowLeave}
+                  onKeepTipOpen={keepRowTipOpen}
+                  onClearTip={() => setHoveredModel(null)}
+                  onEditAlias={() => void saveModelAlias(provider, m.id)}
+                  onEditDisplayName={trigger => {
+                    displayNameTriggerRef.current = trigger;
+                    setDisplayNameRequestError(null);
+                    setDisplayNameRecovery(null);
+                    setDisplayNameCurrentPending(false);
+                    setDisplayNameModel(m);
+                  }}
+                  onEditPrice={trigger => {
+                    priceTriggerRef.current = trigger;
+                    setPriceModel(m);
+                  }}
+                  onEditSettings={() => setSettingsModel(m)}
+                  onEditCustom={trigger => {
+                    customModalTriggerRef.current = trigger;
+                    setCustomModalTarget({ mode: "edit", model: m });
+                  }}
+                  onDeleteCustom={() => {
+                    if (!m.customId) return;
+                    void deleteCustomModel(m.customId, m.displayName ?? m.id)
+                      .finally(() => setHoveredModel(null));
+                  }}
+                />
+              );
+            })}
+            {remaining > 0 && (
+              <button
+                type="button"
+                onClick={() => setLimit(prev => ({ ...prev, [provider]: shown + PAGE }))}
+                className="btn btn-ghost btn-sm models-show-more"
+              >{t("models.showMore", { n: remaining })}</button>
+            )}
+          </div>
+        )}
        </div>
      );
   };
@@ -1883,65 +1627,6 @@ export default function Models({ apiBase, restartEpoch = 0, connected = false, c
   const visibleGroups = selectedProvider
     ? groups.filter(group => group.provider === selectedProvider)
     : groups;
-
-  const acceptPickerOrder = (data: PickerOrderSaved & { catalogRefresh?: unknown }, custom = false) => {
-    // A receipt proves only the saved fields. No old chosen/available snapshot is promoted.
-    const next: PickerOrderSettings = { pickerOrder: data.pickerOrder, pickerOrderMode: data.pickerOrderMode, pickerAvailable: [] };
-    setClientResourceData(pickerCacheKey, next);
-    writeSessionListCache(pickerCacheKey, next);
-    if (custom) setPickerDraft("custom");
-    pickerResource.refresh();
-    const refresh = data.catalogRefresh;
-    const converged = refresh !== null && typeof refresh === "object"
-      && "status" in refresh && refresh.status === "committed"
-      && "degraded" in refresh && refresh.degraded === false;
-    publishFeedback(converged, t(converged ? "models.pickerOrder.saved" : "models.pickerOrder.pending"));
-    void reloadAppServerState();
-  };
-
-  const savePickerOrder = async () => {
-    if (pickerFlight.current || !pickerSettings || pickerResource.state.showError || pickerMode === "custom") return;
-    const owner = pickerGeneration.current;
-    const mode = pickerMode;
-    const available = pickerSettings.pickerAvailable;
-    const bounded = createBoundedFetch(15_000);
-    pickerFlight.current = bounded;
-    setPickerBusy(true);
-    const owns = () => pickerGeneration.current === owner && pickerFlight.current === bounded;
-    const current = () => owns() && !bounded.signal.aborted;
-    try {
-      let usage: ModelPickerUsage[] = [];
-      if (mode === "most-used") {
-        const response = await fetch(`${apiBase}/api/usage?range=all&surface=all`, { signal: bounded.signal });
-        if (!current()) return;
-        const payload = await readJsonOrThrow<{ models?: unknown; usageIncomplete?: unknown }>(response, t("models.pickerOrder.usageFailed"));
-        if (!current()) return;
-        if (payload?.usageIncomplete === true) throw new Error(t("models.pickerOrder.usageIncomplete"));
-        if (!isModelPickerUsage(payload?.models)) throw new Error(t("models.pickerOrder.usageFailed"));
-        usage = payload.models;
-      }
-      if (!current()) return;
-      const order = modelPickerOrder(mode, available, usage, models);
-      const response = await fetch(`${apiBase}/api/subagent-models`, {
-        method: "PUT", headers: { "Content-Type": "application/json" }, signal: bounded.signal,
-        body: JSON.stringify({ pickerOrder: order, pickerOrderMode: mode === "default" ? null : mode }),
-      });
-      if (!current()) return;
-      const data = await readJsonOrThrow<unknown>(response, t("models.saveFailed"));
-      if (!isPickerOrderSaved(data) || !("ok" in data) || data.ok !== true) throw new Error(t("models.saveFailed"));
-      if (!current()) return;
-      acceptPickerOrder({ pickerOrder: data.pickerOrder, pickerOrderMode: data.pickerOrderMode,
-        catalogRefresh: "catalogRefresh" in data ? data.catalogRefresh : undefined });
-      setPickerDraft(null);
-    } catch (error) {
-      if (owns()) {
-        publishFeedback(false, error instanceof Error ? error.message : t("models.networkError"));
-      }
-    } finally {
-      bounded.clear();
-      if (owns()) { pickerFlight.current = null; setPickerBusy(false); }
-    }
-  };
 
   const controlsBlock = (
     <>
@@ -2035,180 +1720,58 @@ export default function Models({ apiBase, restartEpoch = 0, connected = false, c
       </div>
 
       {v2 && (
-        <div className="models-v2-detail-row row">
-          <span className="muted text-control">{t("models.v2ThreadsLabel")}</span>
-          <Select
-            value={showThreadsCustom
-              ? CUSTOM_OPTION
-              : (v2ThreadsChildren !== null
-                ? (THREAD_OPTION_SET.has(v2ThreadsChildren) ? String(v2ThreadsChildren) : CUSTOM_OPTION)
-                : "")}
-            options={[
-              ...(v2ThreadsChildren === null
-                ? [{ value: "", label: t("models.v2ThreadsDefault") }] : []),
-              ...(v2ThreadsChildren !== null && !THREAD_OPTION_SET.has(v2ThreadsChildren) && !showThreadsCustom
-                ? [{ value: CUSTOM_OPTION, label: String(v2ThreadsChildren) }] : []),
-              ...THREAD_OPTIONS.map(v => ({ value: String(v), label: String(v) })),
-              { value: CUSTOM_OPTION, label: t("models.custom") },
-            ]}
-            onChange={v => onSelectThreads(v)}
-            disabled={v2Busy}
-            label={t("models.v2ThreadsLabel")}
-          />
-          {showThreadsCustom && (
-            <>
-              <input
-                className="input"
-                style={{ width: 100 }}
-                inputMode="numeric"
-                value={threadsCustom}
-                onChange={e => setThreadsCustom(e.target.value)}
-                onKeyDown={e => { if (e.key === "Enter") void putV2Threads(Number(threadsCustom.replace(/[_,\s]/g, ""))); }}
-                disabled={v2Busy}
-                aria-label={t("models.v2ThreadsLabel")}
-              />
-              <button type="button" className="btn btn-sm" disabled={v2Busy}
-                onClick={() => { void putV2Threads(Number(threadsCustom.replace(/[_,\s]/g, ""))); }}>
-                {t("models.v2ThreadsApply")}
-              </button>
-            </>
-          )}
-          {v2.enabled && v2.agentsMaxThreadsConflict && (
-            <span className="mono text-label" style={{ color: "var(--err, #e5484d)" }}>{t("models.v2Conflict")}</span>
-          )}
-          {v2Note && <span className="muted text-label">{v2Note}</span>}
-          {v2.plaintextAgentMessagesEnabled === true && <span className="muted text-label">{t("models.v2PlaintextOn")}</span>}
-        </div>
+        <ModelsV2ThreadsRow
+          v2={v2}
+          v2ThreadsChildren={v2ThreadsChildren}
+          v2Busy={v2Busy}
+          v2Note={v2Note}
+          t={t}
+          onApplyThreads={putV2Threads}
+        />
       )}
 
-      <div className="row models-cap-row">
-        <span className="muted text-control">{t("models.contextCapLabel")}</span>
-        <Select
-          value={showCustom ? CUSTOM_OPTION : String(contextCapValue)}
-          options={[
-            ...(!CAP_OPTION_SET.has(contextCapValue) && !showCustom
-              ? [{ value: String(contextCapValue), label: fmtK(contextCapValue) }] : []),
-            ...CAP_OPTIONS.map(v => ({ value: String(v), label: fmtK(v) })),
-            { value: CUSTOM_OPTION, label: t("models.custom") },
-          ]}
-          onChange={v => onSelectCap(v)}
-          disabled={busy}
-          label={t("models.contextCapLabel")}
-        />
-        {showCustom && (
-          <>
-            <input
-              className="input"
-              style={{ width: 160 }}
-              inputMode="numeric"
-              placeholder={t("models.customPlaceholder")}
-              value={customCap}
-              onChange={e => setCustomCap(e.target.value)}
-              onKeyDown={e => { if (e.key === "Enter") applyCustomCap(); }}
-              disabled={busy}
-              aria-label={t("models.customPlaceholder")}
-            />
-            <button type="button" onClick={applyCustomCap} disabled={busy} className="btn btn-ghost btn-sm">{t("models.customApply")}</button>
-          </>
-        )}
-        <Switch on={allCapped} onClick={setAll} disabled={busy} label={t("models.setAll")} />
-        <InfoHint text={t("models.setAllHint", { value: fmtK(contextCapValue) })} />
-      </div>
+      <ModelsGlobalCapRow
+        contextCapValue={contextCapValue}
+        allCapped={allCapped}
+        busy={busy}
+        t={t}
+        onSetGlobalCap={setGlobalCap}
+        onToggleAll={setAll}
+        onInvalidCap={() => publishFeedback(false, t("models.capSaveFailed"))}
+      />
 
-      <div className="row models-cap-row" aria-busy={pickerBusy || pickerResource.state.refreshing}>
-        <span className="muted text-control">{t("models.pickerOrder.label")}</span>
-        <Select
-          value={pickerMode}
-          options={[
-            { value: "default", label: t("models.pickerOrder.default") },
-            { value: "alphabetical", label: t("models.pickerOrder.alphabetical") },
-            { value: "provider", label: t("models.pickerOrder.provider") },
-            { value: "most-used", label: t("models.pickerOrder.mostUsed") },
-            { value: "custom", label: t("models.pickerOrder.custom") },
-          ]}
-          onChange={value => setPickerDraft(value as ModelPickerOrderMode)}
-          disabled={pickerBusy || !pickerSettings || pickerResource.state.showError}
-          label={t("models.pickerOrder.label")}
-        />
-        <button type="button" className="btn btn-ghost btn-sm" onClick={() => void savePickerOrder()}
-          disabled={pickerBusy || !pickerSettings || pickerResource.state.showError || pickerMode === "custom"
-            || (pickerMode !== "default" && pickerSettings.pickerAvailable.length === 0)}>
-          {t(pickerBusy ? "models.pickerOrder.applying" : "models.pickerOrder.apply")}
-        </button>
-        {pickerResource.state.showError && <>
-          <span role="alert">{t("models.pickerOrder.loadFailed")}</span>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={() => pickerResource.refresh()}>
-            {t("models.pickerOrder.retry")}
-          </button>
-        </>}
-        <InfoHint text={t("models.pickerOrder.hint")} />
-      </div>
-      <ModelCatalogSettingsPanels showOrderEditor={pickerMode === "custom"} apiBase={apiBase} active={catalogActive}
-        identities={models} onBusyChange={setPickerBusy} onAccepted={data => acceptPickerOrder(data, true)} onSaved={() => catalogResource.refresh()} />
+      <ModelsPickerOrderRow
+        apiBase={apiBase}
+        catalogActive={catalogActive}
+        models={models}
+        pickerSettings={picker.pickerSettings}
+        pickerMode={picker.pickerMode}
+        pickerBusy={picker.pickerBusy}
+        pickerRefreshing={picker.pickerRefreshing}
+        pickerShowError={picker.pickerShowError}
+        t={t}
+        onModeChange={picker.setPickerDraft}
+        onSave={() => void picker.savePickerOrder()}
+        onRetry={picker.refreshPicker}
+        onBusyChange={picker.setPickerBusy}
+        onAcceptedCustom={data => picker.acceptPickerOrder(data, true)}
+        onSavedCatalog={() => catalogResource.refresh()}
+      />
       {showAliases && (
-        <div className="card models-aliases-card" aria-label={t("models.aliasesTable")}>
-          <div className="row group-head"><strong>{t("models.aliases")}</strong></div>
-          {Object.entries(aliases.models).flatMap(([provider, rows]) => Object.entries(rows).map(([model, value]) => (
-            <div className="row models-model-row" key={`${provider}/${model}`}>
-              <code className="mono text-caption" style={{ flex: 1 }}>{provider}/{model}</code>
-              <strong className="mono text-control">{value.alias}</strong>
-              <span className="models-chip muted text-caption">{value.source === "builtin" ? t("models.aliasAuto") : t("models.aliasUser")}</span>
-              {value.stale && <span className="badge badge-amber">{t("models.aliasStale")}</span>}
-              <button type="button" className="btn btn-ghost btn-sm" aria-label={t("models.editModelAlias")} onClick={() => void saveModelAlias(provider, model)}><IconPencil style={{ width: 13, height: 13 }} /></button>
-            </div>
-          )))}
-        </div>
+        <ModelsAliasesCard
+          modelAliases={aliases.models}
+          t={t}
+          onEditModelAlias={(provider, model) => void saveModelAlias(provider, model)}
+        />
       )}
     </>
   );
 
   const customCount = models.filter(m => m.custom).length;
-  const collapseControls = (
-    <div className="row models-collapse-controls">
-      <button type="button" className="btn btn-ghost btn-sm text-caption" onClick={() => setAllCollapsed(true)} disabled={busy}>
-        <IconChevron width={12} height={12} aria-hidden="true" /> {t("models.collapseAll")}
-      </button>
-      <button type="button" className="btn btn-ghost btn-sm text-caption" onClick={() => setAllCollapsed(false)} disabled={busy}>
-        <IconChevron width={12} height={12} aria-hidden="true" style={{ transform: "rotate(90deg)" }} /> {t("models.expandAll")}
-      </button>
-      <InfoHint text={t("models.orderHint")} />
-      <CustomModelsSummary count={customCount} label={t("models.customSummary", { count: customCount })} />
-    </div>
-  );
-
-  const emptyStateBlock = (
-    <>
-      {groups.length === 0 && (
-        <EmptyState icon={<IconBoxes />} title={t("models.noRouted")}>
-          {t("models.noRoutedHint")}
-        </EmptyState>
-      )}
-    </>
-  );
 
   const modalsBlock = (
     <>
-      {v2HelpOpen && (
-        <div className="modal-overlay" role="dialog" aria-modal="true" aria-label={t("models.v2Label")} onClick={() => setV2HelpOpen(false)} onKeyDown={e => { if (e.key === "Escape") setV2HelpOpen(false); }}>
-          <div className="modal-card" onClick={e => e.stopPropagation()}>
-            <div className="modal-head">
-              <h3>{t("models.v2Label")}</h3>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setV2HelpOpen(false)} aria-label={t("common.close")}>&times;</button>
-            </div>
-            <div className="modal-desc leading-relaxed" style={{ whiteSpace: "pre-line" }}>
-              {t("models.v2Help")}
-            </div>
-            <div className="models-help-link">
-              <a className="text-control" href="https://opencodex.me/guides/sub-agent-surface/" target="_blank" rel="noreferrer" style={{ color: "var(--accent)" }}>
-                {t("models.v2DocsLink")}
-              </a>
-            </div>
-            <div className="modal-actions">
-              <button type="button" className="btn btn-primary" onClick={() => setV2HelpOpen(false)}>{t("common.ok")}</button>
-            </div>
-          </div>
-        </div>
-      )}
+      {v2HelpOpen && <ModelsV2HelpModal t={t} onClose={() => setV2HelpOpen(false)} />}
 
       {contextModalProvider && (
         <div
@@ -2308,230 +1871,28 @@ export default function Models({ apiBase, restartEpoch = 0, connected = false, c
         </div>
       )}
 
-      {customModalOpen && (
-        <div
-          className="modal-overlay"
-          role="dialog"
-          aria-modal="true"
-          aria-label={t("models.customAdd")}
-          onClick={() => { if (!customSaving) setCustomModalOpen(false); }}
-          onKeyDown={(e) => {
-            if (e.key === "Escape" && !customSaving) setCustomModalOpen(false);
+      {customModalTarget && (
+        <CustomModelDialog
+          key={customModalTarget.mode === "add"
+            ? `add:${customModalTarget.provider}`
+            : `edit:${customModalTarget.model.customId ?? customModalTarget.model.namespaced}`}
+          target={customModalTarget}
+          apiBase={apiBase}
+          models={models}
+          t={t}
+          onSaved={async message => {
+            closeCustomModal();
+            publishFeedback(true, message);
+            await load(true);
           }}
-        >
-          <div className="modal-card" onClick={e => e.stopPropagation()}>
-            <div className="modal-head">
-              <h3>
-                {customModalMode === "add"
-                  ? t("models.customAddTitle", { provider: formatProviderDisplayName(customModalProvider, t) })
-                  : t("models.customEditTitle", { provider: formatProviderDisplayName(customModalProvider, t) })}
-              </h3>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => setCustomModalOpen(false)}
-                disabled={customSaving}
-                aria-label={t("common.close")}
-              >&times;</button>
-            </div>
-
-            {customError && <Notice tone="err">{customError}</Notice>}
-
-            <div className="models-field-stack">
-              <label className="text-label models-field">
-                {t("models.customFieldModelId")}
-                <input
-                  className="input"
-                  value={customFormModelId}
-                  onChange={e => setCustomFormModelId(e.target.value)}
-                  disabled={customSaving}
-                  placeholder={t("models.customFieldModelIdPlaceholder")}
-                  autoFocus
-                />
-              </label>
-
-              <label className="text-label models-field">
-                {t("models.customFieldDisplayName")}
-                <input
-                  className="input"
-                  value={customFormDisplayName}
-                  onChange={e => setCustomFormDisplayName(e.target.value)}
-                  disabled={customSaving}
-                  placeholder={t("models.customFieldDisplayNamePlaceholder")}
-                />
-              </label>
-
-              <label className="text-label models-field">
-                {t("models.customFieldContext")}
-                <div className="row models-field-row">
-                  <Select
-                    value={customFormShowCustomCtx ? CUSTOM_OPTION : customFormContextWindow}
-                    options={[
-                      { value: "", label: "—" },
-                      { value: "100000", label: "100k" },
-                      { value: "128000", label: "128k" },
-                      { value: "200000", label: "200k" },
-                      { value: "256000", label: "256k" },
-                      { value: "352000", label: "352k" },
-                      { value: "500000", label: "500k" },
-                      { value: "1000000", label: "1M" },
-                      { value: CUSTOM_OPTION, label: t("models.custom") },
-                    ]}
-                    onChange={v => {
-                      if (v === CUSTOM_OPTION) {
-                        setCustomFormShowCustomCtx(true);
-                        return;
-                      }
-                      setCustomFormShowCustomCtx(false);
-                      setCustomFormContextWindow(v);
-                    }}
-                    disabled={customSaving}
-                    label={t("models.customFieldContext")}
-                  />
-                  {customFormShowCustomCtx && (
-                    <input
-                      className="input"
-                      style={{ width: 120 }}
-                      inputMode="numeric"
-                      value={customFormContextWindow}
-                      onChange={e => setCustomFormContextWindow(e.target.value)}
-                      disabled={customSaving}
-                      placeholder={t("models.customPlaceholder")}
-                      aria-label={t("models.customFieldContext")}
-                    />
-                  )}
-                </div>
-              </label>
-
-              <div className="text-label models-field">
-                {t("models.customFieldModalities")}
-                <div className="row models-field-row">
-                  {(["text", "image", "audio"] as const).map(mod => (
-                    <label key={mod} className="row models-modality-option">
-                      <input
-                        type="checkbox"
-                        checked={customFormModalities.includes(mod)}
-                        onChange={e => {
-                          setCustomFormModalities(prev => (
-                            e.target.checked ? [...prev, mod] : prev.filter(m => m !== mod)
-                          ));
-                        }}
-                        disabled={customSaving}
-                      />
-                      <span className="text-control">{mod}</span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-
-              <div className="text-label models-field">
-                {t("models.customFieldReasoning")}
-                <div className="row models-field-row">
-                  <label className="row models-modality-option">
-                    <input
-                      type="checkbox"
-                      checked={customFormReasoning}
-                      onChange={e => {
-                        setCustomFormReasoning(e.target.checked);
-                        if (e.target.checked && !customFormReasoningInitializedRef.current) {
-                          customFormReasoningInitializedRef.current = true;
-                          // First enable: seed from the model's advertised ladder when the
-                          // row is known (a provider may support only a subset of levels —
-                          // preselecting the full shared list would persist levels the model
-                          // does not accept). Unknown model ids fall back to the full set:
-                          // the common intent of enabling the override is "allow every known
-                          // step", and the wire clamp still bounds what is actually sent.
-                          const row = models.find(m => m.provider === customModalProvider && m.id === customFormModelId);
-                          const advertised = Array.isArray(row?.reasoningEfforts)
-                            ? row.reasoningEfforts
-                            : undefined;
-                          setCustomFormReasoningEfforts(advertised ?? [...REASONING_EFFORT_LEVELS]);
-                        }
-                      }}
-                      disabled={customSaving}
-                    />
-                    <span className="text-control">{t("models.customFieldReasoningOverride")}</span>
-                  </label>
-                </div>
-                {customFormReasoning && (
-                  <div className="row models-field-row" style={{ flexWrap: "wrap" }}>
-                    {reasoningLevelChoices(
-                      models.find(m => m.provider === customModalProvider && m.id === customFormModelId)?.reasoningEfforts,
-                      customFormReasoningEfforts,
-                    ).map(({ level: effort, checked }) => (
-                      <label key={effort} className="row models-modality-option">
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={e => {
-                            setCustomFormReasoningEfforts(prev => (
-                              e.target.checked ? [...prev, effort] : prev.filter(level => level !== effort)
-                            ));
-                          }}
-                          disabled={customSaving}
-                        />
-                        <span className="text-control">{reasoningLevelLabel(effort, t)}</span>
-                      </label>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <div className="modal-actions">
-              <button type="button" className="btn btn-ghost" onClick={() => setCustomModalOpen(false)} disabled={customSaving}>
-                {t("common.cancel")}
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={customSaving || !customFormModelId.trim()}
-                onClick={() => {
-                  const modelId = customFormModelId.trim();
-                  const displayName = customFormDisplayName.trim();
-                  const parsedContextWindow = parseContextWindowDraft(customFormContextWindow); // "350k" -> undefined, never "omitted / cleared"
-                  if (parsedContextWindow === undefined) { setCustomError(t("models.contextInvalid")); return; }
-                  if (customModalMode === "add") {
-                    const reasoningEfforts = customFormReasoning ? customFormReasoningEfforts : undefined;
-                    void addCustomModel(
-                      customModalProvider,
-                      modelId,
-                      displayName || undefined,
-                      parsedContextWindow ?? undefined,
-                      customFormModalities.length > 0 ? customFormModalities : undefined,
-                      reasoningEfforts,
-                    );
-                  } else {
-                    // `null` clears a stored override back to "inherit from the provider row";
-                    // an explicit empty ladder stays stored as "no reasoning".
-                    void updateCustomModel(customModalId, {
-                      modelId,
-                      displayName,
-                      contextWindow: parsedContextWindow,
-                      inputModalities: customFormModalities,
-                      reasoningEfforts: customFormReasoning ? customFormReasoningEfforts : null,
-                    });
-                  }
-                }}
-              >
-                {customSaving
-                  ? t("models.customSaving")
-                  : (customModalMode === "add" ? t("models.customAddBtn") : t("models.customEditBtn"))}
-              </button>
-            </div>
-          </div>
-        </div>
+          onClose={closeCustomModal}
+        />
       )}
     </>
   );
 
   // Fixed-position apply feedback, shown by both tabs that toggle models (catalog and Overall).
-  const actionToast = status ? (
-    <div className={`action-toast notice ${ok ? "notice-ok" : "notice-err"}`} role="status" aria-live="polite">
-      {ok ? <IconCheck /> : <IconAlert />}
-      <span>{status}</span>
-    </div>
-  ) : null;
+  const actionToast = <ModelsActionToast ok={ok} status={status} />;
 
   /*
    * The catalog tab body: everything this page rendered before it grew tabs. It keeps
@@ -2545,11 +1906,11 @@ export default function Models({ apiBase, restartEpoch = 0, connected = false, c
       {catalogState.showError && <Notice tone="err">{t("models.loadFail")}</Notice>}
       <IntegrationRefreshWarning failures={integrationFailures} />
       <ModelsSettingsPanel title={t("models.settingsPanel.title")} attentionLabel={t("models.settingsPanel.attention")}
-        warn={!!(v2?.enabled && v2.agentsMaxThreadsConflict) || v2Note !== "" || pickerResource.state.showError}
+        warn={!!(v2?.enabled && v2.agentsMaxThreadsConflict) || v2Note !== "" || picker.pickerShowError}
         summary={modelsSettingsSummary(t, { multiAgentMode: v2?.multiAgentMode, v2Threads: v2ThreadsChildren, keepNativeOnV1: v2?.keepNativeChatGptOnV1 === true,
           shadowEnabled: shadowCall?.enabled === true, shadowModel: shadowCall?.model, windowOn: allCapped, windowValue: contextCapValue, newModelsOff: modelDiscovery?.policy === "off", aliasesOn: aliases.defaults.global,
           autoReviewEnabled: autoReview?.enabled === true, autoReviewModel: autoReview?.model,
-          pickerMode: modelPickerOrderMode(pickerSettings?.pickerAvailable ?? [], pickerSettings?.pickerOrder ?? [], pickerSettings?.pickerOrderMode) })}>
+          pickerMode: picker.savedPickerMode })}>
         {controlsBlock}
       </ModelsSettingsPanel>
       <div className="models-workspace-root" aria-busy={visibility.pending || catalogState.refreshing || undefined}>
@@ -2559,14 +1920,20 @@ export default function Models({ apiBase, restartEpoch = 0, connected = false, c
           items={groups.map(({ provider, rows }) => ({ provider, total: rows.length,
             active: rows.filter(m => modelVisible(selectedModelMap, provider, m.id, m.native === true, disabled.has(m.namespaced))).length }))} />
         <section className="models-workspace-main" aria-label={t("models.workspace.mainAria")}>
-          {collapseControls}
+          <ModelsCollapseBar
+            busy={busy}
+            customCount={customCount}
+            t={t}
+            onCollapseAll={() => setAllCollapsed(true)}
+            onExpandAll={() => setAllCollapsed(false)}
+          />
           <div className="models-provider-list">
             {
               // eslint-disable-next-line react-hooks/refs, react/react-compiler -- The hover ref is only read by row event handlers nested in this renderer.
               visibleGroups.map(group => renderGroup(group))
             }
           </div>
-          {groups.length === 0 && emptyStateBlock}
+          {groups.length === 0 && <ModelsEmptyCatalogState t={t} />}
         </section>
       </div>
       {modalsBlock}

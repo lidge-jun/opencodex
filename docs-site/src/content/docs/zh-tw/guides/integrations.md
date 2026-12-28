@@ -79,6 +79,19 @@ OpenClaw 有數個環境變數，各自負責不同的工作。`OPENCLAW_CONFIG_
 
 opencodex 從自己的環境讀取這些變數。如果你的 gateway 以 profile 或搬移過的家目錄執行，請以相同的變數啟動 opencodex，否則它會正確地遵循另一個安裝。
 
+## Orca
+
+在 Windows x64 上透過 npm 或原始碼執行 OpenCodex 時，開啟路由頁的 **Orca** 分頁或 Codex 旁的 **Orca** 卡片。完成目前的工作並完全結束 Orca，選擇代理設定，然後按下**啟動 Orca**。設定會在下次透過此按鈕啟動時生效，正在執行的工作階段維持不變。
+
+透過這個按鈕啟動 Orca 時，OpenCodex 會使用內建的 Bun 在 `<OPENCODEX_HOME>/orca-launcher/` 建置專用程式。替換舊版本時請預留約 350 MB 可用空間。以獨立執行檔發佈的 OpenCodex 仍與 Codex 共用路由。
+
+請在用量選單中選取本機電腦。選取遠端電腦時會顯示該電腦的用量。
+
+- **開啟**後，Orca 內建的 Codex 聊天會透過 OpenCodex 連線。預設帳號面板會依容量加權顯示 GPT 的五小時及每週整體使用率。某個時段沒有最新統計時，保留該帳號的讀數。整體使用率沒有共同的重設時間。方案、重設額度及限制仍屬於原帳號。
+- **關閉**後，即使 Codex 路由已開啟，Orca 也會直接連線至 ChatGPT，並顯示預設帳號的使用率。
+
+此模式需要本機獨立執行的儀表板、依使用者預設安裝的 Orca 和 npm 版 Codex，以及預設的 ChatGPT 供應商。以其他方式啟動時仍會使用 Orca 選擇的 [Codex 主目錄](/zh-tw/guides/codex-integration/)。**共用 Codex 設定**表示無法使用啟動器。此功能不會修改 Orca 檔案、捷徑或全域設定。遠端主機、WSL 及自訂供應商不在支援範圍內。可在用量及記錄中查看已辨識的 Orca 請求。
+
 ## 其他五個介面不是開關
 
 **API Keys** 管理 opencodex 自己的憑證，根本不是客戶端。**Codex CLI** 由 proxy 服務本身連接——啟動 opencodex 即套用，停止即回復原生路由——所以沒有什麼需要逐檔切換。**Claude** 保留自己的啟用旗標與 Desktop 的 Save/Apply 流程，**Grok Build** 保留其先選後套用的模型圍欄（model fence）。那些語意早於這項功能，且維持不變。**Cursor** 完全不會寫入任何內容：其分頁會顯示偵測結果、gateway 值，以及最近一次看到的請求，其餘則在 Cursor Private Inference 內部進行。
@@ -94,6 +107,23 @@ opencodex 從自己的環境讀取這些變數。如果你的 gateway 以 profil
 停用只移除 opencodex 記錄為自己寫入的條目。如果你的檔案在我們寫入之後有變更，後續行為取決於我們自己的條目是否完好，以及檔案的格式。對於嚴格 JSON 設定檔（OpenCode、Pi），在我們的區塊**旁邊**進行的編輯——例如新增 MCP 伺服器或你自己的 provider——會顯示為**需要更新**：重新整理會在保留你的條目的前提下合併寫入，但格式可能會被正規化。例外情況是 JSON 無法精確重寫的內容——例如 `1e999` 這類非有限數字、重寫會被四捨五入的數字（極大的整數，或小到會塌縮成零的數字）、`-0`、同一個物件裡重複出現的鍵，或巢狀層數超過 1000 層——此時開關會鎖定，確保沒有任何值被悄悄改動或刪除。**OMP、DSH、Hermes 與 Kimi Code** 同樣不受旁邊編輯影響，但原因不同：它們的 writer 只逐位元組修補自己管理的 provider 片段，檔案其餘部分從不會被重寫。至於其餘可以包含註解的格式（OpenClaw、gjc、MiniMax Code、Raycast——以整份文件寫出的 YAML 與 JSON5），或當我們自己的條目被編輯過時，開關會鎖定，停用會拒絕執行，而不是猜測哪些編輯是你的。
 
 Hermes 的會話標識升級是上述衝突規則的特例：既有受管設定僅新增 `session_affinity_header: session-id` 時，可透過 **Apply** 接納；其他受管欄位的修改仍會衝突。升級前，背景重新整理也會暫停此整合的模型清單更新。此設定適用於該 provider 的所有模型，需要支援此能力的 Hermes 版本，且不保證快取命中率。詳見[英文升級說明](/guides/integrations/#hermes-session-affinity)。
+
+<a id="interrupted-changes"></a>
+
+## 中斷的變更
+
+如果 opencodex 在修改用戶端設定時被強制終止，或機器斷電，該變更的記錄會保留在 opencodex 設定目錄的 `integrations` 資料夾中。下一次 `ocx start`、對同一用戶端的下一次變更，或 `ocx uninstall` 會據此完成或復原該變更。你在這段期間對檔案所做的編輯會保留。
+
+如果無法處理該變更，`ocx uninstall` 會在刪除 opencodex 設定目錄之前停止，因為這份記錄可能是用戶端檔案中某個設定區塊來自 opencodex 的唯一證據。此時服務與代理可能已經停止並移除。訊息會列出用戶端與原因，必要時也會列出記錄檔。
+
+| 訊息中的原因 | 處理方式 |
+| --- | --- |
+| 用戶端目錄不存在（**is missing**） | 重新連接磁碟或還原該目錄，然後再次執行 `ocx uninstall`。如果用戶端已永久移除，請刪除訊息中指出的記錄，再重新執行。如果該目錄之後又出現，你需要自行移除其中的 opencodex 設定區塊。 |
+| 由較新的版本寫入（**a newer opencodex version wrote it**） | 安裝該版本或更新的版本，並用它執行 `ocx uninstall`。不要刪除記錄：舊版本無法判斷該變更做了什麼。 |
+| 目前的設定未指向該檔案（**is not a file this configuration names**） | 重新設定變更時使用的變數，例如 `CLINE_DIR` 或 `OPENCODE_CONFIG`，或將目錄設為可寫入，然後再次執行 `ocx uninstall`。 |
+| `integration_mutation_busy` | 另一個程序正在修改該用戶端。等它完成後再次執行 `ocx uninstall`。 |
+
+記錄包含用戶端設定的副本，可能含有憑證，請勿分享。損壞的記錄會以 `.corrupt` 結尾的名稱保留在原處，不會阻擋任何操作。Cline 是例外，因為它的變更涉及兩個檔案：記錄損壞，或中斷後編輯過其中一個檔案，都會使解除安裝停止。請先關閉 Cline，再依訊息指示操作。
 
 ## 預覽並確認變更
 

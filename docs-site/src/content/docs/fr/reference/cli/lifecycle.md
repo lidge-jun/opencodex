@@ -99,6 +99,8 @@ Lorsque `ocx uninstall` s’exécute en tant que root ou depuis une invite Windo
 
 Une entrée enregistrée dont un répertoire parent dans le répertoire de configuration est un lien (lien symbolique ou jonction) est laissée en place et listée parmi les chemins restants, et l’exécution se termine par une désinstallation partielle. Remplacez ce lien par le répertoire réel ou supprimez-le, puis relancez `ocx uninstall` pour terminer.
 
+Si une modification de la configuration d’un client a été interrompue et ne peut pas être réglée, par exemple parce que le répertoire du client est absent ou qu’une version plus récente d’opencodex l’a faite, la désinstallation conserve le répertoire de configuration et indique le client et la raison. Consultez [Modifications interrompues](/fr/guides/integrations/#interrupted-changes) pour terminer chaque cas sans risque.
+
 ## État et santé
 
 ### `ocx status [--json]`

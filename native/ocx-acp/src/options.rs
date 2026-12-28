@@ -405,7 +405,13 @@ pub fn prove_model<'a>(
             ValueMatchError::Ambiguous => ModelProofError::RequestedAmbiguous,
         })?;
         // Reject if another option shares the same wire value (ambiguous selection).
-        if selector.values.iter().filter(|v| v.value == target.value).count() != 1 {
+        if selector
+            .values
+            .iter()
+            .filter(|v| v.value == target.value)
+            .count()
+            != 1
+        {
             return Err(ModelProofError::RequestedAmbiguous);
         }
         return Ok(ModelProof {
@@ -417,8 +423,8 @@ pub fn prove_model<'a>(
         return Err(ModelProofError::NotAllowedFamily);
     }
     if let Some(req) = requested {
-        let matched = match_value_refs(&allowed_values, &[req])
-            .map_err(|_| ModelProofError::NotRequested)?;
+        let matched =
+            match_value_refs(&allowed_values, &[req]).map_err(|_| ModelProofError::NotRequested)?;
         if current.value != matched.value {
             return Err(ModelProofError::NotRequested);
         }

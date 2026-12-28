@@ -33,6 +33,7 @@ export {
   pickComboTarget,
   pickComboTargetWithWait,
   quotaInactiveReason,
+  releaseUnusedComboReprobe,
   settleComboReprobeSuccess,
   snapshotComboQuotaCooldowns,
   tryPickComboModel,

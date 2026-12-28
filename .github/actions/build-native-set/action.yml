@@ -1,0 +1,34 @@
+name: Build the native set
+description: >-
+  Build the core WebAssembly module of the selected source and write the manifest that binds it to
+  the release version and commit. For package-npm in release.yml, before npm pack.
+
+# Runs in the candidate checkout, with the trusted workflow revision in trusted-release-policy.
+# The job provides SOURCE_SHA. A running package refuses a module that its manifest does not
+# describe, also when both have the same ABI number.
+outputs:
+  manifest_sha256:
+    description: Digest of the manifest as written, before later steps could change it.
+    value: ${{ steps.generate.outputs.manifest_sha256 }}
+
+runs:
+  using: composite
+  steps:
+    # RUST_VERSION in rust-crates.yml, which builds this module on every pull request that reaches it.
+    - name: Setup Rust
+      uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master
+      with:
+        toolchain: "1.95"
+        targets: wasm32-wasip1
+
+    - name: Build the core WebAssembly module and write the manifest
+      id: generate
+      shell: bash
+      env:
+        RUSTUP_TOOLCHAIN: "1.95"
+      run: |
+        set -euo pipefail
+        test -n "$SOURCE_SHA"
+        cargo build --release --locked --manifest-path native/ocx-core-wasm/Cargo.toml --target wasm32-wasip1 --bin ocx-core-wasm-wasi
+        bun trusted-release-policy/scripts/generate-native-set.ts generate --root . --commit "$SOURCE_SHA" \
+          --core-wasm native/ocx-core-wasm/target/wasm32-wasip1/release/ocx-core-wasm-wasi.wasm

@@ -67,40 +67,35 @@ See [surface selection and capacity](subagent-capacity.md#multi-agent-surface-se
 
 See [concurrent child limit](subagent-capacity.md#concurrent-child-limit) for GUI/API units and canonical Codex setting ownership.
 
-### What the five-model `spawn_agent` window is, and how V1 differs from V2
+### What the sixteen-model `spawn_agent` window is, and how V1 differs from V2
 
-`MAX_SPAWN_AGENT_MODEL_OVERRIDES = 5` (mirrored in `src/codex/catalog/subagent-roster.ts`) is **not** a
-subagent concurrency limit and **not** an eligibility limit. Upstream uses it in exactly two
-places: the model list rendered into the `spawn_agent` tool description
-(`multi_agents_spec.rs:789`) and the "Available models:" suggestions in an unknown-model error
-(`multi_agents_common.rs:448`, inside the `ok_or_else` closure that runs only *after* the lookup
-already failed). The success path `find_spawn_agent_model_name` (`:431-442`) scans the whole
-catalog with neither the cap nor a `show_in_picker` filter, so a model outside the advertised
-five is still accepted when named exactly.
+Codex 0.171 raised `MAX_SPAWN_AGENT_MODEL_OVERRIDES` from 5 to 16 (codex-rs
+`core/src/agent/child_config.rs`). `MAX_SUBAGENT_MODELS` in `src/config/subagent-models.ts` mirrors it
+and caps the roster on every write path; `src/codex/catalog/subagent-roster.ts` uses the same value for
+the guidance window. The cap is **not** a subagent concurrency limit and **not** an eligibility limit.
+Upstream uses it to list choices: in the `spawn_agent` tool description, in the `<model_catalog>`
+context fragment or the `list_agent_models` tool that replace it in newer sessions, and in the
+"Available models:" suggestions of an unknown-model error. The lookup itself scans the whole catalog
+with neither the cap nor a `show_in_picker` filter, so a model outside the advertised window is still
+accepted when named exactly. Codex up to 0.170 advertises the first five rows of a longer roster.
+
+Featured rows take ranks `0..N-1`. `routedNaturalPriority` keeps unfeatured routed rows at `5` for a
+roster of up to five models and moves them to `16` for a longer one, so a featured row never ties
+with an unfeatured one.
 
 Three different numbers, often conflated:
 
 | Quantity | Value | Source |
 | --- | --- | --- |
-| Models **advertised** as overrides | `min(5, picker-visible eligible rows)` | `multi_agents_spec.rs:785-790` |
+| Models **advertised** as overrides | `min(16, picker-visible eligible rows)` | `multi_agents_spec.rs` |
 | Models **eligible** as targets | no numeric cap (only `"disabled"` is excluded, and only on V2) | `multi_agents_common.rs:36-42` |
-| **Concurrent** subagents | Configurable child limit, independent of the five-model window | [Concurrent child limit](#concurrent-child-limit) |
+| **Concurrent** subagents | Configurable child limit, independent of the advertised window | [Concurrent child limit](#concurrent-child-limit) |
 
-**The cap is the same 5 on both surfaces, but the window's contents are not.** The eligibility
-filter runs *before* `.take(5)`, and it behaves differently per surface: on a V1 call
+**The cap is the same on both surfaces, but the window's contents are not.** The eligibility
+filter runs *before* the cap is taken, and it behaves differently per surface: on a V1 call
 `model_supports_multi_agent_backend` short-circuits true for every row (including `disabled`
-ones), while a V2 call drops `Some(Disabled)` first ??which lets a later row move into the five.
-Same catalog, different advertised list:
-
-| # | Model | pin | V1 advertises | V2 advertises |
-| ---: | --- | --- | :---: | :---: |
-| 1 | `v2-a` | `v2` | ??| ??|
-| 2 | `disabled-a` | `disabled` | ??| ??|
-| 3 | `v1-a` | `v1` | ??| ??|
-| 4 | `null-a` | absent | ??| ??|
-| 5 | `v2-b` | `v2` | ??| ??|
-| 6 | `disabled-b` | `disabled` | ??| ??|
-| 7 | `null-b` | absent | ??| ??|
+ones), while a V2 call drops `Some(Disabled)` first ??which lets a later row move into the window.
+V1 can therefore advertise a disabled row that V2 replaces with the next eligible one.
 
 opencodex already matches this: `effectiveSubagentRoster` filters with
 `surface !== "v2" || isEligibleV2SubagentEntry(entry)`, so the V1 path skips the eligibility
@@ -117,9 +112,9 @@ is omitted *and* the `model`/`reasoning_effort` schema fields are removed). And 
 `modelPickerOrder` (#1649) separates **OpenCodex guidance** from native advertisement.
 `SPAWN_PRIORITY_FIELD` preserves the natural priority used by `effectiveSubagentRoster`, so
 OpenCodex's preferred/guidance candidate calculation stays independent of display order.
-Native Codex ignores that private field: its advertised five on V1 and exposed V2 follow the
+Native Codex ignores that private field: its advertised rows on V1 and exposed V2 follow the
 native `priority` and may change when the picker is reordered. Exact-name override lookup is
-not restricted to those five advertised rows. V1 receives no OpenCodex preferred-roster
+not restricted to those advertised rows. V1 receives no OpenCodex preferred-roster
 injection; V2 can additionally receive natural-priority guidance when its catalog state permits.
 The helper tests pin guidance behavior, not native tool-description equivalence.
 
@@ -141,7 +136,7 @@ remain sidecar-backed by default. OpenCode Go's `deepseek-v4.1-flash` was reclas
 vision on 2026-09-19 (probed on that gateway); its sibling `deepseek-v4-flash` stays sidecar-backed,
 and the Zen tiers keep their classification because they could not be measured.
 
-Full derivation with per-line citations: `devlog/_plan/260816_codexrs_multiagent_v2_and_history_perf/013_five_cap_v1_vs_v2.md`.
+Derivation for the earlier five-row window, with per-line citations: `devlog/_plan/260816_codexrs_multiagent_v2_and_history_perf/013_five_cap_v1_vs_v2.md`.
 
 ## Multipart encrypted task recovery
 
@@ -247,8 +242,8 @@ final catalog merge fences pending retained rows, including delete/re-add recove
 Raw management rows remain visible as pending/OFF. Config listener bindings are
 excluded from inventory identity because live and persisted bindings may differ.
 
-Codex `spawn_agent` advertises only the highest-priority first five picker-visible catalog rows.
-Use at most five configured `subagentModels` ids; they may contain bare catalog ids, routed
+Codex `spawn_agent` advertises only the highest-priority first 16 picker-visible catalog rows.
+Use at most 16 configured `subagentModels` ids; they may contain bare catalog ids, routed
 `provider/model` ids, or exact account-qualified `<selector>/<native-openai-model>` ids. The
 dashboard offers bare native and routed choices; exact account-qualified choices are configured
 through `ocx agent subagents set` or the opencodex configuration. Retired native rows are
@@ -265,7 +260,7 @@ upstream snapshot, finally `9`. Invalid candidates are skipped. Published `prior
 carries its unbanded source value; `src/codex/catalog/derive-entry.ts` strips it from template clones.
 Featured bare rows retain their rank. With a nonempty featured list, unfeatured bare natives use
 `featured.length + 100 + sourcePriority`; otherwise they use `sourcePriority`. Account-selector
-stride priorities and routed priority `5` (or their existing selector band) keep their own rules;
+stride priorities and the routed natural priority (or their existing selector band) keep their own rules;
 the source bound does not promise disjointness from account-selector priorities. Complete picker
 ordering remains the final display override, independently of private guidance priority.
 
@@ -279,7 +274,7 @@ and `tests/server/server-native-catalog-priority.test.ts`.
 
 When account selectors are active, one featured bare native id expands into a complete selector row
 group. Catalog priorities use the selector count as a stride so each group stays together without
-widening Codex's five-row advertisement window. Fresh defaults are GPT-6.3 Astra, GPT-6.2 Sol and GPT-6 Luna
+widening Codex's advertisement window. Fresh defaults are GPT-6.3 Astra, GPT-6.2 Sol and GPT-6 Luna
 (`DEFAULT_SUBAGENT_MODELS`). Startup upgrades unmarked rosters once: prepend `gpt-6-astra`, retain the first four unique
 non-Astra choices, then move retained bare `gpt-5.5` last. The old fifth choice is dropped;
 an unmarked empty list becomes Astra only, and an unset list receives the fresh defaults.
@@ -424,6 +419,11 @@ V1 uses the shared `MULTI_AGENT_MODE_HINT_RECOMMENDATION.text` inside `<multi_ag
 at `max` or `ultra`. Only the separate explicit delegation-request trigger changes; user,
 authority, task-scope and collaboration-tool rules remain applicable. This is guidance,
 not an enforcement mechanism or a change to native settings or tool access. While the main-account hard lock blocks, a routed request's guidance omits native rows ([hard-lock side requests](codex-account-controls.md#native-side-requests-of-routed-sessions)).
+
+`subagentAnyModel` (default off) adds a separate `<opencodex_any_model>` developer message on V1 and V2: every visible, eligible
+catalog id in natural priority order, bounded by `ANY_MODEL_IDS_CHAR_BUDGET`, with rules for matching a model the user names.
+`src/server/responses/any-model-guidance.ts` owns it. It ignores `multiAgentGuidanceEnabled` and is sent under a stale catalog, since it
+only answers an explicit request and tells the agent what a refused id means. Its own tag keeps replay deduplication per family. Covered by `tests/codex-integration/codex-any-model-guidance.test.ts`.
 
 Both guidance paths start from `collabSurface()`, which reads only what the request declares. A
 directly declared `spawn_agent` and its companions decide the surface as before. Codex

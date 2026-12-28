@@ -152,6 +152,7 @@ Change them with the CLI or by editing `protocols` in `config.json`
 ocx api policy                                   # show the current policy; changes nothing
 ocx api policy --rollout shadowPlan=on           # change one switch
 ocx api policy --unrepresentable reject
+ocx api policy --gemini off                      # close the Gemini API
 ```
 
 `ocx api policy` writes only when you pass a setting flag, and only when you run it.

@@ -71,6 +71,7 @@ export interface PreparedV1SurfaceReconcile {
 export async function prepareInjectedV1SurfaceReconcile(
   config: Pick<OcxConfig, "multiAgentMode"> | undefined,
   options: { validateOnly?: boolean },
+  observedCommand?: string,
 ): Promise<PreparedV1SurfaceReconcile | null> {
   const mode = config?.multiAgentMode;
   if (options.validateOnly || (mode !== "v1" && mode !== "v2-plaintext")) {
@@ -81,7 +82,16 @@ export async function prepareInjectedV1SurfaceReconcile(
   let toggle = toggleForTests;
   if (!toggle) {
     const { runCodexFeaturesCommand } = await import("../../cli/v2");
-    toggle = (enabled, env, validate) => runCodexFeaturesCommand(enabled ? "enable" : "disable", "multi_agent_v2", env, validate);
+    const { validatedCodexExecInvocation } = await import("../exec-boundary");
+    toggle = (enabled, env, validate) => {
+      const action = enabled ? "enable" : "disable";
+      // Reuse the history check's selection without persisting it inside the transaction.
+      // Validate the actual invocation under the lock, including the normal trust checks.
+      const invocation = observedCommand
+        ? validatedCodexExecInvocation(observedCommand, ["features", action, "multi_agent_v2"], { env })
+        : undefined;
+      runCodexFeaturesCommand(action, "multi_agent_v2", env, validate, invocation);
+    };
   }
   const resolvedToggle = toggle;
   const { beginCodexCliSelectionParentWriteAsync, CodexCliSelectionMutationBusyError } = await import("../cli-update-selection-gate");

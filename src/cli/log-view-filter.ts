@@ -1,5 +1,6 @@
 /** GUI-equivalent selection within one bounded, observed request-log window. */
 import { parseProtocolTraceV1 } from "../protocols/dto";
+import { matchesClassifierStage, parseClassifierStageFilter } from "../usage/classifier-stage";
 import { decodeRequestLogCursor } from "../server/request-log-cursor";
 import { matchesLogConversationId, normalizeLogConversationId, LOG_CONVERSATION_ID_INPUT_MAX } from "../server/request-log-conversation";
 import { CliUsageError, printData, runCliAction, takeFlag, takeOptionWithSyntax } from "./runtime-api";
@@ -30,6 +31,10 @@ function numberOption(args: string[], flag: string, integer = false): number | u
 function parseOptions(argv: string[]) {
   const args = [...argv];
   const json = takeFlag(args, "--json"), jsonl = takeFlag(args, "--jsonl");
+  const rawStage = takeOptionWithSyntax(args, "--classifier-stage")?.value;
+  let classifierStage;
+  try { classifierStage = parseClassifierStageFilter(rawStage === undefined ? [] : [rawStage]); }
+  catch { throw new CliUsageError("--classifier-stage must be all, stage1 or stage2"); }
   const surface = enumOption(args, "--surface", ["all", "codex", "claude", "grok"], "all");
   const model = (takeOptionWithSyntax(args, "--model")?.value ?? "").trim().toLowerCase();
   const provider = (takeOptionWithSyntax(args, "--provider")?.value ?? "").trim().toLowerCase();
@@ -39,10 +44,7 @@ function parseOptions(argv: string[]) {
   const minTokPerSec = numberOption(args, "--min-tok-per-sec");
   const maxTokPerSec = numberOption(args, "--max-tok-per-sec");
   const interceptedOnly = takeFlag(args, "--intercepted-only");
-  const conversation = takeOptionWithSyntax(args, "--conversation")?.value;
-  const alias = takeOptionWithSyntax(args, "--conversationId")?.value;
-  if (conversation !== undefined && alias !== undefined) throw new CliUsageError("Use only one conversation option");
-  const rawConversation = conversation ?? alias;
+  const rawConversation = takeOptionWithSyntax(args, "--conversation")?.value;
   if (rawConversation !== undefined && (rawConversation.length > LOG_CONVERSATION_ID_INPUT_MAX
     || /[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(rawConversation) || !normalizeLogConversationId(rawConversation))) {
     throw new CliUsageError("Conversation must be a nonempty, control-free identifier of at most 4096 characters");
@@ -55,7 +57,7 @@ function parseOptions(argv: string[]) {
     throw new CliUsageError("--min-tok-per-sec must be less than --max-tok-per-sec");
   }
   return { json, jsonl, scanLimit, limit, filters: {
-    surface, model, provider, status, timeWindow, protocolMode, minTokPerSec, maxTokPerSec,
+    surface, model, provider, status, timeWindow, protocolMode, minTokPerSec, maxTokPerSec, classifierStage,
     interceptedOnly, conversationId: rawConversation?.trim() ?? "",
   } };
 }
@@ -92,6 +94,7 @@ function normalized(value: unknown): string | undefined {
 
 function matches(row: LogRow, filters: ReturnType<typeof parseOptions>["filters"], now: number): boolean {
   const { surface, status, protocolMode, model, provider, conversationId } = filters;
+  if (!matchesClassifierStage(row.classifierStage, filters.classifierStage)) return false;
   if (surface === "codex" && row.surface !== undefined) return false;
   if (surface === "claude" && row.surface !== "claude" && row.surface !== "claude-desktop") return false;
   if (surface === "grok" && row.surface !== "grok") return false;

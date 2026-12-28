@@ -16,6 +16,8 @@ import { isBuiltinAnthropicInstanceRow } from "../providers/anthropic-instance";
  * (`oauth/anthropic-routing.ts` owns affinity and a fail-closed local-cli credential rule).
  * Both are excluded by `isGenericFailoverProvider`.
  */
+import { getRequestLogEntries } from "../server/request-log";
+import { MUSE_PROVIDER_ID, retainedMuseLimitsByAccount } from "../providers/quota-unified/muse-observation";
 import { credentialGeneration, getAccountSet } from "./store";
 import { oauthCredentialSiblingsOf, oauthCredentialSlot } from "./credential-siblings";
 import { accountInFlight } from "./kiro-account-load";
@@ -34,6 +36,7 @@ import {
 } from "./account-quota-rank";
 import {
   genericPoolKey,
+  isPoolKernelActive,
   normalizeAccountPoolStickyLimit,
   notePoolRotationSuccess,
   peekRoundRobinAccount,
@@ -43,13 +46,31 @@ import {
 import { parseRetryAfterMs } from "../combos/failover";
 import type { KiroRefusalKind } from "../adapters/kiro-refusal";
 import { kiroAccountEvidence } from "../providers/kiro-usage";
-import { kiroEvidenceIdentity } from "../providers/kiro-account-state-disk";
+import {
+  clearGenericAccountHealthEntries,
+  clearSupersededGenericAuthHealth,
+  deleteGenericAccountCooldownEntries,
+  earliestGenericCooldownUntil,
+  genericAccountCooldownSnapshot,
+  genericAccountCooldownUntil,
+  genericAccountEffectiveCooldownSnapshot,
+  getGenericAccountHealthEntry,
+  isGenericAccountCooled as isCooled,
+  kiroEvidenceIdentity,
+  setGenericAccountHealthEntry,
+  type GenericAccountHealthEntry as AccountHealth,
+} from "./generic-account-health-store";
 import { kiroAccountSupportsModel } from "../providers/kiro-model-catalog";
 import { antigravityAccountSupportsModel } from "../providers/antigravity-account-roster";
 import { ACCOUNT_QUOTA_TTL_MS } from "../providers/quota-wire";
-import { sweepExpiredOnWrite } from "../lib/state-store-sweeper";
 import { subscribeOAuthAccountPauseChanges } from "../lib/account-selection-events";
 import type { OcxConfig, OcxProviderConfig } from "../types";
+
+export {
+  genericAccountCooldownSnapshot,
+  genericAccountCooldownUntil,
+  genericAccountEffectiveCooldownSnapshot,
+};
 
 /** Cap same-request rotations so a short Retry-After cannot spin. Mirrors the Anthropic bound. */
 export const GENERIC_OAUTH_MAX_FAILOVERS_PER_REQUEST = 3;
@@ -88,76 +109,41 @@ const PRESENCE_CACHE_TTL_MS = 2_000;
  */
 const EXCLUDED_PROVIDERS = new Set(["openai", "anthropic"]);
 
-interface AccountHealth {
-  cooldownUntil: number;
-  cooldownSource: "retry-after" | "default" | "kiro-suspension" | "auth";
-  identity?: string;
-}
-
 interface PresenceEntry {
   eligible: number;
   readAt: number;
 }
 
-/** Process-local, like the Anthropic pool's: a restart is allowed to forget a cooldown. */
-const health = new Map<string, AccountHealth>();
-
 /**
  * Login slot -> recent eligible-account count. TTL-bounded; never holds credential material.
- * Keyed like health below, so a pause through one row of a shared login invalidates the other's.
+ * Keyed like health in `generic-account-health-store.ts`, so a pause through one row of a
+ * shared login invalidates the other's.
  */
 const presence = new Map<string, PresenceEntry>();
 const presenceKey = (provider: string) => oauthCredentialSlot(provider);
 
 subscribeOAuthAccountPauseChanges(provider => presence.delete(presenceKey(provider)));
 
-// Keyed by the login slot: rows that share one login (Kimi and Kimi (Responses)) share each
-// account's health, so a cooldown earned through one row is honored by the other.
-const healthKey = (provider: string, accountId: string, family?: QuotaModelFamily) => {
-  const slot = oauthCredentialSlot(provider);
-  return family ? `${slot}\u0000${accountId}\u0000${family}` : `${slot}\u0000${accountId}`;
-};
-
 export function quarantineKiroSuspendedAccount(accountId: string, generation?: string, now = Date.now()): void {
   const live = getAccountSet("kiro")?.accounts.find(row => row.id === accountId);
   if (!live || (generation && credentialGeneration(live.credential) !== generation)) return;
-  health.set(healthKey("kiro", accountId), {
+  setGenericAccountHealthEntry("kiro", accountId, {
     cooldownUntil: now + 24 * 60 * 60_000, cooldownSource: "kiro-suspension",
     identity: kiroEvidenceIdentity(live),
-  });
-  sweepExpiredOnWrite(now);
-}
-
-function isCooled(provider: string, accountId: string, now: number, family?: QuotaModelFamily): boolean {
-  const entry = health.get(healthKey(provider, accountId, family));
-  if (!entry) return false;
-  if (provider === "google-antigravity" && entry.cooldownSource === "auth") {
-    const live = getAccountSet(provider)?.accounts.find(row => row.id === accountId);
-    if (!live || entry.identity !== credentialGeneration(live.credential)) {
-      health.delete(healthKey(provider, accountId, family));
-      return false;
-    }
-  }
-  if (provider === "kiro" && entry.cooldownSource === "kiro-suspension") {
-    const live = getAccountSet("kiro")?.accounts.find(row => row.id === accountId);
-    if (!live || entry.identity !== kiroEvidenceIdentity(live)) {
-      health.delete(healthKey(provider, accountId, family));
-      return false;
-    }
-  }
-  if (entry.cooldownUntil <= now) {
-    health.delete(healthKey(provider, accountId, family));
-    return false;
-  }
-  return true;
+  }, undefined, now);
 }
 
 export type KiroSkipReason = "paused" | "needs_reauth" | "suspended" | "cooldown" | "quota_exhausted";
 
-/** Account-wide cooldown expiry for diagnostics, or null when the account is not cooled. */
-export function genericAccountCooldownUntil(provider: string, accountId: string, now = Date.now()): number | null {
-  if (!isCooled(provider, accountId, now)) return null;
-  return health.get(healthKey(provider, accountId))?.cooldownUntil ?? null;
+/** Manually clear all cooldown holds (account-wide and family-scoped) for one generic OAuth account. */
+export function clearGenericAccountCooldown(providerName: string, accountId: string): boolean {
+  // Inspect the log before advancing the clear timestamp. The store must still
+  // clear every matching account and family hold even when the log has a 429.
+  const observed = providerName === MUSE_PROVIDER_ID
+    && retainedMuseLimitsByAccount(getRequestLogEntries(), Date.now(), getAccountSet(providerName), { includeUnavailable: true }).has(accountId);
+  const cleared = deleteGenericAccountCooldownEntries(providerName, accountId) || observed;
+  if (cleared) presence.delete(presenceKey(providerName));
+  return cleared;
 }
 
 /** Eligibility for automatic alternatives; an active singleton can still send. */
@@ -167,7 +153,7 @@ export function kiroAutoSelection(
   if (account.paused === true) return { autoSelectable: false, skipReason: "paused" };
   if (account.needsReauth === true) return { autoSelectable: false, skipReason: "needs_reauth" };
   const cooled = isCooled("kiro", account.id, now);
-  if (cooled && health.get(healthKey("kiro", account.id))?.cooldownSource === "kiro-suspension")
+  if (cooled && getGenericAccountHealthEntry("kiro", account.id)?.cooldownSource === "kiro-suspension")
     return { autoSelectable: false, skipReason: "suspended" };
   if (kiroAccountEvidence(account, now).exhausted === true)
     return { autoSelectable: false, skipReason: "quota_exhausted" };
@@ -504,12 +490,10 @@ function coolAntigravityAccount(
 ): void {
   const failed = set.accounts.find(row => row.id === failedAccountId);
   if (!failed || credentialGeneration(failed.credential) !== sentGeneration) return;
-  const key = healthKey("google-antigravity", failedAccountId, family);
   if (isCooled("google-antigravity", failedAccountId, now, family)
-    && (health.get(key)?.cooldownUntil ?? 0) >= entry.cooldownUntil) return;
-  health.set(key, entry);
+    && (getGenericAccountHealthEntry("google-antigravity", failedAccountId, family)?.cooldownUntil ?? 0) >= entry.cooldownUntil) return;
+  setGenericAccountHealthEntry("google-antigravity", failedAccountId, entry, family, now);
   presence.delete("google-antigravity");
-  sweepExpiredOnWrite(now);
 }
 
 /** Next live sibling after the failed account, in roster order, honouring cooldowns and model support. */
@@ -554,7 +538,7 @@ export function rotateAntigravityAccountOnUpstreamFault(
 }
 
 /** Generic pool strategies the kernel can actually run. `quota` IS the pre-kernel path. */
-type ActiveGenericStrategy = "round-robin" | "fill-first" | "reset-first" | "least-loaded";
+type ActiveGenericStrategy = "round-robin" | "fill-first" | "reset-first" | "least-loaded" | "sticky-cache";
 
 /** Matches the Codex and Anthropic pools; the DTO still reports `null` for "not stored". */
 const DEFAULT_GENERIC_AUTO_SWITCH_THRESHOLD = 80;
@@ -563,18 +547,14 @@ const DEFAULT_GENERIC_AUTO_SWITCH_THRESHOLD = 80;
  * The strategy this provider's pool actually runs, or null for today's behaviour.
  *
  * Three different inputs answer null and they all mean the same thing to a caller: the flag is
- * off, no strategy is stored, or the stored strategy is `quota` — which is precisely what the
- * unflagged code already does. Collapsing them here is what keeps every call site a two-way
- * branch instead of a four-way one.
+ * explicitly off (`pool.kernel === false`), no strategy is stored, or the stored strategy is
+ * `quota` — which is precisely what the quota-ranked path already does.
  */
 function activeGenericStrategy(config: OcxConfig, providerName: string): ActiveGenericStrategy | null {
-  // All pool strategies run behind the kernel flag; `quota` is the pre-kernel path.
-  // Letting `reset-first` bypass it would change 429 selection for pools that never
-  // opted into kernel-gated strategies.
-  if (config.pool?.kernel !== true) return null;
+  if (!isPoolKernelActive(config)) return null;
   const raw = config.providers?.[providerName]?.oauthAccountFailover?.strategy;
   if (providerName === "kiro" && raw === "least-loaded") return raw;
-  return raw === "round-robin" || raw === "fill-first" || raw === "reset-first" ? raw : null;
+  return raw === "round-robin" || raw === "fill-first" || raw === "reset-first" || raw === "sticky-cache" ? raw : null;
 }
 
 function genericStickyLimit(config: OcxConfig, providerName: string): number {
@@ -755,11 +735,10 @@ export function rotateGenericOAuthAccountOnRefusal(
   const family = classifyModelFamilyForQuota(providerName, requestedModelId);
   // Suspension is recorded by the caller with the sent generation before the quorum check.
   // Rewriting it here would lose its login-identity fence.
-  if (kind !== "suspended") health.set(healthKey(providerName, failedAccountId, providerName === "kiro" ? undefined : family), {
+  if (kind !== "suspended") setGenericAccountHealthEntry(providerName, failedAccountId, {
     cooldownUntil: now + cooldownMs,
     cooldownSource: parsed ? "retry-after" : "default",
-  });
-  sweepExpiredOnWrite(now);
+  }, providerName === "kiro" ? undefined : family, now);
 
   const eligible = eligibleFailoverAccounts(providerName, now, family).filter(id => id !== failedAccountId);
   if (eligible.length === 0) return null;
@@ -798,9 +777,9 @@ export function rotateGenericOAuthAccountOnRefusal(
       genericStickyLimit(config, providerName),
     );
   }
-  if (strategy === "fill-first") {
-    // Not "keep the active account": the one that just 429'd is cooled, so fill-first takes
-    // the next eligible account in the stable ring rather than its usual hold.
+  if (strategy === "fill-first" || strategy === "sticky-cache") {
+    // Not "keep the active account": the one that just 429'd is cooled, so fill-first / sticky-cache
+    // takes the next eligible account in the stable ring rather than its usual hold.
     const stableAll = stableGenericRoster(providerName);
     const from = stableAll.indexOf(failedAccountId);
     const walk = from >= 0 ? [...stableAll.slice(from + 1), ...stableAll.slice(0, from)] : stableAll;
@@ -940,6 +919,26 @@ export function preferredInitialAccount(
     const picked = pickFillFirstGenericAccount(config, providerName, active, now, requestedModelId, accountRows, activeAccountOverride !== undefined);
     return picked && picked !== active ? picked : null;
   }
+  if (strategy === "sticky-cache") {
+    // Sticky-cache keeps the active account pinned for upstream prompt-cache reuse until it is
+    // ineligible (cooled, paused, reauth) or provably exhausted; then it steps to the next live
+    // sibling in stable ring order.
+    const family = classifyModelFamilyForQuota(providerName, requestedModelId);
+    const eligibleNow = preferKiroModelSupport(providerName,
+      eligibleFailoverAccounts(providerName, now, family), requestedModelId, config);
+    const eligibleSet = new Set(eligibleNow);
+    const activeRow = active ? accountRows.get(active) : undefined;
+    if (active && eligibleSet.has(active) && !isAccountQuotaExhausted(providerName, active, requestedModelId, activeRow)) {
+      return null;
+    }
+    const stableAll = stableGenericRoster(providerName);
+    const start = active ? stableAll.indexOf(active) : -1;
+    const walk = start >= 0 ? [...stableAll.slice(start + 1), ...stableAll.slice(0, start)] : stableAll;
+    const live = new Set(withoutSpentAccounts(providerName, walk, requestedModelId, now));
+    const ring = [...walk.filter(id => live.has(id)), ...walk.filter(id => !live.has(id))];
+    const picked = ring.find(id => id !== active && eligibleSet.has(id)) ?? null;
+    return picked && picked !== active ? picked : null;
+  }
   if (strategy === "reset-first") {
     // Same candidate set as round-robin: paused, reauth-needed and cooled accounts are out,
     // and an account whose model listing omits the requested model loses to one that has it.
@@ -988,12 +987,7 @@ export function preferredInitialAccount(
 
 /** Earliest remaining cooldown, for a client-facing Retry-After when every account is cooled. */
 export function genericFailoverRetryAfterSeconds(providerName: string, now = Date.now()): number | null {
-  const prefix = `${oauthCredentialSlot(providerName)}\u0000`;
-  let earliest: number | null = null;
-  for (const [key, entry] of health) {
-    if (!key.startsWith(prefix) || entry.cooldownUntil <= now) continue;
-    if (earliest === null || entry.cooldownUntil < earliest) earliest = entry.cooldownUntil;
-  }
+  const earliest = earliestGenericCooldownUntil(providerName, now);
   return earliest === null ? null : Math.max(1, Math.ceil((earliest - now) / 1000));
 }
 
@@ -1014,15 +1008,12 @@ export function forgetGenericFailoverRoster(providerName: string): void {
 /** Test seam and manual-recovery hook. */
 export function clearGenericFailoverHealth(providerName?: string): void {
   if (!providerName) {
-    health.clear();
+    clearGenericAccountHealthEntries();
     presence.clear();
     return;
   }
   presence.delete(presenceKey(providerName));
-  const slot = oauthCredentialSlot(providerName);
-  for (const key of [...health.keys()]) {
-    if (key.startsWith(`${slot}\u0000`)) health.delete(key);
-  }
+  clearGenericAccountHealthEntries(providerName);
 }
 
 /**
@@ -1034,14 +1025,5 @@ export function clearGenericFailoverHealth(providerName?: string): void {
  * eligible early. Entries bound to the still-current generation stay as well.
  */
 export function clearGenericFailoverHealthForAccount(providerName: string, accountId: string): void {
-  const live = getAccountSet(providerName)?.accounts.find(row => row.id === accountId);
-  const current = live ? credentialGeneration(live.credential) : undefined;
-  const bare = healthKey(providerName, accountId);
-  for (const key of [...health.keys()]) {
-    if (key !== bare && !key.startsWith(`${bare}\u0000`)) continue;
-    const entry = health.get(key);
-    if (!entry || entry.cooldownSource !== "auth") continue;
-    if (current !== undefined && entry.identity === current) continue;
-    health.delete(key);
-  }
+  clearSupersededGenericAuthHealth(providerName, accountId);
 }

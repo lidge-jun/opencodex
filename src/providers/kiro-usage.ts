@@ -200,6 +200,11 @@ function parseKiroUsage(body: unknown): KiroUsageSnapshot | null {
 
   const quota: ProviderQuota = {
     monthlyPercent: percent,
+    kiroCreditPools: {
+      total: { used: extras.length ? spent : used, limit: spendable },
+      ...(bonus ? { bonus: { used: bonus.used, limit: bonus.limit } } : {}),
+      ...(activeTrial ? { trial: { used: activeTrial.used, limit: activeTrial.limit } } : {}),
+    },
     kiroCreditsUsed: used,
     kiroCreditsLimit: limit,
     ...(nextResetAt !== undefined ? { monthlyResetAt: nextResetAt } : {}),

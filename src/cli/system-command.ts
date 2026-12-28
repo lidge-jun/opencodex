@@ -21,9 +21,19 @@ const USAGE = `Usage:
       [--show-codex-credits <on|off>] [--account-picker <on|off>] [--main-account-hard-lock <on|off>]
       [--main-account-hard-lock-short <80-100>] [--main-account-hard-lock-long <80-100>]
       [--main-account-hard-lock-unlock <short|long|both> | --main-account-hard-lock-resume <short|long|both>]
-      [--ultra-fast-tier <on|off>] [--ultra-fast-accounts <all|none|id[,id...]>] [--fast-rows <on|off>] [--reserve <on|off>] [--json]
+      [--ultra-fast-tier <on|off>] [--ultra-fast-accounts <all|none|id[,id...]>] [--fast-rows <on|off>] [--reserve <on|off>]
+      [--replay-refusal-retryable <on|off>]
+      [--auto-speed <on|off>] [--auto-speed-default <inherit|auto>] [--auto-speed-reserve <0-99>]
+      [--main-account-hard-lock-fallback <on|off|clear>] [--main-account-hard-lock-fallback-model <model>]
+      [--main-account-hard-lock-fallback-effort <effort|->]
+      [--compaction-instructions <text|->]
+      [--compaction-recovery <on|off|clear>] [--compaction-recovery-model <model>]
+      [--compaction-recovery-devin-invalid-argument <on|off>] [--expected-revision <revision>]
+      [--reasoning-retention <on|off|clear>] [--reasoning-retention-max-percent <percent|->]
+      [--reasoning-retention-max-tokens <tokens|->] [--json]
   ocx system startup <health|install-service|install-shim> [--json]
   ocx system diagnostics [--json]
+  ocx system diagnostics windows-replace-retries [--json]
   ocx system sync [--json]
   ocx system codex-app-server [--json]
   ocx system codex-restart --yes [--json]
@@ -126,12 +136,12 @@ function settingsUpdateLines(
     lines.push(`${label}: stored ${state.stored ? "on" : "off"}.`);
     if (refused) return true;
     if (state.effective === null) {
-      // `null` is reported for both withheld cases; the apply reason is the only place
-      // that still distinguishes them, so the line has to read it rather than claim
-      // external control over an ownership the server could not determine.
-      const withheld = recordValue(switches.apply)?.reason === "ownership_undetermined"
-        ? "effective state could not be determined"
-        : "effective state is controlled by the external model provider";
+      const withheld = apply?.reason === "history_version_unverified" || apply?.reason === "native_config_pending"
+        || apply?.reason === "write_lock_busy"
+        ? "waiting for Codex configuration to be applied"
+        : apply?.reason === "ownership_undetermined"
+          ? "effective state could not be determined"
+          : "effective state is controlled by the external model provider";
       lines.push(`${label}: ${withheld}.`);
       return true;
     }
@@ -257,6 +267,10 @@ export async function handleSystemCommand(argv: string[], deps: RuntimeApiDeps =
     if (rest.some(arg => SYSTEM_PARITY_OPTIONS.some(flag => arg === flag || arg.startsWith(`${flag}=`)))) {
       return handleSystemSettingsParity(rest, deps);
     }
+  }
+  if (sub === "diagnostics" && rest[0] === "windows-replace-retries") {
+    const { handleReplaceRetriesCommand } = await import("./status-replace-retries");
+    return handleReplaceRetriesCommand(rest.slice(1), deps);
   }
   if (sub === "codex-cli-update") {
     const { handleCodexCliUpdateCommand } = await import("./codex-cli-update");

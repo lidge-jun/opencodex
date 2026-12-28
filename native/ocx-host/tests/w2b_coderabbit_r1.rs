@@ -298,7 +298,7 @@ async fn relayed_get(port: u16, path: &str) -> (StatusCode, hyper::HeaderMap, By
         hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(stream))
             .await
             .unwrap();
-    tokio::spawn(conn);
+    common::spawn_fixture(conn);
     let req = hyper::Request::builder()
         .method(Method::GET)
         .uri(path)
@@ -359,7 +359,7 @@ async fn send_http_with(
         hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(stream))
             .await
             .unwrap();
-    tokio::spawn(conn);
+    common::spawn_fixture(conn);
     let mut builder = hyper::Request::builder()
         .method(Method::GET)
         .uri("/healthz")

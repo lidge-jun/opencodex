@@ -573,6 +573,7 @@
 
 .pws-detail-head-main {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   margin-bottom: 12px;
@@ -580,8 +581,10 @@
 
 .pws-detail-head-main .pws-detail-title {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
+  overflow-wrap: anywhere;
 }
 
 .pws-detail-actions {
@@ -835,8 +838,9 @@
   height: 28px;
 }
 
+/* The basis is what makes the actions wrap under the title instead of squeezing it. */
 .pws-detail-title-wrap {
-  flex: 1;
+  flex: 1 1 240px;
   min-width: 0;
 }
 

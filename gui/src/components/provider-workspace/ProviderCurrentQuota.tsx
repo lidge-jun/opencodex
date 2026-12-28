@@ -1,8 +1,8 @@
-import { useState } from "react";
 import { useT } from "../../i18n/shared";
-import { IconRefresh } from "../../icons";
 import { accountQuotaFromReport, currentAccountQuotaReport, formatQuotaSourceLabel, type ProviderQuotaReportView } from "../../provider-workspace/report";
 import { formatRelativeTime, relativeTimeLabelsFromT } from "../../provider-workspace/usage";
+import { QuotaRefreshControl } from "../quota/QuotaRefreshControl";
+import { OpenAiPrepaidBalance } from "../quota/OpenAiPrepaidBalance";
 import ProviderAccountQuota from "./ProviderAccountQuota";
 import type { AccountQuotaReading } from "./types";
 
@@ -22,29 +22,23 @@ export default function ProviderCurrentQuota({ report, reading, onRefreshQuota }
     ...(current?.observed === true ? { quotaMode: "passive" } : {}),
   };
   const quota = accountQuotaFromReport({ quota: effective.quota });
-  const [refreshing, setRefreshing] = useState(false);
-  const [result, setResult] = useState<boolean | null>(null);
-  const refresh = async () => {
-    if (!onRefreshQuota || refreshing) return;
-    setRefreshing(true);
-    setResult(null);
-    try { setResult(await onRefreshQuota()); }
-    catch { setResult(false); }
-    finally { setRefreshing(false); }
-  };
   return <section className="pws-usage-block" aria-label={t("pws.currentAccountUsage")}>
     <div className="pws-usage-block-head">
       <h3 className="pws-section-title">{t("pws.currentAccountUsage")}</h3>
       {reading?.planLabel && <span className="badge badge-green">{reading.planLabel}</span>}
-      {onRefreshQuota && effective.quotaMode !== "unsupported" && <div className="pws-quota-refresh">
-        {result !== null && <span role="status" className={result ? "pws-status-ok" : "pws-status-warn"}>
-          {t(result ? "pws.quotaCheckCompleted" : "codexAuth.quotaRefreshFailed")}
-        </span>}
-        <button type="button" className="btn btn-ghost btn-sm" disabled={refreshing} onClick={() => { void refresh(); }}>
-          <IconRefresh width={14} height={14} aria-hidden="true" />{" "}
-          {t(refreshing ? "codexAuth.refreshingQuota" : "codexAuth.refreshQuota")}
-        </button>
-      </div>}
+      {onRefreshQuota && effective.quotaMode !== "unsupported" && (
+        <QuotaRefreshControl
+          className="pws-quota-refresh"
+          onRefresh={onRefreshQuota}
+          showCadence={false}
+          labels={{
+            action: t("codexAuth.refreshQuota"),
+            refreshing: t("codexAuth.refreshingQuota"),
+            succeeded: t("pws.quotaCheckCompleted"),
+            failed: t("codexAuth.quotaRefreshFailed"),
+          }}
+        />
+      )}
     </div>
     <ProviderAccountQuota {...effective} />
     {quota && !effective.quotaUnavailable && effective.quotaMode !== "unsupported" && <dl className="pws-kv pws-usage-meta">
@@ -54,5 +48,6 @@ export default function ProviderCurrentQuota({ report, reading, onRefreshQuota }
       <div className="pws-kv-row"><dt>{t("pws.stats.quotaUpdated")}</dt>
         <dd>{formatRelativeTime(quota.updatedAt, relativeTimeLabelsFromT(t))}</dd></div>
     </dl>}
+    {report?.openaiPrepaidBalance && <OpenAiPrepaidBalance balance={report.openaiPrepaidBalance} />}
   </section>;
 }

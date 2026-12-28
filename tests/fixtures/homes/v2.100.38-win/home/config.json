@@ -1,0 +1,183 @@
+{
+  "port": 11948,
+  "managementUsageMaxReadBytes": 67108864,
+  "appOwnedMemoryBudgetMb": 256,
+  "hostname": "127.0.0.1",
+  "providers": {
+    "fixture-local": {
+      "adapter": "openai-chat",
+      "baseUrl": "http://127.0.0.1:11947/v1",
+      "allowPrivateNetwork": true
+    },
+    "fixture-chat": {
+      "adapter": "openai-chat",
+      "baseUrl": "http://127.0.0.1:11947/v1",
+      "initialModelSelection": {
+        "version": 1,
+        "registrationId": "219ef26d-9ca1-4e2d-bfbd-1797a5c38c82",
+        "status": "ready",
+        "modelCount": 1
+      },
+      "allowPrivateNetwork": true,
+      "apiKey": "ocx_test_fixture_provider_key",
+      "defaultModel": "fixture-model"
+    },
+    "deepseek": {
+      "adapter": "openai-chat",
+      "baseUrl": "https://api.deepseek.com",
+      "initialModelSelection": {
+        "version": 1,
+        "registrationId": "15d2c2a4-e9e3-4c4e-9274-b6b9465c4a97",
+        "status": "pending"
+      },
+      "responsesPath": "/responses",
+      "statelessResponses": true,
+      "requiresAdjacentResponsesToolResults": true,
+      "annotateEmptyToolOutputs": true,
+      "authMode": "key",
+      "defaultModel": "deepseek-flash",
+      "models": [
+        "deepseek-flash",
+        "deepseek-v4-flash",
+        "deepseek-v4-pro",
+        "deepseek-v4-flash-vision-exp"
+      ],
+      "modelContextWindows": {
+        "deepseek-flash": 1048576,
+        "deepseek-v4-flash": 1048576,
+        "deepseek-v4-pro": 1048576,
+        "deepseek-v4-flash-vision-exp": 1048576
+      },
+      "modelInputModalities": {
+        "deepseek-flash": [
+          "text",
+          "image"
+        ],
+        "deepseek-v4-pro": [
+          "text"
+        ],
+        "deepseek-v4-flash-vision-exp": [
+          "text",
+          "image"
+        ]
+      },
+      "modelReasoningEfforts": {
+        "deepseek-flash": [
+          "low",
+          "high",
+          "max"
+        ],
+        "deepseek-v4-flash": [
+          "low",
+          "high",
+          "max"
+        ],
+        "deepseek-v4-pro": [
+          "low",
+          "high",
+          "max"
+        ]
+      },
+      "modelReasoningEffortMap": {
+        "deepseek-flash": {
+          "low": "low",
+          "medium": "high",
+          "high": "high",
+          "xhigh": "high",
+          "max": "max"
+        },
+        "deepseek-v4-flash": {
+          "low": "low",
+          "medium": "high",
+          "high": "high",
+          "xhigh": "high",
+          "max": "max"
+        },
+        "deepseek-v4-pro": {
+          "low": "low",
+          "medium": "high",
+          "high": "high",
+          "xhigh": "high",
+          "max": "max"
+        }
+      },
+      "noVisionModels": [
+        "deepseek-chat",
+        "deepseek-reasoner",
+        "deepseek-v4-flash",
+        "deepseek-v4-pro"
+      ],
+      "preserveReasoningContentModels": [
+        "deepseek-flash",
+        "deepseek-v4-flash",
+        "deepseek-v4-pro"
+      ],
+      "apiKey": "ocx_test_fixture_deepseek_key"
+    }
+  },
+  "defaultProvider": "fixture-chat",
+  "fastRows": true,
+  "openaiProviderTierVersion": 2,
+  "providerDefaultModelsVersion": 1,
+  "helperModelDefaultsVersion": 1,
+  "subagentModelsVersion": 5,
+  "subagentModels": [
+    "gpt-6.3-astra",
+    "gpt-6.2-sol",
+    "gpt-6-luna"
+  ],
+  "clientIntegrations": {
+    "codex": false,
+    "grok": false,
+    "claude-desktop": false
+  },
+  "codexReserveEnabled": false,
+  "codexReserveMigration": 1,
+  "apiKeys": [
+    {
+      "key": "ocx_test_fixture_client_key",
+      "id": "fixture-client",
+      "name": "Fixture client",
+      "createdAt": "2026-01-01T00:00:00.000Z"
+    }
+  ],
+  "modelDiscovery": {
+    "knownModels": {
+      "fixture-local": {
+        "ids": [
+          "fixture-model"
+        ],
+        "removed": [],
+        "updatedAt": "2026-12-27T15:43:16.250Z",
+        "separateLimits": true
+      },
+      "fixture-chat": {
+        "ids": [
+          "fixture-model"
+        ],
+        "removed": [],
+        "updatedAt": "2026-12-27T15:43:16.250Z",
+        "separateLimits": true
+      }
+    }
+  },
+  "codexAccounts": [
+    {
+      "id": "fixture-codex-1",
+      "email": "codex1@example.test",
+      "alias": "Fixture 1",
+      "plan": "plus",
+      "chatgptAccountId": "fixture-chatgpt-1",
+      "isMain": false
+    },
+    {
+      "id": "fixture-codex-2",
+      "email": "codex2@example.test",
+      "alias": "Fixture 2",
+      "plan": "plus",
+      "chatgptAccountId": "fixture-chatgpt-2",
+      "isMain": false
+    }
+  ],
+  "activeCodexAccountId": "fixture-codex-1"
+}

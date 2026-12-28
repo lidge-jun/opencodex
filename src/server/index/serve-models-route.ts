@@ -1,6 +1,7 @@
 import type { RequestPolicyView } from "../auth-cors";
 import type { ServeOptionsContext } from "./serve-contract";
 import { modelAliasIdPromoter } from "./model-alias-id";
+import { codexAccountModelRows } from "./codex-account-model-rows";
 import { knownModelIdsForProvider } from "../../router";
 import { OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers";
 import { providerCodexAccountMode } from "../../providers/registry";
@@ -219,11 +220,12 @@ export async function serveDiscoveredModels(
       ? { contextWindow: tier.defaultWindow, longContextWindow: tier.longWindow }
       : { contextWindow: nativeOpenAiContextWindow(metadataId, nativeLimits) };
   };
-  const nativeModelRow = (id: string, metadataId = id) => ({
+  const nativeModelRow = (id: string, metadataId = id, policyId?: string) => ({
       id,
       object: "model",
       created: 0,
       owned_by: "openai",
+      ...(policyId ? { policy_id: policyId } : {}),
       ...grokEffortFields(
         nativeReasoningEfforts(metadataId),
         nativeDefaultReasoningEffort(metadataId),
@@ -261,12 +263,7 @@ export async function serveDiscoveredModels(
       ? bareSelectorNativeSlugs.filter(slug => !shadowedNativeSlugs.has(slug))
       : visibleNativeSlugs(config)
     : [];
-  const visibleAccountNatives = accountSelectors.flatMap(selector =>
-    (accountNativeSlugsBySelector.get(selector) ?? []).filter(metadataId => !disabledNatives.has(metadataId)).flatMap(metadataId => {
-      const id = `${selector}/${metadataId}`;
-      return disabledModels.has(id) ? [] : [{ id, metadataId }];
-    })
-  );
+  const visibleAccountNatives = codexAccountModelRows(accountSelectors, accountNativeSlugsBySelector, disabledNatives, disabledModels);
   // What a scoped key may see, filtered by the same predicate that refuses
   // it on the data plane, so the catalog and the send path cannot disagree.
   // This is a convenience, never the boundary: hiding a row only stops a
@@ -275,7 +272,9 @@ export async function serveDiscoveredModels(
   // Filtering happens where the resolved provider and model are still in
   // hand -- a published id is a selector, and re-resolving one here would
   // re-run combo selection just to render a list.
-  const listScope = resolveAdmissionModelScope(config, admission);
+  // Budgets stay out of the listing: a model whose budget ran out is still the key's to call
+  // after the reset, and its refusal says so. Hiding it would read as a scope change.
+  const listScope = resolveAdmissionModelScope(config, admission, { budgets: false });
   const listAllows = (providerName: string, modelId: string): boolean =>
     routeAllowedByScope(listScope, { providerName, modelId });
   // The projection is opt-in. Keep the default path free of Cursor install detection,
@@ -294,9 +293,9 @@ export async function serveDiscoveredModels(
   const cursorEffortTable = effortRowsEnabled
     ? (ctx.deps.managementApi?.loadCursorEffortTable ?? loadCursorEffortTable)(privateInference)
     : null;
-  const expandedNativeModelRow = (id: string, metadataId = id) => {
+  const expandedNativeModelRow = (id: string, metadataId = id, policyId?: string) => {
     const reasoningEfforts = nativeReasoningEfforts(metadataId);
-    return expandCursorEffortRow(nativeModelRow(id, metadataId), reasoningEfforts, config, {
+    return expandCursorEffortRow(nativeModelRow(id, metadataId, policyId), reasoningEfforts, config, {
       knownIds: effortRowKnownIds,
       table: cursorEffortTable,
       supportsReasoning: reasoningEfforts.length > 0,
@@ -375,7 +374,7 @@ export async function serveDiscoveredModels(
       .flatMap(id => expandedNativeModelRow(id)),
     ...visibleAccountNatives
       .filter(({ metadataId }) => listAllows(OPENAI_CODEX_PROVIDER_ID, metadataId))
-      .flatMap(({ id, metadataId }) => expandedNativeModelRow(id, metadataId)),
+      .flatMap(({ id, metadataId, policyId }) => expandedNativeModelRow(id, metadataId, policyId)),
     ...routedRows.flat(),
   ];
   return jsonResponse({ object: "list", data }, 200, req, policy);

@@ -1,0 +1,33 @@
+{
+  "v": 1,
+  "id": "pool.select.error_circuit_config",
+  "kernel": "pool.select_account",
+  "origin": {
+    "kind": "contract",
+    "refs": [
+      "src/providers/account-pool/selector.ts#selectPoolAccount"
+    ],
+    "license": "MIT"
+  },
+  "now": "2026-12-27T00:00:00Z",
+  "random": [],
+  "input": {
+    "target": {
+      "family": "gemini"
+    },
+    "circuitConfig": {
+      "failureThreshold": 0
+    },
+    "accounts": [
+      {
+        "id": "a"
+      }
+    ]
+  },
+  "expect": {
+    "ok": false,
+    "error": {
+      "code": "invalid_circuit_config"
+    }
+  }
+}

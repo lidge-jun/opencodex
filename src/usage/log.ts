@@ -24,6 +24,7 @@ import {
 } from "./ledger-file";
 export { currentUsageLogRevision, type UsageLogRevision } from "./ledger-file";
 import { usageLedgerLine } from "./ledger-row";
+import { capturePriceReferenceSnapshot } from "./cost";
 import {
   usageLogPath,
   normalizeUsageEntry,
@@ -134,7 +135,20 @@ export function setUsageLedgerAppendHook(hook: (() => void) | null): void {
 }
 
 export function appendUsageEntry(entry: PersistedUsageEntry): void {
-  const normalized = normalizeUsageEntry(entry);
+  const stampedAttempts = entry.attempts?.map(attempt => {
+    if (attempt.priceReferenceSnapshot !== undefined) return attempt;
+    const snap = capturePriceReferenceSnapshot(attempt.provider, attempt.model);
+    return snap ? { ...attempt, priceReferenceSnapshot: snap } : attempt;
+  });
+  const topSnap = entry.priceReferenceSnapshot !== undefined
+    ? entry.priceReferenceSnapshot
+    : capturePriceReferenceSnapshot(entry.provider, entry.model);
+  const stampedEntry: PersistedUsageEntry = {
+    ...entry,
+    ...(topSnap ? { priceReferenceSnapshot: topSnap } : {}),
+    ...(stampedAttempts ? { attempts: stampedAttempts } : {}),
+  };
+  const normalized = normalizeUsageEntry(stampedEntry);
   // Once invalid attempts are removed, persist their loss so future reads can still report it.
   const line = usageLedgerLine(normalized.attemptNormalizationDropped === true
     ? { ...normalized, attemptNormalizationDropped: true }
@@ -377,6 +391,65 @@ export function usageLogRevisionKey(
 export function usageLogIdentityKey(revision: UsageLogRevision | null): string {
   if (!revision) return "missing";
   return [revision.path, revision.dev, revision.ino, revision.birthtimeMs].join("\0");
+}
+
+let persistedLedgerIdentityPlatformForTests: NodeJS.Platform | undefined;
+
+export function setPersistedLedgerIdentityPlatformForTests(platform: NodeJS.Platform | undefined): void {
+  persistedLedgerIdentityPlatformForTests = platform;
+}
+
+function persistedLedgerIdentityPlatform(platform?: NodeJS.Platform): NodeJS.Platform {
+  return platform ?? persistedLedgerIdentityPlatformForTests ?? process.platform;
+}
+
+/**
+ * Whether a persisted SQLite projection's recorded ledger identity still names `live`.
+ *
+ * On macOS/APFS, volume device numbers (`st_dev`) are assigned dynamically at mount and can change
+ * across reboots while the path, inode (`st_ino`), and creation timestamp (`birthtimeMs`) persist
+ * (same mechanism as #7041). Same-boot live checks (`usageLogIdentityKey`, `usageLogRevisionKey`,
+ * scanner fd-vs-path guards) keep strict `dev` equality.
+ */
+export function persistedUsageLogIdentityMatches(
+  persisted: Pick<UsageLogRevision, "path" | "dev" | "ino" | "birthtimeMs"> | null,
+  live: Pick<UsageLogRevision, "path" | "dev" | "ino" | "birthtimeMs"> | null,
+  platform?: NodeJS.Platform,
+): boolean {
+  if (persisted === null || live === null) return persisted === live;
+  if (persisted.path !== live.path
+    || persisted.ino.length === 0
+    || persisted.ino !== live.ino
+    || persisted.birthtimeMs !== live.birthtimeMs) {
+    return false;
+  }
+  if (persisted.dev === live.dev) return persisted.dev.length > 0;
+  const effectivePlatform = persistedLedgerIdentityPlatform(platform);
+  return effectivePlatform === "darwin"
+    && persisted.dev.length > 0
+    && live.dev.length > 0
+    && persisted.ino !== "0"
+    && Number.isFinite(persisted.birthtimeMs)
+    && persisted.birthtimeMs > 0;
+}
+
+/**
+ * Return `persisted` with its `dev` updated to `live.dev` when persisted identity matches across a
+ * macOS/APFS reboot device-number change, so same-boot callers keep strict `dev + ino` equality.
+ */
+export function reconcilePersistedUsageLogRevision(
+  persisted: UsageLogRevision | null,
+  live: UsageLogRevision | null,
+  platform?: NodeJS.Platform,
+): UsageLogRevision | null {
+  if (!persisted || !live) return persisted;
+  const effectivePlatform = persistedLedgerIdentityPlatform(platform);
+  if (effectivePlatform === "darwin"
+    && persisted.dev !== live.dev
+    && persistedUsageLogIdentityMatches(persisted, live, effectivePlatform)) {
+    return { ...persisted, dev: live.dev };
+  }
+  return persisted;
 }
 
 async function parseUsageTextCooperatively(text: string, signal: AbortSignal): Promise<{

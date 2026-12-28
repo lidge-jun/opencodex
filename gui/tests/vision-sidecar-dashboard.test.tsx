@@ -395,11 +395,11 @@ test("Desktop login switch defaults off, preserves explicit opt-in, and disables
   d.settings = { codexAutoStart: true, port: 10100, hostname: "127.0.0.1" };
   await mount(d);
   const toggle = () => host.querySelector<HTMLButtonElement>(`button[aria-label="${en["dash.codexDesktopAuthless"]}"]`)!;
-  expect(toggle().getAttribute("aria-pressed")).toBe("false");
+  expect(toggle().getAttribute("aria-checked")).toBe("false");
   expect(host.textContent).not.toContain(en["dash.codexRemoteHistoryHint"]);
   d.settings.codexDesktopAuthless = true;
   await mount(d);
-  expect(toggle().getAttribute("aria-pressed")).toBe("true");
+  expect(toggle().getAttribute("aria-checked")).toBe("true");
   expect(host.textContent?.split(en["dash.codexRemoteHistoryHint"]).length).toBe(2);
   await act(async () => { toggle().click(); });
   expect(clicks).toBe(1);
@@ -407,7 +407,7 @@ test("Desktop login switch defaults off, preserves explicit opt-in, and disables
   d.settings.catalogRefreshPending = true;
   d.settingsSaving = true;
   await mount(d);
-  expect(toggle().getAttribute("aria-pressed")).toBe("false");
+  expect(toggle().getAttribute("aria-checked")).toBe("false");
   expect(toggle().disabled).toBe(true);
   expect(host.textContent).toContain(en["codexAuth.catalogRefreshPending"]);
 });
@@ -419,11 +419,11 @@ test("client compaction switch defaults off, preserves explicit opt-in, and invo
   d.settings = { codexAutoStart: true, port: 10100, hostname: "127.0.0.1" };
   await mount(d);
   const toggle = () => host.querySelector<HTMLButtonElement>(`button[aria-label="${en["dash.codexClientCompaction"]}"]`)!;
-  expect(toggle().getAttribute("aria-pressed")).toBe("false");
+  expect(toggle().getAttribute("aria-checked")).toBe("false");
   expect(host.textContent).not.toContain(en["dash.codexRemoteHistoryHint"]);
   d.settings.codexClientCompaction = true;
   await mount(d);
-  expect(toggle().getAttribute("aria-pressed")).toBe("true");
+  expect(toggle().getAttribute("aria-checked")).toBe("true");
   expect(host.textContent?.split(en["dash.codexRemoteHistoryHint"]).length).toBe(2);
   await act(async () => { toggle().click(); });
   expect(clicks).toBe(1);

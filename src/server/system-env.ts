@@ -12,6 +12,7 @@ import { probeHostname } from "./proxy-liveness";
 import { providerContextCap } from "../providers/context-cap";
 import { OPENAI_CODEX_PROVIDER_ID } from "../providers/openai-tiers";
 import { siblingOfLivePort } from "../codex/sibling-start";
+import { clientWriteRefusal } from "../features/kill-switches";
 export { getShellEnvFilePath, installShellHook, uninstallShellHook, claudeCodeCliInstalled, reconcileShellHook } from "./system-env-shell";
 export type { SystemEnvDeps } from "./system-env-shell";
 import { systemEnvMarkerMode, withResolvedKeychainPresence, writeShellEnvFile, removeShellEnvFile } from "./system-env-shell";
@@ -199,6 +200,11 @@ async function computeEffectiveModelEnv(config: OcxConfig, auto?: AutoContextMod
   return { modelEnv, windows, olderTiers: olderClaudeCodeTiers(config.claudeCode, windows, auto ?? resolveAutoContext(config.claudeCode)) };
 }
 
+/** Whether the user's settings ask for the system environment. Default OFF: only an explicit `systemEnv: true` does. */
+export function systemEnvConfigured(config: OcxConfig): boolean {
+  return config.claudeCode?.enabled !== false && config.claudeCode?.systemEnv === true;
+}
+
 export async function injectSystemEnv(
   port: number,
   config: OcxConfig,
@@ -207,10 +213,9 @@ export async function injectSystemEnv(
   // The launchd domain is machine-wide; a sibling instance leaves it to the live owner.
   if (siblingOfLivePort() !== null) return { injected: false, reason: "sibling instance" };
   if (process.platform !== "darwin") return { injected: false, reason: "not macOS" };
-  if (config.claudeCode?.enabled === false) return { injected: false, reason: "claude disabled" };
-
-  // Default OFF — only inject when explicitly enabled by the user.
-  if (config.claudeCode?.systemEnv !== true) return { injected: false, reason: "systemEnv disabled" };
+  if (!systemEnvConfigured(config)) {
+    return { injected: false, reason: config.claudeCode?.enabled === false ? "claude disabled" : "systemEnv disabled" };
+  }
 
   await cleanStaleSystemEnv();
 
@@ -242,6 +247,8 @@ export async function injectSystemEnv(
     return { injected: false, reason: "local inference requires a data-plane credential" };
   }
 
+  // After the last await. Clearing a stale environment above is allowed while the switch is on.
+  if (clientWriteRefusal() !== null) return { injected: false, reason: "client writers disabled" };
   const currentBaseUrl = launchctlGetenv("ANTHROPIC_BASE_URL");
   // Ours is loopback in every topology but one: with the listener off and a non-loopback bind
   // the value WE wrote names the bind address, and rejecting it as "user has custom" would make

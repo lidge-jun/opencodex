@@ -82,9 +82,9 @@ function sameRecord(current: AsideRecord | undefined, proved: AsideRecord): bool
 
 /**
  * Retire each stale owner whose file is provably gone, or refuse without changing anything.
- * The drop runs in the same settled transaction the Aside writer uses (writer.ts settledTransaction;
- * Aside has no sibling writer lock), and every condition is checked again synchronously inside it,
- * right before the record leaves records.json. The journal and snapshots stay.
+ * The drop runs in the same settled transaction the Aside writer uses (writer.ts settledTransaction).
+ * It takes no writer lock, because the account directory that would hold one may be gone. Every condition
+ * is checked again synchronously inside it, right before the record leaves records.json. The journal and snapshots stay.
  *
  * Cross-process exclusion comes from the caller: route intent runs Aside under withFileWrites, the
  * client lifecycle lock (src/client/route-intent-apply.ts, route-intent-disconnect.ts). Every other

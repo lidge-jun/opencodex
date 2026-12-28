@@ -106,8 +106,8 @@ test("renders independent guidance and native-default controls with editable sel
   expect(model.disabled).toBe(false);
   expect(effort.disabled).toBe(false);
   expect(defaults.disabled).toBe(false);
-  expect(defaults.getAttribute("aria-pressed")).toBe("true");
-  expect(guidance.getAttribute("aria-pressed")).toBe("false");
+  expect(defaults.getAttribute("aria-checked")).toBe("true");
+  expect(guidance.getAttribute("aria-checked")).toBe("false");
   expect(host.textContent).not.toContain("Guidance active");
 });
 
@@ -142,7 +142,7 @@ test("sends model clearing through the shared save path", async () => {
   const model = host.querySelector<HTMLButtonElement>('button[role="combobox"][aria-label="Sub-agent delegation"]')!;
   await act(async () => { model.click(); });
   const none = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]'))
-    .find(option => option.textContent === "None")!;
+    .find(option => option.textContent === "Same as the parent session")!;
   await act(async () => {
     none.click();
     await Promise.resolve();

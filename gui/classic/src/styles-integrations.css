@@ -149,6 +149,20 @@
    separator the sibling selector above cannot give it. */
 .integration-history-older .integration-history-row:first-child { border-top: 1px solid var(--border-soft); }
 .integration-history-more { margin: 8px 12px; }
+.integration-history-list:has(.omo-point) { container-type: inline-size; }
+.omo-changes, .omo-plan { min-width: 0; overflow-wrap: anywhere; font-size: var(--text-caption); }
+.integration-history-row.omo-point { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: start; padding-block: 12px; }
+.omo-changes summary { cursor: pointer; }
+.omo-changes summary code { display: block; color: var(--muted); margin: 4px 0 0 1.25em; }
+.omo-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.omo-point .integration-history-at { padding-block: 5px; }
+.omo-point .badge { grid-column: 1 / -1; justify-self: start; }
+@container (max-width: 42rem) {
+  .integration-history-row.omo-point { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .omo-point .omo-actions .btn { margin-left: 0; }
+}
+.omo-changes p, .omo-plan p { margin: 8px 0; }
+.omo-changes code, .omo-plan code { white-space: normal; }
 .integration-history-kind { font-family: var(--font-code); font-size: var(--text-caption); font-weight: var(--weight-semibold); }
 .integration-history-client { font-size: var(--text-caption); color: var(--muted); }
 .integration-history-at { font-size: var(--text-caption); color: var(--muted); margin-right: auto; }

@@ -117,6 +117,40 @@ test("only a checkbox inside a real toggle track with a slider can use the wrapp
   ]) expect(scan(invalid, "invalid.tsx").offenders).toHaveLength(1);
 });
 
+/** Every <button> whose class list names the shared Switch's own class. */
+function handDrawnSwitches(source: string, file: string): string[] {
+  const root = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const found: string[] = [];
+  function visit(node: ts.Node) {
+    if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && node.tagName.getText() === "button") {
+      const className = attr(node, "className")?.initializer?.getText(root) ?? "";
+      if (/(?<![\w-])switch(?![\w-])/.test(className)) {
+        found.push(`${file}:${root.getLineAndCharacterOfPosition(node.getStart(root)).line + 1}`);
+      }
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(root);
+  return found;
+}
+
+test("pages use the shared Switch instead of copying its markup", async () => {
+  // Nine copies announced a pressed button where the shared Switch announces on or off.
+  expect(handDrawnSwitches('<button className={`switch ${on ? "on" : ""}`} aria-pressed={on} />', "copy.tsx")).toEqual(["copy.tsx:1"]);
+  expect(handDrawnSwitches('<button className="switch on" />', "static.tsx")).toEqual(["static.tsx:1"]);
+  expect(handDrawnSwitches('<button className="remote-link-switch" /><Switch on onClick={f} />', "other.tsx")).toEqual([]);
+  const offenders: string[] = [];
+  let files = 0;
+  for await (const file of new Glob("src/**/*.tsx").scan(new URL("..", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"))) {
+    const path = file.replace(/\\/g, "/");
+    if (path === "src/ui.tsx") continue;
+    files++;
+    offenders.push(...handDrawnSwitches(await Bun.file(new URL(`../${path}`, import.meta.url)).text(), path));
+  }
+  expect(files).toBeGreaterThan(100);
+  expect(offenders).toEqual([]);
+});
+
 test("the bridge draws every sanctioned switch from one spec", async () => {
   const bridge = await Bun.file(new URL("../src/design/bridge.css", import.meta.url)).text();
   // A labeled button must size around its text; only its pseudo-element is a track.

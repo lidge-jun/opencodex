@@ -1567,6 +1567,7 @@ test("every reachable client gets a card, not just the file six", async () => {
     .map(card => card.getAttribute("data-client"));
   expect(switchOwners).toContain("hermes");
   expect(switchOwners).toContain("codex");
+  expect(switchOwners).not.toContain("orca");
   expect(switchOwners).toContain("claudeDesktop");
 
   // Claude Desktop opens Claude's nested route, not a tab of its own.

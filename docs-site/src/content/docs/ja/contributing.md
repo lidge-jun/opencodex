@@ -47,7 +47,7 @@ bun run prepare:package           # パッケージランチャー/asset 更新
 CI だけに任せたり、ローカルテストを一律に省略したりする例外はありません。マージ前には、
 現在の PR ヘッドの正確なコミットですべての必須 CI チェックが成功している必要があります。
 
-テストは `src/` を写したドメインディレクトリ（`tests/<domain>/`）に置かれた Bun テストで、対応表は `scripts/test-layout/layout.json` です。共有 fixture は
+テストは `src/` を写したドメインディレクトリ（`tests/<domain>/`）に置かれた Bun テストで、ディレクトリの一覧は `tests/test-layout.test.ts` にあります。共有 fixture は
 `tests/helpers/`、範囲の広いネイティブ等価性シナリオは `tests/e2e-style/` にあります。変更した
 サブシステムの既存テストの近くに集中した回帰テストを追加してください。
 

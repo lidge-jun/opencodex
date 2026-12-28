@@ -39,16 +39,20 @@ function runInject(
   codexHome: string,
   ocxHome: string,
   configJson = "{}",
+  runtimeVersion?: string,
 ): { stdout: string; stderr: string; status: number } {
   const script = `
     const { injectCodexConfig } = require("./src/codex/inject");
+    if (process.env.TEST_RUNTIME_VERSION) require("./src/codex/runtime").setCodexRuntimeResolveCacheForTests({
+      runtime: { command: "codex", source: "installed", version: process.env.TEST_RUNTIME_VERSION }, failures: [],
+    });
     injectCodexConfig(10100, JSON.parse(process.env.TEST_OCX_CONFIG)).then(r => {
       console.log(JSON.stringify(r));
     });
   `;
   const result = spawnSync(process.execPath, ["--eval", script], {
     cwd: repoRoot,
-    env: { ...process.env, CODEX_HOME: codexHome, OPENCODEX_HOME: ocxHome, TEST_OCX_CONFIG: configJson },
+    env: { ...process.env, CODEX_HOME: codexHome, OPENCODEX_HOME: ocxHome, TEST_OCX_CONFIG: configJson, TEST_RUNTIME_VERSION: runtimeVersion ?? "" },
     encoding: "utf8",
     timeout: SPAWN_BUDGET_MS - 5_000,
   });
@@ -804,7 +808,7 @@ describe("injectCodexConfig integration (Design B)", () => {
     db.run("INSERT INTO threads VALUES ('fixture', ?, 'openai', 'paginated')", rollout);
     db.close();
 
-    const result = runInject(codexHome, ocxHome, JSON.stringify({ codexDesktopAuthless: true }));
+    const result = runInject(codexHome, ocxHome, JSON.stringify({ codexDesktopAuthless: true }), "0.165.0");
     expect(result.status, result.stderr).toBe(0);
     expect(JSON.parse(result.stdout)).toMatchObject({
       success: true,

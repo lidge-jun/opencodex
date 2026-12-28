@@ -99,7 +99,7 @@ test("does not enable Ultra mode for the default surface even when V2 is enabled
   await mount();
 
   expect(ultraSwitch().disabled).toBe(true);
-  expect(ultraSwitch().getAttribute("aria-pressed")).toBe("false");
+  expect(ultraSwitch().getAttribute("aria-checked")).toBe("false");
 });
 
 test("an unconfirmed plaintext receipt refreshes applied state while keeping the save error", async () => {
@@ -162,7 +162,7 @@ test("an older server without a recommendation disables only preset installation
   await mount();
 
   expect(ultraSwitch().disabled).toBe(true);
-  expect(ultraSwitch().getAttribute("aria-pressed")).toBe("false");
+  expect(ultraSwitch().getAttribute("aria-checked")).toBe("false");
 });
 
 test.each([
@@ -186,7 +186,7 @@ test("an older server preserves an existing custom hint and still allows clearin
   await mount();
 
   expect(ultraSwitch().disabled).toBe(false);
-  expect(ultraSwitch().getAttribute("aria-pressed")).toBe("true");
+  expect(ultraSwitch().getAttribute("aria-checked")).toBe("true");
   await act(async () => { ultraSwitch().click(); });
 
   const request = requests.find(item => item.init?.method === "PUT" && new URL(item.url, "http://localhost/").pathname === "/api/v2");
@@ -338,5 +338,5 @@ test("a save refresh from an old API server cannot overwrite a newer server", as
     await new Promise(resolve => setTimeout(resolve, 10));
   });
   expect(ultraSwitch().disabled).toBe(true);
-  expect(ultraSwitch().getAttribute("aria-pressed")).toBe("false");
+  expect(ultraSwitch().getAttribute("aria-checked")).toBe("false");
 });

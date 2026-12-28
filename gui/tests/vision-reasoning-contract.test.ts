@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { LOCALES } from "../src/i18n/shared";
 import { visionReasoningLabel } from "../src/i18n/vision-reasoning-labels";
 import {
   VISION_REASONING_LEVELS,
@@ -43,8 +44,7 @@ test("missing or unusable vision capability metadata stays permissive", () => {
 });
 
 test("vision reasoning labels are localized for every supported locale and effort", () => {
-  const locales = ["en", "de", "fr", "ko", "zh", "ru", "ja"] as const;
-  for (const locale of locales) {
+  for (const { code: locale } of LOCALES) {
     for (const level of VISION_REASONING_LEVELS) {
       const label = visionReasoningLabel(locale, level);
       expect(label.length).toBeGreaterThan(0);

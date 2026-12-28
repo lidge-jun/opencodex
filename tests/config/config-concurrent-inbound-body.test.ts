@@ -7,6 +7,7 @@ import { configSchema } from "../../src/config/schema/config-schema";
 import {
   DEFAULT_CONCURRENT_INBOUND_BODY_BYTES,
   MAX_CONCURRENT_INBOUND_BODY_BYTES,
+  MIN_CONCURRENT_INBOUND_BODY_BYTES,
   resolveConcurrentInboundBodyLimitBytes,
 } from "../../src/lib/inbound-body-policy";
 import { removeTreeAfterBackgroundWork } from "../helpers/remove-tree";
@@ -25,18 +26,19 @@ function configWithLimit(value?: unknown) {
   };
 }
 
-test("omission keeps the existing 512 MiB budget without injecting a config key", () => {
-  expect(DEFAULT_CONCURRENT_INBOUND_BODY_BYTES).toBe(512 * MiB);
+test("omission selects the 1 GiB default without injecting a config key", () => {
+  expect(DEFAULT_CONCURRENT_INBOUND_BODY_BYTES).toBe(1024 * MiB);
+  expect(MIN_CONCURRENT_INBOUND_BODY_BYTES).toBe(512 * MiB);
   expect(MAX_CONCURRENT_INBOUND_BODY_BYTES).toBe(2 * 1024 * MiB);
   expect(getDefaultConfig().maxConcurrentInboundBodyBytes).toBeUndefined();
   const parsed = configSchema.parse(configWithLimit());
   expect(parsed.maxConcurrentInboundBodyBytes).toBeUndefined();
-  expect(resolveConcurrentInboundBodyLimitBytes(parsed.maxConcurrentInboundBodyBytes)).toBe(512 * MiB);
+  expect(resolveConcurrentInboundBodyLimitBytes(parsed.maxConcurrentInboundBodyBytes)).toBe(1024 * MiB);
 });
 
 test("schema and candidates retain integers while the config resolver enforces both bounds", () => {
   for (const [value, resolved] of [
-    [0, 512 * MiB], [1, 512 * MiB], [512 * MiB - 1, 512 * MiB],
+    [0, 1024 * MiB], [1, 512 * MiB], [512 * MiB - 1, 512 * MiB],
     [512 * MiB, 512 * MiB], [768 * MiB, 768 * MiB],
     [2 * 1024 * MiB, 2 * 1024 * MiB], [2 * 1024 * MiB + 1, 2 * 1024 * MiB],
     [Number.MAX_SAFE_INTEGER, 2 * 1024 * MiB],
@@ -67,7 +69,7 @@ test("malformed schema and candidate values degrade like maxInboundBodyBytes", (
 
 test("the resolver keeps invalid direct callers finite even without schema validation", () => {
   for (const value of [undefined, 0, -1, 1.5, NaN, Infinity, -Infinity, Number.MAX_SAFE_INTEGER + 1]) {
-    expect(resolveConcurrentInboundBodyLimitBytes(value)).toBe(512 * MiB);
+    expect(resolveConcurrentInboundBodyLimitBytes(value)).toBe(1024 * MiB);
   }
 });
 
@@ -100,7 +102,7 @@ describe("concurrent inbound body config persistence", () => {
       expect(loaded.providers).toEqual(candidate.config.providers);
       expect(loaded.maxInboundBodyBytes).toBe(512 * MiB);
       expect(resolveConcurrentInboundBodyLimitBytes(loaded.maxConcurrentInboundBodyBytes)).toBe(
-        value === 0 ? 512 * MiB : Math.min(value, MAX_CONCURRENT_INBOUND_BODY_BYTES),
+        value === 0 ? 1024 * MiB : Math.min(value, MAX_CONCURRENT_INBOUND_BODY_BYTES),
       );
     }
   }, 20_000);
@@ -112,7 +114,7 @@ describe("concurrent inbound body config persistence", () => {
       writeFileSync(getConfigPath(), bytes, "utf8");
       const loaded = loadConfig();
       expect(loaded.maxConcurrentInboundBodyBytes).toBeUndefined();
-      expect(resolveConcurrentInboundBodyLimitBytes(loaded.maxConcurrentInboundBodyBytes)).toBe(512 * MiB);
+      expect(resolveConcurrentInboundBodyLimitBytes(loaded.maxConcurrentInboundBodyBytes)).toBe(1024 * MiB);
       expect(loaded.defaultProvider).toBe("fixture");
       expect(loaded.providers).toEqual(raw.providers);
       expect(loaded.maxInboundBodyBytes).toBe(512 * MiB);

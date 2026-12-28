@@ -5,6 +5,7 @@ import {
   disconnectClient,
   revokeConnectedClientKey,
 } from "./disconnect";
+import { assertClientWritesAllowed } from "../features/kill-switches";
 export {
   assertDisconnectExpectation,
   disconnectClient,
@@ -652,6 +653,7 @@ async function connectClientUnlocked(
   // Before any catalog, journal, client-state or credential write: `CODEX_HOME` is shared with the
   // live proxy a sibling instance runs beside, and connecting re-points it (`sibling-start.ts`).
   if (siblingOfLivePort() !== null) throw new Error(siblingSkipMessage());
+  assertClientWritesAllowed();
   try {
     linkMode = (options.transport ?? "hub") === "link";
     if (linkMode) {
@@ -768,6 +770,7 @@ async function connectClientUnlocked(
       (body, change) => { catalog.body = body; adjustment = change; });
     writtenCatalogFingerprint = withClientLifecycleSync(() => withConfigMutationLockSync(() => {
       assertActiveConnectingState(persisted.fingerprint);
+      assertClientWritesAllowed();
       mkdirSync(dirname(DEFAULT_CATALOG_PATH), { recursive: true });
       const notice = catalogAdjustmentNotice(adjustment);
       atomicWriteFile(DEFAULT_CATALOG_PATH, catalog.body);
@@ -1049,6 +1052,7 @@ async function syncConnectedClientUnlocked(
   markChecked: () => void = () => {},
 ): Promise<ConnectedSyncResult> {
   if (siblingOfLivePort() !== null) throw new Error(siblingSkipMessage());
+  assertClientWritesAllowed();
   const initial = withClientLifecycleSync(() => withConfigMutationLockSync(() => {
     // The expectation is checked by the read that selects this path; everything after is
     // compare-and-swapped against the connection it passed (#7694).
@@ -1104,6 +1108,7 @@ async function syncConnectedClientUnlocked(
       if (token.kind !== "present" || token.fingerprint !== initial.token.fingerprint) throw new Error("client_token_changed");
       if (!downloaded) validLocalCatalog();
       else {
+        assertClientWritesAllowed();
         const notice = catalogAdjustmentNotice(adjustment);
         atomicWriteFile(DEFAULT_CATALOG_PATH, downloaded.body);
         if (notice) console.warn(notice);

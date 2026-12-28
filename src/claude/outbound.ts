@@ -26,8 +26,9 @@ import {
   type TranslatorBudget,
 } from "../lib/translator-budget";
 import { sseFieldOffset, sseFieldValue } from "../lib/sse-decoder";
-import { decodeReasoningEnvelope, encodeReasoningEnvelope, OCX_REASONING_PREFIX } from "../responses/reasoning-envelope";
+import { decodeReasoningEnvelope, encodeReasoningEnvelope, isFutureReasoningEnvelope, OCX_REASONING_PREFIX } from "../responses/reasoning-envelope";
 import { STRUCTURED_OUTPUT_NOT_CONFORMING_REASON } from "../responses/incomplete-reason";
+import { createEmptyReasoningGuard, EMPTY_REASONING_LOOP_CODE, EmptyReasoningLoopError } from "./empty-reasoning-guard";
 
 type Rec = Record<string, unknown>;
 
@@ -449,9 +450,10 @@ interface OpenBlock {
   reasoningNative?: { enc: string; id?: string };
 }
 
-/** A provider-minted (not ocxr1) `encrypted_content`, or `""`. */
+/** A provider-minted (not `ocxr<N>`) `encrypted_content`, or `""`. */
 function nativeEncryptedReasoning(encrypted: string): string {
-  return encrypted.length > 0 && !encrypted.startsWith(OCX_REASONING_PREFIX) ? encrypted : "";
+  return encrypted.length > 0 && !encrypted.startsWith(OCX_REASONING_PREFIX) && !isFutureReasoningEnvelope(encrypted)
+    ? encrypted : "";
 }
 
 /** Streaming: Responses SSE bytes -> Anthropic Messages SSE bytes. */
@@ -473,6 +475,8 @@ export function responsesSseToAnthropicSse(
     onTextDelta?: () => void;
     /** Called once when this stream stops translating: upstream end, failure, or client cancel (#9692). */
     onSettled?: () => void;
+    /** Called before the upstream is cancelled because the turn streamed only empty reasoning (#9962). */
+    onEmptyReasoningLoop?: () => void;
   },
 ): ReadableStream<Uint8Array> {
   const translatorBudget = opts.translatorBudget;
@@ -498,6 +502,7 @@ export function responsesSseToAnthropicSse(
   let sawToolUse = false;
   let webSearchRequests = 0;
   let earlyAnthropicUsage: Rec | undefined;
+  const emptyReasoning = createEmptyReasoningGuard();
   let pingTimer: ReturnType<typeof setInterval> | undefined;
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   const utf8SliceBytes = (value: string, start: number, end: number): number => {
@@ -575,6 +580,9 @@ export function responsesSseToAnthropicSse(
             open = null;
             return;
           }
+          if (open.thinkingBuf?.trim()) emptyReasoning.progress();
+          // A turn that is already ending must still deliver its terminal frame.
+          else if (!terminated) emptyReasoning.emptyBlock();
           // Delay the index and all thinking frames until closure so a matching
           // done envelope can put its redacted blocks first. The existing buffer
           // remains charged through signature emission, including queued frames.
@@ -634,7 +642,7 @@ export function responsesSseToAnthropicSse(
       // (devlog/_plan/260716_claudecode_hardening/020). On win32 mid-stream socket
       // resets reach the reader catch (no failed-tail relay) and stay api_error —
       // same as today, deliberate residual.
-      const fail = (status: number, message: string, upstreamDerived = false, code?: string, local = false, contract?: "stream_incomplete" | "transport_failed" | "structured_output_not_conforming", evidence?: UpstreamConditionEvidence, replay?: MessagesTerminalReplay) => {
+      const fail = (status: number, message: string, upstreamDerived = false, code?: string, local = false, contract?: "stream_incomplete" | "transport_failed" | "structured_output_not_conforming" | typeof EMPTY_REASONING_LOOP_CODE, evidence?: UpstreamConditionEvidence, replay?: MessagesTerminalReplay) => {
         // finish/fail sets terminated before closeOpenBlock. A closure-time
         // allocation failure must still emit one error, without retrying closure.
         if (terminated && (code !== "translation_buffer_limit" || terminalDelivered)) return;
@@ -700,6 +708,7 @@ export function responsesSseToAnthropicSse(
           case "response.output_text.delta": {
             if (typeof data.delta !== "string" || data.delta.length === 0) break;
             ensureBlock("text");
+            emptyReasoning.text(data.delta);
             const active = open;
             if (!active || active.kind !== "text") break;
             emit("content_block_delta", {
@@ -712,6 +721,7 @@ export function responsesSseToAnthropicSse(
           case "response.reasoning_summary_text.delta":
           case "response.reasoning_text.delta": {
             if (typeof data.delta !== "string" || data.delta.length === 0) break;
+            emptyReasoning.text(data.delta);
             const itemKey = boundedReasoningIdentity(data.item_id);
             if (open?.kind === "thinking" && open.reasoningItemKey !== itemKey) closeOpenBlock();
             ensureBlock("thinking");
@@ -754,6 +764,7 @@ export function responsesSseToAnthropicSse(
             if (!item || item.type !== "function_call") break;
             ensureStarted();
             closeOpenBlock();
+            emptyReasoning.progress();
             sawToolUse = true;
             const index = blockIndex++;
             const name = typeof item.name === "string" ? item.name : "";
@@ -822,6 +833,8 @@ export function responsesSseToAnthropicSse(
           case "response.output_item.done": {
             const item = isRec(data.item) ? data.item : null;
             if (!item) break;
+            // Any other finished item, including a hosted tool this wire cannot show, is real work.
+            if (item.type !== "reasoning" && item.type !== "message") emptyReasoning.progress();
             // Server-side web search (native passthrough or sidecar bridge): translate the
             // finished call into the Anthropic pair Claude Code natively parses —
             // server_tool_use (query via input_json_delta) + web_search_tool_result.
@@ -890,6 +903,7 @@ export function responsesSseToAnthropicSse(
                 if (open?.kind !== "thinking") closeOpenBlock();
               }
               for (const data of red) {
+                emptyReasoning.emptyBlock();
                 const idx = blockIndex++;
                 emit("content_block_start", { type: "content_block_start", index: idx, content_block: { type: "redacted_thinking", data } });
                 emit("content_block_stop", { type: "content_block_stop", index: idx });
@@ -897,7 +911,9 @@ export function responsesSseToAnthropicSse(
               // A provider's own blob is the only copy of its reasoning the client can hold, so
               // it gets a thinking block even when no summary text arrived.
               const native = nativeEncryptedReasoning(encrypted);
-              if ((env?.sig || native) && open?.kind !== "thinking") {
+              // A newer build's envelope already has the spelling the signature slot carries.
+              const signature = env?.sig ?? (isFutureReasoningEnvelope(encrypted) ? encrypted : undefined);
+              if ((signature || native) && open?.kind !== "thinking") {
                 ensureBlock("thinking");
               }
               if (open?.kind === "thinking") {
@@ -910,7 +926,7 @@ export function responsesSseToAnthropicSse(
                   open.thinkingBuf = env.txt;
                   open.thinkingBufBytes = bytes;
                 }
-                if (env?.sig) open.reasoningSig = env.sig;
+                if (signature) open.reasoningSig = signature;
                 if (native) open.reasoningNative = typeof item.id === "string" && item.id.length > 0 ? { enc: native, id: item.id } : { enc: native };
                 closeOpenBlock();
               }
@@ -1102,9 +1118,22 @@ export function responsesSseToAnthropicSse(
           // with a mid-stream Anthropic error event so the client can retry.
           if (!cancelled) fail(502, "upstream stream ended before a terminal frame (truncated response)", true, undefined, true);
         } catch (err) {
-          if (isTranslatorBudgetExceededError(err)) {
+          if (cancelled) {
+            // A chunk already read when the client left can still fail here; no frame can reach it.
+          } else if (isTranslatorBudgetExceededError(err)) {
             try { await reader.cancel(err); } catch { /* already closed */ }
             fail(413, "upstream translation buffer exceeded the safe limit", false, "translation_buffer_limit", true);
+          } else if (err instanceof EmptyReasoningLoopError) {
+            // The block over the limit is dropped, so the client keeps a history it can replay.
+            releaseThinkingBuffer(open);
+            open = null;
+            try { opts.onEmptyReasoningLoop?.(); } catch { /* an observer never breaks the stream */ }
+            // Not awaited: a stalled provider must not hold the error back.
+            void reader.cancel(err).catch(() => {});
+            const message = CLIENT_ERROR_CONTRACTS[EMPTY_REASONING_LOOP_CODE];
+            // The visible part of the turn was already delivered: an automatic resend could repeat it.
+            fail(502, message, false, EMPTY_REASONING_LOOP_CODE, false, EMPTY_REASONING_LOOP_CODE, undefined,
+              messagesTerminalReplay({ code: EMPTY_REASONING_LOOP_CODE }, message, true, 502, true));
           } else fail(500, err instanceof Error ? err.message : String(err), false, undefined, false, readingUpstream ? "transport_failed" : undefined);
         } finally {
           releaseThinkingBuffer(open);
@@ -1173,10 +1202,11 @@ export function responsesJsonToAnthropicMessage(json: unknown, model: string, tr
         // carried in the envelope so the next request can hand it back (see inbound.ts).
         const native = nativeEncryptedReasoning(encrypted);
         const tag = native && nativeReasoningTagFor?.(native);
-        if (parts.length > 0 || env?.sig || tag) {
+        const signature = env?.sig ?? (isFutureReasoningEnvelope(encrypted) ? encrypted : undefined);
+        if (parts.length > 0 || signature || tag) {
           const text = env?.upd ? env.txt! : parts.join("\n\n");
           const nat = tag ? { enc: native, model, tag, ...(typeof raw.id === "string" && raw.id.length > 0 ? { id: raw.id } : {}) } : undefined;
-          content.push({ type: "thinking", thinking: text, signature: env?.sig ?? encodeReasoningEnvelope({ txt: text, ...(nat ? { nat } : {}) }, translatorBudget) });
+          content.push({ type: "thinking", thinking: text, signature: signature ?? encodeReasoningEnvelope({ txt: text, ...(nat ? { nat } : {}) }, translatorBudget) });
         }
         break;
       }

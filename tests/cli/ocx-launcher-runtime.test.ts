@@ -874,7 +874,7 @@ function launcherFallbackFixture(mode: "missing" | "bundled" | "repair" | "broke
       if (delegation === "shell") env.OCX_AGY_ACP_DELEGATION = "1";
       writeFileSync(join(root, ".env"), "FIXTURE_SETTING=project\nOCX_AGY_ACP_DELEGATION=" + (delegation === "shell" ? "0" : "1") + "\n");
       writeFileSync(join(root, "src", "cli", "index.ts"),
-        'console.log(JSON.stringify({setting:process.env.FIXTURE_SETTING,enabled:process.env.OCX_AGY_ACP_DELEGATION==="1"}));');
+        'console.log(JSON.stringify({setting:process.env.FIXTURE_SETTING,inherited:process.env.OCX_AGY_ACP_DELEGATION}));');
     }
     env.PATH = pathDir;
     for (const key of Object.keys(env)) if (key.toLowerCase() === "path" && key !== "PATH") delete env[key];
@@ -890,10 +890,11 @@ function launcherFallbackFixture(mode: "missing" | "bundled" | "repair" | "broke
 describe.skipIf(!nodeAvailable)("Node launcher PATH fallback activation", () => {
   beforeAll(async () => { await createWarmPathBun(); }, COLD_SPAWN_WARMUP_HOOK_BUDGET_MS);
   afterAll(() => { if (sharedPathBun) removeTree(sharedPathBun.root); sharedPathBun = undefined; });
-  test.each(["project", "shell"] as const)("delegation follows the parent environment with a %s opt-in", source => {
+  test.each(["project", "shell"] as const)("the launcher passes only the parent environment's delegation override (%s)", source => {
     const result = launcherFallbackFixture("override", source);
     expect(result.status).toBe(0);
-    expect(JSON.parse(result.stdout)).toEqual({ setting: "project", enabled: source === "shell" });
+    expect(JSON.parse(result.stdout)).toEqual({ setting: "project", inherited: "1" });
+    expect(result.stderr).not.toContain("OCX_AGY_ACP_DELEGATION");
   }, 30_000);
   test.each(["missing", "broken", "inspection"] as const)("%s bundle reaches validated PATH Bun", mode => {
     const result = launcherFallbackFixture(mode);

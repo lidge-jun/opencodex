@@ -20,6 +20,7 @@ import { unprivilegedOwnershipMutationEnvironment } from "../service/ownership-m
 import { withUpdateOwnershipLease, readUpdateRuntimeTarget } from "./ownership-transaction";
 import { createUpdateServiceHomePolicy, parseUpdateWorkerHome, UPDATE_PACKAGE_ONLY_EXIT_CODE } from "./service-home-policy.mjs";
 import { npmInvocation } from "./npm-invocation.mjs";
+import { mayLowerVersion } from "./plain-downgrade-guard.mjs";
 import { probeInstallDirectoryWritable } from "./install-dir-access.mjs";
 import { detectWindowsPathShadowing } from "./windows-path-shadow.mjs";
 import { pnpmInvocation, pnpmInvocationForPath, resolvePnpmCommands } from "./pnpm-invocation.mjs";
@@ -548,6 +549,12 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
     if (child) process.exitCode = 1;
     return;
   }
+  // An orchestrated child was planned with this guard; a plain update asks it here, before anything stops.
+  if (!child && mayLowerVersion(current, latest)) {
+    const guard = (await import("./home-downgrade-probe-entry")).readPlainDowngradeGuard(current, latest);
+    if (guard.notice) console.error(guard.notice);
+    if (guard.blocked) { process.exitCode = 1; return; }
+  }
 
   // Pre-flight integrity metadata check — runs BEFORE the proxy is stopped so an
   // anomalous registry entry aborts without unloading the running service.
@@ -962,8 +969,8 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
     }
     if (!homePolicy.authorizeMutation(serviceWasInstalled ? "service" : "runtime")) return 1;
     const stop = guardedSpawnSync(homePolicy.authorizeMutation, serviceWasInstalled ? "service" : "runtime", process.execPath, [...selfLaunchArgv(["stop"]), "--json"], {
-      // The pre-update marker the npm launcher also sets (#9270): on Windows the checked stop then
-      // lends its first Scheduler snapshot spare time and uses the update stop deadline by default.
+      // The pre-update marker the npm launcher also sets (#9270, #10165): on Windows the checked stop then
+      // lends spare time to its first Scheduler snapshot and to ending the task, and uses the update stop deadline by default.
       env: process.platform === "win32" ? mutation.controlEnvironment({ ...process.env, OCX_WINDOWS_UPDATE_STOP: "1" }) : mutation.controlEnvironment(),
       stdio: stopStdio,
       encoding: "utf8",

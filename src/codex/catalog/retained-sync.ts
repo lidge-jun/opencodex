@@ -68,7 +68,8 @@ import { bundledCatalogCacheState, bundledCatalogObservationSnapshot, bundledCod
 import { isMultiAgentV2Enabled } from "../features";
 import { clampCatalogModelsToCodexSupport } from "./effort";
 import { suppressedSyntheticMaxCatalogSlugs } from "./model-hints";
-import { filterCatalogVisibleModels, gatherRoutedModels, type CatalogGatherProviderModelOutcome } from "./provider-fetch";
+import { gatherRoutedModels, type CatalogGatherProviderModelOutcome } from "./provider-fetch";
+import { filterCodexCatalogVisibleModels } from "./model-visibility";
 import { comboCatalogDescriptions, dedupeCatalogEntriesBySlug, enforceCatalogSlugUniqueness, exactComboCatalogSlugs, type ComboCatalogOmission } from "./aggregation";
 import {
   withCatalogWriteSerialization,
@@ -99,6 +100,7 @@ import { finalizeAutoReviewModelOverride } from "./auto-review";
 import { gatedNativeAccountLabel, gatedNativeReauthSuppressionReason, warnGatedNativeSuppressedOnce } from "./gated-native-warn";
 import { reserveCatalogSuppressionReason, warnReserveSuppressedOnce } from "./reserve-warn";
 import { observedUltraFastModelsBySelector } from "./native-ultrafast";
+import { clientWriteRefusal } from "../../features/kill-switches";
 
 interface RetainedCatalogSyncRead {
   readonly catalogPath: string;
@@ -335,7 +337,7 @@ function writeRetainedCatalogSync({
 
   // Hide disabled models from Codex, then feature the chosen subagent models (native OR routed)
   // by giving them the lowest priority — see buildCatalogEntries for why priority, not array order.
-  const enabledGo = filterCatalogVisibleModels(goModels, config);
+  const enabledGo = filterCodexCatalogVisibleModels(goModels, config);
   const featured = config.subagentModels ?? [];
   const orderedGoModels = orderForSubagents(enabledGo, featured); // stable tie-break among equal priorities
   const suppressedSyntheticMaxSlugs = suppressedSyntheticMaxCatalogSlugs(
@@ -692,7 +694,7 @@ export async function syncCatalogModels(
     resolveAdmittedCodexModelEntitlements(config),
   ]);
   const pickerSnapshot = providerModelOutcomes.some(outcome => outcome.state === "degraded")
-    ? null : await refreshMostUsedPickerSnapshot(config, filterCatalogVisibleModels(goModels, config));
+    ? null : await refreshMostUsedPickerSnapshot(config, filterCodexCatalogVisibleModels(goModels, config));
   let snapshotToPersist: RefreshedPickerSnapshot | null = null;
   const committed = withCatalogWriteSerialization(owningCodexHome, permit => {
     // Desired state can flip OFF during the provider await above. The catalog
@@ -702,7 +704,7 @@ export async function syncCatalogModels(
     // of a routed catalog/cache surviving a completed disable. An explicit
     // catalog-only sync opts out of that gate: the user asked for a refresh even
     // when injection is OFF, and the toggle only protects config/history writes.
-    if (!shouldSyncCodexOnStart(loadConfig()) && options?.allowWhenDesiredDisabled !== true) {
+    if (!shouldSyncCodexOnStart(loadConfig()) && (options?.allowWhenDesiredDisabled !== true || clientWriteRefusal() !== null)) {
       return {
         added: 0,
         path: prepared.catalogPath,
@@ -721,7 +723,7 @@ export async function syncCatalogModels(
       providerContentRevisions)) return null;
     if (pickerSnapshot && config.modelPickerOrderMode === "most-used"
       && JSON.stringify(config.modelPickerOrder ?? []) === JSON.stringify(pickerSnapshot.baseline)) {
-      const identities = filterCatalogVisibleModels(goModels, config).map(model => ({
+      const identities = filterCodexCatalogVisibleModels(goModels, config).map(model => ({
         provider: model.provider, id: model.id, namespaced: catalogModelSlug(model),
       })).filter(row => row.namespaced.includes("/"));
       snapshotToPersist = { ...pickerSnapshot, order: rankPickerUsage(identities.map(row => row.namespaced), pickerSnapshot.usage, identities) };
@@ -772,7 +774,7 @@ export function invalidateCodexModelsCacheWithPermitOutcome(
     // routed cache write — re-read intent under this permit, same as the commit.
     // The catalog-only sync override applies here too so an explicit refresh
     // keeps the cache consistent with the catalog it just wrote.
-    if (!shouldSyncCodexOnStart(loadConfig()) && options?.allowWhenDesiredDisabled !== true) return "desired_disabled";
+    if (!shouldSyncCodexOnStart(loadConfig()) && (options?.allowWhenDesiredDisabled !== true || clientWriteRefusal() !== null)) return "desired_disabled";
     const catalogPath = readCodexCatalogPathForHome(owningCodexHome);
     if (!existsSync(catalogPath)) return "missing_catalog";
     const catalog = JSON.parse(readFileSync(catalogPath, "utf8"));

@@ -761,8 +761,10 @@ async function runR07A(ctx: ScenarioContext): Promise<void> {
     delta: "before-reset",
   }, abortSignal))) return;
 
-  const stillAlive = await delayAbortable(20, abortSignal);
-  if (!stillAlive) return;
+  // Close only after the client has received this delta through the engine. A fixed delay raced the
+  // engine's socket read, so a slow engine could lose "before-reset" and fail for the wrong reason.
+  const released = await ctx.waitForGate("r07a_close", abortSignal);
+  if (!released || isWritableClosed(res, abortSignal)) return;
 
   ctx.markServerDestroy();
   const socket = req.socket ?? res.socket;

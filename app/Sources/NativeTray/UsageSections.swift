@@ -41,9 +41,10 @@ struct NativeTrayProviderView: View {
                     ForEach(account.windows) { window in
                         HStack(spacing: 8) {
                             Text(window.label).lineLimit(1).frame(width: 96, alignment: .leading)
-                            Text(NativeTrayFormat.percentText(window.value))
-                                .monospacedDigit().frame(width: 36, alignment: .trailing)
-                            NativeTrayQuotaBar(window: window)
+                            Text(NativeTrayFormat.percentText(window.value, display: provider.display))
+                                .monospacedDigit().lineLimit(1)
+                                .frame(width: provider.display == .remaining ? 56 : 36, alignment: .trailing)
+                            NativeTrayQuotaBar(window: window, display: provider.display)
                             Text(NativeTrayFormat.reset(window.resetAt)).monospacedDigit()
                                 .frame(width: 70, alignment: .trailing)
                                 .help(window.resetDate?.formatted(date: .complete, time: .standard) ?? "Reset time unavailable")

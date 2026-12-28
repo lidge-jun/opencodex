@@ -26,6 +26,7 @@ export async function handleInjectionDefaults(argsInput: string[], deps: Runtime
     const wantsJson = takeFlag(args, "--json");
     const sync = boolean(args, "--sync-codex-defaults");
     const guidance = boolean(args, "--guidance");
+    const anyModel = boolean(args, "--any-model");
     const body: Record<string, unknown> = {};
     for (const [flag, key] of [["--model", "model"], ["--effort", "effort"], ["--prompt", "prompt"]] as const) {
       const value = takeOptionWithSyntax(args, flag)?.value;
@@ -34,12 +35,14 @@ export async function handleInjectionDefaults(argsInput: string[], deps: Runtime
     if (sync === undefined || args.length) throw new CliUsageError("Provide --sync-codex-defaults on or off and supported injection options");
     body.syncCodexSubagentDefaults = sync;
     if (guidance !== undefined) body.multiAgentGuidanceEnabled = guidance;
+    if (anyModel !== undefined) body.subagentAnyModel = anyModel;
     const pinned = { ...deps, baseUrl: await runtimeBaseUrl(deps) };
     const value = await runtimeRequest("/api/injection-model", { method: "PUT", redirect: "error", body: serializeManagementJson(body) }, pinned);
     if (!record(value) || value.ok !== true || typeof value.multiAgentGuidanceEnabled !== "boolean"
       || typeof value.syncCodexSubagentDefaults !== "boolean"
       || ["model", "effort", "prompt"].some(key => value[key] !== null && typeof value[key] !== "string")) invalid();
     const data = { ok: true, multiAgentGuidanceEnabled: value.multiAgentGuidanceEnabled,
+      ...(typeof value.subagentAnyModel === "boolean" ? { subagentAnyModel: value.subagentAnyModel } : {}),
       syncCodexSubagentDefaults: value.syncCodexSubagentDefaults, model: value.model, effort: value.effort, prompt: value.prompt };
     printData(data, wantsJson, ["Injection settings saved.", `Guidance: ${data.multiAgentGuidanceEnabled}`,
       `Effective default-sync setting: ${data.syncCodexSubagentDefaults}`]);

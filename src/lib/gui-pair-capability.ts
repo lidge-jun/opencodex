@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { isWildcardHostname } from "../codex/loopback-target";
 import { isLocalAttestationSecret } from "./local-management-attestation";
 
 export const GUI_PAIR_METHOD = "POST";
@@ -68,7 +69,8 @@ export function canonicalHttpOrigin(value: unknown): string | null {
 
 /**
  * Standalone pairing is only for this process's configured literal loopback origin.
- * No CORS entry, public hub URL, wildcard bind, alias or client role can widen it.
+ * No CORS entry, public hub URL, alias or client role can widen it. A wildcard bind has no single
+ * configured origin, so it reads as null here; see {@link standaloneGuiPairingOriginFor}.
  * The CLI separately checks the attested runtime's actual port before requesting a grant.
  */
 export function standaloneGuiPairingOrigin(config: {
@@ -81,6 +83,33 @@ export function standaloneGuiPairingOrigin(config: {
   if (hostname !== "127.0.0.1" && hostname !== "::1") return null;
   if (!Number.isInteger(config.port) || config.port < 1 || config.port > 65535) return null;
   return new URL(`http://${hostname === "::1" ? "[::1]" : hostname}:${config.port}`).origin;
+}
+
+/** Whether this is a standalone proxy listening on every interface. */
+export function isWildcardStandalone(config: { runtimeRole?: string; hostname?: string }): boolean {
+  return (config.runtimeRole ?? "standalone") === "standalone" && isWildcardHostname(config.hostname);
+}
+
+/** The literal loopback names a browser can use for a wildcard listener, preferred spelling first. */
+const WILDCARD_LOOPBACK_HOSTS = ["127.0.0.1", "localhost", "[::1]"] as const;
+
+/**
+ * `requested` when this standalone proxy may pair a browser at exactly that origin, otherwise null.
+ *
+ * A literal loopback bind admits its one configured origin. A wildcard bind (#10205) admits plain
+ * HTTP on a literal loopback name and the configured port. That listener also accepts remote
+ * connections and a client chooses its own Host and Origin, so the name proves nothing by itself:
+ * the server additionally requires a loopback peer (`standalonePairingPeerAllowed` in
+ * src/server/gui-session.ts) to mint a grant, to redeem it, and on every use of the session.
+ */
+export function standaloneGuiPairingOriginFor(
+  config: { runtimeRole?: string; hostname?: string; port: number },
+  requested: string | null,
+): string | null {
+  if (requested === null) return null;
+  if (!isWildcardStandalone(config)) return standaloneGuiPairingOrigin(config) === requested ? requested : null;
+  if (!Number.isInteger(config.port) || config.port < 1 || config.port > 65535) return null;
+  return WILDCARD_LOOPBACK_HOSTS.some(host => new URL(`http://${host}:${config.port}`).origin === requested) ? requested : null;
 }
 
 function capabilityPayload(
