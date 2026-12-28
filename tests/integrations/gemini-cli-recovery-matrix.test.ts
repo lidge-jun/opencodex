@@ -11,9 +11,10 @@
  * - A recovery that is stopped itself ends like one that was not.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
+import { flushWindowsSecretAclReapsBeforeRemoval, hardenSecretDir, setAsyncIcaclsRunnerForTests, setIcaclsRunnerForTests } from "../../src/lib/windows-secret-acl";
 import type { IntegrationIO } from "../../src/integrations/config-io";
 import { parseDotenv } from "../../src/integrations/dotenv-source";
 import { createIntegrationStateStore } from "../../src/integrations/store";
@@ -32,8 +33,47 @@ const OURS = "http://127.0.0.1:10100";
 
 let root: string;
 let count = 0;
-beforeEach(() => { root = mkdtempSync(join(tmpdir(), "ocx-gemini-matrix-")); });
-afterEach(() => { removeTreeWithRetry(root); });
+// Windows still protects each fixture root and runs a real two-file recovery
+// for every operation. Only the repeated ACL commands for the synthetic edit
+// permutations use the test seam. File, journal and recovery operations stay real.
+let unexpectedTarget = false;
+function useFixtureAcl() {
+  const local = ([target]: string[]) => {
+    try {
+      if (!target || !isAbsolute(target)) throw new Error("Expected an absolute ACL target");
+      const path = relative(root, realpathSync.native(target));
+      if (!path || path === ".." || path.startsWith(".." + sep) || isAbsolute(path)) {
+        throw new Error("Unexpected ACL request outside the recovery fixture");
+      }
+    } catch (error) {
+      unexpectedTarget = true;
+      throw error;
+    }
+    return { success: true, exitCode: 0, timedOut: false, stdout: "" };
+  };
+  setIcaclsRunnerForTests(local);
+  setAsyncIcaclsRunnerForTests(async args => local(args));
+}
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "ocx-gemini-matrix-"));
+  if (process.platform === "win32") {
+    unexpectedTarget = false;
+    root = realpathSync.native(root);
+    hardenSecretDir(root, { required: true });
+  }
+});
+afterEach(async () => {
+  if (process.platform === "win32") {
+    try { await flushWindowsSecretAclReapsBeforeRemoval(root); }
+    finally {
+      setIcaclsRunnerForTests(null);
+      setAsyncIcaclsRunnerForTests(null);
+    }
+  }
+  removeTreeWithRetry(root);
+  if (unexpectedTarget) throw new Error("An ACL request escaped the recovery fixture");
+});
 
 const settingsOf = (mode: string | undefined, more: object): string =>
   JSON.stringify({ ...more, ...(mode === undefined ? {} : { security: { auth: { selectedType: mode } } }) });
@@ -48,7 +88,7 @@ function valuesOf(name: Name, text: string | null): (string | undefined)[] | nul
 
 /** Where a change stops. "writes" are the ones to the two files, and "failing" starts the roll back after both. */
 const STOPS = [
-  { writes: 0 }, { writes: 1 }, { writes: 2 }, { recorded: true },
+  { recorded: true }, { writes: 0 }, { writes: 1 }, { writes: 2 },
   { writes: 3, failing: "ownership" }, { writes: 3, failing: "row" },
 ] as const;
 type Stop = { writes?: number; recorded?: boolean; failing?: "ownership" | "row" };
@@ -252,6 +292,11 @@ describe("Gemini CLI recovery, for every stop and kind of edit", () => {
       for (const stop of STOPS) {
         for (const edits of PAIRS) {
           const problems = await check(operation, stop, edits);
+          // The first pair covers a recorded change, without intervening edits.
+          if (process.platform === "win32" && "recorded" in stop && edits.env === "none" && edits.settings === "none") {
+            await flushWindowsSecretAclReapsBeforeRemoval(root);
+            useFixtureAcl();
+          }
           failures.push(...problems.map(problem => JSON.stringify({ stop, ...edits }) + ": " + problem));
         }
       }
