@@ -9,7 +9,7 @@ import type { LoginHint, ProviderAuthHandlers } from "../src/components/provider
 
 /**
  * Regression guard for the workspace OAuth login wait panel.
- * The copy-link affordance lived only in the Classic providers view, whose
+ * The copy-link affordance lived only in the older providers view, whose
  * render site was torn down in fa1af1b2; the workspace panel introduced in
  * df010cf3 never ported it, leaving users with no way to obtain the
  * authorization URL when the browser failed to open.

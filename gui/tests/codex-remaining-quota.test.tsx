@@ -3,12 +3,10 @@
  * 90% used is "10% left" on a one-tenth bar in the warning color. Other providers keep the consumed
  * share, and no display mode moves a warning.
  */
-import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act, type ReactElement, type ReactNode } from "react";
 import type { Root } from "react-dom/client";
-import { createServer, type ViteDevServer } from "vite";
 import CodexAccountPool from "../src/components/CodexAccountPool";
 import QuotaBars from "../src/components/QuotaBars";
 import { AccountQuotaTable } from "../src/components/provider-workspace/AccountQuotaTable";
@@ -30,10 +28,6 @@ const globals = ["document", "window", "navigator", "localStorage", "fetch", "IS
 let previous: Record<(typeof globals)[number], PropertyDescriptor | undefined>;
 let win: Window;
 let root: Root | null = null;
-let vite: ViteDevServer | null = null;
-
-afterAll(async () => { await vite?.close(); });
-
 beforeEach(() => {
   previous = Object.fromEntries(globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)])) as typeof previous;
   win = new Window({ url: "http://localhost/" });
@@ -160,16 +154,6 @@ describe("Codex account rows", () => {
     expect(compactRows(host)).toEqual(expected);
   });
 
-  test("the classic dashboard shows the same", async () => {
-    // Vite applies the classic overlay to every transitive import, as the build does.
-    const gui = join(import.meta.dir, "..");
-    vite = await createServer({ configFile: join(gui, "vite.classic.config.ts"), server: { middlewareMode: true }, appType: "custom", logLevel: "silent" });
-    const { default: ClassicPool } = await vite.ssrLoadModule(join(gui, "classic/src/components/CodexAccountPool.tsx"));
-    const { LanguageProvider: Provider } = await vite.ssrLoadModule(join(gui, "src/i18n/provider.tsx"));
-    const host = await mount(<ClassicPool apiBase="" controller={controller()} />, Provider);
-    expect(host.querySelector(".acc-row")).toBeNull();
-    expect(compactRows(host)).toEqual(expected);
-  }, 60_000);
 });
 
 describe("shared quota components", () => {

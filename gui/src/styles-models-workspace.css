@@ -1,7 +1,7 @@
 /* ============================================================================
    models-workspace layout shell + shared Models controls
    Namespace: models-workspace- (workspace shell/rail/main)
-   Shared controls: models-control-*, models-shadow-*, models-v2-* (workspace + classic)
+   Shared controls: models-control-*, models-shadow-*, models-v2-*
    Uses only design tokens from styles.css. No gradients.
    ============================================================================ */
 
@@ -335,7 +335,7 @@
   cursor: help;
 }
 
-/* ── Provider group header (Classic + Workspace) ─────── */
+/* ── Provider group header ─────── */
 
 .models-provider-head {
   flex-wrap: wrap;

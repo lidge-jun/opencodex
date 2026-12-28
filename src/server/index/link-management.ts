@@ -17,7 +17,7 @@ import { projectLinkCodexRouting } from "../../link/codex-routing";
 import { projectRouteCatalogFacts } from "../../integrations/route-intent-catalog";
 import { readLinkRouteIntent } from "./route-intent-watch";
 import { projectHomeCodexSettings } from "../../link/codex-settings";
-import { homeLinkChildParity, LINK_CHILD_PARITY_MAX_BYTES, LINK_CHILD_PARITY_PATH, parseLinkChildParityReport } from "../../link/child-parity";
+import { homeLinkChildParity, LINK_CHILD_PARITY_MAX_BYTES, LINK_CHILD_PARITY_PATH, parseIncomingChildParity } from "../../link/child-parity";
 import { linkStorePath } from "../../link/paths";
 import { readLinkStore } from "../../link/store";
 import { admissibleLinkStore } from "../../link/ephemeral-lease";
@@ -58,9 +58,9 @@ async function handleChildParityReport(req: Request, url: URL, admittedKeyId: st
   } catch {
     return refused(400, "invalid_report");
   }
-  let report: ReturnType<typeof parseLinkChildParityReport>;
+  let report: ReturnType<typeof parseIncomingChildParity>;
   try {
-    report = parseLinkChildParityReport(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
+    report = parseIncomingChildParity(req, JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
   } catch {
     report = null;
   }

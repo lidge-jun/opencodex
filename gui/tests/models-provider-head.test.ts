@@ -10,7 +10,7 @@ test("Models provider headers use wrap-safe classes and a sibling toggle boundar
   expect(src).toMatch(/className="row models-provider-toggle"/);
   expect(src).toMatch(/className="row models-provider-actions"/);
   expect(src).not.toMatch(/className="row models-provider-actions"\s+onClick=\{e => e\.stopPropagation\(\)\}/);
-  // Both Classic and Workspace share renderGroup — no duplicate unclassed group-head for providers.
+  // The workspace uses one renderGroup implementation with no duplicate group-head markup.
   const providerHeads = src.match(/models-provider-head/g) ?? [];
   expect(providerHeads.length).toBeGreaterThanOrEqual(1);
   expect(src).toContain("models.allOn");

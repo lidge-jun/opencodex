@@ -626,7 +626,7 @@ describe("Phase 100 UI Wave 1 fixes", () => {
     expect(host.querySelector("#codex-account-id-input")).toBeNull();
     expect(win.document.activeElement?.textContent).toContain("OAuth Login");
 
-    // Expanding optional disclosure reveals the input with helper hint and classic-safe SVG sizing
+    // Expanding optional disclosure reveals the input with helper hint and safe SVG sizing
     const toggle = [...host.querySelectorAll("button")].find(b => b.getAttribute("aria-expanded") === "false");
     expect(toggle).toBeDefined();
     expect(toggle!.textContent).toContain("Custom account nickname");

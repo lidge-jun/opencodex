@@ -18,7 +18,7 @@ interface SettingRowProps {
   wrapControl?: boolean;
   /**
    * `"v2"` uses the Tailwind settings-form row layout; `"legacy"` emits `.setting-row` /
-   * `.setting-label` / `.setting-controls` so classic-shared surfaces keep identical styling
+   * `.setting-label` / `.setting-controls` so older surfaces keep identical styling
    * and test selectors.
    */
   variant?: "v2" | "legacy";

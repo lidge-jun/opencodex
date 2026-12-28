@@ -628,6 +628,7 @@ describe("headless GUI parity CLI", () => {
       ["/api/session/logout", "(none — GUI current-session logout)"],
       ["/api/session/remember", "(none — GUI remembered-device exchange; the CLI holds no browser cookie jar)"],
       ["/api/logs", "ocx observe"],
+      ["/api/request-history", "ocx logs history/get/explain"],
       ["/api/lab", "ocx lab"],
       ["/api/config", "ocx config"],
       ["/api/advisor", "ocx advisor"],

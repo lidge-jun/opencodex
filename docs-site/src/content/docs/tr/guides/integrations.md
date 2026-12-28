@@ -3,7 +3,7 @@ title: Entegrasyonlar
 description: Kontrol panelinden OpenCode, Pi, OMP, Hermes, OpenClaw, Kimi Code, gjc, DeepSeek Harness, MiniMax Code, ZCode, Prime Agent, Aside, Raycast, omo, Cline CLI, Kilo, Command Code ve Factory Droid'u opencodex'e bağlayın — istemci başına tek bir anahtar ve her yazmadan önce alınan bir yedek.
 ---
 
-**Bağlantı** sekmesi, opencodex'in sağlayıcı bloğunu istemcinin kendi
+**Rota** sekmesi, opencodex'in sağlayıcı bloğunu istemcinin kendi
 yapılandırma dosyasına yazar ve tekrar kaldırır. On sekiz istemci bu şekilde
 çalışır, her biri bir anahtarla:
 
@@ -55,7 +55,7 @@ yönettiği geçerli çaba seçimi korunur.
 
 Raycast'in iki ön koşulu vardır. Özel sağlayıcılar (Custom Providers) bir **Raycast Pro**
 özelliğidir: ücretsiz planda dosya yine yazılır, ancak Raycast onu okumayacağı için
-`ocx integration client status --client raycast` ve **Bağlantı** sayfası bir uyarı
+`ocx integration client status --client raycast` ve **Rota** sayfası bir uyarı
 bildirir. Ayrıca Raycast `ai` klasörünü yalnızca Raycast → Settings → AI →
 **Reveal Providers Config** seçeneğini bir kez açtığınızda oluşturur; opencodex bu
 klasörü kurulum sinyali olarak kullanır ve klasör var olana kadar istemciyi kurulu değil

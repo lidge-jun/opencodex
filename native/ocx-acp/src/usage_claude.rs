@@ -10,17 +10,17 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 
 use crate::contracts::ids::ProviderInstanceId;
-use crate::contracts::usage::ProviderUsageWindow;
-use crate::engine_api::time::rfc3339_ms;
-use crate::engine_claude::usage::{
-    ClaudeScopedLimitNames, ClaudeUsageProbeOutcome, claude_rate_limit_event_to_window,
-    claude_usage_response_to_outcome, merge_usage_window,
-};
 use crate::usage_cli::{
     CliLaunch, CliProbeSettings, JsonLines, ProbeFailure, account_quota, converse,
 };
 use crate::usage_types::{ModelFamily, QuotaGroup, QuotaSource, UnifiedAccountQuota};
 use crate::usage_wire::{now_ms, quota_groups, reset_ms};
+use goat2_usage::claude::usage::{
+    ClaudeScopedLimitNames, ClaudeUsageProbeOutcome, claude_rate_limit_event_to_window,
+    claude_usage_response_to_outcome, merge_usage_window,
+};
+use goat2_usage::time::rfc3339_ms;
+use goat2_usage::usage::ProviderUsageWindow;
 
 pub const CLAUDE_PROVIDER: &str = "claude";
 

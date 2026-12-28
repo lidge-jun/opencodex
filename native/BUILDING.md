@@ -132,7 +132,7 @@ The scripts read that clone as it is. Bring an older one up to date before an im
   copy without that line when the file names goat2 or when the crate it comes from is in `goat2/`. It cannot
   recognize other copied code, so mark a copy when you make it.
 
-ocx-acp and ocx-child need Rust 1.95, as the imported crates do.
+ocx-acp, ocx-child and ocx-core-wasm need Rust 1.95, as the imported crates do.
 
 ## Porting Rust code
 
@@ -280,3 +280,12 @@ count toward that list. The registry update command refuses a ledger.
 `ci.yml` checks ocx-child and the remote-workspace helper. Shared port policy changes
 and manual check runs select those packages in the Rust workflow too. See
 [Cross-platform CI](../structure/ops/cross-platform-ci.md).
+
+The published-home parity cases live under `native/ocx-e2e/cases/homes/`. Their driver
+(`native/ocx-e2e/drive/swap.ts`) admits only checked-in synthetic fixtures, copies them into
+the existing isolated-home guard, snapshots exact bytes and SHA-256 values, runs the current
+engine before an updater refusal check for a newer state format, and requires every transition to leave no child
+process or unexpected observed state change in its isolated temporary-root snapshot. Its configured HOME,
+OPENCODEX_HOME, CODEX_HOME and TMPDIR all point inside that root. The PH-12 swap uses this checkout's
+TypeScript engine over the published home fixture, not a bundled v2.100.38 package binary. It never imports
+`src/` or a Rust engine crate.

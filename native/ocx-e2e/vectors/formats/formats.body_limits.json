@@ -1,0 +1,74 @@
+{
+  "v": 1,
+  "id": "formats.body_limits",
+  "kernel": "formats.body_limits",
+  "origin": {
+    "kind": "contract",
+    "refs": [
+      "src/server/request-decompress.ts#resolveInboundBodyLimitBytes",
+      "src/server/request-decompress.ts#compressedBodyDecodeLimit",
+      "src/server/request-decompress.ts#readBoundedRequestBodyBytes",
+      "src/server/request-decompress.ts#decodeRequestBody"
+    ],
+    "license": "MIT"
+  },
+  "now": "2026-12-28T00:00:00Z",
+  "random": [],
+  "input": {
+    "configured": [
+      null,
+      0,
+      1,
+      1234567.9,
+      536870913
+    ],
+    "ratio": [
+      [
+        10,
+        20000000
+      ],
+      [
+        50000,
+        20000000
+      ],
+      [
+        50000,
+        9000000
+      ]
+    ],
+    "text": "a雪",
+    "limits": [
+      4,
+      3
+    ]
+  },
+  "expect": {
+    "ok": true,
+    "data": {
+      "resolved": [
+        268435456,
+        268435456,
+        1048576,
+        1234567,
+        536870912
+      ],
+      "decodeCaps": [
+        8388608,
+        10000000,
+        9000000
+      ],
+      "wire": [
+        4,
+        "observed_wire_lower_bound"
+      ],
+      "declared": [
+        4,
+        "declared_wire"
+      ],
+      "decoded": [
+        4,
+        "decoded_exact"
+      ]
+    }
+  }
+}
