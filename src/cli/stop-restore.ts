@@ -462,7 +462,7 @@ export async function preflightConnectedClientStop(
         const { terminateAttestedClient } = await import("./stop-client-process");
         const guard = stopRestoreWriteGuard(connection.value);
         const verify = () => {
-          try { guard.run(() => {
+          try { guard.check(() => {
             checkRuntime();
             if (loadConfig().port !== identity.port) throw new Error("client_route_port_changed");
           }); }
@@ -603,7 +603,7 @@ export interface SharedTeardownRestoreDeps {
   readConnection?: typeof readClientConnectionState;
   hasLinkEvidence?: () => Promise<boolean>;
   restoreLink?: (connection: Extract<ClientConnectionState, { kind: "connected" }>["value"]) => Promise<boolean>;
-  createGuard?: typeof stopRestoreWriteGuard;
+  createGuard?: () => Pick<ReturnType<typeof stopRestoreWriteGuard>, "boundary" | "run">;
   restoreCodex?: typeof restoreNativeCodexAsync;
   stripGrok?: typeof stripGrokConfig;
 }

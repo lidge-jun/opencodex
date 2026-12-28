@@ -87,6 +87,8 @@ const lockChildPath = resolve(repoRoot, "tests/helpers/codex-write-lock-child.ts
 const roots: Fixture[] = [];
 
 type CliResult = { exitCode: number; stdout: string; stderr: string };
+/** Names what a CLI child printed, for the message of an exit code assertion. */
+const cliOutput = (result: CliResult) => `stderr: ${result.stderr}\nstdout: ${result.stdout}`;
 type RuntimeRecord = { pid: number; port: number; hostname?: string };
 type StartedServer = {
   process: ReturnType<typeof Bun.spawn>;
@@ -717,12 +719,12 @@ describe("WP13 composed toggle acceptance", () => {
       });
       expect(nativeRead.status).toBe(503);
       const ensure = await fx.runCli(["ensure"]);
-      expect(ensure.exitCode).toBe(0);
+      expect(ensure.exitCode, cliOutput(ensure)).toBe(0);
       const sync = await fx.request(server.runtime, "/api/sync", { method: "POST" });
       expect(sync.status).toBe(409);
       expect(String(sync.body.message ?? sync.body.error)).toMatch(/Refusing|service|ownership/i);
       const restore = await fx.runCli(["restore"]);
-      expect(restore.exitCode).toBe(1);
+      expect(restore.exitCode, cliOutput(restore)).toBe(1);
       expect(manifest(fx.codex)).toEqual(before);
       expect(fx.lockAllowlist.some(existsSync)).toBe(false);
     } finally {

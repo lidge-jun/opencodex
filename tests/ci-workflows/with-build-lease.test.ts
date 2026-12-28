@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, test } from "bun:test";
+import { watchdogMs } from "../helpers/ci-watchdog";
 import { repoPath } from "../helpers/repo-root";
 
 type RunningLease = {
@@ -175,7 +176,11 @@ function startLease(
   return { child, output, leaseDir };
 }
 
-function waitForText(run: RunningLease, text: string, timeoutMs = 5_000): Promise<void> {
+/**
+ * Bounds a hung holder. On Windows the first holder starts PowerShell and its C# compiler cold, which
+ * took more than 5 s once on a hosted runner and 1.5 s on the repeat. The lease itself has no such limit.
+ */
+function waitForText(run: RunningLease, text: string, timeoutMs = watchdogMs(5_000)): Promise<void> {
   if (run.output.value.includes(text)) return Promise.resolve();
   return new Promise((resolve, reject) => {
     let interval: ReturnType<typeof setInterval>;
