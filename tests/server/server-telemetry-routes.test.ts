@@ -6,7 +6,7 @@ import * as derivedRegistries from "../../src/config/derived-registries";
 import { handleManagementAPI } from "../../src/server/management-api";
 import type { ManagementPrincipal } from "../../src/server/management-auth";
 import type { ManagementRequestIngress } from "../../src/server/management/context";
-import { TELEMETRY_PREVIEW_HASH_PLACEHOLDER, readTelemetryInstallId, resetTelemetryInstallIdMemoForTests, telemetryIdPath } from "../../src/telemetry/install-id";
+import { TELEMETRY_PREVIEW_HASH_PLACEHOLDER, ensureTelemetryInstallId, readTelemetryInstallId, resetTelemetryInstallIdMemoForTests, telemetryIdPath } from "../../src/telemetry/install-id";
 import { buildTelemetryStatusSnapshot } from "../../src/telemetry/routes";
 import { latestCompletedUtcDay, readTelemetryState, recordPendingTelemetryDecision, runTelemetryTick } from "../../src/telemetry/scheduler";
 import type { OcxConfig } from "../../src/types";
@@ -244,6 +244,8 @@ describe("/api/telemetry management routes", () => {
     config.telemetry = { ...consent };
     const path = join(home, "config.json");
     writeFileSync(path, JSON.stringify(config, null, 2) + "\n", "utf8");
+    ensureTelemetryInstallId(home);
+    expect(existsSync(telemetryIdPath(home))).toBe(true);
     const fault = spyOn(derivedRegistries, "refreshConfigDerivedRegistries").mockImplementationOnce(() => {
       // Another process may save its own decision before this request reads the file again.
       if (onDisk !== "declined") writeFileSync(path, JSON.stringify({ ...config, telemetry: onDisk && consent }), "utf8");

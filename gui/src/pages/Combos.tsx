@@ -31,7 +31,7 @@ import { invalidateClientResource, setClientResourceData } from "../client-resou
 import { DataSurfaceSkeleton } from "../components/data-surface";
 import { replaceHash } from "../hash-routing";
 import { jevAutoCreateDecisionProvider } from "../app-routing";
-import { comboSidecarEnrollmentReconciled, isPublishedComboSaveResponse, isExpiredComboWrite, isStaleComboWrite,
+import { comboSidecarEnrollmentReconciled, isPublishedComboSaveResponse, isExpiredComboWrite, isStaleComboWrite, isUnreadableConflict,
   reconciledComboFromLive, reconciledDeleteFromLive } from "../combo-save-reconcile";
 import {
   comboWriteMarker, comboWritesBlocked, comboWritesRecordable, comboWritesUnresolved, markComboWritesUnresolved, resolveComboWrites,
@@ -69,6 +69,8 @@ type WorkspaceRead = {
   workspace: CachedCombosPage;
   /** False when a newer read or write superseded this one, so the page did not take it over. */
   published: boolean;
+  /** Combos that differ between the file and the running proxy. Their rows cannot confirm a write. */
+  notAdopted: readonly string[];
 };
 
 function validComboEvidenceRow(row: unknown): boolean {
@@ -283,7 +285,7 @@ function CombosPage({ apiBase, active = true, onCountChange }: CombosProps) {
       throw new Error("combo workspace returned invalid JSON");
     }
     const combosRecord = combosJson && typeof combosJson === "object" && !Array.isArray(combosJson)
-      ? combosJson as { combos?: unknown; providerBilling?: unknown; writeFence?: unknown }
+      ? combosJson as { combos?: unknown; providerBilling?: unknown; writeFence?: unknown; notAdopted?: unknown }
       : undefined;
     const combosPayloadValid = Array.isArray(combosRecord?.combos)
       && combosRecord.combos.every(validComboEvidenceRow);
@@ -435,7 +437,9 @@ function CombosPage({ apiBase, active = true, onCountChange }: CombosProps) {
     // /api/config omits redirects, so each successful poll invalidates the route snapshot.
     const writeFence = typeof combosRecord?.writeFence === "string" ? combosRecord.writeFence : undefined;
     const next = { combos, combosPayloadValid, writeFence, providers, models, capabilityModels, hiddenModels, cataloguedComboIds: [...catalogued], routingRevision: String(++routingGeneration.current) } satisfies CachedCombosPage;
-    if (signal?.aborted || superseded()) return { workspace: next, published: false };
+    const notAdopted = Array.isArray(combosRecord?.notAdopted)
+      ? combosRecord.notAdopted.filter((id): id is string => typeof id === "string") : [];
+    if (signal?.aborted || superseded()) return { workspace: next, published: false, notAdopted };
     if (authoritative) loads.superseded = loads.started;
     loads.rows = next;
     loads.accepted = sequence;
@@ -445,7 +449,7 @@ function CombosPage({ apiBase, active = true, onCountChange }: CombosProps) {
     setRetainedData(next);
     // An older load that succeeds late does not lift the block of a newer one that failed.
     if (authoritative || sequence > loads.failed) setLoadBlocked(false);
-    return { workspace: next, published: true };
+    return { workspace: next, published: true, notAdopted };
   }, [apiBase, cacheKey]);
   /** For reads that the page starts itself. The resource below limits its own. */
   const readWithDeadline = useCallback((mode: ReadMode = "ordinary") => withFetchDeadline(
@@ -659,9 +663,11 @@ function CombosPage({ apiBase, active = true, onCountChange }: CombosProps) {
       try {
         // Judge the write by the read that followed it, also when the page shows a newer one by now.
         // Without a clear answer the request may still be on its way, so that read has to end it.
-        const { workspace: live } = await readWithDeadline(mode);
+        const { workspace: live, notAdopted } = await readWithDeadline(mode);
         const liveRow = live.combos.find(candidate => candidate.id === item.id);
-        if (!live.combosPayloadValid) return { kind: "unavailable" };
+        if (!live.combosPayloadValid || [item.id, renameFrom].some(id => id !== undefined && notAdopted.includes(id))) {
+          return { kind: "unavailable" };
+        }
         if (!liveRow) return { kind: "mismatch" };
         if (visionSidecarTargets.length > 0
           && !comboSidecarEnrollmentReconciled(visionSidecarTargets, live.capabilityModels ?? [], alreadyCoveredSidecarTargets)) {
@@ -750,7 +756,7 @@ function CombosPage({ apiBase, active = true, onCountChange }: CombosProps) {
         return { ok: false as const, error: t(isCreate ? "cws.err.duplicateId" : "pws.draftConflict") };
       }
       if (!res.ok || serverError || !responseSucceeded(data)) {
-        const isAmbiguous = res.status >= 500 || res.ok || (data && typeof data === "object" && (data as Record<string, unknown>).published === true);
+        const isAmbiguous = res.status >= 500 || res.ok || isUnreadableConflict(res.status, data) || (data && typeof data === "object" && (data as Record<string, unknown>).published === true);
         if (!isAmbiguous) {
           const err = serverError || t("cws.saveFailed");
           notify(err, "err");
@@ -800,8 +806,8 @@ function CombosPage({ apiBase, active = true, onCountChange }: CombosProps) {
     const reconcileDelete = async (): Promise<"matched" | "mismatch" | "unavailable"> => {
       try {
         // The request may still be on its way, so this read has to end it.
-        const { workspace: live } = await readWithDeadline("settle");
-        return live.combosPayloadValid && reconciledDeleteFromLive(id, live.combos) ? "matched" : "unavailable";
+        const { workspace: live, notAdopted } = await readWithDeadline("settle");
+        return live.combosPayloadValid && !notAdopted.includes(id) && reconciledDeleteFromLive(id, live.combos) ? "matched" : "unavailable";
       } catch {
         return "unavailable";
       }
@@ -809,7 +815,7 @@ function CombosPage({ apiBase, active = true, onCountChange }: CombosProps) {
     const ambiguousDelete = async () => {
       const live = await reconcileDelete();
       if (live === "matched") {
-        const warning = t("cws.ambiguousReconciled");
+        const warning = t("cws.ambiguousRemoved", { id });
         refreshRows();
         notify(warning, "warn");
         return { ok: true as const, warning };
@@ -834,7 +840,7 @@ function CombosPage({ apiBase, active = true, onCountChange }: CombosProps) {
         return { ok: false as const, error };
       }
       if (!res.ok || serverError || !responseSucceeded(data)) {
-        const isAmbiguous = res.status >= 500 || res.ok || (data && typeof data === "object" && (data as Record<string, unknown>).published === true);
+        const isAmbiguous = res.status >= 500 || res.ok || isUnreadableConflict(res.status, data) || (data && typeof data === "object" && (data as Record<string, unknown>).published === true);
         if (isAmbiguous) return ambiguousDelete();
         const err = isStaleComboWrite(data) ? t("cws.writeExpired") : serverError || t("cws.removeFailed");
         notify(err, "err");
@@ -870,8 +876,8 @@ function CombosPage({ apiBase, active = true, onCountChange }: CombosProps) {
    * retained data the workspace stays up and the failure shows in the stale banner below.
    */
   if (state.kind === "failed-cold" && !data) {
-    const reason = state.error instanceof Error ? state.error.message : t("cws.loadFailed");
-    return <RetryNotice message={reason} onRetry={() => resource.refresh()} inline={false} />;
+    // "state.error" keeps the technical cause, which is not translated.
+    return <RetryNotice message={t("cws.loadFailed")} onRetry={() => resource.refresh()} inline={false} />;
   }
 
   return (
@@ -879,7 +885,7 @@ function CombosPage({ apiBase, active = true, onCountChange }: CombosProps) {
       {unknownLatched && (
         <div className="combos-workspace-shell-banner">
           <RetryNotice
-            message={t("cws.saveOutcomeUnknown")}
+            message={t("cws.saveOutcomeUnknownBanner")}
             onRetry={() => { void verifiedRefresh(); }}
             retryLabel={t("common.retry")}
             tone="warn"

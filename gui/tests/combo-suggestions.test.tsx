@@ -728,6 +728,34 @@ describe("ComboSuggestions card", () => {
     }
   });
 
+  test.each([
+    ["not json", 2, "Could not save combo."],
+    ["null", 2, "Could not save combo."],
+    ['{"error":"changed","code":"suggestion_combo_changed"}', 0, "Suggestion settings changed"],
+    ['{"error":"unavailable","code":"config_unavailable"}', 0, "Suggestion settings changed"],
+  ] as const)("a suggestion and an exclusion refused with 409 %s report %i unknown outcomes", async (body, unknown, alert) => {
+    const originalFetch = globalThis.fetch;
+    const name = "kimi-k3-1-pro";
+    globalThis.fetch = (async (_url: string, init?: RequestInit) => init?.method
+      ? new Response(body, { status: 409 })
+      : Response.json({ excludedProviders: [], meteredComboIds: ["opus"] })) as typeof fetch;
+    try {
+      let reported = 0;
+      await mount(<LanguageProvider><WorkspaceSuggestions sendWrite={sendToTest} guardWrite={sendAlways}
+        active apiBase="/test" combos={[combo("opus", [["kimi", name]], { allowMeteredTargets: true })]} providers={PROVIDERS}
+        models={models([["kimi", name], ["google-vertex", name]])}
+        quotaReports={null} quotaNow={0} lockedComboId={null} onRefresh={() => {}} onUnknownOutcome={() => { reported += 1; }}
+      /></LanguageProvider>);
+      await act(async () => { button(card("opus"), "Add to combo").click(); });
+      expect(host.querySelector(".rb-row-message")?.textContent).toContain(alert);
+      await act(async () => { host.querySelector<HTMLButtonElement>(".rb-suggest-exclude-toggle")!.click(); });
+      await act(async () => { host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(); });
+      expect(reported).toBe(unknown);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   test("failed exclusions hide actions until a successful retry", async () => {
     const originalFetch = globalThis.fetch;
     const pending: Array<(response: Response) => void> = [];

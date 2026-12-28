@@ -13,6 +13,7 @@ import type { OcxComboConfig, OcxConfig } from "../../types";
 import { normalizeDecisionModelSelector, decisionModelRouteError } from "./decision-model-validation";
 import type { ManagementContext } from "./context";
 import { jsonResponse } from "../auth-cors";
+import { adoptStoredRows } from "./combo-takeover";
 import { comboWriteExpired, comboWriteExpiredResponse } from "./combo-write-fence";
 import { readConfigFileSnapshot } from "../../config/diagnostics";
 import { mutatePersistedConfig } from "../../config";
@@ -28,15 +29,18 @@ const MAX_NAME_LENGTH = 256;
 
 type ConfigSnapshot = ReturnType<typeof readConfigFileSnapshot>;
 
-function comboGraphValid(config: OcxConfig): boolean {
-  return Object.entries(config.combos ?? {}).every(([id, combo]) => !comboConfigIssues(id, combo, config.providers, {
-    requireEnabledTarget: true,
-    requireUsableDecisionService: true,
+/**
+ * Whether the live config can take over the saved combo, by the rules of config loading. The save itself was checked more
+ * strictly. The other combos are not part of it, and the file with them has been read without an issue.
+ */
+function comboLoadable(config: OcxConfig, id: string): boolean {
+  const combo = Object.hasOwn(config.combos ?? {}, id) ? config.combos![id] : undefined;
+  return !combo || comboConfigIssues(id, combo, config.providers, {
     combos: config.combos,
     codexAccountNamespaces: config.codexAccountNamespaces,
     excludeComboId: id,
     normalizeDecisionModel: model => normalizeDecisionModelSelector(config, model),
-  }).length);
+  }).length === 0;
 }
 
 function adoptCommittedSuggestionConfig(
@@ -47,12 +51,13 @@ function adoptCommittedSuggestionConfig(
   if (snapshot.diagnostics.source !== "file") return false;
   if (ownership.comboId) {
     const persistedCombos = snapshot.diagnostics.config.combos ?? {};
-    if (!comboGraphValid(snapshot.diagnostics.config)) return false;
     const projected = structuredClone(config);
     projected.combos = { ...(projected.combos ?? {}), ...(Object.hasOwn(persistedCombos, ownership.comboId)
       ? { [ownership.comboId]: persistedCombos[ownership.comboId]! }
       : {}) };
-    if (!comboGraphValid(projected)) return false;
+    if (!comboLoadable(projected, ownership.comboId)
+      || !adoptStoredRows(config, snapshot.diagnostics.config, [ownership.comboId])) return false;
+    // An unchanged row also moves the baseline, so a later edit of the file is not taken for an older state.
     adoptPersistedCombos(config, persistedCombos, [ownership.comboId]);
   }
   if (ownership.exclusion) {
@@ -276,7 +281,8 @@ async function saveSuggestion(ctx: ManagementContext): Promise<Response> {
     for (const target of targets) {
       if (nextTargets.some(({ provider, model }) => provider.trim() === target.provider && model.trim() === target.model)) continue;
       const provider = providerFor(persisted, target.provider);
-      if (!provider || provider.disabled || provider.adapter === "jev-decision") {
+      // A provider that only the file has is loaded with the next config save or start.
+      if (!provider || !providerFor(config, target.provider) || provider.disabled || provider.adapter === "jev-decision") {
         return rejected("suggestion_provider_unavailable");
       }
       if (persisted.comboSuggestionExcludedProviders?.includes(target.provider)) return rejected("suggestion_provider_excluded");
@@ -303,8 +309,10 @@ async function saveSuggestion(ctx: ManagementContext): Promise<Response> {
     if (codexAccountNamespaceForModel(persisted.codexAccountNamespaces, comboPublicModelId(id, combo))) {
       return rejected("suggestion_combo_changed");
     }
+    // A decision model that this save does not break is not a reason to refuse it.
     if (Object.entries(combos).some(([comboId, row]) => row.decisionModel
-      && decisionModelRouteError(prospective, comboId, row.decisionModel))) return rejected("invalid_request", 400);
+      && decisionModelRouteError(prospective, comboId, row.decisionModel)
+      && (comboId === id || !decisionModelRouteError(persisted, comboId, row.decisionModel)))) return rejected("invalid_request", 400);
 
     persisted.combos = combos;
     return { changed: nextTargets.length !== (previous?.targets.length ?? 0), value: { combos } };

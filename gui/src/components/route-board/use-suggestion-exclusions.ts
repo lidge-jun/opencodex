@@ -4,6 +4,7 @@
  * the operator across browsers.
  */
 import { useEffect, useRef, useState } from "react";
+import { isUnreadableConflict } from "../../combo-save-reconcile";
 import type { ComboItem } from "../../combo-workspace-data";
 import type { ComboWriteGuard, ComboWriteSender } from "../../combo-write-marker";
 
@@ -69,7 +70,7 @@ export function useSuggestionExclusions(
       const responseStatus = response.status;
       if (!response.ok) {
         const payload = await response.json().catch(() => null) as unknown;
-        const knownClientError = responseStatus >= 400 && responseStatus < 500
+        const knownClientError = responseStatus >= 400 && responseStatus < 500 && !isUnreadableConflict(responseStatus, payload)
           && !(payload && typeof payload === "object" && (payload as Record<string, unknown>).published === true);
         if (!knownClientError) onUnknownOutcome?.();
         return false;

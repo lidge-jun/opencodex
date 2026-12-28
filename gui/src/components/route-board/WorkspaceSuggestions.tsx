@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { validateComboDraft, type ComboItem } from "../../combo-workspace-data";
+import { isUnreadableConflict } from "../../combo-save-reconcile";
 import type { ComboWriteGuard, ComboWriteSender } from "../../combo-write-marker";
 import { useT } from "../../i18n/shared";
 import { freshQuotaReportsFromResponse } from "../../provider-workspace/report";
@@ -59,7 +60,7 @@ function ActiveWorkspaceSuggestions(props: Props) {
         const publishedUnknown = payload && typeof payload === "object" && !Array.isArray(payload)
           && (payload as Record<string, unknown>).published === true
           && (payload as Record<string, unknown>).code === "config_save_state_unknown";
-        if (publishedUnknown) {
+        if (publishedUnknown || isUnreadableConflict(responseStatus, payload)) {
           props.onUnknownOutcome?.();
           return failure;
         }

@@ -1,5 +1,5 @@
 import { isConfigWriteRefusal } from "../../config/write-refusal";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { CatalogModel } from "../../codex/catalog";
 import type { CatalogDisposition } from "../../codex/convergence-types";
@@ -34,7 +34,6 @@ import { clearProviderQuotaCache, fetchProviderQuotaReports } from "../../provid
 import { isCanonicalOpenAiForwardProvider } from "../../providers/openai-tiers";
 import {
   CODEX_ACCOUNT_NAMESPACE_COMBO_ALIAS_COLLISION_ERROR,
-  codexAccountNamespaceAccountId,
   codexAccountNamespaceForModel,
 } from "../../codex/account-namespace-match";
 import { clearThreadAccountMap } from "../../codex/routing";
@@ -61,7 +60,7 @@ import { commitProviderPatch } from "./provider-patch-transaction";
 import { ConfigWritePublishedError } from "../../config/persist-unlocked";
 import { readConfigFileSnapshot } from "../../config/diagnostics";
 import { withConfigMutationLockSync } from "../../config/mutation-lock";
-import { adoptPersistedCombos, adoptPersistedConfigField, adoptPublishedConfigSnapshot, projectPublishedConfigForManagement } from "../../config/live-reconcile";
+import { adoptPersistedCombos, adoptPublishedConfigSnapshot } from "../../config/live-reconcile";
 import {
   customRowInputModalities,
   isVisionSidecarConsumer,
@@ -79,6 +78,7 @@ import { applySystemEnvToggle } from "../system-env";
 import { isPlainRecord, parseDebugLogQuery, tokPerSecondResult, unavailableCostReason, costResult, requestLogDto, stripRegistryOnlyStaticHeaders, fetchAllModels } from "./shared";
 import type { MetricUnavailableReason, TokPerSecondResult, CostEstimateReason, CostResult, MetricSource } from "./shared";
 import type { ManagementContext } from "./context";
+import { adoptStoredCombos, adoptStoredRows, adoptStoredWorkspace, comboRevision, usableHere, usedAsStored } from "./combo-takeover";
 import { comboWriteExpired, comboWriteExpiredResponse, comboWriteFence, replaceComboWriteFence } from "./combo-write-fence";
 import { readManagementJsonBody, rethrowManagementBodyTooLarge } from "./body";
 import { shadowCallTargetError } from "./shadow-call-validation";
@@ -154,12 +154,6 @@ function sparseComboConfig<T extends {
 interface VisionSidecarTarget {
   provider: string;
   model: string;
-}
-
-function comboRevision(combo: OcxComboConfig): string {
-  const canonical = (value: unknown): unknown => Array.isArray(value) ? value.map(canonical)
-    : isPlainRecord(value) ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
-  return createHash("sha256").update(JSON.stringify(canonical(combo))).digest("hex");
 }
 
 /** `stored` carries the persisted combos when the durable check refused the save. */
@@ -337,52 +331,6 @@ async function publishedDeleteResponse(
 }
 
 /**
- * Nothing reloads the live config when another process edits the file, so the
- * dashboard's refresh after a durable conflict would read the same stale combo and
- * every retry would conflict again. Adopt the stored source and destination combos;
- * the next rebasing save would have adopted these unedited disk values anyway.
- * One disk edit can move a public model id (alias) between combos, so a live row that
- * would share an adopted row's public id is adopted too when its stored value differs;
- * otherwise two combos would advertise the same model and routing would pick the first.
- * Returns the ids whose live combo changed.
- */
-function adoptStoredCombos(config: OcxConfig, stored: Readonly<Record<string, OcxComboConfig>>, ids: readonly string[]): string[] {
-  const differs = (comboId: string): boolean => {
-    const durable = Object.hasOwn(stored, comboId) ? stored[comboId] : undefined;
-    const live = config.combos?.[comboId];
-    if (durable === undefined) return live !== undefined;
-    return live === undefined || comboRevision(live) !== comboRevision(durable);
-  };
-  const publicId = (comboId: string, combo: OcxComboConfig): string =>
-    (typeof combo.alias === "string" ? combo.alias.trim() : "") || `combo/${comboId}`;
-  const adopt = new Set([...new Set(ids)].filter(differs));
-  for (let grew = adopt.size > 0; grew;) {
-    grew = false;
-    const prospective: Record<string, OcxComboConfig> = { ...config.combos };
-    for (const comboId of adopt) {
-      if (Object.hasOwn(stored, comboId)) prospective[comboId] = stored[comboId]!;
-      else delete prospective[comboId];
-    }
-    const owners = new Map<string, string[]>();
-    for (const [comboId, combo] of Object.entries(prospective)) {
-      const key = publicId(comboId, combo);
-      owners.set(key, [...(owners.get(key) ?? []), comboId]);
-    }
-    for (const sharing of owners.values()) {
-      if (sharing.length < 2 || !sharing.some(comboId => adopt.has(comboId))) continue;
-      for (const comboId of sharing) {
-        if (adopt.has(comboId) || !differs(comboId)) continue;
-        adopt.add(comboId);
-        grew = true;
-      }
-    }
-  }
-  const changed = [...adopt];
-  if (changed.length > 0) adoptPersistedCombos(config, stored, changed);
-  return changed;
-}
-
-/**
  * Request-only PUT field: combo members to declare text-only so the Vision Sidecar
  * covers them when the combo accepts images. Every entry must be an exact target of
  * the submitted combo, and the whole field is validated before any config mutation.
@@ -414,63 +362,6 @@ function parseVisionSidecarTargets(
   return { targets };
 }
 
-function firstComboDependencyIssue(config: Pick<OcxConfig, "providers" | "combos" | "codexAccountNamespaces">) {
-  return Object.entries(config.combos ?? {}).flatMap(([id, combo]) =>
-    comboConfigIssues(id, combo, config.providers, {
-      combos: config.combos,
-      codexAccountNamespaces: config.codexAccountNamespaces,
-    }),
-  )[0];
-}
-
-function comboNamespaceBindingMismatch(
-  combos: OcxConfig["combos"],
-  expectedNamespaces: OcxConfig["codexAccountNamespaces"],
-  actualNamespaces: OcxConfig["codexAccountNamespaces"],
-): boolean {
-  for (const combo of Object.values(combos ?? {})) {
-    for (const target of combo.targets) {
-      const expectedAccount = codexAccountNamespaceAccountId(expectedNamespaces, target.provider);
-      if (expectedAccount !== codexAccountNamespaceAccountId(actualNamespaces, target.provider)) return true;
-    }
-    if (typeof combo.decisionModel === "string") {
-      const expectedNamespace = codexAccountNamespaceForModel(expectedNamespaces, combo.decisionModel);
-      const actualNamespace = codexAccountNamespaceForModel(actualNamespaces, combo.decisionModel);
-      if (expectedNamespace !== actualNamespace) return true;
-      if (expectedNamespace !== undefined
-        && codexAccountNamespaceAccountId(expectedNamespaces, expectedNamespace)
-          !== codexAccountNamespaceAccountId(actualNamespaces, expectedNamespace)) return true;
-    }
-  }
-  return false;
-}
-
-function comboPhysicalBindingMismatch(
-  combos: OcxConfig["combos"],
-  expected: Pick<OcxConfig, "providers" | "codexAccountNamespaces">,
-  actual: Pick<OcxConfig, "providers" | "codexAccountNamespaces">,
-): boolean {
-  const compareSelector = (selector: string): boolean => {
-    const slash = selector.indexOf("/");
-    if (slash <= 0 || selector.slice(0, slash) === "combo") return false;
-    const provider = selector.slice(0, slash);
-    const expectedResolved = resolveComboTargetProvider(expected, { provider });
-    const actualResolved = resolveComboTargetProvider(actual, { provider });
-    return expectedResolved.providerName !== actualResolved.providerName
-      || expectedResolved.codexAccountId !== actualResolved.codexAccountId;
-  };
-  for (const combo of Object.values(combos ?? {})) {
-    for (const target of combo.targets) {
-      const expectedResolved = resolveComboTargetProvider(expected, target);
-      const actualResolved = resolveComboTargetProvider(actual, target);
-      if (expectedResolved.providerName !== actualResolved.providerName
-        || expectedResolved.codexAccountId !== actualResolved.codexAccountId) return true;
-    }
-    if (typeof combo.decisionModel === "string" && compareSelector(combo.decisionModel)) return true;
-  }
-  return false;
-}
-
 /** Call this under the config lock. The live row and the row in the file both have to be the one the user saw. */
 function assertStoredRevision(config: OcxConfig, id: string, revision: string): void {
   const persisted = readConfigFileSnapshot({ passive: true }).diagnostics;
@@ -487,7 +378,12 @@ async function revisionConflictResponse(
   conflict: ComboRevisionConflict,
   ids: readonly string[],
 ): Promise<Response> {
-  const adopted = conflict.stored ? adoptStoredCombos(config, conflict.stored, ids) : [];
+  let adopted: string[] = [];
+  const { source, config: persisted } = readConfigFileSnapshot({ passive: true }).diagnostics;
+  if (conflict.stored && source === "file") {
+    try { adopted = adoptStoredRows(config, persisted, ids) ?? []; }
+    catch { /* the refusal stands, and the page reads the combos again */ }
+  }
   if (adopted.length > 0) {
     // Same follow-up as a save: runtime state and the catalog track the adopted rows.
     const { clearComboSelectionState, clearComboTargetCooldowns } = await import("../../combos");
@@ -516,43 +412,22 @@ export async function handleComboRoutes(ctx: ManagementContext): Promise<Respons
     const authoritative = url.searchParams.get("authoritative") === "disk";
     // Before the file is read: an earlier write is either in the file already or refused from now on.
     if (authoritative && url.searchParams.get("fence") === "replace") replaceComboWriteFence();
-    const authoritativeSnapshot = authoritative ? readConfigFileSnapshot().diagnostics : undefined;
-    const responseConfig = authoritative
-      ? authoritativeSnapshot?.source === "file" ? authoritativeSnapshot.config : undefined
-      : config;
-    if (!responseConfig) return jsonResponse({ error: "authoritative config unavailable" }, 503);
+    let notAdopted: string[] = [];
     if (authoritative) {
-      const dependencyIssue = firstComboDependencyIssue(responseConfig);
-      if (dependencyIssue) {
-        return jsonResponse({ error: "authoritative combo dependencies unavailable" }, 503);
-      }
-      const projected = projectPublishedConfigForManagement(config, responseConfig);
-      // Every write changes the live config and the file in one synchronous turn. A combo that only the live
-      // config still has was left behind by a failed recovery, so the file decides.
-      const storedCombos = responseConfig.combos ?? {};
-      const liveOnly = Object.keys(projected.combos ?? {}).filter(id => !Object.hasOwn(storedCombos, id));
-      adoptPersistedCombos(projected, storedCombos, liveOnly);
-      const liveDependencyIssue = firstComboDependencyIssue(projected);
-      if (liveDependencyIssue || comboNamespaceBindingMismatch(
-        responseConfig.combos,
-        responseConfig.codexAccountNamespaces,
-        projected.codexAccountNamespaces,
-      ) || comboPhysicalBindingMismatch(
-        responseConfig.combos,
-        responseConfig,
-        projected,
-      )) {
-        return jsonResponse({ error: "authoritative combo dependencies unavailable" }, 503);
-      }
+      const { source, config: persistedConfig } = readConfigFileSnapshot().diagnostics;
+      if (source !== "file") return jsonResponse({ error: "authoritative config unavailable" }, 503);
       try {
-        clearConfigTopLevelDeletionIntent(config, ["combos"]);
-        adoptPublishedConfigSnapshot(config, responseConfig);
-        adoptPersistedCombos(config, storedCombos, [...Object.keys(storedCombos), ...liveOnly]);
-        if (responseConfig.combos === undefined) adoptPersistedConfigField(config, "combos", undefined);
-        clearConfigTopLevelDeletionIntent(config, ["combos"]);
-        if (liveOnly.length > 0) {
+        // Without a takeover the live config stays as it is. Earlier writes are settled all the same, and the combo at
+        // fault stays open to a repair.
+        const adopted = adoptStoredWorkspace(config, persistedConfig);
+        const changed = adopted ?? [];
+        if (!adopted) {
+          notAdopted = Object.keys({ ...persistedConfig.combos, ...config.combos })
+            .filter(id => !usedAsStored(config, persistedConfig, id) || !usableHere(config, persistedConfig, id)).sort();
+        }
+        if (changed.length > 0) {
           const { clearComboSelectionState, clearComboTargetCooldowns } = await import("../../combos");
-          for (const id of liveOnly) {
+          for (const id of changed) {
             clearComboSelectionState(id);
             clearComboTargetCooldowns(id);
           }
@@ -592,21 +467,22 @@ export async function handleComboRoutes(ctx: ManagementContext): Promise<Respons
     }
     const { comboPublicModelId, getCombo, listComboIds } = await import("../../combos");
     const { configuredComboProviderBilling } = await import("../../combos/billing");
-    // After adoption the live combos are the persisted ones.
-    const outputConfig = authoritative ? config : responseConfig;
+    // The combos in use. After a verified read they are the persisted ones, or "notAdopted" names the difference.
     return jsonResponse({
       writeFence: comboWriteFence(),
-      combos: listComboIds(outputConfig).map(id => {
-        const combo = getCombo(outputConfig, id)!;
+      // Combos that differ between the file and the proxy. Their rows here, or the lack of one, prove nothing about the file.
+      ...(notAdopted.length > 0 ? { notAdopted } : {}),
+      combos: listComboIds(config).map(id => {
+        const combo = getCombo(config, id)!;
         return {
           id,
           model: comboPublicModelId(id, combo),
           ...sparseComboConfig(combo),
-          revision: comboRevision(outputConfig.combos![id]!),
+          revision: comboRevision(config.combos![id]!),
         };
       }),
       // The dashboard labels targets with the billing class the quota-only dispatcher applies.
-      providerBilling: Object.fromEntries(Object.entries(outputConfig.providers)
+      providerBilling: Object.fromEntries(Object.entries(config.providers)
         .map(([name, provider]) => [name, configuredComboProviderBilling({ ...provider, name })])),
     });
   }

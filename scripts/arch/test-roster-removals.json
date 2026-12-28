@@ -5,6 +5,21 @@
       "reason": "the namespace bootstrap became a literal batch-safe wrapper so filtered runs execute the selected PH-12 case in the loopback namespace"
     },
     {
+      "name": "combo management API > authoritative GET rejects a combo whose disk account namespace binding differs from live",
+      "reason": "renamed: a combo that the proxy cannot route no longer blocks the verified read, and the live route it protected is still kept",
+      "replacedBy": "combo management API > authoritative GET keeps the live route of a combo whose disk account namespace binding differs"
+    },
+    {
+      "name": "combo management API > authoritative GET rejects a provider-alias swap that adoption would leave unroutable",
+      "reason": "renamed: a combo that the proxy cannot route no longer blocks the verified read, and the live route it protected is still kept",
+      "replacedBy": "combo management API > authoritative GET keeps the live provider of a combo when a provider-alias swap would leave it unroutable"
+    },
+    {
+      "name": "combo management API > authoritative GET rejects combos whose disk snapshot lost a target or decision provider",
+      "reason": "renamed: a combo that the proxy cannot route no longer blocks the verified read, and the live route it protected is still kept",
+      "replacedBy": "combo management API > authoritative GET keeps a routable live combo whose disk row names a provider that is not loaded"
+    },
+    {
       "name": "runs PH-12 live cases in a loopback-only namespace",
       "reason": "the namespace bootstrap became a normal dynamic wrapper test so filtered runs execute the selected PH-12 case in the loopback namespace"
     },

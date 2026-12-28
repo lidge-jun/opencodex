@@ -1,10 +1,10 @@
 /** A config write that reached the file but not its bookkeeping answers the same way on every management route. */
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { armClaudeCodeBaseline, getConfigPath, getDefaultConfig, loadConfig, saveConfig } from "../../src/config";
+import { armClaudeCodeBaseline, getConfigPath, getDefaultConfig, loadConfig, saveConfig, saveConfigPreservingClaudeCode } from "../../src/config";
 import * as derivedRegistries from "../../src/config/derived-registries";
 import { getCodexAccountCredential } from "../../src/codex/account-store";
 import { persistNewCodexAccount } from "../../src/codex/auth-api/login-flow";
@@ -127,4 +127,56 @@ test("a new pool account survives a failed commit of the config lock", () => {
   }
   expect([loadConfig(), live].map(config => config.codexAccounts?.map(item => item.id))).toEqual([["pool-b"], ["pool-b"]]);
   expect(getCodexAccountCredential("pool-b")?.refreshToken).toBe("fixture-refresh");
+});
+
+test.each([1, 2])("an unrelated save after a published pool login keeps an account that another process added (%i failures)", failures => {
+  saveConfig(getDefaultConfig());
+  const live = loadConfig();
+  armClaudeCodeBaseline(live);
+  const credential = { accessToken: "fixture-access", refreshToken: "fixture-refresh", expiresAt: Date.now() + 3_600_000, chatgptAccountId: "acct-a" };
+  const fault = spyOn(derivedRegistries, "refreshConfigDerivedRegistries");
+  // The second failure is the one of the recovery itself.
+  for (let index = 0; index < failures; index += 1) fault.mockImplementationOnce(() => { throw new Error("fixture cause"); });
+  try {
+    expect(persistNewCodexAccount(live, live, { id: "pool-a", email: "a@example.com", isMain: false }, { credential, validatedAt: Date.now() }).status).toBe("committed");
+  } finally {
+    fault.mockRestore();
+  }
+  const disk = JSON.parse(readFileSync(getConfigPath(), "utf8")) as OcxConfig;
+  disk.codexAccounts!.push({ id: "pool-b", email: "b@example.com", isMain: false });
+  writeFileSync(getConfigPath(), JSON.stringify(disk));
+  live.replayRefusalRetryable = true;
+  saveConfigPreservingClaudeCode(live);
+  expect([loadConfig(), live].map(config => config.codexAccounts?.map(item => item.id))).toEqual([["pool-a", "pool-b"], ["pool-a", "pool-b"]]);
+  expect(loadConfig().replayRefusalRetryable).toBe(true);
+  expect(getCodexAccountCredential("pool-a")?.refreshToken).toBe("fixture-refresh");
+});
+
+test.each([
+  ["/api/codex-auth/accounts/use-remaining", { id: "pool-a", useRemainingQuota: true }, "codexUseRemainingQuotaAccountIds", ["pool-a"]],
+  ["/api/codex-auth/auto-switch", { id: "pool-a", threshold: 37 }, "codexAccountAutoSwitchThresholds", { "pool-a": 37 }],
+  ["/api/codex-auth/preserve-signed-in", { enabled: true }, "codexPreserveSignedInAccount", true],
+  ["/api/effort-caps", { effortCap: "low" }, "effortCap", "low"],
+] as const)("PUT %s keeps the published value when the commit of the config lock fails", async (path, body, key, value) => {
+  const config = getDefaultConfig();
+  config.codexAccounts = [{ id: "pool-a", email: "a@example.com", isMain: false }];
+  saveConfig(config);
+  const live = loadConfig();
+  armClaudeCodeBaseline(live);
+  const url = new URL("http://localhost" + path);
+  const fault = failCommitAfterPublication();
+  try {
+    const response = await handleManagementAPI(new Request(url, {
+      method: "PUT", headers: { host: "localhost", "content-type": "application/json" }, body: JSON.stringify(body),
+    }), url, live, {}, "gui-session");
+    expect(fault.failed()).toBe(true);
+    expect([response?.status, await response!.json()]).toMatchObject([500, { published: true }]);
+  } finally {
+    fault.restore();
+  }
+  expect(live[key]).toEqual(value);
+  // A restored old value would look like an edit and go into the file with the next save.
+  live.replayRefusalRetryable = true;
+  saveConfigPreservingClaudeCode(live);
+  expect(loadConfig()[key]).toEqual(value);
 });

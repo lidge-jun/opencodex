@@ -11,6 +11,11 @@ export function isPublishedComboSaveResponse(value: unknown): boolean {
   return record(value)?.published === true;
 }
 
+/** A refusal names its reason. A 409 without a readable answer may as well stand for a write that took effect. */
+export function isUnreadableConflict(status: number, value: unknown): boolean {
+  return status === 409 && record(value) === null;
+}
+
 /** The proxy refused the write, because the combos were verified after it was sent. */
 export function isExpiredComboWrite(value: unknown): boolean {
   return record(value)?.code === "combo_write_expired";

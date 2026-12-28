@@ -4,7 +4,7 @@ import { act } from "react";
 import type { Root } from "react-dom/client";
 import { clearClientResourceStoresForTests, invalidateClientResource } from "../src/client-resource";
 import { LanguageProvider } from "../src/i18n/provider";
-import { comboWritesBlocked, comboWritesUnresolved, markComboWritesUnresolved, resolveComboWrites, withComboWrite } from "../src/combo-write-marker";
+import { comboWritesBlocked, comboWritesUnresolved, markComboWritesUnresolved, resolveComboWrites, watchComboWrites, withComboWrite } from "../src/combo-write-marker";
 import Combos from "../src/pages/Combos";
 
 const BASE = "http://combo-save-durability";
@@ -824,4 +824,193 @@ test("a save with a known outcome leaves nothing behind", async () => {
   expect(puts).toBe(2);
   expect(shared.getItem(LATCH_KEY)).toBeNull();
   expect(blocked()).toBe(false);
+});
+
+/** The Web Locks of one browser. Its tabs share them, and unlike storage they never lag behind. */
+class SharedLocks {
+  private held = false;
+  private readonly waiting: (() => void)[] = [];
+  async request(_name: string, options: { ifAvailable?: boolean }, run: (lock: object | null) => unknown) {
+    if (this.held && options.ifAvailable) return run(null);
+    if (this.held) await new Promise<void>(resolve => { this.waiting.push(resolve); });
+    this.held = true;
+    try { return await run({}); }
+    finally {
+      // The browser hears of the release a little later than the page does.
+      await new Promise(resolve => setTimeout(resolve, 0));
+      this.held = false;
+      this.waiting.shift()?.();
+    }
+  }
+}
+
+/** Two tabs whose storage reaches the other one late, as between two browser processes. */
+function lateTabs(locks: SharedLocks) {
+  const open = () => {
+    openTab();
+    Object.defineProperty(window.navigator, "locks", { configurable: true, value: locks });
+    return window;
+  };
+  const writer = open();
+  const late = open();
+  // This tab does not see the marker of the other one yet.
+  let seen = new Map(shared.values);
+  Object.defineProperty(late, "localStorage", { configurable: true, value: {
+    getItem: (key: string) => seen.get(key) ?? null,
+    setItem: (key: string, value: string) => { shared.setItem(key, value); seen.set(key, value); },
+    removeItem: (key: string) => { shared.removeItem(key); seen.delete(key); },
+  } });
+  const use = (tab: typeof writer) => Object.defineProperty(globalThis, "window", { configurable: true, value: tab });
+  return { writer, late, use, arrive: () => { seen = new Map(shared.values); } };
+}
+
+test("two tabs that both see no marker cannot write at once, and the unknown outcome stays recorded", async () => {
+  const { writer, late, use, arrive } = lateTabs(new SharedLocks());
+  const answer = held();
+  use(writer);
+  const first = withComboWrite(LATCH_KEY, async () => { await answer.response; markComboWritesUnresolved(LATCH_KEY); }, () => {});
+  await flush();
+  const marker = shared.getItem(LATCH_KEY);
+  use(late);
+  let sent = 0;
+  let refused = 0;
+  const second = await withComboWrite(LATCH_KEY, async () => { sent += 1; }, () => { refused += 1; });
+  expect([second, sent, refused, shared.getItem(LATCH_KEY)]).toEqual([null, 0, 1, marker]);
+  use(writer);
+  answer.release(savedReply());
+  await first;
+  expect(shared.getItem(LATCH_KEY)?.slice(0, 2)).toBe("1:");
+  use(late);
+  arrive();
+  await flush();
+  expect(comboWritesBlocked(LATCH_KEY)).toBe(true);
+  expect(comboWritesUnresolved(LATCH_KEY)).toBe(true);
+});
+
+test("a tab that was refused beside another tab's write goes on once that write has a known outcome", async () => {
+  const { writer, late, use } = lateTabs(new SharedLocks());
+  const answer = held();
+  use(writer);
+  const first = withComboWrite(LATCH_KEY, () => answer.response, () => {});
+  await flush();
+  use(late);
+  let released = 0;
+  const stop = watchComboWrites(LATCH_KEY, () => {}, () => { released += 1; });
+  expect(await withComboWrite(LATCH_KEY, async () => {}, () => {})).toBeNull();
+  expect(comboWritesBlocked(LATCH_KEY)).toBe(true);
+  use(writer);
+  answer.release(savedReply());
+  await first;
+  use(late);
+  await flush();
+  expect([released, comboWritesBlocked(LATCH_KEY)]).toEqual([1, false]);
+  expect(await withComboWrite(LATCH_KEY, async () => "sent", () => {})).toEqual({ value: "sent" });
+  stop();
+});
+
+test("the writes of one page share the lock, and one that cannot be requested does not stop them", async () => {
+  const locks = new SharedLocks();
+  Object.defineProperty(window.navigator, "locks", { configurable: true, value: locks });
+  const answers = [held(), held()];
+  let sent = 0;
+  const writes = answers.map(answer => withComboWrite(LATCH_KEY, () => { sent += 1; return answer.response; }, () => {}));
+  await flush();
+  expect(sent).toBe(2);
+  for (const answer of answers) answer.release(savedReply());
+  await Promise.all(writes);
+  // The next one follows at once, before the browser has taken the lock back.
+  expect(await withComboWrite(LATCH_KEY, async () => "next", () => {})).toEqual({ value: "next" });
+  Object.defineProperty(window.navigator, "locks", { configurable: true, value: { request: () => Promise.reject(new Error("SecurityError")) } });
+  expect(await withComboWrite(LATCH_KEY, async () => "sent", () => {})).toEqual({ value: "sent" });
+  expect(shared.getItem(LATCH_KEY)).toBeNull();
+});
+
+const bannerText = () => unresolvedNotice()?.closest(".combos-workspace-shell-banner")?.textContent ?? "";
+
+for (const body of ["not json", "null"]) {
+  test("a save refused with an unreadable 409 (" + body + ") stays unresolved until it is verified", async () => {
+    await openPage();
+    await toggleSignals();
+    put = () => new Response(body, { status: 409 });
+    const before = requests.length;
+    await click(saveButton());
+    expect(requests.slice(before)).toContain("GET ?authoritative=disk&fence=replace");
+    expect([blocked(), shared.getItem(LATCH_KEY)?.slice(0, 2)]).toEqual([true, "1:"]);
+    // The banner names its own button. Loading the page again would drop the draft.
+    expect(bannerText()).toContain("Select Retry");
+    expect(host.textContent).not.toMatch(/refresh|reload the page/i);
+    authoritative = ordinary = () => rows({ signals: true });
+    await click(unresolvedNotice()!);
+    expect([blocked(), signalsOn()]).toEqual([false, true]);
+  });
+
+  test("a removal refused with an unreadable 409 (" + body + ") is settled by a reload that ends it", async () => {
+    await openPage();
+    await click(removeButtons()[0]!);
+    remove = () => new Response(body, { status: 409 });
+    const before = requests.length;
+    await click(removeButtons().at(-1)!);
+    expect(requests.slice(before)).toContain("GET ?authoritative=disk&fence=replace");
+    expect([blocked(), shared.getItem(LATCH_KEY)?.slice(0, 2)]).toEqual([true, "1:"]);
+  });
+}
+
+test("a removal refused with a readable 409 is known to have failed", async () => {
+  await openPage();
+  await click(removeButtons()[0]!);
+  remove = () => Response.json({ error: "combo revision conflict", code: "combo_revision_conflict" }, { status: 409 });
+  await click(removeButtons().at(-1)!);
+  expect(requests.some(request => request.includes("fence=replace"))).toBe(false);
+  expect([blocked(), shared.getItem(LATCH_KEY)]).toEqual([false, null]);
+});
+
+test("a confirmed removal does not say that the combo is active", async () => {
+  await openPage();
+  await click(removeButtons()[0]!);
+  remove = () => {
+    ordinary = authoritative = () => Response.json({ combos: [] });
+    return Promise.reject(new TypeError("connection lost"));
+  };
+  await click(removeButtons().at(-1)!);
+  expect(host.textContent).toContain("combo/quota is removed");
+  expect(host.textContent).not.toContain("is active");
+});
+
+test("a removal is not confirmed by a read that leaves the combo out although the file has it", async () => {
+  await openPage();
+  await click(removeButtons()[0]!);
+  remove = () => {
+    ordinary = authoritative = () => Response.json({ combos: [], notAdopted: ["quota"] });
+    return Promise.reject(new TypeError("connection lost"));
+  };
+  await click(removeButtons().at(-1)!);
+  expect(host.textContent).not.toContain("is removed");
+  expect([blocked(), shared.getItem(LATCH_KEY)?.slice(0, 2)]).toEqual([true, "1:"]);
+  // The user has verified it then and can go on.
+  await click(unresolvedNotice()!);
+  expect(blocked()).toBe(false);
+});
+
+test("a save is not confirmed by a read that says the proxy uses the combo differently from the file", async () => {
+  await openPage();
+  await toggleSignals();
+  put = () => {
+    ordinary = authoritative = () => Response.json({ combos: [combo(true)], notAdopted: ["quota"] });
+    return Promise.reject(new TypeError("connection lost"));
+  };
+  await click(saveButton());
+  expect(host.textContent).not.toContain("the combo is active");
+  expect(blocked()).toBe(true);
+});
+
+test("a first load that fails shows the translated message", async () => {
+  ordinary = unavailable;
+  host = document.createElement("div");
+  document.body.append(host);
+  const { createRoot } = await import("react-dom/client");
+  root = createRoot(host);
+  await act(async () => { root!.render(<LanguageProvider><Combos apiBase={BASE} /></LanguageProvider>); });
+  await flush();
+  expect(host.textContent).toContain("Could not load combos.");
+  expect(host.textContent).not.toContain("combo workspace load failed");
 });

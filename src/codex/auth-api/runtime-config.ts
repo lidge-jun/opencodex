@@ -1,4 +1,6 @@
 import { loadConfig, saveConfigPreservingClaudeCode } from "../../config";
+import { readConfigFileSnapshot } from "../../config/diagnostics";
+import { adoptPublishedConfigSnapshot } from "../../config/live-reconcile";
 import { ConfigWritePublishedError } from "../../config/persist-unlocked";
 import { codexPlanValue } from "../plan";
 import type { CodexAccount, OcxConfig } from "../../types";
@@ -38,6 +40,20 @@ export function saveRuntimeConfig(sourceConfig: OcxConfig, nextConfig: OcxConfig
     throw error;
   }
   adopt();
+}
+
+/**
+ * Take over what a published write left in the file. Without it the next save measures against the state from before
+ * that write, and removes whatever another process added since.
+ */
+export function adoptPublishedRuntimeConfig(sourceConfig: OcxConfig, nextConfig: OcxConfig): void {
+  try {
+    const { diagnostics } = readConfigFileSnapshot();
+    if (diagnostics.source !== "file") return;
+    for (const config of new Set([sourceConfig, nextConfig])) {
+      if (isRuntimeConfig(config)) adoptPublishedConfigSnapshot(config, diagnostics.config);
+    }
+  } catch { /* the live config already has the change */ }
 }
 
 export async function mapWithConcurrency<T, R>(

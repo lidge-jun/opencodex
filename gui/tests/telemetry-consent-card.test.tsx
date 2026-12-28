@@ -609,3 +609,32 @@ test("Continue shows a spinner while the decision is being saved", async () => {
   expect(host.querySelector(".telemetry-consent-card")).toBeNull();
 });
 
+test.each([true, false])("a published choice whose bookkeeping failed closes the dialog only when the status confirms it (%p)", async saved => {
+  setup();
+  await mountCard();
+  putReply = () => {
+    if (saved) statusResponse = { ...statusResponse, effective: true, reason: "accepted", decision: "accepted" };
+    return Response.json({ ok: false, published: true, bookkeepingError: { code: "config_bookkeeping_failed" } }, { status: 500 });
+  };
+  await act(async () => {
+    click(host.querySelector(".telemetry-consent-card .btn-primary")!);
+    await new Promise(r => setTimeout(r, 30));
+  });
+  expect(host.querySelector(".telemetry-consent-card") === null).toBe(saved);
+  expect(host.querySelector(".notice-err") === null).toBe(saved);
+});
+
+test("a published choice whose status cannot be read keeps the dialog open", async () => {
+  setup();
+  await mountCard();
+  putReply = () => {
+    failMethods.add("GET /api/telemetry");
+    return Response.json({ ok: false, published: true, bookkeepingError: { code: "config_bookkeeping_failed" } }, { status: 500 });
+  };
+  await act(async () => {
+    click(host.querySelector(".telemetry-consent-card .btn-primary")!);
+    await new Promise(r => setTimeout(r, 30));
+  });
+  expect(host.querySelector(".telemetry-consent-card")).not.toBeNull();
+  expect(host.querySelector(".notice-err")).not.toBeNull();
+});

@@ -484,8 +484,8 @@ Union admission shares the hosted Advisor eligibility check with child preparati
 
 When a combo write is published but its bookkeeping fails, PUT and DELETE recover the authoritative persisted
 row and answer HTTP 200 with `published: true`, `warning: "config_bookkeeping_failed"`, a sanitized
-`bookkeepingError` code and a retryable skipped `catalogRefresh`. If the requested combo cannot be confirmed
-from the persisted file, they answer HTTP 409 with `published: true` and `code: "config_save_state_unknown"`.
+`bookkeepingError` code and the `catalogRefresh` disposition that the catalog convergence returned,
+which is `committed`, `failed` or `skipped`. If the requested combo cannot be confirmed from the persisted file, they answer HTTP 409 with `published: true` and `code: "config_save_state_unknown"`.
 A refused write answers 409 with its reason and is undone, for DELETE too.
 
 The dashboard adopts the returned combo immediately and reloads live state after published or ambiguous
@@ -497,6 +497,18 @@ reads again if a load that started later is already shown. A save is judged by t
 `gui/src/combo-load-order.ts` keeps this order per window. A closed page publishes no rows, and a write that has settled
 drops the cached ones, so the next page reads them again. A read that the page starts itself ends after 30 seconds. It adopts the persisted combos and drops
 a combo that only the live config still has, because every write changes both in one synchronous turn.
+The reload takes over the file as a whole. If a combo could then not be routed, or would go to another provider,
+account or model than the file says, it changes nothing in the live config. It still answers, so earlier writes are settled and
+the user can repair or delete the combo. `notAdopted` then lists the combos that differ between the file and the proxy or
+that no request can use here, and the page does not confirm a write of them. A revision conflict takes over the rows
+concerned if they, and the combos they decide for, go to the same provider, account and model here as in the file. A row of a
+provider that is not loaded yet counts as such, because only then can it be edited, and its requests fail until then.
+A decision model of such a provider does not, because its requests would go to the default provider.
+Otherwise the conflict takes over the whole file under the condition above. If neither is possible, an edit of that
+combo keeps conflicting until the next successful config save or a restart. A saved suggestion follows the same rule and
+answers `config_save_state_unknown` if neither is possible. `src/server/management/combo-takeover.ts` holds the rule.
+A 409 counts as a refusal only when its body is readable. Any other one is an unclear outcome. A window holds a Web Lock
+while it writes, where the browser offers one, because the marker of one tab can reach another tab late.
 
 Several writes of one page share the marker, which stays open until the last of them has settled. The page gives
 a write up after 45 seconds and treats it as unresolved unless a read confirms it. A verified reload leaves the

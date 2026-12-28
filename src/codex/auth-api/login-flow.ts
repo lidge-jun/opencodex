@@ -27,7 +27,7 @@ import { codexAccountIdNamespaceCollisionError } from "../account-namespace-matc
 import { jsonResponse } from "./http";
 import { codexAuthLoginState, MAX_CODEX_LOGIN_STATE_ROWS, CODEX_LOGIN_TERMINAL_TTL_MS, CodexLoginStateBusyError, setCodexLoginState, pruneCodexLoginState, expireCodexAuthFlow } from "./login-state";
 import type { CodexLoginStateRow } from "./login-state";
-import { getRuntimeConfig, configuredPoolAccount, nonEmptyPlan, saveRuntimeConfig } from "./runtime-config";
+import { adoptPublishedRuntimeConfig, getRuntimeConfig, configuredPoolAccount, nonEmptyPlan, saveRuntimeConfig } from "./runtime-config";
 
 const CODEX_CREDENTIAL_PERSISTENCE_ERROR = "Account was saved, but credential setup did not complete. Reauthenticate or remove the account.";
 const CODEX_CREDENTIAL_PERSISTENCE_CODE = "codex_credential_persistence_failed";
@@ -113,6 +113,7 @@ function saveLoginConfig(sourceConfig: OcxConfig, runtimeConfig: OcxConfig): voi
     saveRuntimeConfig(sourceConfig, runtimeConfig);
   } catch (error) {
     if (!(error instanceof ConfigWritePublishedError)) throw error;
+    adoptPublishedRuntimeConfig(sourceConfig, runtimeConfig);
   }
 }
 

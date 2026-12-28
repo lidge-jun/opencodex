@@ -6,6 +6,10 @@
  * write is open and with "1:" once its outcome is unknown. Another tab, or this one after a reload, reads
  * both as unresolved. A write with a known outcome takes its marker away again. The state of this window
  * is kept in memory, so it outlives the page component and any failing store.
+ *
+ * Another tab may see a marker late. Where the browser has Web Locks, a window therefore also holds one while it
+ * writes, and a tab that cannot get it does not write. Without them, as on a page served over plain HTTP from another
+ * machine, the marker alone keeps the tabs apart.
  */
 import { createBoundedFetch } from "./bounded-fetch";
 
@@ -17,6 +21,13 @@ type WriteState = {
   open: number;
   /** The last marker this window stored. */
   marker: string | null;
+  /** The lock that the writes of this window share, and how many of them use it. Null inside: another tab has it. */
+  lock: Promise<(() => void) | null> | null;
+  users: number;
+  /** Settles once the browser has taken back the last lock of this window. A new request before that would fail. */
+  freed: Promise<unknown>;
+  /** Told when another tab gave the lock back. */
+  retries: Set<() => void>;
 };
 /** Runs one write and returns its value, or null when the write was not sent. The request takes the signal. */
 export type ComboWriteGuard = <T>(send: (signal: AbortSignal) => Promise<T>) => Promise<{ value: T } | null>;
@@ -37,7 +48,7 @@ const states = new WeakMap<Window, Map<string, WriteState>>();
 function stateFor(key: string): WriteState {
   const byKey = states.get(window) ?? new Map<string, WriteState>();
   states.set(window, byKey);
-  const state = byKey.get(key) ?? { unresolved: false, waiting: false, open: 0, marker: null };
+  const state = byKey.get(key) ?? { unresolved: false, waiting: false, open: 0, marker: null, lock: null, users: 0, freed: Promise.resolve(), retries: new Set() };
   byKey.set(key, state);
   return state;
 }
@@ -114,11 +125,60 @@ export function comboWritesBlocked(key: string): boolean {
   return stateFor(key).unresolved;
 }
 
+const webLocks = () => window.navigator.locks as LockManager | undefined;
+const lockName = (key: string) => key + ":write";
+
+/** Take part in the lock of this window. The result gives it back, or is null while another tab holds it. */
+async function joinLock(locks: LockManager, state: WriteState, key: string): Promise<(() => void) | null> {
+  state.lock ??= state.freed.then(() => new Promise(resolve => {
+    state.freed = locks.request(lockName(key), { ifAvailable: true }, lock => {
+      if (!lock) return resolve(null);
+      return new Promise<void>(release => { resolve(release); });
+    }).catch(() => resolve(() => {})); // Without the lock the marker still decides.
+  }));
+  state.users += 1;
+  const release = await state.lock;
+  const leave = () => {
+    state.users -= 1;
+    if (state.users > 0) return;
+    state.lock = null;
+    release?.();
+  };
+  if (release) return leave;
+  leave();
+  return null;
+}
+
+/** Its marker may have come and gone unseen here, so the end of the lock is what tells this tab to look again. */
+function retryAfterOther(locks: LockManager, state: WriteState, key: string): void {
+  waitForOther(state);
+  locks.request(lockName(key), { mode: "shared" }, () => {})
+    .then(() => { for (const retry of state.retries) retry(); })
+    .catch(() => { /* the user can still verify */ });
+}
+
 /** Run one combo write. It is not sent while an earlier one is unresolved or when it cannot be recorded. */
 export async function withComboWrite<T>(
   key: string, send: (signal: AbortSignal) => Promise<T>, onRefused: () => void,
 ): Promise<{ value: T } | null> {
   const state = stateFor(key);
+  const locks = webLocks();
+  const leave = locks ? await joinLock(locks, state, key) : () => {};
+  if (!leave) {
+    retryAfterOther(locks!, state, key);
+    onRefused();
+    return null;
+  }
+  try {
+    return await sendRecorded(state, key, send, onRefused);
+  } finally {
+    leave();
+  }
+}
+
+async function sendRecorded<T>(
+  state: WriteState, key: string, send: (signal: AbortSignal) => Promise<T>, onRefused: () => void,
+): Promise<{ value: T } | null> {
   const free = !foundUnresolved(state, key);
   if (free && !mark(state, key, "2")) block(state);
   if (state.unresolved) {
@@ -204,6 +264,7 @@ export function watchComboWrites(key: string, onUnresolved: () => void, onReleas
     if (event.data?.key === key && event.data.latched === true) report();
   };
   window.addEventListener("storage", onStorage);
+  state.retries.add(release);
   let channel: BroadcastChannel | undefined;
   try {
     channel = new BroadcastChannel(CHANNEL);
@@ -212,6 +273,7 @@ export function watchComboWrites(key: string, onUnresolved: () => void, onReleas
   // The other write may have ended before this subscription.
   release();
   return () => {
+    state.retries.delete(release);
     window.removeEventListener("storage", onStorage);
     channel?.removeEventListener("message", onMessage);
     channel?.close();
