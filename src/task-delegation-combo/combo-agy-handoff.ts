@@ -340,7 +340,8 @@ function getCurrentUserText(body: unknown): string {
     const rec = asRecord(raw.input[i]);
     if (rec?.role === "assistant") return "";
     if (rec?.role !== "user") continue;
-    return stripEnvelopes(extractTextFromContent(rec.content));
+    const text = stripEnvelopes(extractTextFromContent(rec.content));
+    if (text && !isCodexMetadataUserText(text)) return text;
   }
   return "";
 }

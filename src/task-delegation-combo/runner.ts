@@ -33,6 +33,7 @@ import { extractAgentReport } from "../agy-delegation/prompt";
 import type { AgyDelegationTaskResult } from "../agy-delegation/types";
 import { qualifyProviderModel } from "../server/responses/gpt-compaction-routing";
 import { isRecursiveAgyDelegation } from "./agy-guards";
+import { runCodexProcess } from "./codex-process";
 import { createAgyDelegationSessionPool, type AgyDelegationSessionPool } from "./agy-session-pool";
 import { resolveTaskDelegationCombosConfig } from "./config";
 import {
@@ -100,6 +101,7 @@ export interface RunTaskDelegationComboOptions {
 export interface RunTaskDelegationComboDeps {
   sessionPool?: AgyDelegationSessionPool;
   runGptTask?: GptTaskExecutor;
+  codexCommand?: readonly [string, ...string[]];
   resolveJevDecision?: (options: ResolveJevComboDecisionOptions) => Promise<JevDecision>;
   invokeJevModel?: JevModelInvoke;
   quotaDeps?: GptTargetQuotaDeps;
@@ -212,6 +214,7 @@ export function buildCodexExecArgs(
     ok: true,
     args: [
       "exec",
+      "--json",
       "--sandbox",
       sandboxMode,
       "--model",
@@ -227,7 +230,10 @@ export function buildCodexExecArgs(
  * Default local GPT task executor using the official `codex exec` CLI.
  * Never extracts credentials or alters the Codex runtime.
  */
-export const runLocalCodexGptTask: GptTaskExecutor = async ({ target, request, timeoutBudgetMs, signal, onEvent }) => {
+export const runLocalCodexGptTask = async (
+  { target, request, timeoutBudgetMs, signal, onEvent }: Parameters<GptTaskExecutor>[0],
+  command: readonly [string, ...string[]] = ["codex"],
+): Promise<TaskDelegationGptResult> => {
   const startedAt = Date.now();
   const emitEvent = createSafeEventDispatcher(onEvent);
   const effectiveTimeoutMs = timeoutBudgetMs ?? request.timeoutMs;
@@ -255,86 +261,74 @@ export const runLocalCodexGptTask: GptTaskExecutor = async ({ target, request, t
     };
   }
   emitEvent({ type: "phase", phase: "running", toolCallsObserved: 0 });
-  const args = built.args;
-  let proc: ReturnType<typeof Bun.spawn>;
+  const deadline = effectiveTimeoutMs === undefined ? undefined : AbortSignal.timeout(effectiveTimeoutMs);
+  const stop = AbortSignal.any([...(signal ? [signal] : []), ...(deadline ? [deadline] : [])]);
+  let result: Awaited<ReturnType<typeof runCodexProcess>>;
   try {
-    proc = Bun.spawn(["codex", ...args], {
-      cwd: request.workspace,
-      stdin: "ignore",
-      stdout: "pipe",
-      stderr: "pipe",
-    });
+    result = await runCodexProcess([...command, ...built.args], request.workspace, stop);
   } catch (error) {
+    const beforeLaunch = { durationMs: Date.now() - startedAt, executionStarted: false };
+    if (signal?.aborted) return { ...beforeLaunch, status: "cancelled", message: "GPT task cancelled." };
+    if (deadline?.aborted) return { ...beforeLaunch, status: "timed_out", message: "GPT task timed out." };
     return {
-      status: "failed",
-      code: "codex_exec_unavailable",
-      localError: true,
+      ...beforeLaunch, status: "failed", code: "codex_exec_unavailable", localError: true,
       message: error instanceof Error ? error.message : String(error),
-      durationMs: Math.max(0, Date.now() - startedAt),
-      executionStarted: false,
     };
   }
-
-  let timedOut = false;
-  let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
-  const onAbort = (): void => {
-    try { proc.kill(); } catch { /* ignore */ }
-  };
-  signal?.addEventListener("abort", onAbort, { once: true });
-  if (effectiveTimeoutMs !== undefined && effectiveTimeoutMs > 0) {
-    timeoutTimer = setTimeout(() => {
-      timedOut = true;
-      try { proc.kill(); } catch { /* ignore */ }
-    }, effectiveTimeoutMs);
+  const { exitCode, stdout, stderr, cleanupConfirmed } = result;
+  const details = { durationMs: Date.now() - startedAt, executionStarted: true, cleanupConfirmed };
+  if (signal?.aborted) return { ...details, status: "cancelled", message: "GPT task cancelled." };
+  if (deadline?.aborted) {
+    return { ...details, status: "timed_out", code: "codex_exec_timeout",
+      message: `GPT task exceeded the ${effectiveTimeoutMs} ms timeout.` };
   }
-  try {
-    const [exitCode, stdout, stderr] = await Promise.all([
-      proc.exited,
-      new Response(proc.stdout as ReadableStream).text(),
-      new Response(proc.stderr as ReadableStream).text(),
-    ]);
-    const durationMs = Math.max(0, Date.now() - startedAt);
-    if (signal?.aborted) {
-      return { status: "cancelled", message: "GPT task cancelled.", durationMs, executionStarted: true };
-    }
-    if (timedOut) {
-      return {
-        status: "timed_out",
-        code: "codex_exec_timeout",
-        message: `GPT task exceeded the ${effectiveTimeoutMs} ms timeout.`,
-        durationMs,
-        executionStarted: true,
-      };
-    }
-    if (exitCode === 0) {
-      emitEvent({ type: "phase", phase: "completed", toolCallsObserved: 0 });
-      return { status: "completed", summary: stdout.trim() || "GPT task completed.", durationMs, executionStarted: true };
-    }
-    const combined = `${stderr}\n${stdout}`.trim();
-    if (isRateLimitOrQuotaFailureMessage(combined)) {
-      return {
-        status: "quota_exhausted",
-        code: "gpt_quota_exhausted",
-        message: combined.slice(0, 400) || "GPT quota exhausted.",
-        durationMs,
-        executionStarted: true,
-      };
-    }
-    const lowerCombined = combined.toLowerCase();
-    const isLocal = LOCAL_GPT_STDERR_MARKERS.some(marker => lowerCombined.includes(marker));
-    return {
-      status: "failed",
-      code: `codex_exec_exit_${exitCode}`,
-      ...(isLocal ? { localError: true } : {}),
-      message: combined.slice(0, 400) || `codex exec failed with exit code ${exitCode}.`,
-      durationMs,
-      executionStarted: true,
-    };
-  } finally {
-    if (timeoutTimer) clearTimeout(timeoutTimer);
-    signal?.removeEventListener("abort", onAbort);
+  if (result.failed || !cleanupConfirmed) {
+    return { ...details, status: "failed", code: "local_execution_error", localError: true,
+      message: "Could not confirm local Codex execution." };
   }
+  const { summary, refusal, quota } = readCodexEvents(stdout, stderr);
+  if (exitCode === 0) {
+    emitEvent({ type: "phase", phase: "completed", toolCallsObserved: 0 });
+    return { ...details, status: "completed", summary: summary || "GPT task completed." };
+  }
+  if (quota) {
+    return { ...details, status: "quota_exhausted", code: "gpt_quota_exhausted",
+      message: "GPT quota exhausted.", executionStarted: !refusal };
+  }
+  const localError = LOCAL_GPT_STDERR_MARKERS.some(marker => stderr.toLowerCase().includes(marker));
+  return { ...details, status: "failed", code: `codex_exec_exit_${exitCode}`, localError,
+    message: stderr.trim().slice(0, 400) || `codex exec failed with exit code ${exitCode}.` };
 };
+
+// Only an initial refusal can be replayed. Item events (including tool starts),
+// malformed lines and unknown events make progress uncertain for the whole turn.
+function readCodexEvents(stdout: string, stderr: string) {
+  let summary = "";
+  let quota = isRateLimitOrQuotaFailureMessage(stderr);
+  let initial = true, thread = false, turn = false, refused = false;
+  for (const line of stdout.split("\n")) {
+    if (!line.trim()) continue;
+    let event;
+    try { event = JSON.parse(line); }
+    catch { initial = false; continue; }
+    if (event?.type === "item.completed" && event.item?.type === "agent_message" && typeof event.item.text === "string") {
+      summary = event.item.text.trim();
+    }
+    if (refused) initial = false;
+    if (event?.type === "thread.started" && !thread && !turn) thread = true;
+    else if (event?.type === "turn.started" && !turn) turn = true;
+    else if (event?.type === "error" || event?.type === "turn.failed") {
+      const message = event.error?.message ?? event.message;
+      if (typeof message === "string" && isRateLimitOrQuotaFailureMessage(message)) {
+        quota = true;
+        if (event.type === "turn.failed") refused = true;
+      } else initial = false;
+    } else initial = false;
+  }
+  const bare = /^(429|402)$/.test(stderr.trim());
+  const refusal = initial && ((!stdout.trim() && bare) || (refused && (!stderr.trim() || bare)));
+  return { summary, refusal, quota: quota || refusal };
+}
 
 function wrapGptSuccess(
   comboId: string,
@@ -382,6 +376,25 @@ export async function runTaskDelegationCombo(
       comboId: comboId ?? "",
       selectedModel: "",
       selectedProvider: "antigravity-acp",
+      jevInvoked: false,
+      sessionReused: false,
+    };
+  }
+
+  const agyConfig: ResolvedAgyDelegationConfig = resolveAgyDelegationConfig(options.config.agyDelegation);
+  if (!agyConfig.enabled) {
+    return {
+      ...emptyResultBase(
+        startedAt,
+        "invalid_request",
+        "delegation_disabled",
+        "Antigravity task delegation is disabled. Enable it explicitly with `ocx agy-task enable --workspace <path>`.",
+        { retryable: false },
+      ),
+      backend: "gpt",
+      comboId: comboId ?? "",
+      selectedModel: "",
+      selectedProvider: "",
       jevInvoked: false,
       sessionReused: false,
     };
@@ -435,7 +448,6 @@ export async function runTaskDelegationCombo(
 
   const { combo } = resolvedEntry;
   const activeComboId = resolvedEntry.comboId;
-  const agyConfig: ResolvedAgyDelegationConfig = resolveAgyDelegationConfig(options.config.agyDelegation);
   if (request.mode !== undefined && !isExecutionModeAllowed(request.mode, agyConfig.executionMode)) {
     return {
       ...emptyResultBase(
@@ -611,7 +623,7 @@ export async function runTaskDelegationCombo(
       }
       let executorSettled = true;
       try {
-      const runGpt = deps.runGptTask ?? runLocalCodexGptTask;
+      const runGpt: GptTaskExecutor = deps.runGptTask ?? (params => runLocalCodexGptTask(params, deps.codexCommand));
       let sawError = false;
       for (const gptTarget of quotaPick.candidates) {
         if (options.signal?.aborted) {
@@ -659,11 +671,22 @@ export async function runTaskDelegationCombo(
           throw error;
         }
 
+        if (gptResult.cleanupConfirmed === false) {
+          gptSlot.markCleanupUnconfirmed?.();
+          const status = gptResult.status === "cancelled" || gptResult.status === "timed_out" ? gptResult.status : "failed";
+          return {
+            ...emptyResultBase(startedAt, status, "gpt_cleanup_unconfirmed", "Could not confirm Codex process tree cleanup.", {
+              durationMs: gptResult.durationMs, cleanupUnconfirmed: true, doNotRetry: true, retryable: false,
+            }),
+            backend: "gpt", comboId: activeComboId, selectedModel: gptTarget.model, selectedProvider: gptTarget.provider,
+            jevInvoked: false, sessionReused: false,
+          };
+        }
         if (gptResult.status === "completed") {
           return wrapGptSuccess(activeComboId, gptTarget, gptResult);
         }
         if (gptResult.status === "cancelled" || options.signal?.aborted) {
-          const cleanupUnconfirmed = gptResult.executionStarted !== false;
+          const cleanupUnconfirmed = !gptResult.cleanupConfirmed && gptResult.executionStarted !== false;
           if (cleanupUnconfirmed) gptSlot.markCleanupUnconfirmed?.();
           return {
             ...emptyResultBase(startedAt, "cancelled", "task_cancelled", gptResult.message, {
@@ -680,7 +703,7 @@ export async function runTaskDelegationCombo(
           };
         }
         if (gptResult.status === "timed_out") {
-          const cleanupUnconfirmed = gptResult.executionStarted !== false;
+          const cleanupUnconfirmed = !gptResult.cleanupConfirmed && gptResult.executionStarted !== false;
           if (cleanupUnconfirmed) gptSlot.markCleanupUnconfirmed?.();
           return {
             ...emptyResultBase(startedAt, "timed_out", gptResult.code ?? "codex_exec_timeout", gptResult.message, {

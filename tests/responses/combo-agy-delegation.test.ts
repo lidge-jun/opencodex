@@ -218,6 +218,28 @@ describe("AGY tool handoff confirmation", () => {
     }, new Headers(), activeSession)).toBe("new_task");
   });
 
+  test("skips empty current-user metadata within a turn without reviving prior-turn tasks", () => {
+    const sameTurn = {
+      previous_response_id: "resp_1",
+      input: [
+        { role: "user", content: "new task: do this" },
+        { role: "user", content: "<user_instructions>metadata only</user_instructions>" },
+        { role: "user", content: "  \n  " },
+      ],
+    };
+    expect(classifyAgyLaneContinuation(sameTurn, new Headers(), activeSession)).toBe("new_task");
+
+    const priorTurnOnly = {
+      previous_response_id: "resp_1",
+      input: [
+        { role: "user", content: "new task: prior work" },
+        { role: "assistant", content: "Finished that task" },
+        { role: "user", content: "<environment_context><cwd>repo</cwd></environment_context>" },
+      ],
+    };
+    expect(classifyAgyLaneContinuation(priorTurnOnly, new Headers(), activeSession)).toBe("same_task_followup");
+  });
+
   test("quota failover requires a confirmed computer action before switching to AGY", async () => {
     const config = makeConfig("repo", {
       combos: { mix: { strategy: "failover", targets: [

@@ -1420,6 +1420,7 @@
   "jev-model-profile-routing.test.ts": "routing",
   "subagent-agy-delegation.test.ts": "routing",
   "task-delegation-combo.test.ts": "routing",
+  "task-delegation-gpt.test.ts": "routing",
   "provider-header-env-refs.test.ts": "providers",
   "generation-fence.test.ts": "lib",
   "usage-claude-5-6-pricing.test.ts": "usage",

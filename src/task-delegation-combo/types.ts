@@ -77,20 +77,22 @@ export type TaskDelegationFallbackReason =
   | "gpt_error"
   | "no_gpt_target";
 
-export type TaskDelegationGptResult =
+export type TaskDelegationGptResult = {
+  /** False only for a refused task with no progress, independent of process launch. */
+  executionStarted?: boolean;
+  cleanupConfirmed?: boolean;
+} & (
   | {
     status: "completed";
     summary: string;
     durationMs: number;
     changedFiles?: string[];
-    executionStarted?: boolean;
   }
   | {
     status: "quota_exhausted";
     message: string;
     code?: string;
     durationMs: number;
-    executionStarted?: boolean;
   }
   | {
     status: "failed";
@@ -98,21 +100,19 @@ export type TaskDelegationGptResult =
     code?: string;
     localError?: boolean;
     durationMs: number;
-    executionStarted?: boolean;
   }
   | {
     status: "timed_out";
     message: string;
     code?: string;
     durationMs: number;
-    executionStarted?: boolean;
   }
   | {
     status: "cancelled";
     message: string;
     durationMs: number;
-    executionStarted?: boolean;
-  };
+  }
+);
 
 export type GptTaskExecutor = (params: {
   target: OcxTaskDelegationGptTarget;

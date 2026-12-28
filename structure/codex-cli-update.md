@@ -170,7 +170,9 @@ can make a Windows call of its own in between. The log names a failed read with 
 already had another reason to fail, such as its deadline. The log keeps the first one. The memory comes from
 `src/lib/fixed-buffer.ts`, so Bun does not move it while a read is pending. Captured bytes are decoded together
 as UTF-8. Installer output is discarded; pack captures 1 MiB and continues draining excess without termination. Neither policy adds an overall deadline or running-abort kill. Version
-alone has the existing 16 KiB, 8 second deadline and 1 second reap policy and may terminate its Job.
+alone among update children has the existing 16 KiB, 8 second deadline and 1 second reap policy and may terminate its Job.
+The separate delegation policy uses a kill-on-close Job and captures stdout and stderr independently.
+It terminates remaining tools on primary exit, abort or output overflow and requires the same terminal evidence.
 A termination acknowledgment, timeout, I/O error, failed wait/query or PID absence is not terminal.
 The original primary handle must signal and a successful Job accounting query must report zero
 active processes; exit code 259 is valid once that handle signals. Output still drains after Job
