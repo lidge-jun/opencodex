@@ -1272,6 +1272,17 @@ describe("Windows service task", () => {
     expect(script.slice(loopAt, launchAt).match(/if not exist/g)).toHaveLength(4);
     expect(script).toContain(":restore_backup");
     expect(script).toContain(".ocx-backup-*");
+    // The mark of an interrupted swap comes first. Without it a journal rules one out, and only then older backups count.
+    const order = ['if exist "%OCX_PKG_DIR%" goto no_backup', '.ocx-restore" goto restore_kept', 'journal.json" goto no_backup', ".ocx-backup-*"].map(text => script.indexOf(text));
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(order[0]).toBeGreaterThan(0);
+    const kept = script.slice(script.indexOf("\r\n:restore_kept\r\n"), script.indexOf("\r\n:no_backup\r\n"));
+    // This process holds the service token, so nothing from a kept folder runs. Its name is compared as a whole line.
+    expect(script.slice(script.indexOf("\r\n:kept_restored\r\n"))).toStartWith('\r\n:kept_restored\r\ndel /f /q "%OCX_PKG_DIR%\\..\\.ocx-restore"');
+    expect(kept).toContain('findstr /l /x /c:"%%B" "%OCX_PKG_DIR%\\..\\.ocx-restore" >nul 2>&1 && ren "%OCX_PKG_DIR%\\..\\%%B" "opencodex" >nul 2>&1 && goto kept_restored');
+    // "move" would put the folder inside a package folder that came back in the meantime.
+    expect(kept).not.toMatch(/bun\.exe|\.mjs|move /);
+    expect(script).not.toContain("rmdir");
   });
 
   test("rewrites profile-relative paths to env indirection so non-ASCII usernames survive OEM-codepage batch parsing", () => {

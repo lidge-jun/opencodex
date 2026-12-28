@@ -26,3 +26,4 @@ export function readDashboardStopReason(token: string | null, result: ChildResul
 export function readDashboardProxyDown(token: string | null, result: ChildResult): "service" | "direct" | null;
 export function readDashboardProxyRestored(token: string | null, result: ChildResult): "service" | null;
 export function dashboardStopFailureMessage(reason: unknown, proxyDown?: "service" | "direct" | null, proxyRestored?: "service" | null): string | null;
+export declare function updateAdmissionFailure(error: unknown): string[];

@@ -99,6 +99,18 @@ const installDirAccess = await import("../../src/update/install-dir-access.mjs")
 mock.module(repoPath("src/update/install-dir-access.mjs"), () => ({ ...installDirAccess,
   probeInstallDirectoryWritable: (dir: string) => ({ ok: true, dir }),
 }));
+// The fake installer leaves the checkout as it is, so a real check of the new files cannot pass.
+const activation = await import("../../src/update/managed-activation.mjs");
+const actualActivation = activation.openManagedActivation;
+mock.module(repoPath("src/update/managed-activation.mjs"), () => ({ ...activation,
+  openManagedActivation: (options: Parameters<typeof actualActivation>[0]) => {
+    const managed = actualActivation(options);
+    return { ...managed, finishBun: (status: number | null) => {
+      const verified = managed.finishBun(status);
+      return status === 0 && scenario !== "package-unverified" ? options.packageDir : verified;
+    } };
+  },
+}));
 const liveness = await import("../../src/server/proxy-liveness");
 const actualIdentity = liveness.proxyIdentityAt;
 mock.module(repoPath("src/server/proxy-liveness.ts"), () => ({ ...liveness, proxyIdentityAt: async (targetPort: number, options: { hostname?: string; expectedPid?: number }, io: Parameters<typeof actualIdentity>[2]) => {

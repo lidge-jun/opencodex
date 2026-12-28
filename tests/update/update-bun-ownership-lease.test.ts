@@ -60,9 +60,10 @@ test.skipIf(process.platform === "win32")("unconfirmed installer termination ret
   expect(result.log).toContain("Installer termination was not confirmed");
 }, 30_000);
 
-test.skipIf(process.platform === "win32").each(["package-fail", "stop-throw", "replacement-throw", "recovery-throw"])("%s keeps recovery owned and releases before exit", async scenario => {
+test.skipIf(process.platform === "win32").each(["package-fail", "package-unverified", "stop-throw", "replacement-throw", "recovery-throw"])("%s keeps recovery owned and releases before exit", async scenario => {
   const result = await run(scenario);
   expect(result.exit, result.log).not.toBe(0);
+  expect(result.log).not.toContain("✅ Updated");
   // Service recovery releases the lease before the manager-mediated start (#5760);
   // contenderBlocked flips to false at that boundary, and the still-delegated token
   // falls back to a normal acquire (canJoin).

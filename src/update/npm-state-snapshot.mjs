@@ -2,18 +2,24 @@ import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "n
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { codexFastPathReason, isClaudeShimMaintenance } from "../lib/forwarded-argv.mjs";
-import { createStateSnapshot, markStateSnapshotSwapped, retireStateSnapshot } from "./state-snapshot.mjs";
-import { inspectStateRestore, previousVersionReadsState, restoreState } from "./state-restore.mjs";
+import { checkSnapshotSources, createStateSnapshot, markStateSnapshotSwapped } from "./state-snapshot.mjs";
+import { inspectStateRestore, previousVersionReadsState } from "./state-restore.mjs";
 import { SNAPSHOT_FENCE_FILENAME, SNAPSHOT_MANIFEST_FILENAME } from "./state-snapshot-registry.mjs";
 import { stateRestoreRecoverySteps } from "./update-failure-guidance.mjs";
+export { interruptedSnapshot } from "./state-restore.mjs";
+export { settleActivationSnapshot } from "./state-snapshot.mjs";
 
 function currentRoots() {
   return { "codex-home": effectiveCodexHome(), "user-home": homedir() };
 }
 
-export function createNpmStateSnapshot({ home, roots = currentRoots(), packageDir, readerVersion }) {
+export function checkNpmStateSnapshot({ home, roots = currentRoots() }) {
+  checkSnapshotSources({ home, roots });
+}
+
+export function createNpmStateSnapshot({ home, roots = currentRoots(), packageDir, readerVersion, attemptId }) {
   const contractPath = join(packageDir, "update-contract.json");
-  return createStateSnapshot({ home, roots, readerContractPath: existsSync(contractPath) ? contractPath : undefined, readerVersion });
+  return createStateSnapshot({ home, roots, attemptId, activationPending: attemptId !== undefined, readerContractPath: existsSync(contractPath) ? contractPath : undefined, readerVersion });
 }
 
 function wslAutomountRoot() {
@@ -73,17 +79,10 @@ export function effectiveCodexHome() {
   return local;
 }
 
-export function createNpmStateSnapshotIfAllowed({ homePolicy, home, roots, packageDir, readerVersion }) {
+export function createNpmStateSnapshotIfAllowed({ homePolicy, home, roots, packageDir, readerVersion, attemptId }) {
   if (homePolicy.packageOnly || homePolicy.initial.kind === "unknown" || homePolicy.initial.kind === "foreign") return undefined;
   if (!homePolicy.authorizeMutation("package")) throw new Error("State snapshot requires verified service-home authority");
-  return createNpmStateSnapshot({ home, roots, packageDir, readerVersion });
-}
-
-/** Put the user state back while the new version is still installed. Never throws. */
-export function restoreNpmState({ snapshot, home, roots = currentRoots() }) {
-  if (!snapshot) return { ok: false, error: "rollback state snapshot is unavailable for this update path" };
-  try { return restoreState({ home, roots, snapshotDir: snapshot.path }); }
-  catch (error) { return { ok: false, error: error?.message ?? String(error) }; }
+  return createNpmStateSnapshot({ home, roots, packageDir, readerVersion, attemptId });
 }
 
 /** Commands that start a proxy, start one when none runs, or restart the one that serves. */
@@ -92,6 +91,13 @@ const SERVICE_WITHOUT_START = new Set(["status", "stop", "uninstall", "remove", 
 const CLAUDE_WITHOUT_START = new Set(["desktop", "intercept", "remote", "config"]);
 
 /** Follows parseCliHead in src/cli/root.ts: help counts before "--" only, and never for Codex or the Claude shim. */
+export function asksForHelp(args) {
+  const [command, first] = args;
+  if (command === "codex" || command === "internal" && ["claude-shim-launch", "claude-shim-prepare", "claude-shim-exec"].includes(first)) return false;
+  const boundary = args.indexOf("--"), own = args.slice(1, boundary < 0 ? undefined : boundary);
+  return own[0] === "help" || own.includes("--help") || own.includes("-h");
+}
+
 function mayStartProxy(args) {
   const [command, first] = args;
   if (!STARTS_PROXY.has(command)) return false;
@@ -99,7 +105,7 @@ function mayStartProxy(args) {
   if (command === "internal") return ["claude-shim-launch", "claude-shim-prepare"].includes(first) && !isClaudeShimMaintenance(args.slice(3));
   const boundary = args.indexOf("--");
   const own = args.slice(1, boundary < 0 ? undefined : boundary);
-  if (own[0] === "help" || own.includes("--help") || own.includes("-h")) return false;
+  if (asksForHelp(args)) return false;
   if (command === "claude") return !CLAUDE_WITHOUT_START.has(first);
   if (command === "gui") return args.length === 1;
   if (command === "update") return !own.includes("--plan");
@@ -186,10 +192,6 @@ export function startAuthorizer(authorizeMutation, home) {
 
 export { markStateSnapshotSwapped };
 
-export function retireNpmStateSnapshot(snapshot) {
-  try { retireStateSnapshot(snapshot); } catch { /* retention cleanup is best effort */ }
-}
-
 /** What a failed rollback means for the rest of the update. "snapshotDir" is where the state from before it is kept. */
 export function npmRollbackFailure(rollback, snapshotDir) {
   // Without a live package there is nothing to start.
@@ -201,14 +203,4 @@ export function npmRollbackFailure(rollback, snapshotDir) {
     advice: stateRestoreRecoverySteps(snapshotDir),
     restart: false,
   };
-}
-
-/**
- * Retire the snapshot of a successful update: one that left a serving proxy, or a cold one with nothing
- * to start. A cold update that manages a service is judged by whether that service runs.
- */
-export function retireNpmStateSnapshotIfHealthy(snapshot, { mayRestoreService, mayStopRuntime, stopAttempted, runtimeLiveness }) {
-  if (!snapshot || snapshot.recoveryPending === true) return;
-  const cold = mayStopRuntime && !mayRestoreService && !stopAttempted;
-  if (cold || (mayRestoreService || mayStopRuntime) && runtimeLiveness === "live") retireNpmStateSnapshot(snapshot);
 }

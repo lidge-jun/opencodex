@@ -1,3 +1,4 @@
+import { launcherServiceSource } from "../helpers/launcher-service-source";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { spawnSync, type SpawnSyncOptionsWithStringEncoding } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
@@ -171,7 +172,7 @@ test.skipIf(process.platform === "win32")("identity survives a removed or unread
 // The injected spawn supplies the hostile cwd only when the launcher omits it.
 for (const role of ["child", "parent", "status"]) {
   test(`the update ${role} callback runs its diagnostic outside the project`, () => {
-    const source = readFileSync(launcher, "utf8");
+    const source = role === "status" ? launcherServiceSource : readFileSync(launcher, "utf8");
     const start = role === "status" ? "const st = probeSpawnSync(process.execPath, [launcherPath,"
       : "const probe = probeSpawnSync(bun.path,";
     const from = role === "parent" ? source.lastIndexOf(start) : source.indexOf(start);

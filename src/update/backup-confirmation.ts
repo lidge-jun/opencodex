@@ -1,32 +1,40 @@
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { getConfigDir } from "../config/config-dir";
 import { readRuntimePort } from "../config/process-state";
 import { proxyIdentityAt } from "../server/proxy-liveness";
 import { currentVersion, detectInstall } from "./index";
-import { ownedArtifactRmAsync } from "./mutation-guard.mjs";
-import { closeSwap, installedPackageVersion, listUpdateBackups, readSwapState, recoveryMarkerPath } from "./transactional-install.mjs";
+import { activationHome, readActivationJournal } from "./activation-journal.mjs";
+import { confirmServingActivation } from "./launcher-update-flow.mjs";
+import { registerLegacyBackup } from "./legacy-promotion.mjs";
+import { externalInstallDecision, observedInstallIdentity } from "./lkg.mjs";
+import { installedPackageVersion, listUpdateBackups, readSwapState } from "./transactional-install.mjs";
 
-/**
- * An npm update keeps the previous version in `.ocx-backup-*` next to the package. Complete files
- * do not show that the new version starts, so the proxy itself settles the question: once it has
- * answered its own /healthz with its own PID and version for several checks in a row, the backups
- * have done their job and are removed.
- */
+/** Prove that the newly installed package is serving before committing its activation. */
 export const CONFIRMATION_INTERVAL_MS = 5_000;
 export const CONFIRMATION_STREAK = 3;
 /** Ten minutes. A proxy that is not provably healthy by then keeps its backups until its next start. */
 const CONFIRMATION_MAX_CHECKS = 120;
 
+// "swapped" is an update that nothing started afterwards, or that a service manager started without the launcher.
+const OPEN_PHASES = new Set(["swapped", "probation", "installed_pending_verification"]);
+
 export interface BackupConfirmationDeps {
   installer: () => string;
+  home?: string;
   packageDir: string;
   version: () => string;
   pid: number;
   runtime: (pid: number) => { port: number; hostname?: string } | null;
   identity: (port: number, opts: { hostname?: string; expectedPid?: number }) => Promise<{ pid: number | null; version?: string } | null>;
-  close: typeof closeSwap;
-  remove: (path: string, options: { recursive?: boolean; force: true }) => Promise<void>;
+  serviceInstalled: () => Promise<boolean>;
   warn: (line: string) => void;
+}
+
+async function serviceInstalled(): Promise<boolean> {
+  if (process.env.OCX_SERVICE === "1") return true;
+  const { isServiceInstalled } = await import("../service/orchestration");
+  return isServiceInstalled();
 }
 
 const defaults: BackupConfirmationDeps = {
@@ -36,55 +44,77 @@ const defaults: BackupConfirmationDeps = {
   pid: process.pid,
   runtime: readRuntimePort,
   identity: proxyIdentityAt,
-  close: closeSwap,
-  remove: ownedArtifactRmAsync,
+  serviceInstalled,
   warn: line => console.warn(line),
 };
 
 /**
- * Snapshot the backups now and return the check that settles them, or null when there are none.
- * Only backups that existed when this process started are ever removed: a later update's backup
- * holds the tree this very process came from.
+ * Bind the attempt before the first probe. A later update may install precisely
+ * this version again. This process can never attest that second installation.
+ * A backup without a journal comes from an older updater. It is adopted here only when no service is
+ * installed, because "ocx service install" and "ocx service repair" do that for a service.
  */
 export function createBackupConfirmation(deps: BackupConfirmationDeps = defaults): (() => Promise<"pending" | "confirmed" | "unsettled" | "superseded">) | null {
   if (deps.installer() !== "npm") return null;
-  const names = listUpdateBackups(deps.packageDir);
-  if (names.length === 0) return null;
+  const { packageDir, pid } = deps;
+  const home = deps.home ?? getConfigDir();
   const version = deps.version();
-  const scopeDir = dirname(deps.packageDir);
-  let streak = 0;
-  return async () => {
-    const runtime = deps.runtime(deps.pid);
-    const identity = runtime
-      ? await deps.identity(runtime.port, { hostname: runtime.hostname, expectedPid: deps.pid }).catch(() => null)
-      : null;
-    streak = identity?.pid === deps.pid && identity.version === version ? streak + 1 : 0;
-    if (streak < CONFIRMATION_STREAK) return "pending";
-    // The package was replaced under this process, so its health says nothing about those files.
-    if (installedPackageVersion(deps.packageDir) !== version) return "superseded";
-    let kept = 0, unsettled = false;
-    for (const name of names) {
-      const container = join(scopeDir, name);
-      if (readSwapState(container).kind === "unknown") { kept += 1; continue; } // a newer format: not ours to judge
-      // Closed first. A backup that cannot be deleted below must not come back later, for example
-      // when Bun goes missing from a version that was confirmed long ago.
-      const closed = deps.close(container, "committed");
-      try {
-        // The manifest first: every restore path requires it, so a removal that stops halfway
-        // leaves a remnant that can never be put back. Asynchronous, because this process serves.
-        await deps.remove(join(container, "opencodex", "package.json"), { force: true });
-        await deps.remove(container, { recursive: true, force: true });
-      } catch (error) {
-        kept += 1;
-        const code = (error as NodeJS.ErrnoException | null)?.code ?? "unknown error";
-        unsettled ||= !closed;
-        deps.warn(closed
-          ? `Could not remove the previous version's backup ${name} (${code}); the next healthy start retries.`
-          : `Could not settle the previous version's backup ${name} (${code}). It could be restored if this version's files break; delete it by hand as the owner of the package folder.`);
-      }
+  let attempt: string | undefined;
+  // Without a journal nothing else names the package that this process runs. The same version may be installed again.
+  let serving: ReturnType<typeof observedInstallIdentity> | undefined;
+  let backup = "the previous version";
+  try {
+    const current = readActivationJournal({ home: activationHome(home), scopeRoot: dirname(packageDir) });
+    if (current.status === "absent") {
+      const adoptable = (name: string) => ["legacy", "open"].includes(readSwapState(join(dirname(packageDir), name)).kind);
+      if (!listUpdateBackups(packageDir).some(adoptable)) return null;
+      serving = observedInstallIdentity(packageDir);
+    } else {
+      if (current.status !== "known") return null;
+      const record = current.value;
+      if (record.manager !== "npm" || record.to.root !== packageDir || record.to.version !== version
+        || !OPEN_PHASES.has(record.phase)) return null;
+      attempt = record.attempt;
+      const name = basename(record.from?.root ?? "");
+      if (/^\.ocx-lkg-[a-zA-Z0-9.+-]+$/.test(name)) backup = name;
     }
-    if (kept === 0) await deps.remove(recoveryMarkerPath(scopeDir), { force: true }).catch(() => {});
-    return unsettled ? "unsettled" : "confirmed";
+  } catch {
+    deps.warn("Could not inspect the npm update journal. Keeping the previous version.");
+    return null;
+  }
+  let streak = 0, managed: boolean | undefined;
+  return async () => {
+    const runtime = deps.runtime(pid);
+    const identity = runtime
+      ? await deps.identity(runtime.port, { hostname: runtime.hostname, expectedPid: pid }).catch(() => null)
+      : null;
+    streak = identity?.pid === pid && identity.version === version ? streak + 1 : 0;
+    if (streak < CONFIRMATION_STREAK) return "pending";
+    if (installedPackageVersion(packageDir) !== version) return "superseded";
+    try {
+      if (attempt === undefined) {
+        // The service command adopts the backup after it started this proxy.
+        const current = readActivationJournal({ home: activationHome(home), scopeRoot: dirname(packageDir) });
+        if (current.status === "known") {
+          const { legacyFirstUpdate, to, phase } = current.value;
+          if (!legacyFirstUpdate || externalInstallDecision(to, serving).cancelled || !OPEN_PHASES.has(phase)) return "superseded";
+          attempt = current.value.attempt;
+        } else {
+          if (current.status !== "absent") return "unsettled";
+          managed ??= await deps.serviceInstalled().catch(() => true);
+          if (managed) return "pending";
+          const adopted = registerLegacyBackup({ home, packageDir, serviceRegistered: false, serving });
+          if (!adopted.promoted) return adopted.reason === "package-changed" ? "superseded" : "unsettled";
+          attempt = adopted.record.attempt;
+        }
+      }
+      return confirmServingActivation({ home, packageDir, version, attempt }) ? "confirmed" : "superseded";
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | null)?.code;
+      if (code === "EJOURNALBUSY") return "pending";
+      deps.warn(`Could not confirm the npm update (${code ?? "unknown error"}). Keeping ${backup}.`);
+      return "unsettled";
+    }
   };
 }
 

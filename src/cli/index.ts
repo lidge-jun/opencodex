@@ -488,7 +488,7 @@ async function handleStart(options: { block?: boolean } = {}) {
   }
 
   updateRestartChild?.check();
-  startBackupConfirmation(); // removes a previous npm version's backup once this proxy serves
+  startBackupConfirmation(); // confirm this npm activation once this proxy serves
   const clientState = readClientConnectionState();
   if (clientState.kind === "invalid" || clientState.kind === "mismatched") {
     throw new Error(`client startup refused: ${clientState.reason}`);
