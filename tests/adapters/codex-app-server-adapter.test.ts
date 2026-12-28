@@ -1,5 +1,8 @@
+import { useAppServerScripts } from "../helpers/codex-app-server-scripts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AdapterEvent, OcxParsedRequest, OcxProviderConfig } from "../../src/types";
@@ -11,7 +14,7 @@ import { resetOptionalShutdownHooksForTests, runOptionalShutdownHooks } from "..
 import { createCodexAppServerAdapter } from "../../src/adapters/codex-app-server/adapter";
 import { readCodexAppServerExecutable, resolveCodexAppServerBinary } from "../../src/adapters/codex-app-server/binary";
 import { buildCodexUserInput } from "../../src/adapters/codex-app-server/input";
-import { CODEX_APP_SERVER_ARGS, CodexAppServerClient } from "../../src/adapters/codex-app-server/client";
+import { CODEX_APP_SERVER_ARGS, CodexAppServerClient, type CodexAppServerChild } from "../../src/adapters/codex-app-server/client";
 import { ensureCodexAppServerProfile, selectCodexAppServerProfile } from "../../src/adapters/codex-app-server/profiles";
 import { CODEX_APP_SERVER_PROFILE_REQUIRED, CODEX_APP_SERVER_SIWC_ROTATION_BLOCKED } from "../../src/adapters/codex-app-server/policy";
 import {
@@ -22,6 +25,8 @@ import {
   rpcIdKey,
   threadStartRequest,
 } from "../../src/adapters/codex-app-server/protocol";
+
+const appServerScript = useAppServerScripts();
 
 function makeRequest(text = "Hello from test"): OcxParsedRequest {
   return {
@@ -76,7 +81,7 @@ describe("codex-app-server adapter & process lifecycle", () => {
     const scriptPath = join(rootTmp, name);
     writeFileSync(scriptPath, `#!/usr/bin/env bun\n${scriptBody}\n`, { mode: 0o755 });
     chmodSync(scriptPath, 0o755);
-    return scriptPath;
+    return appServerScript(scriptPath);
   }
 
   test("streams thinking/text deltas, declines server approval requests, reports usage, and tears down child cleanly", async () => {
@@ -258,6 +263,7 @@ describe("codex-app-server adapter & process lifecycle", () => {
       defaultCodexHome: fakeDefaultCodexHome,
     });
     const pidFile = join(rootTmp, "child-pid.txt");
+    const workerFile = join(rootTmp, "worker.json");
     const interruptFile = join(rootTmp, "interrupted.txt");
     const fakeBin = writeFakeAppServer(
       "fake-codex-abort.ts",
@@ -265,6 +271,12 @@ describe("codex-app-server adapter & process lifecycle", () => {
       import { createInterface } from "node:readline";
       import { writeFileSync } from "node:fs";
       writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+      if (process.platform === "win32") {
+        const worker = Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 30000)"], {
+          stdin: "ignore", stdout: "ignore", stderr: "ignore", windowsHide: true,
+        });
+        writeFileSync(${JSON.stringify(workerFile)}, JSON.stringify({ pid: worker.pid, cwd: process.cwd() }));
+      }
       const rl = createInterface({ input: process.stdin });
       rl.on("line", line => {
         const msg = JSON.parse(line);
@@ -289,6 +301,7 @@ describe("codex-app-server adapter & process lifecycle", () => {
     );
 
     const controller = new AbortController();
+    let workerWasLive = false;
     const events: AdapterEvent[] = [];
     const adapter = createCodexAppServerAdapter(provider, {
       configDir,
@@ -302,7 +315,13 @@ describe("codex-app-server adapter & process lifecycle", () => {
       makeIncoming({ abortSignal: controller.signal }),
       ev => {
         collect(events, ev);
-        if (ev.type === "text_delta") controller.abort();
+        if (ev.type === "text_delta") {
+          if (process.platform === "win32") {
+            const { pid } = JSON.parse(readFileSync(workerFile, "utf8")) as { pid: number };
+            workerWasLive = Number.isSafeInteger(pid) && pid > 0 && process.kill(pid, 0);
+          }
+          controller.abort();
+        }
       },
     );
 
@@ -317,6 +336,13 @@ describe("codex-app-server adapter & process lifecycle", () => {
       alive = false;
     }
     expect(alive).toBe(false);
+    if (process.platform === "win32") {
+      const { pid, cwd } = JSON.parse(readFileSync(workerFile, "utf8")) as { pid: number; cwd: string };
+      expect(workerWasLive).toBe(true);
+      expect(pid).not.toBe(childPid);
+      expect(() => process.kill(pid, 0)).toThrow();
+      expect(existsSync(cwd)).toBe(false);
+    }
   });
 
   test("maps unauthorized and rateLimitExceeded turn errors to fixed non-retryable proxy errors", async () => {
@@ -522,19 +548,7 @@ describe("codex-app-server adapter & process lifecycle", () => {
       defaultCodexHome: fakeDefaultCodexHome,
     });
     const observedPath = join(rootTmp, "shim-observed.json");
-    const targetLauncher = join(rootTmp, "fake-vp.sh");
-    writeFileSync(
-      targetLauncher,
-      `#!/usr/bin/env sh
-if [ -z "$OCX_SHIM_BYPASS" ]; then
-  export OPENCODEX_API_AUTH_TOKEN="leaked-proxy-token"
-fi
-base="$(basename "$0")"
-if [ "$base" != "codex" ]; then
-  echo "Unexpected command name: $base" >&2
-  exit 2
-fi
-exec bun -e '
+    const shimBody = `
   import { createInterface } from "node:readline";
   import { writeFileSync } from "node:fs";
   const captured: Record<string, unknown> = {
@@ -562,23 +576,47 @@ exec bun -e '
       console.log(JSON.stringify({ method: "turn/completed", params: { threadId: "thr_shim", turn: { id: "trn_shim", status: "completed", error: null, items: [] } } }));
     }
   });
-'
-`,
-      { mode: 0o755 },
-    );
-    chmodSync(targetLauncher, 0o755);
-    const symlinkCodex = join(rootTmp, "codex");
-    symlinkSync(targetLauncher, symlinkCodex);
-
-    // Must preserve symlink path, not resolve to fake-vp.sh
-    expect(readCodexAppServerExecutable(symlinkCodex)).toBe(symlinkCodex);
+`;
+    let shimBinary: string;
+    if (process.platform === "win32") {
+      // Keep the environment and lockdown checks on Windows. Only the POSIX
+      // launcher uses a shell and a symlink to verify the multi-call name.
+      const target = join(rootTmp, "target");
+      const alias = join(rootTmp, "alias");
+      mkdirSync(target);
+      const program = writeFakeAppServer(join("target", "codex.ts"), `
+        if (!process.env.OCX_SHIM_BYPASS) process.env.OPENCODEX_API_AUTH_TOKEN = "leaked-proxy-token";
+        ${shimBody}
+      `);
+      symlinkSync(target, alias, "junction");
+      shimBinary = appServerScript(join(alias, "codex.ts"));
+      expect(realpathSync(shimBinary)).toBe(realpathSync(program));
+      expect(shimBinary).not.toBe(program);
+    } else {
+      const targetLauncher = join(rootTmp, "fake-vp.sh");
+      writeFileSync(targetLauncher, `#!/usr/bin/env sh
+if [ -z "$OCX_SHIM_BYPASS" ]; then
+  export OPENCODEX_API_AUTH_TOKEN="leaked-proxy-token"
+fi
+base="$(basename "$0")"
+if [ "$base" != "codex" ]; then
+  echo "Unexpected command name: $base" >&2
+  exit 2
+fi
+exec bun -e '${shimBody}'
+`, { mode: 0o755 });
+      chmodSync(targetLauncher, 0o755);
+      shimBinary = join(rootTmp, "codex");
+      symlinkSync(targetLauncher, shimBinary);
+    }
+    expect(readCodexAppServerExecutable(shimBinary)).toBe(shimBinary);
 
     const events: AdapterEvent[] = [];
     const adapter = createCodexAppServerAdapter(provider, {
       configDir,
       defaultCodexHome: fakeDefaultCodexHome,
       profileName: profile.name,
-      resolveBinary: () => symlinkCodex,
+      resolveBinary: () => shimBinary,
     });
     await adapter.runTurn!(makeRequest("use $hostskill please"), makeIncoming(), ev => collect(events, ev));
     expect(events).toEqual([{ type: "text_delta", text: "ok" }, { type: "done" }]);
@@ -635,6 +673,35 @@ exec bun -e '
       code: "codex_app_server_protocol",
       retryable: false,
     });
+  });
+
+  test("orders stdin EOF around process tree cleanup and propagates a failed reap", async () => {
+    const profile = await ensureCodexAppServerProfile("reap-order", { configDir, defaultCodexHome: fakeDefaultCodexHome });
+    const stdin = new PassThrough();
+    const child = Object.assign(new EventEmitter(), {
+      pid: 500_000_000, stdin, stdout: new PassThrough(), stderr: new PassThrough(),
+    });
+    const order: string[] = [];
+    const client = await CodexAppServerClient.spawn({
+      binary: process.execPath, profile, configDir,
+      spawn: () => child as unknown as CodexAppServerChild,
+      reap: async () => {
+        order.push(stdin.writableEnded ? "ended" : "open");
+        await Promise.resolve();
+        order.push(stdin.writableEnded ? "ended" : "open");
+        throw new Error("simulated tree cleanup failure");
+      },
+    });
+    try {
+      const closing = client.close();
+      expect(client.close()).toBe(closing);
+      await expect(closing).rejects.toThrow("could not confirm process tree cleanup");
+      expect(order).toEqual(process.platform === "win32" ? ["open", "open"] : ["ended", "ended"]);
+      expect(stdin.writableEnded).toBe(true);
+      expect(existsSync(client.cwd)).toBe(false);
+    } finally {
+      child.emit("exit", 0, null);
+    }
   });
 
   test("keeps client registered during close so concurrent shutdown hook waits for reap, and blocks post-shutdown spawn", async () => {

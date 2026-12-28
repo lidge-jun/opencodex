@@ -34120,6 +34120,7 @@
 1	keeps client registered during close so concurrent shutdown hook waits for reap, and blocks post-shutdown spawn
 1	locks down local tools/skills, bypasses OpenCodex shims, and preserves symlinked multi-call launcher argv[0]
 1	maps unauthorized and rateLimitExceeded turn errors to fixed non-retryable proxy errors
+1	orders stdin EOF around process tree cleanup and propagates a failed reap
 1	propagates beforePhysicalSend exceptions and SendBudgetExhaustedError cleanly
 1	refuses SIWC automatic rotation before spawning any child process
 1	refuses missing manual profile, invalid proxy, relative binary overrides, and validates protocol framing

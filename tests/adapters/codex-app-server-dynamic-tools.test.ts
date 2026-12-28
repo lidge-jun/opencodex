@@ -1,3 +1,4 @@
+import { useAppServerScripts } from "../helpers/codex-app-server-scripts";
 import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test";
 import { dynamicToolsFor, MIXED_INPUT_REFUSAL } from "../../src/adapters/codex-app-server/dynamic-tools";
 import { buildCodexTurnPlan } from "../../src/adapters/codex-app-server/input";
@@ -20,6 +21,8 @@ import { parseRequest } from "../../src/responses/parser";
 import { startServer } from "../../src/server";
 import { CodexToolDelivery } from "../../src/server/responses/codex-tool-delivery";
 import type { AdapterEvent, OcxConfig, OcxProviderConfig } from "../../src/types";
+
+const appServerScript = useAppServerScripts();
 
 const provider = {
   adapter: "codex-app-server", baseUrl: "https://developers.openai.com/codex/app-server",
@@ -843,7 +846,7 @@ createInterface({ input: process.stdin }).on("line", line => {
 });
 `, { mode: 0o755 });
   process.env.OPENCODEX_HOME = configDir;
-  process.env.OPENCODEX_CODEX_APP_SERVER_BIN = bin;
+  process.env.OPENCODEX_CODEX_APP_SERVER_BIN = appServerScript(bin);
   const apiKey = "ocx_data_casresumefixture";
   try {
     saveConfig({

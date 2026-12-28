@@ -532,19 +532,24 @@ export class CodexAppServerClient {
     this.failAll(new Error("Codex App Server client closed."));
 
     this.closePromise = (async () => {
-      try {
-        this.child.stdin?.end();
-      } catch {
-        /* already ended */
-      }
+      const endInput = () => {
+        try { this.child.stdin?.end(); } catch { /* already ended */ }
+      };
+      // On Windows EOF may let the leader exit before taskkill can confirm the tree.
+      // Retain the pipe until that check settles, including on failure.
+      const pid = this.child.pid;
+      const deferInput = process.platform === "win32" && pid !== undefined;
+      if (!deferInput) endInput();
       let cleanupError: unknown;
       try {
-        if (this.child.pid !== undefined) {
+        if (pid !== undefined) {
           try {
             await this.reapFn(this.child);
-            releaseTrackedCodexPid(this.child.pid);
+            releaseTrackedCodexPid(pid);
           } catch {
             cleanupError = new CodexAppServerCleanupError("Codex (App Server) could not confirm process tree cleanup.");
+          } finally {
+            if (deferInput) endInput();
           }
         }
         try {

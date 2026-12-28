@@ -4,6 +4,7 @@
  * A fake app-server records the exact `turn/start` line it receives, so these tests read the bytes that
  * crossed the pipe. Refusals are paired with a spawn marker: the file exists only if a child ran.
  */
+import { useAppServerScripts } from "../helpers/codex-app-server-scripts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -43,6 +44,8 @@ import { handleChatCompletions } from "../../src/server/chat-completions";
 import type { AdapterEvent, OcxConfig, OcxMessage, OcxParsedRequest, OcxProviderConfig } from "../../src/types";
 import { requiresVisionPreprocessing } from "../../src/vision";
 import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/isolated-codex-home";
+
+const appServerScript = useAppServerScripts();
 
 const provider: OcxProviderConfig = {
   adapter: "codex-app-server",
@@ -165,7 +168,7 @@ createInterface({ input: process.stdin }).on("line", line => {
   chmodSync(bin, 0o755);
   const turnLines = (): string[] => existsSync(lines) ? readFileSync(lines, "utf8").split("\n").filter(Boolean) : [];
   return {
-    bin,
+    bin: appServerScript(bin),
     spawned: () => existsSync(marker),
     turnLines,
     turn: () => {

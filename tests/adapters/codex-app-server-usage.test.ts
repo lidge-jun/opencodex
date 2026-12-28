@@ -1,3 +1,4 @@
+import { useAppServerScripts } from "../helpers/codex-app-server-scripts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,6 +11,8 @@ import {
   probeCodexAppServerUsage,
 } from "../../src/adapters/codex-app-server/usage";
 import { ensureCodexAppServerProfile } from "../../src/adapters/codex-app-server/profiles";
+
+const appServerScript = useAppServerScripts();
 
 describe("codex-app-server account/rateLimits parsing and merging", () => {
   test("parses official account/rateLimits/read payload into unified 5h and weekly shape", () => {
@@ -242,7 +245,7 @@ describe("codex-app-server 0-turn live stdio usage probe", () => {
     const full = `#!/usr/bin/env bun\n${scriptBody}\n`;
     writeFileSync(scriptPath, full, { mode: 0o755 });
     chmodSync(scriptPath, 0o755);
-    return scriptPath;
+    return appServerScript(scriptPath);
   }
 
   test("executes 0-turn initialize -> account/read -> account/rateLimits/read and merges update notification", async () => {

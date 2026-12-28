@@ -168,6 +168,9 @@ or shutdown interrupts the turn, reaps its process tree and removes its workspac
   discovered host/profile skills (`method: "skills/list"`) and refuses the turn fail-closed if either
   read fails. Active clients and PIDs stay tracked until process-tree reap finishes so concurrent
   `runOptionalShutdownHooks` awaits full teardown, and spawns during/after shutdown are refused.
+  On Windows, a client with a PID keeps stdin open through the process-tree check so EOF cannot
+  release the leader first. It closes stdin even if the check fails. A failed check still reports
+  unconfirmed cleanup. POSIX clients close stdin before signaling the process group.
 - `src/adapters/codex-app-server/adapter.ts` exposes the `runTurn`-only `codex-app-server`
   `ProviderAdapter`, reserves physical sends against `IncomingMeta.sendBudget`, propagates
   `beforePhysicalSend` exceptions directly, maps `TurnError` failures to fixed non-retryable proxy

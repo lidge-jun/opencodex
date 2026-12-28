@@ -117,6 +117,9 @@ These later refusals are also 400 errors. A streaming request receives them as t
 CLI accepts the turn, for at most 30 seconds. After that the response has started, and the error arrives
 in the stream.
 
+When you cancel a turn on Windows, OpenCodex keeps the CLI input pipe open until it checks that
+the process tree has stopped. If it cannot confirm cleanup, it still reports the failure.
+
 ### Client functions
 
 Use plain function tools with automatic tool choice. The installed CLI must confirm
