@@ -27441,6 +27441,7 @@
 1	undoing a confirmed drift-restore leaves the user's edit protected
 # a restore of files that nothing of ours describes
 1	a restore that reached one file only is taken back, not recorded as done
+1	a roll back that stopped before settings.json, which was edited since, keeps the backup
 1	recovery never claims a value the user had changed before the interrupted restore
 1	settings that are not JSON come back, and a crash after both files is settled
 1	with an edit nobody can attribute both files stay, and the backup can be reached
@@ -39452,6 +39453,7 @@
 1	both files edited after the endpoint and a hand-written mode: nothing is claimed until the lines are gone
 1	both files put back by hand after the ownership was written: the change is undone
 1	edits beside our values after both files were written: the endpoint stays ours to remove
+1	files edited after the ownership was written: only the values of the edited file can be given up
 1	killed while the files are put back, then edited: neither edit is lost
 1	settings.json edited after only .env was written: .env goes back and the edit stays
 # files that no module imports

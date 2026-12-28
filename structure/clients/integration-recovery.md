@@ -135,10 +135,13 @@ row that matches counts:
 | Anything else | Is the new text | Finished, because `.env` is written before it |
 | Anything | Edited since, no valid JSON, and holds a managed path | Refused, and the change stays pending |
 | Edited since, and still holds a value the change brought | Anything else | Refused, and the change stays pending. The message names the lines to take out |
-| Is the old text, or was edited and holds the old managed values | Anything else | Undone, both files stay |
+| Is the old text, or was edited and holds the old managed values | The same | Undone, both files stay |
 | Is the new text, or was edited and holds the new managed values | The same | Finished |
 | Is the new text | Is the old text, or was edited and its managed values tell the two texts apart | Undone: `.env` gets its old text back |
 | Anything else | Anything else | Nothing tells. Both files and the ownership stay, and the row is added, so the backup can be reached by an undo |
+
+So an old `.env` alone does not undo a change. `settings.json` can have been edited after a roll back stopped before it, and still hold what the
+change wrote. Only the backup has the text from before then.
 
 The table is for the ownership from before the change. The one after it proves that both files were written, so only its first row counts
 then. Two edited files that both hold the old managed values are undone as well, and anything else is finished.
@@ -146,7 +149,7 @@ then. Two edited files that both hold the old managed values are undone as well,
 Managed values only answer for a file that has a managed path. A restore between two states without an owner has none, so only its exact
 texts count.
 
-The ownership that is kept claims no value nobody can attribute: none in `.env` when the values there are not the ones of the result,
+The ownership that is kept, from before or after the change, claims no value nobody can attribute: none in `.env` when the values there are not the ones of the result,
 no sign-in mode when `settings.json` was edited, because that mode is an ordinary word a user writes too, and in both cases nothing the
 user had changed before. As for every client, a file that holds exactly the text or the values of the change counts as written by it.
 

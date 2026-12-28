@@ -124,8 +124,10 @@ describe("a process killed inside a change to both files", () => {
   }
 });
 
+/** The step after the client files that fails, so that the files are put back. */
+const failures = ["ownership-written", "row-written"] as const;
+
 describe("files edited between the crash and the restart", () => {
-  const failures = ["ownership-written", "row-written"] as const;
   const withoutRow = (scene: Scene) => ({ ...scene.store, appendJournal: () => { throw new Error("killed"); } });
   const GOOGLE = '{"security":{"auth":{"selectedType":"oauth-personal"}}}';
 
@@ -208,6 +210,26 @@ describe("files edited between the crash and the restart", () => {
     scene.write(files);
     expect(await scene.recover()).toEqual([]);
     expect(scene.observe()).toEqual({ files, state: "off", owned: [], history: [] });
+  }, SPAWN_BUDGET_MS);
+
+  test("files edited after the ownership was written: only the values of the edited file can be given up", async () => {
+    const ENV = ["GOOGLE_GEMINI_BASE_URL", "GEMINI_API_KEY"];
+    const apiKeyMode = '{"security":{"auth":{"selectedType":"gemini-api-key"}},"mine":true}';
+    const beside = THEIRS.env + LINES + "MORE=1\n";
+    const endpoint = THEIRS.env + LINES.replace("http://127.0.0.1:10100", "https://mine");
+    for (const [name, edit, owned, left] of [
+      ["settings", { settings: apiKeyMode }, ENV, { env: THEIRS.env, settings: apiKeyMode }],
+      ["beside", { env: beside }, [...ENV, "selectedType"], { ...THEIRS, env: THEIRS.env + "MORE=1\n" }],
+      ["endpoint", { env: endpoint }, ["selectedType"], { ...THEIRS, env: endpoint }],
+    ] as const) {
+      const scene = new Scene("recorded-" + name);
+      await scene.run("apply", "ownership-written");
+      scene.write(edit);
+      expect({ name, unsettled: await scene.recover() }).toEqual({ name, unsettled: [] });
+      expect({ name, ...scene.observe() }).toMatchObject({ name, owned, history: ["apply"] });
+      expect((await disableIntegrationCoordinated(scene.input)).ok).toBe(true);
+      expect({ name, files: scene.files() }).toEqual({ name, files: left });
+    }
   }, SPAWN_BUDGET_MS);
 
   test("an endpoint edited after the ownership was written keeps the way back to the old sign-in mode", async () => {
@@ -336,6 +358,40 @@ describe("a restore of files that nothing of ours describes", () => {
     expect(await scene.recover()).toEqual([]);
     expect(scene.observe()).toMatchObject({ files: EDITED, owned: [], history: ["disable", "apply"] });
     expect(scene.leftovers()).toEqual([]);
+  }, SPAWN_BUDGET_MS);
+
+  test("a roll back that stopped before settings.json, which was edited since, keeps the backup", async () => {
+    const noOwner = async (scene: Scene): Promise<string> => {
+      const applied = await connect(scene);
+      expect((await disableIntegrationCoordinated(scene.input)).ok).toBe(true);
+      scene.write(EDITED);
+      return applied;
+    };
+    // The restored sign-in mode is a managed value here, and still nothing can put the edited file back.
+    const overwritten = async (scene: Scene): Promise<string> => {
+      await scene.run("overwrite");
+      return scene.store.listOperations("gemini-cli")[0]!.opId;
+    };
+    const signIn = '{"security":{"auth":{"selectedType":"oauth-personal"}}}';
+    for (const [owner, start, arrange, failing] of failures.flatMap(failing => [
+      ["none", THEIRS, noOwner, failing] as const, ["one", { ...THEIRS, settings: signIn }, overwritten, failing] as const,
+    ])) {
+      const name = "owner-" + owner + "-" + failing;
+      const scene = new Scene(name, start);
+      const target = await arrange(scene);
+      const { files: before, owned, history } = scene.observe();
+      await scene.run("restore", "client-file-replaced", 3, target, true, failing);
+      expect({ name, files: scene.files() }).toEqual({ name, files: { env: before.env, settings: start.settings } });
+      const settings = start.settings!.replace("{", '{"later":1,');
+      scene.write({ settings });
+      expect({ name, unsettled: await scene.recover(), leftovers: scene.leftovers() }).toEqual({ name, unsettled: [], leftovers: [] });
+      expect({ name, ...scene.observe() }).toMatchObject({ name, files: { env: before.env, settings }, history: ["restore", ...history] });
+      // Once the restore had given the ownership up, nothing is claimed again. The undo below brings it back.
+      expect({ name, owned: scene.owned() }).toEqual({ name, owned: failing === "row-written" ? [] : owned.filter(path => path !== "selectedType") });
+      const [{ opId }] = scene.store.listOperations("gemini-cli") as [{ opId: string }];
+      expect((await restoreIntegrationCoordinated({ ...scene.input, opId, confirmDrift: true })).ok).toBe(true);
+      expect({ name, files: scene.files(), owned: scene.owned() }).toEqual({ name, files: before, owned });
+    }
   }, SPAWN_BUDGET_MS);
 
   test("with an edit nobody can attribute both files stay, and the backup can be reached", async () => {

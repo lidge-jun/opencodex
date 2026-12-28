@@ -146,10 +146,10 @@ export function createGeminiCliIO(base: IntegrationIO, configPath: string, env: 
         }
       }
       const [env, settings] = [stateOf("env"), stateOf("settings")];
-      // Both files were written. Only old values in both of them say that the change was taken back since.
-      if (recorded && (env !== old || settings !== old)) return { landed: true, released: [] };
-      const landed = written ? true
-        : env === old ? false
+      // With the new ownership both files were written, and only old values in both say that the change was taken back since.
+      const landed = written || (recorded && (env !== old || settings !== old)) ? true
+        // An edited "settings.json" that is not the old one can still hold what the change wrote, and only the backup has the rest.
+        : env === old ? (settings === old ? false : null)
           : env === wanted && settings === wanted ? true
             // Only the exact text can be put back.
             : is(wanted, "env") && (settings === old || valuesTell("settings")) ? false : null;
