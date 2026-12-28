@@ -121,6 +121,9 @@ tool calls, their endpoint and the account switch rules are described in [parked
 - `ocx account grok-acp` (`src/cli/account-acp-profiles.ts`) and `ocx account grok-legacy-oauth`
   (`src/cli/account-grok-legacy.ts`) drive these routes. The waiting device sign-in reads its own flow id with a
   limit on each request, ends after 31 minutes even when the proxy stops answering, and then tries to cancel that flow.
+  When the proxy had nothing to cancel, it reads the flow once more and reports that result. When the
+  cancellation or that read fails, it says that the outcome is unknown. It names no account, because `email` in the
+  answer belongs to the active account and not to the flow.
 
 Tests: `tests/adapters/grok-acp-core.test.ts`, `tests/adapters/grok-acp-adapter.test.ts`,
 `tests/providers/grok-legacy-oauth.test.ts`, and `tests/adapters/grok-acp-wiring.test.ts`.

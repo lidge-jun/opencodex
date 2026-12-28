@@ -66547,9 +66547,12 @@
 1	sees an exit that happened while the updater was blocked
 # waiting for the grok-legacy-oauth sign-in
 3	%j is a failure
+2	a finished sign-in does not name the active account %j
 1	a proxy that stops answering cannot hold the command past the same limit
+1	a sign-in for an account that was removed meanwhile is not a success
 1	a sign-in that stays pending ends after 31 minutes and is cancelled
 3	a start request without an answer ends and says the outcome is unknown %#
+4	a timeout does not claim a cancellation when the sign-in %s
 1	status answers that stall on the wire do not end the wait
 # wantsFreshConnection
 1	matches exact hostname and subdomain suffixes case-insensitively, trimming leading dots

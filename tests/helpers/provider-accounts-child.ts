@@ -35,7 +35,7 @@ function upstream(url: URL): Response | undefined {
       return Response.json({ device_code: "device-secret", user_code: "ABCD-EFGH", verification_uri: "https://auth.x.ai/activate", expires_in: 600, interval: 1 });
     }
     if (!flag("approved")) return Response.json({ error: "authorization_pending" }, { status: 400 });
-    return Response.json({ access_token: jwt({ sub: "xai-user", email: "person@example.test" }), refresh_token: "refresh-secret", expires_in: 3600 });
+    return Response.json({ access_token: jwt(flag("second-user") ? { sub: "xai-user-2", email: "second@example.test" } : { sub: "xai-user", email: "person@example.test" }), refresh_token: "refresh-secret", expires_in: 3600 });
   }
   if (url.host === "cli-chat-proxy.grok.com") {
     if (flag("legacy-privacy")) return Response.json({ error: "Denied [WKE=privacy-mode:legacy]" }, { status: 403 });
