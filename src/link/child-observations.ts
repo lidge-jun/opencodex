@@ -1,6 +1,7 @@
-import { chmodSync, mkdirSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { atomicWriteFile } from "../config/atomic-write";
+import { randomUUID } from "node:crypto";
+import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { atomicWriteFile, isMissingPathError } from "../config/atomic-write";
 import { withConfigMutationLockSync } from "../config/mutation-lock";
 import { assertNotRealHomeUnderTest } from "../lib/test-home-guard";
 import { parseStrictSemver } from "../lib/strict-semver";
@@ -13,10 +14,10 @@ import { readLinkStore } from "./store";
  * What the Home last learned about each Child, keyed by link id, in <configDir>/link/child-observations.json.
  * A cache, not a trust boundary: unlike links.json's strict record keys, unknown keys are dropped, an invalid entry is
  * dropped and a damaged or foreign file reads as empty, so a downgraded Home ignores it and links.json never changes.
+ * What a write would lose that way is kept beside it (setAsideDamaged), because the Home downgrade guard reads the versions.
  */
 export const CHILD_OBSERVATIONS_SCHEMA = "ocx.link.child-observations/1";
 export const CHILD_OBSERVATIONS_MAX_BYTES = 1024 * 1024;
-export const DEFAULT_MAX_CHILD_OBSERVATIONS = 256;
 export type ChildOp = "observe" | "sync" | "restart-codex" | "update";
 /** The persisted slice of a wp3 job item. */
 export interface ChildOperationSummary {
@@ -162,45 +163,146 @@ export function readChildObservations(path: string = childObservationsPath()): C
   return parseChildObservations(bytes.toString("utf8"));
 }
 
-/** Keep the most recently observed entries when the file holds more than maxEntries. */
-function capEntries(file: ChildObservationsFile, maxEntries: number): void {
-  const entries = Object.entries(file.children);
-  if (entries.length <= maxEntries) return;
-  entries.sort(([, a], [, b]) => Date.parse(b.observedAt) - Date.parse(a.observedAt));
-  file.children = Object.fromEntries(entries.slice(0, Math.max(0, maxEntries)));
+/** The file was read and its content is not usable, as opposed to a read that failed. */
+export class DamagedObservationsError extends Error { override readonly name = "DamagedObservationsError"; }
+
+/**
+ * The observations file for a decision that must not mistake "cannot be read" for "nothing recorded". Only a missing file
+ * is empty; anything unreadable, or an entry or field the tolerant reader would drop, throws.
+ */
+export function readChildObservationsStrict(path: string = childObservationsPath()): ChildObservationsFile {
+  let text: string;
+  try { text = readFileSync(path, "utf8"); } catch (error) {
+    if (isMissingPathError(error)) return emptyChildObservations();
+    throw error;
+  }
+  let raw: unknown = null;
+  try { if (Buffer.byteLength(text) <= CHILD_OBSERVATIONS_MAX_BYTES) raw = JSON.parse(text); } catch { /* damaged */ }
+  if (!isObject(raw) || raw.schema !== CHILD_OBSERVATIONS_SCHEMA || !isObject(raw.children)) throw new DamagedObservationsError("child observations are damaged");
+  const file = parseChildObservations(text);
+  for (const [linkId, entry] of Object.entries(raw.children)) {
+    const read = Object.hasOwn(file.children, linkId) ? file.children[linkId] : undefined;
+    // The reader drops these two fields alone when their value is not one it knows, and keeps the entry.
+    if (!read || !isObject(entry) || (entry.platform !== undefined && read.platform === undefined) || (entry.homeVersion !== undefined && read.homeVersion === undefined)) throw new DamagedObservationsError("a child observation is damaged");
+  }
+  if (raw.homeCatalog != null && file.homeCatalog === null) throw new DamagedObservationsError("the recorded catalog is damaged");
+  return file;
+}
+
+const DAMAGED_MARK = ".damaged-";
+/** Files set aside by setAsideDamaged. While one is there, a version this Home once knew may be missing. */
+export function damagedChildObservations(path: string = childObservationsPath()): string[] {
+  return besides(path, DAMAGED_MARK).map(name => join(dirname(path), name));
+}
+function besides(path: string, mark: string): string[] {
+  try { return readdirSync(dirname(path)).filter(name => name.startsWith(basename(path) + mark)).sort(); }
+  catch (error) { if (isMissingPathError(error)) return []; throw error; }
+}
+/** Never replaced or deleted here: an operator who looked at the Children it names removes it. */
+function setAsideDamaged(path: string): void {
+  // A rename replaces what has the new name, so no two may get the same one.
+  renameSync(path, path + DAMAGED_MARK + Date.now() + "-" + randomUUID());
+  syncDirectory(path);
+}
+
+/** Put the directory entries beside path on disk. Windows has no directory handle to sync. */
+function syncDirectory(path: string): void {
+  if (process.platform === "win32") return;
+  const dir = openSync(dirname(path), "r");
+  try { fsyncSync(dir); } finally { closeSync(dir); }
+}
+/** Put a replaced file and its directory entry on disk. */
+export function syncReplacedFile(path: string): void {
+  const file = openSync(path, "r+");
+  try { fsyncSync(file); } finally { closeSync(file); }
+  syncDirectory(path);
+}
+
+/**
+ * One empty file per Child that connects on its own, there while an answer of that Child is not known to be stored: it
+ * may have told a newer version than the one on record, and for such a Child an unknown version does not block a Home
+ * downgrade. It is a file of its own so that it can be made when the observations cannot be written: it needs neither
+ * their lock nor room in them.
+ */
+const UNSETTLED_MARK = ".unsettled-";
+/**
+ * Durable when this returns. True when this call made the mark, false when one was left from before. When it throws, no
+ * check follows, so a mark it made is taken away again: nothing would be there to settle it.
+ */
+export function markChildUnsettled(linkId: string, path: string = childObservationsPath(), sync: (path: string) => void = syncDirectory,
+  close: (descriptor: number) => void = closeSync): boolean {
+  if (!LINK_ID.test(linkId)) throw new TypeError("invalid link id");
+  assertNotRealHomeUnderTest(dirname(dirname(path)));
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  let mark: number | null = null;
+  try { mark = openSync(path + UNSETTLED_MARK + linkId, "wx", 0o600); } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  }
+  const made = mark !== null;
+  // From here the mark is there: whatever fails, one this call made does not stay.
+  try {
+    if (mark !== null) close(mark);
+    sync(path);
+  } catch (error) {
+    if (made) rmSync(path + UNSETTLED_MARK + linkId, { force: true });
+    throw error;
+  }
+  return made;
+}
+/** Remove the mark, once the observations that settle it are on disk. */
+export function settleChild(linkId: string, path: string = childObservationsPath()): void {
+  if (existsSync(path)) syncReplacedFile(path);
+  rmSync(path + UNSETTLED_MARK + linkId, { force: true });
+  syncDirectory(path);
+}
+export function unsettledChildren(path: string = childObservationsPath()): ReadonlySet<string> {
+  return new Set(besides(path, UNSETTLED_MARK).map(name => name.slice(basename(path).length + UNSETTLED_MARK.length)));
 }
 
 /**
  * Read–mutate–write under withConfigMutationLockSync. Inside the lock it reads links.json and drops entries whose link
- * id is absent; a damaged links.json disables pruning for that write only. Dir 0700 (hardenSecretDir on Windows), file
+ * id is absent, and their marks (markChildUnsettled); a damaged links.json disables pruning for that write only. Dir 0700 (hardenSecretDir on Windows), file
  * written with atomicWriteFile then chmod 0600, as writeLinkStore. Throws ConfigMutationLockError on contention
- * (busy_timeout=0); callers decide whether to retry.
+ * (busy_timeout=0); callers decide whether to retry. A damaged file is set aside before what is left of it is written; a
+ * file that cannot be read throws. No entry of a linked Child is ever left out to save space, because the Home downgrade
+ * guard may need it: a file that would pass CHILD_OBSERVATIONS_MAX_BYTES is not written, and this throws.
  */
 export function updateChildObservations(mutate: (file: ChildObservationsFile) => void,
-  deps: { path?: string; storePath?: string; maxEntries?: number } = {}): ChildObservationsFile {
+  deps: { path?: string; storePath?: string } = {}): ChildObservationsFile {
   const path = deps.path ?? childObservationsPath();
   const dir = dirname(path), configDir = dirname(dir);
   assertNotRealHomeUnderTest(configDir);
   return withConfigMutationLockSync(() => {
-    const current = readChildObservations(path);
+    let current: ChildObservationsFile, damaged = false;
+    try { current = readChildObservationsStrict(path); } catch (error) {
+      if (!(error instanceof DamagedObservationsError)) throw error;
+      current = readChildObservations(path);
+      damaged = true;
+    }
     mutate(current);
     const next = parseChildObservations(JSON.stringify(current));
     let linkIds: Set<string> | null = null;
     try { linkIds = new Set(readLinkStore(deps.storePath ?? join(dir, "links.json")).links.map(link => link.id)); } catch { linkIds = null; }
-    if (linkIds) for (const linkId of Object.keys(next.children)) if (!linkIds.has(linkId)) delete next.children[linkId];
-    capEntries(next, deps.maxEntries ?? DEFAULT_MAX_CHILD_OBSERVATIONS);
+    if (linkIds) {
+      for (const linkId of Object.keys(next.children)) if (!linkIds.has(linkId)) delete next.children[linkId];
+      for (const linkId of unsettledChildren(path)) if (!linkIds.has(linkId)) rmSync(path + UNSETTLED_MARK + linkId, { force: true });
+    }
+    const text = `${JSON.stringify(next, null, 2)}\n`;
+    if (Buffer.byteLength(text) > CHILD_OBSERVATIONS_MAX_BYTES) throw new RangeError("child observations exceed their size limit");
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     if (process.platform === "win32") hardenSecretDir(dir, { required: true });
     else chmodSync(dir, 0o700);
-    atomicWriteFile(path, `${JSON.stringify(next, null, 2)}\n`);
+    if (damaged) setAsideDamaged(path);
+    atomicWriteFile(path, text);
     if (process.platform !== "win32") chmodSync(path, 0o600);
     return next;
   }, configDir);
 }
 
 /**
- * Merge a patch into one Child's entry and stamp observedAt with now. A patch of carried fields only (a catalog pull,
- * an operation summary) keeps an existing entry's observedAt, so install facts never read fresher than they are.
+ * Merge a patch into one Child's entry and stamp observedAt with now. A patch without installedVersion (a catalog pull,
+ * an operation summary, a check whose Child told no version) keeps an existing entry's observedAt, so the version never
+ * reads fresher than it is.
  * A Child never observed before starts as an unknown "inspect" record with every field null, so an operation summary
  * can be stored before the first observe; that new entry is stamped.
  */
@@ -211,7 +313,7 @@ export function patchChildObservation(file: ChildObservationsFile, linkId: strin
     updateRoute: "none", updateReason: null, targetVersion: null, catalogPulledAt: null, lastOperation: null, suppressedTarget: null,
     catalogPulledEtag: null, catalogSyncedEtag: null, autoUpdateAttempts: null, updateInFlight: null, pendingUpdateRecovery: null,
   };
-  const carriedOnly = Object.keys(patch).every(key => (CARRIED_OBSERVATION_FIELDS as readonly string[]).includes(key));
-  file.children[linkId] = { ...base, ...patch, observedAt: carriedOnly && existing ? base.observedAt : now.toISOString() };
+  const keepsAge = existing !== undefined && !("installedVersion" in patch);
+  file.children[linkId] = { ...base, ...patch, observedAt: keepsAge ? base.observedAt : now.toISOString() };
 }
 

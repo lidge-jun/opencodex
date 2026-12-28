@@ -1,0 +1,424 @@
+{
+  "schema": "ocx-fixture-home/1",
+  "version": "2.100.38",
+  "source": {
+    "package": "@bitkyc08/opencodex",
+    "integrity": "sha512-UB7QyFDAMDfkdPV15ChVrl4ZfoAmfFJysJ6vGZn05s9b2MXkyk7CeCX2yS2RDmBa4CIDx7tr3+pSkf5GclnImg==",
+    "gitTag": "v2.100.38",
+    "gitCommit": "d6ebcceb3c4a44aed65792dfca27876147aecfdf"
+  },
+  "platform": "linux",
+  "arch": "x64",
+  "bunVersion": "1.5.0",
+  "dependencies": {
+    "@bufbuild/protobuf": "2.17.0",
+    "@hono/node-server": "2.2.0",
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "@napi-rs/keyring": "1.3.0",
+    "accepts": "2.0.0",
+    "ajv": "8.21.0",
+    "ajv-formats": "3.0.1",
+    "body-parser": "2.4.0",
+    "body-parser > content-type": "2.1.0",
+    "bun": "1.5.0",
+    "bytes": "3.1.2",
+    "call-bind-apply-helpers": "1.0.2",
+    "call-bound": "1.0.4",
+    "content-disposition": "2.0.1",
+    "content-type": "1.0.5",
+    "cookie": "0.7.2",
+    "cookie-signature": "1.2.2",
+    "cors": "2.8.6",
+    "cross-spawn": "7.1.2",
+    "debug": "4.4.3",
+    "depd": "2.0.0",
+    "dunder-proto": "1.0.1",
+    "ee-first": "1.1.1",
+    "encodeurl": "2.0.3",
+    "es-define-property": "1.0.1",
+    "es-errors": "1.3.0",
+    "es-object-atoms": "1.1.2",
+    "escape-html": "1.0.3",
+    "etag": "1.8.1",
+    "eventsource": "3.0.7",
+    "eventsource-parser": "3.1.2",
+    "express": "5.3.0",
+    "express > content-type": "2.1.0",
+    "express-rate-limit": "8.7.6",
+    "fast-deep-equal": "3.1.5",
+    "fast-uri": "3.1.9",
+    "finalhandler": "2.1.1",
+    "forwarded": "0.2.0",
+    "fresh": "2.0.0",
+    "function-bind": "1.1.2",
+    "get-intrinsic": "1.3.0",
+    "get-proto": "1.0.1",
+    "gopd": "1.2.0",
+    "has-symbols": "1.1.0",
+    "hasown": "2.0.4",
+    "hono": "4.13.28",
+    "http-errors": "2.0.1",
+    "iconv-lite": "0.7.3",
+    "inherits": "2.0.4",
+    "ip-address": "10.7.8",
+    "ipaddr.js": "1.9.1",
+    "is-promise": "4.0.0",
+    "isexe": "2.0.0",
+    "jose": "6.3.1",
+    "json-schema-traverse": "1.0.0",
+    "json-schema-typed": "8.0.2",
+    "math-intrinsics": "1.1.0",
+    "media-typer": "1.1.1",
+    "merge-descriptors": "2.0.0",
+    "mime-db": "1.54.0",
+    "mime-types": "3.0.2",
+    "ms": "2.1.3",
+    "negotiator": "1.1.0",
+    "negotiator > content-type": "2.1.0",
+    "object-assign": "4.1.1",
+    "object-inspect": "1.14.0",
+    "on-finished": "2.4.2",
+    "once": "1.4.0",
+    "parseurl": "1.3.3",
+    "path-key": "3.1.1",
+    "path-to-regexp": "8.4.2",
+    "pkce-challenge": "5.0.2",
+    "proxy-addr": "2.0.8",
+    "qs": "6.17.2",
+    "range-parser": "1.3.0",
+    "raw-body": "3.0.2",
+    "require-from-string": "2.0.2",
+    "router": "2.3.0",
+    "safer-buffer": "2.1.2",
+    "send": "1.2.1",
+    "serve-static": "2.2.1",
+    "setprototypeof": "1.2.0",
+    "shebang-command": "2.0.0",
+    "shebang-regex": "3.0.0",
+    "side-channel": "1.1.1",
+    "side-channel-list": "1.0.1",
+    "side-channel-map": "1.0.1",
+    "side-channel-weakmap": "1.0.2",
+    "statuses": "2.0.2",
+    "toidentifier": "1.0.1",
+    "type-is": "2.1.0",
+    "type-is > content-type": "2.1.0",
+    "unpipe": "1.0.0",
+    "vary": "1.1.2",
+    "which": "2.0.2",
+    "wrappy": "1.0.2",
+    "zod": "4.6.6",
+    "zod-to-json-schema": "3.25.2"
+  },
+  "syntheticOnly": true,
+  "captured": {
+    "userHome": "/tmp/ocx-fixture-home-3aBmcX/home",
+    "port": 36219,
+    "upstreamPort": 32855
+  },
+  "neutralized": [
+    "local-credentials.json#coverage.vector",
+    "runtime-port.json#ownerScope.boot",
+    "runtime-port.json#ownerScope.host",
+    "runtime-port.json#ownerScope.network",
+    "runtime-port.json#ownerScope.pidNamespace",
+    "runtime-port.json#startTime"
+  ],
+  "variants": {
+    "clean": {
+      "files": [
+        {
+          "path": "admin-api-token",
+          "size": 54,
+          "sha256": "2fe9132347a305cbba8d736b5dad8ec5f1d66492c4c2f3b14577a72aa2153675",
+          "mode": "0600"
+        },
+        {
+          "path": "auth.json",
+          "size": 1292,
+          "sha256": "1b0a333878d051ead03f8c6cdf88c24ac5e9dbb25cbf272086cb862e515c520f",
+          "mode": "0600"
+        },
+        {
+          "path": "codex-accounts.json",
+          "size": 825,
+          "sha256": "6d82784f07a38be743860e497a24efb019e402d613865cefa68cbabf4f3b9b3e",
+          "mode": "0600"
+        },
+        {
+          "path": "codex-affinity.sqlite",
+          "size": 28672,
+          "sha256": "dd6d1f23fb2e173d21d7d34b5a0efa473c96325a25bf020287fe39dc18f44bb7",
+          "mode": "0600"
+        },
+        {
+          "path": "combo-cooldowns.json",
+          "size": 2,
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+          "mode": "0600"
+        },
+        {
+          "path": "config-mutation.sqlite",
+          "size": 8192,
+          "sha256": "84c340fa9ce2202fea3785562833f978094f1eab8d52f240e24106486a182f38",
+          "mode": "0600"
+        },
+        {
+          "path": "config.json",
+          "size": 3259,
+          "sha256": "b94f0b8c241468932b3d96416d222a97da686412d277270fafebc18c67557ff6",
+          "mode": "0600"
+        },
+        {
+          "path": "config.json.pre-openai-tiers-v2.bak",
+          "size": 2320,
+          "sha256": "8aaf1ce82d51846102560466fae5eba1da435618a0c9bb2e33b0b5a716ca0d53",
+          "mode": "0600"
+        },
+        {
+          "path": "local-credential-publication.sqlite",
+          "size": 8192,
+          "sha256": "9ed23244525b7592f538ff418c760cc80e98af78c8d841aedc53fae026b3d7cb",
+          "mode": "0600"
+        },
+        {
+          "path": "local-credentials.json",
+          "size": 141,
+          "sha256": "86fc838157aafba4a9c8c29a84a9690d47bda7030e39be925ff625d42126003f",
+          "mode": "0600"
+        },
+        {
+          "path": "ocx-child-builds/.versions/2.100.38.baseline",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "mode": "0600"
+        },
+        {
+          "path": "quota-pool-identity.json",
+          "size": 139,
+          "sha256": "3066d45a0ddae2ef4683e0070b754036352bfd4d6e0863c704b5e3d143030177",
+          "mode": "0600"
+        },
+        {
+          "path": "responses-state.json",
+          "size": 1428,
+          "sha256": "20d83f2ff3c91ac5916bbdad73e2e035b7fb9a7af4449a68493bde8d38b96a60",
+          "mode": "0600"
+        },
+        {
+          "path": "serving-runtimes-seen.json",
+          "size": 315,
+          "sha256": "fa09fa1ebca8be2ce886f08633d5a337123967cead5558f66ea4918829991e8f",
+          "mode": "0600"
+        },
+        {
+          "path": "serving-runtimes.json",
+          "size": 315,
+          "sha256": "fa09fa1ebca8be2ce886f08633d5a337123967cead5558f66ea4918829991e8f",
+          "mode": "0600"
+        },
+        {
+          "path": "spend-ledger-owner.sqlite",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "mode": "0600"
+        },
+        {
+          "path": "spend-ledger.jsonl",
+          "size": 1344,
+          "sha256": "9e5fbfe54522bf0058618da9f13d3e7cae50d57e35eec981c84e602fc6f0ce38",
+          "mode": "0600"
+        },
+        {
+          "path": "spend-ledger.salt",
+          "size": 65,
+          "sha256": "58e07b4e18a42a294d15ae0eefb965561d2ccef6d0959df65f5c66b45b7029c6",
+          "mode": "0600"
+        },
+        {
+          "path": "telemetry-state.json",
+          "size": 258,
+          "sha256": "d7e77c1477101d432932c50b60a7132a61307183ac4f4760d835d4081d167dc9",
+          "mode": "0600"
+        },
+        {
+          "path": "thought-signature-replay.salt",
+          "size": 32,
+          "sha256": "6fb132dbff344ac74ae221c8ccf4b058e1b4f59e0fdd0e95a95c3f5a5541c19b",
+          "mode": "0600"
+        },
+        {
+          "path": "usage.jsonl",
+          "size": 12330,
+          "sha256": "56ef2030c5bfcdc987e0c694c777ebd2582af0ccdfe0a24df58eb4fb85858054",
+          "mode": "0600"
+        }
+      ],
+      "emptyDirectories": [
+        "local-credential-observers",
+        "ocx-homes"
+      ]
+    },
+    "interrupted": {
+      "files": [
+        {
+          "path": "admin-api-token",
+          "size": 54,
+          "sha256": "2fe9132347a305cbba8d736b5dad8ec5f1d66492c4c2f3b14577a72aa2153675",
+          "mode": "0600"
+        },
+        {
+          "path": "auth.json",
+          "size": 1292,
+          "sha256": "1b0a333878d051ead03f8c6cdf88c24ac5e9dbb25cbf272086cb862e515c520f",
+          "mode": "0600"
+        },
+        {
+          "path": "codex-accounts.json",
+          "size": 825,
+          "sha256": "6d82784f07a38be743860e497a24efb019e402d613865cefa68cbabf4f3b9b3e",
+          "mode": "0600"
+        },
+        {
+          "path": "codex-affinity.sqlite",
+          "size": 28672,
+          "sha256": "810b25c1d144a6c188fa518340dd7ab7ffe6d374cafd4a6a8379cdeef5c15ed7",
+          "mode": "0600"
+        },
+        {
+          "path": "combo-cooldowns.json",
+          "size": 2,
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+          "mode": "0600"
+        },
+        {
+          "path": "config-mutation.sqlite",
+          "size": 8192,
+          "sha256": "c50831ac901d38ea6da8778d5c8412b44ed9ba6ad6c9fbcd52af459bfdf8d3f4",
+          "mode": "0600"
+        },
+        {
+          "path": "config.json",
+          "size": 3704,
+          "sha256": "b376c8ff0a1a492402cd2bc028dcaf2685dc33e49ea00266212dae9a149689b4",
+          "mode": "0600"
+        },
+        {
+          "path": "config.json.pre-openai-tiers-v2.bak",
+          "size": 2320,
+          "sha256": "8aaf1ce82d51846102560466fae5eba1da435618a0c9bb2e33b0b5a716ca0d53",
+          "mode": "0600"
+        },
+        {
+          "path": "local-credential-observers/653359dc-cb8f-4d5a-b96e-8a70d5ed023d.sqlite",
+          "size": 8192,
+          "sha256": "f48805bb1f7ebb5e6d65940c9dcd8d6984532a6a8465dc8e84b91f7a4140650d",
+          "mode": "0600"
+        },
+        {
+          "path": "local-credential-publication.sqlite",
+          "size": 8192,
+          "sha256": "9ed23244525b7592f538ff418c760cc80e98af78c8d841aedc53fae026b3d7cb",
+          "mode": "0600"
+        },
+        {
+          "path": "local-credentials.json",
+          "size": 1595,
+          "sha256": "b2adbaa7ceecd978aff1f83a19b3eb2f1f498b0bd35a5d7a31299b6b07056b4f",
+          "mode": "0600"
+        },
+        {
+          "path": "ocx-child-builds/.versions/2.100.38.baseline",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "mode": "0600"
+        },
+        {
+          "path": "ocx-homes/090d67ec9930fe6bcf46ce1e.json",
+          "size": 62,
+          "sha256": "1955cf767a932dc0e20efa1f3b166dac3f09082f199464877044d03a100c8873",
+          "mode": "0600"
+        },
+        {
+          "path": "ocx.pid",
+          "size": 7,
+          "sha256": "d12829d4dd150d3e30dad5c8e22343a98b0a9efb52cf07703d1b9ad76fc7fd36",
+          "mode": "0600"
+        },
+        {
+          "path": "quota-pool-identity.json",
+          "size": 139,
+          "sha256": "3066d45a0ddae2ef4683e0070b754036352bfd4d6e0863c704b5e3d143030177",
+          "mode": "0600"
+        },
+        {
+          "path": "responses-state.json",
+          "size": 1428,
+          "sha256": "20d83f2ff3c91ac5916bbdad73e2e035b7fb9a7af4449a68493bde8d38b96a60",
+          "mode": "0600"
+        },
+        {
+          "path": "runtime-port.json",
+          "size": 583,
+          "sha256": "7bce38b9762a2108a3d3c2f2711748a10803fc5481536dae6d76b470f04e3473",
+          "mode": "0600"
+        },
+        {
+          "path": "serving-runtimes-seen.json",
+          "size": 315,
+          "sha256": "dc1de8c97c7d94b52db25f21f0a7ed26905f34f889e1ab5aa9805a8fefab62bb",
+          "mode": "0600"
+        },
+        {
+          "path": "serving-runtimes.json",
+          "size": 315,
+          "sha256": "dc1de8c97c7d94b52db25f21f0a7ed26905f34f889e1ab5aa9805a8fefab62bb",
+          "mode": "0600"
+        },
+        {
+          "path": "spend-ledger-owner.sqlite",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "mode": "0600"
+        },
+        {
+          "path": "spend-ledger-owner.sqlite-journal",
+          "size": 512,
+          "sha256": "114c4adcdc7b2465a5f7c7f796fef58d9b22d646b9e8b1328b43d25e79791562",
+          "mode": "0600"
+        },
+        {
+          "path": "spend-ledger.jsonl",
+          "size": 1429,
+          "sha256": "d273610260f23785d422798659e5f3ea8130fa2d301023fddbdbda6d1f4f29a8",
+          "mode": "0600"
+        },
+        {
+          "path": "spend-ledger.salt",
+          "size": 65,
+          "sha256": "58e07b4e18a42a294d15ae0eefb965561d2ccef6d0959df65f5c66b45b7029c6",
+          "mode": "0600"
+        },
+        {
+          "path": "telemetry-state.json",
+          "size": 337,
+          "sha256": "c18dea61202d2f06d89a1da3047b4dfbe0e1cb1add704f6d49939297821b3154",
+          "mode": "0600"
+        },
+        {
+          "path": "thought-signature-replay.salt",
+          "size": 32,
+          "sha256": "6fb132dbff344ac74ae221c8ccf4b058e1b4f59e0fdd0e95a95c3f5a5541c19b",
+          "mode": "0600"
+        },
+        {
+          "path": "usage.jsonl",
+          "size": 14373,
+          "sha256": "4db78f720bc6f6195d8f2c0337af825e96e3d067a1ebd5500019e2a96f3afb4f",
+          "mode": "0600"
+        }
+      ],
+      "emptyDirectories": []
+    }
+  }
+}

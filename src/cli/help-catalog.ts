@@ -27,7 +27,9 @@ function canonicalEntry(entry: CliCommandEntry): CliCommandEntry {
 function canonicalHelpPath(requested: readonly string[], entry: CliCommandEntry): string[] {
   const path = entry.name === "api-key"
     ? ["access", "key", ...requested.slice(1)]
-    : [canonicalEntry(entry).name, ...requested.slice(1)];
+    : entry.name === "connections"
+      ? ["integration", "connections", ...requested.slice(1)]
+      : [canonicalEntry(entry).name, ...requested.slice(1)];
   if (path[0] === "access") {
     if (path[1] === "keys") path[1] = "key";
     if (path[1] === "key" && path[2] === "delete") path[2] = "remove";

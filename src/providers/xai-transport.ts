@@ -141,7 +141,7 @@ export function resolveProviderTransport(
   if (providerName === "github-copilot") {
     return resolveGithubCopilotTransport(provider, apiBaseUrl);
   }
-  if (providerName !== "xai") return resolveMistralTransport(provider);
+  if (providerName !== "xai" && providerName !== "grok-legacy-oauth") return resolveMistralTransport(provider);
 
   const cacheKey = promptCacheKey?.trim();
   const providerHeaders = resolveProviderHeaders(provider.headers);

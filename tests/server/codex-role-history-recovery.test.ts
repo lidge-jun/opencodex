@@ -51,7 +51,7 @@ test.each(["byte", "row"] as const)("Restore retains its interleaved source at t
   expect(started.status).toBe(200);
   const source = started.body.batch;
   let text = readFileSync(path, "utf8");
-  const last = line({ ...row(source, 2, "changed"), role: "librarian" });
+  const last = line({ ...row(source, 2, "changed"), role: "librarian", omoBefore: {} });
   if (boundary === "byte") {
     let index = 0;
     while (Buffer.byteLength(text + last) < ROLE_HISTORY_MAX_BYTES - 1500) text += line(row(`filler-${index++}`, 1, "f".repeat(200)));

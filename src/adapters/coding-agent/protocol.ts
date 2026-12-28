@@ -362,8 +362,9 @@ export function mapStreamMessageToEvents(message: StreamMessage, state: StreamPa
     const info = asRecord(message.rate_limit_info);
     if (info) {
       const status = asString(info.status);
-      const overageStatus = asString(info.overageStatus) ?? asString(info.overage_status);
-      if (status === "rejected" || overageStatus === "rejected") {
+      // Only `status === "rejected"` indicates the turn was rate-limited.
+      // `status: "allowed"` with `overageStatus: "rejected"` only means paid overage is off.
+      if (status === "rejected") {
         state.rateLimitRejected = true;
         const primaryReset = parseEpochOrIsoMs(info.resetsAt ?? info.resets_at);
         const overageReset = parseEpochOrIsoMs(info.overageResetsAt ?? info.overage_resets_at);

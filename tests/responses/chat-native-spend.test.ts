@@ -26,6 +26,7 @@ import { clearComboSelectionState, clearComboTargetCooldowns } from "../../src/c
 import * as proxyEnv from "../../src/lib/proxy-env";
 import { consumeComboFailure } from "../../src/server/responses/core-combo-failure";
 import { workflowRefusalResponse } from "../../src/server/workflow-refusal";
+import { setTransientRetryBaseDelayMsForTests } from "../../src/lib/upstream-retry";
 
 let previousHome: string | undefined;
 let testDir = "";
@@ -48,6 +49,7 @@ function stopFixtureServers(): Promise<void> {
   })();
 }
 beforeEach(() => {
+  setTransientRetryBaseDelayMsForTests(10); // retry counts and order are the subject, not the backoff length
   clearKeyCooldowns();
   activeServer = undefined;
   activeUpstream = undefined;
@@ -59,6 +61,7 @@ beforeEach(() => {
   process.env.OPENCODEX_HOME = testDir;
 });
 afterEach(async () => {
+  setTransientRetryBaseDelayMsForTests(null);
   await stopFixtureServers();
   // Stop background owners before removing the home they can still harden/open.
   await flushNativeMainStartupReleases();

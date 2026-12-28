@@ -22,13 +22,27 @@ function debugSettingsKey(apiBase: string): string {
   return `debug-settings:${apiBase}`;
 }
 
+async function readResponseError(res: Response): Promise<string> {
+  try {
+    const body = await res.json() as { error?: unknown };
+    if (typeof body?.error === "string" && body.error.trim()) return body.error.trim();
+  } catch { /* fall back to HTTP status */ }
+  return `${res.status} ${res.statusText}`.trim();
+}
+
 export default function Debug({ apiBase, embedded, active = true }: { apiBase: string; embedded?: boolean; active?: boolean }) {
   const { t } = useI18n();
   const settingsCacheKey = `ocx.debug.settings.v1:${apiBase}`;
   const cachedSettings = readSessionListCache<DebugSettings>(settingsCacheKey);
   const debugResourceKey = debugSettingsKey(apiBase);
-  const [debugBusy, setDebugBusy] = useState(false);
+  const [busyTarget, setBusyTarget] = useState<{ apiBase: string; generation: number } | null>(null);
+  const debugBusy = busyTarget?.apiBase === apiBase;
+  const [mutationFailure, setMutationFailure] = useState<{ apiBase: string; message: string } | null>(null);
+  const mutationError = mutationFailure?.apiBase === apiBase ? mutationFailure.message : null;
   const [stream, setStream] = useState<LogStream>("provider");
+  const streamScope = `${apiBase}:${stream}`;
+  const [logFailure, setLogFailure] = useState<{ scope: string; message: string } | null>(null);
+  const logError = logFailure?.scope === streamScope ? logFailure.message : null;
   const [entries, setEntries] = useState<import("./debug-shared").DebugLogEntry[]>([]);
   const [follow, setFollow] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -106,6 +120,7 @@ export default function Debug({ apiBase, embedded, active = true }: { apiBase: s
     if (!streamEnabled) {
       if (generation === logGenerationRef.current) {
         setEntries([]);
+        setLogFailure(null);
         afterRef.current = 0;
       }
       return;
@@ -115,18 +130,31 @@ export default function Debug({ apiBase, embedded, active = true }: { apiBase: s
       const params = new URLSearchParams({ limit: "500" });
       if (!initial && afterRef.current > 0) params.set("after", String(afterRef.current));
       const res = await fetch(`${logsPath}?${params}`, { signal });
-      if (!res.ok || signal?.aborted || generation !== logGenerationRef.current) return;
+      if (signal?.aborted || generation !== logGenerationRef.current) return;
+      if (!res.ok) {
+        const detail = await readResponseError(res);
+        if (!signal?.aborted && generation === logGenerationRef.current) {
+          setLogFailure({ scope: streamScope, message: detail });
+        }
+        return;
+      }
       const next = await res.json() as import("./debug-shared").DebugLogEntry[];
       if (signal?.aborted || generation !== logGenerationRef.current) return;
+      setLogFailure(null);
       if (next.length === 0) return;
       setEntries(prev => (initial ? next : [...prev, ...next]).slice(-2000));
       afterRef.current = next[next.length - 1]!.seq;
-    } catch {
-      /* ignore abort / network */
+    } catch (err) {
+      if (signal?.aborted || generation !== logGenerationRef.current) return;
+      if (err instanceof Error && err.name === "AbortError") return;
+      setLogFailure({
+        scope: streamScope,
+        message: err instanceof Error && err.message ? err.message : String(err),
+      });
     } finally {
       if (generation === logGenerationRef.current) setRefreshing(false);
     }
-  }, [logsPath, streamEnabled]);
+  }, [logsPath, streamEnabled, streamScope]);
 
   useEffect(() => {
     if (!active) return;
@@ -137,7 +165,10 @@ export default function Debug({ apiBase, embedded, active = true }: { apiBase: s
     afterRef.current = 0;
     const controller = new AbortController();
     const timeout = window.setTimeout(() => {
-      if (changed) setEntries([]);
+      if (changed) {
+        setEntries([]);
+        setLogFailure(null);
+      }
       void fetchLogs(true, controller.signal);
     }, 0);
     return () => {
@@ -177,24 +208,41 @@ export default function Debug({ apiBase, embedded, active = true }: { apiBase: s
     }
   }, [entries, follow, lineVirtualizer]);
 
+  useEffect(() => {
+    mutationGenerationRef.current += 1;
+  }, [apiBase]);
+
   const runDebugMutation = async (body: Record<string, unknown>) => {
     const generation = ++mutationGenerationRef.current;
-    setDebugBusy(true);
+    setBusyTarget({ apiBase, generation });
     // Serialize PUTs so server writes follow user-action order. Latest-wins
     // response filtering alone cannot prevent out-of-order server state.
     const run = async () => {
+      if (generation === mutationGenerationRef.current) setMutationFailure(null);
       try {
         const res = await fetch(`${apiBase}/api/debug`, {
           method: "PUT",
           headers: { "content-type": "application/json" },
           body: JSON.stringify(body),
         });
-        if (!res.ok) return;
+        if (!res.ok) {
+          const detail = await readResponseError(res);
+          if (generation === mutationGenerationRef.current) setMutationFailure({ apiBase, message: detail });
+          return;
+        }
         const next = await res.json() as DebugSettings;
         if (generation !== mutationGenerationRef.current) return;
+        setMutationFailure(null);
         writeSessionListCache(settingsCacheKey, next);
         setClientResourceData(debugResourceKey, next);
-      } catch { /* ignore */ }
+      } catch (err) {
+        if (generation === mutationGenerationRef.current) {
+          setMutationFailure({
+            apiBase,
+            message: err instanceof Error && err.message ? err.message : String(err),
+          });
+        }
+      }
     };
     const previous = mutationQueueRef.current ?? Promise.resolve();
     const queued = previous.then(run, run);
@@ -202,7 +250,7 @@ export default function Debug({ apiBase, embedded, active = true }: { apiBase: s
     try {
       await queued;
     } finally {
-      if (generation === mutationGenerationRef.current) setDebugBusy(false);
+      setBusyTarget(prev => (prev?.generation === generation ? null : prev));
     }
   };
 
@@ -243,8 +291,11 @@ export default function Debug({ apiBase, embedded, active = true }: { apiBase: s
       )}
 
       {debug && debugState.showError && <Notice tone="err">{t("debug.loadFailed")}</Notice>}
+      {mutationError && <Notice tone="err">{t("debug.mutationFailed", { error: mutationError })}</Notice>}
 
       {debug?.claude && <DebugClaudeInboundPanel entries={claudeEntries} />}
+
+      {logError && <Notice tone="err">{t("debug.logsFailed", { error: logError })}</Notice>}
 
       <DebugLogViewer
         debug={debug}

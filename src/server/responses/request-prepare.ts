@@ -1,8 +1,10 @@
+import { providerCapabilityRefusal } from "../provider-capability-refusal";
+import { ProviderCapabilityError } from "../../providers/registry";
 import { CodexDaybreakGrantError } from "../../codex/daybreak-model-choice";
 import { applyJevQuotaPacing } from "./jev-quota-pacing-apply";
 import { blueAccountSelection, prepareCodexDaybreakWire, prepareDaybreakSelection } from "./codex-daybreak-wire";
 import { reconcileMainCodexAccountRuntimeState } from "../../codex/account-lifecycle";
-import { acpResumeOwner, httpAcpResumeOwner, selectResponseReplayOwner } from "./replay-owner";
+import { acpResumeOwner, expandRequestHistory, httpAcpResumeOwner, selectResponseReplayOwner } from "./replay-owner";
 import { isPlaintextV2AgentMessagesEnabled } from "../../config/multi-agent-surface";
 import { attributePhysicalAttempt } from "../request-log-failure-attribution";
 import { failLinkTurnExpansion, markLinkTurnMissing, observeLinkTurnExpansion } from "../link-turn";
@@ -63,6 +65,7 @@ import {
   shouldInterceptShadowCall,
 } from "../../lib/shadow-call";
 import { sanitizeLogMetadataString } from "../../lib/redact";
+import { disabledRouteResponse } from "./vibe-acp-preflight";
 import { markFollowedShadowRoute, rememberConversationProvider, refreshConversationProvider, resolveConversationRoutingContext, shadowCallTargetModel } from "./shadow-follow-conversation";
 import {
   hasUnreadableEncryptedAgentTask,
@@ -81,7 +84,6 @@ import {
 } from "../../codex/auth-context";
 import {
   copyPreviousResponseReplayProvenance,
-  expandPreviousResponseInput,
   previousResponseRestoredPrefixLength,
   previousResponseReplayFailure,
   markBodyNonPersistable,
@@ -99,7 +101,7 @@ import { anthropicSessionKeyFromParts } from "../../oauth/anthropic-routing";
 import { configuredAnthropicInstance } from "../../providers/anthropic-instance";
 import { isTranslatorBudgetExceededError } from "../../lib/translator-budget";
 import { bindTurnTerminationScope, rememberDeliveredFinalAnswer } from "../../responses/turn-termination";
-import { beginRequestAttempt, finishRequestAttempt, markLocalRequestLogRefusal, noteAttemptSend, noteCodexSelectionAffinity, observeCacheDiagnosticInbound, rebindCacheDiagnosticBody, requestLogSpeedLabel, readConfiguredCodexServiceTier, usageFromResponsesPayload } from "../request-log";
+import { beginRequestAttempt, finishRequestAttempt, logAccountNamespaceRoute, markLocalRequestLogRefusal, noteAttemptSend, noteCodexSelectionAffinity, observeCacheDiagnosticInbound, rebindCacheDiagnosticBody, requestLogSpeedLabel, readConfiguredCodexServiceTier, usageFromResponsesPayload } from "../request-log";
 import type { PersistedUsageAttempt } from "../../usage/log";
 import type { RouteResult } from "../../router";
 import {
@@ -125,10 +127,7 @@ import {
 } from "../../codex/subagent-model-fallback";
 import { codexAccountSelectionForTurn } from "../lifecycle";
 import { isNativeMainTrafficBlocked } from "../../codex/native-profile-startup";
-import type {
-  SubagentPoolAccountPreview,
-  SubagentModelEligibleAccountIds,
-} from "../../codex/subagent-model-fallback";
+import type { SubagentPoolAccountPreview, SubagentModelEligibleAccountIds } from "../../codex/subagent-model-fallback";
 import {
   codexRouteCredentialDomainHeaders,
   codexRouteCredentialOwnership,
@@ -442,7 +441,7 @@ export async function prepareResponsesRequest(
   if (options.comboReplaySnapshot) {
     copyPreviousResponseReplayProvenance(options.comboReplaySnapshot.sourceBody, body);
   } else {
-    body = expandPreviousResponseInput(body, replayThreadId, replayOwnerKey);
+    body = expandRequestHistory(req, body, replayThreadId, replayOwnerKey);
     const replayFailure = previousResponseReplayFailure(body);
     if (replayFailure?.reason === "scope_mismatch") {
       // Bounded and content-free: no task scope and nothing about the retained entry.
@@ -1028,6 +1027,7 @@ export async function prepareResponsesRequest(
     logCtx.routeDecision = route.routeDecision;
     logCtx.policyEligibility = route.policyEligibility;
   } catch (err) {
+    if (err instanceof ProviderCapabilityError) return providerCapabilityRefusal(err);
     if (err instanceof AnthropicSecondaryInstanceUnavailableError) {
       return markProxyError(formatErrorResponse(401, "authentication_error", err.message));
     }
@@ -1035,9 +1035,7 @@ export async function prepareResponsesRequest(
     if (policyRefusal) return policyRefusal;
     if (err instanceof AdmissionModelDeniedError) return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(err, logCtx));
     if (err instanceof ModelDeniedError) return modelDeniedResponse(projectModelDeniedLog(err, logCtx, clientFacingModelText(inboundSelector)));
-    if (err instanceof NoAvailableComboTargetsError) {
-      return comboUnavailable(err.comboId, undefined, err.exclusion);
-    }
+    if (err instanceof NoAvailableComboTargetsError) return comboUnavailable(err.comboId, undefined, err.exclusion);
     if (err instanceof ComboRouteRefusal) return err.response();
     if (err instanceof NoEligiblePolicyCandidateError) {
       // Persist the evaluation trace (per-candidate exclusions + the
@@ -1166,6 +1164,7 @@ export async function prepareResponsesRequest(
   });
 
   try {
+    const switchedOff = disabledRouteResponse(route, logCtx); if (switchedOff) return switchedOff; // Before a fallback can pick another provider.
     if (
       threadSpawn
       && route.codexAccountId === undefined
@@ -1279,7 +1278,7 @@ export async function prepareResponsesRequest(
   } finally {
     previewSelectionAdmission?.release();
   }
-
+  const switchedOff = disabledRouteResponse(route, logCtx); if (switchedOff) return switchedOff; // The fallback's own route, before recovery sends anything.
   let recoveryFailureReason: AgentTaskRecoveryFailureReason | undefined;
   let recoveryAttempts: PersistedUsageAttempt[] | undefined;
   // Native fallback and explicitly trusted direct Responses routes can consume ciphertext,
@@ -1684,7 +1683,7 @@ export async function prepareResponsesRequest(
     inboundTransport: options.inboundTransport,
     claudeGoAffinity: options.claudeGoAffinity,
     droidDefaultEffort: options.droidDefaultEffort,
-    comboSpeedTiers: options.comboSpeedTiers,
+    comboSpeedTiers: options.comboSpeedTiers, jevQuotaPacing: options.jevQuotaPacing,
   });
   try {
     assertPolicyNormalizedRoute(policyScope, admittedPolicyRoute, route);
@@ -1716,7 +1715,7 @@ export async function prepareResponsesRequest(
     parsed._responseModelId = clientFacingModelText(options.clientResponseModelLabel ?? inboundSelector);
   }
   if (!routeAllowedByScope(admissionScope, scopedDestination)) {
-    return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(inboundSelector, scopedDestination), logCtx));
+    return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(inboundSelector, scopedDestination, admissionScope), logCtx));
   }
   // A typed Advisor runs its own model server-side on this provider (#8448). An out-of-scope
   // declaration is withheld. A named selection also needs that declaration on the final route.
@@ -1738,9 +1737,7 @@ export async function prepareResponsesRequest(
   }
   // Attribute local auth/cooldown failures to the public selector too; exact auth may fail before
   // the normal post-resolution provider label is assigned.
-  if (route.codexAccountNamespace) {
-    logCtx.provider = `${route.providerName}-${route.codexAccountNamespace}`;
-  }
+  if (route.codexAccountNamespace) logAccountNamespaceRoute(logCtx, route.providerName, route.codexAccountNamespace);
 
   if (options.abortSignal?.aborted) return clientCancelledResponse();
   // Resolve aliases/combo children before refusing helpers; do not spend main auth or host budget.
@@ -1832,7 +1829,7 @@ export async function prepareResponsesRequest(
       daybreakDestination = { providerName: route.providerName, modelId: parsed.modelId };
       if (!routeAllowedByScope(admissionScope, daybreakDestination)) {
         releaseCodexAuthContextProbeLease(admissionState.authCtx);
-        return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(inboundSelector, daybreakDestination), logCtx));
+        return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(inboundSelector, daybreakDestination, admissionScope), logCtx));
       }
       const concreteLimit = inputRefusal();
       if (concreteLimit) {
@@ -1865,6 +1862,7 @@ export async function prepareResponsesRequest(
   logCtx.provider = route.codexAccountNamespace
     ? `${route.providerName}-${route.codexAccountNamespace}`
     : formatCodexProviderForLog(route.providerName, codexLogAccountId(admissionState.authCtx), config);
+  logCtx.routedProvider = route.codexAccountNamespace ? route.providerName : undefined;
   logCtx.accountLogLabel = codexAuthContextLogLabel(admissionState.authCtx, config);
   // A move is the expensive event: it discards the prefix warmed on the previous account. Record
   // it as an event with its cause, so the operator reads it off one line instead of inferring it
@@ -1919,10 +1917,10 @@ export async function prepareResponsesRequest(
       const liveScope = intersectAdmissionModelScopes(admissionScope, resolveAdmissionModelScope(liveConfig, admission));
       // A key listed at admission and removed since has no live scope left to intersect.
       if ((keyListedAtAdmission && !admittedKeyListed(liveConfig)) || !routeAllowedByScope(liveScope, scopedDestination)) {
-        return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(inboundSelector, scopedDestination), logCtx));
+        return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(inboundSelector, scopedDestination, liveScope), logCtx));
       }
       if (daybreakDestination && !routeAllowedByScope(liveScope, daybreakDestination)) {
-        return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(inboundSelector, daybreakDestination), logCtx));
+        return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(inboundSelector, daybreakDestination, liveScope), logCtx));
       }
       const removedBinding = comboExpectedBindingRemoval(options.comboExpectedCodexAccount, route, liveConfig);
       if (removedBinding || !collapsedPick) return removedBinding;

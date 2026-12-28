@@ -138,8 +138,10 @@ for (const native of [false, true]) {
     expect(budget.policy.maxTotalModelSends).toBe(3);
     expect(sends).toHaveLength(3 - prior);
   });
-  test(`native=${native}: roster above six stops at finite cap and preserves final refusal`, async () => {
-    await seed(8); reply = () => refusal();
+  test(`native=${native}: roster above six stops at finite cap on aggregate refusal and preserves final refusal`, async () => {
+    await seed(8);
+    reply = () => Response.json({ type: "error", error: { type: "rate_limit_error", message: "Synthetic roster refusal" } },
+      { status: 429, headers: { "retry-after": "30", "anthropic-ratelimit-unified-status": "rejected" } });
     const { response, text } = await post(native);
     expect(response.status).toBe(429);
     expect(text).toContain(native ? "rate_limit_error" : "Synthetic roster refusal");
@@ -147,6 +149,17 @@ for (const native of [false, true]) {
     expect(text).not.toContain("send_budget_exhausted");
     expect(sends).toHaveLength(6);
     expect(new Set(sends).size).toBe(6);
+    expect(fixture.routing.getEligibleAnthropicAccounts()).toHaveLength(2);
+  });
+  test(`native=${native}: proven spent 5h window passes six and stops at finite 18-send cap`, async () => {
+    await seed(20); reply = () => refusal();
+    const { response, text } = await post(native);
+    expect(response.status).toBe(429);
+    expect(text).toContain(native ? "rate_limit_error" : "Synthetic roster refusal");
+    expect(text).not.toContain("usage_limit_reached");
+    expect(text).not.toContain("send_budget_exhausted");
+    expect(sends).toHaveLength(18);
+    expect(new Set(sends).size).toBe(18);
     expect(fixture.routing.getEligibleAnthropicAccounts()).toHaveLength(2);
   });
   test(`native=${native}: accounts added mid-turn cannot expand initial four-account snapshot`, async () => {

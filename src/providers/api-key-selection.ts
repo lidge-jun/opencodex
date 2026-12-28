@@ -1,7 +1,9 @@
 import { isKeyInCooldown } from "./api-key-cooldowns";
 import { randomUUID } from "node:crypto";
-import { mutatePersistedConfig } from "../config";
+import { mutatePersistedConfig, readConfigDiagnostics } from "../config";
 import { publishAccountSelection } from "../lib/account-selection-events";
+import { rebaseAdoptedProvider } from "../config/live-reconcile";
+import { keepUnsavedEdits } from "../config/live-undo";
 import { clearModelCache } from "../codex/model-cache";
 import type { OcxConfig, OcxProviderConfig } from "../types";
 import type { ProviderApiKeySelection } from "../types/provider";
@@ -164,14 +166,20 @@ export type ProviderApiKeyCommit<T> =
   | { status: "superseded"; provider: OcxProviderConfig }
   | { status: "unavailable" };
 
-/** GUI and recovery share one persisted selection transaction and post-commit notification. */
+/**
+ * GUI and recovery share one persisted selection transaction and post-commit notification.
+ * `memoryForNewerFile` is for a choice a request makes: when a later build has replaced the file, the
+ * write is refused, and the choice then holds in the live config only.
+ */
 export function commitProviderApiKeySelection<T>(
   config: OcxConfig,
   name: string,
   mutation: (provider: OcxProviderConfig) => SelectionMutation<T>,
   expectedSelection?: ProviderApiKeySelection,
+  { memoryForNewerFile = false }: { memoryForNewerFile?: boolean } = {},
 ): ProviderApiKeyCommit<T> {
-  const outcome = mutatePersistedConfig<ProviderApiKeyCommit<T> & { notify?: boolean }>(fresh => {
+  type Attempt = { changed: boolean; value: ProviderApiKeyCommit<T> & { notify?: boolean } };
+  const attempt = (fresh: Pick<OcxConfig, "providers">): Attempt => {
     const provider = fresh.providers[name];
     if (!provider || provider.authMode === "oauth" || provider.authMode === "forward") {
       return { changed: false, value: { status: "unavailable" } };
@@ -188,10 +196,20 @@ export function commitProviderApiKeySelection<T>(
       changed: result.changed || notify,
       value: { status: "committed", provider: structuredClone(provider), value: result.value, notify },
     };
-  });
-  if (outcome.status === "unavailable") return { status: "unavailable" };
-  const committed = outcome.value;
-  if (committed.status !== "unavailable") config.providers[name] = structuredClone(committed.provider);
+  };
+  const outcome = mutatePersistedConfig(attempt);
+  const live = config.providers[name];
+  let committed: Attempt["value"];
+  if (outcome.status !== "unavailable") committed = outcome.value;
+  else if (memoryForNewerFile && live && readConfigDiagnostics({ passive: true }).newerVersion) {
+    committed = attempt({ providers: { [name]: { ...live } } }).value;
+  } else return { status: "unavailable" };
+  if (committed.status !== "unavailable") {
+    config.providers[name] = structuredClone(committed.provider);
+    // A choice that holds in memory only is a pending edit until the file can be written again.
+    if (outcome.status !== "unavailable") rebaseAdoptedProvider(config, name);
+    else keepUnsavedEdits(config, [["providers", name]]);
+  }
   if (committed.status === "committed" && committed.notify) {
     clearModelCache(name);
     publishAccountSelection(name, "api-key");

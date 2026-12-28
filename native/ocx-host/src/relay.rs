@@ -126,7 +126,7 @@ pub fn start_sse_response(
     let req_id_header = request_id.clone();
     let winner_headers = upstream.headers.clone();
 
-    tokio::spawn(run_live_sse_relay(LiveRelayContext {
+    let relay = run_live_sse_relay(LiveRelayContext {
         state,
         turn_guard,
         request_id,
@@ -155,7 +155,12 @@ pub fn start_sse_response(
         upstream,
         cancel,
         tx,
-    }));
+    });
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "ActiveTurnGuard tracks the relay until cancellation or completion"
+    )]
+    tokio::spawn(relay);
 
     let mut resp = Response::builder()
         .status(StatusCode::OK)

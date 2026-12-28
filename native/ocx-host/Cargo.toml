@@ -47,3 +47,6 @@ strip = false
 
 [lints.rust]
 unsafe_code = "forbid"
+
+[lints.clippy]
+disallowed_methods = "deny"

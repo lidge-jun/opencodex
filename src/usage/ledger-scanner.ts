@@ -26,6 +26,12 @@ export interface ScanUsageLedgerOptions {
    * index can address the same row later without re-reading the whole ledger.
    */
   onEntry: (entry: PersistedUsageEntry, rowStartBytes: number) => void;
+  /**
+   * Receives the absolute byte offset each skipped row starts at: a malformed, schema-invalid or
+   * oversized row, or the unterminated suffix. Lets a caller that reads only part of the ledger
+   * tell whether that part lost a row, which the whole-scan counts cannot say.
+   */
+  onSkippedRow?: (rowStartBytes: number) => void;
   /** Absolute LF boundary returned by a previous scan. Defaults to byte zero. */
   startAtBytes?: number;
   /** Stable path/dev/ino/birthtime identity; required when startAtBytes is nonzero. */
@@ -215,6 +221,35 @@ function digestRangeSync(ledger: UsageLedgerFile, from: number, to: number, buff
 }
 
 /**
+ * Verify the LF boundary and 64 KiB trailing SHA-256 digest at `boundary` on an already-open
+ * ledger. Used when reconciling a persisted index across a macOS/APFS `st_dev` change.
+ */
+export function usageLedgerBoundaryMatchesSync(
+  ledger: UsageLedgerFile,
+  boundary: number,
+  expectedDigest: string,
+): boolean {
+  if (!Number.isSafeInteger(boundary) || boundary < 0) return false;
+  try {
+    const size = ledger.stat().size;
+    if (size < boundary) return false;
+    const buffer = Buffer.allocUnsafe(USAGE_LEDGER_BOUNDARY_DIGEST_BYTES);
+    if (boundary > 0) {
+      if (ledger.read(buffer, 0, 1, boundary - 1) !== 1 || buffer[0] !== 0x0a) return false;
+    }
+    const actual = digestRangeSync(
+      ledger,
+      Math.max(0, boundary - USAGE_LEDGER_BOUNDARY_DIGEST_BYTES),
+      boundary,
+      buffer,
+    );
+    return actual === expectedDigest;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Cooperatively scans a full ledger or validated append suffix with bounded memory.
  *
  * The opened EOF is the snapshot boundary: bytes appended after the initial fstat are
@@ -320,10 +355,12 @@ export async function scanUsageLedgerCooperatively(
         entry = normalizePersistedUsageRow(JSON.parse(text));
       } catch {
         invalidRows += 1;
+        options.onSkippedRow?.(rowStartBytes);
         return;
       }
       if (!entry) {
         invalidRows += 1;
+        options.onSkippedRow?.(rowStartBytes);
         return;
       }
       options.onEntry(entry, rowStartBytes);
@@ -358,6 +395,8 @@ export async function scanUsageLedgerCooperatively(
         if (!droppingOversizedLine) {
           if (lineLength + segmentLength > USAGE_LEDGER_MAX_LINE_BYTES) {
             oversizedRows += 1;
+            // The current line started at the last handled LF.
+            options.onSkippedRow?.(processedThroughBytes);
             droppingOversizedLine = true;
             lineLength = 0;
           } else if (segmentLength > 0) {
@@ -412,6 +451,7 @@ export async function scanUsageLedgerCooperatively(
     let tornSuffix: UsageLedgerScanResult["tornSuffix"] = droppingOversizedLine ? "oversized" : "none";
     if (!droppingOversizedLine && lineLength > 0 && !isJsonWhitespace(line, lineLength)) {
       invalidRows += 1;
+      options.onSkippedRow?.(processedThroughBytes);
       tornSuffix = "invalid";
     }
 

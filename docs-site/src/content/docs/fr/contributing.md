@@ -50,7 +50,7 @@ couverture, mais ne détecte pas toutes les dépendances indirectes. Se reposer 
 ou omettre les tests locaux ne constitue pas une exemption générale. Avant la fusion, tous les
 contrôles CI obligatoires doivent réussir sur le commit exact de la tête actuelle de la PR.
 
-Les tests Bun vivent dans des répertoires par domaine calqués sur `src/` (`tests/<domain>/`), la carte étant `scripts/test-layout/layout.json`. `tests/helpers/` contient les fixtures
+Les tests Bun vivent dans des répertoires par domaine calqués sur `src/` (`tests/<domain>/`), dont `tests/test-layout.test.ts` contient la liste. `tests/helpers/` contient les fixtures
 partagées et `tests/e2e-style/` des scénarios plus larges de parité native. Placez une régression ciblée près
 des tests existants du sous-système modifié.
 
@@ -123,20 +123,39 @@ du dépôt et des chemins sensibles du point de vue de la sécurité est déclar
 
 ## Ajout d'un fournisseur au catalogue
 
-Tous les sélecteurs de fournisseurs et les graines proviennent du registre canonique (`src/providers/registry/entries-extended.ts`) :
+Ajoutez le préréglage à la fin du tableau `providers` dans `data/providers/registry.v1.json`. Si plusieurs entrées partagent une destination, la première correspondance prévaut. Pour chaque champ, indiquez dans `requires` la capacité définie dans `data/providers/capability-map.json`. Consignez les sources primaires dans `evidence`. Exécutez `bun test tests/providers/provider-registry-data.test.ts` et vérifiez les changements d’ordre et de contenu avant de mettre à jour les empreintes attendues.
 
-```ts
+```json
 {
-  id: "my-provider",
-  label: "My Provider",
-  baseUrl: "https://api.example.com/v1",
-  adapter: "openai-chat",
-  authKind: "key",
-  dashboardUrl: "https://example.com/keys",
-  models: ["model-a", "model-b"],
-  defaultModel: "model-a",
-  noVisionModels: ["model-a"],   // text-only models → vision sidecar describes images
-},
+  "id": "my-provider",
+  "label": "My Provider",
+  "baseUrl": "https://api.example.com/v1",
+  "adapter": "openai-chat",
+  "authKind": "key",
+  "dashboardUrl": "https://example.com/keys",
+  "models": [
+    "model-a",
+    "model-b"
+  ],
+  "defaultModel": "model-a",
+  "noVisionModels": [
+    "model-a"
+  ],
+  "requires": [
+    "provider.id",
+    "provider.label",
+    "provider.baseUrl",
+    "provider.adapter",
+    "provider.authKind",
+    "provider.dashboardUrl",
+    "provider.models",
+    "provider.defaultModel",
+    "provider.noVisionModels"
+  ],
+  "evidence": [
+    "https://example.com/docs/chat"
+  ]
+}
 ```
 
 `src/providers/derive.ts` alimente cette entrée dans `ocx init`, `ocx provider`, les préréglages du tableau de bord,

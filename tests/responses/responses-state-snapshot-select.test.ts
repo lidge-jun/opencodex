@@ -1,6 +1,6 @@
 /**
- * The snapshot writer reuses the per-entry strings it already produced to measure each
- * entry, instead of serializing the whole selection a second time. That is only safe if
+ * The snapshot writer joins serialized UTF-8 entries without stringifying the whole
+ * selection a second time. That is only safe if
  * the file bytes stay exactly what \`JSON.stringify({ version: 2, states })\` wrote before:
  * the unchanged-payload digest skip and every reader depend on them. The expected
  * strings below were produced by the previous implementation.
@@ -19,6 +19,7 @@ function fixtureStates(): Map<string, StoredResponseState> {
       items: [{ type: "message", content: 'quote " backslash \\ newline \n tab \t' }],
       providerOutputStart: 1,
       sizeBytes: 999,
+      serializedBytes: 555,
     }],
     ["resp_spill", { kind: "spill", createdAt: 2, clientThreadId: "thr_1", spill: { file: "a.json", bytes: 10 }, sizeBytes: 5000 }],
     ["resp_failed", { kind: "spill-failed", createdAt: 3, sizeBytes: 7 }],
@@ -35,7 +36,7 @@ function fixtureStates(): Map<string, StoredResponseState> {
 }
 
 function payload(states: Map<string, StoredResponseState>, totalMaxBytes: number): string {
-  return snapshotPayload(selectSnapshotEntries(states, totalMaxBytes, RESIDENT_ENTRY_MAX_BYTES));
+  return snapshotPayload(selectSnapshotEntries(states, totalMaxBytes, RESIDENT_ENTRY_MAX_BYTES)).toString("utf8");
 }
 
 describe("responses-state snapshot payload bytes", () => {
@@ -57,10 +58,24 @@ describe("responses-state snapshot payload bytes", () => {
     expect(payload(new Map(), 10_000)).toBe('{"version":2,"states":[]}');
   });
 
-  test("joining the kept strings equals serializing the parsed entries as one tree", () => {
+  test("mixed-width snapshots stay in UTF-8 bytes through final assembly", () => {
+    const states = fixtureStates();
+    const value = "x".repeat(90) + "🙂한글";
+    const item = states.get("resp_newest");
+    if (item?.kind !== "resident") throw new Error("missing resident");
+    item.items = [value];
+    const kept = selectSnapshotEntries(new Map([["resp_newest", item]]), 10_000, RESIDENT_ENTRY_MAX_BYTES);
+    const bytes = snapshotPayload(kept);
+    expect(Buffer.isBuffer(bytes)).toBe(true);
+    const expected = JSON.stringify({ version: 2, states: [["resp_newest", { createdAt: 6, items: [value] }]] });
+    expect(bytes.equals(Buffer.from(expected, "utf8"))).toBe(true);
+  });
+
+  test("joining the kept entries equals serializing the parsed entries as one tree", () => {
     for (const budget of [0, 120, 300, 10_000]) {
       const kept = selectSnapshotEntries(fixtureStates(), budget, RESIDENT_ENTRY_MAX_BYTES);
-      expect(snapshotPayload(kept)).toBe(JSON.stringify({ version: 2, states: kept.map(entry => JSON.parse(entry)) }));
+      const states = kept.map(entry => JSON.parse(entry.toString("utf8")));
+      expect(snapshotPayload(kept).toString("utf8")).toBe(JSON.stringify({ version: 2, states }));
     }
   });
 });

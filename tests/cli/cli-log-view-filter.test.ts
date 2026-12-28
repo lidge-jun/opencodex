@@ -46,7 +46,18 @@ async function run(body: unknown, args: string[] = [], deps: LogViewFilterDeps =
   }, format);
 }
 
+test("classifier stage selects marked rows before the output limit", async () => {
+  const fixture = [{ id: "old" }, { id: "one", classifierStage: "stage1" }, { id: "two", classifierStage: "stage2" }];
+  for (const [selector, expected] of [["all", ["one", "two"]], ["stage1", ["one"]], ["stage2", ["two"]]] as const) {
+    expect(await run(fixture, ["--classifier-stage", selector])).toBe(0);
+    expect(ids()).toEqual(expected);
+  }
+  expect(await run(fixture)).toBe(0);
+  expect(ids()).toEqual(["old", "one", "two"]);
+});
+
 for (const flags of [
+  ["--classifier-stage=bad"], ["--classifier-stage=stage1", "--classifier-stage=stage2"],
   ["--follow"], ["--events"], ["-f"], ["--url=https://example.test"], ["--headers", "private"],
   ["--json"], ["--jsonl"], ["--intercepted-only", "--intercepted-only"], ["--unknown"],
   ["--model"], ["--model=a", "--model", "b"], ["--provider="], ["--surface=desktop"],
@@ -130,13 +141,13 @@ test("actual management DTO carries the observed speed and protocol trace", asyn
   expect(output().logs).toEqual([dto]);
 });
 
-test("conversation digest and preimage use the existing owner, including alias spelling", async () => {
+test("conversation digest and preimage use the existing owner, including inline and split values", async () => {
   const digest = "2cf24dba5fb0a30e26e83b2ac5b9e29e";
   const logs = [{ id: "digest", conversationId: digest }, { id: "direct", conversationId: "hello" }, { id: "other" }];
   expect(await run(logs, ["--conversation= hello "])).toBe(0);
   expect(ids()).toEqual(["digest", "direct"]);
   expect(filterLogs(logs, { ...DEFAULT_LOG_FILTER_STATE, conversationId: "hello", conversationQueryHash: await hashLogConversationQuery("hello") }, NOW).map(row => row.id)).toEqual(["digest", "direct"]);
-  expect(await run(logs, ["--conversationId", digest])).toBe(0);
+  expect(await run(logs, ["--conversation", digest])).toBe(0);
   expect(ids()).toEqual(["digest"]);
   expect(await run(logs, ["--conversation=codex://threads/hello?hostId=durable"])).toBe(0);
   expect(ids()).toEqual(["digest", "direct"]);

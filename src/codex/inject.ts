@@ -13,7 +13,7 @@ import { assertCodexHomeOwner, codexHomeOwnerBlocksCompensation, CodexHomeOwnerR
 import { CodexWriteLockSkipped, withCodexWriteLock } from "./codex-write-lock";
 import { ConfigWriteDestinationChanged, ConfigWriteLockRefusal, configWriteLockFailureMessage, acquireConfigWriteLock, CONFIG_WRITE_LOCK_WAIT_MS, releaseConfigWriteLock, type LockHandle } from "./config-write-lock";
 import {
-  localClientSkipMessage,
+  clientWriteSkip, localClientSkipMessage,
   localClientSkipReason,
   shouldSyncCodexOnStart,
   type LocalClientSkipReason,
@@ -48,7 +48,7 @@ import {
 } from "./journal";
 import { HISTORY_RELABEL_STANDS_DOWN } from "./history-provider";
 import { formatApplyHistoryFailure } from "./inject/history-failure";
-import { passiveCodexVersion } from "./inject/paginated-openai-compat";
+import { HISTORY_VERSION_UNVERIFIED } from "./inject/paginated-openai-compat";
 import {
   deriveCodexHistoryOperation,
   resolveCodexHistoryJobTarget,
@@ -81,7 +81,8 @@ import {
 import { prepareInjectedV1SurfaceReconcile } from "./inject/multi-agent-v2";
 import {
   deriveCodexInjectionPlan,
-  type CodexInjectionPlanContext,
+  prepareCodexInjectionPlan,
+  type CodexInjectionPlan,
   type CodexInjectionPlanOk,
   readCodexProfileSource,
 } from "./inject/plan";
@@ -166,7 +167,7 @@ export interface CodexInjectResult {
 class CodexHistoryPreflightRefusal extends Error {}
 
 /**
- * A refusal raised inside the write boundary. The caller's catch has already
+ * A refusal at admission or inside the write boundary. On write failure the caller has
  * restored the captured preimages — a landed v1-surface reconcile included —
  * so the carried result is returned verbatim by the outer wrapper.
  */
@@ -175,6 +176,15 @@ class CodexInjectRefusal extends Error {
     super(result.message);
     this.name = "CodexInjectRefusal";
   }
+}
+
+function requirePlan(plan: CodexInjectionPlan): CodexInjectionPlanOk {
+  if (plan.kind === "ok") return plan;
+  const { historyPreflightFailureReason, message } = plan;
+  throw new CodexInjectRefusal({
+    success: false, message,
+    ...(historyPreflightFailureReason ? { historyPreflightFailureReason } : {}),
+  });
 }
 
 let historyArtifactStageForTests: ((stage: string) => void) | undefined;
@@ -198,9 +208,8 @@ export async function injectCodexConfig(
 ): Promise<CodexInjectResult> {
   // First, before the external-provider branch below removes the SHARED journal: a sibling owns
   // none of this home's routing, not even the courtesy cleanup.
-  if (siblingOfLivePort() !== null) {
-    return { success: true, status: "skipped", skippedReason: "sibling", message: siblingSkipMessage() };
-  }
+  const skip = clientWriteSkip();
+  if (skip) return skip;
   try { assertCodexHomeOwner(getCodexHome()); return await injectCodexConfigImpl(port, config, options); }
   catch (error) {
     if (error instanceof ConfigWriteDestinationChanged) return { success: false, retryable: false, message: error.message };
@@ -275,6 +284,21 @@ async function injectCodexConfigImpl(
   }
 
   /*
+   * The plan against the admitted input. When the reconcile transitions the
+   * file under the lock, the committed bytes are re-derived from the
+   * post-transition input by reconcileAndDerivePlan. Admission compares the
+   * original candidate for stale input; publication fingerprints the rederived
+   * candidate so the transition describes the bytes actually committed.
+   */
+  const prepared = await prepareCodexInjectionPlan(rawContent, {
+    config,
+    routingTarget,
+    catalogPathOption: options.catalogPath,
+    journalReadOnly: !!options.beforeClientWrite,
+  });
+  const admittedPlan = requirePlan(prepared.plan);
+
+  /*
    * The v1-surface reconcile mutates config.toml through the native
    * `codex features` transition, so it runs INSIDE the coordinated write
    * boundary below — under the same lock and preimage as the artifact commit.
@@ -284,32 +308,7 @@ async function injectCodexConfigImpl(
    * Its dependencies are resolved now because the commit callback is
    * synchronous and cannot await them there.
    */
-  const v1Reconcile = await prepareInjectedV1SurfaceReconcile(config, options);
-
-  /*
-   * The plan against the admitted input. When the reconcile transitions the
-   * file under the lock, the committed bytes are re-derived from the
-   * post-transition input by reconcileAndDerivePlan. Admission compares the
-   * original candidate for stale input; publication fingerprints the rederived
-   * candidate so the transition describes the bytes actually committed.
-   */
-  const planContext: CodexInjectionPlanContext = {
-    config,
-    routingTarget,
-    catalogPathOption: options.catalogPath,
-    journalReadOnly: !!options.beforeClientWrite,
-    codexVersion: passiveCodexVersion(),
-  };
-  const admittedPlan = deriveCodexInjectionPlan(rawContent, planContext);
-  if (admittedPlan.kind === "refused") {
-    return {
-      success: false,
-      ...(admittedPlan.historyPreflightFailureReason
-        ? { historyPreflightFailureReason: admittedPlan.historyPreflightFailureReason }
-        : {}),
-      message: admittedPlan.message,
-    };
-  }
+  const v1Reconcile = await prepareInjectedV1SurfaceReconcile(config, options, prepared.runtime?.command);
 
   /*
    * The admission witness hashes the planned bytes before the native toggle.
@@ -403,14 +402,21 @@ async function injectCodexConfigImpl(
     };
   }
 
-  /*
-   * Re-observed inside the artifact transaction. A store that migrates to
-   * paginated history mid-write can retire the relabel unit while its
-   * already-admitted candidate leaves existing provider references resolvable.
-   */
+  const deferHistoryVersion = (): never => {
+    throw new CodexInjectRefusal({
+      success: false, retryable: true, historyPreflightFailureReason: HISTORY_VERSION_UNVERIFIED,
+      message: "Codex history or CLI evidence changed or expired. Retry to check conversation compatibility.",
+    });
+  };
+  const verifyHistoryVersion = (): void => {
+    if (prepared.runtime && !prepared.runtime.isCurrent()) deferHistoryVersion();
+  };
+
+  // Recheck migrations under the artifact transaction without probing a CLI under lock.
   const observeHistoryRefusalOrThrow = (plan: CodexInjectionPlanOk): string | null => {
     if (plan.historyRelabelRefusal) return plan.historyRelabelRefusal;
     const observed = plan.historyPreflight();
+    if (observed === HISTORY_VERSION_UNVERIFIED) deferHistoryVersion();
     if (observed && observed !== HISTORY_RELABEL_STANDS_DOWN) throw new CodexHistoryPreflightRefusal(observed);
     return observed;
   };
@@ -442,6 +448,7 @@ async function injectCodexConfigImpl(
     }
     // The profile carries unmanaged root keys from the bytes the plan read; a profile edit since then would be overwritten.
     if (readCurrentProfile() !== admittedPlan.profileSource) throw new CodexInjectRefusal({ success: false, retryable: true, message: "Codex config injection refused: opencodex.config.toml changed while the write lock was being acquired. Retry to inject on the latest bytes." });
+    verifyHistoryVersion();
     if (missingConfig) publishCodexArtifact(CODEX_CONFIG_PATH, heldConfigWriteLock, (_path, hooks) => { hooks.validateBeforeRename?.(CODEX_CONFIG_PATH); createEmptyCodexConfigInBoundary(); hooks.afterRename?.(CODEX_CONFIG_PATH); });
     let nativeInput = rawContent;
     let plan = admittedPlan;
@@ -452,17 +459,7 @@ async function injectCodexConfigImpl(
       }
       nativeInput = reconciled.content;
       if (reconciled.content !== rawContent) {
-        const rederived = deriveCodexInjectionPlan(reconciled.content, planContext);
-        if (rederived.kind === "refused") {
-          throw new CodexInjectRefusal({
-            success: false,
-            ...(rederived.historyPreflightFailureReason
-              ? { historyPreflightFailureReason: rederived.historyPreflightFailureReason }
-              : {}),
-            message: rederived.message,
-          });
-        }
-        plan = rederived;
+        plan = requirePlan(deriveCodexInjectionPlan(reconciled.content, prepared.context));
       }
       // Seam for the mutual-exclusion regression: the feature transition has
       // landed and the artifact commit has not — the window a competing writer
@@ -489,6 +486,7 @@ async function injectCodexConfigImpl(
     // A native snapshot may have been refreshed above. An older hashless routed snapshot
     // must not gain the new injection's hash and later overwrite preserved user edits.
     if (hasUnverifiedJournalBaseline(plan.baselineContent, readCurrentProfile())) throw new Error(unverifiedJournalMessage);
+    verifyHistoryVersion();
     publishCodexConfigIfUnchanged(heldConfigWriteLock!, "inject", nativeInput, plan.content);
     historyArtifactStageForTests?.("after-config");
     assertCodexHomeOwner(getCodexHome());
@@ -522,6 +520,7 @@ async function injectCodexConfigImpl(
       injectedCatalogBinding: plan.injectedCatalogBinding,
     }, hooks));
     historyArtifactStageForTests?.("after-artifacts");
+    verifyHistoryVersion();
     // Detect migration throughout the artifact transaction, not just at entry.
     plan.historyRelabelRefusal = observeHistoryRefusalOrThrow(plan);
   };

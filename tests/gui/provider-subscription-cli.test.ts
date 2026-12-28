@@ -15,7 +15,7 @@ import { interpolate, type TFn } from "../../gui/src/i18n/shared";
  * the dashboard groups by pricing, and pin the warning copy in every locale.
  */
 
-// The row as /api/provider-presets derives it from src/providers/registry/entries-extended.ts.
+// The row as /api/provider-presets derives it from data/providers/registry.v1.json.
 const CLAUDE_CLI: CatalogPreset = {
   id: "claude-cli",
   label: "Claude Code CLI (subscription)",
@@ -28,9 +28,13 @@ const CLAUDE_CLI: CatalogPreset = {
 const englishT: TFn = (key, vars) => interpolate(en[key], vars);
 
 describe("subscription CLI grouping", () => {
-  test("the adapter, not the provider id, identifies a subscription CLI row", () => {
+  test("the adapter, not the provider id, identifies a subscription CLI / ACP row", () => {
     expect(isSubscriptionCliProvider({ adapter: "claude-cli" })).toBe(true);
     expect(isSubscriptionCliProvider({ adapter: " claude-cli " })).toBe(true);
+    expect(isSubscriptionCliProvider({ adapter: "cursor-acp" })).toBe(true);
+    expect(isSubscriptionCliProvider({ adapter: "grok-acp" })).toBe(true);
+    expect(isSubscriptionCliProvider({ adapter: "codex-app-server" })).toBe(true);
+    expect(isSubscriptionCliProvider({ adapter: "future-vendor-acp" })).toBe(true);
     expect(isSubscriptionCliProvider({ adapter: "anthropic" })).toBe(false);
     expect(isSubscriptionCliProvider({ adapter: "openai-chat" })).toBe(false);
     expect(isSubscriptionCliProvider({})).toBe(false);
@@ -43,11 +47,13 @@ describe("subscription CLI grouping", () => {
     expect(isFreeProvider({ adapter: "openai-chat", baseUrl: "https://api.example.com/v1", keyOptional: true })).toBe(true);
   });
 
-  test("the add-provider catalog lists claude-cli under Paid and nowhere else", () => {
+  test("the add-provider catalog lists claude-cli and cursor-acp under ACP / SDK and nowhere else", () => {
     const keylessFree: CatalogPreset = { id: "keyless", label: "Keyless", adapter: "openai-chat", baseUrl: "https://api.example.com/v1", auth: "key", keyOptional: true };
-    const buckets = bucketPresets([CLAUDE_CLI, keylessFree]);
+    const cursorAcp: CatalogPreset = { id: "cursor-acp", label: "Cursor CLI (ACP)", adapter: "cursor-acp", baseUrl: "https://cursor.com/cli", auth: "key", keyOptional: true };
+    const buckets = bucketPresets([CLAUDE_CLI, cursorAcp, keylessFree]);
     expect(presetTier(CLAUDE_CLI)).toBe("paid");
-    expect(buckets.paid.map(p => p.id)).toEqual(["claude-cli"]);
+    expect(buckets.acp.map(p => p.id)).toEqual(["claude-cli", "cursor-acp"]);
+    expect(buckets.paid).toEqual([]);
     expect(buckets.free.map(p => p.id)).toEqual(["keyless"]);
     expect(buckets.accounts).toEqual([]);
     expect(buckets.local).toEqual([]);
@@ -112,17 +118,39 @@ describe("subscription CLI warning copy", () => {
     }
   });
 
-  test("every Antigravity warning keeps its placeholders and names the opt-in and its agy built-in tool change", () => {
+  test("every Antigravity warning keeps its placeholders and names the opt-out and the disabled agy built-in tools", () => {
     for (const [locale, dict] of Object.entries(DICTS)) {
       const warning = dict["modal.subscriptionCliWarningAgy"];
       expect(warning.match(/\{[^{}]+\}/g)?.sort(), locale).toEqual(["{apiProvider}", "{cmd}"]);
-      expect(warning, locale).toContain("OCX_AGY_ACP_DELEGATION=1");
+      expect(warning, locale).toContain("OCX_AGY_ACP_DELEGATION=0");
       // The built-in tool sentence is the only place the lowercase CLI name appears.
       expect(warning, locale).toMatch(/(?:^|[^A-Za-z])agy(?:[^A-Za-z]|$)/);
     }
-    // English is canonical: it states which tools, which sessions, and that no client tools are needed.
+    // English is canonical: it states which tools, and that no client tools are needed.
     expect(en["modal.subscriptionCliWarningAgy"]).toContain(
-      "disables agy's built-in file, command and subagent tools on new and resumed sessions, even without client tools",
+      "always disables agy's built-in file, command and subagent tools here, even without client tools",
     );
+  });
+
+  test("Cursor CLI warning, Anthropic credit copy, and ACP accessible names stay accurate across all 12 locales", () => {
+    for (const [locale, dict] of Object.entries(DICTS)) {
+      const cursorWarning = dict["modal.subscriptionCliWarningNoApi"];
+      expect(cursorWarning.match(/\{[^{}]+\}/g)?.sort(), `${locale} cursor placeholders`).toEqual([
+        "{cli}", "{cmd}", "{plan}",
+      ]);
+      expect(cursorWarning, `${locale} cursor CURSOR_API_KEY`).toContain("CURSOR_API_KEY");
+      expect(cursorWarning, `${locale} cursor login`).toMatch(/cursor-agent[ -]login/);
+
+      const creditHint = dict["modal.anthropicMonthlyCreditHint"];
+      expect(creditHint, `${locale} credit hint`).toContain("Max");
+      expect(creditHint, `${locale} credit hint`).toContain("Ultra");
+      expect(creditHint, `${locale} credit hint`).toContain("Team");
+
+      // WCAG 2.5.3 Label in Name: accessible names contain their visible labels.
+      const manageVisible = dict["modal.accountManage"].toLowerCase();
+      expect(dict["modal.acpManageAria"].toLowerCase(), `${locale} manage aria`).toContain(manageVisible);
+      const addVisible = dict["modal.acpAddAccount"].replace(/^\+\s*/, "").toLowerCase();
+      expect(dict["modal.acpAddAccountAria"].toLowerCase(), `${locale} add aria`).toContain(addVisible);
+    }
   });
 });

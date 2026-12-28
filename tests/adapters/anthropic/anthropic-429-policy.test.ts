@@ -181,15 +181,15 @@ function refused(headers: Record<string, string> = {}) {
   return Response.json({ error: { type: "rate_limit_error", message: "synthetic request refusal" } }, { status: 429, headers });
 }
 
-test.each(["main", "continuation", "search"])("%s physical headerless refusal retries once on A and never walks the roster", async lane => {
+test.each(["main", "continuation", "search"])("%s physical headerless refusal retries once on A, tries at most one sibling, and never walks the roster", async lane => {
   const ids = await seed(3);
   const config = configFor(body => lane === "continuation" && sent.length === 1 ? answer(body.stream === true, "0.1", "0.2", "") : refused());
   if (lane === "continuation") config.emptyCompletionRetry = true;
   if (lane === "search") config.webSearchSidecar = { backend: "anthropic", enabled: true };
   const response = await post(config, lane === "search" ? { tools: [{ type: "web_search" }] } : {});
   await response.text();
-  expect(sent).toHaveLength(lane === "continuation" ? 3 : 2);
-  expect(sent.every(row => row.authorization === `Bearer ${credential(0).access}`)).toBe(true);
+  expect(sent).toHaveLength(lane === "continuation" ? 4 : 3);
+  expect(new Set(sent.map(row => row.authorization)).size).toBe(2);
   expect(ids.map(id => getAnthropicAccountHealthSnapshot(id))).toEqual([null, null, null]);
   if (lane === "main") expect(response.headers.get("retry-after")).toBeNull();
 });

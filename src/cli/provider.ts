@@ -9,11 +9,13 @@
  *   set-default <name>  Change the default provider
  */
 import { hasOwnProvider, isValidProviderName, loadConfig, readConfigAdmissionSnapshot, sanitizeModelCostsForDisplay, saveConfig, validateConfigCandidate, withConfigMutationLockSync } from "../config";
+import { sanitizeModelPriceReferencesForDisplay } from "../config/schema/leaf-validators";
 import { readCliConfigForMutation } from "./config-mutation";
 import { getConfigDir, withConfigDirHardeningSettled } from "../config/paths";
 import { apiKeyTransportConfigError, modelCapabilitiesConfigError, mergeModelCapabilities } from "../config/provider-validation";
+import { githubCopilotHostConfigError, normalizeGithubCopilotHost } from "../oauth/github-copilot-host";
 import { hasHelpFlag, printSubcommandUsage } from "./help";
-import { getProviderRegistryEntry, PROVIDER_REGISTRY } from "../providers/registry";
+import { providerCapabilityError, getProviderRegistryEntry, PROVIDER_REGISTRY } from "../providers/registry";
 import { providerConfigSeed } from "../providers/derive";
 import { assertAnthropicInstanceLoginConfig } from "../oauth/store-anthropic-instance";
 import { oauthCredentialSlot } from "../oauth/credential-siblings";
@@ -161,6 +163,7 @@ function handleList(args: string[], active: boolean = localProvidersActive()): v
   const entries = configured.map(name => {
     const prov = config.providers[name];
     const registryEntry = getProviderRegistryEntry(name);
+    const unavailable = providerCapabilityError(name, prov);
     return {
       name,
       adapter: prov.adapter,
@@ -168,7 +171,8 @@ function handleList(args: string[], active: boolean = localProvidersActive()): v
       authMode: prov.authMode ?? "key",
       defaultModel: prov.defaultModel ?? null,
       isDefault: name === config.defaultProvider,
-      source: registryEntry ? "registry" : "custom",
+      source: registryEntry || unavailable ? "registry" : "custom",
+      ...(unavailable ? { unavailable: unavailable.code } : {}),
       models: prov.models ?? [],
       active,
     };
@@ -189,7 +193,8 @@ function handleList(args: string[], active: boolean = localProvidersActive()): v
     const prov = config.providers[name];
     const isDefault = name === config.defaultProvider ? " (default)" : "";
     const registryEntry = getProviderRegistryEntry(name);
-    const source = registryEntry ? "" : " [custom]";
+    const unavailable = providerCapabilityError(name, prov);
+    const source = unavailable ? ` [${unavailable.code}]` : registryEntry ? "" : " [custom]";
     const model = prov.defaultModel ? ` model=${prov.defaultModel}` : "";
     console.log(`  ${name}${isDefault}${source}  adapter=${prov.adapter}${model}`);
   }
@@ -209,7 +214,7 @@ function handleList(args: string[], active: boolean = localProvidersActive()): v
 // provider add
 // ---------------------------------------------------------------------------
 
-const ADD_USAGE = "Usage: ocx provider add <name> [--adapter <adapter>] [--base-url <url>] [--responses-path <path>] [--auth-mode <key|forward|oauth|local>] [--api-key <key>] [--api-key-transport <x-api-key|bearer>] [--default-model <model>] [--model <id> --text-only] [--google-tool-schema-policy <compatible|reject-lossy>] [--allow-private-network] [--set-default] [--force] [--json] [--sync | --live]";
+const ADD_USAGE = "Usage: ocx provider add <name> [--adapter <adapter>] [--base-url <url>] [--responses-path <path>] [--auth-mode <key|forward|oauth|local>] [--api-key <key>] [--api-key-transport <x-api-key|bearer>] [--default-model <model>] [--model <id> --text-only] [--google-tool-schema-policy <compatible|reject-lossy>] [--github-copilot-host <hostname>] [--allow-private-network] [--set-default] [--force] [--json] [--sync | --live]";
 
 async function handleAdd(args: string[], deps: ProviderCommandDeps): Promise<void> {
   const name = args[0];
@@ -237,6 +242,7 @@ async function handleAdd(args: string[], deps: ProviderCommandDeps): Promise<voi
   const responsesPath = consumeFlagValue(restArgs, "--responses-path");
   const authMode = consumeFlagValue(restArgs, "--auth-mode");
   const googleToolSchemaPolicy = consumeFlagValue(restArgs, "--google-tool-schema-policy");
+  const githubCopilotHostRaw = consumeFlagValue(restArgs, "--github-copilot-host");
   const textOnly = consumeFlag(restArgs, "--text-only");
   const capabilityModel = consumeFlagValue(restArgs, "--model");
   rejectUnknownArgs(restArgs, ADD_USAGE);
@@ -249,6 +255,17 @@ async function handleAdd(args: string[], deps: ProviderCommandDeps): Promise<voi
   if (pathError || (authMode !== undefined && !["key", "forward", "oauth", "local"].includes(authMode))) {
     console.error(pathError ? `Error: ${pathError}.` : "Error: --auth-mode must be key, forward, oauth, or local.");
     process.exit(1);
+  }
+  if (githubCopilotHostRaw !== undefined) {
+    if (name !== "github-copilot") {
+      console.error("Error: --github-copilot-host is valid only for provider github-copilot.");
+      process.exit(1);
+    }
+    const hostError = githubCopilotHostConfigError(githubCopilotHostRaw);
+    if (hostError) {
+      console.error(`Error: ${hostError}.`);
+      process.exit(1);
+    }
   }
 
   const { initializeProviderModelSelection } = await import("../providers/initial-model-selection");
@@ -266,6 +283,11 @@ async function handleAdd(args: string[], deps: ProviderCommandDeps): Promise<voi
       process.exit(1);
     }
 
+    const unsupported = providerCapabilityError(name);
+    if (unsupported) {
+      console.error(unsupported.message);
+      process.exit(1);
+    }
     let provConfig: OcxProviderConfig;
     const registryEntry = getProviderRegistryEntry(name);
 
@@ -312,6 +334,7 @@ async function handleAdd(args: string[], deps: ProviderCommandDeps): Promise<voi
       return;
     }
     if (authMode !== undefined) provConfig.authMode = authMode as OcxProviderConfig["authMode"];
+    if (githubCopilotHostRaw !== undefined) provConfig.githubCopilotHost = normalizeGithubCopilotHost(githubCopilotHostRaw)!;
     if (name === "anthropic2") {
       if (provConfig.adapter !== "anthropic" || provConfig.authMode !== "oauth") delete provConfig.anthropicOAuthInstance;
       if (provConfig.anthropicOAuthInstance) {
@@ -361,6 +384,9 @@ async function handleAdd(args: string[], deps: ProviderCommandDeps): Promise<voi
     if (existingProvider?.modelContextTiers !== undefined && provConfig.modelContextTiers === undefined) {
       provConfig.modelContextTiers = structuredClone(existingProvider.modelContextTiers);
     }
+    if (existingProvider?.githubCopilotHost !== undefined && provConfig.githubCopilotHost === undefined) {
+      provConfig.githubCopilotHost = existingProvider.githubCopilotHost;
+    }
     if (textOnly) {
       const modelId = capabilityModel ?? defaultModel ?? provConfig.defaultModel;
       if (!modelId) {
@@ -379,6 +405,11 @@ async function handleAdd(args: string[], deps: ProviderCommandDeps): Promise<voi
       provConfig.modelCosts = existingProvider.modelCosts;
     }
     if (allowPrivateNetwork) provConfig.allowPrivateNetwork = true;
+    const destinationError = providerCapabilityError(name, provConfig);
+    if (destinationError) {
+      console.error(destinationError.message);
+      process.exit(1);
+    }
     // New auth/path overrides use the management owner's completed-row contract.
     // Validate overrides before registration state changes; the full candidate is
     // validated again by validateAndSave for every local save.
@@ -563,6 +594,7 @@ function handleShow(args: string[]): void {
   const display = {
     ...prov,
     ...(prov.modelCosts !== undefined ? { modelCosts: sanitizeModelCostsForDisplay(prov.modelCosts) } : {}),
+    ...(prov.modelPriceReferences !== undefined ? { modelPriceReferences: sanitizeModelPriceReferencesForDisplay(prov.modelPriceReferences) } : {}),
     ...(prov.apiKey ? { apiKey: maskSecret(prov.apiKey) } : {}),
     ...(prov.apiKeyPool ? { apiKeyPool: prov.apiKeyPool.map(e => ({ ...e, key: maskSecret(e.key) })) } : {}),
   };
@@ -601,6 +633,11 @@ function handleSetDefault(args: string[]): void {
     process.exit(1);
   }
 
+  const unavailable = providerCapabilityError(name, config.providers[name]);
+  if (unavailable) {
+    console.error(unavailable.message);
+    process.exit(1);
+  }
   if (config.defaultProvider === name) {
     if (wantsJson) {
       console.log(JSON.stringify({ action: "noop", provider: name, defaultProvider: name, needsSync: false }, null, 2));

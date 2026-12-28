@@ -1,19 +1,47 @@
 import assert from "node:assert/strict";
-import { normalizeTraceForDiff } from "./comparator";
+import { RunView } from "../compare/allowlist";
+import { scenario } from "../sim/cases";
+import { compareTraces, validateScenarioInvariants } from "./comparator";
+import { recordedRequest } from "./negative-controls";
 import { parseSseText } from "./sse-spec-parser";
 import type { DashboardProbe, DashboardRead, ScenarioTrace, TurnTrace } from "./types";
-import { preOutputFailureClass, r09ComboUnavailableMessage, validateR09Invariants, withR09RetryAdviceNormalized } from "./wave2-cooldown";
+import { preOutputFailureClass, retryMessage, retryAfterFacts } from "./wave2-cooldown";
 import {
   allowedTurnCounts,
+  crossesMidnight,
   expectedAttestationProof,
   expectedUsageSince,
-  normalizeDashboardProbe,
-  R10_MANAGEMENT_PATHS,
-  R10_NOT_FOUND_READS,
-  R10_VALID_CHALLENGE,
-  UNAUTHORIZED_BODY,
-  validateR10Invariants,
+  validateDashboard,
+  viewDashboardProbe,
 } from "./wave2-dashboard";
+
+const R10_MANAGEMENT_PATHS = [
+  "/api/system/health",
+  "/api/config",
+  "/api/providers",
+  "/api/models",
+  "/api/combos",
+  "/api/settings",
+  "/api/usage?range=today",
+  "/api/usage?range=7d",
+  "/api/usage?range=30d",
+  "/api/usage?range=all",
+] as const;
+
+const R10_NOT_FOUND_READS: ReadonlyArray<{ method: string; path: string }> = [
+  { method: "GET", path: "/readyz/" },
+  { method: "GET", path: "/readyz%2F" },
+  { method: "GET", path: "/readyz%2f" },
+  { method: "POST", path: "/readyz" },
+];
+
+/** A fixed, valid 43-character base64url challenge and a malformed one. */
+const R10_VALID_CHALLENGE = "r10ChallengeAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+const UNAUTHORIZED_BODY = { error: "opencodex admin token required" } as const;
+
+
+const validateR10Invariants = (probe: DashboardProbe) => validateDashboard(probe, scenario("R10"));
+const r09ComboUnavailableMessage = (seconds: number) => retryMessage(seconds, scenario("R09").checks.turns[3]!.retry!);
 
 function turn(overrides: Partial<TurnTrace>): TurnTrace {
   return {
@@ -35,7 +63,7 @@ function turn(overrides: Partial<TurnTrace>): TurnTrace {
   };
 }
 
-function assertR09Projection(): void {
+function assertR09Checks(): void {
   const failedSse = parseSseText(
     'event: response.failed\ndata: {"type":"response.failed","response":{"status":"failed","error":{"code":"server_is_overloaded"}}}\n\n',
   );
@@ -68,43 +96,60 @@ function assertR09Projection(): void {
   assert.equal(preOutputFailureClass(turn({ sse: extraTerminal })), null);
 
   // The refusal advice follows each engine's own Retry-After: ~58s and ~1m are both valid, a
-  // suffix that disagrees with the header is not, and the diff sees neither value.
+  // suffix that disagrees with the header is not.
   assert.ok(r09ComboUnavailableMessage(58).endsWith("(retry in ~58s)"));
   assert.ok(r09ComboUnavailableMessage(60).endsWith("(retry in ~1m)"));
   const refusal = (seconds: number, message = r09ComboUnavailableMessage(seconds)) =>
     turn({
       turnIndex: 3,
       status: 503,
-      headers: { "retry-after": String(seconds) },
+      headers: { "retry-after": String(seconds), "x-opencodex-request-id": "r09-refusal" },
       jsonBody: { error: { message, type: "server_error", code: "combo_unavailable",
         combo: { cause: "transient", targets: 2, attempted: 0, causes: { transient: 2 } } } },
     });
-  const advice = (t: TurnTrace) => JSON.stringify(withR09RetryAdviceNormalized(t).jsonBody) + withR09RetryAdviceNormalized(t).headers["retry-after"];
-  assert.equal(advice(refusal(58)), advice(refusal(60)));
-  const r09Errors = (t4: TurnTrace) => validateR09Invariants({
+  const r09Errors = (t4: TurnTrace) => validateScenarioInvariants({
     engine: "rust",
     scenario: "R09",
     turns: [turn({ turnIndex: 0 }), turn({ turnIndex: 1 }), turn({ sse: parseSseText(
       'data: {"type":"response.failed","response":{"status":"failed","error":{"code":"server_is_overloaded"}}}\n\n') }), t4],
-    upstream: { scenario: "R09", activeResponses: 0, dispatches: [], dispatchesByTarget: { p1: 0, p2: 0 }, gates: { r01_completion: { waiting: false, released: false } } },
-    management: { activeTurnCount: 0, isDraining: false, logsTotal: 0, logs: [], usageTotals: null },
+    upstream: { scenario: "R09", activeResponses: 0, receivedRequests: 1, otherRequests: [], dispatches: [], dispatchesByTarget: { p1: 0, p2: 0 }, gates: { r01_completion: { waiting: false, released: false } } },
+    management: { activeTurnCount: 0, isDraining: false, logsTotal: 4, logs: Array.from({ length: 4 }, () => ({ requestId: "r09-refusal", status: 503, attemptCount: 0, spendSends: null } as ScenarioTrace["management"]["logs"][number])), usageTotals: null },
   }).filter((e) => e.startsWith("R09 turn[3]"));
   assert.deepEqual(r09Errors(refusal(58)), []);
   assert.deepEqual(r09Errors(refusal(60)), []);
   assert.ok(r09Errors(refusal(58, r09ComboUnavailableMessage(60))).some((e) => e.includes("does not match Retry-After")));
 
-  // The projection applies to R09 turn[2] only: the same turn elsewhere is compared in full.
-  const trace = (scenario: "R09" | "R08"): ScenarioTrace => ({
-    engine: "ts",
-    scenario,
-    turns: [turn({ turnIndex: 0 }), turn({ turnIndex: 1 }), tsShape],
-    upstream: { scenario, activeResponses: 0, dispatches: [], dispatchesByTarget: { p1: 0, p2: 0 }, gates: { r01_completion: { waiting: false, released: false } } },
-    management: { activeTurnCount: 0, isDraining: false, logsTotal: 0, logs: [], usageTotals: null },
+  const refusalTrace = (t4: TurnTrace, elapsedMs: number): ScenarioTrace => ({
+    ...r09Trace("ts", tsShape),
+    turns: [turn({ turnIndex: 0, elapsedMs }), turn({ turnIndex: 1 }), tsShape, t4],
   });
-  const r09 = normalizeTraceForDiff(trace("R09")).turns[2] as Record<string, unknown>;
-  assert.deepEqual(Object.keys(r09).sort(), ["model", "preOutputFailure", "turnIndex"]);
-  const r08 = normalizeTraceForDiff(trace("R08")).turns[2] as Record<string, unknown>;
-  assert.ok("jsonBody" in r08 && !("preOutputFailure" in r08), "only R09 turn[2] is projected");
+  // The advice may be left out only as far as the run can explain it: 2.5 s of turns leave at least 56 s.
+  const explained = (seconds: number, elapsedMs: number) => retryAfterFacts(refusalTrace(refusal(seconds), elapsedMs));
+  assert.deepEqual(explained(60, 10), { header: "60", message: r09ComboUnavailableMessage(60) });
+  assert.equal(explained(56, 2_500)?.header, "56");
+  assert.equal(explained(55, 2_500), null);
+  assert.equal(explained(61, 10), null);
+
+  // How the final failure reaches the client is compared: status, headers and body all count.
+  const presentation = compareTraces(r09Trace("ts", tsShape), r09Trace("rust", rustShape)).differences.map((difference) => difference.pointer);
+  assert.ok(presentation.includes("/client/t3/status"), presentation.join(", "));
+  assert.ok(presentation.some((pointer) => /^\/client\/t3\/(?:body|events)/.test(pointer)), presentation.join(", "));
+}
+
+function r09Trace(engine: "ts" | "rust", finalFailure: TurnTrace): ScenarioTrace {
+  return {
+    engine,
+    scenario: "R09",
+    turns: [turn({ turnIndex: 0 }), turn({ turnIndex: 1 }), finalFailure],
+    upstream: {
+      scenario: "R09",
+      activeResponses: 0, receivedRequests: 1, otherRequests: [],
+      dispatches: [{ seq: 1, target: "p1", scenario: "R09", method: "POST", path: "/p1/v1/responses", ...recordedRequest({}), startedAtMs: 1, aborted: false, abortedAtMs: null, completed: true, statusSent: 200 }],
+      dispatchesByTarget: { p1: 1, p2: 0 },
+      gates: { r01_completion: { waiting: false, released: false } },
+    },
+    management: { activeTurnCount: 0, isDraining: false, logsTotal: 0, logs: [], usageTotals: null },
+  };
 }
 
 /** The usage summary of the one R10 turn, and of a window that does not hold it. */
@@ -166,6 +211,7 @@ function assertR10Invariants(): void {
     ["a 200 without a token", (p) => { p.reads[3]!.status = 200; }, "without a token"],
     ["a forged proof", (p) => { p.attestation.proof = "x"; }, "attestation proof"],
     ["no proof", (p) => { p.attestation.proof = null; }, "attestation proof"],
+    ["a proof without a challenge", (p) => { p.reads[0]!.headers["x-opencodex-attestation-proof"] = p.attestation.expectedProof!; }, "proof without a challenge"],
     ["a proof for a malformed challenge", (p) => { p.attestation.invalidChallengeProof = "x"; }, "malformed challenge"],
     ["an HTML 404", (p) => { p.reads.at(-1)!.json = null; }, "JSON 404"],
     ["a usage range missing the turn", (p) => {
@@ -210,6 +256,8 @@ function assertR10Invariants(): void {
     }
   }
   assert.deepEqual(validateR10Invariants(crossing), []);
+  // It is still repeated, because it cannot be compared with a run on one day.
+  assert.deepEqual([crossesMidnight(crossing), crossesMidnight(goodProbe())], [true, false]);
   // Only the request count right is not enough: tokens must follow the same verdict.
   const wrongTokens = goodProbe();
   const sameDay = wrongTokens.reads.find((x) => x.path === "/api/usage?range=today" && x.auth)!;
@@ -233,16 +281,31 @@ function assertR10Invariants(): void {
   (week.json as { since: number | null }).since = expectedUsageSince("7d", midnight - 2 * 86_400_000);
   assert.ok(validateR10Invariants(stale).some((e) => e.includes("range=7d: expected range=7d since=")));
 
-  // The normalized view keeps the unauthorized body and the usage window verdict.
-  const normalized = normalizeDashboardProbe(goodProbe()) as { reads: Array<{ request: string; body: unknown }> };
-  assert.deepEqual(normalized.reads.find((r) => r.request === "GET /api/config")?.body, UNAUTHORIZED_BODY);
-  const today = normalized.reads.find((r) => r.request === "GET /api/usage?range=today (admin)")?.body as { sinceMatchesUtcWindow?: boolean };
-  assert.equal(today.sinceMatchesUtcWindow, true);
+  // The compared view holds every body in full, except values that the run itself explains.
+  type View = { reads: Record<string, { body: { value: Record<string, unknown> } }> };
+  const bodyOf = (probe: DashboardProbe, request: string) =>
+    (viewDashboardProbe(probe, new RunView("R10", { pid: probe.pid, enginePort: probe.enginePort }), "/dashboard") as unknown as View).reads[request]!.body.value;
+  const change = (path: string, edit: (body: Record<string, unknown>) => void): DashboardProbe => {
+    const probe = goodProbe();
+    const read = probe.reads.find((candidate) => candidate.path === path && (candidate.auth || !path.startsWith("/api/")))!;
+    edit(read.json as Record<string, unknown>);
+    read.rawText = JSON.stringify(read.json);
+    return probe;
+  };
+  assert.deepEqual(bodyOf(goodProbe(), "GET /api/config"), UNAUTHORIZED_BODY);
+  assert.deepEqual(bodyOf(goodProbe(), "GET /healthz"), {
+    status: "ok", service: "opencodex", version: "x", uptime: "<<run:N6-uptime>>", pid: "<<run:N6-pid>>", port: "<<run:N1-engine-port>>",
+  });
+  assert.equal(bodyOf(change("/healthz", (body) => { body.pid = 8; }), "GET /healthz").pid, 8, "another pid is not this engine's");
+  assert.equal(bodyOf(change("/healthz", (body) => { body.onlyHere = true; }), "GET /healthz").onlyHere, true, "a field of one engine is kept");
+  const usagePath = "/api/usage?range=today";
+  assert.equal(bodyOf(goodProbe(), "GET " + usagePath + " (admin)").since, "<<run:N4-usage-window>>");
+  assert.equal(bodyOf(change(usagePath, (body) => { body.since = 1; }), "GET " + usagePath + " (admin)").since, 1);
 }
 
 export function assertWave2Checks(): void {
-  assertR09Projection();
+  assertR09Checks();
   assertR10Invariants();
-  console.log("[PASS] R09 final-target failure projection and R10 dashboard invariants (leaks, 401 body, attestation HMAC, JSON 404, UTC usage windows)");
+  console.log("[PASS] R09 failure and retry advice checks, R10 dashboard view and invariants (leaks, 401 body, attestation HMAC, JSON 404, UTC usage windows)");
 }
 

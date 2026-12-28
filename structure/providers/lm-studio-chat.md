@@ -21,7 +21,7 @@ Tests: `tests/adapters/openai/openai-chat-single-system.test.ts` and
 `tests/config/lmstudio-system-policy.test.ts`.
 
 Configuration uses the optional boolean in `src/types/provider.ts` and
-`src/config/schema/leaf-validators.ts`. `src/providers/registry/entries-core.ts` seeds
+`src/config/schema/leaf-validators.ts`. `data/providers/registry.v1.json` seeds
 true only for LM Studio; `src/providers/derive.ts`, `src/providers/resolved-model-policy.ts`
 and `src/providers/routed-config.ts` preserve explicit false during backfill/resolution.
 

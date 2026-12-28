@@ -4,6 +4,7 @@
 type Contract = readonly [file: string, context: string, call: string, count: number, contract: string];
 import { orchestratedChildReview } from "./update-review-orchestrated-child";
 import { orchestratedEntryReview } from "./update-review-orchestrated-entry";
+import { rollbackReview } from "./update-review-rollback";
 import { signedSupplyReview } from "./update-review-signed-supply";
 
 const baseHelperControlContracts: readonly Contract[] = [
@@ -42,7 +43,7 @@ const baseHelperControlContracts: readonly Contract[] = [
   ["src/update/transactional-install.mjs","verifyPnpmInstallTree","[...process.execArgv, process.env.NODE_OPTIONS",1,"read-only: join the running process flags for the --preserve-symlinks check"],
   ["src/update/transactional-install.mjs","createOwnedStage","mkdir(stageRoot)",1,"exclusive randomly named private stage, never reuse an existing directory"],
   ["src/update/transactional-install.mjs","createOwnedStage","mkdir(join(stageRoot, \"lib\"))",1,"npm layout inside the exclusively owned stage"],
-  ["src/update/transactional-install.mjs","npmUpdateTransaction","mkdirSync(backupRoot, { recursive: true })",1,"empty backup container; live swap separately guarded"],
+  ["src/update/transactional-install.mjs","createBackupRoot","mkdirSync(candidate)",1,"exclusive creation of an empty backup container; live swap separately guarded"],
   ["src/lib/bun-path-runtime.mjs","findPathBun","spawn(path, args,",1,"read-only bounded process/registration/registry probe"],
   ["src/lib/desktop-cli-handoff.mjs","runDesktopCliHandoff","spawnChild(plan.target,",1,"ordinary CLI handoff excludes update before child selection"],
   ["src/lib/launcher-signal-forwarding.mjs","forwardLauncherSignals","child.kill(signal)",1,"ordinary launcher signal relay to its exact attached child"],
@@ -78,6 +79,7 @@ const baseHelperControlContracts: readonly Contract[] = [
   ["src/update/pnpm-read-policy.mjs","withPnpmCommandCwd","ownedArtifactUnlink(join(cwd, name))",1,"remove only this command's private read-policy files"],
   ["src/update/proxy-liveness-probe.mjs","probeProxyEndpoint","probeSpawnSync( process.execPath,",1,"read-only bounded process/registration/registry probe"],
   ["src/update/registry-integrity.mjs","checkRegistryPackageIntegrity","run([\"view\",",1,"read-only bounded process/registration/registry probe"],
+  ["src/update/plain-downgrade-guard.mjs","probeHomeDowngrade","run(bun, [\"--no-env-file\", entry, HOME_DOWNGRADE_PROBE_ARG, current, target ?? \"\"],",1,"read-only bounded Home downgrade guard probe"],
   ["src/update/service-home-probe.mjs","probeUpdateServiceHome","run(bin, [...prefix, ...UPDATE_HOME_PROBE_ARGS],",1,"read-only bounded process/registration/registry probe"],
   ["src/update/service-home-probe.mjs","probeUpdatePackageOnlyLauncher","run(node, [launcher, \"__update-package-only-probe\"],",1,"read-only bounded process/registration/registry probe"],
   ["src/update/supervised-recovery.mjs","defaultRun","guardedSpawnSync(authorizeMutation, \"service\", file, args,",1,"one synchronous manager dispatch; restart callers have fresh service guards, other args are probes"],
@@ -92,16 +94,25 @@ const baseHelperControlContracts: readonly Contract[] = [
   ["src/update/transactional-install.mjs","createOwnedStage","ownedArtifactRm(stageRoot,",1,"only this transaction's owned, exited staging tree/marker"],
   ["src/update/transactional-install.mjs","removeWithRetry","ownedArtifactRm(target,",1,"only this transaction's owned, exited staging tree/marker"],
   ["src/update/transactional-install.mjs","renameWithRetry","guardedRenameSync(authorize, from, to, rename)",1,"synchronous package swap or bounded rollback after mayReplacePackage, never runtime control"],
-  ["src/update/transactional-install.mjs","bootRestoreProbe","ownedArtifactRm(join(scopeDir, name),",1,"ordinary launcher recovery: only dead-owner verified stages"],
-  ["src/update/transactional-install.mjs","bootRestoreProbe","ownedArtifactRm(recoveryMarkerPath(scopeDir),",1,"ordinary launcher recovery: settled marker after verified live tree"],
-  ["src/update/transactional-install.mjs","bootRestoreProbe","ownedArtifactRm(packageDir,",1,"ordinary launcher recovery: restore verified backup for broken live tree"],
-  ["src/update/transactional-install.mjs","bootRestoreProbe","guardedRenameSync(() => true, newestBackup, packageDir, rename)",1,"ordinary launcher recovery: restore verified backup for broken live tree"],
+  ["src/update/transactional-install.mjs","pruneSupersededBackups","ownedArtifactRm(join(scopeDir, name, \"opencodex\", \"package.json\"),",1,"after a verified swap: make a superseded backup unrestorable before removing it"],
+  ["src/update/transactional-install.mjs","pruneSupersededBackups","ownedArtifactRm(join(scopeDir, name), { recursive",1,"after a verified swap: remove a backup that is neither the oldest restorable nor the current one"],
+  ["src/update/transactional-install.mjs","bootRestoreProbe","guardedRenameSync(() => true, packageDir, aside, rename)",1,"ordinary launcher recovery: move a broken live tree into the backup container"],
+  ["src/update/transactional-install.mjs","bootRestoreProbe","guardedRenameSync(() => true, backup, packageDir, rename)",1,"ordinary launcher recovery: restore the backup for a broken live tree"],
+  ["src/update/transactional-install.mjs","bootRestoreProbe","guardedRenameSync(() => true, aside, packageDir, rename)",1,"ordinary launcher recovery: undo the move when the restore failed"],
+  ["src/update/transactional-install.mjs","bootRestoreProbe","ownedArtifactRm(container,",1,"ordinary launcher recovery: remove the emptied backup container"],
+  ["src/update/transactional-install.mjs","writeRecordDurably","openSync(path, \"wx\")",1,"exclusive create of the version record or the closed marker in a backup container"],
+  ["src/update/transactional-install.mjs","writeRecordDurably","writeFileSync(fd, text)",1,"record or marker through the descriptor just created"],
+  ["src/update/transactional-install.mjs","writeRecordDurably","fsyncSync(fd)",1,"flush the record before the renames, or the marker before its backup is removed"],
+  ["src/update/transactional-install.mjs","writeRecordDurably","closeSync(fd)",1,"close the descriptor this function opened"],
+  ["src/update/transactional-install.mjs","writeRecordDurably","openSync(directory, \"r\")",1,"open the container or its parent read-only, to flush its entries"],
+  ["src/update/transactional-install.mjs","writeRecordDurably","fsyncSync(handle)",1,"flush the directory entries of the record and its container"],
+  ["src/update/transactional-install.mjs","writeRecordDurably","closeSync(handle)",1,"close the directory descriptor this function opened"],
   ["src/update/transactional-install.mjs","npmUpdateTransaction","renameWithRetry(rename, packageDir, backupPackage,",1,"synchronous package swap or bounded rollback after mayReplacePackage, never runtime control"],
   ["src/update/transactional-install.mjs","npmUpdateTransaction","renameWithRetry(rename, stagedPackage, packageDir, undefined, sleep)",1,"synchronous package swap or bounded rollback after mayReplacePackage, never runtime control"],
   ["src/update/transactional-install.mjs","npmUpdateTransaction","renameWithRetry(rename, backupPackage, packageDir, undefined, sleep)",2,"synchronous package swap or bounded rollback after mayReplacePackage, never runtime control"],
   ["src/update/transactional-install.mjs","npmUpdateTransaction","renameWithRetry(rename, packageDir, join(stageRoot, \"rejected\"), undefined, sleep)",1,"synchronous package swap or bounded rollback after mayReplacePackage, never runtime control"],
-  ["src/update/transactional-install.mjs","npmUpdateTransaction","ownedArtifactRm(backupRoot,",3,"synchronous package swap or bounded rollback after mayReplacePackage, never runtime control"],
-  ["src/update/transactional-install.mjs","npmUpdateTransaction","writeFileSync(recoveryMarkerPath(scopeDir),",2,"synchronous package swap or bounded rollback after mayReplacePackage, never runtime control"],
+  ["src/update/transactional-install.mjs","npmUpdateTransaction","ownedArtifactRm(backupRoot,",4,"synchronous package swap or bounded rollback after mayReplacePackage, never runtime control"],
+  ["src/update/transactional-install.mjs","writeRecoveryMarker","writeFileSync(path, JSON.stringify(",1,"recovery marker of an already committed package transaction, beside the missing live package"],
   ["src/update/tray-update-plan.mjs","handoffWindowsTrayForUpdate","io.stop()",1,"callback authorizes tray after import immediately before actual stop"],
   ["src/update/tray-update-plan.mjs","handoffWindowsTrayForUpdate","io.start()",1,"callback authorizes bounded own-tray restoration after attempted stop"],
   ["src/update/worker-launch.ts","<module>","probeSpawnSync(path, [...SYSTEMD_SCOPE_ARGS,",1,"read-only bounded process/registration/registry probe"],
@@ -130,6 +141,7 @@ const baseHelperControlContracts: readonly Contract[] = [
   ["src/update/guarded-runtime-ops.ts","guardedKillProxy","guardedKill(authorize, kind, target,",2,"reauthorize each POSIX signal including escalation after the grace wait"],
   ["src/update/guarded-runtime-ops.ts","guardedPublishJob","native(path, payload, undefined,",1,"atomic writer validates home immediately before publication and each rename retry"],
   ["src/update/mutation-guard.mjs","guardedRun","operation(...data)",1,"materialized data then authorizer then direct primitive dispatch"],
+  ["src/update/mutation-guard.mjs","ownedArtifactRmAsync","ownedArtifactRm(target, options, native)",1,"asynchronous form of the bounded private transaction artifact cleanup"],
   ["src/update/mutation-guard.mjs","ownedArtifactRm","native(...data)",1,"bounded private transaction artifact cleanup"]
 ];
-export const helperControlContracts: readonly Contract[] = [...baseHelperControlContracts, ...orchestratedEntryReview.contracts, ...orchestratedChildReview.contracts, ...signedSupplyReview.contracts];
+export const helperControlContracts: readonly Contract[] = [...baseHelperControlContracts, ...orchestratedEntryReview.contracts, ...orchestratedChildReview.contracts, ...signedSupplyReview.contracts, ...rollbackReview.contracts];

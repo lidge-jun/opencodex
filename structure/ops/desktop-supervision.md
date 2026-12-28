@@ -8,9 +8,9 @@ durable ownership and consent remain with the owners described below.
 
 ## Runtime ownership, from the app's side
 
-When Desktop spawns the bundled proxy, `desktop/src-tauri/src/sidecar.rs` sets
-`OCX_AGY_ACP_DELEGATION` to `1` only for an exact `1` in the desktop process environment.
-It passes `0` otherwise, reserving the decision before Bun loads project settings.
+When Desktop spawns the bundled proxy, `desktop/src-tauri/src/sidecar.rs` lets it inherit
+`OCX_AGY_ACP_DELEGATION` and writes no value of its own, because a written value would override the
+[saved Antigravity ACP setting](../providers/antigravity-acp.md#use-policy).
 Attaching to an existing proxy or resuming a separately managed service leaves its environment intact.
 
 `desktop/src-tauri/src/identity.rs` holds this installation's own install id: an opaque value minted

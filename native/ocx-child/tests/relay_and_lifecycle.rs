@@ -7,7 +7,7 @@ use std::fs;
 use std::io::{BufReader, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -32,7 +32,7 @@ struct Cleanup {
 impl Drop for Cleanup {
     fn drop(&mut self) {
         let result = output_child(
-            Command::new(env!("CARGO_BIN_EXE_ocx-child"))
+            common::process::command(env!("CARGO_BIN_EXE_ocx-child"))
                 .arg("detach")
                 .env("OPENCODEX_HOME", &self.ocx)
                 .env("CODEX_HOME", &self.codex),
@@ -53,7 +53,7 @@ fn detached_foreground_serve_refuses_to_start() {
     fs::create_dir_all(&scratch).unwrap();
     let listen_port = common::unique_link_port();
     let mut child = spawn_child(
-        Command::new(env!("CARGO_BIN_EXE_ocx-child"))
+        common::process::command(env!("CARGO_BIN_EXE_ocx-child"))
             .args([
                 "serve",
                 "--foreground",
@@ -62,6 +62,7 @@ fn detached_foreground_serve_refuses_to_start() {
             ])
             .env("OPENCODEX_HOME", scratch.join("opencodex"))
             .env("CODEX_HOME", scratch.join("codex"))
+            .env("OCX_CHILD_ACP_QUOTA_REPORT", "0")
             .stdout(Stdio::null())
             .stderr(Stdio::piped()),
     )
@@ -89,7 +90,7 @@ fn detached_foreground_serve_refuses_to_start() {
 fn direct_foreground_server_revalidates_attachment_after_binding() {
     const MARKER: &str = "OCX_TEST_DIRECT_FOREGROUND_CHILD";
     if let Some(root) = std::env::var_os(MARKER) {
-        let port: u16 = std::env::var("OCX_TEST_DIRECT_FOREGROUND_PORT")
+        let port: u16 = common::config::var("OCX_TEST_DIRECT_FOREGROUND_PORT")
             .unwrap()
             .parse()
             .unwrap();
@@ -106,7 +107,7 @@ fn direct_foreground_server_revalidates_attachment_after_binding() {
     fs::create_dir_all(&scratch).unwrap();
     let port = common::unique_link_port();
     let mut child = spawn_child(
-        Command::new(std::env::current_exe().unwrap())
+        common::process::command(std::env::current_exe().unwrap())
             .args([
                 "--exact",
                 "direct_foreground_server_revalidates_attachment_after_binding",
@@ -175,10 +176,11 @@ fn foreground_startup_waits_for_teardown_gate_before_binding() {
     )
     .unwrap();
     let mut child = spawn_child(
-        Command::new(env!("CARGO_BIN_EXE_ocx-child"))
+        common::process::command(env!("CARGO_BIN_EXE_ocx-child"))
             .args(["serve", "--foreground", "--listen-port", &port.to_string()])
             .env("OPENCODEX_HOME", &ocx_home)
             .env("CODEX_HOME", &codex_home)
+            .env("OCX_CHILD_ACP_QUOTA_REPORT", "0")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null()),
@@ -246,10 +248,11 @@ fn detach_stops_authenticated_foreground_without_recorded_pid() {
     );
     assert_eq!(connect, 0);
     let child = spawn_child(
-        Command::new(env!("CARGO_BIN_EXE_ocx-child"))
+        common::process::command(env!("CARGO_BIN_EXE_ocx-child"))
             .args(["serve", "--foreground", "--listen-port", &port.to_string()])
             .env("OPENCODEX_HOME", &ocx_home)
             .env("CODEX_HOME", &codex_home)
+            .env("OCX_CHILD_ACP_QUOTA_REPORT", "0")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null()),
@@ -297,7 +300,7 @@ fn untrusted_health_pid_never_authorizes_signalling_an_unrelated_process() {
     use std::io::Read;
 
     let mut unrelated = spawn_child(
-        Command::new("/bin/sleep")
+        common::process::command("/bin/sleep")
             .arg("60")
             .stdout(Stdio::null())
             .stderr(Stdio::null()),
@@ -370,6 +373,7 @@ fn untrusted_health_pid_never_authorizes_signalling_an_unrelated_process() {
         pending_operation: None,
         applied_settings: None,
         daemon_generation: None,
+        unknown: Default::default(),
     };
 
     let result = stop_owned_daemon(&state);
@@ -717,7 +721,7 @@ fn full_lifecycle_sse_relay_spoof_rejection_sync_rollover_and_offline_1798_detac
     let rollback_path = ocx_home.join("child").join("attach-rollback.json");
     fs::write(&rollback_path, b"{}").unwrap();
     let mut untrusted = spawn_child(
-        Command::new(env!("CARGO_BIN_EXE_ocx-child"))
+        common::process::command(env!("CARGO_BIN_EXE_ocx-child"))
             .args([
                 "serve",
                 "--foreground",
@@ -726,6 +730,7 @@ fn full_lifecycle_sse_relay_spoof_rejection_sync_rollover_and_offline_1798_detac
             ])
             .env("OPENCODEX_HOME", &ocx_home)
             .env("CODEX_HOME", &codex_home)
+            .env("OCX_CHILD_ACP_QUOTA_REPORT", "0")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null()),
@@ -756,7 +761,7 @@ fn full_lifecycle_sse_relay_spoof_rejection_sync_rollover_and_offline_1798_detac
     fs::write(&state_path, serde_json::to_vec(&damaged).unwrap()).unwrap();
     fs::write(&rollback_path, b"{}").unwrap();
     let mut malformed = spawn_child(
-        Command::new(env!("CARGO_BIN_EXE_ocx-child"))
+        common::process::command(env!("CARGO_BIN_EXE_ocx-child"))
             .args([
                 "serve",
                 "--foreground",
@@ -765,6 +770,7 @@ fn full_lifecycle_sse_relay_spoof_rejection_sync_rollover_and_offline_1798_detac
             ])
             .env("OPENCODEX_HOME", &ocx_home)
             .env("CODEX_HOME", &codex_home)
+            .env("OCX_CHILD_ACP_QUOTA_REPORT", "0")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null()),
@@ -1161,7 +1167,7 @@ fn detach_purge_removes_only_managed_binary_refuses_symlinks_and_emits_conflict_
     let foreign_exe = foreign_dir.join(exe_name);
     copy_executable(bin, &foreign_exe);
     let out_foreign = output_child(
-        Command::new(&foreign_exe)
+        common::process::command(&foreign_exe)
             .args(["detach", "--purge", "--json"])
             .env("HOME", &fake_home)
             .env("USERPROFILE", &fake_home)
@@ -1182,7 +1188,7 @@ fn detach_purge_removes_only_managed_binary_refuses_symlinks_and_emits_conflict_
     let planted_exe = managed_bin_dir.join(exe_name);
     copy_executable(bin, &planted_exe);
     let out_managed = output_child(
-        Command::new(&planted_exe)
+        common::process::command(&planted_exe)
             .args(["disconnect", "--purge", "--json"])
             .env("HOME", &fake_home)
             .env("USERPROFILE", &fake_home)
@@ -1254,6 +1260,7 @@ fn child_state_debug_redacts_the_shutdown_secret_and_keeps_the_wire_format() {
         pending_operation: None,
         applied_settings: None,
         daemon_generation: None,
+        unknown: Default::default(),
     };
     let debug = format!("{state:?}");
     assert!(

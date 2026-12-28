@@ -1,1999 +1,1 @@
-import { describe, expect, spyOn, test } from "bun:test";
-import { buildCatalogEntries } from "../../src/codex/catalog";
-import { CURSOR_NO_VISION_MODELS } from "../../src/adapters/cursor/discovery";
-import { getModelMetadata, resolveMetadataProvider } from "../../src/generated/model-metadata";
-import { buildInitProviders } from "../../src/cli/init";
-import { OAUTH_PROVIDERS } from "../../src/oauth";
-import { enrichProviderFromCatalog, KEY_LOGIN_PROVIDERS, validateApiKey } from "../../src/oauth/key-providers";
-import {
-  deriveFeaturedProviderIds,
-  deriveInitProviders,
-  deriveJawcodeAliases,
-  deriveKeyLoginMap,
-  deriveProviderPresets,
-  enrichProviderFromRegistry,
-  providerConfigSeed,
-} from "../../src/providers/derive";
-import { PROVIDER_REGISTRY, registryEntryForProviderDestination } from "../../src/providers/registry";
-import {
-  REGISTRY_FIELD_MODEL_ID_ROLES,
-  registryModelIdKeys,
-} from "../../src/providers/registry/model-ids";
-import type { ProviderRegistryEntry } from "../../src/providers/registry/types";
-import { META_MODEL_API_MODELS } from "../../src/providers/registry/model-seeds";
-import { FREE_PROVIDER_DIRECTORY } from "../../src/providers/free-directory";
-import { applyProviderConfigHints } from "../../src/codex/catalog";
-import { createOpenAIChatAdapter } from "../../src/adapters/openai-chat";
-import type { AdapterRequest } from "../../src/adapters/base";
-import { configuredReasoningEfforts, REASONING_EFFORT_OMIT_SENTINEL } from "../../src/reasoning-effort";
-import { routeModel } from "../../src/router";
-import { resolveAdapter } from "../../src/server";
-import { isModelVisionSidecarConsumer } from "../../src/vision/eligibility";
-import type { OcxConfig, OcxProviderConfig } from "../../src/types";
-
-function nativeTemplate(): Record<string, unknown> {
-  return {
-    slug: "gpt-5.5",
-    display_name: "gpt-5.5",
-    priority: 1,
-    visibility: "list",
-    supports_websockets: true,
-  };
-}
-
-const EXPECTED_KEY_PROVIDER_IDS = PROVIDER_REGISTRY
-  .filter(entry => entry.authKind === "key" && !entry.deprecated && entry.id !== "antigravity-acp" && entry.id !== "mistral-vibe-acp")
-  .map(entry => entry.id);
-
-describe("provider registry parity", () => {
-  test("CodeBuddy static catalogs cover every official CLI-agent model in the bundled 2.143.0 manifest", () => {
-    const global = providerConfigSeed(PROVIDER_REGISTRY.find(entry => entry.id === "codebuddy")!);
-    const cn = providerConfigSeed(PROVIDER_REGISTRY.find(entry => entry.id === "codebuddy-cn")!);
-    expect(global.models).toContain("gemini-3.5-flash");
-    expect(cn.models).toEqual(expect.arrayContaining([
-      "glm-5.0", "glm-5.0-turbo", "glm-5v-turbo", "glm-4.7", "kimi-k2.5", "deepseek-v3-2-volc",
-    ]));
-  });
-
-  test("registry ids are unique", () => {
-    const ids = PROVIDER_REGISTRY.map(entry => entry.id);
-    expect(new Set(ids).size).toBe(ids.length);
-  });
-
-  test("deprecated entries stay resolvable but are hidden from every new-provider surface", () => {
-    const deprecated = PROVIDER_REGISTRY.filter(entry => entry.deprecated);
-    expect(deprecated.length).toBeGreaterThan(0);
-    const presets = deriveProviderPresets();
-    const featured = deriveFeaturedProviderIds();
-    const keyLogins = Object.keys(deriveKeyLoginMap());
-    const initProviders = buildInitProviders();
-    for (const entry of deprecated) {
-      expect(providerConfigSeed(entry).adapter).toBe(entry.adapter);
-      expect(presets.find(preset => preset.id === entry.id)).toBeUndefined();
-      expect(featured).not.toContain(entry.id);
-      expect(keyLogins).not.toContain(entry.id);
-      expect(initProviders.find(provider => provider.id === entry.id)).toBeUndefined();
-    }
-  });
-
-  test("every field carried by the shipped registry has a model-id role classification", () => {
-    // This is the runtime half. The module's satisfies clause is the compile-time half, so
-    // together they catch both a new interface field and a shipped entry carrying an unclassified field.
-    const classifiedFields = new Set(Object.keys(REGISTRY_FIELD_MODEL_ID_ROLES));
-    for (const entry of PROVIDER_REGISTRY) {
-      for (const field of Object.keys(entry)) {
-        expect(classifiedFields.has(field), `${entry.id}.${field}`).toBe(true);
-      }
-    }
-  });
-
-  test("every direct model-id map is collected independently", () => {
-    const cases = [
-      ["modelWireDefaults", "openai-chat"],
-      ["modelResponsesUpstreamStreaming", false],
-      ["modelResponsesTerminalRepair", { graceMs: 25 }],
-      ["modelSupportsServiceTier", true],
-      ["modelSupportsReasoningSummaries", false],
-      ["modelSupportsVerbosity", true],
-      ["modelContextWindows", 100_000],
-      ["modelDisplayNames", "Synthetic display name"],
-      ["modelInputModalities", ["text"]],
-      ["modelMaxOutputTokens", 8_000],
-      ["modelReasoningEfforts", ["low"]],
-      ["modelDefaultReasoningEfforts", "low"],
-      ["modelReasoningEffortMap", { low: "low" }],
-      ["virtualModels", { wireModelId: "wire-target", reasoningMode: "pro" }],
-      ["modelMaxInputTokens", 90_000],
-    ] as const;
-
-    for (const [field, value] of cases) {
-      const modelId = `vendor/${field}`;
-      const entry = {
-        id: `fixture-${field}`,
-        label: `Fixture ${field}`,
-        adapter: "openai-chat",
-        baseUrl: "https://registry-model-id.fixture.example/v1",
-        authKind: "key",
-        [field]: { [modelId]: value },
-      } as ProviderRegistryEntry;
-      expect(registryModelIdKeys(entry), field).toEqual([modelId]);
-    }
-  });
-
-  test("non-model records contribute no selector identities", () => {
-    const entry = {
-      id: "fixture-non-model-records",
-      label: "Fixture non-model records",
-      adapter: "openai-chat",
-      baseUrl: "https://registry-model-id.fixture.example/v1",
-      authKind: "key",
-      staticHeaders: { "x-model/header": "value" },
-      reasoningEffortMap: { "effort/label": "high" },
-      responsesItemIdRepair: {
-        message: ["message/value"],
-        reasoning: ["reasoning/value"],
-        repairMissingTerminalIds: true,
-      },
-    } as ProviderRegistryEntry;
-    expect(registryModelIdKeys(entry)).toEqual([]);
-  });
-
-  test("virtual models contribute selectable keys but never wire target values", () => {
-    const entry = {
-      id: "fixture-virtual-model",
-      label: "Fixture virtual model",
-      adapter: "openai-chat",
-      baseUrl: "https://registry-model-id.fixture.example/v1",
-      authKind: "key",
-      virtualModels: {
-        "client/selectable": { wireModelId: "wire/target", reasoningMode: "pro" },
-      },
-    } as ProviderRegistryEntry;
-    expect(registryModelIdKeys(entry)).toEqual(["client/selectable"]);
-    expect(registryModelIdKeys(entry)).not.toContain("wire/target");
-  });
-
-  test("deduplication keeps registry-field order and the first occurrence", () => {
-    const entry = {
-      id: "fixture-stable-deduplication",
-      label: "Fixture stable deduplication",
-      adapter: "openai-chat",
-      baseUrl: "https://registry-model-id.fixture.example/v1",
-      authKind: "key",
-      modelWireDefaults: {
-        "first/model": "openai-chat",
-        "shared/model": "openai-chat",
-      },
-      modelResponsesUpstreamStreaming: {
-        "shared/model": false,
-        "second/model": false,
-      },
-      modelContextWindows: {
-        "third/model": 100_000,
-        "shared/model": 100_000,
-      },
-    } as ProviderRegistryEntry;
-    expect(registryModelIdKeys(entry)).toEqual([
-      "first/model",
-      "shared/model",
-      "second/model",
-      "third/model",
-    ]);
-  });
-
-  test("a shipped entry's ids are recovered from its classified maps, not its models list", () => {
-    const metaMuse = PROVIDER_REGISTRY.find(entry => entry.id === "meta-muse")!;
-    // meta-muse declares these ids in BOTH its models list and its context-window, modality and
-    // effort maps. The helper never reads models, so recovering them here is evidence the maps
-    // were read. Compared against the seed the entry is built from rather than a copied literal,
-    // so adding a Muse model does not fail this case for the wrong reason.
-    expect(registryModelIdKeys(metaMuse)).toEqual([...META_MODEL_API_MODELS]);
-  });
-
-  test("key-login export is derived from the registry", () => {
-    expect(KEY_LOGIN_PROVIDERS).toEqual(deriveKeyLoginMap());
-    expect(Object.keys(KEY_LOGIN_PROVIDERS)).toEqual(EXPECTED_KEY_PROVIDER_IDS);
-    expect(Object.keys(deriveKeyLoginMap())).toEqual(EXPECTED_KEY_PROVIDER_IDS);
-    expect(KEY_LOGIN_PROVIDERS.minimax.defaultModel).toBe("MiniMax-M3.1-Flash");
-    expect(KEY_LOGIN_PROVIDERS.umans).toMatchObject({
-      label: "Umans AI Coding Plan",
-      adapter: "anthropic",
-      baseUrl: "https://api.code.umans.ai",
-      defaultModel: "umans-coder",
-      escapeBuiltinToolNames: true,
-    });
-    expect(KEY_LOGIN_PROVIDERS.umans.noVisionModels).toContain("umans-glm-5.2");
-    // Zen Go text-only models are vision-sidecar covered; Kimi K2.7 Code is multimodal and must NOT
-    // be listed. deepseek-v4.1-flash was removed on 2026-09-19 after it was probed natively
-    // multimodal on this gateway; its sibling deepseek-v4-flash still rejects image_url upstream.
-    expect(KEY_LOGIN_PROVIDERS["opencode-go"].noVisionModels).toEqual([
-      "glm-5.3",
-      "glm-5.2", "glm-5", "glm-5.1",
-      "deepseek-v4-flash",
-      "deepseek-v4-pro",
-      "mimo-v2-pro", "mimo-v2.5-pro",
-      "mimo-v2.6-pro", "mimo-v2.6-flash",
-      "minimax-m2.5", "minimax-m2.7",
-      "qwen3.7-max",
-    ]);
-    expect(KEY_LOGIN_PROVIDERS["opencode-go"].noVisionModels).not.toContain("deepseek-v4.1-flash");
-    expect(KEY_LOGIN_PROVIDERS["opencode-go"].modelInputModalities?.["deepseek-v4.1-flash"])
-      .toEqual(["text", "image"]);
-    expect(KEY_LOGIN_PROVIDERS["opencode-go"].noVisionModels).not.toContain("kimi-k2.7-code");
-    // #1338 / #1415: the Zen gateway rejects json_schema on its DeepSeek routes. The three
-    // presets that share that gateway carry the narrow opt-out as a registry-only seed, so
-    // an operator no longer has to disable structured output by hand. Registry-only means
-    // it is asserted here against the raw entry, not the derived key-login map.
-    const zenDeepseekJsonSchema: Record<string, string[]> = {
-      "opencode-go": ["deepseek-v4.1-flash", "deepseek-v4-flash", "deepseek-v4-pro"],
-      "opencode-zen": ["deepseek-v4.1-flash", "deepseek-v4-flash", "deepseek-v4-flash-free"],
-    };
-    for (const [id, expected] of Object.entries(zenDeepseekJsonSchema)) {
-      expect(PROVIDER_REGISTRY.find(entry => entry.id === id)?.noJsonSchemaModels).toEqual(expected);
-    }
-    /*
-     * DeepSeek's V4.1 transition (2026-09-10) split the spelling by who serves the route:
-     * the first-party API answers to `deepseek-flash`, the Zen gateway exposes
-     * `deepseek-v4.1-flash`. A single shared list cannot express that, and the earlier
-     * draft that tried it would have leaked the gateway spelling into the native preset.
-     * Pin both directions, including the negatives ‚Äî a future edit that collapses the two
-     * constants back together fails here rather than in a user's request.
-     */
-    const nativeDeepseek = PROVIDER_REGISTRY.find(entry => entry.id === "deepseek");
-    expect(nativeDeepseek?.defaultModel).toBe("deepseek-flash");
-    expect(nativeDeepseek?.models).toContain("deepseek-flash");
-    for (const map of [
-      nativeDeepseek?.modelReasoningEfforts,
-      nativeDeepseek?.modelReasoningEffortMap,
-      nativeDeepseek?.modelSupportsReasoningSummaries,
-      nativeDeepseek?.modelContextWindows,
-    ]) {
-      expect(Object.keys(map ?? {})).toContain("deepseek-flash");
-    }
-    expect(nativeDeepseek?.preserveReasoningContentModels).toContain("deepseek-flash");
-    expect(nativeDeepseek?.noVisionModels).not.toContain("deepseek-flash");
-    // The new id keeps the Flash ladder, not the Pro one, through isDeepseekFlashModel.
-    expect(nativeDeepseek?.modelReasoningEfforts?.["deepseek-flash"])
-      .toEqual(nativeDeepseek?.modelReasoningEfforts?.["deepseek-v4-flash"]);
-
-    const zenGo = PROVIDER_REGISTRY.find(entry => entry.id === "opencode-go");
-    expect(zenGo?.preserveReasoningContentModels).toContain("deepseek-v4.1-flash");
-    // Reclassified 2026-09-19: this route reads images natively on the Zen Go gateway, so it left
-    // the sidecar list and gained a positive image declaration. Its sibling stays behind.
-    expect(zenGo?.noVisionModels).not.toContain("deepseek-v4.1-flash");
-    expect(zenGo?.noVisionModels).toContain("deepseek-v4-flash");
-    expect(zenGo?.modelInputModalities?.["deepseek-v4.1-flash"]).toEqual(["text", "image"]);
-    expect(Object.keys(zenGo?.modelReasoningEfforts ?? {})).toContain("deepseek-v4.1-flash");
-    expect(zenGo?.modelContextWindows?.["deepseek-v4.1-flash"]).toBe(1_048_576);
-
-    // Negatives: neither spelling crosses into the other side.
-    expect(JSON.stringify(nativeDeepseek)).not.toContain("deepseek-v4.1-flash");
-    for (const id of ["opencode-go", "opencode-zen"]) {
-      expect(JSON.stringify(PROVIDER_REGISTRY.find(entry => entry.id === id)))
-        .not.toContain("\"deepseek-flash\"");
-    }
-    // Vendor-hosted rosters publish on their own schedule and keep the legacy set.
-    expect(PROVIDER_REGISTRY.find(entry => entry.id === "volcengine-coding-plan")?.preserveReasoningContentModels)
-      .toEqual(["deepseek-v4-flash"]);
-    // A model can only be gated onto the thinking-budget or thinking-toggle wire if the same
-    // preset also gives it an effort ladder ‚Äî otherwise the adapter translates effort into a
-    // wire field for a model whose picker is empty. opencode-go carried the shared budget list
-    // while seeding only its own four ladders, so a live roster serving qwen3.5-397b armed the
-    // budget path with nothing to advertise.
-    for (const id of ["opencode-go", "opencode-zen"]) {
-      const entry = PROVIDER_REGISTRY.find(candidate => candidate.id === id);
-      const ladders = Object.keys(entry?.modelReasoningEfforts ?? {});
-      const gated = [...entry?.thinkingBudgetModels ?? [], ...entry?.thinkingToggleModels ?? []];
-      expect({ id, ungated: gated.filter(model => !ladders.includes(model)) })
-        .toEqual({ id, ungated: [] });
-    }
-    // Issue #78 / #950: a DeepSeek route that advertises a thinking ladder must also replay
-    // reasoning_content on tool-call continuations, or the gateway answers 400 on the second
-    // turn. The three Zen presets seed those two tables by hand, so this pins the pairing
-    // instead of trusting that whoever adds the next route remembers both.
-    for (const id of ["opencode-go", "opencode-zen"]) {
-      const entry = PROVIDER_REGISTRY.find(candidate => candidate.id === id);
-      const replayed = entry?.preserveReasoningContentModels ?? [];
-      const thinkingDeepseek = Object.keys(entry?.modelReasoningEfforts ?? {})
-        .filter(model => model.startsWith("deepseek-"));
-      expect({ id, unreplayed: thinkingDeepseek.filter(model => !replayed.includes(model)) })
-        .toEqual({ id, unreplayed: [] });
-    }
-    expect(KEY_LOGIN_PROVIDERS.mimo.noVisionModels).toEqual(["mimo-v2.5-pro"]);
-    expect(KEY_LOGIN_PROVIDERS.mimo.noVisionModels).not.toContain("mimo-v2.5");
-    expect(KEY_LOGIN_PROVIDERS["opencode-go"]).toMatchObject({
-      modelContextWindows: { "kimi-k3": 262_144 },
-      modelInputModalities: { "kimi-k3": ["text", "image"] },
-      modelReasoningEfforts: { "kimi-k3": ["low", "high", "max"] },
-      modelDefaultReasoningEfforts: { "kimi-k3": "max" },
-      modelReasoningEffortMap: {
-        "kimi-k3": { none: "none", low: "low", medium: "high", high: "high", xhigh: "max", max: "max" },
-      },
-    });
-    expect(KEY_LOGIN_PROVIDERS["opencode-go"].modelReasoningEfforts?.["gpt-5.6-luna"])
-      .toEqual(KEY_LOGIN_PROVIDERS["openai-apikey"].modelReasoningEfforts?.["gpt-5.6-luna"]);
-    expect(KEY_LOGIN_PROVIDERS["opencode-go"].modelReasoningEfforts?.["qwen3.8-max"])
-      .toEqual(KEY_LOGIN_PROVIDERS["alibaba-token-plan"].modelReasoningEfforts?.["qwen3.8-max"]);
-    expect(KEY_LOGIN_PROVIDERS["opencode-go"].noTemperatureModels).toContain("kimi-k3");
-    expect(KEY_LOGIN_PROVIDERS["opencode-go"].noTopPModels).toContain("kimi-k3");
-    expect(KEY_LOGIN_PROVIDERS["opencode-go"].noPenaltyModels).toContain("kimi-k3");
-    expect(KEY_LOGIN_PROVIDERS["opencode-go"].preserveReasoningContentModels).toContain("kimi-k3");
-    expect(KEY_LOGIN_PROVIDERS["opencode-go"].openaiChatEofTolerance).toBe(true);
-    expect(KEY_LOGIN_PROVIDERS.moonshot.foldDeveloperRoleToSystem).toBe(true);
-    expect(KEY_LOGIN_PROVIDERS.umans.modelContextWindows?.["umans-coder"]).toBe(262_144);
-    expect(KEY_LOGIN_PROVIDERS.umans.modelContextWindows?.["umans-glm-5.2"]).toBe(405_504);
-    expect(KEY_LOGIN_PROVIDERS.umans.modelInputModalities?.["umans-coder"]).toEqual(["text", "image"]);
-    expect(KEY_LOGIN_PROVIDERS.umans.modelInputModalities?.["umans-glm-5.2"]).toEqual(["text"]);
-    expect(KEY_LOGIN_PROVIDERS["openai-apikey"].models).toEqual(["gpt-5.5", "gpt-5.6", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.6-sol-pro", "gpt-5.6-terra-pro", "gpt-5.6-luna-pro", "daybreak-red-latest", "daybreak-blue-latest", "gpt-6-astra", "gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-sol", "gpt-6-luna"]);
-    expect(KEY_LOGIN_PROVIDERS["openai-apikey"].modelContextWindows?.["gpt-6-astra"]).toBe(1_050_000);
-    expect(KEY_LOGIN_PROVIDERS["openai-apikey"].modelMaxInputTokens?.["gpt-6-astra"]).toBe(922_000);
-    expect(KEY_LOGIN_PROVIDERS["openai-apikey"].modelMaxOutputTokens?.["gpt-6-astra"]).toBe(128_000);
-    expect(KEY_LOGIN_PROVIDERS["openai-apikey"].modelContextWindows?.["gpt-5.6-sol"]).toBe(1_050_000);
-    expect(KEY_LOGIN_PROVIDERS["openai-apikey"].modelContextWindows?.["gpt-5.6-terra"]).toBe(1_050_000);
-    expect(KEY_LOGIN_PROVIDERS["openai-apikey"].modelContextWindows?.["gpt-5.6-luna"]).toBe(1_050_000);
-    expect(KEY_LOGIN_PROVIDERS["openai-apikey"].modelContextWindows?.["gpt-5.6-sol-pro"]).toBe(1_050_000);
-    expect(KEY_LOGIN_PROVIDERS["openai-apikey"].modelMaxInputTokens?.["gpt-5.6-sol"]).toBe(922_000);
-    expect(KEY_LOGIN_PROVIDERS["openai-apikey"].modelInputModalities?.["gpt-5.5"]).toEqual(["text", "image"]);
-    expect((KEY_LOGIN_PROVIDERS["openai-apikey"] as unknown as { virtualModels?: unknown }).virtualModels).toBeUndefined();
-    const apiRegistry = PROVIDER_REGISTRY.find(entry => entry.id === "openai-apikey")!;
-    expect(apiRegistry.models).toEqual(KEY_LOGIN_PROVIDERS["openai-apikey"].models);
-    expect(Object.keys(apiRegistry.virtualModels ?? {}).sort()).toEqual([
-      "gpt-5.6-luna-pro", "gpt-5.6-sol-pro", "gpt-5.6-terra-pro",
-    ]);
-    expect(apiRegistry.models).not.toContain("gpt-5.6-pro");
-    // Daybreak aliases: the `-latest` alias is the stable id OpenAI repoints, so the
-    // snapshot ids must NOT appear. Red tracks gpt-5.6-cyber (400k/272k), Blue tracks
-    // gpt-5.6-sol (1.05M/922k). Verified 2026-08-11 against the official model pages.
-    expect(apiRegistry.models).not.toContain("gpt-5.6-cyber");
-    expect(KEY_LOGIN_PROVIDERS["openai-apikey"].modelContextWindows?.["daybreak-red-latest"]).toBe(400_000);
-    expect(KEY_LOGIN_PROVIDERS["openai-apikey"].modelMaxInputTokens?.["daybreak-red-latest"]).toBe(272_000);
-    expect(KEY_LOGIN_PROVIDERS["openai-apikey"].modelContextWindows?.["daybreak-blue-latest"]).toBe(1_050_000);
-    expect(KEY_LOGIN_PROVIDERS["openai-apikey"].modelMaxInputTokens?.["daybreak-blue-latest"]).toBe(922_000);
-    for (const alias of ["daybreak-red-latest", "daybreak-blue-latest"]) {
-      expect(KEY_LOGIN_PROVIDERS["openai-apikey"].modelInputModalities?.[alias]).toEqual(["text", "image"]);
-      // Explicit [] means "expose no effort control". An UNDEFINED entry would instead fall
-      // back to the full routed ladder, advertising efforts neither page documents.
-      expect(KEY_LOGIN_PROVIDERS["openai-apikey"].modelReasoningEfforts?.[alias]).toEqual([]);
-    }
-    expect(KEY_LOGIN_PROVIDERS["openai-apikey"].modelReasoningEfforts?.["gpt-5.6-sol"]).toEqual(["low", "medium", "high", "xhigh", "max"]);
-    const derived = deriveKeyLoginMap()["openai-apikey"];
-    expect(derived.modelMaxInputTokens).not.toBe(apiRegistry.modelMaxInputTokens);
-    expect(KEY_LOGIN_PROVIDERS.openrouter.models).toContain("anthropic/claude-sonnet-5");
-    expect(KEY_LOGIN_PROVIDERS.openrouter.models).toContain("openai/gpt-5.6-sol");
-    expect(KEY_LOGIN_PROVIDERS.openrouter.models).toContain("openai/gpt-5.6-terra");
-    expect(KEY_LOGIN_PROVIDERS.openrouter.models).toContain("openai/gpt-5.6-luna");
-    expect(KEY_LOGIN_PROVIDERS.openrouter.modelContextWindows?.["anthropic/claude-sonnet-5"]).toBe(1_000_000);
-    expect(KEY_LOGIN_PROVIDERS.openrouter.modelContextWindows?.["openai/gpt-5.6-sol"]).toBe(1_050_000);
-    expect(KEY_LOGIN_PROVIDERS.openrouter.modelContextWindows?.["openai/gpt-5.6-terra"]).toBe(1_050_000);
-    expect(KEY_LOGIN_PROVIDERS.openrouter.modelContextWindows?.["openai/gpt-5.6-luna"]).toBe(1_050_000);
-    // The official retirement plan was withdrawn; Pro remains a separate text-only model.
-    expect(KEY_LOGIN_PROVIDERS.deepseek.models).toContain("deepseek-v4-pro");
-    expect(KEY_LOGIN_PROVIDERS.deepseek.modelContextWindows?.["deepseek-v4-pro"]).toBe(1_048_576);
-    expect(KEY_LOGIN_PROVIDERS.deepseek.modelReasoningEfforts?.["deepseek-v4-pro"]).toEqual(["low", "high", "max"]);
-    expect(KEY_LOGIN_PROVIDERS.deepseek.models).toContain("deepseek-flash");
-    // The current Thinking Mode guide declares low/high/max; aliases stay in the wire map.
-    expect(KEY_LOGIN_PROVIDERS.deepseek.modelReasoningEfforts?.["deepseek-flash"]).toEqual(["low", "high", "max"]);
-    expect(KEY_LOGIN_PROVIDERS.deepseek.modelReasoningEfforts?.["deepseek-v4-flash"]).toEqual(["low", "high", "max"]);
-    expect(KEY_LOGIN_PROVIDERS.deepseek.modelReasoningEffortMap?.["deepseek-flash"]?.low).toBe("low");
-    expect(KEY_LOGIN_PROVIDERS.deepseek.modelReasoningEffortMap?.["deepseek-flash"]?.xhigh).toBe("high");
-    expect(KEY_LOGIN_PROVIDERS.deepseek.modelReasoningEffortMap?.["deepseek-flash"]?.max).toBe("max");
-    expect(KEY_LOGIN_PROVIDERS.deepseek.modelReasoningEffortMap?.["deepseek-v4-flash"]?.low).toBe("low");
-    expect(KEY_LOGIN_PROVIDERS.deepseek.modelReasoningEffortMap?.["deepseek-v4-flash"]?.xhigh).toBe("high");
-    expect(KEY_LOGIN_PROVIDERS.deepseek.modelReasoningEffortMap?.["deepseek-v4-flash"]?.max).toBe("max");
-    // Pro and Flash both retain reasoning on tool-call continuations (#5421).
-    expect(KEY_LOGIN_PROVIDERS.deepseek.preserveReasoningContentModels)
-      .toEqual(["deepseek-flash", "deepseek-v4-flash", "deepseek-v4-pro"]);
-    // #4436: first-party Flash accepts images; unprobed compatibility aliases keep the sidecar.
-    expect(KEY_LOGIN_PROVIDERS.deepseek.noVisionModels).toEqual([
-      "deepseek-chat", "deepseek-reasoner", "deepseek-v4-flash", "deepseek-v4-pro",
-    ]);
-  });
-
-  test("OpenAI API route max-input metadata is trusted and user values only lower it", () => {
-    const makeConfig = (value: number, context = 2_000_000): OcxConfig => ({
-      port: 10100,
-      defaultProvider: "openai-apikey",
-      providers: {
-        "openai-apikey": {
-          adapter: "openai-responses",
-          baseUrl: "https://api.openai.com/v1",
-          apiKey: "sk-test",
-          modelMaxInputTokens: { "gpt-5.6-sol": value },
-          modelContextWindows: { "gpt-5.6-sol": context },
-        },
-      },
-    });
-    expect(routeModel(makeConfig(1_000_000), "openai-apikey/gpt-5.6-sol").provider.modelMaxInputTokens?.["gpt-5.6-sol"]).toBe(922_000);
-    expect(routeModel(makeConfig(300_000), "openai-apikey/gpt-5.6-sol").provider.modelMaxInputTokens?.["gpt-5.6-sol"]).toBe(300_000);
-    expect(routeModel(makeConfig(922_000), "openai-apikey/gpt-5.6-sol").provider.modelContextWindows?.["gpt-5.6-sol"]).toBe(1_050_000);
-    expect(routeModel(makeConfig(922_000, 350_000), "openai-apikey/gpt-5.6-sol").provider.modelContextWindows?.["gpt-5.6-sol"]).toBe(350_000);
-    expect((routeModel(makeConfig(300_000), "openai-apikey/gpt-5.6-sol").provider as unknown as { virtualModels?: unknown }).virtualModels).toBeUndefined();
-  });
-
-  test("non-API route max-input metadata keeps user overrides and fills registry defaults", () => {
-    const registryEntry = PROVIDER_REGISTRY.find(entry => entry.id === "zai")!;
-    const originalMaxInputTokens = registryEntry.modelMaxInputTokens;
-    try {
-      registryEntry.modelMaxInputTokens = {
-        "glm-5.2": 100_000,
-        "glm-5.2[1m]": 800_000,
-      };
-      const config: OcxConfig = {
-        port: 10100,
-        defaultProvider: "zai",
-        providers: {
-          zai: {
-            adapter: "openai-chat",
-            baseUrl: "https://api.z.ai/api/coding/paas/v4",
-            modelMaxInputTokens: { "glm-5.2": 200_000 },
-          },
-        },
-      };
-
-      expect(routeModel(config, "zai/glm-5.2").provider.modelMaxInputTokens).toEqual({
-        "glm-5.2": 200_000,
-        "glm-5.2[1m]": 800_000,
-      });
-    } finally {
-      if (originalMaxInputTokens === undefined) delete registryEntry.modelMaxInputTokens;
-      else registryEntry.modelMaxInputTokens = originalMaxInputTokens;
-    }
-  });
-
-  test("registry output-token defaults hydrate stale provider configs and keep user overrides", () => {
-    const registryEntry = PROVIDER_REGISTRY.find(entry => entry.id === "zai")!;
-    const originalDefaultMaxOutputTokens = registryEntry.defaultMaxOutputTokens;
-    const originalModelMaxOutputTokens = registryEntry.modelMaxOutputTokens;
-    try {
-      registryEntry.defaultMaxOutputTokens = 32_000;
-      registryEntry.modelMaxOutputTokens = {
-        "glm-5.2": 128_000,
-        "glm-5.2[1m]": 128_000,
-      };
-      const config: OcxConfig = {
-        port: 10100,
-        defaultProvider: "zai",
-        providers: {
-          zai: {
-            adapter: "openai-chat",
-            baseUrl: "https://api.z.ai/api/coding/paas/v4",
-            defaultMaxOutputTokens: 16_000,
-            modelMaxOutputTokens: { "glm-5.2": 64_000 },
-          },
-        },
-      };
-
-      const routed = routeModel(config, "zai/glm-5.2");
-
-      expect(routed.provider.defaultMaxOutputTokens).toBe(16_000);
-      expect(routed.provider.modelMaxOutputTokens).toEqual({
-        "glm-5.2": 64_000,
-        "glm-5.2[1m]": 128_000,
-      });
-      expect(providerConfigSeed(registryEntry).modelMaxOutputTokens?.["glm-5.2"]).toBe(128_000);
-      expect(deriveKeyLoginMap().zai.modelMaxOutputTokens?.["glm-5.2"]).toBe(128_000);
-    } finally {
-      if (originalDefaultMaxOutputTokens === undefined) delete registryEntry.defaultMaxOutputTokens;
-      else registryEntry.defaultMaxOutputTokens = originalDefaultMaxOutputTokens;
-      if (originalModelMaxOutputTokens === undefined) delete registryEntry.modelMaxOutputTokens;
-      else registryEntry.modelMaxOutputTokens = originalModelMaxOutputTokens;
-    }
-  });
-
-  test("providerConfigSeed preserves the registry auth kind, including local", () => {
-    const local = PROVIDER_REGISTRY.find(entry => entry.authKind === "local");
-    expect(local).toBeDefined();
-    expect(providerConfigSeed(local!).authMode).toBe("local");
-    const key = PROVIDER_REGISTRY.find(entry => entry.id === "deepseek");
-    expect(key).toBeDefined();
-    expect(providerConfigSeed(key!).authMode).toBe("key");
-  });
-
-  test("CN provider defaults and context windows match the audited registry refresh", () => {
-    const deepseek = PROVIDER_REGISTRY.find(entry => entry.id === "deepseek");
-    expect(deepseek).toMatchObject({
-      adapter: "openai-chat",
-      baseUrl: "https://api.deepseek.com",
-      defaultModel: "deepseek-flash",
-      modelContextWindows: {
-        "deepseek-v4-flash": 1_048_576,
-      },
-    });
-
-    const minimaxModels = [
-      "MiniMax-M3.1-Flash", "DeepSeek-Flash", "MiniMax-M4",
-      "MiniMax-M3",
-      "MiniMax-M2.7", "MiniMax-M2.7-highspeed",
-      "MiniMax-M2.5", "MiniMax-M2.5-highspeed",
-      "MiniMax-M2.1", "MiniMax-M2.1-highspeed",
-      "MiniMax-M2",
-    ];
-    const splitModels = minimaxModels.slice(3);
-    for (const providerId of ["minimax", "minimax-cn"]) {
-      const entry = PROVIDER_REGISTRY.find(provider => provider.id === providerId);
-      expect(entry?.adapter).toBe("openai-chat");
-      expect(entry?.baseUrl).toBe(providerId === "minimax" ? "https://api.minimax.io/v1" : "https://api.minimaxi.com/v1");
-      expect(entry?.defaultModel).toBe("MiniMax-M3.1-Flash");
-      expect(entry?.models).toEqual(minimaxModels);
-      expect(entry?.modelContextWindows?.["MiniMax-M3"]).toBe(1_000_000);
-      expect(entry?.modelContextWindows?.["MiniMax-M3.1-Flash"]).toBe(1_000_000);
-      expect(entry?.modelReasoningEfforts?.["MiniMax-M3"]).toEqual(["low", "medium", "high", "xhigh", "max"]);
-      expect(entry?.modelReasoningEfforts?.["MiniMax-M3.1-Flash"]).toEqual(["low", "medium", "high", "xhigh", "max"]);
-      expect(entry?.modelDefaultReasoningEfforts?.["MiniMax-M3"]).toBe("medium");
-      expect(entry?.modelDefaultReasoningEfforts?.["MiniMax-M3.1-Flash"]).toBe("max");
-      expect(entry?.modelReasoningEffortMap?.["MiniMax-M3"]).toMatchObject({ low: "disabled", medium: "adaptive", high: "adaptive" });
-      expect(entry?.modelReasoningEffortMap?.["MiniMax-M3.1-Flash"]).toBeUndefined();
-      expect(entry?.preserveReasoningContentModels).toEqual(minimaxModels);
-      expect(entry?.reasoningSplitModels).toEqual(splitModels);
-      expect(entry?.reasoningDetailsModels).toEqual(splitModels);
-      expect(entry?.thinkingToggleModels).toEqual(["MiniMax-M3"]);
-      for (const modelId of minimaxModels.slice(4)) {
-        expect(entry?.modelContextWindows?.[modelId]).toBe(204_800);
-      }
-    }
-  });
-
-  test("Alibaba Token Plan exposes the official Beijing model contract separately from Coding Plan", () => {
-    expect(KEY_LOGIN_PROVIDERS.alibaba).toMatchObject({
-      label: "Alibaba Coding Plan",
-      baseUrl: "https://coding-intl.dashscope.aliyuncs.com/v1",
-    });
-    expect(PROVIDER_REGISTRY.find(entry => entry.id === "alibaba")?.baseUrlChoices).toEqual([
-      { id: "intl", label: "International", baseUrl: "https://coding-intl.dashscope.aliyuncs.com/v1" },
-      { id: "china", label: "China", baseUrl: "https://coding.dashscope.aliyuncs.com/v1" },
-      { id: "custom", label: "Custom" },
-    ]);
-    expect(KEY_LOGIN_PROVIDERS["alibaba-token-plan"]).toMatchObject({
-      label: "Alibaba Token Plan (Beijing)",
-      adapter: "openai-chat",
-      baseUrl: "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
-      defaultModel: "qwen3.8-max",
-      liveModels: false,
-      models: [
-        "qwen4-max", "qwen3.8-max", "qwen3.8-flash", "qwen3.7-max", "qwen3.7-plus", "qwen3.6-flash",
-        "deepseek-v4-pro", "deepseek-v4-pro-0813", "deepseek-v4-flash-0731", "deepseek-v4.1-flash", "deepseek-v4.1-flash-1017", "glm-5.2", "glm-5.3",
-      ],
-      modelInputModalities: {
-        "qwen3.8-max": ["text", "image"],
-        "qwen3.7-max": ["text"],
-      },
-      modelReasoningEfforts: {
-        "qwen3.8-max": ["low", "medium", "xhigh"],
-        "qwen3.8-flash": ["low", "medium", "xhigh"],
-      },
-      modelDefaultReasoningEfforts: { "qwen3.8-max": "xhigh", "qwen3.8-flash": "xhigh" },
-      modelContextWindows: {
-        "qwen3.8-max": 1_000_000,
-        "qwen3.7-max": 1_000_000,
-      },
-      modelMaxOutputTokens: {
-        "qwen3.8-max": 131_072,
-        "deepseek-v4-pro": 393_216,
-      },
-      noVisionModels: expect.arrayContaining(["qwen3.7-max", "deepseek-v4-pro", "glm-5.2"]),
-      // Beijing retains Personal curation; 0813 is now listed on Personal too.
-      // The still-phantom glm-5.3-flash stays out of this preset.
-      // glm-5.3 itself joined the plan on 260917 and is Personal-entitled (probed 260918).
-
-      preserveReasoningContentModels: expect.arrayContaining(["qwen3.8-max", "qwen3.7-max", "qwen3.7-plus"]),
-    });
-    expect(PROVIDER_REGISTRY.find(entry => entry.id === "alibaba-token-plan")?.directReasoningEffortModels)
-      .toEqual(["qwen3.8-max", "qwen3.8-flash", "qwen4-max"]);
-    expect(KEY_LOGIN_PROVIDERS["alibaba-token-plan"].thinkingBudgetModels)
-      .not.toContain("qwen3.8-max");
-    expect(KEY_LOGIN_PROVIDERS["alibaba-token-plan"].thinkingBudgetModels)
-      .not.toContain("qwen3.8-flash");
-    expect(KEY_LOGIN_PROVIDERS["alibaba-token-plan"].thinkingBudgetModels)
-      .toContain("qwen3.7-max");
-  });
-
-  test("aggregator defaults and Neuralwatt seeds match the audited live catalogs", () => {
-    const cerebras = PROVIDER_REGISTRY.find(entry => entry.id === "cerebras");
-    expect(cerebras?.defaultModel).toBe("gpt-oss-120b");
-
-    const neuralwatt = PROVIDER_REGISTRY.find(entry => entry.id === "neuralwatt");
-    expect(neuralwatt?.models).toEqual([
-      "glm-5.3", "glm-5.3-flex", "glm-5.3-flash", "glm-5.3-flash-flex",
-      "deepseek-v4.1-flash", "deepseek-v4.1-flash-flex", "deepseek-v4.1-flash-speed", "nw-flash", "nw-flash-flex",
-      "kimi-k3.1-pro", "kimi-k3.1-pro-flex", "nw-large", "nw-large-flex", "mimo-v2.6-pro", "mimo-v2.6-pro-flex",
-      "qwen-3.8-27b", "qwen-3.8-27b-flex", "nw-small", "nw-small-flex",
-      "qwen3.6-35b", "qwen3.6-35b-flex", "qwen3.6-35b-fast", "gemma-4-31b",
-    ]);
-    expect(neuralwatt?.modelReasoningEfforts?.["nw-flash"]).toEqual(["none", "low", "high", "xhigh", "max"]);
-    expect(neuralwatt?.modelDefaultReasoningEfforts?.["nw-flash"]).toBe("high");
-    expect(neuralwatt?.modelContextWindows?.["deepseek-v4.1-flash"]).toBe(1_048_560);
-    expect(neuralwatt?.modelMaxOutputTokens?.["deepseek-v4.1-flash"]).toBe(393_216);
-    expect(neuralwatt?.modelInputModalities?.["glm-5.3"]).toEqual(["text"]);
-    expect(neuralwatt?.modelInputModalities?.["glm-5.3-flash"]).toEqual(["text", "image"]);
-    expect(neuralwatt?.noReasoningModels).toEqual(["qwen3.6-35b-fast"]);
-    expect(neuralwatt?.preserveReasoningContentModels).toContain("glm-5.2-short");
-  });
-
-  test("first-party DeepSeek Flash advertises native images without widening gateway aliases (#4436)", () => {
-    const provider = providerConfigSeed(PROVIDER_REGISTRY.find(entry => entry.id === "deepseek")!);
-    expect(KEY_LOGIN_PROVIDERS.deepseek.modelInputModalities?.["deepseek-flash"]).toEqual(["text", "image"]);
-    expect(provider.modelInputModalities?.["deepseek-flash"]).toEqual(["text", "image"]);
-    expect(isModelVisionSidecarConsumer(provider, "deepseek-flash")).toBe(false);
-    expect(isModelVisionSidecarConsumer(provider, "deepseek-v4-flash-vision-exp")).toBe(false);
-    for (const model of ["deepseek-chat", "deepseek-reasoner", "deepseek-v4-flash"]) {
-      expect(isModelVisionSidecarConsumer(provider, model)).toBe(true);
-    }
-    // Only the Go tier was probed (2026-09-19) and only for deepseek-v4.1-flash. The sibling
-    // id on the same tier still rejects image_url, and the Zen tiers could not be measured at
-    // all (HTTP 402), so an unverified tier keeps its existing classification.
-    const goGateway = providerConfigSeed(PROVIDER_REGISTRY.find(entry => entry.id === "opencode-go")!);
-    expect(isModelVisionSidecarConsumer(goGateway, "deepseek-v4.1-flash")).toBe(false);
-    expect(isModelVisionSidecarConsumer(goGateway, "deepseek-v4-flash")).toBe(true);
-    const zenGateway = providerConfigSeed(PROVIDER_REGISTRY.find(entry => entry.id === "opencode-zen")!);
-    expect(isModelVisionSidecarConsumer(zenGateway, "deepseek-v4.1-flash")).toBe(true);
-    expect(isModelVisionSidecarConsumer(zenGateway, "deepseek-v4-flash")).toBe(true);
-    // Saved providers without explicit modality overrides inherit the fix during routing.
-    const config: OcxConfig = {
-      port: 0, defaultProvider: "deepseek",
-      providers: { deepseek: { adapter: "openai-chat", baseUrl: "https://api.deepseek.com", authMode: "key" } },
-    };
-    const route = routeModel(config, "deepseek/deepseek-flash");
-    expect(isModelVisionSidecarConsumer(route.provider, route.modelId)).toBe(false);
-    const model = applyProviderConfigHints("deepseek", route.provider, { provider: "deepseek", id: route.modelId });
-    expect(model.inputModalities).toEqual(["text", "image"]);
-    const catalog = buildCatalogEntries(nativeTemplate(), [], [model]);
-    expect(catalog.find(entry => entry.slug === "deepseek/deepseek-flash")?.input_modalities).toEqual(["text", "image"]);
-
-    // Existing saved providers that previously persisted the old seed continue using the sidecar
-    // until deepseek-flash is removed from their saved noVisionModels list.
-    const legacyConfig: OcxConfig = {
-      port: 0, defaultProvider: "deepseek",
-      providers: {
-        deepseek: {
-          adapter: "openai-chat", baseUrl: "https://api.deepseek.com", authMode: "key",
-          noVisionModels: ["deepseek-chat", "deepseek-reasoner", "deepseek-flash", "deepseek-v4-flash"],
-        },
-      },
-    };
-    const legacyRoute = routeModel(legacyConfig, "deepseek/deepseek-flash");
-    expect(isModelVisionSidecarConsumer(legacyRoute.provider, legacyRoute.modelId)).toBe(true);
-    // Once deepseek-flash is removed from saved config, native vision is unlocked.
-    legacyConfig.providers.deepseek.noVisionModels = ["deepseek-chat", "deepseek-reasoner", "deepseek-v4-flash"];
-    const upgradedRoute = routeModel(legacyConfig, "deepseek/deepseek-flash");
-    expect(isModelVisionSidecarConsumer(upgradedRoute.provider, upgradedRoute.modelId)).toBe(false);
-  });
-
-  test("Z.AI and Kimi context aliases route with bracket-suffix stripping", () => {
-    const zai = PROVIDER_REGISTRY.find(entry => entry.id === "zai");
-    const optedInProviders = PROVIDER_REGISTRY
-      .filter(entry => entry.modelSuffixBracketStrip)
-      .map(entry => entry.id);
-    // The 5.3 family carries the number its own catalog reports, 1_048_576, which is what the
-    // domestic Responses row already used. 5.2 keeps the round figure it was seeded with.
-    expect(zai?.modelContextWindows).toEqual({ "glm-5.4": 1_048_576, "glm-5.4[1m]": 1_048_576, "glm-5.3": 1_048_576, "glm-5.3[1m]": 1_048_576, "glm-5.3-flash": 1_048_576, "glm-5.2": 1_000_000, "glm-5.2[1m]": 1_000_000 });
-    // BUG-R5: glm-5.3-flash is a native VLM (docs.z.ai/guides/vlm/glm-5.3-flash), so it
-    // must never sit in noVisionModels - that list routes a model's images through the
-    // proxy's vision sidecar, which hands the model a text description of a picture it
-    // can read itself. The seeding pass classified it from the family name; the
-    // correction pass fixed the Alibaba entries and missed eight other providers.
-    //
-    // Asserted across the WHOLE registry rather than per provider, because the defect
-    // was not one entry being wrong - it was a set of entries drifting apart, and only
-    // a global assertion catches the next provider to seed it.
-    for (const entry of PROVIDER_REGISTRY) {
-      const flashIds = (entry.models ?? []).filter(id => String(id).includes("glm-5.3-flash"));
-      for (const id of flashIds) {
-        expect(entry.noVisionModels ?? []).not.toContain(id);
-        // An explicit modality declaration must include image. Absent is allowed: an
-        // unclassified model falls through to native passthrough, which is correct here.
-        const declared = entry.modelInputModalities?.[id];
-        if (declared) expect(declared).toContain("image");
-      }
-    }
-    // The sibling it is most often confused with stays text-only, so the assertion above
-    // cannot pass by making every GLM row a VLM.
-    expect(zai?.noVisionModels ?? []).toContain("glm-5.3");
-    // The global loop above accepts an ABSENT declaration, which is exactly how the Chat
-    // rows shipped: Flash was kept out of the sidecar but never told the catalog it could
-    // read an image, so `configuredInputModalities` returned undefined and every client
-    // export listed a native VLM as text-only. Pin the positive declaration so the two
-    // Chat rows cannot drift back to describing Flash only by what it is not.
-    for (const id of ["zai", "zhipu-bigmodel-coding"] as const) {
-      const row = PROVIDER_REGISTRY.find(entry => entry.id === id);
-      expect(row?.modelInputModalities?.["glm-5.3-flash"]).toEqual(["text", "image"]);
-      expect(row?.modelInputModalities?.["glm-5.3"]).toEqual(["text"]);
-      // The bracketed aliases are looked up by their exact catalog id, not a stripped one,
-      // so they need their own text-only entries.
-      expect(row?.modelInputModalities?.["glm-5.3[1m]"]).toEqual(["text"]);
-      expect(row?.modelInputModalities?.["glm-5.2[1m]"]).toEqual(["text"]);
-      expect(row?.noVisionModels ?? []).not.toContain("glm-5.3-flash");
-    }
-    // `glm-5.3-flash` belongs in all three maps. It was seeded into the model list
-    // and the context map alone, so it advertised a 1M window with no effort ladder,
-    // no default effort and no output cap - and this assertion pinned that gap in
-    // place rather than catching it, because it was written from the incomplete
-    // state instead of from the family definition.
-    expect(zai?.modelDefaultReasoningEfforts).toEqual({ "glm-5.4": "max", "glm-5.4[1m]": "max", "glm-5.3": "max", "glm-5.3[1m]": "max", "glm-5.3-flash": "max" });
-    expect(zai?.modelMaxOutputTokens).toEqual({ "glm-5.4": 131_072, "glm-5.4[1m]": 131_072, "glm-5.3": 131_072, "glm-5.3[1m]": 131_072, "glm-5.3-flash": 131_072 });
-    // Every 5.3 row carries the same three-tier ladder. Asserted per member rather
-    // than as one object literal so adding a member cannot quietly skip it.
-    for (const id of ["glm-5.3", "glm-5.3[1m]", "glm-5.3-flash"]) {
-      expect(zai?.modelReasoningEfforts?.[id]).toEqual(["low", "high", "max"]);
-      expect(zai?.modelDefaultReasoningEfforts?.[id]).toBe("max");
-      expect(zai?.modelMaxOutputTokens?.[id]).toBe(131_072);
-    }
-    expect(providerConfigSeed(zai!).modelSuffixBracketStrip).toBe(true);
-    // Responses is the default wire and Chat stays reachable per model. The two live under
-    // different prefixes on one host, so each carries its own relative send path; a wire
-    // override swaps the adapter and leaves baseUrl alone.
-    expect(zai?.adapter).toBe("openai-responses");
-    expect(zai?.baseUrl).toBe("https://api.z.ai");
-    expect(zai?.responsesPath).toBe("/api/v1/responses");
-    expect(zai?.chatCompletionsPath).toBe("/api/coding/paas/v4/chat/completions");
-    expect(providerConfigSeed(zai!).responsesPath).toBe("/api/v1/responses");
-    expect(providerConfigSeed(zai!).chatCompletionsPath).toBe("/api/coding/paas/v4/chat/completions");
-    // A config saved against the address this row used to occupy still resolves to it,
-    // so an existing custom provider does not quietly lose its metadata (#1100).
-    expect(registryEntryForProviderDestination({
-      adapter: "openai-chat",
-      baseUrl: "https://api.z.ai/api/coding/paas/v4",
-      authMode: "key",
-    })?.id).toBe("zai");
-    expect(registryEntryForProviderDestination({
-      adapter: "openai-responses",
-      baseUrl: "https://api.z.ai",
-      authMode: "key",
-    })?.id).toBe("zai");
-    expect(providerConfigSeed(zai!).modelDefaultReasoningEfforts?.["glm-5.3"]).toBe("max");
-    expect(deriveKeyLoginMap().zai.modelMaxOutputTokens?.["glm-5.3[1m]"]).toBe(131_072);
-    // `zhipu-bigmodel-coding` opts in for the same reason `zai` does: it serves the same
-    // bracketed GLM ids, and that vendor's OpenAI path returns 400 code 1211 for them.
-    expect(optedInProviders).toEqual(["kimi", "kimi-responses", "zai", "zhipu-bigmodel-coding", "kimi-code"]);
-
-    const config: OcxConfig = {
-      port: 10100,
-      defaultProvider: "zai",
-      providers: {
-        zai: {
-          adapter: "openai-chat",
-          baseUrl: "https://api.z.ai/api/coding/paas/v4",
-        },
-      },
-    };
-    const routed53 = routeModel(config, "zai/glm-5.3");
-    expect(routed53.provider.modelDefaultReasoningEfforts?.["glm-5.3"]).toBe("max");
-    expect(routed53.provider.modelMaxOutputTokens?.["glm-5.3"]).toBe(131_072);
-    expect(routeModel(config, "zai/glm-5.2[1m]").provider.modelSuffixBracketStrip).toBe(true);
-
-    const glm53Model = applyProviderConfigHints("zai", providerConfigSeed(zai!), {
-      provider: "zai",
-      id: "glm-5.3",
-    });
-    const glm53Entry = buildCatalogEntries(nativeTemplate(), [], [glm53Model])
-      .find(entry => entry.slug === "zai/glm-5.3");
-    expect(glm53Entry?.default_reasoning_level).toBe("max");
-  });
-
-  test("BigModel Responses exports the documented Coding Plan roster for the Codex endpoint", () => {
-    // Independent oracle, all checked 2026-09-11 and none of them an authenticated /models
-    // response. The earlier version of this test read the models.json sample on
-    // https://docs.bigmodel.cn/cn/coding-plan/tool/codex.md as the endpoint's whole roster and
-    // hard-locked two models. It is a starter catalog, and three other upstream pages contradict
-    // that reading (#4201):
-    //   - coding-plan/latest-model.md binds Codex to https://open.bigmodel.cn/api/v1 and states
-    //     GLM-5.3 and GLM-5.3-Flash are available to every plan tier.
-    //   - coding-plan/overview.md states GLM-5-Turbo calls are auto-switched to GLM-5.3-Flash,
-    //     so this preset was already reaching Flash through the Turbo id it does list.
-    //   - guide/models/vlm/glm-5.3-flash.md gives native multimodal input, a 1M window, and text
-    //     parameters "consistent with GLM-5.3".
-    // What stays locked is the part no document supports: there is still no HTTP /models
-    // contract here, so liveModels and apiKeyValidation must not drift.
-    const id = "zhipu-bigmodel-responses";
-    const registry = PROVIDER_REGISTRY.find(entry => entry.id === id)!;
-    expect(registry).toMatchObject({
-      adapter: "openai-responses",
-      baseUrl: "https://open.bigmodel.cn/api/v1",
-      authKind: "key",
-      defaultModel: "glm-5.3",
-      models: ["glm-5.4", "glm-5.3", "glm-5.3-flash", "glm-5-turbo"],
-      liveModels: false,
-      preserveCustomDestination: true,
-      preserveResponsesReasoningContent: true,
-    });
-    expect(registry.modelDiscovery).toBeUndefined();
-    expect(registry.preserveReasoningContentModels).toBeUndefined();
-    // Flash is the one row upstream documents as natively multimodal; the other two are text.
-    // Pinned separately from the global VLM rule above so that copying glm-5.3's ["text"] onto
-    // Flash fails here, naming this preset, rather than only in a loop over every provider.
-    const upstreamModalities = {
-      "glm-5.4": ["text", "image"], "glm-5.3": ["text"], "glm-5.3-flash": ["text", "image"], "glm-5-turbo": ["text"],
-    };
-    expect(registry.modelInputModalities).toEqual(upstreamModalities);
-    expect(registry.modelInputModalities?.["glm-5.3-flash"]).toContain("image");
-    expect(registry.noVisionModels ?? []).not.toContain("glm-5.3-flash");
-    expect(KEY_LOGIN_PROVIDERS[id]).toMatchObject({
-      models: ["glm-5.4", "glm-5.3", "glm-5.3-flash", "glm-5-turbo"], liveModels: false, apiKeyValidation: "unknown",
-    });
-    const provider = providerConfigSeed(registry);
-    enrichProviderFromRegistry(id, provider);
-    expect(provider.liveModels).toBe(false);
-    expect(provider.preserveResponsesReasoningContent).toBe(true);
-    const models = provider.models!.map(modelId => applyProviderConfigHints(id, provider, {
-      provider: id, id: modelId,
-    }));
-    // glm-5.3 and glm-5-turbo stay text-only upstream and get image back from the existing
-    // vision sidecar (vision/eligibility.ts). Flash already declares image, so its catalog
-    // modality is the model's own capability rather than a sidecar detour ‚Äî the rows look
-    // alike below, and this assertion is what keeps the reason for them different.
-    expect(provider.modelInputModalities).toEqual(upstreamModalities);
-    expect(models).toMatchObject([
-      { id: "glm-5.4", contextWindow: 1_048_576, reasoningEfforts: ["low", "high", "max"],
-        defaultReasoningEffort: "max", supportsReasoningSummaries: true, inputModalities: ["text", "image"] },
-      { id: "glm-5.3", contextWindow: 1_048_576, reasoningEfforts: ["low", "high", "max"],
-        defaultReasoningEffort: "max", supportsReasoningSummaries: true, inputModalities: ["text", "image"] },
-      { id: "glm-5.3-flash", contextWindow: 1_048_576, reasoningEfforts: ["low", "high", "max"],
-        defaultReasoningEffort: "max", supportsReasoningSummaries: true, inputModalities: ["text", "image"] },
-      { id: "glm-5-turbo", contextWindow: 204_800, reasoningEfforts: [],
-        defaultReasoningEffort: "max", supportsReasoningSummaries: true, inputModalities: ["text", "image"] },
-    ]);
-    const entries = buildCatalogEntries(nativeTemplate(), [], models);
-    for (const [modelId, window, efforts] of [
-      ["glm-5.4", 1_048_576, ["low", "high", "max", "ultra"]],
-      ["glm-5.3", 1_048_576, ["low", "high", "max", "ultra"]],
-      ["glm-5.3-flash", 1_048_576, ["low", "high", "max", "ultra"]],
-      ["glm-5-turbo", 204_800, []],
-    ] as const) {
-      const entry = entries.find(row => row.slug === `${id}/${modelId}`);
-      expect(entry).toMatchObject({
-        context_window: window, supports_reasoning_summaries: true,
-        input_modalities: ["text", "image"],
-      });
-      // Existing export policy adds a compatibility ultra tier and omits the default
-      // for empty ladders. The provider/CatalogModel defaults above remain official max.
-      expect(entry?.default_reasoning_level).toBe(modelId === "glm-5-turbo" ? undefined : "max");
-      expect((entry?.supported_reasoning_levels as Array<{ effort: string }>).map(row => row.effort))
-        .toEqual(efforts.length === 0 ? [...efforts] : [...efforts, "persistent"]);
-    }
-    // The reported gap: Flash reaches the exported catalog for this preset, once, under its
-    // own slug rather than only as the Turbo alias upstream silently redirects.
-    expect(entries.filter(entry => String(entry.slug) === `${id}/glm-5.3-flash`)).toHaveLength(1);
-  });
-
-  test("BigModel Responses key login does not probe an undocumented models endpoint", async () => {
-    const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(async () => new Response(null, { status: 403 }));
-    try {
-      const id = "zhipu-bigmodel-responses";
-      expect(await validateApiKey(id, KEY_LOGIN_PROVIDERS[id], "test-bigmodel-key")).toBe("unknown");
-      expect(fetchSpy).not.toHaveBeenCalled();
-    } finally {
-      fetchSpy.mockRestore();
-    }
-  });
-
-  test("BigModel Responses name collisions preserve custom transport and metadata", () => {
-    const id = "zhipu-bigmodel-responses";
-    // Exercise both a different destination on the same wire and the canonical URL on
-    // another wire. Neither may acquire this preset's transport or per-model defaults.
-    for (const transport of [
-      { adapter: "openai-responses", baseUrl: "https://custom.example.test/api/v1" },
-      { adapter: "openai-chat", baseUrl: "https://open.bigmodel.cn/api/v1" },
-    ]) {
-      const provider: OcxProviderConfig = {
-        ...transport, authMode: "key", apiKey: "test-custom-key", liveModels: true,
-        models: ["glm-5.3"], modelContextWindows: { "glm-5.3": 32_768 },
-        modelReasoningEfforts: { "glm-5.3": ["medium"] },
-        modelDefaultReasoningEfforts: { "glm-5.3": "medium" },
-        modelSupportsReasoningSummaries: { "glm-5.3": false },
-      };
-      const enriched = structuredClone(provider);
-      enrichProviderFromRegistry(id, enriched);
-      expect(enriched).toEqual(provider);
-      const config: OcxConfig = { port: 10100, defaultProvider: id, providers: { [id]: provider } };
-      const routed = routeModel(config, `${id}/glm-5.3`);
-      expect(routed.provider).toMatchObject(provider);
-      expect(routed.provider.modelContextWindows).toEqual({ "glm-5.3": 32_768 });
-      expect(routed.provider.modelReasoningEfforts).toEqual({ "glm-5.3": ["medium"] });
-      expect(routed.provider.modelDefaultReasoningEfforts).toEqual({ "glm-5.3": "medium" });
-      expect(routed.provider.modelSupportsReasoningSummaries).toEqual({ "glm-5.3": false });
-      expect(routed.provider.preserveResponsesReasoningContent).toBeUndefined();
-      expect(routed.modelId).toBe("glm-5.3");
-    }
-  });
-
-  test("Anthropic API-key provider mirrors the OAuth entry's models on the key flow", () => {
-    const anthropicOauth = PROVIDER_REGISTRY.find(entry => entry.id === "anthropic");
-    expect(KEY_LOGIN_PROVIDERS["anthropic-apikey"]).toMatchObject({
-      label: "Anthropic (API key)",
-      adapter: "anthropic",
-      baseUrl: "https://api.anthropic.com",
-      dashboardUrl: "https://console.anthropic.com/settings/keys",
-      defaultModel: "claude-sonnet-5",
-      liveModels: true,
-    });
-    expect(KEY_LOGIN_PROVIDERS["anthropic-apikey"].models).toEqual(anthropicOauth?.models);
-    expect(KEY_LOGIN_PROVIDERS["anthropic-apikey"].modelContextWindows).toEqual(anthropicOauth?.modelContextWindows);
-  });
-
-  test("Anthropic providers seed image input while preserving explicit model overrides", () => {
-    for (const id of ["anthropic", "anthropic-apikey"]) {
-      const entry = PROVIDER_REGISTRY.find(entry => entry.id === id)!;
-      const seed = providerConfigSeed(entry);
-      expect(entry.models!.length).toBeGreaterThan(0);
-      for (const model of entry.models!) {
-        expect(seed.modelInputModalities?.[model]).toEqual(["text", "image"]);
-      }
-
-      const provider: OcxProviderConfig = {
-        adapter: "anthropic",
-        baseUrl: "https://api.anthropic.com",
-        modelInputModalities: { "claude-sonnet-5": ["text"] },
-      };
-      enrichProviderFromRegistry(id, provider);
-      expect(provider.modelInputModalities?.["claude-sonnet-5"]).toEqual(["text"]);
-      expect(provider.modelInputModalities?.["claude-fable-5-1"]).toEqual(["text", "image"]);
-      expect(provider.modelInputModalities?.["unknown-model"]).toBeUndefined();
-    }
-  });
-
-  test("Anthropic providers advertise an effort ladder for every model on both auth flows", () => {
-    const anthropicOauth = PROVIDER_REGISTRY.find(entry => entry.id === "anthropic");
-    const apiKey = KEY_LOGIN_PROVIDERS["anthropic-apikey"];
-    // The ladder is what every client keys its effort control off. Without it Aside and the
-    // other Pi-shaped exports wrote these models with no control at all, while the same
-    // Claude models routed through cursor/google-antigravity had one.
-    for (const modelId of anthropicOauth?.models ?? []) {
-      expect(anthropicOauth?.modelReasoningEfforts?.[modelId]).toEqual(["low", "medium", "high", "xhigh", "max"]);
-    }
-    // Both entries or neither: the effort control must not depend on whether the user signed
-    // in with OAuth or an API key.
-    expect(apiKey.modelReasoningEfforts).toEqual(anthropicOauth?.modelReasoningEfforts);
-  });
-
-  test("case-varied Anthropic effort overrides replace registry defaults", () => {
-    const provider: OcxProviderConfig = {
-      adapter: "anthropic",
-      baseUrl: "https://api.anthropic.com",
-      authMode: "oauth",
-      modelReasoningEfforts: { "Claude-Opus-5": [] },
-    };
-
-    const enriched = structuredClone(provider);
-    enrichProviderFromRegistry("anthropic", enriched);
-    expect(enriched.modelReasoningEfforts).not.toHaveProperty("claude-opus-5");
-    expect(enriched.modelReasoningEfforts?.["Claude-Opus-5"]).toEqual([]);
-
-    const config: OcxConfig = { port: 10100, defaultProvider: "anthropic", providers: { anthropic: provider } };
-    const routed = routeModel(config, "anthropic/claude-opus-5");
-    expect(routed.provider.modelReasoningEfforts).not.toHaveProperty("claude-opus-5");
-    expect(routed.provider.modelReasoningEfforts?.["Claude-Opus-5"]).toEqual([]);
-
-    // A renamed row reaches the same fill through the destination fallback
-    // (fillRecordOfArrays), which must claim registry keys case-insensitively too.
-    const customNamed: OcxProviderConfig = {
-      adapter: "anthropic",
-      baseUrl: "https://api.anthropic.com",
-      authMode: "key",
-      modelReasoningEfforts: { "Claude-Opus-5": [] },
-    };
-    enrichProviderFromRegistry("my-claude", customNamed);
-    expect(customNamed.modelReasoningEfforts).not.toHaveProperty("claude-opus-5");
-    expect(customNamed.modelReasoningEfforts?.["Claude-Opus-5"]).toEqual([]);
-  });
-
-  test("the Anthropic ladder omits rungs the adapter cannot honor distinctly", () => {
-    const anthropicOauth = PROVIDER_REGISTRY.find(entry => entry.id === "anthropic");
-    for (const efforts of Object.values(anthropicOauth?.modelReasoningEfforts ?? {})) {
-      // minimal is rewritten to low by adaptiveEffort (the adaptive wire 400s on it), none is
-      // only accepted by sonnet>=5 and rejected outright by Fable, and ultra is degraded to
-      // max at the request boundary. Advertising any of them offers a control that does not
-      // do what it says.
-      expect(efforts).not.toContain("minimal");
-      expect(efforts).not.toContain("none");
-      expect(efforts).not.toContain("ultra");
-    }
-  });
-
-  test("Kimi coding aliases preserve model context and capability parity", () => {
-    // 260921: the picker AND every preset metadata list seed only ids the subscription
-    // endpoint still serves (live /coding/v1/models: kimi-for-coding[-highspeed], k3,
-    // k3-256k, and since 261024 k3.1-pro[-highspeed]). Seeding a retired id in a metadata list would re-arm the model-rename
-    // migration on every boot (#5066); saved rows still naming one are repaired by
-    // MODEL_RENAMES instead.
-    const codingModels = ["k3", "k3[1m]", "k3-256k", "k3.1-pro", "k3.1-pro-highspeed", "kimi-for-coding"];
-    const parityLists = [
-      "noReasoningModels",
-      "noTemperatureModels",
-      "noTopPModels",
-      "noPenaltyModels",
-      "autoToolChoiceOnlyModels",
-      "preserveReasoningContentModels",
-    ] as const;
-
-    for (const providerId of ["kimi", "kimi-code", "kimi-responses"]) {
-      const entry = PROVIDER_REGISTRY.find(provider => provider.id === providerId);
-      expect(entry?.models).toEqual(codingModels);
-      // Every Coding preset defaults to the live alias. A
-      // registry rollback to the retired default would silently pass without this.
-      expect(entry?.defaultModel).toBe("kimi-for-coding");
-      expect(entry?.models).not.toContain("kimi-k2.7-code");
-      for (const modelId of codingModels) {
-        // 260921: kimi-for-coding (K2.8 Preview) shares the verified 1M ceiling with k3[1m];
-        // all other ids stay at the 256K standard window.
-        // 261024: k3.1-pro[-highspeed] list context_length 1048576 live (flat 1M).
-        expect(entry?.modelContextWindows?.[modelId]).toBe(["k3[1m]", "k3.1-pro", "k3.1-pro-highspeed", "kimi-for-coding"].includes(modelId) ? 1_048_576 : 262_144);
-      }
-      for (const field of parityLists) {
-        // Every preset list is live-id only: kimi-for-coding must be there, the retired
-        // k2.x ids must not (a stale k2.7 row would leak the dead id back into the picker).
-        if (field !== "noReasoningModels") expect(entry?.[field]).toContain("kimi-for-coding");
-        expect(entry?.[field] ?? []).not.toContain("kimi-k2.7-code");
-      }
-      // kimi-for-coding left noReasoningModels when K2.8 added the adjustable ladder.
-      expect(entry?.noReasoningModels ?? []).not.toContain("kimi-for-coding");
-      expect(entry?.modelReasoningEfforts?.["kimi-for-coding"]).toEqual(["low", "high", "max"]);
-      expect(entry?.modelDefaultReasoningEfforts?.["kimi-for-coding"]).toBe("max");
-      expect(entry?.modelSuffixBracketStrip).toBe(true);
-      expect(entry?.promptCacheKey).toBe(true);
-      // Key-pool 429 rotation rebuilds the provider from the persisted config (not the routed
-      // one), so the flag must survive seeding/enrichment, not just the router's registry backfill.
-      expect(providerConfigSeed(entry!).promptCacheKey).toBe(true);
-      const enriched: OcxProviderConfig = { adapter: entry!.adapter, baseUrl: entry!.baseUrl };
-      enrichProviderFromCatalog(providerId, enriched);
-      expect(enriched.promptCacheKey).toBe(true);
-      expect(entry?.noReasoningModels).not.toContain("k3");
-      expect(entry?.noReasoningModels).not.toContain("k3[1m]");
-      expect(entry?.modelReasoningEfforts?.k3).toEqual(["low", "high", "max"]);
-      expect(entry?.modelReasoningEfforts?.["k3[1m]"]).toEqual(["low", "high", "max"]);
-      // K3.1 Pro is thinking-only and shares K3's low/high/max ladder (default max).
-      for (const modelId of ["k3", "k3[1m]", "k3-256k", "k3.1-pro", "k3.1-pro-highspeed"]) {
-        expect(entry?.noReasoningModels).not.toContain(modelId);
-        expect(entry?.modelReasoningEfforts?.[modelId]).toEqual(["low", "high", "max"]);
-        expect(entry?.modelDefaultReasoningEfforts?.[modelId]).toBe("max");
-        expect(entry?.modelInputModalities?.[modelId]).toEqual(["text", "image"]);
-        for (const field of ["noTemperatureModels", "noTopPModels", "noPenaltyModels", "preserveReasoningContentModels"] as const) {
-          expect(entry?.[field]).toContain(modelId);
-        }
-        expect(entry?.autoToolChoiceOnlyModels).not.toContain(modelId);
-        expect(entry?.modelReasoningEffortMap?.[modelId]).toEqual({
-          none: "none",
-          low: "low",
-          medium: "high",
-          high: "high",
-          xhigh: "max",
-          max: "max",
-        });
-      }
-      expect(entry?.modelInputModalities?.k3).toEqual(["text", "image"]);
-      expect(entry?.modelInputModalities?.["k3[1m]"]).toEqual(["text", "image"]);
-      expect(entry?.noTemperatureModels).toContain("k3");
-      expect(entry?.noTemperatureModels).toContain("k3[1m]");
-      expect(entry?.noTopPModels).toContain("k3");
-      expect(entry?.noPenaltyModels).toContain("k3");
-      expect(entry?.preserveReasoningContentModels).toContain("k3");
-      expect(entry?.preserveReasoningContentModels).toContain("k3[1m]");
-      // 260921: K2.8 gave kimi-for-coding the same adjustable low/high/max ladder as k3.
-      expect(entry?.modelReasoningEfforts?.["kimi-for-coding"]).toEqual(["low", "high", "max"]);
-    }
-
-    // The Responses preset shares the kimi OAuth account (same oauthId, no second login)
-    // and carries identical model metadata; the wire is the only difference.
-    const kimiResp = PROVIDER_REGISTRY.find(provider => provider.id === "kimi-responses");
-    expect(kimiResp).toBeDefined();
-    expect(kimiResp?.adapter).toBe("openai-responses");
-    expect(kimiResp?.authKind).toBe("oauth");
-    expect(kimiResp?.oauthId).toBe("kimi");
-    expect(kimiResp?.requiresAdjacentResponsesToolResults).toBe(true);
-    expect(kimiResp?.models).toEqual(codingModels);
-    expect(kimiResp?.defaultModel).toBe("kimi-for-coding");
-    expect(kimiResp?.modelContextWindows?.["kimi-for-coding"]).toBe(1_048_576);
-    expect(kimiResp?.modelReasoningEfforts?.["kimi-for-coding"]).toEqual(["low", "high", "max"]);
-    expect(kimiResp?.modelDefaultReasoningEfforts?.["kimi-for-coding"]).toBe("max");
-    expect(kimiResp?.modelInputModalities?.["kimi-for-coding"]).toEqual(["text", "image"]);
-    expect(kimiResp?.featured).toBe(false);
-    expect(kimiResp?.baseUrl).toBe(PROVIDER_REGISTRY.find(provider => provider.id === "kimi")?.baseUrl);
-    expect(resolveMetadataProvider("kimi-responses")).toBe("moonshot");
-
-    const kimi = PROVIDER_REGISTRY.find(provider => provider.id === "kimi")!;
-    const kimiModel = applyProviderConfigHints("kimi", providerConfigSeed(kimi), { provider: "kimi", id: "k3" });
-    const kimiEntry = buildCatalogEntries(nativeTemplate(), [], [kimiModel]).find(entry => entry.slug === "kimi/k3");
-    expect(kimiEntry?.default_reasoning_level).toBe("max");
-
-    const moonshot = PROVIDER_REGISTRY.find(provider => provider.id === "moonshot");
-    expect(moonshot?.baseUrl).toBe("https://api.moonshot.ai/v1");
-    expect(moonshot?.allowBaseUrlOverride).toBe(true);
-    expect(moonshot?.baseUrlChoices?.map(c => c.id)).toEqual(["international", "china", "custom"]);
-    expect(moonshot?.baseUrlChoices?.find(c => c.id === "china")?.baseUrl).toBe("https://api.moonshot.cn/v1");
-    // 261028 (#7653): the vendor recommends K3.1 Pro; only the discontinued K2.5 leaves now.
-    expect(moonshot?.models).toEqual([
-      "kimi-k3", "kimi-k3.1-pro", "kimi-k3.1-pro-highspeed",
-      "kimi-k2.7-code", "kimi-k2.7-code-highspeed", "kimi-k2.6",
-    ]);
-    expect(moonshot?.defaultModel).toBe("kimi-k3.1-pro");
-    expect(moonshot?.models).not.toContain("k3");
-    expect(moonshot?.models).not.toContain("kimi-for-coding");
-    expect(moonshot?.modelContextWindows).toEqual({
-      "kimi-k3": 1_048_576,
-      "kimi-k3.1-pro": 1_048_576,
-      "kimi-k3.1-pro-highspeed": 1_048_576,
-      "kimi-k2.7-code": 262_144,
-      "kimi-k2.7-code-highspeed": 262_144,
-      "kimi-k2.6": 262_144,
-    });
-    // Kimi's vision guide lists video input for kimi-k3 and kimi-k3.1-pro (read 2026-11-25).
-    expect(moonshot?.modelInputModalities?.["kimi-k3"]).toEqual(["text", "image", "video"]);
-    expect(moonshot?.noReasoningModels).not.toContain("kimi-k3");
-    expect(moonshot?.noReasoningModels).toEqual(["kimi-k2.7-code", "kimi-k2.7-code-highspeed", "kimi-k2.6"]);
-    for (const field of ["noTemperatureModels", "noTopPModels", "noPenaltyModels", "preserveReasoningContentModels"] as const) {
-      expect(moonshot?.[field]).toEqual(moonshot?.models);
-    }
-    expect(moonshot?.modelReasoningEfforts).not.toHaveProperty("kimi-k2.5");
-    // kimi-k3 keeps its launch-time max-only list; no default or wire map is seeded for it.
-    expect(moonshot?.modelReasoningEfforts?.["kimi-k3"]).toEqual(["max"]);
-    expect(moonshot?.modelDefaultReasoningEfforts?.["kimi-k3"]).toBeUndefined();
-    expect(moonshot?.modelReasoningEffortMap?.["kimi-k3"]).toBeUndefined();
-    expect(moonshot?.preserveReasoningContentModels).toContain("kimi-k3");
-    // K3.1 Pro shares kimi-k3's parameter constraints (api/models-overview.md): always thinking,
-    // low/high/max with default max, fixed sampling, vision, tool_choice "required" supported.
-    for (const modelId of ["kimi-k3.1-pro", "kimi-k3.1-pro-highspeed"]) {
-      expect(moonshot?.noReasoningModels).not.toContain(modelId);
-      expect(moonshot?.modelReasoningEfforts?.[modelId]).toEqual(["low", "high", "max"]);
-      expect(moonshot?.modelDefaultReasoningEfforts?.[modelId]).toBe("max");
-      expect(moonshot?.modelInputModalities?.[modelId]).toEqual(modelId === "kimi-k3.1-pro" ? ["text", "image", "video"] : ["text", "image"]);
-      for (const field of ["noTemperatureModels", "noTopPModels", "noPenaltyModels", "preserveReasoningContentModels"] as const) {
-        expect(moonshot?.[field]).toContain(modelId);
-      }
-      expect(moonshot?.autoToolChoiceOnlyModels).not.toContain(modelId);
-      // Thinking cannot be disabled, so an explicit "none" omits the field instead of sending it.
-      expect(moonshot?.modelReasoningEffortMap?.[modelId]).toEqual({
-        none: REASONING_EFFORT_OMIT_SENTINEL,
-        low: "low",
-        medium: "high",
-        high: "high",
-        xhigh: "max",
-        max: "max",
-      });
-    }
-    const moonshotModel = applyProviderConfigHints("moonshot", providerConfigSeed(moonshot!), { provider: "moonshot", id: "kimi-k3.1-pro" });
-    const moonshotEntry = buildCatalogEntries(nativeTemplate(), [], [moonshotModel]).find(entry => entry.slug === "moonshot/kimi-k3.1-pro");
-    expect(moonshotEntry?.default_reasoning_level).toBe("max");
-  });
-
-  test("a saved Moonshot row from the previous seed routes K3.1 Pro with the documented effort wire", () => {
-    // The row a pre-K3.1 install persisted: old roster and per-model records without the new ids.
-    // The router's registry backfill must still supply the ladder, map, and fixed-sampling lists.
-    const config = {
-      port: 10100,
-      defaultProvider: "moonshot",
-      providers: {
-        moonshot: {
-          adapter: "openai-chat",
-          baseUrl: "https://api.moonshot.ai/v1",
-          apiKey: "k",
-          models: ["kimi-k3", "kimi-k2.7-code", "kimi-k2.7-code-highspeed", "kimi-k2.6", "kimi-k2.5"],
-          modelContextWindows: { "kimi-k3": 1_048_576, "kimi-k2.7-code": 262_144 },
-          modelReasoningEfforts: { "kimi-k3": ["max"], "kimi-k2.7-code": [] },
-        },
-      },
-    } as unknown as OcxConfig;
-    for (const modelId of ["kimi-k3.1-pro", "kimi-k3.1-pro-highspeed"]) {
-      const route = routeModel(config, `moonshot/${modelId}`);
-      expect(route.modelId).toBe(modelId);
-      expect(configuredReasoningEfforts(route.provider, route.modelId)).toEqual(["low", "high", "max"]);
-      for (const [requested, wire] of Object.entries({
-        none: undefined,
-        low: "low",
-        medium: "high",
-        high: "high",
-        xhigh: "max",
-        max: "max",
-        ultra: "max",
-      })) {
-        const request = createOpenAIChatAdapter(route.provider).buildRequest({
-          modelId: route.modelId,
-          context: { messages: [{ role: "user", content: "hello", timestamp: 0 }] },
-          stream: false,
-          options: { reasoning: requested, temperature: 0.2, topP: 0.7, presencePenalty: 1, frequencyPenalty: 1 },
-        }) as AdapterRequest;
-        const body = JSON.parse(request.body as string) as Record<string, unknown>;
-        expect(body.reasoning_effort).toBe(wire);
-        expect(body).not.toHaveProperty("thinking");
-        expect(body).not.toHaveProperty("temperature");
-        expect(body).not.toHaveProperty("top_p");
-        expect(body).not.toHaveProperty("presence_penalty");
-        expect(body).not.toHaveProperty("frequency_penalty");
-      }
-    }
-  });
-
-  test("LiteLLM is the only registry seed with optional key authentication", () => {
-    const litellm = PROVIDER_REGISTRY.find(entry => entry.id === "litellm");
-    const optionalKeyProviders = PROVIDER_REGISTRY.filter(entry => entry.keyOptional).map(entry => entry.id);
-
-    expect(litellm?.authKind).toBe("key");
-    expect(providerConfigSeed(litellm!).keyOptional).toBe(true);
-    // claude-cli joins them as the first CLI-backed member: its row is `key` because the turn
-    // leaves this machine, and keyless because the Claude Code CLI reads the operator's sign-in.
-    // mistral-vibe-acp, antigravity-acp and cursor-acp follow claude-cli for the same reason: the official CLI owns sign-in.
-    expect(optionalKeyProviders).toEqual(["litellm", "mistral-vibe-acp", "mimo-free", "step-cli", "claude-cli", "antigravity-acp", "cursor-acp"]);
-  });
-
-  test("NVIDIA NIM is free-tier priced but still requires an API key", () => {
-    const nvidia = PROVIDER_REGISTRY.find(entry => entry.id === "nvidia");
-    const freeTierProviders = PROVIDER_REGISTRY.filter(entry => entry.freeTier).map(entry => entry.id);
-
-    expect(nvidia?.freeTier).toBe(true);
-    expect(nvidia?.authKind).toBe("key");
-    expect(nvidia?.keyOptional).toBeUndefined();
-    // nous is a MIXED free/paid provider: the free tier is per-model (the
-    // `:free` slugs), not a property of the whole provider, so it is not in
-    // the provider-level freeTier list (see review feedback on PR #1397).
-    expect(freeTierProviders).toEqual(["scaleway", "nvidia", "cloudflare-workers-ai"]);
-  });
-
-  test("nous exposes free models at model level, not provider level", () => {
-    const nous = PROVIDER_REGISTRY.find(entry => entry.id === "nous");
-    expect(nous?.freeTier).toBe(false);
-    const freeSlugs = (nous?.models ?? []).filter(m => m.endsWith(":free"));
-    expect(freeSlugs).toEqual([
-      "tencent/hy3:free",
-      "poolside/laguna-s-2.1:free",
-      "stepfun/step-3.7-flash:free",
-      "poolside/laguna-xs-2.1:free",
-    ]);
-  });
-
-  test("freeTier propagates through config seed, enrich backfill, and presets without overwriting user config", async () => {
-    const { enrichProviderFromRegistry } = await import("../../src/providers/derive");
-    const nvidia = PROVIDER_REGISTRY.find(entry => entry.id === "nvidia")!;
-
-    // Seed propagation.
-    expect(providerConfigSeed(nvidia).freeTier).toBe(true);
-
-    // Enrich backfills only when the user config leaves freeTier unset.
-    const unset: OcxProviderConfig = { adapter: nvidia.adapter, baseUrl: nvidia.baseUrl };
-    enrichProviderFromRegistry("nvidia", unset);
-    expect(unset.freeTier).toBe(true);
-
-    // A user-set explicit false is preserved.
-    const optedOut: OcxProviderConfig = { adapter: nvidia.adapter, baseUrl: nvidia.baseUrl, freeTier: false };
-    enrichProviderFromRegistry("nvidia", optedOut);
-    expect(optedOut.freeTier).toBe(false);
-
-    // Preset propagation.
-    const preset = deriveProviderPresets().find(p => p.id === "nvidia");
-    expect(preset?.freeTier).toBe(true);
-
-    // Providers without the registry flag stay unset.
-    const venice = PROVIDER_REGISTRY.find(entry => entry.id === "venice")!;
-    expect(providerConfigSeed(venice)).not.toHaveProperty("freeTier");
-    expect(deriveProviderPresets().find(p => p.id === "venice")).not.toHaveProperty("freeTier");
-  });
-
-  test("Rapid-MLX uses the local Chat Completions preset with private-network access", () => {
-    expect(PROVIDER_REGISTRY.find(entry => entry.id === "rapid-mlx")).toMatchObject({
-      adapter: "openai-chat", baseUrl: "http://localhost:8000/v1", authKind: "local",
-      allowPrivateNetworkByDefault: true, allowBaseUrlOverride: true,
-    });
-  });
-
-  test("base URL override permission is registry-only and limited to opted-in providers", () => {
-    const optedIn = PROVIDER_REGISTRY.filter(entry => entry.allowBaseUrlOverride);
-
-    // Registry order. OAuth entries, including both Anthropic instances, are gated by
-    // providerSecureTransportConfigError; the rest are key/local providers that never send a
-    // subscription bearer to the override.
-    expect(optedIn.map(entry => entry.id)).toEqual(["orcarouter-oauth", "anthropic", "anthropic2", "google-antigravity", "ollama", "vllm", "lm-studio", "omlx", "rapid-mlx", "moonshot", "qwen-cloud", "alibaba", "alibaba-token-plan-intl", "litellm"]);
-    for (const entry of optedIn) {
-      expect(providerConfigSeed(entry)).not.toHaveProperty("allowBaseUrlOverride");
-    }
-  });
-
-  test("Ollama Cloud uses the three live tagged IDs without retaining bare aliases", () => {
-    const ollamaCloud = PROVIDER_REGISTRY.find(entry => entry.id === "ollama-cloud");
-
-    expect(ollamaCloud?.models).toEqual([
-      "glm-5.3", "glm-5.3-flash", "glm-5.2", "qwen3-coder:480b", "gpt-oss:120b",
-      "kimi-k2.6", "minimax-m3", "qwen3.5:397b", "gemma4:31b",
-    ]);
-    expect(ollamaCloud?.models).not.toContain("qwen3-coder");
-    expect(ollamaCloud?.models).not.toContain("qwen3.5");
-    expect(ollamaCloud?.models).not.toContain("gemma4");
-    expect(ollamaCloud?.noVisionModels).toContain("qwen3-coder:480b");
-    expect(ollamaCloud?.noVisionModels).not.toContain("qwen3-coder");
-  });
-
-  test("Fire Pass model data is explicitly frozen pending entitlement proof", () => {
-    const firepass = PROVIDER_REGISTRY.find(entry => entry.id === "firepass");
-
-    expect(firepass?.note).toContain("Tier-2 entitlement proof");
-  });
-
-  test("CLI init providers are derived from the registry", () => {
-    expect(buildInitProviders()).toEqual(deriveInitProviders());
-    expect(buildInitProviders().find(p => p.id === "azure-openai")?.adapter).toBe("azure-openai");
-  });
-
-  test("Cursor registry exposure is dashboard/oauth with live native exec and model discovery", () => {
-    const cursor = PROVIDER_REGISTRY.find(entry => entry.id === "cursor");
-
-    expect(cursor).toMatchObject({
-      id: "cursor",
-      adapter: "cursor",
-      authKind: "oauth",
-      featured: false,
-      dashboardPreset: true,
-      defaultModel: "auto",
-      liveModels: true,
-    });
-    expect(cursor?.note).toContain("Live transport");
-    expect(cursor?.note).toContain("live model discovery");
-    expect(cursor?.note).toContain("unsafeAllowNativeLocalExec");
-    expect(cursor?.note).toContain("~/.opencodex/config.json");
-    expect(cursor?.note).toContain("Providers ‚Üí Cursor ‚Üí Edit JSON");
-    expect(cursor?.models).toContain("auto");
-    expect(cursor?.models?.length).toBeGreaterThanOrEqual(38);
-    expect(cursor?.models).toContain("claude-sonnet-5");
-    expect(cursor?.models).toContain("composer-2.5");
-    expect(cursor?.models).toContain("gemini-3-pro-image-preview");
-    expect(cursor?.models).toContain("gemini-3.5-flash");
-    expect(cursor?.models).toContain("gpt-5-codex");
-    expect(cursor?.models).toContain("gpt-5.6-sol");
-    expect(cursor?.models).toContain("gpt-5.6-terra");
-    expect(cursor?.models).toContain("gpt-5.6-luna");
-    expect(cursor?.models).toContain("glm-5.2");
-    expect(cursor?.models).toContain("kimi-k2.7-code");
-    expect(cursor?.models).not.toContain("grok-4.3");
-    expect(deriveFeaturedProviderIds()).not.toContain("cursor");
-    expect(Object.keys(deriveKeyLoginMap())).not.toContain("cursor");
-    expect(deriveProviderPresets().find(preset => preset.id === "cursor")).toMatchObject({
-      id: "cursor",
-      adapter: "cursor",
-      auth: "oauth",
-      defaultModel: "auto",
-    });
-    const seed = providerConfigSeed(cursor!);
-    expect(seed).toMatchObject({
-      adapter: "cursor",
-      baseUrl: "https://api2.cursor.sh",
-      liveModels: true,
-      defaultModel: "auto",
-    });
-    expect(seed.models).toContain("auto");
-    expect(seed.models).toContain("composer-2.5");
-    expect(seed.models).toContain("gemini-3-pro-image-preview");
-    expect(seed.models).toContain("gpt-5-codex");
-    expect(seed.models).toContain("gpt-5.5");
-    expect(seed.models).toContain("gpt-5.6-sol");
-    expect(seed.models).toContain("gpt-5.6-terra");
-    expect(seed.models).toContain("gpt-5.6-luna");
-    expect(seed.models).toContain("kimi-k2.7-code");
-    expect(seed.modelContextWindows?.auto).toBe(200_000);
-    expect(seed.modelContextWindows?.["gemini-3.5-flash"]).toBe(200_000);
-    expect(seed.modelContextWindows?.["gpt-5.6-sol"]).toBe(1_000_000);
-    expect(seed.modelContextWindows?.["gpt-5.6-terra"]).toBe(1_000_000);
-    expect(seed.modelContextWindows?.["gpt-5.6-luna"]).toBe(1_000_000);
-    expect(seed.modelReasoningEfforts?.["gpt-5.5"]).toEqual(["low", "medium", "high"]);
-    expect(seed.modelReasoningEfforts?.["gpt-5.6-sol"]).toEqual(["low", "medium", "high", "xhigh", "max"]);
-    expect(cursor?.noVisionModels).toEqual([...CURSOR_NO_VISION_MODELS]);
-    expect(seed.noVisionModels).toEqual([...CURSOR_NO_VISION_MODELS]);
-    expect(seed.noVisionModels).toContain("composer-2.5");
-    expect(seed.noVisionModels).toContain("glm-5.3");
-    expect(seed.noVisionModels).not.toContain("grok-4.5");
-    expect(seed.modelInputModalities?.auto).toEqual(["text", "image"]);
-    expect(seed.modelInputModalities?.["composer-2.5"]).toEqual(["text", "image"]);
-
-    const savedCursor: OcxProviderConfig = { adapter: "cursor", baseUrl: "https://api2.cursor.sh" };
-    enrichProviderFromCatalog("cursor", savedCursor);
-    expect(savedCursor).toMatchObject({
-      liveModels: true,
-      defaultModel: "auto",
-    });
-    expect(savedCursor.models).toContain("auto");
-    expect(savedCursor.models).toContain("composer-2.5");
-    expect(savedCursor.models).toContain("kimi-k2.7-code");
-
-    const initCursor = buildInitProviders().find(provider => provider.id === "cursor");
-    expect(initCursor).toMatchObject({
-      id: "cursor",
-      adapter: "cursor",
-      kind: "oauth",
-      defaultModel: "auto",
-    });
-    expect(initCursor?.label.toLowerCase()).toContain("experimental");
-    expect(resolveAdapter({
-      adapter: "cursor",
-      baseUrl: "https://api2.cursor.sh",
-    }).name).toBe("cursor");
-  });
-
-  test("OAuth provider configs use canonical registry values", () => {
-    expect(OAUTH_PROVIDERS.kimi.providerConfig.baseUrl).toBe("https://api.kimi.com/coding/v1");
-    expect(OAUTH_PROVIDERS.anthropic.providerConfig.defaultModel).toBe("claude-sonnet-5");
-    expect(OAUTH_PROVIDERS.anthropic.providerConfig.models).toContain("claude-sonnet-5");
-    expect(OAUTH_PROVIDERS.anthropic.providerConfig.models).toContain("claude-fable-5");
-    expect(OAUTH_PROVIDERS.anthropic.providerConfig.models).toContain("claude-fable-5-1");
-    expect(OAUTH_PROVIDERS.anthropic.providerConfig.modelContextWindows?.["claude-sonnet-5"]).toBe(1_000_000);
-    expect(OAUTH_PROVIDERS.anthropic.providerConfig.modelContextWindows?.["claude-opus-4-7"]).toBe(1_000_000);
-    expect(OAUTH_PROVIDERS.anthropic.providerConfig.modelContextWindows?.["claude-opus-4-6"]).toBe(1_000_000);
-    expect(OAUTH_PROVIDERS.anthropic.providerConfig.modelContextWindows?.["claude-sonnet-4-6"]).toBe(1_000_000);
-    for (const model of OAUTH_PROVIDERS.anthropic.providerConfig.models ?? []) {
-      expect(OAUTH_PROVIDERS.anthropic.providerConfig.modelContextWindows?.[model]).toBeGreaterThan(0);
-    }
-    expect(OAUTH_PROVIDERS.xai.providerConfig.defaultModel).toBe("grok-4.5");
-    expect(OAUTH_PROVIDERS.xai.providerConfig.liveModels).toBe(true);
-    expect(OAUTH_PROVIDERS.xai.providerConfig.models?.[0]).toBe("grok-4.7");
-    expect(OAUTH_PROVIDERS.xai.providerConfig.models).toContain("grok-4.6");
-    expect(OAUTH_PROVIDERS.xai.providerConfig.models).toContain("grok-4.5");
-    expect(OAUTH_PROVIDERS.xai.providerConfig.modelContextWindows?.["grok-4.7"]).toBe(500_000);
-    expect(OAUTH_PROVIDERS.xai.providerConfig.modelContextWindows?.["grok-4.6"]).toBe(500_000);
-    expect(OAUTH_PROVIDERS.xai.providerConfig.modelContextWindows?.["grok-4.5"]).toBe(500_000);
-    expect(OAUTH_PROVIDERS.xai.providerConfig.modelReasoningEfforts?.["grok-4.7"]).toEqual(["low", "medium", "high", "xhigh"]);
-    expect(OAUTH_PROVIDERS.xai.providerConfig.modelReasoningEfforts?.["grok-4.6"]).toEqual(["low", "medium", "high", "xhigh"]);
-    expect(OAUTH_PROVIDERS.xai.providerConfig.modelReasoningEfforts?.["grok-4.5"]).toEqual(["low", "medium", "high"]);
-    expect(OAUTH_PROVIDERS.xai.providerConfig.modelDefaultReasoningEfforts).toEqual({ "grok-4.7": "high", "grok-4.7-build-fast": "high", "grok-4.6": "high" });
-    expect(OAUTH_PROVIDERS.xai.providerConfig.modelInputModalities?.["grok-4.7"]).toEqual(["text", "image"]);
-    expect(OAUTH_PROVIDERS.xai.providerConfig.modelReasoningEffortMap).toBeUndefined();
-    expect(OAUTH_PROVIDERS.xai.providerConfig.noVisionModels).toContain("grok-build-0.1");
-    const antigravityRegistry = PROVIDER_REGISTRY.find(entry => entry.id === "google-antigravity");
-    expect(antigravityRegistry?.liveModels).toBe(true);
-    expect(providerConfigSeed(antigravityRegistry!).liveModels).toBe(true);
-    expect(OAUTH_PROVIDERS["google-antigravity"].providerConfig.liveModels).toBe(true);
-    expect(OAUTH_PROVIDERS["google-antigravity"].providerConfig.defaultModel).toBe("gemini-3.8-flash");
-    // Collapsed picker: base models only, no effort-suffix variants.
-    expect(OAUTH_PROVIDERS["google-antigravity"].providerConfig.models).toEqual([
-      "gemini-3.8-flash", "gemini-4-argon", "claude-opus-5-5", "claude-sonnet-5-5",
-    ]);
-    // Effort ladders on collapsed base models.
-    expect(OAUTH_PROVIDERS["google-antigravity"].providerConfig.modelReasoningEfforts?.["gemini-3.8-flash"]).toEqual(["low", "medium", "high"]);
-    expect(OAUTH_PROVIDERS["google-antigravity"].providerConfig.modelReasoningEfforts?.["gemini-3.7-flash"]).toEqual(["low", "medium", "high"]);
-    expect(OAUTH_PROVIDERS["google-antigravity"].providerConfig.modelReasoningEfforts?.["gemini-3.1-pro"]).toEqual(["low", "high"]);
-    expect(OAUTH_PROVIDERS["google-antigravity"].providerConfig.modelReasoningEfforts?.["claude-opus-4-6-thinking"]).toEqual(["low", "medium", "high", "max"]);
-    expect(OAUTH_PROVIDERS["google-antigravity"].providerConfig.modelReasoningEfforts?.["claude-sonnet-4-6"]).toEqual(["low", "medium", "high", "max"]);
-    // Context windows on collapsed base models.
-    expect(OAUTH_PROVIDERS["google-antigravity"].providerConfig.modelContextWindows?.["gemini-3.8-flash"]).toBe(1_048_576);
-    expect(OAUTH_PROVIDERS["google-antigravity"].providerConfig.modelContextWindows?.["gemini-3.7-flash"]).toBe(1_048_576);
-    expect(OAUTH_PROVIDERS["google-antigravity"].providerConfig.modelContextWindows?.["gemini-3.1-pro"]).toBe(1_048_576);
-    // Suffix and compat IDs are NOT in the picker list.
-    for (const hidden of [
-      "gemini-3.6-flash",
-      "gemini-3.6-flash-low",
-      "gemini-3.6-flash-medium",
-      "gemini-3.6-flash-high",
-      "gemini-3.1-pro-low",
-      "gemini-pro-agent",
-      "gemini-3.1-pro-high",
-      "gemini-3.1-pro-preview",
-      "gemini-3.5-flash-extra-low",
-      "gemini-3.5-flash-low",
-      "gemini-3.5-flash-mid",
-      "gemini-3.5-flash-high",
-      "gemini-3-flash-agent",
-    ]) {
-      expect(OAUTH_PROVIDERS["google-antigravity"].providerConfig.models).not.toContain(hidden);
-    }
-  });
-
-  test("unknown Claude numeric variants inherit the nearest configured family context window", () => {
-    const anthropic = PROVIDER_REGISTRY.find(entry => entry.id === "anthropic");
-    const seed = providerConfigSeed(anthropic!);
-    const contextWindow = (id: string) => applyProviderConfigHints("anthropic", seed, {
-      id,
-      provider: "anthropic",
-    }).contextWindow;
-
-    expect(contextWindow("claude-fable-5-2")).toBe(1_000_000);
-    expect(contextWindow("Claude-fable-5-2")).toBe(1_000_000);
-    expect(contextWindow("claude-haiku-4-5-20251001")).toBe(200_000);
-    expect(contextWindow("CLAUDE-HAIKU-4-5-20251001")).toBe(200_000);
-    expect(contextWindow("claude-opus-4-1-20250805")).toBeUndefined();
-    expect(contextWindow("claude-3-7-sonnet-20250219")).toBeUndefined();
-  });
-
-  test("context-window family inheritance stays scoped to the Anthropic adapter", () => {
-    const minimax = PROVIDER_REGISTRY.find(entry => entry.id === "minimax");
-    const seed = {
-      ...providerConfigSeed(minimax!),
-      modelContextWindows: { "claude-fable-5": 1_000_000 },
-    };
-    const model = applyProviderConfigHints("minimax", seed, {
-      id: "claude-fable-5-2",
-      provider: "minimax",
-    });
-
-    expect(model.contextWindow).toBeUndefined();
-  });
-
-  test("GUI preset projection preserves current featured set plus key catalog and custom", () => {
-    const featured = deriveFeaturedProviderIds();
-    expect(featured).toEqual([
-      "openai", "xai", "command-code", "orcarouter-oauth", "anthropic", "anthropic2", "anthropic-apikey", "kimi", "nous", "openai-apikey", "umans", "opencode-go", "openrouter",
-      "groq", "google", "azure-openai", "ollama", "vllm", "lm-studio", "omlx", "rapid-mlx",
-    ]);
-
-    const presets = deriveProviderPresets();
-    expect(presets.filter(p => p.id === "chatgpt" || p.id === "openai" || p.id.startsWith("openai-")).map(p => p.id))
-      .toEqual(["openai", "openai-apikey"]);
-    expect(presets.find(p => p.id === "openai")).toMatchObject({ label: "OpenAI (Codex login)", codexAccountMode: "pool" });
-    expect(presets.find(p => p.id === "openai-multi")).toBeUndefined();
-    expect(presets.find(p => p.id === "openai-apikey")?.label).toBe("OpenAI API");
-    expect(presets.at(-1)?.id).toBe("custom");
-    expect(presets.find(p => p.id === "cursor")).toMatchObject({
-      adapter: "cursor",
-      auth: "oauth",
-      defaultModel: "auto",
-    });
-    expect(presets.find(p => p.id === "kimi")?.baseUrl).toBe("https://api.kimi.com/coding/v1");
-    expect(presets.find(p => p.id === "anthropic")?.defaultModel).toBe("claude-sonnet-5");
-    expect(presets.find(p => p.id === "umans")).toMatchObject({
-      adapter: "anthropic",
-      baseUrl: "https://api.code.umans.ai",
-      auth: "key",
-      defaultModel: "umans-coder",
-    });
-    expect(presets.find(p => p.id === "azure-openai")?.adapter).toBe("azure-openai");
-
-    const nextPresets = deriveProviderPresets();
-    const directSeed = presets.find(p => p.id === "openai")!.provider!;
-    directSeed.baseUrl = "https://mutated.example.test";
-    expect(nextPresets.find(p => p.id === "openai")!.provider).toEqual(
-      providerConfigSeed(PROVIDER_REGISTRY.find(entry => entry.id === "openai")!),
-    );
-    expect(presets.find(p => p.id === "openai-apikey")?.provider).toBeUndefined();
-  });
-
-  test("Umans registry metadata reaches routed Codex catalog entries", () => {
-    const entries = buildCatalogEntries(nativeTemplate(), [], [
-      {
-        provider: "umans",
-        id: "umans-coder",
-        contextWindow: KEY_LOGIN_PROVIDERS.umans.modelContextWindows?.["umans-coder"],
-        inputModalities: KEY_LOGIN_PROVIDERS.umans.modelInputModalities?.["umans-coder"],
-        reasoningEfforts: KEY_LOGIN_PROVIDERS.umans.modelReasoningEfforts?.["umans-coder"],
-      },
-      {
-        provider: "umans",
-        id: "umans-glm-5.2",
-        contextWindow: KEY_LOGIN_PROVIDERS.umans.modelContextWindows?.["umans-glm-5.2"],
-        inputModalities: KEY_LOGIN_PROVIDERS.umans.modelInputModalities?.["umans-glm-5.2"],
-        reasoningEfforts: KEY_LOGIN_PROVIDERS.umans.modelReasoningEfforts?.["umans-glm-5.2"],
-      },
-    ]);
-    const coder = entries.find(e => e.slug === "umans/umans-coder");
-    const glm = entries.find(e => e.slug === "umans/umans-glm-5.2");
-
-    expect(coder?.context_window).toBe(262_144);
-    expect(coder?.input_modalities).toEqual(["text", "image"]);
-    expect(glm?.context_window).toBe(405_504);
-    expect(glm?.input_modalities).toEqual(["text"]);
-    expect(glm?.default_reasoning_level).toBe("high");
-  });
-
-  test("jawcode metadata aliases are derived from the registry", () => {
-    expect(deriveJawcodeAliases()).toEqual({
-      xai: "xai",
-      anthropic: "anthropic",
-      anthropic2: "anthropic",
-      "anthropic-apikey": "anthropic",
-      "anthropic-key": "anthropic",
-      kimi: "moonshot",
-      "kimi-responses": "moonshot",
-      "opencode-go": "opencode-go",
-      openrouter: "openrouter",
-      google: "google",
-      gemini: "google",
-      "google-vertex": "google",
-      "gemini-vertex": "google",
-      "google-antigravity": "google",
-      "antigravity": "google",
-      "gemini-antigravity": "google",
-      deepseek: "deepseek",
-      moonshot: "moonshot",
-      minimax: "minimax",
-      "minimax-cn": "minimax",
-      "zhipu-bigmodel": "zai",
-      "zhipu-bigmodel-coding": "zai",
-      "zhipu-bigmodel-responses": "zai",
-      xiaomi: "xiaomi",
-      "xiaomi-mimo": "xiaomi",
-    });
-    expect(resolveMetadataProvider("gemini")).toBe("google");
-    expect(resolveMetadataProvider("minimax-cn")).toBe("minimax");
-    expect(resolveMetadataProvider("deepseek")).toBe("deepseek");
-    // User-saved provider keys can be title-cased ("DeepSeek"); alias lookup folds case.
-    expect(resolveMetadataProvider("DeepSeek")).toBe("deepseek");
-  });
-
-  test("legacy azure adapter spelling remains accepted", () => {
-    const adapter = resolveAdapter({
-      adapter: "azure",
-      baseUrl: "https://example.openai.azure.com/openai/deployments/demo",
-      apiKey: "key",
-      defaultModel: "deployment",
-    });
-    expect("passthrough" in adapter && adapter.passthrough).toBe(true);
-  });
-
-  test("MiniMax metadata lookup tolerates routed lowercase ids", () => {
-    expect(getModelMetadata("minimax", "MiniMax-M2.5")?.contextWindow).toBe(204_800);
-    expect(getModelMetadata("minimax", "minimax-m2.5")).toBeUndefined();
-
-    const entries = buildCatalogEntries(nativeTemplate(), [], [
-      { provider: "minimax", id: "minimax-m2.5" },
-    ]);
-    const routed = entries.find(e => e.slug === "minimax/minimax-m2.5");
-    expect(routed?.context_window).toBe(204_800);
-    expect(routed?.max_context_window).toBe(204_800);
-  });
-
-  test("grok-4.5 flows from the xai registry seed into a built catalog entry (260709 refresh)", () => {
-    const xai = PROVIDER_REGISTRY.find(entry => entry.id === "xai");
-    const seed = providerConfigSeed(xai!);
-    const model = applyProviderConfigHints("xai", seed, { id: "grok-4.5", provider: "xai" });
-    expect(model.contextWindow).toBe(500_000);
-    expect(model.reasoningEfforts).toEqual(["low", "medium", "high"]);
-
-    const entries = buildCatalogEntries(nativeTemplate() as never, [], [model]);
-    const entry = entries.find(e => e.slug === "xai/grok-4.5");
-    expect(entry).toBeTruthy();
-    expect(entry?.context_window).toBe(500_000);
-    expect((entry?.supported_reasoning_levels as { effort: string }[]).map(l => l.effort))
-      .toEqual(["low", "medium", "high", "max", "ultra", "persistent"]);
-  });
-
-  test("grok-4.6 advertises the documented xhigh rung from the xai registry seed", () => {
-    const xai = PROVIDER_REGISTRY.find(entry => entry.id === "xai");
-    const seed = providerConfigSeed(xai!);
-    const model = applyProviderConfigHints("xai", seed, { id: "grok-4.6", provider: "xai" });
-    expect(model.contextWindow).toBe(500_000);
-    expect(model.reasoningEfforts).toEqual(["low", "medium", "high", "xhigh"]);
-
-    const entries = buildCatalogEntries(nativeTemplate() as never, [], [model]);
-    const entry = entries.find(e => e.slug === "xai/grok-4.6");
-    expect(entry).toBeTruthy();
-    expect(entry?.context_window).toBe(500_000);
-    expect((entry?.supported_reasoning_levels as { effort: string }[]).map(l => l.effort))
-      .toEqual(["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]);
-    expect(entry?.default_reasoning_level).toBe("high");
-  });
-
-  test("grok-4.7 carries measured context and the four-rung picker ladder", () => {
-    const xai = PROVIDER_REGISTRY.find(entry => entry.id === "xai");
-    const seed = providerConfigSeed(xai!);
-    const model = applyProviderConfigHints("xai", seed, { id: "grok-4.7", provider: "xai" });
-    expect(model.contextWindow).toBe(500_000);
-    expect(model.reasoningEfforts).toEqual(["low", "medium", "high", "xhigh"]);
-    expect(model.inputModalities).toEqual(["text", "image"]);
-
-    const entries = buildCatalogEntries(nativeTemplate() as never, [], [model]);
-    const entry = entries.find(e => e.slug === "xai/grok-4.7");
-    expect(entry?.context_window).toBe(500_000);
-    expect((entry?.supported_reasoning_levels as { effort: string }[]).map(l => l.effort))
-      .toEqual(["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]);
-    expect(entry?.default_reasoning_level).toBe("high");
-  });
-
-  test("Devin grok-4-7 degraded-mode seed carries its catalog window and ladder", () => {
-    const devin = PROVIDER_REGISTRY.find(entry => entry.id === "devin");
-    expect(devin?.models).toContain("grok-4-7");
-    expect(devin?.modelContextWindows?.["grok-4-7"]).toBe(500_000);
-    expect(devin?.modelReasoningEfforts?.["grok-4-7"])
-      .toEqual(["low", "medium", "high", "xhigh", "max"]);
-  });
-
-  // The id-list assertion above only proves the preset exists. Pin the contract a user actually
-  // depends on: which endpoint the key is sent to, which adapter parses the stream, and that the
-  // vendor-namespaced seed models survive into a real catalog entry.
-  test("the BizRouter preset seeds a usable OpenAI-compatible provider", () => {
-    const bizrouter = PROVIDER_REGISTRY.find(entry => entry.id === "bizrouter");
-    expect(bizrouter).toBeTruthy();
-    expect(bizrouter?.adapter).toBe("openai-chat");
-    expect(bizrouter?.authKind).toBe("key");
-    expect(bizrouter?.baseUrl).toBe("https://api.bizrouter.ai/v1");
-    // A default the picker can actually route to, and it must be one of the seeded ids.
-    expect(bizrouter?.models).toContain(bizrouter?.defaultModel);
-
-    const seed = providerConfigSeed(bizrouter!);
-    expect(seed.baseUrl).toBe("https://api.bizrouter.ai/v1");
-    expect(seed.adapter).toBe("openai-chat");
-
-    // Vendor-namespaced ids pass through unchanged: rewriting them would break upstream routing.
-    const model = applyProviderConfigHints("bizrouter", seed, {
-      id: "openai/gpt-5.6-sol",
-      provider: "bizrouter",
-    });
-    expect(model.id).toBe("openai/gpt-5.6-sol");
-
-    const entries = buildCatalogEntries(nativeTemplate() as never, [], [model]);
-    // The catalog slug flattens the vendor separator, but the routed model id itself is untouched,
-    // so the request still reaches BizRouter as `openai/gpt-5.6-sol`.
-    expect(entries.find(e => e.slug === "bizrouter/openai-gpt-5.6-sol")).toBeTruthy();
-  });
-
-  test("the Command Code preset seeds a usable live-discovery provider", () => {
-    const commandcode = PROVIDER_REGISTRY.find(entry => entry.id === "commandcode");
-    expect(commandcode).toBeTruthy();
-    expect(commandcode?.adapter).toBe("openai-chat");
-    expect(commandcode?.authKind).toBe("key");
-    expect(commandcode?.baseUrl).toBe("https://api.commandcode.ai/provider/v1");
-    expect(commandcode?.liveModels).toBe(true);
-    // The default must be a real id in the public catalog that live discovery can return.
-    expect(commandcode?.defaultModel).toBe("deepseek/deepseek-v4-flash");
-    // The public /models endpoint is unauthenticated, so key validation must stay honest.
-    expect(commandcode?.apiKeyValidation).toBe("unknown");
-
-    const seed = providerConfigSeed(commandcode!);
-    expect(seed.baseUrl).toBe("https://api.commandcode.ai/provider/v1");
-    expect(seed.adapter).toBe("openai-chat");
-    expect(seed.defaultModel).toBe("deepseek/deepseek-v4-flash");
-    expect(seed).not.toHaveProperty("apiKeyValidation");
-
-    // Vendor-namespaced ids pass through unchanged: rewriting them would break upstream routing.
-    const model = applyProviderConfigHints("commandcode", seed, {
-      id: "deepseek/deepseek-v4-flash",
-      provider: "commandcode",
-    });
-    expect(model.id).toBe("deepseek/deepseek-v4-flash");
-
-    const entries = buildCatalogEntries(nativeTemplate() as never, [], [model]);
-    // The catalog slug flattens the vendor separator, but the routed model id itself is untouched,
-    // so the request still reaches Command Code as `deepseek/deepseek-v4-flash`.
-    expect(entries.find(e => e.slug === "commandcode/deepseek-deepseek-v4-flash")).toBeTruthy();
-  });
-
-  /*
-   * #2883, at the surface the reporter actually saw. A live-discovered model with no
-   * row in the effort table falls through `configuredReasoningEfforts` to the
-   * provider-level `reasoningEfforts: []`, which `applyProviderConfigHints` then
-   * writes onto the model ‚Äî so the Codex App picker renders empty and the request
-   * carries `requestedEffort: "none"`. Asserting the catalog entry rather than just
-   * the table is what makes this a regression test for the symptom.
-   */
-  test("the Command Code GLM-5.3-Flash route reaches the catalog with a selectable ladder", () => {
-    const commandcode = PROVIDER_REGISTRY.find(entry => entry.id === "commandcode");
-    const seed = providerConfigSeed(commandcode!);
-    const model = applyProviderConfigHints("commandcode", seed, {
-      id: "z-ai/glm-5.3-flash",
-      provider: "commandcode",
-    });
-    expect(model.id).toBe("z-ai/glm-5.3-flash");
-    expect(model.reasoningEfforts).toEqual(["low", "medium", "high", "xhigh", "max"]);
-
-    const entries = buildCatalogEntries(nativeTemplate() as never, [], [model]);
-    const entry = entries.find(e => e.slug === "commandcode/z-ai-glm-5.3-flash");
-    expect(entry).toBeTruthy();
-    // The empty ladder is exactly the reported symptom: an empty picker in the app.
-    expect(entry?.supported_reasoning_levels).not.toEqual([]);
-    // Routed catalogs append the synthetic top rung, as every other routed row above does.
-    expect((entry?.supported_reasoning_levels as { effort: string }[]).map(l => l.effort))
-      .toEqual(["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]);
-  });
-  /*
-   * #1043. Zen publishes no modality metadata, so the classification below is an
-   * empirical list measured against the live endpoint on 2026-08-05, not something
-   * derived from provider data.
-   *
-   * The negative half is the part that matters. `mimo-v2.5-free` and
-   * `longcat-2.0-free` accept images; listing them would silently swap a working
-   * image for a caption, which is a worse failure than the loud 400 this fixes
-   * because nothing surfaces it. This test exists so a future "classify all the
-   * free models" patch fails here instead of shipping.
-   */
-  test("Zen text-only classification covers the measured models and excludes the vision ones", () => {
-    const measuredTextOnly = [
-      "big-pickle",
-      "nemotron-3-ultra-free",
-      "ling-3.0-flash-free",
-      "north-mini-code-free",
-      "laguna-s-2.1-free",
-      "deepseek-v4-flash-free",
-    ];
-    // Measured as ACCEPTING images. Never add these to a noVisionModels list.
-    const measuredVisionCapable = ["mimo-v2.5-free", "longcat-2.0-free"];
-
-    for (const providerId of ["opencode-zen"]) {
-      const entry = PROVIDER_REGISTRY.find(p => p.id === providerId);
-      expect(entry, `registry entry ${providerId} is missing`).toBeTruthy();
-      expect(entry?.baseUrl, `${providerId} should serve the Zen roster`)
-        .toBe("https://opencode.ai/zen/v1");
-
-      const listed = entry?.noVisionModels ?? [];
-      for (const model of measuredTextOnly) {
-        expect(listed, `${providerId} must strip images for text-only ${model}`)
-          .toContain(model);
-      }
-      for (const model of measuredVisionCapable) {
-        expect(listed, `${providerId} must NOT strip images for vision-capable ${model}`)
-          .not.toContain(model);
-      }
-    }
-  });
-
-});
-
-describe("free-provider directory isolation", () => {
-  test("directory metadata never becomes a canonical runtime provider", () => {
-    // The directory is a catalog of endpoints we have not adopted. If its ids reached
-    // PROVIDER_REGISTRY, routedProviderConfig() would canonicalize a user's same-named provider
-    // onto the directory's adapter and baseUrl, so the request could lose its destination.
-    const directoryOnlyIds = FREE_PROVIDER_DIRECTORY
-      .filter(entry => entry.supportLevel === "reference")
-      .map(entry => entry.id);
-    expect(directoryOnlyIds.length).toBeGreaterThan(0);
-    expect(directoryOnlyIds).not.toContain("qoder");
-    expect(directoryOnlyIds).not.toContain("qoder-cn");
-
-    const registryIds = new Set(PROVIDER_REGISTRY.map(entry => entry.id));
-    for (const id of directoryOnlyIds) {
-      expect(registryIds.has(id)).toBe(false);
-    }
-  });
-
-  test("an id shared by both lists must resolve to the same endpoint", () => {
-    // The rule above only covers `reference` rows, so a CONNECTABLE directory id could be
-    // re-registered against a different host and stay green ‚Äî that is exactly what #536 proposed
-    // for `glm` (directory: api.z.ai, proposed registry: open.bigmodel.cn). routedProviderConfig()
-    // canonicalizes a saved provider onto the registry baseUrl, so the user's key would have gone
-    // to the other vendor on the next request. Sharing an id is fine; disagreeing on where it
-    // points is not.
-    const registryById = new Map(PROVIDER_REGISTRY.map(entry => [entry.id, entry]));
-    const shared = FREE_PROVIDER_DIRECTORY.filter(row => registryById.has(row.id));
-    expect(shared.length).toBeGreaterThan(0);
-
-    for (const row of shared) {
-      const registryEntry = registryById.get(row.id)!;
-      expect(`${row.id} -> ${registryEntry.baseUrl}`).toBe(`${row.id} -> ${row.baseUrl}`);
-    }
-  });
-
-  test("a custom provider named after a directory entry keeps its own destination", () => {
-    const config: OcxConfig = {
-      port: 10100,
-      defaultProvider: "qoder",
-      providers: {
-        qoder: {
-          adapter: "openai-chat",
-          baseUrl: "https://custom.example.test/v1",
-          apiKey: "test-key",
-          liveModels: true,
-        },
-      },
-    };
-
-    const routed = routeModel(config, "qoder/custom-model");
-    expect(routed.provider).toMatchObject({
-      adapter: "openai-chat",
-      baseUrl: "https://custom.example.test/v1",
-      liveModels: true,
-    });
-    expect(routed.provider.adapter).not.toBe("qoder");
-    expect(routed.provider.baseUrl).not.toBe("https://qoder.com");
-    expect(routed.modelId).toBe("custom-model");
-  });
-
-  test("a custom provider named codebuddy keeps its own destination (preserveCustomDestination)", () => {
-    const config: OcxConfig = {
-      port: 10100,
-      defaultProvider: "codebuddy",
-      providers: {
-        codebuddy: {
-          adapter: "openai-chat",
-          baseUrl: "https://custom.codebuddy.example.test/v1",
-          apiKey: "test-key",
-          liveModels: true,
-        },
-      },
-    };
-
-    const routed = routeModel(config, "codebuddy/custom-model");
-    expect(routed.provider).toMatchObject({
-      adapter: "openai-chat",
-      baseUrl: "https://custom.codebuddy.example.test/v1",
-      liveModels: true,
-    });
-    expect(routed.provider.adapter).not.toBe("codebuddy");
-    expect(routed.provider.baseUrl).not.toBe("https://www.codebuddy.ai");
-    expect(routed.modelId).toBe("custom-model");
-  });
-
-  test("only rows with checked provenance claim a verification date", () => {
-    for (const entry of FREE_PROVIDER_DIRECTORY) {
-      if (entry.verification === "unverified") {
-        expect(entry.lastVerified).toBeUndefined();
-      } else {
-        expect(entry.lastVerified).toBeTruthy();
-        expect(entry.documentationUrl ?? entry.modelsUrl ?? entry.dashboardUrl).toBeTruthy();
-      }
-    }
-  });
-
-  test("Perch is listed as a reference row with no runtime destination", () => {
-    const perch = FREE_PROVIDER_DIRECTORY.find(entry => entry.id === "perch");
-    expect(perch).toMatchObject({ supportLevel: "reference", verification: "unverified", baseUrl: "", discovery: "unsupported", liveModels: false });
-    expect(perch?.lastVerified).toBeUndefined();
-  });
-
-  /*
-   * #1057. The registry classifies DeepSeek V4 ids Flash-versus-Pro with a substring
-   * test, which is correct for every id shipped today but is exactly the kind of
-   * thing that misfires on a future name. This enumerates every provider/model pair
-   * that actually receives the shared metadata, so a misclassification cannot land
-   * silently ‚Äî it fails here with the offending id named.
-   *
-   * Ladders: since the V4 Pro GA (DeepSeek-V4-Pro-0813) both models get low/high/max ‚Äî
-   * the vendor's updated thinking-mode table is now identical for Flash and Pro.
-   * Neither advertises `xhigh` ‚Äî it is an alias, kept in the wire map only
-   * (api-docs.deepseek.com/guides/thinking_mode, verified 2026-08-13).
-   */
-  test("every DeepSeek V4 entry advertises its own ladder and alias mapping", () => {
-    const flashLadder = ["low", "high", "max"];
-    const proLadder = ["low", "high", "max"];
-    const cases: Array<{ provider: string; model: string; flash: boolean }> = [
-      { provider: "deepseek", model: "deepseek-flash", flash: true },
-      { provider: "deepseek", model: "deepseek-v4-flash", flash: true },
-      { provider: "opencode-go", model: "deepseek-v4.1-flash", flash: true },
-      { provider: "opencode-go", model: "deepseek-v4-flash", flash: true },
-      { provider: "volcengine-coding-plan", model: "deepseek-v4-flash", flash: true },
-      { provider: "alibaba-token-plan-intl", model: "deepseek-v4.1-flash-1017", flash: true },
-    ];
-
-    for (const { provider, model, flash } of cases) {
-      const entry = PROVIDER_REGISTRY.find(p => p.id === provider);
-      expect(entry, `registry entry ${provider} is missing`).toBeTruthy();
-
-      const ladder = entry?.modelReasoningEfforts?.[model];
-      expect(ladder, `${provider}/${model} advertises no ladder`).toBeTruthy();
-      expect(ladder, `${provider}/${model} ladder`).toEqual(flash ? flashLadder : proLadder);
-      expect(ladder, `${provider}/${model} must not advertise the xhigh alias`)
-        .not.toContain("xhigh");
-
-      const map = entry?.modelReasoningEffortMap?.[model];
-      expect(map, `${provider}/${model} has no effort map`).toBeTruthy();
-      expect(map?.xhigh, `${provider}/${model} xhigh alias`).toBe("high");
-      expect(map?.low, `${provider}/${model} low resolution`).toBe("low");
-      expect(map?.max, `${provider}/${model} max`).toBe("max");
-    }
-  });
-});
-
-
-describe("renamed fixed-key destination reasoning metadata", () => {
-  const known = "deepseek/deepseek-v4-flash";
-  const newer = "deepseek/deepseek-v4.1-flash";
-  const make = (overrides: Partial<OcxProviderConfig> = {}): OcxProviderConfig => ({
-    adapter: "openai-chat", authMode: "key", baseUrl: "https://api.commandcode.ai/provider/v1", ...overrides,
-  });
-  test("fills known model tables and unknown-model default for CommandCode", () => {
-    const provider = make();
-    enrichProviderFromRegistry("CommandCode", provider);
-    expect(configuredReasoningEfforts(provider, known)).toEqual(["low", "medium", "high", "xhigh", "max"]);
-    expect(configuredReasoningEfforts(provider, newer)).toEqual(["low", "medium", "high", "xhigh", "max"]);
-    expect(configuredReasoningEfforts(provider, "unknown-model")).toEqual([]);
-  });
-  test("preserves explicit entries and clones arrays without losing other table rows", () => {
-    const caller = ["low"];
-    const provider = make({ reasoningEfforts: ["medium"], modelReasoningEfforts: { [known]: caller, custom: [] } });
-    const registry = registryEntryForProviderDestination(provider)!;
-    const registryBefore = structuredClone(registry.modelReasoningEfforts);
-    enrichProviderFromRegistry("CommandCode", provider);
-    const once = structuredClone(provider);
-    enrichProviderFromRegistry("CommandCode", provider);
-    expect(provider).toEqual(once);
-    expect(configuredReasoningEfforts(provider, known)).toEqual(["low"]);
-    expect(configuredReasoningEfforts(provider, newer)).toEqual(["low", "medium", "high", "xhigh", "max"]);
-    expect(configuredReasoningEfforts(provider, "custom")).toEqual([]);
-    expect(configuredReasoningEfforts(provider, "unknown-model")).toEqual(["medium"]);
-    provider.modelReasoningEfforts![known]!.push("high");
-    provider.modelReasoningEfforts![newer]!.push("low");
-    expect(caller).toEqual(["low"]);
-    expect(registry.modelReasoningEfforts).toEqual(registryBefore);
-  });
-  test("explicit empty model declaration overrides a seeded ladder", () => {
-    const provider = make({ modelReasoningEfforts: { [known]: [] } });
-    enrichProviderFromRegistry("CommandCode", provider);
-    expect(configuredReasoningEfforts(provider, known)).toEqual([]);
-    expect(configuredReasoningEfforts(provider, newer)).toEqual(["low", "medium", "high", "xhigh", "max"]);
-  });
-  test("does not infer metadata for a different adapter, OAuth, or unrelated endpoint", () => {
-    for (const override of [{ adapter: "openai-responses" }, { authMode: "oauth" as const }, { baseUrl: "https://example.test/v1" }]) {
-      const provider = make(override);
-      enrichProviderFromRegistry("CommandCode", provider);
-      expect(provider.modelReasoningEfforts).toBeUndefined();
-      expect(provider.reasoningEfforts).toBeUndefined();
-    }
-  });
-});
+Y™Áäx-ÆÈ‹j◊ù¢Îi∫⁄+äßj[hëÈ‹¢ÈÌﬂØ<—:-jZ.∂õ≠ñ)ﬁ≥Vñ◊˜'B≤FW67&ñ&R¬WáV7B¬7îˆ‚¬FW7B“g&ˆ“&'V„ßFW7B#∞¶ñ◊˜'B≤'Vñ∆D6F∆ˆtVÁG&ñW2“g&ˆ“"‚‚Ú‚‚˜7&2ˆ6ˆFWÇˆ6F∆ˆr#∞¶ñ◊˜'B≤5U%4ı%Ù‰ııdï4îÙÂÙ‘ÙDT≈2“g&ˆ“"‚‚Ú‚‚˜7&2ˆFFW'2ˆ7W'6˜"ˆFó66˜fW'í#∞¶ñ◊˜'B≤vWD÷ˆFVƒ÷WFFF¬&W6ˆ«fT÷WFFF&˜fñFW"“g&ˆ“"‚‚Ú‚‚˜7&2ˆvVÊW&FVBˆ÷ˆFV¬÷÷WFFF#∞¶ñ◊˜'B≤'Vñ∆DñÊóE&˜fñFW'2“g&ˆ“"‚‚Ú‚‚˜7&2ˆ6∆íˆñÊóB#∞¶ñ◊˜'B≤ÙUDÖı$ıdîDU%2“g&ˆ“"‚‚Ú‚‚˜7&2ˆˆWFÇ#∞¶ñ◊˜'B≤VÁ&ñ6Ö&˜fñFW$g&ˆ‘6F∆ˆr¬¥UïÙƒÙtîÂı$ıdîDU%2¬f∆ñFFTî∂Wí“g&ˆ“"‚‚Ú‚‚˜7&2ˆˆWFÇˆ∂Wí◊&˜fñFW'2#∞¶ñ◊˜'B∞¢FW&ófTfVGW&VE&˜fñFW$ñG2¿¢FW&ófTñÊóE&˜fñFW'2¿¢FW&ófT¶v6ˆFT∆ñ6W2¿¢FW&ófT∂Wî∆ˆvñ‰÷¿¢FW&ófU&˜fñFW%&W6WG2¿¢VÁ&ñ6Ö&˜fñFW$g&ˆ’&Vvó7G'í¿¢&˜fñFW$6ˆÊfñu6VVB¿ß“g&ˆ“"‚‚Ú‚‚˜7&2˜&˜fñFW'2ˆFW&ófR#∞¶ñ◊˜'B≤$ıdîDU%ı$Ttï5E%í¬&Vvó7G'îVÁG'îf˜%&˜fñFW$FW7FñÊFñˆ‚“g&ˆ“"‚‚Ú‚‚˜7&2˜&˜fñFW'2˜&Vvó7G'í#∞¶ñ◊˜'B∞¢$Ttï5E%ïÙdîTƒEÙ‘ÙDT≈ÙîEı$ÙƒU2¿¢&Vvó7G'î÷ˆFVƒñD∂Wó2¿ß“g&ˆ“"‚‚Ú‚‚˜7&2˜&˜fñFW'2˜&Vvó7G'íˆ÷ˆFV¬÷ñG2#∞¶ñ◊˜'BGóR≤&˜fñFW%&Vvó7G'îVÁG'í“g&ˆ“"‚‚Ú‚‚˜7&2˜&˜fñFW'2˜&Vvó7G'í˜GóW2#∞¶ñ◊˜'B≤‘UDÙ‘ÙDT≈ÙïÙ‘ÙDT≈2“g&ˆ“"‚‚Ú‚‚˜7&2˜&˜fñFW'2˜&Vvó7G'íˆ÷ˆFV¬◊6VVG2#∞¶ñ◊˜'B≤e$TUı$ıdîDU%ÙDï$T5Dı%í“g&ˆ“"‚‚Ú‚‚˜7&2˜&˜fñFW'2ˆg&VR÷Fó&V7F˜'í#∞¶ñ◊˜'B≤«ï&˜fñFW$6ˆÊfñtÜñÁG2“g&ˆ“"‚‚Ú‚‚˜7&2ˆ6ˆFWÇˆ6F∆ˆr#∞¶ñ◊˜'B≤7&VFT˜V‰î6ÜDFFW"“g&ˆ“"‚‚Ú‚‚˜7&2ˆFFW'2ˆ˜VÊí÷6ÜB#∞¶ñ◊˜'BGóR≤FFW%&WVW7B“g&ˆ“"‚‚Ú‚‚˜7&2ˆFFW'2ˆ&6R#∞¶ñ◊˜'B≤6ˆÊfñwW&VE&V6ˆÊñÊtVff˜'G2¬$T4Ù‰î‰uÙTddı%EÙÙ‘ïEı4TÂDî‰T¬“g&ˆ“"‚‚Ú‚‚˜7&2˜&V6ˆÊñÊr÷Vff˜'B#∞¶ñ◊˜'B≤&˜WFT÷ˆFV¬“g&ˆ“"‚‚Ú‚‚˜7&2˜&˜WFW"#∞¶ñ◊˜'B≤&W6ˆ«fTFFW"“g&ˆ“"‚‚Ú‚‚˜7&2˜6W'fW"#∞¶ñ◊˜'B≤ó4÷ˆFV≈fó6ñˆÂ6ñFV6$6ˆÁ7V÷W"“g&ˆ“"‚‚Ú‚‚˜7&2˜fó6ñˆ‚ˆV∆ñvñ&ñ∆óGí#∞¶ñ◊˜'BGóR≤ˆ7Ñ6ˆÊfñr¬ˆ7Ö&˜fñFW$6ˆÊfñr“g&ˆ“"‚‚Ú‚‚˜7&2˜GóW2#∞†¶gVÊ7Fñˆ‚ÊFófUFV◊∆FRÇì¢&V6˜&C«7G&ñÊr¬VÊ∂Ê˜v„‚∞¢&WGW&‚∞¢6«Vs¢&wB”R„R"¿¢Fó7∆ïˆÊ÷S¢&wB”R„R"¿¢&ñ˜&óGì¢¿¢fó6ñ&ñ∆óGì¢&∆ó7B"¿¢7W˜'G5˜vV'6ˆ6∂WG3¢G'VR¿¢”∞ß–†¶6ˆÁ7BUÖT5DTEÙ¥Uïı$ıdîDU%ÙîE2“$ıdîDU%ı$Ttï5E%ê¢Êfñ«FW"ÜVÁG'í”‚VÁG'íÊWFÑ∂ñÊB””“&∂Wí"bbVÁG'íÊFW&V6FVBbbVÁG'íÊñB”“&ÁFñw&fóGí÷7"bbVÁG'íÊñB”“&÷ó7G&¬◊fñ&R÷7"bbVÁG'íÊñB”“&6ˆFWÇ÷◊6W'fW""ê¢Ê÷ÜVÁG'í”‚VÁG'íÊñBì∞†¶FW67&ñ&RÇ'&˜fñFW"&Vvó7G'í&óGí"¬Çí”‚∞¢FW7BÇ$6ˆFT'VFGí7FFñ26F∆ˆw26˜fW"WfW'íˆffñ6ñ¬4ƒí÷vVÁB÷ˆFV¬ñ‚FÜR'VÊF∆VB"„C2„÷ÊñfW7B"¬Çí”‚∞¢6ˆÁ7Bv∆ˆ&¬“&˜fñFW$6ˆÊfñu6VVBÖ$ıdîDU%ı$Ttï5E%íÊfñÊBÜVÁG'í”‚VÁG'íÊñB””“&6ˆFV'VFGí"íì∞¢6ˆÁ7B6‚“&˜fñFW$6ˆÊfñu6VVBÖ$ıdîDU%ı$Ttï5E%íÊfñÊBÜVÁG'í”‚VÁG'íÊñB””“&6ˆFV'VFGí÷6‚"íì∞¢WáV7BÜv∆ˆ&¬Ê÷ˆFV«2íÁFÙ6ˆÁFñ‚Ç&vV÷ñÊí”2„R÷f∆6Ç"ì∞¢WáV7BÜ6‚Ê÷ˆFV«2íÁFÙWV¬ÜWáV7BÊ'&î6ˆÁFñÊñÊrÖ∞¢&v∆“”R„"¬&v∆“”R„◊GW&&Ú"¬&v∆“”Wb◊GW&&Ú"¬&v∆“”B„r"¬&∂ñ÷í÷≥"„R"¬&FVW6VV≤◊c2”"◊fˆ∆2"¿¢“íì∞¢“ì∞†¢FW7BÇ'&Vvó7G'íñG2&RVÊóVR"¬Çí”‚∞¢6ˆÁ7BñG2“$ıdîDU%ı$Ttï5E%íÊ÷ÜVÁG'í”‚VÁG'íÊñBì∞¢WáV7BÜÊWr6WBÜñG2íÁ6ó¶RíÁFÙ&RÜñG2Ê∆VÊwFÇì∞¢“ì∞†¢FW7BÇ&FW&V6FVBVÁG&ñW27Fí&W6ˆ«f&∆R'WB&RÜñFFV‚g&ˆ“WfW'íÊWr◊&˜fñFW"7W&f6R"¬Çí”‚∞¢6ˆÁ7BFW&V6FVB“$ıdîDU%ı$Ttï5E%íÊfñ«FW"ÜVÁG'í”‚VÁG'íÊFW&V6FVBì∞¢WáV7BÜFW&V6FVBÊ∆VÊwFÇíÁFÙ&Tw&VFW%FÜ‚Éì∞¢6ˆÁ7B&W6WG2“FW&ófU&˜fñFW%&W6WG2Çì∞¢6ˆÁ7BfVGW&VB“FW&ófTfVGW&VE&˜fñFW$ñG2Çì∞¢6ˆÁ7B∂Wî∆ˆvñÁ2“ˆ&¶V7BÊ∂Wó2ÜFW&ófT∂Wî∆ˆvñ‰÷Çíì∞¢6ˆÁ7BñÊóE&˜fñFW'2“'Vñ∆DñÊóE&˜fñFW'2Çì∞¢f˜"Ü6ˆÁ7BVÁG'íˆbFW&V6FVBí∞¢WáV7Bá&˜fñFW$6ˆÊfñu6VVBÜVÁG'ííÊFFW"íÁFÙ&RÜVÁG'íÊFFW"ì∞¢WáV7Bá&W6WG2ÊfñÊBá&W6WB”‚&W6WBÊñB””“VÁG'íÊñBííÁFÙ&UVÊFVfñÊVBÇì∞¢WáV7BÜfVGW&VBíÊÊ˜BÁFÙ6ˆÁFñ‚ÜVÁG'íÊñBì∞¢WáV7BÜ∂Wî∆ˆvñÁ2íÊÊ˜BÁFÙ6ˆÁFñ‚ÜVÁG'íÊñBì∞¢WáV7BÜñÊóE&˜fñFW'2ÊfñÊBá&˜fñFW"”‚&˜fñFW"ÊñB””“VÁG'íÊñBííÁFÙ&UVÊFVfñÊVBÇì∞¢–¢“ì∞†¢FW7BÇ&WfW'ífñV∆B6'&ñVB'íFÜR6ÜóVB&Vvó7G'íÜ2÷ˆFV¬÷ñB&ˆ∆R6∆76ñfñ6Fñˆ‚"¬Çí”‚∞¢ÚÚFÜó2ó2FÜR'VÁFñ÷RÜ∆b‚FÜR÷ˆGV∆Rw26Fó6fñW26∆W6Ró2FÜR6ˆ◊ñ∆R◊Fñ÷RÜ∆b¬6¢ÚÚFˆvWFÜW"FÜWí6F6Ç&˜FÇÊWrñÁFW&f6RfñV∆BÊB6ÜóVBVÁG'í6''ññÊr‚VÊ6∆76ñfñVBfñV∆B‡¢6ˆÁ7B6∆76ñfñVDfñV∆G2“ÊWr6WBÑˆ&¶V7BÊ∂Wó2Ö$Ttï5E%ïÙdîTƒEÙ‘ÙDT≈ÙîEı$ÙƒU2íì∞¢f˜"Ü6ˆÁ7BVÁG'íˆb$ıdîDU%ı$Ttï5E%íí∞¢f˜"Ü6ˆÁ7BfñV∆Bˆbˆ&¶V7BÊ∂Wó2ÜVÁG'ííí∞¢WáV7BÜ6∆76ñfñVDfñV∆G2ÊÜ2ÜfñV∆Bí¬G∂VÁG'íÊñG“‚G∂fñV∆G÷íÁFÙ&RáG'VRì∞¢–¢–¢“ì∞†¢FW7BÇ&WfW'íFó&V7B÷ˆFV¬÷ñB÷ó26ˆ∆∆V7FVBñÊFWVÊFVÁF«í"¬Çí”‚∞¢6ˆÁ7B66W2“∞¢≤&÷ˆFV≈vó&TFVfV«G2"¬&˜VÊí÷6ÜB%“¿¢≤&÷ˆFV≈&W7ˆÁ6W5W7G&V’7G&V÷ñÊr"¬f«6U“¿¢≤&÷ˆFV≈&W7ˆÁ6W5FW&÷ñÊ≈&Wó""¬≤w&6T◊3¢#R’“¿¢≤&÷ˆFV≈7W˜'G56W'fñ6UFñW""¬G'VU“¿¢≤&÷ˆFV≈7W˜'G5&V6ˆÊñÊu7V÷÷&ñW2"¬f«6U“¿¢≤&÷ˆFV≈7W˜'G5fW&&˜6óGí"¬G'VU“¿¢≤&÷ˆFVƒ6ˆÁFWáEvñÊF˜w2"¬Û“¿¢≤&÷ˆFVƒFó7∆îÊ÷W2"¬%7ñÁFÜWFñ2Fó7∆íÊ÷R%“¿¢≤&÷ˆFVƒñÁWD÷ˆF∆óFñW2"¬≤'FWáB%’“¿¢≤&÷ˆFVƒ÷Ñ˜WGWEFˆ∂VÁ2"¬ÖÛ“¿¢≤&÷ˆFV≈&V6ˆÊñÊtVff˜'G2"¬≤&∆˜r%’“¿¢≤&÷ˆFVƒFVfV«E&V6ˆÊñÊtVff˜'G2"¬&∆˜r%“¿¢≤&÷ˆFV≈&V6ˆÊñÊtVff˜'D÷"¬≤∆˜s¢&∆˜r"’“¿¢≤'fó'GVƒ÷ˆFV«2"¬≤vó&T÷ˆFVƒñC¢'vó&R◊F&vWB"¬&V6ˆÊñÊt÷ˆFS¢'&Ú"’“¿¢≤&÷ˆFVƒ÷ÑñÁWEFˆ∂VÁ2"¬ìÛ“¿¢“26ˆÁ7C∞†¢f˜"Ü6ˆÁ7B∂fñV∆B¬f«VU“ˆb66W2í∞¢6ˆÁ7B÷ˆFVƒñB“fVÊF˜"ÚG∂fñV∆G÷∞¢6ˆÁ7BVÁG'í“∞¢ñC¢fóáGW&R“G∂fñV∆G÷¿¢∆&V√¢fóáGW&RG∂fñV∆G÷¿¢FFW#¢&˜VÊí÷6ÜB"¿¢&6UW&√¢&áGG3¢Ú˜&Vvó7G'í÷÷ˆFV¬÷ñBÊfóáGW&RÊWÜ◊∆R˜c"¿¢WFÑ∂ñÊC¢&∂Wí"¿¢∂fñV∆E”¢≤∂÷ˆFVƒñE”¢f«VR“¿¢“2&˜fñFW%&Vvó7G'îVÁG'ì∞¢WáV7Bá&Vvó7G'î÷ˆFVƒñD∂Wó2ÜVÁG'íí¬fñV∆BíÁFÙWV¬Ö∂÷ˆFVƒñE“ì∞¢–¢“ì∞†¢FW7BÇ&Êˆ‚÷÷ˆFV¬&V6˜&G26ˆÁG&ñ'WFRÊÚ6V∆V7F˜"ñFVÁFóFñW2"¬Çí”‚∞¢6ˆÁ7BVÁG'í“∞¢ñC¢&fóáGW&R÷Êˆ‚÷÷ˆFV¬◊&V6˜&G2"¿¢∆&V√¢$fóáGW&RÊˆ‚÷÷ˆFV¬&V6˜&G2"¿¢FFW#¢&˜VÊí÷6ÜB"¿¢&6UW&√¢&áGG3¢Ú˜&Vvó7G'í÷÷ˆFV¬÷ñBÊfóáGW&RÊWÜ◊∆R˜c"¿¢WFÑ∂ñÊC¢&∂Wí"¿¢7FFñ4ÜVFW'3¢≤'Ç÷÷ˆFV¬ˆÜVFW"#¢'f«VR"“¿¢&V6ˆÊñÊtVff˜'D÷¢≤&Vff˜'Bˆ∆&V¬#¢&ÜñvÇ"“¿¢&W7ˆÁ6W4óFV‘ñE&Wó#¢∞¢÷W76vS¢≤&÷W76vR˜f«VR%“¿¢&V6ˆÊñÊs¢≤'&V6ˆÊñÊr˜f«VR%“¿¢&Wó$÷ó76ñÊuFW&÷ñÊƒñG3¢G'VR¿¢“¿¢“2&˜fñFW%&Vvó7G'îVÁG'ì∞¢WáV7Bá&Vvó7G'î÷ˆFVƒñD∂Wó2ÜVÁG'íííÁFÙWV¬Öµ“ì∞¢“ì∞†¢FW7BÇ'fó'GV¬÷ˆFV«26ˆÁG&ñ'WFR6V∆V7F&∆R∂Wó2'WBÊWfW"vó&RF&vWBf«VW2"¬Çí”‚∞¢6ˆÁ7BVÁG'í“∞¢ñC¢&fóáGW&R◊fó'GV¬÷÷ˆFV¬"¿¢∆&V√¢$fóáGW&Rfó'GV¬÷ˆFV¬"¿¢FFW#¢&˜VÊí÷6ÜB"¿¢&6UW&√¢&áGG3¢Ú˜&Vvó7G'í÷÷ˆFV¬÷ñBÊfóáGW&RÊWÜ◊∆R˜c"¿¢WFÑ∂ñÊC¢&∂Wí"¿¢fó'GVƒ÷ˆFV«3¢∞¢&6∆ñVÁB˜6V∆V7F&∆R#¢≤vó&T÷ˆFVƒñC¢'vó&R˜F&vWB"¬&V6ˆÊñÊt÷ˆFS¢'&Ú"“¿¢“¿¢“2&˜fñFW%&Vvó7G'îVÁG'ì∞¢WáV7Bá&Vvó7G'î÷ˆFVƒñD∂Wó2ÜVÁG'íííÁFÙWV¬Ö≤&6∆ñVÁB˜6V∆V7F&∆R%“ì∞¢WáV7Bá&Vvó7G'î÷ˆFVƒñD∂Wó2ÜVÁG'íííÊÊ˜BÁFÙ6ˆÁFñ‚Ç'vó&R˜F&vWB"ì∞¢“ì∞†¢FW7BÇ&FVGW∆ñ6Fñˆ‚∂VW2&Vvó7G'í÷fñV∆B˜&FW"ÊBFÜRfó'7Bˆ67W'&VÊ6R"¬Çí”‚∞¢6ˆÁ7BVÁG'í“∞¢ñC¢&fóáGW&R◊7F&∆R÷FVGW∆ñ6Fñˆ‚"¿¢∆&V√¢$fóáGW&R7F&∆RFVGW∆ñ6Fñˆ‚"¿¢FFW#¢&˜VÊí÷6ÜB"¿¢&6UW&√¢&áGG3¢Ú˜&Vvó7G'í÷÷ˆFV¬÷ñBÊfóáGW&RÊWÜ◊∆R˜c"¿¢WFÑ∂ñÊC¢&∂Wí"¿¢÷ˆFV≈vó&TFVfV«G3¢∞¢&fó'7Bˆ÷ˆFV¬#¢&˜VÊí÷6ÜB"¿¢'6Ü&VBˆ÷ˆFV¬#¢&˜VÊí÷6ÜB"¿¢“¿¢÷ˆFV≈&W7ˆÁ6W5W7G&V’7G&V÷ñÊs¢∞¢'6Ü&VBˆ÷ˆFV¬#¢f«6R¿¢'6V6ˆÊBˆ÷ˆFV¬#¢f«6R¿¢“¿¢÷ˆFVƒ6ˆÁFWáEvñÊF˜w3¢∞¢'FÜó&Bˆ÷ˆFV¬#¢Û¿¢'6Ü&VBˆ÷ˆFV¬#¢Û¿¢“¿¢“2&˜fñFW%&Vvó7G'îVÁG'ì∞¢WáV7Bá&Vvó7G'î÷ˆFVƒñD∂Wó2ÜVÁG'íííÁFÙWV¬Ö∞¢&fó'7Bˆ÷ˆFV¬"¿¢'6Ü&VBˆ÷ˆFV¬"¿¢'6V6ˆÊBˆ÷ˆFV¬"¿¢'FÜó&Bˆ÷ˆFV¬"¿¢“ì∞¢“ì∞†¢FW7BÇ&6ÜóVBVÁG'íw2ñG2&R&V6˜fW&VBg&ˆ“óG26∆76ñfñVB÷2¬Ê˜BóG2÷ˆFV«2∆ó7B"¬Çí”‚∞¢6ˆÁ7B÷WF◊W6R“$ıdîDU%ı$Ttï5E%íÊfñÊBÜVÁG'í”‚VÁG'íÊñB””“&÷WF÷◊W6R"í∞¢ÚÚ÷WF÷◊W6RFV6∆&W2FÜW6RñG2ñ‚$ıDÇóG2÷ˆFV«2∆ó7BÊBóG26ˆÁFWáB◊vñÊF˜r¬÷ˆF∆óGíÊ@¢ÚÚVff˜'B÷2‚FÜRÜV«W"ÊWfW"&VG2÷ˆFV«2¬6Ú&V6˜fW&ñÊrFÜV“ÜW&Ró2WfñFVÊ6RFÜR÷0¢ÚÚvW&R&VB‚6ˆ◊&VBvñÁ7BFÜR6VVBFÜRVÁG'íó2'Vñ«Bg&ˆ“&FÜW"FÜ‚6˜ñVB∆óFW&¬¿¢ÚÚ6ÚFFñÊr◊W6R÷ˆFV¬FˆW2Ê˜Bfñ¬FÜó266Rf˜"FÜRw&ˆÊr&V6ˆ‚‡¢WáV7Bá&Vvó7G'î÷ˆFVƒñD∂Wó2Ü÷WF◊W6RííÁFÙWV¬Ö≤‚‚‰‘UDÙ‘ÙDT≈ÙïÙ‘ÙDT≈5“ì∞¢“ì∞†¢FW7BÇ&∂Wí÷∆ˆvñ‚Wá˜'Bó2FW&ófVBg&ˆ“FÜR&Vvó7G'í"¬Çí”‚∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%2íÁFÙWV¬ÜFW&ófT∂Wî∆ˆvñ‰÷Çíì∞¢WáV7BÑˆ&¶V7BÊ∂Wó2Ñ¥UïÙƒÙtîÂı$ıdîDU%2ííÁFÙWV¬ÑUÖT5DTEÙ¥Uïı$ıdîDU%ÙîE2ì∞¢WáV7BÑˆ&¶V7BÊ∂Wó2ÜFW&ófT∂Wî∆ˆvñ‰÷ÇíííÁFÙWV¬ÑUÖT5DTEÙ¥Uïı$ıdîDU%ÙîE2ì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%2Ê÷ñÊñ÷ÇÊFVfV«D÷ˆFV¬íÁFÙ&RÇ$÷ñÊî÷Ç‘”2„‘f∆6Ç"ì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%2ÁV÷Á2íÁFÙ÷F6Ñˆ&¶V7Bá∞¢∆&V√¢%V÷Á2í6ˆFñÊr∆‚"¿¢FFW#¢&ÁFá&˜ñ2"¿¢&6UW&√¢&áGG3¢ÚˆíÊ6ˆFRÁV÷Á2Êí"¿¢FVfV«D÷ˆFV√¢'V÷Á2÷6ˆFW""¿¢W66T'Vñ«FñÂFˆˆƒÊ÷W3¢G'VR¿¢“ì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%2ÁV÷Á2ÊÊıfó6ñˆ‰÷ˆFV«2íÁFÙ6ˆÁFñ‚Ç'V÷Á2÷v∆“”R„""ì∞¢ÚÚ¶V‚vÚFWáB÷ˆÊ«í÷ˆFV«2&Rfó6ñˆ‚◊6ñFV6"6˜fW&VC≤∂ñ÷í≥"„r6ˆFRó2◊V«Fñ÷ˆF¬ÊB◊W7B‰ı@¢ÚÚ&R∆ó7FVB‚FVW6VV≤◊cB„÷f∆6Çv2&V÷˜fVBˆ‚##b”í”ígFW"óBv2&ˆ&VBÊFófV«ê¢ÚÚ◊V«Fñ÷ˆF¬ˆ‚FÜó2vFWvì≤óG26ñ&∆ñÊrFVW6VV≤◊cB÷f∆6Ç7Fñ∆¬&V¶V7G2ñ÷vU˜W&¬W7G&V“‡¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%5≤&˜VÊ6ˆFR÷vÚ%“ÊÊıfó6ñˆ‰÷ˆFV«2íÁFÙWV¬Ö∞¢&v∆“”R„2"¿¢&v∆“”R„""¬&v∆“”R"¬&v∆“”R„"¿¢&FVW6VV≤◊cB÷f∆6Ç"¿¢&FVW6VV≤◊cB◊&Ú"¿¢&÷ñ÷Ú◊c"◊&Ú"¬&÷ñ÷Ú◊c"„R◊&Ú"¿¢&÷ñ÷Ú◊c"„b◊&Ú"¬&÷ñ÷Ú◊c"„b÷f∆6Ç"¿¢&÷ñÊñ÷Ç÷”"„R"¬&÷ñÊñ÷Ç÷”"„r"¿¢'vV„2„r÷÷Ç"¿¢“ì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%5≤&˜VÊ6ˆFR÷vÚ%“ÊÊıfó6ñˆ‰÷ˆFV«2íÊÊ˜BÁFÙ6ˆÁFñ‚Ç&FVW6VV≤◊cB„÷f∆6Ç"ì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%5≤&˜VÊ6ˆFR÷vÚ%“Ê÷ˆFVƒñÁWD÷ˆF∆óFñW3ÚÂ≤&FVW6VV≤◊cB„÷f∆6Ç%“ê¢ÁFÙWV¬Ö≤'FWáB"¬&ñ÷vR%“ì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%5≤&˜VÊ6ˆFR÷vÚ%“ÊÊıfó6ñˆ‰÷ˆFV«2íÊÊ˜BÁFÙ6ˆÁFñ‚Ç&∂ñ÷í÷≥"„r÷6ˆFR"ì∞¢ÚÚ333ÇÚ3CS¢FÜR¶V‚vFWví&V¶V7G2ß6ˆÂ˜66ÜV÷ˆ‚óG2FVW6VV≤&˜WFW2‚FÜRFá&VP¢ÚÚ&W6WG2FÜB6Ü&RFÜBvFWví6''íFÜRÊ'&˜r˜B÷˜WB2&Vvó7G'í÷ˆÊ«í6VVB¬6¢ÚÚ‚˜W&F˜"ÊÚ∆ˆÊvW"Ü2FÚFó6&∆R7G'V7GW&VB˜WGWB'íÜÊB‚&Vvó7G'í÷ˆÊ«í÷VÁ0¢ÚÚóBó276W'FVBÜW&RvñÁ7BFÜR&rVÁG'í¬Ê˜BFÜRFW&ófVB∂Wí÷∆ˆvñ‚÷‡¢6ˆÁ7B¶V‰FVW6VV¥ß6ˆÂ66ÜV÷¢&V6˜&C«7G&ñÊr¬7G&ñÊuµ”‚“∞¢&˜VÊ6ˆFR÷vÚ#¢≤&FVW6VV≤◊cB„÷f∆6Ç"¬&FVW6VV≤◊cB÷f∆6Ç"¬&FVW6VV≤◊cB◊&Ú%“¿¢&˜VÊ6ˆFR◊¶V‚#¢≤&FVW6VV≤◊cB„÷f∆6Ç"¬&FVW6VV≤◊cB÷f∆6Ç"¬&FVW6VV≤◊cB÷f∆6Ç÷g&VR%“¿¢”∞¢f˜"Ü6ˆÁ7B∂ñB¬WáV7FVE“ˆbˆ&¶V7BÊVÁG&ñW2á¶V‰FVW6VV¥ß6ˆÂ66ÜV÷íí∞¢WáV7BÖ$ıdîDU%ı$Ttï5E%íÊfñÊBÜVÁG'í”‚VÁG'íÊñB””“ñBìÚÊÊÙß6ˆÂ66ÜV÷÷ˆFV«2íÁFÙWV¬ÜWáV7FVBì∞¢–¢Ú†¢¢FVW6VV≤w2cB„G&Á6óFñˆ‚É##b”í”í7∆óBFÜR7V∆∆ñÊr'ívÜÚ6W'fW2FÜR&˜WFS†¢¢FÜRfó'7B◊'GííÁ7vW'2FÚFVW6VV≤÷f∆6Ü¬FÜR¶V‚vFWvíWá˜6W0¢¢FVW6VV≤◊cB„÷f∆6Ü‚6ñÊv∆R6Ü&VB∆ó7B6ÊÊ˜BWá&W72FÜB¬ÊBFÜRV&∆ñW ¢¢G&gBFÜBG&ñVBóBv˜V∆BÜfR∆V∂VBFÜRvFWví7V∆∆ñÊrñÁFÚFÜRÊFófR&W6WB‡¢¢ñ‚&˜FÇFó&V7FñˆÁ2¬ñÊ6«VFñÊrFÜRÊVvFófW2(	BgWGW&RVFóBFÜB6ˆ∆∆6W2FÜRGv¢¢6ˆÁ7FÁG2&6≤FˆvWFÜW"fñ«2ÜW&R&FÜW"FÜ‚ñ‚W6W"w2&WVW7B‡¢¢¢6ˆÁ7BÊFófTFVW6VV≤“$ıdîDU%ı$Ttï5E%íÊfñÊBÜVÁG'í”‚VÁG'íÊñB””“&FVW6VV≤"ì∞¢WáV7BÜÊFófTFVW6VV≥ÚÊFVfV«D÷ˆFV¬íÁFÙ&RÇ&FVW6VV≤÷f∆6Ç"ì∞¢WáV7BÜÊFófTFVW6VV≥ÚÊ÷ˆFV«2íÁFÙ6ˆÁFñ‚Ç&FVW6VV≤÷f∆6Ç"ì∞¢f˜"Ü6ˆÁ7B÷ˆb∞¢ÊFófTFVW6VV≥ÚÊ÷ˆFV≈&V6ˆÊñÊtVff˜'G2¿¢ÊFófTFVW6VV≥ÚÊ÷ˆFV≈&V6ˆÊñÊtVff˜'D÷¿¢ÊFófTFVW6VV≥ÚÊ÷ˆFV≈7W˜'G5&V6ˆÊñÊu7V÷÷&ñW2¿¢ÊFófTFVW6VV≥ÚÊ÷ˆFVƒ6ˆÁFWáEvñÊF˜w2¿¢“í∞¢WáV7BÑˆ&¶V7BÊ∂Wó2Ü÷ÛÚ∑“ííÁFÙ6ˆÁFñ‚Ç&FVW6VV≤÷f∆6Ç"ì∞¢–¢WáV7BÜÊFófTFVW6VV≥ÚÁ&W6W'fU&V6ˆÊñÊt6ˆÁFVÁD÷ˆFV«2íÁFÙ6ˆÁFñ‚Ç&FVW6VV≤÷f∆6Ç"ì∞¢WáV7BÜÊFófTFVW6VV≥ÚÊÊıfó6ñˆ‰÷ˆFV«2íÊÊ˜BÁFÙ6ˆÁFñ‚Ç&FVW6VV≤÷f∆6Ç"ì∞¢ÚÚFÜRÊWrñB∂VW2FÜRf∆6Ç∆FFW"¬Ê˜BFÜR&ÚˆÊR¬Fá&˜VvÇó4FVW6VV¥f∆6Ñ÷ˆFV¬‡¢WáV7BÜÊFófTFVW6VV≥ÚÊ÷ˆFV≈&V6ˆÊñÊtVff˜'G3ÚÂ≤&FVW6VV≤÷f∆6Ç%“ê¢ÁFÙWV¬ÜÊFófTFVW6VV≥ÚÊ÷ˆFV≈&V6ˆÊñÊtVff˜'G3ÚÂ≤&FVW6VV≤◊cB÷f∆6Ç%“ì∞†¢6ˆÁ7B¶V‰vÚ“$ıdîDU%ı$Ttï5E%íÊfñÊBÜVÁG'í”‚VÁG'íÊñB””“&˜VÊ6ˆFR÷vÚ"ì∞¢WáV7Bá¶V‰vÛÚÁ&W6W'fU&V6ˆÊñÊt6ˆÁFVÁD÷ˆFV«2íÁFÙ6ˆÁFñ‚Ç&FVW6VV≤◊cB„÷f∆6Ç"ì∞¢ÚÚ&V6∆76ñfñVB##b”í”ì¢FÜó2&˜WFR&VG2ñ÷vW2ÊFófV«íˆ‚FÜR¶V‚vÚvFWví¬6ÚóB∆Vg@¢ÚÚFÜR6ñFV6"∆ó7BÊBvñÊVB˜6óFófRñ÷vRFV6∆&Fñˆ‚‚óG26ñ&∆ñÊr7Fó2&VÜñÊB‡¢WáV7Bá¶V‰vÛÚÊÊıfó6ñˆ‰÷ˆFV«2íÊÊ˜BÁFÙ6ˆÁFñ‚Ç&FVW6VV≤◊cB„÷f∆6Ç"ì∞¢WáV7Bá¶V‰vÛÚÊÊıfó6ñˆ‰÷ˆFV«2íÁFÙ6ˆÁFñ‚Ç&FVW6VV≤◊cB÷f∆6Ç"ì∞¢WáV7Bá¶V‰vÛÚÊ÷ˆFVƒñÁWD÷ˆF∆óFñW3ÚÂ≤&FVW6VV≤◊cB„÷f∆6Ç%“íÁFÙWV¬Ö≤'FWáB"¬&ñ÷vR%“ì∞¢WáV7BÑˆ&¶V7BÊ∂Wó2á¶V‰vÛÚÊ÷ˆFV≈&V6ˆÊñÊtVff˜'G2ÛÚ∑“ííÁFÙ6ˆÁFñ‚Ç&FVW6VV≤◊cB„÷f∆6Ç"ì∞¢WáV7Bá¶V‰vÛÚÊ÷ˆFVƒ6ˆÁFWáEvñÊF˜w3ÚÂ≤&FVW6VV≤◊cB„÷f∆6Ç%“íÁFÙ&RÉÛCÖÛSsbì∞†¢ÚÚÊVvFófW3¢ÊVóFÜW"7V∆∆ñÊr7&˜76W2ñÁFÚFÜR˜FÜW"6ñFR‡¢WáV7BÑ•4Ù‚Á7G&ñÊvñgíÜÊFófTFVW6VV≤ííÊÊ˜BÁFÙ6ˆÁFñ‚Ç&FVW6VV≤◊cB„÷f∆6Ç"ì∞¢f˜"Ü6ˆÁ7BñBˆb≤&˜VÊ6ˆFR÷vÚ"¬&˜VÊ6ˆFR◊¶V‚%“í∞¢WáV7BÑ•4Ù‚Á7G&ñÊvñgíÖ$ıdîDU%ı$Ttï5E%íÊfñÊBÜVÁG'í”‚VÁG'íÊñB””“ñBííê¢ÊÊ˜BÁFÙ6ˆÁFñ‚Ç%¬&FVW6VV≤÷f∆6Ö¬""ì∞¢–¢ÚÚfVÊF˜"÷Ü˜7FVB&˜7FW'2V&∆ó6Çˆ‚FÜVó"˜v‚66ÜVGV∆RÊB∂VWFÜR∆Vv7í6WB‡¢WáV7BÖ$ıdîDU%ı$Ttï5E%íÊfñÊBÜVÁG'í”‚VÁG'íÊñB””“'fˆ∆6VÊvñÊR÷6ˆFñÊr◊∆‚"ìÚÁ&W6W'fU&V6ˆÊñÊt6ˆÁFVÁD÷ˆFV«2ê¢ÁFÙWV¬Ö≤&FVW6VV≤◊cB÷f∆6Ç%“ì∞¢ÚÚ÷ˆFV¬6‚ˆÊ«í&RvFVBˆÁFÚFÜRFÜñÊ∂ñÊr÷'VFvWB˜"FÜñÊ∂ñÊr◊Fˆvv∆Rvó&RñbFÜR6÷P¢ÚÚ&W6WB«6ÚvófW2óB‚Vff˜'B∆FFW"(	B˜FÜW'vó6RFÜRFFW"G&Á6∆FW2Vff˜'BñÁFÚ¢ÚÚvó&RfñV∆Bf˜"÷ˆFV¬vÜ˜6Rñ6∂W"ó2V◊Gí‚˜VÊ6ˆFR÷vÚ6'&ñVBFÜR6Ü&VB'VFvWB∆ó7@¢ÚÚvÜñ∆R6VVFñÊrˆÊ«íóG2˜v‚f˜W"∆FFW'2¬6Ú∆ófR&˜7FW"6W'fñÊrvV„2„R”3ìv"&÷VBFÜP¢ÚÚ'VFvWBFÇvóFÇÊ˜FÜñÊrFÚGfW'Fó6R‡¢f˜"Ü6ˆÁ7BñBˆb≤&˜VÊ6ˆFR÷vÚ"¬&˜VÊ6ˆFR◊¶V‚%“í∞¢6ˆÁ7BVÁG'í“$ıdîDU%ı$Ttï5E%íÊfñÊBÜ6ÊFñFFR”‚6ÊFñFFRÊñB””“ñBì∞¢6ˆÁ7B∆FFW'2“ˆ&¶V7BÊ∂Wó2ÜVÁG'ìÚÊ÷ˆFV≈&V6ˆÊñÊtVff˜'G2ÛÚ∑“ì∞¢6ˆÁ7BvFVB“≤‚‚ÊVÁG'ìÚÁFÜñÊ∂ñÊt'VFvWD÷ˆFV«2ÛÚµ“¬‚‚ÊVÁG'ìÚÁFÜñÊ∂ñÊuFˆvv∆T÷ˆFV«2ÛÚµ’”∞¢WáV7Bá≤ñB¬VÊvFVC¢vFVBÊfñ«FW"Ü÷ˆFV¬”‚∆FFW'2ÊñÊ6«VFW2Ü÷ˆFV¬íí“ê¢ÁFÙWV¬á≤ñB¬VÊvFVC¢µ““ì∞¢–¢ÚÚó77VR3sÇÚ3ìS¢FVW6VV≤&˜WFRFÜBGfW'Fó6W2FÜñÊ∂ñÊr∆FFW"◊W7B«6Ú&W∆ê¢ÚÚ&V6ˆÊñÊuˆ6ˆÁFVÁBˆ‚Fˆˆ¬÷6∆¬6ˆÁFñÁVFñˆÁ2¬˜"FÜRvFWvíÁ7vW'2Cˆ‚FÜR6V6ˆÊ@¢ÚÚGW&‚‚FÜRFá&VR¶V‚&W6WG26VVBFÜ˜6RGvÚF&∆W2'íÜÊB¬6ÚFÜó2ñÁ2FÜRó&ñÊp¢ÚÚñÁ7FVBˆbG'W7FñÊrFÜBvÜˆWfW"FG2FÜRÊWáB&˜WFR&V÷V÷&W'2&˜FÇ‡¢f˜"Ü6ˆÁ7BñBˆb≤&˜VÊ6ˆFR÷vÚ"¬&˜VÊ6ˆFR◊¶V‚%“í∞¢6ˆÁ7BVÁG'í“$ıdîDU%ı$Ttï5E%íÊfñÊBÜ6ÊFñFFR”‚6ÊFñFFRÊñB””“ñBì∞¢6ˆÁ7B&W∆ñVB“VÁG'ìÚÁ&W6W'fU&V6ˆÊñÊt6ˆÁFVÁD÷ˆFV«2ÛÚµ”∞¢6ˆÁ7BFÜñÊ∂ñÊtFVW6VV≤“ˆ&¶V7BÊ∂Wó2ÜVÁG'ìÚÊ÷ˆFV≈&V6ˆÊñÊtVff˜'G2ÛÚ∑“ê¢Êfñ«FW"Ü÷ˆFV¬”‚÷ˆFV¬Á7F'G5vóFÇÇ&FVW6VV≤“"íì∞¢WáV7Bá≤ñB¬VÁ&W∆ñVC¢FÜñÊ∂ñÊtFVW6VV≤Êfñ«FW"Ü÷ˆFV¬”‚&W∆ñVBÊñÊ6«VFW2Ü÷ˆFV¬íí“ê¢ÁFÙWV¬á≤ñB¬VÁ&W∆ñVC¢µ““ì∞¢–¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%2Ê÷ñ÷ÚÊÊıfó6ñˆ‰÷ˆFV«2íÁFÙWV¬Ö≤&÷ñ÷Ú◊c"„R◊&Ú%“ì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%2Ê÷ñ÷ÚÊÊıfó6ñˆ‰÷ˆFV«2íÊÊ˜BÁFÙ6ˆÁFñ‚Ç&÷ñ÷Ú◊c"„R"ì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%5≤&˜VÊ6ˆFR÷vÚ%“íÁFÙ÷F6Ñˆ&¶V7Bá∞¢÷ˆFVƒ6ˆÁFWáEvñÊF˜w3¢≤&∂ñ÷í÷≥2#¢#c%ÛCB“¿¢÷ˆFVƒñÁWD÷ˆF∆óFñW3¢≤&∂ñ÷í÷≥2#¢≤'FWáB"¬&ñ÷vR%““¿¢÷ˆFV≈&V6ˆÊñÊtVff˜'G3¢≤&∂ñ÷í÷≥2#¢≤&∆˜r"¬&ÜñvÇ"¬&÷Ç%““¿¢÷ˆFVƒFVfV«E&V6ˆÊñÊtVff˜'G3¢≤&∂ñ÷í÷≥2#¢&÷Ç"“¿¢÷ˆFV≈&V6ˆÊñÊtVff˜'D÷¢∞¢&∂ñ÷í÷≥2#¢≤ÊˆÊS¢&ÊˆÊR"¬∆˜s¢&∆˜r"¬÷VFóV”¢&ÜñvÇ"¬ÜñvÉ¢&ÜñvÇ"¬ÜÜñvÉ¢&÷Ç"¬÷É¢&÷Ç"“¿¢“¿¢“ì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%5≤&˜VÊ6ˆFR÷vÚ%“Ê÷ˆFV≈&V6ˆÊñÊtVff˜'G3ÚÂ≤&wB”R„b÷«VÊ%“ê¢ÁFÙWV¬Ñ¥UïÙƒÙtîÂı$ıdîDU%5≤&˜VÊí÷ñ∂Wí%“Ê÷ˆFV≈&V6ˆÊñÊtVff˜'G3ÚÂ≤&wB”R„b÷«VÊ%“ì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%5≤&˜VÊ6ˆFR÷vÚ%“Ê÷ˆFV≈&V6ˆÊñÊtVff˜'G3ÚÂ≤'vV„2„Ç÷÷Ç%“ê¢ÁFÙWV¬Ñ¥UïÙƒÙtîÂı$ıdîDU%5≤&∆ñ&&◊Fˆ∂V‚◊∆‚%“Ê÷ˆFV≈&V6ˆÊñÊtVff˜'G3ÚÂ≤'vV„2„Ç÷÷Ç%“ì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%5≤&˜VÊ6ˆFR÷vÚ%“ÊÊıFV◊W&GW&T÷ˆFV«2íÁFÙ6ˆÁFñ‚Ç&∂ñ÷í÷≥2"ì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%5≤&˜VÊ6ˆFR÷vÚ%“ÊÊıF˜÷ˆFV«2íÁFÙ6ˆÁFñ‚Ç&∂ñ÷í÷≥2"ì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%5≤&˜VÊ6ˆFR÷vÚ%“ÊÊıVÊ«Gî÷ˆFV«2íÁFÙ6ˆÁFñ‚Ç&∂ñ÷í÷≥2"ì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%5≤&˜VÊ6ˆFR÷vÚ%“Á&W6W'fU&V6ˆÊñÊt6ˆÁFVÁD÷ˆFV«2íÁFÙ6ˆÁFñ‚Ç&∂ñ÷í÷≥2"ì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%5≤&˜VÊ6ˆFR÷vÚ%“Ê˜VÊî6ÜDVˆeFˆ∆W&Ê6RíÁFÙ&RáG'VRì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%2Ê÷ˆˆÁ6Ü˜BÊfˆ∆DFWfV∆˜W%&ˆ∆UFı7ó7FV“íÁFÙ&RáG'VRì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%2ÁV÷Á2Ê÷ˆFVƒ6ˆÁFWáEvñÊF˜w3ÚÂ≤'V÷Á2÷6ˆFW"%“íÁFÙ&RÉ#c%ÛCBì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%2ÁV÷Á2Ê÷ˆFVƒ6ˆÁFWáEvñÊF˜w3ÚÂ≤'V÷Á2÷v∆“”R„"%“íÁFÙ&RÉCUÛSBì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%2ÁV÷Á2Ê÷ˆFVƒñÁWD÷ˆF∆óFñW3ÚÂ≤'V÷Á2÷6ˆFW"%“íÁFÙWV¬Ö≤'FWáB"¬&ñ÷vR%“ì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%2ÁV÷Á2Ê÷ˆFVƒñÁWD÷ˆF∆óFñW3ÚÂ≤'V÷Á2÷v∆“”R„"%“íÁFÙWV¬Ö≤'FWáB%“ì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%5≤&˜VÊí÷ñ∂Wí%“Ê÷ˆFV«2íÁFÙWV¬Ö≤&wB”R„R"¬&wB”R„b"¬&wB”R„b◊6ˆ¬"¬&wB”R„b◊FW'&"¬&wB”R„b÷«VÊ"¬&wB”R„b◊6ˆ¬◊&Ú"¬&wB”R„b◊FW'&◊&Ú"¬&wB”R„b÷«VÊ◊&Ú"¬&Fñ'&V≤◊&VB÷∆FW7B"¬&Fñ'&V≤÷&«VR÷∆FW7B"¬&wB”b÷7G&"¬&wB”b„2÷7G&"¬&wB”b„"◊6ˆ¬"¬&wB”b„"÷7G&"¬&wB”b„◊6ˆ¬"¬&wB”b„◊FW'&"¬&wB”b◊6ˆ¬"¬&wB”b÷«VÊ%“ì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%5≤&˜VÊí÷ñ∂Wí%“Ê÷ˆFVƒ6ˆÁFWáEvñÊF˜w3ÚÂ≤&wB”b÷7G&%“íÁFÙ&RÉÛSÛì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%5≤&˜VÊí÷ñ∂Wí%“Ê÷ˆFVƒ÷ÑñÁWEFˆ∂VÁ3ÚÂ≤&wB”b÷7G&%“íÁFÙ&RÉì#%Ûì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%5≤&˜VÊí÷ñ∂Wí%“Ê÷ˆFVƒ÷Ñ˜WGWEFˆ∂VÁ3ÚÂ≤&wB”b÷7G&%“íÁFÙ&RÉ#ÖÛì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%5≤&˜VÊí÷ñ∂Wí%“Ê÷ˆFVƒ6ˆÁFWáEvñÊF˜w3ÚÂ≤&wB”R„b◊6ˆ¬%“íÁFÙ&RÉÛSÛì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%5≤&˜VÊí÷ñ∂Wí%“Ê÷ˆFVƒ6ˆÁFWáEvñÊF˜w3ÚÂ≤&wB”R„b◊FW'&%“íÁFÙ&RÉÛSÛì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%5≤&˜VÊí÷ñ∂Wí%“Ê÷ˆFVƒ6ˆÁFWáEvñÊF˜w3ÚÂ≤&wB”R„b÷«VÊ%“íÁFÙ&RÉÛSÛì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%5≤&˜VÊí÷ñ∂Wí%“Ê÷ˆFVƒ6ˆÁFWáEvñÊF˜w3ÚÂ≤&wB”R„b◊6ˆ¬◊&Ú%“íÁFÙ&RÉÛSÛì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%5≤&˜VÊí÷ñ∂Wí%“Ê÷ˆFVƒ÷ÑñÁWEFˆ∂VÁ3ÚÂ≤&wB”R„b◊6ˆ¬%“íÁFÙ&RÉì#%Ûì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%5≤&˜VÊí÷ñ∂Wí%“Ê÷ˆFVƒñÁWD÷ˆF∆óFñW3ÚÂ≤&wB”R„R%“íÁFÙWV¬Ö≤'FWáB"¬&ñ÷vR%“ì∞¢WáV7BÇÑ¥UïÙƒÙtîÂı$ıdîDU%5≤&˜VÊí÷ñ∂Wí%“2VÊ∂Ê˜v‚2≤fó'GVƒ÷ˆFV«3Û¢VÊ∂Ê˜v‚“íÁfó'GVƒ÷ˆFV«2íÁFÙ&UVÊFVfñÊVBÇì∞¢6ˆÁ7Bï&Vvó7G'í“$ıdîDU%ı$Ttï5E%íÊfñÊBÜVÁG'í”‚VÁG'íÊñB””“&˜VÊí÷ñ∂Wí"í∞¢WáV7BÜï&Vvó7G'íÊ÷ˆFV«2íÁFÙWV¬Ñ¥UïÙƒÙtîÂı$ıdîDU%5≤&˜VÊí÷ñ∂Wí%“Ê÷ˆFV«2ì∞¢WáV7BÑˆ&¶V7BÊ∂Wó2Üï&Vvó7G'íÁfó'GVƒ÷ˆFV«2ÛÚ∑“íÁ6˜'BÇííÁFÙWV¬Ö∞¢&wB”R„b÷«VÊ◊&Ú"¬&wB”R„b◊6ˆ¬◊&Ú"¬&wB”R„b◊FW'&◊&Ú"¿¢“ì∞¢WáV7BÜï&Vvó7G'íÊ÷ˆFV«2íÊÊ˜BÁFÙ6ˆÁFñ‚Ç&wB”R„b◊&Ú"ì∞¢ÚÚFñ'&V≤∆ñ6W3¢FÜR÷∆FW7F∆ñ2ó2FÜR7F&∆RñB˜V‰í&WˆñÁG2¬6ÚFÜP¢ÚÚ6Ê6Ü˜BñG2◊W7B‰ıBV"‚&VBG&6∑2wB”R„b÷7ñ&W"ÉC≤Û#s&≤í¬&«VRG&6∑0¢ÚÚwB”R„b◊6ˆ¬É„T“Ûì#&≤í‚fW&ñfñVB##b”Ç”vñÁ7BFÜRˆffñ6ñ¬÷ˆFV¬vW2‡¢WáV7BÜï&Vvó7G'íÊ÷ˆFV«2íÊÊ˜BÁFÙ6ˆÁFñ‚Ç&wB”R„b÷7ñ&W""ì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%5≤&˜VÊí÷ñ∂Wí%“Ê÷ˆFVƒ6ˆÁFWáEvñÊF˜w3ÚÂ≤&Fñ'&V≤◊&VB÷∆FW7B%“íÁFÙ&RÉCÛì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%5≤&˜VÊí÷ñ∂Wí%“Ê÷ˆFVƒ÷ÑñÁWEFˆ∂VÁ3ÚÂ≤&Fñ'&V≤◊&VB÷∆FW7B%“íÁFÙ&RÉ#s%Ûì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%5≤&˜VÊí÷ñ∂Wí%“Ê÷ˆFVƒ6ˆÁFWáEvñÊF˜w3ÚÂ≤&Fñ'&V≤÷&«VR÷∆FW7B%“íÁFÙ&RÉÛSÛì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%5≤&˜VÊí÷ñ∂Wí%“Ê÷ˆFVƒ÷ÑñÁWEFˆ∂VÁ3ÚÂ≤&Fñ'&V≤÷&«VR÷∆FW7B%“íÁFÙ&RÉì#%Ûì∞¢f˜"Ü6ˆÁ7B∆ñ2ˆb≤&Fñ'&V≤◊&VB÷∆FW7B"¬&Fñ'&V≤÷&«VR÷∆FW7B%“í∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%5≤&˜VÊí÷ñ∂Wí%“Ê÷ˆFVƒñÁWD÷ˆF∆óFñW3ÚÂ∂∆ñ5“íÁFÙWV¬Ö≤'FWáB"¬&ñ÷vR%“ì∞¢ÚÚWá∆ñ6óBµ“÷VÁ2&Wá˜6RÊÚVff˜'B6ˆÁG&ˆ¬"‚‚T‰DTdî‰TBVÁG'ív˜V∆BñÁ7FVBf∆¿¢ÚÚ&6≤FÚFÜRgV∆¬&˜WFVB∆FFW"¬GfW'Fó6ñÊrVff˜'G2ÊVóFÜW"vRFˆ7V÷VÁG2‡¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%5≤&˜VÊí÷ñ∂Wí%“Ê÷ˆFV≈&V6ˆÊñÊtVff˜'G3ÚÂ∂∆ñ5“íÁFÙWV¬Öµ“ì∞¢–¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%5≤&˜VÊí÷ñ∂Wí%“Ê÷ˆFV≈&V6ˆÊñÊtVff˜'G3ÚÂ≤&wB”R„b◊6ˆ¬%“íÁFÙWV¬Ö≤&∆˜r"¬&÷VFóV“"¬&ÜñvÇ"¬'ÜÜñvÇ"¬&÷Ç%“ì∞¢6ˆÁ7BFW&ófVB“FW&ófT∂Wî∆ˆvñ‰÷Çï≤&˜VÊí÷ñ∂Wí%”∞¢WáV7BÜFW&ófVBÊ÷ˆFVƒ÷ÑñÁWEFˆ∂VÁ2íÊÊ˜BÁFÙ&RÜï&Vvó7G'íÊ÷ˆFVƒ÷ÑñÁWEFˆ∂VÁ2ì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%2Ê˜VÁ&˜WFW"Ê÷ˆFV«2íÁFÙ6ˆÁFñ‚Ç&ÁFá&˜ñ2ˆ6∆VFR◊6ˆÊÊWB”R"ì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%2Ê˜VÁ&˜WFW"Ê÷ˆFV«2íÁFÙ6ˆÁFñ‚Ç&˜VÊíˆwB”R„b◊6ˆ¬"ì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%2Ê˜VÁ&˜WFW"Ê÷ˆFV«2íÁFÙ6ˆÁFñ‚Ç&˜VÊíˆwB”R„b◊FW'&"ì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%2Ê˜VÁ&˜WFW"Ê÷ˆFV«2íÁFÙ6ˆÁFñ‚Ç&˜VÊíˆwB”R„b÷«VÊ"ì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%2Ê˜VÁ&˜WFW"Ê÷ˆFVƒ6ˆÁFWáEvñÊF˜w3ÚÂ≤&ÁFá&˜ñ2ˆ6∆VFR◊6ˆÊÊWB”R%“íÁFÙ&RÉÛÛì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%2Ê˜VÁ&˜WFW"Ê÷ˆFVƒ6ˆÁFWáEvñÊF˜w3ÚÂ≤&˜VÊíˆwB”R„b◊6ˆ¬%“íÁFÙ&RÉÛSÛì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%2Ê˜VÁ&˜WFW"Ê÷ˆFVƒ6ˆÁFWáEvñÊF˜w3ÚÂ≤&˜VÊíˆwB”R„b◊FW'&%“íÁFÙ&RÉÛSÛì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%2Ê˜VÁ&˜WFW"Ê÷ˆFVƒ6ˆÁFWáEvñÊF˜w3ÚÂ≤&˜VÊíˆwB”R„b÷«VÊ%“íÁFÙ&RÉÛSÛì∞¢ÚÚFÜRˆffñ6ñ¬&WFó&V÷VÁB∆‚v2vóFÜG&v„≤&Ú&V÷ñÁ26W&FRFWáB÷ˆÊ«í÷ˆFV¬‡¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%2ÊFVW6VV≤Ê÷ˆFV«2íÁFÙ6ˆÁFñ‚Ç&FVW6VV≤◊cB◊&Ú"ì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%2ÊFVW6VV≤Ê÷ˆFVƒ6ˆÁFWáEvñÊF˜w3ÚÂ≤&FVW6VV≤◊cB◊&Ú%“íÁFÙ&RÉÛCÖÛSsbì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%2ÊFVW6VV≤Ê÷ˆFV≈&V6ˆÊñÊtVff˜'G3ÚÂ≤&FVW6VV≤◊cB◊&Ú%“íÁFÙWV¬Ö≤&∆˜r"¬&ÜñvÇ"¬&÷Ç%“ì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%2ÊFVW6VV≤Ê÷ˆFV«2íÁFÙ6ˆÁFñ‚Ç&FVW6VV≤÷f∆6Ç"ì∞¢ÚÚFÜR7W'&VÁBFÜñÊ∂ñÊr÷ˆFRwVñFRFV6∆&W2∆˜rˆÜñvÇˆ÷É≤∆ñ6W27Fíñ‚FÜRvó&R÷‡¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%2ÊFVW6VV≤Ê÷ˆFV≈&V6ˆÊñÊtVff˜'G3ÚÂ≤&FVW6VV≤÷f∆6Ç%“íÁFÙWV¬Ö≤&∆˜r"¬&ÜñvÇ"¬&÷Ç%“ì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%2ÊFVW6VV≤Ê÷ˆFV≈&V6ˆÊñÊtVff˜'G3ÚÂ≤&FVW6VV≤◊cB÷f∆6Ç%“íÁFÙWV¬Ö≤&∆˜r"¬&ÜñvÇ"¬&÷Ç%“ì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%2ÊFVW6VV≤Ê÷ˆFV≈&V6ˆÊñÊtVff˜'D÷ÚÂ≤&FVW6VV≤÷f∆6Ç%”ÚÊ∆˜ríÁFÙ&RÇ&∆˜r"ì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%2ÊFVW6VV≤Ê÷ˆFV≈&V6ˆÊñÊtVff˜'D÷ÚÂ≤&FVW6VV≤÷f∆6Ç%”ÚÁÜÜñvÇíÁFÙ&RÇ&ÜñvÇ"ì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%2ÊFVW6VV≤Ê÷ˆFV≈&V6ˆÊñÊtVff˜'D÷ÚÂ≤&FVW6VV≤÷f∆6Ç%”ÚÊ÷ÇíÁFÙ&RÇ&÷Ç"ì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%2ÊFVW6VV≤Ê÷ˆFV≈&V6ˆÊñÊtVff˜'D÷ÚÂ≤&FVW6VV≤◊cB÷f∆6Ç%”ÚÊ∆˜ríÁFÙ&RÇ&∆˜r"ì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%2ÊFVW6VV≤Ê÷ˆFV≈&V6ˆÊñÊtVff˜'D÷ÚÂ≤&FVW6VV≤◊cB÷f∆6Ç%”ÚÁÜÜñvÇíÁFÙ&RÇ&ÜñvÇ"ì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%2ÊFVW6VV≤Ê÷ˆFV≈&V6ˆÊñÊtVff˜'D÷ÚÂ≤&FVW6VV≤◊cB÷f∆6Ç%”ÚÊ÷ÇíÁFÙ&RÇ&÷Ç"ì∞¢ÚÚ&ÚÊBf∆6Ç&˜FÇ&WFñ‚&V6ˆÊñÊrˆ‚Fˆˆ¬÷6∆¬6ˆÁFñÁVFñˆÁ2Ç3SC#í‡¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%2ÊFVW6VV≤Á&W6W'fU&V6ˆÊñÊt6ˆÁFVÁD÷ˆFV«2ê¢ÁFÙWV¬Ö≤&FVW6VV≤÷f∆6Ç"¬&FVW6VV≤◊cB÷f∆6Ç"¬&FVW6VV≤◊cB◊&Ú%“ì∞¢ÚÚ3CC3c¢fó'7B◊'Gíf∆6Ç66WG2ñ÷vW3≤VÁ&ˆ&VB6ˆ◊Fñ&ñ∆óGí∆ñ6W2∂VWFÜR6ñFV6"‡¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%2ÊFVW6VV≤ÊÊıfó6ñˆ‰÷ˆFV«2íÁFÙWV¬Ö∞¢&FVW6VV≤÷6ÜB"¬&FVW6VV≤◊&V6ˆÊW""¬&FVW6VV≤◊cB÷f∆6Ç"¬&FVW6VV≤◊cB◊&Ú"¿¢“ì∞¢“ì∞†¢FW7BÇ$˜V‰íí&˜WFR÷Ç÷ñÁWB÷WFFFó2G'W7FVBÊBW6W"f«VW2ˆÊ«í∆˜vW"óB"¬Çí”‚∞¢6ˆÁ7B÷∂T6ˆÊfñr“áf«VS¢ÁV÷&W"¬6ˆÁFWáB“%ÛÛì¢ˆ7Ñ6ˆÊfñr”‚á∞¢˜'C¢¿¢FVfV«E&˜fñFW#¢&˜VÊí÷ñ∂Wí"¿¢&˜fñFW'3¢∞¢&˜VÊí÷ñ∂Wí#¢∞¢FFW#¢&˜VÊí◊&W7ˆÁ6W2"¿¢&6UW&√¢&áGG3¢ÚˆíÊ˜VÊíÊ6ˆ“˜c"¿¢î∂Wì¢'6≤◊FW7B"¿¢÷ˆFVƒ÷ÑñÁWEFˆ∂VÁ3¢≤&wB”R„b◊6ˆ¬#¢f«VR“¿¢÷ˆFVƒ6ˆÁFWáEvñÊF˜w3¢≤&wB”R„b◊6ˆ¬#¢6ˆÁFWáB“¿¢“¿¢“¿¢“ì∞¢WáV7Bá&˜WFT÷ˆFV¬Ü÷∂T6ˆÊfñrÉÛÛí¬&˜VÊí÷ñ∂WíˆwB”R„b◊6ˆ¬"íÁ&˜fñFW"Ê÷ˆFVƒ÷ÑñÁWEFˆ∂VÁ3ÚÂ≤&wB”R„b◊6ˆ¬%“íÁFÙ&RÉì#%Ûì∞¢WáV7Bá&˜WFT÷ˆFV¬Ü÷∂T6ˆÊfñrÉ3Ûí¬&˜VÊí÷ñ∂WíˆwB”R„b◊6ˆ¬"íÁ&˜fñFW"Ê÷ˆFVƒ÷ÑñÁWEFˆ∂VÁ3ÚÂ≤&wB”R„b◊6ˆ¬%“íÁFÙ&RÉ3Ûì∞¢WáV7Bá&˜WFT÷ˆFV¬Ü÷∂T6ˆÊfñrÉì#%Ûí¬&˜VÊí÷ñ∂WíˆwB”R„b◊6ˆ¬"íÁ&˜fñFW"Ê÷ˆFVƒ6ˆÁFWáEvñÊF˜w3ÚÂ≤&wB”R„b◊6ˆ¬%“íÁFÙ&RÉÛSÛì∞¢WáV7Bá&˜WFT÷ˆFV¬Ü÷∂T6ˆÊfñrÉì#%Û¬3SÛí¬&˜VÊí÷ñ∂WíˆwB”R„b◊6ˆ¬"íÁ&˜fñFW"Ê÷ˆFVƒ6ˆÁFWáEvñÊF˜w3ÚÂ≤&wB”R„b◊6ˆ¬%“íÁFÙ&RÉ3SÛì∞¢WáV7BÇá&˜WFT÷ˆFV¬Ü÷∂T6ˆÊfñrÉ3Ûí¬&˜VÊí÷ñ∂WíˆwB”R„b◊6ˆ¬"íÁ&˜fñFW"2VÊ∂Ê˜v‚2≤fó'GVƒ÷ˆFV«3Û¢VÊ∂Ê˜v‚“íÁfó'GVƒ÷ˆFV«2íÁFÙ&UVÊFVfñÊVBÇì∞¢“ì∞†¢FW7BÇ&Êˆ‚‘í&˜WFR÷Ç÷ñÁWB÷WFFF∂VW2W6W"˜fW'&ñFW2ÊBfñ∆«2&Vvó7G'íFVfV«G2"¬Çí”‚∞¢6ˆÁ7B&Vvó7G'îVÁG'í“$ıdîDU%ı$Ttï5E%íÊfñÊBÜVÁG'í”‚VÁG'íÊñB””“'¶í"í∞¢6ˆÁ7B˜&ñvñÊƒ÷ÑñÁWEFˆ∂VÁ2“&Vvó7G'îVÁG'íÊ÷ˆFVƒ÷ÑñÁWEFˆ∂VÁ3∞¢G'í∞¢&Vvó7G'îVÁG'íÊ÷ˆFVƒ÷ÑñÁWEFˆ∂VÁ2“∞¢&v∆“”R„"#¢Û¿¢&v∆“”R„%≥’“#¢ÉÛ¿¢”∞¢6ˆÁ7B6ˆÊfñs¢ˆ7Ñ6ˆÊfñr“∞¢˜'C¢¿¢FVfV«E&˜fñFW#¢'¶í"¿¢&˜fñFW'3¢∞¢¶ì¢∞¢FFW#¢&˜VÊí÷6ÜB"¿¢&6UW&√¢&áGG3¢ÚˆíÁ¢Êíˆíˆ6ˆFñÊr˜2˜cB"¿¢÷ˆFVƒ÷ÑñÁWEFˆ∂VÁ3¢≤&v∆“”R„"#¢#Û“¿¢“¿¢“¿¢”∞†¢WáV7Bá&˜WFT÷ˆFV¬Ü6ˆÊfñr¬'¶íˆv∆“”R„""íÁ&˜fñFW"Ê÷ˆFVƒ÷ÑñÁWEFˆ∂VÁ2íÁFÙWV¬á∞¢&v∆“”R„"#¢#Û¿¢&v∆“”R„%≥’“#¢ÉÛ¿¢“ì∞¢“fñÊ∆«í∞¢ñbÜ˜&ñvñÊƒ÷ÑñÁWEFˆ∂VÁ2””“VÊFVfñÊVBíFV∆WFR&Vvó7G'îVÁG'íÊ÷ˆFVƒ÷ÑñÁWEFˆ∂VÁ3∞¢V«6R&Vvó7G'îVÁG'íÊ÷ˆFVƒ÷ÑñÁWEFˆ∂VÁ2“˜&ñvñÊƒ÷ÑñÁWEFˆ∂VÁ3∞¢–¢“ì∞†¢FW7BÇ'&Vvó7G'í˜WGWB◊Fˆ∂V‚FVfV«G2áñG&FR7F∆R&˜fñFW"6ˆÊfñw2ÊB∂VWW6W"˜fW'&ñFW2"¬Çí”‚∞¢6ˆÁ7B&Vvó7G'îVÁG'í“$ıdîDU%ı$Ttï5E%íÊfñÊBÜVÁG'í”‚VÁG'íÊñB””“'¶í"í∞¢6ˆÁ7B˜&ñvñÊƒFVfV«D÷Ñ˜WGWEFˆ∂VÁ2“&Vvó7G'îVÁG'íÊFVfV«D÷Ñ˜WGWEFˆ∂VÁ3∞¢6ˆÁ7B˜&ñvñÊƒ÷ˆFVƒ÷Ñ˜WGWEFˆ∂VÁ2“&Vvó7G'îVÁG'íÊ÷ˆFVƒ÷Ñ˜WGWEFˆ∂VÁ3∞¢G'í∞¢&Vvó7G'îVÁG'íÊFVfV«D÷Ñ˜WGWEFˆ∂VÁ2“3%Û∞¢&Vvó7G'îVÁG'íÊ÷ˆFVƒ÷Ñ˜WGWEFˆ∂VÁ2“∞¢&v∆“”R„"#¢#ÖÛ¿¢&v∆“”R„%≥’“#¢#ÖÛ¿¢”∞¢6ˆÁ7B6ˆÊfñs¢ˆ7Ñ6ˆÊfñr“∞¢˜'C¢¿¢FVfV«E&˜fñFW#¢'¶í"¿¢&˜fñFW'3¢∞¢¶ì¢∞¢FFW#¢&˜VÊí÷6ÜB"¿¢&6UW&√¢&áGG3¢ÚˆíÁ¢Êíˆíˆ6ˆFñÊr˜2˜cB"¿¢FVfV«D÷Ñ˜WGWEFˆ∂VÁ3¢eÛ¿¢÷ˆFVƒ÷Ñ˜WGWEFˆ∂VÁ3¢≤&v∆“”R„"#¢cEÛ“¿¢“¿¢“¿¢”∞†¢6ˆÁ7B&˜WFVB“&˜WFT÷ˆFV¬Ü6ˆÊfñr¬'¶íˆv∆“”R„""ì∞†¢WáV7Bá&˜WFVBÁ&˜fñFW"ÊFVfV«D÷Ñ˜WGWEFˆ∂VÁ2íÁFÙ&RÉeÛì∞¢WáV7Bá&˜WFVBÁ&˜fñFW"Ê÷ˆFVƒ÷Ñ˜WGWEFˆ∂VÁ2íÁFÙWV¬á∞¢&v∆“”R„"#¢cEÛ¿¢&v∆“”R„%≥’“#¢#ÖÛ¿¢“ì∞¢WáV7Bá&˜fñFW$6ˆÊfñu6VVBá&Vvó7G'îVÁG'ííÊ÷ˆFVƒ÷Ñ˜WGWEFˆ∂VÁ3ÚÂ≤&v∆“”R„"%“íÁFÙ&RÉ#ÖÛì∞¢WáV7BÜFW&ófT∂Wî∆ˆvñ‰÷ÇíÁ¶íÊ÷ˆFVƒ÷Ñ˜WGWEFˆ∂VÁ3ÚÂ≤&v∆“”R„"%“íÁFÙ&RÉ#ÖÛì∞¢“fñÊ∆«í∞¢ñbÜ˜&ñvñÊƒFVfV«D÷Ñ˜WGWEFˆ∂VÁ2””“VÊFVfñÊVBíFV∆WFR&Vvó7G'îVÁG'íÊFVfV«D÷Ñ˜WGWEFˆ∂VÁ3∞¢V«6R&Vvó7G'îVÁG'íÊFVfV«D÷Ñ˜WGWEFˆ∂VÁ2“˜&ñvñÊƒFVfV«D÷Ñ˜WGWEFˆ∂VÁ3∞¢ñbÜ˜&ñvñÊƒ÷ˆFVƒ÷Ñ˜WGWEFˆ∂VÁ2””“VÊFVfñÊVBíFV∆WFR&Vvó7G'îVÁG'íÊ÷ˆFVƒ÷Ñ˜WGWEFˆ∂VÁ3∞¢V«6R&Vvó7G'îVÁG'íÊ÷ˆFVƒ÷Ñ˜WGWEFˆ∂VÁ2“˜&ñvñÊƒ÷ˆFVƒ÷Ñ˜WGWEFˆ∂VÁ3∞¢–¢“ì∞†¢FW7BÇ'&˜fñFW$6ˆÊfñu6VVB&W6W'fW2FÜR&Vvó7G'íWFÇ∂ñÊB¬ñÊ6«VFñÊr∆ˆ6¬"¬Çí”‚∞¢6ˆÁ7B∆ˆ6¬“$ıdîDU%ı$Ttï5E%íÊfñÊBÜVÁG'í”‚VÁG'íÊWFÑ∂ñÊB””“&∆ˆ6¬"ì∞¢WáV7BÜ∆ˆ6¬íÁFÙ&TFVfñÊVBÇì∞¢WáV7Bá&˜fñFW$6ˆÊfñu6VVBÜ∆ˆ6¬íÊWFÑ÷ˆFRíÁFÙ&RÇ&∆ˆ6¬"ì∞¢6ˆÁ7B∂Wí“$ıdîDU%ı$Ttï5E%íÊfñÊBÜVÁG'í”‚VÁG'íÊñB””“&FVW6VV≤"ì∞¢WáV7BÜ∂WííÁFÙ&TFVfñÊVBÇì∞¢WáV7Bá&˜fñFW$6ˆÊfñu6VVBÜ∂WííÊWFÑ÷ˆFRíÁFÙ&RÇ&∂Wí"ì∞¢“ì∞†¢FW7BÇ$4‚&˜fñFW"FVfV«G2ÊB6ˆÁFWáBvñÊF˜w2÷F6ÇFÜRVFóFVB&Vvó7G'í&Vg&W6Ç"¬Çí”‚∞¢6ˆÁ7BFVW6VV≤“$ıdîDU%ı$Ttï5E%íÊfñÊBÜVÁG'í”‚VÁG'íÊñB””“&FVW6VV≤"ì∞¢WáV7BÜFVW6VV≤íÁFÙ÷F6Ñˆ&¶V7Bá∞¢FFW#¢&˜VÊí÷6ÜB"¿¢&6UW&√¢&áGG3¢ÚˆíÊFVW6VV≤Ê6ˆ“"¿¢FVfV«D÷ˆFV√¢&FVW6VV≤÷f∆6Ç"¿¢÷ˆFVƒ6ˆÁFWáEvñÊF˜w3¢∞¢&FVW6VV≤◊cB÷f∆6Ç#¢ÛCÖÛSsb¿¢“¿¢“ì∞†¢6ˆÁ7B÷ñÊñ÷Ñ÷ˆFV«2“∞¢$÷ñÊî÷Ç‘”2„‘f∆6Ç"¬$FVW6VV≤‘f∆6Ç"¬$÷ñÊî÷Ç‘”B"¿¢$÷ñÊî÷Ç‘”2"¿¢$÷ñÊî÷Ç‘”"„r"¬$÷ñÊî÷Ç‘”"„r÷Üñvá7VVB"¿¢$÷ñÊî÷Ç‘”"„R"¬$÷ñÊî÷Ç‘”"„R÷Üñvá7VVB"¿¢$÷ñÊî÷Ç‘”"„"¬$÷ñÊî÷Ç‘”"„÷Üñvá7VVB"¿¢$÷ñÊî÷Ç‘”""¿¢”∞¢6ˆÁ7B7∆óD÷ˆFV«2“÷ñÊñ÷Ñ÷ˆFV«2Á6∆ñ6RÉ2ì∞¢f˜"Ü6ˆÁ7B&˜fñFW$ñBˆb≤&÷ñÊñ÷Ç"¬&÷ñÊñ÷Ç÷6‚%“í∞¢6ˆÁ7BVÁG'í“$ıdîDU%ı$Ttï5E%íÊfñÊBá&˜fñFW"”‚&˜fñFW"ÊñB””“&˜fñFW$ñBì∞¢WáV7BÜVÁG'ìÚÊFFW"íÁFÙ&RÇ&˜VÊí÷6ÜB"ì∞¢WáV7BÜVÁG'ìÚÊ&6UW&¬íÁFÙ&Rá&˜fñFW$ñB””“&÷ñÊñ÷Ç"Ú&áGG3¢ÚˆíÊ÷ñÊñ÷ÇÊñÚ˜c"¢&áGG3¢ÚˆíÊ÷ñÊñ÷ÜíÊ6ˆ“˜c"ì∞¢WáV7BÜVÁG'ìÚÊFVfV«D÷ˆFV¬íÁFÙ&RÇ$÷ñÊî÷Ç‘”2„‘f∆6Ç"ì∞¢WáV7BÜVÁG'ìÚÊ÷ˆFV«2íÁFÙWV¬Ü÷ñÊñ÷Ñ÷ˆFV«2ì∞¢WáV7BÜVÁG'ìÚÊ÷ˆFVƒ6ˆÁFWáEvñÊF˜w3ÚÂ≤$÷ñÊî÷Ç‘”2%“íÁFÙ&RÉÛÛì∞¢WáV7BÜVÁG'ìÚÊ÷ˆFVƒ6ˆÁFWáEvñÊF˜w3ÚÂ≤$÷ñÊî÷Ç‘”2„‘f∆6Ç%“íÁFÙ&RÉÛÛì∞¢WáV7BÜVÁG'ìÚÊ÷ˆFV≈&V6ˆÊñÊtVff˜'G3ÚÂ≤$÷ñÊî÷Ç‘”2%“íÁFÙWV¬Ö≤&∆˜r"¬&÷VFóV“"¬&ÜñvÇ"¬'ÜÜñvÇ"¬&÷Ç%“ì∞¢WáV7BÜVÁG'ìÚÊ÷ˆFV≈&V6ˆÊñÊtVff˜'G3ÚÂ≤$÷ñÊî÷Ç‘”2„‘f∆6Ç%“íÁFÙWV¬Ö≤&∆˜r"¬&÷VFóV“"¬&ÜñvÇ"¬'ÜÜñvÇ"¬&÷Ç%“ì∞¢WáV7BÜVÁG'ìÚÊ÷ˆFVƒFVfV«E&V6ˆÊñÊtVff˜'G3ÚÂ≤$÷ñÊî÷Ç‘”2%“íÁFÙ&RÇ&÷VFóV“"ì∞¢WáV7BÜVÁG'ìÚÊ÷ˆFVƒFVfV«E&V6ˆÊñÊtVff˜'G3ÚÂ≤$÷ñÊî÷Ç‘”2„‘f∆6Ç%“íÁFÙ&RÇ&÷Ç"ì∞¢WáV7BÜVÁG'ìÚÊ÷ˆFV≈&V6ˆÊñÊtVff˜'D÷ÚÂ≤$÷ñÊî÷Ç‘”2%“íÁFÙ÷F6Ñˆ&¶V7Bá≤∆˜s¢&Fó6&∆VB"¬÷VFóV”¢&FFófR"¬ÜñvÉ¢&FFófR"“ì∞¢WáV7BÜVÁG'ìÚÊ÷ˆFV≈&V6ˆÊñÊtVff˜'D÷ÚÂ≤$÷ñÊî÷Ç‘”2„‘f∆6Ç%“íÁFÙ&UVÊFVfñÊVBÇì∞¢WáV7BÜVÁG'ìÚÁ&W6W'fU&V6ˆÊñÊt6ˆÁFVÁD÷ˆFV«2íÁFÙWV¬Ü÷ñÊñ÷Ñ÷ˆFV«2ì∞¢WáV7BÜVÁG'ìÚÁ&V6ˆÊñÊu7∆óD÷ˆFV«2íÁFÙWV¬á7∆óD÷ˆFV«2ì∞¢WáV7BÜVÁG'ìÚÁ&V6ˆÊñÊtFWFñ«4÷ˆFV«2íÁFÙWV¬á7∆óD÷ˆFV«2ì∞¢WáV7BÜVÁG'ìÚÁFÜñÊ∂ñÊuFˆvv∆T÷ˆFV«2íÁFÙWV¬Ö≤$÷ñÊî÷Ç‘”2%“ì∞¢f˜"Ü6ˆÁ7B÷ˆFVƒñBˆb÷ñÊñ÷Ñ÷ˆFV«2Á6∆ñ6RÉBíí∞¢WáV7BÜVÁG'ìÚÊ÷ˆFVƒ6ˆÁFWáEvñÊF˜w3ÚÂ∂÷ˆFVƒñE“íÁFÙ&RÉ#EÛÉì∞¢–¢–¢“ì∞†¢FW7BÇ$∆ñ&&Fˆ∂V‚∆‚Wá˜6W2FÜRˆffñ6ñ¬&Vñ¶ñÊr÷ˆFV¬6ˆÁG&7B6W&FV«íg&ˆ“6ˆFñÊr∆‚"¬Çí”‚∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%2Ê∆ñ&&íÁFÙ÷F6Ñˆ&¶V7Bá∞¢∆&V√¢$∆ñ&&6ˆFñÊr∆‚"¿¢&6UW&√¢&áGG3¢Úˆ6ˆFñÊr÷ñÁF¬ÊF6á66˜RÊ∆óóVÊ72Ê6ˆ“˜c"¿¢“ì∞¢WáV7BÖ$ıdîDU%ı$Ttï5E%íÊfñÊBÜVÁG'í”‚VÁG'íÊñB””“&∆ñ&&"ìÚÊ&6UW&ƒ6Üˆñ6W2íÁFÙWV¬Ö∞¢≤ñC¢&ñÁF¬"¬∆&V√¢$ñÁFW&ÊFñˆÊ¬"¬&6UW&√¢&áGG3¢Úˆ6ˆFñÊr÷ñÁF¬ÊF6á66˜RÊ∆óóVÊ72Ê6ˆ“˜c"“¿¢≤ñC¢&6ÜñÊ"¬∆&V√¢$6ÜñÊ"¬&6UW&√¢&áGG3¢Úˆ6ˆFñÊrÊF6á66˜RÊ∆óóVÊ72Ê6ˆ“˜c"“¿¢≤ñC¢&7W7Fˆ“"¬∆&V√¢$7W7Fˆ“"“¿¢“ì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%5≤&∆ñ&&◊Fˆ∂V‚◊∆‚%“íÁFÙ÷F6Ñˆ&¶V7Bá∞¢∆&V√¢$∆ñ&&Fˆ∂V‚∆‚Ñ&Vñ¶ñÊrí"¿¢FFW#¢&˜VÊí÷6ÜB"¿¢&6UW&√¢&áGG3¢Ú˜Fˆ∂V‚◊∆‚Ê6‚÷&Vñ¶ñÊrÊ÷2Ê∆óóVÊ72Ê6ˆ“ˆ6ˆ◊Fñ&∆R÷÷ˆFR˜c"¿¢FVfV«D÷ˆFV√¢'vV„2„Ç÷÷Ç"¿¢∆ófT÷ˆFV«3¢f«6R¿¢÷ˆFV«3¢∞¢'vV„B÷÷Ç"¬'vV„2„Ç÷÷Ç"¬'vV„2„Ç÷f∆6Ç"¬'vV„2„r÷÷Ç"¬'vV„2„r◊«W2"¬'vV„2„b÷f∆6Ç"¿¢&FVW6VV≤◊cB◊&Ú"¬&FVW6VV≤◊cB◊&Ú”É2"¬&FVW6VV≤◊cB÷f∆6Ç”s3"¬&FVW6VV≤◊cB„÷f∆6Ç"¬&FVW6VV≤◊cB„÷f∆6Ç”r"¬&v∆“”R„""¬&v∆“”R„2"¿¢“¿¢÷ˆFVƒñÁWD÷ˆF∆óFñW3¢∞¢'vV„2„Ç÷÷Ç#¢≤'FWáB"¬&ñ÷vR%“¿¢'vV„2„r÷÷Ç#¢≤'FWáB%“¿¢“¿¢÷ˆFV≈&V6ˆÊñÊtVff˜'G3¢∞¢'vV„2„Ç÷÷Ç#¢≤&∆˜r"¬&÷VFóV“"¬'ÜÜñvÇ%“¿¢'vV„2„Ç÷f∆6Ç#¢≤&∆˜r"¬&÷VFóV“"¬'ÜÜñvÇ%“¿¢“¿¢÷ˆFVƒFVfV«E&V6ˆÊñÊtVff˜'G3¢≤'vV„2„Ç÷÷Ç#¢'ÜÜñvÇ"¬'vV„2„Ç÷f∆6Ç#¢'ÜÜñvÇ"“¿¢÷ˆFVƒ6ˆÁFWáEvñÊF˜w3¢∞¢'vV„2„Ç÷÷Ç#¢ÛÛ¿¢'vV„2„r÷÷Ç#¢ÛÛ¿¢“¿¢÷ˆFVƒ÷Ñ˜WGWEFˆ∂VÁ3¢∞¢'vV„2„Ç÷÷Ç#¢3Ûs"¿¢&FVW6VV≤◊cB◊&Ú#¢3ì5Û#b¿¢“¿¢Êıfó6ñˆ‰÷ˆFV«3¢WáV7BÊ'&î6ˆÁFñÊñÊrÖ≤'vV„2„r÷÷Ç"¬&FVW6VV≤◊cB◊&Ú"¬&v∆“”R„"%“í¿¢ÚÚ&Vñ¶ñÊr&WFñÁ2W'6ˆÊ¬7W&Fñˆ„≤É2ó2Ê˜r∆ó7FVBˆ‚W'6ˆÊ¬FˆÚ‡¢ÚÚFÜR7Fñ∆¬◊ÜÁFˆ“v∆“”R„2÷f∆6Ç7Fó2˜WBˆbFÜó2&W6WB‡¢ÚÚv∆“”R„2óG6V∆b¶ˆñÊVBFÜR∆‚ˆ‚#cìrÊBó2W'6ˆÊ¬÷VÁFóF∆VBá&ˆ&VB#cìÇí‡†¢&W6W'fU&V6ˆÊñÊt6ˆÁFVÁD÷ˆFV«3¢WáV7BÊ'&î6ˆÁFñÊñÊrÖ≤'vV„2„Ç÷÷Ç"¬'vV„2„r÷÷Ç"¬'vV„2„r◊«W2%“í¿¢“ì∞¢WáV7BÖ$ıdîDU%ı$Ttï5E%íÊfñÊBÜVÁG'í”‚VÁG'íÊñB””“&∆ñ&&◊Fˆ∂V‚◊∆‚"ìÚÊFó&V7E&V6ˆÊñÊtVff˜'D÷ˆFV«2ê¢ÁFÙWV¬Ö≤'vV„2„Ç÷÷Ç"¬'vV„2„Ç÷f∆6Ç"¬'vV„B÷÷Ç%“ì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%5≤&∆ñ&&◊Fˆ∂V‚◊∆‚%“ÁFÜñÊ∂ñÊt'VFvWD÷ˆFV«2ê¢ÊÊ˜BÁFÙ6ˆÁFñ‚Ç'vV„2„Ç÷÷Ç"ì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%5≤&∆ñ&&◊Fˆ∂V‚◊∆‚%“ÁFÜñÊ∂ñÊt'VFvWD÷ˆFV«2ê¢ÊÊ˜BÁFÙ6ˆÁFñ‚Ç'vV„2„Ç÷f∆6Ç"ì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%5≤&∆ñ&&◊Fˆ∂V‚◊∆‚%“ÁFÜñÊ∂ñÊt'VFvWD÷ˆFV«2ê¢ÁFÙ6ˆÁFñ‚Ç'vV„2„r÷÷Ç"ì∞¢“ì∞†¢FW7BÇ&vw&VvF˜"FVfV«G2ÊBÊWW&«vGB6VVG2÷F6ÇFÜRVFóFVB∆ófR6F∆ˆw2"¬Çí”‚∞¢6ˆÁ7B6W&V'&2“$ıdîDU%ı$Ttï5E%íÊfñÊBÜVÁG'í”‚VÁG'íÊñB””“&6W&V'&2"ì∞¢WáV7BÜ6W&V'&3ÚÊFVfV«D÷ˆFV¬íÁFÙ&RÇ&wB÷˜72”#""ì∞†¢6ˆÁ7BÊWW&«vGB“$ıdîDU%ı$Ttï5E%íÊfñÊBÜVÁG'í”‚VÁG'íÊñB””“&ÊWW&«vGB"ì∞¢WáV7BÜÊWW&«vGCÚÊ÷ˆFV«2íÁFÙWV¬Ö∞¢&v∆“”R„2"¬&v∆“”R„2÷f∆WÇ"¬&v∆“”R„2÷f∆6Ç"¬&v∆“”R„2÷f∆6Ç÷f∆WÇ"¿¢&FVW6VV≤◊cB„÷f∆6Ç"¬&FVW6VV≤◊cB„÷f∆6Ç÷f∆WÇ"¬&FVW6VV≤◊cB„÷f∆6Ç◊7VVB"¬&Ár÷f∆6Ç"¬&Ár÷f∆6Ç÷f∆WÇ"¿¢&∂ñ÷í÷≥2„◊&Ú"¬&∂ñ÷í÷≥2„◊&Ú÷f∆WÇ"¬&Ár÷∆&vR"¬&Ár÷∆&vR÷f∆WÇ"¬&÷ñ÷Ú◊c"„b◊&Ú"¬&÷ñ÷Ú◊c"„b◊&Ú÷f∆WÇ"¿¢'vV‚”2„Ç”#v""¬'vV‚”2„Ç”#v"÷f∆WÇ"¬&Ár◊6÷∆¬"¬&Ár◊6÷∆¬÷f∆WÇ"¿¢'vV„2„b”3V""¬'vV„2„b”3V"÷f∆WÇ"¬'vV„2„b”3V"÷f7B"¬&vV÷÷”B”3""¿¢“ì∞¢WáV7BÜÊWW&«vGCÚÊ÷ˆFV≈&V6ˆÊñÊtVff˜'G3ÚÂ≤&Ár÷f∆6Ç%“íÁFÙWV¬Ö≤&ÊˆÊR"¬&∆˜r"¬&ÜñvÇ"¬'ÜÜñvÇ"¬&÷Ç%“ì∞¢WáV7BÜÊWW&«vGCÚÊ÷ˆFVƒFVfV«E&V6ˆÊñÊtVff˜'G3ÚÂ≤&Ár÷f∆6Ç%“íÁFÙ&RÇ&ÜñvÇ"ì∞¢WáV7BÜÊWW&«vGCÚÊ÷ˆFVƒ6ˆÁFWáEvñÊF˜w3ÚÂ≤&FVW6VV≤◊cB„÷f∆6Ç%“íÁFÙ&RÉÛCÖÛScì∞¢WáV7BÜÊWW&«vGCÚÊ÷ˆFVƒ÷Ñ˜WGWEFˆ∂VÁ3ÚÂ≤&FVW6VV≤◊cB„÷f∆6Ç%“íÁFÙ&RÉ3ì5Û#bì∞¢WáV7BÜÊWW&«vGCÚÊ÷ˆFVƒñÁWD÷ˆF∆óFñW3ÚÂ≤&v∆“”R„2%“íÁFÙWV¬Ö≤'FWáB%“ì∞¢WáV7BÜÊWW&«vGCÚÊ÷ˆFVƒñÁWD÷ˆF∆óFñW3ÚÂ≤&v∆“”R„2÷f∆6Ç%“íÁFÙWV¬Ö≤'FWáB"¬&ñ÷vR%“ì∞¢WáV7BÜÊWW&«vGCÚÊÊı&V6ˆÊñÊt÷ˆFV«2íÁFÙWV¬Ö≤'vV„2„b”3V"÷f7B%“ì∞¢WáV7BÜÊWW&«vGCÚÁ&W6W'fU&V6ˆÊñÊt6ˆÁFVÁD÷ˆFV«2íÁFÙ6ˆÁFñ‚Ç&v∆“”R„"◊6Ü˜'B"ì∞¢“ì∞†¢FW7BÇ&fó'7B◊'GíFVW6VV≤f∆6ÇGfW'Fó6W2ÊFófRñ÷vW2vóFÜ˜WBvñFVÊñÊrvFWví∆ñ6W2Ç3CC3bí"¬Çí”‚∞¢6ˆÁ7B&˜fñFW"“&˜fñFW$6ˆÊfñu6VVBÖ$ıdîDU%ı$Ttï5E%íÊfñÊBÜVÁG'í”‚VÁG'íÊñB””“&FVW6VV≤"íì∞¢WáV7BÑ¥UïÙƒÙtîÂı$ıdîDU%2ÊFVW6VV≤Ê÷ˆFVƒñÁWD÷ˆF∆óFñW3ÚÂ≤&FVW6VV≤÷f∆6Ç%“íÁFÙWV¬Ö≤'FWáB"¬&ñ÷vR%“ì∞¢WáV7Bá&˜fñFW"Ê÷ˆFVƒñÁWD÷ˆF∆óFñW3ÚÂ≤&FVW6VV≤÷f∆6Ç%“íÁFÙWV¬Ö≤'FWáB"¬&ñ÷vR%“ì∞¢WáV7BÜó4÷ˆFV≈fó6ñˆÂ6ñFV6$6ˆÁ7V÷W"á&˜fñFW"¬&FVW6VV≤÷f∆6Ç"ííÁFÙ&RÜf«6Rì∞¢WáV7BÜó4÷ˆFV≈fó6ñˆÂ6ñFV6$6ˆÁ7V÷W"á&˜fñFW"¬&FVW6VV≤◊cB÷f∆6Ç◊fó6ñˆ‚÷Wá"ííÁFÙ&RÜf«6Rì∞¢f˜"Ü6ˆÁ7B÷ˆFV¬ˆb≤&FVW6VV≤÷6ÜB"¬&FVW6VV≤◊&V6ˆÊW""¬&FVW6VV≤◊cB÷f∆6Ç%“í∞¢WáV7BÜó4÷ˆFV≈fó6ñˆÂ6ñFV6$6ˆÁ7V÷W"á&˜fñFW"¬÷ˆFV¬ííÁFÙ&RáG'VRì∞¢–¢ÚÚˆÊ«íFÜRvÚFñW"v2&ˆ&VBÉ##b”í”ííÊBˆÊ«íf˜"FVW6VV≤◊cB„÷f∆6Ç‚FÜR6ñ&∆ñÊp¢ÚÚñBˆ‚FÜR6÷RFñW"7Fñ∆¬&V¶V7G2ñ÷vU˜W&¬¬ÊBFÜR¶V‚FñW'26˜V∆BÊ˜B&R÷V7W&VB@¢ÚÚ∆¬ÑÖEEC"í¬6Ú‚VÁfW&ñfñVBFñW"∂VW2óG2WÜó7FñÊr6∆76ñfñ6Fñˆ‚‡¢6ˆÁ7BvÙvFWví“&˜fñFW$6ˆÊfñu6VVBÖ$ıdîDU%ı$Ttï5E%íÊfñÊBÜVÁG'í”‚VÁG'íÊñB””“&˜VÊ6ˆFR÷vÚ"íì∞¢WáV7BÜó4÷ˆFV≈fó6ñˆÂ6ñFV6$6ˆÁ7V÷W"ÜvÙvFWví¬&FVW6VV≤◊cB„÷f∆6Ç"ííÁFÙ&RÜf«6Rì∞¢WáV7BÜó4÷ˆFV≈fó6ñˆÂ6ñFV6$6ˆÁ7V÷W"ÜvÙvFWví¬&FVW6VV≤◊cB÷f∆6Ç"ííÁFÙ&RáG'VRì∞¢6ˆÁ7B¶V‰vFWví“&˜fñFW$6ˆÊfñu6VVBÖ$ıdîDU%ı$Ttï5E%íÊfñÊBÜVÁG'í”‚VÁG'íÊñB””“&˜VÊ6ˆFR◊¶V‚"íì∞¢WáV7BÜó4÷ˆFV≈fó6ñˆÂ6ñFV6$6ˆÁ7V÷W"á¶V‰vFWví¬&FVW6VV≤◊cB„÷f∆6Ç"ííÁFÙ&RáG'VRì∞¢WáV7BÜó4÷ˆFV≈fó6ñˆÂ6ñFV6$6ˆÁ7V÷W"á¶V‰vFWví¬&FVW6VV≤◊cB÷f∆6Ç"ííÁFÙ&RáG'VRì∞¢ÚÚ6fVB&˜fñFW'2vóFÜ˜WBWá∆ñ6óB÷ˆF∆óGí˜fW'&ñFW2ñÊÜW&óBFÜRfóÇGW&ñÊr&˜WFñÊr‡¢6ˆÁ7B6ˆÊfñs¢ˆ7Ñ6ˆÊfñr“∞¢˜'C¢¬FVfV«E&˜fñFW#¢&FVW6VV≤"¿¢&˜fñFW'3¢≤FVW6VV≥¢≤FFW#¢&˜VÊí÷6ÜB"¬&6UW&√¢&áGG3¢ÚˆíÊFVW6VV≤Ê6ˆ“"¬WFÑ÷ˆFS¢&∂Wí"““¿¢”∞¢6ˆÁ7B&˜WFR“&˜WFT÷ˆFV¬Ü6ˆÊfñr¬&FVW6VV≤ˆFVW6VV≤÷f∆6Ç"ì∞¢WáV7BÜó4÷ˆFV≈fó6ñˆÂ6ñFV6$6ˆÁ7V÷W"á&˜WFRÁ&˜fñFW"¬&˜WFRÊ÷ˆFVƒñBííÁFÙ&RÜf«6Rì∞¢6ˆÁ7B÷ˆFV¬“«ï&˜fñFW$6ˆÊfñtÜñÁG2Ç&FVW6VV≤"¬&˜WFRÁ&˜fñFW"¬≤&˜fñFW#¢&FVW6VV≤"¬ñC¢&˜WFRÊ÷ˆFVƒñB“ì∞¢WáV7BÜ÷ˆFV¬ÊñÁWD÷ˆF∆óFñW2íÁFÙWV¬Ö≤'FWáB"¬&ñ÷vR%“ì∞¢6ˆÁ7B6F∆ˆr“'Vñ∆D6F∆ˆtVÁG&ñW2ÜÊFófUFV◊∆FRÇí¬µ“¬∂÷ˆFV≈“ì∞¢WáV7BÜ6F∆ˆrÊfñÊBÜVÁG'í”‚VÁG'íÁ6«Vr””“&FVW6VV≤ˆFVW6VV≤÷f∆6Ç"ìÚÊñÁWEˆ÷ˆF∆óFñW2íÁFÙWV¬Ö≤'FWáB"¬&ñ÷vR%“ì∞†¢ÚÚWÜó7FñÊr6fVB&˜fñFW'2FÜB&Wfñ˜W6«íW'6ó7FVBFÜRˆ∆B6VVB6ˆÁFñÁVRW6ñÊrFÜR6ñFV6 ¢ÚÚVÁFñ¬FVW6VV≤÷f∆6Çó2&V÷˜fVBg&ˆ“FÜVó"6fVBÊıfó6ñˆ‰÷ˆFV«2∆ó7B‡¢6ˆÁ7B∆Vv7î6ˆÊfñs¢ˆ7Ñ6ˆÊfñr“∞¢˜'C¢¬FVfV«E&˜fñFW#¢&FVW6VV≤"¿¢&˜fñFW'3¢∞¢FVW6VV≥¢∞¢FFW#¢&˜VÊí÷6ÜB"¬&6UW&√¢&áGG3¢ÚˆíÊFVW6VV≤Ê6ˆ“"¬WFÑ÷ˆFS¢&∂Wí"¿¢Êıfó6ñˆ‰÷ˆFV«3¢≤&FVW6VV≤÷6ÜB"¬&FVW6VV≤◊&V6ˆÊW""¬&FVW6VV≤÷f∆6Ç"¬&FVW6VV≤◊cB÷f∆6Ç%“¿¢“¿¢“¿¢”∞¢6ˆÁ7B∆Vv7ï&˜WFR“&˜WFT÷ˆFV¬Ü∆Vv7î6ˆÊfñr¬&FVW6VV≤ˆFVW6VV≤÷f∆6Ç"ì∞¢WáV7BÜó4÷ˆFV≈fó6ñˆÂ6ñFV6$6ˆÁ7V÷W"Ü∆Vv7ï&˜WFRÁ&˜fñFW"¬∆Vv7ï&˜WFRÊ÷ˆFVƒñBííÁFÙ&RáG'VRì∞¢ÚÚˆÊ6RFVW6VV≤÷f∆6Çó2&V÷˜fVBg&ˆ“6fVB6ˆÊfñr¬ÊFófRfó6ñˆ‚ó2VÊ∆ˆ6∂VB‡¢∆Vv7î6ˆÊfñrÁ&˜fñFW'2ÊFVW6VV≤ÊÊıfó6ñˆ‰÷ˆFV«2“≤&FVW6VV≤÷6ÜB"¬&FVW6VV≤◊&V6ˆÊW""¬&FVW6VV≤◊cB÷f∆6Ç%”∞¢6ˆÁ7BWw&FVE&˜WFR“&˜WFT÷ˆFV¬Ü∆Vv7î6ˆÊfñr¬&FVW6VV≤ˆFVW6VV≤÷f∆6Ç"ì∞¢WáV7BÜó4÷ˆFV≈fó6ñˆÂ6ñFV6$6ˆÁ7V÷W"áWw&FVE&˜WFRÁ&˜fñFW"¬Ww&FVE&˜WFRÊ÷ˆFVƒñBííÁFÙ&RÜf«6Rì∞¢“ì∞†¢FW7BÇ%¢‰íÊB∂ñ÷í6ˆÁFWáB∆ñ6W2&˜WFRvóFÇ'&6∂WB◊7VffóÇ7G&óñÊr"¬Çí”‚∞¢6ˆÁ7B¶í“$ıdîDU%ı$Ttï5E%íÊfñÊBÜVÁG'í”‚VÁG'íÊñB””“'¶í"ì∞¢6ˆÁ7B˜FVDñÂ&˜fñFW'2“$ıdîDU%ı$Ttï5E%ê¢Êfñ«FW"ÜVÁG'í”‚VÁG'íÊ÷ˆFV≈7VffóÑ'&6∂WE7G&óê¢Ê÷ÜVÁG'í”‚VÁG'íÊñBì∞¢ÚÚFÜRR„2f÷ñ«í6'&ñW2FÜRÁV÷&W"óG2˜v‚6F∆ˆr&W˜'G2¬ÛCÖÛSsb¬vÜñ6Çó2vÜBFÜP¢ÚÚFˆ÷W7Fñ2&W7ˆÁ6W2&˜r«&VGíW6VB‚R„"∂VW2FÜR&˜VÊBfñwW&RóBv26VVFVBvóFÇ‡¢WáV7Bá¶ìÚÊ÷ˆFVƒ6ˆÁFWáEvñÊF˜w2íÁFÙWV¬á≤&v∆“”R„B#¢ÛCÖÛSsb¬&v∆“”R„E≥’“#¢ÛCÖÛSsb¬&v∆“”R„2#¢ÛCÖÛSsb¬&v∆“”R„5≥’“#¢ÛCÖÛSsb¬&v∆“”R„2÷f∆6Ç#¢ÛCÖÛSsb¬&v∆“”R„"#¢ÛÛ¬&v∆“”R„%≥’“#¢ÛÛ“ì∞¢ÚÚ%Tr’#S¢v∆“”R„2÷f∆6Çó2ÊFófRdƒ“ÜFˆ72Á¢ÊíˆwVñFW2˜f∆“ˆv∆“”R„2÷f∆6Çí¬6Úó@¢ÚÚ◊W7BÊWfW"6óBñ‚Êıfó6ñˆ‰÷ˆFV«2“FÜB∆ó7B&˜WFW2÷ˆFV¬w2ñ÷vW2Fá&˜VvÇFÜP¢ÚÚ&˜áíw2fó6ñˆ‚6ñFV6"¬vÜñ6ÇÜÊG2FÜR÷ˆFV¬FWáBFW67&óFñˆ‚ˆbñ7GW&Ró@¢ÚÚ6‚&VBóG6V∆b‚FÜR6VVFñÊr726∆76ñfñVBóBg&ˆ“FÜRf÷ñ«íÊ÷S≤FÜP¢ÚÚ6˜'&V7Fñˆ‚72fóÜVBFÜR∆ñ&&VÁG&ñW2ÊB÷ó76VBVñváB˜FÜW"&˜fñFW'2‡¢Ú¢ÚÚ76W'FVB7&˜72FÜRtÑÙƒR&Vvó7G'í&FÜW"FÜ‚W"&˜fñFW"¬&V6W6RFÜRFVfV7@¢ÚÚv2Ê˜BˆÊRVÁG'í&VñÊrw&ˆÊr“óBv26WBˆbVÁG&ñW2G&ñgFñÊr'B¬ÊBˆÊ«ê¢ÚÚv∆ˆ&¬76W'Fñˆ‚6F6ÜW2FÜRÊWáB&˜fñFW"FÚ6VVBóB‡¢f˜"Ü6ˆÁ7BVÁG'íˆb$ıdîDU%ı$Ttï5E%íí∞¢6ˆÁ7Bf∆6ÑñG2“ÜVÁG'íÊ÷ˆFV«2ÛÚµ“íÊfñ«FW"ÜñB”‚7G&ñÊrÜñBíÊñÊ6«VFW2Ç&v∆“”R„2÷f∆6Ç"íì∞¢f˜"Ü6ˆÁ7BñBˆbf∆6ÑñG2í∞¢WáV7BÜVÁG'íÊÊıfó6ñˆ‰÷ˆFV«2ÛÚµ“íÊÊ˜BÁFÙ6ˆÁFñ‚ÜñBì∞¢ÚÚ‚Wá∆ñ6óB÷ˆF∆óGíFV6∆&Fñˆ‚◊W7BñÊ6«VFRñ÷vR‚'6VÁBó2∆∆˜vVC¢‡¢ÚÚVÊ6∆76ñfñVB÷ˆFV¬f∆«2Fá&˜VvÇFÚÊFófR77Fá&˜VvÇ¬vÜñ6Çó26˜'&V7BÜW&R‡¢6ˆÁ7BFV6∆&VB“VÁG'íÊ÷ˆFVƒñÁWD÷ˆF∆óFñW3ÚÂ∂ñE”∞¢ñbÜFV6∆&VBíWáV7BÜFV6∆&VBíÁFÙ6ˆÁFñ‚Ç&ñ÷vR"ì∞¢–¢–¢ÚÚFÜR6ñ&∆ñÊróBó2÷˜7BˆgFV‚6ˆÊgW6VBvóFÇ7Fó2FWáB÷ˆÊ«í¬6ÚFÜR76W'Fñˆ‚&˜fP¢ÚÚ6ÊÊ˜B72'í÷∂ñÊrWfW'ítƒ“&˜rdƒ“‡¢WáV7Bá¶ìÚÊÊıfó6ñˆ‰÷ˆFV«2ÛÚµ“íÁFÙ6ˆÁFñ‚Ç&v∆“”R„2"ì∞¢ÚÚFÜRv∆ˆ&¬∆ˆ˜&˜fR66WG2‚%4TÂBFV6∆&Fñˆ‚¬vÜñ6Çó2WÜ7F«íÜ˜rFÜR6Ü@¢ÚÚ&˜w26ÜóVC¢f∆6Çv2∂WB˜WBˆbFÜR6ñFV6"'WBÊWfW"Fˆ∆BFÜR6F∆ˆróB6˜V∆@¢ÚÚ&VB‚ñ÷vR¬6Ú6ˆÊfñwW&VDñÁWD÷ˆF∆óFñW6&WGW&ÊVBVÊFVfñÊVBÊBWfW'í6∆ñVÁ@¢ÚÚWá˜'B∆ó7FVBÊFófRdƒ“2FWáB÷ˆÊ«í‚ñ‚FÜR˜6óFófRFV6∆&Fñˆ‚6ÚFÜRGv¢ÚÚ6ÜB&˜w26ÊÊ˜BG&ñgB&6≤FÚFW67&ñ&ñÊrf∆6ÇˆÊ«í'ívÜBóBó2Ê˜B‡¢f˜"Ü6ˆÁ7BñBˆb≤'¶í"¬'¶ÜóR÷&ñv÷ˆFV¬÷6ˆFñÊr%“26ˆÁ7Bí∞¢6ˆÁ7B&˜r“$ıdîDU%ı$Ttï5E%íÊfñÊBÜVÁG'í”‚VÁG'íÊñB””“ñBì∞¢WáV7Bá&˜sÚÊ÷ˆFVƒñÁWD÷ˆF∆óFñW3ÚÂ≤&v∆“”R„2÷f∆6Ç%“íÁFÙWV¬Ö≤'FWáB"¬&ñ÷vR%“ì∞¢WáV7Bá&˜sÚÊ÷ˆFVƒñÁWD÷ˆF∆óFñW3ÚÂ≤&v∆“”R„2%“íÁFÙWV¬Ö≤'FWáB%“ì∞¢ÚÚFÜR'&6∂WFVB∆ñ6W2&R∆ˆˆ∂VBW'íFÜVó"WÜ7B6F∆ˆrñB¬Ê˜B7G&óVBˆÊR¿¢ÚÚ6ÚFÜWíÊVVBFÜVó"˜v‚FWáB÷ˆÊ«íVÁG&ñW2‡¢WáV7Bá&˜sÚÊ÷ˆFVƒñÁWD÷ˆF∆óFñW3ÚÂ≤&v∆“”R„5≥’“%“íÁFÙWV¬Ö≤'FWáB%“ì∞¢WáV7Bá&˜sÚÊ÷ˆFVƒñÁWD÷ˆF∆óFñW3ÚÂ≤&v∆“”R„%≥’“%“íÁFÙWV¬Ö≤'FWáB%“ì∞¢WáV7Bá&˜sÚÊÊıfó6ñˆ‰÷ˆFV«2ÛÚµ“íÊÊ˜BÁFÙ6ˆÁFñ‚Ç&v∆“”R„2÷f∆6Ç"ì∞¢–¢ÚÚv∆“”R„2÷f∆6Ü&V∆ˆÊw2ñ‚∆¬Fá&VR÷2‚óBv26VVFVBñÁFÚFÜR÷ˆFV¬∆ó7@¢ÚÚÊBFÜR6ˆÁFWáB÷∆ˆÊR¬6ÚóBGfW'Fó6VB“vñÊF˜rvóFÇÊÚVff˜'B∆FFW"¿¢ÚÚÊÚFVfV«BVff˜'BÊBÊÚ˜WGWB6“ÊBFÜó276W'Fñˆ‚ñÊÊVBFÜBvñ‡¢ÚÚ∆6R&FÜW"FÜ‚6F6ÜñÊróB¬&V6W6RóBv2w&óGFV‚g&ˆ“FÜRñÊ6ˆ◊∆WFP¢ÚÚ7FFRñÁ7FVBˆbg&ˆ“FÜRf÷ñ«íFVfñÊóFñˆ‚‡¢WáV7Bá¶ìÚÊ÷ˆFVƒFVfV«E&V6ˆÊñÊtVff˜'G2íÁFÙWV¬á≤&v∆“”R„B#¢&÷Ç"¬&v∆“”R„E≥’“#¢&÷Ç"¬&v∆“”R„2#¢&÷Ç"¬&v∆“”R„5≥’“#¢&÷Ç"¬&v∆“”R„2÷f∆6Ç#¢&÷Ç"“ì∞¢WáV7Bá¶ìÚÊ÷ˆFVƒ÷Ñ˜WGWEFˆ∂VÁ2íÁFÙWV¬á≤&v∆“”R„B#¢3Ûs"¬&v∆“”R„E≥’“#¢3Ûs"¬&v∆“”R„2#¢3Ûs"¬&v∆“”R„5≥’“#¢3Ûs"¬&v∆“”R„2÷f∆6Ç#¢3Ûs"“ì∞¢ÚÚWfW'íR„2&˜r6'&ñW2FÜR6÷RFá&VR◊FñW"∆FFW"‚76W'FVBW"÷V÷&W"&FÜW ¢ÚÚFÜ‚2ˆÊRˆ&¶V7B∆óFW&¬6ÚFFñÊr÷V÷&W"6ÊÊ˜BVñWF«í6∂óóB‡¢f˜"Ü6ˆÁ7BñBˆb≤&v∆“”R„2"¬&v∆“”R„5≥’“"¬&v∆“”R„2÷f∆6Ç%“í∞¢WáV7Bá¶ìÚÊ÷ˆFV≈&V6ˆÊñÊtVff˜'G3ÚÂ∂ñE“íÁFÙWV¬Ö≤&∆˜r"¬&ÜñvÇ"¬&÷Ç%“ì∞¢WáV7Bá¶ìÚÊ÷ˆFVƒFVfV«E&V6ˆÊñÊtVff˜'G3ÚÂ∂ñE“íÁFÙ&RÇ&÷Ç"ì∞¢WáV7Bá¶ìÚÊ÷ˆFVƒ÷Ñ˜WGWEFˆ∂VÁ3ÚÂ∂ñE“íÁFÙ&RÉ3Ûs"ì∞¢–¢WáV7Bá&˜fñFW$6ˆÊfñu6VVBá¶ííÊ÷ˆFV≈7VffóÑ'&6∂WE7G&óíÁFÙ&RáG'VRì∞¢ÚÚ&W7ˆÁ6W2ó2FÜRFVfV«Bvó&RÊB6ÜB7Fó2&V6Ü&∆RW"÷ˆFV¬‚FÜRGvÚ∆ófRVÊFW ¢ÚÚFñffW&VÁB&VfóÜW2ˆ‚ˆÊRÜ˜7B¬6ÚV6Ç6'&ñW2óG2˜v‚&V∆FófR6VÊBFÉ≤vó&P¢ÚÚ˜fW'&ñFR7v2FÜRFFW"ÊB∆VfW2&6UW&¬∆ˆÊR‡¢WáV7Bá¶ìÚÊFFW"íÁFÙ&RÇ&˜VÊí◊&W7ˆÁ6W2"ì∞¢WáV7Bá¶ìÚÊ&6UW&¬íÁFÙ&RÇ&áGG3¢ÚˆíÁ¢Êí"ì∞¢WáV7Bá¶ìÚÁ&W7ˆÁ6W5FÇíÁFÙ&RÇ"ˆí˜c˜&W7ˆÁ6W2"ì∞¢WáV7Bá¶ìÚÊ6ÜD6ˆ◊∆WFñˆÁ5FÇíÁFÙ&RÇ"ˆíˆ6ˆFñÊr˜2˜cBˆ6ÜBˆ6ˆ◊∆WFñˆÁ2"ì∞¢WáV7Bá&˜fñFW$6ˆÊfñu6VVBá¶ííÁ&W7ˆÁ6W5FÇíÁFÙ&RÇ"ˆí˜c˜&W7ˆÁ6W2"ì∞¢WáV7Bá&˜fñFW$6ˆÊfñu6VVBá¶ííÊ6ÜD6ˆ◊∆WFñˆÁ5FÇíÁFÙ&RÇ"ˆíˆ6ˆFñÊr˜2˜cBˆ6ÜBˆ6ˆ◊∆WFñˆÁ2"ì∞¢ÚÚ6ˆÊfñr6fVBvñÁ7BFÜRFG&W72FÜó2&˜rW6VBFÚˆ67Wí7Fñ∆¬&W6ˆ«fW2FÚóB¿¢ÚÚ6Ú‚WÜó7FñÊr7W7Fˆ“&˜fñFW"FˆW2Ê˜BVñWF«í∆˜6RóG2÷WFFFÇ3í‡¢WáV7Bá&Vvó7G'îVÁG'îf˜%&˜fñFW$FW7FñÊFñˆ‚á∞¢FFW#¢&˜VÊí÷6ÜB"¿¢&6UW&√¢&áGG3¢ÚˆíÁ¢Êíˆíˆ6ˆFñÊr˜2˜cB"¿¢WFÑ÷ˆFS¢&∂Wí"¿¢“ìÚÊñBíÁFÙ&RÇ'¶í"ì∞¢WáV7Bá&Vvó7G'îVÁG'îf˜%&˜fñFW$FW7FñÊFñˆ‚á∞¢FFW#¢&˜VÊí◊&W7ˆÁ6W2"¿¢&6UW&√¢&áGG3¢ÚˆíÁ¢Êí"¿¢WFÑ÷ˆFS¢&∂Wí"¿¢“ìÚÊñBíÁFÙ&RÇ'¶í"ì∞¢WáV7Bá&˜fñFW$6ˆÊfñu6VVBá¶ííÊ÷ˆFVƒFVfV«E&V6ˆÊñÊtVff˜'G3ÚÂ≤&v∆“”R„2%“íÁFÙ&RÇ&÷Ç"ì∞¢WáV7BÜFW&ófT∂Wî∆ˆvñ‰÷ÇíÁ¶íÊ÷ˆFVƒ÷Ñ˜WGWEFˆ∂VÁ3ÚÂ≤&v∆“”R„5≥’“%“íÁFÙ&RÉ3Ûs"ì∞¢ÚÚ¶ÜóR÷&ñv÷ˆFV¬÷6ˆFñÊv˜G2ñ‚f˜"FÜR6÷R&V6ˆ‚¶ñFˆW3¢óB6W'fW2FÜR6÷P¢ÚÚ'&6∂WFVBtƒ“ñG2¬ÊBFÜBfVÊF˜"w2˜V‰íFÇ&WGW&Á2C6ˆFR#f˜"FÜV“‡¢WáV7BÜ˜FVDñÂ&˜fñFW'2íÁFÙWV¬Ö≤&∂ñ÷í"¬&∂ñ÷í◊&W7ˆÁ6W2"¬'¶í"¬'¶ÜóR÷&ñv÷ˆFV¬÷6ˆFñÊr"¬&∂ñ÷í÷6ˆFR%“ì∞†¢6ˆÁ7B6ˆÊfñs¢ˆ7Ñ6ˆÊfñr“∞¢˜'C¢¿¢FVfV«E&˜fñFW#¢'¶í"¿¢&˜fñFW'3¢∞¢¶ì¢∞¢FFW#¢&˜VÊí÷6ÜB"¿¢&6UW&√¢&áGG3¢ÚˆíÁ¢Êíˆíˆ6ˆFñÊr˜2˜cB"¿¢“¿¢“¿¢”∞¢6ˆÁ7B&˜WFVCS2“&˜WFT÷ˆFV¬Ü6ˆÊfñr¬'¶íˆv∆“”R„2"ì∞¢WáV7Bá&˜WFVCS2Á&˜fñFW"Ê÷ˆFVƒFVfV«E&V6ˆÊñÊtVff˜'G3ÚÂ≤&v∆“”R„2%“íÁFÙ&RÇ&÷Ç"ì∞¢WáV7Bá&˜WFVCS2Á&˜fñFW"Ê÷ˆFVƒ÷Ñ˜WGWEFˆ∂VÁ3ÚÂ≤&v∆“”R„2%“íÁFÙ&RÉ3Ûs"ì∞¢WáV7Bá&˜WFT÷ˆFV¬Ü6ˆÊfñr¬'¶íˆv∆“”R„%≥’“"íÁ&˜fñFW"Ê÷ˆFV≈7VffóÑ'&6∂WE7G&óíÁFÙ&RáG'VRì∞†¢6ˆÁ7Bv∆”S4÷ˆFV¬“«ï&˜fñFW$6ˆÊfñtÜñÁG2Ç'¶í"¬&˜fñFW$6ˆÊfñu6VVBá¶íí¬∞¢&˜fñFW#¢'¶í"¿¢ñC¢&v∆“”R„2"¿¢“ì∞¢6ˆÁ7Bv∆”S4VÁG'í“'Vñ∆D6F∆ˆtVÁG&ñW2ÜÊFófUFV◊∆FRÇí¬µ“¬∂v∆”S4÷ˆFV≈“ê¢ÊfñÊBÜVÁG'í”‚VÁG'íÁ6«Vr””“'¶íˆv∆“”R„2"ì∞¢WáV7BÜv∆”S4VÁG'ìÚÊFVfV«E˜&V6ˆÊñÊuˆ∆WfV¬íÁFÙ&RÇ&÷Ç"ì∞¢“ì∞†¢FW7BÇ$&ñt÷ˆFV¬&W7ˆÁ6W2Wá˜'G2FÜRFˆ7V÷VÁFVB6ˆFñÊr∆‚&˜7FW"f˜"FÜR6ˆFWÇVÊGˆñÁB"¬Çí”‚∞¢ÚÚñÊFWVÊFVÁB˜&6∆R¬∆¬6ÜV6∂VB##b”í”ÊBÊˆÊRˆbFÜV“‚WFÜVÁFñ6FVBˆ÷ˆFV«0¢ÚÚ&W7ˆÁ6R‚FÜRV&∆ñW"fW'6ñˆ‚ˆbFÜó2FW7B&VBFÜR÷ˆFV«2Êß6ˆ‚6◊∆Rˆ‡¢ÚÚáGG3¢ÚˆFˆ72Ê&ñv÷ˆFV¬Ê6‚ˆ6‚ˆ6ˆFñÊr◊∆‚˜Fˆˆ¬ˆ6ˆFWÇÊ÷B2FÜRVÊGˆñÁBw2vÜˆ∆R&˜7FW"Ê@¢ÚÚÜ&B÷∆ˆ6∂VBGvÚ÷ˆFV«2‚óBó27F'FW"6F∆ˆr¬ÊBFá&VR˜FÜW"W7G&V“vW26ˆÁG&Fñ7@¢ÚÚFÜB&VFñÊrÇ3C#ì†¢ÚÚ“6ˆFñÊr◊∆‚ˆ∆FW7B÷÷ˆFV¬Ê÷B&ñÊG26ˆFWÇF˛ºÛKhëÈÏ∂ªßq´^uôôΩ…—Ã¸πlâ≠•µ§µ¨Ãât§π—Ω	ïUπëïô•πïê†§Ï(ÄÄÄÅï·¡ïç–°µΩΩπÕ°Ω–¸πµΩëï±IïÖÕΩπ•πùôôΩ…—5Ö¿¸πlâ≠•µ§µ¨Ãât§π—Ω	ïUπëïô•πïê†§Ï(ÄÄÄÅï·¡ïç–°µΩΩπÕ°Ω–¸π¡…ïÕï…ŸïIïÖÕΩπ•πùΩπ—ïπ—5Ωëï±Ã§π—ΩΩπ—Ö•∏†â≠•µ§µ¨Ãà§Ï(ÄÄÄÄººÅ,Ã∏ƒÅA…ºÅÕ°Ö…ïÃÅ≠•µ§µ¨ÃùÃÅ¡Ö…Öµï—ï»ÅçΩπÕ—…Ö•π—ÃÄ°Ö¡§ΩµΩëï±ÃµΩŸï…Ÿ•ï‹πµê§ËÅÖ±›ÖÂÃÅ—°•π≠•πú∞(ÄÄÄÄººÅ±Ω‹Ω°•ù†ΩµÖ‡Å›•—†ÅëïôÖ’±–ÅµÖ‡∞Åô•·ïêÅÕÖµ¡±•πú∞ÅŸ•Õ•Ω∏∞Å—ΩΩ±}ç°Ω•çîÄâ…ï≈’•…ïêàÅÕ’¡¡Ω…—ïê∏(ÄÄÄÅôΩ»Ä°çΩπÕ–ÅµΩëï±%êÅΩòÅlâ≠•µ§µ¨Ã∏ƒµ¡…ºà∞Äâ≠•µ§µ¨Ã∏ƒµ¡…ºµ°•ù°Õ¡ïïêât§ÅÏ(ÄÄÄÄÄÅï·¡ïç–°µΩΩπÕ°Ω–¸ππΩIïÖÕΩπ•πù5Ωëï±Ã§ππΩ–π—ΩΩπ—Ö•∏°µΩëï±%ê§Ï(ÄÄÄÄÄÅï·¡ïç–°µΩΩπÕ°Ω–¸πµΩëï±IïÖÕΩπ•πùôôΩ…—Ã¸πmµΩëï±%ët§π—Ω≈’Ö∞°lâ±Ω‹à∞Äâ°•ù†à∞ÄâµÖ‡ât§Ï(ÄÄÄÄÄÅï·¡ïç–°µΩΩπÕ°Ω–¸πµΩëï±ïôÖ’±—IïÖÕΩπ•πùôôΩ…—Ã¸πmµΩëï±%ët§π—Ω	î†âµÖ‡à§Ï(ÄÄÄÄÄÅï·¡ïç–°µΩΩπÕ°Ω–¸πµΩëï±%π¡’—5ΩëÖ±•—•ïÃ¸πmµΩëï±%ët§π—Ω≈’Ö∞°µΩëï±%êÄÙÙÙÄâ≠•µ§µ¨Ã∏ƒµ¡…ºàÄ¸Ålâ—ï·–à∞Äâ•µÖùîà∞ÄâŸ•ëïºâtÄËÅlâ—ï·–à∞Äâ•µÖùîât§Ï(ÄÄÄÄÄÅôΩ»Ä°çΩπÕ–Åô•ï±êÅΩòÅlâπΩQïµ¡ï…Ö—’…ï5Ωëï±Ãà∞ÄâπΩQΩ¡A5Ωëï±Ãà∞ÄâπΩAïπÖ±—Â5Ωëï±Ãà∞Äâ¡…ïÕï…ŸïIïÖÕΩπ•πùΩπ—ïπ—5Ωëï±ÃâtÅÖÃÅçΩπÕ–§ÅÏ(ÄÄÄÄÄÄÄÅï·¡ïç–°µΩΩπÕ°Ω–¸πmô•ï±ët§π—ΩΩπ—Ö•∏°µΩëï±%ê§Ï(ÄÄÄÄÄÅÙ(ÄÄÄÄÄÅï·¡ïç–°µΩΩπÕ°Ω–¸πÖ’—ΩQΩΩ±°Ω•çï=π±Â5Ωëï±Ã§ππΩ–π—ΩΩπ—Ö•∏°µΩëï±%ê§Ï(ÄÄÄÄÄÄººÅQ°•π≠•πúÅçÖππΩ–ÅâîÅë•ÕÖâ±ïê∞ÅÕºÅÖ∏Åï·¡±•ç•–ÄâπΩπîàÅΩµ•—ÃÅ—°îÅô•ï±êÅ•πÕ—ïÖêÅΩòÅÕïπë•πúÅ•–∏(ÄÄÄÄÄÅï·¡ïç–°µΩΩπÕ°Ω–¸πµΩëï±IïÖÕΩπ•πùôôΩ…—5Ö¿¸πmµΩëï±%ët§π—Ω≈’Ö∞°Ï(ÄÄÄÄÄÄÄÅπΩπîËÅIM=9%9}=IQ}=5%Q}M9Q%90∞(ÄÄÄÄÄÄÄÅ±Ω‹ËÄâ±Ω‹à∞(ÄÄÄÄÄÄÄÅµïë•’¥ËÄâ°•ù†à∞(ÄÄÄÄÄÄÄÅ°•ù†ËÄâ°•ù†à∞(ÄÄÄÄÄÄÄÅ·°•ù†ËÄâµÖ‡à∞(ÄÄÄÄÄÄÄÅµÖ‡ËÄâµÖ‡à∞(ÄÄÄÄÄÅÙ§Ï(ÄÄÄÅÙ(ÄÄÄÅçΩπÕ–ÅµΩΩπÕ°Ω—5Ωëï∞ÄÙÅÖ¡¡±ÂA…ΩŸ•ëï…Ωπô•ù!•π—Ã†âµΩΩπÕ°Ω–à∞Å¡…ΩŸ•ëï…Ωπô•ùMïïê°µΩΩπÕ°Ω–Ñ§∞ÅÏÅ¡…ΩŸ•ëï»ËÄâµΩΩπÕ°Ω–à∞Å•êËÄâ≠•µ§µ¨Ã∏ƒµ¡…ºàÅÙ§Ï(ÄÄÄÅçΩπÕ–ÅµΩΩπÕ°Ω—π—…‰ÄÙÅâ’•±ëÖ—Ö±Ωùπ—…•ïÃ°πÖ—•ŸïQïµ¡±Ö—î†§∞Åmt∞ÅmµΩΩπÕ°Ω—5Ωëï±t§πô•πê°ïπ—…‰ÄÙ¯Åïπ—…‰πÕ±’úÄÙÙÙÄâµΩΩπÕ°Ω–Ω≠•µ§µ¨Ã∏ƒµ¡…ºà§Ï(ÄÄÄÅï·¡ïç–°µΩΩπÕ°Ω—π—…‰¸πëïôÖ’±—}…ïÖÕΩπ•πù}±ïŸï∞§π—Ω	î†âµÖ‡à§Ï(ÄÅÙ§Ï((ÄÅ—ïÕ–†âÑÅÕÖŸïêÅ5ΩΩπÕ°Ω–Å…Ω‹Åô…Ω¥Å—°îÅ¡…ïŸ•Ω’ÃÅÕïïêÅ…Ω’—ïÃÅ,Ã∏ƒÅA…ºÅ›•—†Å—°îÅëΩç’µïπ—ïêÅïôôΩ…–Å›•…îà∞Ä†§ÄÙ¯ÅÏ(ÄÄÄÄººÅQ°îÅ…Ω‹ÅÑÅ¡…îµ,Ã∏ƒÅ•πÕ—Ö±∞Å¡ï…Õ•Õ—ïêËÅΩ±êÅ…ΩÕ—ï»ÅÖπêÅ¡ï»µµΩëï∞Å…ïçΩ…ëÃÅ›•—°Ω’–Å—°îÅπï‹Å•ëÃ∏(ÄÄÄÄººÅQ°îÅ…Ω’—ï»ùÃÅ…ïù•Õ—…‰ÅâÖç≠ô•±∞Åµ’Õ–ÅÕ—•±∞ÅÕ’¡¡±‰Å—°îÅ±Öëëï»∞ÅµÖ¿∞ÅÖπêÅô•·ïêµÕÖµ¡±•πúÅ±•Õ—Ã∏(ÄÄÄÅçΩπÕ–ÅçΩπô•úÄÙÅÏ(ÄÄÄÄÄÅ¡Ω…–ËÄƒ¿ƒ¿¿∞(ÄÄÄÄÄÅëïôÖ’±—A…ΩŸ•ëï»ËÄâµΩΩπÕ°Ω–à∞(ÄÄÄÄÄÅ¡…ΩŸ•ëï…ÃËÅÏ(ÄÄÄÄÄÄÄÅµΩΩπÕ°Ω–ËÅÏ(ÄÄÄÄÄÄÄÄÄÅÖëÖ¡—ï»ËÄâΩ¡ïπÖ§µç°Ö–à∞(ÄÄÄÄÄÄÄÄÄÅâÖÕïU…∞ËÄâ°——¡ÃËºΩÖ¡§πµΩΩπÕ°Ω–πÖ§Ωÿƒà∞(ÄÄÄÄÄÄÄÄÄÅÖ¡•-ï‰ËÄâ¨à∞(ÄÄÄÄÄÄÄÄÄÅµΩëï±ÃËÅlâ≠•µ§µ¨Ãà∞Äâ≠•µ§µ¨»∏‹µçΩëîà∞Äâ≠•µ§µ¨»∏‹µçΩëîµ°•ù°Õ¡ïïêà∞Äâ≠•µ§µ¨»∏ÿà∞Äâ≠•µ§µ¨»∏‘ât∞(ÄÄÄÄÄÄÄÄÄÅµΩëï±Ωπ—ï·—]•πëΩ›ÃËÅÏÄâ≠•µ§µ¨ÃàËÄ≈|¿–·|‘‹ÿ∞Äâ≠•µ§µ¨»∏‹µçΩëîàËÄ»ÿ…|ƒ––ÅÙ∞(ÄÄÄÄÄÄÄÄÄÅµΩëï±IïÖÕΩπ•πùôôΩ…—ÃËÅÏÄâ≠•µ§µ¨ÃàËÅlâµÖ‡ât∞Äâ≠•µ§µ¨»∏‹µçΩëîàËÅmtÅÙ∞(ÄÄÄÄÄÄÄÅÙ∞(ÄÄÄÄÄÅÙ∞(ÄÄÄÅÙÅÖÃÅ’π≠πΩ›∏ÅÖÃÅ=ç·Ωπô•úÏ(ÄÄÄÅôΩ»Ä°çΩπÕ–ÅµΩëï±%êÅΩòÅlâ≠•µ§µ¨Ã∏ƒµ¡…ºà∞Äâ≠•µ§µ¨Ã∏ƒµ¡…ºµ°•ù°Õ¡ïïêât§ÅÏ(ÄÄÄÄÄÅçΩπÕ–Å…Ω’—îÄÙÅ…Ω’—ï5Ωëï∞°çΩπô•ú∞ÅÅµΩΩπÕ°Ω–ºëÌµΩëï±%ëıÄ§Ï(ÄÄÄÄÄÅï·¡ïç–°…Ω’—îπµΩëï±%ê§π—Ω	î°µΩëï±%ê§Ï(ÄÄÄÄÄÅï·¡ïç–°çΩπô•ù’…ïëIïÖÕΩπ•πùôôΩ…—Ã°…Ω’—îπ¡…ΩŸ•ëï»∞Å…Ω’—îπµΩëï±%ê§§π—Ω≈’Ö∞°lâ±Ω‹à∞Äâ°•ù†à∞ÄâµÖ‡ât§Ï(ÄÄÄÄÄÅôΩ»Ä°çΩπÕ–Åm…ï≈’ïÕ—ïê∞Å›•…ïtÅΩòÅ=â©ïç–πïπ—…•ïÃ°Ï(ÄÄÄÄÄÄÄÅπΩπîËÅ’πëïô•πïê∞(ÄÄÄÄÄÄÄÅ±Ω‹ËÄâ±Ω‹à∞(ÄÄÄÄÄÄÄÅµïë•’¥ËÄâ°•ù†à∞(ÄÄÄÄÄÄÄÅ°•ù†ËÄâ°•ù†à∞(ÄÄÄÄÄÄÄÅ·°•ù†ËÄâµÖ‡à∞(ÄÄÄÄÄÄÄÅµÖ‡ËÄâµÖ‡à∞(ÄÄÄÄÄÄÄÅ’±—…ÑËÄâµÖ‡à∞(ÄÄÄÄÄÅÙ§§ÅÏ(ÄÄÄÄÄÄÄÅçΩπÕ–Å…ï≈’ïÕ–ÄÙÅç…ïÖ—ï=¡ïπ%°Ö—ëÖ¡—ï»°…Ω’—îπ¡…ΩŸ•ëï»§πâ’•±ëIï≈’ïÕ–°Ï(ÄÄÄÄÄÄÄÄÄÅµΩëï±%êËÅ…Ω’—îπµΩëï±%ê∞(ÄÄÄÄÄÄÄÄÄÅçΩπ—ï·–ËÅÏÅµïÕÕÖùïÃËÅmÏÅ…Ω±îËÄâ’Õï»à∞ÅçΩπ—ïπ–ËÄâ°ï±±ºà∞Å—•µïÕ—Öµ¿ËÄ¿ÅıtÅÙ∞(ÄÄÄÄÄÄÄÄÄÅÕ—…ïÖ¥ËÅôÖ±Õî∞(ÄÄÄÄÄÄÄÄÄÅΩ¡—•ΩπÃËÅÏÅ…ïÖÕΩπ•πúËÅ…ï≈’ïÕ—ïê∞Å—ïµ¡ï…Ö—’…îËÄ¿∏»∞Å—Ω¡@ËÄ¿∏‹∞Å¡…ïÕïπçïAïπÖ±—‰ËÄƒ∞Åô…ï≈’ïπçÂAïπÖ±—‰ËÄƒÅÙ∞(ÄÄÄÄÄÄÄÅÙ§ÅÖÃÅëÖ¡—ï…Iï≈’ïÕ–Ï(ÄÄÄÄÄÄÄÅçΩπÕ–ÅâΩë‰ÄÙÅ)M=8π¡Ö…Õî°…ï≈’ïÕ–πâΩë‰ÅÖÃÅÕ—…•πú§ÅÖÃÅIïçΩ…êÒÕ—…•πú∞Å’π≠πΩ›∏¯Ï(ÄÄÄÄÄÄÄÅï·¡ïç–°âΩë‰π…ïÖÕΩπ•πù}ïôôΩ…–§π—Ω	î°›•…î§Ï(ÄÄÄÄÄÄÄÅï·¡ïç–°âΩë‰§ππΩ–π—Ω!ÖŸïA…Ω¡ï…—‰†â—°•π≠•πúà§Ï(ÄÄÄÄÄÄÄÅï·¡ïç–°âΩë‰§ππΩ–π—Ω!ÖŸïA…Ω¡ï…—‰†â—ïµ¡ï…Ö—’…îà§Ï(ÄÄÄÄÄÄÄÅï·¡ïç–°âΩë‰§ππΩ–π—Ω!ÖŸïA…Ω¡ï…—‰†â—Ω¡}¿à§Ï(ÄÄÄÄÄÄÄÅï·¡ïç–°âΩë‰§ππΩ–π—Ω!ÖŸïA…Ω¡ï…—‰†â¡…ïÕïπçï}¡ïπÖ±—‰à§Ï(ÄÄÄÄÄÄÄÅï·¡ïç–°âΩë‰§ππΩ–π—Ω!ÖŸïA…Ω¡ï…—‰†âô…ï≈’ïπçÂ}¡ïπÖ±—‰à§Ï(ÄÄÄÄÄÅÙ(ÄÄÄÅÙ(ÄÅÙ§Ï((ÄÅ—ïÕ–†â1•—ï114Å•ÃÅ—°îÅΩπ±‰Å…ïù•Õ—…‰ÅÕïïêÅ›•—†ÅΩ¡—•ΩπÖ∞Å≠ï‰ÅÖ’—°ïπ—•çÖ—•Ω∏à∞Ä†§ÄÙ¯ÅÏ(ÄÄÄÅçΩπÕ–Å±•—ï±±¥ÄÙÅAI=Y%I}I%MQIdπô•πê°ïπ—…‰ÄÙ¯Åïπ—…‰π•êÄÙÙÙÄâ±•—ï±±¥à§Ï(ÄÄÄÅçΩπÕ–ÅΩ¡—•ΩπÖ±-ïÂA…ΩŸ•ëï…ÃÄÙÅAI=Y%I}I%MQIdπô•±—ï»°ïπ—…‰ÄÙ¯Åïπ—…‰π≠ïÂ=¡—•ΩπÖ∞§πµÖ¿°ïπ—…‰ÄÙ¯Åïπ—…‰π•ê§Ï((ÄÄÄÅï·¡ïç–°±•—ï±±¥¸πÖ’—°-•πê§π—Ω	î†â≠ï‰à§Ï(ÄÄÄÅï·¡ïç–°¡…ΩŸ•ëï…Ωπô•ùMïïê°±•—ï±±¥Ñ§π≠ïÂ=¡—•ΩπÖ∞§π—Ω	î°—…’î§Ï(ÄÄÄÄººÅç±Ö’ëîµç±§Å©Ω•πÃÅ—°ï¥ÅÖÃÅ—°îÅô•…Õ–Å1$µâÖç≠ïêÅµïµâï»ËÅ•—ÃÅ…Ω‹Å•ÃÅÅ≠ïÂÄÅâïçÖ’ÕîÅ—°îÅ—’…∏(ÄÄÄÄººÅ±ïÖŸïÃÅ—°•ÃÅµÖç°•πî∞ÅÖπêÅ≠ïÂ±ïÕÃÅâïçÖ’ÕîÅ—°îÅ±Ö’ëîÅΩëîÅ1$Å…ïÖëÃÅ—°îÅΩ¡ï…Ö—Ω»ùÃÅÕ•ù∏µ•∏∏(ÄÄÄÄººÅµ•Õ—…Ö∞µŸ•âîµÖç¿∞ÅÖπ—•ù…ÖŸ•—‰µÖç¿ÅÖπêÅç’…ÕΩ»µÖç¿ÅôΩ±±Ω‹Åç±Ö’ëîµç±§ÅôΩ»Å—°îÅÕÖµîÅ…ïÖÕΩ∏ËÅ—°îÅΩôô•ç•Ö∞Å1$ÅΩ›πÃÅÕ•ù∏µ•∏∏(ÄÄÄÅï·¡ïç–°Ω¡—•ΩπÖ±-ïÂA…ΩŸ•ëï…Ã§π—Ω≈’Ö∞°lâ±•—ï±±¥à∞Äâµ•Õ—…Ö∞µŸ•âîµÖç¿à∞Äâµ•µºµô…ïîà∞ÄâÕ—ï¿µç±§à∞Äâç±Ö’ëîµç±§à∞ÄâÖπ—•ù…ÖŸ•—‰µÖç¿à∞Äâç’…ÕΩ»µÖç¿à∞ÄâçΩëï‡µÖ¡¿µÕï…Ÿï»à∞Äâù…Ω¨µÖç¿ât§Ï(ÄÅÙ§Ï((ÄÅ—ïÕ–†â9Y%%Å9%4Å•ÃÅô…ïîµ—•ï»Å¡…•çïêÅâ’–ÅÕ—•±∞Å…ï≈’•…ïÃÅÖ∏ÅA$Å≠ï‰à∞Ä†§ÄÙ¯ÅÏ(ÄÄÄÅçΩπÕ–ÅπŸ•ë•ÑÄÙÅAI=Y%I}I%MQIdπô•πê°ïπ—…‰ÄÙ¯Åïπ—…‰π•êÄÙÙÙÄâπŸ•ë•Ñà§Ï(ÄÄÄÅçΩπÕ–Åô…ïïQ•ï…A…ΩŸ•ëï…ÃÄÙÅAI=Y%I}I%MQIdπô•±—ï»°ïπ—…‰ÄÙ¯Åïπ—…‰πô…ïïQ•ï»§πµÖ¿°ïπ—…‰ÄÙ¯Åïπ—…‰π•ê§Ï((ÄÄÄÅï·¡ïç–°πŸ•ë•Ñ¸πô…ïïQ•ï»§π—Ω	î°—…’î§Ï(ÄÄÄÅï·¡ïç–°πŸ•ë•Ñ¸πÖ’—°-•πê§π—Ω	î†â≠ï‰à§Ï(ÄÄÄÅï·¡ïç–°πŸ•ë•Ñ¸π≠ïÂ=¡—•ΩπÖ∞§π—Ω	ïUπëïô•πïê†§Ï(ÄÄÄÄººÅπΩ’ÃÅ•ÃÅÑÅ5%aÅô…ïîΩ¡Ö•êÅ¡…ΩŸ•ëï»ËÅ—°îÅô…ïîÅ—•ï»Å•ÃÅ¡ï»µµΩëï∞Ä°—°î(ÄÄÄÄººÅÄÈô…ïïÄÅÕ±’ùÃ§∞ÅπΩ–ÅÑÅ¡…Ω¡ï…—‰ÅΩòÅ—°îÅ›°Ω±îÅ¡…ΩŸ•ëï»∞ÅÕºÅ•–Å•ÃÅπΩ–Å•∏(ÄÄÄÄººÅ—°îÅ¡…ΩŸ•ëï»µ±ïŸï∞Åô…ïïQ•ï»Å±•Õ–Ä°ÕïîÅ…ïŸ•ï‹ÅôïïëâÖç¨ÅΩ∏ÅAHÄåƒÃ‰‹§∏(ÄÄÄÅï·¡ïç–°ô…ïïQ•ï…A…ΩŸ•ëï…Ã§π—Ω≈’Ö∞°lâÕçÖ±ï›Ö‰à∞ÄâπŸ•ë•Ñà∞Äâç±Ω’ëô±Ö…îµ›Ω…≠ï…ÃµÖ§ât§Ï(ÄÅÙ§Ï((ÄÅ—ïÕ–†âπΩ’ÃÅï·¡ΩÕïÃÅô…ïîÅµΩëï±ÃÅÖ–ÅµΩëï∞Å±ïŸï∞∞ÅπΩ–Å¡…ΩŸ•ëï»Å±ïŸï∞à∞Ä†§ÄÙ¯ÅÏ(ÄÄÄÅçΩπÕ–ÅπΩ’ÃÄÙÅAI=Y%I}I%MQIdπô•πê°ïπ—…‰ÄÙ¯Åïπ—…‰π•êÄÙÙÙÄâπΩ’Ãà§Ï(ÄÄÄÅï·¡ïç–°πΩ’Ã¸πô…ïïQ•ï»§π—Ω	î°ôÖ±Õî§Ï(ÄÄÄÅçΩπÕ–Åô…ïïM±’ùÃÄÙÄ°πΩ’Ã¸πµΩëï±ÃÄ¸¸Åmt§πô•±—ï»°¥ÄÙ¯Å¥πïπëÕ]•—††àÈô…ïîà§§Ï(ÄÄÄÅï·¡ïç–°ô…ïïM±’ùÃ§π—Ω≈’Ö∞°l(ÄÄÄÄÄÄâ—ïπçïπ–Ω°‰ÃÈô…ïîà∞(ÄÄÄÄÄÄâ¡ΩΩ±Õ•ëîΩ±Öù’πÑµÃ¥»∏ƒÈô…ïîà∞(ÄÄÄÄÄÄâÕ—ï¡ô’∏ΩÕ—ï¿¥Ã∏‹µô±ÖÕ†Èô…ïîà∞(ÄÄÄÄÄÄâ¡ΩΩ±Õ•ëîΩ±Öù’πÑµ·Ã¥»∏ƒÈô…ïîà∞(ÄÄÄÅt§Ï(ÄÅÙ§Ï((ÄÅ—ïÕ–†âô…ïïQ•ï»Å¡…Ω¡ÖùÖ—ïÃÅ—°…Ω’ù†ÅçΩπô•úÅÕïïê∞Åïπ…•ç†ÅâÖç≠ô•±∞∞ÅÖπêÅ¡…ïÕï—ÃÅ›•—°Ω’–ÅΩŸï…›…•—•πúÅ’Õï»ÅçΩπô•úà∞ÅÖÕÂπåÄ†§ÄÙ¯ÅÏ(ÄÄÄÅçΩπÕ–ÅÏÅïπ…•ç°A…ΩŸ•ëï……ΩµIïù•Õ—…‰ÅÙÄÙÅÖ›Ö•–Å•µ¡Ω…–†à∏∏º∏∏ΩÕ…åΩ¡…ΩŸ•ëï…ÃΩëï…•Ÿîà§Ï(ÄÄÄÅçΩπÕ–ÅπŸ•ë•ÑÄÙÅAI=Y%I}I%MQIdπô•πê°ïπ—…‰ÄÙ¯Åïπ—…‰π•êÄÙÙÙÄâπŸ•ë•Ñà§ÑÏ((ÄÄÄÄººÅMïïêÅ¡…Ω¡ÖùÖ—•Ω∏∏(ÄÄÄÅï·¡ïç–°¡…ΩŸ•ëï…Ωπô•ùMïïê°πŸ•ë•Ñ§πô…ïïQ•ï»§π—Ω	î°—…’î§Ï((ÄÄÄÄººÅπ…•ç†ÅâÖç≠ô•±±ÃÅΩπ±‰Å›°ï∏Å—°îÅ’Õï»ÅçΩπô•úÅ±ïÖŸïÃÅô…ïïQ•ï»Å’πÕï–∏(ÄÄÄÅçΩπÕ–Å’πÕï–ËÅ=ç·A…ΩŸ•ëï…Ωπô•úÄÙÅÏÅÖëÖ¡—ï»ËÅπŸ•ë•ÑπÖëÖ¡—ï»∞ÅâÖÕïU…∞ËÅπŸ•ë•ÑπâÖÕïU…∞ÅÙÏ(ÄÄÄÅïπ…•ç°A…ΩŸ•ëï……ΩµIïù•Õ—…‰†âπŸ•ë•Ñà∞Å’πÕï–§Ï(ÄÄÄÅï·¡ïç–°’πÕï–πô…ïïQ•ï»§π—Ω	î°—…’î§Ï((ÄÄÄÄººÅÅ’Õï»µÕï–Åï·¡±•ç•–ÅôÖ±ÕîÅ•ÃÅ¡…ïÕï…Ÿïê∏(ÄÄÄÅçΩπÕ–ÅΩ¡—ïë=’–ËÅ=ç·A…ΩŸ•ëï…Ωπô•úÄÙÅÏÅÖëÖ¡—ï»ËÅπŸ•ë•ÑπÖëÖ¡—ï»∞ÅâÖÕïU…∞ËÅπŸ•ë•ÑπâÖÕïU…∞∞Åô…ïïQ•ï»ËÅôÖ±ÕîÅÙÏ(ÄÄÄÅïπ…•ç°A…ΩŸ•ëï……ΩµIïù•Õ—…‰†âπŸ•ë•Ñà∞ÅΩ¡—ïë=’–§Ï(ÄÄÄÅï·¡ïç–°Ω¡—ïë=’–πô…ïïQ•ï»§π—Ω	î°ôÖ±Õî§Ï((ÄÄÄÄººÅA…ïÕï–Å¡…Ω¡ÖùÖ—•Ω∏∏(ÄÄÄÅçΩπÕ–Å¡…ïÕï–ÄÙÅëï…•ŸïA…ΩŸ•ëï…A…ïÕï—Ã†§πô•πê°¿ÄÙ¯Å¿π•êÄÙÙÙÄâπŸ•ë•Ñà§Ï(ÄÄÄÅï·¡ïç–°¡…ïÕï–¸πô…ïïQ•ï»§π—Ω	î°—…’î§Ï((ÄÄÄÄººÅA…ΩŸ•ëï…ÃÅ›•—°Ω’–Å—°îÅ…ïù•Õ—…‰Åô±ÖúÅÕ—Ö‰Å’πÕï–∏(ÄÄÄÅçΩπÕ–ÅŸïπ•çîÄÙÅAI=Y%I}I%MQIdπô•πê°ïπ—…‰ÄÙ¯Åïπ—…‰π•êÄÙÙÙÄâŸïπ•çîà§ÑÏ(ÄÄÄÅï·¡ïç–°¡…ΩŸ•ëï…Ωπô•ùMïïê°Ÿïπ•çî§§ππΩ–π—Ω!ÖŸïA…Ω¡ï…—‰†âô…ïïQ•ï»à§Ï(ÄÄÄÅï·¡ïç–°ëï…•ŸïA…ΩŸ•ëï…A…ïÕï—Ã†§πô•πê°¿ÄÙ¯Å¿π•êÄÙÙÙÄâŸïπ•çîà§§ππΩ–π—Ω!ÖŸïA…Ω¡ï…—‰†âô…ïïQ•ï»à§Ï(ÄÅÙ§Ï((ÄÅ—ïÕ–†âIÖ¡•êµ51`Å’ÕïÃÅ—°îÅ±ΩçÖ∞Å°Ö–ÅΩµ¡±ï—•ΩπÃÅ¡…ïÕï–Å›•—†Å¡…•ŸÖ—îµπï—›Ω…¨ÅÖççïÕÃà∞Ä†§ÄÙ¯ÅÏ(ÄÄÄÅï·¡ïç–°AI=Y%I}I%MQIdπô•πê°ïπ—…‰ÄÙ¯Åïπ—…‰π•êÄÙÙÙÄâ…Ö¡•êµµ±‡à§§π—Ω5Ö—ç°=â©ïç–°Ï(ÄÄÄÄÄÅÖëÖ¡—ï»ËÄâΩ¡ïπÖ§µç°Ö–à∞ÅâÖÕïU…∞ËÄâ°——¿ËºΩ±ΩçÖ±°ΩÕ–Ë‡¿¿¿Ωÿƒà∞ÅÖ’—°-•πêËÄâ±ΩçÖ∞à∞(ÄÄÄÄÄÅÖ±±Ω›A…•ŸÖ—ï9ï—›Ω…≠	ÂïôÖ’±–ËÅ—…’î∞ÅÖ±±Ω›	ÖÕïU…±=Ÿï……•ëîËÅ—…’î∞(ÄÄÄÅÙ§Ï(ÄÅÙ§Ï((ÄÅ—ïÕ–†ââÖÕîÅUI0ÅΩŸï……•ëîÅ¡ï…µ•ÕÕ•Ω∏Å•ÃÅ…ïù•Õ—…‰µΩπ±‰ÅÖπêÅ±•µ•—ïêÅ—ºÅΩ¡—ïêµ•∏Å¡…ΩŸ•ëï…Ãà∞Ä†§ÄÙ¯ÅÏ(ÄÄÄÅçΩπÕ–ÅΩ¡—ïë%∏ÄÙÅAI=Y%I}I%MQIdπô•±—ï»°ïπ—…‰ÄÙ¯Åïπ—…‰πÖ±±Ω›	ÖÕïU…±=Ÿï……•ëî§Ï((ÄÄÄÄººÅIïù•Õ—…‰ÅΩ…ëï»∏Å=’—†Åïπ—…•ïÃ∞Å•πç±’ë•πúÅâΩ—†Åπ—°…Ω¡•åÅ•πÕ—ÖπçïÃ∞ÅÖ…îÅùÖ—ïêÅâ‰(ÄÄÄÄººÅ¡…ΩŸ•ëï…Mïç’…ïQ…ÖπÕ¡Ω…—Ωπô•ù……Ω»ÏÅ—°îÅ…ïÕ–ÅÖ…îÅ≠ï‰Ω±ΩçÖ∞Å¡…ΩŸ•ëï…ÃÅ—°Ö–ÅπïŸï»ÅÕïπêÅÑ(ÄÄÄÄººÅÕ’âÕç…•¡—•Ω∏ÅâïÖ…ï»Å—ºÅ—°îÅΩŸï……•ëî∏(ÄÄÄÅï·¡ïç–°Ω¡—ïë%∏πµÖ¿°ïπ—…‰ÄÙ¯Åïπ—…‰π•ê§§π—Ω≈’Ö∞°lâΩ…çÖ…Ω’—ï»µΩÖ’—†à∞ÄâÖπ—°…Ω¡•åà∞ÄâÖπ—°…Ω¡•å»à∞ÄâùΩΩù±îµÖπ—•ù…ÖŸ•—‰à∞ÄâΩ±±ÖµÑà∞ÄâŸ±±¥à∞Äâ±¥µÕ—’ë•ºà∞ÄâΩµ±‡à∞Äâ…Ö¡•êµµ±‡à∞ÄâµΩΩπÕ°Ω–à∞Äâ≈›ï∏µç±Ω’êà∞ÄâÖ±•âÖâÑà∞ÄâÖ±•âÖâÑµ—Ω≠ï∏µ¡±Ö∏µ•π—∞à∞Äâ±•—ï±±¥ât§Ï(ÄÄÄÅôΩ»Ä°çΩπÕ–Åïπ—…‰ÅΩòÅΩ¡—ïë%∏§ÅÏ(ÄÄÄÄÄÅï·¡ïç–°¡…ΩŸ•ëï…Ωπô•ùMïïê°ïπ—…‰§§ππΩ–π—Ω!ÖŸïA…Ω¡ï…—‰†âÖ±±Ω›	ÖÕïU…±=Ÿï……•ëîà§Ï(ÄÄÄÅÙ(ÄÅÙ§Ï((ÄÅ—ïÕ–†â=±±ÖµÑÅ±Ω’êÅ’ÕïÃÅ—°îÅ—°…ïîÅ±•ŸîÅ—ÖùùïêÅ%ÃÅ›•—°Ω’–Å…ï—Ö•π•πúÅâÖ…îÅÖ±•ÖÕïÃà∞Ä†§ÄÙ¯ÅÏ(ÄÄÄÅçΩπÕ–ÅΩ±±ÖµÖ±Ω’êÄÙÅAI=Y%I}I%MQIdπô•πê°ïπ—…‰ÄÙ¯Åïπ—…‰π•êÄÙÙÙÄâΩ±±ÖµÑµç±Ω’êà§Ï((ÄÄÄÅï·¡ïç–°Ω±±ÖµÖ±Ω’ê¸πµΩëï±Ã§π—Ω≈’Ö∞°l(ÄÄÄÄÄÄâù±¥¥‘∏Ãà∞Äâù±¥¥‘∏Ãµô±ÖÕ†à∞Äâù±¥¥‘∏»à∞Äâ≈›ï∏ÃµçΩëï»Ë–‡¡àà∞Äâù¡–µΩÕÃËƒ»¡àà∞(ÄÄÄÄÄÄâ≠•µ§µ¨»∏ÿà∞Äâµ•π•µÖ‡µ¥Ãà∞Äâ≈›ï∏Ã∏‘ËÃ‰›àà∞ÄâùïµµÑ–ËÃ≈àà∞(ÄÄÄÅt§Ï(ÄÄÄÅï·¡ïç–°Ω±±ÖµÖ±Ω’ê¸πµΩëï±Ã§ππΩ–π—ΩΩπ—Ö•∏†â≈›ï∏ÃµçΩëï»à§Ï(ÄÄÄÅï·¡ïç–°Ω±±ÖµÖ±Ω’ê¸πµΩëï±Ã§ππΩ–π—ΩΩπ—Ö•∏†â≈›ï∏Ã∏‘à§Ï(ÄÄÄÅï·¡ïç–°Ω±±ÖµÖ±Ω’ê¸πµΩëï±Ã§ππΩ–π—ΩΩπ—Ö•∏†âùïµµÑ–à§Ï(ÄÄÄÅï·¡ïç–°Ω±±ÖµÖ±Ω’ê¸ππΩY•Õ•Ωπ5Ωëï±Ã§π—ΩΩπ—Ö•∏†â≈›ï∏ÃµçΩëï»Ë–‡¡àà§Ï(ÄÄÄÅï·¡ïç–°Ω±±ÖµÖ±Ω’ê¸ππΩY•Õ•Ωπ5Ωëï±Ã§ππΩ–π—ΩΩπ—Ö•∏†â≈›ï∏ÃµçΩëï»à§Ï(ÄÅÙ§Ï((ÄÅ—ïÕ–†â•…îÅAÖÕÃÅµΩëï∞ÅëÖ—ÑÅ•ÃÅï·¡±•ç•—±‰Åô…ΩÈï∏Å¡ïπë•πúÅïπ—•—±ïµïπ–Å¡…ΩΩòà∞Ä†§ÄÙ¯ÅÏ(ÄÄÄÅçΩπÕ–Åô•…ï¡ÖÕÃÄÙÅAI=Y%I}I%MQIdπô•πê°ïπ—…‰ÄÙ¯Åïπ—…‰π•êÄÙÙÙÄâô•…ï¡ÖÕÃà§Ï((ÄÄÄÅï·¡ïç–°ô•…ï¡ÖÕÃ¸ππΩ—î§π—ΩΩπ—Ö•∏†âQ•ï»¥»Åïπ—•—±ïµïπ–Å¡…ΩΩòà§Ï(ÄÅÙ§Ï((ÄÅ—ïÕ–†â1$Å•π•–Å¡…ΩŸ•ëï…ÃÅÖ…îÅëï…•ŸïêÅô…Ω¥Å—°îÅ…ïù•Õ—…‰à∞Ä†§ÄÙ¯ÅÏ(ÄÄÄÅï·¡ïç–°â’•±ë%π•—A…ΩŸ•ëï…Ã†§§π—Ω≈’Ö∞°ëï…•Ÿï%π•—A…ΩŸ•ëï…Ã†§§Ï(ÄÄÄÅï·¡ïç–°â’•±ë%π•—A…ΩŸ•ëï…Ã†§πô•πê°¿ÄÙ¯Å¿π•êÄÙÙÙÄâÖÈ’…îµΩ¡ïπÖ§à§¸πÖëÖ¡—ï»§π—Ω	î†âÖÈ’…îµΩ¡ïπÖ§à§Ï(ÄÅÙ§Ï((ÄÅ—ïÕ–†â’…ÕΩ»Å…ïù•Õ—…‰Åï·¡ΩÕ’…îÅ•ÃÅëÖÕ°âΩÖ…êΩΩÖ’—†Å›•—†Å±•ŸîÅπÖ—•ŸîÅï·ïåÅÖπêÅµΩëï∞Åë•ÕçΩŸï…‰à∞Ä†§ÄÙ¯ÅÏ(ÄÄÄÅçΩπÕ–Åç’…ÕΩ»ÄÙÅAI=Y%I}I%MQIdπô•πê°ïπ—…‰ÄÙ¯Åïπ—…‰π•êÄÙÙÙÄâç’…ÕΩ»à§Ï((ÄÄÄÅï·¡ïç–°ç’…ÕΩ»§π—Ω5Ö—ç°=â©ïç–°Ï(ÄÄÄÄÄÅ•êËÄâç’…ÕΩ»à∞(ÄÄÄÄÄÅÖëÖ¡—ï»ËÄâç’…ÕΩ»à∞(ÄÄÄÄÄÅÖ’—°-•πêËÄâΩÖ’—†à∞(ÄÄÄÄÄÅôïÖ—’…ïêËÅôÖ±Õî∞(ÄÄÄÄÄÅëÖÕ°âΩÖ…ëA…ïÕï–ËÅ—…’î∞(ÄÄÄÄÄÅëïôÖ’±—5Ωëï∞ËÄâÖ’—ºà∞(ÄÄÄÄÄÅ±•Ÿï5Ωëï±ÃËÅ—…’î∞(ÄÄÄÅÙ§Ï(ÄÄÄÅï·¡ïç–°ç’…ÕΩ»¸ππΩ—î§π—ΩΩπ—Ö•∏†â1•ŸîÅ—…ÖπÕ¡Ω…–à§Ï(ÄÄÄÅï·¡ïç–°ç’…ÕΩ»¸ππΩ—î§π—ΩΩπ—Ö•∏†â±•ŸîÅµΩëï∞Åë•ÕçΩŸï…‰à§Ï(ÄÄÄÅï·¡ïç–°ç’…ÕΩ»¸ππΩ—î§π—ΩΩπ—Ö•∏†â’πÕÖôï±±Ω›9Ö—•Ÿï1ΩçÖ±·ïåà§Ï(ÄÄÄÅï·¡ïç–°ç’…ÕΩ»¸ππΩ—î§π—ΩΩπ—Ö•∏†â¯ºπΩ¡ïπçΩëï‡ΩçΩπô•úπ©ÕΩ∏à§Ï(ÄÄÄÅï·¡ïç–°ç’…ÕΩ»¸ππΩ—î§π—ΩΩπ—Ö•∏†âA…ΩŸ•ëï…ÃÉäHÅ’…ÕΩ»ÉäHÅë•–Å)M=8à§Ï(ÄÄÄÅï·¡ïç–°ç’…ÕΩ»¸πµΩëï±Ã§π—ΩΩπ—Ö•∏†âÖ’—ºà§Ï(ÄÄÄÅï·¡ïç–°ç’…ÕΩ»¸πµΩëï±Ã¸π±ïπù—†§π—Ω	ï…ïÖ—ï…Q°Öπ=…≈’Ö∞†Ã‡§Ï(ÄÄÄÅï·¡ïç–°ç’…ÕΩ»¸πµΩëï±Ã§π—ΩΩπ—Ö•∏†âç±Ö’ëîµÕΩππï–¥‘à§Ï(ÄÄÄÅï·¡ïç–°ç’…ÕΩ»¸πµΩëï±Ã§π—ΩΩπ—Ö•∏†âçΩµ¡ΩÕï»¥»∏‘à§Ï(ÄÄÄÅï·¡ïç–°ç’…ÕΩ»¸πµΩëï±Ã§π—ΩΩπ—Ö•∏†âùïµ•π§¥Ãµ¡…ºµ•µÖùîµ¡…ïŸ•ï‹à§Ï(ÄÄÄÅï·¡ïç–°ç’…ÕΩ»¸πµΩëï±Ã§π—ΩΩπ—Ö•∏†âùïµ•π§¥Ã∏‘µô±ÖÕ†à§Ï(ÄÄÄÅï·¡ïç–°ç’…ÕΩ»¸πµΩëï±Ã§π—ΩΩπ—Ö•∏†âù¡–¥‘µçΩëï‡à§Ï(ÄÄÄÅï·¡ïç–°ç’…ÕΩ»¸πµΩëï±Ã§π—ΩΩπ—Ö•∏†âù¡–¥‘∏ÿµÕΩ∞à§Ï(ÄÄÄÅï·¡ïç–°ç’…ÕΩ»¸πµΩëï±Ã§π—ΩΩπ—Ö•∏†âù¡–¥‘∏ÿµ—ï……Ñà§Ï(ÄÄÄÅï·¡ïç–°ç’…ÕΩ»¸πµΩëï±Ã§π—ΩΩπ—Ö•∏†âù¡–¥‘∏ÿµ±’πÑà§Ï(ÄÄÄÅï·¡ïç–°ç’…ÕΩ»¸πµΩëï±Ã§π—ΩΩπ—Ö•∏†âù±¥¥‘∏»à§Ï(ÄÄÄÅï·¡ïç–°ç’…ÕΩ»¸πµΩëï±Ã§π—ΩΩπ—Ö•∏†â≠•µ§µ¨»∏‹µçΩëîà§Ï(ÄÄÄÅï·¡ïç–°ç’…ÕΩ»¸πµΩëï±Ã§ππΩ–π—ΩΩπ—Ö•∏†âù…Ω¨¥–∏Ãà§Ï(ÄÄÄÅï·¡ïç–°ëï…•ŸïïÖ—’…ïëA…ΩŸ•ëï…%ëÃ†§§ππΩ–π—ΩΩπ—Ö•∏†âç’…ÕΩ»à§Ï(ÄÄÄÅï·¡ïç–°=â©ïç–π≠ïÂÃ°ëï…•Ÿï-ïÂ1Ωù•π5Ö¿†§§§ππΩ–π—ΩΩπ—Ö•∏†âç’…ÕΩ»à§Ï(ÄÄÄÅï·¡ïç–°ëï…•ŸïA…ΩŸ•ëï…A…ïÕï—Ã†§πô•πê°¡…ïÕï–ÄÙ¯Å¡…ïÕï–π•êÄÙÙÙÄâç’…ÕΩ»à§§π—Ω5Ö—ç°=â©ïç–°Ï(ÄÄÄÄÄÅ•êËÄâç’…ÕΩ»à∞(ÄÄÄÄÄÅÖëÖ¡—ï»ËÄâç’…ÕΩ»à∞(ÄÄÄÄÄÅÖ’—†ËÄâΩÖ’—†à∞(ÄÄÄÄÄÅëïôÖ’±—5Ωëï∞ËÄâÖ’—ºà∞(ÄÄÄÅÙ§Ï(ÄÄÄÅçΩπÕ–ÅÕïïêÄÙÅ¡…ΩŸ•ëï…Ωπô•ùMïïê°ç’…ÕΩ»Ñ§Ï(ÄÄÄÅï·¡ïç–°Õïïê§π—Ω5Ö—ç°=â©ïç–°Ï(ÄÄÄÄÄÅÖëÖ¡—ï»ËÄâç’…ÕΩ»à∞(ÄÄÄÄÄÅâÖÕïU…∞ËÄâ°——¡ÃËºΩÖ¡§»πç’…ÕΩ»πÕ†à∞(ÄÄÄÄÄÅ±•Ÿï5Ωëï±ÃËÅ—…’î∞(ÄÄÄÄÄÅëïôÖ’±—5Ωëï∞ËÄâÖ’—ºà∞(ÄÄÄÅÙ§Ï(ÄÄÄÅï·¡ïç–°ÕïïêπµΩëï±Ã§π—ΩΩπ—Ö•∏†âÖ’—ºà§Ï(ÄÄÄÅï·¡ïç–°ÕïïêπµΩëï±Ã§π—ΩΩπ—Ö•∏†âçΩµ¡ΩÕï»¥»∏‘à§Ï(ÄÄÄÅï·¡ïç–°ÕïïêπµΩëï±Ã§π—ΩΩπ—Ö•∏†âùïµ•π§¥Ãµ¡…ºµ•µÖùîµ¡…ïŸ•ï‹à§Ï(ÄÄÄÅï·¡ïç–°ÕïïêπµΩëï±Ã§π—ΩΩπ—Ö•∏†âù¡–¥‘µçΩëï‡à§Ï(ÄÄÄÅï·¡ïç–°ÕïïêπµΩëï±Ã§π—ΩΩπ—Ö•∏†âù¡–¥‘∏‘à§Ï(ÄÄÄÅï·¡ïç–°ÕïïêπµΩëï±Ã§π—ΩΩπ—Ö•∏†âù¡–¥‘∏ÿµÕΩ∞à§Ï(ÄÄÄÅï·¡ïç–°ÕïïêπµΩëï±Ã§π—ΩΩπ—Ö•∏†âù¡–¥‘∏ÿµ—ï……Ñà§Ï(ÄÄÄÅï·¡ïç–°ÕïïêπµΩëï±Ã§π—ΩΩπ—Ö•∏†âù¡–¥‘∏ÿµ±’πÑà§Ï(ÄÄÄÅï·¡ïç–°ÕïïêπµΩëï±Ã§π—ΩΩπ—Ö•∏†â≠•µ§µ¨»∏‹µçΩëîà§Ï(ÄÄÄÅï·¡ïç–°ÕïïêπµΩëï±Ωπ—ï·—]•πëΩ›Ã¸πÖ’—º§π—Ω	î†»¿¡|¿¿¿§Ï(ÄÄÄÅï·¡ïç–°ÕïïêπµΩëï±Ωπ—ï·—]•πëΩ›Ã¸πlâùïµ•π§¥Ã∏‘µô±ÖÕ†ât§π—Ω	î†»¿¡|¿¿¿§Ï(ÄÄÄÅï·¡ïç–°ÕïïêπµΩëï±Ωπ—ï·—]•πëΩ›Ã¸πlâù¡–¥‘∏ÿµÕΩ∞ât§π—Ω	î†≈|¿¿¡|¿¿¿§Ï(ÄÄÄÅï·¡ïç–°ÕïïêπµΩëï±Ωπ—ï·—]•πëΩ›Ã¸πlâù¡–¥‘∏ÿµ—ï……Ñât§π—Ω	î†≈|¿¿¡|¿¿¿§Ï(ÄÄÄÅï·¡ïç–°ÕïïêπµΩëï±Ωπ—ï·—]•πëΩ›Ã¸πlâù¡–¥‘∏ÿµ±’πÑât§π—Ω	î†≈|¿¿¡|¿¿¿§Ï(ÄÄÄÅï·¡ïç–°ÕïïêπµΩëï±IïÖÕΩπ•πùôôΩ…—Ã¸πlâù¡–¥‘∏‘ât§π—Ω≈’Ö∞°lâ±Ω‹à∞Äâµïë•’¥à∞Äâ°•ù†ât§Ï(ÄÄÄÅï·¡ïç–°ÕïïêπµΩëï±IïÖÕΩπ•πùôôΩ…—Ã¸πlâù¡–¥‘∏ÿµÕΩ∞ât§π—Ω≈’Ö∞°lâ±Ω‹à∞Äâµïë•’¥à∞Äâ°•ù†à∞Äâ·°•ù†à∞ÄâµÖ‡ât§Ï(ÄÄÄÅï·¡ïç–°ç’…ÕΩ»¸ππΩY•Õ•Ωπ5Ωëï±Ã§π—Ω≈’Ö∞°l∏∏πUIM=I}9=}Y%M%=9}5=1Mt§Ï(ÄÄÄÅï·¡ïç–°ÕïïêππΩY•Õ•Ωπ5Ωëï±Ã§π—Ω≈’Ö∞°l∏∏πUIM=I}9=}Y%M%=9}5=1Mt§Ï(ÄÄÄÅï·¡ïç–°ÕïïêππΩY•Õ•Ωπ5Ωëï±Ã§π—ΩΩπ—Ö•∏†âçΩµ¡ΩÕï»¥»∏‘à§Ï(ÄÄÄÅï·¡ïç–°ÕïïêππΩY•Õ•Ωπ5Ωëï±Ã§π—ΩΩπ—Ö•∏†âù±¥¥‘∏Ãà§Ï(ÄÄÄÅï·¡ïç–°ÕïïêππΩY•Õ•Ωπ5Ωëï±Ã§ππΩ–π—ΩΩπ—Ö•∏†âù…Ω¨¥–∏‘à§Ï(ÄÄÄÅï·¡ïç–°ÕïïêπµΩëï±%π¡’—5ΩëÖ±•—•ïÃ¸πÖ’—º§π—Ω≈’Ö∞°lâ—ï·–à∞Äâ•µÖùîât§Ï(ÄÄÄÅï·¡ïç–°ÕïïêπµΩëï±%π¡’—5ΩëÖ±•—•ïÃ¸πlâçΩµ¡ΩÕï»¥»∏‘ât§π—Ω≈’Ö∞°lâ—ï·–à∞Äâ•µÖùîât§Ï((ÄÄÄÅçΩπÕ–ÅÕÖŸïë’…ÕΩ»ËÅ=ç·A…ΩŸ•ëï…Ωπô•úÄÙÅÏÅÖëÖ¡—ï»ËÄâç’…ÕΩ»à∞ÅâÖÕïU…∞ËÄâ°——¡ÃËºΩÖ¡§»πç’…ÕΩ»πÕ†àÅÙÏ(ÄÄÄÅïπ…•ç°A…ΩŸ•ëï……ΩµÖ—Ö±Ωú†âç’…ÕΩ»à∞ÅÕÖŸïë’…ÕΩ»§Ï(ÄÄÄÅï·¡ïç–°ÕÖŸïë’…ÕΩ»§π—Ω5Ö—ç°=â©ïç–°Ï(ÄÄÄÄÄÅ±•Ÿï5Ωëï±ÃËÅ—…’î∞(ÄÄÄÄÄÅëïôÖ’±—5Ωëï∞ËÄâÖ’—ºà∞(ÄÄÄÅÙ§Ï(ÄÄÄÅï·¡ïç–°ÕÖŸïë’…ÕΩ»πµΩëï±Ã§π—ΩΩπ—Ö•∏†âÖ’—ºà§Ï(ÄÄÄÅï·¡ïç–°ÕÖŸïë’…ÕΩ»πµΩëï±Ã§π—ΩΩπ—Ö•∏†âçΩµ¡ΩÕï»¥»∏‘à§Ï(ÄÄÄÅï·¡ïç–°ÕÖŸïë’…ÕΩ»πµΩëï±Ã§π—ΩΩπ—Ö•∏†â≠•µ§µ¨»∏‹µçΩëîà§Ï((ÄÄÄÅçΩπÕ–Å•π•—’…ÕΩ»ÄÙÅâ’•±ë%π•—A…ΩŸ•ëï…Ã†§πô•πê°¡…ΩŸ•ëï»ÄÙ¯Å¡…ΩŸ•ëï»π•êÄÙÙÙÄâç’…ÕΩ»à§Ï(ÄÄÄÅï·¡ïç–°•π•—’…ÕΩ»§π—Ω5Ö—ç°=â©ïç–°Ï(ÄÄÄÄÄÅ•êËÄâç’…ÕΩ»à∞(ÄÄÄÄÄÅÖëÖ¡—ï»ËÄâç’…ÕΩ»à∞(ÄÄÄÄÄÅ≠•πêËÄâΩÖ’—†à∞(ÄÄÄÄÄÅëïôÖ’±—5Ωëï∞ËÄâÖ’—ºà∞(ÄÄÄÅÙ§Ï(ÄÄÄÅï·¡ïç–°•π•—’…ÕΩ»¸π±Öâï∞π—Ω1Ω›ï…ÖÕî†§§π—ΩΩπ—Ö•∏†âï·¡ï…•µïπ—Ö∞à§Ï(ÄÄÄÅï·¡ïç–°…ïÕΩ±ŸïëÖ¡—ï»°Ï(ÄÄÄÄÄÅÖëÖ¡—ï»ËÄâç’…ÕΩ»à∞(ÄÄÄÄÄÅâÖÕïU…∞ËÄâ°——¡ÃËºΩÖ¡§»πç’…ÕΩ»πÕ†à∞(ÄÄÄÅÙ§ππÖµî§π—Ω	î†âç’…ÕΩ»à§Ï(ÄÅÙ§Ï((ÄÅ—ïÕ–†â=’—†Å¡…ΩŸ•ëï»ÅçΩπô•ùÃÅ’ÕîÅçÖπΩπ•çÖ∞Å…ïù•Õ—…‰ÅŸÖ±’ïÃà∞Ä†§ÄÙ¯ÅÏ(ÄÄÄÅï·¡ïç–°=UQ!}AI=Y%ILπ≠•µ§π¡…ΩŸ•ëï…Ωπô•úπâÖÕïU…∞§π—Ω	î†â°——¡ÃËºΩÖ¡§π≠•µ§πçΩ¥ΩçΩë•πúΩÿƒà§Ï(ÄÄÄÅï·¡ïç–°=UQ!}AI=Y%ILπÖπ—°…Ω¡•åπ¡…ΩŸ•ëï…Ωπô•úπëïôÖ’±—5Ωëï∞§π—Ω	î†âç±Ö’ëîµÕΩππï–¥‘à§Ï(ÄÄÄÅï·¡ïç–°=UQ!}AI=Y%ILπÖπ—°…Ω¡•åπ¡…ΩŸ•ëï…Ωπô•úπµΩëï±Ã§π—ΩΩπ—Ö•∏†âç±Ö’ëîµÕΩππï–¥‘à§Ï(ÄÄÄÅï·¡ïç–°=UQ!}AI=Y%ILπÖπ—°…Ω¡•åπ¡…ΩŸ•ëï…Ωπô•úπµΩëï±Ã§π—ΩΩπ—Ö•∏†âç±Ö’ëîµôÖâ±î¥‘à§Ï(ÄÄÄÅï·¡ïç–°=UQ!}AI=Y%ILπÖπ—°…Ω¡•åπ¡…ΩŸ•ëï…Ωπô•úπµΩëï±Ã§π—ΩΩπ—Ö•∏†âç±Ö’ëîµôÖâ±î¥‘¥ƒà§Ï(ÄÄÄÅï·¡ïç–°=UQ!}AI=Y%ILπÖπ—°…Ω¡•åπ¡…ΩŸ•ëï…Ωπô•úπµΩëï±Ωπ—ï·—]•πëΩ›Ã¸πlâç±Ö’ëîµÕΩππï–¥‘ât§π—Ω	î†≈|¿¿¡|¿¿¿§Ï(ÄÄÄÅï·¡ïç–°=UQ!}AI=Y%ILπÖπ—°…Ω¡•åπ¡…ΩŸ•ëï…Ωπô•úπµΩëï±Ωπ—ï·—]•πëΩ›Ã¸πlâç±Ö’ëîµΩ¡’Ã¥–¥‹ât§π—Ω	î†≈|¿¿¡|¿¿¿§Ï(ÄÄÄÅï·¡ïç–°=UQ!}AI=Y%ILπÖπ—°…Ω¡•åπ¡…ΩŸ•ëï…Ωπô•úπµΩëï±Ωπ—ï·—]•πëΩ›Ã¸πlâç±Ö’ëîµΩ¡’Ã¥–¥ÿât§π—Ω	î†≈|¿¿¡|¿¿¿§Ï(ÄÄÄÅï·¡ïç–°=UQ!}AI=Y%ILπÖπ—°…Ω¡•åπ¡…ΩŸ•ëï…Ωπô•úπµΩëï±Ωπ—ï·—]•πëΩ›Ã¸πlâç±Ö’ëîµÕΩππï–¥–¥ÿât§π—Ω	î†≈|¿¿¡|¿¿¿§Ï(ÄÄÄÅôΩ»Ä°çΩπÕ–ÅµΩëï∞ÅΩòÅ=UQ!}AI=Y%ILπÖπ—°…Ω¡•åπ¡…ΩŸ•ëï…Ωπô•úπµΩëï±ÃÄ¸¸Åmt§ÅÏ(ÄÄÄÄÄÅï·¡ïç–°=UQ!}AI=Y%ILπÖπ—°…Ω¡•åπ¡…ΩŸ•ëï…Ωπô•úπµΩëï±Ωπ—ï·—]•πëΩ›Ã¸πmµΩëï±t§π—Ω	ï…ïÖ—ï…Q°Ö∏†¿§Ï(ÄÄÄÅÙ(ÄÄÄÅï·¡ïç–°=UQ!}AI=Y%ILπ·Ö§π¡…ΩŸ•ëï…Ωπô•úπëïôÖ’±—5Ωëï∞§π—Ω	î†âù…Ω¨¥–∏‘à§Ï(ÄÄÄÅï·¡ïç–°=UQ!}AI=Y%ILπ·Ö§π¡…ΩŸ•ëï…Ωπô•úπ±•Ÿï5Ωëï±Ã§π—Ω	î°—…’î§Ï(ÄÄÄÅï·¡ïç–°=UQ!}AI=Y%ILπ·Ö§π¡…ΩŸ•ëï…Ωπô•úπµΩëï±Ã¸πl¡t§π—Ω	î†âù…Ω¨¥–∏‹à§Ï(ÄÄÄÅï·¡ïç–°=UQ!}AI=Y%ILπ·Ö§π¡…ΩŸ•ëï…Ωπô•úπµΩëï±Ã§π—ΩΩπ—Ö•∏†âù…Ω¨¥–∏ÿà§Ï(ÄÄÄÅï·¡ïç–°=UQ!}AI=Y%ILπ·Ö§π¡…ΩŸ•ëï…Ωπô•úπµΩëï±Ã§π—ΩΩπ—Ö•∏†âù…Ω¨¥–∏‘à§Ï(ÄÄÄÅï·¡ïç–°=UQ!}AI=Y%ILπ·Ö§π¡…ΩŸ•ëï…Ωπô•úπµΩëï±Ωπ—ï·—]•πëΩ›Ã¸πlâù…Ω¨¥–∏‹ât§π—Ω	î†‘¿¡|¿¿¿§Ï(ÄÄÄÅï·¡ïç–°=UQ!}AI=Y%ILπ·Ö§π¡…ΩŸ•ëï…Ωπô•úπµΩëï±Ωπ—ï·—]•πëΩ›Ã¸πlâù…Ω¨¥–∏ÿât§π—Ω	î†‘¿¡|¿¿¿§Ï(ÄÄÄÅï·¡ïç–°=UQ!}AI=Y%ILπ·Ö§π¡…ΩŸ•ëï…Ωπô•úπµΩëï±Ωπ—ï·—]•πëΩ›Ã¸πlâù…Ω¨¥–∏‘ât§π—Ω	î†‘¿¡|¿¿¿§Ï(ÄÄÄÅï·¡ïç–°=UQ!}AI=Y%ILπ·Ö§π¡…ΩŸ•ëï…Ωπô•úπµΩëï±IïÖÕΩπ•πùôôΩ…—Ã¸πlâù…Ω¨¥–∏‹ât§π—Ω≈’Ö∞°lâ±Ω‹à∞Äâµïë•’¥à∞Äâ°•ù†à∞Äâ·°•ù†ât§Ï(ÄÄÄÅï·¡ïç–°=UQ!}AI=Y%ILπ·Ö§π¡…ΩŸ•ëï…Ωπô•úπµΩëï±IïÖÕΩπ•πùôôΩ…—Ã¸πlâù…Ω¨¥–∏ÿât§π—Ω≈’Ö∞°lâ±Ω‹à∞Äâµïë•’¥à∞Äâ°•ù†à∞Äâ·°•ù†ât§Ï(ÄÄÄÅï·¡ïç–°=UQ!}AI=Y%ILπ·Ö§π¡…ΩŸ•ëï…Ωπô•úπµΩëï±IïÖÕΩπ•πùôôΩ…—Ã¸πlâù…Ω¨¥–∏‘ât§π—Ω≈’Ö∞°lâ±Ω‹à∞Äâµïë•’¥à∞Äâ°•ù†ât§Ï(ÄÄÄÅï·¡ïç–°=UQ!}AI=Y%ILπ·Ö§π¡…ΩŸ•ëï…Ωπô•úπµΩëï±ïôÖ’±—IïÖÕΩπ•πùôôΩ…—Ã§π—Ω≈’Ö∞°ÏÄâù…Ω¨¥–∏‹àËÄâ°•ù†à∞Äâù…Ω¨¥–∏‹µâ’•±êµôÖÕ–àËÄâ°•ù†à∞Äâù…Ω¨¥–∏ÿàËÄâ°•ù†àÅÙ§Ï(ÄÄÄÅï·¡ïç–°=UQ!}AI=Y%ILπ·Ö§π¡…ΩŸ•ëï…Ωπô•úπµΩëï±%π¡’—5ΩëÖ±•—•ïÃ¸πlâù…Ω¨¥–∏‹ât§π—Ω≈’Ö∞°lâ—ï·–à∞Äâ•µÖùîât§Ï(ÄÄÄÅï·¡ïç–°=UQ!}AI=Y%ILπ·Ö§π¡…ΩŸ•ëï…Ωπô•úπµΩëï±IïÖÕΩπ•πùôôΩ…—5Ö¿§π—Ω	ïUπëïô•πïê†§Ï(ÄÄÄÅï·¡ïç–°=UQ!}AI=Y%ILπ·Ö§π¡…ΩŸ•ëï…Ωπô•úππΩY•Õ•Ωπ5Ωëï±Ã§π—ΩΩπ—Ö•∏†âù…Ω¨µâ’•±ê¥¿∏ƒà§Ï(ÄÄÄÅçΩπÕ–ÅÖπ—•ù…ÖŸ•—ÂIïù•Õ—…‰ÄÙÅAI=Y%I}I%MQIdπô•πê°ïπ—…‰ÄÙ¯Åïπ—…‰π•êÄÙÙÙÄâùΩΩù±îµÖπ—•ù…ÖŸ•—‰à§Ï(ÄÄÄÅï·¡ïç–°Öπ—•ù…ÖŸ•—ÂIïù•Õ—…‰¸π±•Ÿï5Ωëï±Ã§π—Ω	î°—…’î§Ï(ÄÄÄÅï·¡ïç–°¡…ΩŸ•ëï…Ωπô•ùMïïê°Öπ—•ù…ÖŸ•—ÂIïù•Õ—…‰Ñ§π±•Ÿï5Ωëï±Ã§π—Ω	î°—…’î§Ï(ÄÄÄÅï·¡ïç–°=UQ!}AI=Y%IMlâùΩΩù±îµÖπ—•ù…ÖŸ•—‰âtπ¡…ΩŸ•ëï…Ωπô•úπ±•Ÿï5Ωëï±Ã§π—Ω	î°—…’î§Ï(ÄÄÄÅï·¡ïç–°=UQ!}AI=Y%IMlâùΩΩù±îµÖπ—•ù…ÖŸ•—‰âtπ¡…ΩŸ•ëï…Ωπô•úπëïôÖ’±—5Ωëï∞§π—Ω	î†âùïµ•π§¥Ã∏‡µô±ÖÕ†à§Ï(ÄÄÄÄººÅΩ±±Ö¡ÕïêÅ¡•ç≠ï»ËÅâÖÕîÅµΩëï±ÃÅΩπ±‰∞ÅπºÅïôôΩ…–µÕ’ôô•‡ÅŸÖ…•Öπ—Ã∏(ÄÄÄÅï·¡ïç–°=UQ!}AI=Y%IMlâùΩΩù±îµÖπ—•ù…ÖŸ•—‰âtπ¡…ΩŸ•ëï…Ωπô•úπµΩëï±Ã§π—Ω≈’Ö∞°l(ÄÄÄÄÄÄâùïµ•π§¥Ã∏‡µô±ÖÕ†à∞Äâùïµ•π§¥–µÖ…ùΩ∏à∞Äâç±Ö’ëîµΩ¡’Ã¥‘¥‘à∞Äâç±Ö’ëîµÕΩππï–¥‘¥‘à∞(ÄÄÄÅt§Ï(ÄÄÄÄººÅôôΩ…–Å±Öëëï…ÃÅΩ∏ÅçΩ±±Ö¡ÕïêÅâÖÕîÅµΩëï±Ã∏(ÄÄÄÅï·¡ïç–°=UQ!}AI=Y%IMlâùΩΩù±îµÖπ—•ù…ÖŸ•—‰âtπ¡…ΩŸ•ëï…Ωπô•úπµΩëï±IïÖÕΩπ•πùôôΩ…—Ã¸πlâùïµ•π§¥Ã∏‡µô±ÖÕ†ât§π—Ω≈’Ö∞°lâ±Ω‹à∞Äâµïë•’¥à∞Äâ°•ù†ât§Ï(ÄÄÄÅï·¡ïç–°=UQ!}AI=Y%IMlâùΩΩù±îµÖπ—•ù…ÖŸ•—‰âtπ¡…ΩŸ•ëï…Ωπô•úπµΩëï±IïÖÕΩπ•πùôôΩ…—Ã¸πlâùïµ•π§¥Ã∏‹µô±ÖÕ†ât§π—Ω≈’Ö∞°lâ±Ω‹à∞Äâµïë•’¥à∞Äâ°•ù†ât§Ï(ÄÄÄÅï·¡ïç–°=UQ!}AI=Y%IMlâùΩΩù±îµÖπ—•ù…ÖŸ•—‰âtπ¡…ΩŸ•ëï…Ωπô•úπµΩëï±IïÖÕΩπ•πùôôΩ…—Ã¸πlâùïµ•π§¥Ã∏ƒµ¡…ºât§π—Ω≈’Ö∞°lâ±Ω‹à∞Äâ°•ù†ât§Ï(ÄÄÄÅï·¡ïç–°=UQ!}AI=Y%IMlâùΩΩù±îµÖπ—•ù…ÖŸ•—‰âtπ¡…ΩŸ•ëï…Ωπô•úπµΩëï±IïÖÕΩπ•πùôôΩ…—Ã¸πlâç±Ö’ëîµΩ¡’Ã¥–¥ÿµ—°•π≠•πúât§π—Ω≈’Ö∞°lâ±Ω‹à∞Äâµïë•’¥à∞Äâ°•ù†à∞ÄâµÖ‡ât§Ï(ÄÄÄÅï·¡ïç–°=UQ!}AI=Y%IMlâùΩΩù±îµÖπ—•ù…ÖŸ•—‰âtπ¡…ΩŸ•ëï…Ωπô•úπµΩëï±IïÖÕΩπ•πùôôΩ…—Ã¸πlâç±Ö’ëîµÕΩππï–¥–¥ÿât§π—Ω≈’Ö∞°lâ±Ω‹à∞Äâµïë•’¥à∞Äâ°•ù†à∞ÄâµÖ‡ât§Ï(ÄÄÄÄººÅΩπ—ï·–Å›•πëΩ›ÃÅΩ∏ÅçΩ±±Ö¡ÕïêÅâÖÕîÅµΩëï±Ã∏(ÄÄÄÅï·¡ïç–°=UQ!}AI=Y%IMlâùΩΩù±îµÖπ—•ù…ÖŸ•—‰âtπ¡…ΩŸ•ëï…Ωπô•úπµΩëï±Ωπ—ï·—]•πëΩ›Ã¸πlâùïµ•π§¥Ã∏‡µô±ÖÕ†ât§π—Ω	î†≈|¿–·|‘‹ÿ§Ï(ÄÄÄÅï·¡ïç–°=UQ!}AI=Y%IMlâùΩΩù±îµÖπ—•ù…ÖŸ•—‰âtπ¡…ΩŸ•ëï…Ωπô•úπµΩëï±Ωπ—ï·—]•πëΩ›Ã¸πlâùïµ•π§¥Ã∏‹µô±ÖÕ†ât§π—Ω	î†≈|¿–·|‘‹ÿ§Ï(ÄÄÄÅï·¡ïç–°=UQ!}AI=Y%IMlâùΩΩù±îµÖπ—•ù…ÖŸ•—‰âtπ¡…ΩŸ•ëï…Ωπô•úπµΩëï±Ωπ—ï·—]•πëΩ›Ã¸πlâùïµ•π§¥Ã∏ƒµ¡…ºât§π—Ω	î†≈|¿–·|‘‹ÿ§Ï(ÄÄÄÄººÅM’ôô•‡ÅÖπêÅçΩµ¡Ö–Å%ÃÅÖ…îÅ9=PÅ•∏Å—°îÅ¡•ç≠ï»Å±•Õ–∏(ÄÄÄÅôΩ»Ä°çΩπÕ–Å°•ëëï∏ÅΩòÅl(ÄÄÄÄÄÄâùïµ•π§¥Ã∏ÿµô±ÖÕ†à∞(ÄÄÄÄÄÄâùïµ•π§¥Ã∏ÿµô±ÖÕ†µ±Ω‹à∞(ÄÄÄÄÄÄâùïµ•π§¥Ã∏ÿµô±ÖÕ†µµïë•’¥à∞(ÄÄÄÄÄÄâùïµ•π§¥Ã∏ÿµô±ÖÕ†µ°•ù†à∞(ÄÄÄÄÄÄâùïµ•π§¥Ã∏ƒµ¡…ºµ±Ω‹à∞(ÄÄÄÄÄÄâùïµ•π§µ¡…ºµÖùïπ–à∞(ÄÄÄÄÄÄâùïµ•π§¥Ã∏ƒµ¡…ºµ°•ù†à∞(ÄÄÄÄÄÄâùïµ•π§¥Ã∏ƒµ¡…ºµ¡…ïŸ•ï‹à∞(ÄÄÄÄÄÄâùïµ•π§¥Ã∏‘µô±ÖÕ†µï·—…Ñµ±Ω‹à∞(ÄÄÄÄÄÄâùïµ•π§¥Ã∏‘µô±ÖÕ†µ±Ω‹à∞(ÄÄÄÄÄÄâùïµ•π§¥Ã∏‘µô±ÖÕ†µµ•êà∞(ÄÄÄÄÄÄâùïµ•π§¥Ã∏‘µô±ÖÕ†µ°•ù†à∞(ÄÄÄÄÄÄâùïµ•π§¥Ãµô±ÖÕ†µÖùïπ–à∞(ÄÄÄÅt§ÅÏ(ÄÄÄÄÄÅï·¡ïç–°=UQ!}AI=Y%IMlâùΩΩù±îµÖπ—•ù…ÖŸ•—‰âtπ¡…ΩŸ•ëï…Ωπô•úπµΩëï±Ã§ππΩ–π—ΩΩπ—Ö•∏°°•ëëï∏§Ï(ÄÄÄÅÙ(ÄÅÙ§Ï((ÄÅ—ïÕ–†â’π≠πΩ›∏Å±Ö’ëîÅπ’µï…•åÅŸÖ…•Öπ—ÃÅ•π°ï…•–Å—°îÅπïÖ…ïÕ–ÅçΩπô•ù’…ïêÅôÖµ•±‰ÅçΩπ—ï·–Å›•πëΩ‹à∞Ä†§ÄÙ¯ÅÏ(ÄÄÄÅçΩπÕ–ÅÖπ—°…Ω¡•åÄÙÅAI=Y%I}I%MQIdπô•πê°ïπ—…‰ÄÙ¯Åïπ—…‰π•êÄÙÙÙÄâÖπ—°…Ω¡•åà§Ï(ÄÄÄÅçΩπÕ–ÅÕïïêÄÙÅ¡…ΩŸ•ëï…Ωπô•ùMïïê°Öπ—°…Ω¡•åÑ§Ï(ÄÄÄÅçΩπÕ–ÅçΩπ—ï·—]•πëΩ‹ÄÙÄ°•êËÅÕ—…•πú§ÄÙ¯ÅÖ¡¡±ÂA…ΩŸ•ëï…Ωπô•ù!•π—Ã†âÖπ—°…Ω¡•åà∞ÅÕïïê∞ÅÏ(ÄÄÄÄÄÅ•ê∞(ÄÄÄÄÄÅ¡…ΩŸ•ëï»ËÄâÖπ—°…Ω¡•åà∞(ÄÄÄÅÙ§πçΩπ—ï·—]•πëΩ‹Ï((ÄÄÄÅï·¡ïç–°çΩπ—ï·—]•πëΩ‹†âç±Ö’ëîµôÖâ±î¥‘¥»à§§π—Ω	î†≈|¿¿¡|¿¿¿§Ï(ÄÄÄÅï·¡ïç–°çΩπ—ï·—]•πëΩ‹†â±Ö’ëîµôÖâ±î¥‘¥»à§§π—Ω	î†≈|¿¿¡|¿¿¿§Ï(ÄÄÄÅï·¡ïç–°çΩπ—ï·—]•πëΩ‹†âç±Ö’ëîµ°Ö•≠‘¥–¥‘¥»¿»‘ƒ¿¿ƒà§§π—Ω	î†»¿¡|¿¿¿§Ï(ÄÄÄÅï·¡ïç–°çΩπ—ï·—]•πëΩ‹†â1Uµ!%-T¥–¥‘¥»¿»‘ƒ¿¿ƒà§§π—Ω	î†»¿¡|¿¿¿§Ï(ÄÄÄÅï·¡ïç–°çΩπ—ï·—]•πëΩ‹†âç±Ö’ëîµΩ¡’Ã¥–¥ƒ¥»¿»‘¿‡¿‘à§§π—Ω	ïUπëïô•πïê†§Ï(ÄÄÄÅï·¡ïç–°çΩπ—ï·—]•πëΩ‹†âç±Ö’ëî¥Ã¥‹µÕΩππï–¥»¿»‘¿»ƒ‰à§§π—Ω	ïUπëïô•πïê†§Ï(ÄÅÙ§Ï((ÄÅ—ïÕ–†âçΩπ—ï·–µ›•πëΩ‹ÅôÖµ•±‰Å•π°ï…•—ÖπçîÅÕ—ÖÂÃÅÕçΩ¡ïêÅ—ºÅ—°îÅπ—°…Ω¡•åÅÖëÖ¡—ï»à∞Ä†§ÄÙ¯ÅÏ(ÄÄÄÅçΩπÕ–Åµ•π•µÖ‡ÄÙÅAI=Y%I}I%MQIdπô•πê°ïπ—…‰ÄÙ¯Åïπ—…‰π•êÄÙÙÙÄâµ•π•µÖ‡à§Ï(ÄÄÄÅçΩπÕ–ÅÕïïêÄÙÅÏ(ÄÄÄÄÄÄ∏∏π¡…ΩŸ•ëï…Ωπô•ùMïïê°µ•π•µÖ‡Ñ§∞(ÄÄÄÄÄÅµΩëï±Ωπ—ï·—]•πëΩ›ÃËÅÏÄâç±Ö’ëîµôÖâ±î¥‘àËÄ≈|¿¿¡|¿¿¿ÅÙ∞(ÄÄÄÅÙÏ(ÄÄÄÅçΩπÕ–ÅµΩëï∞ÄÙÅÖ¡¡±ÂA…ΩŸ•ëï…Ωπô•ù!•π—Ã†âµ•π•µÖ‡à∞ÅÕïïê∞ÅÏ(ÄÄÄÄÄÅ•êËÄâç±Ö’ëîµôÖâ±î¥‘¥»à∞(ÄÄÄÄÄÅ¡…ΩŸ•ëï»ËÄâµ•π•µÖ‡à∞(ÄÄÄÅÙ§Ï((ÄÄÄÅï·¡ïç–°µΩëï∞πçΩπ—ï·—]•πëΩ‹§π—Ω	ïUπëïô•πïê†§Ï(ÄÅÙ§Ï((ÄÅ—ïÕ–†âU$Å¡…ïÕï–Å¡…Ω©ïç—•Ω∏Å¡…ïÕï…ŸïÃÅç’……ïπ–ÅôïÖ—’…ïêÅÕï–Å¡±’ÃÅ≠ï‰ÅçÖ—Ö±ΩúÅÖπêÅç’Õ—Ω¥à∞Ä†§ÄÙ¯ÅÏ(ÄÄÄÅçΩπÕ–ÅôïÖ—’…ïêÄÙÅëï…•ŸïïÖ—’…ïëA…ΩŸ•ëï…%ëÃ†§Ï(ÄÄÄÅï·¡ïç–°ôïÖ—’…ïê§π—Ω≈’Ö∞°l(ÄÄÄÄÄÄâΩ¡ïπÖ§à∞Äâ·Ö§à∞ÄâçΩµµÖπêµçΩëîà∞ÄâΩ…çÖ…Ω’—ï»µΩÖ’—†à∞ÄâÖπ—°…Ω¡•åà∞ÄâÖπ—°…Ω¡•å»à∞ÄâÖπ—°…Ω¡•åµÖ¡•≠ï‰à∞Äâ≠•µ§à∞ÄâπΩ’Ãà∞ÄâΩ¡ïπÖ§µÖ¡•≠ï‰à∞Äâ’µÖπÃà∞ÄâΩ¡ïπçΩëîµùºà∞ÄâΩ¡ïπ…Ω’—ï»à∞(ÄÄÄÄÄÄâù…Ωƒà∞ÄâùΩΩù±îà∞ÄâÖÈ’…îµΩ¡ïπÖ§à∞ÄâΩ±±ÖµÑà∞ÄâŸ±±¥à∞Äâ±¥µÕ—’ë•ºà∞ÄâΩµ±‡à∞Äâ…Ö¡•êµµ±‡à∞(ÄÄÄÅt§Ï((ÄÄÄÅçΩπÕ–Å¡…ïÕï—ÃÄÙÅëï…•ŸïA…ΩŸ•ëï…A…ïÕï—Ã†§Ï(ÄÄÄÅï·¡ïç–°¡…ïÕï—Ãπô•±—ï»°¿ÄÙ¯Å¿π•êÄÙÙÙÄâç°Ö—ù¡–àÅÒÅ¿π•êÄÙÙÙÄâΩ¡ïπÖ§àÅÒÅ¿π•êπÕ—Ö…—Õ]•—††âΩ¡ïπÖ§¥à§§πµÖ¿°¿ÄÙ¯Å¿π•ê§§(ÄÄÄÄÄÄπ—Ω≈’Ö∞°lâΩ¡ïπÖ§à∞ÄâΩ¡ïπÖ§µÖ¡•≠ï‰ât§Ï(ÄÄÄÅï·¡ïç–°¡…ïÕï—Ãπô•πê°¿ÄÙ¯Å¿π•êÄÙÙÙÄâΩ¡ïπÖ§à§§π—Ω5Ö—ç°=â©ïç–°ÏÅ±Öâï∞ËÄâ=¡ïπ$Ä°Ωëï‡Å±Ωù•∏§à∞ÅçΩëï·ççΩ’π—5ΩëîËÄâ¡ΩΩ∞àÅÙ§Ï(ÄÄÄÅï·¡ïç–°¡…ïÕï—Ãπô•πê°¿ÄÙ¯Å¿π•êÄÙÙÙÄâΩ¡ïπÖ§µµ’±—§à§§π—Ω	ïUπëïô•πïê†§Ï(ÄÄÄÅï·¡ïç–°¡…ïÕï—Ãπô•πê°¿ÄÙ¯Å¿π•êÄÙÙÙÄâΩ¡ïπÖ§µÖ¡•≠ï‰à§¸π±Öâï∞§π—Ω	î†â=¡ïπ$ÅA$à§Ï(ÄÄÄÅï·¡ïç–°¡…ïÕï—ÃπÖ–†¥ƒ§¸π•ê§π—Ω	î†âç’Õ—Ω¥à§Ï(ÄÄÄÅï·¡ïç–°¡…ïÕï—Ãπô•πê°¿ÄÙ¯Å¿π•êÄÙÙÙÄâç’…ÕΩ»à§§π—Ω5Ö—ç°=â©ïç–°Ï(ÄÄÄÄÄÅÖëÖ¡—ï»ËÄâç’…ÕΩ»à∞(ÄÄÄÄÄÅÖ’—†ËÄâΩÖ’—†à∞(ÄÄÄÄÄÅëïôÖ’±—5Ωëï∞ËÄâÖ’—ºà∞(ÄÄÄÅÙ§Ï(ÄÄÄÅï·¡ïç–°¡…ïÕï—Ãπô•πê°¿ÄÙ¯Å¿π•êÄÙÙÙÄâ≠•µ§à§¸πâÖÕïU…∞§π—Ω	î†â°——¡ÃËºΩÖ¡§π≠•µ§πçΩ¥ΩçΩë•πúΩÿƒà§Ï(ÄÄÄÅï·¡ïç–°¡…ïÕï—Ãπô•πê°¿ÄÙ¯Å¿π•êÄÙÙÙÄâÖπ—°…Ω¡•åà§¸πëïôÖ’±—5Ωëï∞§π—Ω	î†âç±Ö’ëîµÕΩππï–¥‘à§Ï(ÄÄÄÅï·¡ïç–°¡…ïÕï—Ãπô•πê°¿ÄÙ¯Å¿π•êÄÙÙÙÄâ’µÖπÃà§§π—Ω5Ö—ç°=â©ïç–°Ï(ÄÄÄÄÄÅÖëÖ¡—ï»ËÄâÖπ—°…Ω¡•åà∞(ÄÄÄÄÄÅâÖÕïU…∞ËÄâ°——¡ÃËºΩÖ¡§πçΩëîπ’µÖπÃπÖ§à∞(ÄÄÄÄÄÅÖ’—†ËÄâ≠ï‰à∞(ÄÄÄÄÄÅëïôÖ’±—5Ωëï∞ËÄâ’µÖπÃµçΩëï»à∞(ÄÄÄÅÙ§Ï(ÄÄÄÅï·¡ïç–°¡…ïÕï—Ãπô•πê°¿ÄÙ¯Å¿π•êÄÙÙÙÄâÖÈ’…îµΩ¡ïπÖ§à§¸πÖëÖ¡—ï»§π—Ω	î†âÖÈ’…îµΩ¡ïπÖ§à§Ï((ÄÄÄÅçΩπÕ–Åπï·—A…ïÕï—ÃÄÙÅëï…•ŸïA…ΩŸ•ëï…A…ïÕï—Ã†§Ï(ÄÄÄÅçΩπÕ–Åë•…ïç—MïïêÄÙÅ¡…ïÕï—Ãπô•πê°¿ÄÙ¯Å¿π•êÄÙÙÙÄâΩ¡ïπÖ§à§Ñπ¡…ΩŸ•ëï»ÑÏ(ÄÄÄÅë•…ïç—MïïêπâÖÕïU…∞ÄÙÄâ°——¡ÃËºΩµ’—Ö—ïêπï·Öµ¡±îπ—ïÕ–àÏ(ÄÄÄÅï·¡ïç–°πï·—A…ïÕï—Ãπô•πê°¿ÄÙ¯Å¿π•êÄÙÙÙÄâΩ¡ïπÖ§à§Ñπ¡…ΩŸ•ëï»§π—Ω≈’Ö∞†(ÄÄÄÄÄÅ¡…ΩŸ•ëï…Ωπô•ùMïïê°AI=Y%I}I%MQIdπô•πê°ïπ—…‰ÄÙ¯Åïπ—…‰π•êÄÙÙÙÄâΩ¡ïπÖ§à§Ñ§∞(ÄÄÄÄ§Ï(ÄÄÄÅï·¡ïç–°¡…ïÕï—Ãπô•πê°¿ÄÙ¯Å¿π•êÄÙÙÙÄâΩ¡ïπÖ§µÖ¡•≠ï‰à§¸π¡…ΩŸ•ëï»§π—Ω	ïUπëïô•πïê†§Ï(ÄÅÙ§Ï((ÄÅ—ïÕ–†âUµÖπÃÅ…ïù•Õ—…‰Åµï—ÖëÖ—ÑÅ…ïÖç°ïÃÅ…Ω’—ïêÅΩëï‡ÅçÖ—Ö±ΩúÅïπ—…•ïÃà∞Ä†§ÄÙ¯ÅÏ(ÄÄÄÅçΩπÕ–Åïπ—…•ïÃÄÙÅâ’•±ëÖ—Ö±Ωùπ—…•ïÃ°πÖ—•ŸïQïµ¡±Ö—î†§∞Åmt∞Ål(ÄÄÄÄÄÅÏ(ÄÄÄÄÄÄÄÅ¡…ΩŸ•ëï»ËÄâ’µÖπÃà∞(ÄÄÄÄÄÄÄÅ•êËÄâ’µÖπÃµçΩëï»à∞(ÄÄÄÄÄÄÄÅçΩπ—ï·—]•πëΩ‹ËÅ-e}1=%9}AI=Y%ILπ’µÖπÃπµΩëï±Ωπ—ï·—]•πëΩ›Ã¸πlâ’µÖπÃµçΩëï»ât∞(ÄÄÄÄÄÄÄÅ•π¡’—5ΩëÖ±•—•ïÃËÅ-e}1=%9}AI=Y%ILπ’µÖπÃπµΩëï±%π¡’—5ΩëÖ±•—•ïÃ¸πlâ’µÖπÃµçΩëï»ât∞(ÄÄÄÄÄÄÄÅ…ïÖÕΩπ•πùôôΩ…—ÃËÅ-e}1=%9}AI=Y%ILπ’µÖπÃπµΩëï±IïÖÕΩπ•πùôôΩ…—Ã¸πlâ’µÖπÃµçΩëï»ât∞(ÄÄÄÄÄÅÙ∞(ÄÄÄÄÄÅÏ(ÄÄÄÄÄÄÄÅ¡…ΩŸ•ëï»ËÄâ’µÖπÃà∞(ÄÄÄÄÄÄÄÅ•êËÄâ’µÖπÃµù±¥¥‘∏»à∞(ÄÄÄÄÄÄÄÅçΩπ—ï·—]•πëΩ‹ËÅ-e}1=%9}AI=Y%ILπ’µÖπÃπµΩëï±Ωπ—ï·—]•πëΩ›Ã¸πlâ’µÖπÃµù±¥¥‘∏»ât∞(ÄÄÄÄÄÄÄÅ•π¡’—5ΩëÖ±•—•ïÃËÅ-e}1=%9}AI=Y%ILπ’µÖπÃπµΩëï±%π¡’—5ΩëÖ±•—•ïÃ¸πlâ’µÖπÃµù±¥¥‘∏»ât∞(ÄÄÄÄÄÄÄÅ…ïÖÕΩπ•πùôôΩ…—ÃËÅ-e}1=%9}AI=Y%ILπ’µÖπÃπµΩëï±IïÖÕΩπ•πùôôΩ…—Ã¸πlâ’µÖπÃµù±¥¥‘∏»ât∞(ÄÄÄÄÄÅÙ∞(ÄÄÄÅt§Ï(ÄÄÄÅçΩπÕ–ÅçΩëï»ÄÙÅïπ—…•ïÃπô•πê°îÄÙ¯ÅîπÕ±’úÄÙÙÙÄâ’µÖπÃΩ’µÖπÃµçΩëï»à§Ï(ÄÄÄÅçΩπÕ–Åù±¥ÄÙÅïπ—…•ïÃπô•πê°îÄÙ¯ÅîπÕ±’úÄÙÙÙÄâ’µÖπÃΩ’µÖπÃµù±¥¥‘∏»à§Ï((ÄÄÄÅï·¡ïç–°çΩëï»¸πçΩπ—ï·—}›•πëΩ‹§π—Ω	î†»ÿ…|ƒ––§Ï(ÄÄÄÅï·¡ïç–°çΩëï»¸π•π¡’—}µΩëÖ±•—•ïÃ§π—Ω≈’Ö∞°lâ—ï·–à∞Äâ•µÖùîât§Ï(ÄÄÄÅï·¡ïç–°ù±¥¸πçΩπ—ï·—}›•πëΩ‹§π—Ω	î†–¿’|‘¿–§Ï(ÄÄÄÅï·¡ïç–°ù±¥¸π•π¡’—}µΩëÖ±•—•ïÃ§π—Ω≈’Ö∞°lâ—ï·–ât§Ï(ÄÄÄÅï·¡ïç–°ù±¥¸πëïôÖ’±—}…ïÖÕΩπ•πù}±ïŸï∞§π—Ω	î†â°•ù†à§Ï(ÄÅÙ§Ï((ÄÅ—ïÕ–†â©Ö›çΩëîÅµï—ÖëÖ—ÑÅÖ±•ÖÕïÃÅÖ…îÅëï…•ŸïêÅô…Ω¥Å—°îÅ…ïù•Õ—…‰à∞Ä†§ÄÙ¯ÅÏ(ÄÄÄÅï·¡ïç–°ëï…•Ÿï)Ö›çΩëï±•ÖÕïÃ†§§π—Ω≈’Ö∞°Ï(ÄÄÄÄÄÅ·Ö§ËÄâ·Ö§à∞(ÄÄÄÄÄÅÖπ—°…Ω¡•åËÄâÖπ—°…Ω¡•åà∞(ÄÄÄÄÄÅÖπ—°…Ω¡•å»ËÄâÖπ—°…Ω¡•åà∞(ÄÄÄÄÄÄâÖπ—°…Ω¡•åµÖ¡•≠ï‰àËÄâÖπ—°…Ω¡•åà∞(ÄÄÄÄÄÄâÖπ—°…Ω¡•åµ≠ï‰àËÄâÖπ—°…Ω¡•åà∞(ÄÄÄÄÄÅ≠•µ§ËÄâµΩΩπÕ°Ω–à∞(ÄÄÄÄÄÄâ≠•µ§µ…ïÕ¡ΩπÕïÃàËÄâµΩΩπÕ°Ω–à∞(ÄÄÄÄÄÄâΩ¡ïπçΩëîµùºàËÄâΩ¡ïπçΩëîµùºà∞(ÄÄÄÄÄÅΩ¡ïπ…Ω’—ï»ËÄâΩ¡ïπ…Ω’—ï»à∞(ÄÄÄÄÄÅùΩΩù±îËÄâùΩΩù±îà∞(ÄÄÄÄÄÅùïµ•π§ËÄâùΩΩù±îà∞(ÄÄÄÄÄÄâùΩΩù±îµŸï…—ï‡àËÄâùΩΩù±îà∞(ÄÄÄÄÄÄâùïµ•π§µŸï…—ï‡àËÄâùΩΩù±îà∞(ÄÄÄÄÄÄâùΩΩù±îµÖπ—•ù…ÖŸ•—‰àËÄâùΩΩù±îà∞(ÄÄÄÄÄÄâÖπ—•ù…ÖŸ•—‰àËÄâùΩΩù±îà∞(ÄÄÄÄÄÄâùïµ•π§µÖπ—•ù…ÖŸ•—‰àËÄâùΩΩù±îà∞(ÄÄÄÄÄÅëïï¡Õïï¨ËÄâëïï¡Õïï¨à∞(ÄÄÄÄÄÅµΩΩπÕ°Ω–ËÄâµΩΩπÕ°Ω–à∞(ÄÄÄÄÄÅµ•π•µÖ‡ËÄâµ•π•µÖ‡à∞(ÄÄÄÄÄÄâµ•π•µÖ‡µç∏àËÄâµ•π•µÖ‡à∞(ÄÄÄÄÄÄâÈ°•¡‘µâ•ùµΩëï∞àËÄâÈÖ§à∞(ÄÄÄÄÄÄâÈ°•¡‘µâ•ùµΩëï∞µçΩë•πúàËÄâÈÖ§à∞(ÄÄÄÄÄÄâÈ°•¡‘µâ•ùµΩëï∞µ…ïÕ¡ΩπÕïÃàËÄâÈÖ§à∞(ÄÄÄÄÄÅ·•ÖΩµ§ËÄâ·•ÖΩµ§à∞(ÄÄÄÄÄÄâ·•ÖΩµ§µµ•µºàËÄâ·•ÖΩµ§à∞(ÄÄÄÅÙ§Ï(ÄÄÄÅï·¡ïç–°…ïÕΩ±Ÿï5ï—ÖëÖ—ÖA…ΩŸ•ëï»†âùïµ•π§à§§π—Ω	î†âùΩΩù±îà§Ï(ÄÄÄÅï·¡ïç–°…ïÕΩ±Ÿï5ï—ÖëÖ—ÖA…ΩŸ•ëï»†âµ•π•µÖ‡µç∏à§§π—Ω	î†âµ•π•µÖ‡à§Ï(ÄÄÄÅï·¡ïç–°…ïÕΩ±Ÿï5ï—ÖëÖ—ÖA…ΩŸ•ëï»†âëïï¡Õïï¨à§§π—Ω	î†âëïï¡Õïï¨à§Ï(ÄÄÄÄººÅUÕï»µÕÖŸïêÅ¡…ΩŸ•ëï»Å≠ïÂÃÅçÖ∏ÅâîÅ—•—±îµçÖÕïêÄ†âïï¡Mïï¨à§ÏÅÖ±•ÖÃÅ±ΩΩ≠’¿ÅôΩ±ëÃÅçÖÕî∏(ÄÄÄÅï·¡ïç–°…ïÕΩ±Ÿï5ï—ÖëÖ—ÖA…ΩŸ•ëï»†âïï¡Mïï¨à§§π—Ω	î†âëïï¡Õïï¨à§Ï(ÄÅÙ§Ï((ÄÅ—ïÕ–†â±ïùÖç‰ÅÖÈ’…îÅÖëÖ¡—ï»ÅÕ¡ï±±•πúÅ…ïµÖ•πÃÅÖççï¡—ïêà∞Ä†§ÄÙ¯ÅÏ(ÄÄÄÅçΩπÕ–ÅÖëÖ¡—ï»ÄÙÅ…ïÕΩ±ŸïëÖ¡—ï»°Ï(ÄÄÄÄÄÅÖëÖ¡—ï»ËÄâÖÈ’…îà∞(ÄÄÄÄÄÅâÖÕïU…∞ËÄâ°——¡ÃËºΩï·Öµ¡±îπΩ¡ïπÖ§πÖÈ’…îπçΩ¥ΩΩ¡ïπÖ§Ωëï¡±ΩÂµïπ—ÃΩëïµºà∞(ÄÄÄÄÄÅÖ¡•-ï‰ËÄâ≠ï‰à∞(ÄÄÄÄÄÅëïôÖ’±—5Ωëï∞ËÄâëï¡±ΩÂµïπ–à∞(ÄÄÄÅÙ§Ï(ÄÄÄÅï·¡ïç–†â¡ÖÕÕ—°…Ω’ù†àÅ•∏ÅÖëÖ¡—ï»ÄòòÅÖëÖ¡—ï»π¡ÖÕÕ—°…Ω’ù†§π—Ω	î°—…’î§Ï(ÄÅÙ§Ï((ÄÅ—ïÕ–†â5•π•5Ö‡Åµï—ÖëÖ—ÑÅ±ΩΩ≠’¿Å—Ω±ï…Ö—ïÃÅ…Ω’—ïêÅ±Ω›ï…çÖÕîÅ•ëÃà∞Ä†§ÄÙ¯ÅÏ(ÄÄÄÅï·¡ïç–°ùï—5Ωëï±5ï—ÖëÖ—Ñ†âµ•π•µÖ‡à∞Äâ5•π•5Ö‡µ4»∏‘à§¸πçΩπ—ï·—]•πëΩ‹§π—Ω	î†»¿—|‡¿¿§Ï(ÄÄÄÅï·¡ïç–°ùï—5Ωëï±5ï—ÖëÖ—Ñ†âµ•π•µÖ‡à∞Äâµ•π•µÖ‡µ¥»∏‘à§§π—Ω	ïUπëïô•πïê†§Ï((ÄÄÄÅçΩπÕ–Åïπ—…•ïÃÄÙÅâ’•±ëÖ—Ö±Ωùπ—…•ïÃ°πÖ—•ŸïQïµ¡±Ö—î†§∞Åmt∞Ål(ÄÄÄÄÄÅÏÅ¡…ΩŸ•ëï»ËÄâµ•π•µÖ‡à∞Å•êËÄâµ•π•µÖ‡µ¥»∏‘àÅÙ∞(ÄÄÄÅt§Ï(ÄÄÄÅçΩπÕ–Å…Ω’—ïêÄÙÅïπ—…•ïÃπô•πê°îÄÙ¯ÅîπÕ±’úÄÙÙÙÄâµ•π•µÖ‡Ωµ•π•µÖ‡µ¥»∏‘à§Ï(ÄÄÄÅï·¡ïç–°…Ω’—ïê¸πçΩπ—ï·—}›•πëΩ‹§π—Ω	î†»¿—|‡¿¿§Ï(ÄÄÄÅï·¡ïç–°…Ω’—ïê¸πµÖ·}çΩπ—ï·—}›•πëΩ‹§π—Ω	î†»¿—|‡¿¿§Ï(ÄÅÙ§Ï((ÄÅ—ïÕ–†âù…Ω¨¥–∏‘Åô±Ω›ÃÅô…Ω¥Å—°îÅ·Ö§Å…ïù•Õ—…‰ÅÕïïêÅ•π—ºÅÑÅâ’•±–ÅçÖ—Ö±ΩúÅïπ—…‰Ä†»ÿ¿‹¿‰Å…ïô…ïÕ†§à∞Ä†§ÄÙ¯ÅÏ(ÄÄÄÅçΩπÕ–Å·Ö§ÄÙÅAI=Y%I}I%MQIdπô•πê°ïπ—…‰ÄÙ¯Åïπ—…‰π•êÄÙÙÙÄâ·Ö§à§Ï(ÄÄÄÅçΩπÕ–ÅÕïïêÄÙÅ¡…ΩŸ•ëï…Ωπô•ùMïïê°·Ö§Ñ§Ï(ÄÄÄÅçΩπÕ–ÅµΩëï∞ÄÙÅÖ¡¡±ÂA…ΩŸ•ëï…Ωπô•ù!•π—Ã†â·Ö§à∞ÅÕïïê∞ÅÏÅ•êËÄâù…Ω¨¥–∏‘à∞Å¡…ΩŸ•ëï»ËÄâ·Ö§àÅÙ§Ï(ÄÄÄÅï·¡ïç–°µΩëï∞πçΩπ—ï·—]•πëΩ‹§π—Ω	î†‘¿¡|¿¿¿§Ï(ÄÄÄÅï·¡ïç–°µΩëï∞π…ïÖÕΩπ•πùôôΩ…—Ã§π—Ω≈’Ö∞°lâ±Ω‹à∞Äâµïë•’¥à∞Äâ°•ù†ât§Ï((ÄÄÄÅçΩπÕ–Åïπ—…•ïÃÄÙÅâ’•±ëÖ—Ö±Ωùπ—…•ïÃ°πÖ—•ŸïQïµ¡±Ö—î†§ÅÖÃÅπïŸï»∞Åmt∞ÅmµΩëï±t§Ï(ÄÄÄÅçΩπÕ–Åïπ—…‰ÄÙÅïπ—…•ïÃπô•πê°îÄÙ¯ÅîπÕ±’úÄÙÙÙÄâ·Ö§Ωù…Ω¨¥–∏‘à§Ï(ÄÄÄÅï·¡ïç–°ïπ—…‰§π—Ω	ïQ…’—°‰†§Ï(ÄÄÄÅï·¡ïç–°ïπ—…‰¸πçΩπ—ï·—}›•πëΩ‹§π—Ω	î†‘¿¡|¿¿¿§Ï(ÄÄÄÅï·¡ïç–†°ïπ—…‰¸πÕ’¡¡Ω…—ïë}…ïÖÕΩπ•πù}±ïŸï±ÃÅÖÃÅÏÅïôôΩ…–ËÅÕ—…•πúÅımt§πµÖ¿°∞ÄÙ¯Å∞πïôôΩ…–§§(ÄÄÄÄÄÄπ—Ω≈’Ö∞°lâ±Ω‹à∞Äâµïë•’¥à∞Äâ°•ù†à∞ÄâµÖ‡à∞Äâ’±—…Ñà∞Äâ¡ï…Õ•Õ—ïπ–ât§Ï(ÄÅÙ§Ï((ÄÅ—ïÕ–†âù…Ω¨¥–∏ÿÅÖëŸï…—•ÕïÃÅ—°îÅëΩç’µïπ—ïêÅ·°•ù†Å…’πúÅô…Ω¥Å—°îÅ·Ö§Å…ïù•Õ—…‰ÅÕïïêà∞Ä†§ÄÙ¯ÅÏ(ÄÄÄÅçΩπÕ–Å·Ö§ÄÙÅAI=Y%I}I%MQIdπô•πê°ïπ—…‰ÄÙ¯Åïπ—…‰π•êÄÙÙÙÄâ·Ö§à§Ï(ÄÄÄÅçΩπÕ–ÅÕïïêÄÙÅ¡…ΩŸ•ëï…Ωπô•ùMïïê°·Ö§Ñ§Ï(ÄÄÄÅçΩπÕ–ÅµΩëï∞ÄÙÅÖ¡¡±ÂA…ΩŸ•ëï…Ωπô•ù!•π—Ã†â·Ö§à∞ÅÕïïê∞ÅÏÅ•êËÄâù…Ω¨¥–∏ÿà∞Å¡…ΩŸ•ëï»ËÄâ·Ö§àÅÙ§Ï(ÄÄÄÅï·¡ïç–°µΩëï∞πçΩπ—ï·—]•πëΩ‹§π—Ω	î†‘¿¡|¿¿¿§Ï(ÄÄÄÅï·¡ïç–°µΩëï∞π…ïÖÕΩπ•πùôôΩ…—Ã§π—Ω≈’Ö∞°lâ±Ω‹à∞Äâµïë•’¥à∞Äâ°•ù†à∞Äâ·°•ù†ât§Ï((ÄÄÄÅçΩπÕ–Åïπ—…•ïÃÄÙÅâ’•±ëÖ—Ö±Ωùπ—…•ïÃ°πÖ—•ŸïQïµ¡±Ö—î†§ÅÖÃÅπïŸï»∞Åmt∞ÅmµΩëï±t§Ï(ÄÄÄÅçΩπÕ–Åïπ—…‰ÄÙÅïπ—…•ïÃπô•πê°îÄÙ¯ÅîπÕ±’úÄÙÙÙÄâ·Ö§Ωù…Ω¨¥–∏ÿà§Ï(ÄÄÄÅï·¡ïç–°ïπ—…‰§π—Ω	ïQ…’—°‰†§Ï(ÄÄÄÅï·¡ïç–°ïπ—…‰¸πçΩπ—ï·—}›•πëΩ‹§π—Ω	î†‘¿¡|¿¿¿§Ï(ÄÄÄÅï·¡ïç–†°ïπ—…‰¸πÕ’¡¡Ω…—ïë}…ïÖÕΩπ•πù}±ïŸï±ÃÅÖÃÅÏÅïôôΩ…–ËÅÕ—…•πúÅımt§πµÖ¿°∞ÄÙ¯Å∞πïôôΩ…–§§(ÄÄÄÄÄÄπ—Ω≈’Ö∞°lâ±Ω‹à∞Äâµïë•’¥à∞Äâ°•ù†à∞Äâ·°•ù†à∞ÄâµÖ‡à∞Äâ’±—…Ñà∞Äâ¡ï…Õ•Õ—ïπ–ât§Ï(ÄÄÄÅï·¡ïç–°ïπ—…‰¸πëïôÖ’±—}…ïÖÕΩπ•πù}±ïŸï∞§π—Ω	î†â°•ù†à§Ï(ÄÅÙ§Ï((ÄÅ—ïÕ–†âù…Ω¨¥–∏‹ÅçÖ……•ïÃÅµïÖÕ’…ïêÅçΩπ—ï·–ÅÖπêÅ—°îÅôΩ’»µ…’πúÅ¡•ç≠ï»Å±Öëëï»à∞Ä†§ÄÙ¯ÅÏ(ÄÄÄÅçΩπÕ–Å·Ö§ÄÙÅAI=Y%I}I%MQIdπô•πê°ïπ—…‰ÄÙ¯Åïπ—…‰π•êÄÙÙÙÄâ·Ö§à§Ï(ÄÄÄÅçΩπÕ–ÅÕïïêÄÙÅ¡…ΩŸ•ëï…Ωπô•ùMïïê°·Ö§Ñ§Ï(ÄÄÄÅçΩπÕ–ÅµΩëï∞ÄÙÅÖ¡¡±ÂA…ΩŸ•ëï…Ωπô•ù!•π—Ã†â·Ö§à∞ÅÕïïê∞ÅÏÅ•êËÄâù…Ω¨¥–∏‹à∞Å¡…ΩŸ•ëï»ËÄâ·Ö§àÅÙ§Ï(ÄÄÄÅï·¡ïç–°µΩëï∞πçΩπ—ï·—]•πëΩ‹§π—Ω	î†‘¿¡|¿¿¿§Ï(ÄÄÄÅï·¡ïç–°µΩëï∞π…ïÖÕΩπ•πùôôΩ…—Ã§π—Ω≈’Ö∞°lâ±Ω‹à∞Äâµïë•’¥à∞Äâ°•ù†à∞Äâ·°•ù†ât§Ï(ÄÄÄÅï·¡ïç–°µΩëï∞π•π¡’—5ΩëÖ±•—•ïÃ§π—Ω≈’Ö∞°lâ—ï·–à∞Äâ•µÖùîât§Ï((ÄÄÄÅçΩπÕ–Åïπ—…•ïÃÄÙÅâ’•±ëÖ—Ö±Ωùπ—…•ïÃ°πÖ—•ŸïQïµ¡±Ö—î†§ÅÖÃÅπïŸï»∞Åmt∞ÅmµΩëï±t§Ï(ÄÄÄÅçΩπÕ–Åïπ—…‰ÄÙÅïπ—…•ïÃπô•πê°îÄÙ¯ÅîπÕ±’úÄÙÙÙÄâ·Ö§Ωù…Ω¨¥–∏‹à§Ï(ÄÄÄÅï·¡ïç–°ïπ—…‰¸πçΩπ—ï·—}›•πëΩ‹§π—Ω	î†‘¿¡|¿¿¿§Ï(ÄÄÄÅï·¡ïç–†°ïπ—…‰¸πÕ’¡¡Ω…—ïë}…ïÖÕΩπ•πù}±ïŸï±ÃÅÖÃÅÏÅïôôΩ…–ËÅÕ—…•πúÅımt§πµÖ¿°∞ÄÙ¯Å∞πïôôΩ…–§§(ÄÄÄÄÄÄπ—Ω≈’Ö∞°lâ±Ω‹à∞Äâµïë•’¥à∞Äâ°•ù†à∞Äâ·°•ù†à∞ÄâµÖ‡à∞Äâ’±—…Ñà∞Äâ¡ï…Õ•Õ—ïπ–ât§Ï(ÄÄÄÅï·¡ïç–°ïπ—…‰¸πëïôÖ’±—}…ïÖÕΩπ•πù}±ïŸï∞§π—Ω	î†â°•ù†à§Ï(ÄÅÙ§Ï((ÄÅ—ïÕ–†âïŸ•∏Åù…Ω¨¥–¥‹Åëïù…ÖëïêµµΩëîÅÕïïêÅçÖ……•ïÃÅ•—ÃÅçÖ—Ö±ΩúÅ›•πëΩ‹ÅÖπêÅ±Öëëï»à∞Ä†§ÄÙ¯ÅÏ(ÄÄÄÅçΩπÕ–ÅëïŸ•∏ÄÙÅAI=Y%I}I%MQIdπô•πê°ïπ—…‰ÄÙ¯Åïπ—…‰π•êÄÙÙÙÄâëïŸ•∏à§Ï(ÄÄÄÅï·¡ïç–°ëïŸ•∏¸πµΩëï±Ã§π—ΩΩπ—Ö•∏†âù…Ω¨¥–¥‹à§Ï(ÄÄÄÅï·¡ïç–°ëïŸ•∏¸πµΩëï±Ωπ—ï·—]•πëΩ›Ã¸πlâù…Ω¨¥–¥‹ât§π—Ω	î†‘¿¡|¿¿¿§Ï(ÄÄÄÅï·¡ïç–°ëïŸ•∏¸πµΩëï±IïÖÕΩπ•πùôôΩ…—Ã¸πlâù…Ω¨¥–¥‹ât§(ÄÄÄÄÄÄπ—Ω≈’Ö∞°lâ±Ω‹à∞Äâµïë•’¥à∞Äâ°•ù†à∞Äâ·°•ù†à∞ÄâµÖ‡ât§Ï(ÄÅÙ§Ï((ÄÄººÅQ°îÅ•êµ±•Õ–ÅÖÕÕï…—•Ω∏ÅÖâΩŸîÅΩπ±‰Å¡…ΩŸïÃÅ—°îÅ¡…ïÕï–Åï·•Õ—Ã∏ÅA•∏Å—°îÅçΩπ—…Öç–ÅÑÅ’Õï»ÅÖç—’Ö±±‰(ÄÄººÅëï¡ïπëÃÅΩ∏ËÅ›°•ç†Åïπë¡Ω•π–Å—°îÅ≠ï‰Å•ÃÅÕïπ–Å—º∞Å›°•ç†ÅÖëÖ¡—ï»Å¡Ö…ÕïÃÅ—°îÅÕ—…ïÖ¥∞ÅÖπêÅ—°Ö–Å—°î(ÄÄººÅŸïπëΩ»µπÖµïÕ¡ÖçïêÅÕïïêÅµΩëï±ÃÅÕ’…Ÿ•ŸîÅ•π—ºÅÑÅ…ïÖ∞ÅçÖ—Ö±ΩúÅïπ—…‰∏(ÄÅ—ïÕ–†â—°îÅ	•ÈIΩ’—ï»Å¡…ïÕï–ÅÕïïëÃÅÑÅ’ÕÖâ±îÅ=¡ïπ$µçΩµ¡Ö—•â±îÅ¡…ΩŸ•ëï»à∞Ä†§ÄÙ¯ÅÏ(ÄÄÄÅçΩπÕ–Åâ•È…Ω’—ï»ÄÙÅAI=Y%I}I%MQIdπô•πê°ïπ—…‰ÄÙ¯Åïπ—…‰π•êÄÙÙÙÄââ•È…Ω’—ï»à§Ï(ÄÄÄÅï·¡ïç–°â•È…Ω’—ï»§π—Ω	ïQ…’—°‰†§Ï(ÄÄÄÅï·¡ïç–°â•È…Ω’—ï»¸πÖëÖ¡—ï»§π—Ω	î†âΩ¡ïπÖ§µç°Ö–à§Ï(ÄÄÄÅï·¡ïç–°â•È…Ω’—ï»¸πÖ’—°-•πê§π—Ω	î†â≠ï‰à§Ï(ÄÄÄÅï·¡ïç–°â•È…Ω’—ï»¸πâÖÕïU…∞§π—Ω	î†â°——¡ÃËºΩÖ¡§πâ•È…Ω’—ï»πÖ§Ωÿƒà§Ï(ÄÄÄÄººÅÅëïôÖ’±–Å—°îÅ¡•ç≠ï»ÅçÖ∏ÅÖç—’Ö±±‰Å…Ω’—îÅ—º∞ÅÖπêÅ•–Åµ’Õ–ÅâîÅΩπîÅΩòÅ—°îÅÕïïëïêÅ•ëÃ∏(ÄÄÄÅï·¡ïç–°â•È…Ω’—ï»¸πµΩëï±Ã§π—ΩΩπ—Ö•∏°â•È…Ω’—ï»¸πëïôÖ’±—5Ωëï∞§Ï((ÄÄÄÅçΩπÕ–ÅÕïïêÄÙÅ¡…ΩŸ•ëï…Ωπô•ùMïïê°â•È…Ω’—ï»Ñ§Ï(ÄÄÄÅï·¡ïç–°ÕïïêπâÖÕïU…∞§π—Ω	î†â°——¡ÃËºΩÖ¡§πâ•È…Ω’—ï»πÖ§Ωÿƒà§Ï(ÄÄÄÅï·¡ïç–°ÕïïêπÖëÖ¡—ï»§π—Ω	î†âΩ¡ïπÖ§µç°Ö–à§Ï((ÄÄÄÄººÅYïπëΩ»µπÖµïÕ¡ÖçïêÅ•ëÃÅ¡ÖÕÃÅ—°…Ω’ù†Å’πç°ÖπùïêËÅ…ï›…•—•πúÅ—°ï¥Å›Ω’±êÅâ…ïÖ¨Å’¡Õ—…ïÖ¥Å…Ω’—•πú∏(ÄÄÄÅçΩπÕ–ÅµΩëï∞ÄÙÅÖ¡¡±ÂA…ΩŸ•ëï…Ωπô•ù!•π—Ã†ââ•È…Ω’—ï»à∞ÅÕïïê∞ÅÏ(ÄÄÄÄÄÅ•êËÄâΩ¡ïπÖ§Ωù¡–¥‘∏ÿµÕΩ∞à∞(ÄÄÄÄÄÅ¡…ΩŸ•ëï»ËÄââ•È…Ω’—ï»à∞(ÄÄÄÅÙ§Ï(ÄÄÄÅï·¡ïç–°µΩëï∞π•ê§π—Ω	î†âΩ¡ïπÖ§Ωù¡–¥‘∏ÿµÕΩ∞à§Ï((ÄÄÄÅçΩπÕ–Åïπ—…•ïÃÄÙÅâ’•±ëÖ—Ö±Ωùπ—…•ïÃ°πÖ—•ŸïQïµ¡±Ö—î†§ÅÖÃÅπïŸï»∞Åmt∞ÅmµΩëï±t§Ï(ÄÄÄÄººÅQ°îÅçÖ—Ö±ΩúÅÕ±’úÅô±Ö——ïπÃÅ—°îÅŸïπëΩ»ÅÕï¡Ö…Ö—Ω»∞Åâ’–Å—°îÅ…Ω’—ïêÅµΩëï∞Å•êÅ•—Õï±òÅ•ÃÅ’π—Ω’ç°ïê∞(ÄÄÄÄººÅÕºÅ—°îÅ…ï≈’ïÕ–ÅÕ—•±∞Å…ïÖç°ïÃÅ	•ÈIΩ’—ï»ÅÖÃÅÅΩ¡ïπÖ§Ωù¡–¥‘∏ÿµÕΩ±Ä∏(ÄÄÄÅï·¡ïç–°ïπ—…•ïÃπô•πê°îÄÙ¯ÅîπÕ±’úÄÙÙÙÄââ•È…Ω’—ï»ΩΩ¡ïπÖ§µù¡–¥‘∏ÿµÕΩ∞à§§π—Ω	ïQ…’—°‰†§Ï(ÄÅÙ§Ï((ÄÅ—ïÕ–†â—°îÅΩµµÖπêÅΩëîÅ¡…ïÕï–ÅÕïïëÃÅÑÅ’ÕÖâ±îÅ±•Ÿîµë•ÕçΩŸï…‰Å¡…ΩŸ•ëï»à∞Ä†§ÄÙ¯ÅÏ(ÄÄÄÅçΩπÕ–ÅçΩµµÖπëçΩëîÄÙÅAI=Y%I}I%MQIdπô•πê°ïπ—…‰ÄÙ¯Åïπ—…‰π•êÄÙÙÙÄâçΩµµÖπëçΩëîà§Ï(ÄÄÄÅï·¡ïç–°çΩµµÖπëçΩëî§π—Ω	ïQ…’—°‰†§Ï(ÄÄÄÅï·¡ïç–°çΩµµÖπëçΩëî¸πÖëÖ¡—ï»§π—Ω	î†âΩ¡ïπÖ§µç°Ö–à§Ï(ÄÄÄÅï·¡ïç–°çΩµµÖπëçΩëî¸πÖ’—°-•πê§π—Ω	î†â≠ï‰à§Ï(ÄÄÄÅï·¡ïç–°çΩµµÖπëçΩëî¸πâÖÕïU…∞§π—Ω	î†â°——¡ÃËºΩÖ¡§πçΩµµÖπëçΩëîπÖ§Ω¡…ΩŸ•ëï»Ωÿƒà§Ï(ÄÄÄÅï·¡ïç–°çΩµµÖπëçΩëî¸π±•Ÿï5Ωëï±Ã§π—Ω	î°—…’î§Ï(ÄÄÄÄººÅQ°îÅëïôÖ’±–Åµ’Õ–ÅâîÅÑÅ…ïÖ∞Å•êÅ•∏Å—°îÅ¡’â±•åÅçÖ—Ö±ΩúÅ—°Ö–Å±•ŸîÅë•ÕçΩŸï…‰ÅçÖ∏Å…ï—’…∏∏(ÄÄÄÅï·¡ïç–°çΩµµÖπëçΩëî¸πëïôÖ’±—5Ωëï∞§π—Ω	î†âëïï¡Õïï¨Ωëïï¡Õïï¨µÿ–µô±ÖÕ†à§Ï(ÄÄÄÄººÅQ°îÅ¡’â±•åÄΩµΩëï±ÃÅïπë¡Ω•π–Å•ÃÅ’πÖ’—°ïπ—•çÖ—ïê∞ÅÕºÅ≠ï‰ÅŸÖ±•ëÖ—•Ω∏Åµ’Õ–ÅÕ—Ö‰Å°ΩπïÕ–∏(ÄÄÄÅï·¡ïç–°çΩµµÖπëçΩëî¸πÖ¡•-ïÂYÖ±•ëÖ—•Ω∏§π—Ω	î†â’π≠πΩ›∏à§Ï((ÄÄÄÅçΩπÕ–ÅÕïïêÄÙÅ¡…ΩŸ•ëï…Ωπô•ùMïïê°çΩµµÖπëçΩëîÑ§Ï(ÄÄÄÅï·¡ïç–°ÕïïêπâÖÕïU…∞§π—Ω	î†â°——¡ÃËºΩÖ¡§πçΩµµÖπëçΩëîπÖ§Ω¡…ΩŸ•ëï»Ωÿƒà§Ï(ÄÄÄÅï·¡ïç–°ÕïïêπÖëÖ¡—ï»§π—Ω	î†âΩ¡ïπÖ§µç°Ö–à§Ï(ÄÄÄÅï·¡ïç–°ÕïïêπëïôÖ’±—5Ωëï∞§π—Ω	î†âëïï¡Õïï¨Ωëïï¡Õïï¨µÿ–µô±ÖÕ†à§Ï(ÄÄÄÅï·¡ïç–°Õïïê§ππΩ–π—Ω!ÖŸïA…Ω¡ï…—‰†âÖ¡•-ïÂYÖ±•ëÖ—•Ω∏à§Ï((ÄÄÄÄººÅYïπëΩ»µπÖµïÕ¡ÖçïêÅ•ëÃÅ¡ÖÕÃÅ—°…Ω’ù†Å’πç°ÖπùïêËÅ…ï›…•—•πúÅ—°ï¥Å›Ω’±êÅâ…ïÖ¨Å’¡Õ—…ïÖ¥Å…Ω’—•πú∏(ÄÄÄÅçΩπÕ–ÅµΩëï∞ÄÙÅÖ¡¡±ÂA…ΩŸ•ëï…Ωπô•ù!•π—Ã†âçΩµµÖπëçΩëîà∞ÅÕïïê∞ÅÏ(ÄÄÄÄÄÅ•êËÄâëïï¡Õïï¨Ωëïï¡Õïï¨µÿ–µô±ÖÕ†à∞(ÄÄÄÄÄÅ¡…ΩŸ•ëï»ËÄâçΩµµÖπëçΩëîà∞(ÄÄÄÅÙ§Ï(ÄÄÄÅï·¡ïç–°µΩëï∞π•ê§π—Ω	î†âëïï¡Õïï¨Ωëïï¡Õïï¨µÿ–µô±ÖÕ†à§Ï((ÄÄÄÅçΩπÕ–Åïπ—…•ïÃÄÙÅâ’•±ëÖ—Ö±Ωùπ—…•ïÃ°πÖ—•ŸïQïµ¡±Ö—î†§ÅÖÃÅπïŸï»∞Åmt∞ÅmµΩëï±t§Ï(ÄÄÄÄººÅQ°îÅçÖ—Ö±ΩúÅÕ±’úÅô±Ö——ïπÃÅ—°îÅŸïπëΩ»ÅÕï¡Ö…Ö—Ω»∞Åâ’–Å—°îÅ…Ω’—ïêÅµΩëï∞Å•êÅ•—Õï±òÅ•ÃÅ’π—Ω’ç°ïê∞(ÄÄÄÄººÅÕºÅ—°îÅ…ï≈’ïÕ–ÅÕ—•±∞Å…ïÖç°ïÃÅΩµµÖπêÅΩëîÅÖÃÅÅëïï¡Õïï¨Ωëïï¡Õïï¨µÿ–µô±ÖÕ°Ä∏(ÄÄÄÅï·¡ïç–°ïπ—…•ïÃπô•πê°îÄÙ¯ÅîπÕ±’úÄÙÙÙÄâçΩµµÖπëçΩëîΩëïï¡Õïï¨µëïï¡Õïï¨µÿ–µô±ÖÕ†à§§π—Ω	ïQ…’—°‰†§Ï(ÄÅÙ§Ï((ÄÄº®(ÄÄÄ®Äå»‡‡Ã∞ÅÖ–Å—°îÅÕ’…ôÖçîÅ—°îÅ…ï¡Ω…—ï»ÅÖç—’Ö±±‰ÅÕÖ‹∏ÅÅ±•Ÿîµë•ÕçΩŸï…ïêÅµΩëï∞Å›•—†Åπº(ÄÄÄ®Å…Ω‹Å•∏Å—°îÅïôôΩ…–Å—Öâ±îÅôÖ±±ÃÅ—°…Ω’ù†ÅÅçΩπô•ù’…ïëIïÖÕΩπ•πùôôΩ…—ÕÄÅ—ºÅ—°î(ÄÄÄ®Å¡…ΩŸ•ëï»µ±ïŸï∞ÅÅ…ïÖÕΩπ•πùôôΩ…—ÃËÅmuÄ∞Å›°•ç†ÅÅÖ¡¡±ÂA…ΩŸ•ëï…Ωπô•ù!•π—ÕÄÅ—°ï∏(ÄÄÄ®Å›…•—ïÃÅΩπ—ºÅ—°îÅµΩëï∞ÉäPÅÕºÅ—°îÅΩëï‡Å¡¿Å¡•ç≠ï»Å…ïπëï…ÃÅïµ¡—‰ÅÖπêÅ—°îÅ…ï≈’ïÕ–(ÄÄÄ®ÅçÖ……•ïÃÅÅ…ï≈’ïÕ—ïëôôΩ…–ËÄâπΩπîâÄ∏ÅÕÕï…—•πúÅ—°îÅçÖ—Ö±ΩúÅïπ—…‰Å…Ö—°ï»Å—°Ö∏Å©’Õ–(ÄÄÄ®Å—°îÅ—Öâ±îÅ•ÃÅ›°Ö–ÅµÖ≠ïÃÅ—°•ÃÅÑÅ…ïù…ïÕÕ•Ω∏Å—ïÕ–ÅôΩ»Å—°îÅÕÂµ¡—Ω¥∏(ÄÄÄ®º(ÄÅ—ïÕ–†â—°îÅΩµµÖπêÅΩëîÅ14¥‘∏Ãµ±ÖÕ†Å…Ω’—îÅ…ïÖç°ïÃÅ—°îÅçÖ—Ö±ΩúÅ›•—†ÅÑÅÕï±ïç—Öâ±îÅ±Öëëï»à∞Ä†§ÄÙ¯ÅÏ(ÄÄÄÅçΩπÕ–ÅçΩµµÖπëçΩëîÄÙÅAI=Y%I}I%MQIdπô•πê°ïπ—…‰ÄÙ¯Åïπ—…‰π•êÄÙÙÙÄâçΩµµÖπëçΩëîà§Ï(ÄÄÄÅçΩπÕ–ÅÕïïêÄÙÅ¡…ΩŸ•ëï…Ωπô•ùMïïê°çΩµµÖπëçΩëîÑ§Ï(ÄÄÄÅçΩπÕ–ÅµΩëï∞ÄÙÅÖ¡¡±ÂA…ΩŸ•ëï…Ωπô•ù!•π—Ã†âçΩµµÖπëçΩëîà∞ÅÕïïê∞ÅÏ(ÄÄÄÄÄÅ•êËÄâËµÖ§Ωù±¥¥‘∏Ãµô±ÖÕ†à∞(ÄÄÄÄÄÅ¡…ΩŸ•ëï»ËÄâçΩµµÖπëçΩëîà∞(ÄÄÄÅÙ§Ï(ÄÄÄÅï·¡ïç–°µΩëï∞π•ê§π—Ω	î†âËµÖ§Ωù±¥¥‘∏Ãµô±ÖÕ†à§Ï(ÄÄÄÅï·¡ïç–°µΩëï∞π…ïÖÕΩπ•πùôôΩ…—Ã§π—Ω≈’Ö∞°lâ±Ω‹à∞Äâµïë•’¥à∞Äâ°•ù†à∞Äâ·°•ù†à∞ÄâµÖ‡ât§Ï((ÄÄÄÅçΩπÕ–Åïπ—…•ïÃÄÙÅâ’•±ëÖ—Ö±Ωùπ—…•ïÃ°πÖ—•ŸïQïµ¡±Ö—î†§ÅÖÃÅπïŸï»∞Åmt∞ÅmµΩëï±t§Ï(ÄÄÄÅçΩπÕ–Åïπ—…‰ÄÙÅïπ—…•ïÃπô•πê°îÄÙ¯ÅîπÕ±’úÄÙÙÙÄâçΩµµÖπëçΩëîΩËµÖ§µù±¥¥‘∏Ãµô±ÖÕ†à§Ï(ÄÄÄÅï·¡ïç–°ïπ—…‰§π—Ω	ïQ…’—°‰†§Ï(ÄÄÄÄººÅQ°îÅïµ¡—‰Å±Öëëï»Å•ÃÅï·Öç—±‰Å—°îÅ…ï¡Ω…—ïêÅÕÂµ¡—Ω¥ËÅÖ∏Åïµ¡—‰Å¡•ç≠ï»Å•∏Å—°îÅÖ¡¿∏(ÄÄÄÅï·¡ïç–°ïπ—…‰¸πÕ’¡¡Ω…—ïë}…ïÖÕΩπ•πù}±ïŸï±Ã§ππΩ–π—Ω≈’Ö∞°mt§Ï(ÄÄÄÄººÅIΩ’—ïêÅçÖ—Ö±ΩùÃÅÖ¡¡ïπêÅ—°îÅÕÂπ—°ï—•åÅ—Ω¿Å…’πú∞ÅÖÃÅïŸï…‰ÅΩ—°ï»Å…Ω’—ïêÅ…Ω‹ÅÖâΩŸîÅëΩïÃ∏(ÄÄÄÅï·¡ïç–†°ïπ—…‰¸πÕ’¡¡Ω…—ïë}…ïÖÕΩπ•πù}±ïŸï±ÃÅÖÃÅÏÅïôôΩ…–ËÅÕ—…•πúÅımt§πµÖ¿°∞ÄÙ¯Å∞πïôôΩ…–§§(ÄÄÄÄÄÄπ—Ω≈’Ö∞°lâ±Ω‹à∞Äâµïë•’¥à∞Äâ°•ù†à∞Äâ·°•ù†à∞ÄâµÖ‡à∞Äâ’±—…Ñà∞Äâ¡ï…Õ•Õ—ïπ–ât§Ï(ÄÅÙ§Ï(ÄÄº®(ÄÄÄ®Äåƒ¿–Ã∏Åiï∏Å¡’â±•Õ°ïÃÅπºÅµΩëÖ±•—‰Åµï—ÖëÖ—Ñ∞ÅÕºÅ—°îÅç±ÖÕÕ•ô•çÖ—•Ω∏Åâï±Ω‹Å•ÃÅÖ∏(ÄÄÄ®Åïµ¡•…•çÖ∞Å±•Õ–ÅµïÖÕ’…ïêÅÖùÖ•πÕ–Å—°îÅ±•ŸîÅïπë¡Ω•π–ÅΩ∏Ä»¿»ÿ¥¿‡¥¿‘∞ÅπΩ–ÅÕΩµï—°•πú(ÄÄÄ®Åëï…•ŸïêÅô…Ω¥Å¡…ΩŸ•ëï»ÅëÖ—Ñ∏(ÄÄÄ®(ÄÄÄ®ÅQ°îÅπïùÖ—•ŸîÅ°Ö±òÅ•ÃÅ—°îÅ¡Ö…–Å—°Ö–ÅµÖ——ï…Ã∏ÅÅµ•µºµÿ»∏‘µô…ïïÄÅÖπê(ÄÄÄ®ÅÅ±ΩπùçÖ–¥»∏¿µô…ïïÄÅÖççï¡–Å•µÖùïÃÏÅ±•Õ—•πúÅ—°ï¥Å›Ω’±êÅÕ•±ïπ—±‰ÅÕ›Ö¿ÅÑÅ›Ω…≠•πú(ÄÄÄ®Å•µÖùîÅôΩ»ÅÑÅçÖ¡—•Ω∏∞Å›°•ç†Å•ÃÅÑÅ›Ω…ÕîÅôÖ•±’…îÅ—°Ö∏Å—°îÅ±Ω’êÄ–¿¿Å—°•ÃÅô•·ïÃ(ÄÄÄ®ÅâïçÖ’ÕîÅπΩ—°•πúÅÕ’…ôÖçïÃÅ•–∏ÅQ°•ÃÅ—ïÕ–Åï·•Õ—ÃÅÕºÅÑÅô’—’…îÄâç±ÖÕÕ•ô‰ÅÖ±∞Å—°î(ÄÄÄ®Åô…ïîÅµΩëï±ÃàÅ¡Ö—ç†ÅôÖ•±ÃÅ°ï…îÅ•πÕ—ïÖêÅΩòÅÕ°•¡¡•πú∏(ÄÄÄ®º(ÄÅ—ïÕ–†âiï∏Å—ï·–µΩπ±‰Åç±ÖÕÕ•ô•çÖ—•Ω∏ÅçΩŸï…ÃÅ—°îÅµïÖÕ’…ïêÅµΩëï±ÃÅÖπêÅï·ç±’ëïÃÅ—°îÅŸ•Õ•Ω∏ÅΩπïÃà∞Ä†§ÄÙ¯ÅÏ(ÄÄÄÅçΩπÕ–ÅµïÖÕ’…ïëQï·—=π±‰ÄÙÅl(ÄÄÄÄÄÄââ•úµ¡•ç≠±îà∞(ÄÄÄÄÄÄâπïµΩ—…Ω∏¥Ãµ’±—…Ñµô…ïîà∞(ÄÄÄÄÄÄâ±•πú¥Ã∏¿µô±ÖÕ†µô…ïîà∞(ÄÄÄÄÄÄâπΩ…—†µµ•π§µçΩëîµô…ïîà∞(ÄÄÄÄÄÄâ±Öù’πÑµÃ¥»∏ƒµô…ïîà∞(ÄÄÄÄÄÄâëïï¡Õïï¨µÿ–µô±ÖÕ†µô…ïîà∞(ÄÄÄÅtÏ(ÄÄÄÄººÅ5ïÖÕ’…ïêÅÖÃÅAQ%9Å•µÖùïÃ∏Å9ïŸï»ÅÖëêÅ—°ïÕîÅ—ºÅÑÅπΩY•Õ•Ωπ5Ωëï±ÃÅ±•Õ–∏(ÄÄÄÅçΩπÕ–ÅµïÖÕ’…ïëY•Õ•ΩπÖ¡Öâ±îÄÙÅlâµ•µºµÿ»∏‘µô…ïîà∞Äâ±ΩπùçÖ–¥»∏¿µô…ïîâtÏ((ÄÄÄÅôΩ»Ä°çΩπÕ–Å¡…ΩŸ•ëï…%êÅΩòÅlâΩ¡ïπçΩëîµÈï∏ât§ÅÏ(ÄÄÄÄÄÅçΩπÕ–Åïπ—…‰ÄÙÅAI=Y%I}I%MQIdπô•πê°¿ÄÙ¯Å¿π•êÄÙÙÙÅ¡…ΩŸ•ëï…%ê§Ï(ÄÄÄÄÄÅï·¡ïç–°ïπ—…‰∞ÅÅ…ïù•Õ—…‰Åïπ—…‰ÄëÌ¡…ΩŸ•ëï…%ëÙÅ•ÃÅµ•ÕÕ•πùÄ§π—Ω	ïQ…’—°‰†§Ï(ÄÄÄÄÄÅï·¡ïç–°ïπ—…‰¸πâÖÕïU…∞∞ÅÄëÌ¡…ΩŸ•ëï…%ëÙÅÕ°Ω’±êÅÕï…ŸîÅ—°îÅiï∏Å…ΩÕ—ï…Ä§(ÄÄÄÄÄÄÄÄπ—Ω	î†â°——¡ÃËºΩΩ¡ïπçΩëîπÖ§ΩÈï∏Ωÿƒà§Ï((ÄÄÄÄÄÅçΩπÕ–Å±•Õ—ïêÄÙÅïπ—…‰¸ππΩY•Õ•Ωπ5Ωëï±ÃÄ¸¸ÅmtÏ(ÄÄÄÄÄÅôΩ»Ä°çΩπÕ–ÅµΩëï∞ÅΩòÅµïÖÕ’…ïëQï·—=π±‰§ÅÏ(ÄÄÄÄÄÄÄÅï·¡ïç–°±•Õ—ïê∞ÅÄëÌ¡…ΩŸ•ëï…%ëÙÅµ’Õ–ÅÕ—…•¿Å•µÖùïÃÅôΩ»Å—ï·–µΩπ±‰ÄëÌµΩëï±ıÄ§(ÄÄÄÄÄÄÄÄÄÄπ—ΩΩπ—Ö•∏°µΩëï∞§Ï(ÄÄÄÄÄÅÙ(ÄÄÄÄÄÅôΩ»Ä°çΩπÕ–ÅµΩëï∞ÅΩòÅµïÖÕ’…ïëY•Õ•ΩπÖ¡Öâ±î§ÅÏ(ÄÄÄÄÄÄÄÅï·¡ïç–°±•Õ—ïê∞ÅÄëÌ¡…ΩŸ•ëï…%ëÙÅµ’Õ–Å9=PÅÕ—…•¿Å•µÖùïÃÅôΩ»ÅŸ•Õ•Ω∏µçÖ¡Öâ±îÄëÌµΩëï±ıÄ§(ÄÄÄÄÄÄÄÄÄÄππΩ–π—ΩΩπ—Ö•∏°µΩëï∞§Ï(ÄÄÄÄÄÅÙ(ÄÄÄÅÙ(ÄÅÙ§Ï()Ù§Ï()ëïÕç…•âî†âô…ïîµ¡…ΩŸ•ëï»Åë•…ïç—Ω…‰Å•ÕΩ±Ö—•Ω∏à∞Ä†§ÄÙ¯ÅÏ(ÄÅ—ïÕ–†âë•…ïç—Ω…‰Åµï—ÖëÖ—ÑÅπïŸï»ÅâïçΩµïÃÅÑÅçÖπΩπ•çÖ∞Å…’π—•µîÅ¡…ΩŸ•ëï»à∞Ä†§ÄÙ¯ÅÏ(ÄÄÄÄººÅQ°îÅë•…ïç—Ω…‰Å•ÃÅÑÅçÖ—Ö±ΩúÅΩòÅïπë¡Ω•π—ÃÅ›îÅ°ÖŸîÅπΩ–ÅÖëΩ¡—ïê∏Å%òÅ•—ÃÅ•ëÃÅ…ïÖç°ïê(ÄÄÄÄººÅAI=Y%I}I%MQId∞Å…Ω’—ïëA…ΩŸ•ëï…Ωπô•ú†§Å›Ω’±êÅçÖπΩπ•çÖ±•ÈîÅÑÅ’Õï»ùÃÅÕÖµîµπÖµïêÅ¡…ΩŸ•ëï»(ÄÄÄÄººÅΩπ—ºÅ—°îÅë•…ïç—Ω…‰ùÃÅÖëÖ¡—ï»ÅÖπêÅâÖÕïU…∞∞ÅÕºÅ—°îÅ…ï≈’ïÕ–ÅçΩ’±êÅ±ΩÕîÅ•—ÃÅëïÕ—•πÖ—•Ω∏∏(ÄÄÄÅçΩπÕ–Åë•…ïç—Ω…Â=π±Â%ëÃÄÙÅI}AI=Y%I}%IQ=Id(ÄÄÄÄÄÄπô•±—ï»°ïπ—…‰ÄÙ¯Åïπ—…‰πÕ’¡¡Ω…—1ïŸï∞ÄÙÙÙÄâ…ïôï…ïπçîà§(ÄÄÄÄÄÄπµÖ¿°ïπ—…‰ÄÙ¯Åïπ—…‰π•ê§Ï(ÄÄÄÅï·¡ïç–°ë•…ïç—Ω…Â=π±Â%ëÃπ±ïπù—†§π—Ω	ï…ïÖ—ï…Q°Ö∏†¿§Ï(ÄÄÄÅï·¡ïç–°ë•…ïç—Ω…Â=π±Â%ëÃ§ππΩ–π—ΩΩπ—Ö•∏†â≈Ωëï»à§Ï(ÄÄÄÅï·¡ïç–°ë•…ïç—Ω…Â=π±Â%ëÃ§ππΩ–π—ΩΩπ—Ö•∏†â≈Ωëï»µç∏à§Ï((ÄÄÄÅçΩπÕ–Å…ïù•Õ—…Â%ëÃÄÙÅπï‹ÅMï–°AI=Y%I}I%MQIdπµÖ¿°ïπ—…‰ÄÙ¯Åïπ—…‰π•ê§§Ï(ÄÄÄÅôΩ»Ä°çΩπÕ–Å•êÅΩòÅë•…ïç—Ω…Â=π±Â%ëÃ§ÅÏ(ÄÄÄÄÄÅï·¡ïç–°…ïù•Õ—…Â%ëÃπ°ÖÃ°•ê§§π—Ω	î°ôÖ±Õî§Ï(ÄÄÄÅÙ(ÄÅÙ§Ï((ÄÅ—ïÕ–†âÖ∏Å•êÅÕ°Ö…ïêÅâ‰ÅâΩ—†Å±•Õ—ÃÅµ’Õ–Å…ïÕΩ±ŸîÅ—ºÅ—°îÅÕÖµîÅïπë¡Ω•π–à∞Ä†§ÄÙ¯ÅÏ(ÄÄÄÄººÅQ°îÅ…’±îÅÖâΩŸîÅΩπ±‰ÅçΩŸï…ÃÅÅ…ïôï…ïπçïÄÅ…Ω›Ã∞ÅÕºÅÑÅ=99Q	1Åë•…ïç—Ω…‰Å•êÅçΩ’±êÅâî(ÄÄÄÄººÅ…îµ…ïù•Õ—ï…ïêÅÖùÖ•πÕ–ÅÑÅë•ôôï…ïπ–Å°ΩÕ–ÅÖπêÅÕ—Ö‰Åù…ïï∏ÉäPÅ—°Ö–Å•ÃÅï·Öç—±‰Å›°Ö–Äå‘ÃÿÅ¡…Ω¡ΩÕïê(ÄÄÄÄººÅôΩ»ÅÅù±µÄÄ°ë•…ïç—Ω…‰ËÅÖ¡§πËπÖ§∞Å¡…Ω¡ΩÕïêÅ…ïù•Õ—…‰ËÅΩ¡ï∏πâ•ùµΩëï∞πç∏§∏Å…Ω’—ïëA…ΩŸ•ëï…Ωπô•ú†§(ÄÄÄÄººÅçÖπΩπ•çÖ±•ÈïÃÅÑÅÕÖŸïêÅ¡…ΩŸ•ëï»ÅΩπ—ºÅ—°îÅ…ïù•Õ—…‰ÅâÖÕïU…∞∞ÅÕºÅ—°îÅ’Õï»ùÃÅ≠ï‰Å›Ω’±êÅ°ÖŸîÅùΩπî(ÄÄÄÄººÅ—ºÅ—°îÅΩ—°ï»ÅŸïπëΩ»ÅΩ∏Å—°îÅπï·–Å…ï≈’ïÕ–∏ÅM°Ö…•πúÅÖ∏Å•êÅ•ÃÅô•πîÏÅë•ÕÖù…ïï•πúÅΩ∏Å›°ï…îÅ•–(ÄÄÄÄººÅ¡Ω•π—ÃÅ•ÃÅπΩ–∏(ÄÄÄÅçΩπÕ–Å…ïù•Õ—…Â	Â%êÄÙÅπï‹Å5Ö¿°AI=Y%I}I%MQIdπµÖ¿°ïπ—…‰ÄÙ¯Åmïπ—…‰π•ê∞Åïπ—…Ât§§Ï(ÄÄÄÅçΩπÕ–ÅÕ°Ö…ïêÄÙÅI}AI=Y%I}%IQ=Idπô•±—ï»°…Ω‹ÄÙ¯Å…ïù•Õ—…Â	Â%êπ°ÖÃ°…Ω‹π•ê§§Ï(ÄÄÄÅï·¡ïç–°Õ°Ö…ïêπ±ïπù—†§π—Ω	ï…ïÖ—ï…Q°Ö∏†¿§Ï((ÄÄÄÅôΩ»Ä°çΩπÕ–Å…Ω‹ÅΩòÅÕ°Ö…ïê§ÅÏ(ÄÄÄÄÄÅçΩπÕ–Å…ïù•Õ—…Âπ—…‰ÄÙÅ…ïù•Õ—…Â	Â%êπùï–°…Ω‹π•ê§ÑÏ(ÄÄÄÄÄÅï·¡ïç–°ÄëÌ…Ω‹π•ëÙÄ¥¯ÄëÌ…ïù•Õ—…Âπ—…‰πâÖÕïU…±ıÄ§π—Ω	î°ÄëÌ…Ω‹π•ëÙÄ¥¯ÄëÌ…Ω‹πâÖÕïU…±ıÄ§Ï(ÄÄÄÅÙ(ÄÅÙ§Ï((ÄÅ—ïÕ–†âÑÅç’Õ—Ω¥Å¡…ΩŸ•ëï»ÅπÖµïêÅÖô—ï»ÅÑÅë•…ïç—Ω…‰Åïπ—…‰Å≠ïï¡ÃÅ•—ÃÅΩ›∏ÅëïÕ—•πÖ—•Ω∏à∞Ä†§ÄÙ¯ÅÏ(ÄÄÄÅçΩπÕ–ÅçΩπô•úËÅ=ç·Ωπô•úÄÙÅÏ(ÄÄÄÄÄÅ¡Ω…–ËÄƒ¿ƒ¿¿∞(ÄÄÄÄÄÅëïôÖ’±—A…ΩŸ•ëï»ËÄâ≈Ωëï»à∞(ÄÄÄÄÄÅ¡…ΩŸ•ëï…ÃËÅÏ(ÄÄÄÄÄÄÄÅ≈Ωëï»ËÅÏ(ÄÄÄÄÄÄÄÄÄÅÖëÖ¡—ï»ËÄâΩ¡ïπÖ§µç°Ö–à∞(ÄÄÄÄÄÄÄÄÄÅâÖÕïU…∞ËÄâ°——¡ÃËºΩç’Õ—Ω¥πï·Öµ¡±îπ—ïÕ–Ωÿƒà∞(ÄÄÄÄÄÄÄÄÄÅÖ¡•-ï‰ËÄâ—ïÕ–µ≠ï‰à∞(ÄÄÄÄÄÄÄÄÄÅ±•Ÿï5Ωëï±ÃËÅ—…’î∞(ÄÄÄÄÄÄÄÅÙ∞(ÄÄÄÄÄÅÙ∞(ÄÄÄÅÙÏ((ÄÄÄÅçΩπÕ–Å…Ω’—ïêÄÙÅ…Ω’—ï5Ωëï∞°çΩπô•ú∞Äâ≈Ωëï»Ωç’Õ—Ω¥µµΩëï∞à§Ï(ÄÄÄÅï·¡ïç–°…Ω’—ïêπ¡…ΩŸ•ëï»§π—Ω5Ö—ç°=â©ïç–°Ï(ÄÄÄÄÄÅÖëÖ¡—ï»ËÄâΩ¡ïπÖ§µç°Ö–à∞(ÄÄÄÄÄÅâÖÕïU…∞ËÄâ°——¡ÃËºΩç’Õ—Ω¥πï·Öµ¡±îπ—ïÕ–Ωÿƒà∞(ÄÄÄÄÄÅ±•Ÿï5Ωëï±ÃËÅ—…’î∞(ÄÄÄÅÙ§Ï(ÄÄÄÅï·¡ïç–°…Ω’—ïêπ¡…ΩŸ•ëï»πÖëÖ¡—ï»§ππΩ–π—Ω	î†â≈Ωëï»à§Ï(ÄÄÄÅï·¡ïç–°…Ω’—ïêπ¡…ΩŸ•ëï»πâÖÕïU…∞§ππΩ–π—Ω	î†â°——¡ÃËºΩ≈Ωëï»πçΩ¥à§Ï(ÄÄÄÅï·¡ïç–°…Ω’—ïêπµΩëï±%ê§π—Ω	î†âç’Õ—Ω¥µµΩëï∞à§Ï(ÄÅÙ§Ï((ÄÅ—ïÕ–†âÑÅç’Õ—Ω¥Å¡…ΩŸ•ëï»ÅπÖµïêÅçΩëïâ’ëë‰Å≠ïï¡ÃÅ•—ÃÅΩ›∏ÅëïÕ—•πÖ—•Ω∏Ä°¡…ïÕï…Ÿï’Õ—ΩµïÕ—•πÖ—•Ω∏§à∞Ä†§ÄÙ¯ÅÏ(ÄÄÄÅçΩπÕ–ÅçΩπô•úËÅ=ç·Ωπô•úÄÙÅÏ(ÄÄÄÄÄÅ¡Ω…–ËÄƒ¿ƒ¿¿∞(ÄÄÄÄÄÅëïôÖ’±—A…ΩŸ•ëï»ËÄâçΩëïâ’ëë‰à∞(ÄÄÄÄÄÅ¡…ΩŸ•ëï…ÃËÅÏ(ÄÄÄÄÄÄÄÅçΩëïâ’ëë‰ËÅÏ(ÄÄÄÄÄÄÄÄÄÅÖëÖ¡—ï»ËÄâΩ¡ïπÖ§µç°Ö–à∞(ÄÄÄÄÄÄÄÄÄÅâÖÕïU…∞ËÄâ°——¡ÃËºΩç’Õ—Ω¥πçΩëïâ’ëë‰πï·Öµ¡±îπ—ïÕ–Ωÿƒà∞(ÄÄÄÄÄÄÄÄÄÅÖ¡•-ï‰ËÄâ—ïÕ–µ≠ï‰à∞(ÄÄÄÄÄÄÄÄÄÅ±•Ÿï5Ωëï±ÃËÅ—…’î∞(ÄÄÄÄÄÄÄÅÙ∞(ÄÄÄÄÄÅÙ∞(ÄÄÄÅÙÏ((ÄÄÄÅçΩπÕ–Å…Ω’—ïêÄÙÅ…Ω’—ï5Ωëï∞°çΩπô•ú∞ÄâçΩëïâ’ëë‰Ωç’Õ—Ω¥µµΩëï∞à§Ï(ÄÄÄÅï·¡ïç–°…Ω’—ïêπ¡…ΩŸ•ëï»§π—Ω5Ö—ç°=â©ïç–°Ï(ÄÄÄÄÄÅÖëÖ¡—ï»ËÄâΩ¡ïπÖ§µç°Ö–à∞(ÄÄÄÄÄÅâÖÕïU…∞ËÄâ°——¡ÃËºΩç’Õ—Ω¥πçΩëïâ’ëë‰πï·Öµ¡±îπ—ïÕ–Ωÿƒà∞(ÄÄÄÄÄÅ±•Ÿï5Ωëï±ÃËÅ—…’î∞(ÄÄÄÅÙ§Ï(ÄÄÄÅï·¡ïç–°…Ω’—ïêπ¡…ΩŸ•ëï»πÖëÖ¡—ï»§ππΩ–π—Ω	î†âçΩëïâ’ëë‰à§Ï(ÄÄÄÅï·¡ïç–°…Ω’—ïêπ¡…ΩŸ•ëï»πâÖÕïU…∞§ππΩ–π—Ω	î†â°——¡ÃËºΩ››‹πçΩëïâ’ëë‰πÖ§à§Ï(ÄÄÄÅï·¡ïç–°…Ω’—ïêπµΩëï±%ê§π—Ω	î†âç’Õ—Ω¥µµΩëï∞à§Ï(ÄÅÙ§Ï((ÄÅ—ïÕ–†âΩπ±‰Å…Ω›ÃÅ›•—†Åç°ïç≠ïêÅ¡…ΩŸïπÖπçîÅç±Ö•¥ÅÑÅŸï…•ô•çÖ—•Ω∏ÅëÖ—îà∞Ä†§ÄÙ¯ÅÏ(ÄÄÄÅôΩ»Ä°çΩπÕ–Åïπ—…‰ÅΩòÅI}AI=Y%I}%IQ=Id§ÅÏ(ÄÄÄÄÄÅ•òÄ°ïπ—…‰πŸï…•ô•çÖ—•Ω∏ÄÙÙÙÄâ’πŸï…•ô•ïêà§ÅÏ(ÄÄÄÄÄÄÄÅï·¡ïç–°ïπ—…‰π±ÖÕ—Yï…•ô•ïê§π—Ω	ïUπëïô•πïê†§Ï(ÄÄÄÄÄÅÙÅï±ÕîÅÏ(ÄÄÄÄÄÄÄÅï·¡ïç–°ïπ—…‰π±ÖÕ—Yï…•ô•ïê§π—Ω	ïQ…’—°‰†§Ï(ÄÄÄÄÄÄÄÅï·¡ïç–°ïπ—…‰πëΩç’µïπ—Ö—•ΩπU…∞Ä¸¸Åïπ—…‰πµΩëï±ÕU…∞Ä¸¸Åïπ—…‰πëÖÕ°âΩÖ…ëU…∞§π—Ω	ïQ…’—°‰†§Ï(ÄÄÄÄÄÅÙ(ÄÄÄÅÙ(ÄÅÙ§Ï((ÄÅ—ïÕ–†âAï…ç†Å•ÃÅ±•Õ—ïêÅÖÃÅÑÅ…ïôï…ïπçîÅ…Ω‹Å›•—†ÅπºÅ…’π—•µîÅëïÕ—•πÖ—•Ω∏à∞Ä†§ÄÙ¯ÅÏ(ÄÄÄÅçΩπÕ–Å¡ï…ç†ÄÙÅI}AI=Y%I}%IQ=Idπô•πê°ïπ—…‰ÄÙ¯Åïπ—…‰π•êÄÙÙÙÄâ¡ï…ç†à§Ï(ÄÄÄÅï·¡ïç–°¡ï…ç†§π—Ω5Ö—ç°=â©ïç–°ÏÅÕ’¡¡Ω…—1ïŸï∞ËÄâ…ïôï…ïπçîà∞ÅŸï…•ô•çÖ—•Ω∏ËÄâ’πŸï…•ô•ïêà∞ÅâÖÕïU…∞ËÄàà∞Åë•ÕçΩŸï…‰ËÄâ’πÕ’¡¡Ω…—ïêà∞Å±•Ÿï5Ωëï±ÃËÅôÖ±ÕîÅÙ§Ï(ÄÄÄÅï·¡ïç–°¡ï…ç†¸π±ÖÕ—Yï…•ô•ïê§π—Ω	ïUπëïô•πïê†§Ï(ÄÅÙ§Ï((ÄÄº®(ÄÄÄ®Äåƒ¿‘‹∏ÅQ°îÅ…ïù•Õ—…‰Åç±ÖÕÕ•ô•ïÃÅïï¡Mïï¨ÅX–Å•ëÃÅ±ÖÕ†µŸï…Õ’ÃµA…ºÅ›•—†ÅÑÅÕ’âÕ—…•πú(ÄÄÄ®Å—ïÕ–∞Å›°•ç†Å•ÃÅçΩ……ïç–ÅôΩ»ÅïŸï…‰Å•êÅÕ°•¡¡ïêÅ—ΩëÖ‰Åâ’–Å•ÃÅï·Öç—±‰Å—°îÅ≠•πêÅΩò(ÄÄÄ®Å—°•πúÅ—°Ö–Åµ•Õô•…ïÃÅΩ∏ÅÑÅô’—’…îÅπÖµî∏ÅQ°•ÃÅïπ’µï…Ö—ïÃÅïŸï…‰Å¡…ΩŸ•ëï»ΩµΩëï∞Å¡Ö•»(ÄÄÄ®Å—°Ö–ÅÖç—’Ö±±‰Å…ïçï•ŸïÃÅ—°îÅÕ°Ö…ïêÅµï—ÖëÖ—Ñ∞ÅÕºÅÑÅµ•Õç±ÖÕÕ•ô•çÖ—•Ω∏ÅçÖππΩ–Å±Öπê(ÄÄÄ®ÅÕ•±ïπ—±‰ÉäPÅ•–ÅôÖ•±ÃÅ°ï…îÅ›•—†Å—°îÅΩôôïπë•πúÅ•êÅπÖµïê∏(ÄÄÄ®(ÄÄÄ®Å1Öëëï…ÃËÅÕ•πçîÅ—°îÅX–ÅA…ºÅÄ°ïï¡Mïï¨µX–µA…º¥¿‡ƒÃ§ÅâΩ—†ÅµΩëï±ÃÅùï–Å±Ω‹Ω°•ù†ΩµÖ‡ÉäP(ÄÄÄ®Å—°îÅŸïπëΩ»ùÃÅ’¡ëÖ—ïêÅ—°•π≠•πúµµΩëîÅ—Öâ±îÅ•ÃÅπΩ‹Å•ëïπ—•çÖ∞ÅôΩ»Å±ÖÕ†ÅÖπêÅA…º∏(ÄÄÄ®Å9ï•—°ï»ÅÖëŸï…—•ÕïÃÅÅ·°•ù°ÄÉäPÅ•–Å•ÃÅÖ∏ÅÖ±•ÖÃ∞Å≠ï¡–Å•∏Å—°îÅ›•…îÅµÖ¿ÅΩπ±‰(ÄÄÄ®Ä°Ö¡§µëΩçÃπëïï¡Õïï¨πçΩ¥Ωù’•ëïÃΩ—°•π≠•πù}µΩëî∞ÅŸï…•ô•ïêÄ»¿»ÿ¥¿‡¥ƒÃ§∏(ÄÄÄ®º(ÄÅ—ïÕ–†âïŸï…‰Åïï¡Mïï¨ÅX–Åïπ—…‰ÅÖëŸï…—•ÕïÃÅ•—ÃÅΩ›∏Å±Öëëï»ÅÖπêÅÖ±•ÖÃÅµÖ¡¡•πúà∞Ä†§ÄÙ¯ÅÏ(ÄÄÄÅçΩπÕ–Åô±ÖÕ°1Öëëï»ÄÙÅlâ±Ω‹à∞Äâ°•ù†à∞ÄâµÖ‡âtÏ(ÄÄÄÅçΩπÕ–Å¡…Ω1Öëëï»ÄÙÅlâ±Ω‹à∞Äâ°•ù†à∞ÄâµÖ‡âtÏ(ÄÄÄÅçΩπÕ–ÅçÖÕïÃËÅ……Ö‰ÒÏÅ¡…ΩŸ•ëï»ËÅÕ—…•πúÏÅµΩëï∞ËÅÕ—…•πúÏÅô±ÖÕ†ËÅâΩΩ±ïÖ∏ÅÙ¯ÄÙÅl(ÄÄÄÄÄÅÏÅ¡…ΩŸ•ëï»ËÄâëïï¡Õïï¨à∞ÅµΩëï∞ËÄâëïï¡Õïï¨µô±ÖÕ†à∞Åô±ÖÕ†ËÅ—…’îÅÙ∞(ÄÄÄÄÄÅÏÅ¡…ΩŸ•ëï»ËÄâëïï¡Õïï¨à∞ÅµΩëï∞ËÄâëïï¡Õïï¨µÿ–µô±ÖÕ†à∞Åô±ÖÕ†ËÅ—…’îÅÙ∞(ÄÄÄÄÄÅÏÅ¡…ΩŸ•ëï»ËÄâΩ¡ïπçΩëîµùºà∞ÅµΩëï∞ËÄâëïï¡Õïï¨µÿ–∏ƒµô±ÖÕ†à∞Åô±ÖÕ†ËÅ—…’îÅÙ∞(ÄÄÄÄÄÅÏÅ¡…ΩŸ•ëï»ËÄâΩ¡ïπçΩëîµùºà∞ÅµΩëï∞ËÄâëïï¡Õïï¨µÿ–µô±ÖÕ†à∞Åô±ÖÕ†ËÅ—…’îÅÙ∞(ÄÄÄÄÄÅÏÅ¡…ΩŸ•ëï»ËÄâŸΩ±çïπù•πîµçΩë•πúµ¡±Ö∏à∞ÅµΩëï∞ËÄâëïï¡Õïï¨µÿ–µô±ÖÕ†à∞Åô±ÖÕ†ËÅ—…’îÅÙ∞(ÄÄÄÄÄÅÏÅ¡…ΩŸ•ëï»ËÄâÖ±•âÖâÑµ—Ω≠ï∏µ¡±Ö∏µ•π—∞à∞ÅµΩëï∞ËÄâëïï¡Õïï¨µÿ–∏ƒµô±ÖÕ†¥ƒ¿ƒ‹à∞Åô±ÖÕ†ËÅ—…’îÅÙ∞(ÄÄÄÅtÏ((ÄÄÄÅôΩ»Ä°çΩπÕ–ÅÏÅ¡…ΩŸ•ëï»∞ÅµΩëï∞∞Åô±ÖÕ†ÅÙÅΩòÅçÖÕïÃ§ÅÏ(ÄÄÄÄÄÅçΩπÕ–Åïπ—…‰ÄÙÅAI=Y%I}I%MQIdπô•πê°¿ÄÙ¯Å¿π•êÄÙÙÙÅ¡…ΩŸ•ëï»§Ï(ÄÄÄÄÄÅï·¡ïç–°ïπ—…‰∞ÅÅ…ïù•Õ—…‰Åïπ—…‰ÄëÌ¡…ΩŸ•ëï…ÙÅ•ÃÅµ•ÕÕ•πùÄ§π—Ω	ïQ…’—°‰†§Ï((ÄÄÄÄÄÅçΩπÕ–Å±Öëëï»ÄÙÅïπ—…‰¸πµΩëï±IïÖÕΩπ•πùôôΩ…—Ã¸πmµΩëï±tÏ(ÄÄÄÄÄÅï·¡ïç–°±Öëëï»∞ÅÄëÌ¡…ΩŸ•ëï…ÙºëÌµΩëï±ÙÅÖëŸï…—•ÕïÃÅπºÅ±Öëëï…Ä§π—Ω	ïQ…’—°‰†§Ï(ÄÄÄÄÄÅï·¡ïç–°±Öëëï»∞ÅÄëÌ¡…ΩŸ•ëï…ÙºëÌµΩëï±ÙÅ±Öëëï…Ä§π—Ω≈’Ö∞°ô±ÖÕ†Ä¸Åô±ÖÕ°1Öëëï»ÄËÅ¡…Ω1Öëëï»§Ï(ÄÄÄÄÄÅï·¡ïç–°±Öëëï»∞ÅÄëÌ¡…ΩŸ•ëï…ÙºëÌµΩëï±ÙÅµ’Õ–ÅπΩ–ÅÖëŸï…—•ÕîÅ—°îÅ·°•ù†ÅÖ±•ÖÕÄ§(ÄÄÄÄÄÄÄÄππΩ–π—ΩΩπ—Ö•∏†â·°•ù†à§Ï((ÄÄÄÄÄÅçΩπÕ–ÅµÖ¿ÄÙÅïπ—…‰¸πµΩëï±IïÖÕΩπ•πùôôΩ…—5Ö¿¸πmµΩëï±tÏ(ÄÄÄÄÄÅï·¡ïç–°µÖ¿∞ÅÄëÌ¡…ΩŸ•ëï…ÙºëÌµΩëï±ÙÅ°ÖÃÅπºÅïôôΩ…–ÅµÖ¡Ä§π—Ω	ïQ…’—°‰†§Ï(ÄÄÄÄÄÅï·¡ïç–°µÖ¿¸π·°•ù†∞ÅÄëÌ¡…ΩŸ•ëï…ÙºëÌµΩëï±ÙÅ·°•ù†ÅÖ±•ÖÕÄ§π—Ω	î†â°•ù†à§Ï(ÄÄÄÄÄÅï·¡ïç–°µÖ¿¸π±Ω‹∞ÅÄëÌ¡…ΩŸ•ëï…ÙºëÌµΩëï±ÙÅ±Ω‹Å…ïÕΩ±’—•ΩπÄ§π—Ω	î†â±Ω‹à§Ï(ÄÄÄÄÄÅï·¡ïç–°µÖ¿¸πµÖ‡∞ÅÄëÌ¡…ΩŸ•ëï…ÙºëÌµΩëï±ÙÅµÖ·Ä§π—Ω	î†âµÖ‡à§Ï(ÄÄÄÅÙ(ÄÅÙ§Ï)Ù§Ï(()ëïÕç…•âî†â…ïπÖµïêÅô•·ïêµ≠ï‰ÅëïÕ—•πÖ—•Ω∏Å…ïÖÕΩπ•πúÅµï—ÖëÖ—Ñà∞Ä†§ÄÙ¯ÅÏ(ÄÅçΩπÕ–Å≠πΩ›∏ÄÙÄâëïï¡Õïï¨Ωëïï¡Õïï¨µÿ–µô±ÖÕ†àÏ(ÄÅçΩπÕ–Åπï›ï»ÄÙÄâëïï¡Õïï¨Ωëïï¡Õïï¨µÿ–∏ƒµô±ÖÕ†àÏ(ÄÅçΩπÕ–ÅµÖ≠îÄÙÄ°ΩŸï……•ëïÃËÅAÖ…—•Ö∞Ò=ç·A…ΩŸ•ëï…Ωπô•ú¯ÄÙÅÌÙ§ËÅ=ç·A…ΩŸ•ëï…Ωπô•úÄÙ¯Ä°Ï(ÄÄÄÅÖëÖ¡—ï»ËÄâΩ¡ïπÖ§µç°Ö–à∞ÅÖ’—°5ΩëîËÄâ≠ï‰à∞ÅâÖÕïU…∞ËÄâ°——¡ÃËºΩÖ¡§πçΩµµÖπëçΩëîπÖ§Ω¡…ΩŸ•ëï»Ωÿƒà∞Ä∏∏πΩŸï……•ëïÃ∞(ÄÅÙ§Ï(ÄÅ—ïÕ–†âô•±±ÃÅ≠πΩ›∏ÅµΩëï∞Å—Öâ±ïÃÅÖπêÅ’π≠πΩ›∏µµΩëï∞ÅëïôÖ’±–ÅôΩ»ÅΩµµÖπëΩëîà∞Ä†§ÄÙ¯ÅÏ(ÄÄÄÅçΩπÕ–Å¡…ΩŸ•ëï»ÄÙÅµÖ≠î†§Ï(ÄÄÄÅïπ…•ç°A…ΩŸ•ëï……ΩµIïù•Õ—…‰†âΩµµÖπëΩëîà∞Å¡…ΩŸ•ëï»§Ï(ÄÄÄÅï·¡ïç–°çΩπô•ù’…ïëIïÖÕΩπ•πùôôΩ…—Ã°¡…ΩŸ•ëï»∞Å≠πΩ›∏§§π—Ω≈’Ö∞°lâ±Ω‹à∞Äâµïë•’¥à∞Äâ°•ù†à∞Äâ·°•ù†à∞ÄâµÖ‡ât§Ï(ÄÄÄÅï·¡ïç–°çΩπô•ù’…ïëIïÖÕΩπ•πùôôΩ…—Ã°¡…ΩŸ•ëï»∞Åπï›ï»§§π—Ω≈’Ö∞°lâ±Ω‹à∞Äâµïë•’¥à∞Äâ°•ù†à∞Äâ·°•ù†à∞ÄâµÖ‡ât§Ï(ÄÄÄÅï·¡ïç–°çΩπô•ù’…ïëIïÖÕΩπ•πùôôΩ…—Ã°¡…ΩŸ•ëï»∞Äâ’π≠πΩ›∏µµΩëï∞à§§π—Ω≈’Ö∞°mt§Ï(ÄÅÙ§Ï(ÄÅ—ïÕ–†â¡…ïÕï…ŸïÃÅï·¡±•ç•–Åïπ—…•ïÃÅÖπêÅç±ΩπïÃÅÖ……ÖÂÃÅ›•—°Ω’–Å±ΩÕ•πúÅΩ—°ï»Å—Öâ±îÅ…Ω›Ãà∞Ä†§ÄÙ¯ÅÏ(ÄÄÄÅçΩπÕ–ÅçÖ±±ï»ÄÙÅlâ±Ω‹âtÏ(ÄÄÄÅçΩπÕ–Å¡…ΩŸ•ëï»ÄÙÅµÖ≠î°ÏÅ…ïÖÕΩπ•πùôôΩ…—ÃËÅlâµïë•’¥ât∞ÅµΩëï±IïÖÕΩπ•πùôôΩ…—ÃËÅÏÅm≠πΩ›πtËÅçÖ±±ï»∞Åç’Õ—Ω¥ËÅmtÅÙÅÙ§Ï(ÄÄÄÅçΩπÕ–Å…ïù•Õ—…‰ÄÙÅ…ïù•Õ—…Âπ—…ÂΩ…A…ΩŸ•ëï…ïÕ—•πÖ—•Ω∏°¡…ΩŸ•ëï»§ÑÏ(ÄÄÄÅçΩπÕ–Å…ïù•Õ—…Â	ïôΩ…îÄÙÅÕ—…’ç—’…ïë±Ωπî°…ïù•Õ—…‰πµΩëï±IïÖÕΩπ•πùôôΩ…—Ã§Ï(ÄÄÄÅïπ…•ç°A…ΩŸ•ëï……ΩµIïù•Õ—…‰†âΩµµÖπëΩëîà∞Å¡…ΩŸ•ëï»§Ï(ÄÄÄÅçΩπÕ–ÅΩπçîÄÙÅÕ—…’ç—’…ïë±Ωπî°¡…ΩŸ•ëï»§Ï(ÄÄÄÅïπ…•ç°A…ΩŸ•ëï……ΩµIïù•Õ—…‰†âΩµµÖπëΩëîà∞Å¡…ΩŸ•ëï»§Ï(ÄÄÄÅï·¡ïç–°¡…ΩŸ•ëï»§π—Ω≈’Ö∞°Ωπçî§Ï(ÄÄÄÅï·¡ïç–°çΩπô•ù’…ïëIïÖÕΩπ•πùôôΩ…—Ã°¡…ΩŸ•ëï»∞Å≠πΩ›∏§§π—Ω≈’Ö∞°lâ±Ω‹ât§Ï(ÄÄÄÅï·¡ïç–°çΩπô•ù’…ïëIïÖÕΩπ•πùôôΩ…—Ã°¡…ΩŸ•ëï»∞Åπï›ï»§§π—Ω≈’Ö∞°lâ±Ω‹à∞Äâµïë•’¥à∞Äâ°•ù†à∞Äâ·°•ù†à∞ÄâµÖ‡ât§Ï(ÄÄÄÅï·¡ïç–°çΩπô•ù’…ïëIïÖÕΩπ•πùôôΩ…—Ã°¡…ΩŸ•ëï»∞Äâç’Õ—Ω¥à§§π—Ω≈’Ö∞°mt§Ï(ÄÄÄÅï·¡ïç–°çΩπô•ù’…ïëIïÖÕΩπ•πùôôΩ…—Ã°¡…ΩŸ•ëï»∞Äâ’π≠πΩ›∏µµΩëï∞à§§π—Ω≈’Ö∞°lâµïë•’¥ât§Ï(ÄÄÄÅ¡…ΩŸ•ëï»πµΩëï±IïÖÕΩπ•πùôôΩ…—ÃÖm≠πΩ›πtÑπ¡’Õ††â°•ù†à§Ï(ÄÄÄÅ¡…ΩŸ•ëï»πµΩëï±IïÖÕΩπ•πùôôΩ…—ÃÖmπï›ï…tÑπ¡’Õ††â±Ω‹à§Ï(ÄÄÄÅï·¡ïç–°çÖ±±ï»§π—Ω≈’Ö∞°lâ±Ω‹ât§Ï(ÄÄÄÅï·¡ïç–°…ïù•Õ—…‰πµΩëï±IïÖÕΩπ•πùôôΩ…—Ã§π—Ω≈’Ö∞°…ïù•Õ—…Â	ïôΩ…î§Ï(ÄÅÙ§Ï(ÄÅ—ïÕ–†âï·¡±•ç•–Åïµ¡—‰ÅµΩëï∞Åëïç±Ö…Ö—•Ω∏ÅΩŸï……•ëïÃÅÑÅÕïïëïêÅ±Öëëï»à∞Ä†§ÄÙ¯ÅÏ(ÄÄÄÅçΩπÕ–Å¡…ΩŸ•ëï»ÄÙÅµÖ≠î°ÏÅµΩëï±IïÖÕΩπ•πùôôΩ…—ÃËÅÏÅm≠πΩ›πtËÅmtÅÙÅÙ§Ï(ÄÄÄÅïπ…•ç°A…ΩŸ•ëï……ΩµIïù•Õ—…‰†âΩµµÖπëΩëîà∞Å¡…ΩŸ•ëï»§Ï(ÄÄÄÅï·¡ïç–°çΩπô•ù’…ïëIïÖÕΩπ•πùôôΩ…—Ã°¡…ΩŸ•ëï»∞Å≠πΩ›∏§§π—Ω≈’Ö∞°mt§Ï(ÄÄÄÅï·¡ïç–°çΩπô•ù’…ïëIïÖÕΩπ•πùôôΩ…—Ã°¡…ΩŸ•ëï»∞Åπï›ï»§§π—Ω≈’Ö∞°lâ±Ω‹à∞Äâµïë•’¥à∞Äâ°•ù†à∞Äâ·°•ù†à∞ÄâµÖ‡ât§Ï(ÄÅÙ§Ï(ÄÅ—ïÕ–†âëΩïÃÅπΩ–Å•πôï»Åµï—ÖëÖ—ÑÅôΩ»ÅÑÅë•ôôï…ïπ–ÅÖëÖ¡—ï»∞Å=’—†∞ÅΩ»Å’π…ï±Ö—ïêÅïπë¡Ω•π–à∞Ä†§ÄÙ¯ÅÏ(ÄÄÄÅôΩ»Ä°çΩπÕ–ÅΩŸï……•ëîÅΩòÅmÏÅÖëÖ¡—ï»ËÄâΩ¡ïπÖ§µ…ïÕ¡ΩπÕïÃàÅÙ∞ÅÏÅÖ’—°5ΩëîËÄâΩÖ’—†àÅÖÃÅçΩπÕ–ÅÙ∞ÅÏÅâÖÕïU…∞ËÄâ°——¡ÃËºΩï·Öµ¡±îπ—ïÕ–ΩÿƒàÅıt§ÅÏ(ÄÄÄÄÄÅçΩπÕ–Å¡…ΩŸ•ëï»ÄÙÅµÖ≠î°ΩŸï……•ëî§Ï(ÄÄÄÄÄÅïπ…•ç°A…ΩŸ•ëï……ΩµIïù•Õ—…‰†âΩµµÖπëΩëîà∞Å¡…ΩŸ•ëï»§Ï(ÄÄÄÄÄÅï·¡ïç–°¡…ΩŸ•ëï»πµΩëï±IïÖÕΩπ•πùôôΩ…—Ã§π—Ω	ïUπëïô•πïê†§Ï(ÄÄÄÄÄÅï·¡ïç–°¡…ΩŸ•ëï»π…ïÖÕΩπ•πùôôΩ…—Ã§π—Ω	ïUπëïô•πïê†§Ï(ÄÄÄÅÙ(ÄÅÙ§Ï)Ù§Ï(

@@ -6,7 +6,7 @@
  * chosen id that GET omits is not merely hidden: the next Save writes the truncated list
  * back to config.json. Disabling a model on the Models page, narrowing a provider
  * allowlist, or removing a provider therefore used to silently shrink a deliberate
- * 5-model roster.
+ * roster.
  */
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { handleManagementAPI } from "../../src/server/management-api";
@@ -19,20 +19,21 @@ import { handleAgentSettingsRoutes } from "../../src/server/management/agent-set
 import type { ManagementContext } from "../../src/server/management/context";
 import { deleteConfigTopLevelKey, loadConfig, saveConfigPreservingClaudeCode } from "../../src/config";
 import { configHasRebaseProvenance, configRebaseDeletionKeys, projectConfigRebaseProvenance } from "../../src/config/rebase-provenance";
+import { MAX_SUBAGENT_MODELS } from "../../src/config/subagent-models";
 import type { OcxConfig } from "../../src/types";
 
 function makeConfig(overrides: Partial<OcxConfig> = {}): OcxConfig {
   return { port: 10100, providers: {}, defaultProvider: "openai", ...overrides } as OcxConfig;
 }
 
-async function getRoster(config: OcxConfig): Promise<{ chosen: string[]; available: string[] }> {
+async function getRoster(config: OcxConfig): Promise<{ chosen: string[]; available: string[]; unavailable: string[] }> {
   const res = await handleManagementAPI(
     new Request("http://localhost/api/subagent-models"),
     new URL("http://localhost/api/subagent-models"),
     config,
   );
   expect(res).not.toBeNull();
-  return await res!.json() as { chosen: string[]; available: string[] };
+  return await res!.json() as { chosen: string[]; available: string[]; unavailable: string[] };
 }
 
 describe("/api/subagent-models roster retention", () => {
@@ -66,6 +67,32 @@ describe("/api/subagent-models roster retention", () => {
     expect(available.filter(model => model === "gpt-5.6-terra").length).toBe(1);
     // Retained-but-disabled entries sort after everything still selectable.
     expect(available.indexOf("gpt-5.5")).toBeGreaterThan(available.indexOf("gpt-5.6-terra"));
+  });
+
+  test("unavailable names exactly the saved picks no enabled model serves", async () => {
+    const roster = await getRoster(makeConfig({
+      subagentModels: ["gpt-5.5", "gpt-5.6-terra", "gone/model", "work/gpt-5.6-terra", "work/gpt-5.5"],
+      disabledModels: ["gpt-5.5"],
+      codexAccountNamespaces: { work: "@main" },
+    }));
+
+    expect(roster.unavailable).toEqual(["gpt-5.5", "gone/model", "work/gpt-5.5"]);
+  });
+
+  test("a routed pick is served under its raw and its encoded spelling", async () => {
+    const config = makeConfig({ subagentModels: ["alpha/vendor/model", "alpha/vendor-model", "alpha/other"] });
+    const url = new URL("http://localhost/api/subagent-models");
+    const read = async (disabledModels: string[]) => {
+      config.disabledModels = disabledModels;
+      const res = await handleAgentSettingsRoutes({
+        req: new globalThis.Request(url), url, config,
+        deps: { fetchAllModels: async () => [{ provider: "alpha", id: "vendor/model" }] },
+      } as unknown as ManagementContext);
+      return (await res!.json() as { unavailable: string[] }).unavailable;
+    };
+
+    expect(await read([])).toEqual(["alpha/other"]);
+    expect(await read(["alpha/vendor-model"])).toEqual(["alpha/vendor/model", "alpha/vendor-model", "alpha/other"]);
   });
 
   test("a disabled model that is NOT in the roster stays out of available", async () => {
@@ -141,12 +168,13 @@ describe("picker updates preserve roster and persistence intent", () => {
       expect(result.pickerOrderMode).toBe(pickerOrder?.length ? "most-used" : null);
     }
   });
-  test("valid original roster arrays retain exact values, duplicates and five-slot cap", async () => {
+  test("valid original roster arrays retain exact values, duplicates and the slot cap", async () => {
     const config = makeConfig({ modelPickerOrder: ["gpt-5.5", "alpha/one"], modelPickerOrderMode: "provider" });
-    const values = ["missing/model", "missing/model", "account/gpt-5.5", " native ", "", "sixth"];
+    const values = ["missing/model", "missing/model", "account/gpt-5.5", " native ", "",
+      ...Array.from({ length: MAX_SUBAGENT_MODELS }, (_, i) => `beta/m-${i}`)];
     const ctx = context(config, { models: values });
     expect((await handleAgentSettingsRoutes(ctx))?.status).toBe(200);
-    expect(config.subagentModels).toEqual(values.slice(0, 5));
+    expect(config.subagentModels).toEqual(values.slice(0, MAX_SUBAGENT_MODELS));
     expect(config.modelPickerOrder).toEqual(["gpt-5.5", "alpha/one"]);
     expect(config.modelPickerOrderMode).toBe("provider");
     expect(ctx.syncClaudeAgentDefsBestEffort).toHaveBeenCalledTimes(1);

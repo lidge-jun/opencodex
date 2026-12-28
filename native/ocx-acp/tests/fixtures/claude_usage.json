@@ -1,0 +1,55 @@
+{
+  "session": {
+    "total_cost_usd": 0,
+    "model_usage": {}
+  },
+  "subscription_type": "max",
+  "rate_limits_available": true,
+  "rate_limits": {
+    "five_hour": {
+      "utilization": 37,
+      "utilization_precise": 37.5,
+      "resets_at": "2026-12-01T15:00:00.123456+00:00"
+    },
+    "seven_day": {
+      "utilization": 80,
+      "resets_at": "2026-12-05T09:00:00+09:00"
+    },
+    "seven_day_opus": null,
+    "seven_day_sonnet": {
+      "utilization": 12,
+      "resets_at": null
+    },
+    "model_scoped": [
+      {
+        "display_name": "Opus 5.6",
+        "utilization": 100,
+        "resets_at": "2026-12-05T00:00:00+00:00"
+      },
+      {
+        "display_name": null,
+        "utilization": 5
+      }
+    ],
+    "extra_usage": {
+      "is_enabled": true,
+      "monthly_limit": 5000,
+      "used_credits": 5000,
+      "utilization": 100
+    },
+    "spend": {
+      "enabled": true,
+      "used": {
+        "amount_minor": 2500,
+        "currency": "USD",
+        "exponent": 2
+      },
+      "limit": {
+        "amount_minor": 10000,
+        "currency": "USD",
+        "exponent": 2
+      }
+    }
+  },
+  "behaviors": null
+}

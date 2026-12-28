@@ -1,4 +1,5 @@
-import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from "node:child_process";
+import { spawnOwnedCli } from "../../runtime/owned-processes";
+import type { ChildProcess, SpawnOptions } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, win32 } from "node:path";
@@ -36,7 +37,7 @@ export type KillWindowsProcessTreeFn = (pid: number) => void;
 export interface CodingAgentDeps {
   spawn?: SpawnFn;
   which?: WhichFn;
-  /** Overall wall-clock ceiling for one turn (ms). */
+  /** Overall wall-clock ceiling for one turn (ms); 0 disables it. Wins over `provider.turnTimeoutMs`. */
   timeoutMs?: number;
   /** Grace period between SIGTERM and SIGKILL (ms). */
   killGraceMs?: number;
@@ -120,6 +121,10 @@ export interface CodingAgentTurnInput {
   emit: (event: AdapterEvent) => void;
   /** Observes accepted CLI result/stderr failures, before client-side error decoration. */
   onCliOutputError?: (message: string, rateLimitResetAt?: number) => void;
+  /** Observes in-band `rate_limit_event` frames emitted by the CLI during a stateless turn. */
+  onRateLimitEvent?: (frame: Record<string, unknown>) => void;
+  /** Observes the started CLI process, which can outlive the turn when it is slow to close. */
+  onChildSpawned?: (child: ChildProcess) => void;
   /** Family-specific headless argument builder (tools disabled, model, reasoning, system prompt). */
   buildArgs: (profile: CodingAgentProviderProfile, parsed: OcxParsedRequest, provider: OcxProviderConfig) => string[];
   /** Family-specific scoped env builder (credential + region switch on top of baseScopedEnv). */
@@ -185,8 +190,8 @@ export function codeBuddyMcpInvocation(serverModulePath: string, catalogPath: st
  */
 export async function runCodingAgentTurn(input: CodingAgentTurnInput): Promise<void> {
   const { profiles, provider, parsed, incoming, emit, buildArgs, buildEnv, deps } = input;
-  const spawnFn = deps.spawn ?? nodeSpawn;
-  const timeoutMs = deps.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const spawnFn = deps.spawn ?? spawnOwnedCli;
+  const timeoutMs = deps.timeoutMs ?? provider.turnTimeoutMs ?? DEFAULT_TIMEOUT_MS;
   const killGraceMs = deps.killGraceMs ?? DEFAULT_KILL_GRACE_MS;
   const reapTimeoutMs = deps.reapTimeoutMs ?? (killGraceMs * 2 + 250);
   const platform = deps.platform ?? process.platform;
@@ -373,6 +378,8 @@ export async function runCodingAgentTurn(input: CodingAgentTurnInput): Promise<v
     return;
   }
 
+  input.onChildSpawned?.(child);
+
   // `spawn()` reports launch failures such as ENOENT asynchronously through `error`; they are not
   // reliably thrown by the call above. Subscribe immediately and create the lifecycle promise now,
   // before stdout can end, so neither a fast close nor a launch failure can be missed by the reap step.
@@ -443,7 +450,7 @@ export async function runCodingAgentTurn(input: CodingAgentTurnInput): Promise<v
     stopStream();
   };
   incoming.abortSignal?.addEventListener("abort", onAbort, { once: true });
-  const timeoutTimer = setTimeoutFn(() => {
+  const timeoutTimer = timeoutMs === 0 ? undefined : setTimeoutFn(() => {
     kill();
     stopStream();
     emitOnce({ type: "error", message: `${profile.label} turn timed out.`, status: 504, errorType: "upstream_error", code: "timeout", retryable: true });
@@ -463,7 +470,7 @@ export async function runCodingAgentTurn(input: CodingAgentTurnInput): Promise<v
   });
 
   const cleanup = (): void => {
-    clearTimeoutFn(timeoutTimer);
+    if (timeoutTimer !== undefined) clearTimeoutFn(timeoutTimer);
     incoming.abortSignal?.removeEventListener("abort", onAbort);
     try { child.stdin?.destroy(); } catch { /* ignore */ }
     // Termination is owned by the reap step below, not here: killing in cleanup would set
@@ -531,6 +538,9 @@ export async function runCodingAgentTurn(input: CodingAgentTurnInput): Promise<v
       let initValidated = false;
       for await (const message of readJsonLines(stdout)) {
         if (incoming.abortSignal?.aborted) break;
+        if (message.type === "rate_limit_event") {
+          try { input.onRateLimitEvent?.(message); } catch { /* observer errors must not break the stream */ }
+        }
         if (toolBridge) {
           const initError = toolBridgeInitError(message, toolBridge.serverName);
           if (initError) {

@@ -16,6 +16,7 @@ import AddProviderModal from "../src/components/AddProviderModal";
 const PRESETS = [
   { id: "cerebras", label: "Cerebras", adapter: "openai-completions", baseUrl: "https://api.cerebras.ai/v1", auth: "key" },
   { id: "nvidia", label: "NVIDIA NIM", adapter: "openai-chat", baseUrl: "https://integrate.api.nvidia.com/v1", auth: "key", freeTier: true },
+  { id: "cursor", label: "Cursor (experimental)", adapter: "cursor", baseUrl: "https://api2.cursor.sh", auth: "oauth", oauthProvider: "cursor" },
 ];
 
 const ACCOUNT_ROWS = [
@@ -107,20 +108,20 @@ function selectedTabs(): string[] {
 
 test("a query that matches nothing on the selected tab does not move the tab", async () => {
   await mount();
-  expect(selectedTabs()).toEqual(["Paid"]);
+  expect(selectedTabs()).toEqual(["Paid API"]);
 
-  // NVIDIA is a Free row; Paid has no hit at all.
+  // NVIDIA is a Free API row; Paid API has no hit at all.
   await type("nvidia");
 
   // Search mode: the strip is chips, so nothing is announced as a selected tab, and the
-  // Free group is on screen without the Paid tab having been stolen.
+  // Free API group is on screen without the Paid API tab having been stolen.
   expect(selectedTabs()).toEqual([]);
-  expect(chips().length).toBe(4);
+  expect(chips().length).toBe(5);
   expect(win.document.querySelector(".provider-catalog-rows")?.textContent).toContain("NVIDIA NIM");
 
   // Clearing restores the tab the user actually chose.
   await type("");
-  expect(selectedTabs()).toEqual(["Paid"]);
+  expect(selectedTabs()).toEqual(["Paid API"]);
 });
 
 test("a stale add-provider form cannot POST its values to a new target", async () => {
@@ -235,4 +236,14 @@ test("ArrowDown moves directly to the first preset result", async () => {
   await act(async () => { input.dispatchEvent(event as never); });
   expect(win.document.activeElement).toBe(target);
   expect(event.defaultPrevented).toBe(true);
+});
+
+test("searching a preset alias like experimental matches the account login row and never duplicates it as a raw preset", async () => {
+  await mount({ accountRows: ACCOUNT_ROWS });
+  await type("experimental");
+  const accountRows = win.document.querySelectorAll(".provider-catalog-account-row");
+  const presetRows = win.document.querySelectorAll(".provider-catalog-row-wrap");
+  expect(accountRows).toHaveLength(1);
+  expect(accountRows[0]?.textContent).toContain("Cursor");
+  expect(presetRows).toHaveLength(0);
 });

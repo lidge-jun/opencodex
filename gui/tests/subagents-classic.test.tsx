@@ -6,7 +6,7 @@ import Subagents from "../src/pages/Subagents";
 import { LanguageProvider } from "../src/i18n/provider";
 
 /**
- * Behavioural contract for the denser Subagents workspace: five-slot cap,
+ * Behavioural contract for the denser Subagents workspace: sixteen-slot cap,
  * add/remove via the rail, and the exact autosave request.
  */
 
@@ -102,10 +102,11 @@ test("renders one featured list and one picker, never the same list twice", asyn
   expect(featuredHeadings.filter(text => text === "Featured").length).toBe(1);
 });
 
-test("caps featured selections at five", async () => {
-  await mount();
+test("caps featured selections at sixteen", async () => {
+  available = Array.from({ length: 17 }, (_, i) => `m-${String(i + 1).padStart(2, "0")}`);
+  await mount("http://cap.test");
 
-  // Six models available, six clicks — only five may land.
+  // Seventeen models available, seventeen clicks: the last one has no slot left.
   for (const id of available) {
     const toggle = addToggle(id);
     if (!toggle.disabled) {
@@ -113,25 +114,25 @@ test("caps featured selections at five", async () => {
     }
   }
 
-  expect(removeButtons().length).toBe(5);
-  expect(container.textContent).toContain("5/5");
-  // The sixth add toggle is disabled rather than silently appended.
-  expect(addToggle(available[5]!).disabled).toBe(true);
+  expect(removeButtons().length).toBe(16);
+  expect(container.textContent).toContain("16/16");
+  // The seventeenth add toggle is disabled rather than silently appended.
+  expect(addToggle(available[16]!).disabled).toBe(true);
 
   // The cap lives in TWO places: the disabled attribute above (presentation) and the
   // state guard in toggle(). Force a click past the disabled attribute so a weakened
   // state guard cannot hide behind the UI check.
-  await act(async () => { addToggle(available[5]!).dispatchEvent(new (globalThis as unknown as { window: { MouseEvent: typeof MouseEvent } }).window.MouseEvent("click", { bubbles: true })); });
-  expect(removeButtons().length).toBe(5);
+  await act(async () => { addToggle(available[16]!).dispatchEvent(new (globalThis as unknown as { window: { MouseEvent: typeof MouseEvent } }).window.MouseEvent("click", { bubbles: true })); });
+  expect(removeButtons().length).toBe(16);
 
-  // Every edit saved itself, and no autosave ever shipped more than five.
+  // Every edit saved itself, and no autosave ever shipped more than sixteen.
   const puts = requests.filter((r) => r.init?.method === "PUT");
-  expect(puts.length).toBe(5);
-  expect(puts.every((r) => JSON.parse(String(r.init!.body)).models.length <= 5)).toBe(true);
-  expect(JSON.parse(String(puts.at(-1)!.init!.body)).models).toEqual(available.slice(0, 5));
+  expect(puts.length).toBe(16);
+  expect(puts.every((r) => JSON.parse(String(r.init!.body)).models.length <= 16)).toBe(true);
+  expect(JSON.parse(String(puts.at(-1)!.init!.body)).models).toEqual(available.slice(0, 16));
 });
 
-test("leads with what is in effect: first featured pick, slots used, pin state; free slots show as empty rows", async () => {
+test("leads with what is in effect: first featured pick, slots used, pin state; a free slot shows as one empty row", async () => {
   chosen = ["a-2", "a-1"];
   // A base of its own, so the shared resource cache from earlier tests cannot answer first.
   await mount("http://summary.test");
@@ -141,11 +142,11 @@ test("leads with what is in effect: first featured pick, slots used, pin state; 
   expect(summary!.compareDocumentPosition(container.querySelector(".subagents-workspace-shell")!) & 4).toBe(4);
   expect(summary!.textContent).toContain("a-2");
   expect(summary!.textContent).not.toContain("a-1");
-  expect(summary!.textContent).toContain("2 of 5 picked");
+  expect(summary!.textContent).toContain("2 of 16 picked");
   expect(summary!.textContent).toContain("Off");
-  // Two featured rows plus three empty slots that are not rows of the roster.
+  // Two featured rows plus one empty slot that is not a row of the roster.
   expect(container.querySelectorAll(".swi-featured-row")).toHaveLength(2);
-  expect(container.textContent?.match(/Empty slot/g)).toHaveLength(3);
+  expect(container.textContent?.match(/Empty slot/g)).toHaveLength(1);
 });
 
 test("adding a model saves the featured order without a Save button", async () => {

@@ -1,4 +1,5 @@
-import { readConfigForAdmittedMutation } from "../../config/persisted-mutation";
+import { isConfigWriteRefusal } from "../../config/write-refusal";
+import { assertPersistedConfigNotNewer, readConfigForAdmittedMutation } from "../../config/persisted-mutation";
 import { ConfigWritePublishedError } from "../../config/persist-unlocked";
 import { getConfigDir as configRoot, withConfigDirHardeningSettled as settleConfigRoot } from "../../config/paths";
 import { WindowsSecretAclSettleTimeoutError } from "../../lib/windows-secret-acl";
@@ -65,6 +66,7 @@ import { getConfigDir } from "../../config/paths";
 import { jsonResponse } from "../auth-cors";
 import { readManagementJsonBody, rethrowManagementBodyTooLarge, readManagementJsonObject } from "./body";
 import { managementInferencePort, type ManagementContext } from "./context";
+import { clientWriteRefusal, desktopApplyStoppedMessage } from "../../features/kill-switches";
 
 export type NativeIntegrationClientId = "claude" | "grok" | "codex" | "claude-desktop";
 
@@ -307,6 +309,9 @@ async function commitNativeDecision(
   ctx: NativeDecisionContext, clientId: NativeIntegrationClientId, enabled: boolean,
   persist: () => boolean | Response,
 ): Promise<Response | null> {
+  // Claude's switch is OpenCodex's own. The others are saved in order to write a client file next.
+  const off = enabled && clientId !== "claude" ? clientWriteRefusal() : null;
+  if (off) return refusal(409, clientId, "write_failed", off);
   let published = false;
   try {
     return await settleConfigRoot(configRoot(), () => withConfigMutationLockSync(() => {
@@ -315,6 +320,9 @@ async function commitNativeDecision(
       // process may have changed the switches since this server loaded its snapshot. A Home with
       // no link has no Child to protect, so the toggle changes only the switch.
       const linked = homeHasLinks();
+      // Before anything is saved. It also keeps a newer file from being called malformed. The Claude
+      // switch is compared in memory, so a request for the state it already has does not need the file.
+      if (clientId !== "claude" || claudeCodeEnabled(ctx.config) !== enabled) assertPersistedConfigNotNewer();
       if (linked) initializeHomeRouteIntentDefaults(withDurableRouteNativeSettings(ctx.config), ctx.version);
       const result = persist();
       if (result instanceof Response) return result;
@@ -341,6 +349,7 @@ async function commitNativeDecision(
         "The native switch was saved, but Home route intent or configuration bookkeeping did not complete. Repair configuration storage if needed, then retry the same switch to reconcile Home intent and apply it.",
         { desiredEnabled: enabled, diagnostic: configFailureDiagnostic(error) });
     }
+    if (isConfigWriteRefusal(error)) return refusal(409, clientId, "write_failed", error.message);
     const busy = isConfigLockError(error) && isConfigMutationContention(error);
     return refusal(busy ? 409 : 500, clientId, busy ? "config_busy" : "write_failed",
       busy ? "Another process is saving the configuration right now. Nothing was written; retry in a moment."
@@ -728,12 +737,14 @@ async function handleGrokToggle(ctx: NativeDecisionContext): Promise<Response> {
 }
 
 export function firstPartyRefusalMessage(
-  reason: "intercept_disabled" | "ca_unavailable" | "unreadable" | "foreign_env",
+  reason: "intercept_disabled" | "ca_unavailable" | "unreadable" | "foreign_env" | "client_writers_disabled",
   path: string,
 ): string {
   switch (reason) {
     case "intercept_disabled":
       return "First-party mode needs the Claude intercept proxy, which is off in this configuration (claudeCode.intercept.enabled / client role). Use gateway mode instead.";
+    case "client_writers_disabled":
+      return desktopApplyStoppedMessage();
     case "ca_unavailable":
       return `The local intercept certificate could not be created (${path}).`;
     case "unreadable":
@@ -862,7 +873,7 @@ async function handleClaudeDesktopToggle(ctx: NativeDecisionContext): Promise<Re
         if (!applied.ok) {
           const reason = applied.reason === "foreign_env" || applied.reason === "intercept_disabled" ? applied.reason : "write_failed";
           return postCommitRefusal(applied.reason === "unreadable" || applied.reason === "ca_unavailable" ? 500 : 409, "claude-desktop", reason,
-            firstPartyRefusalMessage(applied.reason, applied.path), { desiredEnabled, ...(applied.diagnostic ? { diagnostic: applied.diagnostic } : {}) });
+            firstPartyRefusalMessage(applied.reason, applied.path), { desiredEnabled: loadConfig().clientIntegrations?.["claude-desktop"] !== false, ...(applied.diagnostic ? { diagnostic: applied.diagnostic } : {}) });
         }
         let gatewayRemoved = false, modeCommitted = false;
         try {
@@ -931,6 +942,10 @@ async function handleClaudeDesktopToggle(ctx: NativeDecisionContext): Promise<Re
           return postCommitRefusal(409, "claude-desktop", "desired_state_changed",
             "Claude Desktop enable was cancelled because the desired state changed to off.", { desiredEnabled: latestDesiredEnabled });
         }
+        const stopped = (picker?: DesktopPickerStatus) => postCommitRefusal(409, "claude-desktop", "write_failed", desktopApplyStoppedMessage(picker),
+          { desiredEnabled: loadConfig().clientIntegrations?.["claude-desktop"] !== false });
+        // Before the picker goes: with the gateway refused, first-party would be left without it.
+        if (clientWriteRefusal() !== null) return stopped();
         // Picker mode belongs to first-party: stop terminating claude.ai before the gateway lands.
         const pickerOff = await ops.disableLocked({ persist: false });
         let writtenProfile: NonNullable<ManagementContext["config"]["claudeCode"]>["desktopProfile"];
@@ -944,6 +959,7 @@ async function handleClaudeDesktopToggle(ctx: NativeDecisionContext): Promise<Re
             [...desktopVisibleNativeSlugs(latest)], routed, latest.apiKeys?.[0]?.key, "static", writtenProfile, nativeContextLimits(latest));
         });
         if (result === null) return postCommitRefusal(409, "claude-desktop", "desired_state_changed", "Desktop enable was cancelled because desired state changed to off.", { desiredEnabled: false });
+        if (result.reason === "client_writers_disabled") return stopped(pickerOff);
         if (!result.written) return postCommitRefusal(500, "claude-desktop", "write_failed", "Claude Desktop apply failed.", { desiredEnabled: latestDesiredEnabled });
         const committed = await settleConfigRoot(configRoot(), () => persistCommittedDesktopGateway(ctx.config, writtenProfile, result.fingerprint)).catch(() => {
           return { ok: false, reason: "unavailable" } as const;

@@ -1,0 +1,178 @@
+{
+  "v": 1,
+  "id": "responses.r05_pre_output_failover",
+  "summary": "Pre output failover",
+  "origin": {
+    "kind": "ported-test",
+    "refs": [
+      "ec8bdaf993:R05"
+    ],
+    "behaviours": [
+      "pre_output_failover"
+    ]
+  },
+  "covers": {
+    "endpoint": "/v1/responses",
+    "client": "http",
+    "adapter": "openai-responses",
+    "scenario": "R05",
+    "phase": "M1"
+  },
+  "home": {
+    "config": {
+      "file": "cases/responses/homes/default.json"
+    },
+    "files": {}
+  },
+  "time": {
+    "mode": "real",
+    "timeZone": "UTC"
+  },
+  "upstreams": {
+    "p1": {
+      "origin": "http://loopback.invalid",
+      "script": [
+        {
+          "match": {
+            "method": "POST",
+            "path": "/p1/v1/responses"
+          },
+          "times": 1,
+          "reply": {
+            "status": 200,
+            "headers": [
+              [
+                "content-type",
+                "text/event-stream; charset=utf-8"
+              ],
+              [
+                "cache-control",
+                "no-cache, no-transform"
+              ],
+              [
+                "connection",
+                "keep-alive"
+              ],
+              [
+                "x-ratelimit-remaining-requests",
+                "0"
+              ],
+              [
+                "x-codex-primary-used-percent",
+                "99"
+              ]
+            ],
+            "body": [
+              {
+                "file": "cases/responses/responses.r05_pre_output_failover/bodies/d1-1.sse"
+              }
+            ],
+            "end": "complete"
+          }
+        }
+      ]
+    },
+    "p2": {
+      "origin": "http://loopback.invalid",
+      "script": [
+        {
+          "match": {
+            "method": "POST",
+            "path": "/p2/v1/responses"
+          },
+          "times": 1,
+          "reply": {
+            "status": 200,
+            "headers": [
+              [
+                "content-type",
+                "text/event-stream; charset=utf-8"
+              ],
+              [
+                "cache-control",
+                "no-cache, no-transform"
+              ],
+              [
+                "connection",
+                "keep-alive"
+              ],
+              [
+                "x-ratelimit-remaining-requests",
+                "100"
+              ]
+            ],
+            "body": [
+              {
+                "file": "cases/responses/responses.r05_pre_output_failover/bodies/d2-1.sse"
+              }
+            ],
+            "end": "complete"
+          }
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "do": "http",
+      "id": "t1",
+      "request": {
+        "method": "POST",
+        "path": "/v1/responses",
+        "auth": "none",
+        "body": {
+          "json": {
+            "model": "combo/ov",
+            "stream": true,
+            "input": [
+              {
+                "role": "user",
+                "content": "r05-pre-output-failover"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "do": "await",
+      "event": "client.closed",
+      "of": "t1"
+    }
+  ],
+  "expect": {
+    "dispatches": [
+      {
+        "id": "d1",
+        "upstream": "p1"
+      },
+      {
+        "id": "d2",
+        "upstream": "p2"
+      }
+    ],
+    "client": {
+      "t1": {
+        "status": 200,
+        "terminal": "response.completed",
+        "terminalCount": 1,
+        "text": "from-p2"
+      }
+    },
+    "happensBefore": [],
+    "state": [],
+    "after": {
+      "activeTurns": 0,
+      "openUpstreamSockets": 0,
+      "engineChildren": 0,
+      "stopSignal": "SIGTERM"
+    }
+  },
+  "targets": {
+    "ts": "supported",
+    "rust": "supported"
+  },
+  "supersedes": [
+    "R05"
+  ]
+}

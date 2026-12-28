@@ -30,7 +30,7 @@ import { selectEagerPath } from "../../lib/bun-stream-caps";
 import { reportedBunRuntimeSource } from "../../lib/bun-runtime";
 import { getActiveTurnCount, isDraining } from "../lifecycle";
 import { getActiveMemoryWatchdog, observedMemoryCounter } from "../memory-watchdog";
-import { inspectResponseSpillStorage, responseStateMetrics, type ResponseSpillDirInspection } from "../../responses/state";
+import { inspectResponseSpillStorage, responseStateMetrics, responseStatePersistenceMode, type ResponseSpillDirInspection } from "../../responses/state";
 import { appOwnedBytesSnapshot } from "../../lib/app-owned-memory";
 import { readWindowsReplaceRetryCounters } from "../../lib/windows-atomic-replace";
 import {
@@ -45,6 +45,8 @@ import {
 import { jsonResponse } from "../auth-cors";
 import { getInspectionCounters } from "../relay";
 import { spendLedgerDiagnosticsSnapshot } from "../../lib/spend-reservation-ledger";
+import { homeLeaseSnapshot } from "../../runtime/home-lease";
+import { getOcxCoreBrainDiagnostics } from "../../lib/ocx-core-brain";
 import type {
   performCodexRestart,
   readCodexAppServerState,
@@ -80,6 +82,8 @@ export async function handleSystemRoutes(ctx: ManagementContext): Promise<Respon
       uptime: process.uptime(),
       pid: process.pid,
       spendLedger: spendLedgerDiagnosticsSnapshot(),
+      homeLease: homeLeaseSnapshot(),
+      coreBrain: getOcxCoreBrainDiagnostics(),
     });
   }
   if (url.pathname === "/api/system/memory" && req.method === "GET") {
@@ -145,6 +149,7 @@ export async function handleSystemRoutes(ctx: ManagementContext): Promise<Respon
       // in it — that block's key count is pinned. Still scalar-only. Cached for
       // RESPONSE_SPILL_REPORT_TTL_MS.
       responseSpill: cachedResponseSpillReport(),
+      responseStatePersistence: responseStatePersistenceMode(),
       appOwnedBytes: appOwnedBytesSnapshot(),
       inspectionCounters: getInspectionCounters(),
       streamMode,

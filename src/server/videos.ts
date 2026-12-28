@@ -1,3 +1,4 @@
+import { providerCapabilityRefusal } from "./provider-capability-refusal";
 /**
  * Public OpenAI Videos API routes (#9110): `POST /v1/videos`, `GET /v1/videos/{id}` and
  * `GET /v1/videos/{id}/content`.
@@ -11,6 +12,7 @@
  * routes before any credential is used. Usage is recorded through the request log the dispatcher
  * writes for each call.
  */
+import { rethrowRequestContainerCapacity } from "./request-container-budget";
 import { formatErrorResponse } from "../bridge";
 import { sanitizeUpstreamErrorText } from "../adapters/upstream-http-error";
 import {
@@ -58,6 +60,7 @@ function invalid(message: string): Response {
 function videoRow(config: OcxConfig, providerName: string): { auth: VideoProviderAuth } | Response {
   const selection = resolveVideoProviderRow(config, providerName, `video provider "${providerName}"`);
   if (!selection.ok) {
+    if (selection.unsupported) return providerCapabilityRefusal(selection.unsupported);
     return /is paused/.test(selection.error)
       ? formatErrorResponse(403, "permission_error", selection.error)
       : invalid(selection.error);
@@ -163,6 +166,7 @@ async function handleCreate(req: Request, config: OcxConfig, logCtx: RequestLogC
       ? await readMultipartCreateBody(req, limit, bodySignal)
       : await readBoundedJsonRequestBody(req, limit, undefined, { signal: bodySignal });
   } catch (error) {
+    rethrowRequestContainerCapacity(error);
     if (bodyDeadline.signal.aborted && !req.signal.aborted) {
       return formatErrorResponse(408, "invalid_request_error", `video create body was not received within ${Math.ceil(createBodyTimeoutMs / 1000)}s`);
     }

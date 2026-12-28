@@ -1,9 +1,10 @@
-import { expect, test } from "bun:test";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { expect, spyOn, test } from "bun:test";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { repoPath } from "../helpers/repo-root";
+import { copyUpdateRuntime } from "../helpers/update-runtime-tree";
 import { isOrchestratedUpdateArgv, parseOrchestratedUpdateArgs } from "../../src/update/orchestrated-arguments.mjs";
 import { buildOrchestratedPlan, type PlanInputs } from "../../src/update/orchestrated-plan";
 import { observeOrchestratedPlan, type OrchestratedPlanDeps } from "../../src/update/orchestrated-entry";
@@ -49,10 +50,40 @@ test("the observed plan carries the request's downgrade permission", async () =>
   const deps: OrchestratedPlanDeps = {
     install: () => ({ installer: "npm", cliRoot: "/fixture/ocx", desktopPath: false }), currentVersion: () => "2.98.0",
     identity: async () => ({ kind: "absent" }), ownership: () => ({ runtimeOwner: "none", permits: true }),
-    target: selector => selector, inFlight: () => false,
+    target: selector => selector, inFlight: () => false, children: async () => ({ blocked: false, notice: null }),
   };
   expect(await observeOrchestratedPlan({ ok: true, mode: "plan", version: "2.97.0" }, deps)).toMatchObject({ canApply: false, reason: "downgrade-refused" });
   expect(await observeOrchestratedPlan({ ok: true, mode: "plan", version: "2.97.0", allowDowngrade: true }, deps)).toMatchObject({ canApply: true, targetVersion: "2.97.0" });
+});
+
+test("a downgrade that would leave a linked Child behind is refused, and stderr says how to go on", async () => {
+  const asked: string[][] = [], lines: string[] = [];
+  const guard = { blocked: true, notice: "Downgrade the Children first" };
+  const deps = (over: Partial<OrchestratedPlanDeps> = {}): OrchestratedPlanDeps => ({
+    install: () => ({ installer: "npm", cliRoot: "/fixture/ocx", desktopPath: false }), currentVersion: () => "2.98.0",
+    identity: async () => ({ kind: "absent" }), ownership: () => ({ runtimeOwner: "none", permits: true }),
+    target: selector => selector, inFlight: () => false, children: async (...versions) => { asked.push(versions); return guard; }, ...over,
+  });
+  const error = spyOn(console, "error").mockImplementation(line => { lines.push(String(line)); });
+  try {
+    const down = { ok: true, mode: "plan", version: "2.97.0", allowDowngrade: true } as const;
+    const plan = await observeOrchestratedPlan(down, deps());
+    // The reason stays inside ocx.update.plan/1's closed set, which an older Home checks.
+    expect(plan).toMatchObject({ canApply: false, reason: "downgrade-refused", targetVersion: "2.97.0" });
+    expect(asked).toEqual([["2.98.0", "2.97.0"]]);
+    expect(lines).toEqual(["Downgrade the Children first"]);
+    // Nothing shows that no Child is linked when the records cannot be read.
+    expect(await observeOrchestratedPlan(down, deps({ children: async () => { throw new Error("links.json"); } }))).toMatchObject({ canApply: false, reason: "plan-unavailable" });
+    // Children whose version is unknown are named and do not block.
+    expect(await observeOrchestratedPlan(down, deps({ children: async () => ({ blocked: false, notice: "unknown" }) }))).toMatchObject({ canApply: true });
+    expect(lines).toEqual(["Downgrade the Children first", "unknown"]);
+    // Only a downgrade that would otherwise apply asks: an update, a missing flag and another refusal do not.
+    asked.length = 0;
+    expect(await observeOrchestratedPlan({ ok: true, mode: "plan", version: "2.99.0" }, deps())).toMatchObject({ canApply: true });
+    expect(await observeOrchestratedPlan({ ok: true, mode: "plan", version: "2.97.0" }, deps())).toMatchObject({ reason: "downgrade-refused" });
+    expect(await observeOrchestratedPlan(down, deps({ ownership: () => ({ runtimeOwner: "none", permits: false }) }))).toMatchObject({ reason: "runtime-ownership-refused" });
+    expect(asked).toEqual([]);
+  } finally { error.mockRestore(); }
 });
 
 test("the Node launcher's npm apply asks its Bun plan for the same downgrade permission", async () => {
@@ -79,8 +110,7 @@ test.skipIf(process.platform === "win32")("an npm install downgrades to an exact
   const log = join(root, "npm.log"), cache = join(root, "cache");
   mkdirSync(home); mkdirSync(path); mkdirSync(cache); mkdirSync(pkg, { recursive: true });
   try {
-    cpSync(repoPath("src"), join(pkg, "src"), { recursive: true });
-    cpSync(repoPath("bin"), join(pkg, "bin"), { recursive: true });
+    copyUpdateRuntime(pkg);
     const manifest = JSON.parse(readFileSync(repoPath("package.json"), "utf8")); manifest.version = "2.98.0";
     writeFileSync(join(pkg, "package.json"), JSON.stringify(manifest));
     symlinkSync(repoPath("node_modules"), join(pkg, "node_modules"));

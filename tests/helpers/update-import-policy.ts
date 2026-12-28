@@ -2,13 +2,14 @@
 // security boundary or completeness proof. Runtime mutation guards enforce authority.
 import { orchestratedChildReview } from "./update-review-orchestrated-child";
 import { orchestratedEntryReview } from "./update-review-orchestrated-entry";
+import { rollbackReview } from "./update-review-rollback";
 import { signedSupplyReview } from "./update-review-signed-supply";
 import { mergeStaticImports } from "./update-review-table";
 
 const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
   "bin/ocx.mjs": [
     // Pre-mutation mutex admission and session/argument verification.
-    'import { acquireSyncGuard, staleUpdateMarkerHint } from "../src/update/sync-update-mutex.mjs";',
+    'import { acquireSyncGuard, inspectUpdateSyncMutex, staleUpdateMarkerHint } from "../src/update/sync-update-mutex.mjs";',
     'import { isOrchestratedUpdateArgv, parseOrchestratedUpdateArgs, parseOrchestratedChildArgs } from "../src/update/orchestrated-arguments.mjs";',
     'import { createLegacyUpdateSession, createOrchestratedChildSession, decodeOrchestratedExpect } from "../src/update/orchestrated-session.mjs";',
     'import { matchesOrchestratedPnpmOwner } from "../src/update/orchestrated-pnpm.mjs";',
@@ -42,6 +43,8 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { scopeTranspilerCacheToRuntime } from \"../src/lib/bun-transpiler-cache-scope.mjs\";",
     "import { findDesktopCli, findPathBun } from \"../src/lib/bun-path-runtime.mjs\";",
     "import { npmInvocation } from \"../src/update/npm-invocation.mjs\";",
+    // Read-only: a plain update that can lower the version asks the Home downgrade guard through a bounded Bun probe.
+    'import { mayLowerVersion, probeHomeDowngrade } from "../src/update/plain-downgrade-guard.mjs";',
     "import { probeInstallDirectoryWritable } from \"../src/update/install-dir-access.mjs\";",
     "import { detectWindowsPathShadowing } from \"../src/update/windows-path-shadow.mjs\";",
     "import { appendOwnPackageManagerPath, ownPackageManagerDirs } from \"../src/update/own-tool-path.mjs\";",
@@ -54,8 +57,10 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { checkRegistryPackageIntegrity } from \"../src/update/registry-integrity.mjs\";",
     "import { hasPendingTeardownIn } from \"../src/config/pending-teardown-names.mjs\";",
     "import { npmCachePreflightFailureMessage, resolveNpmCachePath, runNpmCachePreflight, } from \"../src/update/npm-cache-preflight.mjs\";",
-    "import { handoffWindowsTrayForUpdate, planWindowsTrayUpdate } from \"../src/update/tray-update-plan.mjs\";",
+    "import { handoffWindowsTrayForUpdate, planWindowsTrayUpdate, windowsTrayStopConfirmed } from \"../src/update/tray-update-plan.mjs\";",
     "import { bootRestoreProbe, launcherUsableAfterNpmUpdate, transactionalNpmUpdate as transactionalNpmUpdateSync, transactionalNpmUpdateAsync } from \"../src/update/transactional-install.mjs\";",
+    // Rollback of an npm swap whose new version did not start; the caller authorizes the live rename.
+    'import { rollbackUnhealthyUpdate, settleFailedStart } from "../src/update/update-rollback.mjs";',
     "import { dashboardStopMarker, manualUpdateFailureGuidance, npmUpdateFailureGuidance, takeDashboardStopToken } from \"../src/update/update-failure-guidance.mjs\";",
     "import { captureCodexCliTransportEnv, CODEX_CLI_TRANSPORT_ENV_KEYS, CODEX_CLI_VERSION_MANAGER_ROOT_ENV_SLOTS, codexCliInspectionLookupSeeds, carriesCodexCliUpdateInspectionContext, isCodexCliUpdateInspectionArgv, launchContextCarriesEnvNames, } from \"../src/update/codex-cli-update-launch-policy.mjs\";",
     "import { freshServingPid, hasRestartableServiceManager, readParentPid, readServiceManagerPid, restartServiceManagerJob, supervisionVerdict, unsettledManagerWarning, unsupervisedRuntimeWarning, } from \"../src/update/supervised-recovery.mjs\";"
@@ -129,6 +134,8 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { withUpdateOwnershipLease, readUpdateRuntimeTarget } from \"./ownership-transaction\";",
     "import { createUpdateServiceHomePolicy, parseUpdateWorkerHome, UPDATE_PACKAGE_ONLY_EXIT_CODE } from \"./service-home-policy.mjs\";",
     "import { npmInvocation } from \"./npm-invocation.mjs\";",
+    // Read-only: compares two version strings.
+    'import { mayLowerVersion } from "./plain-downgrade-guard.mjs";',
     "import { probeInstallDirectoryWritable } from \"./install-dir-access.mjs\";",
     "import { detectWindowsPathShadowing } from \"./windows-path-shadow.mjs\";",
     "import { pnpmInvocation, pnpmInvocationForPath, resolvePnpmCommands } from \"./pnpm-invocation.mjs\";",
@@ -245,7 +252,9 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
   ],
   "src/update/mutation-guard.mjs": [
     "import { spawn, spawnSync, execFile, execFileSync } from \"node:child_process\";",
-    "import { renameSync, rmSync, unlinkSync } from \"node:fs\";"
+    "import { renameSync, rmSync, unlinkSync } from \"node:fs\";",
+    // Asynchronous form of the private-artifact removal, for a process that is serving.
+    "import { rm } from \"node:fs/promises\";"
   ],
   "src/update/notify.ts": [
     "import { probeSpawn } from \"./mutation-guard.mjs\";",
@@ -393,6 +402,18 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
   "src/update/service-home-policy.mjs": [
     "import { createMutationAuthorizer } from \"./mutation-guard.mjs\";"
   ],
+  // Pure version comparison and the parser of the probe's answer; the caller passes the spawn.
+  "src/update/plain-downgrade-guard.mjs": [
+    'import { compareReleaseVersions } from "../link/child-binary-cache-fill.mjs";'
+  ],
+  // Read-only: this Home's link store and Child observations, compared with the target version.
+  "src/update/home-downgrade-probe-entry.ts": [
+    'import { parseStrictSemver } from "../lib/strict-semver";',
+    'import { readHomeDowngradeGuard } from "../link/child-replant";',
+    'import { linkStorePath } from "../link/paths";',
+    'import { readLinkStore } from "../link/store";',
+    'import { HOME_DOWNGRADE_PROBE_ARG, mayLowerVersion } from "./plain-downgrade-guard.mjs";'
+  ],
   "src/update/service-home-probe-entry.ts": [
     "import { inspectUpdateServiceHome } from \"./service-home-authority\";",
     "import { isUpdateHomeProbe } from \"./service-home-policy.mjs\";"
@@ -422,10 +443,19 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { guardedRenameSync, ownedArtifactRm } from \"./mutation-guard.mjs\";",
     "import { probeSpawnSync } from \"./mutation-guard.mjs\";",
     "import { randomBytes } from \"node:crypto\";",
-    "import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync, writeFileSync } from \"node:fs\";",
+    "import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync, writeFileSync } from \"node:fs\";",
     "import { basename, delimiter, dirname, isAbsolute, join, parse, relative, resolve, sep } from \"node:path\";",
-    "import { isInMarkedPnpmCustomStore } from \"./pnpm-store-layout.mjs\";"
+    "import { isInMarkedPnpmCustomStore } from \"./pnpm-store-layout.mjs\";",
+    // Reads the staged package's update contract and the home's state manifest; writes nothing.
+    "import { stateCompatibilityRefusal } from \"./state-compatibility.mjs\";"
   ],
+  "src/update/state-compatibility.mjs": [
+    "import { readFileSync } from \"node:fs\";",
+    "import { join } from \"node:path\";",
+    // Frozen data without imports: the stores and formats of builds from before the update contract.
+    "import { PRE_CONTRACT_HOME, PRE_CONTRACT_READS } from \"./pre-contract-stores.mjs\";"
+  ],
+  "src/update/pre-contract-stores.mjs": [],
   "src/update/orchestrated-stderr.mjs": [],
   "src/update/tray-update-plan.mjs": [],
   "src/update/update-failure-guidance.mjs": [
@@ -439,7 +469,7 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { dirname, isAbsolute } from \"node:path\";"
   ]
 };
-export const updateStaticImports = mergeStaticImports(baseStaticImports, orchestratedEntryReview.staticImports, orchestratedChildReview.staticImports, signedSupplyReview.staticImports);
+export const updateStaticImports = mergeStaticImports(baseStaticImports, orchestratedEntryReview.staticImports, orchestratedChildReview.staticImports, signedSupplyReview.staticImports, rollbackReview.staticImports);
 const baseDeferredImports: readonly string[] = [
   // Read-only identity verification before the child enters mutation.
   'src/update/index.ts:runUpdate:session = createOrchestratedChildSession({ home: getConfigDir(), resultPath: child.resultPath, resultCapability: child.resultCapability, expect, notAfter: child.notAfter, verifyIdentity: async () => (await import("./orchestrated-entry")).verifyOrchestratedChildIdentity(expect, child.version) })',
@@ -457,6 +487,8 @@ const baseDeferredImports: readonly string[] = [
   "src/update/index.ts:runUpdateWithSession:{ serviceReinstallArgs } = await import(\"../service\")",
   "src/update/index.ts:runUpdateWithSession:{ guardedReclaimListenPort: reclaimListenPort } = await import(\"./guarded-port-reclaim\")",
   "src/update/index.ts:runUpdateWithSession:{ isServiceViable } = await import(\"../service\")",
+  // Read-only: compare the linked Children's recorded versions with an older target of a plain update.
+  'src/update/index.ts:runUpdateWithSession:guard = (await import("./home-downgrade-probe-entry")).readPlainDowngradeGuard(current, latest)',
   // Read-only: names the Debian package update command for a standalone install that dpkg owns.
   "src/update/index.ts:runUpdateWithSession:deb = await import(\"./deb-ownership\")",
   "src/update/index.ts:runUpdateWithSession:{ guardedStartWindowsTray } = await import(\"./guarded-tray-ops\")",

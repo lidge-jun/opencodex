@@ -10,7 +10,7 @@ import { isMainQuotaDispatchLive, isMainQuotaWriterLive } from "../../codex/main
 import { CodexModelAvailabilityError, createCodexAuthDispatchGuard, type CodexAuthContext } from "../../codex/auth-context";
 import { codexQuotaScopeForModel } from "../../codex/routing/health-store";
 import { jevPacedTierForAccount, type JevPacedTier, type JevPacingReason } from "../../combos/jev-quota-pacing";
-import { noteJevPacingSend, type JevPacingProvider, type JevPacingTierRank } from "../../combos/jev-quota-pacing-history";
+import { jevPacingHistoryActive, noteJevPacingSend, type JevPacingProvider, type JevPacingTierRank } from "../../combos/jev-quota-pacing-history";
 import { comboBlocksSpeedTier } from "../../combos/speed";
 import { normalizeSpeedForecast } from "../../lib/jev-quota-pacing-report";
 import { modelIdWithoutBracketSuffix } from "../../lib/model-suffix";
@@ -117,9 +117,9 @@ export function recordJevPacingDispatch(
   observation?: OcxParsedRequest["options"]["tierObservation"],
   tierLog?: AdapterRequest["tierLog"],
 ): void {
-  if (!config.autoSpeed?.enabled) return;
-  const rank = dispatchedTierRank(tier, observation);
   const plan = observation?.jevQuotaPacing;
+  if (!config.autoSpeed?.enabled && !plan && !jevPacingHistoryActive()) return;
+  const rank = dispatchedTierRank(tier, observation);
   // Publish only a confirmed tier. A pre-send refusal has no sent tier, even if the adapter
   // already built a request. Gateways can report a send without owning a subscription bucket.
   if (plan && tierLog && rank !== null) {
@@ -151,7 +151,7 @@ export function createPacingDispatchObserver(
   config: Pick<OcxConfig, "autoSpeed">, route: PacingRoute, admission: { authCtx: CodexAuthContext }, parsed: OcxParsedRequest,
   currentRequest: () => Pick<AdapterRequest, "outboundServiceTier" | "outboundModelId" | "tierLog">,
 ): ((event: WireSend) => void) | undefined {
-  if (!config.autoSpeed?.enabled) return;
+  if (!config.autoSpeed?.enabled && !parsed.options.jevQuotaPacing && !jevPacingHistoryActive()) return;
   return event => {
     const request = currentRequest();
     const tier = "serviceTier" in event ? event.serviceTier
@@ -210,7 +210,7 @@ export function applyJevQuotaPacing(
   authPolicy: Pick<OcxConfig, "ultraFastAccountIds" | "codexAccounts"> = config,
 ): void {
   const plan = parsed.options.jevQuotaPacing;
-  if (!plan && !config.autoSpeed?.enabled) return;
+  if (!plan && !config.autoSpeed?.enabled && !jevPacingHistoryActive()) return;
   const account = pacingAccount(route, ctx);
   // Publish observed quota for manual sends too, but only with a matching
   // generation-bound dispatch. A login change cannot inherit the old writer.

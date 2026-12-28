@@ -167,6 +167,12 @@
 .pwi-pacing-toggle { display: flex; align-items: center; gap: 6px; white-space: nowrap; font-size: var(--text-label); }
 .pwi-pacing-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; align-items: end; }
 .pwi-pacing-grid--model { grid-template-columns: minmax(160px, 2fr) repeat(3, minmax(110px, 1fr)) auto; }
+/* Four fields and the button need about 630px, more than the panel has beside the provider rail. */
+@container provider-workspace (max-width: 1100px) {
+  .pwi-pacing-grid--model { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .pwi-pacing-grid--model > :is(:first-child, .btn) { grid-column: 1 / -1; }
+  .pwi-pacing-grid--model > .btn { justify-self: start; }
+}
 .pwi-pacing-status { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .pwi-pacing-status span { padding: 8px 10px; border: 1px solid var(--border-soft); border-radius: var(--radius-xs); color: var(--muted); font-size: var(--text-caption); }
 .pwi-pacing-status strong { display: block; overflow: hidden; color: var(--text); font-size: var(--text-label); text-overflow: ellipsis; white-space: nowrap; }

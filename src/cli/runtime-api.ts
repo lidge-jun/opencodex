@@ -512,6 +512,8 @@ export function desktopSwitchApplyReason(reason: unknown): string {
   if (reason === "integration_disabled") return "Codex integration is disabled";
   if (reason === "external_provider") return "an external model provider owns config.toml";
   if (reason === "ownership_undetermined") return "config.toml ownership could not be determined";
+  if (reason === "history_version_unverified") return "the selected Codex CLI version could not be verified";
+  if (reason === "native_config_pending") return "the native configuration does not yet match the saved settings";
   if (reason === "write_lock_busy") return "the Codex config write lock is busy";
   if (reason === "injection_refused") return "Codex config injection was refused";
   return "the rewrite could not be completed";

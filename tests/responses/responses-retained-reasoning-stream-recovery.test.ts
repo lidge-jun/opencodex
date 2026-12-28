@@ -102,7 +102,7 @@ function poolAccount(): ReturnType<typeof spyOn> {
   saveCodexAccountCredential("pool-a", {
     accessToken: "shared-test-token-a",
     refreshToken: "pool-a-refresh-token",
-    expiresAt: Date.now() + 300_000,
+    expiresAt: Date.now() + 60 * 60_000,
     chatgptAccountId: "workspace-a",
   });
   return spyOn(authContextModule, "resolveCodexAuthContext").mockResolvedValue({

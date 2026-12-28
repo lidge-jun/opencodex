@@ -26,6 +26,7 @@ export const MODELS_RUNTIME_SUBCOMMANDS = [
   "preset",
   "new-policy",
   "new-arrivals",
+  "acknowledge",
   "discover",
   "context",
   "shadow",

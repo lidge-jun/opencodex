@@ -1,7 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import { chmodSync } from "node:fs";
+import { dirname } from "node:path";
 import { Database } from "bun:sqlite";
 import { NestedConfigMutationError, prepareConfigMutationDatabasePathForWrite } from "../config";
+import { assertWriterEpoch } from "../runtime/home-lease";
 import { initializeConfigGeneration } from "./generation";
 import {
   compareCodexResetCreditRecoveryGenerationOrder,
@@ -1029,6 +1031,8 @@ function withLedger<T>(validationScope: ResetCreditOperationKind, operation: (
     try { chmodSync(path, 0o600); } catch { /* platform may ignore chmod */ }
     database.exec("PRAGMA trusted_schema = OFF; PRAGMA busy_timeout = 0; PRAGMA synchronous = FULL; BEGIN IMMEDIATE");
     transactionOpen = true;
+    // The check before the transaction can be out of date by now. The fence cannot move until COMMIT.
+    assertWriterEpoch(dirname(path), database);
     initializeConfigGeneration(database);
     const counts = initializeTable(database, validationScope);
     const value = operation(database, counts.recordCount, counts.manualIdCount);

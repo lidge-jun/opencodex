@@ -69,8 +69,13 @@ The Codex profile goes through the same bounded reader
 as config.toml. The Codex
 toggle envelopes in `native-integration-routes.ts` carry `connections: "/api/connections"`.
 
-CLI verb: owed. The route registry declares it `deferred-verb` with owner "proxy catch-up 020
-(client connections CLI)"; this document is its owner doc.
+CLI: `src/cli/connections.ts` prints this projection as `ocx connections`, with the panel's English
+words (`gui/src/i18n/connections-copy.ts`) and an optional `--client` filter. The capability row in
+`src/cli/capabilities-connections.ts` is named `ocx integration connections`, which the operating
+reference files under integrations; `ocx connections` is a root command for the same handler, as
+`ocx api-key` is for `ocx access key`. On a Remote Link Child it is refused like any management read
+outside the link allowlist, because the Home would answer with its own files.
+`tests/cli/cli-connections.test.ts` compares the words with the dashboard.
 
 ## `GET /api/claude-code/first-party/preview`
 

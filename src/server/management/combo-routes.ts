@@ -1,3 +1,4 @@
+import { isConfigWriteRefusal } from "../../config/write-refusal";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { CatalogModel } from "../../codex/catalog";
@@ -369,6 +370,8 @@ export async function handleComboRoutes(ctx: ManagementContext): Promise<Respons
         ? { cooldownReprobe: previous.cooldownReprobe }
         : {}),
       ...(!Object.hasOwn(requestedCombo, "decisionQuotaSignals") && requestedCombo.strategy === "jev" && previous?.decisionQuotaSignals !== undefined ? { decisionQuotaSignals: previous.decisionQuotaSignals } : {}),
+      ...(!Object.hasOwn(requestedCombo, "jevSubscriptionFallback") && requestedCombo.strategy === "jev" && previous?.jevSubscriptionFallback !== undefined ? { jevSubscriptionFallback: previous.jevSubscriptionFallback } : {}),
+      ...(!Object.hasOwn(requestedCombo, "jevQuotaPacing") && requestedCombo.strategy === "jev" && previous?.jevQuotaPacing !== undefined ? { jevQuotaPacing: previous.jevQuotaPacing } : {}),
       ...(!Object.hasOwn(requestedCombo, "decisionTrustModelProfiles") && requestedCombo.strategy === "jev" && previous?.decisionTrustModelProfiles !== undefined ? { decisionTrustModelProfiles: previous.decisionTrustModelProfiles } : {}),
       ...(!Object.hasOwn(requestedCombo, "jevEffortMode") && requestedCombo.strategy === "jev" && previous?.jevEffortMode !== undefined ? { jevEffortMode: previous.jevEffortMode } : {}),
       ...(!Object.hasOwn(requestedCombo, "decisionQuotaTiers") && requestedCombo.strategy === "jev" && previous?.decisionQuotaTiers !== undefined ? { decisionQuotaTiers: previous.decisionQuotaTiers } : {}),
@@ -721,6 +724,7 @@ export async function handleComboRoutes(ctx: ManagementContext): Promise<Respons
         }
         return jsonResponse({ error: "combo revision conflict", code: "combo_revision_conflict" }, 409);
       }
+      if (isConfigWriteRefusal(error)) throw error;
       if (!(error instanceof ConfigWritePublishedError)) {
         return jsonResponse({ error: "combo could not be saved" }, 500);
       }

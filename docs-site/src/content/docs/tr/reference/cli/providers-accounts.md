@@ -137,7 +137,7 @@ Bir sağlayıcı için saklanan OAuth kimlik bilgisini kaldırın.
 listeleyin ve değiştirin. Sağlanan yardım arayüzü şöyledir:
 
 ```text
-Usage: ocx account <list|history|current|use|clear|refresh|auto-switch|alias|priority|pause|resume|reset-affinity|pause-exhausted|strategy|sticky|remove|clear-cooldown|add-key|import|import-orca|login|reauth|code|cancel|reset-credits|grok-reset-coupons|main> ...
+Usage: ocx account <list|history|low-quota-events|quota|diagnostics|failover|current|use|clear|refresh|auto-switch|alias|preserve-signed-in|priority|pause|resume|pause-exhausted|reset-affinity|routes|pool|credits|use-remaining|quota-activation|login|reauth|code|cancel|remove|clear-cooldown|probe|add-key|import|import-orca|agy|reset-credits|grok-reset-coupons|anthropic-reset-grants|main> ...
 
 list [provider]     Codex account pool, OAuth accounts and API keys (identifiers shown masked as the API returns them).
 history openai <pool-account-id> [--limit <1-200>]  Recent routing decisions for one Codex pool account.
@@ -152,8 +152,11 @@ resume <provider> <id|alias|main>  Return a paused account to automatic selectio
 pause-exhausted <provider>  Pause every account whose quota is spent.
 clear-cooldown <openai|anthropic> <id|alias|main>  Drop a cooldown the proxy set after an upstream failure.
 reset-affinity <anthropic|anthropic2> [--json]  Confirm all session bindings are cleared, even with no accounts; selection and pause state stay unchanged. Run on the Home; a Remote Link Child names the Home and sends no request.
-strategy <provider> [<quota|round-robin|fill-first|least-loaded|reset-first|preserve-long-quota>]  Havuz stratejisi; least-loaded yalnızca Kiro, preserve-long-quota yalnızca Codex içindir.
-sticky <provider> [<1-100>]  Requests a bound thread keeps on one account; omit the value to read it.
+pool <provider> [--strategy NAME] [--sticky N] [--json]
+quota [provider] [--refresh] [--json]
+diagnostics <provider> [--json]
+low-quota-events [--limit N] [--json]
+failover openai [status|<0-20>] [--json]
 priority <provider> <id|alias|main> [first|earlier|normal|later|last|-100..100|reset]  Selection order; omit the value to read it.
 remove <provider> <id|alias|main> --yes  Remove a stored account or key after an existence check.
 add-key <provider> [--label <label>]  Add a key read only from piped stdin.
@@ -167,9 +170,9 @@ Switching the active account takes effect immediately; running threads move on t
 A selection-order change applies from the next unbound request and never moves a bound thread.
 ```
 
-`import-orca` dışındaki alt komutlar proxy'nin çalışmasını gerektirir ve kaydedilen çalışma zamanı portunu otomatik çözer; `import-orca` önizlemesi tamamen yereldir ve `import-orca --apply` proxy'nin durdurulmuş olmasını gerektirir. Başarılı işlemler 0 ile çıkar. Geçersiz kullanım,
-bilinmeyen bir sağlayıcı veya hesap/anahtar kimliği, erişilemeyen bir proxy veya
-bir API hatası normalde 1 ile çıkar. `reset-affinity` için HTTP 404 çıkış kodu 4, HTTP 409 çıkış kodu 5 döndürür; diğer API hataları ve doğrulanmamış sonuçlar 1 döndürür. Kimlik bilgisi alanları tam olarak yönetim API'sinin
+`import-orca` dışındaki alt komutlar proxy'nin çalışmasını gerektirir ve kaydedilen çalışma zamanı portunu otomatik çözer; `import-orca` önizlemesi tamamen yereldir ve `import-orca --apply` proxy'nin durdurulmuş olmasını gerektirir. `agy` komutları yerel profilleri yönetir ve `agy status` dışında çalışan bir proxy gerektirmez. Başarılı işlemler 0 ile çıkar. Tüm alt komutlar geçersiz kullanımda
+ve bilinmeyen sağlayıcıda 2 ile çıkar; `--json` ile ret, stdout üzerinde tek bir JSON nesnesidir. Bilinmeyen hesap/anahtar kimliği 4,
+erişilemeyen bir proxy veya API hatası normalde 1 ile çıkar. `reset-affinity` için HTTP 404 çıkış kodu 4, HTTP 409 çıkış kodu 5 döndürür; diğer API hataları ve doğrulanmamış sonuçlar 1 döndürür. Kimlik bilgisi alanları tam olarak yönetim API'sinin
 döndürdüğü gibi (maskelemesi dahil) görüntülenir; ham API anahtarları ve OAuth
 belirteçleri asla döndürülmez. Görüntüleme kolaylıkları kontrol paneli gibi
 istemci tarafında sentezlenir: `main`, `openai` hesap havuzundaki Codex App
@@ -253,7 +256,7 @@ soğuma süreleri, hariç tutma ve çıktı öncesi 429/402 arıza kurtarma daha
 başka bir uygun Havuz hesabını seçebilir. Bu kurtarma yolları kullanıma dayalı
 geçiş kapalı olduğunda da aktif kalır. OpenCodex bir hesap değişikliğinden sonra
 görüşmeyi yeniden oynatır, ancak sağlayıcı tarafındaki istem önbelleği soğuk
-olabilir. Bilinmeyen sağlayıcılar veya kimlikler 1 ile çıkar.
+olabilir. Bilinmeyen sağlayıcı 2, bilinmeyen kimlik 4 ile çıkar.
 Bir **401/403** durumunda, App girişi o hesabın süreç içi yerel bağlılığını
 temizler ve yeniden kimlik doğrulama gerektirir.
 Bir **429** durumunda, opencodex `Retry-After`'a uyar, hesap soğuma süresini
@@ -301,8 +304,8 @@ OAuth ve API anahtarı sağlayıcıları için bu, sağlayıcı kota raporu uç 
 yenilemeye zorlar; bir belirteç yeniden girişi veya düz bir hesap listesi
 yeniden okuması değildir. `--json`, `{ provider, report: ProviderQuotaReport |
 null }` döndürür. Desteklenen bir kota raporu olmayan bir sağlayıcı `<provider>
-için kota raporu yok` yazdırır ve 0 ile çıkar. Bilinmeyen sağlayıcılar ve
-yönetim API'si arızaları 1 ile çıkar; başarısız olan veya zaman aşımına uğrayan
+için kota raporu yok` yazdırır ve 0 ile çıkar. Bilinmeyen sağlayıcı 2,
+yönetim API arızaları 1 ile çıkar; başarısız olan veya zaman aşımına uğrayan
 bir yukarı akış kota probu bunun yerine kontrol panelinin kota çubuklarıyla
 eşleşen null veya eski bir rapora düşer (çıkış 0).
 
@@ -324,7 +327,7 @@ generic OAuth: { provider, autoSwitchThreshold: number | null, enabled: boolean,
 Bir Codex havuz hesabının seçim sırasını okur veya ayarlar: **daha yüksek olan
 daha önce kullanılır**, varsayılan `0`'dır ve aralık `-100` ile `100`
 arasındadır. Yalnızca `openai` Codex havuzu sıralanır, bu nedenle diğer
-sağlayıcılar 1 ile çıkar. `main`, diğer herhangi bir havuz hesabı gibi sıralanan
+sağlayıcılar 2 ile çıkar. `main`, diğer herhangi bir havuz hesabı gibi sıralanan
 Codex Desktop girişini hedefler — `ocx account priority openai main last`, onu
 yedek olarak tutma şeklinizdir.
 
@@ -351,8 +354,8 @@ serbest bırakır, bir hesabın zaten sahip olduğu sırayı saklayan bir yazma 
 — bu, geçerli olarak seçilen hesabı tutarken bir sabitlemeyi temizlemenin tek
 yoludur. (Aktif hesabı yönetim API'si aracılığıyla temizlemek de bir sabitlemeyi
 serbest bırakır, ancak bu seçimi de onunla birlikte bırakır.) Erişilemeyen bir
-proxy, bilinmeyen bir hesap kimliği veya kabul edilen kümenin dışındaki bir
-değer 1 ile çıkar. `--json` şunu döndürür:
+proxy 1, bilinmeyen bir hesap kimliği 4, kabul edilen kümenin dışındaki bir
+değer 2 ile çıkar. `--json` şunu döndürür:
 
 ```text
 { ok: true, provider, id, priority: number, preset: string | null }
@@ -365,7 +368,7 @@ Grafik arayüzü olmayan bir kabuktan tarayıcı veya elle girilen kod ile hesap
 ### `ocx account remove <provider> <id|alias|main> --yes [--json]`
 
 Bu korumalı, etkileşimsiz silme işlemi `--yes` gerektirir. Silmeden önce
-kimliğin var olduğunu doğrular; eksik bir kimlik DELETE göndermeden 1 ile çıkar.
+kimliğin var olduğunu doğrular; eksik bir kimlik DELETE göndermeden 4 ile çıkar.
 Ana Codex App girişi kaldırılamaz, bu nedenle `remove openai main --yes`
 reddedilir. Silme işleminden sonra aile tekrar okunur: sabitlenmiş Codex
 hesabını kaldırmak sabitlemeyi temizler ve otomatik seçime döner; OAuth kalan
@@ -387,7 +390,7 @@ anahtarı kaldırma zarfları bu alanı kazanmaz.
 
 Bir API anahtarı sağlayıcısı için bir anahtar ekler ve etkinleştirir. Anahtar
 yalnızca TTY olmayan yönlendirilmiş/borulanmış stdin'den okunur; etkileşimli TTY
-girişi, boş girdi, OAuth/Codex sağlayıcıları ve API arızaları 1 ile çıkar.
+girişi, boş girdi ve OAuth/Codex sağlayıcıları 2, API arızaları 1 ile çıkar.
 Anahtar, bir etiketin içinde göründüğü durumlar da dahil olmak üzere asla
 yankılanmaz. Bir gizli dizi yöneticisini veya bir here-string'i tercih edin:
 
@@ -401,7 +404,7 @@ anahtarı içermez.
 
 ### `ocx account reset-credits <id|main> [--confirm-account] [--json]`
 
-Codex sıfırlama kredilerini inceleyin. Yönetici belirteciyle envanteri sorgulayabilirsiniz. Uyumluluk için korunan `--consume --yes` seçenekleri kullanım yetkisi vermez.
+Codex sıfırlama kredilerini inceleyin. Yönetici belirteciyle envanteri sorgulayabilirsiniz.
 
 ```bash
 ocx account reset-credits main --confirm-account --json
@@ -411,7 +414,7 @@ Kredi kullanmak için OCX panosunda ilgili hesabın **Reset Credits** iletişim 
 
 ### `ocx account grok-reset-coupons [<account-id>] [--json]`
 
-Grok sıfırlama kuponlarını inceleyin. Yönetici belirteciyle envanteri sorgulayabilirsiniz. Uyumluluk için korunan `--consume --yes` seçenekleri kullanım yetkisi vermez.
+Grok sıfırlama kuponlarını inceleyin. Yönetici belirteciyle envanteri sorgulayabilirsiniz.
 
 ```bash
 ocx account grok-reset-coupons
@@ -428,8 +431,8 @@ ana giriş profillerini yönetin:
 ```text
 ocx account main doctor [--json]
 ocx account main list [--json]
-ocx account main register <etiket> [--json]
-ocx account main add <etiket>
+ocx account main register [etiket] [--json]
+ocx account main add [etiket]
 ocx account main reauth --device [--no-wait] [--json]
 ocx account main reauth status --flow <id> [--json]
 ocx account main reauth cancel --flow <id> [--json]

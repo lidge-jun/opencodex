@@ -37,6 +37,12 @@ export interface CodexAccountCredentialRecord {
   refreshGrantFingerprint?: string;
   /** Private non-secret publication identity, stable across same-account token refresh. */
   quotaHistoryIdentity?: string;
+  /**
+   * Generation that introduced the stored access token. Present only after a refresh that returned
+   * the same access token and rotated just the grant; otherwise the token is as new as `generation`.
+   * An optional key, so an older version carries it through or drops it without losing the account.
+   */
+  accessTokenGeneration?: number;
   deletedAt?: number;
   replacedAt?: number;
   lastCodexValidatedAt?: number;
@@ -60,6 +66,49 @@ export interface CodexAccountCredentialRecord {
    * disproves "the grant was revoked", so the verdict must not outlive it.
    */
   lastCodexValidationTerminal?: boolean;
+  /** Id of the last completed validation. A failure found before it does not count, whenever it is written. */
+  codexValidation?: string;
+  /** Provider code behind the last failed verdict, from a fixed vocabulary. */
+  lastCodexValidationCode?: string;
+  /**
+   * The refresh grant the token endpoint refused for good. No process sends a grant whose
+   * fingerprint any record names here. A new login or a completed validation removes it.
+   */
+  refreshGrantFailedFingerprint?: string;
+  /** The token endpoint's reason, kept apart from verdicts about this account or its access token. */
+  refreshGrantFailedCode?: string;
+  /** When it was refused. An access token that is still valid may be used for a limited time after. */
+  refreshGrantFailedAt?: number;
+  sameBearer401State?: SameBearer401State;
+}
+
+/**
+ * Rejections of the stored access token: upstream answered 401 and a refresh returned the same token.
+ *
+ * Tied to the token, not to a time or a generation. A refresh that rotates only the grant advances
+ * the generation and keeps this record; a different token, or proof that upstream accepts this one,
+ * ends it.
+ */
+export interface SameBearer401State {
+  /** SHA-256 of the access token. */
+  bearerFingerprint: string;
+  count: number;
+  /** Ids of the counted rounds, oldest first. A 401 to a request sent before the last one belongs to that round. */
+  rounds?: string[];
+  /** The last rejection of the token on this account, not only on another one that holds it. Each gets its own id. */
+  rejected?: string;
+  /** The refresh now running for this token. It is replaced only when its owner is proven gone. */
+  activeClaim?: {
+    claimId: string;
+    ownerPid: number;
+    processStartTimeMs: number | null;
+    /** A file its owner keeps locked for as long as it can still settle the claim. */
+    leasePath: string;
+    /** For diagnosis only. Age never ends a claim. */
+    claimedAtMs: number;
+    /** Upstream accepted the token after this round's 401, so the round does not count. */
+    accepted?: true;
+  };
 }
 
 /** `codexAuthMethod`: "auto" keeps the caller's choice; "device-only" forces the device grant. */

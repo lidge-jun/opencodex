@@ -118,7 +118,7 @@ ocx login anthropic
 Поставляемая help-surface выглядит так:
 
 ```text
-Usage: ocx account <list|history|current|use|clear|refresh|auto-switch|alias|priority|pause|resume|reset-affinity|pause-exhausted|strategy|sticky|remove|clear-cooldown|add-key|import|import-orca|login|reauth|code|cancel|reset-credits|grok-reset-coupons|main> ...
+Usage: ocx account <list|history|low-quota-events|quota|diagnostics|failover|current|use|clear|refresh|auto-switch|alias|preserve-signed-in|priority|pause|resume|pause-exhausted|reset-affinity|routes|pool|credits|use-remaining|quota-activation|login|reauth|code|cancel|remove|clear-cooldown|probe|add-key|import|import-orca|agy|reset-credits|grok-reset-coupons|anthropic-reset-grants|main> ...
 
 list [provider]     Codex account pool, OAuth accounts and API keys (identifiers shown masked as the API returns them).
 history openai <pool-account-id> [--limit <1-200>]  Recent routing decisions for one Codex pool account.
@@ -133,8 +133,11 @@ resume <provider> <id|alias|main>  Return a paused account to automatic selectio
 pause-exhausted <provider>  Pause every account whose quota is spent.
 clear-cooldown <openai|anthropic> <id|alias|main>  Drop a cooldown the proxy set after an upstream failure.
 reset-affinity <anthropic|anthropic2> [--json]  Confirm all session bindings are cleared, even with no accounts; selection and pause state stay unchanged. Run on the Home; a Remote Link Child names the Home and sends no request.
-strategy <provider> [<quota|round-robin|fill-first|reset-first|preserve-long-quota>]  Pool placement strategy; preserve-long-quota is Codex-only; omit the value to read it.
-sticky <provider> [<1-100>]  Requests a bound thread keeps on one account; omit the value to read it.
+pool <provider> [--strategy NAME] [--sticky N] [--json]
+quota [provider] [--refresh] [--json]
+diagnostics <provider> [--json]
+low-quota-events [--limit N] [--json]
+failover openai [status|<0-20>] [--json]
 priority <provider> <id|alias|main> [first|earlier|normal|later|last|-100..100|reset]  Selection order; omit the value to read it.
 remove <provider> <id|alias|main> --yes  Remove a stored account or key after an existence check.
 add-key <provider> [--label <label>]  Add a key read only from piped stdin.
@@ -147,9 +150,9 @@ main <doctor|list|register|add|reauth|switch|recover>  Manage the Codex App logi
 Codex pool selection applies to the next request after clearing existing affinity; in-flight requests keep their captured account.
 ```
 
-Подкоманды требуют запущенного прокси и сами определяют записанный runtime-port, кроме `import-orca`: предпросмотр работает только локально, а `import-orca --apply` требует остановленного прокси. Успешные
-операции завершаются с кодом 0. Некорректное использование, неизвестный провайдер, account/key id,
-недостижимый прокси или ошибка API обычно приводят к коду 1. Для `reset-affinity` HTTP 404 означает код выхода 4, HTTP 409 — код 5; остальные ошибки API и неподтверждённые результаты дают код 1. Поля credential'ов выводятся ровно в том
+Подкоманды требуют запущенного прокси и сами определяют записанный runtime-port, кроме `import-orca`: предпросмотр работает только локально, а `import-orca --apply` требует остановленного прокси. Команды `agy` управляют локальными профилями и не требуют запущенного прокси, кроме `agy status`. Успешные
+операции завершаются с кодом 0. Во всех подкомандах некорректное использование и неизвестный провайдер дают код 2;
+с `--json` отказ — это один JSON-объект в stdout. Неизвестный account/key id даёт код 4, недостижимый прокси или ошибка API обычно приводят к коду 1. Для `reset-affinity` HTTP 404 означает код выхода 4, HTTP 409 — код 5; остальные ошибки API и неподтверждённые результаты дают код 1. Поля credential'ов выводятся ровно в том
 виде, как их возвращает management API (включая его masking); сырые API-key'и и OAuth-token'ы
 никогда не возвращаются. Display convenience синтезируется на стороне клиента, как и в дашборде:
 `main` — это alias CLI для логина Codex App внутри пула `openai`, OAuth-аккаунты без email
@@ -213,7 +216,7 @@ credential'а, это состояние тоже печатается, но к�
 
 Выбирает существующий аккаунт Codex, OAuth-аккаунт или API-ключ. Для `openai` значение `main`
 выбирает вход Codex App. Выбор Codex Pool очищает affinity и применяется к следующему запросу, включая запрос существующей видимой задачи. Привязки запросов с идентификатором сессии (включая обычные ходы Codex CLI и App и субагентов) или запросов без сессии, опирающихся на непосредственного родителя, могут сохраниться после штатного перезапуска прокси при простое до 24 часов, если финальное сохранение affinity при завершении работы прошло успешно. Более глубокие цепочки без сессии и привязки к основному входу Codex App остаются только в памяти и назначаются заново после перезапуска; вытеснение, удаление аккаунта, повторный вход, сбой или сброс affinity могут оставить задачу без привязки, а выполняющиеся запросы сохраняют захваченный аккаунт. Это управляет только Pool routing; Direct mode продолжает использовать caller-owned/native main credential. Проактивное переключение по использованию, повторная аутентификация 401/403, cooldown 429/retry-after, исключение и восстановление после отказа 429/402 до вывода могут позже выбрать другой подходящий Pool-аккаунт. Эти пути восстановления остаются активными, когда переключение по использованию выключено. После смены аккаунта OpenCodex воспроизводит контекст разговора, но prompt cache провайдера может потребовать прогрева. Неизвестные провайдеры
-или id завершаются с кодом 1. `--json` возвращает:
+дают код 2, неизвестный id — код 4. `--json` возвращает:
 При **401/403** локальная для процесса привязка к аккаунту сбрасывается и требуется повторная аутентификация.
 При **429** учитывается `Retry-After`, для аккаунта запускается cooldown, привязка сбрасывается,
 после чего запрос может перейти на другой подходящий аккаунт Pool. Эти переходы восстановления
@@ -256,8 +259,8 @@ cooldown Anthropic также увеличивается поколение ак
 Для OAuth- и API-key-провайдеров это принудительный refresh endpoint'а provider quota report; это
 не token re-login и не простое перечитывание списка аккаунтов. `--json` возвращает
 `{ provider, report: ProviderQuotaReport | null }`. Если провайдер не умеет отдавать quota-report,
-печатается `no quota report available for <provider>`, а код выхода остаётся 0. Неизвестные
-провайдеры и сбои management API дают код 1; если upstream-probe quota не удался или истёк по
+печатается `no quota report available for <provider>`, а код выхода остаётся 0. Неизвестный
+провайдер даёт код 2, сбои management API — код 1; если upstream-probe quota не удался или истёк по
 таймауту, результат деградирует до `null` или stale report, но остаётся успехом (код 0), как и у
 quota-bar'ов дашборда.
 
@@ -278,7 +281,7 @@ generic OAuth: { provider, autoSwitchThreshold: number | null, enabled: boolean,
 
 Читает или задаёт порядок выбора одного аккаунта пула Codex: **больше — используется раньше**,
 значение по умолчанию `0`, диапазон от `-100` до `100`. Порядок есть только у пула Codex `openai`,
-поэтому другие провайдеры завершаются с кодом 1. `main` указывает на логин Codex Desktop, который
+поэтому другие провайдеры завершаются с кодом 2. `main` указывает на логин Codex Desktop, который
 упорядочивается наравне с остальными: `ocx account priority openai main last` оставляет его резервным.
 
 Слова-пресеты заменяют небольшие целые числа: `first` — это `+2`, `earlier` — `+1`, `normal` — `0`,
@@ -291,8 +294,8 @@ generic OAuth: { provider, autoSwitchThreshold: number | null, enabled: boolean,
 затрагиваются. Изменения действуют начиная со **следующего непривязанного запроса**, а не только для новых сессий:
 как только у более высокого порядка снова появляется запас, preemption сразу поднимает непривязанный
 запрос. Потоки, уже привязанные к аккаунту, обычно сохраняют его до исчерпания; ошибка повторной аутентификации или cooldown по квоте по-прежнему снимают привязку раньше. Серия временных сбоев (5xx и другие не-квотные ошибки, достигшие `upstreamFailoverThreshold`, по умолчанию 3) живую привязку не удаляет: запрос обслуживается на другом аккаунте, и поток возвращается, как только свой аккаунт снова может обслуживать; если аккаунт всё ещё сбоит через 10 минут, привязка снимается обычным образом.
-Любая принятая запись также снимает ручное закрепление "использовать этот аккаунт сейчас" с того аккаунта, на котором оно стояло. Это касается и записи того же порядка, который уже был установлен. Такой способ — единственный, который снимает закрепление, сохранив выбранный аккаунт. Сброс активного аккаунта через management API тоже снимает закрепление, но вместе с самим выбором. Недоступный прокси, неизвестный id аккаунта или значение вне допустимого набора завершаются
-с кодом 1. `--json` возвращает:
+Любая принятая запись также снимает ручное закрепление "использовать этот аккаунт сейчас" с того аккаунта, на котором оно стояло. Это касается и записи того же порядка, который уже был установлен. Такой способ — единственный, который снимает закрепление, сохранив выбранный аккаунт. Сброс активного аккаунта через management API тоже снимает закрепление, но вместе с самим выбором. Недоступный прокси даёт код 1, неизвестный id аккаунта — 4, значение вне допустимого
+набора — 2. `--json` возвращает:
 
 ```text
 { ok: true, provider, id, priority: number, preset: string | null }
@@ -306,7 +309,7 @@ generic OAuth: { provider, autoSwitchThreshold: number | null, enabled: boolean,
 ### `ocx account remove <provider> <id|alias|main> --yes [--json]`
 
 Это защищённое неинтерактивное удаление требует `--yes`. Перед удалением оно проверяет, что id
-существует; если id отсутствует, команда завершается кодом 1 и DELETE даже не отправляется.
+существует; если id отсутствует, команда завершается кодом 4 и DELETE даже не отправляется.
 Главный логин Codex App удалить нельзя, поэтому `remove openai main --yes` отклоняется. После
 удаления семейство перечитывается заново: удаление pinned-аккаунта Codex очищает pin и возвращает
 автоматический выбор; OAuth повышает в active первый оставшийся аккаунт либо сообщает, что их не
@@ -316,6 +319,7 @@ generic OAuth: { provider, autoSwitchThreshold: number | null, enabled: boolean,
 ```text
 { ok: true, provider, id, removedActive: boolean, promotedActiveId: string | null, catalogRefreshPending?: boolean }
 { error: string } // stderr, exit 1
+{ ok: false, code: "invalid_arguments" | "account_not_found", error: string } // stdout, exit 2 / 4
 ```
 
 `catalogRefreshPending` присутствует только при удалении аккаунтов Codex. Значение `true` означает,
@@ -325,8 +329,8 @@ generic OAuth: { provider, autoSwitchThreshold: number | null, enabled: boolean,
 ### `ocx account add-key <provider> [--label <label>] [--json]`
 
 Добавить и активировать ключ для API-key-провайдера. Ключ читается только из piped/redirected
-stdin, который не является TTY; интерактивный TTY-ввод, пустой ввод, OAuth/Codex-провайдеры и
-сбои API завершаются кодом 1. Ключ никогда не echo'ится, даже если вы случайно включили его в
+stdin, который не является TTY; интерактивный TTY-ввод, пустой ввод и OAuth/Codex-провайдеры
+завершаются кодом 2, сбои API — кодом 1. Ключ никогда не echo'ится, даже если вы случайно включили его в
 label. Предпочитайте secret manager или here-string:
 
 ```bash
@@ -339,7 +343,7 @@ security find-generic-password -w openrouter | ocx account add-key openrouter --
 
 ### `ocx account reset-credits <id|main> [--confirm-account] [--json]`
 
-Просмотр кредитов сброса Codex. Для просмотра достаточно токена администратора. Флаги `--consume --yes` сохранены для совместимости и не разрешают списание.
+Просмотр кредитов сброса Codex. Для просмотра достаточно токена администратора.
 
 ```bash
 ocx account reset-credits main --confirm-account --json
@@ -349,7 +353,7 @@ ocx account reset-credits main --confirm-account --json
 
 ### `ocx account grok-reset-coupons [<account-id>] [--json]`
 
-Просмотр купонов сброса Grok. Для просмотра достаточно токена администратора. Флаги `--consume --yes` сохранены для совместимости и не разрешают списание.
+Просмотр купонов сброса Grok. Для просмотра достаточно токена администратора.
 
 ```bash
 ocx account grok-reset-coupons
@@ -365,8 +369,8 @@ ocx account grok-reset-coupons acc_xai_01 --json
 ```text
 ocx account main doctor [--json]
 ocx account main list [--json]
-ocx account main register <label> [--json]
-ocx account main add <label>
+ocx account main register [label] [--json]
+ocx account main add [label]
 ocx account main reauth --device [--no-wait] [--json]
 ocx account main reauth status --flow <id> [--json]
 ocx account main reauth cancel --flow <id> [--json]

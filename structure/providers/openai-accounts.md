@@ -179,7 +179,8 @@ Pool mode needs stable public names and a store that survives concurrent refresh
   credential identity, never the alias.
 - The credential store is generation-guarded and refresh-locked (`src/codex/account-store.ts`): a
   refresh persists only if the generation it started from still holds, and a lost race raises a
-  generation-conflict error instead of overwriting the newer credential.
+  generation-conflict error instead of overwriting the newer credential. Once upstream has answered, the old refresh token is spent, so a busy config lock or publication fence never ends that refresh. `src/codex/rotated-credential-commit.ts` retries the commit with jittered asynchronous waits until it settles, and every attempt reloads the store under the lock and rechecks the generation. Until then the refresh keeps its grant lock and its in-process entry, so no caller in this process sends the spent token. Callers stop waiting after 55 seconds, or at once when the commit has already waited 25, with the retryable `CodexCredentialRefreshLockTimeoutError`. When a refresh returns the same access token, the record keeps the generation that introduced it in the optional `accessTokenGeneration` field, so `src/codex/plan-from-token.ts` does not treat the old JWT as newer than a WHAM-observed plan. Accounts that joined the refresh are stored in the same write, or by the same refresh before it ends if they joined later, a forced refresh reports its outcome only after the commit, and shutdown waits for the commit inside its existing deadline. The pending credential exists only in this process: if the process exits first, or another process reclaims the grant lock after 60 seconds, the account can need a new login. `tests/codex-integration/codex-account-store-commit-contention.test.ts` covers this.
+  A [home lease](../home-lease.md#taking-over-and-the-writer-epoch) refusal stops the exchange before rotation. After rotation it ends the caller's wait while the refresh keeps the successor and retries only the save.
   The lock is held and released by file identity rather than by path. A lock that exists but is
   not yet readable counts as held until it ages past the stale window, because its owner creates
   the file and writes its metadata as two steps, and a holder deletes the lock only while the
@@ -245,7 +246,7 @@ restored from the Accounts picker or Codex Auth through gated recovery: missing 
 from the canonical preset, disabled canonical rows are re-enabled without replacing saved mode or
 model settings, and noncanonical `openai` rows never receive that recovery path.
 
-Account listing and explicit refresh return stored pool accounts without creating a missing native `CODEX_HOME`; an unchecked main observation leaves credential/reauth state unchanged. When the native home is accessible, `GET /api/codex-auth/accounts?refresh=1` treats missing main credentials, HTTP 401 responses with a known terminal code, unrecognized HTTP 401 responses when the access token is not verifiably live, and allowlisted terminal 403 responses as `needsReauth`; successful refresh clears the runtime mark.
+Account listing and explicit refresh report each slot’s `circuitState` from its cooldown and soft-avoid deadlines. They return stored pool accounts without creating a missing native `CODEX_HOME`; an unchecked main observation leaves credential/reauth state unchanged. When the native home is accessible, `GET /api/codex-auth/accounts?refresh=1` treats missing main credentials, HTTP 401 responses with a known terminal code, unrecognized HTTP 401 responses when the access token is not verifiably live, and allowlisted terminal 403 responses as `needsReauth`; successful refresh clears the runtime mark.
 Generic quota permission failures remain non-terminal; missing-home fallback requires proven absence, so non-directory homes, dangling links, and parent directories that cannot be traversed still fail closed for both default and explicit home paths. Native-profile context resolution validates OpenCodex storage before the native home, so unsafe storage fails closed even when that home is absent; credential operations retain their strict claim requirements.
 
 `src/codex/chatgpt-refresh-failure.ts` classifies token-endpoint failures for both stored-pool
@@ -259,8 +260,9 @@ with a failed status), `auth-api/pool-quota-probe.ts` answers passive quota read
 `refresh_failed` reauthentication result instead of spending the dead grant again. Passive reads
 are GET listings including `?refresh=1`, dashboard quota polls, priming, and recovery probes. An
 explicit `POST /api/codex-auth/accounts/refresh` from any principal, a post-reset readback, and
-source-linked credentials still probe, and any credential write or completed validation clears
-the verdict. The token guardian's pool sweep (`src/oauth/token-guardian.ts`) skips those records
+source-linked credentials still probe, but none of them sends a refused grant again (see
+[Codex pool token lifecycle](codex-pool-token-lifecycle.md)). A completed validation clears
+the verdict. A new credential does too, unless it keeps the access token that upstream rejected. The token guardian's pool sweep (`src/oauth/token-guardian.ts`) skips those records
 with the same source-linked exemption instead of re-posting the grant every backoff window.
 
 A native-main refusal is stored by physical auth path and refresh-grant fingerprint in a bounded
@@ -296,7 +298,7 @@ Same-identity device reauth obtains a new login grant and keeps its pre-publicat
 ## Pool login policy and cancellation
 
 For ChatGPT/Codex pool logins, `codexAuthMethod` applies at proxy startup. With `"device-only"`, `src/codex/auth-api/login-flow.ts` forces a device grant and returns `authMethod: "device-only"`. `src/cli/account-auth.ts` attempts to cancel that flow when the caller supplies `--code` or requests a JSON wait without `--no-wait`. The policy covers only pool login.
-The pool poller requires success for its exact flow id and receives that flow's persisted credential through the OAuth lifecycle callback. Automatic OAuth cleanup retains that exact outcome while the pool login is starting or pending. It rechecks ownership immediately before writing. Pool cancellation remains available through identity and eligibility checks, including after OAuth settles. After publication starts, cancellation is refused while the catalog result settles.
+The pool poller requires success for its exact flow id and receives that flow's credential through the OAuth lifecycle callback. The login runs with `persistToStore: false`, so the separate generic `chatgpt` login in `auth.json` is not replaced and is never used as the pool account's credential. Automatic OAuth cleanup retains that exact outcome while the pool login is starting or pending. It rechecks ownership immediately before writing. Pool cancellation remains available through identity and eligibility checks, including after OAuth settles. After publication starts, cancellation is refused while the catalog result settles.
 
 ## Native-main refresh ownership
 
@@ -418,10 +420,9 @@ Codex-only `accountPoolStrategy: "preserve-long-quota"` uses `src/codex/routing/
 
 Live bindings obey the cache-affinity release policy: `pool.cacheAffinity` is on by default, so threshold crossing alone retains a healthy account. A bound thread that does leave may move only onto an account with genuine quota headroom and strictly lower usage. Manual preference, scoped health and shared-cursor guards remain authoritative. Set the flag false to restore threshold rebinding of bound tasks, except for a conversation carrying live uploaded-file references. Independent `spark`/`reserve` quota scopes resolve reset-first to existing quota selection because shared reset timestamps do not describe those windows. The configured value stays unchanged.
 
-The Codex parser in `src/oauth/pool-kernel.ts` is reexported by the compatibility facade and used by both `/api/pool/settings` and the legacy Codex settings route. The dashboard offers reset-first only for Codex. Codex and Anthropic also support [reset-near-weighted](reset-near-weighted.md) for new assignments.
+The Codex parser in `src/oauth/pool-kernel.ts` is reexported by the compatibility facade and used by `/api/pool/settings`. Codex reports `upstreamFailoverThreshold` as a number from 0 to 20, default 3. Other kinds report null. The dashboard offers reset-first only for Codex. Codex and Anthropic also support [reset-near-weighted](reset-near-weighted.md) for new assignments.
 
-The account-pool strategy control and `ocx account pool get openai strategy` summarize how the
-configured threshold applies to the active strategy. Manual-switch warnings use the routing usage
+The strategy control explains how the threshold applies. `ocx account pool openai` reports both settings. Manual-switch warnings use the routing usage
 score. A known long-window score excludes short usage when its valid reset has elapsed; absent or invalid resets retain it. A reset-less terminal short window is current only when its `shortObservedAt` is not in the
 future and is at most `TERMINAL_SHORT_WINDOW_FRESHNESS_MS` old; general `updatedAt` changes do not
 extend that observation.

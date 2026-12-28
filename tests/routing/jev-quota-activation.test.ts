@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, jest, mock, spyOn, test } from
 import { chmodSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { deactivateJevQuotaActivation, reconcileJevQuotaActivation, startJevQuotaActivation } from "../../src/combos/jev-quota-activation";
+import { jevPacingHistoryActive } from "../../src/combos/jev-quota-pacing-history";
 import { clearDecisionAccountQuotas, decisionQuotaSinkActive, publishDecisionAccountQuota, readLoadedDecisionQuotaPool } from "../../src/lib/decision-quota-sink";
 import { decisionQuotaSnapshotWriteCountForTests, readLoadedDecisionQuotaPool as readSnapshotPool } from "../../src/providers/quota-decision-snapshot";
 import { credentialGeneration, getAccountSet, loadAuthStore, saveAccountCredential, saveCredential } from "../../src/oauth/store";
@@ -176,6 +177,30 @@ describe("opt-in JEV quota activation", () => {
     expect(decisionQuotaSinkActive()).toBe(true);
     delete live.combos!.first;
     reconcileJevQuotaActivation(live); expectWithdrawn();
+  });
+
+  test("toggling JEV pacing preserves confirmed quota evidence and starts or stops history separately", async () => {
+    const seeded = await seedStores();
+    const fallbackOnly = config({ saved: { strategy: "jev", targets, jevSubscriptionFallback: true } });
+    reconcileJevQuotaActivation(fallbackOnly);
+    const now = Date.now();
+    publishDecisionAccountQuota("anthropic", seeded.authId, credentialGeneration(seeded.credential),
+      [{ window: "weekly", percent: 100, observedAt: now, resetAt: now + 3_600_000 }], false);
+    const windows = () => readLoadedDecisionQuotaPool("anthropic")?.find(row => row.id === seeded.authId)?.windows;
+    expect(windows()).toMatchObject([{ window: "weekly", percent: 100 }]);
+    expect(jevPacingHistoryActive()).toBe(false);
+    const writes = decisionQuotaSnapshotWriteCountForTests();
+
+    const withPacing = config({ saved: { strategy: "jev", targets, jevSubscriptionFallback: true, jevQuotaPacing: true } });
+    reconcileJevQuotaActivation(withPacing);
+    expect(jevPacingHistoryActive()).toBe(true);
+    expect(windows()).toMatchObject([{ window: "weekly", percent: 100 }]);
+    expect(decisionQuotaSnapshotWriteCountForTests()).toBe(writes);
+
+    reconcileJevQuotaActivation(fallbackOnly);
+    expect(jevPacingHistoryActive()).toBe(false);
+    expect(windows()).toMatchObject([{ window: "weekly", percent: 100 }]);
+    expect(decisionQuotaSnapshotWriteCountForTests()).toBe(writes);
   });
 
   test("a producer completion while inactive makes no snapshot write", () => {

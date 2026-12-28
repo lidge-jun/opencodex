@@ -1,3 +1,6 @@
+import { noteArrivedRejection } from "../codex/refresh-grant-state";
+import { ProviderCapabilityError } from "../providers/registry";
+import { providerCapabilityRefusal } from "./provider-capability-refusal";
 import { CodexInstallationIdUnavailableError } from "../codex/installation-id";
 import { CodexAccountRouteUnavailableError, codexAccountFetch } from "../codex/account-egress-runtime";
 import { isolateCodexPoolClientMetadata, mergeCodexSelectedHeaders } from "../codex/forward-transport-headers";
@@ -44,7 +47,7 @@ import { ExplicitProxyExemptedError } from "../lib/proxy-env";
 import { sidecarEnter } from "../lib/sidecar-tracker";
 import type { OcxConfig } from "../types";
 import {
-  listOpenAiForwardSidecarCandidates,
+  selectOpenAiForwardSidecar,
   resolveFirstUsableOpenAiSidecar,
   type ExactOpenAiSidecarAccount,
 } from "../providers/openai-sidecar";
@@ -91,6 +94,10 @@ export async function handleSearch(
         const denial = admissionScopeDenial(config, admission, model, route);
         if (denial) return denial;
         logCtx.provider = route.providerName;
+        // The row charges the model admission judged, not the selector: `combo/search` resolves to
+        // one of the combo's targets, and `devin/swe-2` to `swe-2`. The selector stays requested.
+        logCtx.requestedModel = model;
+        logCtx.model = route.modelId;
         logCtx.routeDecision = route.routeDecision;
         return handleDevinAlphaSearch(
           body,
@@ -99,7 +106,8 @@ export async function handleSearch(
           req.signal,
         );
       }
-    } catch {
+    } catch (error) {
+      if (error instanceof ProviderCapabilityError) return providerCapabilityRefusal(error);
       // Preview is advisory: existing relay/fallback still owns unsupported or unroutable models.
     }
   }
@@ -133,6 +141,7 @@ export async function handleSearch(
       if (denial) return denial;
       exactAccount = { accountId: route.codexAccountId, modelId: route.modelId };
       logCtx.provider = `${route.providerName}-${accountNamespace}`;
+      logCtx.routedProvider = route.providerName;
       logCtx.routeDecision = route.routeDecision;
       // The ChatGPT search endpoint only understands the native model slug. The
       // account namespace is proxy routing syntax and must not cross the wire.
@@ -150,7 +159,8 @@ export async function handleSearch(
     return formatErrorResponse(400, "invalid_request_error",
       "Luna Reserve compatibility is only available as a conversation model, not the standalone search relay. Choose another search model.");
   }
-  const candidates = listOpenAiForwardSidecarCandidates(config);
+  const { forwardCandidates: candidates, unsupported } = selectOpenAiForwardSidecar(config);
+  if (unsupported) return providerCapabilityRefusal(unsupported);
   if (candidates.length === 0) {
     return handleAlphaSearchSidecarFallback(body, config, req.signal, logCtx, admission);
   }
@@ -193,6 +203,7 @@ export async function handleSearch(
     logCtx.provider = accountNamespace
       ? `${upstream.providerName}-${accountNamespace}`
       : formatCodexProviderForLog(upstream.providerName, codexLogAccountId(upstream.authContext), config);
+    logCtx.routedProvider = accountNamespace ? upstream.providerName : undefined;
   } catch (err) {
     if (req.signal.aborted) return formatErrorResponse(499, "client_closed_request", "search request canceled by client");
     if (err instanceof CodexInstallationIdUnavailableError) return formatErrorResponse(503, "server_busy", err.message);
@@ -247,6 +258,7 @@ export async function handleSearch(
       // `session_id`, and `x-codex-turn-metadata` to the redirect target.
       redirect: "manual",
     });
+    noteArrivedRejection(upstream.authContext, upstreamResponse.status);
     const observed = await readBoundedResponseBytes(upstreamResponse, {
       maxBytes: SEARCH_RESPONSE_MAX_BYTES,
       signal: linkedSignal.signal,

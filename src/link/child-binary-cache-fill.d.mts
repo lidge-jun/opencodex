@@ -5,7 +5,7 @@ export declare function childReleaseAssetUrl(version: string, file: string): str
 /** "ocx-child-builds": the fill's own directory under OPENCODEX_HOME. */
 export declare const CHILD_FILL_DIR: string;
 export declare function childBinaryCacheDir(opencodexHome: string, version: string): string;
-export declare function compareReleaseVersions(left: string, right: string): -1 | 0 | 1 | null;
+export declare function compareReleaseVersions(left: string, right: string, maxLength?: number): -1 | 0 | 1 | null;
 
 /**
  * Why the startup step's ownership claim stopped a fill before any write: an ocx-child-builds directory

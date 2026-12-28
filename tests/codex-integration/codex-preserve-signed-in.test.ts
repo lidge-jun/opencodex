@@ -41,7 +41,7 @@ function config(strategy: OcxConfig["accountPoolStrategy"] = "quota"): OcxConfig
   };
   for (const id of ["copy", "other"]) saveCodexAccountCredential(id, {
     accessToken: `synthetic-${id}`, refreshToken: `synthetic-refresh-${id}`,
-    expiresAt: Date.now() + 300_000, chatgptAccountId: id === "copy" ? "workspace-a" : "workspace-b",
+    expiresAt: Date.now() + 60 * 60_000, chatgptAccountId: id === "copy" ? "workspace-a" : "workspace-b",
   });
   mainLogin();
   initializeMainAccountPolicyBinding(authPath);
@@ -117,7 +117,7 @@ test("unrelated pin and binding remain intact during explicit application", asyn
 test("same workspace different member and same member different workspace are independent", () => {
   const c = config();
   c.codexAccounts![1]!.email = "another@example.test";
-  saveCodexAccountCredential("other", { accessToken: "synthetic", refreshToken: "synthetic-r", expiresAt: Date.now() + 300_000, chatgptAccountId: "workspace-a" });
+  saveCodexAccountCredential("other", { accessToken: "synthetic", refreshToken: "synthetic-r", expiresAt: Date.now() + 60 * 60_000, chatgptAccountId: "workspace-a" });
   expect([...signedInCodexAccountIds(c)]).toEqual(["__main__", "copy"]);
   mainLogin("member@example.test", "workspace-b"); reconcileMainCodexAccountRuntimeState();
   expect([...signedInCodexAccountIds(c)]).toEqual(["__main__"]);
@@ -127,7 +127,7 @@ test("owned login replacement and pool credential replacement update protected e
   expect((await (await api(c)).json()).affectedAccountIds).toEqual(["__main__", "copy"]);
   mainLogin("other@example.test", "workspace-b"); reconcileMainCodexAccountRuntimeState();
   expect([...signedInCodexAccountIds(c)]).toEqual(["__main__", "other"]);
-  saveCodexAccountCredential("other", { accessToken: "replacement", refreshToken: "replacement-r", expiresAt: Date.now() + 300_000, chatgptAccountId: "workspace-c" });
+  saveCodexAccountCredential("other", { accessToken: "replacement", refreshToken: "replacement-r", expiresAt: Date.now() + 60 * 60_000, chatgptAccountId: "workspace-c" });
   expect([...signedInCodexAccountIds(c)]).toEqual(["__main__"]);
 });
 test("drain selection protects duplicates using memory without reading native credentials", async () => {

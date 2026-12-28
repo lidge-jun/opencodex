@@ -558,6 +558,7 @@ export function resetSharedPoolBackpressureForTests(): void {
 export function clearPoolRecoveryState(): void {
   probeStates.clear();
   sharedLimiter = undefined;
+  clearDestinationBurstStates();
 }
 
 /**
@@ -610,4 +611,174 @@ export function classifyPoolRecoveryDispatch(
   return limiter.tryPermitRetryDispatch(now)
     ? { admitted: true, retryAt: now }
     : { admitted: false, retryAt: limiter.nextRecoveryAt(now) };
+}
+
+/* ------------------------------------------------------------------ */
+/* Per-destination burst allowance for confirmed quota account moves   */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Separate allowance of unanswered quota-failover moves per destination account.
+ * Later moves to the same destination wait for one of those answers instead of
+ * piling on unanswered (which would recreate #4701 if the destination is also failing).
+ */
+export const CODEX_BURST_MOVE_MAX_UNANSWERED = 3;
+
+const CODEX_BURST_MOVE_FAILURE_COOLDOWN_MS = DEFAULT_POOL_BACKPRESSURE_POLICY.windowMs;
+
+export type BurstMoveOutcome = "healthy" | "failed" | "neutral";
+
+export interface BurstMoveLease {
+  readonly destinationAccountId: string;
+  /** Settle once when the destination answers (or before sending on abort/budget refusal). */
+  settle(outcome: BurstMoveOutcome): void;
+}
+
+export type BurstMoveAdmission =
+  | { readonly admitted: true; readonly lease: BurstMoveLease }
+  | { readonly admitted: false; readonly reason: "destination-failed" | "aborted" | "deadline" | "backpressure" };
+
+interface BurstMoveWaiter {
+  resolve: (result: BurstMoveAdmission) => void;
+  cleanup: () => void;
+}
+
+interface DestinationBurstState {
+  inFlight: number;
+  failedUntil: number;
+  waiters: BurstMoveWaiter[];
+}
+
+const destinationBurstStates = new Map<string, DestinationBurstState>();
+
+function pruneDestinationBurstState(destinationAccountId: string, state: DestinationBurstState, now: number): void {
+  if (
+    destinationBurstStates.get(destinationAccountId) === state
+    && state.inFlight === 0
+    && state.waiters.length === 0
+    && state.failedUntil <= now
+  ) {
+    destinationBurstStates.delete(destinationAccountId);
+  }
+}
+
+function createBurstMoveLease(
+  destinationAccountId: string,
+  state: DestinationBurstState,
+  countedInFlight: boolean,
+): BurstMoveLease {
+  let settled = false;
+  return {
+    destinationAccountId,
+    settle(outcome: BurstMoveOutcome): void {
+      if (settled) return;
+      settled = true;
+      const now = Date.now();
+      if (countedInFlight) state.inFlight = Math.max(0, state.inFlight - 1);
+      if (outcome === "failed") {
+        state.failedUntil = now + CODEX_BURST_MOVE_FAILURE_COOLDOWN_MS;
+        const waiting = state.waiters.splice(0, state.waiters.length);
+        for (const waiter of waiting) {
+          waiter.cleanup();
+          waiter.resolve({ admitted: false, reason: "destination-failed" });
+        }
+      } else if (outcome === "healthy") {
+        state.failedUntil = 0;
+        while (state.waiters.length > 0 && state.inFlight < CODEX_BURST_MOVE_MAX_UNANSWERED) {
+          const next = state.waiters.shift()!;
+          next.cleanup();
+          state.inFlight += 1;
+          next.resolve({ admitted: true, lease: createBurstMoveLease(destinationAccountId, state, true) });
+        }
+      } else if (state.failedUntil <= now) {
+        while (state.waiters.length > 0 && state.inFlight < CODEX_BURST_MOVE_MAX_UNANSWERED) {
+          const next = state.waiters.shift()!;
+          next.cleanup();
+          state.inFlight += 1;
+          next.resolve({ admitted: true, lease: createBurstMoveLease(destinationAccountId, state, true) });
+        }
+      }
+      pruneDestinationBurstState(destinationAccountId, state, now);
+    },
+  };
+}
+
+function clearDestinationBurstStates(): void {
+  for (const state of destinationBurstStates.values()) {
+    const waiting = state.waiters.splice(0, state.waiters.length);
+    for (const waiter of waiting) {
+      waiter.cleanup();
+      waiter.resolve({ admitted: false, reason: "aborted" });
+    }
+  }
+  destinationBurstStates.clear();
+}
+
+/**
+ * Admit a confirmed quota-failover account move under the per-destination burst allowance
+ * (at most {@link CODEX_BURST_MOVE_MAX_UNANSWERED} unanswered moves per destination account;
+ * later requests wait for an answer). Never used for model 400s, deferred combo cooldowns,
+ * or transient 5xx storms.
+ */
+export function acquirePoolAccountMoveBurstSlot(
+  destinationAccountId: string,
+  options: {
+    signal?: AbortSignal;
+    deadlineAt?: number;
+    now?: number;
+    limiter?: PoolBackpressureLimiter;
+  } = {},
+): Promise<BurstMoveAdmission> {
+  const now = options.now ?? Date.now();
+  if (options.signal?.aborted) return Promise.resolve({ admitted: false, reason: "aborted" });
+  if (options.deadlineAt !== undefined && now >= options.deadlineAt) {
+    return Promise.resolve({ admitted: false, reason: "deadline" });
+  }
+  let state = destinationBurstStates.get(destinationAccountId);
+  if (!state) {
+    state = { inFlight: 0, failedUntil: 0, waiters: [] };
+    destinationBurstStates.set(destinationAccountId, state);
+  }
+  // If this destination recently failed a burst move, fall back to the shared ratio limiter
+  // rather than opening another 3 unanswered moves against a known-failing destination.
+  if (state.failedUntil > now) {
+    if (!classifyPoolRecoveryDispatch("retry", now, options.limiter).admitted) {
+      return Promise.resolve({ admitted: false, reason: "backpressure" });
+    }
+    return Promise.resolve({ admitted: true, lease: createBurstMoveLease(destinationAccountId, state, false) });
+  }
+  if (state.inFlight < CODEX_BURST_MOVE_MAX_UNANSWERED) {
+    state.inFlight += 1;
+    return Promise.resolve({ admitted: true, lease: createBurstMoveLease(destinationAccountId, state, true) });
+  }
+  return new Promise<BurstMoveAdmission>(resolve => {
+    const onAbort = () => {
+      const idx = state!.waiters.indexOf(waiter);
+      if (idx >= 0) state!.waiters.splice(idx, 1);
+      waiter.cleanup();
+      pruneDestinationBurstState(destinationAccountId, state!, Date.now());
+      resolve({ admitted: false, reason: "aborted" });
+    };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const onDeadline = () => {
+      const idx = state!.waiters.indexOf(waiter);
+      if (idx >= 0) state!.waiters.splice(idx, 1);
+      waiter.cleanup();
+      pruneDestinationBurstState(destinationAccountId, state!, Date.now());
+      resolve({ admitted: false, reason: "deadline" });
+    };
+    const waiter: BurstMoveWaiter = {
+      resolve,
+      cleanup: () => {
+        options.signal?.removeEventListener("abort", onAbort);
+        if (timer !== undefined) { clearTimeout(timer); timer = undefined; }
+      },
+    };
+    state!.waiters.push(waiter);
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+    if (options.deadlineAt !== undefined) {
+      timer = setTimeout(onDeadline, Math.max(0, options.deadlineAt - now));
+      timer.unref?.();
+    }
+  });
 }

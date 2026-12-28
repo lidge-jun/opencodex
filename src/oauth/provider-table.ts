@@ -1,3 +1,4 @@
+import { unavailableProviders } from "../providers/registry";
 /**
  * The OAuth vendor table: which providers can log in, and how.
  *
@@ -11,6 +12,10 @@ import type { OcxConfig, OcxProviderConfig, RefreshPolicy } from "../types";
 import type { LoginOpts } from "./index";
 import { loginKiro, refreshKiroToken } from "./kiro";
 import { loginXai, refreshXaiToken } from "./xai";
+import {
+  acquireGrokLegacyOAuthToken,
+  refreshGrokLegacyOAuthToken,
+} from "../providers/grok-legacy-oauth";
 import { anthropicOAuthDefinition } from "./anthropic-oauth-definitions";
 import { loginKimi, refreshKimiToken } from "./kimi";
 import { loginNous, refreshNousToken } from "./nous";
@@ -36,6 +41,11 @@ export interface OAuthProviderDef {
     credential?: OAuthCredentials,
     /** Store row being refreshed; passed by the generic lock only. */
     accountId?: string,
+    /**
+     * Saves a rotated refresh token before the refresh has finished; passed by the generic lock
+     * only. A provider that needs another request after the rotation awaits this first.
+     */
+    onRotatedRefresh?: (refreshToken: string) => Promise<void>,
   ): Promise<OAuthCredentials>;
   /** provider entry written into config.json on first login. */
   providerConfig: OcxProviderConfig;
@@ -66,31 +76,31 @@ function oauthDefaultModel(id: string): string {
   return model;
 }
 
-export const OAUTH_PROVIDERS: Record<string, OAuthProviderDef> = {
-  "m365-copilot": {
+const definitions: Record<string, () => OAuthProviderDef> = {
+  "m365-copilot": () => ({
     login: loginM365Copilot, refresh: refreshM365CopilotToken,
     providerConfig: oauthConfig("m365-copilot"), defaultModel: oauthDefaultModel("m365-copilot"),
     defaultRefreshPolicy: "lazy-only",
-  },
-  "workbuddy-ai": {
+  }),
+  "workbuddy-ai": () => ({
     login: loginWorkBuddy, refresh: refreshWorkBuddyToken,
     providerConfig: oauthConfig("workbuddy-ai"), defaultModel: oauthDefaultModel("workbuddy-ai"),
     defaultRefreshPolicy: "lazy-only",
-  },
-  "dsh-account": {
+  }),
+  "dsh-account": () => ({
     ...DSH_ACCOUNT_AUTH,
     providerConfig: oauthConfig("dsh-account"),
     defaultModel: oauthDefaultModel("dsh-account"),
-  },
-  "command-code": {
+  }),
+  "command-code": () => ({
     // Add-account/reauth must not reimport the current local CLI credential.
     login: (ctrl, opts) => loginCommandCode(ctrl, { importLocal: opts?.forceLogin ? "off" : "fallback" }),
     refresh: refreshCommandCodeToken,
     providerConfig: oauthConfig("command-code"),
     defaultModel: oauthDefaultModel("command-code"),
     defaultRefreshPolicy: "disabled",
-  },
-  "orcarouter-oauth": {
+  }),
+  "orcarouter-oauth": () => ({
     login: (ctrl, _opts, providerConfig) => loginOrcaRouter(ctrl, {
       baseUrl: process.env.ORCAROUTER_API_BASE_URL
         ?? process.env.ORCAROUTER_BASE_URL
@@ -110,24 +120,35 @@ export const OAUTH_PROVIDERS: Record<string, OAuthProviderDef> = {
     defaultModel: oauthDefaultModel("orcarouter-oauth"),
     // The credential is a durable API key. There is no refresh endpoint.
     defaultRefreshPolicy: "disabled",
-  },
-  xai: {
+  }),
+  xai: () => ({
     // forceLogin skips the local grok-cli import so a SECOND account can be chosen in the browser.
     login: (ctrl, opts) => loginXai(ctrl, { importLocal: opts?.forceLogin ? "off" : "fallback", device: opts?.flow === "device" }),
     deviceLogin: true,
     refresh: refreshXaiToken,
     providerConfig: oauthConfig("xai"),
     defaultModel: oauthDefaultModel("xai"),
-  },
-  anthropic: anthropicOAuthDefinition("anthropic"),
-  anthropic2: anthropicOAuthDefinition("anthropic2"),
-  kimi: {
+  }),
+  "grok-legacy-oauth": () => ({
+    // Standalone legacy xAI Grok OAuth provider (RFC 8628 device flow against auth.x.ai).
+    // Owns its own isolated `grok-legacy-oauth` credential slot; never imports ~/.grok/auth.json
+    // and never shares credentials with `xai`, `grok-acp`, or `cursor`.
+    login: ctrl => acquireGrokLegacyOAuthToken(ctrl),
+    deviceLogin: true,
+    refresh: (rt, signal) => refreshGrokLegacyOAuthToken(rt, { signal }),
+    providerConfig: oauthConfig("grok-legacy-oauth"),
+    defaultModel: oauthDefaultModel("grok-legacy-oauth"),
+    defaultRefreshPolicy: "lazy-only",
+  }),
+  anthropic: () => anthropicOAuthDefinition("anthropic"),
+  anthropic2: () => anthropicOAuthDefinition("anthropic2"),
+  kimi: () => ({
     login: (ctrl) => loginKimi(ctrl),
-    refresh: refreshKimiToken,
+    refresh: (rt, signal) => refreshKimiToken(rt, { signal }),
     providerConfig: oauthConfig("kimi"),
     defaultModel: oauthDefaultModel("kimi"),
-  },
-  "meta-muse": {
+  }),
+  "meta-muse": () => ({
     // Add-account/reauth must not reimport the credential already on disk; it starts the
     // device grant instead, the same mapping command-code uses above.
     login: (ctrl, opts) => loginMetaMuse(ctrl, {}, { importLocal: opts?.forceLogin ? "off" : "fallback" }),
@@ -138,8 +159,8 @@ export const OAUTH_PROVIDERS: Record<string, OAuthProviderDef> = {
     // on it — same posture as anthropic, for the same reason: the vendor restricts use
     // outside its own client, so every exchange stays attributable to a user action.
     defaultRefreshPolicy: "disabled",
-  },
-  nous: {
+  }),
+  nous: () => ({
     // Nous Portal device-grant login (RFC 8628) against portal.nousresearch.com.
     // The access token is the per-request inference JWT (scope inference:invoke).
     // Refresh tokens are single-use and rotated server-side on every refresh:
@@ -154,33 +175,33 @@ export const OAUTH_PROVIDERS: Record<string, OAuthProviderDef> = {
     // revocation. Anchor the lazy-only default explicitly so it cannot be
     // silently overridden to proactive.
     defaultRefreshPolicy: "lazy-only",
-  },
-  kiro: {
+  }),
+  kiro: () => ({
     login: (ctrl, opts) => loginKiro(ctrl, { forceLogin: opts?.forceLogin }),
     refresh: (rt, signal, credential) => refreshKiroToken(rt, signal, credential),
     providerConfig: oauthConfig("kiro"),
     defaultModel: oauthDefaultModel("kiro"),
-  },
-  "google-antigravity": {
+  }),
+  "google-antigravity": () => ({
     login: (ctrl, opts) => loginAntigravity(ctrl, { forceAccountSelect: opts?.forceLogin === true }),
     refresh: refreshAntigravityToken,
     providerConfig: oauthConfig("google-antigravity"),
     defaultModel: oauthDefaultModel("google-antigravity"),
-  },
-  cursor: {
+  }),
+  cursor: () => ({
     login: (ctrl, opts) => loginCursor(ctrl, undefined, { forceLogin: opts?.forceLogin }),
     refresh: refreshCursorToken,
     providerConfig: oauthConfig("cursor"),
     defaultModel: oauthDefaultModel("cursor"),
-  },
-  zed: {
+  }),
+  zed: () => ({
     login: ctrl => loginZed(ctrl),
     refresh: refreshZedToken,
     providerConfig: oauthConfig("zed"),
     defaultModel: oauthDefaultModel("zed"),
     defaultRefreshPolicy: "disabled",
-  },
-  devin: {
+  }),
+  devin: () => ({
     // Import-first: adopts a signed-in Devin CLI credential when one exists and
     // only then falls back to the Auth0 browser flow. forceLogin skips the
     // import so reauth/add-account can reach a different account than the CLI's.
@@ -189,19 +210,28 @@ export const OAUTH_PROVIDERS: Record<string, OAuthProviderDef> = {
     providerConfig: oauthConfig("devin"),
     defaultModel: oauthDefaultModel("devin"),
     defaultRefreshPolicy: "disabled",
-  },
-  "github-copilot": {
-    login: (ctrl) => loginGithubCopilot(ctrl),
-    refresh: (rt, signal) => refreshGithubCopilotToken(rt, signal),
+  }),
+  "github-copilot": () => ({
+    login: (ctrl, _opts, providerConfig) => loginGithubCopilot(ctrl, providerConfig),
+    refresh: (rt, signal, credential, _accountId, onRotatedRefresh) =>
+      refreshGithubCopilotToken(rt, signal, credential, onRotatedRefresh),
     providerConfig: oauthConfig("github-copilot"),
     defaultModel: oauthDefaultModel("github-copilot"),
     // Unofficial Copilot bridge — keep proactive traffic lazy-only (no background guardian spam).
     defaultRefreshPolicy: "lazy-only",
-  },
-  chatgpt: {
+  }),
+  chatgpt: () => ({
     login: (ctrl, opts) => loginChatGPT(ctrl, { forceLogin: opts?.forceLogin, flow: opts?.flow }),
     refresh: (rt, signal) => refreshChatGPTToken(rt, { signal }),
     providerConfig: { adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex", authMode: "forward" as const },
     defaultModel: "gpt-5.6-luna",
-  },
+  }),
 };
+
+// Do not construct seeds for future providers on this engine. Missing seeds
+// for supported definitions still raise the original invariant errors.
+export const OAUTH_PROVIDERS: Record<string, OAuthProviderDef> = Object.fromEntries(
+  Object.entries(definitions)
+    .filter(([id]) => !unavailableProviders.has(id === "chatgpt" ? "openai" : id))
+    .map(([id, create]) => [id, create()]),
+);

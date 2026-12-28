@@ -96,6 +96,7 @@ export function toolLoopPinnedPick(args: {
   lane: string | undefined;
   body: unknown;
   eligible: (target: NormalizedComboTarget) => boolean;
+  exhaustionRecoveryEligible?: (target: NormalizedComboTarget) => boolean;
   /** Quota-only verdict on the destination a target resolves to, after redirects. */
   quotaExhausted?: (target: NormalizedComboTarget, now: number) => boolean;
   now?: number;
@@ -118,6 +119,7 @@ export function toolLoopPinnedPick(args: {
     // This is a continuation of a previously selected target, outside the new-turn order.
     exclude: combo?.quotaOnlyFallback ? combo.targets.map(targetKey).filter(key => key !== previousKey) : undefined,
     eligible: target => targetKey(target) === previousKey && args.eligible(target),
+    exhaustionRecoveryEligible: args.exhaustionRecoveryEligible,
     quotaExhausted: args.quotaExhausted,
     now: args.now,
     preview: true,

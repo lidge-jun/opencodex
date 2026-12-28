@@ -646,7 +646,7 @@ function classifyCodexRestoreFailure(result: CodexNativeRestoreResult): StopShar
   }
   if (catalog.state === "failed") {
     const msg = catalog.message;
-    if (msg.endsWith(": busy.")) return { step: "codex-catalog", reason: "busy", retryable: true };
+    if (msg.endsWith(": busy.")) return { step: "codex-catalog", reason: "busy", retryable: catalog.retryable !== false };
     if (msg.endsWith(": foreign-owner.") || msg.endsWith(": owner-unknown.")) {
       return { step: "codex-catalog", reason: "ownership-refused", retryable: false };
     }
@@ -727,11 +727,22 @@ export async function restoreSharedClientStateAfterStop(
     console.error(`⚠️  Link Child file routing restore failed: ${error instanceof Error ? error.message : "ownership could not be verified"}`);
     return { historyOnly, historyDeferred, other: true, failures };
   }
-  for (let attempt = 0; ; attempt += 1) {
+  let codexRetries = 0;
+  const waitForCodexRetry = async () => {
+    if (codexRetries >= retryDelays.length) return false;
+    await sleep(retryDelays[codexRetries++]!);
+    return true;
+  };
+  let catalogStarted = false;
+  for (;;) {
     try {
-      const result = deps?.restoreCodex
-        ? await deps.restoreCodex({ stopping: true, withWriteGuard: guard.run })
-        : await restoreNativeCodexAsync({ stopping: true, withWriteGuard: guard.run });
+      const result = await (deps?.restoreCodex ?? restoreNativeCodexAsync)({
+        stopping: true, withWriteGuard: guard.run,
+        waitForCatalogRetry: () => {
+          catalogStarted = true;
+          return waitForCodexRetry();
+        },
+      });
       if (guard.boundary() !== "restore") throw new Error("stop_restore_ownership_changed");
       if (result.success) {
         console.log(`↩️  ${result.message}`);
@@ -768,11 +779,9 @@ export async function restoreSharedClientStateAfterStop(
           break;
         }
         const classified = classifyCodexRestoreFailure(result);
-        if (classified.retryable && attempt < retryDelays.length) {
-          await sleep(retryDelays[attempt]!);
-          continue;
-        }
-        else other = true;
+        // Catalog contention is handled in place, while the pre-restore path is still known.
+        if (classified.step === "codex-config" && classified.retryable && await waitForCodexRetry()) continue;
+        other = true;
         failures.push(classified);
         console.error(`⚠️  ${result.message}`);
         break;
@@ -781,10 +790,7 @@ export async function restoreSharedClientStateAfterStop(
       const boundary = guard.boundary();
       if (boundary !== "restore") return { historyOnly: false, historyDeferred: false, other: false, boundary };
       const detail = classifyThrownTeardownError(error, platform);
-      if (detail.retryable && attempt < retryDelays.length) {
-        await sleep(retryDelays[attempt]!);
-        continue;
-      }
+      if (!catalogStarted && detail.retryable && await waitForCodexRetry()) continue;
       other = true;
       failures.push({ step: "codex-restore", ...detail });
       console.error(`⚠️  Native Codex restore failed: ${error instanceof Error ? error.message : String(error)}`);

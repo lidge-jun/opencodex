@@ -1,0 +1,335 @@
+/** Account choice and same-turn failover on the Antigravity ACP adapter. No real agy runs. */
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import parity from "../fixtures/acp-parity/agy-usage-cases.json";
+import { clearKeptSessionsForTests } from "../../src/adapters/agy-acp/adapter";
+import { clearAgyVersionCacheForTests } from "../../src/adapters/agy-acp/binary";
+import { agyPoolStatus, chooseAgyAccount, clearAgyPoolStateForTests, noteAgyQuotaRefusal, noteAgySignedOut, poolProvider, type AgyPoolContext } from "../../src/adapters/agy-acp/pool";
+import type { AgyAcpChild } from "../../src/adapters/agy-acp/process";
+import { selectProfile } from "../../src/adapters/agy-acp/profiles";
+import { runWithFeatureSnapshot } from "../../src/features/kill-switches";
+import { closeFeatureSafetyHome, disableInFile, openFeatureSafetyHome } from "../helpers/feature-safety-home";
+import { clearAgyUsageCacheForTests, readAgyAccountQuota, type AgyUsageDeps } from "../../src/adapters/agy-acp/usage";
+import { createRequestExecutionBudget } from "../../src/lib/request-execution-budget";
+import type { AccountPoolStrategy } from "../../src/providers/account-pool/selector";
+import type { OcxParsedRequest, OcxProviderConfig } from "../../src/types";
+import { FakeChild, parsed, run, script } from "../fixtures/agy-acp/harness";
+
+const BANNER = "\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits.\n";
+let dir = "", profiles = "", config = "";
+let usageCalls: string[][] = [];
+/** `agy usage` answer per account label. */
+let usage: Record<string, { code: number; stdout: string; stderr: string }> = {};
+
+const reading = (gemini: number, thirdParty = 1) => ({ code: 0, stderr: "", stdout: JSON.stringify({
+  ...(parity.cases[0]!.stdout as Record<string, unknown>),
+  command: { name: "usage", data: { groups: [
+    { name: "Gemini Models", buckets: [{ id: "gemini-5h", window: "5h", remaining_fraction: gemini, reset_time: "2099-01-01T00:00:00Z" }] },
+    { name: "Claude and GPT models", buckets: [{ id: "3p-5h", window: "5h", remaining_fraction: thirdParty, reset_time: "2099-01-01T00:00:00Z" }] },
+  ] } },
+}) });
+
+function account(name: string): void {
+  mkdirSync(join(profiles, name, "antigravity-cli"), { recursive: true });
+  for (const path of [profiles, join(profiles, name)]) chmodSync(path, 0o700);
+  writeFileSync(join(profiles, name, "antigravity-cli", "antigravity-oauth-token"), "fixture", { mode: 0o600 });
+}
+const labelOf = (args: readonly string[]): string => {
+  const at = args.findIndex(arg => arg === "--gemini-dir" || arg === "--gemini_dir");
+  return at < 0 ? "default" : args[at + 1]!.split("/").at(-1)!;
+};
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "ocx-agy-pool-"));
+  profiles = join(dir, "profiles"); config = join(dir, "home");
+  usageCalls = []; usage = {};
+  account("one"); account("two");
+  for (const clear of [clearAgyPoolStateForTests, clearAgyUsageCacheForTests, clearAgyVersionCacheForTests, clearKeptSessionsForTests]) clear();
+});
+afterEach(() => {
+  for (const clear of [clearAgyPoolStateForTests, clearAgyUsageCacheForTests, clearAgyVersionCacheForTests, clearKeptSessionsForTests]) clear();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const usageDeps = (): AgyUsageDeps => ({
+  binary: process.execPath, profiles,
+  run: async (_binary, args) => {
+    if (args[0] === "--version") return { code: 0, stdout: "1.6.4", stderr: "" };
+    if (args[0] === "help") return { code: 0, stdout: "", stderr: "  usage  Show account quota usage" };
+    usageCalls.push(args);
+    return usage[labelOf(args)] ?? { code: 2, stdout: "", stderr: "offline" };
+  },
+});
+const context = (provider: Partial<OcxProviderConfig> = {}): AgyPoolContext =>
+  ({ provider: { quotaPolling: false, ...provider } as AgyPoolContext["provider"], configDir: config, profiles, usage: usageDeps() });
+const readAll = async () => {
+  for (const name of ["default", "one", "two"]) {
+    await readAgyAccountQuota({ providerName: "antigravity-acp", account: name, provider: {}, configDir: config, deps: usageDeps() }, true);
+  }
+};
+const choose = (strategy: AccountPoolStrategy | undefined, model = "gemini-4-argon", extra: { tried?: string[]; conversation?: string; now?: number } = {}) => {
+  const decision = chooseAgyAccount(context({ accountPoolStrategy: strategy }), { model, tried: extra.tried, now: extra.now, conversation: () => extra.conversation });
+  return decision.ok ? decision.id : decision.reason;
+};
+
+describe.skipIf(process.platform === "win32")("account choice", () => {
+  test("sticky starts on the selected account and starts over when an account is selected again", () => {
+    expect(choose(undefined)).toBe("default");
+    selectProfile("one", config, profiles);
+    expect(choose(undefined)).toBe("one");
+    noteAgyQuotaRefusal(context(), "one", "gemini-4-argon");
+    expect(choose(undefined)).toBe("two");
+    expect(agyPoolStatus(context())).toMatchObject({ strategy: "sticky-cache", current: ["two", "one"], cooldowns: { one: expect.any(Number) } });
+    // The cooldown is over, but the conversation cache now lives on the new account.
+    expect(choose(undefined, "gemini-4-argon", { now: Date.now() + 10 * 60_000 })).toBe("two");
+    selectProfile("one", config, profiles);
+    expect(choose(undefined, "gemini-4-argon", { now: Date.now() + 10 * 60_000 })).toBe("one");
+  });
+
+  test("Gemini and third-party models have separate quotas", async () => {
+    usage = { default: reading(0), one: reading(1, 0), two: reading(1) };
+    await readAll();
+    expect(choose(undefined, "gemini-4-argon")).toBe("one");
+    expect(choose(undefined, "claude-opus-5-5")).toBe("default");
+    expect(choose("least-used", "claude-opus-5-5")).toBe("default");
+    noteAgyQuotaRefusal(context(), "default", "claude-opus-5-5");
+    expect(choose(undefined, "claude-opus-5-5")).toBe("two");
+  });
+
+  test("least-used takes the most quota left, round-robin rotates, pinned stays", async () => {
+    usage = { default: reading(0.2), one: reading(0.3), two: reading(0.9) };
+    await readAll();
+    expect(choose("least-used")).toBe("two");
+    expect([choose("round-robin"), choose("round-robin"), choose("round-robin"), choose("round-robin")]).toEqual(["default", "one", "two", "default"]);
+    expect(choose("round-robin", undefined, { conversation: "two" })).toBe("two");
+    selectProfile("one", config, profiles);
+    noteAgyQuotaRefusal(context(), "one", "gemini-4-argon");
+    expect(choose("pinned")).toBe("one");
+  });
+
+  test("a signed-out account is skipped, and none left asks for a sign-in", async () => {
+    const signedOut = { code: 1, stdout: "", stderr: "Error: Please sign in to view account usage." };
+    usage = { default: signedOut, one: reading(1), two: reading(1) };
+    await readAll();
+    expect(choose(undefined)).toBe("one");
+    usage = { default: signedOut, one: signedOut, two: signedOut };
+    await readAll();
+    clearAgyPoolStateForTests();
+    expect(choose(undefined)).toBe("needs_login");
+  });
+
+  test("selecting an account ends its cooldown, and a newer reading with quota left only shortens it", async () => {
+    const WEEK = 6 * 24 * 60 * 60_000, start = Date.now();
+    choose(undefined);
+    noteAgyQuotaRefusal(context(), "default", "gemini-4-argon", start + WEEK, start);
+    usage = { default: reading(0), one: reading(1), two: reading(1) };
+    await Bun.sleep(5);
+    await readAll();
+    expect(agyPoolStatus(context()).cooldowns.default).toBe(start + WEEK);
+    usage.default = reading(1);
+    await readAll();
+    // The CLI just refused this model, so the account still waits the default five minutes.
+    expect(agyPoolStatus(context()).cooldowns.default).toBe(start + 5 * 60_000);
+    expect(choose(undefined)).toBe("one");
+    noteAgyQuotaRefusal(context(), "default", "gemini-4-argon", Date.now() + WEEK);
+    selectProfile("default", config, profiles);
+    expect(choose(undefined)).toBe("default");
+    expect(agyPoolStatus(context()).cooldowns).toEqual({});
+  });
+
+  test("a shortened cooldown stays short when the reading that shortened it is old", async () => {
+    const start = Date.now();
+    const noReset = (left: number) => ({ code: 0, stderr: "", stdout: reading(left).stdout.replaceAll(',"reset_time":"2099-01-01T00:00:00Z"', "") });
+    choose(undefined);
+    for (const name of ["default", "one", "two"]) noteAgyQuotaRefusal(context(), name, "gemini-4-argon", start + 6 * 24 * 60 * 60_000, start);
+    await Bun.sleep(5);
+    usage = { default: noReset(1), one: noReset(1), two: noReset(1) };
+    await readAll();
+    expect(agyPoolStatus(context(), start + 2 * 60_000).cooldowns.default).toBe(start + 5 * 60_000);
+    expect(choose(undefined, "gemini-4-argon", { now: start + 6 * 60_000 })).toBe("default");
+  });
+
+  test("an account a turn found signed out is skipped until a newer reading, a new selection or five minutes", async () => {
+    const start = Date.now();
+    choose(undefined);
+    noteAgySignedOut(context(), "default", "gemini-4-argon", start);
+    expect(choose(undefined, "gemini-4-argon", { now: start + 1 })).toBe("one");
+    expect(choose("round-robin", "gemini-4-argon", { now: start + 1 })).toBe("one");
+    expect(choose("least-used", "gemini-4-argon", { now: start + 1 })).toBe("one");
+    expect(choose("least-used", "gemini-4-argon", { now: start + 5 * 60_000 })).toBe("default");
+    noteAgySignedOut(context(), "default", "gemini-4-argon");
+    await Bun.sleep(5);
+    usage = { default: reading(1), one: reading(0.5), two: reading(0.5) };
+    await readAll();
+    expect(choose("least-used")).toBe("default");
+    noteAgySignedOut(context(), "default", "gemini-4-argon");
+    selectProfile("default", config, profiles);
+    expect(choose(undefined)).toBe("default");
+  });
+
+  test("a missing reading is fetched in the background only while polling is on", async () => {
+    usage = { default: reading(1), one: reading(1), two: reading(1) };
+    choose(undefined);
+    await Bun.sleep(20);
+    expect(usageCalls).toHaveLength(0);
+    expect(chooseAgyAccount(context({ quotaPolling: true }), { model: "gemini-4-argon" })).toEqual({ ok: true, id: "default" });
+    const deadline = Date.now() + 5_000;
+    while (usageCalls.length < 3 && Date.now() < deadline) await Bun.sleep(10);
+    expect(usageCalls.map(labelOf).sort()).toEqual(["default", "one", "two"]);
+  });
+});
+
+/** Run one turn against accounts that either answer or report exhausted quota. */
+async function turn(answers: Record<string, "ok" | "banner" | "rpc" | "late" | "login">, options: {
+  provider?: Partial<OcxProviderConfig>; parsed?: OcxParsedRequest; sendAccounting?: unknown; resume?: boolean;
+} = {}) {
+  const launched: string[] = [];
+  const harness = await run(script(), {
+    provider: { quotaPolling: false, ...options.provider }, parsed: options.parsed, sendAccounting: options.sendAccounting as never,
+    deps: {
+      pool: { configDir: config, profiles, usage: usageDeps() },
+      probeVersion: async () => ({ ok: true, version: "1.6.4" }),
+      spawn: (_binary, args) => {
+        const label = labelOf(args);
+        launched.push(label);
+        const child = new FakeChild();
+        const answer = answers[label] ?? "ok";
+        script((frame, api) => {
+          if (answer === "login" && frame.method === "session/new") {
+            api.error(frame.id, -32000, "Authentication required");
+            return true;
+          }
+          if (frame.method !== "session/prompt" || answer === "ok" || answer === "login") return;
+          if (answer === "late") api.notify({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "partial answer " } });
+          if (answer === "banner") {
+            api.notify({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: BANNER } });
+            api.reply(frame.id, { stopReason: "end_turn" });
+          } else api.error(frame.id, -32603, "RESOURCE_EXHAUSTED: You have exhausted your capacity on this model.");
+          return true;
+        }, { resume: options.resume })(child, []);
+        return child as unknown as AgyAcpChild;
+      },
+    },
+  });
+  return { events: harness.events, launched };
+}
+const terminalOf = (events: Awaited<ReturnType<typeof turn>>["events"]) => events.filter(event => event.type === "done" || event.type === "error");
+
+describe.skipIf(process.platform === "win32")("same-turn failover", () => {
+  test.each(["banner", "rpc"] as const)("a quota refusal (%s) moves the turn to the next account unseen", async kind => {
+    const result = await turn({ default: kind });
+    expect(result.launched).toEqual(["default", "one"]);
+    expect(result.events.some(event => event.type === "error")).toBe(false);
+    expect(terminalOf(result.events)).toEqual([{ type: "done" }]);
+    // The next turn goes straight to the account that served.
+    expect((await turn({ default: kind })).launched).toEqual(["one"]);
+  });
+
+  test("every account is tried once and the client gets one 429", async () => {
+    const result = await turn({ default: "banner", one: "rpc", two: "banner" });
+    expect(result.launched).toEqual(["default", "one", "two"]);
+    expect(terminalOf(result.events)).toEqual([expect.objectContaining({ type: "error", status: 429, code: "agy_acp_quota_exhausted" })]);
+    const next = await turn({});
+    expect(next.launched).toEqual([]);
+    expect(terminalOf(next.events)).toEqual([expect.objectContaining({ status: 429, message: expect.stringContaining("Every signed-in Antigravity account is out of quota") })]);
+  });
+
+  test("a signed-out account passes the turn on, unseen and without counting as a send", async () => {
+    const sends: unknown[] = [];
+    const result = await turn({ default: "login" }, { sendAccounting: { onPhysicalSend: (send: unknown) => { sends.push(send); } } });
+    expect(result.launched).toEqual(["default", "one"]);
+    expect(terminalOf(result.events)).toEqual([{ type: "done" }]);
+    expect(sends).toEqual([{ ordinal: 1 }]);
+    const provider = { accountPoolStrategy: "round-robin" as const };
+    expect((await turn({ default: "login" }, { provider })).launched).toEqual(["one"]);
+    expect((await turn({ default: "login" }, { provider })).launched).toEqual(["two"]);
+    expect((await turn({ default: "login" }, { provider })).launched).toEqual(["one"]);
+  });
+
+  test("an exhausted account keeps its 429 when only signed-out accounts are left, and serves again after the wait", async () => {
+    selectProfile("one", config, profiles);
+    const result = await turn({ one: "banner", two: "login", default: "login" });
+    expect(result.launched).toEqual(["one", "two", "default"]);
+    expect(terminalOf(result.events)).toEqual([expect.objectContaining({ status: 429, code: "agy_acp_quota_exhausted" })]);
+    expect(agyPoolStatus(context()).current).toEqual(["one"]);
+    expect(choose(undefined, "gemini-4-argon", { now: Date.now() + 5 * 60_000 - 1_000 })).toBe("exhausted");
+    expect(choose(undefined, "gemini-4-argon", { now: Date.now() + 5 * 60_000 + 1_000 })).toBe("one");
+  });
+
+  test("when every account is signed out the client is asked to sign in", async () => {
+    const result = await turn({ default: "login", one: "login", two: "login" });
+    expect(result.launched).toEqual(["default", "one", "two"]);
+    expect(terminalOf(result.events)).toEqual([expect.objectContaining({ status: 401, code: "agy_login_required" })]);
+  });
+
+  test("a refusal after visible output is not retried, but the account cools down", async () => {
+    const result = await turn({ default: "late" });
+    expect(result.launched).toEqual(["default"]);
+    expect(terminalOf(result.events)).toEqual([expect.objectContaining({ status: 429 })]);
+    expect((await turn({})).launched).toEqual(["one"]);
+  });
+
+  test("pinned and a single account never move", async () => {
+    expect((await turn({ default: "banner" }, { provider: { accountPoolStrategy: "pinned" } })).launched).toEqual(["default"]);
+    rmSync(profiles, { recursive: true, force: true });
+    clearAgyPoolStateForTests();
+    expect((await turn({ default: "banner" })).launched).toEqual(["default"]);
+    // The CLI is asked again: with one account there is nothing to protect it from.
+    expect((await turn({})).launched).toEqual(["default"]);
+    expect(agyPoolStatus(context()).cooldowns).toEqual({});
+  });
+
+  test("each move spends the send budget and is reported as a rate-limit recovery", async () => {
+    const sends: unknown[] = [];
+    const budget = createRequestExecutionBudget();
+    await turn({ default: "banner" }, { sendAccounting: { sendBudget: budget, onPhysicalSend: (send: unknown) => { sends.push(send); } } as never });
+    expect(sends).toEqual([{ ordinal: 1 }, { ordinal: 2, recovery: "rate-limit-429" }]);
+    expect(budget.used).toBe(2);
+  });
+
+  test("a spent send budget ends with the account's own refusal", async () => {
+    const budget = createRequestExecutionBudget({ maxTotalModelSends: 1, baseSendAllowance: 1, finalRecoveryAllowance: 0, maxAlternateTargetSends: 0, maxTargetTransitions: 0 } as never);
+    const result = await turn({ default: "banner" }, { sendAccounting: { sendBudget: budget } as never });
+    expect(terminalOf(result.events)).toEqual([expect.objectContaining({ status: 429, code: "agy_acp_quota_exhausted" })]);
+  });
+
+  test("round-robin keeps a follow-up on the account that holds its session", async () => {
+    const provider = { accountPoolStrategy: "round-robin" as const };
+    expect((await turn({}, { provider, resume: true })).launched).toEqual(["default"]);
+    const followUp = parsed();
+    followUp.context.messages = [{ role: "user", content: "hi there" }, { role: "assistant", content: [{ type: "text", text: "hello" }] }, { role: "user", content: "and then?" }] as never;
+    expect((await turn({}, { provider, parsed: followUp, resume: true })).launched).toEqual([]); // the live process answers
+    expect((await turn({}, { provider, resume: true })).launched).toEqual(["one"]);
+  });
+});
+
+describe.skipIf(process.platform === "win32")("the acp-pool kill switch", () => {
+  beforeEach(() => { openFeatureSafetyHome(); });
+  afterEach(() => { closeFeatureSafetyHome(); });
+
+  test.each([undefined, "least-used", "round-robin"] as const)("%s: a turn stays on the selected account and ends with its refusal", async accountPoolStrategy => {
+    selectProfile("one", config, profiles);
+    disableInFile("acp-pool");
+    const result = await turn({ one: "banner" }, { provider: { accountPoolStrategy } });
+    expect(result.launched).toEqual(["one"]);
+    expect(terminalOf(result.events)).toEqual([expect.objectContaining({ status: 429, code: "agy_acp_quota_exhausted" })]);
+    // The next turn asks the same account again, whatever the last one learned.
+    expect((await turn({}, { provider: { accountPoolStrategy } })).launched).toEqual(["one"]);
+  });
+
+  test("a turn that started with the pool may still switch, and the next one may not", async () => {
+    await runWithFeatureSnapshot(async () => {
+      disableInFile("acp-pool");
+      expect((await turn({ default: "banner" })).launched).toEqual(["default", "one"]);
+    });
+    expect((await turn({ default: "banner" })).launched).toEqual(["default"]);
+  });
+
+  test("the account list shows the pinned account", () => {
+    expect(agyPoolStatus({ ...context(), provider: poolProvider(context().provider) }).strategy).toBe("sticky-cache");
+    disableInFile("acp-pool");
+    expect(agyPoolStatus({ ...context(), provider: poolProvider(context().provider) })).toMatchObject({ strategy: "pinned", current: ["default"] });
+  });
+});

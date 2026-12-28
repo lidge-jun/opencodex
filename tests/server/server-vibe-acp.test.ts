@@ -7,6 +7,7 @@
  * conversation still works afterwards. The agent is a fake (tests/fixtures/vibe-acp).
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { clearComboSelectionState, clearComboTargetCooldowns } from "../../src/combos";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -33,7 +34,8 @@ let apiRequests: string[] = [];
 let api: ReturnType<typeof Bun.serve> | undefined;
 
 beforeEach(() => {
-  for (const key of ["OPENCODEX_HOME", "OPENCODEX_VIBE_ACP_BIN", "MISTRAL_API_KEY"]) saved[key] = process.env[key];
+  for (const key of ["OPENCODEX_HOME", "OPENCODEX_VIBE_ACP_BIN", "MISTRAL_API_KEY", "OCX_VIBE_ACP_DELEGATION"]) saved[key] = process.env[key];
+  delete process.env.OCX_VIBE_ACP_DELEGATION;
   isolatedCodexHome = installIsolatedCodexHome("ocx-vibe-acp-codex-");
   testDir = mkdtempSync(join(tmpdir(), "ocx-vibe-acp-server-"));
   process.env.OPENCODEX_HOME = join(testDir, "home");
@@ -144,10 +146,44 @@ describe.skipIf(process.platform === "win32")("mistral-vibe-acp beside the Mistr
     }
   }, 60_000);
 
-  test("a subagent turn is refused by the pipeline preflight before Vibe starts or the API is asked", async () => {
+  test.each([true, false])("an exhausted Vibe combo cannot fall through to a paid API (stream=%s)", async stream => {
+    clearComboSelectionState();
+    clearComboTargetCooldowns();
+    const base = config();
+    base.combos = { pair: { strategy: "failover", targets: [
+      { provider: "mistral-vibe-acp", model: "vibe" }, { provider: "mistral-api", model: "mistral-small" },
+    ] } };
+    saveConfig(base);
+    writeFileSync(scenarioFile, "allowance");
+    const server = startServer(0);
+    try {
+      const response = await fetch(new URL("/v1/responses", server.url), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ...JSON.parse(turn("combo/pair")), stream }),
+      });
+      const text = await response.text();
+      expect(records()).toHaveLength(1);
+      expect(apiRequests).toEqual([]);
+      expect(text).toContain("vibe_acp_allowance_exhausted");
+    } finally {
+      await server.stop(true);
+    }
+  }, 30_000);
+
+  test("a subagent turn passes by default (D7) and is refused by preflight when OCX_VIBE_ACP_DELEGATION=0", async () => {
     saveConfig(config());
     const server = startServer(0);
     try {
+      const openResponse = await fetch(new URL("/v1/responses", server.url), {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-codex-turn-metadata": JSON.stringify({ subagent_kind: "thread_spawn" }) },
+        body: turn("mistral-vibe-acp/vibe"),
+      });
+      expect(openResponse.status).toBe(200);
+      expect(await openResponse.text()).toContain("vibe says hello");
+      const openCount = records().length;
+
+      process.env.OCX_VIBE_ACP_DELEGATION = "0";
       const response = await fetch(new URL("/v1/responses", server.url), {
         method: "POST",
         headers: { "content-type": "application/json", "x-codex-turn-metadata": JSON.stringify({ subagent_kind: "thread_spawn" }) },
@@ -155,7 +191,7 @@ describe.skipIf(process.platform === "win32")("mistral-vibe-acp beside the Mistr
       });
       expect(response.status).toBe(403);
       expect(await response.json()).toMatchObject({ error: { type: "permission_error", code: "vibe_acp_interactive_only" } });
-      expect(records()).toEqual([]);
+      expect(records().length).toBe(openCount);
       expect(apiRequests).toEqual([]);
     } finally {
       await server.stop(true);
@@ -198,6 +234,7 @@ describe("mistral-vibe-acp inside a routing profile", () => {
       body: JSON.stringify({ model: "policy/mistral", input: "hello", stream: false }),
     });
     const logCtx = { requestedModel: "policy/mistral", routeDecision: trace, attempts: [] } as unknown as RequestLogContext;
+    process.env.OCX_VIBE_ACP_DELEGATION = "0";
     const response = await handleResponsesWithPolicyFallback(request, config(), logCtx, {}, {
       runCore: async (req, _config, context, options) => {
         const body = await req.json() as { model: string };
@@ -206,7 +243,7 @@ describe("mistral-vibe-acp inside a routing profile", () => {
         seen.push(body.model);
         if (seen.length > 1) return Response.json({ status: "completed" });
         return vibeAcpPreflightResponse({
-          adapterName: "vibe-acp", requestHeaders: req.headers, forwardHeaders: new Headers(), body,
+          adapterName: "vibe-acp", provider: undefined, requestHeaders: req.headers, forwardHeaders: new Headers(), body,
           comboAttempt: false, internalDecisionCall: false, subagentFallback: false, policyRoute: true, logCtx: context,
         })!;
       },

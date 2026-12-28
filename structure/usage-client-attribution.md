@@ -22,6 +22,13 @@ Hermes exports set `extra_headers.originator` to `hermes` in the managed provide
 The classifier also accepts the native versioned `HermesAgent/` user agent. The dashboard shows
 the bounded `hermes` value as **Hermes Agent** in Usage and Logs.
 
+Orca [initializes the Codex app server](https://github.com/stablyai/orca/blob/3321bbd02283b7a0c4f4bc6a950cce7b7edb9329/src/main/codex/app-server/codex-app-server-handshake.ts#L10)
+with the name `orca_desktop`. That exact originator or a versioned `orca_desktop/` user agent
+identifies `orca` in Logs, Usage and the app filter. Conflicting recognized signatures stay
+`unknown`. Orca has its own app counter, separate from the three native Codex clients.
+Historical `clientName` hints alone cannot establish the original pair of headers and never
+reclassify an old row.
+
 T3 Code, and GOAT releases before `goat2`, launch Codex with `CODEX_INTERNAL_ORIGINATOR_OVERRIDE` set
 to `T3 Code`, so their requests carry originator `T3 Code` and a `T3 Code/<version>` user agent.
 Either one is `t3code`. Codex appends the
@@ -149,7 +156,15 @@ At an unchanged size a moved revision is always a rebuild, because the file cann
 trailing digest is only the append contract for a file that grew, and a rewrite earlier than that
 window accompanied by growth remains the base aggregate's documented limit. An empty selection still
 performs this validation, so a query with no candidates cannot skip it, and a retained projection
-that reports "unchanged" validates the ledger the same way before returning.
+that reports "unchanged" validates the ledger the same way before returning. On macOS/APFS, where
+volume `st_dev` can change across reboots while `path`, `st_ino`, and `birthtimeMs` persist
+(#7041), persisted projection checks (`refreshOnce`, `readUsageFilterCandidatesPassive`, and
+`inspectUsageFilterIndexHealth` via `persistedUsageLogIdentityMatches` and
+`reconcilePersistedUsageLogRevision`) tolerate a drifted `source_dev` on `darwin` only after
+verifying the persisted 64 KiB `boundary_digest` (`usageLedgerBoundaryMatchesSync`); active
+refreshes update `source_dev` to the live device number so same-boot scanner and cache checks keep
+strict `dev + ino` equality, while Linux and Windows keep strict persisted `dev` matching
+(`tests/usage/usage-filter-index-home-maintenance.test.ts`).
 
 Growth is measured against the physical file size the snapshot recorded, not the processed byte
 boundary. A torn final row leaves the file larger than the boundary without being new content, so a
@@ -278,6 +293,47 @@ filtered HEAD reads, whose empty body cannot confirm the scope. Requests without
 newly scoped by that rule. `src/server/hub-usage.ts` binds a client-filtered data-plane read to its authenticated
 key and emits a safe scope echo; `src/remote/hub-usage.ts` projects it without key IDs, and
 `src/client/hub-client.ts` rejects a missing or mismatched echo.
+
+## Classifier stage attribution
+
+The Messages ingress copies `classifierDecision.stage` into the optional `classifierStage` request-log field before dispatch. The only persisted stage labels are `stage1` and `stage2`; an absent or invalid label is unattributed, not evidence of ordinary traffic. This carries the existing detector decision without recording classifier content or inferring a stage from a model. The same attribution survives request-log normalization and ledger hydration.
+
+The Usage stage selector is available on local and direct Hub management connections, not on the Hub relay or Remote Link. The dashboard omits the selector and query parameter on relay connections. Connected CLI usage stays key-scoped and does not accept a stage selector.
+
+`src/server/management/logs-usage-routes.ts` keeps the legacy passive Usage response compatible by omitting the five new duration, breakdown and non-read input totals at serialization. Direct management and source-filtered reads bound to the admitted Link key retain those fields. The projection leaves shared cached totals intact (`tests/server/link-management-relay.test.ts`).
+
+The shared stage selector accepts `all`, `stage1` and `stage2`: omitted means all traffic, while explicit `all` means both marked stages only. Invalid or repeated API selectors return 400. Successful `/api/logs` and `/api/request-history` list responses echo an explicitly supplied selector as top-level `classifierStage`, and omit it when no selector was supplied; CLI consumers can verify that the server applied the requested filter. Stage filtering composes with existing filters without widening authorization.
+
+The usage accumulator applies the stage predicate to every candidate across all pages before attempt projection, including the streaming fallback. The existing usage filter index remains a superset and needs no stage-column migration. Retained aggregate and in-flight cache identities include the stage selector, so different stage scopes cannot share totals.
+
+## Saved totals
+
+The unfiltered totals survive a restart. `src/usage/saved-totals.ts` writes them to
+`usage-totals-cache.json` in the OpenCodex home after a cold rebuild and again after 4 MiB of new rows, in
+the background, with yields, as a private temporary file and a rename. The first unfiltered read of a process
+restores them and folds only newer rows; `usage.jsonl` stays the only authority. The file is ignored
+unless its checksum holds and the same code wrote it: format, summary shape, package and Bun version, and
+the source files in `src/usage/` when they are on disk. Then the rules for totals in memory apply: ledger
+identity, size, times and the 64 KiB digest, time zone, and prices. A change to normalization or folding outside
+`src/usage/` that ships without a new version has to raise `USAGE_SUMMARY_SHAPE_VERSION`. Totals are not
+saved by a passive read, while the last row is unfinished, when a number is not finite (a row without a valid time),
+or while a provider pricing callback is registered. A failed write changes nothing: the next process scans.
+
+A full scan with up to 1,024 configured API keys also saves their counts in configuration order,
+with a digest of the ID list and read limit instead of the IDs. An unchanged restore can seed the
+60-second Keys cache. Each hit requires the same ledger revision, matching configuration and a clock
+between the scan time and the first seven-day expiration, inclusive. Otherwise Keys uses its usual
+projection or scan. Append saves omit the counts.
+
+On the first active read, a background sweep checks up to 4,096 home entries for abandoned totals
+files. Each temporary name includes the writer's PID space and a random suffix so a reused PID cannot
+reuse a name. Only a single-link regular file in the same PID space with a confirmed dead writer is
+removed. Older names without a scope stay put.
+
+Prices are compared by content (`src/usage/price-answers.ts`). The accumulator records what each price lookup
+answered, and the totals are kept while the operator's price configuration and every recorded answer are
+unchanged. So a catalog refresh rescans the ledger only when it changes a price that recorded rows use.
+`tests/usage/usage-saved-totals.test.ts` covers both.
 
 ## Credential recovery attempts
 

@@ -24,7 +24,7 @@ tabanlı konumu olmak üzere `i * N + j` önceliklerinde seçici satırlarına
 genişler; yönlendirilmiş bir seçenek `i * N` kullanır; ve tam bir seçici
 nitelikli seçenek seçicisi için `i * N + j` kullanır. Seçilmeyen yönlendirilmiş
 satırlar bu seçici gruplarının dışına taşınır. Codex yine de yalnızca seçicide
-görünen ilk beş satırı tanıtır.
+görünen ilk 16 satırı tanıtır.
 
 İlgili seçicisiz öncelikler şunlardır:
 
@@ -32,14 +32,14 @@ Aşağıdaki öncelik tabloları ve örnek, seçicinin tamamını sıralama modu
 
 | Katalog girdisi | Öncelik | Kaynak |
 | --- | ---: | --- |
-| `subagentModels[i]` | `i` (`0` - `4`) | `src/codex/catalog/sync.ts` içindeki öne çıkan sıra haritası |
-| Diğer yönlendirilen modeller | `5` | `src/codex/catalog/sync.ts` içindeki yönlendirilen girdi oluşturma |
+| `subagentModels[i]` | `i` (`0` - `15`) | `src/codex/catalog/sync.ts` içindeki öne çıkan sıra haritası |
+| Diğer yönlendirilen modeller | `5` (`16`: `subagentModels.length > 5`) | `src/codex/catalog/sync.ts` içindeki yönlendirilen girdi oluşturma |
 | Varsayılan olarak yerel GPT slug'ları | `sourcePriority` | `src/codex/catalog/sync.ts` içindeki yerel girdi oluşturma |
 | Öne çıkan bir liste varken seçilmeyen yerel modeller | En az `featured.length + 100` | `src/codex/catalog/sync.ts` içindeki yerel katalog birleştirme |
 
-Yönetim API'si `src/server/management/agent-settings-routes.ts` içinde `slice(0,
-5)` ile `subagentModels`'ı beş girdiyle sınırlar. Bu, yalnızca ilk beş model
-geçersiz kılmasını tanıtan Codex `spawn_agent` yüzeyiyle eşleşir. Bu beş modelin
+Yönetim API'si `src/server/management/subagent-model-routes.ts` içinde `slice(0,
+MAX_SUBAGENT_MODELS)` ile `subagentModels`'ı 16 girdiyle sınırlar. Bu, yalnızca ilk 16 model
+geçersiz kılmasını tanıtan Codex `spawn_agent` yüzeyiyle eşleşir. Bu 16 modelin
 dışındaki modeller ana seçicide görünür kalabilir ve tam kimlikleriyle
 çağrılabilir.
 
@@ -81,7 +81,7 @@ edilmediğini değiştirebilir.
 Uygun hesap seçicisi olmadığında ve boş olmayan bir öne çıkanlar listesi
 olduğunda ortaya çıkan sıra şöyledir:
 
-1. `0` ile `4` arasındaki önceliklerle tam olarak yapılandırılmış
+1. `0` ile `15` arasındaki önceliklerle tam olarak yapılandırılmış
    `subagentModels` sırasındaki modeller.
 2. `5` önceliğinde sağlayıcıya ve ardından model kimliğine göre alfabetik olarak
    sıralanmış kalan tüm yönlendirilen modeller.
@@ -119,8 +119,8 @@ Seçici aşağıdaki gibi başlar:
 | 7 ve sonrası | Kalan yönlendirilen modeller | `5` | Alfabetik olarak sağlayıcı, ardından alfabetik olarak model kimliği |
 | Yönlendirilen modellerden sonra | Kalan yerel modeller | `featured.length + 100` veya üzeri | Seçilmemiş yereller öne çıkan bloğun altına taşınır |
 
-İlk beş girdi `spawn_agent`'a tanıtılan geçersiz kılmalardır; geri kalanı normal
-seçici sırasında devam eder. Hesap seçicileriyle beş girdi sınırı, yalın yerel
+İlk 16 girdi `spawn_agent`'a tanıtılan geçersiz kılmalardır; geri kalanı normal
+seçici sırasında devam eder. Hesap seçicileriyle 16 girdi sınırı, yalın yerel
 seçimler seçici nitelikli gruplara genişletildikten sonra geçerlidir.
 
 ## Sırayı değiştirme
@@ -130,7 +130,7 @@ yeniden sıralamaktır. Kontrol panelinin **Alt Ajanlar** sayfası yalın yerel 
 yönlendirilen kimlikleri yeniden sıralayabilir. Tam
 `<seçici>/<yerel-openai-modeli>` seçimleri için `ocx agent subagents set`
 kullanın veya opencodex yapılandırmasını düzenleyin; kontrol paneli bu seçimleri
-önceden kaydedilen kimlikleri, kullanılamasalar bile korur. En fazla beş yapılandırılmış
+önceden kaydedilen kimlikleri, kullanılamasalar bile korur. En fazla 16 yapılandırılmış
 kimlik kullanın. Hesap seçicileriyle tek bir yalın yerel seçenek birden çok
 seçici nitelikli katalog satırına genişleyebilir, bu nedenle yapılandırılmış
 seçimler ve tanıtılan satırlar birebir olmak zorunda değildir.
@@ -165,15 +165,15 @@ Eski, yalnızca yönlendirilmiş satırlara uygulanan davranışı korumak için
 Tanımlanmamış, boş, yalnızca boşluk girdileri içeren veya yalnızca elle belirlenen yönlendirilmiş kimliklerden oluşan
 listeler önceki davranışlarını korur.
 
-`modelPickerOrder`, OpenCodex'in alt ajan rehberliği için doğal önceliğe göre en fazla beş tercih
+`modelPickerOrder`, OpenCodex'in alt ajan rehberliği için doğal önceliğe göre en fazla 16 tercih
 edilen adayı seçen hesaplamasını korur. Taşınan her satırın doğal önceliği, yerel `priority` değerinden
 ayrı saklanır; yalnızca seçici sırasını değiştirmek bu hesaplamanın sonucunu değiştirmemelidir.
 Tam model adıyla geçersiz kılma uygunluğunu da kısıtlamaz: tanıtılan liste bir izin listesi değildir.
 Mevcut kimlik doğrulama, model, effort ve arka uç kısıtlamaları geçerliliğini korur.
 
-Yerel Codex, `spawn_agent` içinde tanıtılacak beş modeli yerel `priority` sırasındaki uygun ve
+Yerel Codex, `spawn_agent` içinde tanıtılacak 16 modeli yerel `priority` sırasındaki uygun ve
 seçicide görünür modellerden seçer. Bu, V1 ve model geçersiz kılmalarının sunulduğu V2 için geçerlidir.
-Dolayısıyla OpenCodex'in tercih edilen adayları değişmese bile, tanıtılan beş model seçici sırasıyla
+Dolayısıyla OpenCodex'in tercih edilen adayları değişmese bile, tanıtılan 16 model seçici sırasıyla
 birlikte değişebilir. V1'e OpenCodex tercih listesi enjekte edilmez. V2, istemci katalog durumu izin
 verdiğinde ek olarak doğal önceliğe dayalı OpenCodex rehberliği alabilir; bu rehberlik yerel aracın
 tanıttığı listeyi yeniden sıralamaz.
@@ -187,4 +187,4 @@ görünürlüğü denetler. Ayrı bir `modelOrder`, `providerOrder` veya önceli
 
 `GET/PUT /api/subagent-models`, devre dışı veya eksik kayıtlı seçimleri `chosen` ve `available` içinde korur; `pickerAvailable` uygun yönlendirilmiş kimliklerdir. Models yalnızca `pickerOrder` ve `pickerOrderMode` gönderir, `models` göndermez. Yalnız kadroyu kaydetmek sırayı değiştirmez. Geçersiz giriş veya kayıt hatası önceki durumu korur.
 
-Ön ayarlar öne çıkanlar dahil tüm mevcut yönlendirilmiş modelleri sıralar; yerel öncelikler korunur. Sıra Codex kataloğu ve Claude keşfinin yönlendirilmiş gruplarına uygulanır; Claude yerel öneki, açık Desktop profilleri ve alias sahipliği korunur. OpenCodex rehberlik sıraları ve fallback ayarları değişmez; yerel Codex aracının sunduğu ilk beş seçenek ve önerilen varsayılan değişebilir. Kayıt istemcileri yeniden başlatmaz; katalog yenilemesi bekleyebilir ve eski kataloğu gösteren istemcinin yeniden açılması gerekebilir.
+Ön ayarlar öne çıkanlar dahil tüm mevcut yönlendirilmiş modelleri sıralar; yerel öncelikler korunur. Sıra Codex kataloğu ve Claude keşfinin yönlendirilmiş gruplarına uygulanır; Claude yerel öneki, açık Desktop profilleri ve alias sahipliği korunur. OpenCodex rehberlik sıraları ve fallback ayarları değişmez; yerel Codex aracının sunduğu ilk 16 seçenek ve önerilen varsayılan değişebilir. Kayıt istemcileri yeniden başlatmaz; katalog yenilemesi bekleyebilir ve eski kataloğu gösteren istemcinin yeniden açılması gerekebilir.

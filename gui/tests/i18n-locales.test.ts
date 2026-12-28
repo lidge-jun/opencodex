@@ -7,6 +7,7 @@ import {
 } from "../src/i18n/shared";
 import { en } from "../src/i18n/en";
 import { formatUptime } from "../src/formatUptime";
+import { statusCodeInfo } from "../src/status-codes";
 
 describe("i18n locale contracts", () => {
   test("LOCALES and DICTS contain exactly the same locales", () => {
@@ -278,4 +279,23 @@ test("Portuguese status, reference time, home navigation and Remote Link roles r
     expect(DICTS.pt[`${prefix}.role.child`]).toBe("Child");
   }
   for (const value of Object.values(DICTS.pt)) expect(value).not.toMatch(/\\["']/);
+});
+
+test("statusCodeInfo returns localized specific and generic HTTP errors for all 12 locales and regional tags", () => {
+  expect(statusCodeInfo(200, "en")).toBeNull();
+  for (const { code, htmlLang } of LOCALES) {
+    for (const tag of [code, htmlLang]) {
+      expect(statusCodeInfo(401, tag)?.label.trim().length, `${tag}:401`).toBeGreaterThan(0);
+      expect(statusCodeInfo(418, tag)?.label.trim().length, `${tag}:418`).toBeGreaterThan(0);
+      expect(statusCodeInfo(599, tag)?.label.trim().length, `${tag}:599`).toBeGreaterThan(0);
+      if (code !== "en") {
+        expect(statusCodeInfo(401, tag)?.label, `${tag}:401`).not.toBe(statusCodeInfo(401, "en")?.label);
+        expect(statusCodeInfo(599, tag)?.label, `${tag}:599`).not.toBe(statusCodeInfo(599, "en")?.label);
+      }
+    }
+  }
+  expect(statusCodeInfo(401, "es-MX")?.label).toBe(statusCodeInfo(401, "es")?.label);
+  expect(statusCodeInfo(401, "fr-CA")?.label).toBe(statusCodeInfo(401, "fr")?.label);
+  expect(statusCodeInfo(401, "zh-HK")?.label).toBe(statusCodeInfo(401, "zh-TW")?.label);
+  expect(statusCodeInfo(401, "de-AT")?.label).toBe(statusCodeInfo(401, "de")?.label);
 });

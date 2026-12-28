@@ -109,7 +109,7 @@ describe("#5624 update failure at each step keeps the previous install and servi
       name: "staging directory cannot be created",
       phase: "stage",
       run: dir => ({
-        packageDir: dir, pkgName: PKG, targetVersion: "2.0.0", tag: "latest",
+        packageDir: dir, stateHome: dir + "-home", pkgName: PKG, targetVersion: "2.0.0", tag: "latest",
         runNpm: stagingNpm("2.0.0"),
         deps: { mkdir: () => { throw codedError("ENOTDIR"); } },
       }),
@@ -117,18 +117,18 @@ describe("#5624 update failure at each step keeps the previous install and servi
     {
       name: "npm staging install fails after writing part of the tree",
       phase: "stage",
-      run: dir => ({ packageDir: dir, pkgName: PKG, targetVersion: "2.0.0", tag: "latest", runNpm: stagingNpm("2.0.0", { failAfterWrite: true }) }),
+      run: dir => ({ packageDir: dir, stateHome: dir + "-home", pkgName: PKG, targetVersion: "2.0.0", tag: "latest", runNpm: stagingNpm("2.0.0", { failAfterWrite: true }) }),
     },
     {
       name: "staged tree fails verification",
       phase: "verify",
-      run: dir => ({ packageDir: dir, pkgName: PKG, targetVersion: "2.0.0", tag: "latest", runNpm: stagingNpm("2.0.0", { truncate: true }) }),
+      run: dir => ({ packageDir: dir, stateHome: dir + "-home", pkgName: PKG, targetVersion: "2.0.0", tag: "latest", runNpm: stagingNpm("2.0.0", { truncate: true }) }),
     },
     {
       name: "live tree cannot be moved aside",
       phase: "swap-backup",
       run: dir => ({
-        packageDir: dir, pkgName: PKG, targetVersion: "2.0.0", tag: "latest",
+        packageDir: dir, stateHome: dir + "-home", pkgName: PKG, targetVersion: "2.0.0", tag: "latest",
         runNpm: stagingNpm("2.0.0"),
         deps: { rename: renameAt(1, "throw", dir, "EXDEV") },
       }),
@@ -137,7 +137,7 @@ describe("#5624 update failure at each step keeps the previous install and servi
       name: "staged tree cannot be placed",
       phase: "swap-live",
       run: dir => ({
-        packageDir: dir, pkgName: PKG, targetVersion: "2.0.0", tag: "latest",
+        packageDir: dir, stateHome: dir + "-home", pkgName: PKG, targetVersion: "2.0.0", tag: "latest",
         runNpm: stagingNpm("2.0.0"),
         deps: { rename: renameAt(2, "throw", dir) },
       }),
@@ -146,7 +146,7 @@ describe("#5624 update failure at each step keeps the previous install and servi
       name: "placed tree fails post-swap verification",
       phase: "post-verify",
       run: dir => ({
-        packageDir: dir, pkgName: PKG, targetVersion: "2.0.0", tag: "latest",
+        packageDir: dir, stateHome: dir + "-home", pkgName: PKG, targetVersion: "2.0.0", tag: "latest",
         runNpm: stagingNpm("2.0.0"),
         deps: { rename: renameAt(2, "corrupt-live", dir) },
       }),
@@ -174,7 +174,7 @@ describe("#5624 update failure at each step keeps the previous install and servi
 
   test("double fault: the launcher refuses automatic recovery and the next step names the recovery marker", () => {
     const tx = transactionalNpmUpdate({
-      packageDir, pkgName: PKG, targetVersion: "2.0.0", tag: "latest",
+      packageDir, stateHome: packageDir + "-home", pkgName: PKG, targetVersion: "2.0.0", tag: "latest",
       runNpm: stagingNpm("2.0.0"),
       deps: { rename: renameAt(2, "throw-after", packageDir) },
     });
@@ -216,7 +216,7 @@ describe("#5624 leftovers from earlier update attempts", () => {
       rmSync(target, options);
     };
     const failing = transactionalNpmUpdate({
-      packageDir, pkgName: PKG, targetVersion: "2.0.0", tag: "latest",
+      packageDir, stateHome: packageDir + "-home", pkgName: PKG, targetVersion: "2.0.0", tag: "latest",
       runNpm: (args: string[]) => {
         lockedStage = args[args.indexOf("--prefix") + 1]!;
         return stagingNpm("2.0.0", { failAfterWrite: true })(args);
@@ -232,7 +232,7 @@ describe("#5624 leftovers from earlier update attempts", () => {
     // Still locked and recent: the next update steps around it and succeeds.
     const lines: string[] = [];
     const next = transactionalNpmUpdate({
-      packageDir, pkgName: PKG, targetVersion: "2.0.0", tag: "latest",
+      packageDir, stateHome: packageDir + "-home", pkgName: PKG, targetVersion: "2.0.0", tag: "latest",
       runNpm: stagingNpm("2.0.0"),
       log: line => lines.push(line),
       deps: { rm: lockingRm },
@@ -245,7 +245,7 @@ describe("#5624 leftovers from earlier update attempts", () => {
     // another local process could replace it with a link between marker validation and deletion.
     lockedStage = null;
     const later = transactionalNpmUpdate({
-      packageDir, pkgName: PKG, targetVersion: "3.0.0", tag: "latest",
+      packageDir, stateHome: packageDir + "-home", pkgName: PKG, targetVersion: "3.0.0", tag: "latest",
       runNpm: stagingNpm("3.0.0"),
       log: line => lines.push(line),
       deps: { now: () => Date.now() + STALE_STAGE_MIN_AGE_MS + 60_000 },
@@ -278,7 +278,7 @@ describe("#5624 leftovers from earlier update attempts", () => {
 
       const lines: string[] = [];
       const tx = transactionalNpmUpdate({
-        packageDir, pkgName: PKG, targetVersion: "2.0.0", tag: "latest",
+        packageDir, stateHome: packageDir + "-home", pkgName: PKG, targetVersion: "2.0.0", tag: "latest",
         runNpm: stagingNpm("2.0.0"),
         log: line => lines.push(line),
         deps: { now: () => Date.now() + STALE_STAGE_MIN_AGE_MS * 10 },

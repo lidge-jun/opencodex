@@ -10,6 +10,7 @@ import { localInferenceDestination } from "../lib/local-destinations";
 import { persistCommittedDesktopGateway } from "../claude/desktop-gateway-state";
 import { captureDesktopAppliedMarker, commitDesktopAppliedMarker } from "../claude/desktop-applied-marker";
 import { localClientSyncAllowed } from "../codex/desired-state";
+import { clientWriteRefusal, desktopApplyStoppedMessage } from "../features/kill-switches";
 import { materializeRouteIntent, type RouteClientOutcome, type RouteIntentApplyInput, type RouteIntentReceipt } from "../integrations/route-intent";
 import type { HomeRouteIntentDocument, RouteClientId, RouteClientIntent } from "../link/route-intent";
 import type { OcxConfig } from "../types";
@@ -223,6 +224,8 @@ async function applyNative(
   const firstParty = (config: OcxConfig) => desktopMode!.resolveClaudeDesktopMode(config, desktopMode!.observeClaudeDesktopMode(config)) === "first-party";
   const modeConflict: RouteClientOutcome = { client, target, outcome: "conflict", message: "Claude Desktop first-party mode needs its existing mode-switch transaction" };
   if (intent.enabled && state.kind === "connected") {
+    const off = clientWriteRefusal();
+    if (off) return { client, target, outcome: "failed", message: off };
     const { applyRemoteDesktopStore } = await import("../claude/desktop-remote-store");
     const { readServiceApiTokenState } = await import("../lib/service-secrets");
     const models = desktop.generateDesktop3pModels(input.models.filter(model => model.native).map(model => model.id),
@@ -237,6 +240,7 @@ async function applyNative(
         expectedTokenFingerprint: token.fingerprint, baseUrl: `http://127.0.0.1:${input.config.port}`,
         apiKey: "opencodex-loopback", mode: "static", models, localListener: true, overwriteConflict: options.overwriteConflict,
       });
+      if (!result.ok && result.reason === "client_writers_disabled") return { client, target, outcome: "failed", message: desktopApplyStoppedMessage() };
       return { client, target: result.ok ? result.path ?? target : target, outcome: result.ok ? "current" : result.reason === "conflict" ? "conflict" : "failed" };
     }), options.lifecycleLockDeps);
   }
@@ -276,6 +280,7 @@ async function applyNative(
       undefined, "static", profile, undefined, options.lifecycleLockDeps,
       refreshOnly ? { appliedFingerprint: appliedFingerprint!, admit: () => !firstParty(loadConfig()) } : undefined, held);
     if (refreshOnly && result.reason === "desktop_refresh_only_skipped") return { client, target, outcome: "current", message: IMPLICIT_DESKTOP_MESSAGE };
+    if (result.reason === "client_writers_disabled") return { client, target, outcome: "failed", message: desktopApplyStoppedMessage() };
     if (!result.written) return { client, target, outcome: "failed", message: result.reason ?? "Claude Desktop writer refused" };
     guard();
     if (firstParty(loadConfig())) return modeConflict;

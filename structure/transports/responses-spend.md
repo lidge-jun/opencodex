@@ -177,8 +177,8 @@ without dispatching a replacement. A thrown error is rethrown unchanged; cancell
 inline throttle wait makes rotation return `null`, so the sidecar releases the hop and returns `null`.
 
 Generic OAuth and Anthropic OAuth snapshot the eligible roster before dispatch. Their rotation ceiling
-is `max(3, min(eligibleCount, 6) - 1)`; live selection still removes accounts in cooldown, so the snapshot
-sets the number of possible moves without making a cooled account selectable. Only the ingress-owned
+is `max(3, min(eligibleCount, 6) - 1)` (Anthropic explicit 5h/7d `rejected` windows may pass six up to
+18 within the shared 18-send ceiling); live selection still removes accounts in cooldown. Only the ingress-owned
 default execution budget expands when at least two accounts are eligible: its base and total ceilings
 cover up to `TRANSIENT_RETRY_MAX_ATTEMPTS` sends per eligible account (currently three), for at most
 `GENERIC_OAUTH_MAX_ACCOUNTS_PER_REQUEST` (six) accounts, so the default ingress ceiling is 18 sends
@@ -386,7 +386,7 @@ remains refused while corruption is recorded in the live ledger; replay of the c
 journal restores enforcement, matching the shipped behavior. Complete final invalid JSON values
 such as `null` are corruption. An unparseable torn final line retains the existing conservative
 replay rule. Storage/corruption refusals use `workflow_spend_undurable`; unsafe-file and ownership
-errors remain storage failures. `tests/lib/spend-corruption-compat.test.ts` checks these boundaries.
+errors remain storage failures. `tests/lib/spend-corruption-compat.test.ts` checks these boundaries. A newer build can add a record that older ones skip by writing `"ignorable": true`, a positive integer `v` and a new `kind`. The flag promises that no total depends on the record. Replay skips it without counting corruption, and compaction drops it. Every other unrecognized record is still corruption. That includes any version of a kind that moves a counter (`reserve`, `dispatch`, `settle`, `lost`, `abandon`, `forget`, `drop`, `checkpoint`), flagged or not, because an unreadable one is spend this build cannot see. `tests/lib/spend-ignorable-records.test.ts` checks both sides.
 
 An ordinary observe-only reservation whose first write failed keeps bounded in-memory repair
 metadata until it resolves or is evicted. Before reporting dispatch or terminal usage, the ledger
@@ -488,7 +488,7 @@ default, so a shipped ceiling would start refusing real traffic on the first upg
 it, against a number nobody chose. Absent, empty and all-scopes-absent sections are the same
 thing -- observe only.
 
-The shared journal has one live writer per state directory. `startServer` acquires the
+The shared journal has one live writer per state directory. After the [home lease](../home-lease.md), `startServer` acquires the
 `src/lib/spend-ledger-owner.ts` SQLite lease before configuration and before any listener binds;
 `sharedSpendLedger` asserts that lease before construction because replay can append `lost`
 records, and `configureSharedSpendLedger` asserts it before changing a live singleton. This applies

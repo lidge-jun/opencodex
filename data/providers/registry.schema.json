@@ -1,0 +1,1203 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "providers": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/provider"
+      },
+      "minItems": 1
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "providers"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "predicate": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1
+            },
+            "equalsAny": {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ]
+              },
+              "minItems": 1
+            },
+            "caseInsensitive": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "path",
+            "equalsAny"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1
+            },
+            "containsAny": {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ]
+              },
+              "minItems": 1
+            },
+            "caseInsensitive": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "path",
+            "containsAny"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1
+            },
+            "containsAll": {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ]
+              },
+              "minItems": 1
+            },
+            "caseInsensitive": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "path",
+            "containsAll"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "discovery": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "format": {
+              "type": "string",
+              "enum": [
+                "workbuddy"
+              ]
+            },
+            "query": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "envelopeKey": {
+              "type": "string",
+              "minLength": 1
+            },
+            "idField": {
+              "type": "string",
+              "minLength": 1
+            },
+            "filter": {
+              "type": "object",
+              "properties": {
+                "allOf": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/predicate"
+                  },
+                  "minItems": 1
+                },
+                "anyOf": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/predicate"
+                  },
+                  "minItems": 1
+                },
+                "noneOf": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/predicate"
+                  },
+                  "minItems": 1
+                }
+              },
+              "required": [],
+              "additionalProperties": false
+            },
+            "preferFirst": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/predicate"
+              },
+              "minItems": 1
+            },
+            "maxResponseBytes": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "maxModels": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "stripIdPrefix": {
+              "type": "string",
+              "minLength": 1
+            },
+            "url": {
+              "type": "string",
+              "pattern": "^https?://[^\\s/?#]+(?:/[^\\s]*)?$"
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "format": {
+              "type": "string",
+              "enum": [
+                "workbuddy"
+              ]
+            },
+            "query": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "envelopeKey": {
+              "type": "string",
+              "minLength": 1
+            },
+            "idField": {
+              "type": "string",
+              "minLength": 1
+            },
+            "filter": {
+              "type": "object",
+              "properties": {
+                "allOf": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/predicate"
+                  },
+                  "minItems": 1
+                },
+                "anyOf": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/predicate"
+                  },
+                  "minItems": 1
+                },
+                "noneOf": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/predicate"
+                  },
+                  "minItems": 1
+                }
+              },
+              "required": [],
+              "additionalProperties": false
+            },
+            "preferFirst": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/predicate"
+              },
+              "minItems": 1
+            },
+            "maxResponseBytes": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "maxModels": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "stripIdPrefix": {
+              "type": "string",
+              "minLength": 1
+            },
+            "path": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "modelCapabilities": {
+      "type": "object",
+      "properties": {
+        "supportsReasoning": {
+          "type": "boolean"
+        },
+        "supportsThinkingToggle": {
+          "type": "boolean"
+        },
+        "supportsReasoningEffort": {
+          "type": "boolean"
+        },
+        "defaultThinkingEnabled": {
+          "type": "boolean"
+        },
+        "inputModalities": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "text",
+              "image",
+              "audio",
+              "video"
+            ]
+          },
+          "minItems": 0
+        },
+        "contextTier": {
+          "type": "string",
+          "enum": [
+            "default",
+            "long_context"
+          ]
+        },
+        "video": {
+          "type": "object",
+          "properties": {
+            "processing": {
+              "type": "string",
+              "enum": [
+                "static",
+                "agentic"
+              ]
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "deepseekImageFiles": {
+          "type": "boolean"
+        },
+        "mistralMaxImages": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "maxImagesPerRequest": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "toolCalling": {
+          "type": "boolean"
+        },
+        "responsesCustomTools": {
+          "type": "boolean"
+        },
+        "responsesOutputEncryptedContent": {
+          "type": "boolean"
+        },
+        "responsesWebSearchContentTypes": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "fastWire": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "service-tier",
+            "anthropic-speed",
+            "cursor-variant"
+          ]
+        },
+        "canonicalToWire": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "foreignCallerTiers": {
+          "type": "string",
+          "enum": [
+            "verbatim",
+            "drop"
+          ]
+        },
+        "betas": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0
+        }
+      },
+      "required": [
+        "kind",
+        "canonicalToWire",
+        "foreignCallerTiers"
+      ],
+      "additionalProperties": false
+    },
+    "provider": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "adapter": {
+          "type": "string",
+          "minLength": 1
+        },
+        "baseUrl": {
+          "type": "string",
+          "pattern": "^https?://[^\\s/?#]+(?:/[^\\s]*)?$"
+        },
+        "apiKeyTransport": {
+          "type": "string",
+          "enum": [
+            "x-api-key",
+            "bearer"
+          ]
+        },
+        "alias": {
+          "type": "string",
+          "minLength": 1
+        },
+        "authKind": {
+          "type": "string",
+          "enum": [
+            "key",
+            "local",
+            "oauth",
+            "forward"
+          ]
+        },
+        "credentialOnly": {
+          "type": "boolean"
+        },
+        "codexAccountMode": {
+          "type": "string",
+          "enum": [
+            "direct",
+            "pool"
+          ]
+        },
+        "allowKeyAuthOverride": {
+          "type": "boolean"
+        },
+        "allowPrivateNetworkByDefault": {
+          "type": "boolean"
+        },
+        "keyOptional": {
+          "type": "boolean"
+        },
+        "apiKeyValidation": {
+          "type": "string",
+          "enum": [
+            "unknown"
+          ]
+        },
+        "freeTier": {
+          "type": "boolean"
+        },
+        "allowBaseUrlOverride": {
+          "type": "boolean"
+        },
+        "preserveCustomDestination": {
+          "type": "boolean"
+        },
+        "baseUrlChoices": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1
+              },
+              "baseUrl": {
+                "type": "string",
+                "pattern": "^https?://[^\\s/?#]+(?:/[^\\s]*)?$"
+              }
+            },
+            "required": [
+              "id",
+              "label"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0
+        },
+        "staticHeaders": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "modelSuffixBracketStrip": {
+          "type": "boolean"
+        },
+        "featured": {
+          "type": "boolean"
+        },
+        "sponsor": {
+          "type": "object",
+          "properties": {
+            "tier": {
+              "type": "string",
+              "enum": [
+                "main",
+                "standard"
+              ]
+            },
+            "url": {
+              "type": "string",
+              "pattern": "^https?://[^\\s/?#]+(?:/[^\\s]*)?$"
+            }
+          },
+          "required": [
+            "tier",
+            "url"
+          ],
+          "additionalProperties": false
+        },
+        "dashboardPreset": {
+          "type": "boolean"
+        },
+        "deprecated": {
+          "type": "string",
+          "minLength": 1
+        },
+        "note": {
+          "type": "string",
+          "minLength": 1
+        },
+        "dashboardUrl": {
+          "type": "string",
+          "minLength": 1
+        },
+        "defaultModel": {
+          "type": "string",
+          "minLength": 1
+        },
+        "models": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0
+        },
+        "liveModels": {
+          "type": "boolean"
+        },
+        "modelWireDefaults": {
+          "type": "object",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "openai-chat",
+                  "openai-responses"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "wire": {
+                    "type": "string",
+                    "enum": [
+                      "openai-chat",
+                      "openai-responses"
+                    ]
+                  },
+                  "inbound": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "responses",
+                        "chat",
+                        "anthropic"
+                      ]
+                    },
+                    "minItems": 1
+                  },
+                  "authModes": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "key",
+                        "local",
+                        "oauth",
+                        "forward"
+                      ]
+                    },
+                    "minItems": 0
+                  },
+                  "forwardCallerServiceTier": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "wire",
+                  "inbound"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "fastWire": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/fastWire"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "modelResponsesUpstreamStreaming": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "boolean"
+          }
+        },
+        "modelResponsesTerminalRepair": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "graceMs": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "required": [
+              "graceMs"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "responsesItemIdRepair": {
+          "type": "object",
+          "properties": {
+            "message": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 0
+            },
+            "reasoning": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 0
+            },
+            "repairMissingTerminalIds": {
+              "type": "boolean"
+            },
+            "repairInvalidIds": {
+              "type": "boolean"
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "responsesPath": {
+          "type": "string",
+          "minLength": 1
+        },
+        "chatCompletionsPath": {
+          "type": "string",
+          "minLength": 1
+        },
+        "destinationAliases": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "adapter": {
+                "type": "string",
+                "minLength": 1
+              },
+              "baseUrl": {
+                "type": "string",
+                "pattern": "^https?://[^\\s/?#]+(?:/[^\\s]*)?$"
+              }
+            },
+            "required": [
+              "adapter",
+              "baseUrl"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0
+        },
+        "statelessResponses": {
+          "type": "boolean"
+        },
+        "requiresAdjacentResponsesToolResults": {
+          "type": "boolean"
+        },
+        "requiresPairedResponsesToolResults": {
+          "type": "boolean"
+        },
+        "annotateEmptyToolOutputs": {
+          "type": "boolean"
+        },
+        "supportsServiceTier": {
+          "type": "boolean"
+        },
+        "supportsOpenAiWebSearchToolFields": {
+          "type": "boolean"
+        },
+        "minImageEdge": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "reserveReasoningOutputHeadroom": {
+          "type": "boolean"
+        },
+        "supportsResponsesCustomTools": {
+          "type": "boolean"
+        },
+        "modelSupportsServiceTier": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "boolean"
+          }
+        },
+        "keyAuthServiceTier": {
+          "type": "object",
+          "properties": {
+            "supportsServiceTier": {
+              "type": "boolean"
+            },
+            "modelSupportsServiceTier": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "boolean"
+              }
+            },
+            "chatServiceTier": {
+              "type": "boolean"
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "fastTierDescription": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fastOptIn": {
+          "type": "boolean"
+        },
+        "modelServiceTierCapabilityBaseUrlGuard": {
+          "type": "string",
+          "enum": [
+            "openrouter-canonical"
+          ]
+        },
+        "preserveResponsesReasoningContent": {
+          "type": "boolean"
+        },
+        "preserveResponsesInputItemIds": {
+          "type": "boolean"
+        },
+        "preserveResponsesMessageMetadata": {
+          "type": "boolean"
+        },
+        "dropResponsesReasoningItems": {
+          "type": "boolean"
+        },
+        "modelSupportsReasoningSummaries": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "boolean"
+          }
+        },
+        "modelSupportsVerbosity": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "boolean"
+          }
+        },
+        "supportsVerbosity": {
+          "type": "boolean"
+        },
+        "modelDiscovery": {
+          "$ref": "#/$defs/discovery"
+        },
+        "contextWindow": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "modelContextWindows": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "modelDisplayNames": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "modelInputModalities": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 0
+          }
+        },
+        "inputModalities": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0
+        },
+        "modelCapabilities": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/modelCapabilities"
+          }
+        },
+        "defaultMaxOutputTokens": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "modelMaxOutputTokens": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "reasoningEfforts": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0
+        },
+        "modelReasoningEfforts": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 0
+          }
+        },
+        "modelDefaultReasoningEfforts": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "reasoningEffortMap": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "modelReasoningEffortMap": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "directReasoningEffortModels": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0
+        },
+        "reasoningWireFormat": {
+          "type": "string",
+          "enum": [
+            "gateway-object"
+          ]
+        },
+        "noVisionModels": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0
+        },
+        "noReasoningModels": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0
+        },
+        "noTemperatureModels": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0
+        },
+        "noTopPModels": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0
+        },
+        "noStopModels": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0
+        },
+        "noPenaltyModels": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0
+        },
+        "noJsonSchemaModels": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0
+        },
+        "noStructuredOutputModels": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0
+        },
+        "parallelToolCalls": {
+          "type": "boolean"
+        },
+        "promptCacheKey": {
+          "type": "boolean"
+        },
+        "chatServiceTier": {
+          "type": "boolean"
+        },
+        "openaiChatEofTolerance": {
+          "type": "boolean"
+        },
+        "foldDeveloperRoleToSystem": {
+          "type": "boolean"
+        },
+        "singleLeadingSystemMessage": {
+          "type": "boolean"
+        },
+        "messagePhaseInference": {
+          "type": "boolean"
+        },
+        "autoToolChoiceOnlyModels": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0
+        },
+        "preserveReasoningContentModels": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0
+        },
+        "requiresReasoningPlaceholderModels": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0
+        },
+        "showThinkingSummary": {
+          "type": "boolean"
+        },
+        "reasoningSplitModels": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0
+        },
+        "inlineThinkTagModels": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0
+        },
+        "reasoningDetailsModels": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0
+        },
+        "thinkingToggleModels": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0
+        },
+        "thinkingBudgetModels": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0
+        },
+        "escapeBuiltinToolNames": {
+          "type": "boolean"
+        },
+        "oauthId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "oauthFamily": {
+          "type": "string",
+          "enum": [
+            "anthropic"
+          ]
+        },
+        "virtualModels": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "wireModelId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "reasoningMode": {
+                "type": "string",
+                "enum": [
+                  "pro"
+                ]
+              }
+            },
+            "required": [
+              "wireModelId",
+              "reasoningMode"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "modelMaxInputTokens": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "jawcodeBundle": {
+          "type": "string",
+          "minLength": 1
+        },
+        "extraMetadataAliases": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0
+        },
+        "metadataModelIdNormalize": {
+          "type": "string",
+          "enum": [
+            "case-insensitive"
+          ]
+        },
+        "googleMode": {
+          "type": "string",
+          "enum": [
+            "ai-studio",
+            "vertex",
+            "cloud-code-assist"
+          ]
+        },
+        "project": {
+          "type": "string",
+          "minLength": 1
+        },
+        "location": {
+          "type": "string",
+          "minLength": 1
+        },
+        "requires": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1
+        },
+        "metadata": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "adapter",
+        "authKind",
+        "baseUrl",
+        "requires",
+        "evidence"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

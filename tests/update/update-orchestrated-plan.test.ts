@@ -164,6 +164,7 @@ test("observed plans bind the selected registry target, serving identity, owner 
     ownership: () => ({ runtimeOwner: "service", permits: true }),
     target: (selector) => { requested = selector; return selector === "2.2.0" ? selector : "2.1.0"; },
     inFlight: () => false,
+    children: async () => ({ blocked: false, notice: null }),
   };
   const first = await observeOrchestratedPlan({ ok: true, mode: "plan", tag: "preview" }, deps);
   expect(requested).toBe("preview");

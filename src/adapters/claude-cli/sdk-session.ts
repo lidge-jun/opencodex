@@ -1,4 +1,5 @@
-import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
+import { spawnOwnedCli } from "../../runtime/owned-processes";
+import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -102,6 +103,10 @@ export interface PersistentClaudeTurnInput {
   structuredOutput?: boolean;
   effort?: string;
   autoCompactWindow?: number;
+  /** Resolved multi-account profile identity so sessions never cross `CLAUDE_CONFIG_DIR` boundaries. */
+  profileName?: string;
+  profileConfigDir?: string;
+  profileAuthority?: string;
   buildArgs: (
     profile: ClaudeCliProfile,
     parsed: OcxParsedRequest,
@@ -112,6 +117,8 @@ export interface PersistentClaudeTurnInput {
   buildEnv: (profile: ClaudeCliProfile, apiKey: string, options?: { resume?: boolean }) => Record<string, string>;
   classifyFailure: (failure: CodingAgentFailure) => Extract<AdapterEvent, { type: "error" }>;
   onCliOutputError?: (message: string, rateLimitResetAt?: number) => void;
+  onRateLimitEvent?: (frame: StreamMessage) => void;
+  onChildSpawned?: (child: ChildProcess) => void;
   deps: ClaudePersistentDeps;
 }
 
@@ -781,9 +788,12 @@ function sessionFingerprint(input: PersistentClaudeTurnInput, binary: string): C
     })),
     envKey: sha256Hex(JSON.stringify({
       binary,
-      configDir: process.env.CLAUDE_CONFIG_DIR?.trim() ?? "",
+      profileName: input.profileName ?? "default",
+      configDir: input.profileConfigDir ?? process.env.CLAUDE_CONFIG_DIR?.trim() ?? "",
+      profileAuthority: input.profileAuthority ?? "",
       autoCompactWindow: input.autoCompactWindow ?? null,
     })),
+    ...(input.profileName ? { profileName: input.profileName } : {}),
   };
 }
 
@@ -876,8 +886,8 @@ export function refuseLossyClaudeReplay(input: PersistentClaudeTurnInput, busy =
  */
 export async function runPersistentClaudeTurn(input: PersistentClaudeTurnInput): Promise<void> {
   const { provider, parsed, incoming, emit, owner, toolBridge, stagedSystemPrompt, deps } = input;
-  const spawnFn = deps.spawn ?? nodeSpawn;
-  const timeoutMs = deps.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const spawnFn = deps.spawn ?? spawnOwnedCli;
+  const timeoutMs = deps.timeoutMs ?? provider.turnTimeoutMs ?? DEFAULT_TIMEOUT_MS;
   const killGraceMs = deps.killGraceMs ?? DEFAULT_KILL_GRACE_MS;
   const reapTimeoutMs = deps.reapTimeoutMs ?? (killGraceMs * 2 + 250);
   const initializeTimeoutMs = deps.initializeTimeoutMs ?? DEFAULT_INITIALIZE_TIMEOUT_MS;
@@ -1025,6 +1035,8 @@ export async function runPersistentClaudeTurn(input: PersistentClaudeTurnInput):
           return {};
         }
 
+        input.onChildSpawned?.(child);
+
         liveProc = new LiveClaudeProcess({
           child,
           detached,
@@ -1120,6 +1132,7 @@ export async function runPersistentClaudeTurn(input: PersistentClaudeTurnInput):
         structuredOutput: input.structuredOutput,
         classifyFailure: input.classifyFailure,
         onCliOutputError: input.onCliOutputError,
+        onRateLimitEvent: input.onRateLimitEvent,
         allowLiveFallback: mode.kind === "live" && allowLiveFallback,
         allowResumeFallback: mode.kind === "resume" && allowResumeFallback,
         poolOptions: deps,
@@ -1258,6 +1271,7 @@ async function executeTurnOnProcess(ctx: {
   clearTimeoutFn: typeof clearTimeout;
   classifyFailure: (failure: CodingAgentFailure) => Extract<AdapterEvent, { type: "error" }>;
   onCliOutputError?: (message: string, rateLimitResetAt?: number) => void;
+  onRateLimitEvent?: (frame: StreamMessage) => void;
   allowLiveFallback: boolean;
   allowResumeFallback: boolean;
   poolOptions: ClaudeSessionPoolOptions;
@@ -1361,7 +1375,7 @@ async function executeTurnOnProcess(ctx: {
     finishTurn("aborted");
   };
   incoming.abortSignal?.addEventListener("abort", onAbort, { once: true });
-  const timeoutTimer = ctx.setTimeoutFn(() => {
+  const timeoutTimer = ctx.timeoutMs === 0 ? undefined : ctx.setTimeoutFn(() => {
     timedOut = true;
     finishTurn("error");
   }, ctx.timeoutMs);
@@ -1404,6 +1418,9 @@ async function executeTurnOnProcess(ctx: {
         const message = frame.message;
 
         try {
+          if (message.type === "rate_limit_event") {
+            ctx.onRateLimitEvent?.(message);
+          }
           const obs = observeClaudeDiagnosticsFrame(message, diagnostics);
           if (obs.sessionId) {
             sessionId = obs.sessionId;
@@ -1680,7 +1697,7 @@ async function executeTurnOnProcess(ctx: {
   }
 
   await turnFinished;
-  ctx.clearTimeoutFn(timeoutTimer);
+  if (timeoutTimer !== undefined) ctx.clearTimeoutFn(timeoutTimer);
   incoming.abortSignal?.removeEventListener("abort", onAbort);
   releaseOpenToolBlocks(state);
 

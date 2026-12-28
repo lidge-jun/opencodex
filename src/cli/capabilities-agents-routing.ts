@@ -2,6 +2,15 @@ import type { Capability } from "./capability-types";
 
 export const AGENT_ROUTING_CAPABILITIES: readonly Capability[] = [
   {
+    command: ["media", "mcp"],
+    usage: "ocx media mcp --model <id> [--model <id> ...]",
+    summary: "Serve list_media_models and generate_image over stdio on the local proxy.",
+    routes: [], mutates: true, json: "none",
+    flags: [{ name: "--model", value: "string", required: true, summary: "Allowed image model ID. Repeat to allow additional models." }],
+    bannerLines: ["ocx media mcp              Serve image tools over stdio for explicitly allowed models"],
+    details: ["Generation uses the existing image route and can incur charges. Returns inline images only. No automatic retries."],
+  },
+  {
     command: ["message", "sessions"],
     summary: "Discover already-loaded Codex sessions locally or on an explicitly enrolled peer.",
     routes: [], flags: [{ name: "--json", value: "boolean", summary: "Emit a versioned session directory." }, { name: "--host", value: "string", summary: "Exact enrolled peer alias or machine UUID; requires a live foreground owner." }],
@@ -222,26 +231,6 @@ export const AGENT_ROUTING_CAPABILITIES: readonly Capability[] = [
     details: [],
   },
   {
-    command: ["agent", "effort"],
-    usage: "ocx agent effort status [--json]",
-    summary: "Read or set main and subagent effort caps.",
-    routes: [{"method": "GET", "path": "/api/effort-caps"}],
-    flags: [{"name": "--json", "value": "boolean", "summary": "Emit structured JSON."}],
-    mutates: false,
-    json: "payload",
-    details: ["set requires at least one cap; a null clears it."],
-  },
-  {
-    command: ["agent", "effort", "set"],
-    usage: "ocx agent effort set [--main <level|->] [--subagent <level|->] [--json]",
-    summary: "Read or set main and subagent effort caps.",
-    routes: [{"method": "PUT", "path": "/api/effort-caps"}],
-    flags: [{"name": "--main", "value": "string", "summary": "Main effort cap; - clears."}, {"name": "--subagent", "value": "string", "summary": "Subagent effort cap; - clears."}, {"name": "--json", "value": "boolean", "summary": "Emit structured JSON."}],
-    mutates: true,
-    json: "payload",
-    details: ["set requires at least one cap; a null clears it."],
-  },
-  {
     command: ["agent", "subagents"],
     usage: "ocx agent subagents status [--json]",
     summary: "Read, replace or clear the ordered featured subagent roster.",
@@ -249,7 +238,7 @@ export const AGENT_ROUTING_CAPABILITIES: readonly Capability[] = [
     flags: [{"name": "--json", "value": "boolean", "summary": "Emit structured JSON."}],
     mutates: false,
     json: "payload",
-    details: ["At most five models; clear sends an empty roster. agent roster is an alias."],
+    details: ["At most 16 models; clear sends an empty roster. agent roster is an alias."],
   },
   {
     command: ["agent", "subagents", "set"],
@@ -259,7 +248,7 @@ export const AGENT_ROUTING_CAPABILITIES: readonly Capability[] = [
     flags: [{"name": "--json", "value": "boolean", "summary": "Emit structured JSON."}],
     mutates: true,
     json: "payload",
-    details: ["At most five models; clear sends an empty roster. agent roster is an alias."],
+    details: ["At most 16 models; clear sends an empty roster. agent roster is an alias."],
   },
   {
     command: ["agent", "subagents", "clear"],
@@ -269,7 +258,7 @@ export const AGENT_ROUTING_CAPABILITIES: readonly Capability[] = [
     flags: [{"name": "--json", "value": "boolean", "summary": "Emit structured JSON."}],
     mutates: true,
     json: "payload",
-    details: ["At most five models; clear sends an empty roster. agent roster is an alias."],
+    details: ["At most 16 models; clear sends an empty roster. agent roster is an alias."],
   },
   {
     command: ["agent", "fallback"],
@@ -383,7 +372,7 @@ export const AGENT_ROUTING_CAPABILITIES: readonly Capability[] = [
   },
   {
     command: ["effort"],
-    usage: "ocx effort [status|low|medium|high|xhigh|max|ultra|->] [--json]",
+    usage: "ocx effort [status|low|medium|high|xhigh|max|ultra|-] [--json]",
     summary: "Read effort settings or set the main cap with a shorthand level.",
     routes: [{"method": "GET", "path": "/api/effort-caps"}, {"method": "GET", "path": "/api/injection-model"}, {"method": "PUT", "path": "/api/effort-caps"}],
     flags: [{"name": "--json", "value": "boolean", "summary": "Emit structured JSON."}],
@@ -523,10 +512,10 @@ export const AGENT_ROUTING_CAPABILITIES: readonly Capability[] = [
   },
   {
     command: ["combo","set"],
-    usage: "ocx combo set <id> [--targets <provider/model[:weight],...> | --targets-file <FILE|->] [--strategy <failover|round-robin|random|least-used|reset-window|jev>] [--sticky <1-100|->] [--cooldown-reprobe <on|off>] [--cooldown-reprobe-interval <ms>] [--effort <low|medium|high|xhigh|max|ultra|->] [--effort-mode <fallback|force|->] [--alias <name|->] [--native-alias [on|off]] [--allow-metered-targets <on|off>] [--quota-only-fallback <on|off>] [--preserve-fallback-model <on|off>] [--display-name <label|->] [--description <text|->] [--decision-provider <provider|-> | --decision-model <route|->] [--decision-timeout <ms|->] [--decision-quota-signals <on|off|->] [--decision-quota-tiers <JSON|->] [--session-pin <duration|->] [--session-pin-effort <pinned|per-turn>] [--rename-from <id>] [--image-input <auto|disabled>] [--reasoning-effort-mode <strict|adaptive>] [--context-window-policy <min|max|->] [--jev-effort-mode <decide|client>] [--json]",
+    usage: "ocx combo set <id> [--targets <provider/model[:weight],...> | --targets-file <FILE|->] [--strategy <failover|round-robin|random|least-used|reset-window|jev>] [--sticky <1-100|->] [--cooldown-reprobe <on|off>] [--cooldown-reprobe-interval <ms>] [--effort <low|medium|high|xhigh|max|ultra|->] [--effort-mode <fallback|force|->] [--alias <name|->] [--native-alias [on|off]] [--allow-metered-targets <on|off>] [--quota-only-fallback <on|off>] [--preserve-fallback-model <on|off>] [--display-name <label|->] [--description <text|->] [--decision-provider <provider|-> | --decision-model <route|->] [--decision-timeout <ms|->] [--decision-quota-signals <on|off|->] [--decision-quota-tiers <JSON|->] [--jev-subscription-fallback <on|off|->] [--jev-quota-pacing <on|off|->] [--session-pin <duration|->] [--session-pin-effort <pinned|per-turn>] [--rename-from <id>] [--image-input <auto|disabled>] [--reasoning-effort-mode <strict|adaptive>] [--context-window-policy <min|max|->] [--jev-effort-mode <decide|client>] [--json]",
     summary: "Create, update or rename a combo.",
     routes: [{"method":"GET","path":"/api/combos"},{"method":"PUT","path":"/api/combos"}],
-    flags: [{"name":"--quota-only-fallback","value":"string","summary":"on limits ordered fallback to confirmed quota or billing exhaustion."},{"name":"--preserve-fallback-model","value":"string","summary":"on holds the resolved model ID across ordered fallback hops."},{"name":"--allow-metered-targets","value":"string","summary":"on grants operator consent to metered targets only on a loopback-only proxy; off clears it."},{"name":"--targets","value":"string","summary":"Ordered provider/model[:weight] list; required for creation."},{"name":"--strategy","value":"string","summary":"Routing strategy."},{"name":"--sticky","value":"string","summary":"Round-robin limit 1-100; - resets."},{"name":"--cooldown-reprobe","value":"string","summary":"Opt into one recovery pass when all eligible targets cool; off by default."},{"name":"--cooldown-reprobe-interval","value":"string","summary":"Minimum interval between recovery passes in ms (1000..86400000); default 300000."},{"name":"--effort","value":"string","summary":"Default effort; - clears."},{"name":"--effort-mode","value":"string","summary":"fallback or force; - resets to fallback."},{"name":"--alias","value":"string","summary":"Alias; - clears."},{"name":"--display-name","value":"string","summary":"Label; - clears."},{"name":"--description","value":"string","summary":"Catalog row description; - clears."},{"name":"--decision-provider","value":"string","summary":"JEV provider; - clears."},{"name":"--decision-model","value":"string","summary":"JEV route; - clears; exclusive with provider."},{"name":"--decision-timeout","value":"string","summary":"JEV deadline 1000-120000 ms; - clears."},{"name":"--decision-quota-signals","value":"string","summary":"JEV advisory quota on/off; - clears."},{"name":"--decision-quota-tiers","value":"string","summary":"Partial JSON thresholds; - clears."},{"name":"--session-pin","value":"string","summary":"JEV session pin idle window 1m-24h (90s, 20m, 1h); - clears."},{"name":"--session-pin-effort","value":"string","summary":"pinned reuses the pinned effort; per-turn asks JEV for the pinned target's effort each turn."},{"name":"--rename-from","value":"string","summary":"Existing combo ID to rename."},{"name":"--json","value":"boolean","summary":"Emit structured JSON."},{"name":"--native-alias","value":"string","summary":"Bare legacy flag means on; explicit on/off preserves presence, including false."},{"name":"--targets-file","value":"string","summary":"Bounded ordered target JSON array, exclusive with --targets; preserves effort/profile/last-resort metadata."},{"name":"--image-input","value":"string","summary":"auto or disabled; explicit auto clears the previous disabled choice."},{"name":"--reasoning-effort-mode","value":"string","summary":"strict or adaptive, distinct from --effort-mode fallback/force."},{"name":"--context-window-policy","value":"string","summary":"Catalog context window policy for union combos: min (default), max, or - to clear."},{"name":"--jev-effort-mode","value":"string","summary":"JEV wire-effort owner: decide (default) applies the decision effort; client keeps its target and leaves effort to combo policy."}],
+    flags: [{"name":"--quota-only-fallback","value":"string","summary":"on limits ordered fallback to confirmed quota or billing exhaustion."},{"name":"--preserve-fallback-model","value":"string","summary":"on holds the resolved model ID across ordered fallback hops."},{"name":"--allow-metered-targets","value":"string","summary":"on grants operator consent to metered targets only on a loopback-only proxy; off clears it."},{"name":"--targets","value":"string","summary":"Ordered provider/model[:weight] list; required for creation."},{"name":"--strategy","value":"string","summary":"Routing strategy."},{"name":"--sticky","value":"string","summary":"Round-robin limit 1-100; - resets."},{"name":"--cooldown-reprobe","value":"string","summary":"Opt into one recovery pass when all eligible targets cool; off by default."},{"name":"--cooldown-reprobe-interval","value":"string","summary":"Minimum interval between recovery passes in ms (1000..86400000); default 300000."},{"name":"--effort","value":"string","summary":"Default effort; - clears."},{"name":"--effort-mode","value":"string","summary":"fallback or force; - resets to fallback."},{"name":"--alias","value":"string","summary":"Alias; - clears."},{"name":"--display-name","value":"string","summary":"Label; - clears."},{"name":"--description","value":"string","summary":"Catalog row description; - clears."},{"name":"--decision-provider","value":"string","summary":"JEV provider; - clears."},{"name":"--decision-model","value":"string","summary":"JEV route; - clears; exclusive with provider."},{"name":"--decision-timeout","value":"string","summary":"JEV deadline 1000-120000 ms; - clears."},{"name":"--decision-quota-signals","value":"string","summary":"JEV advisory quota on/off; - clears."},{"name":"--decision-quota-tiers","value":"string","summary":"Partial JSON thresholds; - clears."},{"name":"--jev-subscription-fallback","value":"string","summary":"JEV only: on offers paid API targets only after matching subscription exhaustion is confirmed; - clears."},{"name":"--jev-quota-pacing","value":"string","summary":"JEV only: on chooses the fastest permitted speed forecast to last through each reset; - clears."},{"name":"--session-pin","value":"string","summary":"JEV session pin idle window 1m-24h (90s, 20m, 1h); - clears."},{"name":"--session-pin-effort","value":"string","summary":"pinned reuses the pinned effort; per-turn asks JEV for the pinned target's effort each turn."},{"name":"--rename-from","value":"string","summary":"Existing combo ID to rename."},{"name":"--json","value":"boolean","summary":"Emit structured JSON."},{"name":"--native-alias","value":"string","summary":"Bare legacy flag means on; explicit on/off preserves presence, including false."},{"name":"--targets-file","value":"string","summary":"Bounded ordered target JSON array, exclusive with --targets; preserves effort/profile/last-resort metadata."},{"name":"--image-input","value":"string","summary":"auto or disabled; explicit auto clears the previous disabled choice."},{"name":"--reasoning-effort-mode","value":"string","summary":"strict or adaptive, distinct from --effort-mode fallback/force."},{"name":"--context-window-policy","value":"string","summary":"Catalog context window policy for union combos: min (default), max, or - to clear."},{"name":"--jev-effort-mode","value":"string","summary":"JEV wire-effort owner: decide (default) applies the decision effort; client keeps its target and leaves effort to combo policy."}],
     mutates: true,
     json: "payload",
     details: ["create and update are aliases of set. Existing fields are read before writing; --targets replaces targets. Without --strategy an existing combo keeps its stored strategy and JEV policy; a new combo defaults to failover.","force overrides valid client effort and may increase cost and latency.","Only the implemented target grammar is supported; full GUI target metadata and routing-profile writes are separate tasks.","New file/flag conflicts refuse before transport. Partial edits preserve target metadata; explicit false/default values override server carry. Turning a native alias off may also require clearing its incompatible alias.","Read/merge/write uses one target and remains an upsert without revision CAS. Saved-but-incomplete catalog outcomes return nonzero with their receipt."],

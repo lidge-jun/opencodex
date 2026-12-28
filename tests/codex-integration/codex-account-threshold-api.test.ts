@@ -136,7 +136,7 @@ function seedPoolAccount(
   saveCodexAccountCredential(account.id, {
     accessToken: account.accessToken ?? `access-${account.id}`,
     refreshToken: account.refreshToken ?? `refresh-${account.id}`,
-    expiresAt: account.expiresAt ?? Date.now() + 5 * 60_000,
+    expiresAt: account.expiresAt ?? Date.now() + 60 * 60_000,
     chatgptAccountId: account.chatgptAccountId ?? `acct-${account.id}`,
   });
 }

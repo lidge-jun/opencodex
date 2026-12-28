@@ -4,6 +4,7 @@ import { COMBO_SPEED_TIERS } from "../../../src/types/combo-speed-tier";
 import { IconArrowDown, IconArrowUp, IconGrip, IconPlus, IconTrash } from "../icons";
 import { useT } from "../i18n/shared";
 import { Select, Switch } from "../ui";
+import { withStaleSelectOption } from "./shared/model-picker-options";
 import type { ModelOption, ProviderOption } from "./combo-workspace-types";
 import { clampedNumberInput, comboTargetProviderName, enabledProviders, modelsForProvider } from "./combo-workspace-utils";
 
@@ -71,9 +72,12 @@ export function TargetEditor({
             ? [...provs, currentProvider]
             : provs;
           const modelIds = modelsForProvider(models, row.provider, providers);
-          const options = row.model && !modelIds.includes(row.model)
-            ? [row.model, ...modelIds]
-            : modelIds;
+          const modelOptions = withStaleSelectOption(
+            modelIds.map((id) => ({ value: id, label: id })),
+            row.model,
+            { placement: "prepend" },
+          );
+          const targetDescriptor = row.provider && row.model ? `${row.provider}/${row.model}` : `#${index + 1}`;
           const modelSelectDisabled = !row.provider;
           const quotaState = providerQuotaStates[row.provider.trim()] ?? "unknown";
           const knownPaid = requiresAutomaticConsent?.(row) === true;
@@ -130,11 +134,11 @@ export function TargetEditor({
                         value: "",
                         label: modelSelectDisabled
                           ? t("cws.target.pickProviderFirst")
-                          : options.length === 0
+                          : modelOptions.length === 0
                             ? t("cws.target.noModels")
                             : t("cws.target.pickModel"),
                       },
-                      ...options.map((id) => ({ value: id, label: id })),
+                      ...modelOptions,
                     ]}
                   />
                 </div>
@@ -171,7 +175,8 @@ export function TargetEditor({
                       type="button"
                       className="btn btn-ghost btn-sm"
                       disabled={disabled || index === 0}
-                      aria-label={t("cws.target.moveUp")}
+                      aria-label={`${t("cws.target.moveUp")} (${targetDescriptor})`}
+                      title={`${t("cws.target.moveUp")} (${targetDescriptor})`}
                       data-cwi-move="up"
                       onClick={() => reorder(index, index - 1, "up")}
                     >
@@ -181,7 +186,8 @@ export function TargetEditor({
                       type="button"
                       className="btn btn-ghost btn-sm"
                       disabled={disabled || index === targets.length - 1}
-                      aria-label={t("cws.target.moveDown")}
+                      aria-label={`${t("cws.target.moveDown")} (${targetDescriptor})`}
+                      title={`${t("cws.target.moveDown")} (${targetDescriptor})`}
                       data-cwi-move="down"
                       onClick={() => reorder(index, index + 1, "down")}
                     >
@@ -193,7 +199,8 @@ export function TargetEditor({
                     className="btn btn-ghost btn-sm cwi-target-remove"
                     disabled={disabled || targets.length <= 1}
                     onClick={() => onChange(withTargetSpeedRules(targets.filter((_, i) => i !== index), targetSpeedRules))}
-                    aria-label={t("common.remove")}
+                    aria-label={`${t("common.remove")} (${targetDescriptor})`}
+                    title={`${t("common.remove")} (${targetDescriptor})`}
                   >
                     <IconTrash width={14} height={14} aria-hidden="true" />
                   </button>

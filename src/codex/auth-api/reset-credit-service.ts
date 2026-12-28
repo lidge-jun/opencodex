@@ -10,6 +10,7 @@ import { resolveNativeWorkspace } from "../native-workspace";
 import { MAIN_CODEX_ACCOUNT_ID } from "../main-account";
 import { getMainQuotaCredentialGeneration, isMainQuotaWriterLive, matchesMainQuotaCredential, observeMainQuotaCredential } from "../main-account-cache";
 import type { OcxConfig } from "../../types";
+import type { ResetSessionCapability } from "../../server/management/reset-session";
 import { BOUNDED_BODY_MAX_BYTES, readBoundedResponseBody } from "../../lib/bounded-body";
 import { cancelBodyOnAbort, signalWithTimeout } from "../../lib/abort";
 import { hasLegacyMainCodexPoolAccount, isValidCodexAccountId } from "../account-id";
@@ -315,9 +316,10 @@ async function refreshAfterManualReset(
   }
 }
 
-/** `sessionCanSpend` reports the caller's own session; the consume routes enforce it again. */
+/** `session` reports the caller's own session; the consume routes enforce it again. */
 export async function inspectResetCredits(
-  config: OcxConfig, accountId: string, signal: AbortSignal, confirmAccount = false, sessionCanSpend = false,
+  config: OcxConfig, accountId: string, signal: AbortSignal, confirmAccount = false,
+  session: ResetSessionCapability | { sessionCanSpend: false } = { sessionCanSpend: false },
 ): Promise<Response> {
   const result = await withResetCreditAuth(getRuntimeConfig(config), accountId, async auth => {
     const linkedSignal = signalWithTimeout(8000, signal);
@@ -354,7 +356,7 @@ export async function inspectResetCredits(
         return jsonResponse({ error: "Invalid upstream reset-credit response" }, 502);
       }
       const accountReceipt = confirmAccount ? codexBearerAccountKey(configuredAdminToken(), auth.chatgptAccountId, auth.accessToken) : undefined;
-      return jsonResponse({ ...safeResetCreditsDto(parsed.value), sessionCanSpend, ...(accountReceipt ? { accountReceipt } : {}) });
+      return jsonResponse({ ...safeResetCreditsDto(parsed.value), ...session, ...(accountReceipt ? { accountReceipt } : {}) });
     } finally {
       detachBodyAbort();
       linkedSignal.cleanup();

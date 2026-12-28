@@ -1,3 +1,5 @@
+import { providerCapabilityError } from "../providers/registry";
+import { providerCapabilityRefusal } from "./provider-capability-refusal";
 import { rethrowRequestContainerCapacity } from "./request-container-budget";
 import { formatErrorResponse } from "../bridge/errors";
 import { openAIChatTransport } from "../adapters/openai-chat/wire";
@@ -150,6 +152,9 @@ async function serveEmbeddings(
   if (!parsed) return finish(formatErrorResponse(400, "invalid_request_error", INVALID_BODY));
   logCtx.requestedModel = parsed.model;
 
+  const [selector] = parsed.model.split("/", 1);
+  const unsupported = providerCapabilityError(selector, config.providers[selector]);
+  if (unsupported) return finish(providerCapabilityRefusal(unsupported));
   const target = resolveEmbeddingTarget(config, parsed.model);
   if (!target.ok) {
     return finish(formatErrorResponse(

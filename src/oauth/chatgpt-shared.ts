@@ -1,3 +1,4 @@
+import { issuedTokenExpiresAt } from "../codex/token-expiry";
 import type { OAuthCredentials } from "./types";
 
 /**
@@ -25,6 +26,11 @@ export function decodeJwtPayload(token: string): Record<string, unknown> | undef
   }
 }
 
+/**
+ * Display identity of a generic ChatGPT login. The last resort, a sole organizations entry, is a
+ * membership and not a workspace claim, so nothing that stores a pool account, sends an account
+ * header or binds a request may use this. Those callers use `explicitChatGptAccountId`.
+ */
 export function extractAccountId(idToken?: string, accessToken?: string): string | undefined {
   for (const token of [idToken, accessToken]) {
     if (!token) continue;
@@ -36,7 +42,7 @@ export function extractAccountId(idToken?: string, accessToken?: string): string
       return (ns as Record<string, unknown>).chatgpt_account_id as string;
     }
     const orgs = payload.organizations;
-    if (Array.isArray(orgs) && orgs[0] && typeof orgs[0].id === "string") return orgs[0].id as string;
+    if (Array.isArray(orgs) && orgs.length === 1 && typeof orgs[0]?.id === "string") return orgs[0].id as string;
   }
   return undefined;
 }
@@ -60,7 +66,11 @@ export function extractEmail(idToken?: string, accessToken?: string): string | u
   return undefined;
 }
 
-export function credsFromToken(data: Record<string, unknown>): OAuthCredentials {
+/**
+ * `refreshFallback` is the token a refresh was made with. A refresh response may omit the refresh
+ * token or send an empty one, which means the stored token stays valid. Logins have no fallback.
+ */
+export function credsFromToken(data: Record<string, unknown>, refreshFallback = ""): OAuthCredentials {
   const idToken = typeof data.id_token === "string" ? data.id_token : undefined;
   // This parses a response from an external boundary, so the access token is
   // validated rather than cast. A 200 carrying no access_token would otherwise
@@ -70,22 +80,13 @@ export function credsFromToken(data: Record<string, unknown>): OAuthCredentials 
     ? data.access_token
     : undefined;
   if (!accessToken) throw new Error("ChatGPT token response missing access token");
-  const refreshToken = typeof data.refresh_token === "string" ? data.refresh_token : "";
-  // ?? only guards null/undefined; NaN or a string expires_in would otherwise
-  // produce a NaN expiry that never compares as expired, and a negative duration
-  // would stamp an already-past expiry — both block refresh semantics.
-  const expiresIn =
-    typeof data.expires_in === "number" && Number.isFinite(data.expires_in) && data.expires_in >= 0
-      ? data.expires_in
-      : 3600;
-  // The computed timestamp itself must stay finite: Number.MAX_VALUE passes
-  // Number.isFinite but overflows to Infinity once multiplied by 1000.
-  const computedExpires = Date.now() + expiresIn * 1000;
-  const expires = Number.isFinite(computedExpires) ? computedExpires : Date.now() + 3600 * 1000;
+  const refreshToken = typeof data.refresh_token === "string" && data.refresh_token.length > 0
+    ? data.refresh_token
+    : refreshFallback;
   return {
     access: accessToken,
     refresh: refreshToken,
-    expires,
+    expires: issuedTokenExpiresAt(accessToken, data.expires_in),
     accountId: extractAccountId(idToken, accessToken),
     email: extractEmail(idToken, accessToken),
   };

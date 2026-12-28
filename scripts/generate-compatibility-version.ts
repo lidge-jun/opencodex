@@ -12,7 +12,8 @@ export interface CompatibilityVersionManifest {
   files: Array<{ path: string; sha256: string }>;
 }
 
-const REQUIRED_ROOT_FILES = ["package.json", "bun.lock", "scripts/model-metadata.source.json"] as const;
+const REQUIRED_ROOT_FILES = ["package.json", "bun.lock", "scripts/model-metadata.source.json",
+  "data/providers/registry.v1.json", "data/providers/registry.schema.json", "data/providers/capability-map.json"] as const;
 const SELF_PATH = "src/generated/compatibility-version.json";
 
 function decodeGitPaths(bytes: Uint8Array): string[] {

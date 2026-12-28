@@ -145,7 +145,7 @@ describe("pool alternatives must be entitled to the model", () => {
   function poolConfig(): OcxConfig {
     saveCodexAccountCredential("pool-a", {
       accessToken: "access-pool-a", refreshToken: "refresh-pool-a",
-      expiresAt: Date.now() + 5 * 60_000, chatgptAccountId: "acct-pool-a",
+      expiresAt: Date.now() + 60 * 60_000, chatgptAccountId: "acct-pool-a",
     });
     return {
       providers: { deepseek: { adapter: "openai-responses", authMode: "key", baseUrl: "https://deepseek.example.test/v1" } },

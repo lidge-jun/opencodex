@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "sentDays": {},
+  "lastSentDay": null,
+  "lastSentAt": null,
+  "ineligibleThroughDay": "2026-12-27",
+  "retryAfterUntil": null,
+  "envOptOutActiveSince": null,
+  "envOptOutOwners": [],
+  "pendingDecision": null,
+  "everReported": false
+}

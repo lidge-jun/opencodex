@@ -168,6 +168,11 @@ function parseProviderProxyRoute(providerName: string, raw: string, scope?: stri
  */
 export function resolveProviderEgress(context: ProviderEgressContext): ProviderEgress {
   const { providerName, provider, account } = context;
+  if (account?.egress?.unreadable) {
+    // No account id here: this message reaches the client and the log.
+    const reason = "config.json has a field in the egress of the selected Codex account that this OpenCodex does not know, so its route cannot be established. Update OpenCodex";
+    throw new InvalidProviderEgressError("proxy", reason, reason);
+  }
   // An account that names its own proxy replaces the provider's; one that does not inherits it.
   const accountProxy = account?.egress?.proxy;
   const scope = accountProxy !== undefined ? account!.scope : undefined;
@@ -344,10 +349,31 @@ const EGRESS_VALIDATION_URL = "https://validation.invalid/";
  * this repository two definitions of a valid proxy value and no check that they agree.
  */
 /** The configuration error for a pool account's egress object, or null when it is usable. */
+export const POOL_ACCOUNT_EGRESS_KEYS = ["proxy", "noProxy"] as const;
+
+/**
+ * The document to write or export: a route that loaded as unreadable is the route of the file again. A
+ * route object that `document` took over from `file` is the file's own text and stays as it is.
+ */
+export function withUnreadableEgressRestored<T extends object>(document: T, file?: object): T {
+  const rows = (root: object | undefined): any[] => {
+    const { codexAccounts } = (root ?? {}) as { codexAccounts?: unknown };
+    return Array.isArray(codexAccounts) ? codexAccounts : [];
+  };
+  const own = new Set(rows(file).map(row => row?.egress));
+  const loaded = (row: any): boolean => !!row?.egress?.unreadable && !own.has(row.egress);
+  if (!rows(document).some(loaded)) return document;
+  return { ...document, codexAccounts: rows(document).map(row => loaded(row) ? { ...row, egress: row.egress.unreadable } : row) };
+}
+
+
 export function poolAccountEgressConfigError(scope: string, egress: unknown): string | null {
   if (egress === undefined) return null;
   if (!egress || typeof egress !== "object" || Array.isArray(egress)) return `${scope} must be an object with optional proxy and noProxy`;
   const { proxy, noProxy, ...rest } = egress as PoolAccountEgress & Record<string, unknown>;
+  // Only what a load produces: a block that really holds a field outside the two known ones.
+  if (rest.unreadable && typeof rest.unreadable === "object" && Object.keys(egress).length === 1
+    && Object.keys(rest.unreadable).some(key => !(POOL_ACCOUNT_EGRESS_KEYS as readonly string[]).includes(key))) return null;
   if (Object.keys(rest).length > 0) return `${scope} accepts only proxy and noProxy`;
   try {
     resolveProviderEgress({ providerName: "<validation>", provider: {}, url: EGRESS_VALIDATION_URL,

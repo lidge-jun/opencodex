@@ -3,6 +3,13 @@
 `src/codex/catalog/effort.ts` projects each catalog onto the selected Codex runtime's supported
 efforts. This projection runs on each sync; its diagnostic is an observation, not a heartbeat.
 
+For display only, `GET /api/settings` reuses a known version for five minutes while selection
+inputs match. The next active read starts an asynchronous refresh. A changed selection or cleared
+memo uses cold discovery immediately. Unknown versions and catalog reads keep their 15-second
+window from publication. History checks count 15 seconds from the selected candidate’s own
+probe. Later probes and warm reads never extend that deadline. Passive reads start no probe.
+The display window never authorizes execution. See `tests/config/settings-stream-mode.test.ts`.
+
 The CLI probe, retained sync and convergence pair each bundled catalog with its runtime version.
 For downloaded catalogs, Codex 0.138.0 and newer accept nonempty custom effort names; earlier
 versions and unknown versions use the observed closed ladder. Empty names are never accepted.
@@ -53,8 +60,12 @@ levels it cannot use (`src/client/catalog-adjustment.ts`). Installed-runtime rec
 - A removed default becomes the highest remaining level at or below it, or at or below `medium` when
   its order is unknown, and otherwise the lowest remaining level. It is never left out, because Codex
   shows a missing default as `none` and its model picker sends that value.
-- The copy records the change in the top-level `opencodex_adjusted` field, which Codex ignores. The
-  user is told when that record differs from the one in the installed catalog.
+- The copy records the change in the top-level `opencodex_adjusted` field, which Codex ignores,
+  including `omittedContextWindows` for omitted models with a positive `context_window` so
+  `readConnectedClaudeContextWindows` in `src/cli/claude.ts` keeps their context sizes (and route,
+  native and desktop3p aliases) available to Claude Code (#10035). The
+  user is told when that record differs from the one in the installed catalog (ignoring
+  `omittedContextWindows`-only changes).
   The installed copy, including the record, must fit the same UTF-8 byte limit as the download.
   Check this before changing the selected runtime or replacing the file. If a copy for a newer
   runtime is too large, still try the current runtime's copy. Only the displayed names are

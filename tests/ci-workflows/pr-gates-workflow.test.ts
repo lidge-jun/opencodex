@@ -3,10 +3,10 @@ import { readFileSync } from "node:fs";
 import { repoPath } from "../helpers/repo-root";
 
 /**
- * #7654: one "PR gates" pull_request_target/status run per event instead of three. The three
- * gates keep their logic in their own files and run as local reusable workflows. These checks pin
- * the consolidation's security-relevant shape: where triggers live, which commit the callees load
- * from, the GITHUB_TOKEN ceilings, and which jobs own which concurrency group.
+ * #7654: one "PR gates" pull_request_target/status run per event, and one runner job for the label,
+ * hygiene and target gates together. The logic stays in its own files and runs as local reusable
+ * workflows. These checks pin the security-relevant shape: where triggers live, which commit the
+ * callees load from, the GITHUB_TOKEN ceilings, and which jobs own which concurrency group.
  */
 
 type Job = Record<string, unknown> & {
@@ -23,10 +23,12 @@ type Workflow = Record<string, unknown> & {
 const read = (name: string) => Bun.YAML.parse(readFileSync(repoPath(`.github/workflows/${name}`), "utf8")) as Workflow;
 const LEVEL: Record<string, number> = { none: 0, read: 1, write: 2 };
 
-const LABELER_TYPES = ["edited", "labeled", "opened", "synchronize", "unlabeled"];
-const HYGIENE_TYPES = ["edited", "labeled", "opened", "reopened", "synchronize", "unlabeled"];
 const GATE_TYPES = ["edited", "labeled", "opened", "ready_for_review", "reopened", "synchronize", "unlabeled"];
-const CALLEES = { label: "pr-labeler.yml", hygiene: "pr-hygiene.yml", "ci-labels": "pr-ci-labels.yml", enforce: "enforce-pr-target.yml" } as const;
+const CALLEES = { "ci-labels": "pr-ci-labels.yml", "stop-ci": "pr-close-cancel.yml", enforce: "enforce-pr-target.yml" } as const;
+/** Evaluate a checked-in condition. The conditions here use only operators that mean the same in JavaScript. */
+const holds = (expression: string, github: unknown, needs: unknown = { "resolve-pr": { outputs: { "pull-number": "" } } }, steps: unknown = {}): boolean =>
+  Boolean(new Function("github", "needs", "steps", "contains", "fromJSON", "cancelled", "return (" + expression.replace(/^\$\{\{|\}\}$/g, "").replaceAll("needs.resolve-pr.outputs.pull-number", 'needs["resolve-pr"].outputs["pull-number"]') + ");")(
+    github, needs, steps, (list: string[], item: string) => list.includes(item), JSON.parse, () => false));
 
 describe("PR gates caller (#7654)", () => {
   const caller = read("pr-gates.yml");
@@ -35,7 +37,7 @@ describe("PR gates caller (#7654)", () => {
     expect(Object.keys(caller.on ?? {}).sort()).toEqual(["pull_request_target", "status"]);
     // A branches: or paths: filter would let a PR skip every gate (see ci-workflows.test.ts).
     expect(Object.keys(caller.on?.pull_request_target ?? {})).toEqual(["types"]);
-    expect([...(caller.on?.pull_request_target?.types ?? [])].sort()).toEqual(GATE_TYPES);
+    expect([...(caller.on?.pull_request_target?.types ?? [])].sort()).toEqual([...GATE_TYPES, "closed"].sort());
   });
 
   test("grants no default token and holds no workflow-level concurrency group", () => {
@@ -44,7 +46,7 @@ describe("PR gates caller (#7654)", () => {
   });
 
   test("calls each gate as a local reusable workflow from the caller's own commit", () => {
-    expect(Object.keys(caller.jobs ?? {})).toEqual(["label", "hygiene", "ci-labels", "enforce"]);
+    expect(Object.keys(caller.jobs ?? {})).toEqual(["ci-labels", "stop-ci", "enforce"]);
     for (const [job, file] of Object.entries(CALLEES)) {
       const spec = caller.jobs![job]!;
       // ./ resolves from the caller's commit, which for pull_request_target and status is the
@@ -55,20 +57,65 @@ describe("PR gates caller (#7654)", () => {
     }
   });
 
-  test("starts the labeler and hygiene only for the pull_request_target actions they used to subscribe to", () => {
-    const actions = (condition: string | undefined) => {
-      const list = /fromJSON\('(\[[^']*\])'\)/.exec(String(condition ?? ""));
-      expect(list).not.toBeNull();
-      return (JSON.parse(list![1]!) as string[]).sort();
-    };
-    for (const [job, types] of [["label", LABELER_TYPES], ["hygiene", HYGIENE_TYPES]] as const) {
-      const condition = caller.jobs![job]!.if;
-      expect(String(condition)).toContain("github.event_name == 'pull_request_target'");
-      expect(String(condition)).toContain("github.event.action");
-      expect(actions(condition)).toEqual([...types]);
-    }
-    // The gate decides for itself: resolve-pr keeps the trusted status / label filter.
+  test("every pull request event but a close runs the label, hygiene and target gates in one job", () => {
+    // GitHub drops a waiting run when a newer one arrives, so the newest run has to do all of the work.
     expect(caller.jobs!.enforce!.if).toBeUndefined();
+    const { "resolve-pr": resolver, "enforce-target": gate } = read(CALLEES.enforce).jobs!;
+    const skipped = { "resolve-pr": { outputs: { "pull-number": "" } } };
+    // An output that was never set compares as an empty string.
+    expect(holds("needs.resolve-pr.outputs.pull-number != ''", {}, { "resolve-pr": { outputs: { "pull-number": "" } } })).toBe(false);
+    for (const action of GATE_TYPES) {
+      const github = { event_name: "pull_request_target", event: { action, label: { name: "bug" }, pull_request: { number: 42 } } };
+      expect(`${action}:${holds(resolver!.if!, github)}:${holds(gate!.if!, github, skipped)}`).toBe(`${action}:false:true`);
+      const steps = gate!.steps as { name?: string; if?: string }[];
+      const running = steps.filter(step => step.if === undefined || holds(step.if, github, skipped, { trusted: { outcome: "success" } }));
+      expect(running).toHaveLength(4);
+    }
+    const closed = { event_name: "pull_request_target", event: { action: "closed", pull_request: { number: 42 } } };
+    expect([holds(resolver!.if!, closed), holds(gate!.if!, closed, skipped)]).toEqual([false, false]);
+  });
+
+  test("a failed gate step does not hide the next one, and nothing runs without the trusted checkout", () => {
+    const steps = read(CALLEES.enforce).jobs!["enforce-target"]!.steps as { id?: string; uses?: string; if?: string }[];
+    const github = { event_name: "pull_request_target", event: { action: "edited" } };
+    expect(steps[0]?.id).toBe("trusted");
+    for (const step of steps.slice(2)) {
+      // cancelled() is a status function, so GitHub does not add success() to the condition.
+      expect(step.if).toContain("!cancelled()");
+      expect(holds(step.if!, github, {}, { trusted: { outcome: "success" } })).toBe(true);
+      expect(holds(step.if!, github, {}, { trusted: { outcome: "failure" } })).toBe(false);
+    }
+  });
+
+  test("a status event runs only the target gate, and only for the resolved CodeRabbit pull request", () => {
+    const { "resolve-pr": resolver, "enforce-target": gate } = read(CALLEES.enforce).jobs!;
+    const event = { context: "CodeRabbit", state: "success", sender: { login: "coderabbitai[bot]", id: 136622811 } };
+    const status = (change = {}) => ({ event_name: "status", event: { ...event, ...change } });
+    expect(holds(resolver!.if!, status())).toBe(true);
+    for (const change of [{ context: "ci" }, { state: "failure" }, { sender: { login: "coderabbitai[bot]", id: 1 } }, { sender: { login: "x", id: 136622811 } }]) {
+      expect(holds(resolver!.if!, status(change))).toBe(false);
+    }
+    expect(resolver!.permissions).toEqual({ contents: "read", "pull-requests": "read" });
+    expect(holds(gate!.if!, status(), { "resolve-pr": { outputs: { "pull-number": "" } } })).toBe(false);
+    const resolved = { "resolve-pr": { outputs: { "pull-number": "42" } } };
+    expect(holds(gate!.if!, status(), resolved)).toBe(true);
+    const steps = gate!.steps as { name?: string; if?: string }[];
+    expect(steps.filter(step => step.if === undefined || holds(step.if, status(), resolved, { trusted: { outcome: "success" } })).map(step => step.name))
+      .toEqual(["Checkout trusted PR-quality scripts", "Enforce PR target and description"]);
+  });
+
+  test("a merged or closed pull request starts only the job that stops its CI, with trusted code", () => {
+    const starts = (event_name: string, action?: string) => holds(caller.jobs!["stop-ci"]!.if!, { event_name, event: { action } });
+    expect([starts("pull_request_target", "closed"), starts("pull_request_target", "synchronize"), starts("status")]).toEqual([true, false, false]);
+    const callee = read(CALLEES["stop-ci"]);
+    expect(callee.permissions).toEqual({ contents: "read", "pull-requests": "read", actions: "write" });
+    const steps = callee.jobs!["stop-ci"]!.steps as { uses?: string; run?: string; with?: Record<string, unknown> }[];
+    expect(steps).toHaveLength(2);
+    expect(steps[0]!.with).toEqual({ ref: "${{ github.event.repository.default_branch }}", "persist-credentials": false, "sparse-checkout": ".github/scripts" });
+    for (const step of steps) {
+      expect(step.run).toBeUndefined();
+      expect(String(step.with?.script ?? "")).not.toContain("${{");
+    }
   });
 
   test("only the three CI labels reach the job that may restart a run, and it runs no pull request code", () => {
@@ -122,13 +169,11 @@ describe("PR gate callees (#7654)", () => {
   });
 
   test("keep their concurrency groups on their own jobs, which exist only when the caller job runs", () => {
-    const label = read("pr-labeler.yml").jobs!.label!;
-    expect(label.concurrency).toEqual({ group: "pr-labeler-${{ github.event.pull_request.number }}", "cancel-in-progress": true });
     const ciLabels = read("pr-ci-labels.yml").jobs!["apply-ci-labels"]!;
     expect(ciLabels.concurrency).toEqual({ group: "pr-ci-labels-${{ github.event.pull_request.number }}", "cancel-in-progress": false });
-    const hygiene = read("pr-hygiene.yml").jobs!.hygiene!;
-    expect(hygiene.concurrency).toEqual({ group: "pr-gate-comment-${{ github.event.pull_request.number }}", "cancel-in-progress": false });
+    const stop = read("pr-close-cancel.yml").jobs!["stop-ci"]!;
+    expect(stop.concurrency).toEqual({ group: "pr-close-cancel-${{ github.event.pull_request.number }}", "cancel-in-progress": false });
     const gate = read("enforce-pr-target.yml").jobs!["enforce-target"]!;
-    expect(gate.concurrency).toEqual({ group: "pr-gate-comment-${{ needs.resolve-pr.outputs.pull-number }}", "cancel-in-progress": false });
+    expect(gate.concurrency).toEqual({ group: "pr-gate-comment-${{ github.event.pull_request.number || needs.resolve-pr.outputs.pull-number }}", "cancel-in-progress": false });
   });
 });

@@ -19,6 +19,10 @@ function equalOpaqueId(left: string, right: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+export function hasExpiredApiKeyRotation(config: OcxConfig, now = Date.now()): boolean {
+  return (config.apiKeys ?? []).some(entry => entry.pendingRotation && Date.parse(entry.pendingRotation.expiresAt) <= now);
+}
+
 export function removeExpiredApiKeyRotations(config: OcxConfig, now = Date.now()): boolean {
   let changed = false;
   for (const entry of config.apiKeys ?? []) {

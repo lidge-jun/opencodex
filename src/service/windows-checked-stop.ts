@@ -12,7 +12,7 @@
  *    With a task registered or a stray sweep running, the Schedule host PID is read (2 s).
  *    Admission runs here, after the probe and before anything changes.
  * 2. Bind (src/service/windows-stop-binding.ts) and open an exit watch per wrapper.
- * 3. Ask the manager: verified Task Scheduler instances (normally 2 s; installs and restarts can use deadline slack);
+ * 3. Ask the manager: verified Task Scheduler instances (normally 2 s; installs, restarts, and package updates can use deadline slack);
  *    WinSW a non-waiting stop (2 s) and an SCM poll
  *    capped at <stoptimeout> + 2 s. Denied is denied; an overrun is unknown; neither goes on.
  * 4. Terminate the bound survivors through the checked primitive, deepest first.

@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { delimiter, dirname, join } from "node:path";
 import { realpathSync as kernelRealpath } from "node:fs";
 import { repoPath } from "../helpers/repo-root";
+import { copyUpdateRuntime } from "../helpers/update-runtime-tree";
 import { appendOwnPackageManagerPath, ownPackageManagerDirs, trustedCanonicalPath } from "../../src/update/own-tool-path.mjs";
 
 // A fake filesystem: d = directory, f = file, l = symlink (target), each with its owner and mode.
@@ -144,8 +145,7 @@ test.skipIf(process.platform !== "linux")("an npm install plans and applies a pi
     // A runner's umask (often 002) makes new directories group-writable, which the lookup refuses
     // by design; the prefix must look like a real one: owned and writable only by its owner.
     for (const path of [root, join(root, "bin"), join(root, "lib")]) chmodSync(path, 0o755);
-    cpSync(repoPath("src"), join(pkg, "src"), { recursive: true });
-    cpSync(repoPath("bin"), join(pkg, "bin"), { recursive: true });
+    copyUpdateRuntime(pkg);
     const manifest = JSON.parse(readFileSync(repoPath("package.json"), "utf8")); manifest.version = "2.0.0";
     writeFileSync(join(pkg, "package.json"), JSON.stringify(manifest));
     symlinkSync(repoPath("node_modules"), join(pkg, "node_modules"));

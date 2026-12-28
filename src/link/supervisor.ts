@@ -1,6 +1,6 @@
-import { mkdirSync, readFileSync, unlinkSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { atomicWriteFile } from "../config/atomic-write";
+import { serverTracksChildren, spawnOwnedProcess } from "../runtime/owned-processes";
 import type { RuntimeOwnerScope } from "../config/process-state";
 import { ownerScope as currentOwnerScope, provableOwnerScope, samePidSpace, startIdentityOf, UNPROVABLE_OWNER_SCOPE } from "../lib/process-holder.mjs";
 import { linkDir, linkKnownHostsPath, linkStorePath } from "./paths";
@@ -268,16 +268,19 @@ function defaultProcessAlive(pid: number): boolean | null {
   }
 }
 
-function defaultKillProcess(pid: number, signal: NodeJS.Signals = "SIGTERM"): void {
-  try { process.kill(pid, signal); } catch { /* the process may already have exited */ }
-}
-
 export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervisor {
   const storePath = linkStorePath();
   const journalPath = deps.operationsJournalPath ?? operationsJournalPath();
   const storeDir = deps.pidfileDir ?? linkDir();
   const readStore = deps.readStore ?? (() => readLinkStore(storePath));
   const runner = deps.runner ?? createSshRunner();
+  const launchTunnel = (linkId: string, argv: string[], stderrLine?: (line: string) => boolean): SshChild => {
+    // The built-in runner registers the raw child before attaching readers. An injected runner
+    // owns its spawn internals, so register its returned handle before the supervisor uses it.
+    if (deps.runner) return spawnOwnedProcess("ssh", () => stderrLine
+      ? runner.spawnTunnel(argv, { stderrLine }) : runner.spawnTunnel(argv), linkId);
+    return runner.spawnTunnel(argv, { stderrLine, launch: launch => spawnOwnedProcess("ssh", launch, linkId) });
+  };
   const now = deps.now ?? (() => Date.now());
   const setTimer = deps.setTimer ?? ((callback, ms) => setInterval(callback, ms));
   const clearTimer = deps.clearTimer ?? ((timer: ReturnType<typeof setInterval>) => clearInterval(timer));
@@ -299,7 +302,9 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
       ...(scope ? { ownerScope: scope, ...(startIdentity ? { startIdentity } : {}) } : { ownerScope: { ...UNPROVABLE_OWNER_SCOPE } }),
     };
   };
-  const killProcess = deps.killProcess ?? defaultKillProcess;
+  // Legacy pidfiles cannot prove server ownership. Only an external runner with its own
+  // identity and signalling callbacks can manage them. The proxy observes them passively.
+  const killProcess = serverTracksChildren() ? undefined : deps.killProcess;
   const processAlive = deps.processAlive ?? defaultProcessAlive;
   const loadPidfile = deps.readPidfile ?? ((path: string): Pidfile | null => {
     let text: string;
@@ -315,15 +320,8 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
   const readPidfile = (path: string): Pidfile | null => {
     try { return loadPidfile(path); } catch { return null; }
   };
-  const writePidfile = deps.writePidfile ?? ((path: string, pidfile: Pidfile) => {
-    mkdirSync(storeDir, { recursive: true, mode: 0o700 });
-    atomicWriteFile(path, `${JSON.stringify(pidfile)}\n`);
-  });
-  const removePidfile = deps.removePidfile ?? ((path: string) => {
-    try { unlinkSync(path); } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    }
-  });
+  const writePidfile = serverTracksChildren() ? undefined : deps.writePidfile;
+  const removePidfile = serverTracksChildren() ? undefined : deps.removePidfile;
   const warn = deps.warn ?? ((message: string) => console.warn(message));
   const sshCapture = deps.sshCapture ?? defaultSshCaptureOpener(storeDir);
   // Runs at server start even with no links, so an earlier process's capture files still expire.
@@ -417,7 +415,7 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
       const pidfile = readPidfile(pidfilePath(record.id));
       if (!pidfile || pidfile.linkId !== record.id) continue;
       // macOS deliberately has no exact argv source here. A ps rendering is not an identity proof.
-      if (platform !== "linux") {
+      if (!killProcess || platform !== "linux") {
         orphanUnverified.add(record.id);
         continue;
       }
@@ -482,7 +480,7 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
    * multi-route link at the next start until that process exits.
    */
   const dropStalePidfile = (linkId: string): void => {
-    try { removePidfile(pidfilePath(linkId)); } catch { warn(`[link] stale pidfile could not be removed link=${linkId}`); }
+    try { removePidfile?.(pidfilePath(linkId)); } catch { warn(`[link] stale pidfile could not be removed link=${linkId}`); }
   };
 
   /**
@@ -499,7 +497,7 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
     if (processGone(watched)) { if (act) dropStalePidfile(record.id); return; }
     orphanUnverified.add(record.id);
     const identity = platform === "linux" && identified(pidfile) ? processIdentity(pidfile) : "unreadable";
-    if (act && identity === "same") {
+    if (act && killProcess && identity === "same") {
       killProcess(pidfile.pid, "SIGTERM");
       watched.signal = { at: now(), killed: false };
     }
@@ -595,7 +593,7 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
           delete watched.signal;
         } else if (!signal.killed && current - signal.at >= 2_000) {
           signal.killed = true;
-          killProcess(watched.pid, "SIGKILL");
+          killProcess?.(watched.pid, "SIGKILL");
         } else if (current - signal.at >= 4_000) {
           // Still there: nothing is signalled again; the link stays blocked until the watch sees it gone.
           delete watched.signal;
@@ -724,7 +722,7 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
         // buildTunnelArgv refuses an explicit route for any destination but the alias instead of ignoring it.
         route: record.explicitRoute ?? null,
       });
-      const child = runner.spawnTunnel(argv, { stderrLine });
+      const child = launchTunnel(record.id, argv, stderrLine);
       const generation = registerGeneration(record.id);
       const connection = nextLinkConnectionGeneration();
       connectionNames.set(record.id, connection);
@@ -733,7 +731,7 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
       // Owned and watched before anything else can fail, so a failed pidfile write never leaves an untracked tunnel.
       watchExit(record.id, child, generation);
       try {
-        writePidfile(pidfilePath(record.id), { version: 1, linkId: record.id, pid: child.pid, argv, ...spawnIdentity(child.pid) });
+        writePidfile?.(pidfilePath(record.id), { version: 1, linkId: record.id, pid: child.pid, argv, ...spawnIdentity(child.pid) });
       } catch {
         forwardReleases.delete(record.id);
         return { child, generation: connection, setupFailed: true };
@@ -787,7 +785,7 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
         ...(capture ? { logLevel: capture.logLevel } : {}),
         route: record.explicitRoute ?? null,
       });
-      const child = capture ? runner.spawnTunnel(argv, { stderrLine: capture.stderrLine }) : runner.spawnTunnel(argv);
+      const child = launchTunnel(record.id, argv, capture?.stderrLine);
       const generation = registerGeneration(record.id);
       connectionNames.set(record.id, nextLinkConnectionGeneration());
       // An older child's exit still being classified no longer speaks for this link.
@@ -798,7 +796,7 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
       setEvent(record.id, { type: "spawn", now: now() });
       // Watched before the pidfile write can fail, so a child whose write failed still has its exit seen.
       watchExit(record.id, child, generation);
-      writePidfile(pidfilePath(record.id), { version: 1, linkId: record.id, pid: child.pid, argv, ...spawnIdentity(child.pid) });
+      writePidfile?.(pidfilePath(record.id), { version: 1, linkId: record.id, pid: child.pid, argv, ...spawnIdentity(child.pid) });
     } catch {
       failAttempt(record.id, prior, "forward", "spawn_failed");
     }

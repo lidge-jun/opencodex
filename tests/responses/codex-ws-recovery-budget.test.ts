@@ -180,7 +180,7 @@ test.each([true, false])('native Blue Pool skips a standard-only active credenti
   const sent: unknown[] = [];
   bindCodexAccountEgressConfig(fixture);
   for (const id of [account, alternate]) saveCodexAccountCredential(id, { accessToken: id + '-access', refreshToken: id + '-refresh',
-    expiresAt: Date.now() + 300_000, chatgptAccountId: id + '-workspace' });
+    expiresAt: Date.now() + 60 * 60_000, chatgptAccountId: id + '-workspace' });
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
     const auth = new Headers(init?.headers).get('authorization');
@@ -209,7 +209,7 @@ test('native Blue can use the eligible caller when the active pooled account onl
   const sent: unknown[] = [];
   bindCodexAccountEgressConfig(fixture);
   saveCodexAccountCredential(account, { accessToken: 'fixture-pool-access', refreshToken: 'fixture-pool-refresh',
-    expiresAt: Date.now() + 300_000, chatgptAccountId: 'fixture-pool-workspace' });
+    expiresAt: Date.now() + 60 * 60_000, chatgptAccountId: 'fixture-pool-workspace' });
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
     const auth = new Headers(init?.headers).get('authorization');
@@ -348,7 +348,7 @@ test("saved Blue stays on an eligible caller across a pooled native WebSocket tu
     bindCodexAccountEgressConfig(poolConfig);
     try {
       saveCodexAccountCredential(account, { accessToken: "pool-access", refreshToken: "pool-refresh",
-        expiresAt: Date.now() + 300_000, chatgptAccountId: "pool-workspace" });
+        expiresAt: Date.now() + 60 * 60_000, chatgptAccountId: "pool-workspace" });
       globalThis.fetch = (async (url, init) => {
         if (!String(url).includes("/models")) throw new Error("unexpected HTTP dispatch");
         return blueRoster(model, new Headers(init?.headers).get("authorization") === "Bearer fixture");
@@ -404,7 +404,7 @@ test("saved Blue reaches the native compact endpoint for another enabled model",
 
 async function warmCombo() {
   saveCodexAccountCredential(account, { accessToken: 'fixture-pool-access', refreshToken: 'fixture-pool-refresh',
-    expiresAt: Date.now() + 300_000, chatgptAccountId: 'fixture-account' });
+    expiresAt: Date.now() + 60 * 60_000, chatgptAccountId: 'fixture-account' });
   const initial = [message('fixture prefix '.repeat(100))];
   const warm = await run(initial, budget(1, false), undefined, poolConfig);
   expect(await warm.text()).toContain('response.completed');
@@ -453,7 +453,7 @@ test.each(['native-first-refused', 'first-refused', 'guard-refused', 'sent-then-
   const fixture = { ...poolConfig, codexPool: { poolOnly: true } };
   bindCodexAccountEgressConfig(fixture);
   saveCodexAccountCredential(account, { accessToken: 'fixture-blue', refreshToken: 'fixture-refresh',
-    expiresAt: Date.now() + 300_000, chatgptAccountId: 'fixture-blue-workspace' });
+    expiresAt: Date.now() + 60 * 60_000, chatgptAccountId: 'fixture-blue-workspace' });
   resetCodexModelEntitlementCacheForTests();
   setCodexWsReuseAcrossTurns(false);
   const frames: Record<string, unknown>[] = [];
@@ -516,7 +516,7 @@ test.each([1, 2])('stored credential replay accounts for admitted cache recovery
   const prefix = [message('fixture prefix '.repeat(100))];
   const input = [...prefix, answer, message('next')];
   const saveToken = (accessToken: string) => saveCodexAccountCredential(account, {
-    accessToken, refreshToken: 'fixture-pool-refresh', expiresAt: Date.now() + 300_000,
+    accessToken, refreshToken: 'fixture-pool-refresh', expiresAt: Date.now() + 60 * 60_000,
     chatgptAccountId: 'fixture-account',
   });
   saveToken('fixture-rejected-access');

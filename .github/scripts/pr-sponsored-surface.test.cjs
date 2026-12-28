@@ -9,6 +9,10 @@ describe("isRestrictedPath", () => {
     for (const path of [
       "src/oauth/store.ts",
       ".github/workflows/release.yml",
+      ".github/scripts/pr-close-cancel.cjs",
+      ".github/scripts/pr-hygiene-gate.cjs",
+      ".github/scripts/pr-labeler.cjs",
+      "scripts/ci/assert-requested-jobs.sh",
       "scripts/release.ts",
       "src/server/management-auth.ts",
       "package.json",

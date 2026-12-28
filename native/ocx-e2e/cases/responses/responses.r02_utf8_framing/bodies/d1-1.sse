@@ -1,0 +1,16 @@
+event:response.created
+data:{"type":"response.created","response":{"id":"resp_r02","object":"response","status":"in_progress","model":"m1","output":[]}}
+
+event: response.output_item.addeddata: {"type":"response.output_item.added","output_index":0,"item":{"id":"msg_r02","type":"message","status":"in_progress","role":"assistant","content":[]}}event:response.content_part.added
+data:{"type":"response.content_part.added","item_id":"msg_r02","output_index":0,"content_index":0,"part":{"type":"output_text","text":"","annotations":[]}}
+
+data:{"type":"response.output_text.delta","item_id":"msg_r02","output_index":0,"content_index":0,"delta":"한글테스트"}
+
+event:response.output_text.deltadata:{"type":"response.output_text.delta","item_id":"msg_r02","output_index":0,"content_index":0,"delta":"𐐀🚀"}event: response.output_item.done
+data: {"type":"response.output_item.done","output_index":0,"item":{"id":"msg_r02","type":"message","status":"completed","role":"assistant","content":[{"type":"output_text","text":"한글테스트𐐀🚀","annotations":[]}]}}
+
+event:response.output_item.addeddata:{"type":"response.output_item.added","output_index":1,"item":{"id":"fc_r02_1","type":"function_call","call_id":"call_r02_1","name":"utf8_tool","arguments":"","status":"in_progress"}}data:{"type":"response.function_call_arguments.delta","item_id":"fc_r02_1","output_index":1,"delta":"{\"text\":\"한글𐐀\"}"}
+
+event: response.output_item.done
+data: {"type":"response.output_item.done","output_index":1,"item":{"id":"fc_r02_1","type":"function_call","call_id":"call_r02_1","name":"utf8_tool","arguments":"{\"text\":\"한글𐐀\"}","status":"completed"}}
+

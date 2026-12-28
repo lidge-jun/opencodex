@@ -16,6 +16,13 @@ export function captureLiveTopologyBaseline(config: OcxConfig): void {
   baselines.set(config, snapshot(config));
 }
 
+/** Replace the listener settings of a baseline with the active values they are compared with. */
+export function withLiveTopologyBaseline(config: OcxConfig, baseline: OcxConfig): Record<string, unknown> {
+  const merged = { ...baseline } as unknown as Record<string, unknown>;
+  for (const key of LIVE_TOPOLOGY_KEYS) delete merged[key];
+  return Object.assign(merged, baselines.get(config));
+}
+
 /** Merge desired next-start settings without mutating active values. */
 export function projectLiveTopology(
   config: OcxConfig, persisted: OcxConfig,

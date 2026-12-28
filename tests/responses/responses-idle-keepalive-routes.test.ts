@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { saveConfig } from "../../src/config";
 import { flushConfigDirHardeningForTests } from "../../src/config/paths";
+import { setSseIdleKeepaliveMsForTests } from "../../src/lib/sse-idle-keepalive";
 import type { OcxConfig } from "../../src/types";
 import { fakeChatGptJwt } from "../helpers/fake-chatgpt-jwt";
 import { installIsolatedCodexHome } from "../helpers/isolated-codex-home";
@@ -23,12 +24,15 @@ let codexHome: ReturnType<typeof installIsolatedCodexHome>;
 let oldHome: string | undefined;
 
 beforeEach(() => {
+  // Several comments fit before the stall; sse-idle-keepalive.test.ts pins the shipped interval.
+  setSseIdleKeepaliveMsForTests(500);
   oldHome = process.env.OPENCODEX_HOME;
   codexHome = installIsolatedCodexHome("ocx-idle-routes-");
   dir = mkdtempSync(join(tmpdir(), "ocx-idle-routes-"));
   process.env.OPENCODEX_HOME = dir;
 });
 afterEach(async () => {
+  setSseIdleKeepaliveMsForTests(null);
   globalThis.fetch = RealFetch;
   globalThis.WebSocket = RealWebSocket;
   await stopLeftoverServers();
@@ -46,7 +50,7 @@ function silentStream(created: boolean): Response {
 }
 
 function config(extra: Partial<OcxConfig>, upstreamWebsocket: boolean): OcxConfig {
-  return { port: 0, defaultProvider: "openai", stallTimeoutSec: 20, ...extra, providers: { ...extra.providers,
+  return { port: 0, defaultProvider: "openai", stallTimeoutSec: 3, ...extra, providers: { ...extra.providers,
     openai: { adapter: "openai-responses", authMode: "forward", baseUrl: "https://chatgpt.com/backend-api/codex",
       codexAccountMode: "direct", upstreamWebsocket },
   } } as unknown as OcxConfig;
