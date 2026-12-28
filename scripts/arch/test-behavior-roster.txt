@@ -2930,6 +2930,7 @@
 1	a compiled resolver fails closed when its catalog objects change
 1	a complete caller pair built from public inputs cannot address a synthesized identity
 1	a complete create upload that waits for the shared budget is not refused as a slow upload
+1	a complete passthrough build refused before the send tap cannot borrow another dispatch
 1	a complete process table survives interrupted owner enrichment with ownership left unknown
 1	a completed CLI update invalidates the settings runtime even at the same path
 2	a completed commentary terminal honors a refusal reason on either carrier (%j)
@@ -4551,6 +4552,7 @@
 1	a translated route refuses message threads with Claude Code's unsupported code before inference
 1	a translator budget overflow still errors the tapped stream for callers that map it
 1	a transport failure remains attempted instead of recording a definitive failure
+1	a transport refusal after the pre-send tap cannot yield a completed request
 1	a trial disarms on native credential replacement and a fresh runtime can bind the replacement
 1	a trickling create upload through the real server is refused at the deadline and releases its turn and body slots
 1	a truncated listing is a failed read: untrust fails and trust stays unknown
@@ -5962,12 +5964,16 @@
 1	client compatibility and multi-candidate probes handle persistent evidence boundaries
 2	client connect/disconnect remain paired through repeated saves (OAuth adoption=%s)
 1	client disconnect after send (abandon): nothing committed, pending cleared
+1	client disconnect after server completion cannot be counted as a complete delivery
 2	client disconnect waits for parent ACL admission before its first phase (timeout=%p)
+1	client head preserves separate HTTP header lines and masks each credential
 1	client link sidecar clear is owner checked
 1	client link sidecar rejects unknown fields, invalid ports, fingerprints, and JSON
 1	client link sidecar round-trips with private POSIX permissions
 1	client listener without enrollment refuses
+1	client observation preserves split UTF-8 reads, offsets, cancellation and errors
 1	client reads refuse an oversized profile and a non-regular settings file
+1	client reads retain their timing and boundaries independently of the pre-send stream
 1	client runtime publication includes its creation identity
 1	client tool execution stays protected, and all-busy saturation keeps the 503 refusal
 1	client-filtered hub usage requires a matching safe scope echo
@@ -6160,6 +6166,7 @@
 1	confirmed main roster projects only its bounded message onto a bare native row
 1	confirmed redemption exhausts five local settlement attempts without another spend
 1	confirmed redemption settles after a real child releases the config mutation lock
+1	confirmed sends require observed upstream connection evidence
 1	confirmed service disappearance skips service control while retaining foreground and package-only contracts
 2	confirming another key for an alias a Home-initiated link owns (%s) is refused and writes nothing
 1	confirming the same key again is allowed, and a case variant leaves exactly one matching line
@@ -6552,6 +6559,7 @@
 1	dispose leaves the channel in place when an ancestor could be replaced or the platform is Windows
 1	distinct Team/Business workspace members sharing chatgptAccountId remain eligible during rotation
 1	distributed image 401 cools the failed key without replaying the paid POST
+1	divergent client bytes cannot release unsafe pre-send chunks
 1	doctor classifies and explicitly backs up a stable zero-byte coordinator
 1	doctor detects adjacent large file identities
 1	doctor distinguishes unversioned, rowless, and authoritative coordinators
@@ -7047,6 +7055,7 @@
 1	fixed proxy diagnostics retain cyber and context contract precedence
 1	fixed sequential reads project safe DTO fields and preserve window/completeness metadata
 1	fixed snapshot GET refuses a real redirect without contacting its destination
+1	fixed translation order and privacy-safe PH-05 fingerprints
 1	fixture capture reads skip a line another process is still appending
 1	fixture cleanup restores env and attempts later roots when a removal throws
 1	fixture cleanup restores environment and retains trees when drain fails
@@ -8864,6 +8873,7 @@
 1	persists strict compensation markers atomically with private permissions
 2	phase + ": config retry refuses newer in-place peer bytes and keeps the journal"
 1	physical Fable refusal switches bearer, while another Sonnet session keeps A eligible
+1	physical HTTP recording follows compression, ignores nested passes and excludes aborted sends
 1	physical WS A->B upgrades and response.create frames use each selected identity
 1	physical WS exchange sends delta on the same explicit proxy and new request id
 1	physical combo provider without configured combos preserves routed decoding
@@ -8916,6 +8926,7 @@
 4	plan upgrade retires an exhausted short window without credit consent (hard lock=%j, tertiary null=%j)
 1	plan-only mode does not read any token
 1	plans that report no Fable row get no Fable bar
+1	planted credentials never appear in output, even inside edits, encoded bytes and split SSE
 1	platform + '/' + format + '/' + client + '/' + cache
 2	platform discovery, inspection and purge with route %p
 1	plugin setup exceptions expose only a bounded category
@@ -8998,6 +9009,8 @@
 4	pre-output 429 reaches Grok as HTTP 429 (stream=$stream heartbeat=$heartbeat)
 1	pre-output refusal failover transfers lease before retry
 2	pre-pacing %s returns an unused reservation without acquiring a slot
+1	pre-send observation is off by default, exclusive and unavailable to an ordinary Bun entrypoint
+1	pre-send responses require a matching status line from the client
 1	preabort and SIGTERM retain signal exits without late output
 1	preabort does no discovery, fetch or output and removes signal listeners
 1	prechecks distinguish client role and ephemeral public ports
@@ -9322,6 +9335,7 @@
 1	real HTTP translation carries audio and refuses media the Chat wire cannot hold
 1	real Node launcher regenerates proof, forwards argv/stdin, mirrors exit and bypasses Bun lookup
 1	real Pi RPC starts with only the explicit Remote Workspace extension
+1	real Responses turns record each edit group and the exact HTTP bytes on both sides
 1	real Vertex hosted search refunds replay cancelled after reservation while queued for pacing
 4	real WebSocket ingress refuses owned continuation for %s despite body identity claims
 1	real bytes after empty chunks pause and then reset the window
@@ -9398,6 +9412,7 @@
 2	recorded field evidence survives marker removal: %s
 1	recorded macOS ls output accepts harmless runner ancestor ACLs
 1	recorded macOS ls output rejects effective non-owner write grants
+1	recorded upstream targets include safe queries and preserve connection reuse
 1	recordedPidIsForeign compares a creation identity only when one is passed
 1	records above 1 MiB are rejected before any read
 1	records an oversized forward response status before returning the size error
@@ -11515,6 +11530,7 @@
 1	with the record still listed, a plain purge runs the Child purge again rather than trusting a receipt
 1	withLedgerMutation rejects async callbacks and invalidates their context
 1	withheld Advisor adds no worker allowance to repeated Anthropic searches
+1	withholding a compressed body alone prevents a successful parity result
 1	withholds an opaque high-entropy path credential with no recognizable prefix
 1	withholds every path segment, not just the credential-looking one
 1	within-bound non-error rename retains suffix fields in original order
@@ -24207,6 +24223,7 @@
 1	the guard recognizes runtime edges and ignores type-only imports
 1	the passive key transport proof is an import-free runtime leaf
 1	the physical-send receipt is an import-free runtime leaf
+1	the pre-send slot reaches only the Bun test entrypoint guard
 # Responses final tool arguments
 2	%s completion echoes stay settled and reused identities belong to the next turn
 2	%s stays protected after EOF until the real handler accepts its result
@@ -59673,6 +59690,15 @@
 1	the vectors cover every kernel
 # shared flight retention (#8115)
 1	successes under revoked generations or other PATs do not accumulate
+# shared format vectors
+1	formats.body_limits.json
+1	formats.envelopes.json
+1	formats.no_proxy.json
+1	formats.pid.json
+1	formats.runtime_port.json
+1	formats.usage.json
+1	formats.zstd.json
+1	the complete inventory loads together with unique ids
 # shared incremental tool-envelope filter
 1	drops a truncated result marker at normal end after preserved prose
 1	drops a truncated result marker followed by a split CRLF line
