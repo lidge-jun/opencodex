@@ -27025,16 +27025,26 @@
 1	an OAuth decision route is refused before any credential is resolved or refreshed
 1	an image-bearing request is refused before the vision sidecar describes anything
 # a check of a free home
+2	`is noticed when it follows a ${engine} server that exits while a write looks at its descriptor`
+5	`makes a ${mode} wait although a crashed ${engine} server left its descriptor beside a ${journal} lock file`
+2	`waits for a rename but not for a reader, and leaves the ${journal} database as it is`
 1	commits nothing, so repeating it costs no synced write
+1	holds back a credential save whose server exited after the save joined it
+1	is not taken for a server when the lock file cannot be read
 1	joins the write that already holds the lock
 1	keeps another command's write out until it ends
 1	refuses a write made under it, and releases the home when it throws
 1	works on a home that nobody has claimed yet
 # a check of a home in use
 2	`is refused after five seconds while the ${evidence} names a running process`
+2	`makes the ${name} of another command beside the server wait`
+1	a credential save beside a server uses the config transaction its process has open
+1	a server's config save and a command's credential save beside it do not wait for each other
+1	does not make a server wait for a config transaction
 1	is refused in a server that lost the home to a later writer
 1	is refused while another engine's server holds the home
 1	joins a running server of this engine without changing its epoch
+1	joins, like a credential write, a server that holds the lock but cannot be observed
 1	waits for a config transaction of a process without a lease
 # a cleared quota row forgets its baseline
 1	forgetting a baseline does NOT release the claim ledger
