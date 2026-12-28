@@ -179,6 +179,56 @@ function makeConfig(workspace: string, extra: Partial<OcxConfig> = {}): OcxConfi
   };
 }
 
+describe("ACP client-tool and trailing-batch boundaries", () => {
+  test("rejects nonempty tool search results followed by an unrelated text-only batch", () => {
+    const input = [
+      { type: "tool_search_call", call_id: "q1", arguments: { query: "files" } },
+      { type: "tool_search_output", call_id: "q1", status: "completed", tools: [{ name: "read_file" }] },
+      { role: "assistant", content: "Now checking the workspace." },
+      { type: "function_call", call_id: "c2", name: "pwd", arguments: "{}" },
+      { type: "function_call_output", call_id: "c2", output: "repo" },
+    ];
+    expect(evaluateComboAgySwitchBoundary({ body: { input: input.slice(-2) }, headers: new Headers() }))
+      .toMatchObject({ allowed: true });
+    expect(evaluateComboAgySwitchBoundary({ body: { input }, headers: new Headers() }))
+      .toMatchObject({ allowed: false, reason: "uncertain_tool_outcome" });
+  });
+
+  test("allows historical completed ordinary tool calls before a new user task", () => {
+    const input = [
+      { type: "function_call", call_id: "c1", name: "read_file", arguments: "{}" },
+      { type: "function_call_output", call_id: "c1", output: "contents" },
+      { role: "user", content: "Start a new unrelated task." },
+    ];
+    expect(evaluateComboAgySwitchBoundary({ body: { input }, headers: new Headers() }))
+      .toEqual({ allowed: true, kind: "new_task_entry" });
+  });
+
+  test("rejects a mandatory client tool choice at direct ACP entry", async () => {
+    const toolRequest = { input: [{ role: "user", content: "Call the required function" }], tool_choice: "required" };
+    expect(evaluateComboAgySwitchBoundary({
+      body: toolRequest,
+      headers: new Headers(),
+      activeSession: { delegationSessionId: "s1", workspacePath: "repo", ownerPrincipal: "owner", lastResponseId: "resp_1" },
+    })).toMatchObject({ allowed: false, reason: "unsupported_client_tool_choice" });
+    const { pool, calls } = makeFakePool();
+    const outcome = await executeComboAgyDelegationLocal({
+      req: new Request("http://localhost/v1/responses", { method: "POST" }),
+      body: toolRequest,
+      comboId: "mix",
+      config: makeConfig("repo"),
+      pool,
+      ownerPrincipal: "owner",
+      lane: undefined,
+      target: { provider: "antigravity-acp", model: "gemini-3.8-flash" },
+      targetRoute: { providerName: "antigravity-acp", modelId: "gemini-3.8-flash" },
+      responseModel: "combo/mix",
+    });
+    expect(outcome).toMatchObject({ ok: false, status: 409, errorCode: "agy_switch_unsupported_client_tool_choice" });
+    expect(calls).toHaveLength(0);
+  });
+});
+
 describe("AGY tool handoff confirmation", () => {
   const call = { type: "function_call", call_id: "c1", name: "write_file", arguments: "{}" };
   const result = { type: "function_call_output", call_id: "c1", output: "done" };
@@ -350,6 +400,13 @@ describe("AGY tool handoff confirmation", () => {
     expect(run("apply_patch verification failed: missing context")).toMatchObject(blocked);
   });
 
+  test("unknown client tools cannot hand off a partially failed write", () => {
+    expect(boundary({ input: [
+      { ...call, name: "update_record" },
+      { ...result, output: "Error: update failed after changing the record" },
+    ] })).toMatchObject(blocked);
+  });
+
   test("refuses tool results whose image or file content cannot be represented in the prompt", () => {
     const body = { input: [{ ...call, name: "view_image" }, { ...result, output: [
       { type: "input_text", text: "Screenshot" },
@@ -492,17 +549,19 @@ describe("Phase 2: AGY inside standard Responses Combos", () => {
     const { pool, calls } = makeFakePool();
     const budget = createRequestExecutionBudget({ maxTotalModelSends: 1, baseSendAllowance: 1, finalRecoveryAllowance: 0, maxAlternateTargetSends: 0, maxTargetTransitions: 0 });
     let refused = true;
-    const dispatch = () => executeComboAgyDelegationLocal({
+    const dispatch = (dispatchPermit?: Parameters<typeof executeComboAgyDelegation>[0]["dispatchPermit"]) => executeComboAgyDelegationLocal({
       req: new Request("http://localhost/v1/responses", { method: "POST" }), body: { metadata: { cwd: ws }, input: [{ role: "user", content: "do task" }] },
       comboId: "mix", config: makeConfig(ws), pool, configDir, ownerPrincipal: "owner", lane: undefined,
       target: { provider: "antigravity-acp", model: "gemini-3.8-flash" }, targetRoute: { providerName: "antigravity-acp", modelId: "gemini-3.8-flash" },
-      responseModel: "combo/mix", sendBudget: budget, sendRefusal: () => refused ? new Response(null, { status: 403 }) : undefined,
+      responseModel: "combo/mix", sendBudget: budget, dispatchPermit, sendRefusal: () => refused ? new Response(null, { status: 403 }) : undefined,
     });
     expect(await dispatch()).toMatchObject({ ok: false, status: 403, retryable: false });
     expect(budget.used).toBe(0);
     expect(calls).toHaveLength(0);
     refused = false;
-    expect(await dispatch()).toMatchObject({ ok: true });
+    const reserved = budget.reserveDispatch({ sendClass: "initial", targetKey: "antigravity-acp/gemini-3.8-flash" });
+    if (!reserved.allowed) throw new Error("expected an initial reservation");
+    expect(await dispatch(reserved.permit)).toMatchObject({ ok: true });
     expect(budget.used).toBe(1);
     expect(calls).toHaveLength(1);
     expect(await dispatch()).toMatchObject({ ok: false, status: 429, retryable: false });
@@ -905,7 +964,35 @@ describe("Phase 2: AGY inside standard Responses Combos", () => {
     expect(lookupComboAgyLane("shared-lane", "mix", "owner-2")?.delegationSessionId).toBe("session-owner-2");
   });
 
-  test("enforces multi-layer workspace and session authorization (missing, disabled, unapproved, symlink, mismatch)", async () => {
+  const linkType = process.platform === "win32" ? "junction" : "dir";
+  const canCreateLink = (() => {
+    const root = mkdtempSync(join(tmpdir(), "ocx-link-probe-"));
+    try {
+      mkdirSync(join(root, "target"));
+      symlinkSync(join(root, "target"), join(root, "link"), linkType);
+      return true;
+    } catch (error) {
+      if (["EPERM", "EACCES", "ENOTSUP"].includes((error as NodeJS.ErrnoException).code ?? "")) return false;
+      throw error;
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  })();
+
+  test.skipIf(!canCreateLink)("rejects a workspace link escaping the authorized root", async () => {
+    const root = makeTempDir("ocx-cagy-link-");
+    const allowed = join(root, "allowed"), outside = join(root, "outside"), configDir = join(root, "config");
+    mkdirSync(allowed); mkdirSync(outside); mkdirSync(configDir);
+    const escapeLink = join(allowed, "escape");
+    symlinkSync(outside, escapeLink, linkType);
+    const escaped = await authorizeComboAgyWorkspaceAndSession({
+      config: makeConfig(allowed), body: { metadata: { cwd: escapeLink } },
+      headers: new Headers(), ownerPrincipal: "u1", configDir,
+    });
+    expect(escaped).toMatchObject({ ok: false, code: "workspace_not_authorized" });
+  });
+
+  test("enforces multi-layer workspace and session authorization (missing, disabled, unapproved, mismatch)", async () => {
     const root = makeTempDir("ocx-cagy-auth-");
     const allowed = join(root, "allowed");
     const outside = join(root, "outside");
@@ -950,25 +1037,6 @@ describe("Phase 2: AGY inside standard Responses Combos", () => {
     });
     expect(unapproved.ok).toBe(false);
     if (!unapproved.ok) expect(unapproved.code).toBe("workspace_not_authorized");
-
-    // Symlink escape inside allowed -> points to outside
-    const escapeLink = join(allowed, "escape");
-    let linkCreated = false;
-    try {
-      symlinkSync(outside, escapeLink, process.platform === "win32" ? "junction" : "dir");
-      linkCreated = true;
-    } catch { /* some restricted hosts disallow symlinks */ }
-    if (linkCreated) {
-      const escaped = await authorizeComboAgyWorkspaceAndSession({
-        config: cfg,
-        body: { metadata: { cwd: escapeLink } },
-        headers,
-        ownerPrincipal: "u1",
-        configDir,
-      });
-      expect(escaped.ok).toBe(false);
-      if (!escaped.ok) expect(escaped.code).toBe("workspace_not_authorized");
-    }
 
     // Active session owner mismatch
     const ownerMismatch = await authorizeComboAgyWorkspaceAndSession({
@@ -1321,16 +1389,17 @@ describe("new task admission with a retained ACP binding", () => {
       delegationSessionId: "old", workspacePath: ws, ownerPrincipal: "owner", executionMode: "default" as const,
       lastResponseId: "resp_agy_old" };
     rememberComboAgyLane(old);
-    const send = (cwd: string, child?: (request: Request) => Promise<Response>, followup = false) => executeComboResponsesLocal(
+    const send = (cwd: string, child?: (request: Request) => Promise<Response>, followup = false,
+      sendBudget?: ReturnType<typeof createRequestExecutionBudget>, previous = old.lastResponseId) => executeComboResponsesLocal(
       new Request("http://localhost/v1/responses", { method: "POST", headers }),
       { model: "combo/mix", metadata: { cwd, ...(!followup && { task_boundary: "new" }) },
-        ...(followup && { previous_response_id: old.lastResponseId }), input: [{ role: "user", content }] },
+        ...(followup && { previous_response_id: previous }), input: [{ role: "user", content }] },
       "mix",
       makeConfig(ws, { combos: { mix: { strategy: "failover", targets: [
         child ? { provider: "openai", model: "gpt-6-luna" } : { provider: old.provider, model: old.model },
       ] } } }),
       { model: "combo/mix", provider: "combo" },
-      { translatorBudget: createTranslatorBudget(), replayPrincipal: { clientPrincipalId: "owner" } },
+      { translatorBudget: createTranslatorBudget(), replayPrincipal: { clientPrincipalId: "owner" }, sendBudget },
       { handleResponses: child ?? (() => { throw new Error("unexpected provider"); }) } as never,
     );
     return { ws, old, send, current, calls, reclaimed, pool };
@@ -1363,8 +1432,14 @@ describe("new task admission with a retained ACP binding", () => {
     writeFileSync(blocked, "");
     try {
       process.env.OPENCODEX_HOME = blocked;
-      const denied = await send(ws);
+      let starts = 0;
+      const budget = createRequestExecutionBudget(undefined, undefined, {
+        charge: () => true, refund: () => {}, beforePhysicalSend: () => { starts++; return true; },
+      });
+      const denied = await send(ws, undefined, false, budget);
       expect(denied.status).toBe(503);
+      expect(starts).toBe(0);
+      expect(budget.used).toBe(0);
       expect((await denied.json()).error.code).toBe("agy_compaction_history_unavailable");
       expect(calls).toHaveLength(0);
       expect(current()?.delegationSessionId).toBe("old");
@@ -1373,6 +1448,25 @@ describe("new task admission with a retained ACP binding", () => {
       else process.env.OPENCODEX_HOME = home;
     }
     expect((await send(ws)).status).toBe(200);
+  });
+
+  test.each([false, true])("budget refusal preserves exactly the prior AGY history (existing: %s)", async existing => {
+    const { ws, send, old, calls } = setup();
+    const home = process.env.OPENCODEX_HOME;
+    try {
+      if (!existing) process.env.OPENCODEX_HOME = makeTempDir("ocx-empty-history-");
+      expect(isLaneSwitchedToAgy(old.lane, "owner")).toBe(existing);
+      const budget = createRequestExecutionBudget(undefined, undefined, {
+        charge: () => true, refund: () => {}, beforePhysicalSend: () => false,
+      });
+      expect((await send(ws, undefined, false, budget)).status).toBe(429);
+      expect(budget.used).toBe(0);
+      expect(calls).toHaveLength(0);
+      expect(isLaneSwitchedToAgy(old.lane, "owner")).toBe(existing);
+    } finally {
+      if (home === undefined) delete process.env.OPENCODEX_HOME;
+      else process.env.OPENCODEX_HOME = home;
+    }
   });
 
   test("two fresh prompts cannot both claim an unbound lane", async () => {
@@ -1432,13 +1526,55 @@ describe("new task admission with a retained ACP binding", () => {
     expect(calls[0]?.sessionId).toBe("old");
   });
 
-  test("an ordinary replacement retires the same ACP session even after a follow-up refresh", async () => {
-    const { ws, old, current, send, reclaimed } = setup();
+  test("late native success preserves a newer same-session continuation", async () => {
+    const { ws, current, send, reclaimed } = setup();
+    let latest = "";
     const response = await send(ws, async () => {
-      rememberComboAgyLane({ ...old, lastResponseId: "resp_agy_updated" });
+      const followup = await send(ws, undefined, true);
+      expect(followup.status).toBe(200);
+      latest = (await followup.json()).id;
       return Response.json({ id: "resp_new" });
     });
     expect(response.status).toBe(200);
+    expect(current()?.lastResponseId).toBe(latest);
+    expect(reclaimed).toEqual([]);
+    expect((await send(ws, undefined, true, undefined, latest)).status).toBe(200);
+  });
+
+  test("an older native completion cannot reclaim a follow-up during ACP setup", async () => {
+    const { ws, send, current, pool, reclaimed } = setup();
+    const finish = Promise.withResolvers<Response>();
+    const started = Promise.withResolvers<void>();
+    const native = send(ws, async () => { started.resolve(); return finish.promise; });
+    await started.promise;
+    const run = pool.runTurn;
+    pool.runTurn = async (request, options) => {
+      finish.resolve(Response.json({ id: "resp_native" }));
+      expect((await native).status).toBe(200);
+      return run(request, options);
+    };
+    const response = await send(ws, undefined, true);
+    expect(response.status).toBe(200);
+    expect(current()?.lastResponseId).toBe((await response.json()).id);
+    expect(reclaimed).toEqual([]);
+  });
+
+  test("a newer native replacement retires a refresh from an earlier ACP prompt", async () => {
+    const { ws, send, current, pool, reclaimed } = setup();
+    const run = pool.runTurn;
+    let native!: Promise<Response>;
+    const finish = Promise.withResolvers<Response>();
+    const started = Promise.withResolvers<void>();
+    pool.runTurn = async (request, options) => {
+      const result = await run(request, options);
+      native = send(ws, async () => { started.resolve(); return finish.promise; });
+      await started.promise;
+      return result;
+    };
+    expect((await send(ws, undefined, true)).status).toBe(200);
+    expect(current()?.delegationSessionId).toBe("old");
+    finish.resolve(Response.json({ id: "resp_new" }));
+    expect((await native).status).toBe(200);
     expect(current()).toBeUndefined();
     expect(reclaimed).toEqual(["old"]);
   });

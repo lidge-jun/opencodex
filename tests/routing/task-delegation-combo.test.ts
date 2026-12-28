@@ -544,7 +544,7 @@ describe("task-delegation combo", () => {
     }
   });
 
-  for (const cleanup of ["idle reclaim", "close", "unexpected exit", "eviction", "close during startup"]) {
+  for (const cleanup of ["idle reclaim", "close", "unexpected exit", "eviction", "close completed session"]) {
     test(`blocks overlapping workspaces during pending cleanup (${cleanup})`, async () => {
       const root = makeTempDir("ocx-tdc-cleanup-");
       const parent = join(root, "repo");
@@ -594,7 +594,7 @@ describe("task-delegation combo", () => {
         if (cleanup === "close") pending = pool.closeSession(id);
         if (cleanup === "unexpected exit") children[0]!.finishExit(1);
         if (cleanup === "eviction") pending = run(sibling, true);
-        if (cleanup === "close during startup") {
+        if (cleanup === "close completed session") {
           expect((await run(ws)).diagnostics.code).toBe("workspace_busy");
           expect(children).toHaveLength(1);
           pending = pool.closeSession(id);
@@ -812,6 +812,62 @@ describe("task-delegation combo", () => {
       expect(second.sessionReused).toBe(true);
       expect(second.summary).toBe("Orch #2");
       expect(setConfigCalls.some(c => c.configId === "thought_level")).toBe(false);
+    } finally {
+      await pool.closeAll();
+    }
+  });
+
+  test("does not prompt when an effort update drops the requested model selector", async () => {
+    const root = makeTempDir("ocx-tdc-model-drop-");
+    const ws = join(root, "repo");
+    const configDir = join(root, "ocx-home");
+    for (const dir of [ws, configDir]) mkdirSync(dir, { recursive: true });
+    const child = new FakeAgyChild();
+    let currentOptions = structuredClone(DEFAULT_CONFIG_OPTIONS);
+    let promptCount = 0, buf = "";
+    child.stdin.setEncoding("utf8");
+    child.stdin.on("data", chunk => {
+      buf += chunk;
+      let idx: number;
+      while ((idx = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, idx).trim();
+        buf = buf.slice(idx + 1);
+        if (!line) continue;
+        const msg = JSON.parse(line) as { id?: unknown; method?: string; params?: Record<string, unknown> };
+        if (msg.method === "initialize") {
+          child.emitFrame({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+        } else if (msg.method === "session/new") {
+          child.emitFrame({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "acp-model-drop", configOptions: currentOptions } });
+        } else if (msg.method === "session/set_config_option") {
+          currentOptions = currentOptions
+            .filter(option => msg.params?.configId !== "thought_level" || option.id !== "model")
+            .map(option => option.id === msg.params?.configId ? { ...option, currentValue: msg.params?.value } : option);
+          child.emitFrame({ jsonrpc: "2.0", id: msg.id, result: { configOptions: currentOptions } });
+        } else if (msg.method === "session/prompt") {
+          promptCount++;
+          child.emitFrame({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+        }
+      }
+    });
+
+    const pool = createAgyDelegationSessionPool();
+    try {
+      const result = await pool.runTurn(
+        { task: "Check requested model", workspace: ws, model: "gemini-3.8-flash", reasoningEffort: "high" },
+        { config: resolveAgyDelegationConfig({ enabled: true, allowedWorkspaces: [ws] }), configDir },
+        {
+          resolveBinary: () => process.execPath,
+          probeVersion: async () => ({ ok: true, version: "1.6.4" }),
+          createTempWorkspace: async () => makeTempWorkspace(root, "model-drop"),
+          spawn: (() => child as unknown as AgyAcpChild) as AgyAcpSpawn,
+          reap: async () => child.finishExit(0),
+          runGit: async () => null,
+          limiter: createAgyDelegationLimiter(),
+        },
+      );
+
+      expect(result.diagnostics.code).toBe("agy_model_unconfirmed");
+      expect(promptCount).toBe(0);
     } finally {
       await pool.closeAll();
     }

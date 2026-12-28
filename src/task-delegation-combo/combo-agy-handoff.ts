@@ -6,6 +6,7 @@
  */
 import { clientToolOutputType, isClientExecutedCallType, LOCAL_SHELL_CONTINUATION_OUTPUT } from "../responses/client-tool-items";
 import { isCodexMetadataUserText } from "../adapters/agy-acp/acp";
+import { hasMandatoryToolChoice } from "../server/responses/combo-required-tool-contract";
 
 const MAX_SNIPPET_CHARS = 600;
 const MAX_TOOL_SUMMARY_CHARS = 1_200;
@@ -13,34 +14,6 @@ const MAX_TOOL_SUMMARY_CHARS = 1_200;
 const ENVELOPE_TAG_RE = /<(environment_context|skills_instructions|plugins_instructions|apps_instructions|permissions instructions|memory_instructions|system-reminder|codex_internal_context|recommended_plugins|app-context|collaboration_mode|model_switch|multi_agent_mode)(?:\s[^<>]*)?>[\s\S]*?<\/\1>/gi;
 const ENV_CWD_RE = /<cwd>\s*([^<\r\n]+?)\s*<\/cwd>/i;
 const NEW_TASK_PREFIX_RE = /^(?:\/new\b|new task\s*:|start a new task\b|unrelated task\s*:|새 작업\s*:|다른 작업\s*:)/i;
-
-const MUTATING_TOOL_NAMES = new Set([
-  "write_file",
-  "edit_file",
-  "apply_patch",
-  "create_file",
-  "delete_file",
-  "remove_file",
-  "move_file",
-  "rename_file",
-  "computer",
-  "shell",
-  "shell_command",
-  "exec",
-  "wait",
-  "bash",
-  "sh",
-  "powershell",
-  "cmd",
-  "exec_command",
-  "run_command",
-  "terminal",
-  "git_push",
-  "git_commit",
-  "http_request",
-  "fetch_url",
-  "write_stdin",
-]);
 
 const CONFIRMED_STATUSES = new Set(["completed", "success", "succeeded", "ok"]);
 const UNCONFIRMED_RESULT_RE = /(?:Process running with session ID|Script running with cell ID|no tool result was recorded|execution status unknown)/i;
@@ -53,7 +26,7 @@ export type ComboAgySwitchBoundaryKind = "new_task_entry" | "post_tool_boundary"
 
 export type ComboAgySwitchBoundaryResult =
   | { allowed: true; kind: ComboAgySwitchBoundaryKind }
-  | { allowed: false; reason: "compaction_turn" | "mid_stream_output" | "uncertain_tool_outcome" | "unsupported_input_image"; message: string };
+  | { allowed: false; reason: "compaction_turn" | "mid_stream_output" | "uncertain_tool_outcome" | "unsupported_input_image" | "unsupported_client_tool_choice"; message: string };
 
 export interface ComboAgyActiveSessionHint {
   delegationSessionId: string;
@@ -185,11 +158,11 @@ function hasFailure(item: Record<string, unknown>): boolean {
     || [item.exit_code, item.exitCode].some(code => code !== undefined && code !== 0 && code !== "0");
 }
 
-function uncertainText(text: string, mutating: boolean): boolean {
+function uncertainText(text: string): boolean {
   // Code Mode can finish successfully while the helper it printed failed.
   const payload = text.replace(/^Script completed\r?\n(?:Wall time[^\n]*\n)?Output:\r?\n/i, "").trim();
-  if (mutating && !payload && text.trim()) return true;
-  if (mutating && payload.startsWith("{")) {
+  if (!payload && text.trim()) return true;
+  if (payload.startsWith("{")) {
     try {
       const parsed = asRecord(JSON.parse(payload));
       if (parsed) {
@@ -207,7 +180,7 @@ function uncertainText(text: string, mutating: boolean): boolean {
   }
   const evidence = exited ? header : payload;
   return UNCONFIRMED_RESULT_RE.test(evidence) || UNCERTAIN_OUTPUT_RE.test(evidence)
-    || (mutating && FAILED_MUTATION_RE.test(evidence));
+    || FAILED_MUTATION_RE.test(evidence);
 }
 
 function failedResult(value: Record<string, unknown>): boolean {
@@ -223,18 +196,18 @@ function hasZeroExit(value: Record<string, unknown>): boolean {
     || asRecord(value.outcome)?.exit_code === 0;
 }
 
-function confirmedOutput(item: Record<string, unknown>, name: string): string | undefined {
+function confirmedOutput(item: Record<string, unknown>): string | undefined {
   if (failedResult(item)) return;
   if (item.type === "tool_search_output") {
     if (!Array.isArray(item.tools) || !item.tools.every(tool => asRecord(tool))) return;
     return item.tools.length === 0 ? "0 tool(s) returned" : undefined;
   }
-  const mutating = MUTATING_TOOL_NAMES.has(name.toLowerCase().split(/__|\.|\//).at(-1)!);
+  // Client-defined tool names cannot establish a read-only contract.
   const parts = Array.isArray(item.output) ? item.output : [item.output];
   const texts: string[] = [];
   for (const part of parts) {
     if (typeof part === "string") {
-      if (uncertainText(part, mutating)) return;
+      if (uncertainText(part)) return;
       texts.push(part);
       continue;
     }
@@ -242,7 +215,7 @@ function confirmedOutput(item: Record<string, unknown>, name: string): string | 
     if (!rec || failedResult(rec)) return;
     if (rec.type === "input_image" || rec.type === "computer_screenshot" || rec.type === "input_file") return;
     const text = [rec.text, rec.output, rec.content, rec.message, rec.stdout].find(value => typeof value === "string");
-    if (typeof text === "string" && !hasZeroExit(rec) && uncertainText(text, mutating)) return;
+    if (typeof text === "string" && !hasZeroExit(rec) && uncertainText(text)) return;
     if (text) texts.push(text);
     else if (rec.success === true || rec.ok === true || hasZeroExit(rec)) texts.push("(completed)");
     else return;
@@ -302,7 +275,7 @@ function inspectTrailingToolBatch(body: unknown): {
       return reject("A tool result does not match the preceding call type.");
     }
     const name = toolItemName(call);
-    const summary = confirmedOutput(output, name);
+    const summary = confirmedOutput(output);
     if (!name || !summary) {
       return reject("A tool result is missing, failed, or ambiguous. Switching to Antigravity could repeat side effects.");
     }
@@ -444,6 +417,24 @@ export function evaluateComboAgySwitchBoundary(params: {
       allowed: false,
       reason: "unsupported_input_image",
       message: "Antigravity ACP cannot receive input images. Continue with a GPT target or remove the image before delegating.",
+    };
+  }
+  if (hasMandatoryToolChoice(params.body)) {
+    return {
+      allowed: false,
+      reason: "unsupported_client_tool_choice",
+      message: "Antigravity ACP cannot guarantee a required client tool call. Continue with a target that supports the requested tool choice.",
+    };
+  }
+  const body = asRecord(params.body);
+  if ([body?.input, body?.messages].some(items => Array.isArray(items) && items.some(value => {
+    const item = asRecord(value);
+    return item?.type === "tool_search_output" && Array.isArray(item.tools) && item.tools.length > 0;
+  }))) {
+    return {
+      allowed: false,
+      reason: "uncertain_tool_outcome",
+      message: "Antigravity ACP cannot use client tools discovered by an earlier search.",
     };
   }
   if (hasToolContinuation(params.body)) {

@@ -9,6 +9,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createAgyDelegationMcpServer } from "../../src/agy-delegation/mcp-server";
 import { resolveAgyDelegationConfig } from "../../src/agy-delegation/config";
 import { getDefaultConfig } from "../../src/config/proxy-env";
+import { evaluateGptTargetQuota } from "../../src/task-delegation-combo/gpt-quota";
 import { runTaskDelegationCombo } from "../../src/task-delegation-combo/runner";
 import type { OcxConfig } from "../../src/types";
 import { repoPath } from "../helpers/repo-root";
@@ -192,6 +193,96 @@ describe("local Codex executor", () => {
       }
     }, 15_000);
   }
+});
+
+describe("GPT quota and timeout defaults", () => {
+  test("applies provider-level proxy exhaustion to a fixed Codex account target", () => {
+    const config = makeConfig("C:\\workspace");
+    config.codexAccountNamespaces = { "team-account": "account-1" };
+    const evaluation = evaluateGptTargetQuota(
+      config,
+      { provider: "team-account", model: "gpt-6.1-sol" },
+      Date.now(),
+      undefined,
+      {
+        isDestinationQuotaExhausted: () => false,
+        readQuotaSignal: () => ({ tier: "unknown" }),
+        externalSnapshot: {
+          openai: { exhausted: true, source: "proxy_api" },
+        },
+      },
+    );
+
+    expect(evaluation).toMatchObject({ available: false, reason: "quota_exhausted" });
+  });
+
+  test("ignores a provider percentage for a fixed account with unknown quota", () => {
+    const config = makeConfig("C:\\workspace");
+    config.codexAccountNamespaces = { "team-account": "account-1" };
+    const evaluation = evaluateGptTargetQuota(
+      config,
+      { provider: "team-account", model: "gpt-6.1-sol" },
+      Date.now(),
+      undefined,
+      {
+        isDestinationQuotaExhausted: () => false,
+        readQuotaSignal: () => ({ tier: "unknown" }),
+        externalSnapshot: {
+          openai: { usedPercent: 99, exhausted: false, source: "proxy_api" },
+        },
+      },
+    );
+
+    expect(evaluation).toMatchObject({ available: true, reason: "ok" });
+  });
+
+  test("uses a specific account snapshot ahead of provider-wide exhaustion", () => {
+    const config = makeConfig("C:\\workspace");
+    config.codexAccountNamespaces = { "team-account": "account-1" };
+    const evaluation = evaluateGptTargetQuota(
+      config,
+      { provider: "team-account", model: "gpt-6.1-sol" },
+      Date.now(),
+      undefined,
+      {
+        isDestinationQuotaExhausted: () => false,
+        readQuotaSignal: () => ({ tier: "unknown" }),
+        externalSnapshot: {
+          "codexAccount:account-1": { usedPercent: 20, exhausted: false, source: "proxy_api" },
+          openai: { exhausted: true, source: "proxy_api" },
+        },
+      },
+    );
+
+    expect(evaluation).toMatchObject({ available: true, reason: "ok", usedPercent: 20 });
+  });
+
+  test("passes the configured default timeout budget to GPT when request omits timeoutMs", async () => {
+    const root = makeTempDir("ocx-tdc-default-timeout-");
+    const workspace = join(root, "workspace");
+    const configDir = join(root, "config");
+    mkdirSync(workspace);
+    mkdirSync(configDir);
+    const config = makeConfig(workspace);
+    config.agyDelegation!.defaultTimeoutMs = 45_000;
+    let timeoutBudgetMs: number | undefined;
+
+    const result = await runTaskDelegationCombo(
+      { task: "check", workspace },
+      { config, configDir },
+      {
+        now: () => 1_000,
+        quotaDeps: { isDestinationQuotaExhausted: () => false, readQuotaSignal: () => ({ tier: "healthy" }) },
+        runGptTask: async params => {
+          timeoutBudgetMs = params.timeoutBudgetMs;
+          return { status: "completed", summary: "done", durationMs: 1 };
+        },
+      },
+    );
+
+    expect(result.status).toBe("completed");
+    expect(timeoutBudgetMs).toBe(45_000);
+  });
 });
 
 describe("disabled task-delegation gate", () => {

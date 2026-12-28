@@ -6,9 +6,9 @@
  * enforces `openai/gpt-6-luna`-only auto-compaction on those lanes without
  * affecting unrelated non-AGY combos.
  */
-import { createHash } from "node:crypto";
-import { mkdirSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdirSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { getConfigDir } from "../config/config-dir";
 import { createAgyDelegationSessionPool, type AgyDelegationSessionPool } from "./agy-session-pool";
 import type { AgyDelegationExecutionMode } from "../agy-delegation/types";
@@ -23,6 +23,7 @@ export interface ComboAgyLaneEntry {
   ownerPrincipal: string;
   executionMode: AgyDelegationExecutionMode;
   lastResponseId?: string;
+  turn?: symbol;
   updatedAt: number;
 }
 
@@ -43,6 +44,9 @@ export function claimComboAgyLane(
   const current = lookupComboAgyLane(lane, comboId, owner);
   if (followup) {
     if (current !== followup || inFlight.has(followup)) return;
+    // Order the claim before asynchronous ACP setup. An older native response
+    // must not reclaim this session while its next prompt is being admitted.
+    followup.turn = Symbol();
     inFlight.add(followup);
     return () => {
       inFlight.delete(followup);
@@ -105,7 +109,7 @@ export function rememberComboAgyLane(entry: Omit<ComboAgyLaneEntry, "updatedAt">
   sweepExpired(now);
   const key = laneMapKey(entry.lane, entry.comboId, entry.ownerPrincipal);
   activeLanes.delete(key);
-  activeLanes.set(key, { ...entry, updatedAt: now });
+  activeLanes.set(key, { ...entry, turn: entry.turn ?? Symbol(), updatedAt: now });
   while (activeLanes.size > LANE_CAPACITY) {
     const oldest = [...activeLanes].find(([, value]) => !inFlight.has(value))?.[0];
     if (oldest === undefined || oldest === key) break;
@@ -129,33 +133,59 @@ export function forgetComboAgyLane(lane: string | undefined, comboId?: string, o
 /** A late response must not discard a binding created by another turn. */
 export function retireComboAgyLane(prior: ComboAgyLaneEntry): void {
   const { lane, comboId, ownerPrincipal, delegationSessionId } = prior;
-  if (lookupComboAgyLane(lane, comboId, ownerPrincipal)?.delegationSessionId !== delegationSessionId) return;
+  const current = lookupComboAgyLane(lane, comboId, ownerPrincipal);
+  if (current?.delegationSessionId !== delegationSessionId || current.turn !== prior.turn) return;
   forgetComboAgyLane(lane, comboId, ownerPrincipal);
   void getComboAgySessionPool().reclaimIdle(delegationSessionId);
 }
 
-export function markLaneSwitchedToAgy(lane: string | undefined, ownerPrincipal: string, _now = Date.now()): boolean {
-  if (!lane) return true;
-  if (!ownerPrincipal) return false;
+export function admitAgyPrompt(lane: string | undefined, ownerPrincipal: string, charge: () => boolean): "ok" | "history" | "budget" {
+  let pending: string | undefined;
+  let marker: string | undefined;
   try {
-    const marker = switchedLaneMarkerPath(lane, ownerPrincipal);
-    mkdirSync(dirname(marker), { recursive: true, mode: 0o700 });
-    try {
-      writeFileSync(marker, "", { flag: "wx", mode: 0o600 });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") return false;
-      return statSync(marker).isFile();
+    if (lane) {
+      if (!ownerPrincipal) return "history";
+      marker = switchedLaneMarkerPath(lane, ownerPrincipal);
+      const existing = statSync(marker, { throwIfNoEntry: false });
+      if (existing && !existing.isFile()) return "history";
+      if (!existing) {
+        // Each writer owns its provisional history, including across proxy processes.
+        const dir = `${marker}.pending`;
+        mkdirSync(dir, { recursive: true, mode: 0o700 });
+        pending = join(dir, randomUUID());
+        writeFileSync(pending, "", { flag: "wx", mode: 0o600 });
+      }
     }
-    return true;
   } catch {
-    return false;
+    return "history";
   }
+  let admitted = false;
+  try {
+    admitted = charge();
+    return admitted ? "ok" : "budget";
+  } finally {
+    if (pending && marker) {
+      try {
+        if (admitted) renameSync(pending, marker);
+        else unlinkSync(pending);
+      } catch {
+        // The provisional record remains visible to compaction on cleanup failure.
+      }
+    }
+  }
+}
+
+export function markLaneSwitchedToAgy(lane: string | undefined, ownerPrincipal: string, _now = Date.now()): boolean {
+  return admitAgyPrompt(lane, ownerPrincipal, () => true) === "ok";
 }
 
 export function isLaneSwitchedToAgy(lane: string | undefined, ownerPrincipal: string | undefined, _now = Date.now()): boolean {
   if (!lane || !ownerPrincipal) return false;
   try {
-    return statSync(switchedLaneMarkerPath(lane, ownerPrincipal), { throwIfNoEntry: false }) !== undefined;
+    const marker = switchedLaneMarkerPath(lane, ownerPrincipal);
+    const dir = `${marker}.pending`;
+    if (statSync(dir, { throwIfNoEntry: false }) && readdirSync(dir).length) return true;
+    return statSync(marker, { throwIfNoEntry: false }) !== undefined;
   } catch {
     // An unreadable history must not silently permit a non-Luna automatic compact.
     return true;

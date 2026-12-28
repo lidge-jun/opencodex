@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import type { AgyAcpChild, AgyAcpSpawn, TurnWorkspace } from "../../src/adapters/agy-acp/process";
+import { createAgyDelegationGuards } from "../../src/task-delegation-combo/agy-guards";
 import { createAgyDelegationLimiter } from "../../src/agy-delegation/runner";
 import { resolveAgyDelegationConfig } from "../../src/agy-delegation/config";
 import { createAgyDelegationSessionPool } from "../../src/task-delegation-combo/agy-session-pool";
@@ -76,7 +77,7 @@ describe("AGY session pool per-prompt admission", () => {
       }
     });
 
-    const pool = createAgyDelegationSessionPool();
+    const pool = createAgyDelegationSessionPool({ guards: createAgyDelegationGuards({ consecutiveFailureThreshold: 1 }) });
     const deps = {
       resolveBinary: () => process.execPath,
       probeVersion: async () => ({ ok: true as const, version: "1.6.4" }),
@@ -107,6 +108,7 @@ describe("AGY session pool per-prompt admission", () => {
     expect(denied.diagnostics.code).toBe("agy_send_admission_refused");
     expect(denied.sessionId).toBe(first.sessionId);
     expect(pool.hasSession(first.sessionId!)).toBe(true);
+    expect(pool.checkAdmission().allowed).toBe(true);
     expect(promptCount).toBe(1);
 
     const retried = await pool.runTurn(
@@ -119,6 +121,54 @@ describe("AGY session pool per-prompt admission", () => {
     expect(retried.sessionId).toBe(first.sessionId);
     expect(promptCount).toBe(2);
     expect(methods.filter(method => method === "session/new")).toHaveLength(1);
+    child.stdin.emit("error", Object.assign(new Error("broken pipe"), { code: "EPIPE" }));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(pool.hasSession(first.sessionId!)).toBe(false);
+    await pool.closeAll();
+  });
+
+  test("an asynchronous stdin EPIPE fails an active turn without escaping", async () => {
+    const root = createTestRoot("ocx-agy-stdin-epipe-");
+    const workspace = join(root, "workspace");
+    const configDir = join(root, "config");
+    mkdirSync(workspace);
+    mkdirSync(configDir);
+
+    const child = new FakeAgyChild();
+    child.stdin.setEncoding("utf8");
+    child.stdin.on("data", () => {
+      queueMicrotask(() => child.stdin.emit("error", Object.assign(new Error("broken pipe"), { code: "EPIPE" })));
+    });
+    let reaped = false;
+    const pool = createAgyDelegationSessionPool();
+    const result = await pool.runTurn(
+      { task: "Start task", workspace },
+      {
+        config: resolveAgyDelegationConfig({ enabled: true, allowedWorkspaces: [workspace] }),
+        configDir,
+      },
+      {
+        resolveBinary: () => process.execPath,
+        probeVersion: async () => ({ ok: true, version: "1.6.4" }),
+        createTempWorkspace: async (): Promise<TurnWorkspace> => {
+          const dir = join(root, "turn");
+          mkdirSync(dir);
+          return { dir, tmp: dir, remove: async () => { rmSync(dir, { recursive: true, force: true }); } };
+        },
+        spawn: (() => child as unknown as AgyAcpChild) as AgyAcpSpawn,
+        reap: async () => {
+          child.stdin.emit("error", Object.assign(new Error("late broken pipe"), { code: "EPIPE" }));
+          reaped = true;
+          child.finishExit();
+        },
+        runGit: async () => null,
+      },
+    );
+
+    expect(result.status).toBe("failed");
+    expect(result.diagnostics.code).toBe("agy_acp_stdin_write_failed");
+    expect(reaped).toBe(true);
+    expect(pool.size()).toBe(0);
     await pool.closeAll();
   });
 
@@ -152,7 +202,7 @@ describe("AGY session pool per-prompt admission", () => {
 
     let reaped = 0;
     let workspaceRemoved = false;
-    const pool = createAgyDelegationSessionPool();
+    const pool = createAgyDelegationSessionPool({ guards: createAgyDelegationGuards({ consecutiveFailureThreshold: 1 }) });
     const result = await pool.runTurn(
       { task: "Do not send this", workspace },
       {
@@ -178,6 +228,7 @@ describe("AGY session pool per-prompt admission", () => {
     expect(methods).toEqual(["initialize", "session/new"]);
     expect(result.status).toBe("failed");
     expect(result.diagnostics.code).toBe("agy_send_admission_refused");
+    expect(pool.checkAdmission().allowed).toBe(true);
     expect(reaped).toBe(1);
     expect(workspaceRemoved).toBe(true);
   });

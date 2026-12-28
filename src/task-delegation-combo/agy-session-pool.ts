@@ -156,6 +156,7 @@ interface LivePoolChild {
   detachIdle: () => void;
   untrack?: () => void;
   retainTempOnClose: boolean;
+  stdinWriteFailed: boolean;
 }
 
 interface PoolSessionEntry {
@@ -468,6 +469,7 @@ async function drivePoolTurn(params: {
     signal?.removeEventListener("abort", onCallerAbort);
     child.off("error", onChildError);
     child.off("close", onChildClose);
+    stdin?.off("error", onStdinError);
     stdout?.off("data", onStdoutData);
     stdout?.off("end", onStdoutEnd);
     stderr?.off("data", scanStderr);
@@ -507,8 +509,14 @@ async function drivePoolTurn(params: {
 
   const send = (frame: Record<string, unknown>): void => {
     if (stdin && !stdin.destroyed && !stdin.writableEnded) {
-      stdin.write(`${JSON.stringify(frame)}\n`);
+      stdin.write(`${JSON.stringify(frame)}\n`, error => {
+        if (error) onStdinError(error);
+      });
     }
+  };
+
+  const onStdinError = (error: Error): void => {
+    finish("failed", "agy_acp_stdin_write_failed", `Antigravity CLI stdin write failed: ${error.message}`);
   };
 
   const sendRequest = (kind: Pending, build: (id: JsonRpcId) => Record<string, unknown>): void => {
@@ -588,8 +596,8 @@ async function drivePoolTurn(params: {
       }
     }
     const modelSelector = findSelector(state, "model");
-    selectedModel = modelSelector.ok ? currentSelection(modelSelector.selector)?.value : selectedModel;
-    if (requestedModel && requestedModelValue && selectedModel !== requestedModelValue) {
+    if (modelSelector.ok) selectedModel = currentSelection(modelSelector.selector)?.value;
+    if (requestedModelValue && (!modelSelector.ok || selectedModel !== requestedModelValue)) {
       finish("failed", "agy_model_unconfirmed", "Antigravity CLI changed or dropped the requested model before prompting.");
       return;
     }
@@ -1020,6 +1028,7 @@ async function drivePoolTurn(params: {
   signal?.addEventListener("abort", onCallerAbort, { once: true });
   child.on("error", onChildError);
   child.on("close", onChildClose);
+  stdin?.on("error", onStdinError);
   stderr?.on("data", scanStderr);
   stdout?.setEncoding("utf8");
   stdout?.on("data", onStdoutData);
@@ -1075,11 +1084,17 @@ function attachIdleDrain(
       onUnexpectedClose(entry, live);
     }
   };
+  const onStdinError = (): void => {
+    live.stdinWriteFailed = true;
+    onClose();
+  };
   live.child.stdout?.on("data", onData);
   live.child.once("close", onClose);
+  live.child.stdin?.on("error", onStdinError);
   live.detachIdle = () => {
     live.child.stdout?.off("data", onData);
     live.child.off("close", onClose);
+    live.child.stdin?.off("error", onStdinError);
   };
 }
 
@@ -1446,10 +1461,11 @@ export function createAgyDelegationSessionPool(poolOptions: {
       let initialNextId = 1;
       let live: LivePoolChild;
 
+      if (existing?.workspaceIdentity && !await verifyPinnedWorkspaceAfterSpawn(ws.workspacePath, existing.workspaceIdentity)) {
+        return failResult(startedAt, "invalid_request", "invalid_workspace", "Workspace target identity changed since the Antigravity session was created.", { sessionId: delegationSessionId, sessionReused: reusingSession, executionMode: effectiveMode });
+      }
+
       if (existing?.live && existing.live.child.exitCode === null && existing.live.child.signalCode === null) {
-        if (existing.workspaceIdentity && !await verifyPinnedWorkspaceAfterSpawn(ws.workspacePath, existing.workspaceIdentity)) {
-          return failResult(startedAt, "invalid_request", "invalid_workspace", "Workspace target identity changed since the Antigravity session was created.", { sessionId: delegationSessionId, sessionReused: reusingSession, executionMode: effectiveMode });
-        }
         const revalidatedLive = await validateAuthorizedWorkspace(request.workspace, mergedAllowed, {
           configDir,
           platform,
@@ -1604,8 +1620,13 @@ export function createAgyDelegationSessionPool(poolOptions: {
           detachIdle: () => {},
           untrack,
           retainTempOnClose: false,
+          stdinWriteFailed: false,
         };
         spawnedChild = live;
+        // A write callback may settle the turn before the stream emits its error.
+        // Keep a listener across turn/idle transitions and through child cleanup.
+        const owned = live;
+        child.stdin?.on("error", () => { owned.stdinWriteFailed = true; });
         if (pinnedWorkspaceHandle) {
           const identityMatches = await verifyPinnedWorkspaceAfterSpawn(ws.workspacePath, pinnedWorkspaceHandle.identity);
           if (!identityMatches) {
@@ -1671,13 +1692,14 @@ export function createAgyDelegationSessionPool(poolOptions: {
         && live.child.stdin
         && !live.child.stdin.destroyed
         && !live.child.stdin.writableEnded
+        && !live.stdinWriteFailed
         && live.child.stdout
         && !live.child.stdout.destroyed
         && !live.child.stdout.readableEnded
         && (!slot.markChildIdle || slot.markChildIdle()),
       );
       const keepSession = preserveRejectedFollowup ||
-        (rawRequest.keepSession !== false && outcome.canKeepLive && Boolean(outcome.acpSessionId));
+        (rawRequest.keepSession !== false && outcome.canKeepLive && !live.stdinWriteFailed && Boolean(outcome.acpSessionId));
       let cleanupUnconfirmed = false;
       if (keepSession && outcome.acpSessionId) {
         live.state = outcome.state;
@@ -1712,7 +1734,10 @@ export function createAgyDelegationSessionPool(poolOptions: {
         entry.live = live;
         entry.inFlight = false;
         entry.reclaimedIdle = false;
-        attachIdleDrain(entry, live, (idle, child) => { void reapIdleChild(idle, child, true); });
+        attachIdleDrain(entry, live, (idle, child) => {
+          if (child.stdinWriteFailed) sessions.delete(idle.delegationSessionId);
+          void reapIdleChild(idle, child, true);
+        });
         sessions.set(delegationSessionId, entry);
         scheduleIdleReclaim(entry);
       } else {
@@ -1769,11 +1794,12 @@ export function createAgyDelegationSessionPool(poolOptions: {
         retryable = false;
         doNotRetry = true;
         finalMessage = `${finalMessage} Do not automatically retry this task; human operator authorization (executionMode) is required.`;
-      } else if (status === "completed") {
+      } else if (status === "completed" && outcome.code !== "agy_send_admission_refused") {
         guards.recordSuccess();
       } else if (
         (status === "failed" || status === "unavailable" || status === "timed_out")
         && outcome.code !== "agy_model_not_offered"
+        && outcome.code !== "agy_send_admission_refused"
       ) {
         guards.recordFailure(now());
       }

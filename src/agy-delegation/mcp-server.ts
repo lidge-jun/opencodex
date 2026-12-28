@@ -172,7 +172,7 @@ export function createAgyDelegationMcpServer(
           sendProgressMessage(formatStreamEventProgressMessage(event));
         },
       };
-      const useSessionPool = Boolean(input.sessionId) && !deps.runTask;
+      const useSessionPool = !deps.runTask;
       const taskPromise = (async () => {
         const result = useSessionPool
           ? await sessionPool.runTurn(input, runOptions, deps.runnerDeps)

@@ -370,9 +370,12 @@ export function evaluateGptTargetQuota(
   }
 
   if (signal.tier === "unknown" && deps.externalSnapshot) {
+    const providerExt = deps.externalSnapshot[target.provider] ?? deps.externalSnapshot[resolved.providerName];
     const ext = resolved.codexAccountId
-      ? deps.externalSnapshot[`codexAccount:${resolved.codexAccountId}`]
-      : (deps.externalSnapshot[target.provider] ?? deps.externalSnapshot[resolved.providerName]);
+      ? (deps.externalSnapshot[`codexAccount:${resolved.codexAccountId}`]
+        // Disk aggregates can omit accounts without a fresh sample.
+        ?? (providerExt?.source === "proxy_api" && providerExt.exhausted ? providerExt : undefined))
+      : providerExt;
     if (ext) {
       if (ext.exhausted) {
         return {

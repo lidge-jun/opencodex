@@ -50,7 +50,7 @@ import {
   forgetComboAgyLane,
   getComboAgySessionPool,
   lookupComboAgyLane,
-  markLaneSwitchedToAgy,
+  admitAgyPrompt,
   rememberComboAgyLane,
   type ComboAgyLaneEntry,
 } from "./combo-agy-session-registry";
@@ -636,7 +636,9 @@ export async function executeComboAgyDelegation(
   const sendAdmission = captureSendAdmission();
   let promptRefusal: Response | undefined;
   const budgetRefusal = () => errorResponse(429, "rate_limit_error", SEND_BUDGET_EXHAUSTED_CODE, "Request send budget exhausted before Antigravity delegation.");
-  const reserved = params.sendBudget?.reserveDispatch({ sendClass: "initial", targetKey: `${params.target.provider}/${params.target.model}` });
+  const reserved = params.dispatchPermit ? undefined : params.sendBudget?.reserveDispatch({
+    sendClass: "initial", targetKey: `${params.target.provider}/${params.target.model}`,
+  });
   if (reserved && !reserved.allowed) return { ok: false, retryable: false, status: 429, errorCode: SEND_BUDGET_EXHAUSTED_CODE, response: budgetRefusal() };
   const permit = params.dispatchPermit ?? (reserved?.allowed ? reserved.permit : undefined);
   const conflict = () => errorResponse(409, "invalid_request_error", "agy_lane_conflict",
@@ -672,9 +674,10 @@ export async function executeComboAgyDelegation(
             if (!releaseLane) promptRefusal = conflict();
           }
         }
-        if (!promptRefusal && permit && !permit.assumeCharge()) promptRefusal = budgetRefusal();
-        if (!promptRefusal && !markLaneSwitchedToAgy(params.lane, params.ownerPrincipal)) {
-          promptRefusal = errorResponse(503, "server_error", "agy_compaction_history_unavailable",
+        if (!promptRefusal) {
+          const admission = admitAgyPrompt(params.lane, params.ownerPrincipal, () => permit ? permit.assumeCharge() : true);
+          if (admission === "budget") promptRefusal = budgetRefusal();
+          if (admission === "history") promptRefusal = errorResponse(503, "server_error", "agy_compaction_history_unavailable",
             "Cannot persist Antigravity compaction history. No task was sent.");
         }
         if (promptRefusal) throw new Error("Antigravity prompt admission refused");
@@ -731,6 +734,7 @@ export async function executeComboAgyDelegation(
       ownerPrincipal: params.ownerPrincipal,
       executionMode: auth.executionMode,
       lastResponseId: responseId,
+      turn: params.activeSession?.turn,
     });
   }
   params.onSuccess?.({ model: selectedModel, usage: result.usage, responseId, sessionId });
@@ -785,7 +789,7 @@ export async function tryComboAgyActiveFollowup(params: {
     );
   }
   if (continuation !== "same_task_followup") {
-    params.onNewTask?.(active);
+    params.onNewTask?.({ ...active });
     return null;
   }
   const member = params.combo.targets.find(

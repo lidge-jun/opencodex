@@ -122,7 +122,7 @@ export function formatStreamEventProgressMessage(event: AgyDelegationStreamEvent
       return `Antigravity tool_update: ${label}${status} (${event.toolCallsObserved} tool calls observed)`;
     }
     case "text_delta": {
-      const preview = event.text.replace(/\s+/g, " ").trim().slice(0, MAX_PROGRESS_PREVIEW);
+      const preview = redactSecretString(event.text).replace(/\s+/g, " ").trim().slice(0, MAX_PROGRESS_PREVIEW);
       return preview ? `Antigravity output: ${preview}` : "Antigravity output streaming";
     }
     case "thought_delta":

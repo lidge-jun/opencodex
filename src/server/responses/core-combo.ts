@@ -344,11 +344,11 @@ export async function executeComboResponses(
   let comboPayloadReadable = false;
   const payloadEligible = (target: (typeof combo.targets)[number]): boolean =>
     comboPayloadReadable || !unreadableEncryptedAgentTask || canDecryptUnreadableAgentTask(target);
-  // A Claude member that rejects the forced choice; names the model when no member can honor it.
   let forcedChoiceModel: string | undefined;
   const forcedChoiceTargets = new Set<string>();
   const museToolEligible = (target: (typeof combo.targets)[number]): boolean => {
     if (!hasMandatoryToolChoice(body)) return true;
+    if (isAgyProviderTarget(selectionConfig, target.provider)) return false;
     try {
       const selector = `${target.provider}/${target.model}`, { fastRow, effortRow } = parseSyntheticRowId(selector, config);
       const route = fastRow || effortRow

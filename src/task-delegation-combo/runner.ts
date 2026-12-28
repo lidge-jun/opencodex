@@ -469,7 +469,7 @@ export async function runTaskDelegationCombo(
   const sessionPool = deps.sessionPool ?? createAgyDelegationSessionPool({
     defaultIdleTtlMs: combo.sessionIdleTtlMs,
   });
-  const deadlineMs = request.timeoutMs !== undefined ? startedAt + request.timeoutMs : undefined;
+  const deadlineMs = startedAt + (request.timeoutMs ?? agyConfig.defaultTimeoutMs);
   const remainingTimeoutMs = (): number | undefined =>
     deadlineMs !== undefined ? Math.max(0, deadlineMs - now()) : undefined;
 

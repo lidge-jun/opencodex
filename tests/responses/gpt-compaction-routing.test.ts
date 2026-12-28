@@ -410,8 +410,10 @@ describe("compaction routing with AGY-safe GPT fallback", () => {
       const errJson = await res.json() as { error: { code: string; message: string } };
       expect(errJson.error.code).toBe(AUTO_COMPACTION_MANUAL_REQUIRED_CODE);
       expect(errJson.error.message).toContain("/compact");
+      expect(seenModels.length).toBeGreaterThan(0);
       expect(seenModels.every(m => m === NATIVE_GPT6_LUNA_MODEL)).toBe(true);
 
+      const requestsBeforeCompact = seenModels.length;
       const compactReq = new Request("http://localhost/v1/responses/compact", {
         method: "POST",
         headers: {
@@ -429,6 +431,8 @@ describe("compaction routing with AGY-safe GPT fallback", () => {
       const compactErr = await compactRes.json() as { error: { code: string; message: string } };
       expect(compactErr.error.code).toBe(AUTO_COMPACTION_MANUAL_REQUIRED_CODE);
       expect(compactErr.error.message).toContain("/compact");
+      expect(seenModels.length).toBeGreaterThan(requestsBeforeCompact);
+      expect(seenModels.slice(requestsBeforeCompact).every(m => m === NATIVE_GPT6_LUNA_MODEL)).toBe(true);
     } finally {
       globalThis.fetch = origFetch;
       release();

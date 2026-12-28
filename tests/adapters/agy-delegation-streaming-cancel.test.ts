@@ -10,7 +10,7 @@ import type { AgyAcpChild, AgyAcpSpawn, TurnWorkspace } from "../../src/adapters
 import { resolveAgyDelegationConfig } from "../../src/agy-delegation/config";
 import { createAgyDelegationMcpServer } from "../../src/agy-delegation/mcp-server";
 import { createAgyDelegationLimiter, runAgyDelegatedTask, type AgyDelegationDeps } from "../../src/agy-delegation/runner";
-import type { AgyDelegationStreamEvent } from "../../src/agy-delegation/stream-events";
+import { formatStreamEventProgressMessage, type AgyDelegationStreamEvent } from "../../src/agy-delegation/stream-events";
 
 class FakeAgyChild extends EventEmitter {
   stdin = new PassThrough();
@@ -108,6 +108,15 @@ afterEach(() => {
 });
 
 describe("agy-delegation streaming events and session/cancel hardening", () => {
+  test("redacts complete text deltas before truncating progress previews", () => {
+    const secret = "sk-" + "x".repeat(22);
+    const message = formatStreamEventProgressMessage({ type: "text_delta", text: `${"x".repeat(85)} ${secret} trailing text` });
+
+    expect(message).not.toContain(secret);
+    expect(message).toContain("[REDACTED]");
+    expect(message.length).toBeLessThan(160);
+  });
+
   test("streams phase, redacted thought/text deltas, tool calls, and usage without hijacking built-in tools", async () => {
     const root = makeTempDir("ocx-agy-stream-");
     const workspace = join(root, "repo");
@@ -364,6 +373,71 @@ describe("agy-delegation streaming events and session/cancel hardening", () => {
       expect(progressMessages.some(m => m.includes("running"))).toBe(true);
       expect(progressMessages.some(m => m.includes("Edit file"))).toBe(true);
       expect(progressMessages.some(m => m.includes("Applied fix"))).toBe(true);
+    } finally {
+      host.stop();
+      await host.waitForPending();
+      await client.close();
+      await host.server.close();
+    }
+  });
+
+  test("MCP direct delegation returns a sessionId that continues in the same ACP session", async () => {
+    const root = makeTempDir("ocx-agy-mcp-session-");
+    const workspace = join(root, "repo");
+    const configDir = join(root, "ocx-home");
+    mkdirSync(workspace, { recursive: true });
+    mkdirSync(configDir, { recursive: true });
+
+    const child = new FakeAgyChild();
+    const methods: string[] = [];
+    let promptCount = 0;
+    let buffer = "";
+    child.stdin.setEncoding("utf8");
+    child.stdin.on("data", chunk => {
+      buffer += chunk;
+      let idx: number;
+      while ((idx = buffer.indexOf("\n")) >= 0) {
+        const line = buffer.slice(0, idx).trim();
+        buffer = buffer.slice(idx + 1);
+        if (!line) continue;
+        const frame = JSON.parse(line) as { id?: unknown; method?: string; params?: Record<string, unknown> };
+        if (frame.method) methods.push(frame.method);
+        if (frame.method === "initialize") {
+          child.emitFrame({ jsonrpc: "2.0", id: frame.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+        } else if (frame.method === "session/new") {
+          child.emitFrame({ jsonrpc: "2.0", id: frame.id, result: { sessionId: "sess-mcp-retained", configOptions: DEFAULT_OPTIONS } });
+        } else if (frame.method === "session/prompt") {
+          promptCount += 1;
+          child.emitFrame({
+            jsonrpc: "2.0",
+            method: "session/update",
+            params: { sessionId: "sess-mcp-retained", update: { sessionUpdate: "agent_message_chunk", content: { text: `Turn ${promptCount} done` } } },
+          });
+          child.emitFrame({ jsonrpc: "2.0", id: frame.id, result: { stopReason: "end_turn" } });
+        }
+      }
+    });
+
+    const host = createAgyDelegationMcpServer(
+      { configDir },
+      {
+        readConfig: () => resolveAgyDelegationConfig({ enabled: true, allowedWorkspaces: [workspace], executionMode: "default" }),
+        runnerDeps: makeDeps(root, child),
+      },
+    );
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "test-client", version: "1.0.0" });
+    await Promise.all([host.server.connect(serverTransport), client.connect(clientTransport)]);
+
+    try {
+      const first = await client.callTool({ name: "delegate_antigravity_task", arguments: { task: "First turn", workspace } });
+      const firstResult = JSON.parse(first.content[0]!.type === "text" ? first.content[0].text : "{}") as { sessionId?: string };
+      expect(firstResult.sessionId).toBeTruthy();
+
+      const second = await client.callTool({ name: "delegate_antigravity_task", arguments: { task: "Follow up", workspace, sessionId: firstResult.sessionId } });
+      expect(second.isError).toBe(false);
+      expect(promptCount).toBe(2);
+      expect(methods.filter(method => method === "session/new")).toHaveLength(1);
     } finally {
       host.stop();
       await host.waitForPending();

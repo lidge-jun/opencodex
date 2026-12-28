@@ -135,7 +135,7 @@ export const AGENT_ROUTING_CAPABILITIES: readonly Capability[] = [
     ],
     mutates: true,
     json: "payload",
-    details: ["Requires human opt-in and an authorized workspace. Launches `agy acp --sandbox` directly and never enables `--dangerously-skip-permissions`.", "A saved task delegation combo chooses its own model and effort, so --combo cannot be combined with --model or --effort."],
+    details: ["Requires human opt-in and an authorized workspace. Direct model mode launches `agy acp --sandbox`; a saved task delegation combo tries eligible GPT targets through `codex exec` first, then can hand off to `agy acp --sandbox` through JEV. Neither path enables `--dangerously-skip-permissions`.", "A saved task delegation combo chooses its own model and effort, so --combo cannot be combined with --model or --effort."],
   },
   {
     command: ["agy-task", "mcp"],
