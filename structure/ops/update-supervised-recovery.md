@@ -250,6 +250,11 @@ retains the caller's working directory and project settings.
 Relative home environment paths are resolved before spawning. WSL retains the Windows spelling
 of `USERPROFILE` for Codex profile selection. The direct service-home entry uses the caller's
 cwd for relative `sqlite_home` and its volume for Windows paths rooted without a drive.
+The launcher snapshots Windows per-drive directories before spawning Bun. A drive-relative
+setting uses [the caller's drive context](../codex-home.md#codex-home) even if the installed
+package is on that drive. On Windows the target must acknowledge both the caller cwd and
+the per-drive snapshot to skip legacy confirmation. Legacy confirmation rejects drive-relative
+settings because it cannot establish the same context.
 The config setting takes precedence over the environment. The probe's private acknowledgement
 stays inside the Node launcher. A staged or active v1 entry without that acknowledgement
 can still establish absence. For a registered home, `src/update/service-home-probe.mjs` uses

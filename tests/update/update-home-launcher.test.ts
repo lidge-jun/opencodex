@@ -42,7 +42,7 @@ test("private Node interception precedes handoff/boot restore and uses only the 
   expect(run({ ...deps, resolveBun: () => null })).toEqual({ kind: "unknown" }); expect(calls).toBe(0);
   const entry = readFileSync(repoPath("src/update/service-home-probe-entry.ts"), "utf8");
   expect(entry).not.toContain('from "../cli'); expect(entry).not.toContain("launcherProtocolVersion");
-  expect(entry).toContain("inspectUpdateServiceHome({ cwd: () => caller })");
+  expect(entry).toContain("inspectUpdateServiceHome({ cwd: () => caller, driveCwd })");
 });
 
 test("post-update probe resolves Bun and its compatibility floor from the actual new package", () => {

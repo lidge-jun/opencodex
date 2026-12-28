@@ -402,7 +402,7 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
   "src/update/service-home-authority.ts": [
     "import { isDeepStrictEqual } from \"node:util\";",
     "import { createHash } from \"node:crypto\";",
-    "import { resolveCodexSqliteHome } from \"../codex/paths\";",
+    "import { resolveCodexSqliteHome, type CodexSqliteHomeDeps } from \"../codex/paths\";",
     "import { inspectNativeCodexOwnership, type OwnershipDeps } from \"../integrations/native/ownership-preflight\";",
     "import { compareServicePathToInstall, currentServiceHomes, inspectServiceStateEvidence, resolveServiceState, serviceStatePaths } from \"../service/state\";",
     "export { createUpdateServiceHomePolicy, updateServiceHomeRefusal } from \"./service-home-policy.mjs\";"

@@ -75,12 +75,13 @@ const LEGACY_HOME_CHECK = `
     } else if (manager.kind !== "absent") return false;
     if (selected.state.codexSqliteHome !== undefined) {
       if (!absolute(selected.state.codexSqliteHome)) return false;
-      // Windows also considers a drive-less rooted path absolute. The resolver
-      // in older targets resolves it on the probe drive without asking for cwd.
+      // Older resolvers may use the probe drive or its working directory
+      // without asking for cwd. Check both Windows forms at the config read.
       const readConfig = path => {
         const text = readFileSync(path, "utf8");
         const raw = Bun.TOML.parse(text).sqlite_home?.trim();
         if (raw && isAbsolute(raw) && !absolute(raw)) throw new Error("missing drive");
+        if (raw && !isAbsolute(raw) && parse(raw).root.length === 2) rejectRelative();
         return text;
       };
       const sqlite = resolveCodexSqliteHome({
@@ -108,7 +109,23 @@ export function probeUpdateServiceHome(run, bin, prefix, { requireLauncher = fal
     const cwd = dirname(entry);
     const args = requireLauncher ? prefix : [...bunProbeFlags(cwd), ...prefix];
     const options = requireLauncher ? { env } : probeOptions(env, cwd);
-    if (!requireLauncher) options.env.OCX_UPDATE_PROBE_CWD = process.cwd();
+    if (!requireLauncher) {
+      options.env.OCX_UPDATE_PROBE_CWD = process.cwd();
+      if (process.platform === "win32") {
+        // Windows hides =D: entries from environment enumeration. Read them
+        // directly before spawning Bun in a potentially different volume.
+        for (const key of Object.keys(options.env)) {
+          if (key.toUpperCase() === "OCX_UPDATE_PROBE_DRIVE_CWDS") delete options.env[key];
+        }
+        const drives = {};
+        for (const letter of "ABCDEFGHIJKLMNOPQRSTUVWXYZ") {
+          const drive = letter + ":";
+          const saved = process.env["=" + drive] ?? process.env["=" + drive.toLowerCase()];
+          if (saved !== undefined) drives[drive] = saved;
+        }
+        options.env.OCX_UPDATE_PROBE_DRIVE_CWDS = JSON.stringify(drives);
+      }
+    }
     const deadline = performance.now() + 8_000;
     const result = run(bin, [...args, ...UPDATE_HOME_PROBE_ARGS], {
       encoding: "utf8", timeout: 8_000, maxBuffer: 4096, windowsHide: true,
@@ -117,8 +134,13 @@ export function probeUpdateServiceHome(run, bin, prefix, { requireLauncher = fal
     if (result.status !== 0 || result.error || result.signal || typeof result.stdout !== "string"
       || Buffer.byteLength(result.stdout, "utf8") > 4096) return { kind: "unknown" };
     const response = JSON.parse(result.stdout);
-    const aware = !requireLauncher && response.cwdAware === true;
-    if (aware) delete response.cwdAware;
+    // Older Windows probes acknowledged the caller cwd but could still fall
+    // back to their own drive directory for a path like D:sqlite.
+    const cwdAware = !requireLauncher && response.cwdAware === true;
+    const driveAware = cwdAware && process.platform === "win32" && response.driveAware === true;
+    if (cwdAware) delete response.cwdAware;
+    if (driveAware) delete response.driveAware;
+    const aware = cwdAware && (process.platform !== "win32" || driveAware);
     const authority = parseUpdateHomeProbe(response, { requireLauncher });
     if (requireLauncher || (aware && !requireLegacy) || (authority.kind !== "same" && authority.kind !== "foreign")) return authority;
     const timeout = Math.floor(deadline - performance.now());

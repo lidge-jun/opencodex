@@ -42,7 +42,8 @@ export function probeOptions(input = process.env, cwd = BUN_PROBE_CWD) {
       throw new Error('OPENCODEX_HOME resolved to "undefined"');
     }
     if (path && (process.platform === "win32" || !isAbsolute(path)) && (systemRoot || !/^~(?:[\\/]|$)/.test(path))) {
-      env[key] = resolve(path);
+      // Prefer the actual caller directory to a stale same-drive =X: entry.
+      env[key] = isAbsolute(path) ? resolve(path) : resolve(process.cwd(), path);
     }
   }
   return { cwd, env };

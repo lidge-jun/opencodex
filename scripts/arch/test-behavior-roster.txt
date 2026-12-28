@@ -1204,6 +1204,7 @@
 1	Windows reload retains fingerprint and issues no trust mutations
 1	Windows removal refuses foreign recovery certificates but supports legacy picker roots
 1	Windows repeated stop proofs stay in-process and within the fixture budget
+1	Windows requires independent confirmation from an older cwd-aware entry
 1	Windows revisits old migration markers and every shell enable uses the quoted writer
 1	Windows runtime inspection reports the served pair's version over the Desktop copy (#8359)
 1	Windows selected profile retains blind recovery with picker and Desktop intent off
@@ -6616,6 +6617,9 @@
 1	drain selection protects duplicates using memory without reading native credentials
 1	drift during the async runtime-readiness wait refuses synchronously before spawn
 1	drifted file-backed model reads project arrival disables without changing live config or disk
+1	drive-relative SQLite cannot claim the isolated package directory on another drive
+1	drive-relative SQLite honors a saved directory on a different drive
+1	drive-relative SQLite uses the requested drive root without a saved directory
 1	dropped attempts are counted, and every total stays that of the full request
 1	dropping a real OpenSSH channel kills the contained remote process
 1	dropping duplicate raw input on load protects the saved original through a later capture
@@ -7531,6 +7535,7 @@
 1	invalid chat completions body returns OpenAI-style 400
 1	invalid configured header assembly is refused before an Images send
 1	invalid connection and mismatched token fail before any request
+1	invalid drive context cannot silently fall back to the isolated probe
 1	invalid epochs load as unknown and the recovery write mints only configured providers
 4	invalid explicit mode cannot fall into legacy dispatch
 5	invalid explicit pool %j is refused without mutation
@@ -7706,7 +7711,7 @@
 1	legacy JSONL compares full row occurrences including identical duplicates and same-ID amendments
 1	legacy Node and Bun update refuse a sync holder before their work
 1	legacy Pro/Max usage keeps its shared 5h, weekly and model windows
-3	legacy Windows confirmation checks a final SQLite read of %s
+5	legacy Windows confirmation checks a final SQLite read of %s
 1	legacy and fast aliases keep their exact IDs and derive matching names
 1	legacy bare fallback stays intact and main turns have no route override
 1	legacy byte reader still reads and wipes normally without signal
@@ -10674,6 +10679,7 @@
 1	the WSL networking mode lookup is shared, budgeted, and caches only conclusive answers (#9416)
 1	the Windows census is found where its writer's getConfigDir puts it (#8359)
 1	the Windows command carries the containment helper source intact
+1	the Windows home probe carries hidden drive directories across the isolated spawn
 1	the Windows install id is read from the roaming app config directory
 1	the Windows overwrite sync carries the same gate and ocx-child refusal within the SSH budget
 1	the Windows overwrite sync fits the command line for every route client
@@ -10711,6 +10717,7 @@
 1	the bounded JSON (stream:false) passthrough path scrubs the same shape (#3217)
 1	the builder excludes native feature betas for absent, forged and compatible identities
 1	the byte bound covers all pages together
+1	the caller directory wins over a stale per-drive entry regardless of letter case
 1	the candidate loop respects both the observed version and a still-valid pin
 1	the cap never splits a surrogate pair and lone surrogates are dropped
 1	the catalog contracts do not start for unrelated source, and no entry is stale
