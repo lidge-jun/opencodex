@@ -6873,6 +6873,7 @@
 1	every ad-hoc holder probe reads the kernel through the shared rule
 1	every authentication rejection includes a Basic proxy challenge before any dial
 1	every confirm-host write goes through the locked pin check
+1	every contended entry point and probe answers from one attempt that never waits
 1	every cooperating writer bumps only when its committed bytes change
 1	every credentialGroups issue shape keeps operator strings out of the warning
 1	every entry form Bun 1.5.0 treats as a bypass is a bypass here
@@ -49110,6 +49111,9 @@
 1	guarded JSON stop forwards approval and rejects partial args before action
 1	preserves the history exit codes across the JSON boundary
 1	without --json the human output and warning stay on stdout
+# ocx stop on a standalone home with the lifecycle lock held elsewhere
+1	a brief holder no longer fails the stop or the update that ran it
+1	a holder that outlasts the budget still refuses, keeps the receipt and exits 1
 # ocx stop under an update handover
 1	a failed /api/stop that falls back to a signal restores instead of claiming a handover
 1	a manager-bound standalone stop without a runtime record restores instead of handing over a guessed receipt
@@ -57744,6 +57748,14 @@
 1	refuses to replace post-operation edits without confirmation
 1	restoring an apply that created the file removes it again
 1	undoes an apply back to the exact prior bytes
+# restore boundary lifecycle contention
+5	%s is unproven at once, without a retry
+1	a real lock released within the budget yields the ownership its holder committed
+1	contention past the budget stays unproven and never reads the connection
+1	contention that clears lets an ordinary stop restore
+1	neither a slow attempt nor a late wake-up is followed by another attempt
+5	no retry starts at or after a stop deadline %i ms away
+1	the recorded stop deadline caps the wait on Windows and is ignored elsewhere
 # restore expected-client boundary
 8	`Aside operation cannot escape the expected client at ${endpoint}: %s`
 1	`conflicting body identity cannot replace the path owner at ${endpoint}`
