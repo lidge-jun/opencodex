@@ -6,6 +6,7 @@ import { parseWeeklyWindowConflicts, type WeeklyWindowConflict } from "../codex/
  * per-family account readers. Kept separate from account.ts (command handlers)
  * per the 400-line module budget.
  */
+import { discoverRuntimeCapabilities } from "../server/runtime-discovery";
 import { findLiveProxy, probeHostname } from "../server/proxy-liveness";
 import { runningProxyUpdateHeaders } from "../oauth/login-cli";
 import { isPublicOAuthProvider } from "../oauth/index";
@@ -208,6 +209,7 @@ export async function resolveBaseUrl(deps: AccountDeps): Promise<string | null> 
     const { readLinkChildContext } = await import("./link-child");
     if (readLinkChildContext()) return LINK_HOME_BASE;
   }
+  await discoverRuntimeCapabilities(live);
   return `http://${probeHostname(live.hostname)}:${live.port}`;
 }
 

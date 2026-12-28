@@ -144,6 +144,7 @@ export type CliStatusJson = {
    */
   runtimeRole: "standalone" | "hub" | "client";
   proxy: {
+    engine?: string;
     running: boolean;
     pid: number | null;
     /** Persisted owner records outlived their process: the last proxy did not exit cleanly. */
@@ -1122,6 +1123,7 @@ export async function collectStatus(options: { mainAccountPolicy?: boolean } = {
       runtimeRole: config.runtimeRole ?? "standalone",
       proxy: {
         running: proxyUp,
+        ...(live?.engine === undefined ? {} : { engine: live.engine }),
         pid: live?.pid ?? pid,
         staleProcessState,
         startupRefusal,

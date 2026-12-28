@@ -9,6 +9,7 @@
  * - 다른 대안 대신 이 방식을 선택한 이유: GUI/CLI의 검증 규칙이 갈라지지 않고 fallback port도 안전하게 찾는다.
  * - 장점, 단점 및 영향: 동작 일관성이 높아지는 대신 live 관리 명령은 실행 중인 proxy가 필요하다.
  */
+import { discoverRuntimeCapabilities } from "../server/runtime-discovery";
 import { findLiveProxy, probeHostname, type LivenessIo, type LiveProxy } from "../server/proxy-liveness";
 import { runningProxyUpdateHeaders } from "../oauth/login-cli";
 import { terminalSafeText } from "../lib/terminal-safe-text";
@@ -100,6 +101,10 @@ export async function runtimeBaseUrl(
     if (link) throw new RuntimeApiError(linkChildRefusal(link), 503, null, "link_child_management_unavailable");
     throw new RuntimeApiError(clientRoleManagementRefusal(live.port), 503, null, "client_role_management_unavailable");
   }
+  await discoverRuntimeCapabilities(live, {
+    signal: discovery?.signal,
+    timeoutMs: discovery?.deadlineAt === undefined ? undefined : Math.min(4000, discovery.deadlineAt - Date.now()),
+  });
   return `http://${probeHostname(live.hostname)}:${live.port}`;
 }
 
@@ -199,7 +204,7 @@ export async function runtimeRequest<T = unknown>(
   if (options.readTimeoutMs !== undefined && (init.method ?? "GET").toUpperCase() !== "GET") throw new Error("A read deadline requires GET");
   let baseUrl: string;
   try {
-    baseUrl = await runtimeBaseUrl(deps);
+    baseUrl = await runtimeBaseUrl(deps, init.signal ? { signal: init.signal } : undefined);
   } catch (error) {
     if (!(error instanceof RuntimeApiError) || error.code !== "link_child_management_unavailable") throw error;
     // #6957: on a Remote Link Child an allowlisted read is answered by the Home over the link;
