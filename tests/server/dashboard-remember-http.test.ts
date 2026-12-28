@@ -112,13 +112,17 @@ describe("at a listed origin", () => {
     expect(resume()).toBeNull();
   });
 
-  test("removing the origin ends resume for a device that was already remembered", async () => {
+  test("removing the origin blocks a remembered device, and deleting the store revokes it", async () => {
     const { response } = remember(listed(), request());
     const headers = { Cookie: response.headers.get("set-cookie")!.split(";")[0]!, "X-OpenCodex-Device-Proof": (await response.json()).device.proof };
     const resume = (config: OcxConfig) => issueGuiSession(request("/opencodex-session", { method: "GET", headers }), config, initializeManagementAuthState(config));
     expect(resume(listed())).not.toBeNull();
     expect(resume(remoteConfig())).toBeNull();
     expect(resume(listed(["http://192.168.1.21:10100"]))).toBeNull();
+    // Withdrawal suspends the record; the documented revocation does not need the origin back.
+    expect(resume(listed())).not.toBeNull();
+    rmSync(join(home.root, "dashboard-sessions.json"));
+    expect(resume(listed())).toBeNull();
   });
 });
 

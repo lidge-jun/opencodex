@@ -65,8 +65,6 @@ La opción `dashboardTrustedProxy`, solo en una instancia independiente y con ac
 
 Recordar sigue exigiendo el token; un certificado de cliente en el proxy no otorga acceso por sí solo. Se mantienen Origin, caducidad de 30 días, Olvidar y restricciones de consentimiento. `ocx config set` rechaza valores inválidos; una edición manual inválida desactiva la opción. Reinicia OpenCodex tras cambiarla.
 
-<a id="finding-the-admin-token"></a>
-
 <a id="remember-on-a-private-network-without-https"></a>
 
 ### Recordar en una red privada sin HTTPS
@@ -80,9 +78,12 @@ Si abres un dashboard independiente en `http://<dirección LAN>:<puerto>`, Recor
 - Quien pueda leer el tráfico de esa red podría copiar la sesión recordada; el diálogo de inicio de sesión lo advierte. El token de administración ya pasa por esa misma conexión cada vez que inicias sesión allí; con Recordar lo escribes una vez cada 30 días.
 - Cada entrada debe ser `http://` con una dirección IPv4 privada (`10.0.0.0/8`, `172.16.0.0/12` o `192.168.0.0/16`) y el puerto que escribes en el navegador. Se rechazan nombres de host, direcciones públicas, comodines y rutas.
 - Solo se respeta en una instancia independiente con bind fuera de loopback. Hub lo ignora.
+- Quitar un origen y reiniciar bloquea sus dispositivos recordados, pero no los borra: si vuelves a indicarlo dentro de los 30 días, recuperan el acceso. Para revocarlos definitivamente, usa **Olvidar este dispositivo** en cada navegador antes de quitar el origen, o elimina `dashboard-sessions.json` del directorio de OpenCodex, lo que cierra la sesión de todos los dispositivos recordados.
 - Se mantienen Origin, caducidad de 30 días, Olvidar y restricciones de consentimiento. Un dispositivo recordado sigue sin poder usar restablecimientos.
 
 `ocx config set` rechaza valores inválidos; una edición manual inválida desactiva la opción. Reinicia OpenCodex tras cambiarla.
+
+<a id="finding-the-admin-token"></a>
 
 ### Encontrar el token de administración
 
