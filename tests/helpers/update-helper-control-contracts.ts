@@ -43,7 +43,7 @@ const baseHelperControlContracts: readonly Contract[] = [
   ["src/update/transactional-install.mjs","verifyPnpmInstallTree","[...process.execArgv, process.env.NODE_OPTIONS",1,"read-only: join the running process flags for the --preserve-symlinks check"],
   ["src/update/transactional-install.mjs","createOwnedStage","mkdir(stageRoot)",1,"exclusive randomly named private stage, never reuse an existing directory"],
   ["src/update/transactional-install.mjs","createOwnedStage","mkdir(join(stageRoot, \"lib\"))",1,"npm layout inside the exclusively owned stage"],
-  ["src/update/transactional-install.mjs","npmUpdateTransaction","mkdirSync(backupRoot, { recursive: true })",1,"empty backup container; live swap separately guarded"],
+  ["src/update/transactional-install.mjs","createBackupRoot","mkdirSync(candidate)",1,"exclusive creation of an empty backup container; live swap separately guarded"],
   ["src/lib/bun-path-runtime.mjs","findPathBun","spawn(path, args,",1,"read-only bounded process/registration/registry probe"],
   ["src/lib/desktop-cli-handoff.mjs","runDesktopCliHandoff","spawnChild(plan.target,",1,"ordinary CLI handoff excludes update before child selection"],
   ["src/lib/launcher-signal-forwarding.mjs","forwardLauncherSignals","child.kill(signal)",1,"ordinary launcher signal relay to its exact attached child"],

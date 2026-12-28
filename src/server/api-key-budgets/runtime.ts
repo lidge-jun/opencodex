@@ -20,6 +20,7 @@ import { scanUsageLedgerCooperatively } from "../../usage/ledger-scanner";
 import { currentUsageLogRevision, usageLogIdentityKey, type PersistedUsageEntry } from "../../usage/log";
 import { computeEntryCost } from "../../usage/summary";
 import { usageDisplayTotalTokens } from "../../usage/totals";
+import { StateStoreForwardFormatError } from "../../state/format-guard";
 import {
   budgetCoversDestination, budgetModelKey, budgetPeriodBounds, budgetProviderKey, sameBudgetProvider, utcDayKey, type BudgetExclusion,
 } from "./policy";
@@ -70,6 +71,8 @@ interface StoreSlot {
   store: ApiKeyBudgetStore | null;
   /** When opening failed; a later open is retried only after UNAVAILABLE_RETRY_MS. */
   failedAt?: number;
+  /** The store is in a newer format than this build supports; said once, not at every retry. */
+  refusal?: StateStoreForwardFormatError;
 }
 
 let slot: StoreSlot | null = null;
@@ -129,8 +132,9 @@ function currentStore(create: boolean): ApiKeyBudgetStore | null {
   if (slot && slot.failedAt === undefined && !create) return null;
   if (slot?.failedAt !== undefined && Date.now() - slot.failedAt < UNAVAILABLE_RETRY_MS) return null;
   const path = join(home, API_KEY_BUDGETS_DB_FILENAME);
+  let store: ApiKeyBudgetStore | null = null;
   try {
-    const store = ApiKeyBudgetStore.open(home, path, { create });
+    store = ApiKeyBudgetStore.open(home, path, { create });
     slot = { home, store };
     if (!store) return null;
     const state = store.getMeta("import_state") as BudgetImportState | undefined;
@@ -153,10 +157,27 @@ function currentStore(create: boolean): ApiKeyBudgetStore | null {
     }
     startReplay(store);
     return store;
-  } catch {
-    slot = { home, store: null, failedAt: Date.now() };
+  } catch (error) {
+    const refusal = error instanceof StateStoreForwardFormatError ? error : undefined;
+    if (refusal && !slot?.refusal) warnRefusal(refusal);
+    // Opened, but not usable. Its own close leaves the WAL of a newer build alone; garbage collection would not.
+    store?.close();
+    slot = { home, store: null, failedAt: Date.now(), refusal };
     return null;
   }
+}
+
+function warnRefusal(refusal: StateStoreForwardFormatError): void {
+  console.warn(`[api-key-budgets] ${refusal.message} Every budget is closed, and new consumption is held until the store can be written.`);
+}
+
+/** Let go of an open store that a newer build has upgraded since. Other failures stay with the caller. */
+function releaseNewerStore(store: ApiKeyBudgetStore | null, error: unknown): void {
+  if (!store || slot?.store !== store || !(error instanceof StateStoreForwardFormatError)) return;
+  store.close();
+  slot = { home: slot.home, store: null, failedAt: Date.now(), refusal: error };
+  statusCache.clear();
+  warnRefusal(error);
 }
 
 function startImport(store: ApiKeyBudgetStore): void {
@@ -616,7 +637,8 @@ export function recordApiKeyUsage(entry: PersistedUsageEntry): void {
     increments = usageIncrements(entry);
     if (!store || !writeUnwritten(store)) throw new Error("api-key budget storage unavailable");
     store.add(increments);
-  } catch {
+  } catch (error) {
+    releaseNewerStore(store, error);
     holdUnwritten(entry.requestId, entry.apiKeyId, increments);
     statusCache.delete(entry.apiKeyId);
     return;
@@ -644,7 +666,8 @@ function writeUnwritten(store: ApiKeyBudgetStore | null): boolean {
       unwrittenAliases.length = 0;
     }
     store.addHeldOnce([...unwritten].map(([requestId, held]) => ({ requestId, increments: held.increments })));
-  } catch {
+  } catch (error) {
+    releaseNewerStore(store, error);
     return false;
   }
   unwritten.clear();
@@ -769,11 +792,12 @@ export function apiKeyBudgetStatuses(
   let unavailable = unavailableReason(store, entry.id);
   let aliases: readonly KeyUsageAlias[] | undefined;
   const bucketsBySinceDay = new Map<string | null, readonly KeyUsageBucket[]>();
-  const statuses = budgets.map((budget): ApiKeyBudgetStatus => {
+  const uncountedStatus = (budget: typeof budgets[number], bounds = budgetPeriodBounds(budget.period, now)) => ({
+    ...budget, used: 0, unpricedRequests: 0, periodStart: isoOrNull(bounds.start), resetsAt: isoOrNull(bounds.resetsAt), exhausted: false,
+  });
+  let statuses = budgets.map((budget): ApiKeyBudgetStatus => {
     const bounds = budgetPeriodBounds(budget.period, now);
-    const uncounted = {
-      ...budget, used: 0, unpricedRequests: 0, periodStart: isoOrNull(bounds.start), resetsAt: isoOrNull(bounds.resetsAt), exhausted: false,
-    };
+    const uncounted = uncountedStatus(budget, bounds);
     if (unavailable || !store) return { ...uncounted, unavailable: unavailable ?? "storage" };
     try {
       const keyAliases = aliases ??= store.aliases(entry.id);
@@ -793,11 +817,14 @@ export function apiKeyBudgetStatuses(
         exhausted: used >= budget.limit,
         ...(ambiguous > 0 ? { ambiguous } : {}),
       };
-    } catch {
+    } catch (error) {
+      releaseNewerStore(store, error);
       unavailable = "storage";
       return { ...uncounted, unavailable };
     }
   });
+  // A newer build upgraded the store between two of these reads, so none of them counts any more.
+  if (store && slot?.store !== store) statuses = budgets.map(budget => ({ ...uncountedStatus(budget), unavailable: "storage" }));
   const nextReset = Math.min(...statuses.map(status => status.resetsAt === null ? Infinity : Date.parse(status.resetsAt)));
   const ttl = unavailable ? UNAVAILABLE_RETRY_MS : STATUS_CACHE_TTL_MS;
   statusCache.set(entry.id, { signature, validUntil: Math.min(now + ttl, nextReset), statuses, aliases: aliases ?? [] });
@@ -820,7 +847,8 @@ function unavailableReason(store: ApiKeyBudgetStore | null, keyId: string): ApiK
   }
   try {
     return store.getMeta("import_state") === "pending" ? "importing" : undefined;
-  } catch {
+  } catch (error) {
+    releaseNewerStore(store, error);
     return "storage";
   }
 }
@@ -986,6 +1014,7 @@ export function carryApiKeyBudgetUsage(before: Pick<OcxConfig, "apiKeys">, after
     store.addAliases(aliases);
     kept = true;
   } catch (error) {
+    releaseNewerStore(store, error);
     unwrittenAliases.push(...aliases);
     kept = saveUnwritten();
     console.warn(
