@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
-import { act, type ReactNode } from "react";
+import { act, useLayoutEffect, type ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import { replyLabelLocales } from "../../src/combos/reply-label";
 import { captureApiTarget, configureApiTargets } from "../src/api";
@@ -152,7 +152,8 @@ test("a language picked for one hub is not saved to its replacement when the cat
   let select!: (next: Locale) => void;
   function Picker({ hub }: { hub: keyof typeof hubs }) {
     const { locale } = useI18n();
-    select = useReplyLabelLanguage(useRenderTargetCapture(RELAY, hubs[hub]), true);
+    const pick = useReplyLabelLanguage(useRenderTargetCapture(RELAY, hubs[hub]), true);
+    useLayoutEffect(() => { select = pick; });
     return <output>{locale}</output>;
   }
   const settled = async (locale: Locale) => {
