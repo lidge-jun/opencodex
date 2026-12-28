@@ -299,7 +299,7 @@ describe("canonical ChatGPT transport for non-streaming Responses callers (#6162
       const accountId = "buffered-quota-fixture";
       saveCodexAccountCredential(accountId, {
         accessToken: "fixture-pool-access", refreshToken: "fixture-pool-refresh",
-        expiresAt: Date.now() + 300_000, chatgptAccountId: "fixture-pool-account",
+        expiresAt: Date.now() + 60 * 60_000, chatgptAccountId: "fixture-pool-account",
       });
       request.model = "combo/buffered-quota";
       requestConfig = {

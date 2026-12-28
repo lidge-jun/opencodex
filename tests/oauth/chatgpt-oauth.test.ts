@@ -43,6 +43,8 @@ describe("ChatGPT OAuth JWT helpers", () => {
       organizations: [{ id: "org_789" }],
     });
     expect(extractAccountId(jwt)).toBe("org_789");
+    // Two memberships name no account, not even for display.
+    expect(extractAccountId(fakeJwt({ organizations: [{ id: "org_789" }, { id: "org_790" }] }))).toBeUndefined();
   });
 
   test("extractAccountId prefers id_token over access_token", () => {
@@ -86,8 +88,9 @@ describe("ChatGPT OAuth JWT helpers", () => {
       organizations: [{ id: "org_member" }, { id: "org_other" }],
     });
     expect(extractAccountIdClaims(jwt)).toEqual({ accountId: "acct_main", conflict: false });
-    const orgOnly = fakeJwt({ organizations: [{ id: "org_fallback" }, { id: "org_second" }] });
-    expect(extractAccountIdClaims(orgOnly)).toEqual({ accountId: "org_fallback", conflict: false });
+    for (const organizations of [[{ id: "org_only" }], [{ id: "org_first" }, { id: "org_second" }]]) {
+      expect(extractAccountIdClaims(fakeJwt({ organizations }))).toEqual({ accountId: undefined, conflict: false });
+    }
   });
 
   test("extractAccountIdClaims reads nothing from a claim-free or malformed token", () => {

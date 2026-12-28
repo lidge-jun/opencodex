@@ -569,7 +569,9 @@ export async function refreshCodexQuotaForActivation(config: OcxConfig, accountI
   if (!account) return;
   const writerGeneration = captureConfigGeneration();
   const result = await fetchPoolAccountQuota(accountId, true, account.plan);
-  if (result.needsReauth && result.credentialGeneration !== undefined) {
+  // The probe has marked the account already. Repeat it only while the store says the same: another
+  // request may have proved the token good since.
+  if (result.needsReauth && result.credentialGeneration !== undefined && readCodexAccountRecord(accountId)?.lastCodexValidationTerminal === true) {
     markAccountNeedsReauth(accountId, writerGeneration, result.credentialGeneration);
   }
 }

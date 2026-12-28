@@ -331,7 +331,7 @@ describe("native compact usage reporting", () => {
       saveCodexAccountCredential("pool-a", {
         accessToken: "pool-access-token",
         refreshToken: "pool-refresh-token",
-        expiresAt: Date.now() + 300_000,
+        expiresAt: Date.now() + 60 * 60_000,
         chatgptAccountId: "pool_acc",
       });
       updateAccountQuota("pool-a", 0);
@@ -371,7 +371,7 @@ describe("native Codex pool compaction", () => {
       saveCodexAccountCredential("pool-a", {
         accessToken: "pool-access-token",
         refreshToken: "pool-refresh-token",
-        expiresAt: Date.now() + 300_000,
+        expiresAt: Date.now() + 60 * 60_000,
         chatgptAccountId: "pool_acc",
       });
       globalThis.fetch = (async (input, init) => {
@@ -905,7 +905,7 @@ describe("compact alternate-account attempt (#913)", () => {
       saveCodexAccountCredential(id, {
         accessToken: `${id}-access-token`,
         refreshToken: `${id}-refresh-token`,
-        expiresAt: Date.now() + 300_000,
+        expiresAt: Date.now() + 60 * 60_000,
         chatgptAccountId: id === "pool-a" ? "pool_acc_a" : "pool_acc_b",
       });
       updateAccountQuota(id, id === "pool-a" ? 10 : 20);
@@ -1325,7 +1325,7 @@ describe("compact alternate-account attempt (#913)", () => {
         saveCodexAccountCredential("pool-b", {
           accessToken: "pool-b-access-token",
           refreshToken: "pool-b-refresh-token",
-          expiresAt: Date.now() + 300_000,
+          expiresAt: Date.now() + 60 * 60_000,
           chatgptAccountId: "pool_acc_a",
         });
         const bearers: string[] = [];
