@@ -938,7 +938,22 @@ describe("parity comparator: M1 traces", () => {
     expect(pointers(pair(other(method, path), other("PUT", path + "?a", "b", '{"a":1}')))).toEqual(["body/a", "headers/x-a/0", "method", "path"].map((name) => "/upstream/otherRequests/0/" + name));
     expect(pair(other("GET", "/p1/v1/models", "a"), other("GET", "/p2/v1/models", "b")).ok).toBe(true);
     const leak = pair(other(method, path), other("GET", "/p1/v1/models?a", "sk-r10-api-key-secret"));
-    expect(leak.mismatches.some((line) => line.endsWith("appears in request 1 to another endpoint"))).toBe(true);
+    expect(leak.mismatches.some((line) => line.endsWith("appears in request 1 without a dispatch"))).toBe(true);
+  });
+
+  test("uploads that broke off are compared by what arrived", () => {
+    const pair = (...bodies: string[]) => {
+      const [ts, rust] = bodies.map((body, index) => {
+        const trace = buildBaselineR01Trace(index === 0 ? "ts" : "rust");
+        trace.upstream.receivedRequests += 1;
+        trace.upstream.otherRequests.push({ ...other("POST", "/p1/v1/responses", "a", body), aborted: true });
+        return trace;
+      });
+      return compareTraces(ts!, rust!);
+    };
+    expect(pair("ab", "ab").ok).toBe(true);
+    expect(pointers(pair("ab", "cd"))).toEqual(["/upstream/otherRequests/0/body"]);
+    expect(leaksOf(pair("ab", "synth-key"))).toEqual(['"provider key" appears in request 1 without a dispatch body']);
   });
 
   test("a secret of the run is a problem in every turn, header, dashboard answer and log", () => {
@@ -967,8 +982,8 @@ describe("parity comparator: M1 traces", () => {
     expect(problems(setBody('{"key":"synth-key"}'))).toEqual(['"provider key" appears in dispatch 1 body']);
     const sendsKeyTo = (path: string) => problems((trace) => { trace.upstream.otherRequests.push(other("GET", path, "Bearer synth-key")); });
     expect(sendsKeyTo("/p2/v1/models")).toEqual([]);
-    expect(problems((trace) => { trace.upstream.otherRequests.push(other("synth-key", "/p1/v1/x")); })).toEqual(['"provider key" appears in request 1 to another endpoint body']);
-    for (const path of ["/p3/private", "/private", "/p1"]) expect(sendsKeyTo(path)).toEqual(['"provider key" appears in request 1 to another endpoint']);
+    expect(problems((trace) => { trace.upstream.otherRequests.push(other("synth-key", "/p1/v1/x")); })).toEqual(['"provider key" appears in request 1 without a dispatch body']);
+    for (const path of ["/p3/private", "/private", "/p1"]) expect(sendsKeyTo(path)).toEqual(['"provider key" appears in request 1 without a dispatch']);
     expect(problems((trace) => { trace.management.logs[0]!.model = "synth-admin-token"; })).toEqual(['"admin token" appears in the request log']);
     expect(problems((trace) => { trace.dashboard = dashboard({ "x-debug": "synth-admin-token" }, "{}"); })).toEqual(['"admin token" appears in GET /healthz']);
   });

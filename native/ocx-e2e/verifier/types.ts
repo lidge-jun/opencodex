@@ -128,7 +128,7 @@ export interface UpstreamDispatchRecord {
   rstInjected?: boolean;
 }
 
-/** A request that no scripted endpoint answers. */
+/** A request that is not a dispatch: one to another endpoint, or an upload to a scripted endpoint that broke off. */
 export interface OtherRequest {
   method: string;
   /** With the query. */

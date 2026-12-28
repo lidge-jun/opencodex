@@ -175,6 +175,11 @@ function readRawBody(req: IncomingMessage, signal?: AbortSignal): Promise<RawBod
   });
 }
 
+/** A request whose body has not arrived yet. */
+function openRequest(req: IncomingMessage): OtherRequest {
+  return { method: req.method ?? "", path: req.url ?? "", rawHeaders: pairHeaders(req.rawHeaders), bodyBase64: null, aborted: false };
+}
+
 /** How long an inspection waits for the end of the requests that are still open. */
 const OPEN_REQUEST_WAIT_MS = 1_000;
 
@@ -264,6 +269,9 @@ export async function startUpstreamServer(options?: {
     let onResError: (() => void) | null = null;
     let serverDestroyed = false;
     let record: UpstreamDispatchRecord | null = null;
+    // Kept with the other requests until it becomes a dispatch. An upload that breaks off stays there.
+    const upload = openRequest(req);
+    currentEpoch.otherRequests.push(upload);
 
     try {
       const body = await readRawBody(req, abortController.signal);
@@ -274,9 +282,11 @@ export async function startUpstreamServer(options?: {
         abortController.signal.aborted ||
         res.destroyed
       ) {
+        Object.assign(upload, { bodyBase64: body.bytes.toString("base64"), aborted: true });
         destroyResponseHard(res, req);
         return;
       }
+      currentEpoch.otherRequests.splice(currentEpoch.otherRequests.indexOf(upload), 1);
 
       const rawBody = body.raw;
       let parsedBody: unknown = null;
@@ -487,7 +497,7 @@ export async function startUpstreamServer(options?: {
       return;
     }
 
-    const other: OtherRequest = { method, path: req.url ?? pathname, rawHeaders: pairHeaders(req.rawHeaders), bodyBase64: null, aborted: false };
+    const other = openRequest(req);
     epoch.otherRequests.push(other);
     const body = await readRawBody(req);
     Object.assign(other, { bodyBase64: body.bytes.toString("base64"), aborted: body.aborted });

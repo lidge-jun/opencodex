@@ -173,7 +173,7 @@ function leakedSecrets(trace: ScenarioTrace, secrets: readonly Secret[]): string
   const places: SecretPlace[] = [
     ...trace.turns.map((turn) => ({ name: "turn[" + turn.turnIndex + "]", text: text(turn.model, turn.networkError, turn.headers, turn.rawBodyText) })),
     ...[...dispatchesOf(trace), ...otherRequests(trace)].flatMap((request, index) => {
-      const name = "seq" in request ? "dispatch " + request.seq : "request " + (index - trace.upstream.dispatches.length + 1) + " to another endpoint";
+      const name = "seq" in request ? "dispatch " + request.seq : "request " + (index - trace.upstream.dispatches.length + 1) + " without a dispatch";
       return [
         { name, upstream: /^\/([^/?]+)\//.exec(request.path)?.[1], text: text(request.path, request.rawHeaders) },
         { name: name + " body", text: text(request.method, Buffer.from(request.bodyBase64, "base64").toString("utf8")) },

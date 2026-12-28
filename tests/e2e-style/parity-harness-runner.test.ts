@@ -681,6 +681,13 @@ test.skipIf(!LINUX).each(FIXTURES)("%s records the exact bytes of every request 
     broken.destroy();
     const ended = await inspectUntil(({ otherRequests }) => otherRequests[3]?.bodyBase64 !== null);
     expect(ended.otherRequests[3]).toMatchObject({ bodyBase64: Buffer.from("ab").toString("base64"), aborted: true });
+    // An upload to a scripted endpoint that breaks off never becomes a dispatch, but it is kept.
+    const upload = send("POST", "/p1/v1/responses?a=1", Buffer.from("ab"), 5);
+    expect((await inspectUntil(({ otherRequests }) => otherRequests.length === 5)).otherRequests[4]).toMatchObject({ bodyBase64: null, aborted: false });
+    upload.destroy();
+    const kept = await inspectUntil(({ otherRequests }) => otherRequests[4]?.bodyBase64 !== null);
+    expect(kept.otherRequests[4]).toEqual({ method: "POST", path: "/p1/v1/responses?a=1", rawHeaders: [["Host", "x"], ["Content-Length", "5"]], bodyBase64: Buffer.from("ab").toString("base64"), aborted: true });
+    expect([kept.dispatches.length, kept.dispatchesByTarget.p1, kept.receivedRequests]).toEqual([2, 2, 3]);
   } finally {
     for (const socket of sockets) socket.destroy();
     await upstream.stop();

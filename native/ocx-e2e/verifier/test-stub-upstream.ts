@@ -184,6 +184,11 @@ function readBody(req: IncomingMessage, signal?: AbortSignal): Promise<ReceivedB
   });
 }
 
+/** A request whose body has not arrived yet. */
+function openRequest(req: IncomingMessage): OtherRequest {
+  return { method: req.method ?? "", path: req.url ?? "", rawHeaders: pairHeaders(req.rawHeaders), bodyBase64: null, aborted: false };
+}
+
 /** How long an inspection waits for the end of the requests that are still open. */
 const OPEN_REQUEST_WAIT_MS = 1_000;
 
@@ -391,6 +396,9 @@ async function handleUpstreamPost(
   ep.activeAborts.add(abortController);
   ep.activeResponses.add(res);
   ep.receivedRequests += 1;
+  // Kept with the other requests until it becomes a dispatch. An upload that breaks off stays there.
+  const upload = openRequest(req);
+  ep.otherRequests.push(upload);
 
   let onReqAborted: (() => void) | null = null;
   let onResClose: (() => void) | null = null;
@@ -398,9 +406,11 @@ async function handleUpstreamPost(
   try {
     const body = await readBody(req, abortController.signal);
     if (body.aborted || ep.resetting || ep !== activeEpoch || abortController.signal.aborted || res.destroyed) {
+      Object.assign(upload, { bodyBase64: body.bytes.toString("base64"), aborted: true });
       destroyResponseHard(res, req);
       return;
     }
+    ep.otherRequests.splice(ep.otherRequests.indexOf(upload), 1);
 
     const rawBody = body.raw;
     let parsedBody: unknown = rawBody;
@@ -1162,7 +1172,7 @@ const server = http.createServer(async (req, res) => {
       await handleUpstreamPost(req, res, "p2", pathname);
       return;
     }
-    const other: OtherRequest = { method, path: req.url ?? pathname, rawHeaders: pairHeaders(req.rawHeaders), bodyBase64: null, aborted: false };
+    const other = openRequest(req);
     activeEpoch.otherRequests.push(other);
     const body = await readBody(req);
     Object.assign(other, { bodyBase64: body.bytes.toString("base64"), aborted: body.aborted });

@@ -11,8 +11,8 @@ import {
 } from "../../native/ocx-e2e/compare/known-differences";
 import type { JsonValue } from "../../native/ocx-e2e/schema";
 import type { TraceComparison } from "../../native/ocx-e2e/verifier/comparator";
-import { readKnownDifferences, writeKnownDifferences } from "../../native/ocx-e2e/verifier/known-registry";
-import { parseCliArgs } from "../../native/ocx-e2e/verifier/run-m1";
+import { parseKnownDifferences, writeKnownDifferences } from "../../native/ocx-e2e/verifier/known-registry";
+import { computeHarnessHash, parseCliArgs, readHarnessFiles } from "../../native/ocx-e2e/verifier/run-m1";
 import { M1_SCENARIOS } from "../../native/ocx-e2e/verifier/types";
 import { repoPath } from "../helpers/repo-root";
 
@@ -100,8 +100,8 @@ describe("known differences between the engines", () => {
     expect(errors([good, { ...good, id: "b", differences: [good.differences[0]] }])).toEqual(["groups.1 lists a difference again: " + good.differences[0]]);
   });
 
-  test("an update keeps each place in its group, drops what is gone and leaves new places undescribed", () => {
-    const found = differ(TS, { ...RUST, status: 201, ends: ["b"], model: "m" });
+  test("an update keeps unchanged lines in their group, drops what is gone and leaves new ones undescribed", () => {
+    const found = differ(TS, { ...RUST, ends: ["b"], model: "m" });
     const updated = updateKnownDifferences(LIST, new Map([["R01", found]]));
     expect(updated.groups.map(({ id, differences }) => [id, differences.map((line) => line.split("|")[1])])).toEqual([["status", ["/client/t1/status"]], [NEW_GROUP, ["/client/t1/ends/0"]]]);
     expect(updated.groups[0]).toMatchObject({ reason: "Rust answers 200.", owner: "@owner", expires: "2027-02-01" });
@@ -113,8 +113,14 @@ describe("known differences between the engines", () => {
     expect(knownDifferencesSchema.safeParse(described).error?.issues.map((issue) => issue.message)).toEqual([expect.stringContaining("move each line")]);
     const moved = { ...described, groups: described.groups.map((entry) => ({ ...entry, id: entry.id === NEW_GROUP ? "ends" : entry.id })) };
     expect(knownDifferencesSchema.safeParse(moved).success).toBe(true);
-    const later = updateKnownDifferences(moved, new Map([["R01", differ(TS, { ...RUST, status: 201, ends: ["b"], model: "m", extra: "x" })]]));
+    const later = updateKnownDifferences(moved, new Map([["R01", differ(TS, { ...RUST, ends: ["b"], model: "m", extra: "x" })]]));
     expect(later.groups.map(({ id, differences }) => [id, differences.length])).toEqual([["status", 1], ["ends", 1], [NEW_GROUP, 1]]);
+    // The reason of a group describes the values that were seen, so another value on either side is a new difference.
+    for (const [ts, rust] of [[TS, { ...RUST, status: 201 }], [{ ...TS, status: 502 }, RUST]] as const) {
+      const changed = updateKnownDifferences(LIST, new Map([["R01", differ(ts, rust)]]));
+      expect(changed.groups.map(({ id, differences }) => [id, differences.map((line) => line.split("|")[1])])).toEqual([["status", ["/client/t1/model"]], [NEW_GROUP, ["/client/t1/status"]]]);
+      expect(knownDifferencesSchema.safeParse(changed).success).toBe(false);
+    }
   });
 
   test("an update needs a full run against a current Rust binary", () => {
@@ -136,20 +142,28 @@ describe("known differences between the engines", () => {
       expect(() => writeKnownDifferences(path, found({ ...RUST, model: "m" }), ["The upstream did not stop"])).toThrow("The upstream did not stop");
       expect(() => writeKnownDifferences(path, found({ ...RUST, model: "m" }, ["a leak"]), [])).toThrow("R01 a leak");
       expect(readFileSync(path, "utf8")).toBe(before);
-      // A write that breaks off: the folder is in the way of the new file.
+      // The draft of another run is not in the way.
       mkdirSync(path + ".tmp");
-      expect(() => writeKnownDifferences(path, found({ ...RUST, model: "m" }), [])).toThrow();
-      expect(readFileSync(path, "utf8")).toBe(before);
+      const shorter = writeKnownDifferences(path, found({ ...RUST, model: "m" }), []);
       rmdirSync(path + ".tmp");
-      writeKnownDifferences(path, found({ ...RUST, model: "m" }), []);
-      expect(readKnownDifferences(path).groups.map(({ id, differences }) => [id, differences.length])).toEqual([["status", 1]]);
-      writeKnownDifferences(path, found({ ...RUST, ends: ["b"], model: "m" }), []);
-      expect(() => readKnownDifferences(path)).toThrow("known-differences.json is not valid");
+      expect(parseKnownDifferences(shorter).groups.map(({ id, differences }) => [id, differences.length])).toEqual([["status", 1]]);
+      const draft = writeKnownDifferences(path, found({ ...RUST, ends: ["b"], model: "m" }), []);
+      expect(draft).toEqual(readFileSync(path));
+      expect(() => parseKnownDifferences(draft)).toThrow("known-differences.json is not valid");
+      expect(() => parseKnownDifferences(null)).toThrow("known-differences.json is missing");
       expect(readdirSync(folder)).toEqual(["known-differences.json"]);
       expect(JSON.parse(readFileSync(path, "utf8")).groups.at(-1)).toMatchObject({ id: NEW_GROUP, owner: "", differences: [expect.any(String)] });
     } finally {
       rmSync(folder, { recursive: true, force: true });
     }
+  });
+
+  test("the harness hash names the bytes of the list that decided the run", () => {
+    const files = readHarnessFiles();
+    const now = computeHarnessHash(files);
+    expect(now).toBe(computeHarnessHash());
+    files.set("native/ocx-e2e/known-differences.json", Buffer.from("{}"));
+    expect(computeHarnessHash(files)).not.toBe(now);
   });
 
   test("the committed list is valid and sorted", () => {

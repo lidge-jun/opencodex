@@ -44,12 +44,6 @@ export function describeKnown(scenario: string, { fingerprint, digests, rust }: 
   return scenario + " " + fingerprint + " ts=" + digests.ts + " rust=" + digests.rust;
 }
 
-/** The scenario and the place of a line, which stay the same when a value changes. */
-function placeOf(line: string): string {
-  const [stage, place] = line.split("|");
-  return stage + "|" + place;
-}
-
 export interface KnownInput {
   list: KnownDifferences;
   now: Date;
@@ -79,16 +73,16 @@ export function unknownScenarios(list: KnownDifferences, scenarios: readonly str
 }
 
 /**
- * The list for what a run found. A difference stays in the group that held its place. Everything else goes to a group
- * that the schema refuses, so that somebody has to describe it.
+ * The list for what a run found. An unchanged line stays in its group. Everything else, also another value at a known
+ * place, goes to a group that the schema refuses, so that somebody has to describe it.
  */
 export function updateKnownDifferences(list: KnownDifferences, found: ReadonlyMap<string, readonly JudgedDifference[]>): KnownDifferences {
-  const groupOf = new Map(list.groups.flatMap((group) => group.differences.map((line) => [placeOf(line), group.id])));
+  const groupOf = new Map(list.groups.flatMap((group) => group.differences.map((line) => [line, group.id])));
   const lines = new Map<string, string[]>();
   for (const [scenario, differences] of found) {
     for (const difference of differences) {
       const line = describeKnown(scenario, difference);
-      const id = groupOf.get(placeOf(line)) ?? NEW_GROUP;
+      const id = groupOf.get(line) ?? NEW_GROUP;
       lines.set(id, [...(lines.get(id) ?? []), line]);
     }
   }

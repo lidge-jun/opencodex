@@ -9,7 +9,7 @@ import { checkEgress, requireNamespace } from "../drive/network";
 import type { TeardownReport } from "../drive/protocol";
 import { checkKnownDifferences } from "../compare/known-differences";
 import { compareTraces, validateScenarioInvariants } from "./comparator";
-import { readKnownDifferences, writeKnownDifferences } from "./known-registry";
+import { parseKnownDifferences, writeKnownDifferences } from "./known-registry";
 import { crossesMidnight } from "./wave2-dashboard";
 import {
   executeScenario,
@@ -250,29 +250,38 @@ function listTsFilesSorted(dirRel: string): string[] {
   return results;
 }
 
-function hashFiles(relPaths: string[]): string | null {
-  if (relPaths.length === 0) return null;
-  const hash = createHash("sha256");
-  let foundAny = false;
-  for (const rel of relPaths) {
+/** File contents by path, or null for a file that does not exist. */
+type FileContents = Map<string, Buffer | null>;
+
+function readFiles(relPaths: string[]): FileContents {
+  return new Map(relPaths.map((rel) => {
     const abs = resolve(REPO_ROOT, rel);
+    return [rel, existsSync(abs) ? readFileSync(abs) : null];
+  }));
+}
+
+function hashContents(files: FileContents): string | null {
+  if ([...files.values()].every((bytes) => bytes === null)) return null;
+  const hash = createHash("sha256");
+  for (const [rel, bytes] of files) {
     hash.update(rel);
     hash.update("\0");
-    if (existsSync(abs)) {
-      foundAny = true;
-      hash.update(readFileSync(abs));
-    }
+    if (bytes !== null) hash.update(bytes);
     hash.update("\0");
   }
-  return foundAny ? hash.digest("hex").slice(0, 16) : null;
+  return hash.digest("hex").slice(0, 16);
 }
 
 export function listHarnessFiles(): string[] {
   return [...HARNESS_DIRS_REL.flatMap(listTsFilesSorted), KNOWN_DIFFERENCES_REL, RULES_REL];
 }
 
-export function computeHarnessHash(): string {
-  return hashFiles(listHarnessFiles()) ?? createHash("sha256").digest("hex").slice(0, 16);
+export function readHarnessFiles(): FileContents {
+  return readFiles(listHarnessFiles());
+}
+
+export function computeHarnessHash(files: FileContents = readHarnessFiles()): string {
+  return hashContents(files) ?? createHash("sha256").digest("hex").slice(0, 16);
 }
 
 type ResolvedUpstreamSource =
@@ -314,7 +323,7 @@ export function computeFixtureHash(source: ResolvedUpstreamSource): string | nul
     return hash.digest("hex").slice(0, 16);
   }
   if (source.isUpstreamDirFixture) {
-    return hashFiles(listTsFilesSorted(UPSTREAM_DIR_REL));
+    return hashContents(readFiles(listTsFilesSorted(UPSTREAM_DIR_REL)));
   }
   const abs = resolve(REPO_ROOT, source.script);
   if (existsSync(abs)) {
@@ -562,7 +571,9 @@ export function computeEngineColumns(
 export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: RunsJsonlRow[] }> {
   const upstreamSource = resolveUpstreamSource(args);
   const headSha = getGitHeadSha();
-  let harnessHash = computeHarnessHash();
+  // The list of known differences is judged by these bytes too, so that the hash names the list that decided the run.
+  const harnessFiles = readHarnessFiles();
+  let harnessHash = computeHarnessHash(harnessFiles);
   const fixtureHash = computeFixtureHash(upstreamSource);
   const os = osLabel();
   const toolchain = `bun ${Bun.version}`;
@@ -778,12 +789,11 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
 
       const comparisons = new Map(args.cases.map((id) => [id, compareTraces(tracesA.get(id)!, tracesB.get(id)!)]));
       return () => {
-        const registry = resolve(REPO_ROOT, KNOWN_DIFFERENCES_REL);
         if (args.updateKnownDifferences) {
-          writeKnownDifferences(registry, comparisons, log.problems);
-          harnessHash = computeHarnessHash();
+          harnessFiles.set(KNOWN_DIFFERENCES_REL, writeKnownDifferences(resolve(REPO_ROOT, KNOWN_DIFFERENCES_REL), comparisons, log.problems));
+          harnessHash = computeHarnessHash(harnessFiles);
         }
-        const known = args.engineA === args.engineB ? null : { list: readKnownDifferences(registry), now: new Date() };
+        const known = args.engineA === args.engineB ? null : { list: parseKnownDifferences(harnessFiles.get(KNOWN_DIFFERENCES_REL) ?? null), now: new Date() };
         const rows: RunsJsonlRow[] = [];
         let anyFail = false;
 

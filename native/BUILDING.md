@@ -211,9 +211,12 @@ removes its lines. With the fix committed and the host built from that commit, t
 
     bun native/ocx-e2e/verifier/run-m1.ts --engine-a ts --engine-b rust --rust-bin native/ocx-host/target/debug/ocx-host --update-known-differences
 
-A difference at a new place goes to a group named "new", which the check always refuses. Move each of its lines to a
-group with a reason, an owner and an expiry that fit. Fix ocx-host instead of listing a new difference that your
-change caused.
+A new difference goes to a group named "new", which the check always refuses. So does another value at a listed place.
+Fix ocx-host instead of listing a difference that your change caused. Otherwise move each line to a group with a
+reason, an owner and an expiry that fit.
+
+A pull request that changes an engine may only remove lines, and a group with its last line. Every other edit of the
+list needs its own pull request without an engine change.
 
 `ci.yml` checks ocx-child and the remote-workspace helper. Shared port policy changes
 and manual check runs select those packages in the Rust workflow too. See
