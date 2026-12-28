@@ -120,12 +120,31 @@ reading reports, or for five minutes. A served turn ends it. A newer reading tha
 from the refusal, because the CLI can refuse a model while its windows still have quota.
 
 `src/adapters/agy-acp/failover.ts` moves a turn that hits `agy_acp_quota_exhausted` or `agy_login_required` to another
-account while the client has seen no text, reasoning or tool call. Each account is tried once and at most six per request.
-Every further prompt spends the request's send budget as a credential recovery and is logged as `rate-limit-429`, or as
+account while the client has seen no text, reasoning or tool call. A quota or sign-in refusal excludes that account for this request.
+The selector admits up to six distinct accounts and the request budget may stop it earlier.
+Each switch spends the request's send budget as a credential recovery and is logged as `rate-limit-429`, or as
 `oauth-401` after a sign-in refusal alone. An account refused before its prompt counts no send. When no account is left the
 client gets the last 429, or the sign-in error when there was none. A refusal after visible output ends the turn and is only
 recorded. Model discovery and the provider
 quota row keep using the selected account.
+
+A prompt RPC reporting a transient transport drop or a 503 overload before output can retry on the same login,
+up to three sends including the first. Each prompt reserves and consumes the same request budget.
+An early child exit alone gives no such permission.
+
+The capture bridge cancels the open prompt before handing off tools. `src/adapters/agy-acp/tool-wait.ts`
+checks the full batch of results before claim and collapses identical duplicates by call ID. A partial or conflicting
+batch leaves the session available. The matching request first uses the original login despite another turn's
+cooldown, subject to manual selection, login identity and the pool switch. After a fresh refusal the next account
+receives full history. At handoff the tool child gets the shared 150-second park bound. A positive decimal
+`OPENCODEX_AGY_TOOL_WAIT_MS` can shorten it. Missing, invalid or larger values use the default.
+Expiry releases the live process while keeping the session for a cold resume.
+
+On Linux, `src/adapters/agy-acp/descendants.ts` also checks descendants during group teardown of a model turn.
+It binds helpers outside the original group by pidfd while it can verify the entire chain to the proxy.
+Unconfirmed cleanup of an observed helper retains the workspace. This cannot discover an orphan already
+reparented before observation. The real-process test `tests/e2e-style/parity-pool-d12.test.ts` checks the
+supervisor's independent subreaper report, including any cleanup the supervisor had to perform.
 
 `GET /api/antigravity-acp/accounts` adds `strategy`, the accounts in `current` use and each account's `cooldownUntil`.
 `ocx account agy status` prints this report, including an open or unfinished sign-in.

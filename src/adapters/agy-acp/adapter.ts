@@ -49,11 +49,13 @@ import {
 import { AGY_ACP_MIN_VERSION, AGY_INSTALL_HINT, MAX_AGY_VERSION_OUTPUT_LENGTH, probeAgyVersion, readAgyExecutable, resolveAgyBinary, type AgyExecutable, type AgyVersionProbe } from "./binary";
 import { AgyAcpCleanupError, AgyAcpTreeCleanupError, agySpawnCreatedNoProcess, createTurnWorkspace, defaultAgyAcpSpawn, reapProcessTree, type AgyAcpChild, type AgyAcpSpawn, type TurnWorkspace } from "./process";
 import type { AttemptRecoveryKind } from "../../usage/telemetry-contract";
-import { rememberQuotaReset, runAcrossAccounts, type PoolRefusal } from "./failover";
+import { linuxDescendantObserver, type descendantReaper } from "./descendants";
+import { agyLiveTimeout, toolContinuation } from "./tool-wait";
+import { retryAgyPrompt, retryablePromptError, rememberQuotaReset, runAcrossAccounts, type PoolRefusal } from "./failover";
 import {
   agyPoolLogin, chooseAgyAccount, noteAgyAccountServed, noteAgyQuotaRefusal, noteAgySignedOut, poolProvider, type AgyPoolContext,
 } from "./pool";
-import { launchForProfile, loginRevision } from "./profiles";
+import { launchForProfile, loginRevision, selectionRevision } from "./profiles";
 import { AcpTurnOutput } from "./output-redaction";
 import { AcpInvalidArgumentGate } from "./error-envelope";
 import { AGY_ACP_QUOTA_EXHAUSTED_CODE, AGY_ACP_QUOTA_EXHAUSTED_MESSAGE, AcpQuotaBannerGate } from "./quota-banner";
@@ -221,7 +223,6 @@ function wireModelId(modelId: string): string {
 const RESUME_TTL_MS = 30 * 60 * 1000;
 const CANCEL_SETTLE_MS = 3_000;
 const MAX_KEPT_SESSIONS = 64;
-const LIVE_TTL_MS = 15 * 60 * 1000;
 const MAX_LIVE = 8;
 type LiveAgy = {
   child: AgyAcpChild;
@@ -248,6 +249,7 @@ type KeptSession = {
   systemKey: string;
   profileKey: string;
   prefixHash?: string;
+  toolWait?: { ids: string[]; login?: string; selection: string };
   /** Label of the account that owns the session. */
   account: string;
   timer: ReturnType<typeof setTimeout>;
@@ -369,6 +371,7 @@ function keepSession(
   live?: LiveAgy,
   prefixHash?: string,
   account = "default",
+  toolWait?: KeptSession["toolWait"],
 ): void {
   if (owner.signal.aborted) {
     const released = live?.release() ?? Promise.resolve();
@@ -406,12 +409,12 @@ function keepSession(
     else void workspace.remove().catch(() => { /* best-effort workspace removal */ });
   }, RESUME_TTL_MS);
   timer.unref?.();
-  const entry: KeptSession = { lifetime: owner.signal, sessionId, workspace, model, systemKey, profileKey, prefixHash, account, timer };
+  const entry: KeptSession = { lifetime: owner.signal, sessionId, workspace, model, systemKey, profileKey, prefixHash, account, timer, toolWait };
   if (live) {
     const lives = [...keptSessions.values()].filter(other => other.live);
     for (let i = 0; i <= lives.length - MAX_LIVE; i++) void dropLive(lives[i]!, true);
     entry.live = live;
-    live.timer = setTimeout(() => void dropLive(entry, true), LIVE_TTL_MS);
+    live.timer = setTimeout(() => void dropLive(entry, true), agyLiveTimeout(prefixHash !== undefined));
     live.timer.unref?.();
   }
   keptSessions.set(key, entry);
@@ -446,6 +449,24 @@ function claimKept(kept: KeptSession): { live?: LiveAgy; liveTail?: string; reap
     return { reaping };
   }
   return { live, liveTail };
+}
+
+/** Match only a still-owned tool turn, before consuming its one-shot session. */
+function waitingForTools(parsed: OcxParsedRequest, model: string): KeptSession | undefined {
+  const owner = parsed._acpResumeOwner;
+  if (!owner || owner.signal.aborted) return;
+  const messages = parsed.context.messages;
+  const at = messages.findLastIndex(m => m.role === "assistant");
+  const last = messages[at];
+  if (last?.role !== "assistant" || typeof last.content === "string") return;
+  for (const part of last.content) {
+    if (part.type !== "toolCall") continue;
+    const entry = keptSessions.get(JSON.stringify([owner.key, part.id])) ?? [...keptSessions.values()].find(
+      kept => kept.toolWait?.ids.includes(part.id) && keptSessions.get(JSON.stringify([owner.key, kept.toolWait.ids[0]])) === kept,
+    );
+    if (entry?.toolWait && entry.model === model && entry.systemKey === systemKeyOf(parsed)
+      && !isAgySessionRetired(entry.sessionId) && entry.prefixHash === prefixHashOf(messages.slice(0, at))) return entry;
+  }
 }
 
 /** The account whose kept session continues this conversation. The entry stays in place. */
@@ -534,7 +555,11 @@ export function clearKeptSessionsForTests(): void {
   clearIdleReclaimedSessionsForTests();
 }
 
+// A later request can claim a live process through a new adapter instance.
+const descendants = new WeakMap<AgyAcpChild, ReturnType<typeof descendantReaper>>();
+
 export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDeps = {}): ProviderAdapter {
+  let observeLinux: Awaited<ReturnType<typeof linuxDescendantObserver>> | undefined;
   const tracked = new WeakMap<AgyAcpChild, () => void>();
   const spawnChild: AgyAcpSpawn = (binary, args, options) => {
     const child = (deps.spawn ?? defaultAgyAcpSpawn)(binary, args, options);
@@ -545,7 +570,9 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
   const makeWorkspace = deps.createWorkspace ?? (() => createTurnWorkspace(getConfigDir()));
   const reap = async (child: AgyAcpChild, immediate = false): Promise<void> => {
     // An unconfirmed reap stays tracked until the leader's exit releases it (./shutdown.ts).
-    await (deps.reap ? deps.reap(child) : reapProcessTree(child, { graceMs: immediate ? 0 : KILL_GRACE_MS, reapTimeoutMs: REAP_TIMEOUT_MS }));
+    const group = () => deps.reap ? deps.reap(child) : reapProcessTree(child, { graceMs: immediate ? 0 : KILL_GRACE_MS, reapTimeoutMs: REAP_TIMEOUT_MS });
+    const observe = descendants.get(child);
+    await (observe ? observe(group) : group());
     tracked.get(child)?.();
     tracked.delete(child);
   };
@@ -599,8 +626,19 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
         return;
       }
 
+      const held = waitingForTools(parsed, requested);
+      if (held?.toolWait) {
+        const complete = toolContinuation(parsed, held.toolWait.ids);
+        if (!complete) {
+          emit(invalidRequest("agy_acp_tool_catalog", "Send each outstanding tool result with the complete call batch."));
+          return;
+        }
+        parsed = complete;
+      }
       const binary = resolveBinary();
       if (!binary) { emit(failure("agy_acp_unavailable", AGY_INSTALL_HINT)); return; }
+      // Load the Linux binding before executable verification, never between verification and spawn.
+      if (!deps.spawn && process.platform === "linux") observeLinux ??= await linuxDescendantObserver();
       const initial = readAgyExecutable(binary);
       if (!initial) { emit(failure("agy_acp_unavailable", AGY_INSTALL_HINT)); return; }
       const version = await probeVersion(initial.path, incoming.abortSignal);
@@ -609,7 +647,16 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
       const pool: AgyPoolContext = { provider: poolProvider(provider), ...deps.pool };
       let unusable = false;
       const choose = (tried: readonly string[]) => {
-        try { return chooseAgyAccount(pool, { model: requested, tried, conversation: () => conversationAccount(parsed, requested) }); } catch {
+        try {
+          // A different request can cool this account while the client runs its tools.
+          // The first result prompt still belongs to the original login.
+          if (!tried.length && pool.provider.accountPoolStrategy !== "pinned" && held?.toolWait?.login
+            && held.toolWait.selection === selectionRevision(pool.configDir)
+            && held.toolWait.login === agyPoolLogin(pool, held.account) && waitingForTools(parsed, requested) === held) {
+            return { ok: true, id: held.account } as const;
+          }
+          return chooseAgyAccount(pool, { model: requested, tried, conversation: () => conversationAccount(parsed, requested) });
+        } catch {
           unusable = true;
           return { ok: false, reason: "none" } as const;
         }
@@ -621,9 +668,9 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
         emit, signal: incoming.abortSignal, choose,
         attempt: (account, recovery, emitAttempt) => {
           logins.set(account, agyPoolLogin(pool, account));
-          return runOnAccount({
-            account, recovery, sent, binary, initial, version: version.version, parsed, incoming, requested, thoughtWanted, emit: emitAttempt,
-          });
+          return retryAgyPrompt((publish, retry) => runOnAccount({
+            account, recovery: retry ?? recovery, sent, binary, initial, version: version.version, parsed, incoming, requested, thoughtWanted, emit: publish,
+          }), emitAttempt, () => !!incoming.sendBudget && !incoming.abortSignal?.aborted && sameLogin(account));
         },
         refused: (account, resetAt) => { if (sameLogin(account)) noteAgyQuotaRefusal(pool, account, requested, resetAt); },
         signedOut: account => { if (sameLogin(account)) noteAgySignedOut(pool, account, requested); },
@@ -755,6 +802,10 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
       throw error;
     }
     // A kept process still holds the login it started with, so a new sign-in to the label must not continue on it.
+    const toolOwner = {
+      login: agyPoolLogin({ provider, ...deps.pool }, turn.account),
+      selection: selectionRevision(deps.pool?.configDir),
+    };
     const profileKey = JSON.stringify([profile.args, profile.env, baseEnv, loginRevision(turn.account, deps.pool?.profiles) ?? null]);
     const systemKey = systemKeyOf(parsed);
     if (resumeFrom && (resumeFrom.profileKey !== profileKey || (resumeFrom.live && resumeFrom.live.profileKey !== profileKey))) {
@@ -783,6 +834,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
     let child: AgyAcpChild;
     try {
       child = live?.child ?? spawnChild(turn.binary, [...AGY_ACP_ARGS, ...profile.args], { cwd: workspace.dir, env: { ...baseEnv, ...profile.env } });
+      if (!live && observeLinux && child.pid !== undefined) descendants.set(child, observeLinux(child.pid));
     } catch {
       await cleanup(workspace);
       emit(failure("agy_acp_unavailable", AGY_INSTALL_HINT));
@@ -997,9 +1049,10 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
         release: () => {
           if (!released) {
             detach();
+            // Snapshot detached helpers before EOF lets the leader exit.
+            released = reap(child);
             try { stdin.end(); } catch { /* already closed */ }
             try { stdout.destroy(); } catch { /* already closed */ }
-            released = reap(child);
           }
           return released;
         },
@@ -1107,13 +1160,19 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
       if (!owner || owner.signal.aborted) return cleanup(workspace, child);
       const lv = replied ? goLive(tail) : undefined;
       const prefixHash = prefixHashOf(parsed.context.messages);
-      if (lv) return keepSession(owner, callId, sessionId!, workspace, requested, systemKey, profileKey, lv, prefixHash, turn.account);
+      const ids = [callId];
+      for (const sibling of batchTools) {
+        const first = sibling.events[0];
+        if (first?.type === "tool_call_start") ids.push(first.id);
+      }
+      const toolWait = { ids, ...toolOwner };
+      if (lv) return keepSession(owner, callId, sessionId!, workspace, requested, systemKey, profileKey, lv, prefixHash, turn.account, toolWait);
       try { stdout?.destroy(); } catch { /* already closed */ }
       try { await reap(child); } catch (error) {
         if (!(error instanceof AgyAcpCleanupError)) await workspace.remove().catch(() => { /* best-effort workspace removal */ });
         throw error;
       }
-      keepSession(owner, callId, sessionId!, workspace, requested, systemKey, profileKey, undefined, prefixHash, turn.account);
+      keepSession(owner, callId, sessionId!, workspace, requested, systemKey, profileKey, undefined, prefixHash, turn.account, toolWait);
     }
 
     function emitOutput(type: "text_delta" | "thinking_delta", text: string): void {
@@ -1207,7 +1266,8 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
         if (Buffer.byteLength(promptLine, "utf8") > MAX_ACP_LINE_BYTES) {
           return finish(invalidRequest("unsupported_input_modality", "The ACP prompt exceeds the maximum frame size."));
         }
-        const decision = incoming.sendBudget?.reserveDispatch({ sendClass: turn.sent.count > 0 ? "auth-recovery" : "transient", targetKey: AGY_ACP_IDENTITY_URL });
+        const rotating = turn.sent.count > 0 && (turn.recovery === "rate-limit-429" || turn.recovery === "oauth-401");
+        const decision = incoming.sendBudget?.reserveDispatch({ sendClass: rotating ? "auth-recovery" : "transient", targetKey: AGY_ACP_IDENTITY_URL });
         if (decision && !decision.allowed) return refuse(new SendBudgetExhaustedError());
         const permit = decision?.permit;
         const dispatch = async (): Promise<void> => {
@@ -1301,8 +1361,10 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
           if (recovery.kind === "quota_exhausted") {
             return finish(quotaExhausted(recovery.resetAt));
           }
-          if (recovery.kind === "transient_transport_drop") {
-            return finish({ ...failure("agy_acp_protocol", "transient transport drop"), retryable: true });
+          if (recovery.kind === "transient_transport_drop" || recovery.kind === "overloaded") {
+            const overloaded = recovery.kind === "overloaded";
+            const event = { ...failure("agy_acp_protocol", overloaded ? "upstream overloaded" : "transient transport drop"), retryable: true };
+            return finish(kind === "prompt" ? retryablePromptError(event, overloaded ? "transient-5xx" : "connection-reset") : event);
           }
         }
         const code = typeof error.code === "number" && Number.isSafeInteger(error.code) ? error.code : undefined;

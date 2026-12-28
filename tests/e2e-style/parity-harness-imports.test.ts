@@ -77,6 +77,11 @@ describe("parity harness imports", () => {
     }
   });
 
+  test("the D12 runner and its executable child reach nothing outside the harness", () => {
+    const { violations } = violationsFrom(repoRoot(), [...modulesIn(HARNESS + "cases/pool"), HARNESS + "sim/acp-child.ts"]);
+    expect(violations).toEqual([]);
+  });
+
   test("the runner reaches nothing outside the harness", () => {
     const { violations, visited } = violationsFrom(repoRoot(), [RUNNER, ...modulesIn(DRIVE)]);
     expect(violations).toEqual([]);

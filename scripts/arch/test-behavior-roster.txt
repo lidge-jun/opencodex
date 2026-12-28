@@ -254,6 +254,13 @@
 1	ACL-only release failure deletes only its owned lock and permits a later lease acquisition
 1	ACP continuation authority requires a verified principal and the same thread-bound socket
 1	ACP login prints host sign-in guidance without opening a browser or reading a key
+1	AGY closes bound handles even when the original group reap fails
+1	AGY never binds below an exited or reused leader
+1	AGY observes a late detached fork during grace and releases the handle after adoption
+1	AGY parallel tool claims require the complete original batch and identical duplicates
+1	AGY refuses unproven detached descendants without signalling a replacement
+1	AGY retries a pre-output transient through the send budget and stops on output
+1	AGY tool wait uses the 150 second park bound without changing end-turn retention
 1	AM-2 record refusal names the record, repair and exact bypass for every issue
 1	AM-8 an executable with a missing interpreter exits 127 without Bun fallback
 1	AM-8 synchronous and asynchronous spawn failures never resume the package
@@ -18175,6 +18182,19 @@
 1	removal takes either shape whole and leaves an unrelated user table byte-identical
 1	restore and retention treat the old and new shapes as the same table
 1	the restore preview lists the capability line the writer emits, in both directions
+# D12 real pool processes
+1	D12-1 switches once before output and respects the physical send ceiling
+1	D12-2 never switches after visible text, reasoning or a tool call
+1	D12-3 keeps a waiting turn on its login despite a concurrent cooldown
+1	D12-4 replays a completed tool result on the next account
+1	D12-5 discards late frames during account switch
+1	D12-6 waits for a complete parallel batch and deduplicates results
+1	D12-7 releases the timed-out child and cold-resumes its session
+1	D12-8 restart reaps a detached grandchild and recovers from history
+1	D12-9 bounds same-login retries and never rotates SIWC on 429
+1	observes exit before a prompt reply
+1	rejects a real extra dispatch after output
+1	rejects a surviving grandchild after reparenting
 # D8 SIWC no-account-rotation guard
 1	allows explicit manual selection of a single SIWC profile
 1	blocks automatic cycling modes on SIWC accounts
@@ -50373,6 +50393,7 @@
 6	%s is refused as a form and as a path
 16	%s is reported
 1	an engine import behind another harness file is reported
+1	the D12 runner and its executable child reach nothing outside the harness
 1	the runner reaches nothing outside the harness
 1	the schemas and the loader reach nothing outside the harness
 # parity harness: a suite

@@ -1312,6 +1312,8 @@ Each tool call accepts arguments up to 2 MiB of serialized UTF-8, 64 levels deep
   Accounts without quota for the requested model, signed out or not eligible are skipped. Gemini models and Claude and GPT
   models have separate quotas. If an account runs out before any output reached you, OpenCodex repeats the turn on the next
   account. Once output has started, the turn ends with the quota error. The saved selection never changes by itself.
+  Before output starts, a transient transport error or a 503 overload from the CLI can retry on the same
+  account, up to three sends including the first, subject to the request budget.
   To keep every turn on one account, choose `pinned`. Use only accounts that belong to you: Google's terms prohibit
   sharing, pooling or reselling an individual entitlement across users.
 - **Google account use:** Google's terms permit running the unmodified Antigravity CLI through its supported interfaces, including wrapping it in an ACP client, calling it as a tool or subagent from another harness, and headless mode. They prohibit using Antigravity entitlements or credentials outside the official Antigravity runtime, modifying or bypassing that runtime, repurposing the harness as a raw model proxy for an external agent loop or inference backend, and sharing, pooling or reselling an individual entitlement across users. To connect a third-party coding agent directly to Gemini models outside Antigravity, Google's FAQ points to a Gemini API key from Google AI Studio or Gemini Enterprise Agent Platform. [Antigravity terms, section 6](https://antigravity.google/terms/) · [Google FAQ](https://antigravity.google/docs/faq/).
@@ -1397,6 +1399,12 @@ Each tool call accepts arguments up to 2 MiB of serialized UTF-8, 64 levels deep
   one, as described above.
   A follow-up can reuse a CLI session while the same WebSocket connection and conversation remain active, or, over HTTP,
   when the request carries the same current OpenCodex API key and nonblank `thread-id` header as the earlier turn.
+  When the CLI requests several tools, send all their results together. OpenCodex ignores identical duplicate
+  results in that batch. A matching continuation first uses the same login even if another request has hit its
+  quota. A new quota refusal before output can move the complete history, including results, to another account.
+  OpenCodex keeps the child live for up to 150 seconds after a tool handoff. Set
+  `OPENCODEX_AGY_TOOL_WAIT_MS` on the proxy to shorten this wait (whole milliseconds from 1 to 150000).
+  A later result can still resume the session in a new child. Ordinary completed turns retain their 15-minute idle limit.
   Keyless HTTP requests, reconnects, and explicit branches start a fresh session with the history supplied in the request,
   subject to the text limit. `agy` stores session databases under its own CLI data
   directory (`~/.gemini/antigravity-cli/conversations/` for the default login or
