@@ -7,7 +7,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSy
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, relative } from "node:path";
 import { checkReport, discoverSuites, REPORT_DIRECTORY, REQUIRED_SUITES, REQUIRE_NETNS } from "../../scripts/ci/netns-parity-e2e";
-import { selectsNetnsParity } from "../../scripts/ci/rust-crates";
+import { NETNS_CRATE, selectsNetnsParity } from "../../scripts/ci/rust-crates";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { repoPath } from "../helpers/repo-root";
 
@@ -153,5 +153,6 @@ test("the repository's suites are found, and a change of anything they import st
     }
   }
   expect(seen).toContain("scripts/ci/native-parity.ts");
-  expect([...seen].filter(path => !selectsNetnsParity([path]))).toEqual([]);
+  const child = { dir: NETNS_CRATE, unit: NETNS_CRATE, dependencies: [] };
+  expect([...seen].filter(path => !selectsNetnsParity([child], [path]))).toEqual([]);
 });

@@ -58823,6 +58823,9 @@
 1	the flag overrides activity only: Windows and ocx-child stay unsupported
 1	the override is logged with the link id and the activity it passed, nothing else
 1	without the flag a busy link is still withheld (unchanged)
+# running a refused restore again
+3	%s is reported
+2	a usage.jsonl created at %s is refused without a loss, and the second run restores every row
 # running the handoff
 1	a --plan outside the opencodex home is refused without being deleted
 1	a caller that outlives the window is refused rather than guessed about
@@ -63710,6 +63713,7 @@
 1	a replay failure is a miss with its own reason; a refused unexpanded continuation becomes missing
 1	nothing is written without log fields, and a forged turn header claims nothing
 # the selection script on a pull request's merge commit
+1	a change of ocx-child also starts the namespace suites, one of which builds it
 1	a change of the TypeScript engine starts the namespace suites alone
 1	a change of the harness starts the engine comparison
 1	a change outside native/ starts nothing
