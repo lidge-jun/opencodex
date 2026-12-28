@@ -5500,6 +5500,7 @@ test.skipIf(process.platform === "win32")("release shell recovers only unverifie
     for (const path of [output, summary, calls]) writeFileSync(path, "");
     const prelude = String.raw`
       node() { echo "@fixture/renamed"; }
+      git() { :; }; bun() { :; } # The promotion check has its own tests (release-promotion-check.test.ts).
       npm() {
         echo "$*" >> "$CALLS"
         case "$1" in

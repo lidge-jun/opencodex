@@ -219,6 +219,7 @@ Background service, docs, release, and design discipline.
 | [`ops/update-supervised-recovery.md`](ops/update-supervised-recovery.md) | Manager-first recovery after a failed post-update service refresh, and the non-zero unsupervised fallback. |
 | [`ops/plugins.md`](ops/plugins.md) | Plugin loading from OPENCODEX_HOME/plugins and the upstream rewrite slot plugins attach to. |
 | [`ops/docs-and-release.md`](ops/docs-and-release.md) | Docs site, workflow map, branch policy, release flow, and cross-platform CI. |
+| [`ops/release-promotion.md`](ops/release-promotion.md) | Release holds on dev and the preview evidence of commit and lockfiles that a stable release has to match. |
 | [`ops/windows-code-signing.md`](ops/windows-code-signing.md) | SignPath Authenticode signing in the release legs and the per-release signing statement in the release body. |
 | [`design-methodology.md`](design-methodology.md) | Stage ordering for new GUI, CLI, and user-facing surfaces. |
 | [`ops/cross-platform-ci.md`](ops/cross-platform-ci.md) | Test lanes, platform coverage, aggregate gating, and release CI proof. |
@@ -232,7 +233,7 @@ A source area can be described by more than one doc, because these docs are orga
 
 | Source path | Described by |
 | --- | --- |
-| `.github/` | [`ops/docs-and-release.md`](ops/docs-and-release.md)<br>[`ops/windows-code-signing.md`](ops/windows-code-signing.md) |
+| `.github/` | [`ops/docs-and-release.md`](ops/docs-and-release.md)<br>[`ops/release-promotion.md`](ops/release-promotion.md)<br>[`ops/windows-code-signing.md`](ops/windows-code-signing.md) |
 | `app/` | [`overview.md`](overview.md)<br>[`companion.md`](companion.md) |
 | `bin/` | [`runtime.md`](runtime.md)<br>[`codex-cli-update.md`](codex-cli-update.md)<br>[`ops/desktop-supervision.md`](ops/desktop-supervision.md)<br>[`ops/docs-and-release.md`](ops/docs-and-release.md) |
 | `data/providers/` | [`providers/cursor-acp.md`](providers/cursor-acp.md)<br>[`providers-and-adapters.md`](providers-and-adapters.md)<br>[`providers/aimlapi.md`](providers/aimlapi.md)<br>[`providers/mistral-chat.md`](providers/mistral-chat.md) |
@@ -255,7 +256,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `native/ocx-child/` | [`remote-link.md`](remote-link.md) |
 | `native/ocx-core-wasm/` | [`ocx-wasm-bridge.md`](ocx-wasm-bridge.md) |
 | `native/ocx-e2e/vectors/` | [`ocx-wasm-bridge.md`](ocx-wasm-bridge.md) |
-| `scripts/` | [`overview.md`](overview.md)<br>[`cli-management.md`](cli-management.md)<br>[`clients/client-support-matrix.md`](clients/client-support-matrix.md)<br>[`ops/docs-and-release.md`](ops/docs-and-release.md)<br>[`ops/windows-code-signing.md`](ops/windows-code-signing.md)<br>[`ops/test-sandbox-cleanup.md`](ops/test-sandbox-cleanup.md)<br>[`ops/release-home-fixtures.md`](ops/release-home-fixtures.md) |
+| `scripts/` | [`overview.md`](overview.md)<br>[`cli-management.md`](cli-management.md)<br>[`clients/client-support-matrix.md`](clients/client-support-matrix.md)<br>[`ops/docs-and-release.md`](ops/docs-and-release.md)<br>[`ops/release-promotion.md`](ops/release-promotion.md)<br>[`ops/windows-code-signing.md`](ops/windows-code-signing.md)<br>[`ops/test-sandbox-cleanup.md`](ops/test-sandbox-cleanup.md)<br>[`ops/release-home-fixtures.md`](ops/release-home-fixtures.md) |
 | `scripts/lib/` | [`ops/release-home-fixtures.md`](ops/release-home-fixtures.md) |
 | `services/telemetry-collector/` | [`telemetry.md`](telemetry.md) |
 | `skills/ocx/` | [`cli-management.md`](cli-management.md) |

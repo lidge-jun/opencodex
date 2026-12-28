@@ -634,6 +634,11 @@
       "name": "startup health UI decisions > confirmed absent supervision reaches both dashboard editions and their recovery guidance",
       "reason": "renamed in D15: the Classic dashboard was deleted and the modern dashboard remains covered",
       "replacedBy": "startup health UI decisions > confirmed absent supervision reaches the dashboard and its recovery guidance"
+    },
+    {
+      "name": "release promotion check: wiring > the committed hold file is valid and holds nothing",
+      "reason": "renamed in #10443: merging a hold must not break CI, so only the empty fixture is expected to hold nothing",
+      "replacedBy": "release promotion check: wiring > the committed hold file is valid, whatever it holds"
     }
   ]
 }
