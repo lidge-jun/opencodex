@@ -24,6 +24,8 @@
 /native/ocx-e2e/verifier/ @lidge-jun @Ingwannu
 /native/ocx-e2e/compare/ @lidge-jun @Ingwannu
 /native/ocx-e2e/cases/ @lidge-jun @Ingwannu
+/native/ocx-e2e/schema/ @lidge-jun @Ingwannu
+/native/ocx-e2e/ledger/ @lidge-jun @Ingwannu
 /native/ocx-e2e/rules.json @lidge-jun @Ingwannu
 /native/ocx-e2e/ledger.json @lidge-jun @Ingwannu
 /native/ocx-e2e/known-differences.json @lidge-jun @Ingwannu
