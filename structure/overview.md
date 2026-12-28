@@ -169,6 +169,10 @@ still cover the rule, which is a judgement only review makes.
   [`codex-home.md`](codex-home.md#codex-home)) never writes, restores or reverts the shared client
   routing: not at startup, not in its own exit cleanup, and not through an `ocx stop` of its runtime.
   Enforced by `tests/cli/cli-start-journal-order.test.ts`.
+- **INV-WRITER-01** — One process owns an `OPENCODEX_HOME` as its writer. The lock in `home-lease.sqlite`
+  decides, never `home-lease.json`, and a process superseded by a higher writer epoch cannot commit
+  ([Home Lease](home-lease.md)).
+  Enforced by `tests/lib/home-lease.test.ts`.
 - **INV-FENCE-01** — A proxy fenced by the package-tree guard stays discoverable by attested identity:
   `/healthz` keeps answering the local attestation challenge, and liveness accepts the fenced 503
   only for opted-in callers and only with a proof from the pid and port this home's runtime record
