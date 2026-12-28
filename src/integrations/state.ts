@@ -8,7 +8,7 @@
  *
  * Design of record: devlog/_fin/260802_client_toggle_api/021 §3.
  */
-import { createClineIO } from "./cline-io";
+import { createClineIO, listClineMarkers } from "./cline-io";
 import { createGithubCopilotAppIO } from "./github-copilot-app-io";
 import { parseClineDocument } from "./cline-document";
 import { ClientPathError, EXPORT_CLIENTS, opencodeProxyBaseUrl, droidDefaultsFromOwnedRows, type ExportContext, type ExportModel, type ManagedContribution } from "../clients/config-export";
@@ -19,7 +19,7 @@ import type { ConfigFormat } from "../clients/config-export";
 import { shouldInjectApiAuthHeader } from "../codex/loopback-target";
 import type { OcxConfig } from "../types";
 import { PARSE_FAILED, loadTarget, parseConfig, type IntegrationIO } from "./config-io";
-import { SNAPSHOT_RETENTION } from "./journal";
+import { SNAPSHOT_RETENTION, type OperationKind } from "./journal";
 import {
   AmbiguousSelectorError,
   InvalidSelectorError,
@@ -52,8 +52,10 @@ import {
 import { resolveIntegrationTarget, type IneffectiveWriteReason, type IntegrationTarget } from "./target";
 import { inspectKiloCandidates } from "./kilo-candidates";
 import { createIntegrationStateStore, type IntegrationStateStore } from "./store";
+import { unifiedIntegrationState, type IntegrationSafetyState, type UnifiedIntegrationState } from "./unified-state";
 
-export type IntegrationState = "absent" | "current" | "stale" | "conflict" | "unsafe";
+/** Detailed classifier used by the writer and mutation planner. */
+export type IntegrationState = IntegrationSafetyState;
 export type StateReason =
   | "unparseable"
   | "not-regular-file"
@@ -66,10 +68,23 @@ export type StateReason =
   /** A path selector we cannot resolve, e.g. a relative OPENCLAW_CONFIG_PATH. */
   | "unresolvable-path";
 
+export interface PendingIntegrationOperation {
+  kind: OperationKind;
+  opId: string;
+  /** An undo only: the operation it was undoing, when it recorded one. */
+  restores?: string;
+}
+
 export interface IntegrationStatus {
   clientId: IntegrationClientId;
+  /** The one six-state status contract exposed to integration callers. */
   state: IntegrationState;
+  unifiedState: UnifiedIntegrationState;
+  /** Internal safety evidence retained for mutation/refusal decisions. */
+  safetyState: IntegrationState;
   installed: boolean;
+  /** The coordinated operation that left a pending file, when it is readable. */
+  pendingOperation?: PendingIntegrationOperation;
   configPath: string;
   appliedAt?: string;
   lastOpId?: string;
@@ -620,7 +635,34 @@ function retentionOf(
 }
 
 /** The ONE reader every surface uses. */
-export function readIntegrationState(input: IntegrationStateInput): IntegrationStatus {
+interface LegacyIntegrationStatus extends Omit<IntegrationStatus, "state" | "unifiedState" | "safetyState"> {
+  state: IntegrationState;
+}
+
+function pendingState(
+  store: IntegrationStateStore,
+  clientId: IntegrationClientId,
+): { pending: boolean; unreadable: boolean; pendingOperation?: PendingIntegrationOperation } {
+  try {
+    const changes = [
+      ...store.listPendingOperations().filter(row => row.clientId === clientId)
+        .map(({ content }) => content.kind === "operation" ? content.operation.entry : undefined),
+      ...(clientId === "cline" ? listClineMarkers(store).map(marker => marker.entry) : []),
+    ];
+    const entry = changes.find(change => change !== undefined);
+    return {
+      pending: changes.length > 0,
+      unreadable: false,
+      ...(entry ? { pendingOperation: {
+        kind: entry.kind, opId: entry.opId, ...(entry.restores === undefined ? {} : { restores: entry.restores }),
+      } } : {}),
+    };
+  } catch {
+    return { pending: false, unreadable: true };
+  }
+}
+
+function readLegacyIntegrationState(input: IntegrationStateInput): LegacyIntegrationStatus {
   const store = input.store ?? createIntegrationStateStore();
   retryPendingPrunesOnce(store);
   let io = input.io ?? store.io();
@@ -779,6 +821,21 @@ export function readIntegrationState(input: IntegrationStateInput): IntegrationS
       : {}),
     ...(record ? { appliedAt: record.appliedAt, lastOpId: record.opId } : {}),
     ...retention,
+  };
+}
+
+/** Read one client and project its detailed evidence into the shared status contract. */
+export function readIntegrationState(input: IntegrationStateInput): IntegrationStatus {
+  const legacy = readLegacyIntegrationState(input);
+  const store = input.store ?? createIntegrationStateStore();
+  const pending = pendingState(store, input.clientId);
+  return {
+    ...legacy,
+    ...(pending.pendingOperation ? { pendingOperation: pending.pendingOperation } : {}),
+    safetyState: legacy.state,
+    unifiedState: pending.unreadable
+      ? "unavailable"
+      : unifiedIntegrationState({ safetyState: legacy.state, installed: legacy.installed, pending: pending.pending }),
   };
 }
 

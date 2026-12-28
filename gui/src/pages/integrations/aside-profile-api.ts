@@ -1,4 +1,4 @@
-import { IntegrationApiError, readIntegrationResponse } from "./integration-api";
+import { IntegrationApiError, readIntegrationResponse, type UnifiedIntegrationState } from "./integration-api";
 
 import { parseAsideProfileStatus, parseAsideProfileOutcomes, type AsideProfileStatus, type AsideProfileOutcome } from "./aside-profile-contract";
 export type { AsideProfileStatus } from "./aside-profile-contract";
@@ -9,6 +9,7 @@ export interface AsideProfileList {
   enabledCount: number;
   appliedCount: number;
   total: number;
+  unifiedState?: UnifiedIntegrationState;
   error?: string;
 }
 export interface AsideSyncResult {
@@ -30,7 +31,12 @@ export async function loadAsideProfiles(apiBase: string, signal?: AbortSignal): 
   const appliedCount = profiles.filter(row => row.state === "current" || row.state === "stale").length;
   if (body.total !== profiles.length || body.enabledCount !== enabledCount || body.appliedCount !== appliedCount
     || body.allEnabled !== (profiles.length > 0 && enabledCount === profiles.length)) invalid();
+  const unifiedState = body.unifiedState === undefined ? undefined
+    : typeof body.unifiedState === "string" && ["off", "on", "modified", "conflict", "recovering", "unavailable"].includes(body.unifiedState)
+      ? body.unifiedState as UnifiedIntegrationState
+      : invalid();
   return { profiles, allEnabled: body.allEnabled, enabledCount, appliedCount, total: profiles.length,
+    ...(unifiedState === undefined ? {} : { unifiedState }),
     ...(typeof body.error === "string" ? { error: body.error } : {}) };
 }
 

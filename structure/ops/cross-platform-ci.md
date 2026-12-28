@@ -232,8 +232,10 @@ sets `OCX_REQUIRE_NETNS=1`, with which `tests/helpers/netns.ts` turns an unavail
 JUnit report of each suite and fails for a skipped or todo case, for no executed case, for a report that is missing
 or contradicts itself, and for a nonzero exit code. It sets `CI=true`, with which Bun refuses `test.only`. A suite that does not use the helper is held to the same report.
 
-The script takes every suite in that folder whose source names a namespace, so a new one needs no edit. The home swap,
-runner and simulator suites have to be found. A suite that starts a child `bun test` writes the child's report to `OCX_NETNS_REPORT_DIR`, where its cases are
+The script finds a suite in that folder by its source text. The file has to contain one of the words `unshare`,
+`namespaceGate`, `namespaceCommand`, `namespaceUnavailableReason`, `requireNamespace` or `isInNamespace` (`NAMESPACE_USE` in the
+script). Such a suite needs no edit there. One that reaches a namespace only through another module or program is not found, so
+check that a new suite appears in the job summary. The home swap, runner and simulator suites have to be found. A suite that starts a child `bun test` writes the child's report to `OCX_NETNS_REPORT_DIR`, where its cases are
 counted too, as `parity-harness-home-swap.test.ts` does. A case in such a suite may not be skipped on hosted Ubuntu for any reason.
 `rust-crates.yml` starts the job for a change of `src/`, the harness, the suites, their helpers and fixtures or `scripts/`
 (`selectsNetnsParity`), and `rust crates` requires it. `ci.yml` has the same job for manual runs, where `ci` and the release evidence
@@ -280,7 +282,7 @@ dependency, declared target or included file of a packaged crate therefore needs
 of `package.json`. Outside that job the test does not compile.
 
 The macOS suite has four duration-weighted shards (`macos N/4`, `TEST_SHARD=N/4`), each capped
-at 30 minutes. With the widget/bundle job, `lane=all` requests at least five macOS jobs for five
+at 45 minutes. With the widget/bundle job, `lane=all` requests at least five macOS jobs for five
 runner slots; a `ci.yml` change also selects the setup-action macOS leg. The unsharded `macos
 control` runs only on a `lane=macos-control` dispatch: on `lane=all` it repeated the suite the
 four shards had already passed on the same commit, on one worker, for 50 to 60 minutes, and

@@ -3,7 +3,7 @@ import { ClientPathError } from "../../clients/config-export";
 import { IntegrationMutationBusyError } from "../../integrations/mutation-flight";
 import { IntegrationWriterLockBusyError } from "../../integrations/writer-lock";
 import {
-  getAsideProfileState, listAsideProfileStates, mutateAsideProfiles, previewAsideProfile, refreshAsideProfiles,
+  getAsideProfileState, listAsideProfileStates, mutateAsideProfiles, previewAsideProfile, recoverAsideProfile, refreshAsideProfiles,
   type AsideProfilesInput, type AsideProfileWriteOutcome,
 } from "../../integrations/aside-profiles";
 import {
@@ -216,7 +216,7 @@ function nestedProfileContext(ctx: ManagementContext): { ctx: ManagementContext;
     url.searchParams.set("client", "aside");
     return { ctx: { ...ctx, url }, action: "journal" };
   }
-  if (parts.length > 2 || !parts[0] || (parts[1] !== undefined && !["journal", "restore", "preview"].includes(parts[1]))) {
+  if (parts.length > 2 || !parts[0] || (parts[1] !== undefined && !["journal", "restore", "preview", "recover"].includes(parts[1]))) {
     throw new ProfileQueryError("Invalid Aside profile path");
   }
   const prior = url.searchParams.get("profile");
@@ -290,6 +290,13 @@ export async function handleAsideProfileRoutes(
           : {}),
       });
       return jsonResponse(plan, 200, req, ctx.config);
+    }
+    if (normalized.action === "recover") {
+      if (req.method !== "POST") return null;
+      const body = await readProfileBody(req, true);
+      if (!isObject(body) || Object.keys(body).length !== 0) throw new ProfileQueryError("Aside recovery expects an empty object");
+      const result = await recoverAsideProfile(options.input(), id!);
+      return result.ok ? jsonResponse(result, 200, req, ctx.config) : options.failure(result);
     }
     if (normalized.action === "restore") {
       if (req.method !== "POST") return null;

@@ -11,7 +11,7 @@
  */
 import { accessSync, constants, existsSync, rmdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { createClineIO, ClineTransactionError } from "./cline-io";
+import { createClineIO, ClineTransactionError, listClineMarkers } from "./cline-io";
 import { createGithubCopilotAppIO } from "./github-copilot-app-io";
 import { serializeClineDocument, preserveClineSelection } from "./cline-document";
 import { basename, dirname } from "node:path";
@@ -885,7 +885,7 @@ export function restoreIntegration(input: IntegrationRestoreInput): WriteOutcome
     opId, clientId, kind: "restore", at, configPath, snapshot: preSnapshot,
     resultFingerprint: restoredText === null ? "" : fingerprint(restoredText),
     resultAbsent: restoredText === null,
-    priorRecord,
+    priorRecord, restores: entry.opId,
   };
   return commit({
     io, store, clientId, configPath, before: current, nextText: restoredText, state,
@@ -928,6 +928,8 @@ export interface CoordinatedIntegrationOptions {
    * admission hook), so a caller that must re-prove a boundary at restore time uses this one.
    */
   restoreGuard?: (frozen: IntegrationWriteInput) => WriteOutcome | null;
+  /** Told of every interrupted change that recovery undid, because it never took effect. */
+  undone?: (entry: JournalEntry) => void;
 }
 
 /** Freeze all mutable resolution seams before the first lock await. */
@@ -1077,6 +1079,20 @@ function pendingFiles(
   });
 }
 
+/**
+ * Cline's unfinished pairs, each with the settings file it was written for.
+ *
+ * Cline's directory can have changed since, so that file is taken from the marker and not from the current resolution.
+ * It is locked and settled there. A damaged marker names its file only by a hash, which tells whether it is the current one.
+ */
+function clinePairs(frozen: FrozenIntegrationInput): Array<{ marker: string; configPath: string | null; entry?: JournalEntry }> {
+  if (frozen.clientId !== "cline") return [];
+  const current = frozen.resolvedPaths.configPath;
+  return listClineMarkers(frozen.store).map(({ path, configPath, key, entry }) => ({
+    marker: path, configPath: configPath ?? (key === pendingOperationKey(current) ? current : null), ...(entry ? { entry } : {}),
+  }));
+}
+
 /** The file whose lock the writer of the client's store takes for it. */
 function storeLockFile(frozen: FrozenIntegrationInput, storePath: string): string {
   return INTEGRATION_CLIENTS[frozen.clientId].currentStore?.lockFile?.(storePath) ?? storePath;
@@ -1088,7 +1104,8 @@ function storeLockFile(frozen: FrozenIntegrationInput, storePath: string): strin
  * The resolved config file comes first. The recorded file follows when it is another one this client may still write
  * (Kilo, ZCode), or the journaled file for an undo, and then the file of an interrupted change. The client's current
  * store comes last, under the lock its own writer uses where the registry declares one. A file whose directory does
- * not exist, or accepts no new file, has no lock. The client's writer only ever holds one of these.
+ * not exist, or accepts no new file, has no lock. The client's writer only ever holds one of these. With an unfinished
+ * Cline pair the order is that of the keys, because "resolved" differs between two processes with different directories.
  *
  * Keyed by the directory's identity and the file name: two spellings of one file, for example through a linked home,
  * are one lock, and a mutation that took both would wait for itself.
@@ -1101,17 +1118,21 @@ function lockFiles(frozen: FrozenIntegrationInput, journaledPath?: string): Map<
   if (named !== undefined && named !== configPath && named !== storePath && declaredTarget(frozen, named) !== null) files.push(named);
   const storeLock = storePath === undefined ? undefined : storeLockFile(frozen, storePath);
   files.push(...pendingFiles(frozen).map(({ lock }) => lock).filter(lock => lock !== storeLock));
+  const pairs = clinePairs(frozen).flatMap(({ configPath: path }) => path === null ? [] : [path]);
+  files.push(...pairs);
   if (storeLock !== undefined) files.push(storeLock);
   const locks = new Map<string, string>();
-  for (const file of files) {
+  for (const file of new Set(files)) {
     if (!canHoldLock(frozen.io, dirname(file))) continue;
     const key = lockKey(file);
     if (!locks.has(key)) locks.set(key, file);
   }
-  return locks;
+  // One process can use the directory another one has left a pair in, and the other way round. Neither may wait for the other.
+  return pairs.length === 0 ? locks : new Map([...locks].sort(([left], [right]) => left < right ? -1 : 1));
 }
 
-function lockKey(file: string): string {
+/** The same key means the same file, also when two paths lead to its directory. */
+export function lockKey(file: string): string {
   try {
     const { dev, ino } = statSync(dirname(file), { bigint: true });
     return `${dev}:${ino}:${basename(file)}`;
@@ -1130,7 +1151,11 @@ function lockKey(file: string): string {
  * progress, so it waits: the caller looks for missing locks again before it writes, and then starts over. A directory
  * that accepts no lock accepts no commit either.
  */
-function settleInterruptedChanges(frozen: FrozenIntegrationInput, held: readonly string[]): WriteRefused | null {
+function settleInterruptedChanges(
+  frozen: FrozenIntegrationInput,
+  held: readonly string[],
+  undone?: CoordinatedIntegrationOptions["undone"],
+): WriteRefused | null {
   const { clientId, store } = frozen;
   for (const { file, target, lock } of pendingFiles(frozen)) {
     if (!held.includes(lockKey(lock))) continue;
@@ -1149,15 +1174,42 @@ function settleInterruptedChanges(frozen: FrozenIntegrationInput, held: readonly
         store.setAsidePendingOperation(file);
         console.warn(`[integrations] ${file.path} is damaged and was kept as ${file.path}.corrupt`);
       } else {
-        settlePendingOperation({
+        const wasUndone = settlePendingOperation({
           operation: content.operation, store,
           io: clientId === "github-copilot-app" ? createGithubCopilotAppIO(frozen.io, path) : frozen.io,
           format: target.format, jsonc: EXPORT_CLIENTS[clientId].jsonc,
         });
+        if (wasUndone) undone?.(content.operation.entry);
       }
     } catch (error) {
       return unsettled(messageOf(error));
     }
+  }
+  for (const { configPath, entry } of clinePairs(frozen)) {
+    if (configPath === null) return strandedClinePair(frozen);
+    if (!held.includes(lockKey(configPath))) continue;
+    try {
+      createClineIO(frozen.io, configPath, store, true);
+      if (entry && store.findCommittedOperation(entry.opId) === null) undone?.(entry);
+    } catch (error) {
+      if (!(error instanceof ClineTransactionError)) throw error;
+      return { ...refuse(clientId, "unsafe", "unsafe", error.message, error.snapshotPath), residual: true };
+    }
+  }
+  return null;
+}
+
+/**
+ * A Cline pair recovery cannot reach: its record is damaged and names no file, or no lock can be taken in its directory.
+ * Another change to Cline would report success while the integration still waits for this one.
+ */
+function strandedClinePair(frozen: FrozenIntegrationInput): WriteRefused | null {
+  for (const { marker, configPath } of clinePairs(frozen)) {
+    if (configPath !== null && canHoldLock(frozen.io, dirname(configPath))) continue;
+    const why = configPath === null
+      ? "its damaged record no longer names the files. Nothing was written. Check the two Cline files of the directory it was for, then delete the record."
+      : `${dirname(configPath)} is missing or accepts no new file. Nothing was written. Make that directory available again, or delete the record if it is gone for good.`;
+    return { ...refuse(frozen.clientId, "unsafe", "unsafe", `An earlier change to Cline was interrupted, and ${why}`, marker), residual: true };
   }
   return null;
 }
@@ -1207,11 +1259,11 @@ function withClientLocks(
     };
     const next = missing();
     if (next !== undefined) return acquire(next);
-    if (pendingFiles(frozen).length > 0) {
+    if (pendingFiles(frozen).length > 0 || clinePairs(frozen).length > 0) {
       const unsettled = await settledTransaction(frozen, () =>
         // A file that appeared while this waited is locked below, and everything starts over from there.
         missing() ? null : (journaledPath === undefined ? options?.guard : options?.restoreGuard)?.(frozen)
-          ?? settleInterruptedChanges(frozen, held));
+          ?? settleInterruptedChanges(frozen, held, options?.undone));
       if (unsettled) return unsettled;
     }
     const refused = await options?.revalidate?.(frozen);
@@ -1330,7 +1382,7 @@ async function coordinatedWrite(
   const prepared = tryFreezeIntegrationInput(input);
   if (!prepared.ok) return prepared.refusal;
   const frozen = prepared.value;
-  const guarded = (bound: IntegrationWriteInput) => options?.guard?.(bound)
+  const guarded = (bound: IntegrationWriteInput) => options?.guard?.(bound) ?? strandedClinePair(frozen)
     ?? staleModelNameRefusal(bound, input.config, operationKind) ?? operation(bound);
   const run = () => guarded(frozen);
   // A refresh or a disable never writes a document that is not there.
@@ -1377,17 +1429,8 @@ export async function recoverIntegrationCoordinated(
   const prepared = tryFreezeIntegrationInput(input);
   if (!prepared.ok) return prepared.refusal;
   const frozen = prepared.value;
-  const outcome = await withClientLocks(frozen, held => {
-    // A directory that was missing when the locks were taken has none, even when it is back by now.
-    if (frozen.clientId === "cline" && held.includes(lockKey(frozen.resolvedPaths.configPath))) {
-      try { createClineIO(frozen.io, frozen.resolvedPaths.configPath, frozen.store, true); }
-      catch (error) {
-        if (!(error instanceof ClineTransactionError)) throw error;
-        return { ...refuse("cline", "unsafe", "unsafe", error.message, error.snapshotPath), residual: true };
-      }
-    }
-    return { ok: true, changed: false, state: "current", clientId: frozen.clientId, message: "nothing left to recover" };
-  }, options);
+  const outcome = await withClientLocks(frozen, () =>
+    ({ ok: true, changed: false, state: "current", clientId: frozen.clientId, message: "nothing left to recover" }), options);
   return outcome.ok ? null : outcome;
 }
 
@@ -1404,10 +1447,11 @@ export async function restoreIntegrationCoordinated(
       `${frozen.resolvedPaths.detectDir} is missing; restore will not create the client home`)
     : null;
   // Nothing awaits between restoreGuard and the restore transaction. The home can go while the lock is awaited.
-  const run = () => options?.restoreGuard?.(frozen) ?? homeRefusal()
+  const run = () => options?.restoreGuard?.(frozen) ?? homeRefusal() ?? strandedClinePair(frozen)
     ?? restoreIntegration({ ...frozen, opId: input.opId, confirmDrift: input.confirmDrift });
-  const missingHome = homeRefusal();
-  if (missingHome) return missingHome;
+  // Before the home: a client home that comes back does not settle a pair of another directory.
+  const refused = strandedClinePair(frozen) ?? homeRefusal();
+  if (refused) return refused;
   const journaledPath = frozen.store.findOperation(input.opId)?.configPath ?? frozen.resolvedPaths.configPath;
   return withClientLocksCreatingDirectory(frozen, run, options, journaledPath);
 }

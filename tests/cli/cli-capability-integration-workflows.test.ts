@@ -60,6 +60,25 @@ describe("declared integration workflows", () => {
     expect(JSON.parse(String(output.mock.calls[0][0]))).toEqual({ clients: [] });
   });
 
+  test("the text status of a disabled profile with a leftover block says how to reconnect it", async () => {
+    const { deps } = runtime({ clientId: "aside", profileId: 2, enabled: false, state: "stale", safetyState: "stale", unifiedState: "modified", installed: true });
+    expect(await handleClientIntegrationCommand(["status", "--client", "aside", "--profile", "2"], deps)).toBe(0);
+    const lines = output.mock.calls.flat().join("\n");
+    expect(lines).toContain("modified");
+    expect(lines).toContain("ocx integration client preview --client aside --operation apply --profile 2");
+  });
+
+  test.each([
+    ["Aside has no account manifest yet. Sign in to Aside first.", "Aside has no account manifest yet. Sign in to Aside first."],
+    [undefined, "No Aside profiles found."],
+  ])("the text status without profiles keeps the state and explains it (error=%p)", async (error, explained) => {
+    const { deps } = runtime({ clientId: "aside", profiles: [], unifiedState: "unavailable", state: "unsafe", ...(error ? { error } : {}) });
+    expect(await handleClientIntegrationCommand(["status", "--client", "aside"], deps)).toBe(0);
+    const lines = output.mock.calls.flat().join("\n");
+    expect(lines).toContain("Aside aggregate: unavailable");
+    expect(lines).toContain(explained);
+  });
+
   test("ordinary client metadata includes its real template, not only Aside", () => {
     expect(leaf("integration client status").routes).toContainEqual({ method: "GET", path: "/api/client-integrations/{clientId}" });
     expect(leaf("integration client enable").routes).toContainEqual({ method: "PUT", path: "/api/client-integrations/{clientId}" });
