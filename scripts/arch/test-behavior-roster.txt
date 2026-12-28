@@ -50684,6 +50684,12 @@
 1	%s
 1	account flags use underscores and come before the subcommand
 1	each model spends from its family's group
+# parity freeze inputs
+1	AST proof accepts comments and erased types and preserves runtime syntax
+1	ambiguous syntax and runtime-bearing TypeScript refuse even the comment exemption
+4	moving a module that reads %s loses the exemption while in-place type edits still pass
+1	only complete, unambiguous v1 manifests with scoped globs are valid
+1	ordinary arguments and runtime version reads remain path-independent
 # parity harness imports
 6	%s is refused as a form and as a path
 16	%s is reported
@@ -50753,12 +50759,48 @@
 1	the events of one response cannot contradict each other
 1	the first read of a step starts at offset 0
 1	what an engine did wrong is recorded, not refused
+# parity moving target Git guard
+1	a branch predating the freeze must be checked as a proposed merge against the target tip
+1	a case cannot collide with a vector or pass alongside a malformed suite artifact
+2	a historical symlink at the %s root invalidates pending history
+1	a ledger must be new and unambiguous across case IDs and covered locations
+1	a merged exception survives a Rust-backed change but cannot excuse another TS change
+4	a move cannot assume an indirect process launch is unrelated: %s
+2	a previously accepted blocker survives an invalid tip with %s
+1	a same-commit comparison reports every pending ledger location for an existing case
+2	a tracked %s alias cannot compute the moved path
+2	a tracked %s shell launcher cannot compute the moved path
+1	a tracked Bun launcher loses its computed entrypoint after an exact move
+1	a tracked launcher may assemble the entrypoint from separate variables
+1	a waiver cannot start in a replacement phase alongside a frozen change
+1	an empty base and an unrelated change pass without evidence
+1	an invalid first waiver cannot discard the case phase on the same or a later tip
+1	an unrelated comparison retains a merged phase blocker until the ledger entry is removed
+3	an unresolved waiver forbids %s even in a manifest-only change
+1	another matching area cannot replace an outstanding association
+1	bad flags, refs, malformed base and missing head manifest never pass
+1	copied IDs, malformed cases and missing or non-regular references are not evidence
+1	exact renames cannot leave src or strand an importer inside the frozen area
+1	overlapping TS paths cannot borrow another area's case
+1	process launchers require literal entrypoints for the move exemption
+1	renames reject computed loads and entrypoints in scripts outside the module graph
+1	resolved history cannot bind a new exception to a retired area
+1	row 1 rejects TS alone even with a tampered checkout and checker
+1	row 2 rejects a new case without matching Rust or a waiver
+1	row 3 rejects Rust without a new case, including edits and moved cases
+1	row 4 requires both engines in the new case and matching evidence for each area
+1	row 5 reports phase exit blocked only for a valid added and correlated dated entry
+1	row 6 accepts a type edit and pure move but rejects runtime edits, invalid syntax and deletions
+1	row 7 forbids dropping any path or area alongside engine edits, including non-frozen paths
+1	similarly named siblings do not belong to the pending suite
+1	unavailable waiver history prevents a clean phase report
 # parity oracle protection
 1	CODEOWNERS names the oracles and both checks explicitly
 1	Git names can contain tabs and newlines and incomplete records fail closed
 1	a rename removes its source, a copy only adds its destination
 1	existing oracles and the checker may change independently of either engine
 1	only the listed paths count, with complete directory and filename boundaries
+1	schema expiry checks cannot be edited alongside either engine
 # parity report routing digest
 1	the five-key report is unchanged; a sixth routing key is accepted on its own or beside route intent
 1	the kept digest is read only through appliedRouting; get() keeps today's shape
