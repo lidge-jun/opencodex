@@ -8,7 +8,7 @@
 Use these declarations to choose a task, then check its flags and authority before execution.
 Non-mutating probes may still contact providers, consume quota or refresh caches.
 
-Declared capabilities: 50.
+Declared capabilities: 80.
 
 ### `ocx account login`
 
@@ -1035,6 +1035,573 @@ State-changing: no. JSON mode: `envelope`.
 
 - Optional identity is the exact Anthropic account ID. Omission delegates active/fallback account choice to the server, not the Codex alias resolver.
 - This GET can refresh access/status information upstream. Empty grants, unavailable status, pending operation and unavailable journal remain distinct. Consume remains a GUI-session-only human handoff; no session acquisition or retry is performed.
+
+### `ocx account codex-app-server list`
+
+Usage: `ocx account codex-app-server list [--json]`
+
+List Codex (App Server) accounts with labels and sign-in state.
+
+State-changing: no. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/codex-app-server/accounts` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the proxy's answer as JSON. |
+
+- Needs a standalone proxy on this machine that listens on 127.0.0.1 or ::1. A hub, a connected client and a Remote Link Child refuse it.
+- Shows the login address, masked unless privacy.maskEmails is false. Starts no codex process.
+
+### `ocx account codex-app-server add`
+
+Usage: `ocx account codex-app-server add <name> [--label <text>] [--json]`
+
+Add an isolated Codex (App Server) account.
+
+State-changing: yes. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| POST | `/api/codex-app-server/accounts` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--label` | string | Optional display label, at most 100 characters. |
+| `--json` | boolean | Emit the proxy's answer as JSON. |
+
+- Creates a private CODEX_HOME directory and prints the codex login command for it. A person runs that command.
+
+### `ocx account codex-app-server use`
+
+Usage: `ocx account codex-app-server use <name> [--json]`
+
+Select the Codex (App Server) account for new turns.
+
+State-changing: yes. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| POST | `/api/codex-app-server/accounts` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the proxy's answer as JSON. |
+
+- Takes exactly one name. OpenCodex never rotates or fails over between ChatGPT sign-ins for this provider.
+
+### `ocx account codex-app-server label`
+
+Usage: `ocx account codex-app-server label <name> <text|-> [--json]`
+
+Set or clear the display label of a Codex (App Server) account.
+
+State-changing: yes. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| POST | `/api/codex-app-server/accounts` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the proxy's answer as JSON. |
+
+- - clears the label.
+
+### `ocx account codex-app-server remove`
+
+Usage: `ocx account codex-app-server remove <name> --yes [--json]`
+
+Delete a Codex (App Server) account and its sign-in.
+
+State-changing: yes. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/codex-app-server/accounts` |
+| POST | `/api/codex-app-server/accounts` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--yes` | boolean | Confirm deleting the account's sign-in and files. |
+| `--json` | boolean | Emit the proxy's answer as JSON. |
+
+- Reads the list first; an unknown name exits 4 and nothing is sent.
+
+### `ocx account codex-app-server quota`
+
+Usage: `ocx account codex-app-server quota [name] [--json]`
+
+Read the quota of one Codex (App Server) account without a model turn.
+
+State-changing: no. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/codex-app-server/quota` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the proxy's answer as JSON. |
+
+- Without a name it reads the selected account. Starts the codex CLI briefly. A sign-in or eligibility problem is reported as the status and exits 0.
+
+### `ocx account grok-acp list`
+
+Usage: `ocx account grok-acp list [--json]`
+
+List Grok Build (ACP) accounts with labels and sign-in state.
+
+State-changing: no. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/grok-acp/accounts` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the proxy's answer as JSON. |
+
+- Needs a standalone proxy on this machine that listens on 127.0.0.1 or ::1. A hub, a connected client and a Remote Link Child refuse it.
+- Also shows where rows of the deprecated cursor-acp provider belong.
+
+### `ocx account grok-acp add`
+
+Usage: `ocx account grok-acp add <name> [--label <text>] [--json]`
+
+Add an isolated Grok Build (ACP) account.
+
+State-changing: yes. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| POST | `/api/grok-acp/accounts` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--label` | string | Optional display label, at most 100 characters. |
+| `--json` | boolean | Emit the proxy's answer as JSON. |
+
+- Creates a private GROK_HOME directory and prints the grok login command for it. A person runs that command.
+
+### `ocx account grok-acp use`
+
+Usage: `ocx account grok-acp use <name|default> [--json]`
+
+Select the Grok Build (ACP) account for new turns.
+
+State-changing: yes. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| POST | `/api/grok-acp/accounts` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the proxy's answer as JSON. |
+
+- A named account must be signed in first. default is the grok sign-in of this machine.
+
+### `ocx account grok-acp label`
+
+Usage: `ocx account grok-acp label <name|default> <text|-> [--json]`
+
+Set or clear the display label of a Grok Build (ACP) account.
+
+State-changing: yes. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| POST | `/api/grok-acp/accounts` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the proxy's answer as JSON. |
+
+- - clears the label.
+
+### `ocx account grok-acp remove`
+
+Usage: `ocx account grok-acp remove <name> --yes [--json]`
+
+Delete a Grok Build (ACP) account and its sign-in.
+
+State-changing: yes. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/grok-acp/accounts` |
+| POST | `/api/grok-acp/accounts` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--yes` | boolean | Confirm deleting the account's sign-in and files. |
+| `--json` | boolean | Emit the proxy's answer as JSON. |
+
+- Reads the list first; an unknown name exits 4 and nothing is sent.
+
+### `ocx account grok-acp quota`
+
+Usage: `ocx account grok-acp quota [name|default] [--json]`
+
+Read the quota of one Grok Build (ACP) account without a model turn.
+
+State-changing: no. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/grok-acp/quota` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the proxy's answer as JSON. |
+
+- Without a name it reads the selected account. Starts the grok CLI briefly. A sign-in or eligibility problem is reported as the status and exits 0.
+
+### `ocx account grok-legacy-oauth status`
+
+Usage: `ocx account grok-legacy-oauth status [--flow <flow-id>] [--json]`
+
+Show xAI Grok (Legacy OAuth) accounts and the running device sign-in.
+
+State-changing: no. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/grok-legacy-oauth/login` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--flow` | string | Sign-in to read; defaults to the newest one. |
+| `--json` | boolean | Emit the proxy's answer as JSON. |
+
+- A pending sign-in includes its URL and code, which are human handoff material.
+
+### `ocx account grok-legacy-oauth login`
+
+Usage: `ocx account grok-legacy-oauth login [--id <account-id>] [--add-account <on|off>] [--no-wait] [--json]`
+
+Sign in to xAI Grok (Legacy OAuth) with a device code.
+
+State-changing: yes. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| POST | `/api/grok-legacy-oauth/login` |
+| GET | `/api/grok-legacy-oauth/login` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--id` | string | Sign in to this existing account again. |
+| `--add-account` | string | on (default) keeps saved accounts that have no account ID; off lets this sign-in replace them. Not with --id. |
+| `--no-wait` | boolean | Return after printing the URL and code. Required with --json. |
+| `--json` | boolean | Emit the proxy's answer as JSON. |
+
+- A person confirms the code in a browser. Keep the URL and code out of agent transcripts. ocx account login grok-legacy-oauth starts the same sign-in through the generic route.
+
+### `ocx account grok-legacy-oauth cancel`
+
+Usage: `ocx account grok-legacy-oauth cancel [--flow <flow-id>] [--json]`
+
+Cancel a running xAI Grok (Legacy OAuth) sign-in or dismiss a failed one.
+
+State-changing: yes. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| POST | `/api/grok-legacy-oauth/login` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--flow` | string | Sign-in to cancel; defaults to the newest one. |
+| `--json` | boolean | Emit the proxy's answer as JSON. |
+
+- cancelled is false when no matching sign-in was running.
+
+### `ocx account grok-legacy-oauth quota`
+
+Usage: `ocx account grok-legacy-oauth quota [--id <account-id>] [--no-monthly-fallback] [--json]`
+
+Read xAI Grok (Legacy OAuth) billing credits without a model turn.
+
+State-changing: no. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/grok-legacy-oauth/quota` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--id` | string | Account to read; defaults to the active one. |
+| `--no-monthly-fallback` | boolean | Report only weekly credits. |
+| `--json` | boolean | Emit the proxy's answer as JSON. |
+
+- An account in Legacy Privacy Mode is reported as not eligible with terminal set to true, and exits 0.
+
+### `ocx account claude-cli list`
+
+Usage: `ocx account claude-cli list [--json]`
+
+List Claude Code (SDK) accounts with identity, last quota, cooldowns and pool settings.
+
+State-changing: no. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/claude-cli/accounts` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the proxy's answer as JSON. |
+
+- Needs a standalone proxy on this machine that listens on 127.0.0.1 or ::1. A hub, a connected client and a Remote Link Child refuse it.
+
+### `ocx account claude-cli add`
+
+Usage: `ocx account claude-cli add [name] [--label <text>] [--json]`
+
+Add a Claude Code (SDK) account.
+
+State-changing: yes. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| POST | `/api/claude-cli/accounts` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--label` | string | Optional display label, at most 64 characters. |
+| `--json` | boolean | Emit the proxy's answer as JSON. |
+
+- Without a name the account is called account-2, account-3 and so on. Prints the sign-in command, which a person runs.
+
+### `ocx account claude-cli use`
+
+Usage: `ocx account claude-cli use <name|default> [--json]`
+
+Select the Claude Code (SDK) account the pool starts from.
+
+State-changing: yes. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| POST | `/api/claude-cli/accounts` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the proxy's answer as JSON. |
+
+### `ocx account claude-cli label`
+
+Usage: `ocx account claude-cli label <name|default> <text|-> [--json]`
+
+Set or clear the display label of a Claude Code (SDK) account.
+
+State-changing: yes. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/claude-cli/accounts` |
+| PUT | `/api/claude-cli/accounts/settings` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the proxy's answer as JSON. |
+
+- - clears the label. An unknown name exits 4 and nothing is saved.
+
+### `ocx account claude-cli remove`
+
+Usage: `ocx account claude-cli remove <name> --yes [--json]`
+
+Delete a Claude Code (SDK) account with its sign-in and transcripts.
+
+State-changing: yes. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/claude-cli/accounts` |
+| DELETE | `/api/claude-cli/accounts` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--yes` | boolean | Confirm deleting the account's sign-in and files. |
+| `--json` | boolean | Emit the proxy's answer as JSON. |
+
+- Refused with exit 5 while the account serves requests or while a pinned pool uses it.
+
+### `ocx account claude-cli refresh-quota`
+
+Usage: `ocx account claude-cli refresh-quota [name|default] [--json]`
+
+Read identity and quota of one or every Claude Code (SDK) account without a model turn.
+
+State-changing: yes. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| POST | `/api/claude-cli/accounts/refresh-quota` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the proxy's answer as JSON. |
+
+- A successful reading also clears the account's cooldown. A sign-in problem is reported as the status and exits 0.
+
+### `ocx account claude-cli settings`
+
+Usage: `ocx account claude-cli settings [--strategy <sticky-cache|round-robin|least-used|pinned>] [--delegation-mode <open|local-interactive-only>] [--auto-quota-probe <on|off>] [--json]`
+
+Read or change the Claude Code (SDK) pool strategy, delegation and automatic quota checks.
+
+State-changing: yes. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/claude-cli/accounts` |
+| PUT | `/api/claude-cli/accounts/settings` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--strategy` | string | sticky-cache, round-robin, least-used or pinned. |
+| `--delegation-mode` | string | open, or local-interactive-only to refuse subagents, combos and remote callers. |
+| `--auto-quota-probe` | string | on or off. |
+| `--json` | boolean | Emit the proxy's answer as JSON. |
+
+- Without an option it reads. OCX_CLAUDE_CLI_DELEGATION overrides the saved delegation mode.
+
+### `ocx account vibe-acp list`
+
+Usage: `ocx account vibe-acp list [--json]`
+
+List Mistral Vibe (ACP) accounts with sign-in state, cooldowns and pool settings.
+
+State-changing: no. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/vibe-acp/accounts` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the proxy's answer as JSON. |
+
+- Needs a standalone proxy on this machine that listens on 127.0.0.1 or ::1. A hub, a connected client and a Remote Link Child refuse it.
+
+### `ocx account vibe-acp add`
+
+Usage: `ocx account vibe-acp add [--label <text>] [--json]`
+
+Add a Mistral Vibe (ACP) account.
+
+State-changing: yes. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| POST | `/api/vibe-acp/accounts` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--label` | string | Optional display label, at most 64 characters. |
+| `--json` | boolean | Emit the proxy's answer as JSON. |
+
+- The name comes from the label, or is account-2, account-3 and so on. Prints the sign-in command, which a person runs.
+
+### `ocx account vibe-acp use`
+
+Usage: `ocx account vibe-acp use <name|default> [--json]`
+
+Select the Mistral Vibe (ACP) account the pool starts from.
+
+State-changing: yes. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| POST | `/api/vibe-acp/accounts` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the proxy's answer as JSON. |
+
+- Refused with exit 5 while the pool is pinned to another account.
+
+### `ocx account vibe-acp label`
+
+Usage: `ocx account vibe-acp label <name|default> <text|-> [--json]`
+
+Set or clear the display label of a Mistral Vibe (ACP) account.
+
+State-changing: yes. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| POST | `/api/vibe-acp/accounts` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the proxy's answer as JSON. |
+
+- - clears the label.
+
+### `ocx account vibe-acp clear-cooldown`
+
+Usage: `ocx account vibe-acp clear-cooldown <name|default> [--json]`
+
+Lift the rate-limit cooldown of a Mistral Vibe (ACP) account.
+
+State-changing: yes. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| POST | `/api/vibe-acp/accounts` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the proxy's answer as JSON. |
+
+### `ocx account vibe-acp remove`
+
+Usage: `ocx account vibe-acp remove <name> --yes [--json]`
+
+Delete a Mistral Vibe (ACP) account and its sign-in.
+
+State-changing: yes. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/vibe-acp/accounts` |
+| POST | `/api/vibe-acp/accounts` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--yes` | boolean | Confirm deleting the account's sign-in and files. |
+| `--json` | boolean | Emit the proxy's answer as JSON. |
+
+- Removing the pinned account returns the pool to sticky-cache.
+
+### `ocx account vibe-acp settings`
+
+Usage: `ocx account vibe-acp settings [--strategy <sticky-cache|round-robin|least-used|pinned>] [--pinned-profile <name|default|->] [--restrict-to-local-interactive <on|off>] [--json]`
+
+Read or change the Mistral Vibe (ACP) pool strategy, pinned account and delegation.
+
+State-changing: yes. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/vibe-acp/settings` |
+| PUT | `/api/vibe-acp/settings` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--strategy` | string | sticky-cache, round-robin, least-used or pinned. |
+| `--pinned-profile` | string | Account the pinned strategy uses; - clears it. |
+| `--restrict-to-local-interactive` | string | on refuses subagents, combos and remote callers; off allows them. |
+| `--json` | boolean | Emit the proxy's answer as JSON. |
+
+- Without an option it reads. OCX_VIBE_ACP_DELEGATION overrides the saved delegation setting.
 
 ### `ocx quota`
 

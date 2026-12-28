@@ -117,6 +117,10 @@ tool calls, their endpoint and the account switch rules are described in [parked
   `GET /api/grok-legacy-oauth/login`, `POST /api/grok-legacy-oauth/login`, and
   `GET /api/grok-legacy-oauth/quota`. The quota route answers `needs_login` only when a login is
   required. A paused account or a failed refresh is `error`, because the saved login may be good.
+  `POST /api/grok-acp/accounts` with `add` also answers `created` with the `GROK_HOME=... grok login` command.
+- `ocx account grok-acp` (`src/cli/account-acp-profiles.ts`) and `ocx account grok-legacy-oauth`
+  (`src/cli/account-grok-legacy.ts`) drive these routes. The waiting device sign-in reads its own flow id with a
+  limit on each request, ends after 31 minutes even when the proxy stops answering, and then tries to cancel that flow.
 
 Tests: `tests/adapters/grok-acp-core.test.ts`, `tests/adapters/grok-acp-adapter.test.ts`,
 `tests/providers/grok-legacy-oauth.test.ts`, and `tests/adapters/grok-acp-wiring.test.ts`.

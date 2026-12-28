@@ -168,7 +168,7 @@ const PLAIN_VALUES: Record<string, Record<string, readonly string[]>> = {
   },
   "a fixed part of a script": {
     "src/codex/user-identity.ts": ["signature"], "src/service/desktop-runtime.ts": ["hives"],
-    "src/claude/intercept/picker-trust-windows.ts": ["currentUserRootStore()"],
+    "src/claude/intercept/picker-trust-windows.ts": ["currentUserRootStore()"], "src/lib/env-command.ts": ["variable", "command"],
     "src/link/remote-windows.ts": ["sweep", "run", "overwriteEphemeral", "ephemeral", "clock"],
   },
   "a whole script or expression: the values in it are checked where it is written": {
