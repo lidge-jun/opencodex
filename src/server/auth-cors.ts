@@ -1536,7 +1536,8 @@ function isPlainDataRecord(value: unknown): value is Record<string, unknown> {
  */
 function providerEditorProviderDTO(name: string, provider: OcxProviderConfig): ProviderEditorProviderDTO {
   const dto = Object.fromEntries(Object.entries(provider)
-    .filter(([field]) => PROVIDER_CONFIG_FIELD_SET.has(field) && !PROVIDER_EDITOR_DENIED_FIELD_SET.has(field))
+    // A block this build cannot read loads as undefined, and an editor sends JSON back, which has no undefined.
+    .filter(([field, value]) => value !== undefined && PROVIDER_CONFIG_FIELD_SET.has(field) && !PROVIDER_EDITOR_DENIED_FIELD_SET.has(field))
     .map(([field, value]) => [field, structuredClone(value)])) as Record<string, unknown>;
   dto.baseUrl = publicProviderBaseUrl(provider.baseUrl);
   const modelCosts = sanitizeModelCostsForDisplay(provider.modelCosts);

@@ -32,6 +32,9 @@ import { restoreNativeCodexAsync, type CodexNativeRestoreResult } from "../codex
 import { stripGrokConfig } from "../grok/inject";
 import { handleRestartScopeAfterWrite, readRestartScope } from "./restart-scope";
 import { normalizeUpdateChannel, runGuiUpdateWorker } from "../update/job";
+import { allowReadOnlyViewOfNewerConfig, ConfigNewerVersionError } from "../config/newer-version";
+import { readConfigDiagnostics } from "../config/diagnostics";
+import { getConfigPath } from "../config/paths";
 import { isJsonOption, takeFlag } from "./runtime-api";
 import { printStopSummary, type StopOutcome } from "./stop-report";
 import { parseStopApproval, type StopApproval } from "./stop-approval";
@@ -94,8 +97,13 @@ export function selectDefaultGuiUrl(
   return `http://${guiHost}:${live?.port ?? config.port ?? 10100}`;
 }
 
-/** An unavailable route-intent file names the file to repair; the other refusals keep their reason. */
+/**
+ * An unavailable route-intent file names the file to repair, and a config from a later build names its
+ * version. The other refusals keep their reason.
+ */
 function desiredStateRefusal(desired: Extract<HomeIntegrationResult, { ok: false }>): string {
+  const newer = desired.reason === "invalid" ? readConfigDiagnostics({ passive: true }).newerVersion : undefined;
+  if (newer) return `${new ConfigNewerVersionError(newer, getConfigPath()).message} To restore native Codex without updating, run: ocx stop`;
   return desired.reason === "unavailable" ? `Codex desired state was not saved (unavailable): ${desired.message}`
     : `Codex desired state was not saved (${desired.reason}).`;
 }
@@ -1192,6 +1200,13 @@ export function resolveDispatchCommand(command: string | undefined): string | un
   return aliasTargets.get(command);
 }
 
+/** Commands that take OpenCodex down or update it, which a config from a later build must not block. */
+function readsNewerConfig(command: string, args: readonly string[]): boolean {
+  const name = resolveDispatchCommand(command) ?? command;
+  if (name === "service") return ["stop", "uninstall", "remove"].includes(args[1] ?? "");
+  return ["stop", "uninstall", "update", "__gui-update-worker"].includes(name);
+}
+
 export async function dispatchCommand(head: CliHead, deps: CliDispatchDeps): Promise<number> {
   const command = head.command;
   if (command === undefined || command === "help" || command === "--help" || command === "-h") {
@@ -1209,7 +1224,17 @@ export async function dispatchCommand(head: CliHead, deps: CliDispatchDeps): Pro
     printUnknownCommand(command);
     return 1;
   }
-  return await runner(deps);
+  const endNewerConfigView = readsNewerConfig(command, deps.args) ? allowReadOnlyViewOfNewerConfig() : undefined;
+  try {
+    return await runner(deps);
+  } catch (error) {
+    // Every command reads the config, so the refusal is reported once, here, without a stack trace.
+    if ((error as { code?: unknown } | null)?.code !== "CONFIG_NEWER_VERSION") throw error;
+    console.error(`❌ ${(error as Error).message}`);
+    return 1;
+  } finally {
+    endNewerConfigView?.();
+  }
 }
 
 async function reconcileClientJournalBeforeLifecycle(

@@ -1,4 +1,6 @@
 /** Upgrade bridge: existing journaled integrations are Home intent, never unowned file guesses. */
+import { readRawConfigJson } from "../config/persist-unlocked";
+import { assertPersistedConfigNotNewer } from "../config/persisted-mutation";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { readBoundedRegularFileSync } from "../lib/bounded-file-read";
@@ -7,7 +9,7 @@ import { listAsideProfileStores } from "../integrations/aside-profile-context";
 import { asideHomeDir } from "../clients/config-export";
 import { parseRouteClientIntent, projectHomeRouteIntent, ROUTE_CLIENT_IDS, type HomeRouteIntentDocument, type RouteClientId, type RouteClientIntent, type RouteIntentState } from "../link/route-intent";
 import { dropHomeNativeOverrides, homeRouteIntentInUse, readRouteIntentState, setRouteClientIntent, updateRouteIntentState } from "./route-intent-state";
-import { captureHomeRouteDefaults, durableHomeNativeRouteDefaults, fillHomeNativeRouteDefaults, homeHasLinks, type CaptureHomeRouteDefaultsOptions } from "./home-route-capture";
+import { captureHomeRouteDefaults, durableHomeNativeRouteDefaults, fillHomeNativeRouteDefaults, homeHasLinks, nativeRouteDefaultsCaptured, type CaptureHomeRouteDefaultsOptions } from "./home-route-capture";
 import { withConfigMutationLockSync } from "../config/mutation-lock";
 import { readConfigDiagnostics } from "../config";
 import { packageVersion } from "../lib/package-version";
@@ -111,6 +113,12 @@ export function recordHomeAsideDecision(config: OcxConfig): boolean {
   });
 }
 
+/** Whether the all-profiles policy, which decides the Children's Aside default, reads differently in the file. */
+function asidePolicyDiffersFromFile(config: OcxConfig): boolean {
+  const saved = readRawConfigJson()?.asideProfileSync as { allProfiles?: unknown } | undefined;
+  return (saved?.allProfiles === true) !== (config.asideProfileSync?.allProfiles === true);
+}
+
 /**
  * Capture defaults before a local materializer changes native switches or owners. The native
  * defaults come from the shared one-time capture; every other client from ownership or builtin.
@@ -126,6 +134,9 @@ export function initializeHomeRouteIntentDefaults(config: OcxConfig, version: st
     // Every default is derived before anything is written: an Aside refusal leaves the file as it was.
     const native = durableHomeNativeRouteDefaults(config);
     const prior = readRouteIntentState();
+    // A default is saved once and for good, so it must not come from the memory of a server whose file
+    // a later build has replaced.
+    if ((native && !nativeRouteDefaultsCaptured(prior)) || (prior.defaults.aside === undefined && asidePolicyDiffersFromFile(config))) assertPersistedConfigNotNewer();
     if (native) fillHomeNativeRouteDefaults(prior, native);
     if (decidingDefault) prior.defaults[decidingDefault] = { enabled: false };
     const inherited = projectHomeRouteIntent(config, version, undefined, readHomeRouteIntentState(config, { state: prior }));

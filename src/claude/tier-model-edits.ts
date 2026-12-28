@@ -6,14 +6,18 @@ export type ClaudeTier = (typeof CLAUDE_TIERS)[number];
 /** Named tiers only. null clears the tier. */
 export type ClaudeTierEdits = Partial<Record<ClaudeTier, string | null>>;
 
-/** `current` with the named tiers changed, or undefined when no tier is left. */
+/**
+ * `current` with the named tiers changed, or undefined when no tier is left. Everything else in it stays,
+ * also a tier that only a later build knows.
+ */
 export function applyClaudeTierEdits(current: unknown, edits: ClaudeTierEdits): ClaudeTierModels | undefined {
   const source = current && typeof current === "object" && !Array.isArray(current) ? current as Record<string, unknown> : {};
-  const next: ClaudeTierModels = {};
+  const next = new Map(Object.entries(source));
   for (const tier of CLAUDE_TIERS) {
     const edit = edits[tier];
-    const value = edit === undefined ? source[tier] : edit;
-    if (typeof value === "string" && value.trim() !== "") next[tier] = value;
+    if (edit !== undefined) next.set(tier, edit);
+    const value = next.get(tier);
+    if (typeof value !== "string" || value.trim() === "") next.delete(tier);
   }
-  return Object.keys(next).length > 0 ? next : undefined;
+  return next.size > 0 ? Object.fromEntries(next) as ClaudeTierModels : undefined;
 }

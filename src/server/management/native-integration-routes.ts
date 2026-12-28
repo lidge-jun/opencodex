@@ -1,4 +1,5 @@
-import { readConfigForAdmittedMutation } from "../../config/persisted-mutation";
+import { isConfigWriteRefusal } from "../../config/write-refusal";
+import { assertPersistedConfigNotNewer, readConfigForAdmittedMutation } from "../../config/persisted-mutation";
 import { ConfigWritePublishedError } from "../../config/persist-unlocked";
 import { getConfigDir as configRoot, withConfigDirHardeningSettled as settleConfigRoot } from "../../config/paths";
 import { WindowsSecretAclSettleTimeoutError } from "../../lib/windows-secret-acl";
@@ -319,6 +320,9 @@ async function commitNativeDecision(
       // process may have changed the switches since this server loaded its snapshot. A Home with
       // no link has no Child to protect, so the toggle changes only the switch.
       const linked = homeHasLinks();
+      // Before anything is saved. It also keeps a newer file from being called malformed. The Claude
+      // switch is compared in memory, so a request for the state it already has does not need the file.
+      if (clientId !== "claude" || claudeCodeEnabled(ctx.config) !== enabled) assertPersistedConfigNotNewer();
       if (linked) initializeHomeRouteIntentDefaults(withDurableRouteNativeSettings(ctx.config), ctx.version);
       const result = persist();
       if (result instanceof Response) return result;
@@ -345,6 +349,7 @@ async function commitNativeDecision(
         "The native switch was saved, but Home route intent or configuration bookkeeping did not complete. Repair configuration storage if needed, then retry the same switch to reconcile Home intent and apply it.",
         { desiredEnabled: enabled, diagnostic: configFailureDiagnostic(error) });
     }
+    if (isConfigWriteRefusal(error)) return refusal(409, clientId, "write_failed", error.message);
     const busy = isConfigLockError(error) && isConfigMutationContention(error);
     return refusal(busy ? 409 : 500, clientId, busy ? "config_busy" : "write_failed",
       busy ? "Another process is saving the configuration right now. Nothing was written; retry in a moment."

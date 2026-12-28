@@ -8,6 +8,7 @@
  * - `GET  /api/grok-legacy-oauth/quota` — 0-turn `cli-chat-proxy.grok.com/v1/billing?format=credits`
  *   quota probe with terminal Legacy Privacy Mode 403 (`[WKE=privacy-mode:legacy]`) detection.
  */
+import { assertPersistedConfigNotNewer } from "../../config/persisted-mutation";
 import { randomUUID } from "node:crypto";
 import { codexAccountNamespaceProviderCollisionError } from "../../codex/account-namespace-match";
 import { readConfigDiagnostics, reconcileLiveConfigFromDisk } from "../../config";
@@ -84,6 +85,8 @@ export async function handleGrokLegacyOAuthLogin(ctx: ManagementContext): Promis
     const cancelled = cancelLoginFlow(GROK_LEGACY_OAUTH_PROVIDER_ID, flowId, { dismissSettledFailure: true });
     return jsonResponse({ ok: true, provider: GROK_LEGACY_OAUTH_PROVIDER_ID, cancelled });
   }
+  // The sign-in saves a provider row. Cancelling one does not.
+  assertPersistedConfigNotNewer();
 
   const namespaceCollision = codexAccountNamespaceProviderCollisionError(
     ctx.config.codexAccountNamespaces,

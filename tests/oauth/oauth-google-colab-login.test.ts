@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { importColabClient, readColabRenewalClient, readColabState, updateColabSettings } from "../../src/colab/state";
-import { loadConfig, saveConfig } from "../../src/config";
+import { ConfigNewerVersionError, getConfigPath, loadConfig, saveConfig } from "../../src/config";
 import { reconcileLiveStateStores, setLiveStateStoreConfig } from "../../src/lib/state-store-registrations";
 import {
   forceRefreshOAuthAccessSnapshot, getLoginOnlyAccessSnapshot, getLoginStatus, getModelsOAuthAccessSnapshot, getValidAccessSnapshotForAccount,
@@ -254,6 +254,33 @@ describe("google-colab login", () => {
       },
     });
     expect(readColabRenewalClient()).toBeNull();
+  });
+
+  test.each(["add", "reauth"])("checks the config version again at the Colab %s write", async action => {
+    google.shipClient();
+    if (action === "reauth") await google.signIn();
+    const before = getAccountSet(ID);
+    const file = getConfigPath();
+    expect(file).toBe(join(google.home, "config.json"));
+    const newer = JSON.stringify({ ...baseConfig(), openaiProviderTierVersion: 999 });
+    let saves = 0;
+    const replace = () => { saves++; writeFileSync(file, newer); };
+    const attempt = runLogin(ID, { onAuth: ({ url }) => google.answerBrowser(new URL(url)) }, {
+      ...(before ? { reauthAccountId: before.activeAccountId } : {}),
+    }, {
+      saveCredential: async (provider, credential, options) => {
+        replace();
+        return saveCredential(provider, credential, options);
+      },
+      saveAccountCredential: async (provider, id, credential, options) => {
+        replace();
+        return saveAccountCredential(provider, id, credential, options);
+      },
+    });
+    expect(await failure(attempt)).toBeInstanceOf(ConfigNewerVersionError);
+    expect(saves).toBe(1);
+    expect(getAccountSet(ID)).toEqual(before);
+    expect(readFileSync(file, "utf8")).toBe(newer);
   });
 
   test("a client replaced after the browser check cannot commit a new account", async () => {

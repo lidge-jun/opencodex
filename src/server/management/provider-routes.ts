@@ -1,3 +1,5 @@
+import { rebaseAdoptedKeys } from "../../config/live-reconcile";
+import { throwNewerVersionRefusal } from "../../config/persisted-mutation";
 import { canonicalAutoReviewModelKey, carryModelCapabilityProbes, contextTierRecordConfigError, dropPatchedModelCapabilityProbes, mergeModelCapabilities, modelCapabilitiesConfigError } from "../../config/provider-validation";
 import { preserveOmittedLiveProviderFields } from "./provider-omitted-fields";
 import { carryUserReasoningLadders, markChangedEditorReasoningLadders } from "../../providers/user-reasoning-ladders";
@@ -357,6 +359,7 @@ function adoptProviderEditorCandidate(live: OcxConfig, persisted: OcxConfig): vo
   else live.disabledModels = [...persisted.disabledModels];
   if (persisted.modelDiscovery === undefined) delete live.modelDiscovery;
   else live.modelDiscovery = structuredClone(persisted.modelDiscovery);
+  rebaseAdoptedKeys(live, ["defaultProvider", "providers", "customModels", "providerContextCaps", "providerContextCapValues", "disabledModels", "modelDiscovery"]);
 }
 
 /** Validate the canonical OpenAI soft-budget overlay against a fresh registry seed. */
@@ -625,6 +628,7 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
         },
       };
     });
+    throwNewerVersionRefusal(outcome);
     if (outcome.status === "unavailable") {
       const code = outcome.reason === "conflict" ? "provider_config_conflict" : "provider_config_unavailable";
       return jsonResponse({ error: "provider config changed before it could be saved", code }, 409);
