@@ -524,7 +524,7 @@ mod tests {
                         Poll::Pending
                     });
                     let mut future =
-                        Box::pin(gate.create_by(after(Duration::from_secs(60)), child));
+                        std::pin::pin!(gate.create_by(after(Duration::from_secs(60)), child));
                     let mut cx = Context::from_waker(Waker::noop());
                     assert_eq!(future.as_mut().poll(&mut cx), Poll::Pending);
                     // The child has started. Close the gate and queue another writer behind it.
