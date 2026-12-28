@@ -219,7 +219,7 @@ test("quota-only Codex pool fallback waits until every usable account has exhaus
   cfg.activeCodexAccountId = accounts[0];
   for (const id of accounts) saveCodexAccountCredential(id, {
     accessToken: "fixture-access", refreshToken: "fixture-refresh",
-    expiresAt: Date.now() + 300_000, chatgptAccountId: `workspace-${id}`,
+    expiresAt: Date.now() + 60 * 60_000, chatgptAccountId: `workspace-${id}`,
   });
   try {
     const reset = Math.floor((Date.now() + 600_000) / 1000);
@@ -378,7 +378,7 @@ test("a router-collapsed quota-only Combo skips a Codex pool whose usable accoun
   cfg.activeCodexAccountId = accounts[0];
   for (const id of accounts) saveCodexAccountCredential(id, {
     accessToken: "fixture-access", refreshToken: "fixture-refresh",
-    expiresAt: Date.now() + 300_000, chatgptAccountId: `workspace-${id}`,
+    expiresAt: Date.now() + 60 * 60_000, chatgptAccountId: `workspace-${id}`,
   });
   try {
     const reset = Math.floor((Date.now() + 600_000) / 1000);

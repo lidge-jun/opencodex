@@ -45,7 +45,7 @@ function seedPoolAccount(
   saveCodexAccountCredential(account.id, {
     accessToken: `access-${account.id}`,
     refreshToken: `refresh-${account.id}`,
-    expiresAt: Date.now() + 5 * 60_000,
+    expiresAt: Date.now() + 60 * 60_000,
     chatgptAccountId: `acct-${account.id}`,
   });
 }

@@ -8,6 +8,7 @@ import {
   CodexCredentialRefreshBusyError,
   CodexCredentialRefreshLockTimeoutError,
   CodexCredentialRefreshStaleError,
+  TokenRefreshError,
 } from "./account-store";
 import { poolCreditRecoveryRetryAt } from "./pool-credit-policy";
 import { nextQuotaQueryDelay } from "./quota-query-backoff";
@@ -364,6 +365,8 @@ export function shouldMarkAccountNeedsReauthForCodexAuthFailure(cause: unknown):
     && !(cause instanceof CodexCredentialRefreshLockTimeoutError)
     && !(cause instanceof CodexCredentialRefreshBusyError)
     && !(cause instanceof CodexCredentialRefreshStaleError)
+    // The token endpoint was unavailable or unclear. That says nothing about the account.
+    && !(cause instanceof TokenRefreshError && cause.reason === "unknown")
     && !(cause instanceof MainAuthJsonChangedDuringRefreshError)
     && !(cause instanceof MainAccountTokenRefreshError)
     && !(cause instanceof NativeProfileError && cause.retryable)

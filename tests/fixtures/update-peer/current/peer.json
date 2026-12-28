@@ -1,0 +1,32 @@
+{
+  "capabilities": ["relay", "synthetic-current"],
+  "formats": {
+    "config": 2,
+    "codex-reset-credit-journal": 1,
+    "api-key-budgets": 1,
+    "thought-signature-replay": 4,
+    "responses-state": 2,
+    "responses-state-delta": 1,
+    "api-key-cooldowns": 1,
+    "codex-coordinator": 1,
+    "codex-affinity": 1
+  },
+  "config": {
+    "openaiProviderTierVersion": 2,
+    "port": 0,
+    "hostname": "127.0.0.1",
+    "codexAutoStart": false,
+    "clientIntegrations": { "codex": false, "grok": false, "claude-desktop": false },
+    "claudeCode": { "systemEnv": false, "injectAgents": false },
+    "defaultProvider": "fixture-chat",
+    "providers": {
+      "fixture-chat": {
+        "adapter": "openai-chat",
+        "allowPrivateNetwork": true, "baseUrl": "http://127.0.0.1:1/v1",
+        "models": ["fixture-model"],
+        "transientRetryOn5xx": { "enabled": true, "attempts": 2 }
+      },
+      "removable": { "adapter": "openai-chat", "allowPrivateNetwork": true, "baseUrl": "http://127.0.0.1:1/v1" }
+    }
+  }
+}

@@ -85,7 +85,7 @@ function seedCodexPool(ids: string[]): void {
   config.activeCodexAccountId = ids[0];
   for (const id of ids) saveCodexAccountCredential(id, {
     accessToken: "fixture-access", refreshToken: "fixture-refresh",
-    expiresAt: Date.now() + 300_000, chatgptAccountId: `workspace-${id}`,
+    expiresAt: Date.now() + 60 * 60_000, chatgptAccountId: `workspace-${id}`,
   });
 }
 

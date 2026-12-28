@@ -1,3 +1,4 @@
+import { readBoundedResponseBody } from "../../lib/bounded-body";
 import { markProxyError } from "../../lib/client-error-body";
 import { applyClaudeBridgePoolSession } from "../claude-bridge-pool-session";
 import type { OcxProviderConfig, OcxConfig } from "../../types";
@@ -40,9 +41,11 @@ import { canPortConversationState, collectConversationStateCarriers } from "./ac
 import { isToolLoopContinuation } from "./combo-tool-loop-pin";
 import {
   isTerminalCodexPoolRefreshFailure,
-  forceRefreshCodexPoolToken,
+  readCodexAccountRecord,
+  recoverRejectedCodexBearer,
   capturePoolQuotaWriter,
 } from "../../codex/account-store";
+import { markCodexBearerTerminal, quarantineGeneration, rejectionStandsFor, responseRejection, terminal401Code, verdictStandsFor, type AccountEvidence } from "../../codex/refresh-grant-state";
 import type { RequestLogContext } from "../request-log";
 import { markLocalRequestLogRefusal } from "../request-log";
 import { CODEX_POOL_REFRESH_INCOMPLETE_LOG_REASON } from "../../codex/pool-refresh-backoff";
@@ -451,22 +454,6 @@ export async function resolveResponsesCodexAuth(
 
 
 /**
- * Terminal means the grant itself is dead and no retry can help. Everything else —
- * an untyped network failure, a token-endpoint 5xx surfacing as `unknown`, an abort,
- * refresh capacity, lock contention, a superseded flight — is transient, and treating
- * it as terminal would quarantine a healthy account on an upstream blip, which is the
- * defect this path exists to fix (#2887).
- */
-export function isTerminalPoolRefreshFailure(error: unknown): boolean {
-  // Delegated so "terminal" has ONE definition. A missing record or a missing refresh-grant
-  // fingerprint is permanent -- retrying cannot conjure a credential -- and used to be a bare
-  // Error, which fell through to the retryable 503 and told the operator to keep retrying a
-  // request that could never succeed.
-  return isTerminalCodexPoolRefreshFailure(error);
-}
-
-
-/**
  * The refusal an operator meets when a stored pool credential's forced refresh does not complete.
  *
  * A bare "retry this request" reads as a transient fault in the proxy, which is how #4212's
@@ -516,6 +503,83 @@ export function poolCredentialRefreshIncompleteResponse(args: {
 }
 
 
+/** What a pool account's 401 says: a reason that no refresh can cure, if it names one, and what was known when it arrived. */
+export interface Pool401 { code?: string; evidence?: AccountEvidence }
+const pool401s = new WeakMap<Response, Promise<Pool401>>();
+/** Call where a response arrives. A success between that and the reading of its body then refutes the 401. */
+export function notePool401(authCtx: CodexAuthContext | undefined, response: Response): void {
+  if (authCtx?.kind === "pool") responseRejection(authCtx, response);
+}
+/**
+ * Read a pool account's 401 from a copy of the body and store a verdict it names, which must outlive this
+ * process. Several steps look at the same response. All get the first reading, so the verdict is stored
+ * once and against what was known when the response arrived.
+ */
+export async function readPool401(authCtx: CodexAuthContext | undefined, response: Response, signal: AbortSignal | undefined): Promise<Pool401 | undefined> {
+  if (response.status !== 401 || authCtx?.kind !== "pool") return undefined;
+  let reading = pool401s.get(response);
+  if (!reading) {
+    const { accountId, generation } = authCtx;
+    const evidence = responseRejection(authCtx, response);
+    reading = (async () => {
+      let code: string | undefined;
+      try {
+        const body = await readBoundedResponseBody(response.clone(), { signal, maxBytes: 8192, totalTimeoutMs: 750, inactivityTimeoutMs: 750 });
+        code = body.displaySafe ? terminal401Code(body.text) : undefined;
+      } catch { /* It names no reason that could be read. */ }
+      if (code !== undefined) markCodexBearerTerminal(accountId, generation, code, evidence);
+      return { ...(code !== undefined ? { code } : {}), ...(evidence ? { evidence } : {}) };
+    })();
+    pool401s.set(response, reading);
+  }
+  return reading;
+}
+
+/** For the outcome of a request: a 401 that names a reason is a `refusal`, and a 2xx refutes any other one. */
+export type QuarantineEvidence = { refusal?: AccountEvidence } | { rejection?: AccountEvidence };
+type RecoveredPoolBearer = Extract<Awaited<ReturnType<typeof recoverRejectedCodexBearer>>, { kind: "rotated" }>["refreshed"];
+
+/**
+ * What a stored pool account's 401 leads to: a different token to replay with, or a refusal.
+ * `quarantine` is set only for a dead grant, a terminal provider code or a repeated same-token
+ * rejection, and always names the credential generation it is about.
+ */
+export async function recoverPoolBearer401(args: {
+  authCtx: CodexAuthContext & { kind: "pool" };
+  rejection?: Pool401;
+  signal?: AbortSignal;
+  incomplete: () => Response;
+}): Promise<
+  | { ok: true; refreshed: RecoveredPoolBearer }
+  | { ok: false; response: Response; quarantine: boolean; quarantineGeneration?: number; quarantineEvidence?: QuarantineEvidence }
+> {
+  const { authCtx, rejection, signal } = args;
+  const refuse = (message: string) => markProxyError(formatErrorResponse(401, "authentication_error", message));
+  const signInAgain = (quarantineGeneration: number, kind: "refusal" | "rejection" = "rejection") => ({
+    ok: false as const, quarantine: true, quarantineGeneration, quarantineEvidence: { [kind]: rejection?.evidence } as QuarantineEvidence, response: refuse("Selected Codex account needs reauthentication"),
+  });
+  // A late refusal is not about a login that replaced the credential or was proved good meanwhile, even one
+  // that kept the token: it falls through, picks up a new token and otherwise ends only this request.
+  if (rejection?.code !== undefined && rejection.evidence && verdictStandsFor(authCtx.accountId, rejection.evidence)) {
+    return signInAgain(authCtx.generation, "refusal");
+  }
+  try {
+    const recovery = await recoverRejectedCodexBearer(authCtx.accountId, {
+      rejectedGeneration: authCtx.generation, rejectedAccessToken: authCtx.accessToken, bearerRound: authCtx.bearerRound, evidence: rejection?.evidence, signal,
+    });
+    if (recovery.kind === "rotated") return { ok: true, refreshed: recovery.refreshed };
+    if (recovery.kind === "busy") return { ok: false, quarantine: false, response: args.incomplete() };
+    // The refresh returned the token upstream just rejected. Sending it again would earn the same 401.
+    if (recovery.quarantine && !(rejection?.evidence && !rejectionStandsFor(authCtx.accountId, rejection.evidence))) return signInAgain(recovery.generation);
+    return { ok: false, quarantine: false, response: refuse("Codex rejected the selected account's access token, and refreshing it returned the same token; retry this request.") };
+  } catch (error) {
+    if (!isTerminalCodexPoolRefreshFailure(error)) throw error;
+    const failedGeneration = quarantineGeneration(authCtx.accountId, error, rejection?.evidence);
+    if (failedGeneration !== undefined) return signInAgain(failedGeneration);
+    return { ok: false, quarantine: false, response: refuse("Selected Codex account needs reauthentication") };
+  }
+}
+
 /**
  * One forced refresh and one same-account rebuild for a stored pool credential that
  * upstream rejected with a pre-stream 401. `quarantine` distinguishes a dead grant,
@@ -529,30 +593,23 @@ export async function refreshPoolForwardAuth(args: {
   authCtx: CodexAuthContext & { kind: "pool" };
   substituteMainCredential: boolean;
   options: HandleResponsesOptions;
+  /** The reading of the 401, taken when it arrived. */
+  rejection?: Pool401;
 }): Promise<
   | { ok: true; authCtx: CodexAuthContext; provider: OcxProviderConfig; headers: Headers }
-  | { ok: false; response: Response; quarantine: boolean; quarantineGeneration?: number }
+  | { ok: false; response: Response; quarantine: boolean; quarantineGeneration?: number; quarantineEvidence?: QuarantineEvidence }
 > {
   const { req, config, route, authCtx, substituteMainCredential, options } = args;
+  const incomplete = () => poolCredentialRefreshIncompleteResponse({
+    authCtx,
+    config,
+    accountSelector: route.codexAccountNamespace,
+    logCtx: args.logCtx,
+  });
   try {
-    const refreshed = await forceRefreshCodexPoolToken(authCtx.accountId, {
-      rejectedGeneration: authCtx.generation,
-      rejectedAccessToken: authCtx.accessToken,
-      signal: options.abortSignal,
-    });
-    if (!refreshed.rotated) {
-      // The store resolved to the same bearer upstream just rejected. Replaying it
-      // would spend another upstream call to earn the identical 401. Upstream can do
-      // this on a SUCCESSFUL response by rotating only the refresh grant, so the
-      // credential generation may already have moved — quarantine has to be fenced on
-      // where the credential actually is, not on the generation we started from.
-      return {
-        ok: false,
-        quarantine: true,
-        quarantineGeneration: refreshed.generation,
-        response: markProxyError(formatErrorResponse(401, "authentication_error", "Selected Codex account needs reauthentication")),
-      };
-    }
+    const recovered = await recoverPoolBearer401({ authCtx, rejection: args.rejection, signal: options.abortSignal, incomplete });
+    if (!recovered.ok) return recovered;
+    const { refreshed } = recovered;
     // Only a CAS this request performed itself proves the new credential descends from
     // the rejected one. Somebody else's replacement may be a different identity, and
     // its affinity must be retired rather than inherited.
@@ -587,13 +644,6 @@ export async function refreshPoolForwardAuth(args: {
     restoreResponsesClientMetadata(headers, req.headers, provider, options.compactionRecoveryKind);
     return { ok: true, authCtx: refreshedAuthCtx, provider, headers };
   } catch (error) {
-    if (isTerminalPoolRefreshFailure(error)) {
-      return {
-        ok: false,
-        quarantine: true,
-        response: markProxyError(formatErrorResponse(401, "authentication_error", "Selected Codex account needs reauthentication")),
-      };
-    }
     if (options.abortSignal?.aborted || req.signal.aborted) {
       return { ok: false, quarantine: false, response: clientCancelledResponse() };
     }
@@ -606,16 +656,7 @@ export async function refreshPoolForwardAuth(args: {
       now: Date.now(),
     });
     if (policyResponse) return { ok: false, quarantine: false, response: policyResponse };
-    return {
-      ok: false,
-      quarantine: false,
-      response: poolCredentialRefreshIncompleteResponse({
-        authCtx,
-        config,
-        accountSelector: route.codexAccountNamespace,
-        logCtx: args.logCtx,
-      }),
-    };
+    return { ok: false, quarantine: false, response: incomplete() };
   }
 }
 
