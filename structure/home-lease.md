@@ -115,11 +115,24 @@ can reach the new occupant. The subsequent exit check cannot undo delivery. Oper
 accept this risk can disable automatic cleanup and verify each process manually.
 
 Normal shutdown retains the adapters' process-tree cleanup. Recovery never guesses a process group from
-a dead leader. Unconfirmed cleanup suspends managed launches until restart and preserves unresolved
-records. Setting `OPENCODEX_DISABLE_ORPHAN_CLEANUP=1` skips startup signalling while keeping tracking
+a dead leader. Setting `OPENCODEX_DISABLE_ORPHAN_CLEANUP=1` skips startup signalling while keeping tracking
 and normal shutdown. Standalone client tunnels have their own adoption lifecycle.
 
+Recovery removes a record only after an observation proves the exit. It waits up to one second for all
+signalled children together, and an unknown state counts as not exited. Records left after that suspend
+managed launches. A later launch attempt can remove only records with this home id, this PID space and an
+earlier epoch. It checks each of those whose exit is not proved yet, without signalling it. The server remembers
+a proved exit, so later reuse of that PID does not undo it. One unproved exit, or one record it cannot remove,
+is enough to refuse the launch and leave the file unchanged. When every remaining record can be removed and every
+exit is proved, the server removes the records and admits the launch. If a power loss
+undoes that removal, the next recovery applies the same rules to the restored records.
+An unreadable registry, a failed sweep or a failed registration suspends launches until restart.
+With the opt-out set, recovery neither checks the recorded children nor suspends launches for them, except
+that a tunnel still cannot start while a record with its key is not proved to have exited.
+
 `tests/lib/owned-processes.test.ts` exercises crash recovery and refusal with real processes.
+Windows ends children that are not detached together with a killed server, so there the test adds detached ones.
+`tests/lib/owned-processes-recovery.test.ts` covers exits that are observed late or as unknown.
 
 ### Windows batch launchers
 
@@ -169,9 +182,11 @@ it exits, because commands such as `ocx service install` and `ocx restart` start
 Read-only commands take no lease.
 
 A transaction that only checks state uses `withConfigMutationCheckSync()`. `ocx stop` repeats its ownership check
-before each client file it restores and before it ends a process. A check locks `home-lease.sqlite` with
-`BEGIN IMMEDIATE`, which excludes every owner and other check, waits for the same owners and open config
-transactions, and has the same refusals. It leaves the epoch, the `holder` record,
+before each client file it restores and before it ends a process. A check tries to lock `home-lease.sqlite` with
+`BEGIN IMMEDIATE`. On a free home that lock excludes every owner and other check. On a busy home the check joins
+a running server of the same engine without holding the lock, and refuses another engine's server immediately.
+It waits for the same owners and open config transactions, and has the same refusals, as a write.
+It leaves the epoch, the `holder` record,
 `home-lease.json` and the fence alone, because they order writes and it makes no authoritative one.
 Claiming the home costs three synced commits, about 0.2
 seconds on a hosted Windows runner. A mutation started inside a check is refused. Loading the config is allowed
