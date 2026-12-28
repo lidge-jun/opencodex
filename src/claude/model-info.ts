@@ -268,8 +268,9 @@ export function buildAnthropicModelInfos(
     push1mVariant(info, nativeWindow, nativeMaxInput);
     // Natives too, not only routed rows: gpt-5.6-sol is the flagship Fast model, and
     // omitting it would leave this surface without the model the feature exists for.
+    let fast: AnthropicModelInfo | undefined;
     if (fastRows?.({ provider: "native", id: slug }) === true) {
-      const fast = pushFastVariant(info);
+      fast = pushFastVariant(info);
       if (fast) push1mVariant(fast, nativeWindow, nativeMaxInput);
     }
     // Readable only: the Claude ingress decodes the marker on readable ids, while a Desktop 3P
@@ -277,6 +278,8 @@ export function buildAnthropicModelInfos(
     if (idStyle === "readable" && nativeModelSupportsPersistent(slug) && (nativePersistentEligible?.(slug) ?? true)) {
       const persistent = pushPersistentVariant(info);
       if (persistent) push1mVariant(persistent, nativeWindow, nativeMaxInput);
+      const fastPersistent = fast && pushPersistentVariant(fast);
+      if (fastPersistent) push1mVariant(fastPersistent, nativeWindow, nativeMaxInput);
     }
   }
   const nativeEnd = out.length;

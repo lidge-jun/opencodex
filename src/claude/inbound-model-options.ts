@@ -4,7 +4,7 @@ import { isAnthropicOutputSchema, satisfiesOpenAiStrictSchema } from "../adapter
 import { resolveAlias } from "./alias";
 import { configuredClassifierRoute } from "./classifier-routing";
 import { stripOneMillionMarker } from "./context-windows";
-import { isUnresolvedDesktop3pAlias, resolveDesktop3pAlias } from "./desktop-3p";
+import { isKnownDesktop3pModelId, isUnresolvedDesktop3pAlias, resolveDesktop3pAlias } from "./desktop-3p";
 import { desktopProfileRouteForAlias, validDateAlias } from "./desktop-profile";
 import { AnthropicRequestError, DesktopModelMappingUnavailableError, isRec, type Rec } from "./inbound-records";
 
@@ -53,6 +53,29 @@ export function resolveInboundModel(model: string, cc?: OcxClaudeCodeConfig): st
     if (configured) return configured;
   }
   return model;
+}
+
+/**
+ * Decode a Claude selector that may carry the fast marker.
+ *
+ * The exact form is tried first, so a real model whose alias genuinely ends in the marker
+ * keeps winning. Only then is the marker treated as synthetic and the bare base decoded:
+ * a Desktop 3P alias is a HASH registered WITHOUT the marker, so an exact lookup can never
+ * resolve a synthetic one.
+ */
+export function decodeClaudeFastSelector(raw: string, cc?: OcxClaudeCodeConfig): string {
+  const model = stripOneMillionMarker(raw);
+  const exact = resolveInboundModel(model, cc);
+  if (!model.endsWith("--fast")) return exact;
+  const fullMapping = cc?.modelMap?.[model];
+  if (resolveAlias(model) || isKnownDesktop3pModelId(model)
+    || (typeof fullMapping === "string" && fullMapping.length > 0)) return exact;
+  const bare = model.slice(0, -"--fast".length);
+  // A classifier fallback is not an exact match for a registered Desktop base.
+  // Preserve established non-Desktop fallback behavior while decoding that base first.
+  if (exact !== model && !resolveDesktop3pAlias(bare)) return exact;
+  const decodedBase = resolveInboundModel(bare, cc);
+  return decodedBase === bare ? exact : `${decodedBase}--fast`;
 }
 
 /** budget_tokens ladder -> Responses reasoning effort (003: real API min is 1024; never forward raw). */

@@ -67,6 +67,33 @@ describe("Claude --persistent selector", () => {
     expect(decodeClaudePersistentSelector("ocx-claude-mock--aliased--persistent", config)).toBeNull();
   });
 
+  test("a Fast row composes with Persistent and keeps its marker for the Fast parser", () => {
+    expect(decodeClaudePersistentSelector("ocx-claude-native--gpt-6.3-astra--fast--persistent", config)).toBe("ocx-claude-native--gpt-6.3-astra--fast");
+    expect(decodeClaudePersistentSelector("mock/opted--fast--persistent", config)).toBe("mock/opted--fast");
+    expect(decodeClaudePersistentSelector("ocx-claude-native--gpt-6.2-sol--fast--persistent", config)).toBeNull();
+    expect(decodeClaudePersistentSelector("mock/plain--fast--persistent", config)).toBeNull();
+    // Only this order is a selector: the Fast parser never sees a marker that is not last.
+    expect(decodeClaudePersistentSelector("ocx-claude-native--gpt-6.3-astra--persistent--fast", config)).toBeNull();
+  });
+
+  test("with Fast rows off, a Fast base is not decoded", () => {
+    const off = { ...config, fastRows: false } as OcxConfig;
+    expect(decodeClaudePersistentSelector("ocx-claude-native--gpt-6.3-astra--fast--persistent", off)).toBeNull();
+    expect(decodeClaudePersistentSelector("ocx-claude-native--gpt-6.3-astra--persistent", off)).toBe("ocx-claude-native--gpt-6.3-astra");
+  });
+
+  test("a real model whose id ends in the Fast marker is judged by its own ladder", () => {
+    const mock = config.providers.mock!;
+    const real = (efforts: string[]) => ({
+      ...config,
+      providers: { ...config.providers, mock: {
+        ...mock, models: [...mock.models!, "opted--fast"], modelReasoningEfforts: { ...mock.modelReasoningEfforts, "opted--fast": efforts },
+      } },
+    }) as OcxConfig;
+    expect(decodeClaudePersistentSelector("mock/opted--fast--persistent", real(["high"]))).toBeNull();
+    expect(decodeClaudePersistentSelector("mock/opted--fast--persistent", real(["high", "persistent"]))).toBe("mock/opted--fast");
+  });
+
   test("an exact model-map entry keeps its own selector", () => {
     const mapped = { ...config, claudeCode: { modelMap: { "gpt-6.3-astra--persistent": "mock/plain" } } } as OcxConfig;
     expect(decodeClaudePersistentSelector("gpt-6.3-astra--persistent", mapped)).toBeNull();
@@ -140,5 +167,19 @@ describe("Persistent discovery rows", () => {
     expect(readable.filter(id => id.endsWith("--persistent"))).toEqual(["ocx-claude-native--gpt-6.3-astra--persistent"]);
     const desktop = buildAnthropicModelInfos(["gpt-6.3-astra"], [], undefined, "desktop3p").map(info => info.id);
     expect(desktop.some(id => id.endsWith("--persistent"))).toBe(false);
+  });
+
+  test("list the Fast + Persistent sibling only where both rows are listed", () => {
+    const build = (fastSlug: string | null, style: "readable" | "desktop3p" = "readable") => buildAnthropicModelInfos(
+      ["gpt-6.3-astra", "gpt-6.2-sol"], [], undefined, style, undefined, undefined, undefined,
+      fastSlug === null ? undefined : model => model.id === fastSlug,
+    );
+    const rows = build("gpt-6.3-astra");
+    const both = rows.find(info => info.id === "ocx-claude-native--gpt-6.3-astra--fast--persistent");
+    expect(both?.display_name).toBe("gpt-6.3-astra (native) · Fast · Persistent");
+    expect(rows.filter(info => info.id.endsWith("--fast--persistent"))).toHaveLength(1);
+    expect(build("gpt-6.2-sol").some(info => info.id.endsWith("--fast--persistent"))).toBe(false);
+    expect(build(null).some(info => info.id.endsWith("--fast--persistent"))).toBe(false);
+    expect(build("gpt-6.3-astra", "desktop3p").some(info => info.id.endsWith("--persistent"))).toBe(false);
   });
 });

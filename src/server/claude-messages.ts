@@ -61,11 +61,11 @@ import {
 } from "./messages-antigravity-direct";
 import { AnthropicRequestError, applyClassifierEffortOverride, callerCacheRetention, DesktopModelMappingUnavailableError, effortFromOutputConfig, extractOcxEffortDirective, extractOcxRouteDirective, nativeAnthropicProjection, resolveClaudeClassifierRoute, resolveInboundModel, type ClaudeCacheKeySource } from "../claude/inbound";
 import { nativeReasoningTag, type NativeReasoningOwner } from "../responses/reasoning-replay-cache";
-import { isKnownDesktop3pModelId, resolveDesktop3pAlias } from "../claude/desktop-3p";
+import { resolveDesktop3pAlias } from "../claude/desktop-3p";
 import { recoverDesktop3pAliasIfNeeded } from "../claude/desktop-3p-startup";
 import { reportAutoModeReviewUnavailable, requestsAutoModeReview, withAutoModeReviewHeader } from "../claude/auto-mode-review";
-import { resolveAlias, claudeCodeNativeAlias, legacyAliasForNative } from "../claude/alias";
-import { rawMessagesJsonSchemaFormat } from "../claude/inbound-model-options";
+import { claudeCodeNativeAlias, legacyAliasForNative } from "../claude/alias";
+import { decodeClaudeFastSelector, rawMessagesJsonSchemaFormat } from "../claude/inbound-model-options";
 import { decideReserve, isSubscriptionBackground, nativeSubscriptionObservationKey, observeWeeklyHeaders, SUBSCRIPTION_PRIORITY_HEADER } from "../claude/subscription-reserve";
 import { recordDesktopRequest } from "../claude/desktop-health";
 import { stripOneMillionMarker } from "../claude/context-windows";
@@ -188,29 +188,6 @@ type Rec = Record<string, unknown>;
 /** Which listener a Claude Messages request arrived on. Only the intercept ingress honours bindings. */
 export interface ClaudeIngressOptions {
   claudeIntercept?: boolean;
-}
-
-/**
- * Decode a Claude selector that may carry the fast marker.
- *
- * The exact form is tried first, so a real model whose alias genuinely ends in the marker
- * keeps winning. Only then is the marker treated as synthetic and the bare base decoded:
- * a Desktop 3P alias is a HASH registered WITHOUT the marker, so an exact lookup can never
- * resolve a synthetic one.
- */
-function decodeClaudeFastSelector(raw: string, cc?: OcxConfig["claudeCode"]): string {
-  const model = stripOneMillionMarker(raw);
-  const exact = resolveInboundModel(model, cc);
-  if (!model.endsWith("--fast")) return exact;
-  const fullMapping = cc?.modelMap?.[model];
-  if (resolveAlias(model) || isKnownDesktop3pModelId(model)
-    || (typeof fullMapping === "string" && fullMapping.length > 0)) return exact;
-  const bare = model.slice(0, -"--fast".length);
-  // A classifier fallback is not an exact match for a registered Desktop base.
-  // Preserve established non-Desktop fallback behavior while decoding that base first.
-  if (exact !== model && !resolveDesktop3pAlias(bare)) return exact;
-  const decodedBase = resolveInboundModel(bare, cc);
-  return decodedBase === bare ? exact : `${decodedBase}--fast`;
 }
 
 /** Restore reversible native Claude picker aliases before Anthropic passthrough checks. */
