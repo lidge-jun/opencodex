@@ -8715,6 +8715,7 @@
 1	only a DNS resolution failure waits; refused, unreachable and IP-literal failures return at once
 1	only a Home write deciding Desktop creates the gateway profile
 1	only a body that sends Persistent receives the texts, after the leading developer messages
+1	only a dashboard request with a valid CSRF token verifies the combos, and no GET does
 1	only a distinct live identity in the default-home record counts
 1	only a link whose every route refuses the pinned key fails terminally
 1	only a live server binds the file, and its final release detaches it
@@ -34689,8 +34690,13 @@
 1	PUT validates a non-record target instead of throwing in the lastResort carry-over
 1	a decision model of a provider that is not loaded never goes to the default one, and the next save ends the conflict
 1	a draft preview resolves redirects with the same billing policy as dispatch
+1	a verified read drops a combo that only the live config has, also when it was the last one
+1	a verified read keeps a routable live combo whose disk row names a provider that is not loaded
+1	a verified read keeps the live provider of a combo when a provider-alias swap would leave it unroutable
+1	a verified read keeps the live route of a combo whose disk account namespace binding differs
 1	a verified read names a combo whose deciding combo differs from the file
 1	a verified read names a combo whose provider is switched off here and on in the file
+1	a verified read resolves combo provider aliases from the disk provider map
 1	a verified read takes over nothing when an unqualified decision model would go to another provider here
 1	a verified read that cannot take over the file changes nothing in the live config
 1	authoritative GET drops a combo that only the live config has, also when it was the last one

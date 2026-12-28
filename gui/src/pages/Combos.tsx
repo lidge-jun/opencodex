@@ -258,7 +258,7 @@ function CombosPage({ apiBase, active = true, onCountChange }: CombosProps) {
     let combosRes: Response, configRes: Response, modelsRes: Response;
     try {
       if (authoritative) {
-        combosRes = await fetch(`${apiBase}/api/combos?authoritative=disk${mode === "settle" ? "&fence=replace" : ""}`, { signal });
+        combosRes = await fetch(`${apiBase}/api/combos/verify${mode === "settle" ? "?fence=replace" : ""}`, { method: "POST", signal });
         [configRes, modelsRes] = await Promise.all([
           fetch(`${apiBase}/api/config`, { signal }),
           fetch(`${apiBase}/api/models`, { signal }),

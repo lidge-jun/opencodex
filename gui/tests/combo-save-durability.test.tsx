@@ -103,10 +103,11 @@ beforeEach(() => {
   put = savedReply;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
-    if (url.pathname === "/api/combos") requests.push(`${init?.method ?? "GET"} ${url.search}`);
+    if (/^\/api\/combos(\/verify)?$/.test(url.pathname)) requests.push(`${init?.method ?? "GET"} ${url.pathname.slice("/api/combos".length)}${url.search}`);
+    if (url.pathname === "/api/combos/verify" && init?.method === "POST") return authoritative(init.signal);
     if (url.pathname === "/api/combos" && init?.method === "DELETE") return remove();
     if (url.pathname === "/api/combos" && init?.method === "PUT") { puts += 1; return put(init.signal); }
-    if (url.pathname === "/api/combos") return url.searchParams.has("authoritative") ? authoritative(init?.signal) : ordinary();
+    if (url.pathname === "/api/combos") return ordinary();
     if (url.pathname === "/api/config") return Response.json({ providers: { openai: { adapter: "openai-responses", baseUrl: "https://openai.example/v1" } } });
     if (url.pathname === "/api/models") return Response.json([{ provider: "openai", id: "gpt-6-astra", reasoningEfforts: ["medium"] }]);
     if (url.pathname === "/api/provider-quotas") return Response.json({ reports: [] });
@@ -576,8 +577,8 @@ test("a write carries the fence of the shown rows, and only the reload of a bloc
   put = () => { ordinary = () => rows({ signals: true, fence: "f 1" }); return savedReply(); };
   await click(saveButton());
   expect(requests).toContain("PUT ?fence=f%201");
-  expect(requests).toContain("GET ?authoritative=disk");
-  expect(requests).not.toContain("GET ?authoritative=disk&fence=replace");
+  expect(requests).toContain("POST /verify");
+  expect(requests).not.toContain("POST /verify?fence=replace");
   await toggleSignals();
   put = unknownReply;
   await click(saveButton());
@@ -585,7 +586,7 @@ test("a write carries the fence of the shown rows, and only the reload of a bloc
   authoritative = () => rows({ signals: true, fence: "f2" });
   ordinary = authoritative;
   await click(unresolvedNotice()!);
-  expect(requests).toContain("GET ?authoritative=disk&fence=replace");
+  expect(requests).toContain("POST /verify?fence=replace");
   expect(blocked()).toBe(false);
   put = savedReply;
   // The draft of the unknown save still differs from the rows.
@@ -625,7 +626,7 @@ test("an unclear removal is confirmed only by a reload that also ends the reques
   await click(removeButtons().at(-1)!);
   const sent = requests.slice(before);
   expect(sent[0]).toBe("DELETE ?id=quota&ifRevision=rev-false&fence=f1");
-  expect(sent[1]).toBe("GET ?authoritative=disk&fence=replace");
+  expect(sent[1]).toBe("POST /verify?fence=replace");
   expect([blocked(), shared.getItem(LATCH_KEY)]).toEqual([false, null]);
 });
 
@@ -934,7 +935,7 @@ for (const body of ["not json", "null"]) {
     put = () => new Response(body, { status: 409 });
     const before = requests.length;
     await click(saveButton());
-    expect(requests.slice(before)).toContain("GET ?authoritative=disk&fence=replace");
+    expect(requests.slice(before)).toContain("POST /verify?fence=replace");
     expect([blocked(), shared.getItem(LATCH_KEY)?.slice(0, 2)]).toEqual([true, "1:"]);
     // The banner names its own button. Loading the page again would drop the draft.
     expect(bannerText()).toContain("Select Retry");
@@ -950,7 +951,7 @@ for (const body of ["not json", "null"]) {
     remove = () => new Response(body, { status: 409 });
     const before = requests.length;
     await click(removeButtons().at(-1)!);
-    expect(requests.slice(before)).toContain("GET ?authoritative=disk&fence=replace");
+    expect(requests.slice(before)).toContain("POST /verify?fence=replace");
     expect([blocked(), shared.getItem(LATCH_KEY)?.slice(0, 2)]).toEqual([true, "1:"]);
   });
 }

@@ -492,7 +492,7 @@ The dashboard adopts the returned combo immediately and reloads live state after
 outcomes, so a quota-signal switch cannot display off while the live JEV policy is on.
 The Combos page stores a marker (`gui/src/combo-write-marker.ts`) before it sends a write and sends nothing
 without one. A known outcome removes it. Otherwise it blocks further writes, also after a reload or in a new
-tab, until a verified reload (`?authoritative=disk`). That reload supersedes the loads it overlapped, and it
+tab, until a verified reload (`POST /api/combos/verify`). That reload supersedes the loads it overlapped, and it
 reads again if a load that started later is already shown. A save is judged by the read that followed it.
 `gui/src/combo-load-order.ts` keeps this order per window. A closed page publishes no rows, and a write that has settled
 drops the cached ones, so the next page reads them again. A read that the page starts itself ends after 30 seconds. It adopts the persisted combos and drops
@@ -515,9 +515,11 @@ Several writes of one page share the marker, which stays open until the last of 
 a write up after 45 seconds and treats it as unresolved unless a read confirms it. A verified reload leaves the
 open marker of another page, or of an earlier load of the same page, until it is 60 seconds old.
 
+The reload is a POST because it changes the live config and the fence, so a dashboard session needs its CSRF token for
+it. `GET /api/combos` changes neither.
 `src/server/management/combo-write-fence.ts` orders the writes against that reload. `GET /api/combos` reports a
 `writeFence`, and the page sends it as `?fence=` with each combo, suggestion and exclusion write. The verified reload
-of a blocked page adds `&fence=replace`, which replaces the fence before the file is read. A write with another
+of a blocked page adds `?fence=replace`, which replaces the fence before the file is read. A write with another
 fence is refused at its commit with 409 and `code: "combo_write_expired"`, so a late DELETE or exclusion cannot undo a
 newer choice. A write without a fence, such as one from the CLI, is not checked. A combo save or
 DELETE with `ifRevision` is also refused if the combo changed. A DELETE names the revision that was shown when its
@@ -530,5 +532,5 @@ against a later read of the file, so an account or list entry that another proce
 The commit of the config lock counts as bookkeeping too: `commitProviderPatch` reports a failure there as a published write.
 
 Coverage: `tests/routing/{combo-authoritative-read,combo-write-fence,jev-quota-activation,combo-vision-enrollment}.test.ts`,
-`tests/server/management-published-write.test.ts` and
+`tests/server/{management-published-write,combo-verify-admission}.test.ts` and
 `gui/tests/combo-save-{reconcile,durability}.test.tsx`.

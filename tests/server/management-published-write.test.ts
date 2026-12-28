@@ -251,12 +251,15 @@ test("a published combo rename keeps an edit of a list that it rewrote when that
   armClaudeCodeBaseline(live);
   const url = new URL("http://localhost/api/combos");
   const fault = failAfterExternalEdit("registries", 1, disk => { disk.subagentModels!.push("a/m1"); });
+  const catalogRefresh = { status: "committed", changed: true, degraded: false, notices: [] } as const;
+  let convergences = 0;
   try {
     const response = await handleManagementAPI(new Request(url, {
       method: "PUT", headers: { host: "localhost", "content-type": "application/json" },
       body: JSON.stringify({ id: "new", renameFrom: "old", combo: live.combos!.old }),
-    }), url, live, { createCatalogConvergence: catalogConvergenceFactory(async () => {}) }, "gui-session");
-    expect([response?.status, await response!.json()]).toMatchObject([200, { published: true }]);
+    }), url, live, { createManagementConvergeCodex: catalogConvergenceFactory(() => { convergences += 1; }, { ...catalogRefresh, notices: [] }) }, "gui-session");
+    expect([response?.status, await response!.json()]).toMatchObject([200, { published: true, catalogRefresh }]);
+    expect(convergences).toBe(1);
   } finally {
     fault.restore();
   }

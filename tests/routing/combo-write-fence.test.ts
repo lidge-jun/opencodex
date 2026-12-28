@@ -48,7 +48,7 @@ async function call(method: string, path: string, body?: unknown) {
 }
 
 const currentFence = async () => String((await call("GET", "/api/combos")).body.writeFence);
-const verify = () => call("GET", "/api/combos?authoritative=disk&fence=replace");
+const verify = () => call("POST", "/api/combos/verify?fence=replace");
 const targets = [{ provider: "b", model: "m2" }];
 
 const writes: [string, (fence: string) => ReturnType<typeof call>, (stored: OcxConfig) => unknown][] = [
@@ -80,7 +80,7 @@ describe("combo write fence", () => {
 
   test("an ordinary read and a reload after a known save keep the fence", async () => {
     const fence = await currentFence();
-    expect((await call("GET", "/api/combos?authoritative=disk")).body.writeFence).toBe(fence);
+    expect((await call("POST", "/api/combos/verify")).body.writeFence).toBe(fence);
     expect(await currentFence()).toBe(fence);
     const verified = await verify();
     expect(verified.body.writeFence).not.toBe(fence);

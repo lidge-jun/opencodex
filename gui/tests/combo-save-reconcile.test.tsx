@@ -116,7 +116,7 @@ test("an unknown save remains blocked after the Combos page remounts", async () 
       puts += 1;
       return Response.json({ published: true, code: "config_save_state_unknown" }, { status: 409 });
     }
-    if (url.pathname === "/api/combos") return Response.json({ combos: [{ ...requested, decisionQuotaSignals: false }] });
+    if (url.pathname === "/api/combos" || url.pathname === "/api/combos/verify") return Response.json({ combos: [{ ...requested, decisionQuotaSignals: false }] });
     if (url.pathname === "/api/config") return Response.json({ providers: {
       openai: { adapter: "openai-responses", baseUrl: "https://openai.example/v1" },
     } });
@@ -233,7 +233,7 @@ test("an older verified refresh cannot clear a newer unknown save", async () => 
       puts += 1;
       return Response.json({ published: true, code: "config_save_state_unknown" }, { status: 409 });
     }
-    if (url.pathname === "/api/combos" && url.searchParams.has("authoritative")) {
+    if (url.pathname === "/api/combos/verify" && init?.method === "POST") {
       return new Promise<Response>(resolve => { authoritative.push(resolve); });
     }
     if (url.pathname === "/api/combos") return Response.json({ combos: [{ ...requested, decisionQuotaSignals: false }] });

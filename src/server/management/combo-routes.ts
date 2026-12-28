@@ -398,6 +398,29 @@ async function revisionConflictResponse(
   return jsonResponse({ error: "combo revision conflict", code: "combo_revision_conflict" }, 409);
 }
 
+/** The combos in use. After a verified read they are the persisted ones, or "notAdopted" names the difference. */
+async function comboListResponse(config: OcxConfig, notAdopted: readonly string[] = []): Promise<Response> {
+  const { comboPublicModelId, getCombo, listComboIds } = await import("../../combos");
+  const { configuredComboProviderBilling } = await import("../../combos/billing");
+  return jsonResponse({
+    writeFence: comboWriteFence(),
+    // Combos that differ between the file and the proxy. Their rows here, or the lack of one, prove nothing about the file.
+    ...(notAdopted.length > 0 ? { notAdopted } : {}),
+    combos: listComboIds(config).map(id => {
+      const combo = getCombo(config, id)!;
+      return {
+        id,
+        model: comboPublicModelId(id, combo),
+        ...sparseComboConfig(combo),
+        revision: comboRevision(config.combos![id]!),
+      };
+    }),
+    // The dashboard labels targets with the billing class the quota-only dispatcher applies.
+    providerBilling: Object.fromEntries(Object.entries(config.providers)
+      .map(([name, provider]) => [name, configuredComboProviderBilling({ ...provider, name })])),
+  });
+}
+
 /** Handle the `/api/combos` management routes (list, save, delete and related combo endpoints), validating and preserving the opt-in quota signal fields; null when no route matches. */
 export async function handleComboRoutes(ctx: ManagementContext): Promise<Response | null> {
   const { req, url, config, deps, convergeCodexCatalog, syncClaudeAgentDefsBestEffort } = ctx;
@@ -408,37 +431,39 @@ export async function handleComboRoutes(ctx: ManagementContext): Promise<Respons
     return handleComboSuggestionRoutes(ctx);
   }
 
-  if (url.pathname === "/api/combos" && req.method === "GET") {
-    const authoritative = url.searchParams.get("authoritative") === "disk";
+  // A POST, so that a dashboard session needs its CSRF token: this replaces the write fence and changes the live config.
+  if (url.pathname === "/api/combos/verify" && req.method === "POST") {
     // Before the file is read: an earlier write is either in the file already or refused from now on.
-    if (authoritative && url.searchParams.get("fence") === "replace") replaceComboWriteFence();
+    if (url.searchParams.get("fence") === "replace") replaceComboWriteFence();
     let notAdopted: string[] = [];
-    if (authoritative) {
-      const { source, config: persistedConfig } = readConfigFileSnapshot().diagnostics;
-      if (source !== "file") return jsonResponse({ error: "authoritative config unavailable" }, 503);
-      try {
-        // Without a takeover the live config stays as it is. Earlier writes are settled all the same, and the combo at
-        // fault stays open to a repair.
-        const adopted = adoptStoredWorkspace(config, persistedConfig);
-        const changed = adopted ?? [];
-        if (!adopted) {
-          notAdopted = Object.keys({ ...persistedConfig.combos, ...config.combos })
-            .filter(id => !usedAsStored(config, persistedConfig, id) || !usableHere(config, persistedConfig, id)).sort();
-        }
-        if (changed.length > 0) {
-          const { clearComboSelectionState, clearComboTargetCooldowns } = await import("../../combos");
-          for (const id of changed) {
-            clearComboSelectionState(id);
-            clearComboTargetCooldowns(id);
-          }
-        }
-        notifyLiveConfigObservers(config);
-        reconcileLiveStateStores();
-        await convergeCodexCatalog();
-      } catch {
-        return jsonResponse({ error: "authoritative config could not be adopted" }, 503);
+    const { source, config: persistedConfig } = readConfigFileSnapshot().diagnostics;
+    if (source !== "file") return jsonResponse({ error: "authoritative config unavailable" }, 503);
+    try {
+      // Without a takeover the live config stays as it is. Earlier writes are settled all the same, and the combo at
+      // fault stays open to a repair.
+      const adopted = adoptStoredWorkspace(config, persistedConfig);
+      const changed = adopted ?? [];
+      if (!adopted) {
+        notAdopted = Object.keys({ ...persistedConfig.combos, ...config.combos })
+          .filter(id => !usedAsStored(config, persistedConfig, id) || !usableHere(config, persistedConfig, id)).sort();
       }
+      if (changed.length > 0) {
+        const { clearComboSelectionState, clearComboTargetCooldowns } = await import("../../combos");
+        for (const id of changed) {
+          clearComboSelectionState(id);
+          clearComboTargetCooldowns(id);
+        }
+      }
+      notifyLiveConfigObservers(config);
+      reconcileLiveStateStores();
+      await convergeCodexCatalog();
+    } catch {
+      return jsonResponse({ error: "authoritative config could not be adopted" }, 503);
     }
+    return comboListResponse(config, notAdopted);
+  }
+
+  if (url.pathname === "/api/combos" && req.method === "GET") {
     const selectors = url.searchParams.getAll("fallbackTarget");
     if (selectors.length) {
       if (selectors.length > 64 || selectors.some(selector => selector.length > 512)) {
@@ -465,26 +490,7 @@ export async function handleComboRoutes(ctx: ManagementContext): Promise<Respons
       }));
       return jsonResponse({ routes });
     }
-    const { comboPublicModelId, getCombo, listComboIds } = await import("../../combos");
-    const { configuredComboProviderBilling } = await import("../../combos/billing");
-    // The combos in use. After a verified read they are the persisted ones, or "notAdopted" names the difference.
-    return jsonResponse({
-      writeFence: comboWriteFence(),
-      // Combos that differ between the file and the proxy. Their rows here, or the lack of one, prove nothing about the file.
-      ...(notAdopted.length > 0 ? { notAdopted } : {}),
-      combos: listComboIds(config).map(id => {
-        const combo = getCombo(config, id)!;
-        return {
-          id,
-          model: comboPublicModelId(id, combo),
-          ...sparseComboConfig(combo),
-          revision: comboRevision(config.combos![id]!),
-        };
-      }),
-      // The dashboard labels targets with the billing class the quota-only dispatcher applies.
-      providerBilling: Object.fromEntries(Object.entries(config.providers)
-        .map(([name, provider]) => [name, configuredComboProviderBilling({ ...provider, name })])),
-    });
+    return comboListResponse(config);
   }
 
   if (url.pathname === "/api/combos" && req.method === "PUT") {

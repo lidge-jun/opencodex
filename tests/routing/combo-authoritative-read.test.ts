@@ -1,4 +1,4 @@
-/** "GET /api/combos?authoritative=disk" adopts the file first. A combo that could not be routed afterwards does not stop the read. */
+/** "POST /api/combos/verify" adopts the file first. A combo that could not be routed afterwards does not stop the read. */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -50,7 +50,7 @@ function writeRawConfig(config: unknown): void {
   writeFileSync(getConfigPath(), JSON.stringify(config), "utf8");
 }
 
-const readAuthoritative = (config: OcxConfig) => send(config, "GET", "?authoritative=disk");
+const readAuthoritative = (config: OcxConfig) => send(config, "POST", "/verify");
 
 async function send(config: OcxConfig, method: string, query: string, payload?: unknown): Promise<{ status: number; body: Record<string, unknown> }> {
   const req = new Request("http://localhost/api/combos" + query, {
@@ -64,7 +64,7 @@ async function send(config: OcxConfig, method: string, query: string, payload?: 
 }
 
 describe("combo management API", () => {
-  test("authoritative GET resolves combo provider aliases from the disk provider map", async () => {
+  test("a verified read resolves combo provider aliases from the disk provider map", async () => {
     const config = baseConfig({
       providers: {
         a: { ...baseConfig().providers.a!, alias: "team" },
@@ -85,7 +85,7 @@ describe("combo management API", () => {
     ]);
   });
 
-  test("authoritative GET keeps the live route of a combo whose disk account namespace binding differs", async () => {
+  test("a verified read keeps the live route of a combo whose disk account namespace binding differs", async () => {
     const config = baseConfig({
       providers: {
         openai: {
@@ -116,7 +116,7 @@ describe("combo management API", () => {
     expect(response.body.notAdopted).toEqual(["free", "moved"]);
   });
 
-  test("authoritative GET keeps the live provider of a combo when a provider-alias swap would leave it unroutable", async () => {
+  test("a verified read keeps the live provider of a combo when a provider-alias swap would leave it unroutable", async () => {
     const config = baseConfig({
       providers: {
         a: { ...baseConfig().providers.a!, alias: "team" },
@@ -139,7 +139,7 @@ describe("combo management API", () => {
     expect(config.combos).toEqual({ free: { targets: [{ provider: "team", model: "m1" }] } });
   });
 
-  test("authoritative GET keeps a routable live combo whose disk row names a provider that is not loaded", async () => {
+  test("a verified read keeps a routable live combo whose disk row names a provider that is not loaded", async () => {
     const config = baseConfig({
       providers: {
         a: { ...baseConfig().providers.a! },
@@ -356,12 +356,12 @@ describe("combo management API", () => {
       const config = baseConfig({ combos: { ...baseConfig().combos, plain: { targets: [{ provider: "c", model: "m3" }] } } });
       saveConfig(config);
       armClaudeCodeBaseline(config);
-      const listed = async (query: string) => {
-        const { status, body } = await send(config, "GET", query);
+      const listed = async (method: string, query: string) => {
+        const { status, body } = await send(config, method, query);
         expect(status).toBe(200);
         return { body, free: (body.combos as { id: string; revision: string; targets: { provider: string }[] }[]).find(combo => combo.id === "free")! };
       };
-      const before = await listed("");
+      const before = await listed("GET", "");
       // Another process moved the combo to a provider that the proxy loads with its next start. The refused removal
       // takes over the row.
       writeRawConfig({
@@ -370,7 +370,7 @@ describe("combo management API", () => {
       });
       expect((await send(config, "DELETE", "?id=free&ifRevision=" + before.free.revision)).status).toBe(409);
 
-      const { body, free } = await listed("?authoritative=disk&fence=replace");
+      const { body, free } = await listed("POST", "/verify?fence=replace");
       expect(free.targets).toMatchObject([{ provider: "late" }]);
       // The row matches the file, but no request can use it here, so the read confirms no write of it.
       expect(body.notAdopted).toEqual(["free"]);
@@ -386,7 +386,7 @@ describe("combo management API", () => {
     });
   }
 
-  test("authoritative GET drops a combo that only the live config has, also when it was the last one", async () => {
+  test("a verified read drops a combo that only the live config has, also when it was the last one", async () => {
     const config = baseConfig();
     saveConfig(config);
     armClaudeCodeBaseline(config);

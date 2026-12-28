@@ -6,8 +6,9 @@ import type { ManagementContext } from "./context";
  * Orders combo writes against the reload that verifies an unresolved one.
  *
  * `GET /api/combos` reports the current fence, and the dashboard sends it with each combo write. The
- * verifying reload replaces it before it reads the file. A write that was sent earlier and arrives, or
- * gets as far as its commit, only after that reload is refused, so it cannot undo a newer choice.
+ * verifying reload, `POST /api/combos/verify?fence=replace`, replaces it before it reads the file. A write
+ * that was sent earlier and arrives, or gets as far as its commit, only after that reload is refused, so it
+ * cannot undo a newer choice.
  * A write without a fence, such as one from the CLI, is not checked. A restarted proxy has a new fence.
  */
 let fence: string = randomUUID();
