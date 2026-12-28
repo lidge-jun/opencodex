@@ -364,9 +364,12 @@ describe.skipIf(!LINUX)("process tree teardown", () => {
   test("a clean engine is reported with its exit status", async () => {
     const engine = await start(fakeEngine());
     const report = (await engine.stop())!;
+    const remains = engine.remains();
+    expect(remains).toEqual({ shutdownProblems: [], homeFiles: ["bin/bun", "ocx-home/config.json"] });
     expect(report).toMatchObject({ exit: { code: 0, signal: null }, exitedBeforeStop: false, orphanTracking: "subreaper", ignored: [], leftovers: [], killed: [], survivors: [], treeGone: true });
     expect(report.exitMs).toBeLessThanOrEqual(400);
     expect(await engine.stop()).toEqual(report);
+    expect(engine.remains()).toEqual(remains);
   }, 30_000);
 
   test("an engine that crashes while it shuts down fails and keeps its report", async () => {

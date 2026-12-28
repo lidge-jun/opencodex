@@ -1,5 +1,4 @@
 import { ALLOW_RULES } from "../compare/allowlist";
-import { localSimulator } from "../sim/server";
 import { readRunLedger } from "./ledger";
 import { M1_SCENARIOS, scenario as lookup } from "../sim/cases";
 import { createHash } from "node:crypto";
@@ -16,8 +15,8 @@ import { compareTraces, validateScenarioInvariants } from "./comparator";
 import { parseKnownDifferences, writeKnownDifferences } from "./known-registry";
 import { crossesMidnight } from "./wave2-dashboard";
 import {
+  concludeScenario,
   executeScenario,
-  checkRequests,
   checkStartup,
   inspectUpstream,
   resetUpstream,
@@ -39,11 +38,11 @@ import {
   type VerdictState,
 } from "./types";
 
-const { version: packageVersion } = JSON.parse(readFileSync(resolve(REPO_ROOT, "package.json"), "utf8")) as { version: string };
+export const { version: packageVersion } = JSON.parse(readFileSync(resolve(REPO_ROOT, "package.json"), "utf8")) as { version: string };
 const DEFAULT_UPSTREAM_SCRIPT = "native/ocx-e2e/upstream/server.ts";
 const UPSTREAM_DIR_REL = "native/ocx-e2e/upstream";
 /** The verifier, the code that runs the engines and the code that decides what is compared. */
-const HARNESS_DIRS_REL = ["native/ocx-e2e/sim", "native/ocx-e2e/compare", "native/ocx-e2e/drive", "native/ocx-e2e/schema", "native/ocx-e2e/verifier"];
+const HARNESS_DIRS_REL = ["native/ocx-e2e/sim", "native/ocx-e2e/compare", "native/ocx-e2e/drive", "native/ocx-e2e/schema", "native/ocx-e2e/mutate", "native/ocx-e2e/verifier"];
 /** What decides the result besides them. */
 const RULES_REL = "native/ocx-e2e/rules.json";
 // Hash the validated policy from which the comparator compiled its patterns. Reading the
@@ -446,7 +445,6 @@ async function runEngineSuite(
 
   for (let scenario = sessions.shift(); scenario; scenario = sessions.shift()) {
     // Startup probes belong to the new engine, never to the preceding trace.
-    const simulator = localSimulator(upstreamBaseUrl);
     await resetUpstream(upstreamBaseUrl, scenario);
     const fixture = lookup(scenario);
     const engine = await startRecorded(engineOptions.kind, () => startEngine({
@@ -479,13 +477,8 @@ async function runEngineSuite(
     } finally {
       await stopRecorded(engineOptions.kind, engine.stop, failure, log);
     }
-    // Include requests made during shutdown, even with an external diagnostic upstream.
-    const final = simulator ? await simulator.afterStop() : await inspectUpstream(upstreamBaseUrl);
-    checkRequests(final);
-    if (final.scenario !== scenario || final.receivedRequests !== trace.upstream.receivedRequests ||
-      final.dispatches.length !== trace.upstream.dispatches.length) throw new Error("Unexpected dispatch during shutdown");
     const assigned = { enginePort: engine.port, upstreamPort: Number(new URL(upstreamBaseUrl).port), adminToken: engine.adminToken, packageVersion };
-    const finished = { ...trace, upstream: final, assigned };
+    const finished = await concludeScenario(engine, trace, upstreamBaseUrl, assigned);
     if (finished.dashboard && crossesMidnight(finished.dashboard)) {
       assertRepeatable(finished);
       console.log(scenario + " of the " + engineOptions.kind + " engine ran across midnight UTC, so it is repeated with a new engine.");
