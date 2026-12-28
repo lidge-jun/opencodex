@@ -164,7 +164,7 @@ function configDir() {
 }
 
 // Direct Bun entry only: never recurse through another Node launcher or ordinary CLI startup.
-function readNodeUpdateHome(launcherPath) {
+function readNodeUpdateHome(launcherPath, requireLegacy = false) {
   if (!supportsUpdateHomeProbe(launcherPath)) return { kind: "unknown" };
   const bun = resolveBun({ allowInstall: false, launcherPath, allowMissing: true });
   if (!bun) return { kind: "unknown" };
@@ -172,7 +172,7 @@ function readNodeUpdateHome(launcherPath) {
     codexHome: process.env.CODEX_HOME ?? "", opencodexHome: configDir(),
   });
   const entry = join(dirname(launcherPath), "..", "src", "update", "service-home-probe-entry.ts");
-  return probeUpdateServiceHome(probeSpawnSync, bun.path, [entry], { env });
+  return probeUpdateServiceHome(probeSpawnSync, bun.path, [entry], { env, requireLegacy });
 }
 
 function shouldRepairCodexShim() {
@@ -963,6 +963,19 @@ async function runPackageManagerSelfUpdate(manager, child) {
         ?? "opencodex: update stopped because runtime ownership changed before stop authorization; rerun from the beginning.");
       process.exit(1);
     }
+    // pnpm can activate an older launcher before we can inspect its files. Prove
+    // that v1 can compare this registration before either installer stops anything.
+    const needsLegacyCheck = !homePolicy.packageOnly && homePolicy.initial.kind !== "absent" && mayLowerVersion(String(current), latest);
+    const canRecoverDowngrade = () => {
+      if (!needsLegacyCheck) return true;
+      const home = readNodeUpdateHome(launcher, true);
+      return home.kind !== "unknown" && homePolicy.check(home);
+    };
+    if (!canRecoverDowngrade()) {
+      releaseUpdateLease();
+      console.error("opencodex: cannot verify service recovery with an older launcher. Check service status and use absolute home paths, including sqlite_home, before downgrading.");
+      process.exit(1);
+    }
     runtimePlan = lockedPlan;
     const stoppedOwnershipIdentity = ownershipIdentity(lockedOwnership);
 
@@ -1238,7 +1251,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
     const replacementLiveness = currentPackageRuntimeLiveness();
     if (!homePolicy.authorizeMutation("package") || replacementOwnership.subjectToken !== initialOwnership.subjectToken
       || !replacementPlan.mayReplacePackage
-      || replacementLiveness !== "dead") {
+      || replacementLiveness !== "dead" || !canRecoverDowngrade()) {
       recoverStoppedRuntimeAfterFailure("replacement was refused");
       releaseUpdateLease();
       if (trayBeforeUpdate.restoreOnFailure && homePolicy.authorizeMutation("own-tray")) runTrayLifecycle(launcher, "start", homePolicy.authorizeMutation);

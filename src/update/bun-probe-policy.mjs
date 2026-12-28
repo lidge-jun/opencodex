@@ -30,13 +30,18 @@ export function probeOptions(input = process.env, cwd = BUN_PROBE_CWD) {
   const env = { ...input };
   for (const key of Object.keys(env)) {
     const name = process.platform === "win32" ? key.toUpperCase() : key;
-    if (name !== "OPENCODEX_HOME" && name !== "CODEX_HOME" && name !== "CODEX_SQLITE_HOME") continue;
+    // Offline systemd discovery also reads XDG roots. A relative HOME can
+    // otherwise move both the default Codex home and the legacy state mirror.
+    const systemRoot = name === "HOME" || name === "USERPROFILE" || name === "XDG_CONFIG_HOME" || name === "XDG_DATA_HOME";
+    if (!systemRoot && name !== "OPENCODEX_HOME" && name !== "CODEX_HOME" && name !== "CODEX_SQLITE_HOME") continue;
     const path = env[key]?.trim();
     // Match getConfigDir in src/config/config-dir.ts before resolve hides an invalid value.
     if (name === "OPENCODEX_HOME" && (path === "undefined" || path === "./undefined")) {
       throw new Error('OPENCODEX_HOME resolved to "undefined"');
     }
-    if (path && !isAbsolute(path) && !/^~(?:[\\/]|$)/.test(path)) env[key] = resolve(path);
+    if (path && (process.platform === "win32" || !isAbsolute(path)) && (systemRoot || !/^~(?:[\\/]|$)/.test(path))) {
+      env[key] = resolve(path);
+    }
   }
   return { cwd, env };
 }

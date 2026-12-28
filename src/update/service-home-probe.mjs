@@ -38,12 +38,63 @@ export function probeUpdateLauncherHome(launcher, run, node, env, read) {
   return probeUpdateServiceHome(run, node, [launcher], { requireLauncher: true, env });
 }
 
+// The running package may already have been replaced. Use the target's own
+// resolvers from its src/update directory, without requiring it to ship a new
+// helper or duplicating TOML, WSL home selection or physical alias semantics.
+// This fixed program consumes no source text from argv, config or the caller.
+const LEGACY_HOME_CHECK = `
+  import { isAbsolute, parse } from "node:path";
+  import { readFileSync } from "node:fs";
+  import { inspectUpdateServiceHome } from "./service-home-authority.ts";
+  import { resolveCodexSqliteHome } from "../codex/paths.ts";
+  import { currentServiceHomes, inspectServiceStateEvidence, resolveServiceState } from "../service/state.ts";
+  import { inspectRecordedServiceOwnership } from "../integrations/native/ownership-preflight.ts";
+  import { inspectServiceManagerInstallation } from "../service-manager-probe.ts";
+
+  function independent() {
+    const evidence = inspectServiceStateEvidence();
+    const selected = resolveServiceState(evidence);
+    if (selected.kind !== "state") return false;
+    const absolute = value => isAbsolute(value) && (process.platform !== "win32" || parse(value).root.length > 1);
+    for (const item of evidence) {
+      if (item.kind === "valid" && (!absolute(item.state.codexHome) || !absolute(item.state.opencodexHome))) return false;
+    }
+    const homes = currentServiceHomes();
+    const recorded = inspectRecordedServiceOwnership({ currentHomes: homes });
+    // A different recorded home decides ownership before manager or SQLite reads.
+    if (recorded) return recorded.ownership === "foreign";
+    const manager = inspectServiceManagerInstallation({ configDir: homes.opencodexHome, statePaths: evidence.map(e => e.path) });
+    if (manager.kind === "present") {
+      for (const claim of manager.claims) {
+        if (Object.values(claim.homes).some(path => path !== null && !absolute(path))) return false;
+      }
+    } else if (manager.kind !== "absent") return false;
+    if (selected.state.codexSqliteHome !== undefined) {
+      if (!absolute(selected.state.codexSqliteHome)) return false;
+      // Windows also considers a drive-less rooted path absolute. The resolver
+      // would resolve it against the probe drive without asking for cwd.
+      const readConfig = path => {
+        const text = readFileSync(path, "utf8");
+        const raw = Bun.TOML.parse(text).sqlite_home?.trim();
+        if (raw && isAbsolute(raw) && !absolute(raw)) throw new Error("missing drive");
+        return text;
+      };
+      resolveCodexSqliteHome({
+        codexHome: homes.codexHome, readConfig: process.platform === "win32" ? readConfig : undefined,
+        cwd() { throw new Error("relative sqlite_home"); },
+      });
+    }
+    return true;
+  }
+  if (independent()) console.log(JSON.stringify({ schemaVersion: 1, ...inspectUpdateServiceHome() }));
+`;
+
 /** A narrow local subprocess protocol. It never falls back to ordinary status.
  * @param {(bin: string, args: string[], options: object) => { status: number | null, stdout?: unknown, error?: unknown, signal?: unknown }} run
  * @param {string} bin @param {string[]} prefix
- * @param {{ requireLauncher?: boolean, env?: Record<string, string | undefined> }} [options]
+ * @param {{ requireLauncher?: boolean, requireLegacy?: boolean, env?: Record<string, string | undefined> }} [options]
  * @returns {import('./service-home-policy.mjs').UpdateServiceHomeAuthority} */
-export function probeUpdateServiceHome(run, bin, prefix, { requireLauncher = false, env } = {}) {
+export function probeUpdateServiceHome(run, bin, prefix, { requireLauncher = false, requireLegacy = false, env } = {}) {
   try {
     const entry = prefix.at(-1);
     if (!entry || !isAbsolute(entry)) return { kind: "unknown" };
@@ -51,6 +102,7 @@ export function probeUpdateServiceHome(run, bin, prefix, { requireLauncher = fal
     const args = requireLauncher ? prefix : [...bunProbeFlags(cwd), ...prefix];
     const options = requireLauncher ? { env } : probeOptions(env, cwd);
     if (!requireLauncher) options.env.OCX_UPDATE_PROBE_CWD = process.cwd();
+    const deadline = performance.now() + 8_000;
     const result = run(bin, [...args, ...UPDATE_HOME_PROBE_ARGS], {
       encoding: "utf8", timeout: 8_000, maxBuffer: 4096, windowsHide: true,
       stdio: ["ignore", "pipe", "ignore"], ...options,
@@ -58,13 +110,21 @@ export function probeUpdateServiceHome(run, bin, prefix, { requireLauncher = fal
     if (result.status !== 0 || result.error || result.signal || typeof result.stdout !== "string"
       || Buffer.byteLength(result.stdout, "utf8") > 4096) return { kind: "unknown" };
     const response = JSON.parse(result.stdout);
-    if (!requireLauncher) {
-      // Older v1 entries ignore the original cwd. Only absence is independent
-      // of a possibly relative sqlite_home in the Codex config.
-      if (response.cwdAware === true) delete response.cwdAware;
-      else if (response.kind !== "absent") return { kind: "unknown" };
-    }
-    return parseUpdateHomeProbe(response, { requireLauncher });
+    const aware = !requireLauncher && response.cwdAware === true;
+    if (aware) delete response.cwdAware;
+    const authority = parseUpdateHomeProbe(response, { requireLauncher });
+    if (requireLauncher || (aware && !requireLegacy) || (authority.kind !== "same" && authority.kind !== "foreign")) return authority;
+    const timeout = Math.floor(deadline - performance.now());
+    if (timeout <= 0) return { kind: "unknown" };
+    const check = run(bin, [...bunProbeFlags(cwd), "--no-install", "-e", LEGACY_HOME_CHECK], {
+      encoding: "utf8", timeout, maxBuffer: 4096, windowsHide: true,
+      stdio: ["ignore", "pipe", "ignore"], ...options,
+    });
+    if (check.status !== 0 || check.error || check.signal || typeof check.stdout !== "string"
+      || Buffer.byteLength(check.stdout, "utf8") > 4096) return { kind: "unknown" };
+    // The compatibility check cannot confer authority or change the original verdict.
+    const confirmed = parseUpdateHomeProbe(JSON.parse(check.stdout));
+    return confirmed.kind === authority.kind && confirmed.subject === authority.subject ? authority : { kind: "unknown" };
   } catch { return { kind: "unknown" }; }
 }
 

@@ -130,7 +130,7 @@ test.each(["stage", "active"])("the %s service probe isolates the entry director
   const config = `preload = [${JSON.stringify(join(project, "marker.js"))}]\n`;
   writeFileSync(box.path(phase, "bunfig.toml"), config);
   writeFileSync(box.path(".bunfig.toml"), config);
-  // A v1 target cannot acknowledge the original cwd. Only absence is independent of SQLite.
+  // A partial v1 target without its resolvers can establish absence, but cannot prove a registered home.
   writeFileSync(entry, 'console.log(JSON.stringify({schemaVersion:1,kind:"absent"}))');
   expect(run(node, ["--input-type=module", "-e", code])).toBe("absent");
   expect(existsSync(marker)).toBe(false);

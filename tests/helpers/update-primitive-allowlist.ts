@@ -76,7 +76,7 @@ const basePrimitiveAllowlist: readonly (readonly [string, string])[] = [
   ["src/update/transactional-install.mjs:bootRestoreProbe:rename = deps.rename", "injected boot-recovery rename forwarded only to guardedRenameSync"],
   ["src/update/transactional-install.mjs:npmUpdateTransaction:rename = deps.rename", "injected package rename forwarded only to guardedRenameSync"],
   [
-    "bin/ocx.mjs:readNodeUpdateHome:probeUpdateServiceHome(probeSpawnSync, bun.path, [entry], { env })",
+    "bin/ocx.mjs:readNodeUpdateHome:probeUpdateServiceHome(probeSpawnSync, bun.path, [entry], { env, requireLegacy })",
     "bounded probe or ordinary launcher; no update control"
   ],
   [

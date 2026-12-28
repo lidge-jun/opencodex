@@ -104,6 +104,7 @@
 2	%s dispatch retains normal handler exit codes
 5	%s does not admit
 2	%s does not renew the retained blocking window's age
+2	%s downgrade to v2.100.38 verifies the registered home and refreshes the service
 2	%s driver retains verified install when its post-install identity probe throws
 2	%s drops the cached report on a plain dashboard read once the sign-in cache expires
 5	%s during pacing rebuilds the serving binding correctly
@@ -7709,6 +7710,7 @@
 1	legacy cleanup is not attempted before start or after stop
 1	legacy cleanup keeps config-directory resolution failure best-effort
 1	legacy cleanup resolves the default config home when no override is given
+1	legacy compatibility shares the home probe budget and cannot replace its foreign subject
 1	legacy connection refreshes all profiles, and an individual off survives selection refresh and reload
 1	legacy dashboard toggles durably decide Home intent without changing Child defaults
 1	legacy explicit recovery recognizes exactly marked blocks, preserving neighboring tables
@@ -7729,6 +7731,7 @@
 1	legacy snapshot events reconstruct removals and use null cursor without empty-poll flooding
 1	legacy source owns the JSON inspection size bound
 1	legacy trust is recognised but its shared nickname is never used for deletion
+1	legacy v1 service authority follows effective SQLite inputs and rejects cwd-dependent records
 1	legitimate multi-call batches preserve questions and every excess call's paired result
 1	lifecycle acquisition opts in for its parent and still hardens its database
 1	lifecycle hook uses current runtime port and skips missing runtime, stale generation and hub
@@ -11468,6 +11471,8 @@
 1	uses precise remaining capacity and frozen credits, and keeps zero distinct from unknown
 1	uses the last top-level model, ignoring nested values and string decoys
 1	v1 WebSocket continuation works without a caller principal
+1	v1 downgrade through pnpm refuses relative SQLite paths before stopping or activating
+1	v1 downgrade through pnpm restores the original service if SQLite becomes relative during stop
 1	v1 mode is unchanged: a scope is ignored and unscoped loopback replay still works
 1	valid API-key-only native login has no ChatGPT collision identity
 3	valid but mismatched target/action fails %#

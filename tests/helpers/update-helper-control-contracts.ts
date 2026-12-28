@@ -81,6 +81,7 @@ const baseHelperControlContracts: readonly Contract[] = [
   ["src/update/registry-integrity.mjs","checkRegistryPackageIntegrity","run([\"view\",",1,"read-only bounded process/registration/registry probe"],
   ["src/update/plain-downgrade-guard.mjs","probeHomeDowngrade","run(bun, [...bunProbeFlags(), entry, HOME_DOWNGRADE_PROBE_ARG, current, target ?? \"\"],",1,"read-only bounded Home downgrade guard probe"],
   ["src/update/service-home-probe.mjs","probeUpdateServiceHome","run(bin, [...args, ...UPDATE_HOME_PROBE_ARGS],",1,"read-only bounded process/registration/registry probe"],
+  ["src/update/service-home-probe.mjs","probeUpdateServiceHome",'run(bin, [...bunProbeFlags(cwd), "--no-install", "-e", LEGACY_HOME_CHECK],',1,"bounded target service path compatibility check"],
   ["src/update/service-home-probe.mjs","probeUpdatePackageOnlyLauncher","run(node, [launcher, \"__update-package-only-probe\"],",1,"read-only bounded process/registration/registry probe"],
   ["src/update/supervised-recovery.mjs","defaultRun","guardedSpawnSync(authorizeMutation, \"service\", file, args,",1,"one synchronous manager dispatch; restart callers have fresh service guards, other args are probes"],
   ["src/update/timed-mutation-child.ts","runMutationChild","guardedSpawn(authorizeMutation, kind, file, args, childOptions)",1,"guarded: the caller's mutation kind is authorized immediately before the dashboard worker's child starts; the child is never signalled"],
