@@ -77,7 +77,8 @@ export class RuntimeCapabilityCache {
 
   readVerified(identity: RuntimeIdentity, status: number, text: string): RuntimeCapabilities | null {
     const { pid, bootId, buildSha, hostname, port, version, engine, role } = identity;
-    const key = JSON.stringify([pid, bootId, buildSha, hostname, port, version, engine, role]);
+    // An omitted buildSha cannot match a verified source build with an explicit null SHA.
+    const key = JSON.stringify({ pid, bootId, buildSha, hostname, port, version, engine, role });
     const previous = this.entry;
     this.clear();
     if (status !== 200) return negotiateRuntimeCapabilities(status, null);

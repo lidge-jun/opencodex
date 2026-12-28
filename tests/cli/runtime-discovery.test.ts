@@ -2,7 +2,7 @@ import { selectTarget } from "../../src/cli/access-data-client";
 import { resolveBaseUrl } from "../../src/cli/account-api";
 import { writePid } from "../../src/config/process-state";
 import * as direct from "../../src/server/direct-local-http";
-import { confirmRestartAfterUpdateForTests, finishGuiUpdateRestart, updateJobPath, type UpdateJobState } from "../../src/update/job";
+import { confirmRestartAfterUpdateForTests, finishGuiUpdateRestart, readUpdateJob, runGuiUpdateWorker, updateJobPath, type UpdateJobState } from "../../src/update/job";
 import { requestBoundSystemRestart } from "../../src/cli/system-restart-client";
 import { SYSTEM_RESTART_CAPABILITY_VERSION } from "../../src/lib/system-restart-contract";
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
@@ -45,7 +45,7 @@ async function listener(opts: {
       if (path === "/healthz") {
         const fenced = opts.fenced && !!nonce;
         return Response.json({ status: fenced ? "restart_required" : "ok",
-          ...(fenced ? { installedVersion: future.version, error: { code: "package_tree_changed" } } : {}), service: "opencodex", pid, port, version: future.version, uptime: 10,
+          ...(fenced ? { installedVersion: future.version, error: { code: "package_tree_changed" } } : {}), service: "opencodex", pid, port, version: opts.legacy ? "2.100.0" : future.version, uptime: 10,
           ...(opts.legacy ? {} : { engine: future.engine, buildSha: null, stateSchema: 1, bootId: "one", restartCapability: SYSTEM_RESTART_CAPABILITY_VERSION }) }, { headers, status: fenced ? 503 : 200 });
       }
       if (path === "/api/system/restart") return new Response(null, { status: 202 });
@@ -68,6 +68,7 @@ async function listener(opts: {
 test("N-1 gets only health and its existing nonce challenge, no new management calls", async () => {
   const server = await listener({ legacy: true });
   try {
+    expect(server.live.version).toBe("2.100.0");
     expect(await discoverRuntimeCapabilities(server.live)).toBeNull();
     expect(server.paths).toEqual(["/healthz", "/healthz"]);
   } finally { await server.stop(); }
@@ -238,3 +239,53 @@ for (const outage of ["single reset", "record replaced", "three resets"] as cons
     } finally { transport.mockRestore(); await server.stop(); }
   });
 }
+
+for (const installedService of [true, false]) {
+  test(`GUI update preserves the installation outcome on capability refusal ${installedService ? "before" : "after"} explicit restart`, async () => {
+    const server = await listener({ required: ["unsupported-feature/2"] });
+    const id = "refused-replacement";
+    const events: string[] = [];
+    try {
+      writeFileSync(home.path("config.json"), JSON.stringify({ port: server.live.port, hostname: "127.0.0.1", providers: {} }));
+      await runGuiUpdateWorker(id, "latest", true, {
+        platform: "linux",
+        launcherSupportsUpdateHomeFn: () => true,
+        serviceHomeAuthorityFn: () => ({ kind: "absent" }),
+        resolveOwnershipFn: () => ({ kind: "none", revision: 0 }),
+        checkForUpdateFn: () => ({
+          currentVersion: "2.100.0", latestVersion: future.version, channel: "latest", installer: "npm",
+          updateAvailable: true, canUpdate: true, command: "npm update", releaseNotesUrl: "",
+        }),
+        integrityFn: () => ({ ok: true, integrity: "sha512-testfixturevalue000000000" }),
+        cachePreflightFn: () => ({ ok: true, reason: "" }),
+        runCommandFn: () => { events.push("install"); return { status: 0, signal: null }; },
+        restartIo: {
+          serviceInstalledFn: () => installedService,
+          scanListenPidsFn: () => ({ ok: false, error: "unavailable" }),
+          restartAfterUpdateFn: async () => { events.push("restart"); },
+          healthTimeoutMs: 1,
+        },
+      });
+      expect(events).toEqual(installedService ? ["install"] : ["install", "restart"]);
+      expect(server.paths.at(-1)).toBe("/api/system/capabilities");
+      const saved = readUpdateJob(id);
+      expect(saved).toMatchObject({ status: "failed", restarted: false, latestVersion: future.version });
+      expect(saved?.error).toMatch(/installed.*restart.*verif/i);
+      expect(saved?.error).toContain("ocx status");
+      expect(saved?.log.at(-1)).toBe(saved?.error);
+      expect(JSON.stringify(saved)).not.toContain("unsupported-feature");
+    } finally { await server.stop(); }
+  });
+}
+
+test("pre-Phase-13 ocx-host health without a signed capability response cannot authorize Desktop attachment", async () => {
+  const lines: string[] = [];
+  const code = await runResolve({ json: true }, {
+    findLive: async () => ({
+      source: "config", pid: 123, port: 10100, engine: "rust-m1", buildSha: "a".repeat(40), version: "0.0.0",
+    }),
+    stdout: { log: v => lines.push(v) }, stderr: { error: () => {} },
+  });
+  expect(code).toBe(1);
+  expect(JSON.parse(lines[0]!)).toMatchObject({ ok: false, reason: "discovery_failed" });
+});

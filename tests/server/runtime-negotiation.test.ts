@@ -30,3 +30,15 @@ test("cache drops previous values on a pid, boot, build, version, endpoint or en
     expect(() => cache.readVerified(identity, 200, JSON.stringify({ ...future, required: ["future/2"] }))).toThrow(/future/);
   }
 });
+
+for (const warm of [false, true]) {
+  test(`a ${warm ? "warm" : "cold"} cache distinguishes an omitted build SHA from explicit null`, () => {
+    const identity = { pid: 11, port: 1212, bootId: "a", engine: future.engine, version: future.version };
+    const text = JSON.stringify(future);
+    for (const missing of [identity, { ...identity, buildSha: undefined }]) {
+      const cache = new RuntimeCapabilityCache();
+      if (warm) expect(cache.readVerified({ ...identity, buildSha: null }, 200, text)?.buildSha).toBeNull();
+      expect(() => cache.readVerified(missing, 200, text)).toThrow(/verify/);
+    }
+  });
+}

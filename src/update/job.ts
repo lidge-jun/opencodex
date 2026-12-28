@@ -1646,6 +1646,7 @@ export async function runGuiUpdateWorker(
     hostname: (runtimeTrusted ? rt.hostname : undefined) ?? preUpdateConfig.hostname ?? "127.0.0.1",
     ...(runtimeTrusted && livePid ? { oldPid: livePid } : {}),
   };
+  let confirmingRestart = false;
   let trayWasInstalled = false;
   let trayWasRunning = false;
   let activeLauncher = packageLauncherPath();
@@ -1803,6 +1804,7 @@ export async function runGuiUpdateWorker(
     if (restart) {
       const outcome = await runUpdateRestartWithOwnershipLease(io.resolveOwnershipFn, async lease => {
         job = updateJob(job!, { status: "restarting" }, "Update installed. Restarting proxy...");
+        confirmingRestart = true;
         return finishGuiUpdateRestart(job!, captured, check.installer, {
           ...io.restartIo,
           serviceHomeAuthorityFn: io.restartIo?.serviceHomeAuthorityFn ?? io.serviceHomeAuthorityFn, serviceHomeBaseline: homePolicy.initial,
@@ -1811,6 +1813,7 @@ export async function runGuiUpdateWorker(
           packageLauncherPathFn: () => activeLauncher,
         });
       });
+      confirmingRestart = false;
       if (outcome.kind === "veto") { if (!homePolicy.authorizeMutation("publish")) { refuseWorkerHome(); return; } writeJob(prepareUpdateJob(job, { status: "succeeded", restarted: false }, outcome.notice), homePolicy.authorizeMutation, "publish"); return; }
       if (!outcome.value) return;
       if (!homePolicy.authorizeMutation("publish")) { refuseWorkerHome(); return; }
@@ -1822,6 +1825,13 @@ export async function runGuiUpdateWorker(
   } catch (err) {
     if (check.installer === "pnpm") activeLauncherVerified = false;
     if (trayWasRunning && activeLauncherVerified && workerAuthorizeMutation("own-tray")) trayRun(["tray", "start"], 15_000);
+    if (confirmingRestart) {
+      // A capability refusal proves neither absence nor a successful restart. Never start again here.
+      const message = "Update installed, but the proxy restart could not be verified. "
+        + "Run 'ocx status' and 'ocx service status' to check the serving runtime and its owner before restarting manually.";
+      updateJob(job, { status: "failed", restarted: false, error: message }, message);
+      return;
+    }
     updateJob(job, {
       status: "failed",
       error: withheldSummary(err),

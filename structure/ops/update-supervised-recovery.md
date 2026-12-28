@@ -305,6 +305,12 @@ The preparation callback tests the current `serviceAllowed` after preparation's 
 gate: a matching registration disappearing still allows foreground PID/port cleanup, while
 skipping the global wrapper stop selected before that read.
 
+After installation, a capability refusal during restart verification leaves the dashboard job
+`failed` with `restarted: false`. The worker directs the operator to inspect the serving runtime
+and its owner. A refusal cannot authorize a second start. A transient capability transport miss
+uses the existing health window. The CLI replacement observer in `src/cli/update-restart.ts`
+retries a missed read only for the same attested child within its original deadline.
+
 For a matching managed home, the dashboard restart worker in `src/update/job.ts` follows the same order through
 `src/update/job-supervised-restart.ts`, which sits beside it because `job.ts` is at the repository
 size cap, and `src/update/job-update-tray.ts` owns the production own-foreground tray handoff for

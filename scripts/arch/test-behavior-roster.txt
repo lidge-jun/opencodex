@@ -1700,6 +1700,7 @@
 2	`G3 duplicate shared first malformed=${malformedFirst}`
 2	`G6 incomplete shared enumeration retains family refusal duplicate=${duplicate}`
 3	`GET reports stale settings as broken with ${cause}`
+2	`GUI update preserves the installation outcome on capability refusal ${installedService ? "before" : "after"} explicit restart`
 2	`Go preserves exact configured efforts (${template ? "template" : "fallback"})`
 6	`Google reset refusal honors %s veto (retryable=${retryable})`
 6	`HTTP ${prefix || "bare JSON"} nested hard stop %s never replays`
@@ -1805,6 +1806,7 @@
 2	`a ${spelling} CIDR block covering the destination is honored like Bun honors it`
 2	`a ${spelling} entry with a zero-padded port is compared numerically, like Bun`
 2	`a ${status} record that carries a code is rejected as malformed with its bytes preserved`
+2	`a ${warm ? "warm" : "cold"} cache distinguishes an omitted build SHA from explicit null`
 2	`a Combo child refuses a configured key removed while its send waited for pacing${wire === "chat" ? " on the native Chat path" : ""}`
 2	`a FIFO ${filename} fails promptly before any credential read`
 2	`a Windows ${name} command that cannot be contained is refused before any candidate is probed`
@@ -8994,6 +8996,7 @@
 1	post-update probe resolves Bun and its compatibility floor from the actual new package
 1	post-version custom models never expand legacy ownership
 1	powershell environment drops module paths case-insensitively
+1	pre-Phase-13 ocx-host health without a signed capability response cannot authorize Desktop attachment
 1	pre-abort and header/body cancellation suppress late output and release signal listeners
 1	pre-aborted byte reader adds no listeners
 1	pre-auth saturation leaves authenticated RPC and owner control available
@@ -14292,6 +14295,8 @@
 # CLI through actual display-name handler
 2	`saved state and truthful outcome: ${refresh.status}`
 # CLI update restart transaction
+4	`replacement capabilities after health attestation handle ${mode} without relaunching`
+1	a different observed port is a terminal replacement mismatch before capability discovery
 1	a legacy absent hostname hands the verified default bind to the replacement
 1	a malformed or unsupported bind handoff refuses before stopping
 2	a present blank runtime hostname %j refuses before stop
@@ -32197,6 +32202,7 @@
 1	allows GUI-session reads but refuses mutations from a credentialless bootstrap
 1	binds IPv4 loopback and default-denies shared/data-plane routes
 1	does not let a bootstrapped GUI session disconnect or recycle the machine
+1	health identifies the engine and keeps a boot ID only for the lifetime of one listener
 1	hub relay status advertises expected-target-v1
 1	machine api disconnect recycles through the injected schedule and skips it on failure
 1	refuses dashboard workspace reads and prompts before any Hub call
