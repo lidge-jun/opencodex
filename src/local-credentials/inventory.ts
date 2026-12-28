@@ -433,7 +433,7 @@ export function startLocalCredentialObservation(): { stop(): void; reconcile(): 
     // That takes a few ms, or over 200 ms on a loaded machine, so look twice.
     for (const check of startChecks) clearTimeout(check);
     startChecks = START_CHECKS_MS.map(ms => setTimeout(() => {
-      if ([...watched].some(([parent, entry]) => missedChange(parent, entry))) reconcile();
+      if (!retry && [...watched].some(([parent, entry]) => missedChange(parent, entry))) reconcile();
     }, ms));
     for (const check of startChecks) (check as { unref?: () => void }).unref?.();
   };

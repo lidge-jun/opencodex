@@ -3611,6 +3611,7 @@
 1	a lone discovered Argon tier keeps its level so thought text still streams
 1	a lone revoked account surfaces the login instruction
 1	a longer ordinary hold keeps the shorter spent-quota evidence, on restore and across peers
+1	a look after an install leaves a pending retry alone
 1	a look-alike prefix does not hide the real token behind it
 1	a looked-up tool in a trusted directory must itself resolve through trusted hops
 1	a loop startup failure clears its registered hook

@@ -186,3 +186,17 @@ droppedEventsTest("a burst of events while a peer holds the fence does not end t
   await later(START_CHECK_OVER_MS);
   expect(await sequence(f)).toBe(1);
 });
+
+droppedEventsTest("a look after an install leaves a pending retry alone", true, async f => {
+  const config = join(f.home, "config.json");
+  // The second look comes 1 s after the install, so this retry is pending then.
+  await later(740);
+  const peer = new Database(join(f.home, CREDENTIAL_FENCE_FILENAME));
+  try {
+    peer.exec("BEGIN EXCLUSIVE");
+    f.put(config, { model: "fixture" });
+    send(f.home, "config.json");
+  } finally { peer.close(); }
+  await later(START_CHECK_OVER_MS);
+  expect(await sequence(f)).toBe(1);
+});
