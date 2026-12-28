@@ -9,13 +9,13 @@ import { isValidWhamHistoryObservation, getAccountQuota, isCompleteCodexQuotaRec
 import type { StoredAccountQuota, WhamUsageResponse } from "../quota";
 import type { ManualResetRefreshLineage } from "../routing";
 import { clearAccountNeedsReauth, markAccountNeedsReauth } from "../account-runtime-state";
-import { CodexRejectionRefutedError, evidenceOf, failedWith, gatherRejection, markCodexBearerTerminal, noteCodexBearerAccepted, noteCodexBearerRejected, noteCodexRefreshFailure, noteCodexWarmupFailure, quarantineGeneration, rejectionStandsFor, TERMINAL_401_CODES, verdictStandsFor } from "../refresh-grant-state";
+import { CodexRejectionRefutedError, evidenceOf, failedWith, gatherRejection, hasCountedRound, markCodexBearerTerminal, noteCodexBearerAccepted, noteCodexBearerRejected, noteCodexRefreshFailure, noteCodexWarmupFailure, quarantineGeneration, rejectionStandsFor, TERMINAL_401_CODES, verdictStandsFor } from "../refresh-grant-state";
 import { captureConfigGeneration } from "../../lib/state-store-sweeper";
 import { codexWarmupFailureReason, warmCodexAccount } from "../warmup";
 import { readBoundedResponseBody } from "../../lib/bounded-body";
 import { ResourceAdmissionError } from "../../lib/admission";
 import { WHAM_REQUEST_TIMEOUT_MS } from "../quota-recovery-timing";
-import { claimQuotaRecovery, fencePropagatedQuotaRecovery, quotaRecoveryTerminalFor, releaseQuotaRecovery, settleQuotaRecovery, settleQuotaRecoveryTerminal } from "../quota-401-recovery";
+import { claimQuotaRecovery, fencePropagatedQuotaRecovery, quotaRecoveryTerminalFor, releaseQuotaRecovery, reopenQuotaRecovery, settleQuotaRecovery, settleQuotaRecoveryTerminal } from "../quota-401-recovery";
 import { seedLoginRowsForTests } from "./login-state";
 import { nonEmptyPlan } from "./runtime-config";
 import { CODEX_TERMINAL_AUTH_CODES } from "../quota-refresh-outcome";
@@ -211,7 +211,7 @@ export async function recoverPoolQuotaFrom401(ctx: {
     return { quota: existing ?? null, needsReauth: true, reauthReason: "quota_unauthorized", credentialGeneration: rejectedGeneration };
   }
 
-  const claim = claimQuotaRecovery(accountId, rejectedGeneration);
+  const claim = claimQuotaRecovery(accountId, rejectedGeneration, undefined, hasCountedRound(accountId));
   if (!claim.granted) {
     // This probe refreshes no more for now. The 401 still says that the token does not work here.
     noteCodexBearerRejected(accountId, rejectedGeneration, evidence);
@@ -246,7 +246,7 @@ export async function recoverPoolQuotaFrom401(ctx: {
           // each committed alias generation so a later 401 on it cannot claim a second refresh
           // of the same underlying grant.
           for (const alias of outcome.propagatedAliases ?? []) {
-            fencePropagatedQuotaRecovery(alias.id, alias.generation);
+            fencePropagatedQuotaRecovery(alias.id, alias.generation, outcome.rotated);
           }
         } else if (outcome.error instanceof TokenRefreshError && isTerminalRefreshError(outcome.error)) {
           // A revoked or expired grant does not become valid on the next poll. Releasing it
@@ -277,7 +277,8 @@ export async function recoverPoolQuotaFrom401(ctx: {
 
   // No refresh, no spent attempt. A used-up token is not noted here either: its verdict is in the store,
   // where any process can lift it.
-  if (!refreshStarted) releaseQuotaRecovery(accountId, claim.claimId, QUOTA_RECOVERY_BACKOFF_MS);
+  // The store has answered a repeated 401, so the next one need not wait.
+  if (!refreshStarted) releaseQuotaRecovery(accountId, claim.claimId, recovery.kind === "rejected" ? 0 : QUOTA_RECOVERY_BACKOFF_MS);
   if (recovery.kind === "busy") return { quota: existing ?? null, needsReauth: false, credentialGeneration: rejectedGeneration };
   // A byte-identical access token means replaying earns the same 401. The first time that is
   // transient; once the token's budget is spent the account needs a new login.
@@ -513,6 +514,7 @@ export async function fetchFreshPoolAccountQuota(
         });
         return withQuotaProbeEvidence(recovered, quotaProbeEvidence);
       }
+      reopenQuotaRecovery(accountId, generation);
       const committed = await commitPoolQuotaResponse(resp, {
         accountId, existing, configuredPlan, generation, writerGeneration, poolWriter,
         mayPublish: quotaProbeEvidence.mayPublish,

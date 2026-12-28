@@ -1127,7 +1127,7 @@ async function handleResponsesCompactInTurn(
           fixedAccount: poolAuthCtx.fixedAccount,
           modelId: selectedModelId,
           writerGeneration: poolAuthCtx.writerGeneration,
-          credentialGeneration: poolReplay.quarantineGeneration ?? poolAuthCtx.generation, refusal: poolReplay.quarantineEvidence,
+          credentialGeneration: poolReplay.quarantineGeneration ?? poolAuthCtx.generation, ...poolReplay.quarantineEvidence,
         });
       }
       if (!canReplay) {

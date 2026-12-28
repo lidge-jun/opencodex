@@ -28,7 +28,7 @@ import { codexAccountLogLabel, fallbackCodexAccountLogLabel } from "./account-la
 import type { PoolQuotaWriter } from "./quota-types";
 import { CODEX_REFRESH_FLIGHT_CEILING_MS, CODEX_REFRESH_LOCK_STALE_MS } from "./quota-recovery-timing";
 import {
-  accountEvidence, applyUnsavedChanges, bearerFingerprintFor, carriedRefusals, CodexRejectionRefutedError, connectAccountStore, currentBearerRound, deferEarlyRefresh, earlyRefreshDeferred, evidenceOf, evidenceStands, exhaustedBearer, failValidation, failedGrant, failedGrantForgotten, gatherGrantEvidence, holdMismatchedGrant, liftGrantFence, liveBearerUntil,
+  accountEvidence, applyUnsavedChanges, bearerFingerprintFor, carriedRefusals, CodexRejectionRefutedError, connectAccountStore, currentBearerRound, deferEarlyRefresh, earlyRefreshDeferred, evidenceOf, evidenceStands, exhaustedBearer, failValidation, failedGrant, failedGrantForgotten, gatherGrantEvidence, holdMismatchedGrant, keepUnsaved, liftGrantFence, liveBearerUntil,
   recordGrantFingerprint, recoverSameBearer, refreshGrantFingerprintForToken, rememberFailedGrant, rememberServedBearer, stampFailedGrant,
   systemErrorCode, SAME_BEARER_CODE, terminalVerdict, unsavedChangesStored, usedUpBearerRecovered, verdictStandsFor, withEvidence, type AccountEvidence, type RefreshGrantFailure, type ValidationFailure, type RefreshGrantFailureCode, type RejectedBearer, type SameBearerRecovery,
 } from "./refresh-grant-state";
@@ -636,12 +636,10 @@ function adoptRefreshedCredentialForJoiners(
 }
 
 /** Save the new grant of a refresh whose token names another workspace; see {@link holdMismatchedGrant}. */
-function commitWorkspaceMismatchGrant(id: string, generation: number, refreshToken: string): { id: string; generation: number }[] {
-  return withCredentialMutationLockSync(() => {
+function commitWorkspaceMismatchGrant(hold: (store: CodexAccountStore) => boolean): void {
+  withCredentialMutationLockSync(() => {
     const store = loadCodexAccountRecordStore(true);
-    const held = holdMismatchedGrant(store, id, generation, refreshToken);
-    if (held.length > 0) persistCredentialMutation(store, 0);
-    return held;
+    if (hold(store)) persistCredentialMutation(store, 0);
   });
 }
 
@@ -1794,7 +1792,15 @@ async function resolveCodexToken(
     }
     const refreshToken = typeof data.refresh_token === "string" && data.refresh_token ? data.refresh_token : lockedCred.refreshToken;
     if (!bearerFitsWorkspace(data.access_token, lockedCred.chatgptAccountId)) {
-      const held = await commitForFlight(() => commitWorkspaceMismatchGrant(id, startGeneration, refreshToken));
+      let held: { id: string; generation: number }[] = [];
+      const hold = (store: CodexAccountStore) => (held = holdMismatchedGrant(store, id, startGeneration, refreshToken)).length > 0;
+      await commitForFlight(() => commitWorkspaceMismatchGrant(hold)).catch((error: unknown) => {
+        // The old grant is spent and the new token is not usable. This process has to know both all the same.
+        console.error(`[codex-auth] the grant of a token for another workspace could not be saved (${systemErrorCode(error)}); this process holds it`);
+        keepUnsaved(`mismatched ${id} ${startGeneration}`, hold);
+        loadCodexAccountRecordStore();
+        advanceCodexCredentialMutationEpoch("pool");
+      });
       const own = held.find(account => account.id === id);
       if (!own) throw new CodexCredentialGenerationConflictError();
       // Imported late: that module reads this one.

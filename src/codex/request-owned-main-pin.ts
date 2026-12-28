@@ -10,7 +10,7 @@ import { hasSpendableCodexCredits } from "./quota-types";
 import { isMainAccountHardLocked } from "./main-account-hard-lock";
 import { authorizationCredential } from "../lib/authorization-scheme";
 import { explicitChatGptAccountId, extractEmail } from "../oauth/chatgpt";
-import { matchesMainQuotaCredential } from "./main-account-cache";
+import { isMainQuotaBearer, matchesMainQuotaCredential } from "./main-account-cache";
 import { isDirectCallerEntitledToUltraFast } from "./model-entitlements";
 import { extractChatgptPlanType } from "./plan";
 import type { CodexCollisionIdentity } from "./collision-identity";
@@ -89,7 +89,8 @@ export function callerMatchesObservedMain(headers: Headers): boolean {
   if (!bearer) return false;
   const effectiveAccountId = headers.get("chatgpt-account-id")
     ?? explicitChatGptAccountId(bearer);
-  return matchesMainQuotaCredential(bearer, effectiveAccountId);
+  // A token without a workspace claim is still the main account's if it is the observed one, and its holds apply.
+  return effectiveAccountId === undefined ? isMainQuotaBearer(bearer) : matchesMainQuotaCredential(bearer, effectiveAccountId);
 }
 
 /**

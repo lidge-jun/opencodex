@@ -109,7 +109,7 @@ export type CodexUpstreamOutcomeMeta = {
   failureWindowCredentialGeneration?: number;
   /** What was known when the account's 401 arrived. A success since then refutes it. */
   rejection?: import("../refresh-grant-state").AccountEvidence;
-  /** The same for a login that is known to be over, such as a refused grant. Only a completed validation refutes that. */
+  /** The same for a 401 that names a reason. Only a completed validation refutes that. */
   refusal?: import("../refresh-grant-state").AccountEvidence;
 };
 

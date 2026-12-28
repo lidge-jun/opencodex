@@ -55,46 +55,68 @@ function accountStore(): AccountStorePort {
  * gets, so it does nothing where a newer login or validation came first. Returns whether it changed any.
  */
 type RecordChange = (store: RecordStore) => boolean;
-interface UnsavedChange { home: string; change: RecordChange }
+interface UnsavedChange {
+  home: string;
+  change: RecordChange;
+  /** Runs once the change is saved, or has nothing to change any more. */
+  settled?: () => void;
+}
 /**
  * In the order they were found out. The config lock can be busy and the store unwritable, but this process
  * acts on what it knows: all readers see the store as if these were saved, and the next write saves them.
  */
 // `var`, as above: the store can be read before this module has run.
 var unsavedChanges: Map<string, UnsavedChange> | undefined;
-var appliedChanges: WeakMap<RecordStore, { entries: [string, UnsavedChange][]; changed: boolean }> | undefined;
-const MAX_UNSAVED_CHANGES = 1_024;
+var appliedChanges: WeakMap<RecordStore, { entries: [string, UnsavedChange, boolean][]; changed: boolean }> | undefined;
+/** Above this many, changes that have become pointless are looked for. One that still says something is never dropped. */
+const MANY_UNSAVED_CHANGES = 1_024;
+function forgetChange(key: string, entry: UnsavedChange): void {
+  if (unsavedChanges?.get(key) !== entry) return;
+  unsavedChanges.delete(key);
+  entry.settled?.();
+}
 
 /** For the store's loader: bring a freshly read store up to date. */
 export function applyUnsavedChanges(store: RecordStore): void {
   if (!unsavedChanges?.size) return;
   const home = getConfigDir();
-  const entries = [...unsavedChanges].filter(([, entry]) => entry.home === home);
-  let changed = false;
-  for (const [, { change }] of entries) changed = change(store) || changed;
-  (appliedChanges ??= new WeakMap()).set(store, { entries, changed });
+  const entries: [string, UnsavedChange, boolean][] = [];
+  for (const [key, entry] of unsavedChanges) if (entry.home === home) entries.push([key, entry, entry.change(store)]);
+  (appliedChanges ??= new WeakMap()).set(store, { entries, changed: entries.some(([, , changed]) => changed) });
 }
 /** For the store's writer: the store that was loaded is on disk now, with the changes applied to it. */
 export function unsavedChangesStored(store: RecordStore): void {
-  for (const [key, entry] of appliedChanges?.get(store)?.entries ?? []) if (unsavedChanges?.get(key) === entry) unsavedChanges.delete(key);
+  for (const [key, entry] of appliedChanges?.get(store)?.entries ?? []) forgetChange(key, entry);
+}
+
+/** Apply a change in this process from now on, without saving it. The next write of any kind does that. */
+export function keepUnsaved(key: string, change: RecordChange, settled?: () => void): UnsavedChange {
+  const id = homeKey(key);
+  const entry: UnsavedChange = { home: getConfigDir(), change, ...(settled ? { settled } : {}) };
+  const unsaved = unsavedChanges ??= new Map();
+  unsaved.delete(id);
+  unsaved.set(id, entry);
+  if (unsaved.size > MANY_UNSAVED_CHANGES) {
+    const store = accountStore().load();
+    // An empty store proves nothing: its file can be missing for a moment.
+    if (Object.keys(store).length > 0) for (const [other, known, changed] of appliedChanges?.get(store)?.entries ?? []) if (!changed) forgetChange(other, known);
+  }
+  return entry;
 }
 
 /**
  * Apply a change at once and save it now, or as soon as the config lock is free; shutdown waits for it.
  * Changes with one key say the same, so the last one stands for all. Never rejects.
  */
-function saveSoon(key: string, change: RecordChange, what: string): Promise<void> {
+function saveSoon(key: string, change: RecordChange, what: string, settled?: () => void): Promise<void> {
   const id = homeKey(key);
-  const entry: UnsavedChange = { home: getConfigDir(), change };
-  const unsaved = unsavedChanges ??= new Map();
-  unsaved.delete(id);
-  unsaved.set(id, entry);
-  if (unsaved.size > MAX_UNSAVED_CHANGES) unsaved.delete(unsaved.keys().next().value!);
+  const entry = keepUnsaved(key, change, settled);
   const saved = commitWhenUnlocked(() => {
-    if (unsaved.get(id) !== entry) return;
+    // Another config home may be active by now. The change waits for the next write in its own.
+    if (unsavedChanges?.get(id) !== entry || getConfigDir() !== entry.home) return;
     const known = accountStore().update(store => ({ value: Object.keys(store).length > 0, changed: appliedChanges?.get(store)?.changed === true }));
-    // It changes nothing any more. An empty store proves nothing: its file can be missing for a moment.
-    if (known && unsaved.get(id) === entry) unsaved.delete(id);
+    // It changes nothing any more. An empty store proves nothing here either.
+    if (known) forgetChange(id, entry);
   }, error => accountStore().isContention(error), () => {});
   settleBeforeShutdown(saved);
   return saved.catch(error => { console.error(`[codex-auth] ${what} could not be saved (${systemErrorCode(error)}); this process applies it`); });
@@ -232,6 +254,27 @@ export function noteArrivedRejection(context: { kind: string; accountId?: string
 }
 export function requestRejection(context: object): AccountEvidence | undefined { return requestRejections.get(context); }
 
+type RequestContext = NonNullable<Parameters<typeof noteArrivedRejection>[0]>;
+/** Rejections noted while the response was still on its way to the caller, and those of responses that reached one. */
+const earlyRejections = new WeakMap<object, AccountEvidence>();
+const responseRejections = new WeakMap<Response, AccountEvidence | undefined>();
+/** For an observer that reads the body before the caller of the fetch gets the response. */
+export function noteEarlyRejection(context: RequestContext | undefined, status: number): void {
+  noteArrivedRejection(context, status);
+  const evidence = context && status === 401 ? requestRejection(context) : undefined;
+  if (evidence) earlyRejections.set(context!, evidence);
+}
+/** What was known when this 401 arrived. The first call decides, so make it before anything reads the body. */
+export function responseRejection(context: RequestContext, response: Response): AccountEvidence | undefined {
+  if (response.status !== 401) return undefined;
+  if (!responseRejections.has(response)) {
+    if (!earlyRejections.has(context)) noteArrivedRejection(context, response.status);
+    responseRejections.set(response, earlyRejections.get(context) ?? requestRejection(context));
+    earlyRejections.delete(context);
+  }
+  return responseRejections.get(response);
+}
+
 // ---------------------------------------------------------------------------------------------
 // Refused refresh grants
 // ---------------------------------------------------------------------------------------------
@@ -284,7 +327,8 @@ export function rememberFailedGrant(fingerprint: string, failure: RefreshGrantFa
   if (failedGrantFingerprints.size > MAX_REMEMBERED_GRANTS) {
     try {
       const held = new Set(Object.values(accountStore().load()).map(record => homeKey(recordGrantFingerprint(record) ?? "")));
-      for (const key of failedGrantFingerprints.keys()) if (key.startsWith(homeKey("")) && !held.has(key)) failedGrantFingerprints.delete(key);
+      // A store that is missing or unreadable for a moment loads as an empty one, and says nothing about who holds what.
+      if (held.size > 0) for (const key of failedGrantFingerprints.keys()) if (key.startsWith(homeKey("")) && !held.has(key)) failedGrantFingerprints.delete(key);
     } catch { /* Keep them all. */ }
   }
   return fence;
@@ -533,6 +577,11 @@ export function carriedRefusals(
 export function currentBearerRound(store: RecordStore, id: string): string | null {
   const accessToken = store[id]?.credential?.accessToken;
   return (accessToken && bearerHistory(Object.values(store), bearerFingerprintFor(accessToken))?.rounds?.at(-1)) || null;
+}
+
+/** Whether a round of the account's token counts now. An accepted request ends that. */
+export function hasCountedRound(id: string): boolean {
+  try { return currentBearerRound(accountStore().load(), id) !== null; } catch { return false; }
 }
 
 /** The answer once a token has used up its budget: no refresh of any kind is sent for it. */
@@ -1088,13 +1137,13 @@ export async function recoverSameBearer<T extends { rotated: boolean; generation
   const flight = (async (): Promise<SameBearerRecovery<T>> => {
     const end = await ended.promise;
     let quarantine = false;
-    // The lease is released also when this cannot be saved. The round counts here, and the next write saves it.
+    // Until it is saved the round counts here, and the lease stays held: another process that could take the
+    // claim over would not know of the round. The next write saves it, and the end of this process frees the lease.
     await saveSoon("settled " + claim.claimId, store => {
       const settled = settleSameBearerRefresh(store, id, claim.claimId, end, end.kind === "failed" && io.isGrantDead(end.error), rejected.evidence);
       quarantine = settled.quarantine;
       return settled.changed;
-    }, "the result of a rejected token's refresh");
-    claim.settled();
+    }, "the result of a rejected token's refresh", claim.settled);
     if (end.kind === "failed" && end.error instanceof CodexRejectionRefutedError) {
       return { kind: "rejected", quarantine: false, generation: rejected.rejectedGeneration, unsent: true };
     }
@@ -1150,6 +1199,7 @@ export function resetRefreshGrantStateForTests(): void {
   savingAcceptances.clear();
   servedBearers.clear();
   witnesses.clear();
+  for (const { settled } of unsavedChanges?.values() ?? []) settled?.();
   unsavedChanges?.clear();
   arrivedRejections.clear();
 }

@@ -45,7 +45,7 @@ import {
   recoverRejectedCodexBearer,
   capturePoolQuotaWriter,
 } from "../../codex/account-store";
-import { gatherRejection, markCodexBearerTerminal, noteRequestRejection, quarantineGeneration, rejectionStandsFor, terminal401Code, verdictStandsFor, type AccountEvidence } from "../../codex/refresh-grant-state";
+import { markCodexBearerTerminal, quarantineGeneration, rejectionStandsFor, responseRejection, terminal401Code, verdictStandsFor, type AccountEvidence } from "../../codex/refresh-grant-state";
 import type { RequestLogContext } from "../request-log";
 import { markLocalRequestLogRefusal } from "../request-log";
 import { CODEX_POOL_REFRESH_INCOMPLETE_LOG_REASON } from "../../codex/pool-refresh-backoff";
@@ -506,6 +506,10 @@ export function poolCredentialRefreshIncompleteResponse(args: {
 /** What a pool account's 401 says: a reason that no refresh can cure, if it names one, and what was known when it arrived. */
 export interface Pool401 { code?: string; evidence?: AccountEvidence }
 const pool401s = new WeakMap<Response, Promise<Pool401>>();
+/** Call where a response arrives. A success between that and the reading of its body then refutes the 401. */
+export function notePool401(authCtx: CodexAuthContext | undefined, response: Response): void {
+  if (authCtx?.kind === "pool") responseRejection(authCtx, response);
+}
 /**
  * Read a pool account's 401 from a copy of the body and store a verdict it names, which must outlive this
  * process. Several steps look at the same response. All get the first reading, so the verdict is stored
@@ -516,8 +520,7 @@ export async function readPool401(authCtx: CodexAuthContext | undefined, respons
   let reading = pool401s.get(response);
   if (!reading) {
     const { accountId, generation } = authCtx;
-    const evidence = gatherRejection(accountId, generation);
-    if (evidence) noteRequestRejection(authCtx, evidence);
+    const evidence = responseRejection(authCtx, response);
     reading = (async () => {
       let code: string | undefined;
       try {
@@ -532,6 +535,8 @@ export async function readPool401(authCtx: CodexAuthContext | undefined, respons
   return reading;
 }
 
+/** For the outcome of a request: a 401 that names a reason is a `refusal`, and a 2xx refutes any other one. */
+export type QuarantineEvidence = { refusal?: AccountEvidence } | { rejection?: AccountEvidence };
 type RecoveredPoolBearer = Extract<Awaited<ReturnType<typeof recoverRejectedCodexBearer>>, { kind: "rotated" }>["refreshed"];
 
 /**
@@ -546,17 +551,17 @@ export async function recoverPoolBearer401(args: {
   incomplete: () => Response;
 }): Promise<
   | { ok: true; refreshed: RecoveredPoolBearer }
-  | { ok: false; response: Response; quarantine: boolean; quarantineGeneration?: number; quarantineEvidence?: AccountEvidence }
+  | { ok: false; response: Response; quarantine: boolean; quarantineGeneration?: number; quarantineEvidence?: QuarantineEvidence }
 > {
   const { authCtx, rejection, signal } = args;
   const refuse = (message: string) => markProxyError(formatErrorResponse(401, "authentication_error", message));
-  const signInAgain = (quarantineGeneration: number) => ({
-    ok: false as const, quarantine: true, quarantineGeneration, quarantineEvidence: rejection?.evidence, response: refuse("Selected Codex account needs reauthentication"),
+  const signInAgain = (quarantineGeneration: number, kind: "refusal" | "rejection" = "rejection") => ({
+    ok: false as const, quarantine: true, quarantineGeneration, quarantineEvidence: { [kind]: rejection?.evidence } as QuarantineEvidence, response: refuse("Selected Codex account needs reauthentication"),
   });
   // A late refusal is not about a login that replaced the credential or was proved good meanwhile, even one
   // that kept the token: it falls through, picks up a new token and otherwise ends only this request.
   if (rejection?.code !== undefined && rejection.evidence && verdictStandsFor(authCtx.accountId, rejection.evidence)) {
-    return signInAgain(authCtx.generation);
+    return signInAgain(authCtx.generation, "refusal");
   }
   try {
     const recovery = await recoverRejectedCodexBearer(authCtx.accountId, {
@@ -592,7 +597,7 @@ export async function refreshPoolForwardAuth(args: {
   rejection?: Pool401;
 }): Promise<
   | { ok: true; authCtx: CodexAuthContext; provider: OcxProviderConfig; headers: Headers }
-  | { ok: false; response: Response; quarantine: boolean; quarantineGeneration?: number; quarantineEvidence?: AccountEvidence }
+  | { ok: false; response: Response; quarantine: boolean; quarantineGeneration?: number; quarantineEvidence?: QuarantineEvidence }
 > {
   const { req, config, route, authCtx, substituteMainCredential, options } = args;
   const incomplete = () => poolCredentialRefreshIncompleteResponse({

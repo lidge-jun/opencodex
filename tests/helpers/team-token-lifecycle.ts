@@ -149,12 +149,14 @@ export function poolConfig(accounts = ["a"]): OcxConfig {
 }
 
 /** Send one request through the real handler of a route. */
-export const sendTo = (path: string, accounts?: string[]) => {
+export const sendTo = (path: string, accounts?: string[], provider: Partial<OcxConfig["providers"][string]> = {}) => {
   const compact = path.endsWith("compact");
   const request = new Request("http://localhost" + path, {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify(compact ? { model: "gpt-5.5", input: [] } : { model: "gpt-5.5", input: "hello", stream: false }),
   });
   const log = { model: "", provider: "" } as RequestLogContext;
-  return compact ? handleResponsesCompact(request, poolConfig(accounts), log) : handleResponses(request, poolConfig(accounts), log);
+  const config = poolConfig(accounts);
+  Object.assign(config.providers.openai!, provider);
+  return compact ? handleResponsesCompact(request, config, log) : handleResponses(request, config, log);
 };

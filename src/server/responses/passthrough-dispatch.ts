@@ -155,7 +155,7 @@ import {
 } from "../../providers/key-failover";
 import type { AttemptRecoveryKind } from "../../usage/log";
 import { resolveWireProtocolOverride } from "../adapter-resolve";
-import { readPool401, refreshPoolForwardAuth, refreshNativeMainForwardAuth, withClaudeNativeSession } from "./core-auth";
+import { notePool401, readPool401, refreshPoolForwardAuth, refreshNativeMainForwardAuth, withClaudeNativeSession } from "./core-auth";
 import { bindRouteReasoningReplayScope } from "./core-replay";
 import type { OAuthAccessSnapshot } from "../../oauth";
 import { publicOAuthErrorPresentation, OAuthAccountPausedError, OAuthLoginRequiredError, isRetryableOAuthRefreshRefusal, publicOAuthAuthenticationErrorMessage } from "../../oauth";
@@ -766,7 +766,7 @@ export async function preparePassthroughExchange(
     let upstreamResponse: Response, lastDistributedResponse: Response | undefined;
     const adoptObservedResponse = <T extends Response>(response: T): T => {
       if (!isNonReplayableResponse(response)) lastDistributedResponse = response.status === 401 || response.status === 429 ? response : undefined;
-      settleObservedHostResponse();
+      settleObservedHostResponse(); if (usesCodexForwardPoolAuth(admissionState.authCtx, route.provider)) notePool401(admissionState.authCtx, response);
       adoptCodexWsStage(response, logCtx);
       return response;
     };
@@ -1322,7 +1322,7 @@ export async function preparePassthroughExchange(
           fixedAccount: poolAuthCtx.fixedAccount,
           modelId: route.modelId,
           writerGeneration: poolAuthCtx.writerGeneration,
-          credentialGeneration: poolReplay.quarantineGeneration ?? poolAuthCtx.generation, refusal: poolReplay.quarantineEvidence,
+          credentialGeneration: poolReplay.quarantineGeneration ?? poolAuthCtx.generation, ...poolReplay.quarantineEvidence,
         });
       }
       // Keep the original 401 after refresh when another send is unaffordable.

@@ -4490,6 +4490,7 @@
 1	a toggle-only client's choice survives strength policy and is restored on fallback
 1	a token renewed during a turn costs one more refused launch, then the limit holds
 1	a token symlink never reads or chmods its external target
+1	a token without a workspace claim is known as the main account's when it is the observed one
 1	a token-only first Vertex page is an empty page whose token is followed
 1	a tool call with 3,000 streamed argument fragments drains without overflowing the real queue
 1	a tools-disabled forced-answer announcement does not trigger continuation
@@ -26280,6 +26281,9 @@
 2	production buildUnit values round trip quotes, percent, backslash, spaces and newline
 # `upgraded ${model} after ${passCount} ${method} passes`
 8	preserves catalog, derived cache, live builder and HTTP discovery bytes
+# a 401 of a model request
+5	%s, %s answer: it counts from its arrival, although its body is read before (%j)
+2	a 2xx before the outcome is recorded refutes a %s 401 only if it names no reason
 # a 401 on the request path
 2	%s does not repeat a verdict that a validation has refuted since
 2	%s keeps the rejection of a replay that names no reason
@@ -26423,6 +26427,12 @@
 1	only the displayed names are shortened, including defaults and refusal reasons
 1	persistent is removed before Codex 0.177.0, and other new levels stay from 0.138.0
 1	the message names at most three models
+# a change that cannot be saved
+1	a refused grant is not forgotten while the store is missing
+1	a token for another workspace ends the old token, and the next write saves its grant
+1	another process does not take over a claim whose round is not saved
+1	it is not dropped, however many there are
+1	it waits for its own config home
 # a change while a large NanoGPT body is compressed (%s)
 3	a cancelled client gets its answer before the compression ends
 3	a changed destination is used instead of the old one
@@ -64580,6 +64590,12 @@
 1	a valid stage survives the normalize round trip
 1	corrupt stage shapes are dropped, not passed through
 1	malformed terminal fields become null without dropping the stage (#6740)
+# usage reads and the rounds of a token
+1	a late 401 of the first round does not start the second one
+1	a second usage 401 is the token's second round, and a third sends nothing
+1	a usage read that succeeded lets a later 401 start again
+2	a usage read that succeeds while a refresh runs lets a later 401 start again (same token: %s)
+1	model requests that succeed do not let every refused usage read refresh
 # usage status for google-vertex stays reported
 1	usageForFinalLog does not force-estimate google-vertex (but does for kiro)
 # usage summary retained-store accounting

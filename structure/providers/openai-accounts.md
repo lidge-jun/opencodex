@@ -260,8 +260,8 @@ with a failed status), `auth-api/pool-quota-probe.ts` answers passive quota read
 are GET listings including `?refresh=1`, dashboard quota polls, priming, and recovery probes. An
 explicit `POST /api/codex-auth/accounts/refresh` from any principal, a post-reset readback, and
 source-linked credentials still probe, but none of them sends a refused grant again (see
-[Codex pool token lifecycle](codex-pool-token-lifecycle.md)). Any credential write or completed validation clears
-the verdict. The token guardian's pool sweep (`src/oauth/token-guardian.ts`) skips those records
+[Codex pool token lifecycle](codex-pool-token-lifecycle.md)). A completed validation clears
+the verdict. A new credential does too, unless it keeps the access token that upstream rejected. The token guardian's pool sweep (`src/oauth/token-guardian.ts`) skips those records
 with the same source-linked exemption instead of re-posting the grant every backoff window.
 
 A native-main refusal is stored by physical auth path and refresh-grant fingerprint in a bounded

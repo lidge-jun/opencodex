@@ -70,11 +70,17 @@ record the rejection but do not read the code.
 
 Only one recovery from a 401 runs per token. An account with a grant of its own still refreshes when its
 token is due. The recovery's owner stores a claim and holds a lock on
-`codex-401-claims/<claimId>.sqlite` until the result is saved. Another process replaces the claim only when
+`codex-401-claims/<claimId>.sqlite` until the result is saved, also when a first attempt to save it failed. Another process replaces the claim only when
 that lock is free or, without a usable lock file, when the owner's PID is unused or belongs to a process
 with another start time. The age of a claim is never evidence, because a rotated credential can wait on a
 busy config lock for any length of time. Replacing a claim does not count as a round, and a result that
 arrives after its claim was replaced changes neither the count nor the account.
+
+A usage read refreshes once per credential generation (`src/codex/quota-401-recovery.ts`). If that refresh
+returned the same token, a later usage 401 may start the token's next round as long as the first one counts. A
+model request that succeeded ends that count, but not the usage read's limit: the token works, and refreshing on
+every poll would not change the answer of the usage endpoint. An ordinary usage read that succeeds lifts the
+limit. The replay right after a refresh does not.
 
 ## Order of failures and successes
 
@@ -99,7 +105,7 @@ memory, the stamp of a refused grant and the result of a usage read. A refused g
 
 What cannot be saved at once, because the config lock is busy or the store cannot be written, applies in this
 process all the same: every load of the store shows a rejection, a verdict, the end of a recovery and a 2xx as
-if they were saved, in the order they happened (`applyUnsavedChanges`). The next successful write of any kind
+if they were saved, in the order they happened (`applyUnsavedChanges`). None is dropped while it still says something. The next successful write of any kind
 saves them. Each of them is judged again by the record it meets, so a newer login or validation is not touched.
 A refused grant has its own memory for this, described above.
 
@@ -108,6 +114,11 @@ A refused grant has its own memory for this, described above.
 If a refresh returns a token that names another workspace, the new grant is saved and
 the token is not. The account and its aliases in the same workspace keep their account id, lose their
 access token and need a new login. Accounts of other workspaces that hold the same grant are not affected.
+If that cannot be saved, it applies in this process, and the next write saves it.
+
+An older version reads such an account as one with an expired token. Its background work skips the account because
+of the terminal verdict, but an explicit quota refresh there sends the held grant. Do not share a home between this
+version and an older one.
 
 ## Quarantine
 

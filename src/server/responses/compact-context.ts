@@ -148,7 +148,7 @@ export async function refreshPoolCompactContext(args: {
   options: HandleResponsesCompactOptions;
 }): Promise<
   | { ok: true; authCtx: CodexAuthContext; provider: OcxProviderConfig; headers: Headers }
-  | { ok: false; response: Response; quarantine: boolean; quarantineGeneration?: number; quarantineEvidence?: import("../../codex/refresh-grant-state").AccountEvidence }
+  | { ok: false; response: Response; quarantine: boolean; quarantineGeneration?: number; quarantineEvidence?: import("./core-auth").QuarantineEvidence }
 > {
   const { req, config, authCtx, provider, codexAccountMode, substituteMainCredential, options } = args;
   const incomplete = () => poolCredentialRefreshIncompleteResponse({

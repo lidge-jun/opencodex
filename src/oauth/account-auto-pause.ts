@@ -5,6 +5,7 @@ import type { CodexAuthContext } from "../codex/auth-context";
 import { credentialGeneration, getAccountSet, setAccountPaused } from "./store";
 import { mutatePersistedConfig } from "../config";
 import { isCodexAccountGenerationLive, readCodexAccountRecord } from "../codex/account-store";
+import { noteEarlyRejection } from "../codex/refresh-grant-state";
 import { captureMainQuotaDispatch, isMainQuotaDispatchLive } from "../codex/main-account-cache";
 import { isCodexAccountPaused, setCodexAccountPaused } from "../codex/account-pause";
 import { apiKeyPoolEntryId } from "../providers/api-keys";
@@ -155,6 +156,8 @@ export function captureAccountAutoPauseAttempt(name: string, provider: OcxProvid
   const observer = (async (response: Response) => {
     if (observed.has(response) || isNonReplayableResponse(response)) return response;
     observed.add(response);
+    // The verdict below reads the body, and the login can be proved good meanwhile.
+    noteEarlyRejection(codex, response.status);
     if (wireOwned !== undefined) reportedResponses.add(response);
     else if (reportedResponses.has(response)) return response;
     if (!(wireOwned ?? (rewriterEpoch !== undefined && upstreamRewriterEpoch() === rewriterEpoch))) return response;
