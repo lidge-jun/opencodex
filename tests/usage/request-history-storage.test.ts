@@ -440,7 +440,7 @@ test("upkeep that is still loading when the proxy stops leaves the index alone",
 describe("indexing does not block the proxy", () => {
   test("a large lag is indexed on the worker while the published index stays in place", async () => {
     seed(5);
-    await openRequestHistoryIndex();
+    expect((await rebuildRequestHistoryIndex()).lastError).toBe("manual rebuild requested");
     const handle = requestHistoryDb();
     setRequestHistoryInlineTailMaxBytesForTests(0);
     seed(400, 5);
@@ -451,6 +451,7 @@ describe("indexing does not block the proxy", () => {
     expect(ticked).toBe(true);
     expect(ids(page.rows)).toEqual(["req-404", "req-403", "req-402"]);
     expect(page.meta.indexedRows).toBe(405);
+    expect(page.meta.lastError).toBe("");
     expect(page.meta.indexedOffset).toBe(statSync(usageLogPath()).size);
     expect(requestHistoryDb()).toBe(handle);
   });
@@ -471,10 +472,13 @@ describe("indexing does not block the proxy", () => {
 
   test("an unterminated last line does not restart the worker forever", async () => {
     seed(3);
-    await openRequestHistoryIndex();
+    const rebuilt = await rebuildRequestHistoryIndex();
+    expect(rebuilt.lastError).toBe("manual rebuild requested");
     setRequestHistoryInlineTailMaxBytesForTests(0);
     appendFileSync(usageLogPath(), JSON.stringify(entry("torn", 9000)).slice(0, 50));
-    expect((await queryRequestHistory({}, undefined, 10)).rows).toHaveLength(3);
+    const partial = await queryRequestHistory({}, undefined, 10);
+    expect(partial.rows).toHaveLength(3);
+    expect(partial.meta.lastError).toBe(rebuilt.lastError);
     expect((await queryRequestHistory({}, undefined, 10)).rows).toHaveLength(3);
   });
 
