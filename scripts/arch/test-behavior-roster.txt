@@ -59105,6 +59105,9 @@
 1	after a redirected hop, current is the redirected destination
 # routing/health multi-provider live cooldown awareness
 1	ignores ACP, subscription-CLI, keyless free, and loopback local providers in live cooldown evidence
+1	ignores expired background CLI accounts and reevaluates Anthropic pauses at expiry
+1	limits Anthropic cooldowns to the candidate route and its permitted fallback
+1	policy routing skips a cooled strict model route and reconsiders it when fallback is allowed
 1	reads live cooldowns for API-key pools
 1	reads live cooldowns for Anthropic OAuth pools
 1	reads live cooldowns for Generic OAuth pools only when all usable accounts are cooled

@@ -261,6 +261,17 @@ type RoutingFacadeSymbol =
   | "canRefreshAnthropicPoolAccount";
 export type AnthropicRouting = Readonly<{ instance: AnthropicInstanceId } & Pick<typeof import("./anthropic-routing"), RoutingFacadeSymbol>>;
 type RoutingHandlers = { onPause(): void; onPolicy: Parameters<typeof subscribeOAuthAccountRoutingPolicyChanges>[0]; onSelection: Parameters<typeof subscribeAccountSelections>[0]; reconcile(context: GenerationContext, config?: OcxConfig): number };
+/** Share the selection rule with passive scoring, which already has a roster snapshot. */
+export function isAnthropicPoolCredentialUsable(
+  instance: AnthropicInstanceId,
+  credential: Pick<import("./types").OAuthCredentials, "source" | "expires">,
+  now: number,
+  canRefresh: () => boolean,
+): boolean {
+  if (credential.source !== "local-cli") return true;
+  return instance !== "anthropic2" && (canRefresh() || credential.expires > now + REFRESH_SKEW_MS);
+}
+
 const instances = new Map<AnthropicInstanceId, AnthropicRouting>();
 const handlers = new Map<AnthropicInstanceId, RoutingHandlers>();
 function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting {
@@ -537,10 +548,7 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
   function isPoolCredentialUsable(accountId: string, now: number): boolean {
     const cred = getAccountCredential(PROVIDER, accountId);
     if (!cred) return false;
-    if (instance === "anthropic2" && cred.source === "local-cli") return false;
-    if (cred.source !== "local-cli") return true;
-    if (canRefreshAnthropicPoolAccount(accountId)) return true;
-    return cred.expires > now + REFRESH_SKEW_MS;
+    return isAnthropicPoolCredentialUsable(instance, cred, now, () => canRefreshAnthropicPoolAccount(accountId));
   }
 
   function getEligibleAnthropicAccounts(now = Date.now(), model?: string): string[] {

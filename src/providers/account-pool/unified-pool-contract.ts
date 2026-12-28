@@ -14,7 +14,10 @@ import {
   listLiveCodexAccountIds,
 } from "../../codex/routing";
 import { runPassiveReadSync } from "../../lib/passive-read";
-import { anthropicRoutingFor } from "../../oauth/anthropic-routing";
+import { anthropicModelQuotaFor } from "../../oauth/anthropic-model-quota";
+import { resolveAnthropicModelRouteForInstance } from "../../oauth/anthropic-model-routes";
+import { anthropicRatePolicyFor } from "../../oauth/anthropic-rate-limit-policy";
+import { anthropicRoutingFor, isAnthropicPoolCredentialUsable } from "../../oauth/anthropic-routing";
 import { isGenericFailoverProvider } from "../../oauth/generic-account-failover";
 import { genericAccountEffectiveCooldownSnapshot } from "../../oauth/generic-account-health-store";
 import { isPoolKernelActive } from "../../oauth/pool-kernel";
@@ -259,8 +262,8 @@ export function collectProviderCircuitStates(
  * - A provider target is hard-cooled (`cooldownUntilMs`) only when every usable
  *   (non-paused, non-reauth / enabled) account or API key currently has an active
  *   account-wide cooldown.
- * - For Generic OAuth providers with family-scoped holds (e.g. Antigravity), when
- *   every usable account carries an active hold and at least one is family-scoped,
+ * - For Anthropic or Generic OAuth, when every usable account carries an active
+ *   hold and a family exclusion or transient rate pause is needed for coverage,
  *   the target degrades to `softAvoidUntilMs` so policy scoring penalizes it without
  *   blocking healthy sibling families.
  */
@@ -268,6 +271,7 @@ export function nonCodexLivePoolHealthEvidence(
   config: Partial<OcxConfig> | undefined,
   provider: string,
   now = Date.now(),
+  model?: string,
 ): Pick<RouteHealthEvidence, "cooldownUntilMs" | "softAvoidUntilMs"> | undefined {
   const row = config?.providers?.[provider];
   if (!row || row.disabled === true) return undefined;
@@ -278,16 +282,30 @@ export function nonCodexLivePoolHealthEvidence(
     return runPassiveReadSync(() => {
       const set = getAccountSet(provider);
       if (!set || set.accounts.length === 0) return undefined;
-      const routing = anthropicRoutingFor(provider as AnthropicInstanceId);
-      const usable = set.accounts.filter(account => account.paused !== true && account.needsReauth !== true);
-      if (usable.length === 0) return undefined;
-      const cooldowns: number[] = [];
-      for (const account of usable) {
-        const until = routing.getAnthropicAccountHealthSnapshot(account.id, now)?.cooldownUntil;
-        if (typeof until === "number" && until > now) cooldowns.push(until);
+      const route = model ? resolveAnthropicModelRouteForInstance(provider, config as OcxConfig, model) : undefined;
+      if (route?.error) return undefined;
+      const decision = route?.decision;
+      const routing = anthropicRoutingFor(provider);
+      let until = 0;
+      let soft = false;
+      for (const account of set.accounts) {
+        if (account.paused || account.needsReauth) continue;
+        // With fallback, any eligible account defeats an all-held result.
+        if (decision && !decision.fallback && !decision.accounts.includes(account.id)) continue;
+        if (!isAnthropicPoolCredentialUsable(provider, account.credential, now, () => account.id === set.activeAccountId)) continue;
+        const cooldown = routing.getAnthropicAccountHealthSnapshot(account.id, now)?.cooldownUntil;
+        if (cooldown !== undefined && cooldown > now) {
+          until = Math.max(until, cooldown);
+          continue;
+        }
+        const pause = anthropicRatePolicyFor(provider).anthropicRatePauseUntil(account.id, now);
+        const family = model ? anthropicModelQuotaFor(provider).anthropicFamilyRetryAt(account.id, model, now) : undefined;
+        if (!pause && !family) return undefined;
+        soft = true;
+        until = Math.max(until, pause ?? 0, family ?? 0);
       }
-      if (cooldowns.length === usable.length) return { cooldownUntilMs: Math.max(...cooldowns) };
-      return undefined;
+      if (!until) return undefined;
+      return soft ? { softAvoidUntilMs: until } : { cooldownUntilMs: until };
     });
   }
 

@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { anthropicModelQuotaFor } from "../../src/oauth/anthropic-model-quota";
+import { anthropicRatePolicyFor } from "../../src/oauth/anthropic-rate-limit-policy";
 import { anthropicRoutingFor } from "../../src/oauth/anthropic-routing";
 import {
   clearGenericFailoverHealth,
@@ -9,13 +11,15 @@ import {
 } from "../../src/oauth/generic-account-failover";
 import { getAccountSet, saveCredential, setActiveAccount } from "../../src/oauth/store";
 import { clearKeyCooldowns, setKeyCooldown } from "../../src/providers/api-key-cooldowns";
+import { routeModel } from "../../src/router";
+import { closeRequestHistoryIndex } from "../../src/routing/history/indexer";
 import {
   clearHealthHistoryCacheForTests,
   healthScore,
   policyCandidateHealthEvidence,
 } from "../../src/routing/health";
 import type { OcxConfig } from "../../src/types";
-import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { BACKGROUND_WORK_TEARDOWN_TIMEOUT_MS, removeTreeAfterBackgroundWork } from "../helpers/remove-tree";
 
 describe("routing/health multi-provider live cooldown awareness", () => {
   let prevHome: string | undefined;
@@ -31,15 +35,18 @@ describe("routing/health multi-provider live cooldown awareness", () => {
     anthropicRoutingFor("anthropic").clearAnthropicAccountPoolState();
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    closeRequestHistoryIndex();
     clearHealthHistoryCacheForTests();
     clearGenericFailoverHealth();
     clearKeyCooldowns();
     anthropicRoutingFor("anthropic").clearAnthropicAccountPoolState();
-    if (prevHome === undefined) delete process.env.OPENCODEX_HOME;
-    else process.env.OPENCODEX_HOME = prevHome;
-    removeTreeWithRetry(testDir);
-  });
+    try { await removeTreeAfterBackgroundWork(testDir); }
+    finally {
+      if (prevHome === undefined) delete process.env.OPENCODEX_HOME;
+      else process.env.OPENCODEX_HOME = prevHome;
+    }
+  }, BACKGROUND_WORK_TEARDOWN_TIMEOUT_MS);
 
   test("reads live cooldowns for Generic OAuth pools only when all usable accounts are cooled", async () => {
     const now = Date.now();
@@ -91,6 +98,100 @@ describe("routing/health multi-provider live cooldown awareness", () => {
     const evidence = policyCandidateHealthEvidence(config, { provider: "anthropic", model: "claude-sonnet-4-6" }, now + 1);
     expect(evidence.cooldownUntilMs).toBe(now + 60_000);
     expect(healthScore(evidence, now + 1)).toBe(0);
+  });
+
+  test("limits Anthropic cooldowns to the candidate route and its permitted fallback", async () => {
+    const now = Date.now();
+    for (const id of ["a", "b"]) {
+      await saveCredential("anthropic", { access: `tok-${id}`, refresh: `ref-${id}`, expires: now + 3_600_000, accountId: id }, { addAccount: true });
+    }
+    const [a, b] = getAccountSet("anthropic")!.accounts.map(row => row.id) as [string, string];
+    const route = { name: "opus", match: "claude-opus-*", accounts: [a], fallback: false };
+    const pool = { enabled: true, routes: [route] };
+    const config = {
+      anthropicAccountPool: pool,
+      providers: { anthropic: { adapter: "anthropic", baseUrl: "https://api.anthropic.com", authMode: "oauth" } },
+    } as unknown as OcxConfig;
+    const opus = "claude-opus-4-6";
+    const sonnet = "claude-sonnet-4-6";
+    const evidence = (model: string, at = now + 1) => policyCandidateHealthEvidence(config, { provider: "anthropic", model }, at);
+    const routing = anthropicRoutingFor("anthropic");
+    expect(routing.recordAnthropicAccountRefusal(config, a, 403, "45", now)).toBe(true);
+    expect(evidence(opus).cooldownUntilMs).toBe(now + 45_000);
+    expect(evidence(sonnet).cooldownUntilMs).toBeUndefined();
+    pool.enabled = false;
+    expect(evidence(opus).cooldownUntilMs).toBeUndefined();
+    pool.enabled = true;
+    route.fallback = true;
+    expect(evidence(opus).cooldownUntilMs).toBeUndefined();
+
+    anthropicModelQuotaFor("anthropic").observeAnthropicFamilyQuota(b, [
+      { label: "Opus", scope: "model", percent: 100, rejected: true, resetAt: now + 60_000 },
+    ], now);
+    expect(evidence(opus).softAvoidUntilMs).toBe(now + 60_000);
+    expect(evidence(opus).cooldownUntilMs).toBeUndefined();
+    expect(evidence(sonnet).softAvoidUntilMs).toBeUndefined();
+    expect(routing.getEligibleAnthropicAccounts(now + 45_000, opus)).toEqual([a]);
+    expect(evidence(opus, now + 45_000).softAvoidUntilMs).toBeUndefined();
+  });
+
+  test("policy routing skips a cooled strict model route and reconsiders it when fallback is allowed", async () => {
+    const now = Date.now();
+    for (const id of ["a", "b"]) {
+      await saveCredential("anthropic", { access: `tok-${id}`, refresh: `ref-${id}`, expires: now + 3_600_000, accountId: id }, { addAccount: true });
+    }
+    const [first] = getAccountSet("anthropic")!.accounts;
+    const model = "claude-opus-4-6";
+    const rule = { name: "opus", match: "claude-opus-*", accounts: [first!.id], fallback: false };
+    const config: OcxConfig = {
+      port: 10100,
+      defaultProvider: "anthropic",
+      anthropicAccountPool: { enabled: true, routes: [rule] },
+      providers: {
+        anthropic: { adapter: "anthropic", authMode: "oauth", baseUrl: "https://api.anthropic.com", models: [model] },
+        other: { adapter: "openai-chat", apiKey: "synthetic", baseUrl: "https://other.example/v1", models: ["alternate"] },
+      },
+      routingProfiles: {
+        choose: {
+          candidates: [{ provider: "anthropic", model }, { provider: "other", model: "alternate" }],
+          unknownEvidence: { capability: "penalize", health: "penalize", quota: "penalize", cost: "penalize" },
+        },
+      },
+    };
+    const pick = () => routeModel(config, "policy/choose");
+    expect(pick().providerName).toBe("anthropic");
+    expect(anthropicRoutingFor("anthropic").recordAnthropicAccountRefusal(config, first!.id, 403, "45", now)).toBe(true);
+    const selected = pick();
+    expect(selected.providerName).toBe("other");
+    expect(selected.routeDecision!.candidates[0]!.exclusions).toContainEqual({ code: "cooldown" });
+    rule.fallback = true;
+    expect(pick().providerName).toBe("anthropic");
+  });
+
+  test("ignores expired background CLI accounts and reevaluates Anthropic pauses at expiry", async () => {
+    const now = Date.now();
+    await saveCredential("anthropic", { access: "tok-a", refresh: "ref-a", expires: now + 3_600_000, accountId: "a" }, { addAccount: true });
+    await saveCredential("anthropic", { access: "tok-b", refresh: "ref-b", expires: now - 1, accountId: "b", source: "local-cli" }, { addAccount: true });
+    const [a, b] = getAccountSet("anthropic")!.accounts.map(row => row.id) as [string, string];
+    await setActiveAccount("anthropic", a);
+    const config = {
+      anthropicAccountPool: { enabled: true },
+      providers: { anthropic: { adapter: "anthropic", baseUrl: "https://api.anthropic.com", authMode: "oauth" } },
+    } as unknown as OcxConfig;
+    const model = "claude-opus-4-6";
+    const evidence = (at: number) => policyCandidateHealthEvidence(config, { provider: "anthropic", model }, at);
+    const routing = anthropicRoutingFor("anthropic");
+    expect(routing.getEligibleAnthropicAccounts(now, model)).toEqual([a]);
+    expect(routing.recordAnthropicAccountRefusal(config, a, 403, "45", now)).toBe(true);
+    anthropicRatePolicyFor("anthropic").pauseAnthropicRateAdmission(a, now + 60_000);
+    expect(evidence(now + 1).cooldownUntilMs).toBe(now + 45_000);
+    const paused = evidence(now + 45_000);
+    expect(paused.cooldownUntilMs).toBeUndefined();
+    expect(paused.softAvoidUntilMs).toBe(now + 60_000);
+    expect(routing.getEligibleAnthropicAccounts(now + 60_000, model)).toEqual([a]);
+    expect(evidence(now + 60_000).softAvoidUntilMs).toBeUndefined();
+    await setActiveAccount("anthropic", b);
+    expect(routing.getEligibleAnthropicAccounts(now + 60_000, model)).toContain(b);
   });
 
   test("reads live cooldowns for API-key pools", () => {
