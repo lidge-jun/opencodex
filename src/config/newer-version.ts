@@ -27,11 +27,16 @@ export function newerConfigVersionReason({ field, found, supported }: NewerConfi
   return `written by newer version: ${field} is ${found}, and this OpenCodex supports up to ${supported}`;
 }
 
+/** The refusal in words. `file` is the path, or only the name for a reader who may not learn where the config is. */
+export function newerConfigVersionMessage(newer: NewerConfigVersion, file: string): string {
+  return `${file} was ${newerConfigVersionReason(newer)}. The file was not changed. Update OpenCodex to use it.`;
+}
+
 /** Refusal to load or write a file from a later build. The file is left exactly as it is. */
 export class ConfigNewerVersionError extends Error {
   readonly code = "CONFIG_NEWER_VERSION";
   constructor(readonly newer: NewerConfigVersion, readonly configPath: string) {
-    super(`${configPath} was ${newerConfigVersionReason(newer)}. The file was not changed. Update OpenCodex to use it.`);
+    super(newerConfigVersionMessage(newer, configPath));
     this.name = "ConfigNewerVersionError";
   }
 }

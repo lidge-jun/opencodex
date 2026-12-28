@@ -62,9 +62,10 @@ export function providerUsesKeyAuthOverride(
  * (headless service, locked session) refuses rather than half-migrating.
  */
 
-function writeVerified(account: string, secret: string): void {
+function writeVerified(account: string, secret: string, onWritten?: () => void): void {
   const entry = providerKeychainEntry(account);
   entry.setPassword(secret);
+  onWritten?.();
   if (entry.getPassword() !== secret) throw new Error(`keychain read-back mismatch for ${account}`);
 }
 
@@ -82,25 +83,33 @@ export function storeProviderKeyInKeychain(config: OcxConfig, name: string): { o
   const probe = probeProviderKeychain();
   if (!probe.available) return { ok: false, error: `OS keychain unavailable: ${probe.reason}`, status: 503 };
 
-  const written: { account: string; secret: string; previous: string | null }[] = [];
+  const writes: { account: string; secret: string; previous: string | null; done: boolean }[] = [];
   const store = (account: string, secret: string): void => {
-    written.push({ account, secret, previous: providerKeychainEntry(account).getPassword() });
-    writeVerified(account, secret);
+    const write = { account, secret, previous: providerKeychainEntry(account).getPassword(), done: false };
+    writes.push(write);
+    writeVerified(account, secret, () => { write.done = true; });
   };
   /**
    * Another OpenCodex home can use the same entry. So an earlier value is put back, and an entry that no
-   * longer holds what this call wrote belongs to a later writer and stays. The last write is undone first,
-   * because two pool rows can share an id and so an entry.
+   * longer holds what this call wrote belongs to a later writer and stays. Two pool rows can share an id and
+   * so an entry: the last write is undone first, and once one cannot be undone the entry's earlier ones stay,
+   * because they could match a later writer's value. A write that failed and changed nothing is passed over.
    */
   const undoKeychain = (): void => {
     let left = 0;
-    for (const { account, secret, previous } of written.toReversed()) {
+    const settled = new Set<string>();
+    for (const { account, secret, previous, done } of writes.toReversed()) {
+      if (settled.has(account)) continue;
       try {
-        const entry = providerKeychainEntry(account);
-        if (entry.getPassword() !== secret) continue;
-        if (previous === null) entry.deletePassword();
+        const entry = providerKeychainEntry(account), current = entry.getPassword();
+        if (!done && current === previous) continue;
+        if (current !== secret) settled.add(account);
+        else if (previous === null) entry.deletePassword();
         else entry.setPassword(previous);
-      } catch { left += 1; }
+      } catch {
+        settled.add(account);
+        left += 1;
+      }
     }
     if (left > 0) console.warn(`⚠️  ${left} new key(s) of a provider could not be removed from the OS keychain. config.json still holds them too.`);
   };
@@ -147,7 +156,7 @@ export function storeProviderKeyInKeychain(config: OcxConfig, name: string): { o
     }
     throw error;
   }
-  return { ok: true, moved: written.length };
+  return { ok: true, moved: writes.length };
 }
 
 /**

@@ -26698,6 +26698,10 @@
 # a file that turns newer after the request started > provider keys
 4	%s %s gives the reason when the file changes after the early check
 1	the account-switch caller, which skips the early check, gets the reason
+# a file that turns newer after the request started > undoing a keychain move of two rows with one id
+1	keeps what another home stored later, also when it equals the first row's key
+1	restores the original when the second write itself failed
+1	stops at an entry it cannot restore, and still restores the others
 # a finished child and its observer
 2	policy + ": an observer that does not end in time leaves the state unknown until it has ended"
 2	policy + ": an observer that fails is noted and does not change the result"

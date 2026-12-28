@@ -301,11 +301,62 @@ describe("a file that turns newer after the request started", () => {
     expect(live.providers.custom!.apiKeyPool!.map(entry => entry.key)).toEqual(["first", "second"]);
   });
 
+  describe("undoing a keychain move of two rows with one id", () => {
+    /** Two rows share `custom/a`, between rows with entries of their own. `onWrite` runs after each write, and the file turns newer with the last. */
+    const move = (onWrite: (stored: Map<string, string>, value: string) => void, broken: (stored: Map<string, string>, account: string, value?: string) => boolean = () => false) => {
+      const live = running({ providers: { ...getDefaultConfig().providers, custom: {
+        adapter: "openai-chat", baseUrl: "https://custom.example.test/v1", apiKey: "other",
+        apiKeyPool: [{ id: "b", key: "other" }, { id: "a", key: "first" }, { id: "a", key: "second" }, { id: "c", key: "last" }],
+      } } });
+      const stored = new Map([["custom/a", "original"], ["custom/b", "original-b"]]);
+      setProviderKeychainEntryFactoryForTests((_service, account) => ({
+        getPassword: () => stored.get(account) ?? null,
+        setPassword: value => {
+          if (broken(stored, account, value)) throw new Error("keychain locked");
+          stored.set(account, value);
+          onWrite(stored, value);
+          if (value === "last") writeNewer();
+        },
+        deletePassword: () => stored.delete(account),
+      }));
+      let result: unknown;
+      try { result = storeProviderKeyInKeychain(live, "custom"); } catch (error) { result = (error as { code?: string }).code; }
+      return { result, stored: Object.fromEntries(stored) };
+    };
+
+    test("keeps what another home stored later, also when it equals the first row's key", () => {
+      for (const later of ["first", "from-another-home"]) {
+        expect(move((stored, value) => { if (value === "last") stored.set("custom/a", later); })).toEqual({ result: "CONFIG_NEWER_VERSION", stored: { "custom/a": later, "custom/b": "original-b" } });
+        // Stored before this move could read its own key back.
+        const early = move((stored, value) => { if (value === "second") stored.set("custom/a", later); });
+        expect([early.result, early.stored]).toEqual([expect.objectContaining({ ok: false, status: 503 }), { "custom/a": later, "custom/b": "original-b" }]);
+      }
+    });
+
+    test("stops at an entry it cannot restore, and still restores the others", () => {
+      // Putting back "first" fails, and by the next step another home has stored that same key.
+      let failed = false;
+      const { result, stored } = move(() => {}, (entries, account, value) => {
+        if (failed || account !== "custom/a" || value !== "first" || entries.get(account) !== "second") return false;
+        failed = true;
+        entries.set(account, "first");
+        return true;
+      });
+      expect([failed, result, stored]).toEqual([true, "CONFIG_NEWER_VERSION", { "custom/a": "first", "custom/b": "original-b" }]);
+    });
+
+    test("restores the original when the second write itself failed", () => {
+      const { result, stored } = move(() => {}, (_entries, _account, value) => value === "second");
+      expect(result).toMatchObject({ ok: false, status: 503 });
+      expect(stored).toEqual({ "custom/a": "original", "custom/b": "original-b" });
+    });
+  });
+
   describe("provider keys", () => {
     test("the account-switch caller, which skips the early check, gets the reason", async () => {
       const live = running();
-      const choose = async (id: string): Promise<[number | undefined, Json]> => {
-        const url = new URL("http://localhost/api/providers/keys/active"), body = JSON.stringify({ name: "custom", id });
+      const choose = async (id: string, path = "/api/providers/keys/active"): Promise<[number | undefined, Json]> => {
+        const url = new URL("http://localhost" + path), body = JSON.stringify(path.includes("codex-auth") ? { accountId: MAIN_CODEX_ACCOUNT_ID } : { name: "custom", id });
         const local = { pid: process.pid, port: 10100, attestationSecret: createLocalAttestationSecret() };
         const nonce = randomBytes(32).toString("base64url"), expiresAt = Date.now() + 5_000, digest = accountSwitchBodyDigest(new TextEncoder().encode(body));
         const request = new Request(url, { method: "PUT", body, headers: {
@@ -323,6 +374,12 @@ describe("a file that turns newer after the request started", () => {
       const before = files();
       const [status, answer] = await choose("k1");
       expect([status, answer.code, answer.error]).toEqual([...refused, expect.stringContaining("written by newer version")]);
+      // This caller may only switch accounts, so it is not told where the config is. The operator is.
+      for (const path of ["/api/providers/keys/active", "/api/codex-auth/active"]) {
+        const text = JSON.stringify(await choose("k1", path));
+        expect([path, text.includes("CONFIG_NEWER_VERSION"), text.includes(getConfigPath()), text.includes(root)]).toEqual([path, true, false, false]);
+      }
+      expect((await send(live, "PUT", "/api/providers/keys/active", { name: "custom", id: "k1" }))[1].error).toContain(getConfigPath());
       expect(live.providers.custom!.apiKey).toBe("second-key");
       expect(files()).toEqual(before);
     });

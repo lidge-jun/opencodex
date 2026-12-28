@@ -309,8 +309,8 @@ async function handleClaudeRemoteRoutesOnDemand(ctx: ManagementContext): Promise
 }
 
 export function handleManagementAPI(...args: Parameters<typeof routeManagementRequest>): Promise<Response | null> {
-  const [req, , config] = args;
-  return withConfigRefusalBoundary(req, config, () => routeManagementRequest(...args));
+  const [req, , config, , principal] = args;
+  return withConfigRefusalBoundary(req, config, principal, () => routeManagementRequest(...args));
 }
 
 async function routeManagementRequest(

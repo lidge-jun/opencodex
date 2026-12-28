@@ -101,10 +101,11 @@ new route belongs on that list only if all its requests save the config. Otherwi
 lease or a decision for one Child still works. The save checks the file again, because it can change while a
 request runs. Such a late 409 does not always mean that nothing happened: when the file turns newer while
 `POST /api/claude-remote` provisions the remote host, the host stays set up. The answer then has
-`provisioned: true`, the host record is not saved and no new tunnel starts. A credential from a sign-in is stored
-only after another check, and a refused move of a provider key to the keychain puts the keychain back. The
-defaults a Child inherits are saved once and for good, so they are never taken from the memory of a server
-whose file is newer.
+`provisioned: true`, the host record is not saved and no new tunnel starts. A credential from a sign-in is stored only after
+another check, and a refused move of a provider key to the keychain tries to put the keychain back. That can
+fail when the OS keychain refuses it, and then a console warning says how many new keys were left there. A
+caller that may only switch accounts gets the same 409 without the path of the file. The defaults a Child
+inherits are saved once and for good, so they are never taken from the memory of a server whose file is newer.
 
 Two readers get an answer from `src/config/newer-config-view.ts` instead, and neither may write:
 
