@@ -50408,12 +50408,18 @@
 1	a branch predating the freeze must be checked as a proposed merge against the target tip
 1	a case cannot collide with a vector or pass alongside a malformed suite artifact
 1	a ledger must be new and unambiguous across case IDs and covered locations
+1	a merged exception survives a Rust-backed change but cannot excuse another TS change
+4	a move cannot assume an indirect process launch is unrelated: %s
+1	a same-commit comparison reports every pending ledger location for an existing case
+1	a tracked Bun launcher loses its computed entrypoint after an exact move
 1	a tracked launcher may assemble the entrypoint from separate variables
 1	an empty base and an unrelated change pass without evidence
+1	an unrelated comparison retains a merged phase blocker until the ledger entry is removed
 1	bad flags, refs, malformed base and missing head manifest never pass
 1	copied IDs, malformed cases and missing or non-regular references are not evidence
 1	exact renames cannot leave src or strand an importer inside the frozen area
 1	overlapping TS paths cannot borrow another area's case
+1	process launchers require literal entrypoints for the move exemption
 1	renames reject computed loads and entrypoints in scripts outside the module graph
 1	row 1 rejects TS alone even with a tampered checkout and checker
 1	row 2 rejects a new case without matching Rust or a waiver

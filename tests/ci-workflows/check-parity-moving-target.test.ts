@@ -206,6 +206,49 @@ describe("parity moving target Git guard", () => {
     }
   }, 15000);
 
+  function mergedException() {
+    base();
+    write(source, changed);
+    write(scenario, { ...example, targets: { ts: "supported", rust: "pending" } });
+    write(ledger, entry);
+    return commit();
+  }
+
+  const blocker = { area: area.id, phase: area.phase, case: example.id, ledger: entry.id };
+
+  test("an unrelated comparison retains a merged phase blocker until the ledger entry is removed", () => {
+    const ref = mergedException();
+    write("README.md", "unrelated");
+    expect(check(ref, 0)).toMatchObject({ blocksPhaseExit: true, blockers: [blocker] });
+    expect(run("--base", ref).out).toContain(entry.id + " blocks phase exit " + area.phase);
+    rmSync(join(root, ledger));
+    expect(check(ref, 0)).toMatchObject({ blocksPhaseExit: false, blockers: [] });
+  });
+
+  test("a same-commit comparison reports every pending ledger location for an existing case", () => {
+    mergedException();
+    write(harness + "ledger/next.json", { ...entry, id: "next", where: "/client/r/error/detail" });
+    const ref = commit();
+    const result = check(ref, 0, ref);
+    expect(result.blocksPhaseExit).toBe(true);
+    expect(result.blockers).toHaveLength(2);
+    expect(result.blockers).toContainEqual(blocker);
+    expect(result.blockers).toContainEqual({ ...blocker, ledger: "next" });
+  });
+
+  test("a merged exception survives a Rust-backed change but cannot excuse another TS change", () => {
+    const ref = mergedException();
+    write(source, "export const read = () => 3;");
+    write(scenario.replace("read.basic", "read.next"), { ...example, id: "read.next" });
+    write(rust, "fn new_fn() {}");
+    expect(check(ref, 0)).toMatchObject({ blocksPhaseExit: true, blockers: [blocker] });
+    write(rust, "fn ingest() {}\n");
+    expect(check(ref, 1)).toMatchObject({ blocksPhaseExit: true, blockers: [blocker] });
+    write(ledger, { ...entry, cases: [example.id, "read.next"] });
+    const edited = check(ref, 1);
+    expect(edited.blockers).toContainEqual({ ...blocker, case: "read.next" });
+  });
+
   test("a ledger must be new and unambiguous across case IDs and covered locations", () => {
     const ref = base();
     write(source, changed);
@@ -271,6 +314,67 @@ describe("parity moving target Git guard", () => {
     check(ref, 1);
     rmSync(join(root, "scripts/start.sh"));
     write("src/consumer.ts", "require(\n  moduleName\n)");
+    check(ref, 1);
+  });
+
+  test("a tracked Bun launcher loses its computed entrypoint after an exact move", () => {
+    const launcher = "src/start.ts";
+    write(launcher, [
+      'const child = Bun.spawn([process.execPath, `src/server/${process.argv[2]}.ts`],',
+      '  { stdout: "inherit", stderr: "inherit" });',
+      "process.exitCode = await child.exited;",
+    ].join("\n"));
+    const ref = base();
+    const launch = () => Bun.spawnSync([process.execPath, launcher, "read"], {
+      cwd: root, env: fixtureGitEnv(), stdout: "pipe", stderr: "pipe",
+    });
+    expect(launch().exitCode).toBe(0);
+    git("mv", source, "src/server/moved.ts");
+    const broken = launch();
+    expect(broken.exitCode).not.toBe(0);
+    expect(broken.stderr.toString().replaceAll("\\", "/")).toContain(source);
+    check(ref, 1);
+  });
+
+  test("process launchers require literal entrypoints for the move exemption", () => {
+    const ref = base();
+    git("mv", source, "src/server/moved.ts");
+    const launcher = "src/start.ts";
+    write(launcher, [
+      "import { spawnSync, fork } from 'node:child_process';",
+      "Bun.spawn([process.execPath, 'src/server/other.ts']);",
+      "spawnSync('node', ['src/server/other.js']);",
+      "fork('src/server/other.js');",
+    ].join("\n"));
+    check(ref, 0);
+    for (const call of [
+      "Bun.spawnSync([process.execPath, script])",
+      "Bun.spawn({ cmd: ['bun', script] })",
+      "cp.spawn(process.execPath, [script])",
+      "cp.spawnSync('bun', ['run', script])",
+      "cp.execFile(file, [])",
+      "cp.execFileSync('node', args)",
+      "cp.fork(script)",
+      "(Bun.spawn)(['bun', script])",
+      "const { execFile: run } = cp; run('node', [script])",
+      "const start = Bun.spawn; start([process.execPath, script])",
+    ]) {
+      write(launcher, "import * as cp from 'node:child_process';\n" + call);
+      check(ref, 1);
+    }
+    write(launcher, "import { spawn as start } from 'node:child_process'; start('bun', [script]);");
+    check(ref, 1);
+  }, 15000);
+
+  test.each([
+    "cp.fork('src/server/wrapper.js', [process.argv[2]])",
+    "cp.spawn('sh', ['-c', 'bun src/server/$ENTRY.ts'])",
+    "Bun.spawn.call(Bun, [process.execPath, script])",
+    "cp.spawnSync.apply(cp, [process.execPath, [script]])",
+  ])("a move cannot assume an indirect process launch is unrelated: %s", call => {
+    write("src/start.ts", "import * as cp from 'node:child_process';\n" + call);
+    const ref = base();
+    git("mv", source, "src/server/moved.ts");
     check(ref, 1);
   });
 

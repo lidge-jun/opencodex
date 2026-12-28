@@ -238,7 +238,7 @@ function unreferenced(tree: Tree, path: string, other: string): boolean {
       parts.pop();
     }
   }
-  const possible = new Set(callers(tree, ["import|require|glob|eval|bun|node|tsx|\\\\"], [...local]));
+  const possible = new Set(callers(tree, ["import|require|glob|eval|bun|node|tsx|spawn|execFile|fork|\\\\"], [...local]));
   const directoryNames = directories.map(dir => dir.split("/").at(-1)!);
   for (const hit of callers(tree, directoryNames.map(name => "(^|/)" + name + "/"))) possible.add(hit);
   const launches = callers(tree, ["(^|[[:space:]])(bun|node|tsx|deno)[[:space:]].*[$`]"]);
@@ -258,7 +258,56 @@ function literalLoadsOnly(path: string, text: string, stems: string[]) {
   const ts: typeof import("../../gui/node_modules/typescript") = require("../../gui/node_modules/typescript");
   const file = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
   if ((file as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] }).parseDiagnostics.length) return false;
+  const launchers = new Map(["spawn", "spawnSync", "execFile", "execFileSync", "fork"].map(name => [name, name]));
+  for (const statement of file.statements) {
+    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)
+      || !/^(?:node:child_process|child_process|bun)$/.test(statement.moduleSpecifier.text)) continue;
+    const bindings = statement.importClause?.namedBindings;
+    if (!bindings || !ts.isNamedImports(bindings)) continue;
+    for (const specifier of bindings.elements) {
+      const name = specifier.propertyName?.text;
+      if (name && launchers.has(name)) launchers.set(specifier.name.text, name);
+    }
+  }
+
+  // Only direct launches with plain literal words can support a move. A
+  // string passed to a shell or interpreter can itself compute a script name.
+  const shells = new Set(["sh", "bash", "dash", "zsh", "ksh", "fish", "cmd", "powershell", "pwsh"]);
+  function literalWord(word: ts.Expression): boolean {
+    if (!ts.isStringLiteralLike(word) || !/^[a-z0-9_./:@+-]+$/i.test(word.text)) return false;
+    const name = word.text.split("/").at(-1)!.toLowerCase().replace(/\.exe$/, "");
+    return !shells.has(name) && !["-c", "-e", "-p", "--eval", "--print"].includes(name);
+  }
+  function knownCommand(command: ts.Expression | undefined): boolean {
+    return !!command && (literalWord(command) || ts.isPropertyAccessExpression(command)
+      && ts.isIdentifier(command.expression) && command.expression.text === "process" && command.name.text === "execPath");
+  }
+
+  // Look at the method reference itself so assigning it to a variable or
+  // invoking it via call/apply/bind cannot hide a computed entrypoint.
+  function uncertainLaunch(node: ts.Node) {
+    if (!ts.isIdentifier(node) && !ts.isStringLiteralLike(node)) return false;
+    const api = launchers.get(node.text);
+    if (!api || ts.isImportSpecifier(node.parent)) return false;
+    let target: ts.Node = node;
+    if (ts.isPropertyAccessExpression(node.parent) && node.parent.name === node
+      || ts.isElementAccessExpression(node.parent) && node.parent.argumentExpression === node) {
+      target = node.parent;
+    } else if (!ts.isIdentifier(node)) return false;
+    const call = target.parent;
+    if (!ts.isCallExpression(call) || call.expression !== target) return true;
+    const [first, second] = call.arguments;
+    if (!first) return true;
+    // Bun takes the executable and argv together. Node separates them.
+    if (ts.isArrayLiteralExpression(first)) {
+      return !knownCommand(first.elements[0]) || !first.elements.slice(1).every(literalWord);
+    }
+    if (api === "fork" ? !literalWord(first) : !knownCommand(first)) return true;
+    return !!second && (!ts.isArrayLiteralExpression(second) || !second.elements.every(literalWord));
+  }
+
   function uncertain(node: ts.Node): boolean {
+    if (uncertainLaunch(node)) return true;
     if (ts.isStringLiteralLike(node) && stems.some(stem => node.text.toLowerCase().includes(stem))) return true;
     if (ts.isIdentifier(node) && ["eval", "glob", "Glob"].includes(node.text)) return true;
     if (node.kind === ts.SyntaxKind.ImportKeyword || ts.isIdentifier(node) && node.text === "require") {
@@ -315,7 +364,7 @@ function evidence(diff: Change[], base: Tree, head: Tree) {
   }
 
   const ids = new Set<string>();
-  const cases = new Map<string, ParityCase>();
+  const cases = new Map<string, { path: string; value: ParityCase }>();
   const fresh = new Map<string, ParityCase>();
   const ledger = new Map<string, LedgerEntry>();
   for (const path of head.files.keys()) {
@@ -331,7 +380,7 @@ function evidence(diff: Change[], base: Tree, head: Tree) {
       if (!result.success || !referencesExist(result.data, head)) return;
       const value = result.data;
       key = value.id;
-      cases.set(key, value);
+      cases.set(key, { path, value });
       // A copied case, or one moved while editing it, still has its old ID.
       if (added.has(path) && !oldIds.has(key) && value.targets.ts === "supported"
         && value.targets.rust !== "not-applicable" && path.split("/").length === 6
@@ -351,26 +400,29 @@ function evidence(diff: Change[], base: Tree, head: Tree) {
   }
 
   const now = new Date();
-  const pending = new Map<string, string[]>();
+  const pending: { path: string; case: string; ledger: string }[] = [];
+  const newWaivers = new Set<string>();
   const covered = new Set<string>();
   for (const [path, entry] of ledger) {
     if (Date.parse(entry.openedAt) > now.getTime() + 14 * 3_600_000) return;
     for (const id of entry.cases) {
-      const value = cases.get(id);
+      const scenario = cases.get(id);
       const location = id + entry.where;
-      if (covered.has(location) || !value || value.targets.ts === "not-applicable"
-        || value.targets.rust === "not-applicable") return;
+      if (covered.has(location) || !scenario || scenario.value.targets.ts === "not-applicable"
+        || scenario.value.targets.rust === "not-applicable") return;
       covered.add(location);
-      if (added.has(path) && entry.class === "rust-pending" && path === LEDGER + entry.id + ".json"
-        && entry.openedAt <= now.toISOString().slice(0, 10)) {
-        pending.set(id, [...pending.get(id) ?? [], entry.id]);
-      }
+      if (entry.class !== "rust-pending") continue;
+      // Outstanding debt belongs to the proposed tree. Only a new ledger file
+      // can excuse a fresh case in this diff, and expiry is checked per area.
+      pending.push({ path: scenario.path, case: id, ledger: entry.id });
+      if (added.has(path) && path === LEDGER + entry.id + ".json"
+        && entry.openedAt <= now.toISOString().slice(0, 10)) newWaivers.add(id);
     }
   }
   function expired(phase: string) {
     return [...ledger.values()].some(entry => isLedgerEntryExpired(entry, { now, currentPhase: "phase-" + phase }));
   }
-  return { fresh, pending, expired };
+  return { fresh, newWaivers, pending, expired };
 }
 
 function evaluate(baseRef: string, headRef: string) {
@@ -389,6 +441,19 @@ function evaluate(baseRef: string, headRef: string) {
   const failures: string[] = [];
   const blockers: { area: string; phase: string; case: string; ledger: string }[] = [];
   let proof: ReturnType<typeof evidence> | null = null;
+  if (!after.regularSuite || [...after.files.keys()].some(path => path.startsWith(LEDGER) && /\.json$/i.test(path))) {
+    proof = evidence(diff, before, after);
+    if (!proof) failures.push("Cannot determine phase blockers from an invalid parity suite.");
+    else {
+      for (const area of proposed.areas) {
+        for (const pending of proof.pending) {
+          if (matches(area.casePaths, pending.path)) {
+            blockers.push({ area: area.id, phase: area.phase, case: pending.case, ledger: pending.ledger });
+          }
+        }
+      }
+    }
+  }
   for (const area of frozen.areas) {
     const next = proposed.areas.find(candidate => candidate.id === area.id);
     if (mixed && (!next || PATHS.some(key => area[key].some(path => !next[key].includes(path))))) {
@@ -406,13 +471,9 @@ function evaluate(baseRef: string, headRef: string) {
     }
     const rust = diff.some(change => change.path.endsWith(".rs") && matches(area.rustPaths, change.path)
       && after.files.has(change.path) && before.files.get(change.before) !== after.files.get(change.path));
-    const scenarios = [...proof.fresh].filter(([path]) => matches(area.casePaths, path));
-    let covered = false;
-    for (const [, scenario] of scenarios) {
-      const entries = proof.pending.get(scenario.id) ?? [];
-      for (const ledger of entries) blockers.push({ area: area.id, phase: area.phase, case: scenario.id, ledger });
-      if (entries.length || (rust && scenario.targets.rust === "supported")) covered = true;
-    }
+    const { fresh, newWaivers } = proof;
+    const covered = [...fresh].some(([path, scenario]) => matches(area.casePaths, path)
+      && (newWaivers.has(scenario.id) || (rust && scenario.targets.rust === "supported")));
     if (!covered) {
       const paths = touched.map(change => change.status === "D" ? change.before : change.path);
       failures.push(area.id + " " + JSON.stringify(paths)
