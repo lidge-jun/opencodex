@@ -97,11 +97,17 @@ describe("parity harness imports", () => {
     expect(generatorViolationsOf(source)).toEqual([GENERATOR + " -> ../../../../src/lib/ocx-core-brain"]);
   });
 
+  test("the D12 runner and its executable child reach nothing outside the harness", () => {
+    const { violations } = violationsFrom(repoRoot(), [...modulesIn(HARNESS + "cases/pool"), HARNESS + "sim/acp-child.ts"]);
+    expect(violations).toEqual([]);
+  });
+
   test("the runner reaches nothing outside the harness", () => {
-    const { violations, visited } = violationsFrom(repoRoot(), [RUNNER, HARNESS + "verifier/run-m1.ts", ...modulesIn(DRIVE), ...modulesIn(HARNESS + "sim")]);
+    const { violations, visited } = violationsFrom(repoRoot(), [RUNNER, HARNESS + "verifier/run-m1.ts", ...modulesIn(DRIVE), ...modulesIn(HARNESS + "sim"), ...modulesIn(HARNESS + "mutate")]);
     expect(violations).toEqual([]);
     expect(visited).toContain(DRIVE + "/supervisor.ts");
     expect(visited).toContain(HARNESS + "sim/server.ts");
+    expect(visited).toContain(HARNESS + "mutate/run-live.ts");
   });
 
   test.each([

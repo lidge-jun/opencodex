@@ -1098,8 +1098,8 @@ describe("the version in the store decides", () => {
 
   /**
    * Run a child script with few file descriptors, which `exhaust()` uses up and `release()` gives back.
-   * The limit is a POSIX one, and it has to be real: SQLite opens the files itself. The script prints
-   * the hashes that have to survive the end of the process.
+   * The limit is a POSIX one, and it has to be real: SQLite opens the files itself. Bun on macOS reports
+   * it as EBADF. The script prints the hashes that have to survive the end of the process.
    */
   function expectKeptWithoutDescriptors(path: string, script: string): void {
     const child = Bun.spawnSync(["sh", "-c", 'ulimit -n 128 && exec "$0" -e "$1" "$2"', process.execPath, `
@@ -1109,7 +1109,7 @@ describe("the version in the store decides", () => {
       import { closeWithoutCheckpoint, readSqliteUserVersion } from ${JSON.stringify(repoPath("src/state/sqlite-version-probe.ts"))};
       ${hashesSource}
       const taken = [];
-      const exhaust = () => { try { for (;;) taken.push(openSync("/dev/null", "r")); } catch (error) { if (error.code !== "EMFILE") throw error; } };
+      const exhaust = () => { try { for (;;) taken.push(openSync("/dev/null", "r")); } catch (error) { if (!taken.length || !(error.code === "EMFILE" || process.platform === "darwin" && error.code === "EBADF")) throw error; } };
       const release = () => { for (const descriptor of taken.splice(0)) closeSync(descriptor); };
       const upgrade = sql => { const newer = new Database(path); newer.exec(sql); newer.close(); console.log(hashes()); };
       ${script}`, path], { env: process.env });
@@ -1137,7 +1137,7 @@ describe("the version in the store decides", () => {
   });
 
   test.skipIf(process.platform === "win32")("creating the coordinator sets the descriptors aside as well", () => {
-    expectKeptWithoutDescriptors(join(home, "coordinator.sqlite"), `
+    expectKeptWithoutDescriptors(join(realpathSync.native(home), "coordinator.sqlite"), `
       const { openCodexCoordinatorTransaction } = await import(${JSON.stringify(repoPath("src/codex/transition-state.ts"))});
       const created = openCodexCoordinatorTransaction(path);
       created.commit();

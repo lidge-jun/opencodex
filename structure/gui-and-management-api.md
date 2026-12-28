@@ -111,6 +111,8 @@ The proxy publishes its engine name, state manifest schema, build commit and a r
 
 The authenticated `GET /api/system/capabilities` in `src/server/management/system-routes.ts` returns the proxy identity, protocol, readable state ranges, required and optional features and ABI versions. Only the identity subset belongs on public health. For a scoped local read the server also signs the response status and exact body with the request nonce, method, path, PID and port (`src/lib/runtime-capability-proof.ts`). The caller checks both proofs before negotiating. Older proxies without the new marker use the existing health challenge when a protected record is available.
 
+Authenticated capabilities and system health include `engineSelection` from `src/server/management/engine-settings.ts`. It observes the persisted request independently of the live routing snapshot. The fields are diagnostic and have no role in protocol negotiation. An invalid or newer file yields `engineSelectionUnavailable`. A blocked `PUT /api/settings` engine change returns 409 before any sibling can apply. A permitted change requires a single-field request and rebases only that field after persistence.
+
 ## Authentication boundaries
 
 Kiro management login starts the native device flow only when `POST /api/oauth/login`

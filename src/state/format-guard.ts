@@ -117,11 +117,17 @@ export function readStoreFile(path: string): { bytes: Buffer; accept: () => void
   return { bytes, accept: () => { if (before && before.state === after?.state) accept(path, before.state); } };
 }
 
-/** After a save: record the file as supported if the path still holds exactly what was written. */
-export function noteWrittenStoreFile(path: string, written: Uint8Array): void {
+/**
+ * After a save: record the file as supported if the path still holds exactly what was written.
+ * `replaced` is the file the save replaced behind a link, recorded too if the path still leads to it.
+ */
+export function noteWrittenStoreFile(path: string, written: Uint8Array, replaced = path): void {
   try {
     const file = readStoreFile(path);
-    if (file.bytes.equals(written)) file.accept();
+    if (!file.bytes.equals(written)) return;
+    file.accept();
+    const state = fileState(replaced)?.state;
+    if (state !== undefined && state === accepted.get(path)) accept(replaced, state);
   } catch { /* the next check reads the file */ }
 }
 

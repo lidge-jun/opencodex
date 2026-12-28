@@ -857,6 +857,8 @@ function agyDelegationConfigError(value: unknown): string | null {
 
 export function validateConfigCandidate(value: unknown): { ok: true; config: OcxConfig } | { ok: false; error: string } {
   // The read schema tolerates hand-edited settings. A write must not silently erase them.
+  const engine = rawConfigRecord(value)?.engine;
+  if (engine !== undefined && typeof engine !== "string") return { ok: false, error: "engine must be a string" };
   const autoSpeed = rawConfigRecord(value)?.autoSpeed;
   if (autoSpeed !== undefined) {
     const result = autoSpeedSchema.safeParse(autoSpeed);

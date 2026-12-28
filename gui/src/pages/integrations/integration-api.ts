@@ -33,6 +33,8 @@ export const FILE_INTEGRATION_CLIENTS = [
 export type FileIntegrationClientId = (typeof FILE_INTEGRATION_CLIENTS)[number];
 export type IntegrationClientId = FileIntegrationClientId;
 export type IntegrationState = "absent" | "current" | "stale" | "conflict" | "unsafe";
+export type UnifiedIntegrationState = "off" | "on" | "modified" | "conflict" | "recovering" | "unavailable";
+export type IntegrationSafetyState = IntegrationState;
 export type IntegrationReason =
   | "unparseable"
   | "not-regular-file"
@@ -78,7 +80,10 @@ export type IntegrationSupersededReason = "owned-config-file" | "unestablished-s
 export interface IntegrationStatus {
   clientId: FileIntegrationClientId;
   state: IntegrationState;
+  unifiedState?: UnifiedIntegrationState;
+  safetyState?: IntegrationSafetyState;
   installed: boolean;
+  pendingOperation?: { kind: IntegrationJournalRow["kind"]; opId?: string; restores?: string };
   configPath: string;
   appliedAt?: string;
   lastOpId?: string;
@@ -110,6 +115,14 @@ export interface IntegrationStatus {
   droidReasoning?: DroidReasoningStatus;
 }
 
+export function unifiedStateOf(status: Pick<IntegrationStatus, "state" | "unifiedState" | "installed">): UnifiedIntegrationState {
+  if (status.unifiedState) return status.unifiedState;
+  if (!status.installed || status.state === "unsafe") return "unavailable";
+  if (status.state === "conflict") return "conflict";
+  if (status.state === "stale") return "modified";
+  return status.state === "current" ? "on" : "off";
+}
+
 export interface DroidReasoningModel {
   model: string;
   label: string;
@@ -125,7 +138,7 @@ export interface DroidReasoningStatus {
 export function canDisableKiloWithCandidateIssue(status: IntegrationStatus): boolean {
   return status.clientId === "kilo" && !!status.lastOpId
     && (status.reason === "candidate-conflict"
-      || (status.state === "unsafe" && !!status.candidateFailurePath
+      || ((status.safetyState ?? status.state) === "unsafe" && !!status.candidateFailurePath
         && status.candidateFailurePath !== status.configPath));
 }
 
@@ -159,10 +172,20 @@ export interface IntegrationMutationResult {
   ok: true;
   clientId: FileIntegrationClientId;
   changed: boolean;
-  state: IntegrationState;
+  state: IntegrationSafetyState;
   opId?: string;
   message: string;
   profileId?: number;
+}
+
+/** What settling an interrupted change left to decide. "resume" is the operation that never took effect. */
+export interface IntegrationRecoveryResult {
+  ok: true;
+  clientId: FileIntegrationClientId;
+  changed: boolean;
+  message: string;
+  profileId?: number;
+  resume?: { operation: IntegrationPlanOperation; opId?: string };
 }
 
 export type IntegrationToggleResult = IntegrationMutationResult & { results?: AsideProfileOutcome[] };
@@ -183,7 +206,7 @@ export interface IntegrationMutationPlan {
   version: 1;
   clientId: FileIntegrationClientId;
   operation: IntegrationPlanOperation;
-  state: IntegrationState;
+  state: IntegrationSafetyState;
   foreignEdit: IntegrationPlanForeignEdit;
   changes: IntegrationPlanChange[];
   fingerprint: string;
@@ -232,7 +255,7 @@ export interface IntegrationRefusalEnvelope {
   error: string;
   code: IntegrationRefusalCode;
   clientId: FileIntegrationClientId;
-  state: IntegrationState;
+  state: IntegrationSafetyState;
   reason: IntegrationRefusalReason;
   message: string;
   snapshotPath?: string;
@@ -277,7 +300,7 @@ const REFUSAL_CODES: ReadonlySet<string> = new Set<IntegrationRefusalCode>([
   "integration_snapshot_expired",
   "integration_mutation_failed",
 ]);
-const INTEGRATION_STATES: ReadonlySet<string> = new Set<IntegrationState>([
+const INTEGRATION_STATES: ReadonlySet<string> = new Set<IntegrationSafetyState>([
   "absent",
   "current",
   "stale",
@@ -592,6 +615,27 @@ export async function previewIntegrationRestore(
   })));
   if (plan.operation !== "restore" || plan.profileId !== profileId) throw invalidPreviewResponse();
   return plan;
+}
+
+/**
+ * Settle the client's interrupted change on the server. This starts no other change and edits no preference.
+ *
+ * An answer with "resume" still needs the user's confirmation through the ordinary dialog for that operation.
+ */
+export async function recoverIntegration(
+  apiBase: string,
+  client: FileIntegrationClientId,
+  { profileId, hermesProfile, signal }: { profileId?: number; hermesProfile?: string; signal?: AbortSignal } = {},
+): Promise<IntegrationRecoveryResult> {
+  const path = profileId === undefined
+    ? withQuery("/api/client-integrations/recover", hermesScope(hermesProfile, true))
+    : `${profilePath(profileId)}/recover`;
+  const result = await readResponse<IntegrationRecoveryResult>(await fetch(`${apiBase}${path}`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(profileId === undefined ? { clientId: client } : {}), signal,
+  }));
+  if (profileId !== undefined && result.profileId !== profileId) throw new IntegrationApiError(502, { code: "invalid_aside_profile_response" });
+  return result;
 }
 
 export async function toggleIntegration(apiBase: string, client: FileIntegrationClientId, options: ToggleIntegrationOptions) {

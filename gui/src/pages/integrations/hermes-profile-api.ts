@@ -1,15 +1,17 @@
-import { IntegrationApiError, readIntegrationResponse, type IntegrationState } from "./integration-api";
+import { IntegrationApiError, readIntegrationResponse, type IntegrationState, type UnifiedIntegrationState } from "./integration-api";
 
 /** One Hermes profile as GET /api/client-integrations/hermes/profiles reports it (#7674). */
 export interface HermesProfileStatus {
   hermesProfile: string;
   configPath: string;
   state: IntegrationState;
+  unifiedState?: UnifiedIntegrationState;
   installed: boolean;
   error?: string;
 }
 
 const STATES: readonly IntegrationState[] = ["absent", "current", "stale", "conflict", "unsafe"];
+const UNIFIED_STATES: readonly UnifiedIntegrationState[] = ["off", "on", "modified", "conflict", "recovering", "unavailable"];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -25,10 +27,12 @@ export async function loadHermesProfiles(apiBase: string, signal?: AbortSignal):
   if (!isRecord(body) || !Array.isArray(body.profiles)) invalid();
   const profiles = body.profiles.map((row): HermesProfileStatus => {
     if (!isRecord(row) || typeof row.hermesProfile !== "string" || typeof row.configPath !== "string"
-      || typeof row.installed !== "boolean" || !STATES.includes(row.state as IntegrationState)) invalid();
+      || typeof row.installed !== "boolean" || !STATES.includes(row.state as IntegrationState)
+      || (row.unifiedState !== undefined && !UNIFIED_STATES.includes(row.unifiedState as UnifiedIntegrationState))) invalid();
     return {
       hermesProfile: row.hermesProfile, configPath: row.configPath,
       state: row.state as IntegrationState, installed: row.installed,
+      ...(row.unifiedState !== undefined ? { unifiedState: row.unifiedState as UnifiedIntegrationState } : {}),
       ...(typeof row.error === "string" ? { error: row.error } : {}),
     };
   });

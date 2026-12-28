@@ -637,8 +637,10 @@ jobs:
     if: github.event_name != 'pull_request' || needs.changes.outputs.want_macos == 'true'
     runs-on: macos-latest
     # Four shards and widget take all five macOS runner slots, so there is no room for a fifth shard. At 20
-    # minutes all four were cancelled without a failing test (run 43508374033).
-    timeout-minutes: 30
+    # minutes all four were cancelled without a failing test (run 43508374033). At 30 minutes shards 2, 3 and 4
+    # of #10418 were cancelled in batches 87/94, 85/90 and 97/100 (run 52227922968). fail-fast is off, so each
+    # of them reached the limit on its own. The owner approved 45 minutes on 2026-12-28.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -662,7 +664,7 @@ jobs:
       - name: Test in fresh-process batches
         env:
           TEST_SHARD: ${{ matrix.shard }}/4
-          BUN_TEST_SHARD_LIMIT_SECONDS: '1560'
+          BUN_TEST_SHARD_LIMIT_SECONDS: '2460' # the job limit minus setup and three minutes
           BUN_TEST_FILE_SCOPE: all
           BUN_TEST_BATCH_SIZE: '12'
           BUN_TEST_PARALLEL: '1'
@@ -741,8 +743,9 @@ jobs:
     if: >-
       github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && (github.event.inputs.lane == '' || github.event.inputs.lane == 'all') || github.event_name == 'pull_request' && needs.changes.outputs.want_windows == 'true'
     runs-on: ${{ fromJSON(needs.changes.outputs.windows_runner) }}
-    # A shard holds about 16 recorded minutes, and a slow runner has doubled that (run 50961789188).
-    timeout-minutes: 45
+    # A shard holds about 16 recorded minutes, and a slow runner has doubled that (run 50961789188). A passing
+    # shard has taken 41 minutes (run 52140295098). The owner approved 60 minutes on 2026-12-28.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -771,7 +774,7 @@ jobs:
         shell: bash
         env:
           TEST_SHARD: ${{ matrix.shard }}/8
-          BUN_TEST_SHARD_LIMIT_SECONDS: '2340' # the job limit minus setup and three minutes
+          BUN_TEST_SHARD_LIMIT_SECONDS: '3240' # the job limit minus setup and three minutes
           BUN_TEST_FILE_SCOPE: windows
           BUN_TEST_BATCH_SIZE: "6"
           BUN_TEST_BATCH_TIMEOUT_SECONDS: "480"
@@ -845,6 +848,24 @@ jobs:
       - *setup_bun
       - name: Build, start, and recreate the container
         run: bun scripts/ci/docker-smoke.ts
+
+  # The parity suites skip their network namespace cases on the self-hosted pool, which refuses namespaces.
+  # This job runs them on a hosted machine and fails when one is skipped. Pull requests get it from rust-crates.yml.
+  netns-parity:
+    name: netns parity
+    needs: changes
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *setup_test_bun
+      - *install_root
+      # Ubuntu's AppArmor keeps ordinary users from using a namespace. The machine is discarded after the job.
+      - name: Allow network namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Run the network namespace suites
+        run: bun scripts/ci/netns-parity-e2e.ts
 
   # Nothing else builds the site on a pull request. The frozen install also fails when the manifest and the
   # lockfile of docs-site disagree.
@@ -1136,7 +1157,7 @@ jobs:
   ci:
     name: ci
     if: always() && (github.event_name != 'workflow_dispatch' || github.event.inputs.lane != 'windows-native-claim')
-    needs: [changes, static, test, test-changed, gates, platform-macos, macos-control, platform-windows, keyring-smoke, docker-smoke, docs-site-build, npm-global-smoke, widget, desktop-shell, setup-action, remote-helper]
+    needs: [changes, static, test, test-changed, gates, platform-macos, macos-control, platform-windows, keyring-smoke, docker-smoke, netns-parity, docs-site-build, npm-global-smoke, widget, desktop-shell, setup-action, remote-helper]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

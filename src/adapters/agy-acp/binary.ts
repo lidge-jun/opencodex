@@ -135,6 +135,17 @@ export function readAgyExecutable(binary: string): AgyExecutable | undefined {
   }
 }
 
+export function isAgyExecutable(binary: string): boolean {
+  const executable = readAgyExecutable(binary);
+  if (!executable) return false;
+  try {
+    accessSync(executable.path, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Probe once per executable identity; an unreadable probe is not cached so a fixed install recovers. */
 export async function probeAgyVersion(binary: string, run: RunVersion): Promise<AgyVersionProbe> {
   const executable = readAgyExecutable(binary);

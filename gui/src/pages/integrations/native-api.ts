@@ -9,7 +9,9 @@ import { readJsonIfOk } from "../../fetch-json";
  * `bun x tsc --noEmit` at the repository root does not read this file. CI did.
  */
 export type NativeIntegrationClientId = "claude" | "grok" | "codex" | "claude-desktop";
-export type NativeIntegrationState = "absent" | "current" | "unsafe";
+export type NativeIntegrationState = "absent" | "current" | "stale" | "unsafe";
+export type NativeUnifiedState = "off" | "on" | "modified" | "conflict" | "recovering" | "unavailable";
+export type NativeSafetyState = "absent" | "current" | "unsafe";
 export type NativeRefusalReason =
   | "not_installed"
   | "orphaned_marker"
@@ -23,6 +25,8 @@ export type NativeRefusalReason =
 export interface NativeStatus {
   clientId: NativeIntegrationClientId;
   state: NativeIntegrationState;
+  unifiedState?: NativeUnifiedState;
+  safetyState?: NativeSafetyState;
   installed: boolean;
   configPath: string;
   desiredEnabled: boolean;
@@ -37,7 +41,7 @@ export interface NativeToggleEnvelope {
   ok: true;
   clientId: NativeIntegrationClientId;
   changed: boolean;
-  state: NativeIntegrationState;
+  state: NativeSafetyState;
   message: string;
   desiredEnabled: boolean;
   reason?: string;

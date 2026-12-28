@@ -11,11 +11,13 @@ import {
 } from "../../src/adapters/agy-acp/pool";
 import type { AgyAcpChild } from "../../src/adapters/agy-acp/process";
 import {
-  agyAccountAuthority, loginRevision, nextProfileName, profileNames, registeredProfileNames, removeProfile, selectedName, selectProfile,
+  agyAccountAuthority, loginMarkerFile, loginRevision, nextProfileName, pendingLoginMarker, profileNames, registeredProfileNames, removeProfile, selectedName, selectProfile,
 } from "../../src/adapters/agy-acp/profiles";
 import { activeRelogin, cancelRelogin, clearDeadRelogin, RELOGIN_TICKET_ENV, reloginProfile, reserveRelogin } from "../../src/adapters/agy-acp/relogin";
+import { readTicket } from "../../src/adapters/agy-acp/relogin-ticket";
 import { clearAgyUsageCacheForTests } from "../../src/adapters/agy-acp/usage";
-import { ownerScope, selfHolderIdentity } from "../../src/lib/process-holder.mjs";
+import { signInAgy } from "../../src/cli/account-agy";
+import { ownerScope, selfHolderIdentity, UNPROVABLE_OWNER_SCOPE } from "../../src/lib/process-holder.mjs";
 import { runWithRequestPeer } from "../../src/lib/request-peer-scope";
 import { FakeChild, parsed, provider, script, type Frame } from "../fixtures/agy-acp/harness";
 import { repoPath } from "../helpers/repo-root";
@@ -76,12 +78,14 @@ describe.skipIf(process.platform === "win32")("re-login of an existing agy label
   test("the default login has no private directory and only gets a new identity", async () => {
     const before = authority("default");
     await expect(reloginProfile("default", async () => { throw new Error("closed"); }, { config, root })).rejects.toThrow("closed");
-    expect(authority("default")).toBe(before);
+    const afterFailure = authority("default");
+    expect(afterFailure).toBeDefined();
+    expect(afterFailure).not.toBe(before);
     const homes: unknown[] = [];
     await reloginProfile("default", async home => { homes.push(home); }, { config, root });
     expect(homes).toEqual([undefined]);
     const once = authority("default");
-    expect(once).not.toBe(before);
+    expect(once).not.toBe(afterFailure);
     await reloginProfile("default", async () => {}, { config, root });
     expect(authority("default")).not.toBe(once);
     expect(registeredProfileNames(root)).toEqual(["personal", "work"]);
@@ -211,6 +215,174 @@ describe.skipIf(process.platform === "win32")("re-login of an existing agy label
     }, { config, root })).rejects.toThrow();
     chmodSync(join(root, "work"), 0o700);
     expect([readFileSync(tokenFile(join(root, "work")), "utf8"), authority("work")]).toEqual(["old", before]);
+  });
+
+  test("the default writer cannot touch storage when registration fails", async () => {
+    const binary = join(dir, "agy"), marker = join(dir, "executed");
+    writeFileSync(binary, '#!/bin/sh\n: > "$MARKER"\n', { mode: 0o700 });
+    const login = signInAgy({ binary, env: { MARKER: marker } }, undefined, new AbortController().signal, async () => {
+      await Bun.sleep(150);
+      throw new Error("registration failed");
+    });
+    await expect(login).rejects.toThrow("registration failed");
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  test("a wrapper killed before registration releases the ticket without launching the default CLI", async () => {
+    const binary = join(dir, "agy"), marker = join(dir, "executed"), waiting = join(dir, "waiting");
+    writeFileSync(binary, '#!/bin/sh\n: > "$MARKER"\n', { mode: 0o700 });
+    const wrapper = Bun.spawnSync([process.execPath, "-e", `
+      import { writeFileSync } from "node:fs";
+      import { signInAgy } from "./src/cli/account-agy";
+      import { reloginProfile } from "./src/adapters/agy-acp/relogin";
+      const { BINARY, MARKER, WAITING, CONFIG, ROOT } = process.env;
+      await reloginProfile("default", (dir, signal) =>
+        signInAgy({ binary: BINARY, env: { MARKER } }, dir, signal, async pid => {
+          writeFileSync(WAITING, String(pid));
+          process.kill(process.pid, "SIGKILL");
+        }), { config: CONFIG, root: ROOT });
+    `], {
+      cwd: repoPath(), timeout: 10_000, stdout: "ignore", stderr: "ignore",
+      env: { ...process.env, BINARY: binary, MARKER: marker, WAITING: waiting, CONFIG: config, ROOT: root },
+    });
+    expect(wrapper.signalCode).toBe("SIGKILL");
+    expect(readTicket("default", root)?.writer).toBe("starting");
+    const pid = Number(readFileSync(waiting, "utf8"));
+    expect(pid).toBeGreaterThan(1);
+    const deadline = Date.now() + 5_000;
+    for (;;) {
+      try { process.kill(pid, 0); }
+      catch (error) { expect((error as NodeJS.ErrnoException).code).toBe("ESRCH"); break; }
+      if (Date.now() >= deadline) throw new Error("Unregistered child did not exit");
+      await Bun.sleep(20);
+    }
+    expect(existsSync(marker)).toBe(false);
+    expect(authority("default")).toBeUndefined();
+    await reloginProfile("default", async () => {}, { config, root });
+    expect(authority("default")).toBeDefined();
+  }, 20_000);
+
+  test("a starting ticket protects a live wrapper and recovers after death or an unknown holder timeout", async () => {
+    const now = Date.now(), later = now + 61 * 60_000;
+    const save = (holder: object) => writeFileSync(ticketFile("default"), JSON.stringify({
+      id: DEAD, startedAt: now, holder, writer: "starting",
+    }), { mode: 0o600 });
+    save({ pid: process.pid, ...selfHolderIdentity() });
+    await cancelRelogin("default", config, root);
+    expect(activeRelogin("default", root, later)).toBe(DEAD);
+    expect(await reserveRelogin("default", config, root)).toBeUndefined();
+    save({ pid: process.pid, ownerScope: { host: "other" } });
+    expect(activeRelogin("default", root, now)).toBe(DEAD);
+    expect(activeRelogin("default", root, later)).toBeUndefined();
+    const gone = Number(Bun.spawnSync(["/bin/sh", "-c", "echo $$"]).stdout.toString());
+    save({ pid: gone, ownerScope: ownerScope() });
+    expect(activeRelogin("default", root)).toBeUndefined();
+    await cancelRelogin("default", config, root);
+    expect(readTicket("default", root)).toBeUndefined();
+    save({ pid: gone, ownerScope: ownerScope() });
+    expect(await reserveRelogin("default", config, root)).toBeString();
+  });
+
+  test("an unverifiable registered default writer expires after one hour without reviving the pending login", async () => {
+    const hour = 60 * 60_000;
+    const startedAt = Date.now() - hour;
+    const gone = Number(Bun.spawnSync(["/bin/sh", "-c", "echo $$"]).stdout.toString());
+    const unknown = { pid: gone, ownerScope: UNPROVABLE_OWNER_SCOPE };
+    writeFileSync(pendingLoginMarker("default", root), "", { mode: 0o600 });
+    writeFileSync(ticketFile("default"), JSON.stringify({
+      id: DEAD, startedAt, holder: unknown, writer: unknown, cancelled: true,
+    }), { mode: 0o600 });
+    expect(activeRelogin("default", root, startedAt + hour - 1)).toBe(DEAD);
+    expect(activeRelogin("default", root, startedAt + hour)).toBeUndefined();
+    const reserved = await reserveRelogin("default", config, root);
+    expect(reserved).toBeString();
+    expect(authority("default")).toBeUndefined();
+    await reloginProfile("default", async () => {}, { config, root, reserved });
+    expect(authority("default")).toBeDefined();
+  });
+
+  test("a verified live wrapper or registered default writer still protects the label past one hour", async () => {
+    const startedAt = Date.now() - 61 * 60_000;
+    const live = { pid: process.pid, ...selfHolderIdentity() };
+    const unknown = { pid: process.pid, ownerScope: UNPROVABLE_OWNER_SCOPE };
+    const gone = { pid: Number(Bun.spawnSync(["/bin/sh", "-c", "echo $$"]).stdout.toString()), ownerScope: ownerScope() };
+    const save = (holder: object, writer: object) => writeFileSync(ticketFile("default"), JSON.stringify({
+      id: DEAD, startedAt, holder, writer,
+    }), { mode: 0o600 });
+    for (const [holder, writer] of [[gone, live], [live, unknown]] as const) {
+      save(holder, writer);
+      await cancelRelogin("default", config, root);
+      expect(activeRelogin("default", root)).toBe(DEAD);
+      expect(await reserveRelogin("default", config, root)).toBeUndefined();
+    }
+    save(gone, unknown);
+    await cancelRelogin("default", config, root);
+    expect(readTicket("default", root)).toBeUndefined();
+  });
+
+  test("a cancelled default writer holds the label until its CLI exits", async () => {
+    const before = authority("default");
+    const observed: unknown[] = [];
+    const run = reloginProfile("default", async (_, signal) => {
+      await cancelRelogin("default", config, root);
+      if (!signal.aborted) await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
+      // Simulate a CLI still finishing a live write during its termination grace.
+      observed.push(await reserveRelogin("default", config, root));
+      observed.push(await reloginProfile("default", async () => {}, { config, root }).then(() => "started", error => error.name));
+      observed.push(authority("default"));
+    }, { config, root, cancelPollMs: 5 });
+    await expect(run).rejects.toThrow("cancelled");
+    expect(observed).toEqual([undefined, "ReloginOpenError", undefined]);
+    expect(activeRelogin("default", root)).toBeUndefined();
+    const invalidated = authority("default");
+    expect(invalidated).toBeDefined();
+    expect(invalidated).not.toBe(before);
+    await reloginProfile("default", async () => {}, { config, root });
+    expect(authority("default")).not.toBe(invalidated);
+  });
+
+  test("a default CLI failure after changing live storage cannot revive the prior cooldown", async () => {
+    const context: AgyPoolContext = { provider: { quotaPolling: false }, configDir: config, profiles: root };
+    const before = authority("default");
+    noteAgyQuotaRefusal(context, "default", "gemini-4-argon");
+    expect(agyPoolStatus(context).cooldowns.default).toBeNumber();
+    await expect(reloginProfile("default", async () => {
+      // The CLI reports failure and provides no guarantee it left its storage unchanged.
+      throw new Error("interrupted");
+    }, { config, root })).rejects.toThrow("interrupted");
+    expect(authority("default")).not.toBe(before);
+    expect(agyPoolStatus(context).cooldowns.default).toBeUndefined();
+  });
+
+  test("default sign-in suspends the old authority before the CLI can change live storage", async () => {
+    const before = authority("default");
+    expect(before).toBeDefined();
+    await reloginProfile("default", async () => {
+      expect(authority("default")).toBeUndefined();
+    }, { config, root });
+    expect(authority("default")).toBeDefined();
+    expect(authority("default")).not.toBe(before);
+  });
+
+  test("a failed marker rename after credential replacement cannot keep old account state", async () => {
+    const context: AgyPoolContext = { provider: { quotaPolling: false }, configDir: config, profiles: root };
+    const marker = loginMarkerFile("work", root);
+    // A directory at the final path allows staging, but refuses the publication rename.
+    mkdirSync(marker);
+    const before = authority("work");
+    expect(before).toBeDefined();
+    noteAgyQuotaRefusal(context, "work", "gemini-4-argon");
+    expect(agyPoolStatus(context).cooldowns.work).toBeNumber();
+    await expect(reloginProfile("work", async home => signIn(home!, "new"), { config, root })).rejects.toThrow();
+    expect(readFileSync(tokenFile(join(root, "work")), "utf8")).toBe("new");
+    expect(authority("work")).toBeUndefined();
+    expect(agyAccountAuthority("work", config, root, "prompt")).toBeUndefined();
+    expect(agyPoolStatus(context).cooldowns.work).toBeUndefined();
+    rmSync(marker, { recursive: true });
+    await reloginProfile("work", async home => signIn(home!, "next"), { config, root });
+    expect(authority("work")).toBeDefined();
+    expect(authority("work")).not.toBe(before);
+    expect(agyPoolStatus(context).cooldowns.work).toBeUndefined();
   });
 
   test("only the default login and existing labels are accepted", async () => {
@@ -343,6 +515,54 @@ describe.skipIf(process.platform === "win32")("re-login of an existing agy label
     expect(chooseAgyAccount(context, { model: request.modelId, tried: ["default", "personal"] })).toEqual({ ok: true, id: "work" });
   });
 
+  test("a default CLI still writing after its wrapper dies keeps the login fenced", async () => {
+    const home = join(dir, "orphan-home"), agy = join(dir, "agy");
+    const accounts = join(home, ".gemini", "opencodex-acp-profiles");
+    const ready = join(home, "ready"), release = join(home, "release");
+    mkdirSync(home, { mode: 0o700 });
+    writeFileSync(agy, [
+      "#!/bin/sh", "trap '' HUP TERM", 'echo $$ > "$HOME/ready"', "n=0",
+      'while [ ! -e "$HOME/release" ] && [ "$n" -lt 300 ]; do sleep 0.05; n=$((n+1)); done', "",
+    ].join("\n"), { mode: 0o700 });
+    const wrapper = Bun.spawn([process.execPath, repoPath("src/cli/index.ts"), "account", "agy", "login", "default"], {
+      env: { ...process.env, HOME: home, OPENCODEX_HOME: config, OPENCODEX_AGY_BIN: agy },
+      terminal: { cols: 120, rows: 30, data() {} },
+    });
+    const until = async (done: () => boolean) => {
+      const deadline = Date.now() + 10_000;
+      while (!done() && Date.now() < deadline) await Bun.sleep(20);
+      expect(done()).toBe(true);
+    };
+    let writer = 0;
+    const exited = () => {
+      try { process.kill(writer, 0); return false; }
+      catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH"; }
+    };
+    try {
+      await until(() => existsSync(ready) && Number(readFileSync(ready, "utf8")) > 1);
+      writer = Number(readFileSync(ready, "utf8"));
+      await until(() => {
+        const recorded = readTicket("default", accounts)?.writer;
+        return typeof recorded === "object" && recorded.pid === writer;
+      });
+      await cancelRelogin("default", config, accounts);
+      wrapper.kill("SIGKILL");
+      await wrapper.exited;
+      expect(exited()).toBe(false);
+      clearDeadRelogin("default", config, accounts);
+      expect(await reserveRelogin("default", config, accounts)).toBeUndefined();
+      expect(agyAccountAuthority("default", config, accounts)).toBeUndefined();
+    } finally {
+      writeFileSync(release, "");
+      if (wrapper.exitCode === null && !wrapper.signalCode) wrapper.kill("SIGKILL");
+      await wrapper.exited;
+      if (writer > 1) await until(exited);
+      wrapper.terminal?.close();
+    }
+    await reloginProfile("default", async () => {}, { config, root: accounts });
+    expect(agyAccountAuthority("default", config, accounts)).toBeDefined();
+  }, 30_000);
+
   test("ocx account agy login signs in through the official CLI in a terminal", async () => {
     const home = join(dir, "user"), agy = join(dir, "agy"), log = join(dir, "agy.log"), version = join(dir, "version"), stubborn = join(dir, "stubborn");
     writeFileSync(version, "1.6.4\n");
@@ -356,10 +576,10 @@ describe.skipIf(process.platform === "win32")("re-login of an existing agy label
       '[ -f "' + stubborn + '" ] && trap "" TERM', 'echo "code:"', "read answer", 'if [ "$answer" != ok ]; then exit 1; fi',
       'if [ "$3" = "--gemini-dir" ]; then umask 077; mkdir -p "$4/antigravity-cli"; echo new > "$4/antigravity-cli/antigravity-oauth-token"; fi', "",
     ].join("\n"), { mode: 0o755 });
-    const login = async (name: string, reply: (send: (text: string) => void, signal: (name: "SIGHUP") => void) => void, ticket?: string) => {
+    const login = async (name: string, reply: (send: (text: string) => void, signal: (name: "SIGHUP") => void) => void, ticket?: string, files = false) => {
       let output = "", asked = false;
       const child = Bun.spawn([process.execPath, repoPath("src/cli/index.ts"), "account", "agy", "login", name], {
-        env: { ...process.env, HOME: home, OPENCODEX_HOME: config, OPENCODEX_AGY_BIN: agy, ...(ticket ? { [RELOGIN_TICKET_ENV]: ticket } : {}) },
+        env: { ...process.env, HOME: home, OPENCODEX_HOME: config, OPENCODEX_AGY_BIN: agy, ...(files ? { OPENCODEX_AGY_DEFAULT_FILE_STORAGE: "1" } : {}), ...(ticket ? { [RELOGIN_TICKET_ENV]: ticket } : {}) },
         terminal: { cols: 120, rows: 30, data(terminal, bytes) {
           output += new TextDecoder().decode(bytes);
           if (!asked && output.includes("code:")) { asked = true; reply(text => terminal.write(text), name => child.kill(name)); }
@@ -393,6 +613,7 @@ describe.skipIf(process.platform === "win32")("re-login of an existing agy label
     expect(loginRevision("work", accounts)).toBe(revision);
     expect((await login("default", send => send("ok\n"))).code).toBe(0);
     expect(loginRevision("default", accounts)).toBeString();
+    expect((await login("default", send => send("ok\n"), undefined, true)).code).toBe(0);
     // Only named accounts need agy 1.5.18.
     writeFileSync(version, "1.5.10\n");
     expect((await login("default", send => send("ok\n"))).code).toBe(0);
@@ -403,6 +624,7 @@ describe.skipIf(process.platform === "win32")("re-login of an existing agy label
     expect(await login("gone", send => send("ok\n"))).toMatchObject({ code: 4, output: expect.stringContaining("Unknown Antigravity account") });
     const calls = readFileSync(log, "utf8").trim().split("\n");
     expect(calls[0]).toMatch(/^acp --login --gemini-dir \S*\.login-\S+ --app-data-dir antigravity-cli force=true$/);
+    expect(calls.at(-2)).toBe("acp --login force=true");
     expect(calls.at(-1)).toBe("acp --login force=");
     expect(readdirSync(accounts).sort()).toEqual([".default-login", "work"]);
   }, 60_000);
