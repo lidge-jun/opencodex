@@ -113,6 +113,7 @@
 6	%s executor cannot authorize a native socket
 2	%s executor preserves normal native socket turns
 31	%s exposes and forwards every measured effort
+2	%s fails closed without a namespace only when explicitly requested
 3	%s family-only rejection leaves Sonnet manual and affinity on A
 2	%s first-party success registers the routed roster before responding
 2	%s first-party with injection disabled prunes only marker-owned definitions
@@ -962,6 +963,9 @@
 1	PATH Bun validation runs the real identity expression outside the project
 1	PATH manager shim cannot authorize stopping or spawning when trusted systemd is active
 1	PH-12 published home swap namespace bootstrap round-trips a published home and preserves accounts and unknown fields | fails the round-trip contract when a transition drops an unknown field | checks preservation after current before a later engine can restore it | ignores object key order while checking preserved JSON | rejects a server that exits before the driver sends SIGTERM | bounds a readiness probe that never replies | refuses a future state format with identical bytes and SHA-256 | requires an engine refusal before returning a future-format refusal | rejects a refusal that changes only the isolated root mode | rejects a real user home before materializing or starting anything | strictly rejects a duplicate key and a non-future format in a home case | rejects port 10100 at the driver boundary
+1	PH-13 ACP names every case of the runner
+1	PH-13 link names every case of the runner
+5	PH-13 link refuses a fixture that %s
 1	PID markers are invisible until complete atomic publication
 1	POSIX T3CODE_HOME keeps rooted paths and tilde expansion
 1	POSIX config reads still apply private directory and file permissions
@@ -10919,6 +10923,7 @@
 1	the exact 32 MiB JSON response boundary is accepted
 1	the execFile translation classifies exit codes, timeouts, and spawn failures
 1	the exit fallback signals a tree only while its leader has not exited
+1	the exit hook signals only children that have not exited
 1	the expiry sweep schedules persistence only when it prunes durable rows
 1	the explicitly raised public singleton admits eight tiny parsed bodies with live responses
 1	the exported native fingerprint retains its SHA-256 contract
@@ -23506,6 +23511,10 @@
 1	requires an engine refusal before returning a future-format refusal
 1	round-trips a published home and preserves accounts and unknown fields
 1	strictly rejects a duplicate key and a non-future format in a home case
+# PH-13 real CLI processes
+1	%s
+# PH-13 real Home and ocx-child
+6	%s
 # POSIX plant scripts keep a binary another relay uses
 1	a receipt proves nothing while a planted file remains or its directory cannot be read
 1	the enrollment rollback purge leaves a binary the Child kept
@@ -26718,6 +26727,11 @@
 1	an owned catalog that is missing is reported, and one that exists is not
 1	the commands it names are real
 1	the report names the file and both ways out
+# a Grok CLI that ends during a turn while its helper holds its stdout
+2	closes its end of the output when the CLI %s and the helper has left the group
+1	ends the turn with an error and leaves no helper
+1	sends no late signal to the group when the helper has left it
+1	still delivers an answer that was written just before the end
 # a Home downgrade never leaves a Child behind
 1	a Child that connects on its own blocks only when it is known to be newer
 1	a Child that is newer than the target blocks; one that went first does not
@@ -27131,6 +27145,11 @@
 1	the hub's models become ocx-*.md even when their provider is absent locally
 1	the local roster is ignored entirely when a hub roster is supplied
 1	the roster cap still applies to a longer hub roster
+# a kept Claude Code CLI that ends by itself
+1	between two turns leaves no helper
+1	during a turn ends the turn and the helper that holds its stdout, and keeps what it wrote
+1	ends the turn when the helper that holds its stdout has left the group
+1	is not the target of a Windows tree kill once it has exited
 # a late failure from the replaced credential cannot re-cool the new one
 1	a stale fence is ignored and a current one still counts
 1	the refresh flight captures the fence before it settles
@@ -41314,6 +41333,16 @@
 1	canonical and dotted selectors are unaffected for a helper name
 1	the fence is the spelling, not the namespace that declared it
 1	the withheld name is exactly what would have turned helper normalization on
+# helpers of a coding-agent CLI after the turn
+3	$label: a helper is ended when the CLI exits by itself
+1	a CLI that fails ends the turn with its exit code, also while a helper out of reach holds its output
+1	a group whose leader's pid was given to another process is left alone
+1	a helper is ended when the CLI fails in the middle of a turn
+1	a helper that ignores SIGTERM is ended after an answered turn
+1	a turn that is still running ends with the process that runs it
+1	everything the CLI wrote before its exit arrives, also while the helper holds its output open
+1	no later signal goes to the group after the CLI's exit, also while its output stays open
+1	the Windows tree kill is not aimed at the pid of a CLI that has already exited
 # hermes
 1	HERMES_HOME wins over the platform default
 1	a non-loopback bind adds the admission header, loopback does not
@@ -50715,6 +50744,9 @@
 1	preflights every candidate before issuing the first delete
 1	preserves an orphan while a live run head branch still contains its workflow file
 1	workflow is default-branch-only, least-privilege, bounded, and pinned
+# orphans below the harness's supervisor
+1	an ended orphan is collected while the main process runs
+1	orphans that end together with the main process do not cost it its exit code
 # other Windows shim consumers refuse an invalid record
 1	a fresh install refuses an empty launcher instead of recording an unusable backup
 1	a side-by-side launcher that is a hard link to another file is never written through
@@ -51296,6 +51328,7 @@
 6	%s is refused as a form and as a path
 17	%s is reported
 1	an engine import behind another harness file is reported
+1	the ACP and link cases and their executable child reach nothing outside the harness
 1	the D12 runner and its executable child reach nothing outside the harness
 1	the generator guard rejects a dynamic engine import
 1	the real-Bun semantics generator has no engine import
