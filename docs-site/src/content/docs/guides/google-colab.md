@@ -186,7 +186,9 @@ Save any results you need first. Switching between saved accounts keeps earlier 
 Removing an account ends access to its old job results, even if you add it again.
 Use the dashboard or your own terminal to sign out, remove a saved account or change a client's
 folders. Only you can sign out, even with a single saved account.
-A management token alone cannot make these changes.
+A management token alone cannot make these changes. If a new sign-in interrupts removal, OpenCodex
+keeps the new sign-in and reports how many runtimes stopped and how many stops are unconfirmed.
+Check **Manage sessions** in Colab. Signing in again cannot restart work that already stopped.
 While OpenCodex removes a Colab account, other clients sharing the same OpenCodex home may
 need to wait for removal to finish before starting a new runtime.
 

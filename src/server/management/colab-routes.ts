@@ -8,7 +8,8 @@
 import { ColabRequestError, describeColabError } from "../../colab/errors";
 import { colabPolicyRevision } from "../../colab/file-policy";
 import { FILE_PART_MAX_BYTES, remotePath } from "../../colab/files";
-import { ColabApiError, currentColabAccount } from "../../colab/google-api";
+import { ColabApiError, colabRegistrations, currentColabAccount } from "../../colab/google-api";
+import { agentEnableUrl } from "../../colab/mcp-results";
 import type { Job, JobView } from "../../colab/jobs";
 import { DEFAULT_IDLE_MINUTES, MAX_IDLE_MINUTES, type HardwareWish } from "../../colab/runtimes";
 import { colabService } from "../../colab/service";
@@ -311,10 +312,34 @@ export async function handleColabRoutes(ctx: ManagementContext): Promise<Respons
       response.headers.set("Cache-Control", "no-store");
       return response;
     });
+    const operator = hasHumanDashboardSession(ctx) || ctx.principal === "local-colab-operator";
+    if (!operator && !canReadJob()) return jsonResponse({ agentAccess: false });
+    const before = operator ? null : colabRegistrations();
     const status = await collectColabStatus({ maskEmails: emailMaskingEnabled(config), signal: req.signal });
     // After a new sign-in this is where runtimes left over from the time before are noticed.
     colabService().runtimes.lookIfAny();
-    return jsonResponse(status);
+    if (!before) return jsonResponse(status);
+    if (status.agentAccess !== true || !canReadJob()) return jsonResponse({ agentAccess: false });
+    const now = colabRegistrations();
+    if (now.account !== before.account || now.loginId !== before.loginId
+      || (now.account && now.saved.get(now.account) !== before.saved.get(now.account))) {
+      return answered(async () => { throw new ColabApiError("account_changed"); });
+    }
+    // Keep the requesting MCP client's job correlation without projecting account labels or failures.
+    const active = now.account !== null && status.signIn.state === "signed_in";
+    return jsonResponse({
+      agentAccess: true,
+      client: { source: status.client.source, projectNumber: null },
+      signIn: { state: status.signIn.state, email: null },
+      limits: status.limits,
+      plan: active ? status.plan : null,
+      runtimeSpecs: active ? status.runtimeSpecs : null,
+      runtimes: active ? status.runtimes : [],
+      jobs: active ? status.jobs.map(({ jobId, kind, status, elapsedMs, phase, runtime, client, session }) =>
+        ({ jobId, kind, status, elapsedMs, phase, runtime, client, session })) : [],
+      otherRuntimes: active ? status.otherRuntimes : null,
+      problem: status.problem ? { code: status.problem.code, message: status.problem.message, enableUrl: agentEnableUrl(status.problem.enableUrl) } : null,
+    });
   }
 
   if (url.pathname === "/api/colab/settings" && req.method === "PUT") {

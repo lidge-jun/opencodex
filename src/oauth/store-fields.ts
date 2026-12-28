@@ -12,7 +12,7 @@ const tokenFields = {
   projectId: true, apiBaseUrl: true, githubCopilotHost: true, kiro: true, muse: true, workbuddy: true, m365: true,
 } satisfies OwnedFields<OAuthCredentials> & Record<"prompt" | "headers", true>;
 const accountFields = {
-  id: true, credential: true, loginId: true, loginOnlyRegistrationId: true, credentialRevision: true, loginOrigin: true, alias: true,
+  id: true, credential: true, loginId: true, loginOnlyRegistrationId: true, loginOnlyPlanProbe: true, credentialRevision: true, loginOrigin: true, alias: true,
   needsReauth: true, refreshAttentionGeneration: true, paused: true, pauseDetails: true, pauseEvidence: true,
   pauseRevision: true, autoSwitchThresholdOverride: true, priority: true, needsReauthReason: true,
   needsReauthCause: true, addedAt: true,

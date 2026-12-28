@@ -12,6 +12,7 @@ import { emailMaskingEnabled } from "../lib/privacy";
 import { getLoginStatus, loginOnlySignInEnded } from "../oauth/index";
 import { getAccountCredential, setActiveAccountWithPrevious } from "../oauth/store";
 import { GOOGLE_COLAB_PROVIDER_ID } from "../providers/login-only";
+import { AccountOperationError } from "./account-usage";
 import { isAgentDriven } from "./agent-driven";
 import { operatorRequest, PLAN_LABELS, viaProxy } from "./colab-shared";
 import { CliUsageError, printData, RuntimeApiError, runtimeRequest, terminalSafeText, type RuntimeApiDeps } from "./runtime-api";
@@ -175,11 +176,21 @@ export async function useAccount(text: string | undefined, json: boolean, deps: 
  * Wait for a sign-in that the proxy runs for `ocx account login`. Whether somebody is signed in says
  * nothing about it, because the account in use stays the same.
  */
-export async function waitForSignIn(json: boolean, deps: ColabAccountDeps): Promise<number> {
+export async function waitForSignIn(json: boolean, deps: ColabAccountDeps, flowId?: string): Promise<number> {
+  if (!flowId?.trim()) throw new AccountOperationError("The proxy did not identify the started sign-in. Check ocx colab accounts before retrying.");
+  const path = `/api/oauth/status?provider=${GOOGLE_COLAB_PROVIDER_ID}&flowId=${encodeURIComponent(flowId)}`;
   // A little longer than the sign-in itself may take, so that the reason it ended with arrives.
+  const deadline = performance.now() + 470 * 2_000;
   for (let attempt = 0; attempt < 470; attempt += 1) {
-    await Bun.sleep(2_000);
-    const { done, error } = await runtimeRequest<{ done?: boolean; error?: unknown }>(`/api/oauth/status?provider=${GOOGLE_COLAB_PROVIDER_ID}`, { redirect: "error" }, deps);
+    await Bun.sleep(Math.max(0, Math.min(2_000, Math.ceil(deadline - performance.now()))));
+    const remaining = Math.floor(deadline - performance.now());
+    if (remaining <= 0) break;
+    const state = await runtimeRequest<{ done?: boolean; error?: unknown; flowId?: string; status?: string }>(
+      path, { redirect: "error" }, deps, { readTimeoutMs: Math.min(30_000, remaining) },
+    );
+    if (performance.now() >= deadline) break;
+    if (state.flowId !== flowId || state.status === "idle") throw new AccountOperationError("This Colab sign-in is unavailable. Check ocx colab accounts before retrying.");
+    const { done, error } = state;
     if (error) {
       // The proxy sends fixed texts only, for example that the time ran out and how to start again.
       console.error(`Error: ${terminalSafeText(String(error))}`);

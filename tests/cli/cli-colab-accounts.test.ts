@@ -448,7 +448,13 @@ describe("signing in through a running proxy", () => {
   /** `ocx account login` against a proxy that reports these states one after the other. */
   async function login(agent: boolean, json: boolean, ...states: Record<string, unknown>[]) {
     const sleep = spyOn(Bun, "sleep").mockResolvedValue(undefined);
-    const fetchImpl = (async (url: string) => Response.json(new URL(url).pathname === "/api/oauth/login" ? { url: "https://accounts.example.test/auth" } : states.shift() ?? {})) as unknown as typeof fetch;
+    const fetchImpl = (async (url: string, init: RequestInit = {}) => {
+      const target = new URL(url);
+      if (target.pathname === "/api/oauth/login") return Response.json({ url: "https://accounts.example.test/auth", flowId: "a+1" });
+      expect(init.signal).toBeInstanceOf(AbortSignal);
+      expect(target.searchParams.get("flowId")).toBe("a+1");
+      return Response.json({ flowId: "a+1", ...states.shift() });
+    }) as unknown as typeof fetch;
     try {
       const deps = { baseUrl: "http://127.0.0.1:1", fetchImpl, agentDriven: () => agent };
       return await capture(() => handleAccountAuthCommand("login", [ID, ...(json ? ["--json"] : [])], deps));
@@ -483,6 +489,41 @@ describe("signing in through a running proxy", () => {
     expect(plain.out).not.toMatch(/example\.com|\blab\b|Switch with/);
     expect(JSON.parse((await login(true, true, { done: true })).out)).toEqual({ ok: true });
     expect(JSON.parse((await login(false, true, { done: true })).out).accounts).toHaveLength(2);
+  });
+
+  test("a missing or replaced flow never reports another Colab sign-in", async () => {
+    for (const state of [{ flowId: "b", done: true }, { status: "idle", done: true }, { flowId: null, done: true }]) {
+      const result = await login(false, false, state);
+      expect(result.code).not.toBe(0);
+      expect(result.err).toContain("sign-in is unavailable");
+      expect(result.out).not.toContain("Logged in");
+    }
+    let requests = 0;
+    const fetchImpl = (async () => {
+      requests++;
+      return Response.json({ url: "https://accounts.example.test/auth", done: true });
+    }) as unknown as typeof fetch;
+    const run = () => handleAccountAuthCommand("login", [ID], { baseUrl: "http://127.0.0.1:1", fetchImpl });
+    expect((await capture(run)).err).toContain("did not identify");
+    expect(requests).toBe(1);
+  });
+
+  test("the sign-in poll rejects a successful response after the overall deadline", async () => {
+    let elapsed = 0;
+    const now = spyOn(performance, "now").mockImplementation(() => elapsed);
+    const sleep = spyOn(Bun, "sleep").mockResolvedValue(undefined);
+    try {
+      const fetchImpl = (async (url: string, init: RequestInit) => {
+        if (new URL(url).pathname.endsWith("/login")) return Response.json({ flowId: "a", url: "https://accounts.example.test/auth" });
+        expect(init.signal).toBeInstanceOf(AbortSignal);
+        elapsed = 940_001;
+        return Response.json({ flowId: "a", done: true });
+      }) as unknown as typeof fetch;
+      const result = await capture(() => handleAccountAuthCommand("login", [ID], { baseUrl: "http://127.0.0.1:1", fetchImpl }));
+      expect(result.code).not.toBe(0);
+      expect(result.out).not.toContain("Logged in");
+      expect(elapsed).toBe(940_001);
+    } finally { now.mockRestore(); sleep.mockRestore(); }
   });
 
   test("shows why it ended", async () => {

@@ -1,9 +1,9 @@
 /** The one status projection shared by `GET /api/colab` and `ocx colab status`. No token, no secret. */
 import { getLoginStatus } from "../oauth/index";
-import { setAccountPlan } from "../oauth/store";
+import { reserveAccountPlanProbe, setAccountPlan } from "../oauth/store";
 import { GOOGLE_COLAB_PROVIDER_ID } from "../providers/login-only";
 import { describeColabError, type ColabFailure } from "./errors";
-import { currentColabAccount, getColabPlan, listColabRuntimeIds, listColabRuntimeSpecs, type ColabPlan, type ColabRuntimeSpec } from "./google-api";
+import { colabRegistrations, currentColabAccount, getColabPlan, listColabRuntimeIds, listColabRuntimeSpecs, type ColabPlan, type ColabRuntimeSpec } from "./google-api";
 import type { JobView } from "./jobs";
 import { readLedger } from "./ledger";
 import type { RuntimeView } from "./runtimes";
@@ -71,7 +71,7 @@ function runtimeViews(account: string | null, maskEmails: boolean): Pick<ColabSt
 /** The selected account plus the user-only views of saved accounts and unresolved cleanup. */
 export async function collectColabStatus({ maskEmails, signal }: { maskEmails: boolean; signal?: AbortSignal }): Promise<ColabStatus> {
   // One account for the whole answer, also when the user switches while Google is being asked.
-  const account = currentColabAccount();
+  const { account, loginId, saved } = colabRegistrations();
   const status: ColabStatus = {
     client: { source: "none", projectNumber: null },
     signIn: signInStatus(account, maskEmails),
@@ -97,13 +97,14 @@ export async function collectColabStatus({ maskEmails, signal }: { maskEmails: b
     return { ...status, ...runtimeViews(account, maskEmails), jobs: account === null ? [] : colabService().jobs.views(account), problem: problemOf(error) };
   }
   if (account === null) return { ...status, ...runtimeViews(account, maskEmails) };
+  const probe = await reserveAccountPlanProbe(GOOGLE_COLAB_PROVIDER_ID, account, loginId, saved.get(account)).catch(() => undefined);
   const [plan, specs, others] = await Promise.allSettled([
     getColabPlan(account, signal), listColabRuntimeSpecs(account, signal), countOtherRuntimes(account, signal),
   ]);
   if (plan.status === "fulfilled") {
     status.plan = plan.value;
     // For the list of saved accounts, which asks Google nothing. Without it the list only lacks the plan.
-    if (plan.value !== "unknown") await setAccountPlan(GOOGLE_COLAB_PROVIDER_ID, account, plan.value).catch(() => undefined);
+    if (probe && plan.value !== "unknown") await setAccountPlan(GOOGLE_COLAB_PROVIDER_ID, account, plan.value, probe).catch(() => undefined);
   }
   if (specs.status === "fulfilled") status.runtimeSpecs = specs.value;
   if (others.status === "fulfilled") status.otherRuntimes = others.value;

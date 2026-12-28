@@ -665,7 +665,7 @@ describe("removing an account", () => {
         expect(fresh).not.toBe(old);
       } finally { release.resolve(); }
       const result = await pending;
-      expect(result).toMatchObject({ status: 409, body: { code: "login_changed" } });
+      expect(result).toMatchObject({ status: 409, body: { code: "login_changed", cleanup: { stopped: 1, unconfirmed: 0, ledgerComplete: true } } });
       expect(JSON.stringify(result.body)).not.toContain(fresh!);
       expect(current()?.loginId).toBe(fresh);
       expect(inUse()).toBe(selected);
@@ -836,8 +836,12 @@ describe("removing an account", () => {
 describe("what an agent can see", () => {
   test("no answer mentions that other accounts are saved", async () => {
     await setAccountAlias(ID, second, "spare-alias");
+    const read = async () => {
+      const response = await ocx.raw("GET", "/api/colab");
+      return { status: response.status, body: await response.json() as Record<string, unknown> };
+    };
     const answers = [
-      await ocx.call("GET", "/api/colab"),
+      await read(),
       await ocx.call("POST", "/api/colab/run", { client: "client-a", code: "1", waitMs: 0 }),
       await ocx.call("POST", "/api/colab/runtimes", { accelerator: "A100" }),
       await ocx.call("POST", "/api/colab/run", { client: "client-a", code: "1", runtime: "ocx-000000000000" }),
@@ -845,10 +849,78 @@ describe("what an agent can see", () => {
     await settle();
     await expire(first);
     ocx.google.token = revoked;
-    answers.push(await ocx.call("GET", "/api/colab"), await ocx.call("POST", "/api/colab/runtimes", {}));
+    answers.push(await read(), await ocx.call("POST", "/api/colab/runtimes", {}));
     const text = JSON.stringify(answers);
     for (const hidden of ["two", "spare-alias", first, second]) expect(text).not.toContain(hidden);
     expect(text).not.toMatch(/another (?:Google )?account|other accounts?|saved account|colab use|switch/i);
+  });
+
+  test("token status lists only active work without operator identities or paused data", async () => {
+    const owned = await ocx.ready();
+    await use(second);
+    await setAccountAlias(ID, first, "private-alias");
+    const active = await ocx.ready();
+    const operator = await status();
+    expect(operator.savedAccountRuntimes.some(row => row.id === owned)).toBe(true);
+    const limited = await (await ocx.raw("GET", "/api/colab")).json() as ColabStatus;
+    expect(limited.signIn.email).toBeNull();
+    expect(limited.client.projectNumber).toBeNull();
+    expect(limited).not.toHaveProperty("savedAccountRuntimes");
+    expect(limited).not.toHaveProperty("cleanupIncomplete");
+    expect(limited.runtimes.map(row => row.id)).toEqual([active]);
+    for (const hidden of [owned, "private-alias", "@example.com", "123456789012"]) expect(JSON.stringify(limited)).not.toContain(hidden);
+    await ocx.call("PUT", "/api/colab/settings", { agentAccess: false });
+    const calls = ocx.google.calls.length;
+    expect(await (await ocx.raw("GET", "/api/colab")).json()).toEqual({ agentAccess: false });
+    expect(ocx.google.calls).toHaveLength(calls);
+    expect((await status()).savedAccountRuntimes).toHaveLength(1);
+  });
+
+  test.each(["switch", "pause"])("token status rechecks a concurrent %s before returning work", async mode => {
+    const id = await ocx.ready();
+    const answer = ocx.google.intercept!;
+    let once = false;
+    ocx.google.intercept = async (url, init) => {
+      if (!once && url.pathname.endsWith("/subscription")) {
+        once = true;
+        if (mode === "switch") await use(second);
+        else await ocx.call("PUT", "/api/colab/settings", { agentAccess: false });
+      }
+      return answer(url, init);
+    };
+    const reply = await ocx.raw("GET", "/api/colab");
+    expect(once).toBe(true);
+    expect(await reply.text()).not.toContain(id);
+    expect(reply.status).toBe(mode === "switch" ? 409 : 200);
+  });
+
+  test.each(["newer", "unchanged", "replaced"])("a late Colab plan respects the latest observation (%s)", async mode => {
+    if (mode === "unchanged") await status();
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const answer = ocx.google.intercept!;
+    let calls = 0;
+    ocx.google.intercept = async (url, init) => {
+      if (!url.pathname.endsWith("/subscription")) return answer(url, init);
+      if (++calls === 1) {
+        entered.resolve();
+        await release.promise;
+        return Response.json({ tier: "SUBSCRIPTION_TIER_FREE" });
+      }
+      return Response.json({ tier: mode === "unchanged" ? "SUBSCRIPTION_TIER_PRO" : "SUBSCRIPTION_TIER_PRO_PLUS" });
+    };
+    const early = status();
+    try {
+      await Promise.race([entered.promise, early.then(() => { throw new Error("no observation"); })]);
+      if (mode === "replaced") {
+        const row = listAccounts(ID).find(row => row.id === first)!;
+        await saveAccountCredential(ID, first, { ...row.credential, plan: "pro" }, { rotateLoginId: true });
+      } else {
+        expect((await status()).plan).toBe(mode === "unchanged" ? "pro" : "pro_plus");
+      }
+    } finally { release.resolve(); }
+    await early;
+    expect(listAccounts(ID).find(row => row.id === first)?.credential.plan).toBe(mode === "newer" ? "pro_plus" : "pro");
   });
 
   test("the plan is kept for the user's list", async () => {

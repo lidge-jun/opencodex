@@ -1,5 +1,5 @@
 /** Supplement an authenticated local CLI request. This never replaces management
- * authentication. A grant covers one resume, runtime stop, logout or removal. */
+ * authentication. A grant covers one status read, resume, runtime stop, logout or removal. */
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { createLocalAttestationChallenge, isLocalAttestationSecret } from "./local-management-attestation";
 import { LOCAL_MANAGEMENT_CAPABILITY_TTL_MS } from "./local-management-capability";
@@ -8,7 +8,8 @@ export const COLAB_OPERATOR_HEADER = "x-opencodex-colab-operator";
 type Target = { attestationSecret: string; pid: number; port: number };
 
 function permitted(method: string, path: string): boolean {
-  return (method === "POST" && path === "/api/oauth/logout?provider=google-colab")
+  return (method === "GET" && path === "/api/colab")
+    || (method === "POST" && path === "/api/oauth/logout?provider=google-colab")
     || (method === "DELETE" && /^\/api\/oauth\/accounts\?provider=google-colab&id=[a-zA-Z0-9._%-]{1,256}$/.test(path))
     || (method === "PUT" && path === "/api/colab/settings")
     || (method === "DELETE" && /^\/api\/colab\/runtimes\/[a-z0-9-]{1,63}$/.test(path));

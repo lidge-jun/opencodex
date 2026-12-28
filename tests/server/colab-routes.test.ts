@@ -51,7 +51,7 @@ test("a management token can pause Colab but cannot resume or rewrite limits", a
   expect(await status()).toMatchObject({ agentAccess: true, limits });
 });
 
-const status = async (cfg?: OcxConfig) => (await call("GET", "/api/colab", undefined, cfg)).body as unknown as ColabStatus;
+const status = async (cfg?: OcxConfig) => (await call("GET", "/api/colab", undefined, cfg, "gui-session")).body as unknown as ColabStatus;
 
 beforeEach(() => {
   google = new ColabFixture();
@@ -257,6 +257,14 @@ describe("shared sign-in routes", () => {
     const started = await call("POST", "/api/oauth/login", { provider: ID, openBrowser: false });
     expect(started.status).toBe(200);
     expect(new URL(started.body.url as string).host).toBe("accounts.google.com");
+    expect(started.body.flowId).toBeString();
+    const attempt = `/api/oauth/status?provider=${ID}&flowId=${started.body.flowId}`;
+    expect((await call("POST", "/api/oauth/login/cancel", { provider: ID })).status).toBe(200);
+    const again = await call("POST", "/api/oauth/login", { provider: ID, openBrowser: false });
+    expect(again.status).toBe(200);
+    expect(again.body.flowId).not.toBe(started.body.flowId);
+    expect((await call("GET", attempt)).body).toMatchObject({ flowId: started.body.flowId, done: true, error: expect.any(String) });
+    expect((await call("GET", `/api/oauth/status?provider=${ID}`)).body).toMatchObject({ flowId: again.body.flowId, done: false });
     expect((await call("POST", "/api/oauth/login/cancel", { provider: ID })).status).toBe(200);
 
     await google.signIn();

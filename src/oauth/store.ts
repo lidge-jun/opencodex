@@ -504,6 +504,7 @@ function distinctAccountId(cred: OAuthCredentials, accounts: readonly ProviderAc
 function rotateLoginIdentity(provider: string, account: ProviderAccount): void {
   // A saved login predating registration IDs can already have jobs bound to its login ID.
   if (isLoginOnlyProviderId(provider)) account.loginOnlyRegistrationId ??= account.loginId ?? randomUUID();
+  delete account.loginOnlyPlanProbe;
   account.loginId = randomUUID();
 }
 
@@ -544,6 +545,9 @@ function normalizeAccount(value: unknown): ProviderAccount | null {
   if (typeof candidate.loginOnlyRegistrationId === "string"
     && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(candidate.loginOnlyRegistrationId)) {
     account.loginOnlyRegistrationId = candidate.loginOnlyRegistrationId;
+  }
+  if (typeof candidate.loginOnlyPlanProbe === "string" && /^[a-f0-9-]{36}$/.test(candidate.loginOnlyPlanProbe)) {
+    account.loginOnlyPlanProbe = candidate.loginOnlyPlanProbe;
   }
   const revision = candidate.credentialRevision;
   if (revision && Number.isSafeInteger(revision.sequence) && revision.sequence > 0
@@ -1482,12 +1486,28 @@ export async function setAccountAlias(provider: string, accountId: string, alias
   }, [provider, accountId, alias]);
 }
 
+/** Order overlapping reads across processes, including a later observation of the same tier.
+ * Only the short local reservation runs under the writer, never a network call. */
+export async function reserveAccountPlanProbe(provider: string, id: string, loginId: string | undefined, registration: string | undefined) {
+  if (!isLoginOnlyProviderId(provider) || !loginId || !registration) return;
+  return mutateStore(store => {
+    const row = store[provider]?.accounts.find(account => account.id === id);
+    if (!row || row.loginId !== loginId || (row.loginOnlyRegistrationId ?? row.loginId) !== registration) return;
+    row.loginOnlyPlanProbe = randomUUID();
+    return { probe: row.loginOnlyPlanProbe, loginId, registration };
+  }, [provider, id, loginId, registration]);
+}
+
 /** Keep the plan a login-only feature read for an account, so that a list can show it without asking again. */
-export async function setAccountPlan(provider: string, accountId: string, plan: string): Promise<void> {
+export async function setAccountPlan(provider: string, accountId: string, plan: string,
+  observed?: { probe: string; loginId: string; registration: string }): Promise<void> {
   if (getAccountCredential(provider, accountId)?.plan === plan) return;
   await mutateStore(store => {
     const account = store[provider]?.accounts.find(a => a.id === accountId);
-    if (account) account.credential.plan = plan;
+    if (!account || (observed && (account.loginOnlyPlanProbe !== observed.probe || account.loginId !== observed.loginId
+      || (account.loginOnlyRegistrationId ?? account.loginId) !== observed.registration))) return;
+    if (!observed) delete account.loginOnlyPlanProbe;
+    account.credential.plan = plan;
   }, [provider, accountId, plan]);
 }
 
@@ -1644,6 +1664,15 @@ export async function setAccountPaused(
 export class AccountSwitchRefusedError extends Error {}
 
 export class LoginChangedDuringRemovalError extends Error {
+  cleanup?: { stopped: number; unconfirmed: number; ledgerComplete: boolean };
+
+  noteCleanup(stopped: number, unconfirmed: number, ledgerComplete: boolean): void {
+    this.cleanup = { stopped, unconfirmed, ledgerComplete };
+    this.message += ` Confirmed stopped: ${stopped}. Unconfirmed: ${unconfirmed}.`;
+    if (!ledgerComplete) this.message += " The runtime ledger could not be verified.";
+    this.message += " Check Manage sessions in Colab before retrying. Signing back in cannot restore stopped work.";
+  }
+
   constructor() {
     super("The sign-in changed during cleanup. The new sign-in was kept. Check the account before removing it.");
     this.name = "LoginChangedDuringRemovalError";

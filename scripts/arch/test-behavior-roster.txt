@@ -40419,6 +40419,7 @@
 # giving a runtime back
 1	a deletion that Google refuses is tried less and less often, and not for ever
 1	a failed first cleanup keeps a completed sign-in and retries without logging error text
+2	a live %s suspends the idle deadline until completion
 2	a lost ledger during creation still requires cleanup, reauthenticated=%s
 1	a new sign-in ends the pause after refused deletions, also one through another process
 1	a runtime that Google ended is noticed by the next call and by the status
@@ -60762,7 +60763,9 @@
 # signing in through a running proxy
 1	--no-wait keeps the login handoff without model commands in either format
 1	a completed sign-in only shows the saved accounts to a person
+1	a missing or replaced flow never reports another Colab sign-in
 1	shows why it ended
+1	the sign-in poll rejects a successful response after the overall deadline
 1	waits for the new sign-in, not for the one that is there, and leaves that in use
 # signing out
 2	%s rechecks consent at the selected proxy when a second login arrives
@@ -63195,6 +63198,7 @@
 1	a create retry in another proxy stays stopped throughout logout
 1	a delayed create acknowledgement cannot restore a row another proxy removed at logout
 1	a late ledger row from a legacy writer during removal is named
+1	a login conflict reports an unconfirmed stop even if the ledger update failed
 1	a runtime whose account is not saved any more is left alone, and forgotten once Google must have ended it
 1	a second proxy cannot admit a runtime while logout releases the first one
 1	a start waiting for specs cannot use a replacement login after sign-out
@@ -66491,8 +66495,11 @@
 1	an invalid reset clears only the explicitly measured window's deadline
 1	measured updates retain omitted reset times and replace valid ones
 # what an agent can see
+3	a late Colab plan respects the latest observation (%s)
 1	no answer mentions that other accounts are saved
 1	the plan is kept for the user's list
+1	token status lists only active work without operator identities or paused data
+2	token status rechecks a concurrent %s before returning work
 # what counts as a correct result
 7	%s
 1	a list that is no longer protected is not accepted

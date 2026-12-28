@@ -462,7 +462,7 @@ async function login(argv: string[], deps: RuntimeApiDeps): Promise<number | voi
     if (loginObject(submitted).ok !== true) throw new Error("Code submission was not accepted");
   }
   if (isLoginOnlyProviderId(provider)) {
-    if (!noWait) return (await import("./colab-accounts")).waitForSignIn(wantsJson, pinned);
+    if (!noWait) return (await import("./colab-accounts")).waitForSignIn(wantsJson, pinned, start.flowId);
     return printData(start, wantsJson, ["After signing in, check with: ocx colab status"]);
   }
   if (noWait) {

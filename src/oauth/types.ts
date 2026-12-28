@@ -119,6 +119,8 @@ export interface ProviderAccount {
   loginId?: string;
   /** Local job ownership survives reauthentication of the saved row but ends on removal. */
   loginOnlyRegistrationId?: string;
+  /** Newest status observation for this login. Never sent to a provider or another client. */
+  loginOnlyPlanProbe?: string;
   /** Anthropic credential replacement sequence and unique revision identity. */
   credentialRevision?: { sequence: number; id: string };
   /** Native Kiro device accounts cannot use the kiro-cli reauth path. */

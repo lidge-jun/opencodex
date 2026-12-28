@@ -291,7 +291,7 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
       const persistedBaseline = readConfigDiagnostics().config;
       // addAccount / reauth forces a fresh browser identity (skips local-CLI token import).
       // The xAI device caller also needs its own flow identity for polling.
-      const flowId = codeMode || provider === "m365-copilot" || provider === "grok-legacy-oauth" || (provider === "xai" && device) ? randomUUID() : undefined;
+      const flowId = codeMode || isLoginOnlyProviderId(provider) || provider === "m365-copilot" || provider === "grok-legacy-oauth" || (provider === "xai" && device) ? randomUUID() : undefined;
       const { url: authUrl, instructions, deviceCode, expiresAt } = await startLoginFlow(provider, {
         forceLogin: body.addAccount === true || reauth,
         ...(accountId ? { reauthAccountId: accountId } : {}),
@@ -453,7 +453,7 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
       const status = getLoginStatus(provider, maskEmails, flowId);
       return status.flowId === flowId ? jsonResponse(status) : jsonResponse({ error: "unknown login flow" }, 404);
     }
-    const status = getLoginStatus(provider, emailMaskingEnabled(config), provider === "xai" || provider === "grok-legacy-oauth" ? flowId : undefined);
+    const status = getLoginStatus(provider, emailMaskingEnabled(config), isLoginOnlyProviderId(provider) || provider === "xai" || provider === "grok-legacy-oauth" ? flowId : undefined);
     return jsonResponse(status);
   }
 
@@ -473,7 +473,7 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
       logout = await signOutOfOAuthAccount(provider, undefined, preventSwitch);
     } catch (error) {
       if (error instanceof AccountSwitchRefusedError) return switchRefusal();
-      if (error instanceof LoginChangedDuringRemovalError) return jsonResponse({ error: error.message, code: "login_changed" }, 409);
+      if (error instanceof LoginChangedDuringRemovalError) return jsonResponse({ error: error.message, code: "login_changed", cleanup: error.cleanup }, 409);
       throw error;
     }
     const { warning, cleanupIncomplete } = logout;
@@ -1051,7 +1051,7 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
       result = await removeOAuthAccount(provider, id, preventSwitch);
     } catch (error) {
       if (error instanceof AccountSwitchRefusedError) return switchRefusal();
-      if (error instanceof LoginChangedDuringRemovalError) return jsonResponse({ error: error.message, code: "login_changed" }, 409);
+      if (error instanceof LoginChangedDuringRemovalError) return jsonResponse({ error: error.message, code: "login_changed", cleanup: error.cleanup }, 409);
       throw error;
     }
     const { removed, warning, cleanupIncomplete } = result;

@@ -196,7 +196,9 @@ describe("with a running proxy", () => {
     expect((await command(["agents", "on"])).code).toBe(0);
     expect(readColabState()).toMatchObject({ agentAccess: true, limits: { maxRuntimes: 1 } });
     expect((await command(["stop", "ocx-saved"])).code).toBe(0);
-    expect(calls).toEqual(["/api/colab/settings", "/api/colab/runtimes/ocx-saved"]);
+    expect((await command(["status"])).code).toBe(0);
+    expect((await command(["stop"])).code).toBe(0);
+    expect(calls).toEqual(["/api/colab/settings", "/api/colab/runtimes/ocx-saved", "/api/colab", "/api/colab"]);
   });
 
   test("a Colab grant is not a login or permission to change targets or limits", async () => {

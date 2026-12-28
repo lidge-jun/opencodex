@@ -11,7 +11,7 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import { observeRecordedHolder, selfHolderIdentity } from "../lib/process-holder.mjs";
-import { OAuthFileLockError, OAuthMutationBusyError, withLoginOnlyAdmission } from "../oauth/store";
+import { LoginChangedDuringRemovalError, OAuthFileLockError, OAuthMutationBusyError, withLoginOnlyAdmission } from "../oauth/store";
 import { GOOGLE_COLAB_PROVIDER_ID } from "../providers/login-only";
 import type { ColabClock } from "./clock";
 import { ColabRequestError, describeColabError } from "./errors";
@@ -277,7 +277,7 @@ export class ColabRuntimes {
 
   #view(runtime: Pick<LedgerRow, "id" | "hardware" | "createdAt" | "idleMinutes">, own?: OwnRuntime): RuntimeView {
     const { id, hardware, createdAt } = runtime;
-    const idle = own?.state === "ready" && own.jobs.size === 0;
+    const idle = own?.state === "ready" && own.jobs.size === 0 && own.transfers === 0;
     return {
       id,
       variant: hardware.variant,
@@ -728,9 +728,17 @@ export class ColabRuntimes {
       for (let ids = unasked(); ids.length > 0 && this.#clock.now() < limit; ids = unasked()) {
         await Promise.all(ids.map(async id => { gone.set(id, await this.#deleteUntil(id, limit, signal)); }));
       }
-      const value = await commit();
-      const left = [...[...gone].flatMap(([id, confirmed]) => confirmed ? [] : id), ...unasked()];
-      return { value, left, complete };
+      const pending = () => [...[...gone].flatMap(([id, confirmed]) => confirmed ? [] : id), ...unasked()];
+      try {
+        const value = await commit();
+        return { value, left: pending(), complete };
+      } catch (error) {
+        if (error instanceof LoginChangedDuringRemovalError) {
+          const unconfirmed = pending().length;
+          error.noteCleanup([...gone.values()].filter(Boolean).length, unconfirmed, complete);
+        }
+        throw error;
+      }
     } finally {
       this.#ending.splice(this.#ending.indexOf(account), 1);
     }

@@ -23,6 +23,11 @@ owners that export a version constant with that constant.
 a store that may be rebuilt. It is 1 unless a row says otherwise. `minReader` answers a different
 question, namely which older build can use the format written today.
 
+On a signed-in Colab status read, the auth writer reserves one `loginOnlyPlanProbe` for the
+current login and registration. A delayed response may update the cached tier only while it owns
+that probe. A newer read supersedes it even if the tier is unchanged. Reauthentication invalidates it.
+The probe stays local and is independent of OAuth token renewal.
+
 Google Colab's settings and client configuration backups can contain secrets. A rollback leaves
 them untouched. It also keeps the current runtime ledger and the client entry records so cleanup
 uses the latest ownership information. The JSON path passed to setup is an external input.

@@ -9,7 +9,7 @@ export const PLAN_LABELS: Readonly<Record<ColabPlan, string>> = {
 /** Only explicit user commands request this additional per-action proof. Keep discovery
  * and the actual operation on one target. An absent proxy retains the local settings path. */
 export async function operatorRequest<T extends Pick<RuntimeApiDeps, "baseUrl" | "findLiveProxy">>(
-  deps: T, method: "PUT" | "DELETE" | "POST", path: string, selectionBody?: string,
+  deps: T, method: "GET" | "PUT" | "DELETE" | "POST", path: string, selectionBody?: string,
 ) {
   if (deps.baseUrl) return { deps, headers: undefined };
   const live = await (deps.findLiveProxy ?? (await import("../server/proxy-liveness")).findLiveProxy)();

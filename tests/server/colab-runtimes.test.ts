@@ -303,6 +303,17 @@ describe("choosing a runtime", () => {
 });
 
 describe("giving a runtime back", () => {
+  test.each(["upload", "download"] as const)("a live %s suspends the idle deadline until completion", async kind => {
+    const id = await ocx.ready({ idleMinutes: 1 });
+    await ocx.service.runtimes.transfer(id, { client: null, kind }, async () => {
+      await colab.clock.advance(2 * MINUTE);
+      expect((await status()).runtimes[0]).toMatchObject({ id, idleReleaseAt: null });
+      expect(deletions()).toHaveLength(0);
+    });
+    const [view] = (await status()).runtimes;
+    expect(Date.parse(view!.idleReleaseAt!) - colab.clock.now()).toBe(MINUTE);
+  });
+
   test("happens after the idle time, counted from the end of the last job or call", async () => {
     let finish = (): void => {};
     colab.python = () => new Promise(resolve => { finish = resolve; });
@@ -978,6 +989,34 @@ describe("the end of the sign-in", () => {
     expect(body).toEqual({ success: true, removed: true, cleanupIncomplete: true, warning: expect.stringContaining("could not read its list of Colab runtimes") });
     rmSync(colabLedgerPath(ocx.google.home));
     expect(getCredential("google-colab")).toBeNull();
+  });
+
+  test("a login conflict reports an unconfirmed stop even if the ledger update failed", async () => {
+    const id = await ocx.ready();
+    const path = colabLedgerPath();
+    const credential = getCredential("google-colab")!;
+    const account = getAccountSet("google-colab")!.activeAccountId;
+    const entry = readFileSync(path);
+    writeFileSync(path, "{");
+    const answer = ocx.google.intercept!;
+    ocx.google.intercept = async (url, init) => {
+      if (init.method !== "DELETE") return answer(url, init);
+      await saveAccountCredential("google-colab", account, { ...credential }, { rotateLoginId: true });
+      return new Response(null, { status: 403 });
+    };
+    try {
+      const conflict = await ocx.call("POST", "/api/oauth/logout?provider=google-colab");
+      expect(conflict).toMatchObject({ status: 409, body: {
+        code: "login_changed", cleanup: { stopped: 0, unconfirmed: 1, ledgerComplete: false },
+        error: expect.stringContaining("Manage sessions"),
+      } });
+      expect(JSON.stringify(conflict)).not.toContain(id);
+      expect(getCredential("google-colab")).not.toBeNull();
+      expect(colab.runtimes.has(id)).toBe(true);
+    } finally {
+      writeFileSync(path, entry);
+      ocx.google.intercept = answer;
+    }
   });
 
   test("a surviving unmarked row warns after a failed stop and a fresh registration", async () => {

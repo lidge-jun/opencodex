@@ -181,15 +181,17 @@ async function stop(args: string[], json: boolean, deps: ColabAccountDeps): Prom
   rejectRest(args);
   const agent = (deps.agentDriven ?? isAgentDriven)();
   const prefix = agent ? "/api/colab/agent/runtimes/" : "/api/colab/runtimes/";
-  const { runtimes = [], savedAccountRuntimes = [] } = named === undefined ? await runtimeRequest<Partial<FullStatus>>("/api/colab", {}, deps) : {};
+  const target = agent || named !== undefined ? { deps, headers: undefined } : await operatorRequest(deps, "GET", "/api/colab");
+  const { runtimes = [], savedAccountRuntimes = [] } = named === undefined
+    ? await runtimeRequest<Partial<FullStatus>>("/api/colab", { method: "GET", headers: target.headers, redirect: "error" }, target.deps) : {};
   const ids = named === undefined ? (agent ? runtimes : [...runtimes, ...savedAccountRuntimes]).map(runtime => runtime.id) : [named];
   const stopped: string[] = [];
   let failure: unknown;
   for (const id of ids) {
     try {
       const path = prefix + encodeURIComponent(id);
-      const target = agent ? { deps, headers: undefined } : await operatorRequest(deps, "DELETE", path);
-      await runtimeRequest(path, { method: "DELETE", headers: target.headers, redirect: "error" }, target.deps);
+      const stopTarget = agent ? { deps, headers: undefined } : await operatorRequest(deps, "DELETE", path);
+      await runtimeRequest(path, { method: "DELETE", headers: stopTarget.headers, redirect: "error" }, stopTarget.deps);
       stopped.push(id);
     } catch (error) {
       failure ??= error;
@@ -260,8 +262,10 @@ export async function handleColabCommand(argv: string[], deps: ColabAccountDeps 
     }
     if (sub !== "status") throw new CliUsageError("Unknown colab command.", USAGE);
     rejectRest(args);
-    const status = await viaProxy<FullStatus>(deps, "/api/colab", {}, localStatus);
-    if ((deps.agentDriven ?? isAgentDriven)()) return printAgentStatus(status, json);
+    const agent = (deps.agentDriven ?? isAgentDriven)();
+    const target = agent ? { deps, headers: undefined } : await operatorRequest(deps, "GET", "/api/colab");
+    const status = await viaProxy<FullStatus>(target.deps, "/api/colab", { method: "GET", headers: target.headers, redirect: "error" }, localStatus);
+    if (agent) return printAgentStatus(status, json);
     printData(status, json, statusLines(status));
   });
 }

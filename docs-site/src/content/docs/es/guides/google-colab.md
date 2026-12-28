@@ -191,7 +191,10 @@ anteriores siguen disponibles. Si eliminas una cuenta, pierdes el acceso a sus r
 anteriores aunque vuelvas a añadirla.
 Para cerrar sesión, eliminar una cuenta guardada o cambiar las carpetas de un cliente, usa el panel
 o tu propia terminal. Solo tú puedes cerrar sesión, incluso si solo hay una cuenta guardada.
-El token de administración por sí solo no permite estos cambios.
+El token de administración por sí solo no permite estos cambios. Si un nuevo inicio de sesión
+interrumpe la eliminación, OpenCodex conserva la nueva sesión e indica cuántos entornos se
+detuvieron y cuántos quedan sin confirmar. Revisa **Gestionar sesiones** en Colab.
+Volver a iniciar sesión no reinicia el trabajo ya detenido.
 Mientras OpenCodex elimina una cuenta de Colab, es posible que los demás clientes que comparten
 la misma carpeta de OpenCodex tengan que esperar a que termine para iniciar un entorno nuevo.
 
