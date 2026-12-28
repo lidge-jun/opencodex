@@ -26134,9 +26134,15 @@
 # Windows child policy
 1	installer/pack have no deadline, active-process cap, abort kill, or kill-on-close
 # Windows codex.cmd self-overwrite protection (#10128)
+1	a grouped CMD launch beyond the header is refreshed while both top-level variants stay untouched
+1	a short read cannot hide the grouped CMD launch or authorize repair after early EOF
+1	an unrecognized ending or a changed long CMD wrapper defers automatic repair
+1	auto-restore waits for a grouped revision-1 CMD wrapper to finish before upgrading it
 1	autoRestoreCodexShim never overwrites an obsolete codex.cmd while invoked from codex.cmd
 1	codexCommandCanBypass accepts both current and pre-#10128 revision-1 codex.cmd templates
+1	install replaces a grouped revision-1 CMD wrapper once and keeps the backing launcher
 1	new codex.cmd template scopes OCX_CODEX_CMD_SHIM=1 to ensure and launches codex at top-level :run_codex
+1	only the grouped revision-1 CMD launch needs an upgrade
 # Windows coding-agent empty argv (native receiver)
 1	a dispatcher-only install is refused before anything is spawned
 1	a turn with the dispatcher first on PATH launches the native executable and delivers both empty values
