@@ -8,7 +8,7 @@ import { randomBytes } from "node:crypto";
 import { appendFileSync, chmodSync, closeSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { assertNotRealHomeUnderTest } from "./test-home-guard";
-import { assertStorageOwned, SpendLedgerOwnerError, spendLedgerStoragePath, type SpendLedgerStorage } from "./spend-ledger-owner";
+import { assertStorageOwned, holdStorageOwned, SpendLedgerOwnerError, spendLedgerStoragePath, type SpendLedgerStorage } from "./spend-ledger-owner";
 import { hardenSecretPath } from "./windows-secret-acl";
 
 export type SpendScope = "root" | "identity" | "pool";
@@ -358,7 +358,8 @@ export function createOwnedFileSpendJournal(storage: SpendLedgerStorage): SpendJ
         journalFaultForTests?.("harden", temp);
         hardenLedgerFile(temp, { force: true });
         journalFaultForTests?.("rename", temp);
-        renameSync(temp, path);
+        const release = holdStorageOwned(storage);
+        try { renameSync(temp, path); } finally { release(); }
         renamed = true;
       } finally {
         if (fd !== undefined) {

@@ -9,6 +9,7 @@ const ERRORS: Readonly<Record<string, string>> = {
   invalid_provider_editor_field: "The provider editor document contains a non-editable field.",
   invalid_provider_editor_config: "The proposed provider configuration is invalid.",
   invalid_provider_destination: "The target refused a provider destination.",
+  provider_capability_unsupported: "provider_capability_unsupported: the target requires a newer engine.",
   invalid_provider: "The target refused the provider configuration.",
   invalid_provider_name: "The provider name is invalid.",
   invalid_default_provider: "The default must name a configured provider.",

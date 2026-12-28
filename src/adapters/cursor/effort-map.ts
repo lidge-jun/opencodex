@@ -124,7 +124,7 @@ const CURSOR_MODEL_EFFORT_TIERS: Record<string, readonly string[]> = {
   // Meta publishes minimal..xhigh for Muse Spark and lists no `max` at all
   // (dev.meta.ai/docs/reasoning), and an independent OpenCode Zen probe of
   // muse-spark-1.3-contributor-free rejected max with `unknown variant` — both already
-  // recorded on META_MUSE_REASONING_EFFORTS in src/providers/registry/model-seeds.ts.
+  // reflected in the Meta preset in data/providers/registry.v1.json.
   // Cursor advertising a wire id is not evidence that Run accepts it; that is exactly the
   // advertised-but-not-callable shape CURSOR_KNOWN_UNCALLABLE_MODEL_IDS was created for.
   // Publishing the rung anyway would invent a capability on two sources' contrary evidence.

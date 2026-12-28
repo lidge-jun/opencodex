@@ -1,9 +1,10 @@
 import { expect, spyOn, test } from "bun:test";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { repoPath } from "../helpers/repo-root";
+import { copyUpdateRuntime } from "../helpers/update-runtime-tree";
 import { isOrchestratedUpdateArgv, parseOrchestratedUpdateArgs } from "../../src/update/orchestrated-arguments.mjs";
 import { buildOrchestratedPlan, type PlanInputs } from "../../src/update/orchestrated-plan";
 import { observeOrchestratedPlan, type OrchestratedPlanDeps } from "../../src/update/orchestrated-entry";
@@ -109,8 +110,7 @@ test.skipIf(process.platform === "win32")("an npm install downgrades to an exact
   const log = join(root, "npm.log"), cache = join(root, "cache");
   mkdirSync(home); mkdirSync(path); mkdirSync(cache); mkdirSync(pkg, { recursive: true });
   try {
-    cpSync(repoPath("src"), join(pkg, "src"), { recursive: true });
-    cpSync(repoPath("bin"), join(pkg, "bin"), { recursive: true });
+    copyUpdateRuntime(pkg);
     const manifest = JSON.parse(readFileSync(repoPath("package.json"), "utf8")); manifest.version = "2.98.0";
     writeFileSync(join(pkg, "package.json"), JSON.stringify(manifest));
     symlinkSync(repoPath("node_modules"), join(pkg, "node_modules"));

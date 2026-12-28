@@ -8,6 +8,7 @@ import { withPreservedDiskOnlyProviders } from "../usage/user-cost-overlays";
 import { refreshConfigDerivedRegistries } from "./derived-registries";
 import { atomicWriteFile, isMissingPathError } from "./atomic-write";
 import { getConfigPath } from "./paths";
+import { assertWriterEpoch } from "../runtime/home-lease";
 import { configRebaseDeletionKeys, projectConfigRebaseProvenance } from "./rebase-provenance";
 import { clientConnectionSchema } from "./schema/leaf-validators";
 import { projectRemovedOpenCodeFreeSnapshot } from "./removed-opencode-free-backup";
@@ -121,7 +122,11 @@ export function persistConfigUnlocked(config: OcxConfig): boolean {
   try {
     if (!unchanged) {
       // Register every OS-store reference on either side before a removal can land.
-      publishCredentialSync(() => atomicWriteFile(configPath, bytes, undefined, { afterRename: () => { published = true; } }),
+      publishCredentialSync(() => atomicWriteFile(configPath, bytes, undefined, {
+        // The last step before the bytes become the config: a process that slept until now is refused here.
+        beforeRename: () => { assertWriterEpoch(); },
+        afterRename: () => { published = true; },
+      }),
         { references: [...new Set([...osStoreAccounts(rawBeforeWrite), ...osStoreAccounts(persisted)])] });
       published = true;
     }

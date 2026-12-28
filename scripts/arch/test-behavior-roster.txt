@@ -1807,6 +1807,7 @@
 2	`a child's insufficient_quota verdict survives to the exhausted combo (stream=${stream})`
 2	`a claim ${failure} fsync failure prevents redemption`
 2	`a combo hops past a member without video input to one that declares it (stream=${stream})`
+2	`a command that keeps the home for more than five seconds makes ${service ? "a service start" : "a start"} exit 1`
 2	`a contended late refusal keeps the caller on its operation (omit token ${omitToken})`
 2	`a credential verdict inferred from an untyped child still cools the provider (stream=${stream})`
 2	`a cyber-policy refusal read from a long message still stops the combo (stream=${stream})`
@@ -4383,8 +4384,11 @@
 1	a standalone realtime socket is judged on the model in its query
 1	a start records this build's formats
 1	a start that answers after the deadline is not rolled back, and a restore that fails to serve says so
+1	a start that waited to save its proxy keeps what the command wrote meanwhile
+1	a start waits for the command and then serves
 1	a start without network honors the file and the variable when config.json is damaged
 1	a start-up read that cannot be used still reaps a leftover tunnel before the first spawn
+1	a startup save that fails only because the filesystem cannot lock keeps the migrated mode in memory
 1	a startup split keeps an independently reduced parent intact across a child retry
 1	a startup split with one failed child leaves no unowned parent copy
 1	a state change during the unattended inspection is unknown
@@ -4825,6 +4829,7 @@
 1	an absent customModels key is left absent
 1	an absent loaded job cannot excuse malformed registration or disabled login
 1	an absent opt-in ignores the legacy policy file
+1	an absent or substituted field mapping cannot silently lower requirements
 1	an absent pnpm owner cannot reach the registry child
 1	an accepted Home disconnect recycles once after a competing apply releases its lock
 2	an accepted publication retains the validated post-read selection (released=%s)
@@ -5403,6 +5408,7 @@
 1	arbitrary display reports and direct OAuth key publication never create decision evidence
 1	arbitrary malformed output is never retried without quota
 1	architecture transport notes identify the current bundle and historical runtime
+1	array and package-keyed npm inventories expose the same files
 1	artifact directory rejects an adjacent NTFS-sized identity
 1	artifact references are refused for custom video providers
 1	aside on --accounts none records no target, so a linked Child can persist its Home receipt
@@ -6686,6 +6692,7 @@
 1	every pool account spent still cools the combo target
 1	every remote module remains inert on import
 1	every seeded Neuralwatt chat model has a list-price estimate
+1	every shipped provider retains its pre-cutover persisted and reloaded config
 1	every source unknown aggregates to unknown, NEVER absent
 1	every spawnWorker key is embedded for the same worker file
 1	every strict prefix of a complete ClientHello needs more bytes
@@ -7078,6 +7085,7 @@
 1	full ordering ignores empty entries and accepts raw upstream ids with slashes
 1	full picker helper treats a null passthrough order as absent
 1	full scheduler verification and fresh snapshot precede disconnected-client cleanup
+1	future capabilities and adapters isolate one row without disturbing available order
 1	future provenance is preserved opaquely and grants no deletion authority
 1	future, stale, reset-passed, and identity-mismatched rows are omitted
 1	gate busyMs=0 declines a held gate without running the action
@@ -7408,6 +7416,7 @@
 1	internal child flags require the parent environment and an exact pin
 1	internal decision cancellation releases admission while dispatch remains pending
 1	internal errors (deep nesting) fail closed instead of throwing
+1	internal model-variant fast wires are invalid even on unavailable presets
 1	internal terminal continuation replays signed progress instead of unsigned display text
 1	interrupted cleanup prefers the selected opencodex row and reports another owned row as residue
 1	interrupted round: the synthetic closure still flushes collected images
@@ -7454,6 +7463,7 @@
 1	invalid timing or token values never poison a valid throughput sample
 1	invalid usage allocates no timer, socket, helper or runtime-selection work
 4	invalid use-remaining arguments are rejected before runtime access: %j
+1	invalid versions, rows, nested behavior, guards and duplicate identities reject the entire document
 1	invalid, oversized and inapplicable bodies stay untouched
 1	invalid, oversized and private-network images fail instead of being silently dropped
 1	invalid-map recovery does not enroll never-configured providers
@@ -7686,6 +7696,7 @@
 1	loadPickerRoutesFromCatalog filters account-gated natives by entitlements and honors desktopModelVisibility
 1	loaded matching jobs still honor enabled overrides of Disabled true
 1	loading proxy adapters leaves the MCP SDK unloaded until first use
+1	loading the config takes no lease
 1	local Antigravity accounts register after terminal login and select explicitly
 1	local CA ignores predictable predecessor temp names and leaves external fixtures intact
 1	local CA never writes key bytes to a substituted empty temporary path
@@ -9071,6 +9082,7 @@
 1	provider alias routes treat inherited object keys as unknown providers
 2	provider configuration accepts literal hosted projection opt-in %s
 5	provider create/overwrite refuses raw JSON before saving: %j
+1	provider data ships in the npm tarball and contributes to implementation identity
 1	provider debug fingerprints buffered invalid fields with the same privacy boundary
 1	provider debug fingerprints invalid arrays by length without retaining elements
 1	provider debug fingerprints only allowlisted object structure for an invalid field
@@ -9417,6 +9429,7 @@
 2	registration becomes %s before cleanup: no stop occurs
 1	registration guidance uses real CLI model commands and preserves exact listed IDs
 1	registration replacement during the final enabled-state probe fails closed
+15	registry capability boundary for %s
 1	registry deadline kills an unresponsive child
 1	registry output is bounded and killed without leaking text
 1	registry owns an immutable copy and releases only its consultation
@@ -9424,6 +9437,7 @@
 1	registry publication refuses a directory symlink without hardening or writing through it
 1	registry publication requires the owner-only Windows directory ACL before writing an entry
 1	registry revokes an aborted consultation before fetch settles
+1	registry, dashboard and config seeds retain every ordered field and canonical guard
 1	regular Desktop library reads preserve the exact text and foreign keys
 1	regular Responses scrubs retained issuer on a manual main pin and on return to Pool
 9	reject mode on disabled/restore action %s
@@ -9865,6 +9879,7 @@
 4	route intent refuses a devices.home entry for native %s and drops an old one
 1	route intent treats a proven stale stopping runtime as absent
 1	route matching admits only the three documented shapes
+1	route registry export is byte-stable and preserves every live route in declaration order
 1	route stays exact GET/no-query/no-upgrade and outside Child data-plane ingress
 1	route-to discovery stays bounded while covering all API operations
 1	routed 429 retries only a routed sibling and never the eligible outsider
@@ -10907,6 +10922,7 @@
 1	the shared fixture decoder reads back exactly the arguments the Windows builders encode
 1	the shared fixture keeps the tray's checked state equal to Startup safety's credit
 3	the shared-client fence refuses an unprovable %s bind
+1	the shipped registry is completely supported and its hash covers the actual bytes
 1	the shipped retry ceiling is 4 s and the shutdown retry 200 ms
 1	the shutdown flush writes a pending row immediately
 1	the shutdown hook times out while a Windows tree termination receipt is pending
@@ -11139,6 +11155,7 @@
 1	unexpected resolver errors still propagate from roster construction
 1	unfeatured baseline nine is assigned after upstream derivation and overrides retained three
 1	unfeatured routed filler stays at five ahead of the native band
+1	uninstall removes the lease files
 2	union applies %s when only the tool-incompatible member accepts images
 1	unkeyed and shared-cohort turns do not acquire affinity or move the active selection
 1	unkeyed caller combo opt-in remains required behind a consenting host key
@@ -11236,6 +11253,7 @@
 1	unset policy keeps Opus 5.5 updates and non-Opus summarized byte-identically
 1	unset preserves env exactly; routed force uses shared combo alias and native launch adds neither
 1	unset tiers retain both the existing settings model and its label
+2	unsupported %s defers migration and unsupported rows refuse dispatch without breaking startup
 4	unsupported %s does not silently discard an injection
 2	unsupported client export rejects %s before catalog
 2	unsupported export rejects explicit %s before API
@@ -11246,6 +11264,7 @@
 1	unsupported platforms never probe; thrown ps or PID readers produce bounded unknown evidence
 2	unsupported process attribute %s fails closed before installer creation
 1	unsupported status is also returned for forwarded or nonlocal ingress
+1	unsupported target preset reports the engine upgrade without sending a write
 5	unsupported/denied link %s never falls back to replacement
 1	untagged malformed history is unchanged
 1	untouched settings reads and unrelated saves retain instance absence and non-Anthropic defaults
@@ -14210,6 +14229,12 @@
 # CLI usage recovery contracts
 4	health rejects %j before liveness discovery
 2	integration %j names all families and the help command
+# CLI writes
+1	a process that did not enter through the CLI writes as before
+1	a write beside a running server of this engine joins it and leaves its epoch alone
+1	a write is refused while another engine's server holds the home
+1	a write waits for another command, and never joins one
+1	an offline write holds the lease only for that write
 # CLIProxyAPI f545229 parity: previous_response_id continuation effort inheritance and branching
 1	codexWsExchange + NativeSteeringChannel and NativeInjectionChannel preserve configuration_update when continuations repeat baseline reasoning
 1	cross-caller isolation under default non-strict config, null replayOwnerKey, and anonymous thread-less callers fail closed
@@ -35182,13 +35207,13 @@
 1	uses a custom Codex home containing spaces
 # container compatibility snapshot validation
 2	`rejects a directory in place of a required file: ${path}`
-5	`rejects a linked file: ${path}`
+8	`rejects a linked file: ${path}`
 3	`rejects a linked input directory: ${path}`
 4	`rejects a malformed manifest: ${raw}`
-4	`rejects a missing copied file: ${path}`
+7	`rejects a missing copied file: ${path}`
 2	`rejects an extra source file: ${path}`
 10	`rejects an unsafe or out-of-authority path: ${JSON.stringify(path)}`
-4	`rejects stale bytes in ${path}`
+7	`rejects stale bytes in ${path}`
 1	`requires the root manifest entry: ${path}`
 1	accepts matching bytes and the complete source set without Git metadata
 1	rejects a missing manifest
@@ -48260,7 +48285,8 @@
 1	one fixed authenticated GET projects only health fields
 5	real redirect %i makes no second endpoint request
 6	safe failure and numeric exit for HTTP %i
-14	unusable shape is nonzero without raw output %#
+1	the home lease is reported when the proxy sends it, with the next step for a lost or unlockable home
+19	unusable shape is nonzero without raw output %#
 # ocx system settings desktop switches
 1	keeps the legacy success line when an older server omits the switch report
 1	persists the explicit boolean through the shared settings endpoint
@@ -54521,7 +54547,16 @@
 2	`a valid journal with a different ${mismatchedTarget} is rejected before recovery`
 1	a config edited by someone else stops recovery cold
 1	a corrupt journal is recovery_required, and nothing is written
+1	a crash after the fence moved but before the lease recorded it never reuses the epoch
+1	a crash between the two locks leaves a home the next server can take
+1	a fence that was unreadable at a start without locks refuses writes until a restart
+1	a holder in another PID space does not block a start
+1	a home whose file system stops locking keeps its id and epoch, and can still write
+1	a reused PID does not block a start, but the same process still running does
+1	a server that started without locks still counts once locks work
+1	a start that can take no lock at all still counts an epoch only the fence recorded
 1	a truncated journal is recovery_required
+1	an epoch used without locks is not used again after a clean stop
 1	an unrecognised store aborts before the config is touched
 1	both targets at post-image: commit by deleting the journal
 1	no journal is a no-op
@@ -58790,6 +58825,15 @@
 # server maxRequestBodySize (Issue #1601)
 1	configures Bun.serve listener with MAX_DECOMPRESSED_BODY_BYTES (256 MiB)
 1	server listener accepts requests without failing at the Bun 128 MiB default
+# server ownership
+1	a file system that cannot lock starts with a warning and blocks an engine switch
+1	a holder of another engine is refused by the lock alone
+1	a running 2.100.38 server refuses this one, which gives the home lease back
+1	a second server is refused at once, and succeeds after the first one stops
+1	the descriptor says who holds the lease, and a clean release removes it
+1	the lease and the state manifest give a home one id, whichever is written first
+1	the lock decides whatever the descriptor says
+1	this server refuses a 2.100.38 one, and release frees both locks
 # server package-tree guard with a launcher plan
 1	a busy restart admission is asked again instead of stopping the watch
 1	a mise upgrade restarts through the shared handler without fencing requests
@@ -65689,6 +65733,23 @@
 1	missing links.json prunes every entry
 1	permissions: dir 0700, file 0600
 1	the real home is refused under test
+# writer epoch
+1	a damaged config mutation database does not stop a server from starting
+1	a damaged or hand-edited descriptor does not stop the real holder
+1	a new home records its first epoch, so a lost lock file does not repeat it
+1	a published successor refuses config and spend writes before anything changes
+1	a reset credit reservation is refused when the home was taken over just before its transaction
+1	a rotated Codex token waiting to be saved ends when the home was taken over
+1	a server that slept through a takeover cannot write when it wakes
+1	a start that cannot publish its epoch fails and gives the lock back
+1	a takeover during spend journal compaction keeps the new owner's journal
+1	a takeover in the middle of a write stops it before the file is replaced
+1	a takeover that published its epoch and then died is seen without any descriptor change
+1	a takeover while auth.json is being written stops it before the file is replaced
+1	a takeover while codex-accounts.json is being written stops it before the file is replaced
+1	a write-ahead log does not let a takeover pass a held check
+1	an epoch committed to a write-ahead log is seen although the database file did not change
+1	no takeover can publish its epoch between the last check and the rename
 # writing the provider store the client reads
 1	a block applied before the client moved keeps the operation on that file
 1	a catalog refresh updates the store rather than reporting nothing to do

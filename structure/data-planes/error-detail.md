@@ -479,7 +479,7 @@ turn is paused: the client still receives `incomplete/max_output_tokens`, while 
 preflight reads the marker and keeps the turn on its target instead of replaying it. It adds no
 wire field, and `carryProxyErrorContext` carries it with the rest of that context.
 `src/lib/messages-error-body.ts` selects fixed guidance from that closed reason or a closed local
-code; serialized fields and diagnostic text cannot register a reason. The original message still
+code. Messages preserves `provider_capability_unsupported` and upgrade guidance only with the matching in-process code from `src/server/provider-capability-refusal.ts`. Serialized fields cannot register a reason. The original message still
 feeds status, recovery, logs and private combo evidence. Messages/count_tokens non-2xx delivery
 removes selector fields from scope refusals and never renders request/configuration labels, limits
 or upstream reset times. Shared producers retain their existing bytes for Chat and other surfaces.

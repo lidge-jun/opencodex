@@ -174,7 +174,7 @@ export {
   safeConfigDTO,
 } from "./auth-cors";
 export { disableResponsesRequestTimeout, linkAbortSignal } from "./responses";
-import { runClaudeAuthModeMigration } from "../claude/auth-mode-migration";
+import { runClaudeAuthModeStartupMigration } from "../claude/auth-mode-migration";
 import {
   bindNativeMainStartupLifecycle,
   blockNativeMainStartupForUnownedServiceHome,
@@ -253,7 +253,7 @@ function startServerWithSpendLedgerOwner(port: number | undefined, deps: StartSe
   // choosing Subscription DELETED the key, so a pre-upgrade block with no authMode is
   // indistinguishable from "never chose". Pin those to subscription once so an upgrade
   // never silently moves a deliberate subscriber onto proxy.
-  if (runClaudeAuthModeMigration(config)) saveConfig(config);
+  runClaudeAuthModeStartupMigration(config, () => saveConfig(config));
   // Resolve unattended service-home authority before any Codex lock, cache, owner,
   // journal, or credential path. Both positive foreign evidence and an unprovable
   // ownership state are non-authority.

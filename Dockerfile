@@ -67,6 +67,7 @@ COPY --chown=bun:bun gui/package.json gui/bun.lock ./gui/
 RUN cd gui && bun install --frozen-lockfile
 
 COPY --chown=bun:bun src ./src
+COPY --chown=bun:bun data/providers ./data/providers
 COPY --from=manifest --chown=bun:bun /manifest/src/generated/compatibility-version.json ./src/generated/compatibility-version.json
 COPY --chown=bun:bun scripts/model-metadata.source.json ./scripts/model-metadata.source.json
 COPY --chown=bun:bun docker ./docker
@@ -92,6 +93,7 @@ COPY --from=build --chown=bun:bun /home/bun/app/package.json ./package.json
 COPY --from=build --chown=bun:bun /home/bun/app/bun.lock ./bun.lock
 COPY --from=build --chown=bun:bun /home/bun/app/node_modules ./node_modules
 COPY --from=build --chown=bun:bun /home/bun/app/src ./src
+COPY --from=build --chown=bun:bun /home/bun/app/data/providers ./data/providers
 COPY --from=build --chown=bun:bun /home/bun/app/scripts/model-metadata.source.json ./scripts/model-metadata.source.json
 COPY --from=build --chown=bun:bun /home/bun/app/docker ./docker
 COPY --from=build --chown=bun:bun /home/bun/app/gui/dist ./gui/dist

@@ -3,7 +3,8 @@ import { lstatSync, readFileSync, readdirSync } from "node:fs";
 import { join, posix, resolve } from "node:path";
 
 // Match the canonical generator without importing any not-yet-verified source.
-const REQUIRED_ROOT_FILES = ["package.json", "bun.lock", "scripts/model-metadata.source.json"];
+const REQUIRED_ROOT_FILES = ["package.json", "bun.lock", "scripts/model-metadata.source.json",
+  "data/providers/registry.v1.json", "data/providers/registry.schema.json", "data/providers/capability-map.json"];
 const MANIFEST_PATH = "src/generated/compatibility-version.json";
 
 interface ManifestRow {
