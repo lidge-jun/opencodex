@@ -1,6 +1,6 @@
 /** Running code: how it is followed, that it runs once, and what stops it. All of it on a fake clock. */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { listAccounts, saveAccountCredential } from "../../src/oauth/store";
+import { getAccountSet, listAccounts, replaceProviderAccountSet, saveAccountCredential } from "../../src/oauth/store";
 import { getColabPlan } from "../../src/colab/google-api";
 import { updateColabSettings } from "../../src/colab/state";
 import { settle, ColabHarness, MINUTE, type FakeColab } from "../helpers/google-colab-server";
@@ -106,6 +106,29 @@ describe("an answer", () => {
     expect(colab.started).toHaveLength(1);
     updateColabSettings({ agentAccess: true });
     expect(await ocx.follow(job.body.jobId)).toMatchObject({ status: "failed", failure: { code: "agent_access_off" } });
+  });
+
+  test("a replacement registration during kernel history blocks the first code frame", async () => {
+    const first = await ocx.job("run");
+    const gate = Promise.withResolvers<void>();
+    let history = 0;
+    colab.kernel.deliver = async () => gate.promise;
+    colab.kernel.onMessage = type => {
+      if (type === "history_request") history++;
+      return true;
+    };
+    const blocked = await ocx.job("run", { runtime: first.runtime!.id, code: "never()" });
+    const job = ocx.service.jobs.get(blocked.jobId);
+    try {
+      expect(history).toBe(1);
+      const snapshot = getAccountSet("google-colab")!;
+      await replaceProviderAccountSet("google-colab", snapshot);
+      expect(getAccountSet("google-colab")!.accounts[0]!.loginOnlyRegistrationId)
+        .not.toBe(snapshot.accounts[0]!.loginOnlyRegistrationId);
+    } finally { gate.resolve(); }
+    await job.settled;
+    expect(job.outcome).toMatchObject({ status: "failed", failure: { code: "runtime_not_found" } });
+    expect(colab.started.map(item => item.code)).toEqual(["1+1"]);
   });
 
   test("revoking access during a wait also hides the finished output from a later cancel", async () => {
@@ -773,14 +796,46 @@ describe("stopping code", () => {
     };
     await ocx.follow(first.jobId, { action: "cancel" });
     await colab.clock.advance(7 * SECOND);
-    expect((await ocx.follow(first.jobId)).status).toBe("cancelled");
-    expect(colab.started.map(({ code }) => code)).toEqual(["first", "second"]);
+    expect(colab.started.map(({ code }) => code)).toEqual(["first"]);
+    // Natural completion must not release the session while the interrupt is in flight.
+    finish[0]!();
+    await settle();
+    expect(colab.started.map(({ code }) => code)).toEqual(["first"]);
     held.resolve();
     await settle();
+    expect((await ocx.follow(first.jobId)).status).toBe("cancelled");
+    expect(colab.started.map(({ code }) => code)).toEqual(["first", "second"]);
     finish[1]!();
     await settle();
     const done = await ocx.follow(second.jobId);
     expect([done.status, done.stdout, done.executionError]).toEqual(["done", "start\nend\n", undefined]);
+  });
+
+  test("slow interrupt replies still end stubborn code before the next job starts", async () => {
+    colab.python = code => code === "first" ? endless() : { stdout: "next" };
+    const first = await ocx.job("run", { code: "first" });
+    const second = await ocx.job("run", { code: "second", runtime: first.runtime!.id });
+    colab.kernel.stubborn = true;
+    const answer = ocx.google.intercept!;
+    let attempts = 0;
+    ocx.google.intercept = async (url, init) => {
+      if (url.pathname.endsWith("/interrupt")) {
+        attempts++;
+        await colab.clock.sleep(6 * SECOND, init.signal ?? undefined);
+        init.signal!.throwIfAborted();
+      }
+      return answer(url, init);
+    };
+    await ocx.follow(first.jobId, { action: "cancel" });
+    await colab.clock.advance(10 * SECOND);
+    expect([attempts, interrupts()]).toEqual([1, 1]);
+    await colab.clock.advance(11 * SECOND);
+    expect(await ocx.follow(first.jobId)).toMatchObject({ failure: { code: "still_running" } });
+    expect(colab.started.map(item => item.code)).toEqual(["first"]);
+    await colab.clock.advance(4 * SECOND);
+    expect([attempts, interrupts(), colab.kernels.length]).toEqual([2, 2, 2]);
+    expect(await ocx.follow(second.jobId)).toMatchObject({ status: "done", stdout: "next" });
+    expect(colab.started.map(item => item.code)).toEqual(["first", "second"]);
   });
 
   test("while the connection is broken it works too, without waiting for the next long pause", async () => {

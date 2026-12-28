@@ -53,7 +53,7 @@ export async function checkFileAccess(send: SendToColab, signal: AbortSignal, pu
   const response = await send(path, { method: "GET", signal, timeoutMs: SHORT_REQUEST_MS, publication: origin?.receipt });
   // Older proxies return a complete status here. Never assume a missing decision means yes.
   const status = await response.json().catch(() => null) as { agentAccess?: boolean; signIn?: { state?: string }; revision?: unknown; bound?: unknown } | null;
-  if (status?.agentAccess === false) throw new ColabToolError("agent_access_off", "The user has turned off Google Colab for agents.");
+  if (status?.agentAccess === false) throw new ColabToolError("agent_access_off", "Google Colab is off for agents.");
   if (status?.agentAccess !== true || (status.signIn !== undefined && status.signIn?.state !== "signed_in")) {
     throw new ColabToolError("access_unverified", "OpenCodex could not confirm file access. Check colab_status before trying again.");
   }

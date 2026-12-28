@@ -351,8 +351,8 @@ export async function handleColabRoutes(ctx: ManagementContext): Promise<Respons
   if (runtimeId && !files && req.method === "DELETE") {
     if (!agent && !hasColabOperator(ctx)) return operatorRequired();
     return answered(async () => {
-      await colabService().runtimes.stop(runtimeId, agent ? "active" : "saved");
-      return jsonResponse({ ok: true, stopped: true });
+      const cleanup = await colabService().runtimes.stop(runtimeId, agent ? "active" : "saved");
+      return jsonResponse({ ok: true, stopped: true, ...cleanup });
     });
   }
   if (agent) return null;

@@ -32,6 +32,7 @@ const SETUP_STEPS = [
   "  4. Enable the Colab API in the same project: https://console.cloud.google.com/apis/library/colaboratory.googleapis.com",
   "  5. Import the file: ocx colab setup <client-json-path>",
   "  6. Sign in: ocx login google-colab",
+  "  7. Set any limits you want in the dashboard, then allow agents with ocx colab agents on.",
   "If Google says that the app is only for its organization (org_internal), open Audience in the same project (https://console.cloud.google.com/auth/audience), set it to External and add the account as a test user. The sign-in then ends after 7 days. Or create the client in Personal mode as above, where it does not.",
   "The file holds a secret. Never paste it into a chat, not even with an AI assistant: the import needs only its path.",
 ];
@@ -65,12 +66,13 @@ function statusLines(status: FullStatus): string[] {
     `Signed in:     ${signedIn}${signIn.email ? ` (${signIn.email})` : ""}`,
     ...(plan ? [`Colab plan:    ${PLAN_LABELS[plan]}`] : []),
     ...(runtimeSpecs ? [`Hardware:      ${eligible.join(", ") || "none available to this account"}`] : []),
-    ...(status.agentAccess === false ? ["Agents:        may not use Google Colab. Change it with: ocx colab agents on"] : []),
+    ...(signIn.state !== "signed_out" && status.agentAccess === false ? ["Agents:        may not use Google Colab. Change it with: ocx colab agents on"] : []),
     ...(runtimes.length > 0 ? [`Runtimes:      ${runtimes.map(runtimeLabel).join(", ")}`] : []),
     ...savedAccountRuntimes.map(runtime => `Other account: ${runtimeLabel(runtime)} in ${runtime.account}`),
     ...retiredRuntimes.map(runtime => `Unconfirmed:   ${runtime.id} in ${runtime.account}`),
     ...(runtimes.length + savedAccountRuntimes.length + retiredRuntimes.length > 0 ? ["               Stop them with: ocx colab stop [<runtime>]"] : []),
-    ...(status.cleanupIncomplete ? ["Warning:       A runtime may still use Colab units. Check Manage sessions in Colab with the account that started it."] : []),
+    ...(status.localCleanupOnly ? ["Cleanup:       Google confirmed the stop. OpenCodex will retry removing the local record."]
+      : status.cleanupIncomplete ? ["Warning:       A runtime may still use Colab units. Check Manage sessions in Colab with the account that started it."] : []),
     ...(problem ? [`Problem:       ${problem.message}`] : []),
     ...(problem?.enableUrl ? [`               ${problem.enableUrl}`] : []),
     ...(next ? [next] : []),
@@ -202,19 +204,24 @@ async function stop(args: string[], json: boolean, deps: ColabAccountDeps): Prom
     ? await runtimeRequest<Partial<FullStatus>>("/api/colab", { method: "GET", headers: target.headers, redirect: "error" }, target.deps) : {};
   const ids = named === undefined ? (agent ? runtimes : [...runtimes, ...savedAccountRuntimes, ...retiredRuntimes]).map(runtime => runtime.id) : [named];
   const stopped: string[] = [];
+  let cleanupIncomplete = false;
   let failure: unknown;
   for (const id of ids) {
     try {
       const path = prefix + encodeURIComponent(id);
       const stopTarget = agent ? { deps, headers: undefined } : await operatorRequest(deps, "DELETE", path);
-      await runtimeRequest(path, { method: "DELETE", headers: stopTarget.headers, redirect: "error" }, stopTarget.deps);
+      const result = await runtimeRequest<{ stopped?: boolean; cleanupIncomplete?: boolean }>(path, { method: "DELETE", headers: stopTarget.headers, redirect: "error" }, stopTarget.deps);
+      if (result?.stopped !== true) throw new RuntimeApiError("The stop was not confirmed. Check ocx colab status before trying again.", 502, null);
+      if (result.cleanupIncomplete === true) cleanupIncomplete = true;
       stopped.push(id);
     } catch (error) {
       failure ??= error;
     }
   }
   if (!failure || stopped.length > 0) {
-    printData({ ok: !failure, stopped }, json, stopped.length > 0 ? stopped.map(id => `Stopped ${id}.`) : [agent ? "No OpenCodex runtime is running on the active Colab account." : "OpenCodex has no Google Colab runtime running."]);
+    const lines = stopped.length ? stopped.map(id => `Stopped ${id}.`) : [agent ? "No OpenCodex runtime is running on the active Colab account." : "OpenCodex has no Google Colab runtime running."];
+    if (cleanupIncomplete) lines.push("Google confirmed the stop. OpenCodex will retry removing the local record.");
+    printData({ ok: !failure, stopped, ...(cleanupIncomplete ? { cleanupIncomplete: true } : {}) }, json, lines);
   }
   if (failure) throw failure;
 }
@@ -234,7 +241,7 @@ function printAgentStatus(status: StatusReply, json: boolean): void {
   if (status.agentAccess !== true) {
     const off = status.agentAccess === false;
     return printData({ agentAccess: off ? false : null }, json, [off
-      ? "The user turned off Google Colab for agents. Only the user may turn it on again."
+      ? "Google Colab is off for agents. Only the user can enable it."
       : "Could not verify agent access to Google Colab."]);
   }
   // Without an active account the management list can contain orphaned machines and jobs from any account.

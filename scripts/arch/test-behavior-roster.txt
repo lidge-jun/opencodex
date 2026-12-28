@@ -19405,6 +19405,7 @@
 1	reports damaged settings without asking Google
 1	shows a withdrawn sign-in as one to repeat
 1	shows plan and hardware with a bearer sent only to the Colab API
+1	the first login does not grant execution to existing management callers
 1	the local file access check returns only permission and never asks Google
 # GET /api/fallback
 1	a passive read (a Child over the link) omits link aliases and event device ids
@@ -28830,6 +28831,7 @@
 1	a pause during kernel negotiation blocks the first code frame
 1	a paused session never submits its queued code
 1	a progress bar does not push out the log around it
+1	a replacement registration during kernel history blocks the first code frame
 1	an emergency cancellation stops the code without returning its output
 1	comes back with the output, and the caller need not wait for it
 1	jobs admitted within one clock tick keep their order when observed in reverse
@@ -40596,14 +40598,18 @@
 1	an OAuth credential without endpoints.api never sends the bearer to a foreign baseUrl
 1	enterprise configuration never falls back to the public Copilot host
 # giving a runtime back
+1	a confirmed retired stop never retries Google or masks a replacement row
 1	a deletion that Google refuses is tried less and less often, and not for ever
 1	a failed first cleanup keeps a completed sign-in and retries without logging error text
 2	a live %s suspends the idle deadline until completion
 2	a lost ledger during creation still requires cleanup, reauthenticated=%s
+1	a missing ledger does not free an owned slot before maintenance
 1	a new sign-in ends the pause after refused deletions, also one through another process
+1	a pending create counts against the cap after ledger loss
 1	a runtime that Google ended is noticed by the next call and by the status
 1	a runtime whose row went with a damaged ledger gets it back while it runs
 1	a safe integer outside the Date range is a damaged ledger, not a projection error
+1	a standalone stop reports confirmed deletion and retries only local cleanup
 1	a stopping proxy asks again as long as it has time, and names what is left
 1	a stopping proxy does it too, and says no to new work
 1	an absent create without its ledger settles at twenty minutes
@@ -61913,6 +61919,7 @@
 1	code that ignores it loses its process, and the answer says so
 1	code that still runs when the network is back after its time limit is stopped then, and a cancel meanwhile is answered
 1	job_minutes stops the code, and only counts from its start
+1	slow interrupt replies still end stubborn code before the next job starts
 1	what the code has printed comes with every ending
 1	when the runtime cannot be told, the cancel is answered, and the code is stopped before the next one of its session
 1	while the connection is broken it works too, without waiting for the next long pause

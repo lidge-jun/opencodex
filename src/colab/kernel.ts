@@ -220,7 +220,7 @@ export class ColabKernels {
     let answered = false;
     let idle = false;
     let heardAt = this.clock.now();
-    let interruption: Promise<void> | undefined;
+    let interruption: Promise<boolean> | undefined;
     /** The code had to stop before this connection was there, so its end may be among what the server held back. */
     let overdue = false;
 
@@ -232,8 +232,11 @@ export class ColabKernels {
     };
     const sendCode = (): void => {
       if (signal.aborted || stop.aborted || run.startExpired(this.clock.now())) return ending.resolve("broken");
-      // The policy may have changed while waiting for kernel history.
-      try { assertAgentAccess(); } catch (error) { return ending.reject(error); }
+      // Both the grant and the saved account can change while history is in flight.
+      try {
+        assertAgentAccess();
+        this.connections.runtimes.assertRegistered(runtime);
+      } catch (error) { return ending.reject(error); }
       run.sent = true;
       onSent();
       socket?.send(this.#message(run, run.id, "execute_request", { code: run.code, silent: false, store_history: true, user_expressions: {}, allow_stdin: false, stop_on_error: false }));
@@ -261,10 +264,14 @@ export class ColabKernels {
       if (over.signal.aborted || !run.sent) return;
       if (run.interruptions === INTERRUPTIONS) return ending.resolve("stubborn");
       run.interruptions += 1;
-      interruption = this.#request(runtime, `/api/kernels/${run.kernel}/interrupt`, over.signal, "POST").then(() => undefined, () => {
+      // A socket closing does not take back an interrupt that is already on its way.
+      // Keep the session barrier through the bounded HTTP request, then allow time to stop.
+      interruption = this.#request(runtime, `/api/kernels/${run.kernel}/interrupt`, signal, "POST").then(() => true, () => {
         run.interruptions -= 1;
         ending.resolve("broken");
+        return false;
       });
+      if (!await interruption || over.signal.aborted) return;
       if (overdue && run.interruptions === 1) await delivered();
       else await this.clock.sleep(INTERRUPT_MS, over.signal);
       ending.resolve("mute");

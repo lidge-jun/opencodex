@@ -67,12 +67,12 @@ export function ColabRuntimes({ capture, status, notify, onChanged }: {
 
   const stop = async (runtime: ColabRuntime) => {
     setStopping(current => [...current, runtime.id]);
-    const answer = await colabRequest<{ stopped: boolean }>(capture, `/api/colab/runtimes/${encodeURIComponent(runtime.id)}`, "DELETE");
+    const answer = await colabRequest<{ stopped: boolean; cleanupIncomplete?: boolean }>(capture, `/api/colab/runtimes/${encodeURIComponent(runtime.id)}`, "DELETE");
     setStopping(current => current.filter(id => id !== runtime.id));
     // A missing credential also yields runtime_not_found, without a stop attempt.
     if (answer.ok && answer.data?.stopped === true) {
       setStopped(current => [...current, runtime.id]);
-      notify(t("colab.runtimes.stopped"), true);
+      notify(t(answer.data.cleanupIncomplete === true ? "colab.runtimes.localCleanup" : "colab.runtimes.stopped"), true);
     } else {
       notify(answer.ok || answer.code === "runtime_not_found" ? t("colab.runtimes.unconfirmed") : problemText(t, answer), false);
     }
@@ -80,7 +80,8 @@ export function ColabRuntimes({ capture, status, notify, onChanged }: {
   };
 
   const row = (runtime: ColabRuntime, account?: string, unconfirmed = false) => {
-    const ending = stopping.includes(runtime.id) || runtime.state === "stopping";
+    // A failed request can leave the owned runtime in "stopping" until a retry.
+    const ending = stopping.includes(runtime.id);
     return (
       <li key={runtime.id} className="colab-row colab-row--card">
         <span className={`pwi-auth-dot ${runtime.runningJobs > 0 ? "pwi-auth-dot--ok" : "pwi-auth-dot--off"}`} aria-hidden="true" />

@@ -31,6 +31,7 @@ let proxy: {
   holdPaste?: Promise<void>;
   stopFailure?: boolean;
   cleanupIncomplete?: true;
+  localCleanupOnly?: true;
   client: "none" | "imported";
   accounts: Account[];
   flow: { status: string; error?: string; errorCode?: string };
@@ -95,7 +96,7 @@ function answer(method: string, path: string, query: URLSearchParams, body: Reco
         { variant: "GPU", accelerator: "H100", highMemory: true, eligible: false }, { variant: "TPU", accelerator: "V6E1", highMemory: false, eligible: true },
       ] : null,
       runtimes: proxy.runtimes, savedAccountRuntimes: proxy.savedAccountRuntimes, jobs: proxy.jobs, otherRuntimes: 0, problem: proxy.problem,
-      cleanupIncomplete: proxy.cleanupIncomplete, retiredRuntimes: proxy.retiredRuntimes,
+      cleanupIncomplete: proxy.cleanupIncomplete, localCleanupOnly: proxy.localCleanupOnly, retiredRuntimes: proxy.retiredRuntimes,
     });
   }
   if (path === "/api/colab/client") {
@@ -113,7 +114,7 @@ function answer(method: string, path: string, query: URLSearchParams, body: Reco
   if (path.startsWith("/api/colab/runtimes/")) {
     if (proxy.stopFailure) return Response.json({ code: "runtime_not_found" }, { status: 404 });
     proxy.runtimes = proxy.runtimes.filter(row => row.id !== path.split("/").at(-1));
-    return Response.json({ ok: true, stopped: true });
+    return Response.json({ ok: true, stopped: true, cleanupIncomplete: proxy.localCleanupOnly });
   }
   if (path === "/api/colab/clients") return Response.json({ clients: proxy.clients });
   if (path.startsWith("/api/colab/clients/")) {
@@ -401,6 +402,21 @@ test("the plan, the runtimes and the jobs are shown, and one click stops a runti
   expect(page()).not.toContain("ocx-222222222222");
 });
 
+test("a confirmed stop reports pending local cleanup without a billing warning", async () => {
+  proxy.accounts = [{ ...FIRST }];
+  const id = "ocx-999999999999";
+  proxy.runtimes = [runtime(id)];
+  await openSavedCard();
+  proxy.cleanupIncomplete = proxy.localCleanupOnly = true;
+  await click(`Stop — ${id}`);
+  await shows("retry removing the local record");
+  await until("updated alert", () => page().includes("Google confirmed the stop") && !page().includes(id));
+  expect(page()).not.toContain("may still use");
+  delete proxy.localCleanupOnly;
+  await click("Refresh", host.querySelector(".colab-card")!);
+  await shows("may still use");
+});
+
 test("an unresolved stop survives a switch without naming the removed account", async () => {
   proxy.accounts = [{ ...FIRST }];
   proxy.cleanupIncomplete = true;
@@ -426,6 +442,24 @@ test("a signed-out runtime stays visible when the proxy cannot confirm its stop"
   await shows("Could not confirm that the runtime stopped.");
   expect(page()).not.toContain("The runtime is stopped.");
   expect(button("Stop — ocx-111111111111").disabled).toBe(false);
+});
+
+test("a failed stop can be retried after status reports stopping", async () => {
+  proxy.accounts = [{ ...FIRST }];
+  const id = "ocx-333333333333";
+  proxy.runtimes = [runtime(id)];
+  proxy.stopFailure = true;
+  await openSavedCard();
+  proxy.runtimes = [runtime(id, { state: "stopping" })];
+  await click(`Stop — ${id}`);
+  await shows("Could not confirm that the runtime stopped.");
+  await shows("Stopping");
+  expect(button(`Stop — ${id}`).disabled).toBe(false);
+  proxy.stopFailure = false;
+  await click(`Stop — ${id}`);
+  await shows("The runtime is stopped.");
+  expect(page()).not.toContain(id);
+  expect(changes().filter(row => row.method === "DELETE")).toHaveLength(2);
 });
 
 test("an unconfirmed stop has an operator action until the stop is acknowledged", async () => {

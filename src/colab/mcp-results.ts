@@ -51,7 +51,7 @@ function hardwareFields(specs: readonly ColabRuntimeSpec[]): ToolFields[] {
 /** Why no tool can work now, with what the user can do about it. */
 function unavailable(status: ColabStatus): ToolFields | null {
   const answer = (code: string, message: string): ToolFields => ({ available: false, code, message });
-  if (status.agentAccess === false) return answer("agent_access_off", "The user turned off Google Colab for agents. Only the user may turn it on again, with: ocx colab agents on");
+  if (status.agentAccess === false) return answer("agent_access_off", "Google Colab is off for agents. Only the user can enable it with ocx colab agents on.");
   if (status.signIn.state === "signed_in" && status.agentAccess !== null) return null;
   if (status.problem) return { available: false, ...failureFields(status.problem) };
   if (status.client.source === "none") return answer("client_missing", "Google Colab is not set up. The user can see the steps with: ocx colab setup");

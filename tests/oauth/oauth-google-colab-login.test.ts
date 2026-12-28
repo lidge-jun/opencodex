@@ -221,7 +221,7 @@ describe("google-colab login", () => {
     expect(existsSync(path)).toBe(false);
     await removeAccount(ID, getAccountSet(ID)!.activeAccountId);
     await google.signIn();
-    expect(readColabState()).toEqual({ client: null, agentAccess: true, limits: {} });
+    expect(readColabState()).toEqual({ client: null, agentAccess: false, limits: {} });
   });
 
   test("status between publication and the save callback cannot lose the issuing client", async () => {
@@ -388,7 +388,7 @@ describe("google-colab login", () => {
     expect(text).not.toMatch(/setup|client file|console\.cloud\.google\.com/i);
     expect(google.calls.map(call => [call.form.client_id, call.form.client_secret])).toEqual([[FAKE_BUILT_IN_CLIENT.clientId, FAKE_BUILT_IN_CLIENT.clientSecret]]);
     expect(JSON.parse(readFileSync(join(google.home, "colab.json"), "utf8"))).toEqual({
-      version: 1, agentAccess: true, limits: {},
+      version: 1, agentAccess: false, limits: {},
     });
 
     await expireToken();

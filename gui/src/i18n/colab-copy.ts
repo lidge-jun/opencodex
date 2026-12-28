@@ -271,6 +271,14 @@ const rows = {
     "Dosyada istemci gizli anahtarı yok. Google Cloud’da istemciye yeni bir anahtar ekleyin ve dosyayı yeniden indirin.", "Tệp không có mã bí mật của ứng dụng. Hãy thêm mã bí mật mới trong Google Cloud rồi tải lại tệp.",
     "O arquivo não tem a chave secreta do cliente. Adicione uma nova no Google Cloud e baixe o arquivo de novo.", "El archivo no contiene el secreto del cliente. Añade uno nuevo en Google Cloud y vuelve a descargar el archivo.",
   ],
+  "runtimes.localCleanup": [
+    "Google confirmed the stop. OpenCodex will retry removing the local record.", "Google에서 종료를 확인했어요. OpenCodex가 로컬 기록 삭제를 다시 시도합니다.",
+    "Google hat den Stopp bestätigt. OpenCodex versucht erneut, den lokalen Eintrag zu entfernen.", "Google a confirmé l’arrêt. OpenCodex réessaiera de supprimer l’entrée locale.",
+    "Google 已确认停止。OpenCodex 将重试删除本地记录。", "Google 已確認停止。OpenCodex 會再次嘗試刪除本機記錄。",
+    "Google подтвердил остановку. OpenCodex повторит попытку удалить локальную запись.", "Google が停止を確認しました。OpenCodex はローカル記録の削除を再試行します。",
+    "Google durdurmayı onayladı. OpenCodex yerel kaydı silmeyi yeniden deneyecek.", "Google đã xác nhận dừng. OpenCodex sẽ thử xóa lại bản ghi cục bộ.",
+    "O Google confirmou a parada. O OpenCodex tentará remover o registro local novamente.", "Google confirmó la detención. OpenCodex volverá a intentar eliminar el registro local.",
+  ],
   "runtimes.cleanupIncomplete": [
     "A runtime may still use Colab units. Check Manage sessions in Colab with the account that started it.",
     "런타임이 아직 Colab 컴퓨팅 단위를 사용 중일 수 있습니다. 런타임을 시작한 계정으로 Colab의 세션 관리(Manage sessions)를 확인하세요.",

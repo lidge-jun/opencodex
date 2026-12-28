@@ -186,7 +186,7 @@ describe("with a running proxy", () => {
         const principal = managementPrincipal(req, auth, config, target);
         expect(principal).toBe("local-colab-operator");
         expect(managementPrincipal(make(), auth, config, target)).toBe("admin-token");
-        if (init.method === "DELETE" && path.includes("/runtimes/")) return Response.json({ ok: true });
+        if (init.method === "DELETE" && path.includes("/runtimes/")) return Response.json({ ok: true, stopped: true });
         return await handleManagementAPI(req, new URL(url), config, {}, principal ?? undefined);
       }) as unknown as typeof fetch,
     };
@@ -306,6 +306,7 @@ describe("ocx colab status", () => {
     await run(["setup", google.writeClientFile()]);
     await google.signInAs("one");
     await google.signInAs("two");
+    updateColabSettings({ agentAccess: true });
     const other = getAccountSet("google-colab")!.accounts[1]!.id;
     let changed = false;
     google.api = async path => {
@@ -380,9 +381,10 @@ describe("ocx colab status", () => {
       expect.stringMatching(/^Signed in: {5}yes \(p\*+e@example\.com\)$/),
       "Colab plan:    Pro",
       "Hardware:      CPU, GPU T4 (high memory)",
+      "Agents:        may not use Google Colab. Change it with: ocx colab agents on",
     ]);
     const json = JSON.parse((await run(["status", "--json"])).out) as ColabStatus;
-    expect(json).toMatchObject({ plan: "pro", problem: null, agentAccess: true });
+    expect(json).toMatchObject({ plan: "pro", problem: null, agentAccess: false });
     const loggedOut = await run([], () => handleLogoutCommand(["google-colab"], { findLiveProxy: async () => null, agentDriven: () => false }));
     expect(loggedOut).toMatchObject({ code: 0, out: "Logged out of google-colab." });
     expect(getCredential("google-colab")).toBeNull();
@@ -424,7 +426,7 @@ describe("ocx colab agents and stop", () => {
       baseUrl: "http://127.0.0.1:1",
       fetchImpl: (async (url: string, init: RequestInit = {}) => {
         paths.push(new URL(url).pathname);
-        return init.method === "DELETE" ? Response.json({ ok: true }) :
+        return init.method === "DELETE" ? Response.json({ ok: true, stopped: true }) :
           Response.json({ runtimes: [{ id: "ocx-active" }], savedAccountRuntimes: [{ id: "ocx-other" }] });
       }) as unknown as typeof fetch,
     };
@@ -463,7 +465,7 @@ describe("ocx colab agents and stop", () => {
     const deps = {
       agentDriven: () => false, baseUrl: "http://127.0.0.1:1",
       fetchImpl: (async (url: string, init: RequestInit = {}) => {
-        if (init.method === "DELETE") { deleted.push(new URL(url).pathname); return Response.json({ stopped: true }); }
+        if (init.method === "DELETE") { deleted.push(new URL(url).pathname); return Response.json({ stopped: true, cleanupIncomplete: true }); }
         return Response.json({
           client: { source: "imported", projectNumber: null }, signIn: { state: "signed_in", email: null },
           agentAccess: true, limits: {}, plan: null, runtimeSpecs: null, runtimes: [], jobs: [],
@@ -476,7 +478,7 @@ describe("ocx colab agents and stop", () => {
     expect((await run([], () => handleColabCommand(["status", "--json"], agent))).out).not.toContain("ocx-retired");
     await run([], () => handleColabCommand(["stop"], agent));
     expect(deleted).toEqual([]);
-    expect((await run([], () => handleColabCommand(["stop"], deps))).code).toBe(0);
+    expect((await run([], () => handleColabCommand(["stop"], deps))).out).toContain("retry removing the local record");
     expect(deleted).toEqual(["/api/colab/runtimes/ocx-retired"]);
   });
 
@@ -496,6 +498,10 @@ describe("ocx colab agents and stop", () => {
     expect(await stop("ocx-one")).toMatchObject({ code: 0, out: "Stopped ocx-one." });
     expect(await stop()).toMatchObject({ code: 4, out: "Stopped ocx-two.", err: expect.stringContaining("There is no such runtime.") });
     expect(requests).toEqual(["DELETE /api/colab/runtimes/ocx-one", "GET /api/colab", "DELETE /api/colab/runtimes/ocx-gone", "DELETE /api/colab/runtimes/ocx-two"]);
+    const noReceipt = { ...deps, fetchImpl: (async () => Response.json({ ok: true })) as unknown as typeof fetch };
+    const unconfirmed = await run([], () => handleColabCommand(["stop", "ocx-one"], noReceipt));
+    expect(unconfirmed.code).not.toBe(0);
+    expect(unconfirmed.out).not.toContain("Stopped");
     expect((await run(["stop"]))).toMatchObject({ code: 1, err: expect.stringContaining("ocx start") });
   });
 });
@@ -546,7 +552,7 @@ describe("connecting clients", () => {
       expect(connected.code).toBe(5);
       expect(JSON.parse(connected.out)).toMatchObject({ ok: false, clients: [{ id: "codex", changed: true, client: { state: "connected" } }, { id: "claude", error: { code: "foreign_entry" } }] });
       expect((await ocx("agents")).out.split("\n")).toEqual([
-        "Agents may use Google Colab: yes",
+        "Agents may use Google Colab: no",
         `Codex: connected (${codex})`,
         `Claude Code: has another opencodex-colab entry (${claude})`,
       ]);
@@ -570,14 +576,19 @@ describe("connecting clients", () => {
       return 0;
     });
     const state = () => listColabClients(options).find(client => client.id === "claude")!.state;
-    expect((await offer("y", false)).out).toBe("Let your coding agents use it with: ocx colab connect");
+    const hint = (await offer("y", false)).out;
+    expect(hint).toContain("ocx colab agents on");
+    expect(hint).toEndWith("ocx colab connect");
     expect((await offer("n")).out).toContain("ocx colab connect");
     expect((await offer("y")).out).toBe("");
     expect(questions).toEqual([expect.stringContaining("Claude Code")]);
     expect(state()).toBe("not_connected");
     // A user who has not decided yet: Enter is the yes the question shows.
     rmSync(join(google.home, "colab-client-entries.json"));
-    expect((await offer("")).out).toContain("Claude Code: connected");
+    const installed = (await offer("")).out;
+    expect(installed).toContain("Claude Code: connected");
+    expect(installed).toContain("ocx colab agents on");
+    expect(readColabState().agentAccess).toBe(false);
     expect(state()).toBe("connected");
   });
 });

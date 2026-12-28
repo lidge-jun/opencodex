@@ -10,7 +10,9 @@ Google con la que inicias sesión, gratuito o de pago.
 
 Colab no añade modelos. El nombre `google-colab` está reservado para esta integración.
 
-El acceso de los agentes se activa por defecto la primera vez que inicias sesión. Mientras esté
+El acceso de los agentes está **desactivado** al principio. Tras iniciar sesión, define los límites en
+**Avanzado** y activa **Permitir que los agentes usen Colab** o ejecuta `ocx colab agents on`.
+Mientras esté
 activo, quien tenga acceso a la API de administración del proxy podrá iniciar tareas en la cuenta
 seleccionada incluso sin conectar un cliente. Al conectar un cliente se instalan las herramientas
 MCP. Desconectarlo no cambia el permiso. Para impedir nuevas tareas, desactiva el acceso de los
@@ -126,7 +128,7 @@ nombres que figuran en el error antes de mover o borrar cualquiera de ellas.
 Un agente solo puede detener los entornos que OpenCodex inició en la cuenta en uso. De tus
 cuadernos solo ve cuántos hay. Puedes detener los entornos de otras cuentas guardadas desde el panel.
 
-El acceso de los agentes está activado de forma predeterminada. Volver a iniciar sesión conserva tu ajuste.
+Al volver a iniciar sesión se conservan el permiso y los límites guardados.
 Cambia los límites en el panel. Para reactivar el acceso o detener un entorno de otra cuenta guardada,
 usa el panel o ejecuta el comando en tu propio terminal en el equipo donde se ejecuta el proxy.
 Si la CLI no puede verificar el proxy local, usa el panel.
@@ -245,8 +247,10 @@ selecciona cada una en el panel.
 Si OpenCodex se cierra antes de que veas el aviso, consulta la tarjeta de Google Colab o ejecuta
 `ocx colab status`. Si OpenCodex no puede leer el registro de entornos, verás el aviso aunque la
 lista esté vacía. También aparece si hay una parada pendiente, falta el registro de la cuenta,
-se ha sustituido o es antiguo y no tiene identificador. Una parada confirmada por Google se cuenta
-como tal aunque falle el guardado local. Revisa **Gestionar sesiones** con la cuenta original.
+se ha sustituido o es antiguo y no tiene identificador. Si falla la parada, puedes volver a pulsar
+**Detener** cuando termine la solicitud. Si Google confirma la parada y no se puede borrar el registro
+local, OpenCodex reintenta la limpieza local. El entorno deja de contar para el límite en ese
+proceso. Si la parada sigue sin confirmarse, revisa **Gestionar sesiones** con la cuenta original.
 Después de siete días, OpenCodex puede dejar de reintentar una parada automáticamente.
 Cuando vuelvas a guardar la cuenta original, busca el identificador en **Paradas sin confirmar**
 en la tarjeta de Colab o en `ocx colab status`. Pulsa **Detener** o ejecuta

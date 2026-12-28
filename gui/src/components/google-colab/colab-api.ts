@@ -41,6 +41,7 @@ export interface ColabStatus {
   savedAccountRuntimes?: (ColabRuntime & { account: string })[];
   retiredRuntimes?: (ColabRuntime & { account: string })[];
   cleanupIncomplete?: true;
+  localCleanupOnly?: true;
   jobs: ColabJob[];
   otherRuntimes: number | null;
   problem: ColabProblem | null;

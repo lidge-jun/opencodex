@@ -69,7 +69,7 @@ const LIMIT_NAMES = ["maxRuntimes", "maxRuntimeMinutes"] as const satisfies read
 export interface ColabState {
   /** The user's own Google client. It wins over one that OpenCodex owns. */
   client: GoogleOAuthClient | null;
-  /** Signing in is the consent, so agents may use Colab until the user turns this off. */
+  /** Only an explicit operator choice permits new Colab work. */
   agentAccess: boolean;
   limits: ColabLimits;
 }
@@ -152,9 +152,8 @@ function validLimits(value: unknown): ColabLimits | null {
 }
 
 /**
- * A damaged file is an error, never the defaults: the default turns agent access on, which would
- * silently undo a user who had turned it off. A file that cannot be opened is a different error,
- * because following the advice for a damaged one would throw away good settings.
+ * A damaged file cannot safely supply the user's limits or client. An unreadable
+ * file is a different error, since it may contain a perfectly good policy.
  */
 export function readColabState(): ColabState {
   return readSettings(false);
@@ -176,7 +175,7 @@ function readSettings(initializeForLogin: boolean): ColabState {
       }
       if (auth?.kind === "malformed") throw new ColabSettingsError("settings_unreadable");
       if (auth?.kind === "ready" && auth.store[GOOGLE_COLAB_PROVIDER_ID]) throw new ColabSettingsError("settings_missing");
-      const defaults = { client: null, agentAccess: true, limits: {} };
+      const defaults = { client: null, agentAccess: false, limits: {} };
       if (initializeForLogin) writeColabState(defaults);
       return defaults;
     }

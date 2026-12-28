@@ -93,19 +93,21 @@ export function clientLines(clients: readonly ColabClientStatus[]): string[] {
  * because writing into the settings of other programs is the user's decision.
  */
 export async function offerColabClients(ui: { canAsk: boolean; ask: (question: string) => Promise<string> }, options?: McpClientOptions): Promise<void> {
-  const later = "Let your coding agents use it with: ocx colab connect";
+  const permission = "Installing the tools leaves agent access unchanged. To allow Colab work, use the dashboard or run ocx colab agents on.";
+  const later = `${permission}\nTo install the tools, run ocx colab connect`;
   try {
     if (colabClientsDecided(options)) return;
     if (!ui.canAsk) return console.log(later);
     const clients = listColabClients(options).filter(client => client.detected && client.state === "not_connected");
-    if (clients.length === 0) return;
-    const answer = (await ui.ask(`Let these coding agents use Google Colab: ${clients.map(client => client.label).join(", ")}? It adds an MCP server to their settings. [Y/n] `)).trim().toLowerCase();
+    if (clients.length === 0) return console.log(later);
+    const answer = (await ui.ask(`Add the Colab MCP tools to ${clients.map(client => client.label).join(", ")}? This leaves agent access unchanged. [Y/n] `)).trim().toLowerCase();
     if (answer !== "" && answer !== "y" && answer !== "yes") {
       rememberColabClientsDecided(options);
       return console.log(later);
     }
     const { outcomes } = changeClients(clients.map(client => client.id), id => connectColabClient(id, options));
     for (const line of outcomeLines(outcomes, "connected", "already connected")) console.log(line);
+    console.log(permission);
   } catch {
     // The sign-in itself worked, so a problem here must not look like a failed one.
     console.log(later);

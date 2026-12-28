@@ -41,7 +41,7 @@ async function call(method: string, path: string, body?: unknown, cfg = config()
 test("a management token can pause Colab but cannot resume or rewrite limits", async () => {
   const path = "/api/colab/settings";
   const limits = { maxRuntimes: 1, maxRuntimeMinutes: 30 };
-  expect((await call("PUT", path, { limits }, config(), "gui-session")).status).toBe(200);
+  expect((await call("PUT", path, { agentAccess: true, limits }, config(), "gui-session")).status).toBe(200);
   expect((await call("PUT", path, { agentAccess: false })).status).toBe(200);
   for (const update of [{ agentAccess: true }, { limits: { maxRuntimes: null } }, { agentAccess: false, limits: { maxRuntimeMinutes: 50 } }]) {
     expect(await call("PUT", path, update)).toMatchObject({ status: 403, body: { code: "operator_required" } });
@@ -73,7 +73,7 @@ describe("GET /api/colab", () => {
   test("asks nothing of Google while signed out", async () => {
     expect(await status()).toEqual({
       client: { source: "none", projectNumber: null }, signIn: { state: "signed_out", email: null },
-      agentAccess: true, limits: {}, plan: null, runtimeSpecs: null, runtimes: [], savedAccountRuntimes: [], jobs: [], otherRuntimes: null, problem: null,
+      agentAccess: false, limits: {}, plan: null, runtimeSpecs: null, runtimes: [], savedAccountRuntimes: [], jobs: [], otherRuntimes: null, problem: null,
     });
     google.shipClient();
     expect((await status()).client).toEqual({ source: "built_in", projectNumber: "987654321098" });
@@ -82,12 +82,27 @@ describe("GET /api/colab", () => {
     expect(google.calls).toEqual([]);
   });
 
-  test("the local file access check returns only permission and never asks Google", async () => {
-    const access = () => call("GET", "/api/colab?accessOnly=1");
-    expect(await access()).toMatchObject({ status: 409, body: { code: "not_signed_in" } });
+  test("the first login does not grant execution to existing management callers", async () => {
     importColabClient(clientFile());
     await google.signIn();
     google.calls.length = 0;
+    for (const [path, body] of [["/api/colab/run", { client: "a", code: "1" }], ["/api/colab/runtimes", {}]] as const) {
+      expect(await call("POST", path, body)).toMatchObject({ status: 403, body: { code: "agent_access_off" } });
+    }
+    expect(await call("PUT", "/api/colab/settings", { agentAccess: true })).toMatchObject({ status: 403 });
+    expect(google.calls).toEqual([]);
+    expect((await call("PUT", "/api/colab/settings", { agentAccess: true }, config(), "gui-session")).status).toBe(200);
+    await google.signIn();
+    expect((await call("GET", "/api/colab?accessOnly=1")).body).toEqual({ agentAccess: true });
+  });
+
+  test("the local file access check returns only permission and never asks Google", async () => {
+    const access = () => call("GET", "/api/colab?accessOnly=1");
+    expect(await access()).toMatchObject({ status: 403, body: { code: "agent_access_off" } });
+    importColabClient(clientFile());
+    await google.signIn();
+    google.calls.length = 0;
+    expect((await call("PUT", "/api/colab/settings", { agentAccess: true }, config(), "gui-session")).status).toBe(200);
     expect(await access()).toEqual({ status: 200, body: { agentAccess: true } });
     const publication = () => call("GET", "/api/colab?accessOnly=1&publish=1");
     const allowed = await publication();

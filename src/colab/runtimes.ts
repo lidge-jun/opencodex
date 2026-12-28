@@ -279,11 +279,9 @@ export class ColabRuntimes {
       if (this.#alreadyStopped(row)) this.#pendingDrops.delete(row.id);
     } catch (error) {
       if (!(error instanceof ColabSettingsError)) throw error;
-      if (onLedgerFailure) {
-        this.#pendingDrops.set(row.id, row);
-        onLedgerFailure();
-        this.look();
-      } else if (this.#ledger() !== null) throw error;
+      this.#pendingDrops.set(row.id, row);
+      onLedgerFailure?.();
+      this.look();
     }
   }
 
@@ -319,17 +317,19 @@ export class ColabRuntimes {
         // Preserve cleanup status, but never show old sessions to a replacement registration.
         return { ...this.#view(row), state: own.state === "stopping" ? "stopping" : "unknown" };
       });
-    const cleanupIncomplete = ledger === null || rows.some(row => {
+    const pending = rows.some(row => this.#alreadyStopped(row));
+    const uncertain = ledger === null || rows.some(row => {
+      if (this.#alreadyStopped(row)) return false;
       const current = saved.get(row.account);
       // A failed ledger write may leave a refused stop unmarked. A legacy
       // row without a tag cannot prove it belongs to the current registration.
-      return this.#alreadyStopped(row) || (!this.#own.has(row.id) && this.#leftBehind(row, this.#clock.now()))
+      return (!this.#own.has(row.id) && this.#leftBehind(row, this.#clock.now()))
         || row.stopWanted === true || this.#refused.has(row.id) || !current
         || row.registrationTag !== registrationTag(current);
     });
     const retired = (account: string) => rows.filter(row => row.retired && row.account === account && !this.#alreadyStopped(row))
       .map(row => this.#view(row));
-    return { views, retired, cleanupIncomplete };
+    return { views, retired, cleanupIncomplete: pending || uncertain, localCleanupOnly: pending && !uncertain };
   }
 
   /** The runtimes of the account in use. While signed out, every one that Google did not confirm to be gone. */
@@ -417,8 +417,14 @@ export class ColabRuntimes {
         // A damaged settings file on the first maintenance pass must not erase an admitted duration limit.
         this.#limits = assertAgentAccess().limits;
         const { maxRuntimes } = this.#limits;
-        if (maxRuntimes !== undefined && rows.filter(other => other.account === account && !this.#alreadyStopped(other)).length >= maxRuntimes) {
-          throw new ColabRequestError("limit_reached", `The user allows at most ${maxRuntimes} Colab runtime${maxRuntimes === 1 ? "" : "s"} at a time for this account. Check running runtimes and unconfirmed stops in the dashboard.`);
+        if (maxRuntimes !== undefined) {
+          // Until maintenance restores a missing row, this owner still knows about its runtime.
+          // Count once per account and ID without writing over another owner's replacement.
+          const ids = new Set([...rows, ...this.#ownRows()]
+            .filter(other => other.account === account && !this.#alreadyStopped(other)).map(other => other.id));
+          if (ids.size >= maxRuntimes) {
+            throw new ColabRequestError("limit_reached", `The user allows at most ${maxRuntimes} Colab runtime${maxRuntimes === 1 ? "" : "s"} at a time for this account. Check running runtimes and unconfirmed stops in the dashboard.`);
+          }
         }
         return [...rows, row];
       }));
@@ -690,7 +696,7 @@ export class ColabRuntimes {
   }
 
   /** Only the user's management command may stop a runtime of another saved account. */
-  async stop(id: string, scope: "active" | "saved" = "saved"): Promise<void> {
+  async stop(id: string, scope: "active" | "saved" = "saved"): Promise<{ cleanupIncomplete?: true }> {
     // For one that is not known here, a ledger that cannot be read is the error to report.
     const row = this.#rows().find(candidate => candidate.id === id) ?? readLedger().find(candidate => candidate.id === id);
     if (!row || (scope === "active" && (row.retired || row.account !== currentColabAccount())) || !savedColabAccounts().has(row.account)) {
@@ -705,9 +711,12 @@ export class ColabRuntimes {
       if (own) this.#end(own, new ColabRequestError("runtime_not_found", "The Colab runtime was stopped."));
     }
     try {
-      if (own?.releasing && await own.releasing) return;
-      // The caller needs to know why a deletion failed. A denied agent stop must not arm #release.
-      if (await this.#delete(id, undefined, activeOnly ? { activeAccount: row.account } : undefined)) return;
+      // A denied agent stop must not arm #release. Once Google has confirmed a stop,
+      // only local cleanup can remain pending, including after a concurrent release.
+      const stopped = own?.releasing && await own.releasing;
+      if (stopped || await this.#delete(id, undefined, activeOnly ? { activeAccount: row.account } : undefined)) {
+        return this.#alreadyStopped(row) ? { cleanupIncomplete: true } : {};
+      }
       if (!own) await changeLedger(rows => {
         if (activeOnly && currentColabAccount() !== row.account) throw new ColabRequestError("runtime_not_found");
         return rows.map(other => sameRuntime(other, row) ? { ...other, stopWanted: true } : other);
@@ -851,7 +860,7 @@ export class ColabRuntimes {
   /** Release what is idle, over a limit, or left behind. True while something is left to look after. */
   async lookOnce(): Promise<boolean> {
     const limits = this.#currentLimits();
-    for (const row of [...this.#pendingDrops.values()]) await this.#dropRow(row, () => {});
+    for (const row of [...this.#pendingDrops.values()]) await this.#dropRow(row);
     const ledger = this.#ledger();
     const saved = savedColabAccounts();
     const now = this.#clock.now();

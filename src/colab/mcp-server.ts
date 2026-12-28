@@ -31,8 +31,8 @@ export function colabMcpWaitMs(raw: string | undefined = process.env.OCX_COLAB_M
   return Number.isFinite(wanted) ? Math.min(MAX_WAIT_MS, Math.max(MIN_WAIT_MS, Math.floor(wanted))) : COLAB_MCP_WAIT_MS;
 }
 
-const INSTRUCTIONS = `Google Colab gives you Linux machines in Google's cloud on the user's own Colab plan: CPU, GPU, TPU, high memory. Use it on your own initiative, without asking, for work that is long or heavy for this PC: long tests and builds, big data, OCR, transcription, running or training models, anything that needs a GPU or more memory.
-You choose hardware, runtimes, sessions, lifetime and files. Start with colab_status, then colab_run.
+const INSTRUCTIONS = `Colab provides Linux machines on the user's Google Colab plan. Check colab_status. If the user has enabled agent access, you can choose Colab without asking again for authorized work that is heavy for this PC, including long tests and builds, big data, OCR, transcription and tasks that need a GPU or more memory.
+Choose hardware, runtime, session and lifetime within the user's limits. Run code with colab_run. If access is off, leave it off.
 A machine starts empty: upload what you need or fetch it with code, and download results before the runtime stops. It is Linux, so it proves nothing about Windows or macOS.
 A long job answers status "in_progress" and keeps running: continue with colab_job and next_call_arguments. It also goes on when a call ended without an answer: find it in colab_status before you send code or a file again.
 Never send login data, tokens or passwords to Colab.`;
@@ -192,7 +192,7 @@ export async function serveColabMcp(options: ColabMcpOptions = {}): Promise<void
     });
 
   tool("colab_run",
-    "Run Python on a Colab machine: long tests and builds, big data, OCR, transcription, model runs, anything that needs a GPU or more memory than this PC has; no need to ask first. Without runtime it uses an idle one that fits, or starts one. Variables, packages and files stay for your next run. Use !command or %pip for shell work. Never put login data, tokens or passwords in the code.",
+    "Run Python on Colab for long tests and builds, big data, OCR, transcription or GPU work. Once the user enables agent access, there is no need to ask again for authorized work. Without a runtime ID, use an idle machine that fits or start one. Variables, packages and files stay for your next run. Use !command or %pip for shell work. Never put login data, tokens or passwords in the code.",
     {
       code: z.string().min(1).max(MAX_CODE_CHARS).optional().describe("Python to run. Give either code or code_file."),
       code_file: localPath.optional().describe("Local Python file whose text is run."),
@@ -289,8 +289,11 @@ export async function serveColabMcp(options: ColabMcpOptions = {}): Promise<void
     { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     async (input, { signal }) => {
       const send = await openColabProxy(options);
-      await send(`/api/colab/agent/runtimes/${encodeURIComponent(input.runtime)}`, { method: "DELETE", signal, timeoutMs: SHORT_REQUEST_MS });
-      return { status: "done", runtime: input.runtime, stopped: true };
+      const response = await send(`/api/colab/agent/runtimes/${encodeURIComponent(input.runtime)}`, { method: "DELETE", signal, timeoutMs: SHORT_REQUEST_MS });
+      const receipt = await response.json().catch(() => null) as { stopped?: boolean; cleanupIncomplete?: boolean } | null;
+      if (receipt?.stopped !== true) throw new ColabToolError("no_answer", "The stop was not confirmed. Check colab_status before trying again.");
+      return { status: "done", runtime: input.runtime, stopped: true,
+        ...(receipt.cleanupIncomplete === true ? { cleanup_incomplete: true, note: "Google confirmed the stop. OpenCodex will retry removing the local record." } : {}) };
     });
 
   server.server.onclose = stop;

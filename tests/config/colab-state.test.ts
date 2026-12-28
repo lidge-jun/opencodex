@@ -30,11 +30,11 @@ afterEach(async () => { await google.dispose(); });
 
 describe("Google client file", () => {
   test("keeps the id and the secret of a Desktop client and nothing else", () => {
-    expect(readColabState()).toEqual({ client: null, agentAccess: true, limits: {} });
+    expect(readColabState()).toEqual({ client: null, agentAccess: false, limits: {} });
     // Windows editors save JSON with a byte order mark.
     expect(importColabClient(`\uFEFF${clientFile()}`)).toBe(true);
     expect(JSON.parse(readFileSync(statePath(), "utf8"))).toEqual({
-      version: 1, client: { client_id: FAKE_CLIENT_ID, client_secret: FAKE_CLIENT_SECRET }, agentAccess: true, limits: {},
+      version: 1, client: { client_id: FAKE_CLIENT_ID, client_secret: FAKE_CLIENT_SECRET }, agentAccess: false, limits: {},
     });
     expect(readFileSync(statePath(), "utf8")).not.toContain("attacker.invalid");
     if (process.platform !== "win32") expect(statSync(statePath()).mode & 0o777).toBe(0o600);

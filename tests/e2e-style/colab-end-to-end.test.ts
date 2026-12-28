@@ -44,12 +44,14 @@ afterAll(async () => {
 }, SPAWN_BUDGET_MS);
 
 test("the status says what there is, before anything runs", async () => {
+  expect(await run("print('blocked')")).toMatchObject({ status: "error", code: "agent_access_off" });
+  expect((await world.ocx("colab", "agents", "on")).code).toBe(0);
   expect(await ask("colab_status")).toMatchObject({
     available: true, plan: "pro", runtimes: [], jobs: [],
     hardware: [{ accelerator: "CPU", high_memory: "optional" }, { accelerator: "T4", high_memory: "never" }, { accelerator: "V6E1", high_memory: "always" }],
   });
   expect(world.colab.runtimes.size).toBe(0);
-}, SPAWN_BUDGET_MS);
+}, 2 * SPAWN_BUDGET_MS);
 
 test("a run starts a runtime, and a second agent uses it without seeing the variables of the first", async () => {
   const first = await run("x = 41\nprint(x)");

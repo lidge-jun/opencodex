@@ -508,6 +508,71 @@ describe("giving a runtime back", () => {
     colab.onRest = undefined;
   });
 
+  test("a missing ledger does not free an owned slot before maintenance", async () => {
+    const id = await ocx.ready();
+    const { runtimes } = ocx.service;
+    updateColabSettings({ limits: { maxRuntimes: 1 } });
+    rmSync(colabLedgerPath());
+    await expect(runtimes.start({}, 30)).rejects.toMatchObject({ code: "limit_reached" });
+    expect(colab.creations).toHaveLength(1);
+    await runtimes.lookOnce();
+    expect(ocx.ledger.runtimes.map(row => row.id)).toEqual([id]);
+    updateColabSettings({ limits: { maxRuntimes: 2 } });
+    await ocx.ready();
+    expect(colab.creations).toHaveLength(2);
+    await expect(runtimes.start({}, 30)).rejects.toMatchObject({ code: "limit_reached" });
+  });
+
+  test("a pending create counts against the cap after ledger loss", async () => {
+    updateColabSettings({ limits: { maxRuntimes: 1 } });
+    const { runtimes, pending, finish } = await delayedCreation();
+    rmSync(colabLedgerPath());
+    try {
+      await expect(runtimes.start({}, 30)).rejects.toMatchObject({ code: "limit_reached" });
+      expect(colab.creations).toHaveLength(1);
+    } finally { finish(); }
+    await expect(pending.ready).rejects.toMatchObject({ code: "runtime_not_found" });
+  });
+
+  test("a standalone stop reports confirmed deletion and retries only local cleanup", async () => {
+    updateColabSettings({ limits: { maxRuntimes: 1 } });
+    const id = await ocx.ready();
+    const failure = spyOn(ledger, "dropLedgerRow").mockRejectedValue(new ColabSettingsError("ledger_not_saved"));
+    try {
+      const stop = await ocx.call("DELETE", `/api/colab/runtimes/${id}`);
+      expect(stop).toEqual({ status: 200, body: { ok: true, stopped: true, cleanupIncomplete: true } });
+      expect(colab.runtimes.has(id)).toBe(false);
+      await ocx.service.runtimes.lookOnce();
+      expect(await status()).toMatchObject({ cleanupIncomplete: true, localCleanupOnly: true, runtimes: [] });
+      await ocx.ready();
+      expect(ocx.ledger.runtimes).toHaveLength(2);
+    } finally { failure.mockRestore(); }
+    await ocx.service.runtimes.lookOnce();
+    expect(ocx.ledger.runtimes).toHaveLength(1);
+    expect(ocx.ledger.runtimes[0]!.id).not.toBe(id);
+    expect((await status()).cleanupIncomplete).toBeUndefined();
+    expect(deletions()).toHaveLength(1);
+  });
+
+  test("a confirmed retired stop never retries Google or masks a replacement row", async () => {
+    const id = await ocx.ready();
+    ocx.restart({ ownerGone: () => false });
+    await changeLedger(rows => rows.map(row => ({ ...row, stopWanted: true, retired: true })));
+    const failure = spyOn(ledger, "dropLedgerRow").mockRejectedValue(new ColabSettingsError("ledger_not_saved"));
+    try {
+      const stop = await ocx.call("DELETE", `/api/colab/runtimes/${id}`);
+      expect(stop).toMatchObject({ status: 200, body: { stopped: true, cleanupIncomplete: true } });
+      expect((await status()).retiredRuntimes ?? []).toEqual([]);
+      await changeLedger(rows => rows.map(row => ({ ...row, owner: { pid: 42 } })));
+    } finally { failure.mockRestore(); }
+    await ocx.service.runtimes.lookOnce();
+    expect(ledger.readLedger()).toEqual([expect.objectContaining({ id, owner: { pid: 42 } })]);
+    expect((await status()).retiredRuntimes).toMatchObject([{ id }]);
+    updateColabSettings({ limits: { maxRuntimes: 1 } });
+    await expect(ocx.service.runtimes.start({}, 30)).rejects.toMatchObject({ code: "limit_reached" });
+    expect(deletions()).toHaveLength(1);
+  });
+
   test("a runtime whose row went with a damaged ledger gets it back while it runs", async () => {
     const id = await ocx.ready({ idleMinutes: 5 });
     rmSync(colabLedgerPath(ocx.google.home));

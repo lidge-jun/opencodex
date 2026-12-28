@@ -63,7 +63,7 @@ describe("the tools an agent sees", () => {
     for (const tool of tools) expect(tool.description!.length).toBeLessThan(500);
     // A client may show only the tools, so the one that runs code says the essentials itself.
     const run = tools.find(tool => tool.name === "colab_run")!;
-    for (const part of ["GPU", "OCR", "no need to ask", "tokens"]) expect(run.description).toContain(part);
+    for (const part of ["GPU", "OCR", "user enables agent access", "no need to ask", "tokens"]) expect(run.description).toContain(part);
     expect(JSON.stringify(run.inputSchema)).not.toContain("enum");
     const argument = (tool: string, name: string) => (tools.find(({ name: id }) => id === tool)!.inputSchema.properties![name] as { description: string }).description;
     // Without a choice a run takes any idle runtime, and only jobs and transfers keep one.
@@ -461,6 +461,13 @@ describe("running code", () => {
   test("stops a runtime by its name", async () => {
     expect((await call("colab_stop_runtime", { runtime: "ocx-one" })).fields).toEqual({ status: "done", runtime: "ocx-one", stopped: true });
     expect(proxy.requests).toMatchObject([{ method: "DELETE", path: "/api/colab/agent/runtimes/ocx-one" }]);
+    proxy.answer = () => Response.json({ stopped: true, cleanupIncomplete: true });
+    expect((await call("colab_stop_runtime", { runtime: "ocx-two" })).fields).toMatchObject({
+      stopped: true, cleanup_incomplete: true, note: expect.stringContaining("local record"),
+    });
+    proxy.answer = () => Response.json({ ok: true });
+    expect((await call("colab_stop_runtime", { runtime: "ocx-three" })).fields).toMatchObject({ code: "no_answer" });
+    expect(proxy.requests.map(request => request.method)).toEqual(["DELETE", "DELETE", "DELETE"]);
   });
 });
 

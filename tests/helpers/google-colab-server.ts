@@ -8,7 +8,7 @@ import { existsSync, readFileSync } from "node:fs";
 import type { ColabClock } from "../../src/colab/clock";
 import type { JobView } from "../../src/colab/jobs";
 import { createColabService, setColabServiceForTests, type ColabService } from "../../src/colab/service";
-import { importColabClient } from "../../src/colab/state";
+import { importColabClient, updateColabSettings } from "../../src/colab/state";
 import type { ColabRuntimesOptions } from "../../src/colab/runtimes";
 import { saveConfig } from "../../src/config";
 import { listAccounts } from "../../src/oauth/store";
@@ -276,6 +276,7 @@ export class ColabHarness {
     saveConfig(harness.#config);
     importColabClient(clientFile());
     await harness.google.signIn();
+    updateColabSettings({ agentAccess: true });
     harness.restart();
     return harness;
   }

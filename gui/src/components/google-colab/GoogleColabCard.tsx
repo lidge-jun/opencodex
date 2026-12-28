@@ -107,7 +107,7 @@ export default function GoogleColabCard({ apiBase, targetKey, onClose, notify }:
       {current?.cleanupIncomplete && (
         <div className="pws-auth-summary--warn colab-problem" role="alert">
           <IconAlert width={16} height={16} aria-hidden="true" />
-          <span>{t("colab.runtimes.cleanupIncomplete")}</span>
+          <span>{t(current.localCleanupOnly ? "colab.runtimes.localCleanup" : "colab.runtimes.cleanupIncomplete")}</span>
         </div>
       )}
       {problem && (

@@ -30,6 +30,7 @@ export interface ColabStatus {
   retiredRuntimes?: (RuntimeView & { account: string })[];
   /** A runtime with no saved account or an unconfirmed stop may still consume units. For the user only. */
   cleanupIncomplete?: true;
+  localCleanupOnly?: true;
   /** Jobs of the last 30 minutes, without their output. */
   jobs: JobView[];
   /** How many runtimes of the account OpenCodex did not create. Nothing else is said about them. */
@@ -60,13 +61,14 @@ function signInStatus(account: string | null, maskEmails: boolean): ColabStatus[
 }
 
 /** The runtimes OpenCodex created, those of the account in use apart from those of the others. */
-function runtimeViews(account: string | null, maskEmails: boolean): Pick<ColabStatus, "runtimes" | "savedAccountRuntimes" | "retiredRuntimes" | "cleanupIncomplete"> {
-  const { views, retired, cleanupIncomplete } = colabService().runtimes.statusSnapshot();
+function runtimeViews(account: string | null, maskEmails: boolean): Pick<ColabStatus, "runtimes" | "savedAccountRuntimes" | "retiredRuntimes" | "cleanupIncomplete" | "localCleanupOnly"> {
+  const { views, retired, cleanupIncomplete, localCleanupOnly } = colabService().runtimes.statusSnapshot();
   const accounts = getLoginStatus(GOOGLE_COLAB_PROVIDER_ID, maskEmails).accounts ?? [];
   const others = accounts.filter(({ id }) => id !== account);
   const retiredRuntimes = accounts.flatMap(({ id, alias, email }) => retired(id).map(view => ({ ...view, account: alias ?? email ?? id })));
   return {
     ...(cleanupIncomplete ? { cleanupIncomplete: true } : {}),
+    ...(localCleanupOnly ? { localCleanupOnly: true } : {}),
     ...(retiredRuntimes.length ? { retiredRuntimes } : {}),
     runtimes: views(account),
     savedAccountRuntimes: others.flatMap(({ id, alias, email }) => views(id).map(view => ({ ...view, account: alias ?? email ?? id }))),
@@ -101,6 +103,7 @@ export async function collectAgentColabStatus(
     throw new ColabApiError("account_changed");
   }
   delete status.retiredRuntimes;
+  delete status.localCleanupOnly;
   return status;
 }
 

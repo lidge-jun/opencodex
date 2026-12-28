@@ -9,8 +9,10 @@ a TPU. It uses the plan of the Google account you sign in with, free or paid.
 
 Colab adds no models. The name `google-colab` is reserved for this integration.
 
-Agent access is on by default at first sign-in. While it is on, anyone with access to the proxy's
-management API can start work on the selected account even without a connected coding client.
+Agent access starts **off**. Signing in saves the account. To allow agents to use it, set any
+limits under **Advanced** and turn on **Let agents use Colab** or run `ocx colab agents on`.
+While it is on, anyone with access to the proxy's management API can start work on the selected
+account even without a connected coding client.
 Connecting a client installs its MCP tools. Disconnecting it leaves the access setting unchanged.
 To block new work, turn off **Let agents use Colab** or run `ocx colab agents off`.
 
@@ -121,7 +123,7 @@ check the remote file before trying again.
 An agent can stop runtimes that OpenCodex started in the account currently in use. Your own
 notebooks appear only as a count. You can still stop a runtime in another saved account from the dashboard.
 
-Agent access defaults to on. Signing in again keeps your existing setting.
+Signing in again keeps the saved access setting and limits.
 Use the dashboard to change limits. To resume access or stop a runtime in a different saved
 account, use the dashboard or run the command in your own terminal on the proxy computer.
 If the CLI cannot verify the local proxy, use the dashboard.
@@ -231,8 +233,10 @@ command. It could sign out another account. To remove multiple accounts, select 
 If OpenCodex closes before you see the warning, check the Google Colab card or run
 `ocx colab status`. If OpenCodex cannot read the runtime record, the warning appears even when
 the list is empty. It also appears for a pending stop, a missing or replaced registration or a
-legacy record without a registration tag. A stop confirmed by Google still counts as stopped if
-saving the local change fails. Check **Manage sessions** in Colab with the original account.
+legacy record without a registration tag. After a failed stop, you can select **Stop** again
+once the request finishes. If Google confirmed the stop and the local record could not be
+removed, OpenCodex retries the local cleanup. The runtime no longer counts toward the limit
+in that process. For an uncertain stop, check **Manage sessions** with the original account.
 After seven days OpenCodex can stop retrying automatically. Once the original account is saved
 again, find the ID in **Unconfirmed stops** on the Colab card or in `ocx colab status`.
 Select **Stop** or run `ocx colab stop <runtime-id>` to request confirmation. Only the operator
