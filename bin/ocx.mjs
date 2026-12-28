@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { bunProbeFlags, probeOptions, statusProbeOptions } from "../src/update/bun-probe-policy.mjs";
 import { guardedRun, guardedSpawn, guardedSpawnSync, guardedExit, probeProcessAlive, relayOwnSignal } from "../src/update/mutation-guard.mjs";
 /**
  * opencodex published-package bin launcher.
@@ -170,10 +171,9 @@ function readNodeUpdateHome(launcherPath) {
   const env = updateHomeProbeEnvironment(process.env, {
     codexHome: process.env.CODEX_HOME ?? "", opencodexHome: configDir(),
   });
-  return probeUpdateServiceHome(probeSpawnSync, bun.path,
-    ["--no-env-file", join(dirname(launcherPath), "..", "src", "update", "service-home-probe-entry.ts")], { env });
+  const entry = join(dirname(launcherPath), "..", "src", "update", "service-home-probe-entry.ts");
+  return probeUpdateServiceHome(probeSpawnSync, bun.path, [entry], { env });
 }
-
 
 function shouldRepairCodexShim() {
   return existsSync(join(configDir(), "codex-shim.json"));
@@ -267,10 +267,10 @@ async function runPackageManagerSelfUpdate(manager, child) {
           } else if (expected.pnpmOwner !== undefined) return false;
           const bun = resolveBun({ allowInstall: false, allowMissing: true });
           if (!bun) return false;
-          const probe = probeSpawnSync(bun.path, ["--no-env-file", join(here, "../src/update/orchestrated-identity-probe-entry.ts"), "__update-orchestrated-identity"], {
+          const probe = probeSpawnSync(bun.path, [...bunProbeFlags(), join(here, "../src/update/orchestrated-identity-probe-entry.ts"), "__update-orchestrated-identity"], {
             encoding: "utf8", timeout: 8000, maxBuffer: 8192, windowsHide: true, stdio: ["ignore", "pipe", "ignore"],
-            env: { ...updateHomeProbeEnvironment(process.env, { codexHome: process.env.CODEX_HOME ?? "", opencodexHome: configDir() }),
-              OCX_IDENTITY_CLI_ROOT: resolve(here, ".."), OCX_IDENTITY_INSTALLER: manager, OCX_IDENTITY_TARGET: child.version },
+            ...probeOptions({ ...updateHomeProbeEnvironment(process.env, { codexHome: process.env.CODEX_HOME ?? "", opencodexHome: configDir() }),
+              OCX_IDENTITY_CLI_ROOT: resolve(here, ".."), OCX_IDENTITY_INSTALLER: manager, OCX_IDENTITY_TARGET: child.version }),
           });
           if (probe.status !== 0 || probe.error || probe.signal || typeof probe.stdout !== "string") return false;
           const observed = JSON.parse(probe.stdout);
@@ -497,7 +497,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
     try {
       const st = probeSpawnSync(process.execPath, [launcherPath, "status", "--json"], {
         encoding: "utf8",
-        timeout: UPDATED_STATUS_PROBE_MS,
+        ...statusProbeOptions(launcherPath), timeout: UPDATED_STATUS_PROBE_MS,
         windowsHide: true,
       });
       if (st.status !== 0 || typeof st.stdout !== "string" || !st.stdout.trim()) return null;
@@ -767,7 +767,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
         try {
           const st = probeSpawnSync(process.execPath, [postUpdateLauncher, "status", "--json"], {
             encoding: "utf8",
-            timeout: UPDATED_STATUS_PROBE_MS,
+            ...statusProbeOptions(postUpdateLauncher), timeout: UPDATED_STATUS_PROBE_MS,
             windowsHide: true,
           });
           if (st.status === 0 && typeof st.stdout === "string" && st.stdout.trim()) {
@@ -1089,7 +1089,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
             return fail("version-unverified");
           }
           const status = probeSpawnSync(process.execPath, [postUpdateLauncher, "status", "--json"], {
-            encoding: "utf8", timeout: UPDATED_STATUS_PROBE_MS, windowsHide: true,
+            encoding: "utf8", ...statusProbeOptions(postUpdateLauncher), timeout: UPDATED_STATUS_PROBE_MS, windowsHide: true,
           });
           if (status.status !== 0 || typeof status.stdout !== "string" || !status.stdout.trim()) return fail("health-unverified");
           const parsed = JSON.parse(status.stdout);
@@ -1582,7 +1582,7 @@ function resolveBun({ allowInstall = true, launcherPath, allowMissing = false } 
   // Reached only when the bundled runtime is unusable. The two probes start the candidate Bun
   // cold, and on Windows a first run of a copied bun.exe is often held by an on-access scan for
   // well over a second, so the total budget is generous rather than interactive-tight.
-  const pathBun = findPathBun({ pinnedVersion: pinnedBunVersion(launcherPath), deadlineMs: PATH_BUN_PROBE_BUDGET_MS });
+  const pathBun = findPathBun({ launcherPath, pinnedVersion: pinnedBunVersion(launcherPath), deadlineMs: PATH_BUN_PROBE_BUDGET_MS });
   if (pathBun) {
     console.error(`opencodex: using PATH Bun ${pathBun.version}.`);
     return { path: pathBun.path, source: "process", version: pathBun.version };
@@ -1634,8 +1634,8 @@ if (process.argv[2] === "__update-orchestrated-identity") {
   if (process.argv.length !== 3) process.exit(1);
   const bun = resolveBun({ allowInstall: false, allowMissing: true });
   if (!bun) process.exit(1);
-  const result = probeSpawnSync(bun.path, ["--no-env-file", join(here, "../src/update/orchestrated-identity-probe-entry.ts"), process.argv[2]], {
-    stdio: "inherit", timeout: 8000, windowsHide: true, env: { ...process.env, OCX_IDENTITY_CLI_ROOT: resolve(here, ".."), OCX_IDENTITY_INSTALLER: "", OCX_IDENTITY_TARGET: "" },
+  const result = probeSpawnSync(bun.path, [...bunProbeFlags(), join(here, "../src/update/orchestrated-identity-probe-entry.ts"), process.argv[2]], {
+    stdio: "inherit", timeout: 8000, windowsHide: true, ...probeOptions({ ...process.env, OCX_IDENTITY_CLI_ROOT: resolve(here, ".."), OCX_IDENTITY_INSTALLER: "", OCX_IDENTITY_TARGET: "" }),
   });
   process.exit(result.status ?? 1);
 }
@@ -1657,14 +1657,14 @@ if (orchestratedArgs?.ok && orchestratedArgs.mode === "apply" && process.env.OCX
   const result = await applyNodeOrchestratedUpdate(orchestratedArgs, {
     installer: installMethod, currentVersion: String(currentPackageVersion()), cliRoot: resolve(here, ".."),
     home: configDir(), launcher: fileURLToPath(import.meta.url), resolveBun: () => resolveBun({ allowInstall: false, allowMissing: true }),
-    plan: (bun, version, tag, allowDowngrade) => probeSpawnSync(bun.path, ["--no-env-file", cliPath, "update", "--plan", "--json",
+    plan: (bun, version, tag, allowDowngrade) => probeSpawnSync(bun.path, [...bunProbeFlags(), cliPath, "update", "--plan", "--json",
       ...(version ? ["--version", version] : tag ? ["--tag", tag] : []), ...(allowDowngrade ? ["--allow-downgrade"] : [])], { encoding: "utf8", maxBuffer: 65536, timeout: 60000, windowsHide: true,
-      stdio: ["ignore", "pipe", 2], env: process.env }),
+      stdio: ["ignore", "pipe", 2], ...probeOptions() }),
     identity: bun => {
-      const probe = probeSpawnSync(bun.path, ["--no-env-file", join(here, "../src/update/orchestrated-identity-probe-entry.ts"), "__update-orchestrated-identity"], {
+      const probe = probeSpawnSync(bun.path, [...bunProbeFlags(), join(here, "../src/update/orchestrated-identity-probe-entry.ts"), "__update-orchestrated-identity"], {
         encoding: "utf8", maxBuffer: 8192, timeout: 8000, windowsHide: true, stdio: ["ignore", "pipe", 2],
-        env: { ...updateHomeProbeEnvironment(process.env, { codexHome: process.env.CODEX_HOME ?? "", opencodexHome: configDir() }),
-          OCX_IDENTITY_CLI_ROOT: resolve(here, ".."), OCX_IDENTITY_INSTALLER: "", OCX_IDENTITY_TARGET: "" },
+        ...probeOptions({ ...updateHomeProbeEnvironment(process.env, { codexHome: process.env.CODEX_HOME ?? "", opencodexHome: configDir() }),
+          OCX_IDENTITY_CLI_ROOT: resolve(here, ".."), OCX_IDENTITY_INSTALLER: "", OCX_IDENTITY_TARGET: "" }),
       });
       if (probe.status !== 0 || probe.error || probe.signal) throw Error("identity unavailable");
       return JSON.parse(probe.stdout);

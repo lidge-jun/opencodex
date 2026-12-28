@@ -928,6 +928,7 @@
 1	P4: count_tokens body is normalized identically to the real send
 1	P5: Files API image source passes through untouched
 1	PATCH sets, clears and type-checks messagePhaseInference
+1	PATH Bun validation runs the real identity expression outside the project
 1	PATH manager shim cannot authorize stopping or spawning when trusted systemd is active
 1	PID markers are invisible until complete atomic publication
 1	POSIX T3CODE_HOME keeps rooted paths and tilde expansion
@@ -1653,6 +1654,7 @@
 2	`B: an in-flight completion retains state only for a live scope (closed=${closed})`
 2	`Bun direct recovery checks home after runtime provenance I/O (${changed})`
 4	`Bun home refusal restores only a running own tray through a verified launcher (${running}/${verified})`
+2	`Bun-hosted ${name} probe ignores project preloads`
 5	`CLI malformed ${kind} journal emits only the authored local error`
 18	`CLI refuses lexical bundle escape before an accepting verifier: ${scenario.name}, backing=${backing}`
 4	`CLI renamed bundle rechecks revocation: shim backing=${backing}, symlink=${symlink}`
@@ -2560,6 +2562,7 @@
 3	`the real Node updater restores only an own stopped tray on ${scenario}`
 2	`the retry helper stops before a second upstream call (spend=${enforced})`
 5	`the row validator refuses unknown history direction ${JSON.stringify(direction)}`
+3	`the update ${role} callback runs its diagnostic outside the project`
 5	`the wait probes the name the send resolves: ${label}`
 3	`throwing diagnostic sinks preserve ${kind} admission`
 2	`toggle initial spawn validator retains recovery protection (missing=${missing})`
@@ -3899,6 +3902,7 @@
 1	a profile for a different proven account leaves token identity and labels untouched
 1	a program that appends all the time loses nothing to compressing and restoring
 1	a project dotenv compact window does not come back through auto-context
+1	a project preload runs with dotenv disabled and ordinary launcher commands retain the project
 1	a promoted local-CLI account cannot adopt another account after entering the refresh skew
 1	a proof admitted in time whose answer settles after its deadline, before the next tick, does not promote
 1	a proof header that cannot be taken off the request is not reported
@@ -7344,6 +7348,7 @@
 1	identity failure after auth preparation and before adapter build returns 503
 1	identity probe is passive through both Node and Bun entrypoints
 1	identity requires a stable, attested runtime record
+1	identity survives a removed or unreadable caller directory
 1	idle comments preserve bytes, reset on data, and reuse one pending read
 1	idle deadline is bounded and reports uncertainty without inventing a continuation
 1	idle harness failure reaps a retained child and forces a cold resume
@@ -8951,6 +8956,7 @@
 1	plain user message with an effort change inserts one change point
 1	plaintext restoration refuses malformed identity arrays
 1	plaintext startup warning requires explicit opt-in and names retention
+1	plan and nested status probes reject invalid OpenCodex home values before resolving relative paths
 1	plan decision matrix refuses unsafe installs, unknown identity and unsafe versions
 1	plan exclusions still apply
 1	plan merging preserves unobserved metadata but never inherits across identities
@@ -10177,6 +10183,7 @@
 1	service repair waits for a late child before any foreground fallback
 1	service start refuses a changed install environment before it starts the launcher
 1	service, start, stop and update consumers apply Desktop evidence on Windows
+1	service-home keeps relative SQLite config ahead of the environment after cwd isolation
 1	session revocation while each POST body is read prevents every service call
 1	session-less depth one restores while depth two places independently
 1	setCatalogAutoRefreshLinkFanout(null) removes the slot
@@ -10601,6 +10608,7 @@
 1	text that exceeds the same 64 MiB budget still cannot seed a delta
 1	text, small media, remote references and ambiguous audio stay literal
 3	the %s head awaits async shim preflight before becoming dispatchable
+2	the %s service probe isolates the entry directory and its ancestors
 2	the %s startup save keeps the reasoning repair whose own save failed
 1	the /v1/responses route hands handleResponses the Grok-promoted request
 1	the 128-record limit refuses an additional device without overwriting the store
@@ -10678,6 +10686,7 @@
 1	the aggregate gate expects the job instead of ignoring it
 1	the agy-acp forced tool choice refusal keeps its 400 and its text on the direct fold
 1	the applied routing digest reaches status only on ?routing=1; an older five-key report still lands
+1	the apply parent reads a real plan outside the project and refuses a mismatched token
 1	the asset snapshot restores changed bytes and removes an asset that did not exist
 3	the asset snapshot restores the original $kind byte for byte, even bytes its encoding cannot round-trip
 1	the async Windows helper bounds taskkill and rejects a failed tree receipt
@@ -10927,6 +10936,7 @@
 1	the placeholder probe accepts braces that never form a placeholder
 1	the placeholder probe reports the first closed brace span
 1	the placeholder probe stays linear on brace-only input
+1	the plain Home downgrade probe ignores project preloads
 1	the policy loads from config.json and appears in diagnostics and the management config view
 1	the preflight probe proves the Home without sending the link key
 1	the prepublish audit ignores only the reviewed GUI build-tool advisory
@@ -10934,6 +10944,7 @@
 4	the preview channel refuses the malformed registry answer %j
 1	the printed command changes nothing when the new name is already taken
 1	the printed command moves exactly the config directory, whatever its path
+1	the private orchestrated identity probe ignores project preloads
 1	the process-marked hub management listener can remember; unmarked and relayed planes cannot
 1	the production attribute helpers read and clear the owner-write bit
 1	the production runner kills an overflowing child on either pipe before it can finish
@@ -11026,6 +11037,7 @@
 1	the selected tests use the batched CI per-test timeout
 1	the server's installed config sets the refusal status
 1	the service report quotes a refusal logged after the mark, and never an older one
+1	the service-home probe ignores project preloads and returns a verified foreign home
 1	the session writes the worker's identity into every marker phase
 1	the settled check and secret mutation cannot be split by a queued hardener
 1	the shard runner asks Bun for the report it parses

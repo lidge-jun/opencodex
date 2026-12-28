@@ -18,10 +18,10 @@ const basePrimitiveAllowlist: readonly (readonly [string, string])[] = [
   ["src/update/install-dir-access.mjs:probeInstallDirectoryWritable:openSync", "pre-mutation install-dir write probe default exclusive opener"],
   ["src/update/install-dir-access.mjs:probeInstallDirectoryWritable:closeSync", "pre-mutation install-dir write probe default descriptor closer"],
   ["src/update/install-dir-access.mjs:probeInstallDirectoryWritable:unlinkSync", "pre-mutation install-dir write probe default cleanup of its own exclusive temp file"],
-  ["bin/ocx.mjs:runPackageManagerSelfUpdate:probeSpawnSync(bun.path, [\"--no-env-file\", join(here, \"../src/update/orchestrated-identity-probe-entry.ts\"), \"__update-orchestrated-identity\"], { encoding: \"utf8\", timeout: 8000, maxBuffer: 8192, windowsHide: true, stdio: [\"ignore\", \"pipe\", \"ignore\"], env: { ...updateHomeProbeEnvironment(process.env, { codexHome: process.env.CODEX_HOME ?? \"\", opencodexHome: configDir() }), OCX_IDENTITY_CLI_ROOT: resolve(here, \"..\"), OCX_IDENTITY_INSTALLER: manager, OCX_IDENTITY_TARGET: child.version }, })","read-only: verify child identity before mutation"],
-  ["bin/ocx.mjs:<module>:probeSpawnSync(bun.path, [\"--no-env-file\", join(here, \"../src/update/orchestrated-identity-probe-entry.ts\"), process.argv[2]], { stdio: \"inherit\", timeout: 8000, windowsHide: true, env: { ...process.env, OCX_IDENTITY_CLI_ROOT: resolve(here, \"..\"), OCX_IDENTITY_INSTALLER: \"\", OCX_IDENTITY_TARGET: \"\" }, })","read-only: identity probe before launcher mutation"],
-  ["bin/ocx.mjs:<module>:probeSpawnSync(bun.path, [\"--no-env-file\", cliPath, \"update\", \"--plan\", \"--json\", ...(version ? [\"--version\", version] : tag ? [\"--tag\", tag] : []), ...(allowDowngrade ? [\"--allow-downgrade\"] : [])], { encoding: \"utf8\", maxBuffer: 65536, timeout: 60000, windowsHide: true, stdio: [\"ignore\", \"pipe\", 2], env: process.env })","read-only: orchestrated plan probe"],
-  ["bin/ocx.mjs:<module>:probeSpawnSync(bun.path, [\"--no-env-file\", join(here, \"../src/update/orchestrated-identity-probe-entry.ts\"), \"__update-orchestrated-identity\"], { encoding: \"utf8\", maxBuffer: 8192, timeout: 8000, windowsHide: true, stdio: [\"ignore\", \"pipe\", 2], env: { ...updateHomeProbeEnvironment(process.env, { codexHome: process.env.CODEX_HOME ?? \"\", opencodexHome: configDir() }), OCX_IDENTITY_CLI_ROOT: resolve(here, \"..\"), OCX_IDENTITY_INSTALLER: \"\", OCX_IDENTITY_TARGET: \"\" }, })","read-only: orchestrated identity probe"],
+  ["bin/ocx.mjs:runPackageManagerSelfUpdate:probeSpawnSync(bun.path, [...bunProbeFlags(), join(here, \"../src/update/orchestrated-identity-probe-entry.ts\"), \"__update-orchestrated-identity\"], { encoding: \"utf8\", timeout: 8000, maxBuffer: 8192, windowsHide: true, stdio: [\"ignore\", \"pipe\", \"ignore\"], ...probeOptions({ ...updateHomeProbeEnvironment(process.env, { codexHome: process.env.CODEX_HOME ?? \"\", opencodexHome: configDir() }), OCX_IDENTITY_CLI_ROOT: resolve(here, \"..\"), OCX_IDENTITY_INSTALLER: manager, OCX_IDENTITY_TARGET: child.version }), })","read-only: verify child identity before mutation"],
+  ["bin/ocx.mjs:<module>:probeSpawnSync(bun.path, [...bunProbeFlags(), join(here, \"../src/update/orchestrated-identity-probe-entry.ts\"), process.argv[2]], { stdio: \"inherit\", timeout: 8000, windowsHide: true, ...probeOptions({ ...process.env, OCX_IDENTITY_CLI_ROOT: resolve(here, \"..\"), OCX_IDENTITY_INSTALLER: \"\", OCX_IDENTITY_TARGET: \"\" }), })","read-only: identity probe before launcher mutation"],
+  ["bin/ocx.mjs:<module>:probeSpawnSync(bun.path, [...bunProbeFlags(), cliPath, \"update\", \"--plan\", \"--json\", ...(version ? [\"--version\", version] : tag ? [\"--tag\", tag] : []), ...(allowDowngrade ? [\"--allow-downgrade\"] : [])], { encoding: \"utf8\", maxBuffer: 65536, timeout: 60000, windowsHide: true, stdio: [\"ignore\", \"pipe\", 2], ...probeOptions() })","read-only: orchestrated plan probe"],
+  ["bin/ocx.mjs:<module>:probeSpawnSync(bun.path, [...bunProbeFlags(), join(here, \"../src/update/orchestrated-identity-probe-entry.ts\"), \"__update-orchestrated-identity\"], { encoding: \"utf8\", maxBuffer: 8192, timeout: 8000, windowsHide: true, stdio: [\"ignore\", \"pipe\", 2], ...probeOptions({ ...updateHomeProbeEnvironment(process.env, { codexHome: process.env.CODEX_HOME ?? \"\", opencodexHome: configDir() }), OCX_IDENTITY_CLI_ROOT: resolve(here, \"..\"), OCX_IDENTITY_INSTALLER: \"\", OCX_IDENTITY_TARGET: \"\" }), })","read-only: orchestrated identity probe"],
   ["bin/ocx.mjs:<module>:probeSpawnSync(invocation.file, invocation.args, { stdio: capture ? \"pipe\" : \"ignore\", encoding: \"utf8\", timeout: 20000, windowsHide: true, cwd, env: pnpmReadEnvironment(unprivilegedOwnershipMutationEnvironment(invocation.env ?? process.env)), ...invocation.options })","read-only: pnpm ownership query"],
   ["bin/ocx.mjs:<module>:spawn: probeSpawn","pre-mutation: orchestrator spawns an independently admitted update child"],
   ["src/update/index.ts:runPnpmCandidate:probeSpawn(invocation.file, invocation.args, { stdio: capture ? \"pipe\" : \"ignore\", encoding: \"utf8\", timeout: 20_000, windowsHide: true, cwd, env: pnpmReadEnvironment(unprivilegedOwnershipMutationEnvironment(owner ? pnpmOwnerEnvironment(owner, probeEnv) : probeEnv)), ...invocation.options, })","read-only: pass probe to pnpm ownership or registry inspection"],
@@ -76,7 +76,7 @@ const basePrimitiveAllowlist: readonly (readonly [string, string])[] = [
   ["src/update/transactional-install.mjs:bootRestoreProbe:rename = deps.rename", "injected boot-recovery rename forwarded only to guardedRenameSync"],
   ["src/update/transactional-install.mjs:npmUpdateTransaction:rename = deps.rename", "injected package rename forwarded only to guardedRenameSync"],
   [
-    "bin/ocx.mjs:readNodeUpdateHome:probeUpdateServiceHome(probeSpawnSync, bun.path, [\"--no-env-file\", join(dirname(launcherPath), \"..\", \"src\", \"update\", \"service-home-probe-entry.ts\")], { env })",
+    "bin/ocx.mjs:readNodeUpdateHome:probeUpdateServiceHome(probeSpawnSync, bun.path, [entry], { env })",
     "bounded probe or ordinary launcher; no update control"
   ],
   [
@@ -92,15 +92,15 @@ const basePrimitiveAllowlist: readonly (readonly [string, string])[] = [
     "bounded probe or ordinary launcher; no update control"
   ],
   [
-    "bin/ocx.mjs:readServiceInstalledFromStatus:probeSpawnSync(process.execPath, [launcherPath, \"status\", \"--json\"], { encoding: \"utf8\", timeout: UPDATED_STATUS_PROBE_MS, windowsHide: true, })",
+    "bin/ocx.mjs:readServiceInstalledFromStatus:probeSpawnSync(process.execPath, [launcherPath, \"status\", \"--json\"], { encoding: \"utf8\", ...statusProbeOptions(launcherPath), timeout: UPDATED_STATUS_PROBE_MS, windowsHide: true, })",
     "bounded probe or ordinary launcher; no update control"
   ],
   [
-    "bin/ocx.mjs:refreshBackgroundServiceOrStartDirect:probeSpawnSync(process.execPath, [postUpdateLauncher, \"status\", \"--json\"], { encoding: \"utf8\", timeout: UPDATED_STATUS_PROBE_MS, windowsHide: true, })",
+    "bin/ocx.mjs:refreshBackgroundServiceOrStartDirect:probeSpawnSync(process.execPath, [postUpdateLauncher, \"status\", \"--json\"], { encoding: \"utf8\", ...statusProbeOptions(postUpdateLauncher), timeout: UPDATED_STATUS_PROBE_MS, windowsHide: true, })",
     "bounded probe or ordinary launcher; no update control"
   ],
   [
-    "bin/ocx.mjs:restoreCertifiedStoppedService:probeSpawnSync(process.execPath, [postUpdateLauncher, \"status\", \"--json\"], { encoding: \"utf8\", timeout: UPDATED_STATUS_PROBE_MS, windowsHide: true, })",
+    "bin/ocx.mjs:restoreCertifiedStoppedService:probeSpawnSync(process.execPath, [postUpdateLauncher, \"status\", \"--json\"], { encoding: \"utf8\", ...statusProbeOptions(postUpdateLauncher), timeout: UPDATED_STATUS_PROBE_MS, windowsHide: true, })",
     "bounded probe or ordinary launcher; no update control"
   ],
   [
@@ -200,7 +200,7 @@ const basePrimitiveAllowlist: readonly (readonly [string, string])[] = [
     "bounded probe or ordinary launcher; no update control"
   ],
   [
-    "src/update/npm-cache-preflight.mjs:runPreflightWorker:probeSpawn( options.execPath ?? process.execPath, workerArgs, { encoding: \"utf8\", timeout: options.timeoutMs ?? WORKER_TIMEOUT_MS, windowsHide: true, env: options.env ?? process.env, }, )",
+    "src/update/npm-cache-preflight.mjs:runPreflightWorker:probeSpawn( options.execPath ?? process.execPath, workerArgs, { encoding: \"utf8\", cwd: bun ? BUN_PROBE_CWD : undefined, timeout: options.timeoutMs ?? WORKER_TIMEOUT_MS, windowsHide: true, env: options.env ?? process.env, }, )",
     "bounded probe or ordinary launcher; no update control"
   ],
   [
@@ -208,7 +208,7 @@ const basePrimitiveAllowlist: readonly (readonly [string, string])[] = [
     "only this function's exact returned child / ordinary signal relay"
   ],
   [
-    "src/update/proxy-liveness-probe.mjs:probeProxyEndpoint:probeSpawnSync( process.execPath, [\"-e\", script, host, String(port), String(timeoutMs)], { encoding: \"utf8\", timeout: timeoutMs + 1500, windowsHide: true }, )",
+    "src/update/proxy-liveness-probe.mjs:probeProxyEndpoint:probeSpawnSync( process.execPath, [...(selfProbeUsesBun ? bunProbeFlags() : []), \"-e\", script, host, String(port), String(timeoutMs)], { cwd: selfProbeUsesBun ? BUN_PROBE_CWD : undefined, encoding: \"utf8\", timeout: timeoutMs + 1500, windowsHide: true }, )",
     "bounded probe or ordinary launcher; no update control"
   ],
   [

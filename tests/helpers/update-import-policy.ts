@@ -8,6 +8,7 @@ import { mergeStaticImports } from "./update-review-table";
 
 const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
   "bin/ocx.mjs": [
+    'import { bunProbeFlags, probeOptions, statusProbeOptions } from "../src/update/bun-probe-policy.mjs";',
     // Pre-mutation mutex admission and session/argument verification.
     'import { acquireSyncGuard, inspectUpdateSyncMutex, staleUpdateMarkerHint } from "../src/update/sync-update-mutex.mjs";',
     'import { isOrchestratedUpdateArgv, parseOrchestratedUpdateArgs, parseOrchestratedChildArgs } from "../src/update/orchestrated-arguments.mjs";',
@@ -79,6 +80,11 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { probeSpawnSync } from \"./mutation-guard.mjs\";"
   ],
   "src/update/check-types.ts": [],
+  "src/update/bun-probe-policy.mjs": [
+    'import { lstatSync } from "node:fs";',
+    'import { dirname, isAbsolute, join, resolve } from "node:path";',
+    'import { fileURLToPath } from "node:url";',
+  ],
   "src/update/codex-cli-update-launch-policy.mjs": [],
   "src/update/config-preflight.ts": [
     // Read-only config descriptor inspection and passive raw diagnostics; warnings are discarded, no backup is written.
@@ -268,6 +274,7 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { type Channel, currentVersion, detectInstall, latestVersion, runUpdate, updateCommandStr, updateTag, } from \"./index\";"
   ],
   "src/update/npm-cache-preflight.mjs": [
+    'import { BUN_PROBE_CWD, bunProbeFlags, selfProbeUsesBun } from "./bun-probe-policy.mjs";',
     "import { lstatSync, readdirSync, realpathSync, statSync } from \"node:fs\";",
     "import { probeSpawnSync } from \"./mutation-guard.mjs\";",
     "import { homedir } from \"node:os\";",
@@ -372,6 +379,7 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { fileURLToPath } from \"node:url\";"
   ],
   "src/update/proxy-liveness-probe.mjs": [
+    'import { BUN_PROBE_CWD, bunProbeFlags, selfProbeUsesBun } from "./bun-probe-policy.mjs";',
     "import { probeSpawnSync } from \"./mutation-guard.mjs\";"
   ],
   "src/update/refresh-scheduler.ts": [
@@ -404,6 +412,7 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
   ],
   // Pure version comparison and the parser of the probe's answer; the caller passes the spawn.
   "src/update/plain-downgrade-guard.mjs": [
+    'import { bunProbeFlags, probeOptions } from "./bun-probe-policy.mjs";',
     'import { compareReleaseVersions } from "../link/child-binary-cache-fill.mjs";'
   ],
   // Read-only: this Home's link store and Child observations, compared with the target version.
@@ -419,9 +428,10 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { isUpdateHomeProbe } from \"./service-home-policy.mjs\";"
   ],
   "src/update/service-home-probe.mjs": [
+    'import { bunProbeFlags, probeOptions } from "./bun-probe-policy.mjs";',
     "import { parseUpdateHomeProbe, UPDATE_PACKAGE_ONLY_PROTOCOL_VERSION } from \"./service-home-policy.mjs\";",
     "import { readFileSync, statSync } from \"node:fs\";",
-    "import { dirname, join } from \"node:path\";"
+    "import { dirname, isAbsolute, join } from \"node:path\";"
   ],
   "src/update/stop-contract.mjs": [],
   "src/update/stop-decision.mjs": [

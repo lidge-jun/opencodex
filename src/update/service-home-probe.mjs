@@ -1,6 +1,7 @@
+import { bunProbeFlags, probeOptions } from "./bun-probe-policy.mjs";
 import { parseUpdateHomeProbe, UPDATE_PACKAGE_ONLY_PROTOCOL_VERSION } from "./service-home-policy.mjs";
 import { readFileSync, statSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 
 export const UPDATE_HOME_PROBE_ARGS = ["__update-home-probe"];
 
@@ -44,13 +45,26 @@ export function probeUpdateLauncherHome(launcher, run, node, env, read) {
  * @returns {import('./service-home-policy.mjs').UpdateServiceHomeAuthority} */
 export function probeUpdateServiceHome(run, bin, prefix, { requireLauncher = false, env } = {}) {
   try {
-    const result = run(bin, [...prefix, ...UPDATE_HOME_PROBE_ARGS], {
+    const entry = prefix.at(-1);
+    if (!entry || !isAbsolute(entry)) return { kind: "unknown" };
+    const cwd = dirname(entry);
+    const args = requireLauncher ? prefix : [...bunProbeFlags(cwd), ...prefix];
+    const options = requireLauncher ? { env } : probeOptions(env, cwd);
+    if (!requireLauncher) options.env.OCX_UPDATE_PROBE_CWD = process.cwd();
+    const result = run(bin, [...args, ...UPDATE_HOME_PROBE_ARGS], {
       encoding: "utf8", timeout: 8_000, maxBuffer: 4096, windowsHide: true,
-      stdio: ["ignore", "pipe", "ignore"], ...(env ? { env } : {}),
+      stdio: ["ignore", "pipe", "ignore"], ...options,
     });
     if (result.status !== 0 || result.error || result.signal || typeof result.stdout !== "string"
       || Buffer.byteLength(result.stdout, "utf8") > 4096) return { kind: "unknown" };
-    return parseUpdateHomeProbe(JSON.parse(result.stdout), { requireLauncher });
+    const response = JSON.parse(result.stdout);
+    if (!requireLauncher) {
+      // Older v1 entries ignore the original cwd. Only absence is independent
+      // of a possibly relative sqlite_home in the Codex config.
+      if (response.cwdAware === true) delete response.cwdAware;
+      else if (response.kind !== "absent") return { kind: "unknown" };
+    }
+    return parseUpdateHomeProbe(response, { requireLauncher });
   } catch { return { kind: "unknown" }; }
 }
 

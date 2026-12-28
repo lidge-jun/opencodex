@@ -237,7 +237,24 @@ Keeping the original home-probe declaration and response at v1 lets already-runn
 inspect and recover after installing the new package. `src/update/job-update-home.ts` owns the
 capability gate. Markers claim compatibility of trusted installed files, not tamper attestation.
 
-The new Node launcher intercepts this exact private command before Desktop handoff, boot restore
+### Internal Bun probes
+
+`src/update/bun-probe-policy.mjs` anchors launcher diagnostics in the installed package's
+`src/update/` directory. Bun runs the identity, plan, service-home and downgrade entries with
+`--no-env-file` and a single `--config=<absolute path>` argument selecting `src/update/bun-probe.toml`.
+Bun-hosted cache and liveness workers follow the same policy. A target without the dedicated
+config must have no local `bunfig.toml`. The three post-update Node status reads also require
+that clean directory because the target launcher forwards its cwd to Bun. Ordinary CLI dispatch
+retains the caller's working directory and project settings.
+
+Relative home environment paths are resolved before spawning. The direct service-home entry
+also takes the caller's cwd for relative `sqlite_home` in Codex config, which takes precedence
+over the environment. Its private acknowledgement stays inside the Node launcher. When a staged
+or active older entry lacks that acknowledgement, only absence is independent of the SQLite
+comparison. A registered service therefore yields unknown authority and can prevent a downgrade.
+The v1 launcher response and declaration stay unchanged.
+
+The Node launcher intercepts `__update-home-probe` before Desktop handoff, boot restore
 and ordinary install-capable Bun resolution. It resolves Bun and its compatibility floor from the
 actual probe target's package with installation disabled, then uses
 `--no-env-file` with `src/update/service-home-probe-entry.ts`, which imports the authoritative

@@ -9,7 +9,7 @@ export type UpdateServiceHomeAuthority = import("./service-home-policy.mjs").Upd
 export type UpdateServiceHomeInspector = () => UpdateServiceHomeAuthority;
 
 /** Automatic restart authority, distinct from the interactive guard's fail-open policy. */
-export function inspectUpdateServiceHome(deps: OwnershipDeps = {}): UpdateServiceHomeAuthority {
+export function inspectUpdateServiceHome(deps: OwnershipDeps & { cwd?: () => string } = {}): UpdateServiceHomeAuthority {
   try {
     const paths = deps.statePaths ?? serviceStatePaths();
     const homes = deps.currentHomes ?? currentServiceHomes();
@@ -21,7 +21,7 @@ export function inspectUpdateServiceHome(deps: OwnershipDeps = {}): UpdateServic
     let kind: UpdateServiceHomeAuthority["kind"] = ownership.ownership === "foreign" ? "foreign" : before.kind === "none" ? "absent" : "same";
     if (kind === "same" && before.kind === "state" && before.state.codexSqliteHome !== undefined) {
       const sqlite = compareServicePathToInstall(before.state.codexSqliteHome,
-        resolveCodexSqliteHome({ codexHome: homes.codexHome }), { realpathSync: deps.realpathSync });
+        resolveCodexSqliteHome({ codexHome: homes.codexHome, cwd: deps.cwd }), { realpathSync: deps.realpathSync });
       if (sqlite !== "same") kind = sqlite === "different" ? "foreign" : "unknown";
     }
     const after = resolveServiceState(inspectServiceStateEvidence(paths));
