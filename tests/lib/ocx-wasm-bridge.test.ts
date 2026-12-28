@@ -335,7 +335,7 @@ describe("ocx-wasm-bridge: quota, pool, protocol, and shared golden vectors", ()
   });
 
   test("shared golden parity vectors pass unconditionally in TS and match compiled Rust binary when present", () => {
-    const vectorsPath = repoPath("native", "ocx-core-wasm", "tests", "fixtures", "golden_parity_vectors.json");
+    const vectorsPath = repoPath("native", "ocx-e2e", "vectors", "wasm", "golden_parity_vectors.json");
     const vectors = JSON.parse(readFileSync(vectorsPath, "utf8")) as Array<{
       name: string;
       request: Record<string, unknown>;

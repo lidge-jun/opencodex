@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
-import { repoRoot } from "../helpers/repo-root";
+import { repoPath, repoRoot } from "../helpers/repo-root";
 
 /**
  * The harness judges the engines from outside, so its schemas, loader and runner must not import the engine.
@@ -75,6 +75,12 @@ describe("parity harness imports", () => {
     for (const name of ["case", "common", "index", "ledger", "record", "strict-json", "vector"]) {
       expect(visited).toContain(SCHEMA + "/" + name + ".ts");
     }
+  });
+
+  test("the real-Bun semantics generator has no engine import", () => {
+    const source = readFileSync(repoPath("native", "ocx-e2e", "vectors", "js-semantics", "generate.ts"), "utf8");
+    const bare = source.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, " ");
+    expect(bare).not.toMatch(/\b(?:from|import)\s*["'`][^"'`]*(?:src\/|native\/ocx-)/);
   });
 
   test("the runner reaches nothing outside the harness", () => {
