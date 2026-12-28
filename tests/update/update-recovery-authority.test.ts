@@ -1,3 +1,4 @@
+import { launcherServiceFunction } from "../helpers/launcher-service-source";
 import { updateSourceFunction } from "../helpers/update-source-body";
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -68,7 +69,7 @@ for (const lane of ["service refresh", "failed-update repair", "proxy stop"] as 
 for (const lane of ["Bun", "Node"] as const) for (const boundary of ["lease", "owner"] as const) {
   test(`${lane} successful-update caller fails on direct home refusal after ${boundary}`, async () => {
     const source = lane === "Bun" ? bunUpdate : nodeUpdate;
-    const direct = section(source, lane === "Bun" ? "  const startProxyDirectly = async" : "  function startProxyDirectly()", "  // #7043:");
+    const direct = lane === "Bun" ? section(source, "  const startProxyDirectly = async", "  // #7043:") : launcherServiceFunction("startProxyDirectly");
     let code: string;
     if (lane === "Bun") {
       code = direct + section(source, "  const startUnsupervisedFallback = async", "  const recoverStoppedRuntime = async")
@@ -76,7 +77,7 @@ for (const lane of ["Bun", "Node"] as const) for (const boundary of ["lease", "o
     } else {
       const from = source.indexOf("    if (postInstallPlan.mayRestoreService) {");
       const to = source.indexOf("    guardedExit(homePolicy.authorizeMutation, \"publish\", 0);", from) + "    guardedExit(homePolicy.authorizeMutation, \"publish\", 0);".length;
-      code = direct + section(source, "  function refreshBackgroundServiceOrStartDirect()", "  let updateLease =") + source.slice(from, to);
+      code = direct + launcherServiceFunction("refreshBackgroundServiceOrStartDirect") + source.slice(from, to);
     }
     const invoke = runUpdateBody(code);
     // The same caller keeps ordinary ownership vetoes successful.
@@ -308,7 +309,7 @@ for (const reclaimed of [false, true]) test(`ghost denial stays latched after a 
 for (const lane of ["Bun", "Node"] as const) test(`${lane} direct recovery reports a retained lease without throwing or probing/spawning`, async () => {
   const direct = lane === "Bun"
     ? extract("src/update/index.ts", "  const startProxyDirectly = async", "  // #7043:", "startProxyDirectly")
-    : extract("bin/ocx.mjs", "  function startProxyDirectly()", "  // #7043:", "startProxyDirectly");
+    : updateSourceFunction("deps", `with (deps) { ${launcherServiceFunction("startProxyDirectly")} return startProxyDirectly; }`);
   const warnings: string[] = [];
   let acquisitions = 0, probes = 0, spawns = 0;
   const acquire = () => {

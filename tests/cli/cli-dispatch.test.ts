@@ -769,8 +769,8 @@ describe("a sibling start leaves shared client routing to the live owner", () =>
     expect(worker).toContain('import { spawnWorkerPinnedStart } from "./job-pinned-start"');
     expect(worker).toContain("return spawnWorkerPinnedStart(restartCommand(false, installer, launcher, port), authorizeMutation,");
     // The package launcher's own post-update restart cannot import the helper; it deletes inline.
-    expect(readFileSync(repoPath("bin/ocx.mjs"), "utf8")).toContain("delete env.OCX_SIBLING_OF_PORT;");
-    expect(readFileSync(repoPath("bin/ocx.mjs"), "utf8")).toContain("delete env.OCX_SIBLING_HANDOFF_NONCE;");
+    expect(readFileSync(repoPath("src/update/launcher-service-flow.mjs"), "utf8")).toContain("delete env.OCX_SIBLING_OF_PORT;");
+    expect(readFileSync(repoPath("src/update/launcher-service-flow.mjs"), "utf8")).toContain("delete env.OCX_SIBLING_HANDOFF_NONCE;");
     expect(readFileSync(repoPath("src/server/management/system-restart.ts"), "utf8"))
       .toContain("const sourceEnv: NodeJS.ProcessEnv = withSiblingMarker(process.env, issueSiblingHandoff);");
     const runtime = readFileSync(repoPath("src/client/runtime.ts"), "utf8");

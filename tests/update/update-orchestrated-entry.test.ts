@@ -149,7 +149,11 @@ if (process.env.OCX_FIXTURE_OVERRUN === '1' && process.argv.includes('--yes')) {
       expireFixtureFence(home);
       const updated = run(token);
       expect({ status: updated.status, stdout: updated.stdout, stderr: updated.stderr }).toMatchObject({ status: 0 });
-      expect(JSON.parse(readFileSync(result, "utf8"))).toEqual({ phase: "installed", activeRoot: pkg });
+      // Nothing ran, so nothing has served yet. The first proxy that does commits the attempt.
+      const committed = JSON.parse(readFileSync(join(home, "update", "journal.json"), "utf8"));
+      expect(committed).toMatchObject({ phase: "swapped", manager: "npm", to: { root: pkg, version: "2.1.0" } });
+      expect(existsSync(join(committed.from.root, "package.json"))).toBe(true);
+      expect(JSON.parse(readFileSync(result, "utf8"))).toEqual({ phase: "installed", activeRoot: pkg, attempt: committed.attempt });
       const finalMarker = JSON.parse(readFileSync(join(home, "update-orchestrated.json"), "utf8"));
       expect(finalMarker.fenceUntil).toBeUndefined();
       expect(finalMarker.installerPid).toBeUndefined();
@@ -559,7 +563,7 @@ test("the Node launcher classifies orchestration before package-manager update a
   const classification = source.indexOf("const orchestratedUpdate =");
   expect(classification).toBeGreaterThan(-1);
   expect(classification).toBeLessThan(source.indexOf('process.argv[2] === "update" && installMethod === "mise"'));
-  expect(classification).toBeLessThan(source.indexOf('const probe = bootRestoreProbe('));
+  expect(classification).toBeLessThan(source.indexOf("&& recoversUpdates && !childArgs?.ok"));
 });
 
 test("malformed and unsupported internal orchestration is rejected before legacy update", async () => {

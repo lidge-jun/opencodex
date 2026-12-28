@@ -6,7 +6,7 @@ export function pnpmPackageUsesGlobalStoreLinks(packageDir: string): boolean;
 export function bootRestoreProbe(
   packageDir: string,
   deps?: { rename?: (from: string, to: string) => void; mayReturn?: (snapshotDir: string) => boolean },
-): { action: "none" | "retained" | "restored" | "failed"; count?: number; from?: string; error?: string; /** A backup kept beside a broken tree: this version cannot read its record, or `reason` says why it did not return. */ unreadable?: string; reason?: string };
+): { action: "none" | "retained" | "restored" | "failed"; count?: number; from?: string; error?: string; /** Where the broken tree is kept that a restore replaced. */ replaced?: string; /** A backup kept beside a broken tree: this version cannot read its record, or `reason` says why it did not return. */ unreadable?: string; reason?: string };
 /** Backup container names next to the package, oldest first. */
 export function listUpdateBackups(packageDir: string): string[];
 export function installedPackageVersion(packageDir: string): string | undefined;
@@ -23,7 +23,6 @@ export type UpdateFsDeps = {
   mkdir?: (path: string) => void;
   rm?: (path: string, options: { recursive: true; force: true }) => void;
   now?: () => number;
-  writeRecord?: (path: string, text: string) => void;
 };
 export const UPDATE_OWNER_MARKER: string;
 export const STALE_STAGE_MIN_AGE_MS: number;
@@ -55,24 +54,28 @@ type NpmUpdateOptions = {
   cachePath?: string;
   /** The OpenCodex home whose recorded formats the staged package has to read. */
   stateHome: string;
+  /** The admitted attempt of the activation journal, which owns the swap (openLauncherActivation in launcher-update-flow.mjs). */
+  activation: {
+    beforeSpawn: () => void;
+    swap: (options: Pick<NpmUpdateOptions, "beforeActivate"> & {
+      stagedPackage: string; snapshot?: { relativePath?: string; path?: string }; mayReplacePackage: () => boolean;
+      rename?: (from: string, to: string) => void; sleep?: (ms: number) => void;
+    }) => NpmUpdateResult;
+  };
   /** Synchronous authorization after staging/verification, immediately before the live swap. */
   mayReplacePackage?: () => boolean;
   /** Asks the verified staged package to prove it can run; a returned reason aborts before the swap. */
   checkStagedPackage?: (stagedPackage: string) => string | undefined;
   /** Captures rollback-eligible state immediately before the first live-tree rename. */
   beforeSwap?: () => { relativePath?: string; path?: string } | undefined;
-  /** Runs synchronously after moving the previous package aside and before activating the staged package. A throw puts the previous package back. */
+  /** Runs synchronously before the first rename. A throw leaves the previous package in place. */
   beforeActivate?: (snapshot?: { relativePath?: string; path?: string }) => void;
-  /** Retires a snapshot when the transaction aborts before the staged package went live. After that the snapshot stays. */
-  onAbort?: (snapshot?: { relativePath?: string; path?: string }) => void;
-  /** Puts the user state back when the new package fails its check after the swap, before the previous one returns. On a failure no package moves. */
-  restoreState?: (snapshot: { relativePath?: string; path?: string }) => { ok: boolean; error?: string };
   log?: (line: string) => void;
   deps?: UpdateFsDeps;
 };
 type NpmUpdateResult = {
   ok: boolean;
-  phase: "stage" | "verify" | "compatibility" | "authorize" | "snapshot" | "swap-backup" | "swap-live" | "post-verify" | "state-restore" | "double-fault" | "done";
+  phase: "stage" | "verify" | "compatibility" | "authorize" | "snapshot" | "swap-backup" | "swap-live" | "post-verify" | "swap" | "journal" | "external-install" | "state-restore" | "double-fault" | "done";
   error?: string;
   rolledBack?: boolean;
   code?: string;
