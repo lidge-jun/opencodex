@@ -40677,6 +40677,10 @@
 1	the generated headless document is healthy, scoped and free of interactive pieces
 1	the interactive document is unchanged and still reads as interactive
 1	the interactive shape refuses the same duplicated settings
+# headless CLI parity selection
+1	changes outside gui/src do not force parity
+1	deleting a file under gui/src selects parity even with no budget
+1	modifying an imported GUI source selects parity even with no budget
 # headless GUI parity CLI
 1	API key create returns the one-time key through the access command
 1	Grok include edits the persisted exclusion set before apply
