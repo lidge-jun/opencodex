@@ -112,7 +112,7 @@ Before selecting crates on a pull request, the workflow runs the base commit's
 `scripts/ci/check-oracle-protection.ts` against the base and the proposed merge. Changes under
 `src/` or a native crate's immediate `src/` (except the harness) must land separately from edits,
 deletions or renames of existing parity oracles or either parity checker. The protected paths under
-`native/ocx-e2e` are the vectors, verifier, compare, cases, ledger and coverage directories and the files
+`native/ocx-e2e` are the vectors, verifier, compare, cases, ledger, schema and coverage directories and the files
 rules.json, ledger.json and frozen-areas.json. A port can add files, including cases that
 supersede older ones. The check uses Git paths and statuses for these oracles and compares the
 contents of the known differences list separately. It runs even when the engine
@@ -144,13 +144,15 @@ Both ends of an exact move must stay inside the same frozen area. The guard chec
 for literal path references and computed script names in shell launchers. It also checks potential callers
 in the module directories, their source ancestors and files that mention those directories.
 Index modules, possible references and computed loads in those callers forfeit the exemption.
-This includes Bun and Node process launches whose executable, module or argument list cannot
-be resolved. Even an unrelated wrapper that forwards a command can require evidence for moves
+This includes entrypoint paths read through `Bun.main` or `process.argv[1]` and Bun and Node
+process launches whose executable, module or argument list cannot be resolved. The guard checks
+shell commands passed to `exec` and `execSync`, including named import aliases.
+Even an unrelated wrapper that forwards a command can require evidence for moves
 throughout its subtree. The guard cannot prove the behavior of arbitrary external launchers.
 
 **CI integration.** The workflow currently runs only the oracle protection step of these two guards.
 To run the freeze guard on every proposed merge, use an isolated checkout of the trusted first
-parent with the proposed merge available as a Git object. Install the frozen root and GUI dependencies
+parent with full Git history and the proposed merge available as a Git object. Install the frozen root and GUI dependencies
 there (the GUI lockfile pins the TypeScript compiler API). Run from that trusted directory before
 running any proposed code or local action. Pass both SHAs explicitly because HEAD there is the base.
 
@@ -161,9 +163,18 @@ bun scripts/ci/check-parity-moving-target.ts --base "$base_sha" --head "$merge_s
 Exit 0 permits the PR, 1 reports missing parity evidence or a mixed removal, and 2 means the
 comparison could not be made. Require success even if the engine comparison is skipped. A passing
 report can still set `blocksPhaseExit`. The `blockers` list pairs each outstanding rust-pending
-entry with its case and matching frozen areas in the proposed tree. This includes merged entries
-on unrelated changes, Rust-backed changes and comparisons of a commit with itself. Expiry ends
-permission to use the exception. The blocker remains until the pending entry is resolved.
+entry with its case and matching frozen areas. Expiry ends permission to use the exception.
+The blocker remains until the pending entry is resolved.
+
+Even an oracle-only change must preserve the area IDs and phases that an unresolved case blocks.
+Narrowing a pattern is allowed if it still covers the case. The guard follows the trusted base's
+first-parent history back to the start of the current uninterrupted rust-pending period for each
+case ID. It retains the earliest phase for each matching area during that period. Removal or
+relabeling fails the check and reports the original association, even on a same-commit comparison.
+Shallow history cannot establish those associations. If no area covers the case's original
+`covers.phase`, the check fails and also reports that phase with a null area. Resolving the last
+pending entry ends that history for the case, so a later exception can start under a different policy.
+
 When introducing the checker, keep the bootstrap PR free of
 engine edits and enable the job once the trusted base contains the checker and manifest.
 `tests/ci-workflows/check-parity-moving-target.test.ts` covers the decisions and the trust boundary.

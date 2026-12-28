@@ -13,7 +13,7 @@ const vector = harness + "vectors/R01.json";
 const verifier = harness + "verifier/comparator.ts";
 const engine = "native/ocx-host/src/lib.rs";
 const movingTarget = "scripts/ci/check-parity-moving-target.ts";
-const directories = ["vectors/", "verifier/", "compare/", "cases/", "coverage/"];
+const directories = ["vectors/", "verifier/", "compare/", "cases/", "coverage/", "ledger/", "schema/"];
 const files = ["rules.json", "ledger.json", "frozen-areas.json"];
 const diff = (...fields: string[]) => classifyChanges(fields.join("\0") + "\0");
 
@@ -32,6 +32,15 @@ describe("parity oracle protection", () => {
     }
   });
 
+  test("schema expiry checks cannot be edited alongside either engine", () => {
+    const schema = harness + "schema/ledger.ts";
+    for (const path of ["src/router.ts", engine]) {
+      expect(diff("M", schema, "M", path)).toEqual({
+        kind: "mixed", implementationPaths: [path], oraclePaths: [schema],
+      });
+    }
+  });
+
   test("only the listed paths count, with complete directory and filename boundaries", () => {
     expect(classifyChanges("").kind).toBe("unrelated");
     for (const path of ["docs/src/x", "src-old/a", "native/a/b/src/x", "native/a/src-old/x", harness + "src/x"]) {
@@ -46,7 +55,7 @@ describe("parity oracle protection", () => {
   });
 
   test("a rename removes its source, a copy only adds its destination", () => {
-    for (const path of [movingTarget, harness + "ledger/entry.json"]) {
+    for (const path of [movingTarget, harness + "ledger/entry.json", harness + "schema/ledger.ts"]) {
       expect(diff("R100", path, "moved", "M", engine).kind).toBe("mixed");
     }
     expect(diff("R097", vector, "docs/x", "M", engine).kind).toBe("mixed");

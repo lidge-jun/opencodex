@@ -75,6 +75,21 @@ describe("parity freeze inputs", () => {
     ]) expect(same(a, b), b).toBe(false);
   });
 
+  test.each(["Bun.main", "process.argv[1]", "Bun['main']", "process['argv'][1]"])(
+    "moving a module that reads %s loses the exemption while in-place type edits still pass",
+    expression => {
+      const code = "const file = " + expression + ";";
+      const typed = "// entrypoint\nconst file: string = " + expression + ";";
+      expect(equivalent(source, code, source, typed)).toBe(true);
+      expect(equivalent(source, code, "src/server/moved.ts", code)).toBe(false);
+    },
+  );
+
+  test("ordinary arguments and runtime version reads remain path-independent", () => {
+    const code = "console.log(process.argv[2], Bun.version);";
+    expect(equivalent(source, code, "src/server/moved.ts", code)).toBe(true);
+  });
+
   test("ambiguous syntax and runtime-bearing TypeScript refuse even the comment exemption", () => {
     for (const code of [
       "let n: = 1", "function f(", "enum A { B }", "const enum E { X }", "namespace A { export let n = 1 }",
@@ -225,6 +240,101 @@ describe("parity moving target Git guard", () => {
     expect(check(ref, 0)).toMatchObject({ blocksPhaseExit: false, blockers: [] });
   });
 
+  test.each([
+    ["area removal", empty],
+    ["case path narrowing", { v: 1, areas: [{ ...area, casePaths: [harness + "cases/responses/other/**"] }] }],
+    ["phase relabeling", { v: 1, areas: [{ ...area, phase: "15b" }] }],
+  ] as const)("an unresolved waiver forbids %s even in a manifest-only change", (_change, policy) => {
+    const ref = mergedException();
+    write(manifest, policy);
+    const tip = commit();
+    const rejected = check(ref, 1, tip);
+    expect(rejected).toMatchObject({ blocksPhaseExit: true, blockers: [blocker] });
+    expect(rejected.failures.join(" ")).toContain(entry.id);
+
+    // Even if an invalid policy is already the base, never report a clear phase.
+    write("README.md", "unrelated");
+    for (const head of [tip, commit()]) {
+      const result = check(tip, 1, head);
+      expect(result.blocksPhaseExit).toBe(true);
+      expect(result.blockers).toContainEqual(blocker);
+    }
+    rmSync(join(root, ledger));
+    expect(check(ref, 0)).toMatchObject({ blocksPhaseExit: false, blockers: [] });
+  });
+
+  test.each(["case and phase relabeled together", "area ID replaced"])(
+    "a previously accepted blocker survives an invalid tip with %s", change => {
+      mergedException();
+      if (change === "area ID replaced") {
+        write(manifest, { v: 1, areas: [{ ...area, id: "replacement" }] });
+      } else {
+        write(manifest, { v: 1, areas: [{ ...area, phase: "15b" }] });
+        write(scenario, { ...example, covers: { ...example.covers, phase: "15b" }, targets: { ts: "supported", rust: "pending" } });
+      }
+      const tip = commit();
+      write("README.md", "unrelated");
+      const later = commit();
+      for (const [base, head] of [[tip, tip], [tip, later], [later, later]]) {
+        const result = check(base, 1, head);
+        expect(result.blocksPhaseExit).toBe(true);
+        expect(result.blockers).toContainEqual(blocker);
+      }
+    },
+  );
+
+  test("resolved history cannot bind a new exception to a retired area", () => {
+    mergedException();
+    rmSync(join(root, ledger));
+    write(manifest, { v: 1, areas: [{ ...area, id: "replacement" }] });
+    commit();
+    write(ledger, entry);
+    const reopened = commit();
+    expect(check(reopened, 0, reopened).blockers).toEqual([{ ...blocker, area: "replacement" }]);
+  });
+
+  test("an invalid first waiver cannot discard the case phase on the same or a later tip", () => {
+    const ref = base({ v: 1, areas: [{ ...area, phase: "15b" }] });
+    write(scenario, example);
+    write(ledger, entry);
+    const tip = commit();
+    write("README.md", "unrelated");
+    const later = commit();
+    write(scenario, { ...example, covers: { ...example.covers, phase: "15b" } });
+    const edited = commit();
+    for (const [from, to] of [[ref, tip], [tip, tip], [tip, later], [later, later], [edited, edited]]) {
+      const result = check(from, 1, to);
+      expect(result.blocksPhaseExit).toBe(true);
+      expect(result.blockers).toContainEqual({ ...blocker, area: null });
+    }
+  });
+
+  test("a waiver cannot start in a replacement phase alongside a frozen change", () => {
+    const ref = base();
+    write(source, changed);
+    write(manifest, { v: 1, areas: [{ ...area, phase: "15b" }] });
+    write(scenario, example);
+    write(ledger, entry);
+    expect(check(ref, 1).blockers).toContainEqual(blocker);
+  });
+
+  test("unavailable waiver history prevents a clean phase report", () => {
+    const ref = mergedException();
+    write(".git/shallow", ref + "\n");
+    expect(check(ref, 2, ref).error).toContain("full history");
+  });
+
+  test("another matching area cannot replace an outstanding association", () => {
+    const ref = mergedException();
+    const extra = { ...area, id: "extra" };
+    write(manifest, { v: 1, areas: [extra] });
+    expect(check(ref, 1).blockers).toContainEqual(blocker);
+    write(manifest, { v: 1, areas: [{ ...area, casePaths: [scenario] }, extra] });
+    const kept = check(ref, 0);
+    expect(kept.blockers).toContainEqual(blocker);
+    expect(kept.blockers).toContainEqual({ ...blocker, area: extra.id });
+  });
+
   test("a same-commit comparison reports every pending ledger location for an existing case", () => {
     mergedException();
     write(harness + "ledger/next.json", { ...entry, id: "next", where: "/client/r/error/detail" });
@@ -373,6 +483,21 @@ describe("parity moving target Git guard", () => {
     "cp.spawnSync.apply(cp, [process.execPath, [script]])",
   ])("a move cannot assume an indirect process launch is unrelated: %s", call => {
     write("src/start.ts", "import * as cp from 'node:child_process';\n" + call);
+    const ref = base();
+    git("mv", source, "src/server/moved.ts");
+    check(ref, 1);
+  });
+
+  test.each(["exec", "execSync"])("a tracked %s shell launcher cannot compute the moved path", api => {
+    const command = '(`"${process.execPath}" src/server/${process.argv[2]}.ts`);';
+    write("src/start.ts", "import { " + api + " } from 'node:child_process';\n" + api + command);
+    const ref = base();
+    git("mv", source, "src/server/moved.ts");
+    check(ref, 1);
+  });
+
+  test.each(["exec", "execSync"])("a tracked %s alias cannot compute the moved path", api => {
+    write("src/start.ts", "import { " + api + " as launch } from 'child_process';\nlaunch(process.argv[2]);");
     const ref = base();
     git("mv", source, "src/server/moved.ts");
     check(ref, 1);
