@@ -54,7 +54,7 @@ manual run, a branch of this repository, or a pull request by an owner, member o
 uses `ubuntu-latest`. This routing is operational. The approval policy for fork pull requests is the security
 boundary, because a pull request can edit the workflow that it runs. The machines of the pool keep their home,
 tool and package caches between jobs. Docker, the credential store and the global npm install therefore
-stay on hosted runners.
+stay on hosted runners, and so do the two parity jobs.
 
 The Linux suite has two shards. On the pool each runs four workers with batches of 48 files and 240 seconds, so
 one worker process still sees about twelve files. A hosted runner keeps one worker, twelve files and 120 seconds,
@@ -126,7 +126,7 @@ request, which compares the folder with `family.lock` without the network, and c
 `family.lock` with the upstream repository. On a manual run it also refuses a
 pending patch that is older than the last stable release. `native/BUILDING.md` describes the folder. Pull requests run Linux. A manual run from `dev`
 (`gh workflow run rust-crates.yml --ref dev`) checks every crate on Linux, macOS and Windows. Run it after a
-batch that changed `native/`, because `lane=all` does not include it. It is not release evidence.
+batch that changed `native/`, because `lane=all` includes only its `netns parity` suites. It is not release evidence.
 
 The selector also checks the configured Rust version and the Clippy policy for every owned
 package on every run. Changes to the shared port rules and manual runs select both
@@ -224,6 +224,21 @@ without one. Ubuntu's AppArmor keeps ordinary users from using such a namespace,
 its own machine first. It never passes `--allow-open-egress`, which is for developer machines without namespaces.
 `tests/ci-workflows/native-parity.test.ts` and `tests/ci-workflows/rust-crates-workflow.test.ts` pin this.
 
+**Network namespace suites.** The self-hosted pool refuses unprivileged user namespaces, and that isolation stays.
+The suites under `tests/e2e-style/` that need a namespace therefore skip those cases there, and so they do on a
+developer machine without namespaces. The `netns parity` job runs them where they cannot be skipped. It uses a hosted
+runner only, lifts Ubuntu's AppArmor restriction on that machine and runs `scripts/ci/netns-parity-e2e.ts`. The script
+sets `OCX_REQUIRE_NETNS=1`, with which `tests/helpers/netns.ts` turns an unavailable namespace into a failure. It then reads the
+JUnit report of each suite and fails for a skipped or todo case, for no executed case, for a report that is missing
+or contradicts itself, and for a nonzero exit code. It sets `CI=true`, with which Bun refuses `test.only`. A suite that does not use the helper is held to the same report.
+
+The script takes every suite in that folder whose source names a namespace, so a new one needs no edit. The three existing
+ones have to be found. A suite that starts a child `bun test` writes the child's report to `OCX_NETNS_REPORT_DIR`, where its cases are
+counted too, as `parity-harness-home-swap.test.ts` does. A case in such a suite may not be skipped on hosted Ubuntu for any reason.
+`rust-crates.yml` starts the job for a change of `src/`, the harness, the suites, their helpers and fixtures or `scripts/`
+(`selectsNetnsParity`), and `rust crates` requires it. `ci.yml` has the same job for manual runs, where `ci` and the release evidence
+require it. `tests/ci-workflows/netns-parity-e2e.test.ts` covers the script, the failure and the clean skip.
+
 The twelve Responses cases in `native/ocx-e2e/cases/responses/` supply the requests, scripts and
 per-engine expectations. The verifier runs the built-in `native/ocx-e2e/sim/` listener in its own
 process and orders the client's observed deltas and gate releases on a shared monotonic timeline.
@@ -257,7 +272,7 @@ does not require it.
 `.github/scripts/release-evidence-policy.json` has one approved entry per line. A `ci` entry pins the blob
 IDs of the workflow and its helpers and states the job shape they produce with `linuxShards`,
 `macosShards`, `windowsShards` and `jobSet`, the number of a job list in `release-evidence.cjs`. A published
-list never changes: set 3 is the current one, in which `changes`, `static` and `gates` took over four former jobs. A run
+list never changes. In set 3 `changes`, `static` and `gates` took over four former jobs. Set 4, the current one, adds `netns parity`. A run
 qualifies only with exactly the shards and at least the jobs of the first entry its commit matches. An
 older entry without a field means 5 Linux, 4 macOS and 11 Windows shards and job set 1. An invalid value
 stops the lookup. After a reviewed change to a pinned file,

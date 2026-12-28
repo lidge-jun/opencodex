@@ -8,7 +8,7 @@ import { checkCustomCa, customCaProblem } from "../../native/ocx-e2e/drive/custo
 import { assertTemporaryHome, buildIsolatedEnv, createIsolatedHomes, createTemporaryFolder, removeTemporaryFolder, type IsolatedHomes } from "../../native/ocx-e2e/drive/guards";
 import { assertCleanTeardown, launchIsolated, stopAfter, TeardownError } from "../../native/ocx-e2e/drive/launch";
 import { routeDevices } from "../../native/ocx-e2e/drive/loopback";
-import { allRefusedByKernel, namespaceCommand, namespaceUnavailableReason } from "../../native/ocx-e2e/drive/network";
+import { allRefusedByKernel, namespaceCommand } from "../../native/ocx-e2e/drive/network";
 import {
   descendantsOf,
   parseProcStat,
@@ -24,11 +24,12 @@ import { runProbe } from "../../native/ocx-e2e/drive/run-probe";
 import { rawBytesSchema, recordEventSchema } from "../../native/ocx-e2e/schema";
 import { buildIsolatedConfig, inspectUpstream, releaseUpstreamGate, resetUpstream, sendResponsesRequest, startEngine, startUpstream, validateLoopbackUpstreamUrl } from "../../native/ocx-e2e/verifier/engine-runner";
 import type { UpstreamInspectResponse } from "../../native/ocx-e2e/verifier/types";
+import { namespaceGate, requiredProbe } from "../helpers/netns";
 import { repoPath } from "../helpers/repo-root";
 
 const LINUX = process.platform === "linux";
 const POSIX = process.platform !== "win32";
-const NAMESPACE = LINUX ? namespaceUnavailableReason() : "not Linux";
+const NAMESPACE = namespaceGate();
 if (LINUX && NAMESPACE !== null) console.warn("Network namespace tests are skipped: " + NAMESPACE);
 
 /** Lets an ordinary user choose the next PID. Containers often forbid the mount of /proc that it needs. */
@@ -38,8 +39,8 @@ const PORT_RANGE = ["unshare", "--user", "--map-root-user", "--net", "--", "sh",
 /** Has no network and does not say so, like a computer that is only offline. */
 const OFFLINE = ["unshare", "--user", "--map-root-user", "--net", "--", "sh", "-c", 'unset OCX_E2E_NETWORK_NAMESPACE; ip link set lo up && exec "$@"', "sh"];
 const works = (command: string[]) => LINUX && Bun.which("unshare") !== null && Bun.spawnSync(command, { stdin: "ignore" }).exitCode === 0;
-const PID_CHOICE = works([...PID_NAMESPACE, "sh", "-c", "echo 100 > /proc/sys/kernel/ns_last_pid"]);
-const PORT_CHOICE = works([...PORT_RANGE, "true"]);
+const PID_CHOICE = requiredProbe(works([...PID_NAMESPACE, "sh", "-c", "echo 100 > /proc/sys/kernel/ns_last_pid"]), "a PID namespace");
+const PORT_CHOICE = requiredProbe(works([...PORT_RANGE, "true"]), "a namespace with its own port range");
 
 const scratch = mkdtempSync(join(tmpdir(), "ocx-parity-runner-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));

@@ -281,6 +281,11 @@ count toward that list. The registry update command refuses a ledger.
 and manual check runs select those packages in the Rust workflow too. See
 [Cross-platform CI](../structure/ops/cross-platform-ci.md).
 
+The suites under `tests/e2e-style/` skip their namespace cases where a namespace is not available, as on the
+self-hosted runners. To run them as the hosted `netns parity` job does, with every skipped case a failure:
+
+    bun scripts/ci/netns-parity-e2e.ts
+
 The published-home parity cases live under `native/ocx-e2e/cases/homes/`. Their driver
 (`native/ocx-e2e/drive/swap.ts`) admits only checked-in synthetic fixtures, copies them into
 the existing isolated-home guard, snapshots exact bytes and SHA-256 values, runs the current
