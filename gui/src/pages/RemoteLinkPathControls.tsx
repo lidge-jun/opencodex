@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactElement } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type ReactElement } from "react";
 import { Button } from "@/components/ui-v2/button";
 import { useT } from "../i18n/shared";
 import { Banner } from "../components/v2-startup/primitives";
@@ -64,7 +64,7 @@ function PathEditor({ apiBase, row, statusGeneration, getStatusGeneration, getSt
   const [routeOutcomeDismissible, setRouteOutcomeDismissible] = useState(false);
   const [viewOverride, setViewOverride] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [missingRoutesVerified, setMissingRoutesVerified] = useState(false);
+  const [missingRoutesVerifiedAt, setMissingRoutesVerifiedAt] = useState<number | null>(null);
   const [removeRoute, setRemoveRoute] = useState<string | null>(null);
   const requestSequence = useRef(0);
   const editInFlight = useRef(false);
@@ -74,8 +74,6 @@ function PathEditor({ apiBase, row, statusGeneration, getStatusGeneration, getSt
   const unknownDismissTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const missingRoutesRefreshGeneration = useRef<number | null>(null);
   const loadRef = useRef<((background?: boolean) => Promise<void>) | null>(null);
-  const rowRoutesSignature = row.routes?.map(route => `${route.name}|${route.eligibleAt ?? ""}|${route.lastOutcome?.class ?? ""}|${route.lastOutcome?.at ?? ""}`).join("\u0001") ?? "missing";
-  const previousRowRoutesSignature = useRef(rowRoutesSignature);
 
   const readStableRoutes = async (sequence: number): Promise<LinkRouteListView | null> => {
     for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -118,19 +116,11 @@ function PathEditor({ apiBase, row, statusGeneration, getStatusGeneration, getSt
     void loadRef.current?.();
   };
 
-  useEffect(() => {
-    if (previousRowRoutesSignature.current !== rowRoutesSignature) {
-      previousRowRoutesSignature.current = rowRoutesSignature;
-    }
-    if (!editInFlight.current && editStatusGeneration !== null && statusGeneration > editStatusGeneration) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect, react/react-compiler, react-doctor/no-adjust-state-on-prop-change -- clear the optimistic fence only after a newer committed status.
-      setEditStatusGeneration(null);
-    }
-  }, [editStatusGeneration, rowRoutesSignature, statusGeneration]);
+  const effectiveEditStatusGeneration = editStatusGeneration !== null && statusGeneration > editStatusGeneration ? null : editStatusGeneration;
 
   const load = async (background = false) => {
     const sequence = ++requestSequence.current;
-    if (row.routes === undefined) setMissingRoutesVerified(false);
+    if (row.routes === undefined) setMissingRoutesVerifiedAt(null);
     if (background) {
       setRefreshing(true);
     } else {
@@ -155,7 +145,7 @@ function PathEditor({ apiBase, row, statusGeneration, getStatusGeneration, getSt
         if (body.op === "add" && draftRef.current === unknownDraftAtStart.current) setDraft("");
         clearPartialSave(row.id);
       }
-      if (row.routes === undefined) setMissingRoutesVerified(true);
+      if (row.routes === undefined) setMissingRoutesVerifiedAt(getStatusGeneration());
       if (background && error === "read") { setError(null); setErrorDetail(null); }
     } catch {
       if (sequence === requestSequence.current && (!background || (!partialSave && error !== "write"))) setError("read");
@@ -170,24 +160,14 @@ function PathEditor({ apiBase, row, statusGeneration, getStatusGeneration, getSt
   useEffect(() => { draftRef.current = draft; }, [draft]);
   useEffect(() => clearUnknownDismissTimer, []);
 
-  useEffect(() => {
-    if (row.routes === undefined) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect, react/react-compiler, react-doctor/no-adjust-state-on-prop-change -- a new status generation invalidates the prior route read.
-      setMissingRoutesVerified(false);
-    } else {
-      // eslint-disable-next-line react-hooks/set-state-in-effect, react/react-compiler, react-doctor/no-adjust-state-on-prop-change -- an explicit route list is server-authoritative.
-      setMissingRoutesVerified(true);
-    }
-  }, [row.routes, statusGeneration]);
-
   const reloadSavedRoutes = async () => {
     const sequence = ++requestSequence.current;
-    if (row.routes === undefined) setMissingRoutesVerified(false);
+    if (row.routes === undefined) setMissingRoutesVerifiedAt(null);
     setRefreshing(false);
     setLoading(true); setError(null); setErrorDetail(null);
     try {
       const saved = await readStableRoutes(sequence);
-      if (saved) { setView(saved); setViewOverride(true); if (row.routes === undefined) setMissingRoutesVerified(true); }
+      if (saved) { setView(saved); setViewOverride(true); if (row.routes === undefined) setMissingRoutesVerifiedAt(getStatusGeneration()); }
     } catch { /* keep the persisted-but-unapplied warning and disable edits */ }
     finally { if (sequence === requestSequence.current) setLoading(false); }
   };
@@ -203,7 +183,7 @@ function PathEditor({ apiBase, row, statusGeneration, getStatusGeneration, getSt
       if (sequence !== requestSequence.current) return false;
       setEditStatusGeneration(getStatusStartedGeneration());
       setView(next); setViewOverride(true); setSaved(true);
-      if (row.routes === undefined) setMissingRoutesVerified(true);
+      if (row.routes === undefined) setMissingRoutesVerifiedAt(getStatusGeneration());
       clearPartialSave(row.id);
       onRoutesChanged?.();
       return true;
@@ -222,7 +202,7 @@ function PathEditor({ apiBase, row, statusGeneration, getStatusGeneration, getSt
           if (saved) {
             const matched = routeEditMatches(saved.routes, body);
             setView(saved); setViewOverride(true);
-            if (row.routes === undefined) setMissingRoutesVerified(true);
+            if (row.routes === undefined) setMissingRoutesVerifiedAt(getStatusGeneration());
             if (matched) {
               unknownEditBody.current = null;
               clearUnknownDismissTimer();
@@ -249,7 +229,7 @@ function PathEditor({ apiBase, row, statusGeneration, getStatusGeneration, getSt
           if (saved) {
             const matched = routeEditMatches(saved.routes, body);
             setView(saved); setViewOverride(true);
-            if (row.routes === undefined) setMissingRoutesVerified(true);
+            if (row.routes === undefined) setMissingRoutesVerifiedAt(getStatusGeneration());
             if (matched) {
               unknownEditBody.current = null;
               clearUnknownDismissTimer();
@@ -268,17 +248,17 @@ function PathEditor({ apiBase, row, statusGeneration, getStatusGeneration, getSt
         setPartialSave(true);
         setErrorDetail(caught);
         const persisted = routeListFromError(caught, row.id);
-        if (persisted) { setEditStatusGeneration(getStatusStartedGeneration()); setView(persisted); setViewOverride(true); if (row.routes === undefined) setMissingRoutesVerified(true); }
+        if (persisted) { setEditStatusGeneration(getStatusStartedGeneration()); setView(persisted); setViewOverride(true); if (row.routes === undefined) setMissingRoutesVerifiedAt(getStatusGeneration()); }
         setLoading(true);
         try {
           const saved = await readStableRoutes(sequence);
           const matchesPersisted = saved && (!persisted || (saved.routes.length === persisted.routes.length && saved.routes.every((route, index) => route === persisted.routes[index])));
-          if (saved && matchesPersisted) { setEditStatusGeneration(getStatusStartedGeneration()); setView(saved); setViewOverride(true); if (row.routes === undefined) setMissingRoutesVerified(true); }
+          if (saved && matchesPersisted) { setEditStatusGeneration(getStatusStartedGeneration()); setView(saved); setViewOverride(true); if (row.routes === undefined) setMissingRoutesVerifiedAt(getStatusGeneration()); }
         } catch { /* retain the partial-success notice and the last known list */ }
         finally { if (sequence === requestSequence.current) { setLoading(false); setError(null); onRoutesChanged?.(); } }
       } else {
         setEditStatusGeneration(null);
-        if (row.routes === undefined) setMissingRoutesVerified(false);
+        if (row.routes === undefined) setMissingRoutesVerifiedAt(null);
         setViewOverride(view !== null);
         setError("write");
         if (caught instanceof LinkApiError) setErrorDetail(caught);
@@ -302,24 +282,25 @@ function PathEditor({ apiBase, row, statusGeneration, getStatusGeneration, getSt
   const shownView = view !== null && (viewOverride || viewFresh || singleRouteFallback) ? view : null;
   const routes = shownView?.routes ?? row.routes?.map(route => route.name) ?? [row.alias];
   const canShowEditor = shownView !== null && !row.exclusive && !shownView.exclusive && !partialSave;
-  const localEditPending = editStatusGeneration !== null && statusGeneration <= editStatusGeneration;
+  const localEditPending = effectiveEditStatusGeneration !== null && statusGeneration <= effectiveEditStatusGeneration;
   const statusRoutesDiffer = view !== null && row.routes !== undefined && !localEditPending
     && (row.routes.length !== view.routes.length || row.routes.some((route, index) => route.name !== view.routes[index]));
   const routeReadNeeded = view !== null && (row.routes === undefined || statusRoutesDiffer);
   const canType = canShowEditor && !statusRoutesDiffer && !loading && !busy;
-  const canMutate = canType && (row.routes !== undefined || missingRoutesVerified) && !refreshing && !routeOutcomeUnknown;
+  const missingRoutesVerified = row.routes !== undefined || missingRoutesVerifiedAt === statusGeneration;
+  const canMutate = canType && missingRoutesVerified && !refreshing && !routeOutcomeUnknown;
+  const refreshRoutesOnStatus = useEffectEvent(() => { void load(true); });
   useEffect(() => {
-    if (routeReadNeeded && !loading && !busy && !refreshing && editStatusGeneration === null
+    if (routeReadNeeded && !loading && !busy && !refreshing && effectiveEditStatusGeneration === null
       && (row.routes !== undefined || !missingRoutesVerified)
       && missingRoutesRefreshGeneration.current !== statusGeneration) {
       missingRoutesRefreshGeneration.current = statusGeneration;
-      // eslint-disable-next-line react-doctor/no-set-state-after-await-in-effect -- load fences every state update by request sequence.
-      void loadRef.current?.(true);
+      refreshRoutesOnStatus();
     }
-  }, [routeReadNeeded, row.routes, loading, busy, refreshing, missingRoutesVerified, editStatusGeneration, statusGeneration]);
+  }, [routeReadNeeded, row.routes, loading, busy, refreshing, missingRoutesVerified, effectiveEditStatusGeneration, statusGeneration]);
   const acknowledgePartialSave = async () => {
     const sequence = ++requestSequence.current;
-    if (row.routes === undefined) setMissingRoutesVerified(false);
+    if (row.routes === undefined) setMissingRoutesVerifiedAt(null);
     setRefreshing(false);
     setLoading(true); setError(null); setErrorDetail(null);
     try {
@@ -331,7 +312,7 @@ function PathEditor({ apiBase, row, statusGeneration, getStatusGeneration, getSt
       clearPartialSave(row.id);
       setPartialSave(false);
       setView(next); setViewOverride(true);
-      if (row.routes === undefined) setMissingRoutesVerified(true);
+      if (row.routes === undefined) setMissingRoutesVerifiedAt(getStatusGeneration());
     } catch {
       if (sequence === requestSequence.current) setError("read");
     } finally {
