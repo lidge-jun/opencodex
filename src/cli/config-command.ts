@@ -1,3 +1,4 @@
+import { engineRefusal, localEngineSelection } from "../runtime/engine-selection";
 import { readFileSync, writeFileSync } from "node:fs";
 import { clearCodexAccountPin } from "../codex/account-priority";
 import { providerConfigSeed } from "../providers/derive";
@@ -323,6 +324,16 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
     const args = [...argv];
     const wantsJson = takeFlag(args, "--json");
     const source = takeFlag(args, "--source");
+    function refuseEngineChange(requested: unknown): boolean {
+      if (typeof requested !== "string") throw new CliUsageError("engine must be a string");
+      const refusal = engineRefusal(localEngineSelection(requested));
+      if (!refusal) return false;
+      printData(refusal, wantsJson, [refusal.error, ...refusal.engineSelection.blockers.map(
+        ({ kind, id, message }) => `${kind}/${id}: ${message}`,
+      )]);
+      outcome = 5;
+      return true;
+    }
     if (args.includes("--json") || args.includes("--source")) throw new CliUsageError("config flags may only be specified once", USAGE);
     const action = (args.shift() ?? "show").toLowerCase();
     if (source && action !== "show") throw new CliUsageError("--source is only supported for config show", USAGE);
@@ -368,7 +379,11 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
       const raw = action === "set" ? args.shift() : undefined;
       if (!path || (action === "set" && raw === undefined)) throw new CliUsageError(action === "unset" ? "config path is required" : "config path and value are required", USAGE);
       rejectArgs(args, USAGE);
-      if (pathSegments(path)[0] === "telemetry") {
+      const [block, ...rest] = pathSegments(path);
+      const blocksEngineEdit = () => block === "engine" && !rest.length
+        && refuseEngineChange(raw === undefined ? "ts" : parseValue(raw));
+      if (blocksEngineEdit()) return;
+      if (block === "telemetry") {
         throw new CliUsageError("telemetry cannot be modified via ocx config; use `ocx telemetry enable` or `ocx telemetry disable`", USAGE);
       }
       // A block this build cannot read is off for every agy-task command, so only its removal is left.
@@ -382,16 +397,17 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
       // state, so the operation is applied to what is actually there at commit time.
       let savedValue: unknown = null;
       const { salvaged } = readReadableConfigDiagnostics({ passive: true });
-      const [block, ...rest] = pathSegments(path);
       // An unreadable combo beside it makes the file invalid for a mutation, but not for this removal.
       const removesBlock = action === "unset" && rest.length === 0 && salvaged !== undefined && isUnreadableConfigBlock(loadConfig(), block!);
-      const outcome = await withConfigDirHardeningSettled(getConfigDir(), () => removesBlock ? withConfigMutationLockSync(() => {
+      const mutation = await withConfigDirHardeningSettled(getConfigDir(), () => removesBlock ? withConfigMutationLockSync(() => {
         const current = loadConfig();
         if (!isUnreadableConfigBlock(current, block!)) return { status: "unavailable" as const, reason: "conflict" as const };
         deleteConfigTopLevelKey(current, block as keyof OcxConfig);
         saveConfig(current);
         return { status: "committed" as const, value: undefined };
       }) : mutatePersistedConfig(fresh => {
+        // Taking the CLI writer lease can be the first observation of unsupported locks.
+        if (blocksEngineEdit()) return { changed: false, value: undefined };
         // Snapshot BEFORE mutating: comparing after the write compares a value with
         // itself and would report every no-op as a change, bumping the generation.
         const before = JSON.stringify(fresh);
@@ -427,13 +443,15 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
           }
         }
         Object.assign(fresh, config);
+        if (block === "engine" && action === "unset") deleteConfigTopLevelKey(fresh, "engine");
         // A malformed value reads as unset, so the reading alone does not show that it goes away.
         return { changed: JSON.stringify(fresh) !== before || (action === "unset" && storedInFile(path)), value: undefined };
       }));
-      if (outcome.status === "unavailable") {
-        throw new CliUsageError(outcome.reason === "conflict"
+      if (outcome) return;
+      if (mutation.status === "unavailable") {
+        throw new CliUsageError(mutation.reason === "conflict"
           ? "config changed while applying this update; retry"
-          : `config is ${outcome.reason}`);
+          : `config is ${mutation.reason}`);
       }
       if (action === "unset" && rest.length > 0 && storedInFile(path)) {
         throw new Error(`${path} is still in config.json, because this OpenCodex cannot read all of it. Remove it from the file.`);
@@ -441,7 +459,7 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
       printData({ ok: true, path, value: redact(savedValue, pathSegments(path).at(-1)) }, wantsJson,
         [
           `${action === "unset" ? "Unset" : "Set"} ${path}.`,
-          ...(outcome.status === "committed" ? startupOnlyConfigNotes(path) : []),
+          ...(mutation.status === "committed" ? startupOnlyConfigNotes(path) : []),
         ]);
       return;
     }
@@ -488,6 +506,8 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
         // Reject invalid authority before lock preparation creates coordination files.
         const current = readCliConfigForMutation();
         const rawInput = loadInput(path);
+        if (rawInput && typeof rawInput === "object" && Object.hasOwn(rawInput, "engine")
+          && refuseEngineChange((rawInput as Record<string, unknown>).engine)) return;
         if (rawInput && typeof rawInput === "object" && !Array.isArray(rawInput) && Object.hasOwn(rawInput, "telemetry")) {
           delete (rawInput as Record<string, unknown>).telemetry;
           console.warn("Note: ignored telemetry block during config import; use `ocx telemetry` to manage telemetry consent.");
@@ -502,6 +522,7 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
         // the active client connection, then save in the same synchronous transaction;
         // saveConfig reuses this transaction.
         withConfigMutationLockSync(() => {
+          if (imported.engine !== undefined && refuseEngineChange(imported.engine)) return;
           const client = readClientConnectionState();
           if (client.kind === "connected" && (imported.runtimeRole !== "client"
             || JSON.stringify(imported.client) !== JSON.stringify(client.value))) {
@@ -520,13 +541,14 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
             delete imported.agyDelegation;
           }
           requireDedicatedPlaintextTransition(inLockCurrent, imported);
-          saveConfig(imported);
+          saveConfig(imported, { replaceEngine: importedKeys.has("engine") });
           const kept = configBlocksWithUnknownFields(readRawConfigJson() ?? {}).filter(key => !importedKeys.has(key));
           if (kept.length > 0) {
             console.warn(`Note: kept ${kept.join(", ")} from the previous config, because this OpenCodex does not know every field in it. Remove a block with: ocx config unset <name>`);
           }
         });
       });
+      if (outcome) return;
       printData({ ok: true, source: path }, wantsJson, [`Imported config from ${path}. Restart or run ocx sync if needed.`]);
       return;
     }

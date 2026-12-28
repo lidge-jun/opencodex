@@ -1,0 +1,40 @@
+import { getConfigDir } from "../config/config-dir";
+import { homeLeaseSnapshot } from "./home-lease";
+import { HOME_LOCK_UNSUPPORTED, readHomeLeaseDescriptor } from "./home-lease-descriptor";
+
+export interface EngineBlocker {
+  kind: "version" | "home" | "provider";
+  id: string;
+  message: string;
+}
+
+export interface EngineSelection {
+  requested: string;
+  engine: "ts";
+  blockers: EngineBlocker[];
+}
+
+/** One decision for the entire proxy. No provider or client can opt into another engine. */
+export function resolveEngineSelection(requested = "ts", lockBlocked = false): EngineSelection {
+  const blockers: EngineBlocker[] = [];
+  if (requested !== "ts") {
+    blockers.push(requested === "rust"
+      ? { kind: "version", id: "rust-engine", message: "Rust is unavailable in this version. The proxy uses TypeScript." }
+      : { kind: "version", id: "unknown-engine", message: "This version does not recognize the requested engine. The proxy uses TypeScript." });
+  }
+  if (lockBlocked) {
+    blockers.push({ kind: "home", id: HOME_LOCK_UNSUPPORTED, message: "OpenCodex cannot lock this home. Engine changes are blocked." });
+  }
+  return { requested, engine: "ts", blockers };
+}
+
+/** A separate CLI cannot see the listener's in-process lease. The descriptor only adds a veto. */
+export function localEngineSelection(requested?: string): EngineSelection {
+  const restriction = homeLeaseSnapshot().engineSwitchBlocked ?? readHomeLeaseDescriptor(getConfigDir())?.engineSwitchBlocked;
+  return resolveEngineSelection(requested, restriction === HOME_LOCK_UNSUPPORTED);
+}
+
+export function engineRefusal(engineSelection: EngineSelection) {
+  if (!engineSelection.blockers.length) return null;
+  return { ok: false, code: "engine_blocked", error: "Engine change blocked. Configuration was not changed.", engineSelection };
+}

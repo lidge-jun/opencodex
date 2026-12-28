@@ -98,7 +98,7 @@ function failClosedClientPersistenceError(
  * build does not know.
  */
 export function persistConfigUnlocked(
-  config: OcxConfig, { deleted = pendingConfigDeletionKeys(config), held, removed, editsChecked }: ConfigWriterIntent = {},
+  config: OcxConfig, { deleted = pendingConfigDeletionKeys(config), held, removed, editsChecked, replaceEngine }: ConfigWriterIntent & { replaceEngine?: boolean } = {},
 ): boolean {
   const pinError = configReasoningPinsConfigError(config);
   if (pinError) throw new Error(pinError);
@@ -122,7 +122,14 @@ export function persistConfigUnlocked(
   const document = withUnreadableEgressRestored(restoreUnknownConfigFields(rawBeforeWrite, persisted, {
     deleted, held, removed, editsChecked, read: readQuietly,
   }), rawBeforeWrite);
-  const bytes = JSON.stringify(document, null, 2) + "\n";
+  // Whole snapshots can predate an engine set or reset. Only a scoped change or an
+  // explicit, admitted import owns this slot. Leave the live projection untouched.
+  const output = { ...document };
+  if (rawBeforeWrite && !replaceEngine) {
+    if (typeof rawBeforeWrite.engine === "string") output.engine = rawBeforeWrite.engine;
+    else delete output.engine;
+  }
+  const bytes = JSON.stringify(output, null, 2) + "\n";
   let unchanged = false;
   try {
     unchanged = readFileSync(configPath, "utf8") === bytes;

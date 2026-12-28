@@ -153,6 +153,8 @@ function salvageQuotaActivationHolds(value: unknown) {
 }
 
 export const configSchema = z.object({
+  // Do not normalize or inject the running engine into the saved preference.
+  engine: z.string().optional().catch(undefined),
   // Malformed hand edits disable only this opt-in. Candidate writes reject them.
   subscriptionReserve: subscriptionReserveSchema.optional().catch(undefined),
   chatgptDesktop: chatgptDesktopSchema.optional().catch(undefined),
