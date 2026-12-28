@@ -49,6 +49,8 @@ import { isVisionReasoningEffort, keepReasoningLevels, modelRecordValue } from "
 import { routedSlug, slugEquals } from "../../providers/slug-codec";
 import type { OcxConfig } from "../../types";
 import { enrichProviderFromRegistry } from "../../providers/derive";
+import { getProviderRegistryEntry } from "../../providers/registry";
+import { providerMatchesRegistryTransportWithStaticGuards } from "../../providers/static-model-discovery";
 import { ensureCodexEntitlementFreshness } from "../../codex/model-entitlements";
 import { fetchAllModels } from "./shared";
 import { CatalogGatherBusyError, gatherRoutedModels, type GatherRoutedModelsOptions } from "../../codex/catalog/routed-gather";
@@ -145,6 +147,8 @@ export type ManagementModelRow = Partial<CatalogModel> & {
    * declared-vs-advertised modalities misclassifies the row after reload.
    */
   visionSidecarConsumer?: boolean;
+  /** Output budget ocx requests from this provider when a client names none; not a model limit. */
+  defaultMaxOutputTokens?: number;
   /** Exact stored context override, distinct from the effective catalog window. */
   contextWindowDeclared?: number;
   /**
@@ -196,6 +200,15 @@ export function effectiveManagementDisplayName(
   const providerDisplayName = model.displayName?.trim();
   if (providerDisplayName) return { displayName: providerDisplayName, displayNameSource: "provider" };
   return { displayName: catalogModelSlug(model), displayNameSource: "fallback" };
+}
+
+/** The provider-wide request default: the saved one, else the registry's while the row still matches its entry. */
+function providerDefaultMaxOutputTokens(config: OcxConfig, providerName: string): number | undefined {
+  if (!hasOwnProvider(config.providers, providerName)) return undefined;
+  const provider = config.providers[providerName]!;
+  return provider.defaultMaxOutputTokens
+    ?? (providerMatchesRegistryTransportWithStaticGuards(providerName, provider)
+      ? getProviderRegistryEntry(providerName)?.defaultMaxOutputTokens : undefined);
 }
 
 /**
@@ -616,6 +629,7 @@ export async function listManagementModelRows(
     }
   };
   return rows.map(row => {
+    const defaultMaxOutputTokens = providerDefaultMaxOutputTokens(config, row.provider);
     const pending = initialModelSelectionPending(config.providers[row.provider]);
     const modelCosts = Object.hasOwn(config.providers, row.provider)
       ? config.providers[row.provider]?.modelCosts : undefined;
@@ -644,6 +658,7 @@ export async function listManagementModelRows(
       ...(!row.native && modelCosts !== undefined && Object.hasOwn(modelCosts, row.id)
         ? { manualPricing: true } : {}),
       ...(row.provider !== "combo" && price ? { price } : {}),
+      ...(defaultMaxOutputTokens !== undefined ? { defaultMaxOutputTokens } : {}),
       ...(pending ? { disabled: true, initialSelectionPending: true } : {}),
       fastRowAvailable: !row.disabled && !pending
         && !knownIds.has(fastRowId(row.namespaced)) && catalogFastRowEligible(config, row),
@@ -694,6 +709,7 @@ export function toExportModel(row: ManagementModelRow): ExportModel {
     ...(row.displayName && row.displayNameSource !== "fallback" ? { displayName: row.displayName } : {}),
     ...(contextWindow !== undefined ? { contextWindow } : {}),
     ...(maxTokens !== undefined ? { maxTokens } : {}),
+    ...(row.defaultMaxOutputTokens !== undefined ? { defaultMaxTokens: row.defaultMaxOutputTokens } : {}),
     ...(maxInputTokens !== undefined ? { maxInputTokens } : {}),
     ...(inputModalities ? { inputModalities } : {}),
     // An empty array is a declaration ("no rungs"), and `[]` is truthy: it survives here.

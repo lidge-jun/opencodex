@@ -117,6 +117,8 @@ export interface OpencodeProxyModelRow {
   contextWindow?: number;
   /** Authoritative output limit (CatalogModel.maxOutputTokens); optional. */
   maxOutputTokens?: number;
+  /** Output budget the hub requests when a client names none; not a model limit. */
+  defaultMaxOutputTokens?: number;
   /** Authoritative input ceiling (CatalogModel.maxInputTokens); optional. */
   maxInputTokens?: number;
   /**
@@ -409,6 +411,7 @@ export function opencodeCatalogFromProxyRows(
       id: row.id,
       contextWindow: effective?.contextWindow ?? row.contextWindow,
       ...(typeof maxTokens === "number" ? { maxTokens } : {}),
+      ...(typeof row.defaultMaxOutputTokens === "number" ? { defaultMaxTokens: row.defaultMaxOutputTokens } : {}),
       ...(typeof maxInputTokens === "number" ? { maxInputTokens } : {}),
       displayName: row.displayNameSource === "fallback" ? undefined : row.displayName,
       ...(Array.isArray(inputModalities) && inputModalities.length > 0

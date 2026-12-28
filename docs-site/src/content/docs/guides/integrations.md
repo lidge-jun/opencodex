@@ -247,7 +247,7 @@ Both fragments are built from the effective canonical model metadata — as are 
 the `ocx opencode` launcher. An explicit custom override always wins, and a ladder you cleared to
 empty stays empty; a reasoning ladder or default is never invented for a model that declares none.
 An authoritative context limit is carried with an output budget beside it: a known output value —
-explicit or from catalog metadata — wins, otherwise the schema-required 32000 fallback clamped to
+explicit or from catalog metadata — wins, otherwise the schema-required fallback (32000, or a higher provider `defaultMaxOutputTokens`) clamped to
 the context, and without an authoritative context the whole limit block is omitted. Capabilities,
 effort ladders, defaults, and an optional input limit appear only when known; the V2 block's
 native capabilities object requires a known tools value, so when tool support is unknown it is

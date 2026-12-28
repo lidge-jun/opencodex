@@ -21,13 +21,18 @@ export function authoritativeContextWindow(contextWindow: number | undefined): n
   return undefined;
 }
 
-/** Known model output limit, with a schema-required fallback, clamped to context. */
+/**
+ * Known model output limit, clamped to context. For an unknown limit the schema still needs a number:
+ * the provider's own request default, up to half the window so a prompt still fits. It only ever raises
+ * the stand-in: a smaller default is a cheap budget for omitted requests, not a model limit.
+ */
 export function outputBudgetFor(context: number, model: OpencodeCatalogModel): number {
   const provider = model.provider ?? "";
   const metadata = getModelMetadata(resolveMetadataProvider(provider) ?? provider, model.id ?? model.namespaced);
   const limit = authoritativeContextWindow(model.maxTokens)
     ?? authoritativeContextWindow(metadata?.maxTokens)
-    ?? SCHEMA_REQUIRED_OUTPUT_BUDGET;
+    ?? Math.max(SCHEMA_REQUIRED_OUTPUT_BUDGET,
+      Math.min(authoritativeContextWindow(model.defaultMaxTokens) ?? 0, Math.floor(context / 2)));
   return Math.min(limit, context);
 }
 

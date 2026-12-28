@@ -232,8 +232,8 @@ is available; otherwise the operator refreshes the integration or client catalog
 OpenCode, Kilo, Pi-family clients, OMP and Gajae export the explicit model `maxTokens` when valid (a catalog
 row's `maxOutputTokens`, carried by `toExportModel` in `src/server/management/model-rows.ts` and by
 `opencodeCatalogFromProxyRows` in `src/cli/opencode.ts`), otherwise the generated metadata limit for the provider and model ID (including provider aliases).
-Only unknown limits fall back to 32000. Every output limit is clamped to the authoritative
-context window; absent context still omits both limits. Fast rows preserve these limits.
+An unknown limit falls back to 32000, or to the row's provider-wide `defaultMaxOutputTokens` when that, up to half the context window, is higher; clients that may omit an unknown limit still do.
+Every output limit is clamped to the authoritative context window; absent context still omits both limits. Fast rows preserve these limits.
 
 `src/clients/config-export/model-metadata.ts` carries a valid explicit input budget without a guessed fallback,
 clamping it to context. `src/clients/config-export/reasoning-metadata.ts` preserves the distinction between

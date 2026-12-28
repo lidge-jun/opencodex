@@ -107,7 +107,7 @@ Loopback 綁定（`127.0.0.1`，預設值）不要求資料面金鑰。但 OpenC
 
 只有在目錄回報具權威性的 context window 時，才會寫入 `limit.context`；若沒有，會省略整個 `limit` 區塊，opencode 沿用自己的預設值。
 
-輸出上限使用目錄或產生的中繼資料中已知的模型上限，僅在未知時回退到 `32000`。輸出上限始終不超過 context window；已知低於 `32000` 的上限也會保留。
+輸出上限使用目錄或產生的中繼資料中已知的模型上限，未知時，若供應商的 `defaultMaxOutputTokens`（最多為 context window 的一半）大於 `32000` 則使用該值，否則使用 `32000`。輸出上限始終不超過 context window；已知低於 `32000` 的上限也會保留。
 
 `opencodex` provider 區塊每次啟動都會重新產生，因此在裡面做的 per-model 調整不會保留。請把自訂項目放在你自己的 provider 鍵底下。
 

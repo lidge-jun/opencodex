@@ -93,6 +93,7 @@ export function exportModelsFromProxyRows(
     // The catalog row's own output limit; dropping it here is what once made every CLI
     // export fall back to the generated-metadata guess the management path never used.
     if (entry.maxTokens !== undefined) model.maxTokens = entry.maxTokens;
+    if (entry.defaultMaxTokens !== undefined) model.defaultMaxTokens = entry.defaultMaxTokens;
     if (entry.maxInputTokens !== undefined) model.maxInputTokens = entry.maxInputTokens;
     if (entry.reasoningEfforts !== undefined) model.reasoningEfforts = [...entry.reasoningEfforts];
     if (entry.supportsThinkingToggle !== undefined) model.supportsThinkingToggle = entry.supportsThinkingToggle;
