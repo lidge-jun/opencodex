@@ -197,7 +197,7 @@ describe("desktop startup surface", () => {
     const stop = code(repoPath("desktop/src-tauri/src/runtime_stop.rs"));
     expect(stop).toContain("crate::process_spawn::with_spawn_by(deadline, stop).await");
     // The CLI's share is measured in the poll that spawns, after any wait for the spawn guard.
-    expect(stop).toMatch(/let stop = async \{\s*let value = deadline_env_value\([^;]*Instant::now\(\)[^;]*;\s*command\s*\.env\(DEADLINE_ENV,[^;]*\.output\(\)\s*\.await\s*\};/);
+    expect(stop).toMatch(/let stop = async \{\s*let value = deadline_env_value\([^;]*Instant::now\(\)[^;]*;\s*command\s*\.env\(\s*DEADLINE_ENV,\s*value\.unwrap_or_default\(\),?\s*\)\s*\.output\(\)\s*\.await\s*\};/);
     expect(stop).toContain("pub const DEADLINE: Duration");
   });
 

@@ -33,9 +33,10 @@ set `FD_CLOEXEC` afterwards; a process created in between, such as the long-live
 the pipe open and its reader would see no EOF. Linux opens pipes atomically and keeps creations shared.
 The creation guard (`with_spawn`) covers runtime start (`sidecar.rs`), resolve, claim and stop output
 futures and macOS launchctl/plutil probes (`login_registration.rs`). It never covers a wait for the child.
-Shell-plugin output futures take it while being polled, including the initial synchronous spawn, and
-release it before yielding. At a busy gate they stay pending instead of blocking the async worker.
-`with_spawn_by` applies the caller's deadline to that wait and creates nothing once it has passed.
+Shell-plugin output futures go through `with_spawn_by`, which takes it for the first poll only. That
+poll must start the child synchronously; later polls read the result and never wait at the gate. While
+the gate is busy the first poll stays pending instead of blocking the async worker, and the caller's
+deadline covers that wait: nothing is created once it has passed.
 Browser and Login Items launchers, updater install helpers and app restart use `with_launcher`. These
 library calls also wait, for their child or for the main thread, so they exclude executable writes only.
 Their children are outside the pipe exclusion: `/usr/bin/open` can briefly hold a probe's pipe, and an app

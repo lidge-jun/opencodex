@@ -123,15 +123,22 @@ impl Gate {
         wakers.into_iter().for_each(std::task::Waker::wake);
     }
 
-    /// Run every poll of `future` as one creation, unless `deadline` passes before the first.
+    /// Run the first poll of `future` as a creation, unless `deadline` passes before it. That poll
+    /// starts the child, so later ones only read its result and never wait at the gate.
     async fn create_by<F: std::future::Future>(
         &self,
         deadline: tokio::time::Instant,
         future: F,
     ) -> Result<F::Output, DeadlinePassed> {
         let mut future = std::pin::pin!(before(deadline, future));
+        let mut started = false;
         let guarded = std::future::poll_fn(|cx| {
-            let _guard = std::task::ready!(self.poll_acquire(Use::Create, cx));
+            let _guard = if started {
+                None
+            } else {
+                Some(std::task::ready!(self.poll_acquire(Use::Create, cx)))
+            };
+            started = true;
             std::future::Future::poll(future.as_mut(), cx)
         });
         within(deadline, guarded).await
@@ -197,10 +204,14 @@ async fn within<T>(
         .unwrap_or(Err(DeadlinePassed))
 }
 
-/// The pinned shell plugin's output future spawns synchronously when polled. Guard each poll
-/// so creation is covered even for a lazy future; release before Pending, never across await.
-/// A busy gate leaves the future pending, so `deadline` ends that wait too, and nothing is created
-/// once it has passed. The spawn call itself is synchronous and cannot be interrupted.
+/// Create a process from a future and await its result, both under `deadline`.
+///
+/// `future` must start its child synchronously in its first poll, before its first `.await` that can
+/// be pending. The pinned shell plugin's `output()` does. Only that poll holds the creation guard; a
+/// child started later would be unguarded. The guard is never held across an await, and a busy gate
+/// cannot delay the result of a child that is already running.
+/// Until the first poll a busy gate leaves the future pending, so `deadline` ends that wait too, and
+/// nothing is created once it has passed. The spawn call itself is synchronous and cannot be interrupted.
 pub(crate) async fn with_spawn_by<F: std::future::Future>(
     deadline: tokio::time::Instant,
     future: F,
@@ -448,6 +459,17 @@ mod tests {
         creation.join().unwrap();
     }
 
+    /// Run `test` on its own thread, so a regression that blocks at a gate fails instead of hanging.
+    fn bounded(test: impl FnOnce() + Send + 'static) {
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            test();
+            tx.send(()).unwrap();
+        });
+        let finished = rx.recv_timeout(Duration::from_secs(10));
+        assert_eq!(finished, Ok(()), "the test body blocked or panicked");
+    }
+
     fn after(delay: Duration) -> tokio::time::Instant {
         tokio::time::Instant::now() + delay
     }
@@ -459,27 +481,64 @@ mod tests {
             after(Duration::ZERO),
             std::future::ready(()),
         ));
-        tauri::async_runtime::block_on(async {
-            let gate = Gate::new(true);
-            let mut polled = false;
-            let future = gate.create_by(
-                after(Duration::from_secs(60)),
-                poll_fn(|_| {
-                    assert_eq!(gate.access().creators, 1, "a poll must hold the guard");
-                    if polled {
-                        Poll::Ready(42)
-                    } else {
-                        polled = true;
+        bounded(|| {
+            tauri::async_runtime::block_on(async {
+                let gate = Gate::new(true);
+                let mut polled = false;
+                let future = gate.create_by(
+                    after(Duration::from_secs(60)),
+                    poll_fn(|_| {
+                        // Only the poll that starts the child is a creation.
+                        assert_eq!(gate.access().creators, usize::from(!polled));
+                        if polled {
+                            Poll::Ready(42)
+                        } else {
+                            polled = true;
+                            Poll::Pending
+                        }
+                    }),
+                );
+                let mut future = std::pin::pin!(future);
+                let mut cx = Context::from_waker(Waker::noop());
+                assert_eq!(future.as_mut().poll(&mut cx), Poll::Pending);
+                // A paused output reader cannot stop a reconcile from writing its shim.
+                drop(gate.acquire(Use::Write));
+                assert_eq!(future.as_mut().poll(&mut cx), Poll::Ready(Ok(42)));
+            });
+        });
+    }
+
+    #[test]
+    fn a_busy_gate_does_not_hold_back_the_result_of_a_started_child() {
+        bounded(|| {
+            for (busy, usage) in [("writer", Use::Write), ("creation", Use::Create)] {
+                let gate = Arc::new(Gate::new(true));
+                let (tx, rx) = mpsc::channel();
+                let result = tauri::async_runtime::block_on(async {
+                    let mut started = false;
+                    let child = poll_fn(|_| {
+                        if started {
+                            return Poll::Ready("exited");
+                        }
+                        started = true;
                         Poll::Pending
-                    }
-                }),
-            );
-            let mut future = std::pin::pin!(future);
-            let mut cx = Context::from_waker(Waker::noop());
-            assert_eq!(future.as_mut().poll(&mut cx), Poll::Pending);
-            // A paused output reader cannot stop a reconcile from writing its shim.
-            drop(gate.acquire(Use::Write));
-            assert_eq!(future.as_mut().poll(&mut cx), Poll::Ready(Ok(42)));
+                    });
+                    let mut future =
+                        Box::pin(gate.create_by(after(Duration::from_secs(60)), child));
+                    let mut cx = Context::from_waker(Waker::noop());
+                    assert_eq!(future.as_mut().poll(&mut cx), Poll::Pending);
+                    // The child has started. Close the gate and queue another writer behind it.
+                    let held = gate.acquire(usage);
+                    let writer = acquire_on_thread(&gate, Use::Write, "writer", &tx);
+                    wait_until_queued(&gate, Use::Write);
+                    let result = future.as_mut().poll(&mut cx);
+                    drop(held);
+                    writer.join().unwrap();
+                    result
+                });
+                assert_eq!(result, Poll::Ready(Ok("exited")), "held by a {busy}");
+                assert_eq!(rx.try_recv(), Ok("writer"));
+            }
         });
     }
 
