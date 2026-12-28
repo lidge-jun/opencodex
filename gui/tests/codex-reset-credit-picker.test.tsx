@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { captureApiTarget, configureApiTargets, targetFetch } from "../src/api";
+import { captureApiTarget, configureApiTargets, resetApiAuthFetchForTests, targetFetch } from "../src/api";
 import { apiTargetIdentity, standaloneApiTargets, targetsFromMachineStatus } from "../src/api-targets";
 import CodexAccountPool from "../src/components/CodexAccountPool";
 import { CodexAccountResetModal } from "../src/components/codex-account-reset-modal";
@@ -146,6 +146,7 @@ afterEach(async () => {
     root = null;
   }
   await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  resetApiAuthFetchForTests();
   for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] });
   Object.defineProperty(globalThis, "fetch", { configurable: true, value: originalFetch });
   await win.happyDOM?.close?.();

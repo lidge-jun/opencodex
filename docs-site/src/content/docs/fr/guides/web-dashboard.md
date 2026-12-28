@@ -268,6 +268,14 @@ prochaine récupération de capacité. Consultez
 [Capacité du pool dans la vue d'ensemble des fournisseurs](/fr/guides/providers/#aperçu-de-la-capacité-du-pool-des-fournisseurs)
 pour les champs affichés, la signification d'une couverture incomplète et la limite de cette information au routage.
 
+## Comptes et limites · Multi-authentification
+
+- Dans **Afficher plus d’actions**, activez **Utiliser le quota inclus restant** pour continuer à utiliser le compte au-delà du seuil de bascule. Les crédits payants gardent leurs réglages. Sur l’emplacement de connexion intégré de Codex Desktop, ce choix contourne aussi le verrou de quota principal, même après un changement de compte.
+- Dans **Paramètres avancés**, **Préserver le quota du compte connecté** privilégie les autres comptes pour les nouvelles sessions. Les requêtes de secours ou ciblant un compte précis peuvent encore consommer ce quota. Les sessions existantes gardent leurs associations.
+- Confirmez séparément **Libérer les liaisons existantes** pour libérer les associations et tout épinglage correspondant avant la prochaine requête. L’aperçu peut changer. Le serveur utilise le compte de bureau, les comptes liés et l’épinglage en vigueur à l’envoi. Désactiver le réglage ne les restaure pas.
+- Les comptes Codex en pause du pool et les comptes Anthropic OAuth compatibles proposent **Reprendre si le compte est opérationnel**. En cas d’échec de la vérification d’utilisation, le tableau de bord explique pourquoi le compte reste en pause. Vous pouvez toujours choisir **Reprendre** manuellement.
+- Ouvrez **Historique des quotas** dans **Afficher plus d’actions** pour un compte enregistré ou **Fenêtres du pool** sous le pool. Les relevés en cache sont chargés à l’ouverture sans consommer de quota. La comparaison des fenêtres de cinq heures ne planifie aucune activation.
+
 ## Mettre le dépôt en vedette relève de votre choix, pas de celui d'un agent
 
 Le bouton étoile de la barre latérale — et la question unique posée par `ocx start` dans un terminal
