@@ -806,11 +806,13 @@ describe("bun test argv", () => {
     }
     expect(rows).toContain("clients/link-ocx-child-conformance.test.ts\t300");
     expect(rows).toContain("codex-integration/codex-shim.test.ts");
+    expect(rows).toContain("update/update-plain-downgrade.test.ts");
   });
 
   test("a control budget is bounded and changes only the main lane", () => {
     const baseline = resolveBunTestPlan([], undefined, {});
     expect(baseline[0]!.timeoutMs).toBe(900_000);
+    expect(baseline.find(lane => lane.label === "update-plain-downgrade.test.ts")?.timeoutMs).toBe(baseline[0]!.timeoutMs);
     const control = resolveBunTestPlan([], undefined, { OCX_TEST_MAIN_TIMEOUT_MS: "3600000" });
     expect(control[0]!.timeoutMs).toBe(3_600_000);
     expect(control.slice(1)).toEqual(baseline.slice(1));

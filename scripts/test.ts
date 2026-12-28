@@ -161,6 +161,7 @@ const DEFAULT_TEST_PARALLELISM = defaultTestParallelism();
 // Bun's own per-test default is 5 s. Every CI lane passes 60 s, so a local run under load
 // reports the same verdicts as CI instead of failing slow-but-correct tests early.
 const DEFAULT_TEST_TIMEOUT_MS = 60_000;
+const DEFAULT_MAIN_TIMEOUT_MS = 900_000;
 
 // Bun 1.4.0 builds `bun test` options from its test, runtime, transpiler, and base tables.
 // Only required values consume the next argument. Optional values such as `--parallel=2`
@@ -462,6 +463,9 @@ export const SERIAL_FULL_SUITE_FILES = [
   // Keep its real listener lifecycle in a fresh process on every platform.
   "codex-integration/active-registry-admission.test.ts",
   "update/update-stop-first.test.ts",
+  // The npm, pnpm and Bun downgrade matrix took 63 s alone on hosted Linux. With
+  // its neighbours it exceeded 120 s (run 52207131927). Keep the same deadline.
+  "update/update-plain-downgrade.test.ts",
   // Relays a 50 MiB WebSocket frame end to end against a 15s deadline, so its result is a
   // measurement of the whole process, not of the relay. On a healthy 3-CPU macOS runner the
   // echo leg alone spends 7.4s of that budget; whichever half of `--shard=N/2` it lands in
@@ -550,7 +554,7 @@ export function resolveBunTestPlan(
   env: Record<string, string | undefined> = process.env,
 ): BunTestLane[] {
   const rawTimeout = env.OCX_TEST_MAIN_TIMEOUT_MS;
-  const mainTimeout = rawTimeout === undefined ? 900_000 : Number(rawTimeout);
+  const mainTimeout = rawTimeout === undefined ? DEFAULT_MAIN_TIMEOUT_MS : Number(rawTimeout);
   if (rawTimeout !== undefined && (!/^\d+$/.test(rawTimeout)
     || !Number.isSafeInteger(mainTimeout) || mainTimeout < 60_000 || mainTimeout > 3_600_000)) {
     throw new Error("OCX_TEST_MAIN_TIMEOUT_MS must be an integer between 60000 and 3600000");
@@ -569,7 +573,9 @@ export function resolveBunTestPlan(
     ...SERIAL_FULL_SUITE_FILES.map(file => ({
       label: basename(file),
       args: resolveBunTestArgs(["--parallel=1", ...serialRequested, `./tests/${file}`]),
-      timeoutMs: serialLaneTimeoutMs(file) ?? 3 * 60 * 1000,
+      // The downgrade cases allow four minutes each. Keep their former local suite budget
+      // without extending the separate hosted batch deadline.
+      timeoutMs: file === "update/update-plain-downgrade.test.ts" ? DEFAULT_MAIN_TIMEOUT_MS : serialLaneTimeoutMs(file) ?? 3 * 60 * 1000,
     })),
   ];
 }
