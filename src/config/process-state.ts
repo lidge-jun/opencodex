@@ -127,6 +127,7 @@ export function writePid(pid: number): void {
 export type ClientStopOwner = { nonce: string; pid: number; startTime: string };
 
 export type RuntimePortState = {
+  engine?: string;
   pid: number;
   port: number;
   hostname?: string;
@@ -186,6 +187,7 @@ export function isValidRuntimePortState(value: unknown): value is RuntimePortSta
     && Number.isInteger(state.port)
     && Number(state.port) > 0
     && Number(state.port) <= 65535
+    && (state.engine === undefined || typeof state.engine === "string")
     && hostnameOk
     && attestationOk
     && (state.clientStopping === undefined || state.clientStopping === true)
@@ -201,7 +203,7 @@ export function writeRuntimePort(state: RuntimePortState): void {
   // Only the owner can say where it runs; a record written on another process's behalf keeps
   // whatever identity it already carried.
   const ownerScope = state.pid === process.pid ? runtimeOwnerScope() : state.ownerScope;
-  const record = { ...state, ...(ownerScope === undefined ? {} : { ownerScope }) };
+  const record = { ...state, ...(state.pid === process.pid ? { engine: "ts" } : {}), ...(ownerScope === undefined ? {} : { ownerScope }) };
   atomicWriteFile(getRuntimePortPath(), JSON.stringify(record, null, 2) + "\n");
   // The record proves this home's owner only to a reader that knows where it lives.
   // One pointer in the shared registry makes the record findable from every home;

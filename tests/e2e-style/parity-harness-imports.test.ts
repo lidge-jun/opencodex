@@ -39,7 +39,7 @@ function violationsFrom(root: string, entrypoints: readonly string[]): { violati
       for (const match of source.matchAll(/(["'`])([^"'`\n.][^"'`\n]*\.\.\/[^"'`\n]*)\1/g)) specs.add(match[2]!);
     }
     for (const spec of specs) {
-      if (spec === "zod" || spec === "bun:ffi" || spec.startsWith("node:")) continue;
+      if (spec === "zod" || spec === "bun:ffi" || spec === "bun:sqlite" || spec.startsWith("node:")) continue;
       const target = spec.startsWith(".") ? resolve(root, dirname(file), spec) : null;
       const found = target && [target, target + ".ts", join(target, "index.ts")].find((path) => /\.[a-z]+$/.test(path) && existsSync(path));
       const path = found ? relative(root, found).replaceAll("\\", "/") : null;
@@ -82,7 +82,7 @@ describe("parity harness imports", () => {
     const { violations, visited } = violationsFrom(repoRoot(), [...[SCHEMA, dirname(ENTRYPOINT)].flatMap(modulesIn), "native/ocx-e2e/verifier/comparator.ts"]);
     expect(violations).toEqual([]);
     expect(visited).toContain("native/ocx-e2e/verifier/types.ts");
-    for (const name of ["case", "common", "index", "ledger", "record", "strict-json", "vector"]) {
+    for (const name of ["case", "common", "home", "index", "ledger", "record", "strict-json", "vector"]) {
       expect(visited).toContain(SCHEMA + "/" + name + ".ts");
     }
   });

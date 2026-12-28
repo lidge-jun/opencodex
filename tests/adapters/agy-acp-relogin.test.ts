@@ -16,6 +16,7 @@ import {
 import { activeRelogin, cancelRelogin, clearDeadRelogin, RELOGIN_TICKET_ENV, reloginProfile, reserveRelogin } from "../../src/adapters/agy-acp/relogin";
 import { readTicket } from "../../src/adapters/agy-acp/relogin-ticket";
 import { clearAgyUsageCacheForTests } from "../../src/adapters/agy-acp/usage";
+import { signInAgy } from "../../src/cli/account-agy";
 import { ownerScope, selfHolderIdentity } from "../../src/lib/process-holder.mjs";
 import { runWithRequestPeer } from "../../src/lib/request-peer-scope";
 import { FakeChild, parsed, provider, script, type Frame } from "../fixtures/agy-acp/harness";
@@ -214,6 +215,72 @@ describe.skipIf(process.platform === "win32")("re-login of an existing agy label
     }, { config, root })).rejects.toThrow();
     chmodSync(join(root, "work"), 0o700);
     expect([readFileSync(tokenFile(join(root, "work")), "utf8"), authority("work")]).toEqual(["old", before]);
+  });
+
+  test("the default writer cannot touch storage when registration fails", async () => {
+    const binary = join(dir, "agy"), marker = join(dir, "executed");
+    writeFileSync(binary, '#!/bin/sh\n: > "$MARKER"\n', { mode: 0o700 });
+    const login = signInAgy({ binary, env: { MARKER: marker } }, undefined, new AbortController().signal, async () => {
+      await Bun.sleep(150);
+      throw new Error("registration failed");
+    });
+    await expect(login).rejects.toThrow("registration failed");
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  test("a wrapper killed before registration releases the ticket without launching the default CLI", async () => {
+    const binary = join(dir, "agy"), marker = join(dir, "executed"), waiting = join(dir, "waiting");
+    writeFileSync(binary, '#!/bin/sh\n: > "$MARKER"\n', { mode: 0o700 });
+    const wrapper = Bun.spawnSync([process.execPath, "-e", `
+      import { writeFileSync } from "node:fs";
+      import { signInAgy } from "./src/cli/account-agy";
+      import { reloginProfile } from "./src/adapters/agy-acp/relogin";
+      const { BINARY, MARKER, WAITING, CONFIG, ROOT } = process.env;
+      await reloginProfile("default", (dir, signal) =>
+        signInAgy({ binary: BINARY, env: { MARKER } }, dir, signal, async pid => {
+          writeFileSync(WAITING, String(pid));
+          process.kill(process.pid, "SIGKILL");
+        }), { config: CONFIG, root: ROOT });
+    `], {
+      cwd: repoPath(), timeout: 10_000, stdout: "ignore", stderr: "ignore",
+      env: { ...process.env, BINARY: binary, MARKER: marker, WAITING: waiting, CONFIG: config, ROOT: root },
+    });
+    expect(wrapper.signalCode).toBe("SIGKILL");
+    expect(readTicket("default", root)?.writer).toBe("starting");
+    const pid = Number(readFileSync(waiting, "utf8"));
+    expect(pid).toBeGreaterThan(1);
+    const deadline = Date.now() + 5_000;
+    for (;;) {
+      try { process.kill(pid, 0); }
+      catch (error) { expect((error as NodeJS.ErrnoException).code).toBe("ESRCH"); break; }
+      if (Date.now() >= deadline) throw new Error("Unregistered child did not exit");
+      await Bun.sleep(20);
+    }
+    expect(existsSync(marker)).toBe(false);
+    expect(authority("default")).toBeUndefined();
+    await reloginProfile("default", async () => {}, { config, root });
+    expect(authority("default")).toBeDefined();
+  }, 20_000);
+
+  test("a starting ticket protects a live wrapper and recovers after death or an unknown holder timeout", async () => {
+    const now = Date.now(), later = now + 61 * 60_000;
+    const save = (holder: object) => writeFileSync(ticketFile("default"), JSON.stringify({
+      id: DEAD, startedAt: now, holder, writer: "starting",
+    }), { mode: 0o600 });
+    save({ pid: process.pid, ...selfHolderIdentity() });
+    await cancelRelogin("default", config, root);
+    expect(activeRelogin("default", root, later)).toBe(DEAD);
+    expect(await reserveRelogin("default", config, root)).toBeUndefined();
+    save({ pid: process.pid, ownerScope: { host: "other" } });
+    expect(activeRelogin("default", root, now)).toBe(DEAD);
+    expect(activeRelogin("default", root, later)).toBeUndefined();
+    const gone = Number(Bun.spawnSync(["/bin/sh", "-c", "echo $$"]).stdout.toString());
+    save({ pid: gone, ownerScope: ownerScope() });
+    expect(activeRelogin("default", root)).toBeUndefined();
+    await cancelRelogin("default", config, root);
+    expect(readTicket("default", root)).toBeUndefined();
+    save({ pid: gone, ownerScope: ownerScope() });
+    expect(await reserveRelogin("default", config, root)).toBeString();
   });
 
   test("a cancelled default writer holds the label until its CLI exits", async () => {

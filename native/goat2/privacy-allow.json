@@ -1,6 +1,10 @@
 {
   "format": 1,
   "files": {
+    "native/goat2/crates/goat2-secret-redaction/src/identifiers_tests.rs": [
+      "19eb0052d75d450db9892410046d3ae93abbad719098ec48e479ec4d2067ec39",
+      "f3cd5f1f0eeaed3dd25fb9c94ccc49c2fb81cda790f2af59ad649a9ce243e103"
+    ],
     "native/goat2/crates/goat2-secret-redaction/src/argv.rs": [
       "c1991e4fd6b72d76be99daa4973de20c2bccdba0f6f0d7ef917e9a675cf068a6"
     ],
@@ -10,6 +14,9 @@
     "native/goat2/crates/goat2-secret-redaction/src/tests.rs": [
       "29ee1b2810afa0856d321a18dfaa0e1730461fa05f9b356fd7772df020d11fae",
       "6c3afd0d839be88c177b8a14f6144bf6022e01c77331f65d4744545fbbd13190"
+    ],
+    "native/goat2/crates/goat2-secret-redaction/tests/fixtures/identifiers.json": [
+      "f3cd5f1f0eeaed3dd25fb9c94ccc49c2fb81cda790f2af59ad649a9ce243e103"
     ],
     "native/goat2/packages/secret-redaction/fixtures.json": [
       "3de132cd98be7bf26b6f08e81c31c799a891bc32046b61f0b6fe3671ca2e44b5",

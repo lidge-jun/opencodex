@@ -1,3 +1,4 @@
+import { discoverRuntimeCapabilities, RuntimeDiscoveryUnavailable } from "../server/runtime-discovery";
 import { execFileSync, spawn } from "node:child_process";
 import { isIP } from "node:net";
 import { existsSync } from "node:fs";
@@ -275,7 +276,7 @@ export async function observeUpdateRestartReplacement(candidate: UpdateRestartCa
     { findLive: findLiveProxy, readRuntime: readRuntimePort, attest: observeAttestedUpdateReplacement }): Promise<LiveProxy | null> {
   const live = await deps.findLive({ deadlineAt: deadline, attempts: 1 });
   if (!live) return null;
-  if (live.pid !== childPid) throw new Error("update_restart_replacement_changed");
+  if (live.pid !== childPid || live.port !== candidate.target.port) throw new Error("update_restart_replacement_changed");
   const runtime = deps.readRuntime(childPid);
   if (!runtime?.attestationSecret || runtime.pid !== childPid || runtime.port !== candidate.target.port
     || !runtime.hostname || normalizeBindHostname(runtime.hostname) !== normalizeBindHostname(candidate.runtime.hostname) || runtime.siblingOfPort !== undefined) {
@@ -283,7 +284,20 @@ export async function observeUpdateRestartReplacement(candidate: UpdateRestartCa
   }
   const attested = await deps.attest({ target: { ...live, pid: childPid },
     secret: runtime.attestationSecret, version: candidate.cliVersion, deadlineAt: deadline });
-  if (JSON.stringify(deps.readRuntime(childPid)) !== JSON.stringify(runtime)) throw new Error("update_restart_replacement_changed");
+  const checkedRuntime = () => {
+    if (JSON.stringify(deps.readRuntime(childPid)) !== JSON.stringify(runtime)) throw new Error("update_restart_replacement_changed");
+    return runtime;
+  };
+  if (live.engine !== undefined || runtime.engine !== undefined) {
+    try {
+      await discoverRuntimeCapabilities(live, { timeoutMs: Math.min(4000, deadline - Date.now()), readRuntime: checkedRuntime });
+    } catch (error) {
+      if (!(error instanceof RuntimeDiscoveryUnavailable)) throw error;
+      checkedRuntime(); // A dropped read is retryable only while the same attested child owns the record.
+      return null;
+    }
+  }
+  checkedRuntime();
   return attested;
 }
 

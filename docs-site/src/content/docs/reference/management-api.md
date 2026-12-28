@@ -992,6 +992,19 @@ When an asynchronous native-profile update waits for another local process to re
 credential-publication lock, `/healthz` can still answer. The update keeps its existing 10-second
 lock-acquisition deadline and starts writing only after it owns the lock.
 
+### Proxy engine and capabilities
+
+Run `ocx resolve --json` to see the running proxy's `liveness.engine` when available.
+The public `GET /healthz` response also includes `stateSchema`, a per-start `bootId` and
+`buildSha` (null for an unpackaged build). Engine names are for display.
+
+Use authenticated `GET /api/system/capabilities` for feature checks. Schema 1 includes
+`component`, `version`, `engine`, `buildSha`, `protocol`, readable format ranges in
+`stateRead`, feature lists in `required` and `optional`, and native interface versions in `abi`.
+Ignore unfamiliar optional features. If a required feature is unknown, update the client
+before starting a turn. Older servers without this endpoint support only baseline behavior.
+Discard cached results whenever the process, boot ID or build changes.
+
 ### Home identity and the served-by header
 
 `GET /healthz` includes `instanceId`, this install's opaque Home id: `home_` followed by 32 hex

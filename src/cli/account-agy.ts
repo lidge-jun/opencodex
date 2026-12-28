@@ -43,12 +43,18 @@ function interactiveCli(name: string): { binary: string; env: Record<string, str
 }
 
 /** The CLI's own sign-in in this terminal. It stops with the terminal or when `signal` aborts. */
-async function signIn(
+export async function signInAgy(
   { binary, env }: ReturnType<typeof interactiveCli>, dir: string | undefined, signal: AbortSignal,
   recordWriter?: (pid: number) => Promise<void>,
 ): Promise<void> {
   const profile = dir === undefined ? defaultProfileLaunch() : profileLaunch(dir);
-  const child = spawn(binary, ["acp", "--login", ...profile.args], { cwd: dir ?? homedir(), env: { ...env, ...profile.env }, stdio: "inherit" });
+  const options = { cwd: dir ?? homedir(), env: { ...env, ...profile.env } };
+  // Keep the terminal on fd 0. Only a registered default writer may exec agy.
+  // If the wrapper dies first, EOF on fd 3 exits the shell without running it.
+  const child = recordWriter
+    ? spawn("/bin/sh", ["-c", 'IFS= read -r ack <&3 && [ "$ack" = start ] && exec "$@" 3<&-', "agy-login", binary, "acp", "--login", ...profile.args],
+      { ...options, stdio: ["inherit", "inherit", "inherit", "pipe"] })
+    : spawn(binary, ["acp", "--login", ...profile.args], { ...options, stdio: "inherit" });
   let force: ReturnType<typeof setTimeout> | undefined;
   const stop = () => {
     child.kill("SIGTERM");
@@ -64,8 +70,15 @@ async function signIn(
       child.once("error", () => { failed = true; }).once("close", resolve);
     });
     if (recordWriter && child.pid) {
-      try { await recordWriter(child.pid); }
-      catch (error) {
+      const gate = child.stdio[3];
+      try {
+        if (!gate || !("end" in gate)) throw new Error("Could not start sign-in.");
+        gate.once("error", () => { failed = true; });
+        await recordWriter(child.pid);
+        signal.throwIfAborted();
+        gate.end("start\n");
+      } catch (error) {
+        gate?.destroy();
         stop();
         await closed;
         throw error;
@@ -126,7 +139,7 @@ export async function cmdAgyAccount(args: string[], deps: AccountDeps = {}): Pro
     const finish = () => {};
     for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, finish);
     // The CLI is checked once the label is held, so a failed check also ends the wait in the dashboard.
-    try { await reloginProfile(name, (dir, signal, recordWriter) => signIn(interactiveCli(name), dir, signal, recordWriter), { config: getConfigDir(), root, reserved }); }
+    try { await reloginProfile(name, (dir, signal, recordWriter) => signInAgy(interactiveCli(name), dir, signal, recordWriter), { config: getConfigDir(), root, reserved }); }
     catch (error) {
       if (error instanceof ReloginOpenError) return reportAccountSelectorError("busy", error.message, false);
       throw error;

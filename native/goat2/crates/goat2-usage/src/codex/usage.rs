@@ -1,4 +1,3 @@
-// Copy of goat-si/goat@9f94716d7c13f57d13e60858cac709c9449e944a crates/goat2-engine-codex/src/usage.rs (MIT).
 //! Codex account rate limits as the host's usage snapshot (PRD part3/agents, composer usage ring).
 //!
 //! v1 apps/server/src/provider/codexUsageLimits.ts @916b5ccc1b2: Codex's account/rateLimits/updated
@@ -15,9 +14,9 @@
 //! restart, and an unchanged observation goes out again at most every [REVERIFY_MS], so the
 //! snapshot's checkedAt says when the windows were last verified.
 
-use goat2_contracts::{
-    ProviderCreditsSnapshot, ProviderInstanceId, ProviderResetCredits, ProviderUsageSnapshot,
-    ProviderUsageStatus, ProviderUsageWindow, ThreadTokenUsageSnapshot, UsageWindowKind,
+use crate::usage::{
+    ProviderCreditsSnapshot, ProviderResetCredits, ProviderUsageSnapshot, ProviderUsageStatus,
+    ProviderUsageWindow, ThreadTokenUsageSnapshot, UsageWindowKind,
 };
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
@@ -204,7 +203,7 @@ fn clamp_percent(value: f64) -> f64 {
 
 fn iso_from_epoch_seconds(value: Option<i64>) -> Option<String> {
     let seconds = value.filter(|s| *s > 0)?;
-    Some(crate::items::rfc3339_ms(seconds.checked_mul(1000)?))
+    Some(crate::time::rfc3339_ms(seconds.checked_mul(1000)?))
 }
 
 fn kind_for(mins: i64) -> UsageWindowKind {
@@ -388,11 +387,11 @@ pub fn read_has_main_limit(read: &RateLimitsRead) -> bool {
 }
 
 /// Build a [ProviderUsageSnapshot] directly from a one-shot `account/rateLimits/read` answer.
-pub fn snapshot_from_read(
-    instance: &ProviderInstanceId,
+pub fn snapshot_from_read<I: Clone>(
+    instance: &I,
     read: RateLimitsRead,
     now_ms: i64,
-) -> ProviderUsageSnapshot {
+) -> ProviderUsageSnapshot<I> {
     let snapshot = read
         .rate_limits_by_limit_id
         .and_then(|mut by_id| by_id.remove("codex"))
@@ -403,7 +402,7 @@ pub fn snapshot_from_read(
     ProviderUsageSnapshot {
         provider_instance_id: instance.clone(),
         account_id: read.account_id,
-        checked_at: crate::items::rfc3339_ms(now_ms),
+        checked_at: crate::time::rfc3339_ms(now_ms),
         windows,
         status: None,
         status_detail: None,
@@ -417,11 +416,11 @@ pub fn snapshot_from_read(
 }
 
 /// Build an unavailable [ProviderUsageSnapshot] when a probe's rate-limits read fails or times out.
-pub(crate) fn unavailable_snapshot(
-    instance: &ProviderInstanceId,
+pub fn unavailable_snapshot<I: Clone>(
+    instance: &I,
     checked_at: String,
     status_detail: Option<String>,
-) -> ProviderUsageSnapshot {
+) -> ProviderUsageSnapshot<I> {
     ProviderUsageSnapshot {
         provider_instance_id: instance.clone(),
         account_id: None,
@@ -516,11 +515,11 @@ impl AccountUsage {
     /// The snapshot to hand the host after an observation at `now_ms`: at once when its windows
     /// changed since the last one handed over, and the same windows again once [REVERIFY_MS] has
     /// passed (a new checkedAt: verified again).
-    pub fn changed(
+    pub fn changed<I: Clone>(
         &mut self,
-        instance: &ProviderInstanceId,
+        instance: &I,
         now_ms: i64,
-    ) -> Option<ProviderUsageSnapshot> {
+    ) -> Option<ProviderUsageSnapshot<I>> {
         let mut windows = self.merged.as_ref().map(windows).unwrap_or_default();
         apply_ordinary_usage(&mut windows, self.ordinary_usage_allowed);
         let next = Handed {
@@ -541,7 +540,7 @@ impl AccountUsage {
         }
         self.sent = Some(next.clone());
         self.sent_at_ms = Some(now_ms);
-        let checked_at = crate::items::rfc3339_ms(now_ms);
+        let checked_at = crate::time::rfc3339_ms(now_ms);
         Some(ProviderUsageSnapshot {
             provider_instance_id: instance.clone(),
             account_id: self.account_id.clone(),
@@ -566,7 +565,7 @@ impl AccountUsage {
             .filter(|w| w.exhausted.unwrap_or(w.used_percent >= 100.0))
         {
             let at = w.resets_at?;
-            let ms = goat2_engine_api::parse_rfc3339_ms(&at)?;
+            let ms = crate::time::parse_rfc3339_ms(&at)?;
             if latest.as_ref().is_none_or(|(best, _)| ms > *best) {
                 latest = Some((ms, at));
             }
@@ -613,7 +612,7 @@ mod reset_tests {
         );
         assert_eq!(
             both.usage_limit_reset_at(now),
-            Some(crate::items::rfc3339_ms(1_900_090_000_000))
+            Some(crate::time::rfc3339_ms(1_900_090_000_000))
         );
         let one_spent = usage(
             window(100.0, Some(1_900_003_600)),
@@ -621,7 +620,7 @@ mod reset_tests {
         );
         assert_eq!(
             one_spent.usage_limit_reset_at(now),
-            Some(crate::items::rfc3339_ms(1_900_003_600_000))
+            Some(crate::time::rfc3339_ms(1_900_003_600_000))
         );
         let unknown = usage(window(100.0, Some(1_900_003_600)), window(100.0, None));
         assert_eq!(unknown.usage_limit_reset_at(now), None);

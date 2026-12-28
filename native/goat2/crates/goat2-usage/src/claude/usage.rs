@@ -1,4 +1,3 @@
-// Copy of goat-si/goat@9f94716d7c13f57d13e60858cac709c9449e944a crates/goat2-engine-claude/src/usage.rs (MIT).
 //! Context usage for the live meter (v1 `ClaudeContextUsage.ts`, `ClaudeCompactSettings.ts`,
 //! `ClaudeReportedContext.ts` and `emitContextUsage` in `ClaudeAdapterV2.ts:2779-2830` at
 //! `916b5ccc1b2`).
@@ -10,9 +9,9 @@
 
 use std::path::{Path, PathBuf};
 
-use goat2_contracts::{
-    ProviderInstanceId, ProviderUsageSnapshot, ProviderUsageStatus, ProviderUsageWindow,
-    ThreadTokenUsageSnapshot, TokenUsageCost, UsageWindowKind,
+use crate::usage::{
+    ProviderUsageSnapshot, ProviderUsageStatus, ProviderUsageWindow, ThreadTokenUsageSnapshot,
+    TokenUsageCost, UsageWindowKind,
 };
 use serde_json::{Map, Value};
 
@@ -34,11 +33,11 @@ pub struct ClaudeScopedLimitNames {
 /// Result of parsing Claude's `get_usage` control response (v1 `claudeUsageResponseToLimits`,
 /// `claudeUsageLimits.ts:169-215`).
 #[derive(Debug, Clone, PartialEq)]
-pub enum ClaudeUsageProbeOutcome {
+pub enum ClaudeUsageProbeOutcome<I = String> {
     /// Rate limits are supported for this account (snapshot may have `status: Unavailable` if
     /// `rate_limits_available` was true without a `rate_limits` payload).
     Snapshot {
-        snapshot: ProviderUsageSnapshot,
+        snapshot: ProviderUsageSnapshot<I>,
         names: ClaudeScopedLimitNames,
     },
     /// Account does not expose subscription rate limits (`rate_limits_available: false`).
@@ -163,11 +162,11 @@ fn read_spend_percent(rate_limits: &Map<String, Value>) -> Option<f64> {
 }
 
 /// Unavailable usage snapshot when a probe fails transiently on an authenticated account.
-pub fn unavailable_usage_snapshot(
-    provider_instance_id: ProviderInstanceId,
+pub fn unavailable_usage_snapshot<I>(
+    provider_instance_id: I,
     checked_at: String,
     status_detail: Option<String>,
-) -> ProviderUsageSnapshot {
+) -> ProviderUsageSnapshot<I> {
     ProviderUsageSnapshot {
         provider_instance_id,
         account_id: None,
@@ -182,11 +181,11 @@ pub fn unavailable_usage_snapshot(
 
 /// Parse `get_usage` control response (percentages are already `0..=100`;
 /// v1 `claudeUsageResponseToLimits`, `claudeUsageLimits.ts:169-215`).
-pub fn claude_usage_response_to_outcome(
-    provider_instance_id: ProviderInstanceId,
+pub fn claude_usage_response_to_outcome<I>(
+    provider_instance_id: I,
     response: &Value,
     checked_at: String,
-) -> ClaudeUsageProbeOutcome {
+) -> ClaudeUsageProbeOutcome<I> {
     let available = response
         .get("rate_limits_available")
         .and_then(Value::as_bool)
@@ -220,7 +219,7 @@ pub fn claude_usage_response_to_outcome(
         let resets_at = entry
             .get("resets_at")
             .and_then(Value::as_str)
-            .and_then(crate::util::normalize_rfc3339);
+            .and_then(crate::time::normalize_rfc3339);
         if let Some(window) = make_standard_window(id, utilization, resets_at) {
             windows.push(window);
         }
@@ -245,7 +244,7 @@ pub fn claude_usage_response_to_outcome(
             let resets_at = obj
                 .get("resets_at")
                 .and_then(Value::as_str)
-                .and_then(crate::util::normalize_rfc3339);
+                .and_then(crate::time::normalize_rfc3339);
             windows.push(scoped_window(display_name, utilization, resets_at));
             if overage_included.is_none() {
                 overage_included = Some(display_name.to_owned());
@@ -332,15 +331,15 @@ pub fn claude_rate_limit_event_to_window(
 }
 
 /// The reset time a limit object states, as epoch seconds or RFC 3339.
-pub(crate) fn stated_reset(limit: &Value) -> Option<String> {
+pub fn stated_reset(limit: &Value) -> Option<String> {
     let value = limit.get("resetsAt").or_else(|| limit.get("resets_at"))?;
     match value {
         Value::Number(num) => {
             let secs = num.as_f64()?;
             (secs.is_finite() && secs > 0.0)
-                .then(|| crate::util::rfc3339_ms((secs * 1000.0).round() as i64))
+                .then(|| crate::time::rfc3339_ms((secs * 1000.0).round() as i64))
         }
-        Value::String(text) => crate::util::normalize_rfc3339(text),
+        Value::String(text) => crate::time::normalize_rfc3339(text),
         _ => None,
     }
 }
@@ -668,16 +667,17 @@ pub fn record_reported_windows(
 /// resolveClaudeCatalogContextWindowTokens). A model with a selectable window takes its `1m`
 /// size only when the id carries the `[1m]` suffix; otherwise the window is left to what Claude
 /// reports, since GOAT 2 passes the model id through without the catalog's suffixes.
-pub fn catalog_context_window(api_model_id: &str) -> Option<u64> {
-    let manifest: Value = serde_json::from_str(crate::probe::MANIFEST).ok()?;
+/// `manifest` is the catalog's JSON text.
+pub fn catalog_context_window(manifest: &str, api_model_id: &str) -> Option<u64> {
+    let manifest: Value = serde_json::from_str(manifest).ok()?;
     let trimmed = api_model_id.trim();
     let lower = trimmed.to_ascii_lowercase();
     let (base, one_million) = match lower.strip_suffix("[1m]") {
         Some(base) => (base.to_string(), true),
         None => (lower.clone(), false),
     };
-    let stripped = crate::models::strip_claude_backend_decoration(&base);
-    let stripped_no_date = crate::models::strip_date_suffix(&stripped);
+    let stripped = crate::claude::models::strip_claude_backend_decoration(&base);
+    let stripped_no_date = crate::claude::models::strip_date_suffix(&stripped);
     let model = manifest.get("models")?.as_array()?.iter().find(|model| {
         let matches = |candidate: &str| {
             model
@@ -761,12 +761,14 @@ pub fn settings_files(cwd: &str, config_dir: &Path) -> Vec<PathBuf> {
 /// (`autoCompactEnabled: false`, `DISABLE_COMPACT`, `DISABLE_AUTO_COMPACT`) gives None;
 /// otherwise `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, then the settings window (including the
 /// `autoCompactWindow` provider setting folded into `launch_settings` and env by `launch.rs`).
-/// Settings env beats the process env; launch settings beat the files.
+/// Settings env beats the process env; launch settings beat the files. `read` returns a settings
+/// file's text, or None when it cannot be read; it is not called for files that cannot matter.
 pub fn resolve_auto_compact_window(
     model: &str,
     launch_settings: &Map<String, Value>,
     files: &[PathBuf],
     env: &dyn Fn(&str) -> Option<String>,
+    read: &dyn Fn(&Path) -> Option<String>,
 ) -> Option<u64> {
     let model = {
         let lower = model.to_ascii_lowercase();
@@ -789,9 +791,7 @@ pub fn resolve_auto_compact_window(
         if enabled.is_some() && window.is_some() && found.iter().all(Option::is_some) {
             break;
         }
-        let Some(settings) = std::fs::read_to_string(file)
-            .ok()
-            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        let Some(settings) = read(file).and_then(|text| serde_json::from_str::<Value>(&text).ok())
         else {
             continue;
         };
@@ -820,7 +820,7 @@ pub fn resolve_auto_compact_window(
         return None;
     }
     if let Some(numeric) =
-        lookup(2).and_then(|v| crate::launch::parse::valid_auto_compact_window(&v))
+        lookup(2).and_then(|v| crate::claude::launch::valid_auto_compact_window(&v))
     {
         return Some(numeric);
     }

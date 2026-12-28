@@ -1,3 +1,5 @@
+import { SYSTEM_RESTART } from "../protocols/runtime-capabilities";
+import { discoverRuntimeCapabilities } from "../server/runtime-discovery";
 import { readRuntimePort } from "../config/process-state";
 import { readBoundedResponseBytes } from "../lib/bounded-body";
 import {
@@ -20,6 +22,7 @@ import {
 import {
   findLiveProxy,
   isHealthzVersion,
+  runtimeMarkers,
   isOpencodexHealthz,
   isPackageTreeFencedHealthz,
   probeHostname,
@@ -137,6 +140,20 @@ export async function requestBoundSystemRestart(
     // bind the operation to the attested PID. Refuse before POST rather than weakening
     // the exact-process contract or replaying a stop/start transaction.
     return rejected("restart_capability_unsupported");
+  }
+
+  // A fenced process still serves management reads from its running build. Negotiate that
+  // build before using installedVersion to decide what an in-place respawn would launch.
+  if ((body.engine !== undefined || runtime.engine !== undefined) && !(body.role === "client" && runtime.servingGeneration)) {
+    if (body.role === "client" || target.role === "client") return rejected("restart_negotiation_failed");
+    try {
+      const caps = await discoverRuntimeCapabilities({
+        ...target, ...runtimeMarkers(body), version: isHealthzVersion(body.version) ? body.version : undefined,
+      }, { readRuntime, fetchImpl: deps.fetchImpl, timeoutMs: remaining(deadlineAt, now, SYSTEM_RESTART_ATTESTATION_TIMEOUT_MS) });
+      if (!caps || (!caps.optional.includes(SYSTEM_RESTART) && !caps.required.includes(SYSTEM_RESTART))) {
+        return rejected("restart_feature_unavailable");
+      }
+    } catch { return rejected("restart_negotiation_failed"); }
   }
 
   // An in-place restart respawns the live process from its own installation

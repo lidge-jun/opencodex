@@ -480,18 +480,53 @@ function waitingForTools(parsed: OcxParsedRequest, model: string): KeptSession |
   }
 }
 
-/** The account whose kept session continues this conversation. The entry stays in place. */
-function conversationAccount(parsed: OcxParsedRequest, model: string): string | undefined {
+// An opaque default login can prefer the same account for a fresh request. Keep
+// only bounded, expiring digests per admitted lifetime, never a resumable session.
+let defaultRoutes = new WeakMap<AbortSignal, Map<string, number>>();
+
+function routeDigest(owner: ResumeOwner, model: string, system: string, authority: string, selection: string, key: string, prefix?: string): string {
+  return sha256(JSON.stringify([owner.key, model, system, authority, selection, key, prefix]));
+}
+
+function rememberDefaultRoute(
+  parsed: OcxParsedRequest, model: string, system: string, selected: AccountAttempt["toolOwner"], text: string, call?: string,
+): void {
+  const owner = parsed._acpResumeOwner;
+  if (!owner || owner.signal.aborted) return;
+  const history = parsed.context.messages;
+  const key = call ?? endTurnSessionKey(model, [...canonicalMessages(history), { role: "assistant", text }]);
+  if (!key) return;
+  const digest = routeDigest(owner, model, system, selected.authority, selected.selection, key, call ? prefixHashOf(history) : undefined);
+  const entries = defaultRoutes.get(owner.signal) ?? new Map<string, number>();
+  entries.delete(digest);
+  if (entries.size >= MAX_KEPT_SESSIONS) entries.delete(entries.keys().next().value!);
+  entries.set(digest, Date.now() + RESUME_TTL_MS);
+  defaultRoutes.set(owner.signal, entries);
+}
+
+/** A routing preference goes through the selector's normal eligibility and cooldown checks. */
+function conversationAccount(parsed: OcxParsedRequest, model: string, pool: AgyPoolContext, selection: string): string | undefined {
   const owner = parsed._acpResumeOwner;
   const messages = parsed.context.messages;
   const at = messages.findLastIndex(message => message.role === "assistant");
   const last = messages[at];
-  if (!owner || !last || last.role !== "assistant") return undefined;
+  if (!owner || owner.signal.aborted || !last || last.role !== "assistant") return undefined;
   const calls = typeof last.content === "string" ? [] : last.content.flatMap(part => part.type === "toolCall" ? [part.id] : []);
   const keys = calls.length ? calls : [endTurnSessionKey(model, canonicalMessages(messages.slice(0, at + 1)))];
   for (const key of keys) {
     const kept = key === undefined ? undefined : keptSessions.get(JSON.stringify([owner.key, key]));
     if (kept?.model === model) return kept.account;
+  }
+  const routes = defaultRoutes.get(owner.signal);
+  if (!routes) return;
+  const authority = agyPoolAuthority(pool, "default");
+  if (!authority) return;
+  const system = systemKeyOf(parsed);
+  const prefix = calls.length ? prefixHashOf(messages.slice(0, at)) : undefined;
+  for (const key of keys) {
+    if (!key) continue;
+    const until = routes.get(routeDigest(owner, model, system, authority, selection, key, prefix));
+    if (until && until > Date.now()) return "default";
   }
   return undefined;
 }
@@ -562,6 +597,7 @@ export function keepSessionForTests(
 export function clearKeptSessionsForTests(): void {
   for (const kept of keptSessions.values()) retireKept(kept);
   keptSessions.clear();
+  defaultRoutes = new WeakMap();
   clearRetiredSessionsForTests();
   clearIdleReclaimedSessionsForTests();
 }
@@ -664,7 +700,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
             ? { account: held.account, login: held.toolWait.login, selection: held.toolWait.selection } : undefined;
           const selection = selectionRevision(pool.configDir);
           const choice = chooseAgyAccount(pool, {
-            model: requested, tried, held: waiting, conversation: () => conversationAccount(parsed, requested),
+            model: requested, tried, held: waiting, conversation: () => conversationAccount(parsed, requested, pool, selection),
           });
           if (choice.ok) {
             const authority = agyPoolAuthority(pool, choice.id);
@@ -1021,6 +1057,14 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
           else void workspace.remove().catch(() => { /* best-effort workspace removal */ });
         }
         if (!aborted && !incoming.abortSignal?.aborted && terminal) {
+          if (terminal.type === "done" && turn.account === "default" && !turn.toolOwner.login) {
+            const firstCall = pendingTool?.events[0];
+            if (terminal.stopReason === "tool_use" && firstCall?.type === "tool_call_start") {
+              rememberDefaultRoute(parsed, requested, systemKey, turn.toolOwner, "", firstCall.id);
+            } else if (!terminal.stopReason && promptReplied) {
+              rememberDefaultRoute(parsed, requested, systemKey, turn.toolOwner, emittedText);
+            }
+          }
           if (terminal.type === "done" && terminal.stopReason === "tool_use") {
             for (const event of pendingTool?.events ?? []) emit(event);
             for (const sib of batchTools) for (const event of sib.events) emit(event);

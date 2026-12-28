@@ -1318,6 +1318,8 @@ Each tool call accepts arguments up to 2 MiB of serialized UTF-8, 64 levels deep
   refresh preserves the account's quota history.
 - **Default login storage:** The CLI normally chooses its own storage and may use the system keychain.
   In this mode every request starts fresh, without automatic same-account retry or CLI session reuse.
+  Round-robin and least-used routing still prefer the default account for a matching follow-up while
+  it remains eligible. The new CLI session receives the full conversation history.
   To use file storage, set `OPENCODEX_AGY_DEFAULT_FILE_STORAGE=1` for both the proxy and
   `ocx account agy login default`. Restart the proxy and sign in using that setting. A keychain-only
   login is unavailable in file mode. If sign-in was interrupted while saving the new login, sign in again.

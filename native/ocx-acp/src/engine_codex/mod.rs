@@ -1,3 +1,0 @@
-//! Codex.
-
-pub mod usage;

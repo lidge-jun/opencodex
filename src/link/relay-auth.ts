@@ -43,6 +43,13 @@ export function nextLinkConnectionGeneration(): string {
   return linkConnectionGeneration(connectionSequence);
 }
 
+/** The exact HTTP field value, including requirement suffixes, is authenticated as received. */
+export function linkCapabilityProof(fingerprint: string, keyId: string, linkId: string, nonce: string, raw: string): string | null {
+  if (!linkRelayProof(fingerprint, "listener", keyId, linkId, nonce)) return null;
+  return createHmac("sha256", Buffer.from(fingerprint, "hex"))
+    .update(`opencodex-link-caps-v1\0${keyId}\0${linkId}\0${nonce}\0${raw}`).digest("hex");
+}
+
 export function linkConnectionProof(fingerprint: string, keyId: string, linkId: string, nonce: string, generation: string): string | null {
   if (!isLinkConnectionGeneration(generation) || !linkRelayProof(fingerprint, "listener", keyId, linkId, nonce)) return null;
   return createHmac("sha256", Buffer.from(fingerprint, "hex"))

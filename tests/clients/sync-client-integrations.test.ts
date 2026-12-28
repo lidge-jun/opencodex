@@ -16,6 +16,7 @@ import { createIntegrationStateStore, type IntegrationStateStore } from "../../s
 import type { IntegrationWriterLockSeams } from "../../src/integrations/writer-lock";
 import { applyIntegration, disableIntegrationCoordinated } from "../../src/integrations/writer";
 import type { OcxConfig } from "../../src/types";
+import { discoverRuntimeCapabilities } from "../../src/server/runtime-discovery";
 import { syncEnabledClientIntegrations } from "../../src/server/management/config-routes";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
@@ -954,14 +955,23 @@ test("already-running ensure leaves Raycast untouched when saved host and listen
     unauthenticatedLoopbackListener: { enabled: true, port: 10999 },
   } as OcxConfig;
   let refreshCalls = 0;
+  const live = { hostname: "127.0.0.1", port: 10237, pid: null, source: "config" } as const;
+  const events: string[] = [];
   const deps = {
-    findProxyOwnerBeforeJournalRecovery: async () => ({ live: { hostname: "127.0.0.1", port: 10237 } }),
+    findProxyOwnerBeforeJournalRecovery: async () => ({ live }),
+    // This legacy listener has no runtime record. Exercise baseline discovery on the observed endpoint.
+    discoverRuntimeCapabilities: async (target: typeof live) => {
+      expect(target).toBe(live);
+      const result = await discoverRuntimeCapabilities(target, { readRuntime: () => null });
+      events.push("discovered");
+      return result;
+    },
     // Cross-home ownership: this harness models a lone owner, so nothing marks it a sibling.
     markLiveHomeSibling: async () => false,
     siblingOfLivePort: () => null,
     loadConfig: () => savedConfig,
     codexAutoStartEnabled: () => true,
-    syncModelsToCodex: async () => ({ status: "skipped" }),
+    syncModelsToCodex: async () => { events.push("sync"); return { status: "skipped" }; },
     // handleEnsure reports a skipped sync through this helper (the hub gate and the Codex
     // toggle produce different sentences). This harness supplies every free identifier the
     // extracted body reads, so it supplies that one too.
@@ -980,6 +990,7 @@ test("already-running ensure leaves Raycast untouched when saved host and listen
   try {
     const ensure = new Function(...Object.keys(deps), `${executable}; return handleEnsure;`)(...Object.values(deps)) as () => Promise<boolean>;
     expect(await ensure()).toBe(true);
+    expect(events).toEqual(["discovered", "sync"]);
     expect(refreshCalls).toBe(0);
     expect(readFileSync(configPath, "utf8")).toBe(original);
   } finally {

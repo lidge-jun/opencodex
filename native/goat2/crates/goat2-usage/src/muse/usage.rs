@@ -1,4 +1,3 @@
-// Copy of goat-si/goat@9f94716d7c13f57d13e60858cac709c9449e944a crates/goat2-engine-sdk/src/muse/usage.rs (MIT).
 //! Muse subscription and thread usage projection.
 
 use serde_json::{Map, Number, Value, json};
@@ -58,7 +57,7 @@ fn percent(v: &Value) -> Option<f64> {
 }
 
 /// Port of `engines/muse/index.ts:42-100` and `usageLimitsCommon.ts:6-8`.
-pub(crate) fn parse_subscription_usage(payload: &Value, instance_id: &str) -> Option<Value> {
+pub fn parse_subscription_usage(payload: &Value, instance_id: &str) -> Option<Value> {
     payload.as_object()?;
     payload["tier"].as_str()?;
     let checked = date(&payload["observedAtMs"])?;
@@ -80,12 +79,12 @@ pub(crate) fn parse_subscription_usage(payload: &Value, instance_id: &str) -> Op
 
 /// Snapshot merging from `engines/muse/index.ts:320-327,423-431`.
 #[derive(Default, Debug, Clone)]
-pub(crate) struct ThreadUsage {
+pub struct ThreadUsage {
     usage: Option<Map<String, Value>>,
 }
 impl ThreadUsage {
     /// A valid context count establishes the snapshot; zero window does not replace maxTokens.
-    pub(crate) fn context_usage(&mut self, payload: &Value) -> Option<Value> {
+    pub fn context_usage(&mut self, payload: &Value) -> Option<Value> {
         let used = count(&payload["usedTokens"])?;
         let usage = self.usage.get_or_insert_with(Map::new);
         usage.insert("usedTokens".into(), Value::Number(Number::from(used)));
@@ -95,7 +94,7 @@ impl ThreadUsage {
         Some(Value::Object(usage.clone()))
     }
     /// Counts are ignored until context usage has established a snapshot.
-    pub(crate) fn token_usage(&mut self, payload: &Value) -> Option<Value> {
+    pub fn token_usage(&mut self, payload: &Value) -> Option<Value> {
         let usage = self.usage.as_mut()?;
         let input = &payload["usage"];
         for (to, from) in [

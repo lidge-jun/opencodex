@@ -229,10 +229,7 @@ export const CAPABILITIES: readonly Capability[] = [
   {
     command: ["resolve"],
     summary: "One JSON document naming the config home, the effective port, and the identity-checked proxy liveness verdict.",
-    // No management route, same split as status: discovery is the identity-checked
-    // /healthz probe inside findLiveProxy plus local config and the home from
-    // src/config/paths.ts.
-    routes: [],
+    routes: [{ method: "GET", path: "/api/system/capabilities" }],
     flags: [{ name: "--json", value: "boolean", summary: "Emit the resolve document as JSON (the shell contract)." }],
     mutates: false,
     json: "envelope",

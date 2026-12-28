@@ -372,11 +372,15 @@ describe.skipIf(process.platform === "win32")("AGY tool continuation ownership",
   const deps = () => ({
     pool: { configDir: config, profiles, usage: usageDeps() },
     probeVersion: async () => ({ ok: true as const, version: "1.6.4" }),
-    createWorkspace: async () => ({ dir, tmp: dir, remove: async () => {} }),
+    createWorkspace: async () => {
+      const workspace = mkdtempSync(join(dir, "turn-"));
+      return { dir: workspace, tmp: workspace, remove: async () => {} };
+    },
   });
 
-  async function holdTool(duringPrep?: () => void) {
-    selectProfile("one", config, profiles);
+  async function holdTool(duringPrep?: () => void, account = "one") {
+    const provider = { quotaPolling: false, accountPoolStrategy: account === "default" ? "round-robin" as const : undefined };
+    selectProfile(account, config, profiles);
     const request = parsed();
     request.context.tools = [{ name: "read_fixture", description: "Read", parameters: { type: "object", properties: {} } }];
     let prompt: unknown;
@@ -391,25 +395,38 @@ describe.skipIf(process.platform === "win32")("AGY tool continuation ownership",
         return true;
       }
     }, { resume: true }), {
-      parsed: request, provider: { quotaPolling: false },
+      parsed: request, provider,
       deps: { ...deps(), fitImages: async input => { duringPrep?.(); return input; } },
     });
-    expect(labelOf(first.args)).toBe("one");
+    expect(labelOf(first.args)).toBe(account);
     const call = first.events.find(event => event.type === "tool_call_start");
     if (!call) throw new Error("missing tool call");
     const follow = parsed();
     follow.context.tools = request.context.tools;
     follow.context.messages.push(
       { role: "assistant", timestamp: 0, content: [{ type: "toolCall", id: call.id, name: call.name, arguments: {} }] },
-      { role: "toolResult", toolCallId: call.id, toolName: call.name, content: "result", isError: false, timestamp: 0 },
+      { role: "toolResult", toolCallId: call.id, toolName: call.name, content: "tool-result-453", isError: false, timestamp: 0 },
     );
     return async () => {
-      const next = await run(script(), { parsed: follow, provider: { quotaPolling: false }, deps: deps() });
+      const next = await run(script(), { parsed: follow, provider, deps: deps() });
+      if (account === "default") {
+        expect(next.sent.map(frame => frame.method)).toEqual(["initialize", "session/new", "session/prompt"]);
+        expect(JSON.stringify(next.sent.at(-1))).toContain("tool-result-453");
+      }
       expect(terminalOf(next.events)).toEqual([{ type: "done" }]);
       const dispatches = [first, next].flatMap(h => h.sent.filter(f => f.method === "session/prompt").map(() => labelOf(h.args)));
       return dispatches;
     };
   }
+
+  test.each([false, true])("an unverifiable default tool follow-up respects cooldown (%s)", async cooling => {
+    delete process.env.OPENCODEX_AGY_DEFAULT_FILE_STORAGE;
+    try {
+      const follow = await holdTool(undefined, "default");
+      if (cooling) noteAgyQuotaRefusal(context(), "default", "gemini-3.8-flash");
+      expect(await follow()).toEqual(["default", cooling ? "one" : "default"]);
+    } finally { process.env.OPENCODEX_AGY_DEFAULT_FILE_STORAGE = "1"; }
+  });
 
   test.each(["signed out", "ineligible", "empty window"] as const)("a held login marked %s cannot receive the next prompt", async verdict => {
     const resume = await holdTool();
@@ -487,6 +504,32 @@ describe.skipIf(process.platform === "win32")("AGY tool continuation ownership",
       expect(sends).toEqual(retry ? [1] : []);
       expect(budget.used).toBe(target - 1);
       expect(terminalOf(result.events)).toMatchObject([{ type: "error", retryable: false }]);
+    },
+  );
+
+  test.each(["eligible", "cooldown", "signed out", "new login", "other owner", "new lifetime", "unrelated"] as const)(
+    "round-robin routes an unverifiable default follow-up without session reuse (%s)", async phase => {
+      const options = { deps: deps(), provider: { quotaPolling: false, accountPoolStrategy: "round-robin" as const } };
+      delete process.env.OPENCODEX_AGY_DEFAULT_FILE_STORAGE;
+      try {
+        const first = await run(script(undefined, { resume: true }), options);
+        expect(labelOf(first.args)).toBe("default");
+        const follow = parsed();
+        follow.context.messages.push(
+          { role: "assistant", timestamp: 0, content: [{ type: "text", text: phase === "unrelated" ? "different" : "hello" }] },
+          { role: "user", content: "continue", timestamp: 1 },
+        );
+        if (phase === "cooldown") noteAgyQuotaRefusal(context(), "default", follow.modelId);
+        if (phase === "signed out") noteAgySignedOut(context(), "default", follow.modelId);
+        if (phase === "new login") writeFileSync(loginMarkerFile("default", profiles), "");
+        if (phase === "other owner") follow._acpResumeOwner = { ...follow._acpResumeOwner!, key: "another" };
+        if (phase === "new lifetime") follow._acpResumeOwner = { ...follow._acpResumeOwner!, signal: new AbortController().signal };
+        const next = await run(script(undefined, { resume: true }), { ...options, parsed: follow });
+        expect(labelOf(next.args)).toBe(phase === "eligible" ? "default" : "one");
+        expect(next.sent.map(frame => frame.method)).toEqual(["initialize", "session/new", "session/prompt"]);
+        expect(JSON.stringify(next.sent.at(-1))).toContain("hi there");
+        expect(terminalOf(next.events)).toEqual([{ type: "done" }]);
+      } finally { process.env.OPENCODEX_AGY_DEFAULT_FILE_STORAGE = "1"; }
     },
   );
 

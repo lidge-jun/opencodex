@@ -140,15 +140,20 @@ and size alongside the account identity and login marker. It reads metadata only
 turns by setting `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true` on the child. Only in this mode does the default
 credential file at `~/.gemini/antigravity-cli/antigravity-oauth-token` establish a prompt generation. Otherwise
 the CLI can use a keychain even when a file exists. A fresh turn can still run. Without a verifiable generation
-OpenCodex declines automatic same-login retry and does not retain the session. A changed generation stops
-a pending send or retry.
+OpenCodex declines automatic same-login retry and does not retain the session. For the default account,
+a bounded set of 30-minute conversation digests can still guide round-robin and least-used routing.
+They are scoped to the admitted owner, model, system prompt, selection and account revision. A matching
+text or tool follow-up starts a new session with full history and goes through normal quota and eligibility
+checks. A changed credential generation stops a pending send or retry.
 
 Quota refusals, sign-out and successful turns use a separate account identity captured at selection. A CLI
 credential refresh preserves that identity, so a refusal still sets the cooldown and a success still clears it.
 A new sign-in invalidates the original account identity and late results cannot update the new login.
 
 The Linux D12 test launcher seeds the isolated default home through
-`tests/fixtures/agy-acp/d12-default-storage.ts` before each simulated ACP proxy starts.
+`tests/fixtures/agy-acp/d12-default-storage.ts` before each simulated ACP proxy starts. With
+`OCX_REQUIRE_NETNS=1`, a failed namespace probe fails the suite. Otherwise the cases skip when
+isolation is unavailable, including on CI runners that restrict unprivileged namespaces.
 
 The capture bridge cancels the open prompt before handing off tools. `src/adapters/agy-acp/tool-wait.ts`
 checks the full batch of results before claim and collapses identical duplicates by call ID. A partial or conflicting
@@ -186,9 +191,10 @@ The command exits 4 for an account that does not exist and 5 while another sign-
 - One private ticket per label, `.relogin-<name>` in the profile directory, admits a single sign-in. The dashboard reserves it
   for one minute before Terminal opens. The command records its own process, and for default login also the CLI
   writer's PID, creation identity when available and PID scope. An uninspectable wrapper holds for an hour.
-  The writer holds until proven gone, even if the wrapper dies. If the wrapper dies between reserving the writer
-  and recording its PID, the ticket stays blocked because writer exit cannot be verified. Cancelling a default login flags its ticket and
-  keeps the label reserved until the CLI exits. Cancelling a named login or removing it deletes its ticket. The ticket's id names the temporary directory, so clearing the ticket of a killed sign-in
+  While the ticket says `starting`, a shell waits on a private pipe. The wrapper records the PID before
+  allowing the shell to exec the CLI. An earlier wrapper death closes the pipe without launching the CLI,
+  so normal wrapper liveness and timeout rules apply. A registered writer holds until proven gone, even
+  if the wrapper dies. Cancelling a default login flags its ticket and keeps the label reserved until the CLI exits. Cancelling a named login or removing it deletes its ticket. The ticket's id names the temporary directory, so clearing the ticket of a killed sign-in
   also removes the credential it left (`src/adapters/agy-acp/relogin-ticket.ts`).
 - Every completed sign-in rewrites a marker file that is part of the account's login identity. Readings, cooldowns and
   signed-out marks of the old login no longer apply, model discovery runs again, and a kept CLI process is not continued.

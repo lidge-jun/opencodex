@@ -183,7 +183,7 @@ export async function reloginProfile(
       const staged = await patiently(() => withConfigMutationLockSync(() => {
         const ticket = readTicket(name, root);
         if (ticket?.id !== id || ticket.cancelled) throw new Error("This sign-in was cancelled or replaced.");
-        // Fence the spawn itself. A killed wrapper cannot leave a gap before the CLI PID is recorded.
+        // The child waits for registration before it can write to the default login.
         writeTicket(name, root, { ...ticket, writer: "starting" });
         return stageMarker(name, root, id);
       }, config));
@@ -191,7 +191,9 @@ export async function reloginProfile(
         const startTime = startIdentityOf(pid);
         return patiently(() => withConfigMutationLockSync(() => {
           const ticket = readTicket(name, root);
-          if (ticket?.id !== id || !ticket.holder) throw new Error("This sign-in was replaced.");
+          if (ticket?.id !== id || !ticket.holder || ticket.cancelled || ticket.writer !== "starting") {
+            throw new Error("This sign-in was cancelled or replaced.");
+          }
           writeTicket(name, root, { ...ticket, writer: { pid, startTime, ownerScope: ticket.holder.ownerScope } });
         }, config));
       };

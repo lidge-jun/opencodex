@@ -1,30 +1,4 @@
-// Copy of goat-si/goat@9f94716d7c13f57d13e60858cac709c9449e944a crates/goat2-engine-claude/src/usage/tests.rs (MIT).
 use super::*;
-
-fn no_env(_: &str) -> Option<String> {
-    None
-}
-
-#[test]
-fn catalog_windows() {
-    assert_eq!(catalog_context_window("claude-opus-5-5"), Some(1_000_000));
-    assert_eq!(catalog_context_window("opus"), Some(1_000_000));
-    assert_eq!(catalog_context_window("claude-haiku-4-5"), Some(200_000));
-    assert_eq!(
-        catalog_context_window("claude-sonnet-4-6[1m]"),
-        Some(1_000_000)
-    );
-    assert_eq!(
-        catalog_context_window("global.anthropic.claude-sonnet-4-6-20250514-v1:0[1m]"),
-        Some(1_000_000)
-    );
-    assert_eq!(
-        catalog_context_window("claude-haiku-4-5@20251001"),
-        Some(200_000)
-    );
-    assert_eq!(catalog_context_window("claude-sonnet-4-6"), None);
-    assert_eq!(catalog_context_window("not-a-model"), None);
-}
 
 #[test]
 fn threshold_needs_a_window_below_the_context() {
@@ -35,76 +9,6 @@ fn threshold_needs_a_window_below_the_context() {
     assert_eq!(auto_compact_threshold(Some(200_000), Some(200_000)), None);
     assert_eq!(auto_compact_threshold(None, Some(200_000)), None);
     assert_eq!(auto_compact_threshold(Some(150_000), None), Some(117_000));
-}
-
-#[test]
-fn auto_compact_window_precedence() {
-    let dir = std::env::temp_dir().join(format!("goat2-claude-usage-{}", crate::util::uuid()));
-    let cwd = dir.join("project");
-    let home = dir.join("home");
-    std::fs::create_dir_all(cwd.join(".claude")).unwrap();
-    std::fs::create_dir_all(&home).unwrap();
-    let files = settings_files(cwd.to_str().unwrap(), &home);
-    let write = |path: PathBuf, value: Value| std::fs::write(path, value.to_string()).unwrap();
-    let launch = Map::new();
-    let model = "claude-opus-4-5";
-
-    write(
-        home.join("settings.json"),
-        serde_json::json!({"autoCompactWindow": 300_000}),
-    );
-    assert_eq!(
-        resolve_auto_compact_window(model, &launch, &files, &no_env),
-        Some(300_000)
-    );
-
-    write(
-        cwd.join(".claude/settings.json"),
-        serde_json::json!({"modelSettings": {model: {"autoCompactWindow": 250_000}}}),
-    );
-    assert_eq!(
-        resolve_auto_compact_window(model, &launch, &files, &no_env),
-        Some(250_000)
-    );
-    assert_eq!(
-        resolve_auto_compact_window(&format!("{model}[1m]"), &launch, &files, &no_env),
-        Some(250_000),
-        "the [1m] suffix is not part of the model key"
-    );
-
-    write(
-        cwd.join(".claude/settings.local.json"),
-        serde_json::json!({"modelSettings": {model: {"autoCompactWindow": "auto"}}}),
-    );
-    assert_eq!(
-        resolve_auto_compact_window(model, &launch, &files, &no_env),
-        None
-    );
-
-    let env =
-        |name: &str| (name == "CLAUDE_CODE_AUTO_COMPACT_WINDOW").then(|| "500000".to_string());
-    assert_eq!(
-        resolve_auto_compact_window(model, &launch, &files, &env),
-        Some(500_000)
-    );
-
-    let mut settings_env = Map::new();
-    settings_env.insert(
-        "env".into(),
-        serde_json::json!({"DISABLE_AUTO_COMPACT": "1"}),
-    );
-    assert_eq!(
-        resolve_auto_compact_window(model, &settings_env, &files, &env),
-        None
-    );
-
-    let mut disabled = Map::new();
-    disabled.insert("autoCompactEnabled".into(), Value::Bool(false));
-    assert_eq!(
-        resolve_auto_compact_window(model, &disabled, &files, &env),
-        None
-    );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -149,11 +53,8 @@ fn get_usage_response_maps_standard_scoped_and_spend_windows() {
             }
         }
     });
-    let outcome = claude_usage_response_to_outcome(
-        ProviderInstanceId::new("claudeAgent"),
-        &response,
-        checked_at.clone(),
-    );
+    let outcome =
+        claude_usage_response_to_outcome("claudeAgent".to_owned(), &response, checked_at.clone());
     let ClaudeUsageProbeOutcome::Snapshot { snapshot, names } = outcome else {
         panic!("expected snapshot");
     };
@@ -193,14 +94,14 @@ fn get_usage_response_maps_standard_scoped_and_spend_windows() {
 
     // Unsupported and missing rate_limits cases.
     let unsupported = claude_usage_response_to_outcome(
-        ProviderInstanceId::new("claudeAgent"),
+        "claudeAgent".to_owned(),
         &serde_json::json!({ "rate_limits_available": false }),
         checked_at.clone(),
     );
     assert_eq!(unsupported, ClaudeUsageProbeOutcome::Unsupported);
 
     let missing = claude_usage_response_to_outcome(
-        ProviderInstanceId::new("claudeAgent"),
+        "claudeAgent".to_owned(),
         &serde_json::json!({ "rate_limits_available": true }),
         checked_at,
     );
@@ -360,9 +261,13 @@ fn rate_limit_event_scales_fraction_and_merges_windows() {
 fn auto_compact_window_accepts_k_and_m_shorthand_suffixes() {
     let empty_settings = Map::new();
     let resolve = |raw: &str| {
-        resolve_auto_compact_window("claude-sonnet-4-5", &empty_settings, &[], &|k| {
-            (k == "CLAUDE_CODE_AUTO_COMPACT_WINDOW").then(|| raw.to_owned())
-        })
+        resolve_auto_compact_window(
+            "claude-sonnet-4-5",
+            &empty_settings,
+            &[],
+            &|k| (k == "CLAUDE_CODE_AUTO_COMPACT_WINDOW").then(|| raw.to_owned()),
+            &|_| None,
+        )
     };
     assert_eq!(resolve("200k"), Some(200_000));
     assert_eq!(resolve("200K"), Some(200_000));
@@ -370,4 +275,63 @@ fn auto_compact_window_accepts_k_and_m_shorthand_suffixes() {
     assert_eq!(resolve("1M"), Some(1_000_000));
     assert_eq!(resolve("50k"), None);
     assert_eq!(resolve("0200k"), None);
+}
+
+/// The manifest is a parameter here; the engine passes its bundled catalog.
+#[test]
+fn catalog_windows_come_from_the_given_manifest() {
+    let manifest = serde_json::json!({
+        "models": [
+            {"slug": "claude-fixed-1", "aliases": ["fixed"], "profile": "fixed"},
+            {"slug": "claude-wide-2", "profile": "wide"}
+        ],
+        "profiles": {
+            "fixed": {"adapter": {"claudeCode": {"fixedContextWindowTokens": 200_000}}},
+            "wide": {"adapter": {"claudeCode": {"contextWindowTokens": {"1m": 1_000_000}}}}
+        }
+    })
+    .to_string();
+    let window = |id: &str| catalog_context_window(&manifest, id);
+    assert_eq!(window("FIXED"), Some(200_000));
+    assert_eq!(window("claude-fixed-1@20251001"), Some(200_000));
+    assert_eq!(window("claude-wide-2"), None);
+    assert_eq!(
+        window("global.anthropic.claude-wide-2-20250514-v1:0[1m]"),
+        Some(1_000_000)
+    );
+    assert_eq!(window("not-a-model"), None);
+    assert_eq!(catalog_context_window("not json", "fixed"), None);
+}
+
+/// Files are read most specific first, and none is read once the launch settings answer everything.
+#[test]
+fn settings_text_comes_from_the_reader_and_only_when_it_can_matter() {
+    let files = settings_files("/project", Path::new("/home/.claude"));
+    let reads = std::cell::RefCell::new(Vec::new());
+    let read = |file: &Path| {
+        reads.borrow_mut().push(file.to_path_buf());
+        match file {
+            f if f == files[0] => None,
+            f if f == files[1] => Some("not json".to_owned()),
+            _ => Some(r#"{"autoCompactWindow": 300000}"#.to_owned()),
+        }
+    };
+    let resolve = |launch: &Map<String, Value>| {
+        resolve_auto_compact_window("claude-opus-4-5", launch, &files, &|_| None, &read)
+    };
+    assert_eq!(resolve(&Map::new()), Some(300_000));
+    assert_eq!(*reads.borrow(), files);
+
+    reads.borrow_mut().clear();
+    let complete = serde_json::json!({
+        "autoCompactEnabled": true,
+        "autoCompactWindow": 250_000,
+        "env": {
+            "DISABLE_COMPACT": "0",
+            "DISABLE_AUTO_COMPACT": "0",
+            "CLAUDE_CODE_AUTO_COMPACT_WINDOW": ""
+        }
+    });
+    assert_eq!(resolve(complete.as_object().unwrap()), Some(250_000));
+    assert!(reads.borrow().is_empty());
 }

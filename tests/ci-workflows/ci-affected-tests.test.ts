@@ -93,6 +93,30 @@ describe("selection by distance", () => {
   });
 });
 
+describe("headless CLI parity selection", () => {
+  const parity = "tests/cli/cli-headless-parity.test.ts";
+  const files = sources({
+    "gui/src/request-history-api.ts": 'export const endpoint = "/api/request-history";',
+    "gui/src/pages/Logs.tsx": 'import { endpoint } from "@/request-history-api"; export const url = endpoint;',
+    [parity]: 'sourceFiles(repoPath("gui", "src"));',
+  });
+
+  test("modifying an imported GUI source selects parity even with no budget", () => {
+    const plan = planAffectedTests(files, ["gui/src/request-history-api.ts"], new Map(), { directMs: 0, budgetMs: 0 });
+    expect(names(plan.selected)).toEqual([parity]);
+  });
+
+  test("deleting a file under gui/src selects parity even with no budget", () => {
+    const plan = planAffectedTests(files, ["gui/src/pages/removed.css"], new Map(), { directMs: 0, budgetMs: 0 });
+    expect(names(plan.selected)).toEqual([parity]);
+  });
+
+  test("changes outside gui/src do not force parity", () => {
+    const plan = planAffectedTests(files, ["gui/src-old/page.tsx", "gui/tests/page.test.ts", "src/router.ts"], new Map());
+    expect(names(plan.selected)).not.toContain(parity);
+  });
+});
+
 describe("files that no module imports", () => {
   const files = {
     "tests/a/reads.test.ts": 'readFileSync(repoPath("desktop", "src-tauri", "src", "exit_flow.rs"))',

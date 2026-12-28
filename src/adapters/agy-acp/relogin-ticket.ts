@@ -19,7 +19,7 @@ export interface ReloginTicket {
   reservedUntil?: number;
   /** A default login keeps exclusive access until its CLI finishes stopping. */
   cancelled?: true;
-  /** The default CLI may outlive its wrapper. An interrupted launch has no proof of exit. */
+  /** The default CLI can run only after its PID replaces "starting". */
   writer?: "starting" | RecordedHolder;
 }
 
@@ -59,7 +59,9 @@ export function dropTicket(name: string, root: string): void {
 
 /** Whether the ticket's sign-in may still be open. One whose process is gone, or never started in time, is not. */
 export function ticketActive(ticket: ReloginTicket, now: number): boolean {
-  if (ticket.writer === "starting" || (ticket.writer && observeRecordedHolder(ticket.writer) !== "gone")) return true;
+  // Before registration the child waits on a pipe owned by the wrapper. A dead
+  // wrapper closes it without granting permission, so normal holder recovery applies.
+  if (ticket.writer && ticket.writer !== "starting" && observeRecordedHolder(ticket.writer) !== "gone") return true;
   if (!ticket.holder) return (ticket.reservedUntil ?? 0) > now;
   const holder = observeRecordedHolder(ticket.holder);
   if (holder === "gone") return false;
