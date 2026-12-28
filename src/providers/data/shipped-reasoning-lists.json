@@ -386,6 +386,9 @@
     "gemini-4-neon": ["low,medium,high,xhigh"],
     "gemini-helium": ["minimal,low,medium,high,xhigh"]
   },
+  "hopscotch": {
+    "z-ai/glm-5.3": ["low,high,max"]
+  },
   "kimi": {
     "k3": ["max","low,high,max"],
     "k3-256k": ["low,high,max"],

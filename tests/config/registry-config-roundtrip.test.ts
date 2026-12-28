@@ -20,7 +20,7 @@ test("every shipped provider retains its pre-cutover persisted and reloaded conf
     expect(Object.keys(loaded)).toEqual(Object.keys(providers));
     // Captured by calling saveConfig and loadConfig on 0b5dda618e with all seeds.
     expect(Bun.SHA256.hash(JSON.stringify({ persisted, loaded }), "hex"))
-      .toBe("8de832241bfd5c6128394ab6925ddccbb5483e94b48c2f00c5ea61332a415e5d");
+      .toBe("a948403a7dfd4064ed3a4a37cb45b6b2437971acd8aeb561327d48b218873bca");
   } finally {
     if (previous === undefined) delete process.env.OPENCODEX_HOME;
     else process.env.OPENCODEX_HOME = previous;

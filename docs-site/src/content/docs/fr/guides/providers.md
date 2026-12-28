@@ -323,7 +323,7 @@ existante n'est pas concernée.
 
 ## 3. Catalogue des clés API
 
-opencodex fournit 132 préréglages intégrés : 107 à clé, 19 OAuth, cinq locaux et un préréglage par défaut de
+opencodex fournit 133 préréglages intégrés : 108 à clé, 19 OAuth, cinq locaux et un préréglage par défaut de
 transfert ChatGPT. Dans le tableau de bord, le sélecteur **Ajouter un fournisseur** ouvre le tableau de bord du
 fournisseur à clé, valide la clé et l'enregistre ; la validation dépend du fournisseur. Parmi les entrées notables :
 
