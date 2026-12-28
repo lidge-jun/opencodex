@@ -1,3 +1,4 @@
+import { terminalSafeText } from "../lib/terminal-safe-text";
 import { join } from "node:path";
 import { findGuiDist } from "../server/gui-static";
 import { inspectGuiBundleFreshness, staleGuiBundleLines } from "../server/gui-freshness";
@@ -40,6 +41,7 @@ export async function runStatusCommand(argv: string[]): Promise<void> {
   } else {
     console.log(`❌ Proxy: ${status.proxyLabel}${local}`);
   }
+  if (status.json.proxy.engine) console.log(`   Engine: ${terminalSafeText(status.json.proxy.engine)}${local}`);
   console.log(`   Health: ${status.healthLabel}${local}`);
   if (status.json.claudeDesktop.desiredEnabled && !status.json.claudeDesktop.policy.ok) {
     console.log(`   ⚠️  Claude Desktop 3P health: ${status.json.claudeDesktop.policy.status}`);

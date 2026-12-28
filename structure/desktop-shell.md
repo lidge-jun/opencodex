@@ -91,10 +91,10 @@ begun — on the surface whose whole job is to tell those apart. `not-started` i
 absent from the phase list the page draws its checklist from: it is the absence of a run, so a row
 for it would be a step that never completes.
 
-The shell resolves nothing itself. Resolving runs the bundled `ocx resolve --json` and reads one
-`ocx-resolve/1` document: the configuration home, the effective port, and a liveness verdict with
-three answers rather than two. `live` enters the ownership and takeover-consent decision below;
-`absent-proven` means every
+The shell reads the home, effective port and liveness from the bundled `ocx resolve --json` (`ocx-resolve/1`).
+The CLI verifies modern capabilities before `live` enters the ownership and takeover decision. `liveness.engine` is optional display metadata.
+The [pre-Phase-13 `ocx-host` pairing exclusion](runtime.md#cli-resolve-and-stop-contracts-for-embedding-shells) yields `discovery_failed`.
+A capability refusal exits nonzero. `absent-proven` means every
 recorded and configured endpoint was definitively dead, and **only that authorises starting a
 runtime**. Everything else is unknown — a non-zero exit, a timeout, output that will not parse, a
 schema this shell does not know, a missing binary — and unknown fails the state with a diagnostic

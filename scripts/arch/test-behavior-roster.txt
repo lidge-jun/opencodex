@@ -150,6 +150,7 @@
 2	%s provider refusal preserves the actual journal and config
 2	%s public default rejects a pending header wait
 2	%s reauth refuses a sibling's refresh token and accepts its own
+2	%s records the exact bytes of every request and whether it ended
 2	%s refused first-party enable preserves every existing agent byte
 3	%s refuses an unpaired explicit route before inspecting its identity file
 2	%s refuses automatic recovery
@@ -602,6 +603,7 @@
 1	Desktop present initially vetoes an inactive installed service before any stop
 1	Desktop purpose cannot be forged onto ordinary pairing, remote roles, wrong ports or forwarded ingress
 1	Desktop remover refuses forged and expired lifecycle leases
+1	Desktop resolution keeps a future engine in JSON and human output
 1	Desktop saved:false partial success does not reconcile agent definitions
 1	Desktop scope is fixed, session-bound and revoked after role/listener changes or logout
 1	Desktop status exposes the picker bind port separately from the CONNECT port
@@ -852,6 +854,8 @@
 1	Models mounts RoutingProfiles as a tab, and App no longer owns a Routing row
 1	Mythos: a model ID that merely contains mythos is treated as Mythos (fails closed)
 1	Mythos: any effort change is off and the entry is deleted
+1	N-1 fallback grants no optional features and errors cannot downgrade
+1	N-1 gets only health and its existing nonce challenge, no new management calls
 1	NTFS file ids above 2^53 are admitted as home identity
 1	NanoGPT detailed model metadata exports tool support to both OpenCode generations
 4	Native force/picker alias %s preserves native passthrough on both Messages endpoints
@@ -1328,6 +1332,7 @@
 3	`${id} uses an independent native path and refuses relative overrides`
 4	`${ingress} combo ${pool ? "pool" : "gateway"} genuine upstream 429 remains rate-limit evidence`
 4	`${ingress} combo ${pool ? "pool" : "gateway"} reset keeps synthetic replay-refusal attribution`
+8	`${installer} restart ${failure} preserves health evidence with unsupervised=${unsupervised}`
 10	`${instance}: ${change} while awaiting the token response preserves ownership and the equal-ID sibling`
 4	`${instance}: ${kind} sidecar recovers the same account refusal before output`
 4	`${instance}: ${mutation} during request build invalidates the old send binding`
@@ -1714,6 +1719,7 @@
 2	`G3 duplicate shared first malformed=${malformedFirst}`
 2	`G6 incomplete shared enumeration retains family refusal duplicate=${duplicate}`
 3	`GET reports stale settings as broken with ${cause}`
+2	`GUI update preserves the installation outcome on capability refusal ${installedService ? "before" : "after"} explicit restart`
 2	`Go preserves exact configured efforts (${template ? "template" : "fallback"})`
 6	`Google reset refusal honors %s veto (retryable=${retryable})`
 6	`HTTP ${prefix || "bare JSON"} nested hard stop %s never replays`
@@ -1819,6 +1825,7 @@
 2	`a ${spelling} CIDR block covering the destination is honored like Bun honors it`
 2	`a ${spelling} entry with a zero-padded port is compared numerically, like Bun`
 2	`a ${status} record that carries a code is rejected as malformed with its bytes preserved`
+2	`a ${warm ? "warm" : "cold"} cache distinguishes an omitted build SHA from explicit null`
 2	`a Combo child refuses a configured key removed while its send waited for pacing${wire === "chat" ? " on the native Chat path" : ""}`
 2	`a FIFO ${filename} fails promptly before any credential read`
 2	`a Windows ${name} command that cannot be contained is refused before any candidate is probed`
@@ -2082,6 +2089,7 @@
 2	`filter preflight ${status} cannot bypass the last executable check`
 2	`final ${dangling ? "dangling" : "external-target"} symlink is neither loaded nor followed on publication`
 12	`final evidence read fails closed after ${name} changes`
+10	`final update identity after ${service ? "service self-update" : "explicit restart"} handles ${outage} without another start`
 2	`first-run force ${force === null ? "clear" : "set"} initializes absent config without losing live defaults`
 1	`fixed contract ${contract}`
 2	`fixed enforced terminal debt retries after ${ownerError ? "owner error" : "append failure"}`
@@ -2517,6 +2525,7 @@
 17	`send-budget constructor bounds destination case=${expected} input=${input.includes(destinationSentinel) ? "sentinel" : input}`
 4	`serialized adoption guard catches queued ${mutation} after the profile recheck`
 9	`served-connection guard rechecks ${mutation} at each write and freezes its snapshot`
+6	`service restart after ${phase} capability misses requires evidence when ${outcome}`
 3	`settlement retry stops when the ${changed} guard changes while waiting`
 2	`shared ${shared} preserves metadata without minting stale bearer proof`
 16	`shared sync/async verifier: ${name}, ${defect}`
@@ -2608,6 +2617,7 @@
 2	`unverified metadata identity (${fault}) fails before credential access`
 3	`update kill checks immediately before every POSIX signal: ${phase}`
 5	`update reclaim refuses a missing or invalid authorizer (${gate}) before I/O`
+3	`updater preserves the stability window and explicit recovery after ${outage}`
 4	`upgraded native app traffic preserves handshake and raw frames through ${route}`
 6	`upstream incomplete copy is normalized by the full Chat handler reason=${reason} stream=${stream}`
 6	`upstream proxy-message copies remain normalized: ${code} stream=${stream}`
@@ -3650,6 +3660,7 @@
 1	a model with no native field keeps its emulated path, so a pinned ultra is dropped silently
 2	a model's reset in the error text does not block the account after two rejections (%i accounts)
 1	a models-endpoint fallback naming a family never becomes or restamps family evidence
+1	a modern record on the same port cannot be downgraded to an incomplete legacy identity
 1	a modified owned block refuses all writes
 1	a module that does not load by its path is found by name, and a later error says so
 1	a monthly value follows the credit balance on the next read, with no reset time
@@ -4719,6 +4730,7 @@
 1	account clear followed by bind retains the later pin
 1	account deletion removes unadopted scopes and blocks pending adoption
 1	account diagnostics uses the OAuth owner and validates provider identity
+1	account discovery refuses unknown requirements before returning a management destination
 1	account display labels omit malformed identities and mask valid addresses
 2	account entitlement 403 fails over and clears sticky eligibility (pool=%s)
 1	account label validation stays linear on adversarial domain labels
@@ -5734,6 +5746,7 @@
 1	buffered progress releases its reservation when the consumer cancels
 1	build assessment exposes only the last completed public package metadata
 1	build backfills the hidden reviewer with its exact upstream ladder and no picker/spawn rank
+1	build identity comes only from a valid contract matching the package version
 1	buildClaudeDesktopState gives native rows their real context window
 1	buildInterceptDesiredClients observes runtime mode changes instead of freezing startup state
 1	buildLiveSidebandUpstreamWsUrl maps Frameless and Realtime join shapes
@@ -5751,6 +5764,7 @@
 1	by default the pool moves to another account instead of the full main login
 1	byte pressure deletes connection-owned state instead of spilling it to disk
 1	bytes past the cap after message_stop do not turn a finished turn into a failure
+1	cache drops previous values on a pid, boot, build, version, endpoint or engine change
 1	cache intent cannot replace even identical catalog bytes
 1	cache read below P: nothing new commits and the entry is deleted
 8	cache-miss recovery honors %s before admission
@@ -6891,6 +6905,7 @@
 1	explicit client cap: the same limit on a later effort decrease is matched
 1	explicit combo targets retain both requested instances
 1	explicit confirmation and exact fingerprint are validated before any side effect
+1	explicit data-key selection needs no management capability or local record
 1	explicit disposal is idempotent and releases an unread body
 1	explicit empty reasoning override survives discovery and cached reads
 1	explicit empty reset emits a snapshot even when last window was empty
@@ -7049,6 +7064,7 @@
 2	favicon ? "a non-callback request cannot pin the socket to the retiring flow" : "a retired flow cannot serve the next login on the same callback port"
 1	feature disabled and user-owned routing remain intact
 1	featuring then unfeaturing restores source order
+1	fenced modern restart and authenticated 404 cannot bypass feature negotiation
 1	fetchWithHeaderDeadline classifies expiry as timeout and still clears exactly once
 1	fetchWithHeaderDeadline clears the deadline exactly once on the success path
 1	fetchWithHeaderDeadline clears the deadline exactly once when fetch rejects (timer-leak regression)
@@ -7298,6 +7314,7 @@
 1	header deadline aborts fetch and body stall aborts stream without replay
 3	header-only no-retry keeps native Messages overflow normalization (%s)
 1	headers cannot postpone the topology read owed after an empty pool WHAM
+1	health remains additive and the authenticated endpoint describes the actual serving build
 1	healthy ACL work allows overlapping async, sync and streamed writers
 1	healthy Home uses the native Responses adapter with no local hop
 1	healthy binding without a manual pin stays on its account until explicit transition
@@ -9002,7 +9019,10 @@
 1	pnpm owner resolution failure is unavailable, not an unowned PATH lookup
 1	pnpm parent identity binds the lexical store path as well as its canonical target
 1	pnpm read probes ignore caller project hooks from a trusted directory
+1	pnpm recovers when confirmed absence follows transient uncertainty
+1	pnpm refuses a second restart when uncertainty follows absence
 1	pnpm registry lookup applies project isolation to its child
+1	pnpm still recovers a listener confirmed down after the stability window
 1	pnpm verification re-resolves the pinned owner and checks the active tree and shims
 1	pnpm worker deadline terminates an unresponsive worker
 1	poisoned store prunes on its hourly timer
@@ -9065,6 +9085,7 @@
 1	post-update probe resolves Bun and its compatibility floor from the actual new package
 1	post-version custom models never expand legacy ownership
 1	powershell environment drops module paths case-insensitively
+1	pre-Phase-13 ocx-host health without a signed capability response cannot authorize Desktop attachment
 1	pre-abort and header/body cancellation suppress late output and release signal listeners
 1	pre-aborted byte reader adds no listeners
 1	pre-auth saturation leaves authenticated RPC and owner control available
@@ -9857,6 +9878,7 @@
 1	responsesSseToChatCompletionsSse uses finalized arguments when the item done event is absent
 2	restart after an unterminated %s suffix leaves a new Apply all batch joinable
 1	restart after compaction restores dev enforcement
+1	restart checks negotiated features before POST even for an exact version match
 1	restart keeps configured canonical history self-bound without persisted metadata
 5	restart preserves %s registration before disconnected-client cleanup
 1	restart publishes a complete pending child only after terminal native proof
@@ -10095,6 +10117,7 @@
 1	runtime token creation drains a parent flight started during the CA await
 1	runtime wrapper contains an entered probe abort but raw resolver still rejects
 1	runtime wrapper preserves non-cancellation exceptions
+1	runtime-port preserves older records and foreign engines and stamps the serving engine
 1	runtime/config port disagreement refuses before rewriting a client
 2	safe %s retains its thrown header deadline
 1	salted canonical collision rejects write load and reconfigure
@@ -11123,6 +11146,7 @@
 1	the unavoidable selector refuses non-dev manual dispatches
 1	the unit runs the real transition under H
 1	the update preflight accepts a file only a later build can read
+1	the updater refuses a healthy replacement with an incompatible required capability
 1	the upstream budget refuses excess h2 streams without dialing and recovers
 1	the version check names an old Node, and a registry failure stays one
 1	the version matrix rejects missing, duplicate, unowned, skipped and unimplemented rows
@@ -11339,6 +11363,7 @@
 1	unknown dashboard update output keeps the generic CLI fallback without leaking raw output
 1	unknown delivery closes without HTTP fallback or resending the control
 1	unknown endpoints and methods are rejected before admission
+1	unknown engine survives negotiation, unknown optional is ignored and unknown required refuses
 1	unknown expected-target identity prevents every catalog and cache write
 1	unknown family members are omitted while raw observations remain unchanged
 1	unknown folded attribution remains incomplete; explicit empty selection has no invented zero
@@ -11349,6 +11374,7 @@
 1	unknown limit kinds/families do not discard shared usage or claim complete family enumeration
 4	unknown or mismatched acknowledgements are rejected without committing results
 1	unknown or prototype-key effort names are off
+1	unknown requirement stops a launcher, management write and Desktop resolution before operation
 1	unknown sender cannot manufacture a reply route
 1	unknown service home blocks the unmarked dashboard worker before every mutation
 1	unknown successors do not displace the legacy measured fallback without a known under-threshold candidate
@@ -11448,6 +11474,7 @@
 1	untrusted responses have strict size, type, UTF-8, schema and support-header bounds; diagnostics stay fixed
 1	untrusted upgrade TLS fails with fixed logs and no synthetic request data
 1	untrusted upstream certificate yields an empty 502
+1	unverified Bun fallback retains the UNSUPERVISED warning without certifying a running proxy
 1	unverified matching account metadata cannot stand in for the old bearer proof
 1	update --desktop reaches the headless updater with and without --json
 1	update compatibility always runs read-only on dev pull requests and retains exact-run receipts
@@ -11457,6 +11484,7 @@
 1	update reclaim refuses an inherited authorizer
 3	update reclaim refuses denial, throwing and asynchronous authorizers
 1	update reclaim with a synchronous authorizer retains the available-port result
+1	updater stability requires a fresh proof even when all public markers repeat
 1	updates configured for a non-Opus-5.5 adaptive model keeps current behavior
 1	upgrade admission and aggregate exhaustion attach no native socket; revocation retires an authenticated connection
 1	upgrade capture does not replay credentials, framing, or response-scoped headers
@@ -11530,6 +11558,7 @@
 1	validator admission skips root shim repair even for malformed arguments
 1	values without a bounded exact form keep only the numeric projection
 1	verification uses the stricter suite/scenario freshness bound
+1	verified 404 is baseline, while unsigned, altered, denied and mismatched identities fail closed
 1	verified different CLI account may refresh its own stored grant without pending intent
 1	verified exact resume skips npm publish and rejects registry mismatches
 1	verified secret shape does not satisfy elevated stage grants
@@ -14379,6 +14408,8 @@
 # CLI through actual display-name handler
 2	`saved state and truthful outcome: ${refresh.status}`
 # CLI update restart transaction
+4	`replacement capabilities after health attestation handle ${mode} without relaunching`
+1	a different observed port is a terminal replacement mismatch before capability discovery
 1	a legacy absent hostname hands the verified default bind to the replacement
 1	a malformed or unsupported bind handoff refuses before stopping
 2	a present blank runtime hostname %j refuses before stop
@@ -32433,6 +32464,7 @@
 1	allows GUI-session reads but refuses mutations from a credentialless bootstrap
 1	binds IPv4 loopback and default-denies shared/data-plane routes
 1	does not let a bootstrapped GUI session disconnect or recycle the machine
+1	health identifies the engine and keeps a boot ID only for the lifetime of one listener
 1	hub relay status advertises expected-target-v1
 1	machine api disconnect recycles through the injected schedule and skips it on failure
 1	refuses dashboard workspace reads and prompts before any Hub call
@@ -43040,6 +43072,22 @@
 1	win32 falls back to %USERPROFILE%\\AppData\\Local when LOCALAPPDATA is blank
 1	win32 falls back to the injected home when no Windows env var is usable
 1	win32 uses %LOCALAPPDATA%\\Kiro-Cli\\data.sqlite3 (the path verified on issue #710)
+# known differences between the engines
+1	a difference that is not listed fails
+1	a field that Rust lacks is listed by its place, until Rust sends anything there
+1	a group applies through its last day and for at most 90 days
+1	a listed difference that no longer occurs fails
+1	a run with exactly the listed differences passes
+1	an update keeps the file after a failed run, and a new difference stays in it as a draft
+1	an update keeps unchanged lines in their group, drops what is gone and leaves new ones undescribed
+1	an update needs a full run against a current Rust binary
+1	another place for a key that only Rust sends fails
+1	another value at a listed place fails, on either side
+1	every kind of value gives a line that stays the same
+1	the committed list is valid and sorted
+1	the harness hash names the bytes of the list that decided the run
+1	the lines of other scenarios do not matter, and scenarios that do not exist are reported
+1	the list has to be complete and without repetition
 # lab activation gate
 1	a bare install requires no activation and fills no slot
 1	a parseable but non-normalizable automation config does not take startup down
@@ -50137,6 +50185,14 @@
 1	checks every PR before running local actions or selecting crates
 1	ports can add vectors, superseding cases and rust-pending ledger entries
 1	refuses invalid revisions, option injection and missing arguments
+1	runs whenever it is started as a program, and not when it is imported
+# oracle check on the proposed merge > known-differences.json
+1	an engine change may not remove, move or first add the file
+3	an engine change may remove %s
+1	an engine change that leaves the list alone passes
+16	an engine change with %s fails
+1	the committed list has the format that the check expects
+1	without an engine change the list may change freely, also with other oracles
 # oracle check on the proposed merge > the workflow shell step
 1	accepts an oracle-only change even after the base changed an engine
 1	introduces the checker without executing it and refuses a missing base commit
@@ -50743,6 +50799,93 @@
 1	%s
 1	account flags use underscores and come before the subcommand
 1	each model spends from its family's group
+# parity comparator: M1 traces
+27	%s is rejected
+1	a dashboard answer is compared by status, header and body
+1	a dashboard is compared by its identity proof, and its dates must fit each read
+1	a ledger entry that does not apply fails a trace comparison
+1	a parsed body that contradicts the raw one is a problem
+1	a recording from an upstream that leaves out a field cannot pass, even when both sides do
+1	a recording without raw bodies cannot pass
+1	a second [DONE] is a difference in how the stream ends, which no ledger entry covers
+1	a secret of the run is a problem in every turn, header, dashboard answer and log
+1	an answer is compared by its bytes
+1	an answer that is not UTF-8 cannot pass when the trace holds only its text
+1	only the version of package.json stands for a release number
+1	repeated dashboard requests are all compared, and only the valid challenge explains a proof
+1	requests that an older upstream recorded without headers cannot pass
+1	requests to other endpoints are compared in full, apart from the model lists
+1	the R09 refusal message must agree with its header
+1	the reuse of an upstream connection is compared, whatever the numbers are
+1	the unchanged pair is equal
+1	uploads that broke off are compared by what arrived
+1	usage totals are compared where the runner waits for them
+# parity comparator: allowlist
+1	a clock value must lie within the run
+1	a port must be the assigned one
+1	a rule applies only at its place and in its case
+1	ids keep their identity
+1	process values must be the ones of this run
+1	rules are unique, have a class and name exact places
+1	the time and duration of a stored row must fit the run
+1	transport headers are left out only with an accepted value
+1	usage durations, rates and days must follow from the run
+# parity comparator: fingerprints
+14	%s and %s
+1	it names the point of the request, and timing is a class of its own
+# parity comparator: ledger
+1	a date may not be further than 90 days ahead
+1	a wide pattern excuses nothing that the engines may not differ in
+1	an entry excuses the difference at its place, by -1 or by number
+1	an entry whose difference is gone fails the comparison until it is removed
+1	an expired entry excuses nothing, even when it is passed in directly
+1	an unpinned difference, another text and another case still fail
+1	the ledger never applies to two runs of one engine
+1	two entries for one place excuse nothing
+# parity comparator: records
+25	%s is rejected
+1	a body without events is compared by the gate after which it ended
+1	a file that is listed twice is a problem
+1	a large body lives in a file that must not change after the load
+1	a record that cannot be judged is a problem that no ledger excuses
+1	a request without an end is a problem, even when both sides lack it
+1	a secret is a problem wherever it appears, also in another case or split by reads
+1	a start time in whole seconds leaves room for the rest of the second
+1	a stream that ends differently is a problem, and reads that split an event do not matter
+1	a text with too many levels of escapes fails without showing the text
+1	asking p2 before p1 failed is rejected, also when p1 never sent a byte
+1	events without raw bytes are compared by the gate after which they arrived
+1	events without raw bytes, such as WebSocket messages, are compared as they were read
+1	every value of a record is compared or left out on purpose, and every text is searched for secrets
+1	ids keep their numbers when two clients overlap
+1	parsed events that contradict the raw answer are a problem
+1	requests that overlap in the case have no timeline
+1	state that is recorded twice for one moment is a problem
+1	the reuse of a connection is compared
+1	two records must come from one run of the same harness and commit
+1	two runs that differ only in ids, ports, clock, read sizes, transport and closed sockets are equal
+# parity comparator: scripted upstream
+1	it records every header line, the query, the exact body and requests that break off
+# parity comparator: views
+20	%s and %s are different
+1	Content-Length is checked against the body
+1	a header named format is an ordinary header
+1	a missing key is one difference, and a changed form of a body is one difference
+1	a stream ends where its protocol says so
+1	a very deep or very long document is still compared
+1	an event with many comment lines is split in no time
+1	bytes that are not UTF-8 are compared as bytes
+1	events are split where the parser splits them, also with mixed line ends
+1	every single-character change of a nested document is visible
+1	every single-character change of a stream is visible
+1	extra blank lines belong to the event before them and do not shift the next one
+1	the end marker is apart from the events, so that -1 names the last real one
+1	the place of a key that only the second side has counts, and that of a missing one does not
+# parity comparator: what no ledger entry may excuse
+127	%s
+17	%s may be excused
+1	a whole body, event or stored file, under any name
+1	wherever Rust has nothing in place of a value, no entry excuses it
 # parity freeze inputs
 1	AST proof accepts comments and erased types and preserves runtime syntax
 1	ambiguous syntax and runtime-bearing TypeScript refuse even the comment exemption
@@ -50861,6 +51004,8 @@
 1	existing oracles and the checker may change independently of either engine
 1	only the listed paths count, with complete directory and filename boundaries
 1	schema expiry checks cannot be edited alongside either engine
+# parity recorder
+1	a finished recording is closed, and later changes of the caller's data do not reach it
 # parity report routing digest
 1	the five-key report is unchanged; a sixth routing key is accepted on its own or beside route intent
 1	the kept digest is read only through appliedRouting; get() keeps today's shape
@@ -63246,6 +63391,7 @@
 1	a scenario without a row is reported as not run
 1	an unknown commit fails even when the rows agree with it
 1	every verdict but PASS keeps its name and fails
+1	known differences are counted against Rust and refused between two TypeScript runs
 1	repeated, unknown and malformed rows fail
 1	the twelve scenarios are the ones the harness knows
 1	twelve passes are accepted for both comparisons
