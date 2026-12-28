@@ -367,6 +367,11 @@ describe("a check of a home in use", () => {
   }, SPAWN_BUDGET_MS);
 
   test("a credential save beside a server uses the config transaction its process has open", () => {
+    const probeConfigTransaction = () => {
+      const held = holdFence(home, 0);
+      held.release();
+      return held.fence;
+    };
     leaveUnknownServer("ts");
     lockHome("EXCLUSIVE");
     withHomeWriteAuthority(home, () => {
@@ -374,10 +379,10 @@ describe("a check of a home in use", () => {
       // The transaction above is closed, so the next save needs one of its own.
       expect(refusal(() => holdWriterEpoch()).message).toContain("withHomePublicationAuthority");
       withHomePublicationAuthority(home, () => {
-        expect(holdFence(home, 0).fence).toBe("busy");
+        expect(probeConfigTransaction()).toBe("busy");
         withHomePublicationAuthority(home, () => holdWriterEpoch()());
       });
-      expect(holdFence(home, 0).fence).toBe(1);
+      expect(probeConfigTransaction()).toBe(1);
     });
   });
 
