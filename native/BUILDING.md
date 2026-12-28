@@ -132,7 +132,7 @@ The scripts read that clone as it is. Bring an older one up to date before an im
   copy without that line when the file names goat2 or when the crate it comes from is in `goat2/`. It cannot
   recognize other copied code, so mark a copy when you make it.
 
-ocx-acp and ocx-child need Rust 1.95, as the imported crates do.
+ocx-acp, ocx-child and ocx-core-wasm need Rust 1.95, as the imported crates do.
 
 ## Porting Rust code
 
