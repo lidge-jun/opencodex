@@ -1,5 +1,6 @@
 import { readManagementJsonBody, rethrowManagementBodyTooLarge } from "../server/management/body";
 import { mutatePersistedConfig } from "../config";
+import { throwNewerVersionRefusal } from "../config/persisted-mutation";
 import { readConfigDiagnostics } from "../config/diagnostics";
 import { adoptPersistedTelemetry } from "../config/live-reconcile";
 import { getConfigDir, withConfigDirHardeningSettled } from "../config/paths";
@@ -158,6 +159,7 @@ export async function handlePutTelemetryRoute(ctx: ManagementContext): Promise<R
       return { changed, value: next };
     }),
   );
+  throwNewerVersionRefusal(outcome);
   if (outcome.status === "unavailable" && outcome.reason === "missing") {
     // A fresh install's first-run popup can answer before any config.json exists; hold the
     // decision so creating a config here does not make `ocx init` skip setup.

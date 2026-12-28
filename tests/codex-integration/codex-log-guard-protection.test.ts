@@ -10,6 +10,7 @@ import {
   repairCodexLogGuardProtection,
   unprotectCodexLogs,
 } from "../../src/codex/log-guard/protection";
+import { ConfigNewerVersionError } from "../../src/config/newer-version";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 const roots: string[] = [];
@@ -307,6 +308,17 @@ describe("Codex Log Guard protection", () => {
 
     expect(protectCodexLogs("compat", deps)).toEqual({ ok: false, error: "config_write_failed" });
     expect(triggers(databasePath)).toEqual([]);
+  });
+  test("a refused config save gives its reason and leaves the triggers as they were", () => {
+    const { codexHome, databasePath } = fixture();
+    const deps = testDeps(codexHome);
+    const refuse = { ...deps, writeDesiredMode: () => { throw new ConfigNewerVersionError({ field: "openaiProviderTierVersion", found: 3, supported: 2 }, "config.json"); } };
+    expect(() => protectCodexLogs("compat", refuse)).toThrow("written by newer version");
+    expect(triggers(databasePath)).toEqual([]);
+    expect(protectCodexLogs("compat", deps).ok).toBe(true);
+    const installed = triggers(databasePath);
+    expect(() => unprotectCodexLogs(refuse)).toThrow("written by newer version");
+    expect(triggers(databasePath)).toEqual(installed);
   });
   test("Disable still works after the Codex schema moves out from under us", async () => {
     // Protect is correctly refused on an unrecognized schema, but gating Disable

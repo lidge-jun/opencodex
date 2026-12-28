@@ -49,6 +49,55 @@ server keeps running. A machine that runs as a connected client starts no server
 home gets no manifest. The lock itself needs a writable home, so a home on a read-only file system
 still fails to start there, before the manifest is considered.
 
+## Stores in a newer format
+
+A build that reads a newer store as empty replaces it on its next save. The owners below compare the
+version in the store with `format` in the table, through `src/state/format-guard.ts`, before they use the
+content. JSON owners compare again right before they replace the file. The budget and
+affinity stores compare in every transaction, because a newer build can upgrade a database that is
+already open. A higher version, or a higher `minReader` field in a
+JSON store, raises `StateStoreForwardFormatError`. The store is then neither read nor written: no
+migration, no truncation, no WAL checkpoint. Each owner logs or returns the refusal and keeps the
+failure behaviour it already had.
+
+| Store | While a newer version is on disk |
+| --- | --- |
+| `codex-reset-credit-journal` | No reset credit is redeemed automatically. |
+| `api-key-budgets` | Every budget reads as unavailable (`storage`) and closes what it covers. New consumption is held in `api-key-budgets.unwritten.json`, which grows with every request of a configured key until the store can be written again. |
+| `thought-signature-replay` | Signatures replay from memory until the process ends. |
+| `responses-state`, `responses-state-delta` | The Responses store works as in `"memory-only"` mode until restart, so the snapshot, its journal and its spill files all stay. The check also runs before a spill file is deleted, and `ocx doctor` reports the refusal. A scheduled or waiting save is dropped, even if a snapshot this build supports is back by then. Queued and running spill jobs end as well, and their continuations stay in memory within its limits. |
+| `api-key-cooldowns` | Cooldowns stay in memory. The file is checked again when the next one is recorded. |
+| `codex-coordinator` | The Codex write lock is refused, so Codex configuration is not written and `/readyz` reports `failed`. Requests are still served. |
+| `codex-affinity` | Affinity stays in memory for the lease. |
+
+- Only the version in the store decides. `state-manifest.json` is not consulted, so a stale or
+  restored manifest neither blocks a readable store nor lets a newer one through.
+- A writable SQLite open can replay and checkpoint a WAL. `src/state/sqlite-version-probe.ts` therefore
+  reads the version first without writing, including one that so far exists only in the WAL. If a WAL
+  has data but its `-shm` index is missing, SQLite recreates that index; the database and the WAL do
+  not change. The version is never read through a plain file descriptor, because closing one drops the
+  locks of a transaction the process has open on that file.
+- The last writable connection to close checkpoints the WAL. The coordinator therefore reads the version again
+  before the ordinary close after a commit. A refused database is therefore closed while
+  a read-only connection holds it. Each store sets a few file descriptors aside for that connection before
+  it opens its database for writing. When none can be opened even so, the writable connection stays open until the next refusal or the exit of the process. Bun closes every
+  database at exit, so a budget store that is still open then goes through the same check first.
+- The check and the replacement are two steps. A newer build that replaces a JSON file between them is
+  not seen. The Responses and thought-signature stores write asynchronously, so they check again right before
+  each rename attempt, and the Responses store also before it removes the delta journal. A recorded refusal
+  ends a save that is already under way: its temporary file is removed and its changes stay in memory. The journal and the cooldown file are checked and written under the config mutation lock.
+- A JSON store is parsed when it is loaded, and before a save if it changed since. When it is not valid
+  JSON, the plain members before its first object or array still count, and so does any `minReader`. In
+  the delta journal every record is checked. A Responses snapshot above its size limit is judged by its
+  first members alone. A file without a readable version is not a newer format, and each owner handles
+  it as before.
+- A thought-signature or Responses file that cannot be read at all has an unknown format, so it is not
+  replaced either.
+
+`tests/config/config-state-forward-format.test.ts` covers each store, and
+`tests/cli/cli-start-forward-format.test.ts` starts, uses, inspects and stops OpenCodex on a home where
+all of them are newer.
+
 ## Update contract
 
 The npm package carries `update-contract.json`, which states the formats the packaged build reads and

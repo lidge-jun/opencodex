@@ -1,3 +1,4 @@
+import { assertPersistedConfigNotNewer } from "../../config/persisted-mutation";
 import { readManagementJsonBody, readManagementJsonBodyOr, rethrowManagementBodyTooLarge, readManagementJsonFields } from "../../server/management/body";
 import { rosterCircuits } from "../../server/management/roster-circuits";
 import { hasHumanDashboardSession } from "../../server/management/consent-session";
@@ -17,14 +18,14 @@ import { deleteCodexAccount } from "../account-lifecycle";
 import { isCodexAccountPaused, setCodexAccountPaused } from "../account-pause";
 import { setAllCodexAccountsCreditsAfterLimit, setCodexAccountCreditsAfterLimit } from "../account-credit-use";
 import { clearCodexAccountPin, isCodexAccountPriorityKey, pinnedCodexAccountId, setCodexAccountPriority } from "../account-priority";
-import { codexQuotaScopeForModel, clearCodexAccountCooldown, clearThreadAccountMapForAccount, getEffectiveActiveCodexAccountId, isEffectiveCodexAccountPinned } from "../routing";
+import { codexQuotaScopeForModel, clearCodexAccountCooldown, getEffectiveActiveCodexAccountId, isEffectiveCodexAccountPinned } from "../routing";
 import { DEFAULT_ACCOUNT_PRIORITY, MAX_ACCOUNT_PRIORITY, MIN_ACCOUNT_PRIORITY, normalizeAccountPoolStickyLimit, normalizeCodexAccountPoolStrategy, parseAccountPriority } from "../pool-rotation";
 import { MAIN_CODEX_ACCOUNT_ID } from "../main-account";
 import { reconcileLiveStateStores } from "../../lib/state-store-registrations";
 import type { OcxConfig } from "../../types";
 import { CODEX_ACCOUNT_ID_RE, isSelectableCodexPoolAccount, isValidCodexAccountId } from "../account-id";
 import { isCodexResetCreditId, isCodexResetCreditOperationId, isResetCreditAccountReceipt } from "../reset-credit-recovery";
-import { listCodexAuthAccounts, selectFallbackAfterPause, pauseExhaustedCodexAccounts } from "./account-list";
+import { commitAccountPause, listCodexAuthAccounts, pauseExhaustedCodexAccounts } from "./account-list";
 import { jsonResponse } from "./http";
 import { convergeAccountNamespaceCatalog, handleCodexAuthLoginStart, handleCodexAuthLoginCode, handleCodexAuthLoginCancel, handleCodexAuthLoginStatus } from "./login-flow";
 import type { CodexAuthCatalogConvergence } from "./login-flow";
@@ -152,13 +153,11 @@ export async function handleCodexAuthAPI(
       })) {
         return jsonResponse({ error: "account was not resumed: pause_not_remote_clearable", code: "resume_refused", reason: "pause_not_remote_clearable", id }, 409);
       }
+      // Before the pause below, which ends a retained main login at once.
+      assertPersistedConfigNotNewer();
       // Publish every exclusion before reconciling: a duplicate must never become the fallback.
       for (const accountId of accountIds) setCodexAccountPaused(runtimeConfig, accountId, paused);
-      if (paused) {
-        for (const accountId of accountIds) clearThreadAccountMapForAccount(accountId);
-        for (const accountId of accountIds) selectFallbackAfterPause(runtimeConfig, accountId);
-      }
-      saveRuntimeConfig(config, runtimeConfig);
+      commitAccountPause(runtimeConfig, paused ? accountIds : [], () => saveRuntimeConfig(config, runtimeConfig));
       return jsonResponse({
         ok: true,
         id,

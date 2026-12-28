@@ -1,3 +1,4 @@
+import { rebaseAdoptedKeys } from "../config/live-reconcile";
 import { captureAccountAutoPauseFence, accountAutoPauseFenceIsLocal, accountAutoPauseFenceMatchesDisk, effectiveAccountAutoPause } from "../config/account-auto-pause-revisions";
 import type { OcxConfig, OcxProviderConfig } from "../types";
 import type { OAuthAccessSnapshot } from "./index";
@@ -115,6 +116,7 @@ export function captureAccountAutoPauseAttempt(name: string, provider: OcxProvid
       if (outcome.status !== "committed" || !outcome.value) return false;
       config.pausedCodexAccountIds = [...new Set([...(config.pausedCodexAccountIds ?? []), accountId])];
       config.codexAccountPauseState = pauseState;
+      rebaseAdoptedKeys(config, ["pausedCodexAccountIds", "codexAccountPauseState"]);
       clearThreadAccountMapForAccount(accountId);
       reconcileCodexActiveAfterExclusion(config, accountId);
       return true;

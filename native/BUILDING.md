@@ -205,6 +205,19 @@ sources or another commit:
 The engines run in a Linux network namespace that has no way to the public network. Without one, for example
 on macOS, the harness refuses to start. Add `--allow-open-egress` to run it without the block.
 
+`native/ocx-e2e/known-differences.json` lists what ocx-host still does differently. The comparison fails on a
+difference that is not in the list and on a listed one that no longer occurs. So a change that fixes ocx-host also
+removes its lines. With the fix committed and the host built from that commit, this rewrites the list:
+
+    bun native/ocx-e2e/verifier/run-m1.ts --engine-a ts --engine-b rust --rust-bin native/ocx-host/target/debug/ocx-host --update-known-differences
+
+A new difference goes to a group named "new", which the check always refuses. So does another value at a listed place.
+Fix ocx-host instead of listing a difference that your change caused. Otherwise move each line to a group with a
+reason, an owner and an expiry that fit.
+
+A pull request that changes an engine may only remove lines, and a group with its last line. Every other edit of the
+list needs its own pull request without an engine change.
+
 `ci.yml` checks ocx-child and the remote-workspace helper. Shared port policy changes
 and manual check runs select those packages in the Rust workflow too. See
 [Cross-platform CI](../structure/ops/cross-platform-ci.md).

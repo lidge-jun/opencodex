@@ -2,6 +2,10 @@ import { createHmac } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import http from "node:http";
 import { join } from "node:path";
+import type { MessageFacts, RunView } from "../compare/allowlist";
+import { viewBytes, viewHeaderMap } from "../compare/body-view";
+import { escapePointerPart } from "../compare/json-view";
+import type { JsonValue } from "../schema";
 import type { DashboardProbe, DashboardRead } from "./types";
 
 /**
@@ -11,10 +15,9 @@ import type { DashboardProbe, DashboardRead } from "./types";
 export const R10_SECRET_SENTINELS = ["sk-r10-api-key-secret", "synth-key"] as const;
 
 /**
- * R10: black-box reads of the Tier 1 dashboard surface. Each engine is probed with the same
- * requests; the comparator then diffs the projection below, which keeps the TypeScript
- * contract fields and drops what only one engine can produce (pids, uptimes, ports, the
- * TS-only OpenAI catalog, capability flags and spend-ledger state).
+ * R10: black-box reads of the Tier 1 dashboard surface. Each engine is probed with the same requests, and the
+ * comparator compares every header and body in full. What ocx-host does not send yet is listed in
+ * known-differences.json.
  */
 
 export const R10_MANAGEMENT_PATHS = [
@@ -47,7 +50,7 @@ function rawRequest(
   method: string,
   path: string,
   headers: Record<string, string>,
-): Promise<{ status: number; headers: Record<string, string>; text: string }> {
+): Promise<{ status: number; headers: Record<string, string>; bytes: Buffer }> {
   const url = new URL(baseUrl);
   return new Promise((resolve, reject) => {
     const req = http.request(
@@ -61,7 +64,7 @@ function rawRequest(
             if (typeof v === "string") out[k] = v;
             else if (Array.isArray(v)) out[k] = v.join(", ");
           }
-          resolve({ status: res.statusCode ?? 0, headers: out, text: Buffer.concat(chunks).toString("utf8") });
+          resolve({ status: res.statusCode ?? 0, headers: out, bytes: Buffer.concat(chunks) });
         });
         res.on("error", reject);
       },
@@ -76,13 +79,14 @@ async function read(baseUrl: string, method: string, path: string, headers: Reco
   const startedAtMs = Date.now();
   const res = await rawRequest(baseUrl, method, path, headers);
   const finishedAtMs = Date.now();
+  const rawText = res.bytes.toString("utf8");
   let json: unknown = null;
   try {
-    json = JSON.parse(res.text);
+    json = JSON.parse(rawText);
   } catch {
     json = null;
   }
-  return { method, path, auth, status: res.status, headers: res.headers, json, rawText: res.text, startedAtMs, finishedAtMs };
+  return { method, path, auth, status: res.status, headers: res.headers, json, rawText, rawBodyBase64: res.bytes.toString("base64"), startedAtMs, finishedAtMs };
 }
 
 /** The secret a local verifier reads: TS publishes it in runtime-port.json, Rust in its own file. */
@@ -123,6 +127,7 @@ export async function collectDashboardProbe(
   }
   const valid = await read(engine.baseUrl, "GET", "/healthz", { "x-opencodex-attestation-challenge": R10_VALID_CHALLENGE }, false);
   const invalid = await read(engine.baseUrl, "GET", "/healthz", { "x-opencodex-attestation-challenge": R10_INVALID_CHALLENGE }, false);
+  reads.push(valid, invalid);
   const healthPid = (reads[0]?.json as { pid?: unknown } | null)?.pid;
   const pid = typeof healthPid === "number" ? healthPid : null;
   const secret = readAttestationSecret(join(engine.homeDir, "ocx-home"));
@@ -154,9 +159,7 @@ function pick(v: unknown, keys: readonly string[]): Record<string, unknown> | nu
   return out;
 }
 
-const PROVIDER_KEYS = ["adapter", "baseUrl", "allowPrivateNetwork", "upstreamWebsocket", "transientRetryOn5xx", "authMode", "models", "hasApiKey", "hasHeaders", "apiKey"] as const;
 const SUMMARY_KEYS = ["requests", "attemptCount", "measuredRequests", "reportedRequests", "unreportedRequests", "inputTokens", "outputTokens", "totalTokens", "sends", "settledSends", "unresolvedSends"] as const;
-const CONFIGURED_PROVIDERS = new Set(["p1", "p2", "p3"]);
 
 /** Start of the UTC day (the harness pins TZ=UTC) `days` back from `now`, or null for `all`. */
 export function expectedUsageSince(range: string, now: number): number | null {
@@ -204,103 +207,78 @@ export function todaySummaryFitsTurnWindow(probe: DashboardProbe): boolean {
   return counted || excluded;
 }
 
-function projectBody(r: DashboardRead, probe: DashboardProbe): unknown {
-  const body = r.json;
-  const port = probe.enginePort;
-  if (r.status === 401 || r.status === 404) return body;
-  const p = r.path.split("?")[0];
-  if (!isRecord(body) && !Array.isArray(body)) return { nonJson: true };
-  switch (p) {
-    case "/healthz":
-    case "/api/system/health":
-    case "/readyz": {
-      const b = body as Record<string, unknown>;
-      return {
-        status: b.status,
-        service: b.service,
-        versionIsString: typeof b.version === "string",
-        uptimeIsNumber: typeof b.uptime === "number",
-        pidIsNumber: typeof b.pid === "number",
-        ...(p === "/api/system/health" ? {} : { portMatches: b.port === port }),
-        ...(p === "/readyz"
-          ? {
-              protocol: b.protocol,
-              minimumClientProtocol: b.minimumClientProtocol,
-              managementUrlMatches: b.managementUrl === "http://127.0.0.1:" + port,
-              featuresIsArray: Array.isArray(b.features),
-            }
-          : {}),
-      };
-    }
-    case "/api/config": {
-      const b = body as Record<string, unknown>;
-      const providers = isRecord(b.providers) ? b.providers : {};
-      return {
-        portMatches: b.port === port,
-        hostname: b.hostname,
-        defaultProvider: b.defaultProvider,
-        hasCombosKey: "combos" in b,
-        providers: Object.fromEntries(Object.keys(providers).sort().map((k) => [k, pick(providers[k], PROVIDER_KEYS)])),
-      };
-    }
-    case "/api/providers":
-      return Array.isArray(body)
-        ? body.map((row) => pick(row, ["name", ...PROVIDER_KEYS, "disabled"]))
-        : { notArray: true };
-    case "/api/models":
-      return Array.isArray(body)
-        ? body
-            .filter((row) => isRecord(row) && typeof row.provider === "string" && CONFIGURED_PROVIDERS.has(row.provider))
-            .map((row) => pick(row, ["id", "provider", "namespaced", "displayName", "displayNameSource", "disabled"]))
-        : { notArray: true };
-    case "/api/combos": {
-      const combos = isRecord(body) && Array.isArray(body.combos) ? body.combos : null;
-      return combos
-        ? combos.map((c) => ({
-            ...pick(c, ["id", "model", "strategy"]),
-            targets: isRecord(c) && Array.isArray(c.targets) ? c.targets.map((t) => pick(t, ["provider", "model"])) : null,
-          }))
-        : { notList: true };
-    }
-    case "/api/settings": {
-      const b = body as Record<string, unknown>;
-      return { timeZone: b.timeZone, portMatches: b.port === port, hostname: b.hostname };
-    }
-    case "/api/usage": {
-      const b = body as Record<string, unknown>;
-      const range = typeof b.range === "string" ? b.range : "";
-      const summary = pick(b.summary, SUMMARY_KEYS);
-      return {
-        range: b.range,
-        surface: b.surface,
-        sinceMatchesUtcWindow: sinceFitsRead(range, r, b.since),
-        generatedAtIsNumber: typeof b.generatedAt === "number",
-        // `today` alone can lose the turn to a UTC midnight, at a different moment for each
-        // engine, so its count is checked per engine; 7d, 30d and all always hold the turn.
-        summary: range === "today" ? { fitsTurnWindow: todaySummaryFitsTurnWindow(probe) } : summary,
-      };
-    }
-    default:
-      return { unprojected: true };
-  }
+const UTC_DAY_MS = 86_400_000;
+
+/**
+ * Whether midnight UTC fell between the start of the turn and the end of the last read. The turn and a read are then on
+ * different days of the usage pages, and two such runs of one engine would differ.
+ */
+export function crossesMidnight({ turnStartedAtMs, reads }: Pick<DashboardProbe, "turnStartedAtMs" | "reads">): boolean {
+  const times = [turnStartedAtMs ?? reads[0]?.startedAtMs ?? 0, ...reads.map((read) => read.finishedAtMs)];
+  return Math.floor(Math.min(...times) / UTC_DAY_MS) !== Math.floor(Math.max(...times) / UTC_DAY_MS);
 }
 
-/** The compared view of one engine's probe. */
-export function normalizeDashboardProbe(probe: DashboardProbe | null | undefined): unknown {
-  if (!probe) return null;
+/** A usage body lists its days in order and ends with the day of the read. */
+function isUsageDay(value: unknown, position: number, days: number, read: DashboardRead): boolean {
+  return [read.startedAtMs, read.finishedAtMs].some((time) =>
+    value === new Date(time - (days - 1 - position) * UTC_DAY_MS).toISOString().slice(0, 10));
+}
+
+/** The body as received. A read that is written by hand has only its text. */
+const bodyOf = (read: DashboardRead): Buffer => (read.rawBodyBase64 === undefined ? Buffer.from(read.rawText) : Buffer.from(read.rawBodyBase64, "base64"));
+
+/** What the harness can derive on its own for the clock values of a usage body. */
+function messageFacts(read: DashboardRead, probe: DashboardProbe): MessageFacts {
+  const facts: MessageFacts = {
+    bodyBytes: bodyOf(read).byteLength,
+    window: { fromMs: read.startedAtMs, toMs: read.finishedAtMs },
+    attestationProof: probe.attestation.expectedProof,
+  };
+  const body = isRecord(read.json) ? read.json : null;
+  if (!body || !read.path.startsWith("/api/usage?")) return facts;
+  const { snapshotWindowStart: from, snapshotWindowEnd: to } = body;
+  const summary = isRecord(body.summary) ? body.summary : {};
+  const days = Array.isArray(body.days) ? body.days.length : 0;
+  const range = new URL(read.path, "http://127.0.0.1").searchParams.get("range") ?? "";
   return {
-    reads: probe.reads.map((r) => ({
-      request: r.method + " " + r.path + (r.auth ? " (admin)" : ""),
-      status: r.status,
-      mediaType: (r.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase(),
-      body: projectBody(r, probe),
+    ...facts,
+    window: { fromMs: probe.turnStartedAtMs ?? read.startedAtMs, toMs: read.finishedAtMs },
+    usage: {
+      isWindowStart: (value) => sinceFitsRead(range, read, value),
+      isDay: (value, position) => isUsageDay(value, position, days, read),
+      isWindowOrdered: typeof from === "number" && typeof to === "number" && from <= to,
+      turnMs: (probe.turnFinishedAtMs ?? 0) - (probe.turnStartedAtMs ?? 0),
+      tokensPerSecond: (Number(summary.throughputOutputTokens) * 1_000) / Number(summary.throughputDurationMs),
+    },
+  };
+}
+
+/**
+ * Every dashboard answer in full, by its request. A repeated request gets a number: GET /healthz #2 carries the valid
+ * attestation challenge and #3 the malformed one.
+ */
+export function viewDashboardProbe(probe: DashboardProbe, run: RunView, pointer: string): JsonValue {
+  const counts = new Map<string, number>();
+  return {
+    reads: Object.fromEntries(probe.reads.map((read) => {
+      const name = read.method + " " + read.path + (read.auth ? " (admin)" : "");
+      const count = (counts.get(name) ?? 0) + 1;
+      counts.set(name, count);
+      const request = count === 1 ? name : name + " #" + count;
+      const at = pointer + "/reads/" + escapePointerPart(request);
+      const message = messageFacts(read, probe);
+      const date = { ...message, window: { fromMs: read.startedAtMs, toMs: read.finishedAtMs } };
+      return [request, {
+        status: read.status,
+        headers: viewHeaderMap(read.headers, { run, pointer: at + "/headers", message: date }),
+        body: viewBytes(bodyOf(read), { run, pointer: at + "/body", message }),
+      }];
     })),
     attestation: {
       secretFound: probe.attestation.secretFound,
       proofMatchesExpected: probe.attestation.proof !== null && probe.attestation.proof === probe.attestation.expectedProof,
       invalidChallengeProof: probe.attestation.invalidChallengeProof,
     },
-    secretLeaks: dashboardSecretLeaks(probe),
   };
 }
 
@@ -370,6 +348,7 @@ export function validateR10Invariants(probe: DashboardProbe | null | undefined):
   if (probe.attestation.proof === null || probe.attestation.proof !== probe.attestation.expectedProof) {
     errors.push("R10: /healthz attestation proof " + JSON.stringify(probe.attestation.proof) + " does not match the HMAC " + JSON.stringify(probe.attestation.expectedProof));
   }
+  if (get("GET", "/healthz", false)?.headers["x-opencodex-attestation-proof"] !== undefined) errors.push("R10: /healthz sent a proof without a challenge");
   if (probe.attestation.invalidChallengeProof !== null) errors.push("R10: a malformed challenge was answered with a proof");
   const config = get("GET", "/api/config", true)?.json;
   const p3 = isRecord(config) && isRecord(config.providers) ? config.providers.p3 : null;

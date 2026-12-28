@@ -28,6 +28,7 @@ import {
 
 export const COMBO_DEFAULT_WAIT_FOR_COOLDOWN_MS = 0;
 export const COMBO_DEFAULT_COOLDOWN_REPROBE_INTERVAL_MS = 300_000;
+export const COMBO_COOLDOWN_REPROBE_KEYS = ["enabled", "intervalMs"] as const;
 export const JEV_MAX_CANDIDATE_FIELD_CHARS = 512;
 export { isComboSpeedTiers } from "../types/combo-speed-tier";
 export {
@@ -284,7 +285,7 @@ export function comboConfigIssues(
         || !Number.isSafeInteger(reprobe.intervalMs) || reprobe.intervalMs < 1000 || reprobe.intervalMs > 86_400_000)) {
         issues.push({ path: ["cooldownReprobe", "intervalMs"], message: "cooldownReprobe.intervalMs must be an integer from 1000 to 86400000" });
       }
-      if (Object.keys(reprobe).some(key => key !== "enabled" && key !== "intervalMs")) {
+      if (Object.keys(reprobe).some(key => !(COMBO_COOLDOWN_REPROBE_KEYS as readonly string[]).includes(key))) {
         issues.push({ path: ["cooldownReprobe"], message: "cooldownReprobe supports only enabled and intervalMs" });
       }
     }

@@ -5,6 +5,7 @@ import { getCodexAccountCredential, markCodexAccountValidated, readCodexAccountR
 import { clearAccountQuota, isCodexQuotaExhausted, parseUsageQuota, poolWhamPolicyObservation, setAccountQuotaFromParsed } from "../quota";
 import type { StoredAccountQuota, WhamUsageResponse } from "../quota";
 import { ConfigMutationLockError, withConfigMutationLockSync } from "../../config";
+import { assertPersistedConfigNotNewer } from "../../config/persisted-mutation";
 import { appendDefaultCodexAccountNamespace, codexAccountPickerEnabled } from "../account-namespaces";
 import { catalogRefreshIsPending, normalizeCatalogDisposition } from "../catalog-refresh-status";
 import { checkAccountIdCollisionWithNativeMain as checkAccountIdCollision, CodexCollisionReadBusyError } from "./login-collision";
@@ -438,6 +439,7 @@ export async function handleCodexAuthLoginStart(req: Request, config: OcxConfig,
               if (!ownsPendingFlow()) return;
               publishingPoolLogins.add(loginOwner);
               if (existingIdx >= 0) {
+                assertPersistedConfigNotNewer();
                 const generation = saveCodexAccountCredential(accountId, credential, {
                   validationPending: warmup.validatedAt === undefined,
                 });
