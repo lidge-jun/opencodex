@@ -341,6 +341,8 @@ export interface OcxClientConnectionConfig {
 }
 
 export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
+  /** Exact whole-proxy preference, including engine names from newer builds. */
+  engine?: string;
   /** Experimental macOS app-server stdout shim; absent or false disables it. */
   chatgptDesktop?: { appServerShim?: boolean; spendCredits?: boolean };
   port: number;

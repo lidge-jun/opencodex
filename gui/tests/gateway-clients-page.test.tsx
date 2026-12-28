@@ -130,7 +130,7 @@ function button(scope: HTMLElement, label: string): HTMLButtonElement {
 test("lists both clients with state, files, translated notes and the admin_settings warning", async () => {
   await mount();
   const antigravity = card("antigravity");
-  expect(antigravity.querySelector("[data-gateway-state='disconnected']")?.textContent).toBe("Not connected");
+  expect(antigravity.querySelector("[data-gateway-state='off']")?.textContent).toBe("Not connected");
   expect(antigravity.textContent).toContain("/home/u/.antigravity/settings.json");
   expect(antigravity.textContent).toContain("/home/u/.gemini/config/config.json");
   expect(antigravity.querySelector(".notice-warn")?.textContent).toBe("Your organization's admin_settings.json sets a gateway, so this connection has no effect.");
@@ -141,11 +141,20 @@ test("lists both clients with state, files, translated notes and the admin_setti
   expect((antigravity.querySelector("input") as HTMLInputElement).value).toBe("gemini-3-pro");
 
   const agy = card("agy");
-  expect(agy.querySelector("[data-gateway-state='connected']")?.textContent).toBe("Connected");
+  expect(agy.querySelector("[data-gateway-state='on']")?.textContent).toBe("Connected");
   expect(agy.textContent).toContain("not created yet");
   expect(agy.textContent).toContain("Needs agy 1.2.15 or newer.");
   expect(agy.querySelector("input")).toBeNull();
   expect(button(antigravity, "Disconnect").disabled).toBe(true);
+});
+
+test("while recovering, Connect finishes the interrupted write and Disconnect undoes it", async () => {
+  clients[0]!.unifiedState = "recovering";
+  await mount();
+  const antigravity = card("antigravity");
+  expect(button(antigravity, "Connect").disabled).toBe(false);
+  expect((antigravity.querySelector("input") as HTMLInputElement).disabled).toBe(false);
+  expect(button(antigravity, "Disconnect").disabled).toBe(false);
 });
 
 test("connect sends the typed model, says once to restart and rereads status", async () => {

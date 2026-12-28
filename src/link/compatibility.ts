@@ -39,9 +39,14 @@ export const LINK_PROTOCOL_RELEASES: readonly LinkProtocolRelease[] = [
  */
 export const LINK_OPTIONAL_CHILD_FEATURES: ReadonlySet<string> = new Set([LINK_REQUEST_ZSTD_FEATURE]);
 
+const LEGACY_CHILD_FEATURES = new Set([
+  "quota-pool/1", "fallback-policy/1", "link-management-relay", "served-by-header", "relay-auth/2", LINK_PEER_REPORT_FEATURE,
+]);
+
 /** The feature ids a Child reports on the relay challenge. */
 export function linkChildReportFeatures(features: readonly string[]): string[] {
-  return features.filter(id => !LINK_OPTIONAL_CHILD_FEATURES.has(id));
+  // Keep the v2 report stable even if a future build adds optional IDs to its registry.
+  return features.filter(id => LEGACY_CHILD_FEATURES.has(id) && !LINK_OPTIONAL_CHILD_FEATURES.has(id));
 }
 
 export type LinkCompatibilityVerdict = "compatible" | "degraded" | "incompatible" | "unknown";

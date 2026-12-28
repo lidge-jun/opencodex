@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agyAcpPolicyRefusal as policyRefusal, type AgyAcpPolicySignals } from "../../src/adapters/agy-acp/policy";
 import { AGY_ACP_DELEGATION, agyDisabledTools } from "../../src/adapters/agy-acp/acp";
+import { seedAgyDefaultStorage } from "../fixtures/agy-acp/default-storage";
 import { repoPath } from "../helpers/repo-root";
 import { classifyRequestPeer, currentRequestIsLocal, runWithRequestPeer } from "../../src/lib/request-peer-scope";
 import { agyAcpPreflightResponse } from "../../src/server/responses/agy-acp-preflight";
@@ -339,6 +340,9 @@ describe("OCX_AGY_ACP_DELEGATION startup override", () => {
     const root = mkdtempSync(join(tmpdir(), "ocx-agy-delegation-"));
     try {
       const env = { ...process.env, OPENCODEX_HOME: join(root, "home"), CODEX_HOME: join(root, "codex"), ...(optOut ? { OCX_FIXTURE_RESTRICT: "1" } : {}) } as NodeJS.ProcessEnv & { OPENCODEX_HOME: string; CODEX_HOME: string };
+      env.HOME = env.USERPROFILE = root;
+      env.OPENCODEX_AGY_DEFAULT_FILE_STORAGE = "1";
+      seedAgyDefaultStorage(root);
       mkdirSync(env.OPENCODEX_HOME);
       mkdirSync(env.CODEX_HOME);
       delete env.OCX_VIBE_ACP_DELEGATION;

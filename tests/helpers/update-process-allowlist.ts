@@ -20,7 +20,7 @@ const baseProcessAllowlist: readonly (readonly [string, string, number])[] = [
   ["bin/ocx.mjs:<module>:child.kill()","pre-mutation: terminate own sync child after delegate publication failure",1],
   ["src/update/posix-install-supervisor.mjs:supervise:process.kill(-pid, \"SIGKILL\")","supervisor child: terminates only the installer group this supervisor spawned",2],
   ["bin/ocx.mjs:runPackageManagerSelfUpdate:process.exit(10)","pre-mutation session start refusal or mutation entry refusal; scanner checks the latter exact branch",2],
-  ["bin/ocx.mjs:runPackageManagerSelfUpdate:process.exit(1)","terminal failure only; cannot publish successful update",35],
+  ["bin/ocx.mjs:runPackageManagerSelfUpdate:process.exit(1)","terminal failure only; cannot publish successful update",36],
   ["bin/ocx.mjs:runPackageManagerSelfUpdate:process.exit(0)","ordinary launcher/help/probe or terminal prompt outcome; update success remains guarded",1],
   ["bin/ocx.mjs:fail:process.exit(1)","terminal failure only; cannot publish successful update",1],
   ["bin/ocx.mjs:<module>:process.exit(0)","ordinary launcher/help/probe or terminal prompt outcome; update success remains guarded",4],
@@ -34,7 +34,6 @@ const baseProcessAllowlist: readonly (readonly [string, string, number])[] = [
   ['src/update/index.ts:runUpdate:process.once("exit", () => session?.finishPreflight())',"pre-mutation exit cleanup for the legacy session",1],
   ["src/update/index.ts:runUpdateWithSession:process.exit(1)","terminal failure only; cannot publish successful update",4],
   ["src/update/index.ts:runUpdateWithSession:process.exit(updateExitCode)","ordinary launcher/help/probe or terminal prompt outcome; update success remains guarded",1],
-  ["src/update/job.ts:defaultProbeProxyIdentity:fetch(`http://${probeHostname(hostname)}:${port}/healthz`, { signal: AbortSignal.timeout(750), })","bounded loopback health observation, no update control",1],
   ["src/update/notify.ts:maybeShowUpdatePrompt:process.exit(0)","ordinary launcher/help/probe or terminal prompt outcome; update success remains guarded",1],
   ["src/update/service-home-probe-entry.ts:<module>:process.exit(1)","terminal failure only; cannot publish successful update",1],
 ];

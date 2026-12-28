@@ -6,7 +6,7 @@ import { expect, test } from "bun:test";
  * Codex Auth used to be filtered out of the sidebar in Workspace mode, on the
  * reasoning that the Providers workspace embeds the same account pool. The
  * maintainer instead promoted it to the second slot so it is always reachable.
- * That old filter was also a latent WP5 hazard: once Classic is removed there is
+ * That old filter was also a latent WP5 hazard: once the dual-layout split is removed there is
  * no non-workspace mode left, so a viewMode-keyed filter would have hidden the
  * page permanently.
  */

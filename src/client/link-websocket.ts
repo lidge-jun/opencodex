@@ -2,8 +2,9 @@ import type { Server, ServerWebSocket, WebSocketHandler } from "bun";
 import type { Socket } from "node:net";
 import type { LinkDiagnosticRecord, LinkDiagnosticSink } from "../link/diagnostics";
 import { childLinkTraffic, type LinkTrafficBook, type LinkTrafficFlow } from "../link/traffic";
+import { linkAuthNegotiation } from "./link-auth-negotiation";
 import { upgradeRequiredResponse } from "./link-ingress";
-import { forwardLinkUpgradeHeaders, type LinkAdmissionResult, type LinkTunnelGate } from "./link-relay";
+import { relayAuthenticationFailed, forwardLinkUpgradeHeaders, type LinkAdmissionResult, type LinkTunnelGate } from "./link-relay";
 import { CODEX_WS_MAX_MESSAGE_HEADER, LINK_CHILD_WS_LIMITS, linkWebsocketChildReady, type LinkChildWebsocketLimits } from "./link-websocket-limits";
 import { linkWebsocketAdvertisement } from "./link-ws-advertisement";
 import { encodeClientClose, encodeClientPong, encodeClientText, isWireCloseCode, LinkWsFrameReader, LinkWsProtocolError, type LinkWsFrameEvent } from "./link-ws-framer";
@@ -18,7 +19,8 @@ import { openLinkWebsocket, type LinkWebsocketSetupFailure } from "./link-ws-tra
  * keeps today's 426 and nothing touches the network. A tried upgrade passes, in order: no Origin; the link key;
  * the local caps and memory reservation; the tunnel gate (a connecting or reconnecting tunnel is held up
  * to 3 s, then 503, the only transient answer); one preflight and the upgrade on one authenticated
- * connection (link-ws-transport.ts); all inside an 8 s budget. Every other failure is today's 426, which
+ * connection (link-ws-transport.ts) inside an 8 s budget. An unsupported signed requirement
+ * returns 503 link_relay_auth_failed. Every other failure is today's 426, which
  * makes Codex use HTTP for that session.
  *
  * After the upgrade the Child relays whole text messages both ways without parsing or writing any of its
@@ -117,7 +119,7 @@ function relayCloseCode(code: number | null): number {
   return code !== null && isWireCloseCode(code) ? code : 1011;
 }
 
-const FAILURE_REASON: Record<LinkWebsocketSetupFailure, LinkWsFallbackReason> = {
+const FAILURE_REASON: Record<Exclude<LinkWebsocketSetupFailure, "unsupported_required">, LinkWsFallbackReason> = {
   disabled: "not_advertised", credential: "credential", preflight: "preflight", not_advertised: "not_advertised", home_refused: "home_refused",
   handshake: "handshake", timeout: "timeout", aborted: "aborted",
 };
@@ -398,11 +400,6 @@ export function createLinkWebsocketRelay(deps: LinkWebsocketRelayDeps = {}) {
   const diagnostic = (event: LinkDiagnosticRecord["event"], outcome: LinkDiagnosticRecord["outcome"]): void => {
     try { deps.diagnostic?.({ event, outcome }); } catch { /* diagnostics never alter the relay */ }
   };
-  const fallback = (reason: LinkWsFallbackReason): Response => {
-    counted.fallbacks[reason] = (counted.fallbacks[reason] ?? 0) + 1;
-    diagnostic("link_ws_fallback", reason);
-    return upgradeRequiredResponse();
-  };
   const drained = (): Response => {
     counted.fallbacks.draining = (counted.fallbacks.draining ?? 0) + 1;
     diagnostic("link_ws_fallback", "draining");
@@ -427,16 +424,16 @@ export function createLinkWebsocketRelay(deps: LinkWebsocketRelayDeps = {}) {
 
   return {
     /**
-     * Design 3.2 step 2: whether an upgrade may try the Home at all. False keeps today's 426 with no network
-     * I/O. With the release gate closed nothing is counted or written; with it open, the Child-local opt-out
+     * A known refusal needs a fresh preflight even after WS off. False leaves the decision
+     * local to ingress, with no network I/O. With the release gate closed nothing is counted or written; with it open, the Child-local opt-out
      * and a Home whose last applied answer said off are counted in memory (never in the diagnostics file). A
      * link with no applied answer since this process started is tried, and its upgrade's own preflight decides. While the relay drains,
      * an upgrade goes on to its 503 whatever the Home last advertised (the opt-out still keeps it on HTTP).
      */
-    wanted(linkId: string | undefined): boolean {
+    wanted(linkId: string | undefined, recheckRequirement = false): boolean {
       try {
         if (!ready()) return false;
-        const why: LinkWsFallbackReason | null = optOut() ? "local_optout" : draining || advertised(linkId) ? null : "not_advertised";
+        const why: LinkWsFallbackReason | null = optOut() ? "local_optout" : draining || recheckRequirement || advertised(linkId) ? null : "not_advertised";
         if (why) counted.fallbacks[why] = (counted.fallbacks[why] ?? 0) + 1;
         return why === null;
       } catch { return false; }
@@ -444,6 +441,14 @@ export function createLinkWebsocketRelay(deps: LinkWebsocketRelayDeps = {}) {
 
     /** Steps 1 and 3 to 11. Resolves undefined once the local socket is upgraded. */
     async upgrade(req: Request, server: Server<unknown>, target: LinkWebsocketTarget): Promise<Response | undefined> {
+      const fallback = (reason: LinkWsFallbackReason): Response => {
+        if (target.linkId && target.apiKeyId && linkAuthNegotiation.refused(target.linkId, target.apiKeyId)) {
+          return relayAuthenticationFailed("unsupported required link capability");
+        }
+        counted.fallbacks[reason] = (counted.fallbacks[reason] ?? 0) + 1;
+        diagnostic("link_ws_fallback", reason);
+        return upgradeRequiredResponse();
+      };
       if (draining) return drained();
       if (req.headers.has("origin")) return fallback("origin");
       const admissionKey = target.linkKey();
@@ -510,7 +515,12 @@ export function createLinkWebsocketRelay(deps: LinkWebsocketRelayDeps = {}) {
         // Steps 6 to 9 on one authenticated connection.
         const setup = await open({ tunnelPort: target.tunnelPort, admissionKey, linkId: target.linkId, apiKeyId: target.apiKeyId }, headers,
           { signal: budget.signal, preflightMs: limits.preflightMs, upgradeMs: limits.setupBudgetMs, timers, ready });
-        if (!setup.ok) return failed(FAILURE_REASON[setup.reason]);
+        if (!setup.ok) {
+          if (setup.reason !== "unsupported_required") return failed(FAILURE_REASON[setup.reason]);
+          stopBudget();
+          release();
+          return relayAuthenticationFailed("unsupported required link capability");
+        }
         stopBudget();
         if (req.signal.aborted || expired || stopping) {
           setup.socket.destroy();

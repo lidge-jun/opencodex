@@ -10,8 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-/// The Claude module from goat2 looks for its helper here.
-pub(crate) use crate::claude_launch_parse as parse;
+// This launch surface retains a compatibility seam from goat2 for later upstream cutover work.
 use crate::program_path;
 
 const TEXT_BUSY_PAUSES: [Duration; 2] = [Duration::ZERO, Duration::from_millis(5)];

@@ -23,7 +23,7 @@ Drives no management route.
 | `--plan` | boolean | Preview an orchestrated update with --json. |
 | `--yes` | boolean | Apply an orchestrated update with --json. |
 | `--json` | boolean | Emit a versioned plan or result. |
-| `--tag` | string | Select latest or preview for the legacy update or plan. |
+| `--tag` | string | Select latest or preview for the legacy update or plan. With --desktop, preview lets this run install a signed preview; without it only stable releases are considered. |
 | `--version` | string | Select an exact package version for a plan or apply. With --desktop, pin the published release or the installed version. An installed pin can report up-to-date even when a newer release exists. |
 | `--allow-downgrade` | boolean | With a package --plan or --yes and --version, permit an older version (minimum 2.97.0). |
 | `--expect-plan` | string | Require the apply plan to match this planToken. |
@@ -1753,6 +1753,7 @@ Drives no management route.
 
 - Local config/file operation; no management API request or automatic live convergence.
 - Replaces local configuration after schema validation; requires --yes. Restart or explicitly sync if needed.
+- A saved engine name is restored even if this version cannot run it. With --json, engineSelection reports that preference and its blockers.
 
 ### `ocx companion show`
 

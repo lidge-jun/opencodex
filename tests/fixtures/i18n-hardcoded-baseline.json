@@ -1,7 +1,6 @@
 {
   "version": 1,
   "files": {
-    "gui/classic/src/ui.tsx": 2,
     "gui/src/ui.tsx": 2
   }
 }

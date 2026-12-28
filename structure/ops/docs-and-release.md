@@ -83,7 +83,7 @@ Server-configuration credential rows in English and every locale copy distinguis
 Proxy-format, adapter, and provider documentation distinguishes server-level SOCKS5 configured outbound fetch from scheme-specific HTTP(S) routing, and every locale copy carrying that claim stays aligned. The public pages own the runtime detail rather than duplicating it here.
 
 Manual navigation is defined in `docs-site/astro.config.mjs`. When adding a public page, update the
-sidebar and either add localized copies or intentionally accept Starlight fallback behavior. Use slugs for local pages, including Platform Support and OS Keychain, so navigation preserves the selected locale. `tests/ci-workflows/docs-contracts.test.ts` guards canonical docs contracts, literal provider-key references, protected remote examples, foreground quickstart alternatives, separate-terminal and Bash/stdin pairing recipes, Pi reasoning metadata, and the data/management credential and admission-header distinctions across shipped locale copies; `bun run check:i18n` (`tests/ci-workflows/check-i18n.test.ts`) enforces unified all-UI and 12-locale catalog parity, untranslated-prose detection, and the hardcoded-UI AST ratchet. `tests/ci-workflows/docs-remote-hub-claims.test.ts` validates Docker initialization against the image seed and configuration schema; `tests/ci-workflows/docs-bun-source-requirement.test.ts` checks current bundle claims against the package pin.
+sidebar and either add localized copies or intentionally accept Starlight fallback behavior. Use slugs for local pages, including Platform Support and OS Keychain, so navigation preserves the selected locale. `tests/ci-workflows/docs-contracts.test.ts` guards canonical docs contracts, literal provider-key references, protected remote examples, foreground quickstart alternatives, separate-terminal and Bash/stdin pairing recipes, Pi reasoning metadata, and the data/management credential and admission-header distinctions across shipped locale copies; `bun run check:i18n` (`tests/ci-workflows/check-i18n.test.ts`) enforces unified all-UI and 12-locale catalog parity, the locale module layout, untranslated-prose detection, and the hardcoded-UI AST ratchet. `tests/ci-workflows/docs-remote-hub-claims.test.ts` validates Docker initialization against the image seed and configuration schema; `tests/ci-workflows/docs-bun-source-requirement.test.ts` checks current bundle claims against the package pin.
 
 Provider preset totals are recounted from the current registry when a preset lands. The
 documented split is 132 total: 107 key-based, 19 OAuth, five local, and one default
@@ -249,7 +249,7 @@ Storage-policy and API-usage families run as singletons, as do manifest-declared
 This preserves full test membership but does not claim cross-batch shared-process coverage.
 Every primary assertion failure, timeout or crash fails the run; diagnostic singleton
 attribution never turns a failed primary green. Each control batch has a 300-second process
-bound plus 15 seconds for forced reap, inside the 30-minute shard and 75-minute control job caps. Other batch
+bound plus 15 seconds for forced reap, inside the 45-minute shard and 75-minute control job caps. Other batch
 lanes keep their existing defaults; optional parallelism must be a positive integer.
 
 The Windows selector is an operational stability control, not a security boundary. A pull request
@@ -352,7 +352,7 @@ Invariants:
 - `bin/ocx.mjs` selects explicit override, bundled Bun, allowed installer recovery, then validated PATH Bun.
   `src/lib/bun-path-runtime.mjs` requires absolute entries, canonical regular/executable files, the >=1 MB gate, and rejects group/world-writable resolved files or parent directories on POSIX.
   Bounded version-policy and identity checks require `--version` to match `-e`'s `Bun.version`, a stable version with the pinned major at or above the pinned version (currently 1.5.0 ≤ version < 2.0.0).
-  PATH selection stamps `process`; failure may name an installed Desktop CLI without executing it.
+  Both checks use the [internal Bun probe policy](update-supervised-recovery.md#internal-bun-probes). PATH selection stamps `process`; failure may name an installed Desktop CLI without executing it.
   The [Windows service wrapper](#windows-service-wrapper-and-incomplete-updates) keeps its own placeholder wait gate; updater inspection never runs installer recovery.
 - `package.json` carries `"trustedDependencies": ["bun"]` so `bun install` runs the dependency's
   postinstall, and `"engines": { "node": ">=18" }` (Bun is no longer a user prerequisite).
@@ -414,7 +414,7 @@ to equal `true`. Independent review of the legacy history mapping, security revi
 evidence and settings must be resolved before cutover; this text does not attest those gates.
 Docs publishing is separate. Dispatch inputs are `tag` (`latest` or `preview`), `dry-run`
 (default `true`), `expected-sha`, `version` and `resume-after-npm-publish`; `scripts/release.ts`
-dispatches ordinary runs only, so a resume is dispatched by hand. [Cross-platform CI](cross-platform-ci.md) describes the refusal of stale `native/goat2` patches.
+dispatches ordinary runs only, so a resume is dispatched by hand. [Release promotion](release-promotion.md) describes release holds and the preview a stable release needs. [Cross-platform CI](cross-platform-ci.md) describes the refusal of stale `native/goat2` patches.
 
 Each Darwin standalone executable is a thin Mach-O whose sole LC_UUID is rewritten by `scripts/build-standalone.ts` from the product, package version and target architecture before signing. Desktop sidecar preparation consumes these outputs before universal assembly; malformed or missing UUID commands fail the build. This gives each release slice its own stable identity for macOS Local Network privacy.
 The `package-standalone` job in `.github/workflows/release.yml` also builds Bun compiled

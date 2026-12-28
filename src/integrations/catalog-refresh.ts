@@ -15,6 +15,8 @@ const CATALOG_REFRESH_CLIENTS: readonly IntegrationClientId[] = [
   "opencode", "kilo", "qoder", "qoder-cn", "workbuddy", "workbuddy-ai", "gentle-shell", "hermes", "t3code",
   "github-copilot-app",
   "github-copilot",
+  // No model list, but the endpoint moves with the port.
+  "gemini-cli",
 ];
 
 const CATALOG_REFRESH_EXCLUSIONS = {

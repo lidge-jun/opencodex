@@ -1586,7 +1586,7 @@ reports `reason: "latest_unavailable"` and the dashboard offers a retry.
 #### Headless Desktop update
 
 ```bash
-ocx update --desktop [--check] [--json] [--version <version>]
+ocx update --desktop [--check] [--json] [--tag <latest|preview>] [--version <version>]
 ```
 
 Updates an OpenCodex Desktop installation without its window, for example over SSH or from an
@@ -1669,7 +1669,7 @@ keeps reporting such installations as `reason: "desktop-app-owned"`; an orchestr
 `ocx update --desktop --check --json` to learn whether this host can update headlessly. `--version <version>`
 acts only on that published version: when the release feed announces another one, the command ends
 `refused` with reason `version_mismatch` (exit 1) before downloading anything, on `--check` and on an
-update. A Home updating a linked Desktop Child passes its own version this way.
+update. A Home updating a linked Desktop Child passes its own version this way. Only stable releases are considered unless you pass `--tag preview`, which also considers signed previews. The choice applies to that run only and does not change the app's **Get preview updates** setting. To pin a preview, pass both `--tag preview` and `--version <preview>`. Without `--tag preview`, an installed preview stays until a newer stable release is published. Version 2.100.38 and earlier reject `--tag` with `--desktop`.
 
 When `ocx status` on a Windows Desktop installation sees an installed version newer than the
 running proxy, its version warning names both versions and prints this command.
@@ -1945,7 +1945,7 @@ See [Hub observation and recovery](/guides/remote-workspace/#inspect-the-hub-wit
 
 ## Remote Hub client lifecycle
 
-Use `ocx connect <url> --pairing-code-stdin`, `ocx connect status`, `ocx sync`, and `ocx connect rotate --pairing-code-stdin`. The initial catalog download fails after five seconds without incoming bytes, but active transfers may run longer; use `--catalog-timeout <seconds>` (1–120) to override that inactivity window. `ocx disconnect` restores local state offline and does not revoke the hub key. While connected only, `ocx connect revoke --admin-token-stdin` revokes the persisted `apiKeyId`; after disconnect use the hub's **Connect → API Keys** page. Secrets are stdin-only and never belong in argv.
+Use `ocx connect <url> --pairing-code-stdin`, `ocx connect status`, `ocx sync`, and `ocx connect rotate --pairing-code-stdin`. The initial catalog download fails after five seconds without incoming bytes, but active transfers may run longer; use `--catalog-timeout <seconds>` (1–120) to override that inactivity window. `ocx disconnect` restores local state offline and does not revoke the hub key. While connected only, `ocx connect revoke --admin-token-stdin` revokes the persisted `apiKeyId`; after disconnect use the hub's **Route → API Keys** page. Secrets are stdin-only and never belong in argv.
 
 On a Remote Link Child, `ocx connect status` also prints a `Link tunnel:` line (`up`, `down (<reason>)` or `unknown (<reason>)`) read from the running Child's `/readyz`, and `--json` adds `linkTunnel`. `Connection: connected` still means only that the machine is linked; see the [Remote Link guide](/guides/remote-link/).
 

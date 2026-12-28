@@ -1,7 +1,7 @@
 /**
  * Headless OpenCodex Desktop update (`ocx update --desktop`, #8246).
  *
- * One pass: read the published channel, and when it announces a newer version, download this
+ * One pass: read the published channel (`./channel.ts`), and when it announces a newer version, download this
  * installation kind's payload under the acquisition contract, verify it with the GUI updater's
  * embedded key and the published SHA-256, hand it to the installation's applier (`./apply.ts`:
  * the Windows MSI in `./msi-apply.ts`, the macOS bundle in `./macos.ts`, the Debian package in
@@ -10,9 +10,10 @@
  * earlier install whose old runtime is still serving. Every dependency is injected; the
  * production wiring is in `./cli.ts`.
  */
-import { DESKTOP_ACQUIRE_LIMITS, DESKTOP_UPDATE_FEED_URL } from "./trust";
+import { DESKTOP_ACQUIRE_LIMITS } from "./trust";
 import { DesktopAcquireError, type AcquireTimers } from "./acquire";
-import { compareToInstalled, DesktopUpdateRefusal, parseDesktopFeed, parseSha256Sidecar, SHA256_SIDECAR_MAX_BYTES, verifyDesktopPayload, verifySha256 } from "./release";
+import { resolveDesktopCandidate, type DesktopChannel } from "./channel";
+import { compareToInstalled, DesktopUpdateRefusal, parseSha256Sidecar, SHA256_SIDECAR_MAX_BYTES, verifyDesktopPayload, verifySha256 } from "./release";
 import { settleRuntime, type RuntimeCapture, type RuntimeOutcome, type RuntimeReplaceDeps, type SettleInput } from "./runtime";
 import { desktopUpdateCommand, installOcx, type HeadlessInstall, type WindowsDesktopInstall } from "./install";
 import { msiApplier, type MsiApplierDeps } from "./msi-apply";
@@ -148,9 +149,11 @@ export function headlessEarlyResult(outcome: "usage" | "unsupported-installation
 /**
  * expectedVersion (`--version`, #9395): the only published version this run may act on. A Home updating a linked
  * Child passes its own version, so a release published between its check and its apply installs nothing.
+ * channel (`--tag`): previews are considered only for this run and only when it is "preview".
  */
-export async function runHeadlessDesktopUpdate(options: { check: boolean; expectedVersion?: string }, deps: HeadlessDeps): Promise<HeadlessResult> {
+export async function runHeadlessDesktopUpdate(options: { check: boolean; expectedVersion?: string; channel?: DesktopChannel }, deps: HeadlessDeps): Promise<HeadlessResult> {
   const installed = deps.currentVersion;
+  const channel = options.channel ?? "latest";
   const applier = deps.applier ?? defaultApplier(deps);
   const target = applier.target;
   const pathStyle = platformOf(deps.install) === "windows" ? "windows" as const : "posix" as const;
@@ -202,7 +205,7 @@ export async function runHeadlessDesktopUpdate(options: { check: boolean; expect
   // 1. The published channel.
   let candidate;
   try {
-    candidate = parseDesktopFeed(await deps.fetch(DESKTOP_UPDATE_FEED_URL, DESKTOP_ACQUIRE_LIMITS.maxFeedBytes), target);
+    candidate = await resolveDesktopCandidate({ channel, installed, target, fetch: deps.fetch, log: deps.log, publicKey: deps.fixturePublicKey });
   } catch (error) {
     return failure(error, null);
   }
@@ -258,7 +261,7 @@ export async function runHeadlessDesktopUpdate(options: { check: boolean; expect
     return finish({ outcome: "available", exitCode: HEADLESS_EXIT.ok, targetVersion: candidate.version, runtime: runtimeView(live),
       message: `OpenCodex Desktop ${candidate.version} is available (installed: ${installed}). ${blocked
         ? `Installing it needs more rights than this account has: ${capability!.reason ?? "elevation unavailable"}.`
-        : `Install it with: ${desktopUpdateCommand(deps.install)}`}` });
+        : `Install it with: ${desktopUpdateCommand(deps.install)}${channel === "preview" ? " --tag preview" : ""}`}` });
   }
 
   // 3. Admission: rights to install, and no other operation on this installation.

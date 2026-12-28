@@ -214,7 +214,7 @@ async function startRelayFixture(): Promise<void> {
     accessToken: "access-pool-expired", refreshToken: "refresh-pool-expired",
     expiresAt: Date.now() - 60_000, chatgptAccountId: "acct-pool-expired",
   });
-  // A malformed, loosely permitted OAuth store: a Home load backs it up and tightens it.
+  // A malformed, loosely permitted OAuth store: a Home load tightens permissions without making a backup.
   writeFileSync(home.path("auth.json"), "{ not json", { mode: 0o644 });
   const { saveConfig } = await import("../../src/config");
   writeLinkStore(linkStorePath(), {
@@ -850,7 +850,9 @@ describe("Remote Link management relay on the Home", () => {
     const backups = () => readdirSync(home.root).filter(name => name.startsWith("auth.json.invalid-")).length;
     const backupsBefore = backups();
     await homeRead("/api/oauth/accounts?provider=anthropic");
-    expect(backups()).toBeGreaterThan(backupsBefore);
+    expect(backups()).toBe(backupsBefore);
+    expect(readFileSync(home.path("auth.json"), "utf8")).toBe("{ not json");
+    if (process.platform !== "win32") expect(fs.statSync(home.path("auth.json")).mode & 0o777).toBe(0o600);
     externalCalls = [];
     await homeRead("/api/provider-quotas");
     expect(externalCalls.some(url => url.includes("openrouter.ai"))).toBe(true);

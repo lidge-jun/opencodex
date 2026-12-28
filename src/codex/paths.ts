@@ -41,6 +41,7 @@ export function getCodexHome(): string {
 export interface CodexSqliteHomeDeps {
   env?: NodeJS.ProcessEnv;
   cwd?: () => string;
+  driveCwd?: (drive: string) => string | undefined;
   codexHome?: string;
   readConfig?: (path: string) => string;
 }
@@ -102,9 +103,29 @@ export function resolveCodexSqliteHome(deps: CodexSqliteHomeDeps = {}): string {
     : (deps.env ?? process.env).CODEX_SQLITE_HOME?.trim() || "";
   if (!raw) return codexHome;
   const expanded = expandUserPath(raw);
-  return isAbsolute(expanded)
-    ? resolve(expanded)
-    : resolve((deps.cwd ?? process.cwd)(), expanded);
+  const root = process.platform === "win32" ? win32.parse(expanded).root : "";
+  const driveRelative = /^[a-z]:$/i.test(root);
+  if (driveRelative || root.length === 1) {
+    // Both D:sqlite and a rooted path without a drive need the caller's
+    // context. The isolated Bun process may be running on a different drive.
+    const caller = (deps.cwd ?? process.cwd)();
+    if (!win32.isAbsolute(caller) || win32.parse(caller).root.length <= 1) {
+      throw new Error("Cannot resolve sqlite_home without the caller's Windows volume");
+    }
+    const drive = root.toUpperCase();
+    if (!driveRelative || caller.slice(0, 2).toUpperCase() === drive) return win32.resolve(caller, expanded);
+
+    // A mismatched caller drive would let win32.resolve fall back to the
+    // probe cwd. Supply a verified base on the requested drive instead.
+    const env = deps.env ?? process.env;
+    const saved = deps.driveCwd ? deps.driveCwd(drive) : env[`=${drive}`] ?? env[`=${drive.toLowerCase()}`];
+    const base = saved ?? `${drive}\\`;
+    if (!win32.isAbsolute(base) || base.slice(0, 2).toUpperCase() !== drive) {
+      throw new Error("Invalid Windows drive directory for sqlite_home");
+    }
+    return win32.resolve(base, expanded);
+  }
+  return isAbsolute(expanded) ? resolve(expanded) : resolve((deps.cwd ?? process.cwd)(), expanded);
 }
 
 /** Active Codex thread-state database, derived from the call-time SQLite root. */

@@ -56,22 +56,37 @@ export function classifyRoutingEndpoint(value: string): RoutingEndpointKind {
 
 /** Classify actual routing dependency separately from opencodex ownership. */
 export function classifyCodexRouting(content: string, approvedProviderUrl?: (id: string, url: string) => boolean): CodexRoutingKind {
-  const rootBaseUrl = rootTomlString(content, "openai_base_url");
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = Bun.TOML.parse(content) as Record<string, unknown>;
+  } catch {
+    return "unknown";
+  }
+  if (parsed.openai_base_url !== undefined && typeof parsed.openai_base_url !== "string") return "unknown";
+  if (parsed.model_provider !== undefined && typeof parsed.model_provider !== "string") return "unknown";
+  const rootBaseUrl = typeof parsed.openai_base_url === "string"
+    ? parsed.openai_base_url
+    : rootTomlString(content, "openai_base_url");
   if (rootBaseUrl) {
     const endpoint = classifyRoutingEndpoint(rootBaseUrl);
     if (endpoint === "unknown") return "unknown";
     if (hasInjectedOpenaiBaseUrl(content)) return "opencodex-local";
     return endpoint === "local" ? "custom-local" : "custom-remote";
   }
-  const rootProvider = rootTomlString(content, "model_provider");
+  const rootProvider = typeof parsed.model_provider === "string"
+    ? parsed.model_provider
+    : rootTomlString(content, "model_provider");
   if (rootProvider) {
     const providerTableExists =
       providerTableStart(content.split("\n"), rootProvider) !== -1;
-    const providerBaseUrl = providerTableString(
-      content,
-      rootProvider,
-      "base_url",
-    );
+    const providerTable = (parsed.model_providers as Record<string, unknown> | undefined)?.[rootProvider];
+    const parsedProviderBaseUrl = providerTable && typeof providerTable === "object" && !Array.isArray(providerTable)
+      ? (providerTable as Record<string, unknown>).base_url
+      : undefined;
+    if (parsedProviderBaseUrl !== undefined && typeof parsedProviderBaseUrl !== "string") return "unknown";
+    const providerBaseUrl = typeof parsedProviderBaseUrl === "string"
+      ? parsedProviderBaseUrl
+      : providerTableString(content, rootProvider, "base_url");
     if (providerBaseUrl) {
       const endpoint = classifyRoutingEndpoint(providerBaseUrl);
       if (endpoint === "unknown") return "unknown";
@@ -99,12 +114,15 @@ export function isCodexRoutingInjected(): boolean {
   }
 }
 
-export function getCodexRoutingKind(): CodexRoutingKind {
-  const path = CODEX_CONFIG_PATH;
-  if (!existsSync(path)) return "native";
+export function getCodexRoutingKind(path = CODEX_CONFIG_PATH): CodexRoutingKind {
   try {
-    return classifyCodexRouting(readFileSync(path, "utf8"), isApprovedCodexProviderUrl);
-  } catch {
+    const content = readFileSync(path, "utf8");
+    const parsed = Bun.TOML.parse(content) as Record<string, unknown>;
+    if ((parsed.openai_base_url !== undefined && typeof parsed.openai_base_url !== "string")
+      || (parsed.model_provider !== undefined && typeof parsed.model_provider !== "string")) return "unknown";
+    return classifyCodexRouting(content, isApprovedCodexProviderUrl);
+  } catch (error) {
+    if (error && typeof error === "object" && (error as NodeJS.ErrnoException).code === "ENOENT") return "native";
     return "unknown";
   }
 }

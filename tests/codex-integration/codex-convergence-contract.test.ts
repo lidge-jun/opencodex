@@ -630,8 +630,9 @@ test("the route inventory retains every convergence path after separating subage
   const counts = Object.fromEntries([
     ["provider-routes.ts", 8],
     ["model-routes.ts", 17],
-    // The durable revision conflict converges the catalog for adopted combos.
-    ["combo-routes.ts", 3],
+    // Save, delete, the durable revision conflict and the authoritative read converge once each. The other
+    // six belong to a published write: confirmed or not, and with a config file that cannot be read back.
+    ["combo-routes.ts", 10],
     // The /api/v2 convergence moved with the Codex feature routes (#9656).
     ["agent-settings-routes.ts", 0],
     ["agent-feature-routes.ts", 1],
@@ -653,7 +654,7 @@ test("the route inventory retains every convergence path after separating subage
   expect(counts).toEqual({
     "provider-routes.ts": 8,
     "model-routes.ts": 17,
-    "combo-routes.ts": 3,
+    "combo-routes.ts": 10,
     "agent-settings-routes.ts": 0,
     "agent-feature-routes.ts": 1,
     "subagent-model-routes.ts": 1,

@@ -10,8 +10,10 @@ import {
 import { configFieldShape } from "../../src/config/schema/unknown-field-shapes";
 import { ConfigUnknownFieldConflictError, ConfigUnreadableBlockError, type FieldShape } from "../../src/config/unknown-fields";
 import { adoptPersistedDesktopCompatibility, adoptPersistedProviderIntoLiveConfig, reconcileLiveConfigFromDisk } from "../../src/config/live-reconcile";
+import { flushConfigDirHardeningForTests } from "../../src/config/paths";
 import { readClientConnectionState } from "../../src/client/state";
 import { setActiveCodexAccount } from "../../src/codex/routing/active-account";
+import { setAsyncIcaclsRunnerForTests, setIcaclsRunnerForTests } from "../../src/lib/windows-secret-acl";
 import { clearKeyCooldowns } from "../../src/providers/api-key-cooldowns";
 import { rotateKeyOn429 } from "../../src/providers/key-failover";
 import { setActiveProviderApiKey } from "../../src/providers/api-keys";
@@ -42,6 +44,25 @@ afterEach(() => {
   else process.env.OPENCODEX_HOME = previousHome;
   removeTreeWithRetry(home);
 });
+
+/**
+ * On Windows every save runs icacls several times. The two tests that save for every combination
+ * of block and pattern compare documents, so they answer those calls without starting a process.
+ * All other tests in this file save through the real icacls, which fails the save if it fails.
+ */
+function stubIcacls(): void {
+  const ok = { success: true, exitCode: 0, timedOut: false, stdout: "" };
+  setIcaclsRunnerForTests(() => ok);
+  setAsyncIcaclsRunnerForTests(async () => ok);
+}
+
+/** loadConfig hardens the directory in the background, and that work must not outlive the stub. */
+async function restoreIcacls(): Promise<void> {
+  try { await flushConfigDirHardeningForTests(); } finally {
+    setIcaclsRunnerForTests(null);
+    setAsyncIcaclsRunnerForTests(null);
+  }
+}
 
 function write(document: Json): void {
   writeFileSync(getConfigPath(), JSON.stringify(document, null, 2) + "\n");
@@ -525,11 +546,12 @@ describe("round trip", () => {
       } finally { quiet.mockRestore(); }
     });
 
-    test("a running server follows the same rules for every block that becomes unreadable under it", () => {
+    test("a running server follows the same rules for every block that becomes unreadable under it", async () => {
       const quiet = (["warn", "error"] as const).map(method => spyOn(console, method).mockImplementation(() => {}));
       const failures: string[] = [];
       let unreadable = 0;
       try {
+        stubIcacls();
         for (const [key, shape, owner] of blockTargets()) for (const pattern of closedPatterns(shape, key)) {
           const document = everyBlock();
           if (owner(document)[key] === undefined) continue;
@@ -576,7 +598,10 @@ describe("round trip", () => {
             return !Bun.deepEquals(owner(disk())[key], owner(document)[key]);
           });
         }
-      } finally { for (const spy of quiet) spy.mockRestore(); }
+      } finally {
+        await restoreIcacls();
+        for (const spy of quiet) spy.mockRestore();
+      }
       expect(failures).toEqual([]);
       expect(unreadable).toBeGreaterThan(30);
     });
@@ -596,6 +621,7 @@ describe("round trip", () => {
         "the pricing reconciler": live => reconcileUserCostOverlaysFromDisk(live),
       };
       try {
+        stubIcacls();
         for (const [key, shape, owner] of blockTargets()) for (const pattern of closedPatterns(shape, key)) for (const [name, adopt] of Object.entries(adoptions)) {
           const readable = everyBlock();
           readable.providers.custom.apiKeyPool.push({ id: "k2", key: SECRET });
@@ -614,7 +640,11 @@ describe("round trip", () => {
             if (!Bun.deepEquals(after, owner(document)[key])) failures.push(`${pattern}, ${name}: ${JSON.stringify(after)}`);
           } catch (error) { failures.push(`${pattern}, ${name}: ${String(error)}`); }
         }
-      } finally { clearKeyCooldowns(); for (const spy of quiet) spy.mockRestore(); }
+      } finally {
+        await restoreIcacls();
+        clearKeyCooldowns();
+        for (const spy of quiet) spy.mockRestore();
+      }
       expect(failures).toEqual([]);
     }, 60_000);
 

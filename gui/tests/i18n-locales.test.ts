@@ -7,6 +7,7 @@ import {
 } from "../src/i18n/shared";
 import { en } from "../src/i18n/en";
 import { formatUptime } from "../src/formatUptime";
+import { readLocaleModules } from "./helpers/locale-modules";
 import { statusCodeInfo } from "../src/status-codes";
 
 describe("i18n locale contracts", () => {
@@ -102,9 +103,7 @@ describe("i18n locale contracts", () => {
     const duplicates: string[] = [];
 
     for (const { code } of LOCALES) {
-      const text = await Bun.file(
-        new URL(`../src/i18n/${code}.ts`, import.meta.url),
-      ).text();
+      const text = await readLocaleModules(code);
 
       const keyRe = /^\s*"([^"]+)":/gm;
       const seen = new Set<string>();
@@ -118,6 +117,9 @@ describe("i18n locale contracts", () => {
           seen.add(key);
         }
       }
+
+      // The strings must really be in the text just read, or this finds no duplicate in anything.
+      expect(seen.size, code).toBeGreaterThan(5000);
     }
 
     expect(duplicates).toEqual([]);

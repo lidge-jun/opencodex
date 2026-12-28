@@ -4,17 +4,18 @@ import { M1_SCENARIOS, modelProbe, scenario as lookup, type M1Case } from "../si
 import { localSimulator, startUpstreamServer } from "../sim/server";
 import { driveTurns } from "./turns";
 import { randomBytes } from "node:crypto";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import net from "node:net";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { assertSafePort, createIsolatedHomes, removeTemporaryFolder } from "../drive/guards";
 import { assertCleanTeardown, errorText, launchIsolated, stopAfter, TeardownError, type IsolatedProcess } from "../drive/launch";
 import { allocateLoopbackPort } from "../drive/loopback";
 import { assertEgressBlocked } from "../drive/network";
-import type { ProcessExit, TeardownReport } from "../drive/protocol";
+import { teardownProblems, type ProcessExit, type TeardownReport } from "../drive/protocol";
 import { collectDashboardProbe } from "./wave2-dashboard";
 import type {
   EngineKind,
+  EngineRemains,
   ManagementSnapshot,
   NormalizedLogRow,
   ScenarioId,
@@ -44,6 +45,8 @@ export interface EngineHandle {
   buildDirty: boolean | null;
   /** Rejects when a process of the engine ignored SIGTERM, or when the engine ended before this call. */
   stop: () => Promise<TeardownReport | undefined>;
+  /** Known once stop() has ended, also when it failed. null when the supervisor was lost. */
+  remains: () => Omit<EngineRemains, "upstreamSockets"> | null;
 }
 
 export interface UpstreamLaunchOptions {
@@ -68,6 +71,8 @@ export interface EngineLaunchOptions {
   /** Start the engine even though it could reach the public network. */
   allowOpenEgress?: boolean;
   fixture?: M1Case;
+  /** A program with its first arguments that gets the engine's command line appended and must end up executing it. */
+  launcher?: readonly string[];
 }
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
@@ -102,11 +107,14 @@ export function validateLoopbackUpstreamUrl(rawUrl: string): string {
  * Ends the process tree and removes its files. When either fails, the error names every problem and still
  * carries the report. `anyExit` is for a process whose early exit is already reported as a start failure.
  */
-async function endIsolated(label: string, proc: IsolatedProcess, root: string, anyExit = false): Promise<TeardownReport> {
+async function endIsolated(
+  label: string, proc: IsolatedProcess, root: string, anyExit = false, beforeRemoval?: (report: TeardownReport) => void,
+): Promise<TeardownReport> {
   const problems: string[] = [];
   let report: TeardownReport | null = null;
   try {
     report = await proc.stop();
+    beforeRemoval?.(report);
     assertCleanTeardown(label, report, anyExit);
   } catch (err) {
     problems.push(errorText(err));
@@ -314,6 +322,11 @@ export function formatEngineStartupLogs(logs: StartupLogs, adminToken: string): 
     .join("\n");
 }
 
+function listFiles(root: string): string[] {
+  return readdirSync(root, { recursive: true, withFileTypes: true }).filter((entry) => !entry.isDirectory())
+    .map((entry) => relative(root, join(entry.parentPath, entry.name)).replaceAll("\\", "/")).sort();
+}
+
 export async function startEngine(options: EngineLaunchOptions): Promise<EngineHandle> {
   if (options.port !== undefined) assertSafePort(options.port);
   let command: string[];
@@ -325,6 +338,7 @@ export async function startEngine(options: EngineLaunchOptions): Promise<EngineH
     }
     command = [resolve(options.rustBin)];
   }
+  command.unshift(...(options.launcher ?? []));
   const label = `The ${options.kind} engine`;
   const adminToken = createEngineAdminToken();
   const { allowOpenEgress = false } = options;
@@ -431,6 +445,7 @@ export async function startEngine(options: EngineLaunchOptions): Promise<EngineH
     throw failure;
   }
 
+  let remains: ReturnType<EngineHandle["remains"]> = null;
   return {
     kind: options.kind,
     port,
@@ -439,7 +454,11 @@ export async function startEngine(options: EngineLaunchOptions): Promise<EngineH
     homeDir: homes.root,
     buildSha,
     buildDirty,
-    stop: () => endIsolated(label, proc, homes.root),
+    stop: () => endIsolated(label, proc, homes.root, false, (report) => {
+      // A second call reports the same end, but the files are gone by then.
+      remains ??= { shutdownProblems: teardownProblems(report), homeFiles: listFiles(homes.root) };
+    }),
+    remains: () => remains,
   };
 }
 
@@ -695,7 +714,21 @@ export function checkStartup(upstream: UpstreamInspectResponse, fixture: M1Case,
   }
 }
 
-export async function executeScenario(engine: EngineHandle, upstreamBaseUrl: string, scenario: ScenarioId): Promise<ScenarioTrace> {
+/** A normal run breaks off at the first failed check. A fault run collects them, so that the comparator judges the whole trace. */
+export type OnFailedCheck = (error: unknown) => void;
+const breakOff: OnFailedCheck = (error) => { throw error; };
+
+function checked(check: () => void, onFailedCheck: OnFailedCheck): void {
+  try {
+    check();
+  } catch (error) {
+    onFailedCheck(error);
+  }
+}
+
+export async function executeScenario(
+  engine: EngineHandle, upstreamBaseUrl: string, scenario: ScenarioId, onFailedCheck: OnFailedCheck = breakOff,
+): Promise<ScenarioTrace> {
   const spec = lookup(scenario);
   const before = await fetchManagementSnapshot(engine, { pollTimeoutMs: 1500 });
   // The suite reset the upstream before starting the engine. Keep that epoch through shutdown.
@@ -703,7 +736,7 @@ export async function executeScenario(engine: EngineHandle, upstreamBaseUrl: str
   if (startup.scenario !== scenario) throw new Error("Wrong upstream scenario at startup");
   checkStartup(startup, spec, engine.adminToken);
   const startedAtMs = Date.now();
-  const turns = await driveTurns(engine.baseUrl, upstreamBaseUrl, spec);
+  const turns = await driveTurns(engine.baseUrl, upstreamBaseUrl, spec, undefined, onFailedCheck !== breakOff);
   const finishedAtMs = Date.now();
   const aborted = turns.find(t => t.abortedByClient);
   if (aborted) await pollUpstreamAborted(upstreamBaseUrl);
@@ -724,9 +757,32 @@ export async function executeScenario(engine: EngineHandle, upstreamBaseUrl: str
     if (cancel && closed) aborted.abortPropagationMs = (closed.tMonoNs - cancel.tMonoNs) / 1e6;
     else if (at != null) aborted.abortPropagationMs = at - aborted.clientAbortedAtMs;
   }
-  localSimulator(upstreamBaseUrl)?.timeline.check(spec.value.expect.happensBefore);
-  checkRequests(upstream);
+  checked(() => localSimulator(upstreamBaseUrl)?.timeline.check(spec.value.expect.happensBefore), onFailedCheck);
+  checked(() => checkRequests(upstream), onFailedCheck);
   return { engine: engine.kind, scenario, turns, upstream, management, ...(dashboard ? { dashboard } : {}) };
+}
+
+/**
+ * Completes a trace once the engine has ended: with the requests it made while it shut down, also on an external
+ * diagnostic upstream, and with what it left behind. engine.stop() must have returned or failed before.
+ */
+export async function concludeScenario(
+  engine: EngineHandle, trace: ScenarioTrace, upstreamBaseUrl: string, assigned: NonNullable<ScenarioTrace["assigned"]>,
+  onFailedCheck: OnFailedCheck = breakOff,
+): Promise<ScenarioTrace> {
+  const simulator = localSimulator(upstreamBaseUrl);
+  const upstreamSockets = simulator ? await simulator.drain() : null;
+  checked(() => {
+    if (upstreamSockets) throw new Error("Engine left " + upstreamSockets + " upstream sockets open");
+  }, onFailedCheck);
+  const upstream = await inspectUpstream(upstreamBaseUrl);
+  checked(() => checkRequests(upstream), onFailedCheck);
+  checked(() => {
+    if (upstream.scenario !== trace.scenario || upstream.receivedRequests !== trace.upstream.receivedRequests ||
+      upstream.dispatches.length !== trace.upstream.dispatches.length) throw new Error("Unexpected dispatch during shutdown");
+  }, onFailedCheck);
+  const remains = engine.remains();
+  return { ...trace, upstream, assigned, ...(remains ? { remains: { ...remains, upstreamSockets } } : {}) };
 }
 
 export function checkRequests(upstream: UpstreamInspectResponse) {

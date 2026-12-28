@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 /**
  * Self-contained 3-paint provider logo mark (`mask`, `plate`, `dark-plate`, `image`, plus
  * monogram fallback). Styled with inline properties and base CSS tokens so it works in
- * both v2 and classic-shared surfaces without cross-feature imports from ProviderRail.
+ * both modern and older surfaces without cross-feature imports from ProviderRail.
  */
 export function ProviderMark({
   provider,
@@ -99,7 +99,7 @@ export function ProviderMark({
 
 /**
  * Unified provider badge combining the canonical brand mark and formatted provider name.
- * Classic-safe and v2-compatible.
+ * Compatible with the dashboard's legacy and modern styling surfaces.
  */
 export function ProviderBadge({
   provider,

@@ -208,7 +208,7 @@ OpenCodex demandent à Codex de transmettre les remplacements à `spawn_agent` ;
 
 ## Sessions, clés et usage Remote Hub
 
-Le plan de gestion du tableau de bord est séparé du trafic modèle direct client→hub. **Connexion → Clés API** affiche les rotations en attente, montre le secret de remplacement une seule fois et exige une validation ou une annulation explicite. La déconnexion du navigateur n'invalide que la session courante. L'usage connecté vient du hub filtré par `apiKeyId`; l'usage déconnecté est local, sans réplication.
+Le plan de gestion du tableau de bord est séparé du trafic modèle direct client→hub. **Routage → Clés API** affiche les rotations en attente, montre le secret de remplacement une seule fois et exige une validation ou une annulation explicite. La déconnexion du navigateur n'invalide que la session courante. L'usage connecté vient du hub filtré par `apiKeyId`; l'usage déconnecté est local, sans réplication.
 
 ### Afficher une clé API enregistrée
 

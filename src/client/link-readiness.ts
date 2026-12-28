@@ -5,17 +5,20 @@
  * yet every relayed turn fails with 503, so readiness is where that shows: not ready, with one
  * fixed reason word. Nothing here carries ssh output, host names, ports or keys.
  *
- * - A Child-initiated link reads its own tunnel supervisor; no network traffic.
+ * - A Child-initiated link reads its tunnel supervisor. Only an outstanding signed
+ *   refusal needs a fresh, rate-limited preflight to detect recovery.
  * - A Home-initiated link has no local tunnel to inspect (the Home runs `ssh -R`), so it runs
  *   the credential-free relay preflight through the tunnel port. One preflight runs at a time, a
  *   verdict is reused for `LINK_READINESS_TTL_MS`, and a request waits at most
  *   `LINK_READINESS_WAIT_MS` for a running preflight before it answers `link_unverified`. An
  *   unauthenticated caller can therefore cause at most one preflight per TTL.
  */
+import { linkAuthNegotiation } from "./link-auth-negotiation";
+import { UNSUPPORTED_REQUIRED } from "../link/relay-capabilities";
 import { LINK_RELAY_AUTH_TIMEOUT_MS } from "../link/relay-auth";
 import { isLinkPort } from "../link/ports";
 import { probeLinkRelayPreflight, type BoundLinkRelayTarget, type LinkRelayPreflightResult } from "./link-relay-transport";
-import type { ClientLinkSupervisorStatus } from "./link-tunnel";
+import type { ClientLinkSupervisor, ClientLinkSupervisorStatus } from "./link-tunnel";
 
 /**
  * Every reason word /readyz may report. `client_state_changed`: the Child's durable connection no
@@ -25,7 +28,7 @@ import type { ClientLinkSupervisorStatus } from "./link-tunnel";
 export const LINK_READINESS_REASONS = [
   "tunnel_idle", "tunnel_connecting", "tunnel_failed", "tunnel_unavailable", "sidecar_invalid",
   "home_unreachable", "home_unauthorized", "link_auth_failed", "link_credential_unavailable",
-  "link_unverified", "client_state_changed",
+  "link_unverified", "client_state_changed", UNSUPPORTED_REQUIRED,
 ] as const;
 
 export type LinkReadinessReason = typeof LINK_READINESS_REASONS[number];
@@ -66,6 +69,7 @@ export function clientInitiatedLinkReadiness(status: ClientLinkSupervisorStatus)
 
 function fromPreflight(result: LinkRelayPreflightResult): LinkReadiness {
   if (result === "ok") return READY;
+  if (result === UNSUPPORTED_REQUIRED) return notReady(result);
   return notReady(result === "unreachable" ? "home_unreachable" : "link_auth_failed");
 }
 
@@ -104,8 +108,40 @@ export function createHomeInitiatedLinkReadiness(deps: HomeInitiatedLinkReadines
     try { admissionKey = deps.linkKey(); } catch { admissionKey = null; }
     if (!admissionKey) return notReady("link_credential_unavailable");
     const at = now();
-    if (last && at >= last.at && at - last.at < LINK_READINESS_TTL_MS) return last.verdict;
-    const unverified = notReady("link_unverified");
-    return await Promise.race([run(admissionKey), delay(LINK_READINESS_WAIT_MS).then(() => unverified)]);
+    const verdict = last && at >= last.at && at - last.at < LINK_READINESS_TTL_MS
+      ? last.verdict
+      : await Promise.race([run(admissionKey), delay(LINK_READINESS_WAIT_MS).then(() => notReady("link_unverified"))]);
+    // A later refusal overrides a cached ready verdict and survives unanswered rechecks.
+    const { linkId, apiKeyId } = deps.target;
+    return linkId && apiKeyId && linkAuthNegotiation.refused(linkId, apiKeyId) ? notReady(UNSUPPORTED_REQUIRED) : verdict;
+  };
+}
+
+/** Recheck a signed refusal even when no turn, parity report or catalog read is pending.
+ * Share the probe, wait bound and TTL used by a Home-initiated link. A missing key,
+ * failed ownership check or unsuccessful challenge leaves the refusal in force.
+ */
+export function createClientInitiatedLinkReadiness(
+  supervisor: Pick<ClientLinkSupervisor, "status" | "connected">,
+  target: { tunnelPort: number; linkId: string; apiKeyId: string },
+  linkKey: () => string | null,
+): () => Promise<LinkReadiness> {
+  const recheck = createHomeInitiatedLinkReadiness({
+    target, linkKey,
+    async probe(peer, options) {
+      if ((await supervisor.connected()).kind !== "match") return "unreachable";
+      return probeLinkRelayPreflight(peer, options);
+    },
+  });
+  return async () => {
+    const status = supervisor.status();
+    if (!linkAuthNegotiation.refused(target.linkId, target.apiKeyId)) return clientInitiatedLinkReadiness(status);
+    if (status.kind === "tunnel" && status.linkId === target.linkId && status.state.kind === "connected") {
+      await recheck();
+    }
+    // The probe can time out, share a flight or return an earlier cached verdict.
+    // Only the negotiation book knows whether an authenticated answer cleared it.
+    return linkAuthNegotiation.refused(target.linkId, target.apiKeyId)
+      ? notReady(UNSUPPORTED_REQUIRED) : clientInitiatedLinkReadiness(supervisor.status());
   };
 }

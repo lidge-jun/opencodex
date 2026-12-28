@@ -1,8 +1,10 @@
 //! Turns the usage windows of the engine modules into the quota groups of the wire format.
 
-use crate::contracts::usage::{ProviderUsageWindow, UsageWindowKind};
-use crate::engine_api::time;
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use crate::usage_types::{ModelFamily, QuotaBucket, QuotaGroup, QuotaWindow};
+use goat2_usage::time;
+use goat2_usage::usage::{ProviderUsageWindow, UsageWindowKind};
 
 const FIVE_HOURS_MINS: u64 = 5 * 60;
 const WEEK_MINS: u64 = 7 * 24 * 60;
@@ -11,7 +13,10 @@ const WEEK_MINS: u64 = 7 * 24 * 60;
 const NEARLY_USED_PERCENT: f64 = 99.5;
 
 pub(crate) fn now_ms() -> u64 {
-    u64::try_from(time::now_ms()).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis().try_into().unwrap_or(u64::MAX))
+        .unwrap_or(0)
 }
 
 /// Epoch milliseconds of an RFC 3339 time. Impossible dates and times before 1970 read as absent.

@@ -17,6 +17,8 @@ import {
   sendResponsesRequest,
   startUpstream,
 } from "./engine-runner";
+import { ALL_LIVE_FAULTS, runLiveFaults } from "../mutate/live";
+import { describeLiveResult } from "../mutate/run-live";
 import { recordedRequest, runNegativeControls } from "./negative-controls";
 import { requireNamespace } from "../drive/network";
 import {
@@ -1126,7 +1128,7 @@ async function assertCliAndRunnerGuards(): Promise<void> {
     await assert.rejects(
       () =>
         fetchManagementSnapshot(
-          { kind: "ts", port, baseUrl, adminToken: "t", homeDir: "", buildSha: null, buildDirty: null, stop: async () => undefined },
+          { kind: "ts", port, baseUrl, adminToken: "t", homeDir: "", buildSha: null, buildDirty: null, stop: async () => undefined, remains: () => null },
           { pollTimeoutMs: 150 },
         ),
       /\/api\/logs/,
@@ -1179,14 +1181,14 @@ async function assertCliAndRunnerGuards(): Promise<void> {
     await assert.rejects(
       () =>
         fetchManagementSnapshot(
-          { kind: "ts", port: aliasPort, baseUrl: aliasBase, adminToken: "t", homeDir: "", buildSha: null, buildDirty: null, stop: async () => undefined },
+          { kind: "ts", port: aliasPort, baseUrl: aliasBase, adminToken: "t", homeDir: "", buildSha: null, buildDirty: null, stop: async () => undefined, remains: () => null },
           { pollTimeoutMs: 120 },
         ),
       /\/api\/usage/,
     );
     usageMode = "canonical";
     const snap = await fetchManagementSnapshot(
-      { kind: "ts", port: aliasPort, baseUrl: aliasBase, adminToken: "t", homeDir: "", buildSha: null, buildDirty: null, stop: async () => undefined },
+      { kind: "ts", port: aliasPort, baseUrl: aliasBase, adminToken: "t", homeDir: "", buildSha: null, buildDirty: null, stop: async () => undefined, remains: () => null },
       { pollTimeoutMs: 200 },
     );
     assert.equal(snap.logs[0]!.inputTokens, null, "P1-E2: snake_case input_tokens must NOT be accepted silently");
@@ -1245,6 +1247,12 @@ function assertNegativeControls(): void {
     );
     console.log(`[PASS] ${r.id} rejected as expected: ${r.description} -> ${r.reasons[0]}`);
   }
+}
+
+/** Every pull request runs a part of these, see tests/e2e-style/parity-harness-live-faults.test.ts. */
+async function assertLiveFaults(): Promise<void> {
+  const results = await runLiveFaults(ALL_LIVE_FAULTS, { allowOpenEgress }, (result) => console.log(describeLiveResult(result)));
+  assert.deepEqual(results.filter(({ problems }) => problems.length > 0).map(({ id }) => id), [], "live faults");
 }
 
 async function assertRustMissingBinaryBlocked(tmpDir: string): Promise<void> {
@@ -1403,7 +1411,8 @@ async function main(): Promise<void> {
     await assertRustMissingBinaryBlocked(tmpDir);
     await assertRustStaleBinaryRejected(tmpDir);
     await assertTsVsTsDeterminism(tmpDir);
-    console.log("\nALL SELF-CHECKS PASSED (SSE spec + NC01~NC04 + R09/R10 checks + E1 STALE + Rust BLOCKED + TS-vs-TS R01~R10 incl. R07C)");
+    await assertLiveFaults();
+    console.log("\nALL SELF-CHECKS PASSED (SSE spec + NC01~NC04 + live faults + R09/R10 checks + E1 STALE + Rust BLOCKED + TS-vs-TS R01~R10 incl. R07C)");
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
   }

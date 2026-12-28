@@ -3,17 +3,17 @@
  *
  * The official CLI owns the sign-in, which runs in a Terminal (src/cli/account-agy.ts), while the dashboard
  * route starts it and reports on it. The two processes meet in one private ticket file per label: it admits
- * one sign-in at a time, and deleting it cancels that sign-in. A named label signs in to a separate private
+ * one sign-in at a time, including a default CLI still stopping. A named label signs in to a separate private
  * directory first, so the old credential keeps working until the new one replaces it, and the label keeps
  * its CLI data, its place in the pool and its selection. OpenCodex moves the credential file but never reads it.
  */
 import { randomUUID } from "node:crypto";
-import { mkdirSync, renameSync, rmSync } from "node:fs";
+import { lstatSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { ConfigMutationLockError, withConfigMutationLockSync } from "../../config/mutation-lock";
-import { selfHolderIdentity } from "../../lib/process-holder.mjs";
+import { selfHolderIdentity, startIdentityOf } from "../../lib/process-holder.mjs";
 import {
-  loginMarkerFile, registeredProfile, registeredProfileNames, signedInProfile, validProfileName,
+  loginMarkerFile, pendingLoginMarker, profileCredentialFile, registeredProfile, registeredProfileNames, signedInProfile, validProfileName,
 } from "./profiles";
 import { dropTicket, readTicket, replaceFile, signInDir, ticketActive, writeTicket } from "./relogin-ticket";
 
@@ -79,10 +79,14 @@ function claimRelogin(name: string, config: string, root: string, reserved: stri
   }, config);
 }
 
-/** Drop a label's ticket, or only the one named by `id`. The process that holds it notices and stops its sign-in. */
+/** A cancelled default CLI can still write live storage until it exits. Keep its ticket during shutdown. */
 export function cancelRelogin(name: string, config: string, root: string, id?: string): Promise<void> {
   return patiently(() => withConfigMutationLockSync(() => {
-    if (id === undefined || readTicket(name, root)?.id === id) dropTicket(name, root);
+    const ticket = readTicket(name, root);
+    if (id !== undefined && ticket?.id !== id) return;
+    if (name === "default" && ticket?.holder && ticketActive(ticket, Date.now())) {
+      writeTicket(name, root, { ...ticket, cancelled: true });
+    } else dropTicket(name, root);
   }, config));
 }
 
@@ -98,15 +102,49 @@ async function patiently<T>(work: () => T): Promise<T> {
   }
 }
 
-function commitRelogin(name: string, config: string, root: string, id: string, signedIn: string | undefined): void {
+/** A staged marker makes the prior generation unavailable until publication. */
+function markerIdentity(path: string): string | undefined {
+  const file = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+  return file?.isFile() ? [file.dev, file.ino, file.ctimeNs].join(":") : undefined;
+}
+
+function stageMarker(name: string, root: string, id: string) {
+  const path = pendingLoginMarker(name, root);
+  const alreadyPending = !!lstatSync(path, { throwIfNoEntry: false });
+  replaceFile(path, id, "");
+  const identity = markerIdentity(path);
+  if (!identity) throw new Error("Could not stage the sign-in.");
+  return {
+    current: () => markerIdentity(path) === identity,
+    undo: () => {
+      if (!alreadyPending && markerIdentity(path) === identity) rmSync(path, { force: true });
+    },
+  };
+}
+
+function commitRelogin(
+  name: string, config: string, root: string, id: string, signedIn: string | undefined,
+  staged?: { current: () => boolean; succeeded: boolean },
+): void {
   withConfigMutationLockSync(() => {
-    // The default login is already in the CLI's own storage, so it is recorded even if the ticket is gone.
-    if (signedIn === undefined) return replaceFile(loginMarkerFile(name, root), id, "");
-    if (readTicket(name, root)?.id !== id) throw new Error("This sign-in was cancelled or replaced.");
-    if (!registeredProfile(join(root, name))) throw new Error("Unknown Antigravity account.");
-    const token = join("antigravity-cli", "antigravity-oauth-token");
-    // The marker is on disk before the credential moves, so a failed write cannot leave a new login under the old identity.
-    replaceFile(loginMarkerFile(name, root), id, "", () => renameSync(join(signedIn, token), join(root, name, token)));
+    const ticket = readTicket(name, root);
+    if (ticket?.id !== id) throw new Error("This sign-in was cancelled or replaced.");
+    if (signedIn === undefined) {
+      if (!staged?.current()) throw new Error("This sign-in was replaced.");
+      // A failed attempt changes the revision but must not announce a successful sign-in.
+      if (!staged.succeeded || ticket.cancelled) replaceFile(pendingLoginMarker(name, root), id, "failed\n");
+    } else {
+      if (!registeredProfile(join(root, name))) throw new Error("Unknown Antigravity account.");
+      const marker = stageMarker(name, root, id);
+      try {
+        renameSync(profileCredentialFile(signedIn), profileCredentialFile(join(root, name)));
+      } catch (error) {
+        marker.undo();
+        throw error;
+      }
+    }
+    // A failed publication leaves the fence in place. The next successful sign-in repairs it.
+    renameSync(pendingLoginMarker(name, root), loginMarkerFile(name, root));
   }, config);
 }
 
@@ -123,24 +161,61 @@ export interface ReloginOptions {
  * storage for the default account, and rejects when the person does not finish. `signal` aborts on cancellation.
  */
 export async function reloginProfile(
-  name: string, login: (dir: string | undefined, signal: AbortSignal) => Promise<void>, options: ReloginOptions,
+  name: string, login: (dir: string | undefined, signal: AbortSignal, recordWriter?: (pid: number) => Promise<void>) => Promise<void>,
+  options: ReloginOptions,
 ): Promise<void> {
   const { config, root } = options;
   const id = await patiently(() => claimRelogin(name, config, root, options.reserved));
   const cancelled = new AbortController();
-  const watch = setInterval(() => { if (readTicket(name, root)?.id !== id) cancelled.abort(); }, options.cancelPollMs ?? CANCEL_POLL_MS);
+  const stopped = () => {
+    const ticket = readTicket(name, root);
+    return ticket?.id !== id || ticket.cancelled;
+  };
+  const watch = setInterval(() => { if (stopped()) cancelled.abort(); }, options.cancelPollMs ?? CANCEL_POLL_MS);
   const pending = name === "default" ? undefined : signInDir(id, root);
   try {
-    if (pending) mkdirSync(pending, { mode: 0o700 });
-    await login(pending, cancelled.signal);
-    if (pending && !signedInProfile(pending)) throw new Error("agy did not finish signing in to this private account directory.");
-    await patiently(() => commitRelogin(name, config, root, id, pending));
+    if (pending) {
+      mkdirSync(pending, { mode: 0o700 });
+      await login(pending, cancelled.signal);
+      if (!signedInProfile(pending)) throw new Error("agy did not finish signing in to this private account directory.");
+      await patiently(() => commitRelogin(name, config, root, id, pending));
+    } else {
+      const staged = await patiently(() => withConfigMutationLockSync(() => {
+        const ticket = readTicket(name, root);
+        if (ticket?.id !== id || ticket.cancelled) throw new Error("This sign-in was cancelled or replaced.");
+        // The child waits for registration before it can write to the default login.
+        writeTicket(name, root, { ...ticket, writer: "starting" });
+        return stageMarker(name, root, id);
+      }, config));
+      const recordWriter = (pid: number) => {
+        const startTime = startIdentityOf(pid);
+        return patiently(() => withConfigMutationLockSync(() => {
+          const ticket = readTicket(name, root);
+          if (ticket?.id !== id || !ticket.holder || ticket.cancelled || ticket.writer !== "starting") {
+            throw new Error("This sign-in was cancelled or replaced.");
+          }
+          writeTicket(name, root, { ...ticket, writer: { pid, startTime, ownerScope: ticket.holder.ownerScope } });
+        }, config));
+      };
+      let succeeded = false;
+      try {
+        await login(undefined, cancelled.signal, recordWriter);
+        succeeded = true;
+      } finally {
+        // Even a cancelled or failed CLI may have changed the live default login.
+        // Advance its revision, or leave the pending marker if publication fails.
+        await patiently(() => commitRelogin(name, config, root, id, undefined, { current: staged.current, succeeded }));
+      }
+      if (stopped()) throw new Error("The sign-in was cancelled.");
+    }
   } catch (error) {
     // A cancel also removes the private directory, which can fail the sign-in before the watch sees the missing ticket.
-    throw cancelled.signal.aborted || readTicket(name, root)?.id !== id ? new Error("The sign-in was cancelled.") : error;
+    throw cancelled.signal.aborted || stopped() ? new Error("The sign-in was cancelled.") : error;
   } finally {
     clearInterval(watch);
     if (pending) rmSync(pending, { recursive: true, force: true });
-    await cancelRelogin(name, config, root, id).catch(() => { /* a ticket whose process has exited no longer counts */ });
+    await patiently(() => withConfigMutationLockSync(() => {
+      if (readTicket(name, root)?.id === id) dropTicket(name, root);
+    }, config)).catch(() => { /* a ticket whose process has exited no longer counts */ });
   }
 }

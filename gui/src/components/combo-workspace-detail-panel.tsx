@@ -60,6 +60,7 @@ export function DetailPanel({
   onSave,
   onDirtyChange,
   storedRemoved = false,
+  mutationBlocked = false,
 }: {
   /** Management API target; without it the candidate path preview is not offered and JEV stats use same-origin paths. */
   apiBase?: string;
@@ -83,10 +84,11 @@ export function DetailPanel({
   onSaved: (item: ComboItem) => void;
   onRequestRemove?: () => void;
   /** `isCreate` saves create-only: the server refuses an id that is already taken. */
-  onSave: (item: ComboItem, isCreate: boolean, renameFrom?: string, stored?: ComboItem | null) => Promise<{ ok: boolean; error?: string; item?: ComboItem }>;
+  onSave: (item: ComboItem, isCreate: boolean, renameFrom?: string, stored?: ComboItem | null) => Promise<{ ok: boolean; error?: string; item?: ComboItem; warning?: string }>;
   onDirtyChange: (dirty: boolean) => void;
   /** The server no longer has this combo while the draft is kept; Recreate creates it from the draft only if the id is still free. */
   storedRemoved?: boolean;
+  mutationBlocked?: boolean;
 }) {
   const t = useT();
   const [tab, setTab] = useState<DetailTab>("config");
@@ -117,7 +119,7 @@ export function DetailPanel({
   const [conflicts, setConflicts] = useState<string[]>([]);
   const dirty = !draftEquals(draft, baseline);
   const allTargetsExhausted = comboQuotaState(draft.targets, providerQuotaStates, providerMap) === "exhausted";
-  const baselineSyncKey = JSON.stringify([baseline.revision, comboPolicyValues(baseline), baseline.id, baseline.alias, baseline.nativeAlias, baseline.displayName, baseline.strategy, baseline.stickyLimit, baseline.defaultEffort, baseline.imageInput, baseline.reasoningEffortMode, baseline.decisionProvider, baseline.decisionModel, baseline.decisionTimeoutMs, baseline.sessionPin === undefined, baseline.sessionPin, Boolean(baseline.allowMeteredTargets), Boolean(baseline.quotaOnlyFallback), Boolean(baseline.preserveFallbackModel), baseline.targets.map(t => [t.provider, t.model, t.weight, t.reasoningEfforts, t.speedTiers, t.modelProfile, Boolean(t.metered)])]);
+  const baselineSyncKey = JSON.stringify([baseline.revision, comboPolicyValues(baseline), baseline.id, baseline.description, baseline.alias, baseline.nativeAlias, baseline.displayName, baseline.strategy, baseline.stickyLimit, baseline.defaultEffort, baseline.imageInput, baseline.reasoningEffortMode, baseline.defaultEffortMode, baseline.cooldownMs, baseline.waitForCooldownMs, baseline.decisionProvider, baseline.decisionModel, baseline.decisionTimeoutMs, baseline.sessionPin === undefined, baseline.sessionPin, Boolean(baseline.allowMeteredTargets), Boolean(baseline.quotaOnlyFallback), Boolean(baseline.preserveFallbackModel), baseline.targets.map(t => [t.provider, t.model, t.weight, t.reasoningEfforts, t.speedTiers, t.modelProfile, Boolean(t.metered), Boolean(t.lastResort), t.costTier])]);
   const effortMap = useMemo(() => {
     const map = new Map<string, string[] | undefined>();
     for (const model of capabilityModels) {
@@ -225,8 +227,8 @@ export function DetailPanel({
         return;
       }
       setMsg({
-        ok: true,
-        text: isCreate ? t("cws.created", { model: item.model }) : t("cws.saved"),
+        ok: !res.warning,
+        text: res.warning ?? (isCreate ? t("cws.created", { model: item.model }) : t("cws.saved")),
       });
       const saved = res.item ?? item;
       draftBaseline.current = saved;
@@ -265,11 +267,11 @@ export function DetailPanel({
         )}
         <div className="combos-workspace-detail-actions">
           {!isCreate && onRequestRemove && (
-            <button type="button" className="btn btn-ghost btn-sm" onClick={onRequestRemove}>
+            <button type="button" className="btn btn-ghost btn-sm" disabled={busy || mutationBlocked} onClick={onRequestRemove}>
               <IconTrash width={14} height={14} /> {t("common.remove")}
             </button>
           )}
-          <button id={isCreate ? "cwi-edit-create" : "cwi-edit-save"} type="button" className="btn btn-primary btn-sm" disabled={(!isCreate && !dirty) || busy || allTargetsExhausted || conflicts.length > 0} onClick={() => { void save(); }}>
+          <button id={isCreate ? "cwi-edit-create" : "cwi-edit-save"} type="button" className="btn btn-primary btn-sm" disabled={mutationBlocked || (!isCreate && !dirty) || busy || allTargetsExhausted || conflicts.length > 0} onClick={() => { void save(); }}>
             {busy ? t("common.saving") : t(isCreate ? "cws.create" : storedRemoved ? "cws.recreate" : "common.save")}
           </button>
         </div>

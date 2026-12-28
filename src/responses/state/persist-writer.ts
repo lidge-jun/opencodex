@@ -4,7 +4,7 @@ import { atomicWriteFileAsync, chmodIfDrifted, resolveWriteTarget } from "../../
 import type { StoredResponseState } from "../state";
 import { noteWrittenStoreFile, StateStoreForwardFormatError } from "../../state/format-guard";
 import { isResponseStateMemoryOnly, refuseResponseStatePersistence, responseStateFormatRefusal } from "./persistence-mode";
-import { assertSnapshotFormatSupported, snapshotOnDiskMatches, type SnapshotLoadResult } from "./snapshot-codec";
+import { assertSnapshotFormatSupported, snapshotOnDiskMatches, unknownStoreFingerprint, type SnapshotLoadResult } from "./snapshot-codec";
 import { selectSnapshotEntriesWithIds, snapshotPayload } from "./snapshot-select";
 import {
   appendDeltaJournalAsync,
@@ -16,11 +16,21 @@ import {
   deltaCompactRecordThreshold,
   deltaJournalEnableFromBytes,
   deltaJournalPathForTarget,
+  snapshotBytesDigest,
   unlinkDeltaJournal,
   type SnapshotDiskIdentity,
 } from "./delta-journal";
+import { writeDestination } from "../../lib/write-destination";
+import { forgetUnsavedSpill, pinSpillHome, unpinSpillHome } from "../spill-home";
+import { holdsUnknownState, lacksSpillFiles, type OwnedStore } from "./store-ownership";
 
-export type SnapshotWriteOutcome = "stable" | "unstable" | "failed";
+/**
+ * "unstable": written, but there are newer changes. "moved": the path of the snapshot is or was led
+ * elsewhere by a link, so its file lacks this save. The link moved during the save, and the old file
+ * has the save if that was after the rename. Or the link leads to a store with data of its own, which
+ * stays as it is. Both outcomes ask for another save.
+ */
+export type SnapshotWriteOutcome = "stable" | "unstable" | "moved" | "failed";
 
 export interface PersistWriteParams {
   path: string;
@@ -35,6 +45,18 @@ export interface PersistWriteParams {
   readRevision: () => number;
   onAttempt?: () => void;
   onStable: () => void;
+  /** Every spill file the entries name, or null while spill jobs run. */
+  spillFileNames?: () => ReadonlySet<string> | null;
+}
+
+/** The spill files a save names. Read together with its content, since entries change while it is written. */
+function spillFilesOf(ids: Iterable<string>, states: ReadonlyMap<string, StoredResponseState>): string[] {
+  const names: string[] = [];
+  for (const id of ids) {
+    const entry = states.get(id);
+    if (entry?.kind === "spill") names.push(entry.spill.fileName);
+  }
+  return names;
 }
 
 /**
@@ -72,6 +94,8 @@ export class ResponseStatePersistWriter {
     this.lastSnapshotBytes = result.baseIdentity?.size ?? 0;
     this.lastSnapshotDigest = null;
     this.lastSnapshotTarget = result.baseIdentity?.target ?? null;
+    this.owned = result.owned;
+    pinSpillHome();
     this.journalBytes = result.journalBytes;
     this.journalRecords = result.journalRecords;
     this.lastCompactionAt = nowMs;
@@ -114,6 +138,12 @@ export class ResponseStatePersistWriter {
     this.journalBytes = 0;
     this.journalRecords = 0;
     this.lastCompactionAt = 0;
+    this.unsavedSinceMove = false;
+    this.owned = null;
+    this.interrupted.clear();
+    this.unknownStore = undefined;
+    this.warnedWaiting = false;
+    unpinSpillHome();
   }
 
   private restoreBatch(batchDirty: ReadonlySet<string>, batchDeleted: ReadonlySet<string>): void {
@@ -125,7 +155,65 @@ export class ResponseStatePersistWriter {
     }
   }
 
+  private owned: OwnedStore | null = null;
+  /**
+   * Stores that got a snapshot before the link moved away again, by destination, until a save succeeds.
+   * The state still belongs to `owned`, but a save may replace these, because this process wrote them.
+   */
+  private readonly interrupted = new Map<string, OwnedStore>();
+  /**
+   * Fingerprint of the store with data of its own that the link leads to, so waiting saves read it once.
+   * Cleared when the known snapshot or journal changes, since the store may match it from then on.
+   */
+  private unknownStore: string | undefined;
+
+  /** Whether the snapshot path still leads to where the store was loaded or last saved. */
+  ownsDestinationOf(path: string): boolean {
+    return this.owned === null || this.owned.destination === writeDestination(path);
+  }
+
+  /** Set once a warning said that saves wait, until one succeeds. */
+  private warnedWaiting = false;
+
+  /**
+   * Gives the known store whose content is at the destination, or that lies there itself. Throws when a save
+   * would replace a store whose data this process never loaded, or name spill files that are not there.
+   */
+  private assertMayMove(owned: OwnedStore, path: string, destination: string, maxBytes: number, spillFileNames: () => ReadonlySet<string> | null): OwnedStore {
+    let found: OwnedStore | undefined = owned;
+    if (owned.destination !== destination) {
+      const fingerprint = unknownStoreFingerprint(path, destination);
+      if (fingerprint === undefined || fingerprint !== this.unknownStore) {
+        found = [owned, ...this.interrupted.values()].find(known => !holdsUnknownState(path, destination, known, maxBytes));
+        this.unknownStore = found ? undefined : fingerprint ?? "";
+      }
+      if (!found || this.unknownStore !== undefined) this.refuseMove("a store with data of its own, which is left unchanged");
+    }
+    if (lacksSpillFiles(spillFileNames)) this.refuseMove("a directory without the spill files of the current state");
+    return found;
+  }
+
+  private refuseMove(place: string): never {
+    this.warnWaiting(place);
+    throw new Error("The path of the Responses snapshot leads to " + place);
+  }
+
+  private warnWaiting(place: string): void {
+    if (this.warnedWaiting) return;
+    this.warnedWaiting = true;
+    console.warn("[responses-state] A link in the path of the snapshot leads to " + place + ". Continuations stay in memory until it leads back. A restart loads what is there.");
+  }
+
+  /** Set from a save whose link moved until a later one succeeds, however those in between fail. */
+  unsavedSinceMove = false;
+
   async write(params: PersistWriteParams): Promise<SnapshotWriteOutcome> {
+    const outcome = await this.writeAttempts(params);
+    if (outcome !== "failed") this.unsavedSinceMove = outcome === "moved";
+    return outcome;
+  }
+
+  private async writeAttempts(params: PersistWriteParams): Promise<SnapshotWriteOutcome> {
     const {
       path,
       attemptLimit,
@@ -138,26 +226,58 @@ export class ResponseStatePersistWriter {
       readRevision,
       onAttempt,
       onStable,
+      spillFileNames,
     } = params;
+    // Where the path led when the attempt began. A link anywhere in it can move while the save waits.
+    let destination = writeDestination(path);
+    let moved = false;
+    /** The spill files the snapshot under way names. An entry may have been replaced since. */
+    let named: string[] = [];
+    const neededSpillFiles = (): ReadonlySet<string> | null => {
+      const current = spillFileNames?.();
+      return current ? new Set([...current, ...named]) : null;
+    };
+    const owned = this.owned ??= { destination };
+    /** The known store that the last check found at the destination. */
+    let found = owned;
     /**
      * Throws once the files on disk may not be changed any more. A newer build sharing this home may
      * have written them since they were loaded, and a refusal stands until restart, even if files
      * this build supports are back by then. Every wait gives others a turn, so each change to the
-     * files comes right after this check.
+     * files comes right after this check. `target` is the file a save under way is about to change. It
+     * is checked as well, because the path may be a link that points to another file by now.
      */
-    const assertWritable = (): void => {
+    const assertWritable = (target = path): void => {
       const refusal = responseStateFormatRefusal();
       if (refusal) throw refusal;
       if (isResponseStateMemoryOnly()) throw new Error("Responses state is kept in memory only");
-      try { assertSnapshotFormatSupported(path, snapshotFileMaxBytes); }
+      let failure: unknown;
+      // Both outcomes are recorded here, because the code this runs in may handle the error or wrap it.
+      try { for (const file of new Set([path, target])) assertSnapshotFormatSupported(file, snapshotFileMaxBytes); }
       catch (error) {
-        // Recorded here, because the code this runs in may handle the error or wrap it in another.
-        if (error instanceof StateStoreForwardFormatError) refuseResponseStatePersistence(error);
+        if (error instanceof StateStoreForwardFormatError) {
+          refuseResponseStatePersistence(error);
+          throw error;
+        }
+        failure = error;
+      }
+      // Also when the check failed: the link may lead to a place that cannot be inspected by now.
+      const now = writeDestination(path);
+      if (now !== destination || (target !== path && now !== writeDestination(target))) {
+        moved = true;
+        throw new Error("The link to the Responses snapshot moved during the save");
+      }
+      if (failure !== undefined) throw failure;
+      try { found = this.assertMayMove(this.owned ?? owned, path, now, snapshotFileMaxBytes, neededSpillFiles); }
+      catch (error) {
+        moved = true;
         throw error;
       }
     };
     try {
       for (let attempt = 0; attempt < attemptLimit; attempt += 1) {
+        destination = writeDestination(path);
+        named = [];
         assertWritable();
         const revision = readRevision();
         const batchDirty = new Set(this.dirtyIds);
@@ -209,8 +329,16 @@ export class ResponseStatePersistWriter {
           if (chunk.recordCount > 0 && nextBytes <= byteCeiling && nextRecords <= deltaCompactRecordThreshold() && !ageExceeded) {
             for (const id of batchDirty) this.dirtyIds.delete(id);
             for (const id of batchDeleted) this.deletedIds.delete(id);
-            const journalPath = deltaJournalPathForTarget(this.baseIdentity.target);
-            const appended = await appendDeltaJournalAsync(journalPath, chunk.buffer, createNew, assertWritable);
+            const { target } = this.baseIdentity;
+            const appending = spillFilesOf(chunk.putIds, states);
+            const { owned } = this;
+            const appended = await appendDeltaJournalAsync(deltaJournalPathForTarget(target), chunk.buffer, createNew, () => assertWritable(target), written => {
+              appending.forEach(forgetUnsavedSpill);
+              if (createNew) owned.journal = new Bun.CryptoHasher("sha256");
+              if (written === undefined) owned.journal = undefined;
+              else owned.journal?.update(chunk.buffer.subarray(0, written));
+              this.unknownStore = undefined;
+            });
             if (appended) {
               this.journalBytes = nextBytes;
               this.journalRecords = nextRecords;
@@ -223,7 +351,9 @@ export class ResponseStatePersistWriter {
               }
               continue;
             }
-            // Append failed (permissions/symlink/IO): restore batch and compact cleanly below.
+            // Append failed (permissions/symlink/IO): restore batch and compact cleanly below, or with the
+            // next save if that fails as well. The journal may hold some of the records.
+            this.baseIdentity = null;
             this.restoreBatch(batchDirty, batchDeleted);
           }
         }
@@ -231,6 +361,7 @@ export class ResponseStatePersistWriter {
         // Full bounded snapshot write / compaction.
         const selected = selectSnapshotEntriesWithIds(states, snapshotTotalBytes, residentEntryMaxBytes);
         const payload = snapshotPayload(selected.entries);
+        named = spillFilesOf(selected.ids, states);
         const payloadBytes = payload.byteLength;
         const payloadDigest = Bun.hash(payload).toString(36);
         const resolvedTarget = resolveWriteTarget(path);
@@ -252,14 +383,31 @@ export class ResponseStatePersistWriter {
           try {
             mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
             try { chmodIfDrifted(dirname(path), 0o700); } catch { /* best-effort (e.g. Windows) */ }
-            await atomicWriteFileAsync(path, payload, undefined, { validateBeforeRename: assertWritable });
-            noteWrittenStoreFile(path, payload);
-            assertWritable();
+            let written = path;
+            await atomicWriteFileAsync(path, payload, undefined, {
+              validateBeforeRename: target => { written = target; assertWritable(target); },
+              // A link can move, and a size limit apply, before this function goes on.
+              afterRename: () => named.forEach(forgetUnsavedSpill),
+            });
+            noteWrittenStoreFile(path, payload, written);
+            const digest = snapshotBytesDigest(payload);
+            // Where the link led right before the rename. It may lead elsewhere by now. The state then stays
+            // with its store and the spill files there, and a later save can go to either place. The journal
+            // beside the new snapshot is still the one of the store the check found.
+            const saved: OwnedStore = { destination, digest };
+            if (destination === this.owned.destination) this.owned.digest = digest;
+            else this.interrupted.set(destination, { ...saved, journal: found.journal?.copy() });
+            this.unknownStore = undefined;
+            assertWritable(written);
+            this.owned = saved;
+            this.interrupted.clear();
+            this.warnedWaiting = false;
+            pinSpillHome();
             unlinkDeltaJournal(path);
             this.lastSnapshotDigest = payloadDigest;
             this.lastSnapshotBytes = payloadBytes;
             this.lastSnapshotTarget = resolveWriteTarget(path);
-            this.baseIdentity = captureSnapshotDiskIdentity(path, payload);
+            this.baseIdentity = captureSnapshotDiskIdentity(path, payload, digest);
             this.journalBytes = 0;
             this.journalRecords = 0;
             this.lastCompactionAt = nowMs();
@@ -280,7 +428,13 @@ export class ResponseStatePersistWriter {
       }
       return "unstable";
     } catch {
-      return "failed";
+      if (responseStateFormatRefusal()) return "failed";
+      // A move can also make the save fail before its next check, for instance with its directory, or have
+      // happened before the attempt and lead to a place that cannot be used.
+      if (moved || writeDestination(path) !== destination) return "moved";
+      if (this.ownsDestinationOf(path)) return "failed";
+      this.warnWaiting("a place that cannot be used");
+      return "moved";
     }
   }
 }

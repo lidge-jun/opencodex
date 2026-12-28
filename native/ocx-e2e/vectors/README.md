@@ -1,7 +1,10 @@
 # Shared answer vectors
 
-Each JSON file is one question to a pure function of `native/ocx-core-wasm` and the answer that
-TypeScript and Rust must both give. Two tests read every file in `pool/` and `credential/`:
+The `pool/` and `credential/` files are one question to a pure function of `native/ocx-core-wasm`
+and the answer that TypeScript and Rust must both give. The `wasm/` golden array and
+`js-semantics/corpus.json` are separate corpora with their own readers and mutation proofs.
+
+The shared-answer tests read every file in `pool/` and `credential/`:
 
 - `tests/lib/ocx-core-shared-vectors.test.ts` for TypeScript
 - `native/ocx-core-wasm/tests/shared_vectors.rs` for Rust
@@ -19,3 +22,7 @@ TypeScript and Rust must both give. Two tests read every file in `pool/` and `cr
 
 TypeScript is authoritative: when the two languages disagree, fix the Rust side. Format a file the way
 `JSON.stringify(value, null, 2)` does, with a newline at the end. Use made-up credentials only.
+
+The real-Bun JavaScript semantics corpus is generated and checked by
+`js-semantics/generate.ts`. It covers S01–S11 and S19. Its tagged answers preserve values ordinary JSON
+would lose, and every Rust `unsupported` disposition names an owner, phase and reason.

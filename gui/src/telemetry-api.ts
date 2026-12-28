@@ -196,6 +196,16 @@ export async function putTelemetryDecision(
         failure && typeof failure === "object" && typeof (failure as { code?: unknown }).code === "string"
           ? (failure as { code: string }).code
           : null;
+      // The server saved the decision but not everything after it. The status says what the file holds by now.
+      if (failure && typeof failure === "object" && (failure as { published?: unknown }).published === true) {
+        // If it cannot be read, that error goes on, as for a request that dropped, and the choice stays unconfirmed.
+        const saved = await fetchTelemetryStatus(apiBase);
+        // Another writer may have saved the opposite choice since. That is no success, and must not look like one elsewhere.
+        if (saved.decision === decision) {
+          notifyTelemetryStatusChanged(saved);
+          return saved;
+        }
+      }
       throw new TelemetrySaveError(res.status, code);
     }
     const body: unknown = await res.json().catch(() => null);

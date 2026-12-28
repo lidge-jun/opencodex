@@ -15,10 +15,14 @@ import {
   assertDeltaJournalSupported,
   captureSnapshotDiskIdentity,
   deltaJournalPathForSnapshot,
+  deltaJournalPathForTarget,
+  hashDeltaJournal,
   replayMatchingDeltaJournal,
   snapshotBytesDigest,
   type SnapshotDiskIdentity,
 } from "./delta-journal";
+import { writeDestination } from "../../lib/write-destination";
+import type { OwnedStore } from "./store-ownership";
 
 export interface SnapshotLoadStore {
   replaceMapEntry(id: string, next: StoredResponseState): void;
@@ -38,6 +42,7 @@ export interface SnapshotLoadResult {
   baseIdentity?: SnapshotDiskIdentity;
   journalBytes: number;
   journalRecords: number;
+  owned: OwnedStore;
 }
 
 function fileFingerprint(stat: Stats | undefined): string | undefined {
@@ -60,6 +65,12 @@ export function snapshotFileFingerprint(path: string): string | undefined {
   try { delta = fileFingerprint(lstatSync(deltaJournalPathForSnapshot(path), { throwIfNoEntry: false })); }
   catch (error) { delta = missingFile(error) ? "absent" : undefined; }
   return delta === undefined ? undefined : `${base}|${delta}`;
+}
+
+/** A stamp of every file a save to another destination would replace or remove. */
+export function unknownStoreFingerprint(path: string, destination: string): string | undefined {
+  const [snapshot, literal] = [snapshotFileFingerprint(destination), snapshotFileFingerprint(deltaJournalPathForTarget(path))];
+  return snapshot === undefined || literal === undefined ? undefined : snapshot + "|" + literal;
 }
 
 /** Verify the snapshot on disk is still byte-identical and owner-only (0600 on POSIX). */
@@ -92,12 +103,17 @@ export function snapshotFormatRefusal(path: string, maxBytes: number): StateStor
   return undefined;
 }
 
-function refusedSnapshot(refusal: StateStoreForwardFormatError): SnapshotLoadResult {
+function refusedSnapshot(refusal: StateStoreForwardFormatError): Omit<SnapshotLoadResult, "owned"> {
   return { oversized: false, failed: false, refusal, journalBytes: 0, journalRecords: 0 };
 }
 
 /** Read failures are distinct from confirmed absence: neither callers nor cleanup may finalize them. */
 export function loadSnapshotEntries(path: string, maxBytes: number, store: SnapshotLoadStore, cutoff = -Infinity): SnapshotLoadResult {
+  const owned: OwnedStore = { destination: writeDestination(path), journal: hashDeltaJournal(path) };
+  return { ...readSnapshotEntries(path, maxBytes, store, cutoff, owned), owned };
+}
+
+function readSnapshotEntries(path: string, maxBytes: number, store: SnapshotLoadStore, cutoff: number, owned: OwnedStore): Omit<SnapshotLoadResult, "owned"> {
   let fingerprint: string | undefined;
   let rawBytes: Buffer;
   let acceptFile: () => void;
@@ -119,6 +135,7 @@ export function loadSnapshotEntries(path: string, maxBytes: number, store: Snaps
     return missingFile(error) ? { oversized: false, failed: false, fingerprint: "absent|absent", journalBytes: 0, journalRecords: 0 }
       : { oversized: false, failed: true, journalBytes: 0, journalRecords: 0 };
   }
+  owned.digest = snapshotBytesDigest(rawBytes);
   let raw: { version?: unknown; states?: unknown } | undefined;
   try { raw = parseJsonStore("responses-state", rawBytes.toString("utf-8")) as typeof raw; }
   catch (error) { return refusedSnapshot(error as StateStoreForwardFormatError); }
@@ -133,12 +150,11 @@ export function loadSnapshotEntries(path: string, maxBytes: number, store: Snaps
       loadSnapshotEntry(entry[0], entry[1], store, cutoff);
     }
     if (raw.version === 2) {
-      baseIdentity = captureSnapshotDiskIdentity(path, rawBytes) ?? undefined;
+      baseIdentity = captureSnapshotDiskIdentity(path, rawBytes, owned.digest) ?? undefined;
     }
     if (store.deleteEntry) {
-      const digest = baseIdentity?.digest ?? snapshotBytesDigest(rawBytes);
       const deleteEntry = store.deleteEntry;
-      const replayed = replayMatchingDeltaJournal(path, digest, rawBytes.byteLength, {
+      const replayed = replayMatchingDeltaJournal(path, owned.digest, rawBytes.byteLength, {
         onPut: (id, state) => loadSnapshotEntry(id, state, store, cutoff),
         onDelete: deleteEntry,
       });

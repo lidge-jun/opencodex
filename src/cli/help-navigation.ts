@@ -10,7 +10,7 @@ const FAMILY_GROUPS = [
   ["provider", "account", "models", "alias"],
   ["combo", "route", "agent", "effort"],
   ["observe", "inspect", "access", "api"],
-  ["config", "system", "integration"],
+  ["client", "config", "system", "integration"],
 ] as const;
 
 function publicCommand(name: string) {

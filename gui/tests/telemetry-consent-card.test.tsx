@@ -609,3 +609,58 @@ test("Continue shows a spinner while the decision is being saved", async () => {
   expect(host.querySelector(".telemetry-consent-card")).toBeNull();
 });
 
+test.each([true, false])("a published choice whose bookkeeping failed closes the dialog only when the status confirms it (%p)", async saved => {
+  setup();
+  await mountCard();
+  putReply = () => {
+    if (saved) statusResponse = { ...statusResponse, effective: true, reason: "accepted", decision: "accepted" };
+    return Response.json({ ok: false, published: true, bookkeepingError: { code: "config_bookkeeping_failed" } }, { status: 500 });
+  };
+  await act(async () => {
+    click(host.querySelector(".telemetry-consent-card .btn-primary")!);
+    await new Promise(r => setTimeout(r, 30));
+  });
+  expect(host.querySelector(".telemetry-consent-card") === null).toBe(saved);
+  expect(host.querySelector(".notice-err") === null).toBe(saved);
+});
+
+test("a published choice whose status cannot be read keeps the dialog open", async () => {
+  setup();
+  await mountCard();
+  putReply = () => {
+    failMethods.add("GET /api/telemetry");
+    return Response.json({ ok: false, published: true, bookkeepingError: { code: "config_bookkeeping_failed" } }, { status: 500 });
+  };
+  await act(async () => {
+    click(host.querySelector(".telemetry-consent-card .btn-primary")!);
+    await new Promise(r => setTimeout(r, 30));
+  });
+  expect(host.querySelector(".telemetry-consent-card")).not.toBeNull();
+  expect(host.querySelector(".notice-err")).not.toBeNull();
+});
+
+test.each(["the published answer", "a status read that failed once", "a dropped request"])("an opposite choice of somebody else after %s does not close the dialog", async after => {
+  setup();
+  await mountCard();
+  const before = calls.length;
+  putReply = () => {
+    statusResponse = { ...statusResponse, effective: false, reason: "declined", decision: "declined" };
+    if (after === "a dropped request") throw new TypeError("network connection was lost");
+    if (after === "a status read that failed once") {
+      const answer = globalThis.fetch;
+      globalThis.fetch = (async () => {
+        globalThis.fetch = answer;
+        calls.push({ method: "GET", path: "/api/telemetry" });
+        return new Response(null, { status: 503 });
+      }) as unknown as typeof fetch;
+    }
+    return Response.json({ ok: false, published: true, bookkeepingError: { code: "config_bookkeeping_failed" } }, { status: 500 });
+  };
+  await act(async () => {
+    click(host.querySelector(".telemetry-consent-card .btn-primary")!);
+    await new Promise(r => setTimeout(r, 40));
+  });
+  expect(calls.slice(before).map(call => call.method)).toEqual(after === "a status read that failed once" ? ["PUT", "GET", "GET"] : ["PUT", "GET"]);
+  expect(host.querySelector(".telemetry-consent-card")).not.toBeNull();
+  expect(host.querySelector(".notice-err")).not.toBeNull();
+});

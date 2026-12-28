@@ -571,7 +571,7 @@ export const OBSERVE_SYSTEM_CAPABILITIES: readonly Capability[] = [
     routes: [],
     flags: [{"name": "--yes", "value": "boolean", "summary": "Required confirmation before replacing local config.", "required": true}, {"name": "--json", "value": "boolean", "summary": "Emit the result as JSON."}],
     mutates: true, json: "envelope",
-    details: ["Local config/file operation; no management API request or automatic live convergence.", "Replaces local configuration after schema validation; requires --yes. Restart or explicitly sync if needed."],
+    details: ["Local config/file operation; no management API request or automatic live convergence.", "Replaces local configuration after schema validation; requires --yes. Restart or explicitly sync if needed.", "A saved engine name is restored even if this version cannot run it. With --json, engineSelection reports that preference and its blockers."],
   },
   {
     command: ["companion", "show"], summary: "Read companion settings, defaults and presence.",

@@ -118,16 +118,16 @@ describe("GitHub Actions hardening", () => {
     expect(ci.jobs?.static?.["timeout-minutes"]).toBe(5);
     expect(ci.jobs?.test?.["timeout-minutes"]).toBe(60);
     expect(ci.jobs?.gates?.["timeout-minutes"]).toBe(15);
-    // 30 with four shards: run 43508374033 cancelled all four at the 20-minute
-    // wall with no failing tests, and no fifth macOS slot exists for another
+    // 45 with four shards: run 52227922968 cancelled three of them at the 30-minute
+    // wall close to their last batch, and no fifth macOS slot exists for another
     // shard. See the rationale in ci.yml.
-    expect(ci.jobs?.["platform-macos"]?.["timeout-minutes"]).toBe(30);
+    expect(ci.jobs?.["platform-macos"]?.["timeout-minutes"]).toBe(45);
     // 75, not 30: the unsharded control measured 50m39s for a complete run and had
     // therefore never finished inside 30. See the rationale in ci.yml and #4905.
     expect(ci.jobs?.["macos-control"]?.["timeout-minutes"]).toBe(75);
-    // Higher than the Linux shards on purpose: at 15 the Windows leg cancelled a
-    // shard mid-suite, which reports as neither pass nor fail (#2152).
-    expect(ci.jobs?.["platform-windows"]?.["timeout-minutes"]).toBe(45);
+    // At 15 the Windows leg cancelled a shard mid-suite, which reports as neither
+    // pass nor fail (#2152). A passing shard has since taken 41 minutes.
+    expect(ci.jobs?.["platform-windows"]?.["timeout-minutes"]).toBe(60);
     expect(ci.jobs?.["keyring-smoke"]?.["timeout-minutes"]).toBe(8);
     // Same lesson as the Windows shards above, one job later: at 8 the Windows leg
     // spent ~7 minutes installing dependencies and was cancelled at the wall before
@@ -5500,6 +5500,7 @@ test.skipIf(process.platform === "win32")("release shell recovers only unverifie
     for (const path of [output, summary, calls]) writeFileSync(path, "");
     const prelude = String.raw`
       node() { echo "@fixture/renamed"; }
+      git() { :; }; bun() { :; } # The promotion check has its own tests (release-promotion-check.test.ts).
       npm() {
         echo "$*" >> "$CALLS"
         case "$1" in

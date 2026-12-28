@@ -278,7 +278,7 @@ describe("GET /api/client-integrations", () => {
     expect(body.clients.find(client => client.clientId === "aside")).toEqual({
       clientId: "aside", configPath: join(home, ".aside", "u"),
       profiles: [], total: 0, enabledCount: 0, appliedCount: 0, allEnabled: false,
-      state: "unsafe", installed: false, reason: "unresolvable-path",
+      state: "unsafe", unifiedState: "unavailable", safetyState: "unsafe", installed: false, reason: "unresolvable-path",
       snapshotCount: -1, retentionDegraded: true, error: expect.any(String),
     });
     expect(text).not.toContain(REAL_LOOKING_KEY);

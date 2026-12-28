@@ -168,7 +168,7 @@ function usePopoverPlacement(open: boolean, anchorRef: RefObject<HTMLElement | n
       if (!anchor || !popover) return;
       const rect = anchor.getBoundingClientRect();
       const width = popover.offsetWidth;
-      // clientWidth, not innerWidth: a classic vertical scrollbar would otherwise cover the edge.
+      // clientWidth, not innerWidth: a vertical scrollbar would otherwise cover the edge.
       const viewportWidth = document.documentElement.clientWidth || window.innerWidth;
       const maxLeft = Math.max(VIEWPORT_MARGIN, viewportWidth - width - VIEWPORT_MARGIN);
       const left = Math.min(Math.max(rect.left, VIEWPORT_MARGIN), maxLeft);
