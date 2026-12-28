@@ -1,7 +1,7 @@
 /** Crash recovery for server-owned children. A child handle stays private until its record is durable. */
 import { execFileSync, spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstatSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteFileNoFollow, atomicWriteFileNoFollowUnclaimed } from "../config/atomic-write";
 import { ownerScope, samePidSpace, startIdentityOf } from "../lib/process-holder.mjs";
@@ -9,7 +9,7 @@ import { assertSpendLedgerOwnerHeld } from "../lib/spend-ledger-owner";
 import { openVerifiedPidfd } from "../service/health-sentinel-linux";
 import { windowsOwnedProcessNative } from "../service/windows-process-native";
 import { heldHomeId, holdWriterEpoch, homeLeaseSnapshot, recordLockPaths, type HomeLease } from "./home-lease";
-import { currentHolder, isWriterEpoch, observeHolder, readHomeLeaseDescriptor, type HomeLeaseHolder } from "./home-lease-descriptor";
+import { currentHolder, isWriterEpoch, observeHolder, type HomeLeaseHolder } from "./home-lease-descriptor";
 
 const FILE = "owned-processes.json";
 const MAX_BYTES = 2 * 1024 * 1024;
@@ -64,20 +64,33 @@ export type TunnelObservation =
   | { state: "running"; pid: number }
   | { state: "absent" | "unknown"; pid: null };
 
-/** Only a complete, readable lookup can establish absence. A verified live match takes precedence. */
+/**
+ * Doctor only. The current lease descriptor cannot identify a prior lockless owner's file.
+ * A verified live match wins. Only a complete, readable lookup can establish absence.
+ * Startup recovery never uses this directory scan as authority to signal a process.
+ */
 export function observeOwnedTunnel(configDir: string, key: string): TunnelObservation {
-  try {
-    const descriptor = readHomeLeaseDescriptor(configDir);
-    const file = descriptor?.engineSwitchBlocked ? ownerFile(descriptor, descriptor.writerEpoch) : FILE;
-    let unknown = false;
-    for (const row of parse(read(join(configDir, file)))) {
-      if (row.kind !== "ssh" || row.key !== key) continue;
-      const state = observeHolder(row);
-      if (state === "running") return { state, pid: row.pid };
-      if (state === "unknown") unknown = true;
+  let files: string[];
+  try { files = readdirSync(configDir); }
+  catch { return { state: "unknown", pid: null }; }
+
+  let unknown = false;
+  for (const file of files) {
+    if (file !== FILE && !/^owned-processes-[a-f0-9]{64}\.json$/.test(file)) continue;
+    try {
+      const bytes = read(join(configDir, file));
+      if (bytes === null) { unknown = true; continue; } // Disappeared after enumeration.
+      for (const row of parse(bytes)) {
+        if (row.kind !== "ssh" || row.key !== key) continue;
+        const state = observeHolder(row);
+        if (state === "running") return { state, pid: row.pid };
+        if (state === "unknown") unknown = true;
+      }
+    } catch {
+      unknown = true; // Another file can still prove a live match.
     }
-    return { state: unknown ? "unknown" : "absent", pid: null };
-  } catch { return { state: "unknown", pid: null }; }
+  }
+  return { state: unknown ? "unknown" : "absent", pid: null };
 }
 
 function ownerExited(row: RecordEntry): boolean {

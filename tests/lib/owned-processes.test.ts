@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { acquireSpendLedgerServerLifecycle } from "../../src/server/index/spend-ledger-lifecycle";
@@ -265,6 +265,34 @@ test("a lock-unsupported home records a real managed child privately and leaves 
     } finally { lifecycle.release(); }
   } finally { unsupported.mockRestore(); }
 }, COLD_SPAWN_BUDGET_MS);
+
+for (const descriptor of ["missing", "replaced"]) {
+  test(`doctor finds a surviving private tunnel with a ${descriptor} lease descriptor`, async () => {
+    const exec = Database.prototype.exec;
+    const unsupported = spyOn(Database.prototype, "exec").mockImplementation(function (this: Database, sql: string, ...args: never[]) {
+      if (sql.includes("BEGIN")) throw Object.assign(new Error("unsupported"), { code: "SQLITE_IOERR_LOCK" });
+      return exec.call(this, sql, ...args);
+    });
+    try {
+      const first = acquireSpendLedgerServerLifecycle(home);
+      let child: ReturnType<typeof Bun.spawn>;
+      try {
+        child = spawnOwnedProcess("ssh", () => Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 90000)"]), "prior");
+        servers.push(child);
+      } finally { first.release(); }
+      const name = readdirSync(home).find(file => /^owned-processes-[a-f0-9]{64}\.json$/.test(file))!;
+      const path = join(home, name);
+      const bytes = readFileSync(path, "utf8");
+      if (descriptor === "missing") unlinkSync(join(home, "home-lease.json"));
+      const next = descriptor === "replaced" ? acquireSpendLedgerServerLifecycle(home) : undefined;
+      try {
+        expect(observeOwnedTunnel(home, "prior")).toEqual({ state: "running", pid: child.pid });
+        expect(child.exitCode).toBeNull();
+        expect(readFileSync(path, "utf8")).toBe(bytes);
+      } finally { next?.release(); }
+    } finally { unsupported.mockRestore(); }
+  });
+}
 
 test("a probe that exited before registration keeps its output and permits the next launch", async () => {
   const lifecycle = acquireSpendLedgerServerLifecycle(home);

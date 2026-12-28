@@ -2032,6 +2032,7 @@
 4	`disk-only destination refuses unresolved move (legacy ${legacy}, source rejected ${rejectSource})`
 5	`disposed budget ignores late ${operation} without resurrecting either accounting scope`
 3	`distributed pause rejects stale or unowned ${change}`
+2	`doctor finds a surviving private tunnel with a ${descriptor} lease descriptor`
 2	`doctor keeps a down forward unverified with ${evidence} in the child registry`
 9	`does not memoize a ${variant} replacement`
 2	`echo flag survives guard, tap and rewrite=${rewrite}`
@@ -6569,6 +6570,7 @@
 1	distributed image 401 cools the failed key without replaying the paid POST
 1	doctor classifies and explicitly backs up a stable zero-byte coordinator
 1	doctor confirms a remote forward is stopped when no legacy record remains
+1	doctor considers unreadable private registries but ignores lookalike filenames
 1	doctor detects adjacent large file identities
 1	doctor distinguishes unversioned, rowless, and authoritative coordinators
 1	doctor distinguishes zero, pending, retryable, and integrity restore states

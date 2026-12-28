@@ -328,6 +328,17 @@ for (const evidence of ["unreadable", "unknown identity"]) {
   });
 }
 
+test("doctor considers unreadable private registries but ignores lookalike filenames", async () => {
+  writeFileSync(join(root, "owned-processes.json"), JSON.stringify({ schema: 1, children: [] }));
+  writeFileSync(join(root, "owned-processes-invalid.json"), "{broken");
+  writeFileSync(join(root, `owned-processes-${"b".repeat(64)}.json.tmp`), "{broken");
+  expect((await inspectDownForward()).tunnelStatus).toBe("stopped");
+  const path = join(root, `owned-processes-${"a".repeat(64)}.json`);
+  writeFileSync(path, "{broken");
+  expect((await inspectDownForward()).tunnelStatus).toBe("unverified");
+  expect(readFileSync(path, "utf8")).toBe("{broken");
+});
+
 test("stale settings.json reports exact token, port, and NO_PROXY loopback drift with remediation", async () => {
   ensureLocalInterceptCa(root);
   ensureClaudeInterceptProxyToken(root);

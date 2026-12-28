@@ -156,8 +156,9 @@ durable registration. Each server uses a private `owned-processes-<digest>.json`
 its PID space, PID, creation identity, boot and writer epoch. It never sweeps a shared registry
 or another owner's file. Normal exit removes the exact child record and the last exit removes
 that owner's file. A crash can leave both the file and live children for manual inspection.
-A later start, even one with locks, does not sweep those private files. A busy lock never selects
-this mode.
+A later start, even one with locks, does not sweep those private files. The [Claude doctor](clients/claude-remote-1p.md)
+may read them to identify surviving tunnels. That observation cannot authorize a signal or file removal.
+A busy lock never selects this mode.
 
 Some network filesystems refuse the lock call itself (`SQLITE_IOERR_LOCK` and its siblings). The server
 then starts with a warning, unless the descriptor names a server the OS shows running on this machine.
