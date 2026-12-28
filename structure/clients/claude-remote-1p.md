@@ -27,6 +27,7 @@ On headless Linux hosts (`cliFirstParty: true`, `desktopMode: "gateway"`), SSH-s
 - `src/server/management/claude-remote-routes.ts` exposes `GET /api/claude-remote`, `GET /api/claude-remote/status`, `POST /api/claude-remote`, and `DELETE /api/claude-remote/{host}` (mutations require local management authority on trusted loopback ingress). `src/cli/claude-remote.ts` exposes `ocx claude remote add|remove|list|status` through `src/cli/dispatch.ts`.
 - Coverage: `tests/claude-integration/claude-remote-tunnel.test.ts`.
 - Remote add defaults to the live CONNECT port or the configured or derived port. If none is available, the API reports `interceptPort: null` and rejects an omitted `remotePort` before provisioning or saving a host.
+- Remote add refuses a local config file from a later build with 409 before it changes the remote host, and checks again when it saves the host.
 
 ## Unified 1P doctor diagnostics
 

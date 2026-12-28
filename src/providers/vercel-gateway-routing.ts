@@ -1,7 +1,7 @@
 import type { OcxProviderConfig, VercelGatewayRouting } from "../types";
 import { sanitizeLogMetadataString } from "../lib/redact";
 
-const ROUTING_KEYS = new Set(["order", "only", "sort"]);
+export const VERCEL_GATEWAY_ROUTING_KEYS: ReadonlySet<string> = new Set(["order", "only", "sort"]);
 const SORT_VALUES = new Set(["cost", "ttft", "tps"]);
 const MAX_PROVIDER_SLUGS = 64;
 
@@ -27,7 +27,7 @@ export function isCanonicalVercelGatewayTarget(baseUrl: string): boolean {
 
 function routingPreferenceError(value: unknown, field: string): string | null {
   if (!isPlainRecord(value)) return `${field} must be a plain object`;
-  const unknown = Object.keys(value).find(key => !ROUTING_KEYS.has(key));
+  const unknown = Object.keys(value).find(key => !VERCEL_GATEWAY_ROUTING_KEYS.has(key));
   if (unknown) {
     const sanitized = sanitizeLogMetadataString(unknown);
     return `${field} contains unknown field "${sanitized ?? "unknown"}"`;

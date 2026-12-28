@@ -15,16 +15,21 @@ import {
   configHasRebaseProvenance,
   configRebaseDeletionKeys,
   hasPendingConfigTopLevelDeletion,
+  pendingConfigDeletionKeys,
   CONFIG_REBASE_PROVENANCE_KEY,
   projectConfigRebaseProvenance,
 } from "./rebase-provenance";
 import { withConfigMutationLockSync, bumpGenerationForCooperatingConfigWrite } from "./mutation-lock";
-import { ConfigWritePublishedError, persistConfigUnlocked, readRawConfigJson } from "./persist-unlocked";
+import { ConfigWritePublishedError, persistConfigUnlocked, readQuietly, readRawConfigJson } from "./persist-unlocked";
 import { configDiagnosticsFromRaw, openaiBatchConfigError, readConfigDiagnostics, validateConfigCandidate } from "./diagnostics";
 import { normalizePersistedClaudeCode } from "./load-degrade";
+import { assertReadableConfigEdits, knownConfigBlock, removedConfigBlocks } from "./unknown-config-fields";
+import { ConfigUnreadableBlockError, entryId, valueAtPath } from "./unknown-fields";
+import { assertConfigSavable } from "./newer-version";
 import { reconcileApiKeys } from "./api-key-reconcile";
 import { applyClaudeTierEdits, type ClaudeTierEdits } from "../claude/tier-model-edits";
-import { captureLiveTopologyBaseline, LIVE_TOPOLOGY_KEYS, projectLiveTopology } from "./live-topology";
+import { withLaterClaudeCodeFields } from "./claude-code-later-fields";
+import { captureLiveTopologyBaseline, LIVE_TOPOLOGY_KEYS, projectLiveTopology, withLiveTopologyBaseline } from "./live-topology";
 
 // ---------------------------------------------------------------------------
 // Hand-edit protection for the `claudeCode` subtree (devlog 260726_claude_auth_auto/040 H1).
@@ -257,6 +262,15 @@ const persistedLiveServerBinding = new WeakMap<OcxConfig, PersistedServerBinding
  * long-lived server config.
  */
 const detachedConfigSnapshots = new WeakSet<OcxConfig>();
+
+/** What the live config was when it last matched the file: the state an unsaved edit is measured against. */
+export function liveConfigSavedState(config: OcxConfig): Record<string, unknown> | undefined {
+  const armed = liveConfigBaseline.get(config);
+  if (!armed) return undefined;
+  const state = withLiveTopologyBaseline(config, armed);
+  if (claudeCodeBaseline.has(config)) state.claudeCode = claudeCodeBaseline.get(config);
+  return state;
+}
 
 /**
  * Arm the baseline for a long-lived config. MANDATORY at `startServer`, not lazy on
@@ -594,6 +608,9 @@ export function reconcileLiveConfigFromDisk(config: OcxConfig, persistedBaseline
     if (armed) copyBatchPolicy(armed, persisted);
   }
   applyConfigObjectChildDeletions(config, childDeletions);
+  const agreed = liveConfigBaseline.get(config);
+  if (agreed) advanceAgreedBaseline(agreed as unknown as Record<string, unknown>, config as unknown as Record<string, unknown>, persisted as unknown as Record<string, unknown>,
+    new Set([...LIVE_TOPOLOGY_KEYS, ...BATCH_ACCESS_KEYS, "claudeCode", CONFIG_REBASE_PROVENANCE_KEY]));
 
   if (claudeGuardArmed && !pendingLiveClaudeMutation) {
     if (persisted.claudeCode === undefined) delete config.claudeCode;
@@ -629,6 +646,85 @@ function readPersistedServerBinding(
   return { port, ...(hostname !== undefined ? { hostname } : {}) };
 }
 
+/** Take a refused edit back out of the live config. Left there, it would fail every later save as well. */
+function revertLiveEdit(config: OcxConfig, baseline: Record<string, unknown>, path: readonly (string | number)[]): void {
+  const parent = valueAtPath(config, path.slice(0, -1));
+  if (!parent || typeof parent !== "object") return;
+  const key = String(path.at(-1));
+  const before = structuredClone(valueAtPath(baseline, path));
+  if (Array.isArray(parent)) {
+    const index = parent.findIndex(row => entryId(row) === key);
+    if (index >= 0) parent.splice(index, 1, ...(before === undefined ? [] : [before]));
+  } else if (before === undefined) delete (parent as Record<string, unknown>)[key];
+  else (parent as Record<string, unknown>)[key] = before;
+}
+
+/**
+ * Where live and file agree, also on a value neither has, that is the common ancestor of every later
+ * change. An older baseline would make an adopted value look like an edit, or a missing one like a deletion.
+ */
+function advanceAgreedBaseline(baseline: Record<string, unknown>, live: Record<string, unknown>, disk: Record<string, unknown>, skipped?: ReadonlySet<string>): void {
+  const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
+  const own = (value: Record<string, unknown>, key: string): unknown => Object.hasOwn(value, key) ? value[key] : undefined;
+  for (const key of new Set([...Object.keys(baseline), ...Object.keys(live), ...Object.keys(disk)])) {
+    if (skipped?.has(key)) continue;
+    const [before, ours, theirs] = [own(baseline, key), own(live, key), own(disk, key)];
+    if (deepEqual(ours, theirs)) {
+      if (ours === undefined) delete baseline[key];
+      else baseline[key] = structuredClone(ours);
+    } else if (record(before) && record(ours) && record(theirs)) advanceAgreedBaseline(before, ours, theirs);
+    else if (Array.isArray(before) && Array.isArray(ours) && Array.isArray(theirs)) {
+      const ids = new Set([...ours, ...theirs].map(entryId));
+      baseline[key] = before.filter(row => entryId(row) === undefined || ids.has(entryId(row)));
+      for (const row of baseline[key] as unknown[]) {
+        const same = (other: unknown): boolean => entryId(other) === entryId(row);
+        const [local, saved] = entryId(row) === undefined ? [] : [ours.find(same), theirs.find(same)];
+        if (record(row) && record(local) && record(saved)) advanceAgreedBaseline(row, local, saved);
+      }
+    }
+  }
+}
+
+/**
+ * Call right after a live config took over what a scoped write committed. Without it, the next live
+ * save would take the adopted value for a pending edit, and an absent one for a deletion.
+ */
+export function rebaseAdoptedKeys(config: OcxConfig, keys: readonly (keyof OcxConfig)[]): void {
+  const baseline = liveConfigBaseline.get(config) as Record<string, unknown> | undefined;
+  if (!baseline) return;
+  for (const key of keys) {
+    // A known absent key stays present on both sides, so a value someone adds to the file later is adopted.
+    if (config[key] === undefined) (config as unknown as Record<string, unknown>)[key] = undefined;
+    baseline[key] = structuredClone(config[key]);
+  }
+}
+
+/** The same for one value inside nested objects that the baseline has as well. */
+export function rebaseAdoptedValue(config: OcxConfig, path: readonly string[], value: unknown): void {
+  const key = path.at(-1)!;
+  const roots = [liveConfigBaseline.get(config), path[0] === "claudeCode" && claudeCodeBaseline.has(config) ? { claudeCode: claudeCodeBaseline.get(config) } : undefined];
+  for (const root of roots) {
+    const parent = root && valueAtPath(root, path.slice(0, -1));
+    if (!parent || typeof parent !== "object") continue;
+    if (value === undefined) delete (parent as Record<string, unknown>)[key];
+    else (parent as Record<string, unknown>)[key] = structuredClone(value);
+    if (path.length === 1 && root !== roots[0]) claudeCodeBaseline.set(config, structuredClone(value));
+  }
+}
+
+/** The same for one provider row, or for one field of it. */
+export function rebaseAdoptedProvider(config: OcxConfig, name: string, field?: keyof OcxProviderConfig): void {
+  const baseline = liveConfigBaseline.get(config);
+  if (!baseline) return;
+  if (field) {
+    const [row, live] = [baseline.providers[name] as unknown as Record<string, unknown> | undefined, config.providers[name]];
+    if (!row || !live) return;
+    if (live[field] === undefined) delete row[field];
+    else row[field] = structuredClone(live[field]);
+  } else if (config.providers[name]) baseline.providers[name] = structuredClone(config.providers[name]);
+  else delete baseline.providers[name];
+}
+
 /**
  * The save entry point for every writer holding a LIVE server config, and for a
  * detached snapshot armed through {@link armDetachedConfigBaseline}. The live
@@ -649,14 +745,22 @@ function readPersistedServerBinding(
  * saves.
  *
  * `claudeTierEdits` are the tiers of `claudeCode.tierModels` this save is about. They are applied to
- * the tiers on disk under the lock, so every other tier keeps its disk value.
+ * the tiers on disk under the lock, so every other tier keeps its disk value. `null` clears every tier,
+ * also one that only a later build knows.
  */
 export function saveConfigPreservingClaudeCode(
-  config: OcxConfig, claudeTierEdits?: ClaudeTierEdits, applyRebasedPoolEdit?: () => void,
+  config: OcxConfig, claudeTierEdits?: ClaudeTierEdits | null, applyRebasedPoolEdit?: () => void,
 ): void {
   const pinError = configReasoningPinsConfigError(config);
   if (pinError) throw new Error(pinError);
+  assertConfigSavable(config);
   let published = false;
+  // Decided before the merge below adopts anything: what this writer deleted, and what it ever held.
+  const deleted = pendingConfigDeletionKeys(config);
+  const armedBaseline = liveConfigBaseline.get(config);
+  const writerBaseline = armedBaseline && withLiveTopologyBaseline(config, armedBaseline);
+  let removed: Set<string> | undefined;
+  const held = armedBaseline && new Set([...Object.keys(armedBaseline), ...Object.keys(config)]);
   const persist = (candidate: OcxConfig): void => {
     const batchError = openaiBatchConfigError(candidate);
     if (batchError) throw new Error(batchError);
@@ -664,9 +768,9 @@ export function saveConfigPreservingClaudeCode(
       const validation = validateConfigCandidate(candidate);
       if (!validation.ok) throw new Error(validation.error);
     }
-    const changed = persistConfigUnlocked(candidate);
+    const changed = persistConfigUnlocked(candidate, { deleted, held, removed, editsChecked: writerBaseline !== undefined });
     published = true;
-    if (changed) bumpGenerationForCooperatingConfigWrite();
+      if (changed) bumpGenerationForCooperatingConfigWrite();
   };
   const save = () => withConfigMutationLockSync(() => {
     const childDeletions = prepareConfigObjectChildDeletionRebase(config);
@@ -674,6 +778,12 @@ export function saveConfigPreservingClaudeCode(
     // One authoritative pre-write read feeds both the live-config reconciliation and
     // custom-model deletion migration. A second read could observe different bytes.
     const onDisk = readRawConfigJson(true);
+    // Before the merge, which drops what the file no longer holds in readable form. A value equal to the
+    // baseline is untouched, as in the merge itself.
+    if (writerBaseline && onDisk) {
+      removed = removedConfigBlocks(onDisk, writerBaseline, config as unknown as Record<string, unknown>);
+      assertReadableConfigEdits(onDisk, config, readQuietly, (path, value) => !Bun.deepEquals(value, valueAtPath(writerBaseline, path)));
+    }
     const pauseBefore = snapshotAutoPauseFingerprints(config);
     const baseline = liveConfigBaseline.get(config);
     let diskDeletedKeys = new Set<string>();
@@ -757,16 +867,23 @@ export function saveConfigPreservingClaudeCode(
     if (claudeCodeBaseline.has(config)) {
       if (onDisk !== undefined) {
         const baseline = claudeCodeBaseline.get(config);
-        const persistedClaudeCode = normalizePersistedClaudeCode(onDisk.claudeCode);
+        const persistedClaudeCode = normalizePersistedClaudeCode(knownConfigBlock(onDisk, "claudeCode"));
         const diskChanged = !deepEqual(persistedClaudeCode, baseline);
         const weChanged = !deepEqual(config.claudeCode, baseline);
         if (diskChanged && !weChanged) {
           config.claudeCode = persistedClaudeCode;
+        } else if (diskChanged) {
+          config.claudeCode = withLaterClaudeCodeFields(config.claudeCode, baseline, persistedClaudeCode, reconcileConfigRecord);
         }
       }
     }
-    if (claudeTierEdits && onDisk !== undefined) {
-      const tierModels = applyClaudeTierEdits(normalizePersistedClaudeCode(onDisk.claudeCode)?.tierModels, claudeTierEdits);
+    if (claudeTierEdits === null) {
+      if (config.claudeCode) {
+        config.claudeCode = { ...config.claudeCode };
+        delete config.claudeCode.tierModels;
+      }
+    } else if (claudeTierEdits && onDisk !== undefined) {
+      const tierModels = applyClaudeTierEdits(normalizePersistedClaudeCode(knownConfigBlock(onDisk, "claudeCode"))?.tierModels, claudeTierEdits);
       config.claudeCode = { ...config.claudeCode, tierModels };
       if (!tierModels) delete config.claudeCode.tierModels;
     }
@@ -818,6 +935,7 @@ export function saveConfigPreservingClaudeCode(
   try {
     save();
   } catch (error) {
+    if (!published && writerBaseline && error instanceof ConfigUnreadableBlockError) revertLiveEdit(config, writerBaseline, error.path);
     // Generation/baseline updates and the lock's COMMIT run after publication.
     // They may fail, but the file replacement cannot be undone by a live rollback.
     if (published && !(error instanceof ConfigWritePublishedError)) {

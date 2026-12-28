@@ -6,7 +6,8 @@
  * `--upstream-script`, `--upstream-cmd`, or `--upstream-url`.
  */
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
-import type { ScenarioId, TargetName, UpstreamDispatchRecord } from "./types";
+import { connectionNumber, pairHeaders } from "../upstream/server";
+import type { OtherRequest, ScenarioId, TargetName, UpstreamDispatchRecord } from "./types";
 
 const VALID_SCENARIOS = new Set<ScenarioId>([
   "R01",
@@ -21,17 +22,6 @@ const VALID_SCENARIOS = new Set<ScenarioId>([
   "R09",
   "R10",
   "R08",
-]);
-
-const VOLATILE_REQUEST_HEADERS = new Set([
-  "host",
-  "content-length",
-  "user-agent",
-  "connection",
-  "accept-encoding",
-  "x-request-id",
-  "transfer-encoding",
-  "keep-alive",
 ]);
 
 interface GateState {
@@ -49,6 +39,8 @@ interface EpochState {
   gates: Record<StubGateName, GateState>;
   activeAborts: Set<AbortController>;
   activeResponses: Set<ServerResponse>;
+  receivedRequests: number;
+  otherRequests: OtherRequest[];
   resetting: boolean;
 }
 
@@ -63,6 +55,8 @@ function createEpoch(scenario: ScenarioId): EpochState {
     },
     activeAborts: new Set(),
     activeResponses: new Set(),
+    receivedRequests: 0,
+    otherRequests: [],
     resetting: false,
   };
 }
@@ -138,28 +132,35 @@ function waitForGate(ep: EpochState, name: StubGateName, signal: AbortSignal): P
   });
 }
 
-function readBodyText(req: IncomingMessage, signal?: AbortSignal): Promise<{ raw: string; aborted: boolean }> {
+interface ReceivedBody {
+  bytes: Buffer;
+  raw: string;
+  aborted: boolean;
+}
+
+function readBody(req: IncomingMessage, signal?: AbortSignal): Promise<ReceivedBody> {
   if (signal?.aborted || req.aborted || (!req.complete && req.destroyed)) {
-    return Promise.resolve({ raw: "", aborted: true });
+    return Promise.resolve({ bytes: Buffer.alloc(0), raw: "", aborted: true });
   }
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let settled = false;
-    const finish = (res: { raw: string; aborted: boolean }) => {
+    const finish = (aborted: boolean) => {
       if (settled) return;
       settled = true;
       cleanup();
-      resolve(res);
+      const bytes = Buffer.concat(chunks);
+      resolve({ bytes, raw: bytes.toString("utf8"), aborted });
     };
     const onData = (chunk: Buffer | string) => {
       chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
     };
-    const onEnd = () => finish({ raw: Buffer.concat(chunks).toString("utf8"), aborted: false });
-    const onAborted = () => finish({ raw: Buffer.concat(chunks).toString("utf8"), aborted: true });
+    const onEnd = () => finish(false);
+    const onAborted = () => finish(true);
     const onClose = () => {
-      if (!req.complete) finish({ raw: Buffer.concat(chunks).toString("utf8"), aborted: true });
+      if (!req.complete) finish(true);
     };
-    const onSignalAbort = () => finish({ raw: Buffer.concat(chunks).toString("utf8"), aborted: true });
+    const onSignalAbort = () => finish(true);
     const onError = (err: Error) => {
       if (settled) return;
       settled = true;
@@ -181,6 +182,19 @@ function readBodyText(req: IncomingMessage, signal?: AbortSignal): Promise<{ raw
     req.once("error", onError);
     signal?.addEventListener("abort", onSignalAbort, { once: true });
   });
+}
+
+/** A request whose body has not arrived yet. */
+function openRequest(req: IncomingMessage): OtherRequest {
+  return { method: req.method ?? "", path: req.url ?? "", rawHeaders: pairHeaders(req.rawHeaders), bodyBase64: null, aborted: false };
+}
+
+/** How long an inspection waits for the end of the requests that are still open. */
+const OPEN_REQUEST_WAIT_MS = 1_000;
+
+async function waitForOpenRequests(requests: readonly OtherRequest[]): Promise<void> {
+  const deadline = Date.now() + OPEN_REQUEST_WAIT_MS;
+  while (requests.some((request) => request.bodyBase64 === null) && Date.now() < deadline) await Bun.sleep(5);
 }
 
 function sseFrame(eventType: string | null, payload: unknown, opts?: { spaceless?: boolean; eol?: string }): string {
@@ -381,16 +395,22 @@ async function handleUpstreamPost(
   const abortController = new AbortController();
   ep.activeAborts.add(abortController);
   ep.activeResponses.add(res);
+  ep.receivedRequests += 1;
+  // Kept with the other requests until it becomes a dispatch. An upload that breaks off stays there.
+  const upload = openRequest(req);
+  ep.otherRequests.push(upload);
 
   let onReqAborted: (() => void) | null = null;
   let onResClose: (() => void) | null = null;
 
   try {
-    const body = await readBodyText(req, abortController.signal);
+    const body = await readBody(req, abortController.signal);
     if (body.aborted || ep.resetting || ep !== activeEpoch || abortController.signal.aborted || res.destroyed) {
+      Object.assign(upload, { bodyBase64: body.bytes.toString("base64"), aborted: true });
       destroyResponseHard(res, req);
       return;
     }
+    ep.otherRequests.splice(ep.otherRequests.indexOf(upload), 1);
 
     const rawBody = body.raw;
     let parsedBody: unknown = rawBody;
@@ -403,7 +423,6 @@ async function handleUpstreamPost(
     const headers: Record<string, string> = {};
     for (const k of Object.keys(req.headers).sort()) {
       const lower = k.toLowerCase();
-      if (VOLATILE_REQUEST_HEADERS.has(lower)) continue;
       const v = req.headers[k];
       if (typeof v === "string") headers[lower] = v;
       else if (Array.isArray(v)) headers[lower] = v.join(", ");
@@ -414,9 +433,12 @@ async function handleUpstreamPost(
       target,
       scenario: ep.scenario,
       method: req.method ?? "POST",
-      path: pathname,
+      path: req.url ?? pathname,
       headers,
+      connection: connectionNumber(req.socket),
+      rawHeaders: pairHeaders(req.rawHeaders),
       body: parsedBody,
+      bodyBase64: body.bytes.toString("base64"),
       startedAtMs: Date.now(),
       aborted: false,
       abortedAtMs: null,
@@ -1068,7 +1090,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     if (method === "POST" && pathname === "/control/reset") {
-      const body = await readBodyText(req);
+      const body = await readBody(req);
       if (body.aborted || res.destroyed) {
         destroyResponseHard(res, req);
         return;
@@ -1089,7 +1111,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (method === "POST" && pathname === "/control/release") {
       const targetEpoch = activeEpoch;
-      const body = await readBodyText(req);
+      const body = await readBody(req);
       if (body.aborted || res.destroyed) {
         destroyResponseHard(res, req);
         return;
@@ -1115,11 +1137,14 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     if (method === "GET" && pathname === "/control/inspect") {
+      await waitForOpenRequests(activeEpoch.otherRequests);
       const p1 = activeEpoch.dispatches.filter((d) => d.target === "p1").length;
       const p2 = activeEpoch.dispatches.filter((d) => d.target === "p2").length;
       sendJson(res, 200, {
         scenario: activeEpoch.scenario,
         activeResponses: activeEpoch.activeResponses.size,
+        receivedRequests: activeEpoch.receivedRequests,
+        otherRequests: activeEpoch.otherRequests,
         dispatches: activeEpoch.dispatches,
         dispatchesByTarget: { p1, p2 },
         gates: {
@@ -1147,6 +1172,10 @@ const server = http.createServer(async (req, res) => {
       await handleUpstreamPost(req, res, "p2", pathname);
       return;
     }
+    const other = openRequest(req);
+    activeEpoch.otherRequests.push(other);
+    const body = await readBody(req);
+    Object.assign(other, { bodyBase64: body.bytes.toString("base64"), aborted: body.aborted });
     sendJson(res, 404, { error: "not_found", pathname });
   } catch (error) {
     if (!res.headersSent) {

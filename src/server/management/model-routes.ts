@@ -1,3 +1,4 @@
+import { isConfigWriteRefusal } from "../../config/write-refusal";
 import { MODEL_DISCOVERY_MAX_MODELS } from "../../providers/model-discovery-limits";
 import { sanitizeModelPriceReferencesForDisplay } from "../../config/schema/leaf-validators";
 import { randomUUID } from "node:crypto";
@@ -1164,6 +1165,7 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
     try {
       commitProviderPatch(config, () => { config.providers[provider] = providerConfig; }, persistConfig);
     } catch (error) {
+      if (isConfigWriteRefusal(error)) throw error;
       if (!(error instanceof ConfigWritePublishedError)) {
         return jsonResponse({ error: "model settings could not be saved" }, 500);
       }

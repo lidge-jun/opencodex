@@ -5,6 +5,7 @@ import { subagentSelectableModels, unavailableSubagentModels } from "../../codex
 import { MAX_SUBAGENT_MODELS } from "../../config/subagent-models";
 import { saveConfigPreservingClaudeCode, deleteConfigTopLevelKey, mutatePersistedConfig, adoptPersistedClaudeCode, initializePersistedConfigIfMissing, observeInitialConfigState } from "../../config";
 import { captureConfigTopLevelRollback, parsedConfigRebaseDeletionKeys, projectConfigRebaseProvenance, deleteConfigObjectChildKey } from "../../config/rebase-provenance";
+import { throwNewerVersionRefusal } from "../../config/persisted-mutation";
 import { InitialConfigPublicationError } from "../../config/initialize";
 import { ConfigWritePublishedError } from "../../config/persist-unlocked";
 import { commitClaudeCodeBlock } from "../../claude/claude-code-block";
@@ -187,6 +188,7 @@ export async function handleSubagentModelRoutes(ctx: ManagementContext, autoAppl
           }
           return { changed: true, value: structuredClone(persisted.claudeCode) };
         });
+        throwNewerVersionRefusal(outcome);
         if (outcome.status === "unavailable") {
           rollback();
           return jsonResponse({ error: "force settings could not be persisted" }, 409);

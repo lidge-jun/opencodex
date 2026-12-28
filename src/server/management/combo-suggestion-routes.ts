@@ -3,6 +3,8 @@
  * combos (`comboSuggestionExcludedProviders`). Suggestions are computed in the dashboard; this
  * persists the exclusion list and saves suggested targets against current config policy.
  */
+import { rebaseAdoptedKeys } from "../../config/live-reconcile";
+import { throwNewerVersionRefusal } from "../../config/persisted-mutation";
 import { clearComboSelectionState, clearComboTargetCooldowns, comboPublicModelId } from "../../combos";
 import { comboConfigIssues } from "../../combos/types";
 import { channelTier, TIER_RANK } from "../../combos/suggestion-channel";
@@ -94,6 +96,7 @@ async function writeExcluded(ctx: ManagementContext): Promise<Response> {
     else persisted.comboSuggestionExcludedProviders = next;
     return { changed: true, value: suggestionPolicy(persisted) };
   });
+  throwNewerVersionRefusal(outcome);
   if (outcome.status === "unavailable") {
     return jsonResponse({ error: `config.json is ${outcome.reason}; excluded providers were not saved`, code: "config_unavailable" }, 409, req, config);
   }
@@ -198,6 +201,7 @@ async function saveSuggestion(ctx: ManagementContext): Promise<Response> {
     persisted.combos = combos;
     return { changed: nextTargets.length !== (previous?.targets.length ?? 0), value: { combos } };
   });
+  throwNewerVersionRefusal(outcome);
   if (outcome.status === "unavailable") {
     return jsonResponse({ error: "suggestion could not be saved", code: "config_unavailable" }, 409, req, config);
   }
@@ -205,6 +209,7 @@ async function saveSuggestion(ctx: ManagementContext): Promise<Response> {
     return jsonResponse({ error: "suggestion could not be saved", code: outcome.value.code }, outcome.value.status, req, config);
   }
   config.combos = outcome.value.combos;
+  rebaseAdoptedKeys(config, ["combos"]);
   reconcileLiveStateStores();
   clearComboSelectionState(id);
   clearComboTargetCooldowns(id);

@@ -21,14 +21,17 @@ export function validCost4(value: unknown): value is ProviderCostOverlay {
     && (!Object.hasOwn(entry, "promptLengthPricing") || isValidPromptLengthPricing(entry.promptLengthPricing));
 }
 
+/** Every field a prompt-length policy accepts, across its modes. */
+export const PROMPT_LENGTH_PRICING_KEYS = ["mode", "thresholdTokens", "comparison", "rates"] as const;
+
 /** Strict nested policy boundary; diagnostics never echo untrusted policy fields. */
 export function isValidPromptLengthPricing(value: unknown): value is PromptLengthPricing {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const policy = value as Record<string, unknown>;
   if (!Object.hasOwn(policy, "mode")) return false;
   if (policy.mode === "automatic" || policy.mode === "flat") return Object.keys(policy).length === 1;
-  if (policy.mode !== "custom" || Object.keys(policy).length !== 4
-    || !["mode", "thresholdTokens", "comparison", "rates"].every(key => Object.hasOwn(policy, key))
+  if (policy.mode !== "custom" || Object.keys(policy).length !== PROMPT_LENGTH_PRICING_KEYS.length
+    || !PROMPT_LENGTH_PRICING_KEYS.every(key => Object.hasOwn(policy, key))
     || typeof policy.thresholdTokens !== "number" || !Number.isSafeInteger(policy.thresholdTokens)
     || policy.thresholdTokens <= 0 || (policy.comparison !== "gt" && policy.comparison !== "gte")) return false;
   const rates = policy.rates;

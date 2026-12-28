@@ -37,11 +37,13 @@ export function normalizeProxyAddress(value: string): string | null {
   return host;
 }
 
+export const DASHBOARD_TRUSTED_PROXY_KEYS = ["origin", "proxyAddresses", "trustHeaders"] as const;
+
 /** A parsed setting, or the reason it is unusable. Unknown fields are refused. */
 export function parseDashboardTrustedProxy(value: unknown): DashboardTrustedProxySettings | string {
   if (!value || typeof value !== "object" || Array.isArray(value)) return "must be an object";
   const record = value as Record<string, unknown>;
-  const unknown = Object.keys(record).find(key => key !== "origin" && key !== "proxyAddresses" && key !== "trustHeaders");
+  const unknown = Object.keys(record).find(key => !(DASHBOARD_TRUSTED_PROXY_KEYS as readonly string[]).includes(key));
   if (unknown !== undefined) return `contains an unsupported field: ${unknown}`;
   const { origin, proxyAddresses, trustHeaders } = record;
   if (typeof origin !== "string" || origin.includes("*")) return "origin must be one exact https origin (no wildcards)";

@@ -5,6 +5,7 @@ import { ConfigMutationLockError, withConfigMutationLockSync } from "../config";
 import { atomicWriteFile } from "../config/atomic-write";
 import { getConfigDir } from "../config/paths";
 import { registerOptionalShutdownHook } from "../lib/optional-shutdown-hooks";
+import { parseJsonStore, StateStoreForwardFormatError } from "../state/format-guard";
 import { isCodexResetCreditId } from "./reset-credit-recovery";
 import type { OcxConfig } from "../types";
 
@@ -140,12 +141,14 @@ export function journalPath(): string {
   return join(getConfigDir(), "reset-credit-auto-redeem.json");
 }
 
+/** Throws when a newer build wrote the journal: its reservations are unknown here, so nothing may be spent. */
 function readJournal(path: string): Journal {
   if (!existsSync(path)) return { version: 1, entries: [] };
   try {
-    const parsed = JSON.parse(readFileSync(path, "utf8")) as Journal;
+    const parsed = parseJsonStore("codex-reset-credit-journal", readFileSync(path, "utf8")) as Journal | undefined;
     return parsed && parsed.version === 1 && Array.isArray(parsed.entries) ? parsed : { version: 1, entries: [] };
-  } catch {
+  } catch (error) {
+    if (error instanceof StateStoreForwardFormatError) throw error;
     return { version: 1, entries: [] };
   }
 }
@@ -187,7 +190,8 @@ export type AutoRedeemOutcome =
   | { kind: "skipped"; reason: "credit-gone" | "disabled-before-dispatch" | "order-not-guaranteed" }
   | { kind: "dispatched"; code: string; redeemRequestId: string }
   | { kind: "ambiguous"; redeemRequestId: string }
-  | { kind: "error"; message: string };
+  /** The cause is set when a newer build wrote the journal. */
+  | { kind: "error"; message: string; cause?: StateStoreForwardFormatError };
 
 export interface ResetCreditAutoRedeemer {
   /** Inspect, and either dispatch (if due) or schedule the next check. */
@@ -216,12 +220,19 @@ export function createResetCreditAutoRedeemer(deps: AutoRedeemDeps): ResetCredit
   };
 
   const retryJournal = (error: unknown): void => {
+    if (error instanceof StateStoreForwardFormatError) log(`[opencodex] reset-credit auto-redeem: ${error.message}`);
     const cause = error instanceof ConfigMutationLockError ? error.cause : error;
     const code = cause && typeof cause === "object" && "code" in cause ? String(cause.code) : "";
     const busy = code === "SQLITE_BUSY" || code === "SQLITE_LOCKED"
       || (cause instanceof Error && /database (?:is|table is) locked/i.test(cause.message));
     schedule(busy ? 1_000 : idleRecheckMs);
   };
+
+  const journalError = (error: unknown, fallback: string): AutoRedeemOutcome => ({
+    kind: "error",
+    message: error instanceof Error ? error.message : fallback,
+    ...(error instanceof StateStoreForwardFormatError ? { cause: error } : {}),
+  });
 
   const dispatch = async (plan: AutoRedeemPlan, freshCredits: readonly ResetCredit[]): Promise<AutoRedeemOutcome> => {
     // Reserve under the shared config-mutation lock. `inFlight` only serializes ticks inside
@@ -263,7 +274,7 @@ export function createResetCreditAutoRedeemer(deps: AutoRedeemDeps): ResetCredit
     } catch (error) {
       // Only contention gets a short retry; persistent storage failures must not spin.
       retryJournal(error);
-      return { kind: "error", message: error instanceof Error ? error.message : "journal reservation failed" };
+      return journalError(error, "journal reservation failed");
     }
     if (entry.state === "settled") {
       schedule(idleRecheckMs);
@@ -304,7 +315,7 @@ export function createResetCreditAutoRedeemer(deps: AutoRedeemDeps): ResetCredit
       // Upstream answered, but settlement could not be committed. Preserve any reservation;
       // a later dispatch must reuse its request id. A vanished credit may never dispatch again.
       retryJournal(error);
-      return { kind: "error", message: error instanceof Error ? error.message : "journal settlement failed" };
+      return journalError(error, "journal settlement failed");
     }
     log(`[opencodex] reset-credit auto-redeem: upstream answered ${result.code} for account ${accountKey}`);
     schedule(idleRecheckMs);
