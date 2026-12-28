@@ -407,7 +407,9 @@ export async function cmdRemove(args: string[], deps: AccountDeps): Promise<numb
   const loginOnly = isLoginOnlyProviderId(name);
   if (loginOnly) {
     // Refuse before account lookup so an agent cannot probe saved names or IDs with --yes.
-    if ((deps.agentDriven ?? isAgentDriven)()) return fail("Only the user can remove a saved Colab account (agent_consent_required). Run the command in your own terminal.");
+    if ((deps.agentDriven ?? isAgentDriven)()) {
+      return fail("Only the user can remove a saved Colab account (agent_consent_required). The user can run this in a terminal of their own: ocx colab accounts. After checking the number, use ocx account remove google-colab <number> --yes.");
+    }
     deps = await pinAccountProxy(deps);
   }
   const baseUrl = await resolveBaseUrl(deps);
