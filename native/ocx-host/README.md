@@ -44,10 +44,16 @@ Only accepted rows can reach the callback. A later I/O failure still increments
 
 ## Before upgrading
 
-Check that the host can open and read an existing `usage.jsonl`. Startup stops
-before binding the listener if replay hits an I/O error. Restore read access,
-resolve file locks or repair storage, then restart. An absent ledger is valid.
-Do not remove an unreadable ledger to make startup succeed.
+Check that the host can open and read an existing `usage.jsonl` file. A replay
+I/O error on the file stops startup before the listener binds. Restore read
+access, resolve file locks or repair storage, then restart. An absent ledger
+is valid. Do not remove an unreadable ledger to make startup succeed.
+
+If `usage.jsonl` is a directory, the host starts with an empty store and sets
+`usagePersistenceWarning`. Appends fail while the directory occupies that
+path. Check the warning on `/api/usage` or `/api/logs`, stop the host and
+inspect the storage before correcting the path. Preserve any ledger data,
+restart and confirm that new rows persist.
 
 The 1,024-byte routing limit includes the provider prefix and slash.
 The dashboard keeps longer model selectors visible but marks them disabled.
@@ -60,12 +66,13 @@ including whitespace, prevents startup. The error identifies the combo and
 zero-based target index. Set that field to a valid provider model ID within
 the limit before restarting.
 
-After a normal shutdown, an embedder can call `acquire_home_lock()` on the
-drained state before resuming direct accounting. The state reloads the ledger
-under the lock, including any work another owner completed in between.
-This does not restart the listener. If local rows could still be missing
-because writes were pending or failed, preserve the live totals and reconcile
-them before using a fresh state. A flush alone does not prove delivery.
+An embedder can reuse a drained state with local records only if it owned
+the home and every queued write had completed without failure when ownership
+was released. Call `acquire_home_lock()` before resuming direct accounting.
+It reloads the ledger under the lock, including any work another owner
+completed in between. It does not restart the listener. If writes were pending
+or had failed at release, a later flush cannot make that state reusable.
+Preserve the live totals, reconcile any gaps and use a fresh state.
 
 ## Recovering append capacity
 
