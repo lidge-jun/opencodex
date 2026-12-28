@@ -1,3 +1,4 @@
+import { isWriterSuperseded } from "../runtime/home-lease";
 import { assertDevinCliAdoptionOwnership } from "./devin";
 /**
  * Locked OAuth token refresh.
@@ -24,6 +25,7 @@ import { GoogleAuthError } from "./google-client";
 import { XAI_LOCAL_CLI_DETACH_WARNING, XaiTokenRequestError } from "./xai";
 import { GrokLegacyOAuthError } from "../providers/grok-legacy-oauth";
 import { detectGrokCliToken, mayAdoptGrokDiskCredential, shouldAdoptGrokGeneration } from "./local-token-detect";
+import { withRefreshCommit, type SaveRefresh } from "./refresh-commit";
 import { observeOAuthRefresh } from "./refresh-outcomes";
 import { logOAuthEvent } from "./log";
 import { REFRESH_SKEW_MS } from "./refresh-policy";
@@ -62,9 +64,9 @@ import type { OAuthRefreshFlightEvidence } from "./refresh-flight-retirement";
 
 const XAI_PERMANENT_FAILURE_TTL_MS=30_000;
 const permanentRefreshFailures=new Map<string,number>();
-interface XaiRefreshDeps { storeLock?: OAuthStoreLockOptions; intentLock?:ReturnType<typeof createOAuthRefreshIntentLock>; now?:()=>number; afterPrePersistRead?:()=>void|Promise<void>; signal?: AbortSignal; requireUsableAccount?: boolean }
+interface XaiRefreshDeps { flight?: OAuthRefreshFlightEvidence; storeLock?: OAuthStoreLockOptions; intentLock?:ReturnType<typeof createOAuthRefreshIntentLock>; now?:()=>number; afterPrePersistRead?:()=>void|Promise<void>; signal?: AbortSignal; requireUsableAccount?: boolean }
 interface AnthropicRefreshDeps { storeLock?: OAuthStoreLockOptions; resolveIdentity?: AnthropicIdentityResolver; intentLock?:ReturnType<typeof createOAuthRefreshIntentLock>; now?:()=>number; afterPrePersistRead?:()=>void|Promise<void>; signal?: AbortSignal; flight?: OAuthRefreshFlightEvidence; replacedStaleFlight?: OAuthRefreshFlightEvidence }
-interface GenericRefreshDeps { storeLock?: OAuthStoreLockOptions; intentLock?:ReturnType<typeof createOAuthRefreshIntentLock>; afterPrePersistRead?:()=>void|Promise<void>; signal?: AbortSignal; authorityCurrent?: () => boolean; requireUsableAccount?: boolean }
+interface GenericRefreshDeps { flight?: OAuthRefreshFlightEvidence; storeLock?: OAuthStoreLockOptions; intentLock?:ReturnType<typeof createOAuthRefreshIntentLock>; afterPrePersistRead?:()=>void|Promise<void>; signal?: AbortSignal; authorityCurrent?: () => boolean; requireUsableAccount?: boolean }
 function verdictKey(p:string,a:string,c:OAuthCredentials){return `${p}\0${a}\0${credentialGeneration(c)}`;}
 function cached(p:string,a:string,c:OAuthCredentials,now:()=>number){const k=verdictKey(p,a,c),u=permanentRefreshFailures.get(k);if(u===undefined)return false;if(u<=now()){permanentRefreshFailures.delete(k);return false;}return true;}
 export function sweepExpiredXaiPermanentFailureVerdicts(now=Date.now()):number{let removed=0;for(const[key,until]of permanentRefreshFailures){if(until>now)continue;permanentRefreshFailures.delete(key);removed+=1;}return removed;}
@@ -138,7 +140,61 @@ function merged(fresh: OAuthCredentials, previous: OAuthCredentials): OAuthCrede
     ...(fresh.m365 === undefined && previous.m365 && fresh.accountId?.toLowerCase() === previous.accountId?.toLowerCase() ? { m365: previous.m365 } : {}),
   };
 }
-export async function refreshXaiAccountWithLock(provider:string,accountId:string,def:OAuthProviderDef,callerCredential:OAuthCredentials,deps:XaiRefreshDeps={}):Promise<string>{const writerGeneration=captureConfigGeneration();const now=deps.now??Date.now;const guard=await(deps.intentLock??createOAuthRefreshIntentLock(provider,accountId)).acquire();try{const row=getAccountCredentialWithStatus(provider,accountId);if(!row)throw new OAuthLoginRequiredError(provider);if(row.paused)throw new OAuthAccountPausedError();if(deps.requireUsableAccount&&row.needsReauth)throw new OAuthAccountUnusableError(provider);const stored=row.credential;const active=getAccountSet(provider)?.activeAccountId===accountId,candidate=authoritative(stored,active,now);if(credentialGeneration(candidate)!==credentialGeneration(callerCredential)&&candidate.expires>now()+REFRESH_SKEW_MS){if(credentialGeneration(candidate)!==credentialGeneration(stored)){const o=await mergeAccountCredential(provider,accountId,candidate,{expectedGeneration:credentialGeneration(stored),afterPrePersistRead:deps.afterPrePersistRead});if(o.superseded){if(o.stored.expires>now()+REFRESH_SKEW_MS)return o.stored.access;throw new OAuthLoginRequiredError(provider);}}return candidate.access;}if(cached(provider,accountId,candidate,now))throw new OAuthLoginRequiredError(provider);const generation=credentialGeneration(candidate);try{const fresh=merged(await observeOAuthRefresh(provider,accountId,()=>def.refresh(candidate.refresh,deps.signal),row),candidate);const o=await mergeAccountCredential(provider,accountId,fresh,{refreshedToken:true,storeLock:deps.storeLock,expectedGeneration:generation,afterPrePersistRead:deps.afterPrePersistRead,keepReauthMarkedAfterDispatch:!row.needsReauth});if(o.superseded){if(o.stored.expires>now()+REFRESH_SKEW_MS)return o.stored.access;throw new OAuthLoginRequiredError(provider);}permanentRefreshFailures.delete(verdictKey(provider,accountId,candidate));if(candidate.source==="local-cli")console.warn(XAI_LOCAL_CLI_DETACH_WARNING);return fresh.access;}catch(error){if(error instanceof OAuthMutationBusyError){permanentRefreshFailures.delete(verdictKey(provider,accountId,candidate));throw error;}if(!terminal(error))throw error;const failedAt=now();permanentRefreshFailures.set(verdictKey(provider,accountId,candidate),failedAt+XAI_PERMANENT_FAILURE_TTL_MS);sweepExpiredOnWrite(failedAt);await markAccountNeedsReauthIfGeneration(provider,accountId,generation,writerGeneration);throw new OAuthLoginRequiredError(provider);}}finally{guard.release();}}
+export async function refreshXaiAccountWithLock(
+  provider: string, accountId: string, def: OAuthProviderDef, callerCredential: OAuthCredentials, deps: XaiRefreshDeps = {},
+): Promise<string> {
+  const writerGeneration = captureConfigGeneration();
+  const now = deps.now ?? Date.now;
+  return withRefreshCommit(provider, accountId, deps, async (save, _guard, admit) => {
+    const row = getAccountCredentialWithStatus(provider, accountId);
+    if (!row) throw new OAuthLoginRequiredError(provider);
+    if (row.paused) throw new OAuthAccountPausedError();
+    if (deps.requireUsableAccount && row.needsReauth) throw new OAuthAccountUnusableError(provider);
+    const stored = row.credential;
+    const active = getAccountSet(provider)?.activeAccountId === accountId;
+    const candidate = authoritative(stored, active, now);
+    const generation = credentialGeneration(candidate);
+    if (generation !== credentialGeneration(callerCredential) && candidate.expires > now() + REFRESH_SKEW_MS) {
+      if (generation !== credentialGeneration(stored)) {
+        const outcome = await mergeAccountCredential(provider, accountId, candidate, {
+          expectedGeneration: credentialGeneration(stored), afterPrePersistRead: deps.afterPrePersistRead,
+        });
+        if (outcome.superseded) {
+          if (outcome.stored.expires > now() + REFRESH_SKEW_MS) return outcome.stored.access;
+          throw new OAuthLoginRequiredError(provider);
+        }
+      }
+      return candidate.access;
+    }
+    if (cached(provider, accountId, candidate, now)) throw new OAuthLoginRequiredError(provider);
+    try {
+      admit();
+      const fresh = merged(await observeOAuthRefresh(provider, accountId, () => def.refresh(candidate.refresh, deps.signal), row), candidate);
+      const outcome = await save(fresh, {
+        refreshedToken: true, storeLock: deps.storeLock, expectedGeneration: generation,
+        afterPrePersistRead: deps.afterPrePersistRead, keepReauthMarkedAfterDispatch: !row.needsReauth,
+      }, row);
+      if (outcome.superseded) {
+        if (outcome.stored.expires > now() + REFRESH_SKEW_MS) return outcome.stored.access;
+        throw new OAuthLoginRequiredError(provider);
+      }
+      permanentRefreshFailures.delete(verdictKey(provider, accountId, candidate));
+      if (candidate.source === "local-cli") console.warn(XAI_LOCAL_CLI_DETACH_WARNING);
+      return fresh.access;
+    } catch (error) {
+      if (error instanceof OAuthMutationBusyError) {
+        permanentRefreshFailures.delete(verdictKey(provider, accountId, candidate));
+        throw error;
+      }
+      if (!terminal(error)) throw error;
+      const failedAt = now();
+      permanentRefreshFailures.set(verdictKey(provider, accountId, candidate), failedAt + XAI_PERMANENT_FAILURE_TTL_MS);
+      sweepExpiredOnWrite(failedAt);
+      await markAccountNeedsReauthIfGeneration(provider, accountId, generation, writerGeneration);
+      throw new OAuthLoginRequiredError(provider);
+    }
+  });
+}
 
 
 /**
@@ -150,8 +206,8 @@ export async function refreshXaiAccountWithLock(provider:string,accountId:string
  * newer write wins and is never overwritten.
  */
 async function preserveNousRotatedRefresh(
-  provider: string,
-  accountId: string,
+  save: SaveRefresh,
+  row: { loginId?: string; addedAt?: number },
   rotatedRefresh: string,
   expectedGeneration: string,
   previous: OAuthCredentials,
@@ -168,7 +224,7 @@ async function preserveNousRotatedRefresh(
       ...(previous.email ? { email: previous.email } : {}),
       ...(previous.source ? { source: previous.source } : {}),
     };
-    const outcome = await mergeAccountCredential(provider, accountId, recovery, { expectedGeneration, refreshedToken: true, storeLock });
+    const outcome = await save(recovery, { expectedGeneration, refreshedToken: true, storeLock }, row);
     if (outcome.superseded) return { kind: "superseded" };
     // Return the exact generation this write produced, so the caller never
     // re-reads the store (a concurrent writer could otherwise supply a different
@@ -178,7 +234,7 @@ async function preserveNousRotatedRefresh(
     // A store-mutation busy outcome is transient and retryable; surface it
     // unchanged so the caller can retry rather than treating it as a permanent
     // RT-B persistence failure.
-    if (error instanceof OAuthMutationBusyError) throw error;
+    if (error instanceof OAuthMutationBusyError || error instanceof OAuthTokenRefreshStaleError || isWriterSuperseded(error)) throw error;
     return { kind: "failed" };
   }
 }
@@ -193,8 +249,7 @@ export async function refreshAnthropicAccountWithLock(
   if (!isAnthropicOAuthInstance(provider)) throw new UnsupportedOAuthProviderError(provider);
   const writerGeneration = captureConfigGeneration();
   const now = deps.now ?? Date.now;
-  const guard = await (deps.intentLock ?? createOAuthRefreshIntentLock(provider, accountId)).acquire();
-  try {
+  return withRefreshCommit(provider, accountId, deps, async (save, _guard, admit) => {
     const accountSet = getAccountSet(provider);
     const account = accountSet?.accounts.find(candidate => candidate.id === accountId);
     if (!accountSet || !account) throw new OAuthLoginRequiredError(provider);
@@ -272,6 +327,8 @@ export async function refreshAnthropicAccountWithLock(
     let refreshMayHaveReachedProvider = false;
     let attemptIntent: OAuthRefreshIntent | undefined;
     try {
+      // Refuse before creating a replay guard for a request that will not be sent.
+      admit();
       attemptIntent = writeOAuthRefreshIntent(provider, accountId, generation, now(), deps.flight?.flightId);
       if (deps.signal?.aborted) throw deps.signal.reason;
       // From this point on, even a synchronous client error is conservatively post-dispatch:
@@ -280,13 +337,13 @@ export async function refreshAnthropicAccountWithLock(
       refreshMayHaveReachedProvider = true;
       if (deps.flight) deps.flight.dispatched = true;
       const fresh = merged(await observeOAuthRefresh(provider, accountId, () => def.refresh(stored.refresh, deps.signal), account), stored);
-      const outcome = await mergeAccountCredential(provider, accountId, fresh, {
+      const outcome = await save(fresh, {
         refreshedToken: true,
         storeLock: deps.storeLock,
         expectedGeneration: generation,
         afterPrePersistRead: deps.afterPrePersistRead,
         assertOwnership: store => { if (!owns(store, undefined, true)) throw new OAuthTokenRefreshStaleError(); },
-      });
+      }, account, attemptIntent);
       if (outcome.superseded) {
         if (attemptIntent) clearAnthropicRefreshIntentBestEffort(provider, accountId, attemptIntent);
         if (outcome.stored.expires > now() + REFRESH_SKEW_MS) return outcome.stored.access;
@@ -323,9 +380,7 @@ export async function refreshAnthropicAccountWithLock(
       if (attemptIntent) clearAnthropicRefreshIntentBestEffort(provider, accountId, attemptIntent);
       throw new OAuthLoginRequiredError(provider);
     }
-  } finally {
-    guard.release();
-  }
+  });
 }
 
 export async function refreshGenericAccountWithLock(
@@ -337,8 +392,7 @@ export async function refreshGenericAccountWithLock(
 ): Promise<string> {
   const writerGeneration = captureConfigGeneration();
   logOAuthEvent("OAuth refresh started", { provider, accountId });
-  const guard = await (deps.intentLock ?? createOAuthRefreshIntentLock(provider, accountId)).acquire();
-  try {
+  return withRefreshCommit(provider, accountId, deps, async (save, guard, admit) => {
     // Re-read under the lock: a pause committed while this caller waited must stop the refresh.
     const row = getAccountCredentialWithStatus(provider, accountId);
     if (!row) throw new OAuthLoginRequiredError(provider);
@@ -372,18 +426,22 @@ export async function refreshGenericAccountWithLock(
       // remaining requests can outlast the lock's stale age, but each of them has a deadline.
       guard.keepAlive();
       try {
-        const outcome = await mergeAccountCredential(provider, accountId, interim, {
+        const outcome = await save(interim, {
           expectedGeneration: generation,
           refreshedToken: true,
           spentRefreshToken,
           storeLock: deps.storeLock,
           interim: true,
           keepReauthMarkedAfterDispatch: !row.needsReauth,
-        });
+        }, row);
         unsavedRefresh = undefined;
         // When superseded, the old generation stays and the final save adopts the newer credential.
         if (!outcome.superseded) generation = credentialGeneration(outcome.saved ?? interim);
       } catch (error) {
+        if (error instanceof OAuthTokenRefreshStaleError || isWriterSuperseded(error)) {
+          unsavedRefresh = undefined;
+          throw error;
+        }
         // Continue: a finished refresh saves this token, and a failed one tries this save again.
         logOAuthEvent("OAuth rotated refresh token was not saved early", {
           provider, accountId, cause: error instanceof Error ? error.message : String(error),
@@ -392,13 +450,14 @@ export async function refreshGenericAccountWithLock(
     };
     try {
       if (deps.authorityCurrent && !deps.authorityCurrent()) throw new OAuthDiscoveryRefreshCancelledError();
+      admit();
       const refreshed = await observeOAuthRefresh(provider, accountId, () => def.refresh(stored.refresh, deps.signal, stored, accountId, onRotatedRefresh), row)
         .catch(async (error: unknown) => {
           if (unsavedRefresh !== undefined) await onRotatedRefresh(unsavedRefresh);
           throw error;
         });
       const fresh = merged(refreshed, stored);
-      const outcome = await mergeAccountCredential(provider, accountId, fresh, {
+      const outcome = await save(fresh, {
         refreshedToken: true,
         spentRefreshToken,
         storeLock: deps.storeLock,
@@ -410,7 +469,7 @@ export async function refreshGenericAccountWithLock(
           if (store[provider]?.accounts.find(row => row.id === accountId)?.paused) throw new OAuthAccountPausedError();
           assertDevinCliAdoptionOwnership(store, provider, accountId, refreshed);
         } } : {}),
-      });
+      }, row);
       if (outcome.superseded) {
         if (outcome.stored.expires > Date.now() + REFRESH_SKEW_MS) return outcome.stored.access;
         // Another process has saved a newer token early and is still finishing: retry, do not log in.
@@ -453,8 +512,8 @@ export async function refreshGenericAccountWithLock(
         const rotated = error.getRotatedRefresh();
         if (rotated !== undefined && rotated !== stored.refresh) {
           const outcome = await preserveNousRotatedRefresh(
-            provider,
-            accountId,
+            save,
+            row,
             rotated,
             generation,
             stored,
@@ -489,9 +548,7 @@ export async function refreshGenericAccountWithLock(
       await markAccountNeedsReauthIfGeneration(provider, accountId, generation, writerGeneration);
       throw new OAuthLoginRequiredError(provider);
     }
-  } finally {
-    guard.release();
-  }
+  });
 }
 
 export async function refreshAndPersistAccessToken(
@@ -505,7 +562,7 @@ export async function refreshAndPersistAccessToken(
   authorityCurrent?: () => boolean,
   requireUsableAccount = false,
 ): Promise<string> {
-  if (provider === "xai") return refreshXaiAccountWithLock(provider, accountId, def, cred, { signal, requireUsableAccount });
+  if (provider === "xai") return refreshXaiAccountWithLock(provider, accountId, def, cred, { signal, flight, requireUsableAccount });
   if (isAnthropicOAuthInstance(provider)) return refreshAnthropicAccountWithLock(provider, accountId, def, cred, { signal, flight, replacedStaleFlight });
-  return refreshGenericAccountWithLock(provider, accountId, def, cred, { signal, authorityCurrent, requireUsableAccount });
+  return refreshGenericAccountWithLock(provider, accountId, def, cred, { signal, flight, authorityCurrent, requireUsableAccount });
 }

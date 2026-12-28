@@ -3,6 +3,8 @@ import { accountProbeCopy } from "./account-probe-copy";
 import { shellV2Copy } from "./shell-v2-copy";
 import { codexCliUpdateCopy } from "./codex-cli-update-copy";
 import { remoteLinkDiagnosticsCopy } from "./remote-link-diagnostics-copy";
+import { logsHistoryCopy } from "./logs-history-copy";
+import { remoteLinkParityCopy } from "./remote-link-parity-copy";
 import { clientDeliveryCopy } from "./client-delivery-copy";
 import { remoteLinkChildCopy } from "./remote-link-child-copy";
 import { remoteLinkChildQuotaCopy } from "./remote-link-child-quota-copy";
@@ -168,6 +170,8 @@ export const es = {
   ...shellV2Copy("es"),
   ...codexCliUpdateCopy("es"),
   ...remoteLinkDiagnosticsCopy("es"),
+  ...logsHistoryCopy("es"),
+  ...remoteLinkParityCopy("es"),
   ...clientDeliveryCopy("es"),
   ...remoteLinkChildCopy("es"),
   ...remoteLinkChildQuotaCopy("es"),

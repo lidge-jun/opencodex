@@ -137,7 +137,7 @@ function windowsNative() {
   if (nativeReaders.windowsNative) return nativeReaders.windowsNative() ?? undefined;
   const load = bunRequire();
   if (!load) return undefined;
-  try { return load("../service/windows-process-native.ts").windowsProcessNative() ?? undefined; } catch { return undefined; }
+  try { return load("../service/windows-process-native.ts").windowsOwnedProcessNative() ?? undefined; } catch { return undefined; }
 }
 
 function linuxStart(pid, read) {
