@@ -146,8 +146,10 @@ does not support these checks, update OpenCodex and restart the proxy and MCP cl
 If `colab.json` is missing or damaged while you are signed in, restore a valid copy with your
 settings. If you have to start over, follow these steps in your own terminal and the dashboard.
 
-1. Sign out of all Colab accounts. Check any unconfirmed runtime stops in **Manage sessions** in Colab.
-   Move the damaged file aside only after signing out. Skip that step if the file is missing.
+1. In the dashboard, remove **inactive saved accounts first**. Sign out of the active account
+   last with `ocx logout google-colab`. With damaged settings, OpenCodex cannot safely pause
+   access before an automatic account switch. Check unconfirmed stops in **Manage sessions**
+   in Colab. Only after signing out, move the damaged file aside. Skip this step for a missing file.
 2. Run `ocx colab agents off` so agents cannot start work during recovery.
 3. If you imported a Google client, import it again with `ocx colab setup <client-json-path>`.
    Use the original Desktop app JSON file.
@@ -172,6 +174,9 @@ Under **Advanced**, you can limit how long a runtime lasts and how many can run 
 account. The count includes only runtimes tracked by this OpenCodex home. Runtimes started in
 Colab itself or through another OpenCodex home can still use compute units. Switching accounts
 leaves the previous account's runtimes running and applies the limit separately to the new one.
+An unconfirmed stop still counts toward that account's limit. Before submission, the connection
+and kernel handshake share a ten-minute deadline. A timeout releases the session for the next
+job. Once the kernel has been sent the code, that deadline no longer applies.
 
 ## Privacy
 
@@ -228,8 +233,10 @@ If OpenCodex closes before you see the warning, check the Google Colab card or r
 the list is empty. It also appears for a pending stop, a missing or replaced registration or a
 legacy record without a registration tag. A stop confirmed by Google still counts as stopped if
 saving the local change fails. Check **Manage sessions** in Colab with the original account.
-After seven days OpenCodex can stop automatic retries for an unresolved runtime. It keeps the
-warning and the runtime ID so you can request a stop explicitly after signing back in.
+After seven days OpenCodex can stop retrying automatically. Once the original account is saved
+again, find the ID in **Unconfirmed stops** on the Colab card or in `ocx colab status`.
+Select **Stop** or run `ocx colab stop <runtime-id>` to request confirmation. Only the operator
+can see these cleanup entries and stop them. The warning stays until cleanup is confirmed.
 
 `ocx uninstall` also removes the tools. If it cannot read `colab-client-entries.json` in your
 OpenCodex home, repair the file and retry. Deleting it can leave launchers behind.

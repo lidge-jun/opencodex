@@ -154,9 +154,11 @@ reinicia el proxy y el cliente MCP.
 Si falta `colab.json` o se daña con una sesión abierta, restaura una copia válida con tu configuración.
 Si necesitas empezar de nuevo, sigue estos pasos en tu terminal y en el panel.
 
-1. Cierra la sesión de todas las cuentas de Colab. Comprueba en **Gestionar sesiones** de Colab
-   si quedó algún entorno sin detener. Después de cerrar sesión, mueve el archivo dañado a otra
-   carpeta si existe.
+1. En el panel, quita primero las **cuentas guardadas inactivas**. Cierra al final la sesión de la
+   cuenta activa con `ocx logout google-colab`. Con la configuración dañada, OpenCodex no puede
+   pausar el acceso de forma segura antes de cambiar de cuenta automáticamente. Comprueba las
+   paradas sin confirmar en **Gestionar sesiones** de Colab. Solo después de cerrar todas las
+   sesiones, mueve el archivo dañado a otra carpeta si existe.
 2. Ejecuta `ocx colab agents off` para impedir que los agentes inicien trabajos durante la recuperación.
 3. Si importaste un cliente de Google, vuelve a importarlo con `ocx colab setup <client-json-path>`.
    Usa el archivo JSON original de la aplicación de escritorio.
@@ -182,6 +184,9 @@ por cuenta. Solo se cuentan los entornos registrados en este directorio de OpenC
 inicies directamente en Colab o desde otro directorio de OpenCodex también pueden consumir
 unidades de computación. Al cambiar de cuenta, los entornos de la anterior siguen activos y
 el mismo límite se aplica por separado a la nueva cuenta.
+Las paradas sin confirmar siguen contando para el límite de su cuenta. El plazo total para
+conectar con el kernel y preparar el envío es de diez minutos. Cuando vence, la sesión queda libre
+para la siguiente tarea. El plazo deja de aplicarse en cuanto se envía el código.
 
 ## Privacidad
 
@@ -242,8 +247,11 @@ Si OpenCodex se cierra antes de que veas el aviso, consulta la tarjeta de Google
 lista esté vacía. También aparece si hay una parada pendiente, falta el registro de la cuenta,
 se ha sustituido o es antiguo y no tiene identificador. Una parada confirmada por Google se cuenta
 como tal aunque falle el guardado local. Revisa **Gestionar sesiones** con la cuenta original.
-Después de siete días, OpenCodex puede dejar de reintentar una parada sin confirmar.
-Conserva el aviso y el identificador para que puedas solicitar la parada cuando vuelvas a iniciar sesión.
+Después de siete días, OpenCodex puede dejar de reintentar una parada automáticamente.
+Cuando vuelvas a guardar la cuenta original, busca el identificador en **Paradas sin confirmar**
+en la tarjeta de Colab o en `ocx colab status`. Pulsa **Detener** o ejecuta
+`ocx colab stop <runtime-id>`. Solo el usuario puede ver estas entradas y solicitar la parada.
+El aviso permanece hasta que se confirme la limpieza.
 Si no se puede leer `colab-client-entries.json`, repara el archivo antes de reintentar la
 desinstalación. Si lo borras, podrían quedar entradas en los clientes.
 

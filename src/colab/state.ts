@@ -26,8 +26,8 @@ export const COLAB_CLIENT_FILE_MAX_BYTES = 64 * 1024;
 const STATE_VERSION = 1;
 
 const messages = {
-  settings_damaged: "colab.json in the OpenCodex home is damaged. Restore a valid copy, or sign out of every Colab account with ocx logout google-colab before moving the file away and configuring Colab again.",
-  settings_missing: "colab.json is missing while Google Colab is signed in. Restore it with your previous limits and agent settings, or sign out of every account with ocx logout google-colab and configure Colab again before signing in.",
+  settings_damaged: "colab.json in the OpenCodex home is damaged. Restore a valid copy or remove inactive accounts in the dashboard first, then sign out the active account with ocx logout google-colab. Check Manage sessions in Colab. Only then move the damaged file aside and configure Colab again.",
+  settings_missing: "colab.json is missing while Google Colab is signed in. Restore your limits and agent settings or remove inactive accounts in the dashboard first, then sign out the active account with ocx logout google-colab. Check Manage sessions in Colab. Configure Colab again before signing in.",
   settings_unreadable: "colab.json in the OpenCodex home could not be opened. Another program may be using it, so try again. If that does not help, check the permissions of the file. On Windows, ocx doctor can repair them.",
   settings_not_saved: "colab.json in the OpenCodex home could not be saved. Check that the file and its folder are not read-only and that the disk is not full.",
   settings_busy: "Another OpenCodex process is saving settings right now. Try again.",

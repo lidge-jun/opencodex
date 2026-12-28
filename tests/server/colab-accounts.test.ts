@@ -1,5 +1,5 @@
 /** Several saved Google accounts: only the user switches, and a runtime stays with the account that started it. */
-import { mkdtempSync, readFileSync, realpathSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -845,6 +845,22 @@ describe("removing an account", () => {
     }
     expect((await ocx.raw("POST", path, { principal: "gui-session" })).status).toBe(200);
     expect(colab.runtimes.size).toBe(0);
+  });
+
+  test.each(["missing", "damaged"])("recover %s settings by removing inactive accounts first", async problem => {
+    const path = state.getColabStatePath();
+    if (problem === "missing") unlinkSync(path);
+    else writeFileSync(path, "{");
+    await expect(signOutOfOAuthAccount(ID)).rejects.toMatchObject({
+      code: "settings_" + problem, message: expect.stringContaining("inactive"),
+    });
+    expect(inUse()).toBe(first);
+    expect(listAccounts(ID)).toHaveLength(2);
+    expect((await remove(second)).status).toBe(200);
+    expect(inUse()).toBe(first);
+    expect((await ocx.call("POST", `/api/oauth/logout?provider=${ID}`)).status).toBe(200);
+    expect(listAccounts(ID)).toEqual([]);
+    if (problem === "damaged") expect(readFileSync(path, "utf8")).toBe("{");
   });
 
   test("an automatic successor cannot be published if the pause fails", async () => {

@@ -26959,8 +26959,10 @@
 1	a handshake that never gets through is given up after 10 minutes before any submission
 2	a lost request and a cell that reset its history cannot be told apart (arrived: %s)
 1	a new process that took its place counts as an ended one
+1	a silent history handshake expires and gives the next job its turn
 1	long code on a slow line is no broken connection
 1	lost replies with an advanced history end the job without resending its code
+1	the handshake timer cannot stop code after submission
 1	when the kernel cannot say whether it arrived, it is not sent again and the job says so
 # a container we would have to replace is refused, not overwritten
 4	`${clientId}: apply refuses and leaves the user's value untouched (${index + 1})`
@@ -48399,6 +48401,7 @@
 1	numbers the saved accounts, masks them and marks the one in use
 # ocx colab agents and stop
 1	an agent cannot turn its own access on or stop saved-account runtimes
+1	an unresolved stop is visible to the operator but never an agent stop target
 1	shows and stops the runtimes of a saved account that is not in use, too
 1	stops one runtime or all of them, and goes on after a failure
 1	turns the access off and on, with and without a proxy
@@ -56655,6 +56658,7 @@
 1	an automatic successor cannot be published if the pause fails
 1	gives back only its runtimes, with its own token, and leaves the account in use
 1	guarded logout and ambiguous logout leave the active account and its runtimes alone
+2	recover %s settings by removing inactive accounts first
 1	removal in another proxy fences cached transfers, including after the same account is added back
 1	removal of a saved account reports incomplete cleanup separately from credential deletion
 1	restoring a Colab snapshot keeps extensions without reopening old jobs
@@ -61028,6 +61032,7 @@
 # signing out
 2	%s rechecks consent at the selected proxy when a second login arrives
 2	%s refuses agent logout before contacting the proxy even for one login
+4	%s reports conflict cleanup counts without exposing the response body
 8	%s: unconfirmed cleanup reports a committed removal exactly once
 1	a guarded local logout still removes the only login
 1	local agent logout cannot remove the only login, but the user can

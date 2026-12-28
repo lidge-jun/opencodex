@@ -72,8 +72,6 @@ class CodeRun {
   kernel = "";
   /** True from the first submission attempt, including a lost acknowledgement. */
   sent = false;
-  /** Since when no connection was of use. */
-  failingSince?: number;
   /** The last cell before the code. Undefined when the kernel did not say. */
   before?: LastCell;
   /** The kernel said something about the code. */
@@ -84,15 +82,14 @@ class CodeRun {
   /** Interruptions it was given. One that is known not to have reached the server does not count. */
   interruptions = 0;
 
-  constructor(readonly code: string) {}
+  constructor(readonly code: string, readonly startBy: number) {}
 
   get over(): boolean {
     return this.answered && this.idle;
   }
 
-  /** It could not be handed over for so long that it is given up. */
-  hopeless(now: number): boolean {
-    return this.failingSince !== undefined && now - this.failingSince >= START_GIVE_UP_MS;
+  startExpired(now: number): boolean {
+    return !this.sent && now >= this.startBy;
   }
 }
 
@@ -139,10 +136,25 @@ export class ColabKernels {
    * the process or the runtime ended first, when the code was not run, and when nobody can tell.
    */
   async run(request: KernelRequest): Promise<CodeEnd> {
-    const { runtime, output, stop, onConnection } = request;
-    const run = new CodeRun(request.code);
+    const run = new CodeRun(request.code, this.clock.now() + START_GIVE_UP_MS);
     const leave = new AbortController();
+    const timer = new AbortController();
+    // One deadline covers connection retries, session setup and a live but silent
+    // kernel. Once code is submitted, only the job's own time limit applies.
+    void this.clock.sleep(START_GIVE_UP_MS, timer.signal, true).then(() => {
+      if (!timer.signal.aborted && !run.sent) leave.abort();
+    });
+    try {
+      return await this.#drive({ ...request, onSent: () => { timer.abort(); request.onSent(); } }, run, leave);
+    } finally {
+      timer.abort();
+    }
+  }
+
+  async #drive(request: KernelRequest, run: CodeRun, leave: AbortController): Promise<CodeEnd> {
+    const { runtime, output, stop, onConnection } = request;
     const signal = AbortSignal.any([leave.signal, runtime.gone.signal]);
+    const timeout = () => new ColabApiError("unreachable", { message: "The runtime could not be reached for 10 minutes, so the code was not run. Try again, or use another runtime." });
     let pause = FIRST_PAUSE_MS;
     stop.addEventListener("abort", () => {
       // Somebody waits for the end now, so the next try is soon.
@@ -150,7 +162,8 @@ export class ColabKernels {
       if (!run.sent) leave.abort();
     }, { once: true });
     for (;;) {
-      const triedAt = this.clock.now();
+      if (stop.aborted && !run.sent) return "stopped";
+      if (run.startExpired(this.clock.now())) throw timeout();
       let openedAt: number | undefined;
       let ending: Ending = "broken";
       let trouble: unknown;
@@ -173,15 +186,13 @@ export class ColabKernels {
       // Whatever else went wrong follows from that.
       if (runtime.gone.signal.aborted) throw runtime.gone.signal.reason;
       if (stop.aborted && !run.sent) return "stopped";
-      if (trouble !== undefined && (run.sent ? isVerdict(trouble) : !mayPass(trouble))) throw trouble;
       const now = this.clock.now();
-      // One that broke while the code was on its way was of no use, however long that took.
-      const useful = openedAt !== undefined && now - openedAt >= STEADY_MS && (run.arrived || !run.sent);
-      run.failingSince = useful ? undefined : run.failingSince ?? triedAt;
-      if (run.sent) output.mayBeIncomplete = true;
-      else if (run.hopeless(now)) {
-        throw trouble instanceof ColabApiError ? trouble : new ColabApiError("unreachable", { message: "The runtime could not be reached for 10 minutes, so the code was not run. Try again, or use another runtime." });
+      if (run.startExpired(now) || (!run.sent && leave.signal.aborted)) {
+        throw trouble instanceof ColabApiError ? trouble : timeout();
       }
+      if (trouble !== undefined && (run.sent ? isVerdict(trouble) : !mayPass(trouble))) throw trouble;
+      const useful = openedAt !== undefined && now - openedAt >= STEADY_MS && (run.arrived || !run.sent);
+      if (run.sent) output.mayBeIncomplete = true;
       if (ending === "mute") continue;
       onConnection(false, trouble);
       if (useful) pause = FIRST_PAUSE_MS;
@@ -220,6 +231,7 @@ export class ColabKernels {
       socket?.send(this.#message(run, question, "history_request", { hist_access_type: "range", session: 0, start: -1, stop: null, raw: true, output: false }));
     };
     const sendCode = (): void => {
+      if (signal.aborted || stop.aborted || run.startExpired(this.clock.now())) return ending.resolve("broken");
       // The policy may have changed while waiting for kernel history.
       try { assertAgentAccess(); } catch (error) { return ending.reject(error); }
       run.sent = true;

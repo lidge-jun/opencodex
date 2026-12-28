@@ -457,6 +457,29 @@ describe("ocx colab agents and stop", () => {
     expect(deleted).toEqual(["/api/colab/runtimes/ocx-saved"]);
   });
 
+  test("an unresolved stop is visible to the operator but never an agent stop target", async () => {
+    const entries = [{ id: "ocx-retired", account: "lab" }];
+    const deleted: string[] = [];
+    const deps = {
+      agentDriven: () => false, baseUrl: "http://127.0.0.1:1",
+      fetchImpl: (async (url: string, init: RequestInit = {}) => {
+        if (init.method === "DELETE") { deleted.push(new URL(url).pathname); return Response.json({ stopped: true }); }
+        return Response.json({
+          client: { source: "imported", projectNumber: null }, signIn: { state: "signed_in", email: null },
+          agentAccess: true, limits: {}, plan: null, runtimeSpecs: null, runtimes: [], jobs: [],
+          otherRuntimes: 0, problem: null, retiredRuntimes: entries, cleanupIncomplete: true,
+        });
+      }) as unknown as typeof fetch,
+    };
+    expect((await run([], () => handleColabCommand(["status"], deps))).out).toContain("ocx-retired");
+    const agent = { ...deps, agentDriven: () => true };
+    expect((await run([], () => handleColabCommand(["status", "--json"], agent))).out).not.toContain("ocx-retired");
+    await run([], () => handleColabCommand(["stop"], agent));
+    expect(deleted).toEqual([]);
+    expect((await run([], () => handleColabCommand(["stop"], deps))).code).toBe(0);
+    expect(deleted).toEqual(["/api/colab/runtimes/ocx-retired"]);
+  });
+
   test("stops one runtime or all of them, and goes on after a failure", async () => {
     const requests: string[] = [];
     const deps = {

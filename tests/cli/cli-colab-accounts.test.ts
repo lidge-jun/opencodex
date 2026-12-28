@@ -10,7 +10,7 @@ import { handleLogoutCommand } from "../../src/cli/logout-command";
 import { importColabClient, removeColabClient, readColabState } from "../../src/colab/state";
 import { colabLedgerPath } from "../../src/lib/colab-ledger-path";
 import { OAUTH_PROVIDERS, removeOAuthAccount } from "../../src/oauth";
-import { getAccountSet, listAccounts, saveAccountCredential, setAccountAlias, setActiveAccount } from "../../src/oauth/store";
+import { LoginChangedDuringRemovalError, getAccountSet, listAccounts, saveAccountCredential, setAccountAlias, setActiveAccount } from "../../src/oauth/store";
 import { managementPrincipal, requireManagementAuth, type ManagementAuthState } from "../../src/server/management-auth";
 import { handleManagementAPI } from "../../src/server/management-api";
 import { clientFile, ColabFixture, MARKER } from "../helpers/google-colab-fixture";
@@ -562,6 +562,33 @@ describe("signing out", () => {
     expect(listAccounts(ID)).toHaveLength(1);
     expect((await capture(() => handleLogoutCommand([ID], person))).code).toBe(0);
     expect(listAccounts(ID)).toHaveLength(0);
+  });
+
+  test.each(["local", "proxy", "live", "remove"])("%s reports conflict cleanup counts without exposing the response body", async mode => {
+    const def = OAUTH_PROVIDERS[ID]!;
+    if (!def.loginOnly || !def.endSignIn) throw new Error("missing Colab cleanup");
+    const original = def.endSignIn;
+    let calls = 0;
+    def.endSignIn = async () => {
+      calls++;
+      const conflict = new LoginChangedDuringRemovalError();
+      conflict.noteCleanup(2, 1, false);
+      conflict.message += " private-fixture-marker";
+      throw conflict;
+    };
+    try {
+      const { deps } = proxy();
+      const result = await capture(() => mode === "remove"
+        ? cmdAccount(["remove", ID, "lab", "--yes", "--json"], deps)
+        : handleLogoutCommand([ID, ...(mode === "live" ? ["--live"] : []), "--json"], mode === "local" ? person : deps));
+      expect(result.code).toBe(mode === "local" ? 1 : 5);
+      expect(result.err).toContain("Confirmed stopped: 2. Unconfirmed: 1.");
+      expect(result.err).toContain("ledger could not be verified");
+      expect(result.err).toContain("Manage sessions");
+      expect(result.err).not.toContain("private-fixture-marker");
+      expect(calls).toBe(1);
+      expect(listAccounts(ID)).toHaveLength(2);
+    } finally { def.endSignIn = original; }
   });
 
   test.each(["local", "proxy", "live", "remove", "remove without read-back", "remove by number", "remove by number without read-back", "plain"])("%s: unconfirmed cleanup reports a committed removal exactly once", async mode => {

@@ -167,6 +167,7 @@ const rows = {
   "runtimes.highMemory": ["high memory", "고용량 RAM", "viel RAM", "mémoire étendue", "高内存", "高記憶體", "увеличенная память", "ハイメモリ", "yüksek bellek", "bộ nhớ cao", "memória alta", "memoria alta"],
   "runtimes.stop": ["Stop", "종료", "Beenden", "Arrêter", "停止", "停止", "Остановить", "停止", "Durdur", "Dừng", "Parar", "Detener"],
   "runtimes.stopped": ["The runtime is stopped.", "런타임을 종료했어요.", "Die Laufzeit ist beendet.", "L’environnement est arrêté.", "运行时已停止。", "執行階段已停止。", "Среда остановлена.", "ランタイムを停止しました。", "Çalışma zamanı durduruldu.", "Đã dừng runtime.", "O ambiente foi parado.", "El entorno se ha detenido."],
+  "runtimes.retired": ["Unconfirmed stops", "종료 미확인", "Unbestätigte Stopps", "Arrêts non confirmés", "未确认的停止操作", "未確認的停止操作", "Неподтверждённые остановки", "停止未確認", "Onaylanmamış durdurmalar", "Lượt dừng chưa xác nhận", "Paradas não confirmadas", "Paradas sin confirmar"],
   "runtimes.saved": ["In other saved accounts", "저장된 다른 계정의 런타임", "In anderen gespeicherten Konten", "Dans d’autres comptes enregistrés", "在其他已保存的账号中", "在其他已儲存的帳戶中", "В других сохранённых аккаунтах", "保存済みの別のアカウント", "Kayıtlı diğer hesaplarda", "Trong các tài khoản đã lưu khác", "Em outras contas salvas", "En otras cuentas guardadas"],
   "runtimes.others": [
     "On this account but not started by OpenCodex: {count}", "이 계정에서 OpenCodex가 시작하지 않은 런타임: {count}개", "In diesem Konto, aber nicht von OpenCodex gestartet: {count}", "Sur ce compte, mais non lancés par OpenCodex : {count}",

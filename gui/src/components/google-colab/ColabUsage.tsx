@@ -61,6 +61,7 @@ export function ColabRuntimes({ capture, status, notify, onChanged }: {
   const isThere = (runtime: ColabRuntime) => !stopped.includes(runtime.id);
   const runtimes = status.runtimes.filter(isThere);
   const elsewhere = status.savedAccountRuntimes?.filter(isThere) ?? [];
+  const retired = status.retiredRuntimes?.filter(isThere) ?? [];
   const jobs = status.jobs.filter(job => job.status === "in_progress");
   const title = (hardware: ColabHardware) => hardware.highMemory ? `${hardwareName(hardware)} · ${t("colab.runtimes.highMemory")}` : hardwareName(hardware);
 
@@ -78,14 +79,14 @@ export function ColabRuntimes({ capture, status, notify, onChanged }: {
     onChanged();
   };
 
-  const row = (runtime: ColabRuntime, account?: string) => {
+  const row = (runtime: ColabRuntime, account?: string, unconfirmed = false) => {
     const ending = stopping.includes(runtime.id) || runtime.state === "stopping";
     return (
       <li key={runtime.id} className="colab-row colab-row--card">
         <span className={`pwi-auth-dot ${runtime.runningJobs > 0 ? "pwi-auth-dot--ok" : "pwi-auth-dot--off"}`} aria-hidden="true" />
         <span className="pwi-auth-row-copy colab-row-copy">
           <span className="pwi-auth-row-label">{title(runtime)}</span>
-          <span className="pwi-auth-row-secondary">{account !== undefined && `${account} · `}<code>{runtime.id}</code> · {runtimeState(runtime, t, locale)}</span>
+          <span className="pwi-auth-row-secondary">{account !== undefined && `${account} · `}<code>{runtime.id}</code>{!unconfirmed && ` · ${runtimeState(runtime, t, locale)}`}</span>
         </span>
         <span className="colab-row-actions">
           <button type="button" className="btn btn-ghost btn-sm" disabled={ending} aria-label={`${t("colab.runtimes.stop")} — ${runtime.id}`}
@@ -100,8 +101,14 @@ export function ColabRuntimes({ capture, status, notify, onChanged }: {
   return (
     <section className="pws-section colab-block" aria-labelledby="colab-runtimes-title">
       <h3 id="colab-runtimes-title" className="pws-section-title">{t("colab.runtimes.title")}</h3>
-      {runtimes.length === 0 && elsewhere.length === 0 && <p className="colab-note">{t("colab.runtimes.none")}</p>}
+      {runtimes.length === 0 && elsewhere.length === 0 && retired.length === 0 && <p className="colab-note">{t("colab.runtimes.none")}</p>}
       {runtimes.length > 0 && <ul className="pwi-auth-list">{runtimes.map(runtime => row(runtime))}</ul>}
+      {retired.length > 0 && (
+        <>
+          <h4 className="colab-subtitle">{t("colab.runtimes.retired")}</h4>
+          <ul className="pwi-auth-list">{retired.map(runtime => row(runtime, runtime.account, true))}</ul>
+        </>
+      )}
       {(status.otherRuntimes ?? 0) > 0 && <p className="colab-note">{t("colab.runtimes.others", { count: status.otherRuntimes ?? 0 })}</p>}
       {jobs.length > 0 && (
         <>

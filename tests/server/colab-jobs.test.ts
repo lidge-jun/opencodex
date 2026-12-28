@@ -428,6 +428,42 @@ describe("a connection that breaks around the sending", () => {
     expect(colab.started.filter(item => item.code === "work_once()")).toHaveLength(1);
   });
 
+  test("a silent history handshake expires and gives the next job its turn", async () => {
+    const ready = await ocx.job("run", { session: "same" });
+    const same = { runtime: ready.runtime!.id, session: "same" };
+    let held = true;
+    let questions = 0;
+    colab.kernel.onMessage = type => {
+      if (type !== "history_request") return true;
+      questions++;
+      return !held;
+    };
+    const waiting = await ocx.job("run", { ...same, code: "never()" });
+    const next = await ocx.job("run", { ...same, code: "once()" });
+    await colab.clock.advance(9 * MINUTE);
+    expect(await ocx.follow(waiting.jobId)).toMatchObject({ status: "in_progress" });
+    expect((await ocx.follow(next.jobId)).phase).toBe("waiting_for_session");
+    expect(questions).toBeGreaterThan(0);
+    await colab.clock.advance(MINUTE + SECOND);
+    expect(await ocx.follow(waiting.jobId)).toMatchObject({ status: "failed", failure: { code: "unreachable", message: expect.stringContaining("was not run") } });
+    held = false;
+    await colab.clock.advance(2 * MINUTE);
+    expect((await ocx.follow(next.jobId)).status).toBe("done");
+    expect(colab.started.filter(item => item.code === "never()")).toHaveLength(0);
+    expect(colab.started.filter(item => item.code === "once()")).toHaveLength(1);
+  });
+
+  test("the handshake timer cannot stop code after submission", async () => {
+    const held = untilTold();
+    const job = await ocx.job("run");
+    await colab.clock.advance(12 * MINUTE);
+    expect((await ocx.follow(job.jobId)).status).toBe("in_progress");
+    held.finish();
+    await settle();
+    expect((await ocx.follow(job.jobId)).status).toBe("done");
+    expect([colab.started.length, interrupts()]).toEqual([1, 0]);
+  });
+
   test("a handshake that never gets through is given up after 10 minutes before any submission", async () => {
     await ocx.job("run");
     const { kernel } = colab;

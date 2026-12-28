@@ -2,6 +2,23 @@
 import type { ColabPlan } from "../colab/google-api";
 import { RuntimeApiError, runtimeRequest, type RuntimeApiDeps } from "./runtime-api";
 
+/** A changed sign-in is never a reason to repeat a removal. Only format validated counts. */
+export function loginConflictText(body: unknown): string | undefined {
+  if (!body || typeof body !== "object" || !("code" in body) || body.code !== "login_changed") return;
+  const cleanup = "cleanup" in body && body.cleanup;
+  const parts = ["The sign-in changed during cleanup. The new sign-in was kept."];
+  if (cleanup && typeof cleanup === "object" && "stopped" in cleanup && "unconfirmed" in cleanup
+    && typeof cleanup.stopped === "number" && Number.isSafeInteger(cleanup.stopped) && cleanup.stopped >= 0
+    && typeof cleanup.unconfirmed === "number" && Number.isSafeInteger(cleanup.unconfirmed) && cleanup.unconfirmed >= 0) {
+    parts.push(`Confirmed stopped: ${cleanup.stopped}. Unconfirmed: ${cleanup.unconfirmed}.`);
+  }
+  if (cleanup && typeof cleanup === "object" && "ledgerComplete" in cleanup && cleanup.ledgerComplete === false) {
+    parts.push("The runtime ledger could not be verified.");
+  }
+  parts.push("Check the selected account and Manage sessions in Colab. Do not repeat the removal automatically.");
+  return parts.join(" ");
+}
+
 export const PLAN_LABELS: Readonly<Record<ColabPlan, string>> = {
   free: "Free", pro: "Pro", pro_plus: "Pro+", unknown: "not reported by Google",
 };

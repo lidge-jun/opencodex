@@ -442,7 +442,11 @@ export async function cmdRemove(args: string[], deps: AccountDeps): Promise<numb
   const colabOperator = new Headers(operator?.headers).get("x-opencodex-colab-operator") ?? undefined;
   const response = await apiJson(deps, baseUrl, "DELETE", path, undefined, operator ? { colabOperator, redirect: "error" } : {});
   if (response.status === 0) return fail("Proxy not reachable. Start it with 'ocx start' or 'ocx ensure'.");
-  if (response.status !== 200) return fail(errorText(response.json, `failed to remove ${requestedId}`), response.status);
+  if (response.status !== 200) {
+    const conflict = loginOnly && response.status === 409
+      ? (await import("./colab-shared")).loginConflictText(response.json) : undefined;
+    return fail(conflict ?? errorText(response.json, `failed to remove ${requestedId}`), response.status);
+  }
   const catalogRefreshPending = classified.type === "codex"
     && codexCatalogRefreshPending(response.json);
   const partial = isLoginOnlyProviderId(name) && response.json.ok === true && response.json.cleanupIncomplete === true;

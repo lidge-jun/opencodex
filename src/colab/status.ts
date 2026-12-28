@@ -26,6 +26,8 @@ export interface ColabStatus {
    * user, who may want to stop one. Agents are not told that other accounts are saved.
    */
   savedAccountRuntimes: (RuntimeView & { account: string })[];
+  /** Stop targets for a person with the original account saved. Never offer them as usable runtimes. */
+  retiredRuntimes?: (RuntimeView & { account: string })[];
   /** A runtime with no saved account or an unconfirmed stop may still consume units. For the user only. */
   cleanupIncomplete?: true;
   /** Jobs of the last 30 minutes, without their output. */
@@ -58,11 +60,14 @@ function signInStatus(account: string | null, maskEmails: boolean): ColabStatus[
 }
 
 /** The runtimes OpenCodex created, those of the account in use apart from those of the others. */
-function runtimeViews(account: string | null, maskEmails: boolean): Pick<ColabStatus, "runtimes" | "savedAccountRuntimes" | "cleanupIncomplete"> {
-  const { views, cleanupIncomplete } = colabService().runtimes.statusSnapshot();
-  const others = getLoginStatus(GOOGLE_COLAB_PROVIDER_ID, maskEmails).accounts?.filter(({ id }) => id !== account) ?? [];
+function runtimeViews(account: string | null, maskEmails: boolean): Pick<ColabStatus, "runtimes" | "savedAccountRuntimes" | "retiredRuntimes" | "cleanupIncomplete"> {
+  const { views, retired, cleanupIncomplete } = colabService().runtimes.statusSnapshot();
+  const accounts = getLoginStatus(GOOGLE_COLAB_PROVIDER_ID, maskEmails).accounts ?? [];
+  const others = accounts.filter(({ id }) => id !== account);
+  const retiredRuntimes = accounts.flatMap(({ id, alias, email }) => retired(id).map(view => ({ ...view, account: alias ?? email ?? id })));
   return {
     ...(cleanupIncomplete ? { cleanupIncomplete: true } : {}),
+    ...(retiredRuntimes.length ? { retiredRuntimes } : {}),
     runtimes: views(account),
     savedAccountRuntimes: others.flatMap(({ id, alias, email }) => views(id).map(view => ({ ...view, account: alias ?? email ?? id }))),
   };
@@ -95,6 +100,7 @@ export async function collectAgentColabStatus(
     || (now.account && now.saved.get(now.account) !== before.saved.get(now.account))) {
     throw new ColabApiError("account_changed");
   }
+  delete status.retiredRuntimes;
   return status;
 }
 

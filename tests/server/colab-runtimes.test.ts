@@ -557,6 +557,16 @@ describe("giving a runtime back", () => {
     const all = deletions().length;
     await colab.clock.advance(60 * MINUTE);
     expect(deletions()).toHaveLength(all);
+    expect(await status()).toMatchObject({ runtimes: [], retiredRuntimes: [{ id, sessions: [] }] });
+    expect(await (await ocx.raw("GET", "/api/colab")).text()).not.toContain(id);
+    expect((await ocx.raw("DELETE", `/api/colab/agent/runtimes/${id}`)).status).toBe(404);
+    expect(deletions()).toHaveLength(all);
+    updateColabSettings({ limits: { maxRuntimes: 1 } });
+    await expect(ocx.service.runtimes.start({}, 30)).rejects.toMatchObject({ code: "limit_reached" });
+    colab.onRest = undefined;
+    expect((await ocx.call("DELETE", `/api/colab/runtimes/${id}`)).status).toBe(200);
+    expect((await status()).retiredRuntimes ?? []).toEqual([]);
+    expect(await ocx.ready()).not.toBe(id);
   });
 
   test("a new sign-in ends the pause after refused deletions, also one through another process", async () => {
@@ -1185,8 +1195,11 @@ describe("the end of the sign-in", () => {
     expect(ocx.ledger.runtimes.map(row => row.id)).not.toContain(id);
     ocx.restart();
     expect((await status()).cleanupIncomplete).toBe(true);
+    expect(JSON.stringify(await status())).not.toContain(id);
     expect(ocx.google.calls.filter(call => call.url.includes(id))).toEqual([]);
     await ocx.google.signInAs("one");
+    expect(await status()).toMatchObject({ retiredRuntimes: [{ id }] });
+    expect(await (await ocx.raw("GET", "/api/colab")).text()).not.toContain(id);
     expect((await ocx.call("DELETE", `/api/colab/runtimes/${id}`)).status).toBe(200);
     expect((await status()).cleanupIncomplete).toBeUndefined();
   });

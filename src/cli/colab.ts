@@ -56,7 +56,7 @@ function runtimeLabel({ id, variant, accelerator, highMemory, runningJobs }: Col
 }
 
 function statusLines(status: FullStatus): string[] {
-  const { signIn, plan, runtimeSpecs, runtimes, savedAccountRuntimes = [], problem } = status;
+  const { signIn, plan, runtimeSpecs, runtimes, savedAccountRuntimes = [], retiredRuntimes = [], problem } = status;
   const signedIn = { signed_in: "yes", signed_out: "no", sign_in_again: "expired, sign in again" }[signIn.state];
   const eligible = runtimeSpecs?.filter(spec => spec.eligible).map(specLabel) ?? [];
   const next = nextStep(status);
@@ -68,7 +68,8 @@ function statusLines(status: FullStatus): string[] {
     ...(status.agentAccess === false ? ["Agents:        may not use Google Colab. Change it with: ocx colab agents on"] : []),
     ...(runtimes.length > 0 ? [`Runtimes:      ${runtimes.map(runtimeLabel).join(", ")}`] : []),
     ...savedAccountRuntimes.map(runtime => `Other account: ${runtimeLabel(runtime)} in ${runtime.account}`),
-    ...(runtimes.length + savedAccountRuntimes.length > 0 ? ["               Stop them with: ocx colab stop [<runtime>]"] : []),
+    ...retiredRuntimes.map(runtime => `Unconfirmed:   ${runtime.id} in ${runtime.account}`),
+    ...(runtimes.length + savedAccountRuntimes.length + retiredRuntimes.length > 0 ? ["               Stop them with: ocx colab stop [<runtime>]"] : []),
     ...(status.cleanupIncomplete ? ["Warning:       A runtime may still use Colab units. Check Manage sessions in Colab with the account that started it."] : []),
     ...(problem ? [`Problem:       ${problem.message}`] : []),
     ...(problem?.enableUrl ? [`               ${problem.enableUrl}`] : []),
@@ -197,9 +198,9 @@ async function stop(args: string[], json: boolean, deps: ColabAccountDeps): Prom
   const agent = (deps.agentDriven ?? isAgentDriven)();
   const prefix = agent ? "/api/colab/agent/runtimes/" : "/api/colab/runtimes/";
   const target = agent || named !== undefined ? { deps, headers: undefined } : await operatorRequest(deps, "GET", "/api/colab");
-  const { runtimes = [], savedAccountRuntimes = [] } = named === undefined
+  const { runtimes = [], savedAccountRuntimes = [], retiredRuntimes = [] } = named === undefined
     ? await runtimeRequest<Partial<FullStatus>>("/api/colab", { method: "GET", headers: target.headers, redirect: "error" }, target.deps) : {};
-  const ids = named === undefined ? (agent ? runtimes : [...runtimes, ...savedAccountRuntimes]).map(runtime => runtime.id) : [named];
+  const ids = named === undefined ? (agent ? runtimes : [...runtimes, ...savedAccountRuntimes, ...retiredRuntimes]).map(runtime => runtime.id) : [named];
   const stopped: string[] = [];
   let failure: unknown;
   for (const id of ids) {

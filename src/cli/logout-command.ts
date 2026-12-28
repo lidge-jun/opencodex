@@ -3,7 +3,7 @@ import { oauthCredentialSiblingsOf, oauthCredentialSlot } from "../oauth/credent
 import { isLoginOnlyProviderId } from "../providers/login-only";
 import { runCatalogAction } from "./catalog-command-result";
 import { isAgentDriven } from "./agent-driven";
-import { CliUsageError, printData, runtimeBaseUrl, runtimeRequest, takeFlag, type RuntimeApiDeps } from "./runtime-api";
+import { CliUsageError, printData, RuntimeApiError, runtimeBaseUrl, runtimeRequest, takeFlag, type RuntimeApiDeps } from "./runtime-api";
 
 export interface LogoutCommandDeps extends RuntimeApiDeps {
   /** Whether an agent or a CI runner drives this process. Defaults to `isAgentDriven`. */
@@ -84,40 +84,56 @@ export async function handleLogoutCommand(argv: string[], deps: LogoutCommandDep
       console.error(`Error: ${(await import("./colab-accounts")).agentLogoutRefusal(provider)}`);
       return 1;
     }
-    const shared = sharedLogin(provider);
-    const sharedFields = shared ? { credentialSlot: shared.slot, affectedRows: shared.rows } : {};
-    if (live) {
-      const { isPublicOAuthProvider } = await import("../oauth");
-      if (!isPublicOAuthProvider(oauthCredentialSlot(provider))) throw new CliUsageError("Live logout requires a public OAuth provider; Codex and native-main logout are not supported.");
-      const path = logoutPath(provider);
-      const target = isLoginOnlyProviderId(provider)
-        ? await (await import("./colab-shared")).operatorRequest(deps, "POST", path) : { deps, headers: undefined };
-      const pinned = { ...target.deps, baseUrl: await runtimeBaseUrl(target.deps) };
-      const data = await runtimeRequest<unknown>(path, {
-        method: "POST", headers: target.headers, redirect: "error",
-      }, pinned);
-      if (!data || typeof data !== "object" || Array.isArray(data) || (data as Record<string, unknown>).success !== true) {
-        throw new Error("Unverified logout result");
-      }
-      const { accountInUse, warning, cleanupIncomplete } = data as { accountInUse?: unknown; warning?: unknown; cleanupIncomplete?: unknown };
-      const partial = isLoginOnlyProviderId(provider) && cleanupIncomplete === true;
-      const inUse = typeof accountInUse === "string" ? accountInUse : undefined;
-      const warnings = typeof warning === "string" ? [warning] : [];
-      printData({ schemaVersion: 1, success: true, provider, live: true, ...sharedFields, ...(partial ? { removed: true, cleanupIncomplete: true } : {}), ...(inUse ? { accountInUse } : {}), ...(warnings[0] ? { warning } : {}) }, json,
-        [`Logged out of ${provider} on the selected proxy.`, ...(shared ? [sharedLoginLine(shared)] : []), ...(inUse ? [accountInUseLine(inUse)] : []), ...warnings]);
-      return partial ? 6 : 0;
+    try {
+      return await executeLogout(provider, live, json, deps);
+    } catch (error) {
+      if (!isLoginOnlyProviderId(provider)) throw error;
+      const { loginConflictText } = await import("./colab-shared");
+      const message = error instanceof RuntimeApiError && error.status === 409
+        ? loginConflictText(error.body)
+        : error instanceof (await import("../oauth/store")).LoginChangedDuringRemovalError
+          ? loginConflictText({ code: "login_changed", cleanup: error.cleanup }) : undefined;
+      if (!message) throw error;
+      console.error(`Error: ${message}`);
+      return error instanceof RuntimeApiError ? 5 : 1;
     }
-    const remove = deps.removeCredential ?? (await import("../oauth/store")).removeCredential;
-    const { outcome, warning, accountInUse, cleanupIncomplete }: LocalLogout = isLoginOnlyProviderId(provider)
-      ? await signOutLoginOnly(provider, remove, deps) : { outcome: await remove(oauthCredentialSlot(provider)) };
-    if (outcome === "not-found") {
-      if (json) printData({ schemaVersion: 1, ok: false, provider, removed: false, reason: "not_found" }, true);
-      else console.error(`No stored credential for '${provider}'.`);
-      return 4;
-    }
-    if (outcome !== "removed") throw new Error("Unverified local logout result");
-    printData({ schemaVersion: 1, ok: true, provider, removed: true, ...sharedFields, ...(cleanupIncomplete === true ? { cleanupIncomplete } : {}), ...(accountInUse ? { accountInUse } : {}), ...(warning ? { warning } : {}) }, json,
-      [`Logged out of ${provider}.`, ...(shared ? [sharedLoginLine(shared)] : []), ...(accountInUse ? [accountInUseLine(accountInUse)] : []), ...(warning ? [warning] : [])]);
-    return cleanupIncomplete === true ? 6 : 0;
   });
+}
+
+async function executeLogout(provider: string, live: boolean, json: boolean, deps: LogoutCommandDeps): Promise<number> {
+  const shared = sharedLogin(provider);
+  const sharedFields = shared ? { credentialSlot: shared.slot, affectedRows: shared.rows } : {};
+  if (live) {
+    const { isPublicOAuthProvider } = await import("../oauth");
+    if (!isPublicOAuthProvider(oauthCredentialSlot(provider))) throw new CliUsageError("Live logout requires a public OAuth provider; Codex and native-main logout are not supported.");
+    const path = logoutPath(provider);
+    const target = isLoginOnlyProviderId(provider)
+      ? await (await import("./colab-shared")).operatorRequest(deps, "POST", path) : { deps, headers: undefined };
+    const pinned = { ...target.deps, baseUrl: await runtimeBaseUrl(target.deps) };
+    const data = await runtimeRequest<unknown>(path, {
+      method: "POST", headers: target.headers, redirect: "error",
+    }, pinned);
+    if (!data || typeof data !== "object" || Array.isArray(data) || (data as Record<string, unknown>).success !== true) {
+      throw new Error("Unverified logout result");
+    }
+    const { accountInUse, warning, cleanupIncomplete } = data as { accountInUse?: unknown; warning?: unknown; cleanupIncomplete?: unknown };
+    const partial = isLoginOnlyProviderId(provider) && cleanupIncomplete === true;
+    const inUse = typeof accountInUse === "string" ? accountInUse : undefined;
+    const warnings = typeof warning === "string" ? [warning] : [];
+    printData({ schemaVersion: 1, success: true, provider, live: true, ...sharedFields, ...(partial ? { removed: true, cleanupIncomplete: true } : {}), ...(inUse ? { accountInUse } : {}), ...(warnings[0] ? { warning } : {}) }, json,
+      [`Logged out of ${provider} on the selected proxy.`, ...(shared ? [sharedLoginLine(shared)] : []), ...(inUse ? [accountInUseLine(inUse)] : []), ...warnings]);
+    return partial ? 6 : 0;
+  }
+  const remove = deps.removeCredential ?? (await import("../oauth/store")).removeCredential;
+  const { outcome, warning, accountInUse, cleanupIncomplete }: LocalLogout = isLoginOnlyProviderId(provider)
+    ? await signOutLoginOnly(provider, remove, deps) : { outcome: await remove(oauthCredentialSlot(provider)) };
+  if (outcome === "not-found") {
+    if (json) printData({ schemaVersion: 1, ok: false, provider, removed: false, reason: "not_found" }, true);
+    else console.error(`No stored credential for '${provider}'.`);
+    return 4;
+  }
+  if (outcome !== "removed") throw new Error("Unverified local logout result");
+  printData({ schemaVersion: 1, ok: true, provider, removed: true, ...sharedFields, ...(cleanupIncomplete === true ? { cleanupIncomplete } : {}), ...(accountInUse ? { accountInUse } : {}), ...(warning ? { warning } : {}) }, json,
+    [`Logged out of ${provider}.`, ...(shared ? [sharedLoginLine(shared)] : []), ...(accountInUse ? [accountInUseLine(accountInUse)] : []), ...(warning ? [warning] : [])]);
+  return cleanupIncomplete === true ? 6 : 0;
 }

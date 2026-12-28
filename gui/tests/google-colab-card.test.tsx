@@ -38,6 +38,7 @@ let proxy: {
   limits: Record<string, number>;
   runtimes: Record<string, unknown>[];
   savedAccountRuntimes: Record<string, unknown>[] | undefined;
+  retiredRuntimes?: Record<string, unknown>[];
   providers: Record<string, unknown>;
   jobs: Record<string, unknown>[];
   problem: Record<string, unknown> | null;
@@ -94,7 +95,7 @@ function answer(method: string, path: string, query: URLSearchParams, body: Reco
         { variant: "GPU", accelerator: "H100", highMemory: true, eligible: false }, { variant: "TPU", accelerator: "V6E1", highMemory: false, eligible: true },
       ] : null,
       runtimes: proxy.runtimes, savedAccountRuntimes: proxy.savedAccountRuntimes, jobs: proxy.jobs, otherRuntimes: 0, problem: proxy.problem,
-      cleanupIncomplete: proxy.cleanupIncomplete,
+      cleanupIncomplete: proxy.cleanupIncomplete, retiredRuntimes: proxy.retiredRuntimes,
     });
   }
   if (path === "/api/colab/client") {
@@ -135,7 +136,7 @@ beforeEach(() => {
   Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
   sent = [];
   proxy = {
-    knowsColab: true, client: "imported", accounts: [], flow: { status: "idle" }, agentAccess: true, limits: {}, runtimes: [], savedAccountRuntimes: undefined, providers: {}, jobs: [], problem: null, google: undefined,
+    knowsColab: true, client: "imported", accounts: [], flow: { status: "idle" }, agentAccess: true, limits: {}, runtimes: [], savedAccountRuntimes: undefined, retiredRuntimes: undefined, providers: {}, jobs: [], problem: null, google: undefined,
     clients: [
       { id: "codex", label: "Codex", detected: true, state: "not_connected" },
       { id: "opencode", label: "OpenCode", detected: true, state: "foreign_entry" },
@@ -425,6 +426,26 @@ test("a signed-out runtime stays visible when the proxy cannot confirm its stop"
   await shows("Could not confirm that the runtime stopped.");
   expect(page()).not.toContain("The runtime is stopped.");
   expect(button("Stop — ocx-111111111111").disabled).toBe(false);
+});
+
+test("an unconfirmed stop has an operator action until the stop is acknowledged", async () => {
+  proxy.accounts = [{ ...FIRST }];
+  proxy.cleanupIncomplete = true;
+  const id = "ocx-444444444444";
+  proxy.retiredRuntimes = [{ ...runtime(id, { state: "unknown" }), account: "lab" }];
+  proxy.stopFailure = true;
+  await openSavedCard();
+  await shows("Unconfirmed stops");
+  expect(button(`Stop — ${id}`).closest("li")?.textContent).toContain(`lab · ${id}`);
+  expect(page()).not.toContain("OpenCodex is running nothing on Colab.");
+  await click(`Stop — ${id}`);
+  await shows("Could not confirm that the runtime stopped.");
+  expect(button(`Stop — ${id}`).disabled).toBe(false);
+  proxy.stopFailure = false;
+  await click(`Stop — ${id}`);
+  await shows("The runtime is stopped.");
+  expect(page()).not.toContain(id);
+  delete proxy.cleanupIncomplete;
 });
 
 test("a runtime of a saved account that is not in use is shown with its account and can be stopped", async () => {

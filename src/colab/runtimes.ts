@@ -327,7 +327,9 @@ export class ColabRuntimes {
         || row.stopWanted === true || this.#refused.has(row.id) || !current
         || row.registrationTag !== registrationTag(current);
     });
-    return { views, cleanupIncomplete };
+    const retired = (account: string) => rows.filter(row => row.retired && row.account === account && !this.#alreadyStopped(row))
+      .map(row => this.#view(row));
+    return { views, retired, cleanupIncomplete };
   }
 
   /** The runtimes of the account in use. While signed out, every one that Google did not confirm to be gone. */
@@ -415,8 +417,8 @@ export class ColabRuntimes {
         // A damaged settings file on the first maintenance pass must not erase an admitted duration limit.
         this.#limits = assertAgentAccess().limits;
         const { maxRuntimes } = this.#limits;
-        if (maxRuntimes !== undefined && rows.filter(other => other.account === account && !other.retired && !this.#alreadyStopped(other)).length >= maxRuntimes) {
-          throw new ColabRequestError("limit_reached", `The user allows at most ${maxRuntimes} Colab runtime${maxRuntimes === 1 ? "" : "s"} at a time for this account. Use or stop a running one.`);
+        if (maxRuntimes !== undefined && rows.filter(other => other.account === account && !this.#alreadyStopped(other)).length >= maxRuntimes) {
+          throw new ColabRequestError("limit_reached", `The user allows at most ${maxRuntimes} Colab runtime${maxRuntimes === 1 ? "" : "s"} at a time for this account. Check running runtimes and unconfirmed stops in the dashboard.`);
         }
         return [...rows, row];
       }));
@@ -614,10 +616,11 @@ export class ColabRuntimes {
     const row = this.#rows().find(candidate => candidate.id === id) ?? (own && this.#ownRow(own));
     if (row) {
       const check = () => {
-        if (activeAccount !== undefined && (row.account !== activeAccount || currentColabAccount() !== activeAccount)) {
+        if (activeAccount !== undefined && (row.retired || row.account !== activeAccount || currentColabAccount() !== activeAccount)) {
           throw new ColabRequestError("runtime_not_found");
         }
         const current = this.#rows().find(candidate => candidate.id === id);
+        if (activeAccount !== undefined && current?.retired) throw stoppedElsewhere();
         if (current ? !sameRuntime(current, row) || (own && !sameRuntime(current, this.#ownRow(own)))
           : !own || this.#own.get(id) !== own || colabRegistrations().saved.get(row.account) !== own.registrationId) {
           throw stoppedElsewhere();
@@ -690,7 +693,7 @@ export class ColabRuntimes {
   async stop(id: string, scope: "active" | "saved" = "saved"): Promise<void> {
     // For one that is not known here, a ledger that cannot be read is the error to report.
     const row = this.#rows().find(candidate => candidate.id === id) ?? readLedger().find(candidate => candidate.id === id);
-    if (!row || (scope === "active" && row.account !== currentColabAccount()) || !savedColabAccounts().has(row.account)) {
+    if (!row || (scope === "active" && (row.retired || row.account !== currentColabAccount())) || !savedColabAccounts().has(row.account)) {
       throw new ColabRequestError("runtime_not_found");
     }
     if (this.#agentStops.has(id)) throw new ColabRequestError("runtime_busy", "A stop request is already in progress.");
