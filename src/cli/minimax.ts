@@ -7,6 +7,7 @@
  * image/video/speech/music/search/quota endpoints are MiniMax-specific APIs that
  * OpenCodex does not claim to implement.
  */
+import { negotiateBeforeLaunch } from "../server/runtime-discovery";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -264,7 +265,7 @@ export function usableMinimaxLiveProxy(live: LiveProxy | null): LiveProxy | null
 
 async function ensureProxy(config: OcxConfig): Promise<LiveProxy | null> {
   const live = usableMinimaxLiveProxy(await findLiveProxy());
-  if (live) return live;
+  if (live) return negotiateBeforeLaunch(live);
   const pinPort = typeof config.port === "number" && config.port > 0 ? config.port : 10100;
   const child = spawn(process.execPath, selfLaunchArgv(["start", "--port", String(pinPort)]), {
     detached: true,
@@ -280,7 +281,7 @@ async function ensureProxy(config: OcxConfig): Promise<LiveProxy | null> {
   const deadline = Date.now() + 8_000;
   while (Date.now() < deadline) {
     const started = usableMinimaxLiveProxy(await findLiveProxy());
-    if (started) return started;
+    if (started) return negotiateBeforeLaunch(started);
     await new Promise(resolve => setTimeout(resolve, 250));
   }
   return null;

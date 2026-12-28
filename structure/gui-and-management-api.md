@@ -103,6 +103,14 @@ All ordinary HTTP responses (excluding successful WebSocket upgrades) include `X
 dashboard or management responses. Embedding the dashboard in an iframe is intentionally
 unsupported; deployments that previously relied on such embedding must open it as a top-level page.
 
+## Runtime capabilities
+
+The proxy publishes its engine name, state manifest schema, build commit and a random per-listener `bootId` on `GET /healthz`. The commit is null when there is no valid matching package contract. `src/server/runtime-capabilities.ts` captures the serving build at startup and derives its readable ranges from the store registry. `src/protocols/runtime-capabilities.ts` owns schema 1 and the negotiation rules. The protocol string comes from `src/protocols/contract.ts`. The core ABI describes the interface the build speaks, independent of artifact availability.
+
+`src/server/runtime-discovery.ts` checks authenticated capabilities for local CLI operations, routed launches, Desktop resolution and updater confirmation. A legacy record and health response without engine metadata keep baseline behavior. A verified 404 grants only the baseline. Unknown optional features are ignored and unknown requirements stop the operation before launch. An engine is a display string. The updater verifies every response before reusing a parsed capability document. That cache belongs to one target and expires on a PID, boot, build, engine, version or endpoint change. A negotiation failure does not prove that a port is free. Machine listeners use their own protocol.
+
+The authenticated `GET /api/system/capabilities` in `src/server/management/system-routes.ts` returns the proxy identity, protocol, readable state ranges, required and optional features and ABI versions. Only the identity subset belongs on public health. For a scoped local read the server also signs the response status and exact body with the request nonce, method, path, PID and port (`src/lib/runtime-capability-proof.ts`). The caller checks both proofs before negotiating. Older proxies without the new marker use the existing health challenge when a protected record is available.
+
 ## Authentication boundaries
 
 Kiro management login starts the native device flow only when `POST /api/oauth/login`

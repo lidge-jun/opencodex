@@ -7,6 +7,7 @@
 import { readClientConnectionState, sameClientConnectionOwner } from "../client/state";
 import { fetchHubUsage } from "../client/hub-client";
 import { readServiceApiTokenState, serviceApiTokenFingerprint } from "../lib/service-secrets";
+import { discoverRuntimeCapabilities } from "../server/runtime-discovery";
 import { runningProxyUpdateHeaders } from "../oauth/login-cli";
 import { readRuntimePort, type RuntimePortState } from "../config/process-state";
 import { isLocalAttestationSecret } from "../lib/local-management-attestation";
@@ -232,6 +233,10 @@ function pinUsageRuntime(deps: UsageCompareDeps, owner: UsageOwner): (suffix: st
       throw new Error("Usage runtime changed during comparison; no comparison was produced. Retry for the current runtime.");
     }
     liveIdentity = identity;
+    if (live.engine !== undefined || pinned.engine !== undefined) {
+      await discoverRuntimeCapabilities(live, { readRuntime: assertRuntime, directFetch: deps.directFetch, fetchImpl: deps.fetchImpl });
+      assertUsageOwner(owner);
+    }
     const read = await fetchBoundLocalManagementRead(live, `/api/usage?${suffix.replace(/^\?/, "")}`, {
       fetchImpl: deps.fetchImpl, directFetch: deps.directFetch, readRuntime: assertRuntime,
       timeoutMs: 60_000, requireResponseProof: true,

@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "component": "proxy",
+  "version": "3.0.0",
+  "engine": "rust-m1",
+  "buildSha": null,
+  "protocol": "2026-09-25.2",
+  "stateRead": { "config": [1, 2] },
+  "required": ["management-read/1"],
+  "optional": ["future/2"],
+  "abi": { "core-wasm": 1 },
+  "future": true
+}

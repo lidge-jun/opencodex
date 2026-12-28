@@ -1,3 +1,5 @@
+import { runtimeHealth } from "../runtime-capabilities";
+import { CAPABILITIES_PROOF_HEADER, capabilitiesProof } from "../../lib/runtime-capability-proof";
 import { rethrowRequestContainerCapacity } from "../request-container-budget";
 import { messagesUnknownEndpointMessage } from "../../lib/messages-error-body";
 import type { Server, ServerWebSocket } from "bun";
@@ -189,7 +191,7 @@ import {
   createLocalAttestationProof,
 } from "../../lib/local-management-attestation";
 import { SYSTEM_RESTART_CAPABILITY_VERSION } from "../../lib/system-restart-contract";
-import { LOCAL_MANAGEMENT_NONCE_HEADER } from "../../lib/local-management-capability";
+import { LOCAL_MANAGEMENT_NONCE_HEADER, LOCAL_MANAGEMENT_READ_PATHS } from "../../lib/local-management-capability";
 import { LOCAL_PROVIDER_RELOAD_CAPABILITY_VERSION } from "../../lib/local-provider-reload-contract";
 import { LOCAL_ASIDE_SYNC_CAPABILITY_VERSION } from "../../lib/local-aside-sync-contract";
 import {
@@ -243,6 +245,7 @@ export {
 } from "./serve-contract";
 
 export function createServeOptions(ctx: ServeOptionsContext) {
+  const bootId = crypto.randomUUID();
   const {
     drainingResponse,
     ingressForServer,
@@ -399,6 +402,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
               // restart or stop what it can prove it owns, and an unverified 503 body is not proof.
               // installedVersion is what an in-place respawn will run from the replaced tree.
               ...(fencedHealth ? {
+                ...runtimeHealth, bootId,
                 restartCapability: SYSTEM_RESTART_CAPABILITY_VERSION,
                 installedVersion: packageTreeIntegrity.installedVersion?.(),
               } : {}),
@@ -628,6 +632,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
           uptime: process.uptime(),
           pid: process.pid,
           port: healthPort,
+          ...runtimeHealth, bootId,
           restartCapability: SYSTEM_RESTART_CAPABILITY_VERSION,
           providerReloadCapability: LOCAL_PROVIDER_RELOAD_CAPABILITY_VERSION,
           asideSyncCapability: LOCAL_ASIDE_SYNC_CAPABILITY_VERSION,
@@ -757,6 +762,16 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         const readNonce = principal === "local-read-capability" ? req.headers.get(LOCAL_MANAGEMENT_NONCE_HEADER) : null;
         const readProof = readNonce
           ? createLocalAttestationProof(localAttestationSecret, readNonce, process.pid, localManagementAuth.port) : null;
+        if (readNonce && readProof && url.pathname === LOCAL_MANAGEMENT_READ_PATHS.systemCapabilities) {
+          const reply = mgmtResponse ?? formatErrorResponse(404, "not_found", messagesUnknownEndpointMessage(req));
+          const bytes = new Uint8Array(await reply.arrayBuffer());
+          const headers = new Headers(reply.headers);
+          headers.set(LOCAL_ATTESTATION_PROOF_HEADER, readProof);
+          headers.set(CAPABILITIES_PROOF_HEADER, capabilitiesProof(
+            localAttestationSecret, readNonce, process.pid, localManagementAuth.port, reply.status, bytes,
+          ));
+          return withManagementCors(new Response(bytes, { status: reply.status, headers }), req, config);
+        }
         if (mgmtResponse && readProof) {
           const headers = new Headers(mgmtResponse.headers);
           headers.set(LOCAL_ATTESTATION_PROOF_HEADER, readProof);

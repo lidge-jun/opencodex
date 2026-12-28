@@ -15,13 +15,9 @@ import { buildWindowsElevatedArgumentList,
 import { listListenPids, scanListenPids, type ListenPidScan } from "../server/port-reclaim";
 import { guardedReclaimListenPort as reclaimListenPort } from "./guarded-port-reclaim";
 import { guardedKillProxy, guardedRemovePid, guardedRemoveRuntimePort, guardedDropWindowsTcp, guardedPublishJob, type KillProxy } from "./guarded-runtime-ops";
-import {
-  isHealthzVersion,
-  isOpencodexHealthz,
-  probeHostname,
-  proxyIdentityAt,
-  type HealthzIdentity,
-} from "../server/proxy-liveness";
+import { proxyIdentityAt } from "../server/proxy-liveness";
+import { RuntimeCapabilityCache } from "../protocols/runtime-capabilities";
+import { discoverRuntimeCapabilities, RuntimeDiscoveryUnavailable } from "../server/runtime-discovery";
 import { isServiceInstalled, isServiceViable } from "../service";
 import { stopWindowsServiceForRestart, WINDOWS_SERVICE_STOP_ABORT } from "./job-windows-restart";
 import { createUpdateServiceHomePolicy, inspectUpdateServiceHome, type UpdateServiceHomeInspector } from "./service-home-authority";
@@ -1287,8 +1283,9 @@ async function awaitRestartedProxyHealthy(
 ): Promise<AwaitHealthyResult> {
   // Fresh post-update starts are busy with catalog sync / OAuth; a single 750ms
   // /healthz miss must not fail the job. Use a longer probe and tolerate brief blips.
+  const capabilities = new RuntimeCapabilityCache();
   const probe = io.probeProxy ?? (async (port: number, hostname?: string) => (
-    !!(await proxyIdentityAt(port, { hostname }, { timeoutMs: 2_000, attempts: 3 }))
+    !!(await defaultProbeProxyIdentity(port, hostname, { timeoutMs: 2_000, attempts: 3 }, capabilities))
   ));
   const sleep = io.sleepMs ?? (async (ms: number) => {
     await new Promise(resolve => setTimeout(resolve, ms));
@@ -1375,24 +1372,23 @@ export function confirmRestartAfterUpdateForTests(
 async function defaultProbeProxyIdentity(
   port: number,
   hostname?: string,
+  probeOptions = { timeoutMs: 750, attempts: 1 },
+  capabilities?: RuntimeCapabilityCache,
 ): Promise<RestartProxyIdentity | null> {
-  try {
-    const res = await fetch(`http://${probeHostname(hostname)}:${port}/healthz`, {
-      signal: AbortSignal.timeout(750),
-    });
-    if (!res.ok) return null;
-    const body = (await res.json().catch(() => null)) as HealthzIdentity | null;
-    if (!isOpencodexHealthz(body)) return null;
-    return {
-      pid: typeof body?.pid === "number" ? body.pid : null,
-      // Validate the shape at the boundary where the value ENTERS, not where it is logged.
-      // `/healthz` is answered by whatever is listening on that port, so a hostile or confused
-      // responder can return any string here — and the restart-evidence reasons below
-      // interpolate it into a persisted field. A version is a version or it is nothing.
-      ...(isHealthzVersion(body?.version) ? { version: body.version } : {}),
-    };
-  } catch {
+  const identity = await proxyIdentityAt(port, { hostname }, probeOptions);
+  if (!identity) {
+    capabilities?.clear();
     return null;
+  }
+  // Refuse incompatible replacements explicitly. Reporting them as absent could trigger a second start.
+  const live = { ...identity, port, hostname, source: "runtime" as const };
+  try {
+    await discoverRuntimeCapabilities(live, {}, capabilities);
+    return identity;
+  } catch (error) {
+    capabilities?.clear();
+    if (error instanceof RuntimeDiscoveryUnavailable) return null;
+    throw error;
   }
 }
 

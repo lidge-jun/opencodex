@@ -1,3 +1,4 @@
+import { discoverRuntimeCapabilities } from "../server/runtime-discovery";
 import { execFileSync, spawn } from "node:child_process";
 import { isIP } from "node:net";
 import { existsSync } from "node:fs";
@@ -283,6 +284,9 @@ export async function observeUpdateRestartReplacement(candidate: UpdateRestartCa
   }
   const attested = await deps.attest({ target: { ...live, pid: childPid },
     secret: runtime.attestationSecret, version: candidate.cliVersion, deadlineAt: deadline });
+  if (live.engine !== undefined || runtime.engine !== undefined) {
+    await discoverRuntimeCapabilities(live, { timeoutMs: Math.min(4000, deadline - Date.now()), readRuntime: deps.readRuntime });
+  }
   if (JSON.stringify(deps.readRuntime(childPid)) !== JSON.stringify(runtime)) throw new Error("update_restart_replacement_changed");
   return attested;
 }

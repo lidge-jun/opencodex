@@ -933,12 +933,16 @@ describe("server local API auth", () => {
       if ("instanceId" in healthBody) expect(healthBody.instanceId).toMatch(/^home_[0-9a-f]{32}$/);
       expect(Object.keys(healthBody).filter(key => key !== "instanceId").sort()).toEqual([
         "asideSyncCapability",
+        "bootId",
+        "buildSha",
+        "engine",
         "guiPairCapability",
         "pid",
         "port",
         "providerReloadCapability",
         "restartCapability",
         "service",
+        "stateSchema",
         "status",
         "uptime",
         "version",
