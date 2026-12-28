@@ -30,4 +30,6 @@ describe.skipIf(reason !== null)("D12 real pool processes", () => {
   test("rejects a real extra dispatch after output", run("extra-dispatch"), 120_000);
   test("rejects a surviving grandchild after reparenting", run("surviving-grandchild"), 120_000);
   test("observes exit before a prompt reply", run("early-exit"), 120_000);
+  test("reads complete rows while a simulator is still writing one", run("unfinished-row"), 120_000);
+  test("rejects a row still unfinished after the simulator has ended", run("truncated-ledger"), 120_000);
 });
