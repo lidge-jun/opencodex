@@ -1190,8 +1190,9 @@ entry lists `persistent`.
   model (a `claudeCode.modelMap` entry, or a model the catalog or provider lists), or when the base
   route cannot run Persistent; such an id routes as written.
 - **Persistent on the Fast tier:** pick the `· Fast · Persistent` row, or add both suffixes in this
-  order: `ocx-claude-native--gpt-6.3-astra--fast--persistent`. The row is listed when the model also
-  has a `· Fast` row. With `fastRows: false`, the combined suffix is not decoded.
+  order: `ocx-claude-native--gpt-6.3-astra--fast--persistent`. The row is listed for native models that
+  also have a `· Fast` row; for a routed opt-in model, type both suffixes. With `fastRows: false`, the
+  combined suffix is not decoded.
 - **Generated subagents:** set `claudeCode.subagentEffort` to `persistent`.
 
 Either way the request is sent with Codex's Persistent effort and replaces the `/effort` setting.

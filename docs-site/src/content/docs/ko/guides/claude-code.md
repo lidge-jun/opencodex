@@ -611,8 +611,8 @@ Persistent를 요청하는 두 가지 방법을 제공합니다.
   라우팅합니다. 전체 id가 실제 모델(`claudeCode.modelMap` 항목, 또는 카탈로그나 공급자가 나열한
   모델)을 가리키거나 기본 경로가 Persistent를 지원하지 않으면 접미사를 해석하지 않고 그대로 라우팅합니다.
 - **Fast 등급의 Persistent:** `· Fast · Persistent` 행을 고르거나 두 접미사를 이 순서로 붙입니다:
-  `ocx-claude-native--gpt-6.3-astra--fast--persistent`. 이 행은 모델에 `· Fast` 행도 있을 때 표시됩니다.
-  `fastRows: false`이면 결합된 접미사를 해석하지 않습니다.
+  `ocx-claude-native--gpt-6.3-astra--fast--persistent`. 이 행은 `· Fast` 행도 있는 네이티브
+  모델에만 표시되며, 라우팅 모델은 두 접미사를 직접 입력합니다. `fastRows: false`이면 결합된 접미사를 해석하지 않습니다.
 - **생성된 서브에이전트:** `claudeCode.subagentEffort`를 `persistent`로 설정합니다.
 
 어느 방법이든 요청은 Codex Persistent effort로 전송되며 `/effort` 설정을 대신합니다. 확정된 경로가

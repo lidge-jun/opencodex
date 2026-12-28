@@ -168,7 +168,7 @@ The suffix also composes with a synthetic Fast row, in that order only:
 `parseFastOnlyRowId` (`src/server/fast-row.ts`) and returns the base with `--fast` still on it, so
 the ingress Fast parser that runs next applies the tier. A real model named `x--fast` is judged by
 its own ladder, `fastRows: false` turns the composition off, and discovery lists the combined row
-only beside a listed Fast row.
+only beside a listed native Fast row, and only when the decoder accepts that exact id.
 
 The Persistent texts are added per physical attempt, not at ingress. On an Anthropic Messages turn
 (`_anthropicInbound`) bound for the canonical ChatGPT destination,

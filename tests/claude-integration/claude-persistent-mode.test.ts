@@ -162,6 +162,24 @@ describe("Persistent discovery rows", () => {
     expect(allowedPayload.data.map(row => row.id)).toContain("ocx-claude-native--gpt-6.3-astra--persistent");
   });
 
+  test("listing drops only the combined row whose exact id a model-map entry reserves", async () => {
+    const list = async (cfg: OcxConfig) => {
+      const url = new URL("http://localhost/v1/models?ids=cli");
+      const response = await renderAnthropicModelListing({
+        req: new Request(url), url, policy: cfg, config: cfg,
+        desktopInputs: { nativeSlugs: ["gpt-6.3-astra"], routedModels: [], nativeContextCap: {} },
+        wantsDesktopConfig: false, canInstallAliases: () => false, fastEligible: () => true,
+      });
+      const { data } = await response.json() as { data: Array<{ id: string }> };
+      return data.map(row => row.id).filter(id => id.includes("--persistent") && !id.endsWith("[1m]"));
+    };
+    const plain = "ocx-claude-native--gpt-6.3-astra--persistent";
+    const both = "ocx-claude-native--gpt-6.3-astra--fast--persistent";
+    expect(await list(config)).toEqual([plain, both]);
+    expect(await list({ ...config, claudeCode: { modelMap: { [both]: "mock/plain" } } } as OcxConfig)).toEqual([plain]);
+    expect(await list({ ...config, claudeCode: { modelMap: { [plain]: "mock/plain" } } } as OcxConfig)).toEqual([both]);
+  });
+
   test("list a Persistent sibling only for readable natives that support it", () => {
     const readable = buildAnthropicModelInfos(["gpt-6.3-astra", "gpt-6.2-sol"], [], undefined, "readable").map(info => info.id);
     expect(readable.filter(id => id.endsWith("--persistent"))).toEqual(["ocx-claude-native--gpt-6.3-astra--persistent"]);
