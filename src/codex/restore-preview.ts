@@ -20,6 +20,7 @@ import { codexHomeIsAbsent, inspectCodexHomeOwner } from "./codex-home-owner";
 import { readBoundedCodexConfig } from "./inject/bounded-config-reader";
 import { applyEol, externalCodexModelProvider } from "./inject/config-toml";
 import { appendOcxProviderTableBlock, extractOcxProviderTableBlock } from "./inject/provider-table";
+import { isGeneratedCodexProfileFile } from "./inject/profile-ownership";
 import { previewRemovedCodexConfig } from "./inject/remove";
 import { resolveRestoreHistoryDisposition } from "./inject/restore";
 import { previewJournalRestore } from "./journal";
@@ -53,6 +54,8 @@ export interface CodexRestorePreview {
   changes: CodexRestoreChange[];
   /** Kept `[model_providers.opencodex]` because tagged conversations still need it. */
   providerTableRetained: boolean;
+  /** Kept opencodex.config.toml: no journal says whose it is, and it holds content OpenCodex did not generate. */
+  profilePreserved: boolean;
 }
 
 export interface CodexRestorePreviewDeps {
@@ -141,7 +144,7 @@ function profileChange(before: string | null, after: string | null): CodexRestor
 }
 
 export function previewCodexNativeRestore(deps: CodexRestorePreviewDeps = {}): CodexRestorePreview {
-  const none = (outcome: CodexRestoreOutcome): CodexRestorePreview => ({ outcome, changes: [], providerTableRetained: false });
+  const none = (outcome: CodexRestoreOutcome): CodexRestorePreview => ({ outcome, changes: [], providerTableRetained: false, profilePreserved: false });
   const home = getCodexHome();
   if (codexHomeIsAbsent(home)) return none("restore");
   if (siblingOfLivePort() !== null) return none("skipped_sibling");
@@ -154,6 +157,7 @@ export function previewCodexNativeRestore(deps: CodexRestorePreviewDeps = {}): C
     config = readBoundedCodexConfig(CODEX_CONFIG_PATH);
     profile = readProfile();
   } catch { return none("unreadable"); }
+  let profilePreserved = false;
   const finish = (afterConfig: string | null, afterProfile: string | null, retained: boolean): CodexRestorePreview => {
     let restored = afterConfig;
     let outcome: CodexRestoreOutcome = "restore";
@@ -165,6 +169,7 @@ export function previewCodexNativeRestore(deps: CodexRestorePreviewDeps = {}): C
       outcome,
       changes: [...codexConfigKeyChanges(config, restored), ...profileChange(profile, afterProfile)],
       providerTableRetained: retained,
+      profilePreserved,
     };
   };
 
@@ -186,7 +191,7 @@ export function previewCodexNativeRestore(deps: CodexRestorePreviewDeps = {}): C
   if (planned?.configRestored) {
     afterConfig = planned.configWrite ?? config;
   } else {
-    // removeCodexConfig: the profile goes unless the journal step restored or kept it.
+    // removeCodexConfig: a profile OpenCodex generated goes, unless the journal step restored or kept it.
     const preserveProfile = planned !== null && (planned.profileRestored || planned.profileChanged);
     // ...and it refuses a profile that is a symbolic link before touching config.toml.
     if (!preserveProfile && profileIsSymlink()) return none("refused_profile");
@@ -197,7 +202,8 @@ export function previewCodexNativeRestore(deps: CodexRestorePreviewDeps = {}): C
       if (removed.managedDefaultsError) return none("refused_managed_defaults");
       afterConfig = removed.content;
     }
-    if (!preserveProfile) afterProfile = null;
+    if (!preserveProfile && isGeneratedCodexProfileFile(CODEX_PROFILE_PATH, profile)) afterProfile = null;
+    else profilePreserved = !preserveProfile && profile !== null;
   }
   // The settled re-attach after a journal replay (idempotent on the strip path).
   if (capturedBlock !== null && afterConfig !== null) {

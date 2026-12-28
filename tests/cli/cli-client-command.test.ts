@@ -453,6 +453,67 @@ describe("settings that cannot be judged are not mistaken for a missing client",
   });
 });
 
+describe("what is left of a profile Aside no longer lists is not hidden by a listed one", () => {
+  const absent = { state: "absent", safetyState: "absent", unifiedState: "unavailable", installed: false };
+  const evidence = { state: "absent", safetyState: "absent", unifiedState: "unavailable", unavailableEvidence: true };
+  const answers = (client: string, whole: object, ...own: object[]) => recorder(sources({
+    "/api/client-integrations": { clients: [status(client, whole)] },
+    [`/api/client-integrations/${client}/profiles`]: { profiles: own },
+  })).deps;
+
+  test.each([
+    ["everything", ["doctor"]], ["Aside alone", ["doctor", "aside"]],
+  ])("a record that cannot be read beside a profile that is only not installed: %s", async (_name, argv) => {
+    const deps = answers("aside", { ...evidence, installed: false }, asideRow(1, absent));
+    expect(await handleClientCommand([...argv, "--json"], deps)).toBe(1);
+    const report = printedJson();
+    expect(report.ok).toBe(false);
+    expect(report.findings.filter((finding: { problem: string }) => finding.problem === "unreadable"))
+      .toEqual([expect.objectContaining({ clientId: "aside", unifiedState: "unavailable", command: "ocx client status aside" })]);
+    output.mockClear();
+    expect(await handleClientCommand(argv, deps)).toBe(1);
+    expect(printed()).toContain("aside: Its settings cannot be read or changed safely.");
+    expect(printed()).not.toContain("No client needs attention.");
+  });
+
+  test.each([
+    ["one whose own file cannot be read", evidence, asideRow(1, { state: "unsafe", safetyState: "unsafe", unifiedState: "unavailable" })],
+    ["one with an interrupted change of its own", { ...evidence, unifiedState: "recovering" }, asideRow(1, { unifiedState: "recovering" })],
+  ])("and beside %s both are reported", async (_name, whole, own) => {
+    expect(await handleClientCommand(["doctor", "--json"], answers("aside", whole, own))).toBe(1);
+    expect(printedJson().findings.map((finding: { profile?: number }) => finding.profile ?? "aside")).toEqual([1, "aside"]);
+  });
+
+  test.each([
+    ["everything", ["doctor"]], ["Aside alone", ["doctor", "aside"]],
+  ])("an interrupted change beside one of a listed profile: %s", async (_name, argv) => {
+    const interrupted = { unifiedState: "recovering" };
+    const deps = answers("aside", { ...interrupted, unlistedPending: true }, asideRow(1, interrupted));
+    expect(await handleClientCommand([...argv, "--json"], deps)).toBe(1);
+    expect(printedJson().findings.map(({ profile, problem }: { profile?: number; problem: string }) => [profile ?? "aside", problem]))
+      .toEqual([[1, "interrupted"], ["aside", "interrupted"]]);
+    output.mockClear();
+    expect(await handleClientCommand(argv, deps)).toBe(1);
+    expect(printed()).toContain("A change that no listed Aside profile shows did not finish.");
+  });
+
+  test("an interrupted change of a listed profile alone is reported once", async () => {
+    const interrupted = { unifiedState: "recovering" };
+    expect(await handleClientCommand(["doctor", "--json"], answers("aside", interrupted, asideRow(1, interrupted)))).toBe(1);
+    expect(printedJson().findings).toEqual([expect.objectContaining({ profile: 1, problem: "interrupted" })]);
+  });
+
+  test("without such a record a profile that is not installed still needs nothing", async () => {
+    expect(await handleClientCommand(["doctor"], answers("aside", absent, asideRow(1, absent)))).toBe(0);
+  });
+
+  test("Hermes itself is its default profile and is reported once", async () => {
+    const unsafe = { state: "unsafe", safetyState: "unsafe", unifiedState: "unavailable" };
+    expect(await handleClientCommand(["doctor", "--json"], answers("hermes", unsafe, status("hermes", { ...unsafe, hermesProfile: "default" })))).toBe(1);
+    expect(printedJson().findings).toHaveLength(1);
+  });
+});
+
 test("doctor names off only where the server would accept it", async () => {
   const conflict = { state: "conflict", unifiedState: "conflict" };
   const { deps } = recorder(request => request.path.endsWith("/profiles") ? { profiles: [] } : sources({ "/api/client-integrations": { clients: [

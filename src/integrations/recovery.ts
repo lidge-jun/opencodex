@@ -27,6 +27,10 @@ export interface PendingRecovery {
   /** How to read the client file, for the case that somebody edited it since. */
   format: TargetFormat;
   jsonc?: boolean;
+  /** Why the entries of a record can be in another file of the client, or null. */
+  entriesElsewhere: (record: OwnershipRecord) => string | null;
+  /** Whether a document of the client still leads to the proxy, whatever its entries are called. */
+  namesProxy: (document: unknown) => boolean;
 }
 
 /** Whether the change reached the client file. Null when the file proves neither. */
@@ -60,8 +64,6 @@ function managedValues(
 function hasLanded(recovery: PendingRecovery, current: string | null): Landed {
   const { before, nextText } = recovery.operation;
   if (current === nextText) return true;
-  // Only the ownership was given up. No text tells that, and there is nothing in the file to undo.
-  if (before === nextText && recovery.operation.record === null) return true;
   if (current === before) return false;
   const [now, old, wanted] = [current, before, nextText].map(text => managedValues(recovery, text));
   if (!now || !old || !wanted) return null;
@@ -72,6 +74,33 @@ function hasLanded(recovery: PendingRecovery, current: string | null): Landed {
     if (now[aspect] === old[aspect]) return false;
   }
   return null;
+}
+
+/**
+ * A change that only gave up the ownership. No text tells whether it landed, the stored record does.
+ *
+ * With the record still there nothing had happened, and the next disable looks at everything again. Single settings are
+ * finished right here while none of them is ours. Without the record the change is finished, unless entries like ours are
+ * in this file again, or in another one of the client: this change is then their only trace, so it stays.
+ */
+function ownershipWasGivenUp(recovery: PendingRecovery, stored: OwnershipRecord | null, current: string | null): boolean {
+  const { before, priorRecord, entry: { configPath } } = recovery.operation;
+  if (stored !== null && !stored.fragmentFingerprints) return false;
+  if (!priorRecord) return true;
+  let left: OwnershipRecord | null = null;
+  if (current !== before) {
+    left = priorRecord;
+    const parsed = parseConfig(current, recovery.format, recovery.jsonc ? { jsonc: true } : undefined);
+    try {
+      // A single setting the person changed is theirs, wherever it leads.
+      if (parsed !== PARSE_FAILED && (priorRecord.fragmentFingerprints || !recovery.namesProxy(parsed))) left = ownedRemainder(priorRecord, parsed);
+    } catch (error) { if (!(error instanceof AmbiguousSelectorError || error instanceof InvalidSelectorError)) throw error; }
+  }
+  const refusal = left === null ? recovery.entriesElsewhere(priorRecord)
+    : `${configPath} was edited since and may hold opencodex entries again. Take them out of it and try again`;
+  if (refusal === null) return true;
+  if (stored !== null) return false;
+  throw new Error(refusal);
 }
 
 /**
@@ -117,7 +146,7 @@ function removeTemporaryFilesOf(file: string, pid: number, contents: readonly (s
  * True when the change was undone: it never reached the client file, and nothing has replaced it since.
  */
 export function settlePendingOperation(recovery: PendingRecovery): boolean {
-  const { operation: { entry, record, priorRecord }, io, store } = recovery;
+  const { operation: { entry, record, priorRecord, before, nextText }, io, store } = recovery;
   const { clientId, configPath, opId } = entry;
   let undone = false;
   /*
@@ -142,7 +171,9 @@ export function settlePendingOperation(recovery: PendingRecovery): boolean {
     // Any other record was written by an operation whose row did not reach history.
     if (judged) {
       // Ownership is only written after the client file, so finding it there answers what the file cannot.
-      const landed = partial ? partial.landed : hasLanded(recovery, target.before) ?? (ownsNew && !ownsOld ? true : null);
+      const landed = partial ? partial.landed
+        : before === nextText && record === null ? ownershipWasGivenUp(recovery, stored, target.before)
+        : hasLanded(recovery, target.before) ?? (ownsNew && !ownsOld ? true : null);
       // The stored record stays when it is the right one already, also without the values an earlier attempt gave up.
       let wanted = landed === null || (landed ? ownsNew : ownsOld) ? stored : landed ? record : priorRecord;
       if (partial && partial.released.length > 0 && wanted) {

@@ -82,6 +82,7 @@ export function connectionLines(view: ConnectionView): string[] {
   if (preview.outcome !== "restore") lines.push(`  Switching it back would be refused first: ${preview.outcome}`);
   else if (preview.changes.length === 0) lines.push("  Switching it back would change no settings keys.");
   if (preview.changes.length > 0) lines.push("  Switching it back would change:", ...changeLines(preview.changes));
+  if (preview.profilePreserved) lines.push("  Switching it back would keep opencodex.config.toml, which holds content OpenCodex did not generate.");
   return lines;
 }
 
