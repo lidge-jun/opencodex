@@ -63030,6 +63030,7 @@
 1	isolated entries run once alone without changing shard membership or order
 1	more than three failed batches are not repeated
 3	single-worker control keeps %s failures red
+1	the macOS and Windows shards have their approved limits and unchanged batches
 1	unsharded single-worker control selects every file and dedicated family exactly once
 1	windows scope runs exactly the listed files, dedicated families included
 1	without GNU timeout a batch that ignores TERM is killed and reports 137, as GNU does
