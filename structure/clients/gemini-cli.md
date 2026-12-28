@@ -34,9 +34,10 @@ created is removed with them. That matters for `.env`, because an empty one woul
 Together the two files, as that text, have the size limit one file has for other clients. The pending file holds the text twice and
 escapes it again, and recovery reads only up to a limit made for that size.
 
-A write replaces `.env` first, and checks that a file the change leaves alone still holds the text it knows. When a step fails, the
-first file is put back as long as nobody changed it since, and the next change settles what is left. What a crash between the two leaves is settled by
-[Integration Crash Recovery](integration-recovery.md#gemini-cli).
+A write replaces `.env` first, compares each file again right before it is replaced or removed, and checks that a file the change
+leaves alone still holds the text it knows. When a step fails, the first file is put back as long as nobody changed it since, and
+the next change settles what is left. What a crash between the two leaves is settled by [Integration Crash
+Recovery](integration-recovery.md#gemini-cli).
 
 ## Settings the user changes while connected
 

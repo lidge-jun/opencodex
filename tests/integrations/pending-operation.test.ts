@@ -153,6 +153,38 @@ describe("the pending file of a change", () => {
     expect({ rows: store.listOperations().map(row => row.kind), pending: pendingNames() }).toEqual({ rows: ["apply"], pending: [] });
   });
 
+  test("a save in the last moment before the file is replaced is kept, and the next change goes on from it", async () => {
+    const edited = '{\n  "user_note": "saved meanwhile"\n}\n';
+    const sync = fs.fsyncSync;
+    // The new text is flushed after the writer has compared the file, and replaces it next.
+    const spy = spyOn(fs, "fsyncSync").mockImplementation(descriptor => {
+      sync(descriptor);
+      if (fs.readdirSync(dirname(configPath)).some(name => name.endsWith(".tmp"))) writeFileSync(configPath, edited);
+    });
+    try {
+      expect(await applyIntegrationCoordinated(input())).toMatchObject({ ok: false, message: expect.stringContaining("changed meanwhile") });
+    } finally {
+      spy.mockRestore();
+    }
+    expect({ text: text(), temporary: readdirSync(dirname(configPath)).filter(name => name.endsWith(".tmp")) }).toEqual({ text: edited, temporary: [] });
+    await applied();
+    expect(JSON.parse(text())).toMatchObject({ user_note: "saved meanwhile" });
+    expect((await disableIntegrationCoordinated(input())).ok).toBe(true);
+    expect({ text: text(), pending: pendingNames() }).toEqual({ text: edited, pending: [] });
+  });
+
+  test("a rollback leaves what somebody saved after the change", async () => {
+    const io = store.io();
+    let edited = "";
+    const refused = await applyIntegrationCoordinated(input({ io: {
+      ...io, putRecord: () => { writeFileSync(configPath, edited = text().replace("keep", "saved meanwhile")); throw new Error("ownership failed"); },
+    } }));
+    expect(refused).toMatchObject({ ok: false, residual: true });
+    expect({ text: text(), saved: edited.includes("saved meanwhile") }).toEqual({ text: edited, saved: true });
+    expect(await recoverIntegrationCoordinated(input())).toBeNull();
+    expect({ text: text(), rows: store.listOperations().length, pending: pendingNames() }).toEqual({ text: edited, rows: 1, pending: [] });
+  });
+
   test("a rollback that failed in the process is settled by the next change", async () => {
     const io = store.io();
     let writes = 0;

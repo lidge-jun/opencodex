@@ -99,6 +99,18 @@ export function ownedRemainder(
     && (fragmentFingerprints === undefined || fragmentFingerprints[index] === fragmentFingerprint(clientId, fragment)));
 }
 
+/** Whether "part" is "whole" after {@link ownedRemainder} took settings out of it. */
+export function isRemainderOf(part: OwnershipRecord | null, whole: OwnershipRecord | null): boolean {
+  if (!part?.fragmentFingerprints || !whole?.fragmentFingerprints) return false;
+  const settings = ({ fragmentPaths, fragmentFingerprints }: OwnershipRecord) =>
+    fragmentPaths.map((path, index) => JSON.stringify([path, fragmentFingerprints?.[index]]));
+  const rest = (record: OwnershipRecord) => ({
+    ...record, fragmentPaths: [], fragmentFingerprints: [], blockFingerprint: "", semanticBlockFingerprint: "",
+  });
+  const all = settings(whole);
+  return settings(part).every(setting => all.includes(setting)) && Bun.deepEquals(rest(part), rest(whole));
+}
+
 function removeDroidNormalizationFields(row: Record<string, unknown>): boolean {
   let projected = false;
   if (Object.hasOwn(row, "id")) {

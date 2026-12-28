@@ -25,10 +25,20 @@ describe("json source patching", () => {
     ["an empty container with spaces", '{"provider":{  }}\n', true],
     ["an empty container with empty lines", '{\n  "a": 1,\n  "provider": {\n\n  }\n}\n', true],
     ["Windows line ends in an empty container", '{\r\n  "provider": {\r\n  }\r\n}\r\n', true],
+    ["white space behind the last member", '{"theme":"system" \n}\n', false],
+    ["white space behind the last member of several lines", '{\n  "a": 1,  \n  "b": 2\t \n}\n', false],
+    ["white space behind the last member and its comma", '{\n  "a": 1, \n}\n', false],
+    ["white space behind a comment", "{ /* mine */  \n}\n", false],
+    ["a line comment with white space behind it", "{\n  // mine \n}\n", false],
+    ["a comment before the closing brace of an empty object", "{\n  /* mine */ }", false],
+    ["a byte order mark", '\uFEFF{\n  "a": 1\n}\n', false],
+    ["a byte order mark and an empty object with spaces", "\uFEFF{  }\n", false],
+    ["a byte order mark and an object on one line with the member", '\uFEFF{"a":1\n}', false],
     ["braces and slashes in strings", '{"a":"}//{","b":"/*"}', false],
   ])("adds and removes a member in %s without a trace", (_name, text, containerIsUsers) => {
     const added = add(text)!.text;
     expect((Bun.JSON5.parse(added) as { provider: unknown }).provider).toMatchObject({ opencodex: VALUE });
+    expect(added.lastIndexOf("\uFEFF")).toBe(text.lastIndexOf("\uFEFF"));
     expect(remove(added, containerIsUsers)).toEqual({ text, retained: [] });
   });
 
@@ -67,7 +77,7 @@ describe("json source patching", () => {
     let seed = 20261228;
     const next = (limit: number) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor(seed / 65536) % limit; };
     const pick = <T>(items: readonly T[]): T => items[next(items.length)]!;
-    const gap = () => pick(["", " ", "\n", "\n  ", " /* c */ ", " // c\n", "\n\n\t"]);
+    const gap = () => pick(["", " ", "\n", "\n  ", " \n", " /* c */ ", " // c\n", " // c \n  ", "\n\n\t"]);
     const value = (depth: number): string => depth === 0 || next(3) === 0
       ? pick(["1", "-0.5e3", "'q\\'}'", '"//"', "null", "true", "Infinity", "0xF"])
       : next(2) === 0 ? `[${gap()}${value(depth - 1)}${gap()}${pick(["", ","])}${gap()}]` : object(depth - 1, []);
@@ -79,14 +89,12 @@ describe("json source patching", () => {
     };
     for (let round = 0; round < 3_000; round += 1) {
       const mine = round % 2 === 0;
-      const text = `${gap()}${object(2, mine ? [`provider:${gap()}${object(1, ["mine: 1"])}`] : [])}${gap()}`;
-      const parsed = Bun.JSON5.parse(text) as { provider?: object };
+      const text = `${pick(["", "\uFEFF"])}${gap()}${object(2, mine ? [`provider:${gap()}${object(1, ["mine: 1"])}`] : [])}${gap()}`;
+      const parsed = Bun.JSON5.parse(text.replace("\uFEFF", "")) as { provider?: object };
       const added = add(text);
-      expect({ text, added: added && Bun.JSON5.parse(added.text) })
+      expect({ text, added: added && Bun.JSON5.parse(added.text.replace("\uFEFF", "")) })
         .toEqual({ text, added: { ...parsed, provider: { ...parsed.provider, opencodex: VALUE } } });
-      const removed = remove(added!.text, mine);
-      expect({ text, back: removed && Bun.JSON5.parse(removed.text), comments: removed?.text.match(/\/[/*] c/g)?.length })
-        .toEqual({ text, back: parsed, comments: text.match(/\/[/*] c/g)?.length });
+      expect(remove(added!.text, mine)?.text).toBe(text);
     }
   });
 });

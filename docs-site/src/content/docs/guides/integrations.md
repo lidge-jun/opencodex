@@ -1040,19 +1040,22 @@ opencodex writes `GOOGLE_GEMINI_BASE_URL` and a placeholder `GEMINI_API_KEY` to 
 `security.auth.selectedType` to `gemini-api-key` in `~/.gemini/settings.json`, because Gemini CLI ignores the address in its
 other sign-in modes. A `GEMINI_API_KEY` you already have there stays and is never removed.
 
+Both files are in the home directory Gemini CLI uses, which is `~` unless you set `GEMINI_CLI_HOME`. With it they are
+`$GEMINI_CLI_HOME/.gemini/.env` and `$GEMINI_CLI_HOME/.gemini/settings.json`, and opencodex has to run with the same value.
+
 - **You signed in with Google.** That is another sign-in mode, so the client shows a conflict. **Replace** switches it, and
   **Undo** brings your sign-in back.
-- **You keep variables in `~/.env`.** Gemini CLI reads only the first file it finds and would stop reading that one.
-  opencodex refuses until you create `~/.gemini/.env` with the variables you need.
+- **You keep variables in `~/.env`, or in `$GEMINI_CLI_HOME/.env` if you set that.** Gemini CLI reads only the first file it finds and would
+  stop reading that one. opencodex refuses until you create `.gemini/.env` in the same directory with the variables you need.
 - **Your organisation sets another sign-in mode.** opencodex refuses, because the connection would have no effect.
 - **A project has its own `.env` or `.gemini/.env`.** Gemini CLI reads that one instead, so it does not use opencodex there.
 - **Gemini CLI does not trust the folder.** It then does not use the connection. Trust the folder in Gemini CLI.
 
 If you change one of the three settings while connected, turning the switch off removes the others and leaves yours.
 
-If opencodex stopped between the two files and you edited `~/.gemini/.env` before the next start, **Retry** can name lines
-that hold what opencodex was writing. If you still need one of those values, save it first. Delete the lines it names, keep everything
-else, retry, and then put your own value back.
+If opencodex stopped between the two files and you edited `~/.gemini/.env` (`$GEMINI_CLI_HOME/.gemini/.env` if you set that) before the
+next start, **Retry** can name lines in it that hold what opencodex was writing. If you still need one of those values, save it first.
+Delete the lines it names from that file, keep everything else, retry, and then put your own value back.
 
 ## omo (Codex / LazyCodex) role models
 

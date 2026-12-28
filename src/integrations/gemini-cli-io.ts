@@ -30,10 +30,10 @@ export function createGeminiCliIO(base: IntegrationIO, configPath: string, env: 
     return read.kind === "text" ? read.text : null;
   };
   const readFiles = (): GeminiCliFiles => ({ env: readFile(paths.env), settings: readFile(paths.settings) });
-  /** Replace one file, as long as it holds the text this change knows. */
+  /** Replace one file, as long as it holds the text this change knows. "base" looks once more right before it does. */
   const replaceFile = (name: FileName, expected: string | null, text: string | null): void => {
     if (readFile(paths[name]) !== expected) throw new Error(`${paths[name]} changed meanwhile`);
-    if (text === null) base.removeFile(paths[name]);
+    if (text === null) base.removeFile(paths[name], expected);
     else {
       base.mkdirp(dirname(paths[name]));
       base.writeText(paths[name], text, expected);
@@ -92,7 +92,7 @@ export function createGeminiCliIO(base: IntegrationIO, configPath: string, env: 
       const files = decodeGeminiCliFiles(text);
       return GEMINI_CLI_FILES.map(name => ({ path: paths[name], text: files[name] }));
     },
-    settlePartialWrite: ({ before, nextText, record, priorRecord }): SettledPartialWrite | null => {
+    settlePartialWrite: ({ before, nextText, record, priorRecord }, recorded): SettledPartialWrite | null => {
       const old = decodeGeminiCliFiles(before);
       const wanted = decodeGeminiCliFiles(nextText);
       const changed = GEMINI_CLI_FILES.filter(name => old[name] !== wanted[name]);
@@ -125,12 +125,18 @@ export function createGeminiCliIO(base: IntegrationIO, configPath: string, env: 
         return { landed: state && state === wanted, released: [] };
       }
 
-      // ".env" is written first, so a "settings.json" with our exact text proves that it was written too.
+      // ".env" is also the first one to be put back when a later step fails, so the old one beside our exact
+      // "settings.json" is a roll back that stopped halfway.
+      if (is(wanted, "settings") && stateOf("env") === old) {
+        replaceFile("settings", wanted.settings, old.settings);
+        current.settings = old.settings;
+      }
+      // Otherwise that text proves that ".env" was written too.
       const written = is(wanted, "settings");
-      if (!is(old, "settings") && !written && pathsIn("settings").length > 0 && valuesIn(current, "settings") === null) {
+      if (!recorded && !is(old, "settings") && !written && pathsIn("settings").length > 0 && valuesIn(current, "settings") === null) {
         throw new Error(`${paths.settings} is not valid JSON`);
       }
-      if (!is(old, "env") && !is(wanted, "env") && !written) {
+      if (!recorded && !is(old, "env") && !is(wanted, "env") && !written) {
         const [now, was, ours] = [current, old, wanted].map(files => valuesIn(files, "env")!);
         // Only what the change brought. A value that was there before is the user's.
         const left = pathsIn("env").filter((_, index) => now![index] !== undefined && now![index] === ours![index] && now![index] !== was![index]);
@@ -140,6 +146,8 @@ export function createGeminiCliIO(base: IntegrationIO, configPath: string, env: 
         }
       }
       const [env, settings] = [stateOf("env"), stateOf("settings")];
+      // Both files were written. Only old values in both of them say that the change was taken back since.
+      if (recorded && (env !== old || settings !== old)) return { landed: true, released: [] };
       const landed = written ? true
         : env === old ? false
           : env === wanted && settings === wanted ? true

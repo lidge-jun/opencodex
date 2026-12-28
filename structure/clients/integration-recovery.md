@@ -19,6 +19,10 @@ An error between two steps is compensated in the process, as before. When the co
 stays. A flush that the file system refuses fails the change for a replaced file and is ignored for the row and for
 directories.
 
+Editors and the clients do not use the writer lock. So `fileIO` in `src/integrations/config-io.ts` compares the file once more right
+before the call that replaces or removes it, also when an error is compensated and during recovery, and fails when somebody saved it
+since. The pending file then stays. Cline's pair and the Copilot database have checks of their own.
+
 ## Pending file
 
 `pending-<client id>-<key>.json` in the integration store. The key is a hash of the client file's path. Mode `0600`, because
@@ -72,6 +76,9 @@ user's own block. Otherwise:
 A change that kept the bytes and only gave up ownership is always finished: no text can tell it apart, and the file has nothing to
 undo.
 
+A recovery can give up values ([Gemini CLI](#gemini-cli)) and die before it added the row. The smaller record it left counts as the one it
+came from, so the next attempt still adds the row and the undo with it.
+
 Managed values are the values at the recorded fragment paths. When old and new hold the same values there, or the current
 ones match neither, the presence of the paths is compared the same way.
 
@@ -117,20 +124,24 @@ still waits for the earlier one. Without a marker, a Cline path that cannot be u
 ## Gemini CLI
 
 [Gemini CLI](gemini-cli.md) keeps the connection in `.env` and `settings.json`, written in this order. A change to both can stop between
-them. It uses the ordinary pending file, whose texts hold both files. While the ownership is still the one from before the change,
-`settlePartialWrite` in `src/integrations/gemini-cli-io.ts` answers. Two files that both hold the exact old or both the exact new text
+them, and so can putting both back after an error, which starts with `.env` as well. It uses the ordinary pending file, whose texts hold
+both files. `settlePartialWrite` in `src/integrations/gemini-cli-io.ts` answers. Two files that both hold the exact old or both the exact new text
 follow the table above, without being parsed. A change to only one of the files is judged by that file alone. Otherwise the first
 row that matches counts:
 
 | `.env` | `settings.json` | Result |
 | --- | --- | --- |
-| Anything | Is the new text | Finished, because `.env` is written before it |
+| Is the old text, or was edited and holds the old managed values | Is the new text | Undone: `settings.json` gets its old text back |
+| Anything else | Is the new text | Finished, because `.env` is written before it |
 | Anything | Edited since, no valid JSON, and holds a managed path | Refused, and the change stays pending |
 | Edited since, and still holds a value the change brought | Anything else | Refused, and the change stays pending. The message names the lines to take out |
 | Is the old text, or was edited and holds the old managed values | Anything else | Undone, both files stay |
 | Is the new text, or was edited and holds the new managed values | The same | Finished |
 | Is the new text | Is the old text, or was edited and its managed values tell the two texts apart | Undone: `.env` gets its old text back |
 | Anything else | Anything else | Nothing tells. Both files and the ownership stay, and the row is added, so the backup can be reached by an undo |
+
+The table is for the ownership from before the change. The one after it proves that both files were written, so only its first row counts
+then. Two edited files that both hold the old managed values are undone as well, and anything else is finished.
 
 Managed values only answer for a file that has a managed path. A restore between two states without an owner has none, so only its exact
 texts count.
@@ -180,6 +191,8 @@ line that is neither a valid row nor torn keeps them waiting.
 
 ## Not covered
 
+- No file system replaces or removes a file on the condition of its content. A save between the last comparison and the system call after
+  it is lost, on every platform and for every client.
 - A process that dies between the backup and the pending file leaves the backup and the marker. The next change to that
   client collects them.
 - The signs of a later operation can also come from this version: deleting a history entry of the client cleans the backup

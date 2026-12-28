@@ -13629,6 +13629,7 @@
 1	Undo never enables policy from a snapshot whose prior owner names another profile
 1	Undo of explicit overwrite restores a foreign block and leaves its profile off
 1	a captured stored copy survives lookup-only divergence without bypassing source guards
+1	a catalog saved right before it is replaced is kept
 1	a disconnected implicit refresh loads no catalog and creates no ownership store
 1	a disconnected single-profile enable leaves other profiles off
 1	a pending root-store operation remains recovering after its legacy profile is removed
@@ -39442,10 +39443,16 @@
 1	스캔제외: 화이트리스트 밖·제외 접두·bun.lock은 evaluate에 안 들어온다
 # files edited between the crash and the restart
 1	.env edited after only it was written: recovery waits, and names only the lines this change added
+2	`killed while the files are put back ${theirs.env === null ? "without files before" : "beside the user's settings"}: the change is undone`
 1	a disconnect that only gave up the ownership is finished, whatever the files hold by then
+1	a recovery that dies between the ownership it narrowed and the row still adds the row
+1	a recovery that gave up every value and died there claims none of them the next time
 1	a sign-in mode written by hand after the crash is never claimed
+1	an endpoint edited after the ownership was written keeps the way back to the old sign-in mode
 1	both files edited after the endpoint and a hand-written mode: nothing is claimed until the lines are gone
+1	both files put back by hand after the ownership was written: the change is undone
 1	edits beside our values after both files were written: the endpoint stays ours to remove
+1	killed while the files are put back, then edited: neither edit is lost
 1	settings.json edited after only .env was written: .env goes back and the edit stays
 # files that no module imports
 1	a comment is not a dependency, and guard data reaches only its guards
@@ -40173,6 +40180,7 @@
 1	needs loopback and never writes a real key
 1	reads JSON with comments, and refuses settings that are not JSON
 # gemini-cli and a byte order mark in front of our lines
+1	connects to empty settings behind one and gives them back
 1	refresh and disconnect leave it
 # gemini-cli files beside the two
 4	%s refuses the connection, and disconnect still works
@@ -40188,6 +40196,7 @@
 1	with none of the three left, disconnect gives up the ownership and an uninstall can finish
 # gemini-cli writes that fail between the two files
 1	a file the change leaves alone still has to be the one it knows
+1	a save after the last comparison is not overwritten or removed
 1	an edit made in between is never lost, and the state says that something is left
 1	the first file is put back
 # generated model metadata stays in sync with its source
@@ -42705,7 +42714,7 @@
 1	a journalled force revoke whose first intent cannot be written leaves the tunnel running
 1	a purge receipt that cannot be written stops the revoke before the key, unknown, with no tunnel restart toward the purged Child
 # json source patching
-18	adds and removes a member in %s without a trace
+27	adds and removes a member in %s without a trace
 1	empty lines somebody added around our only member stay
 1	gives up on what it cannot tell apart
 1	keeps a container we made when somebody left a comment in it
@@ -63280,7 +63289,9 @@
 # the pending file of a change
 1	a change that cannot be written down first does not touch the client file
 1	a recovery that is interrupted itself starts again from the same file
+1	a rollback leaves what somebody saved after the change
 1	a rollback that failed in the process is settled by the next change
+1	a save in the last moment before the file is replaced is kept, and the next change goes on from it
 1	a write that failed after it landed is reported, and the next change settles it
 1	a write that failed before it changed anything leaves nothing to recover
 1	after a cleanup of the backups nothing is claimed, and the change leaves no file behind

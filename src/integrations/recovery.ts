@@ -16,7 +16,7 @@ import { PARSE_FAILED, loadTarget, parseConfig, type IntegrationIO } from "./con
 import type { PendingOperation } from "./journal";
 import { AmbiguousSelectorError, InvalidSelectorError, readPath } from "./merge";
 import { semanticContribution, type OwnershipRecord } from "./ownership";
-import { ownedRemainder } from "./ownership-policy";
+import { isRemainderOf, ownedRemainder } from "./ownership-policy";
 import type { TargetFormat } from "./serialize";
 import type { IntegrationStateStore } from "./store";
 
@@ -127,17 +127,24 @@ export function settlePendingOperation(recovery: PendingRecovery): boolean {
    */
   if (!store.hasOperationRow(opId) && !store.mayHaveLaterOperation(recovery.operation)) {
     const stored = store.readRecordsStrict()[clientId] ?? null;
-    const ownsNew = sameRecord(stored, record);
-    const ownsOld = sameRecord(stored, priorRecord);
-    // A change to two files can have reached one of them. With the new ownership in place it has reached both.
-    const partial = ownsOld ? io.settlePartialWrite?.(recovery.operation) ?? null : null;
+    let ownsNew = sameRecord(stored, record);
+    let ownsOld = sameRecord(stored, priorRecord);
+    if (!ownsNew && !ownsOld) {
+      // An earlier attempt gave values up, as below, and died before the row. What it left of a record still tells which.
+      ownsOld = isRemainderOf(stored, priorRecord);
+      ownsNew = !ownsOld && isRemainderOf(stored, record);
+    }
+    const judged = stored === null || ownsNew || ownsOld;
+    // A change to two files can have reached one of them, and so can the attempt to put both back.
+    const partial = judged ? io.settlePartialWrite?.(recovery.operation, ownsNew && !ownsOld) ?? null : null;
     const target = loadTarget(io, configPath);
     if (!target.ok) throw new Error(`${configPath} cannot be read`);
     // Any other record was written by an operation whose row did not reach history.
-    if (stored === null || ownsNew || ownsOld) {
+    if (judged) {
       // Ownership is only written after the client file, so finding it there answers what the file cannot.
       const landed = partial ? partial.landed : hasLanded(recovery, target.before) ?? (ownsNew && !ownsOld ? true : null);
-      let wanted = landed === null ? stored : landed ? record : priorRecord;
+      // The stored record stays when it is the right one already, also without the values an earlier attempt gave up.
+      let wanted = landed === null || (landed ? ownsNew : ownsOld) ? stored : landed ? record : priorRecord;
       if (partial && partial.released.length > 0 && wanted) {
         wanted = ownedRemainder(wanted, parseConfig(target.before, recovery.format), partial.released);
       }

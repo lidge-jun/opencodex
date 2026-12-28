@@ -162,6 +162,8 @@ function ownLineIndent(text: string, position: number): string | null {
 function lineIndent(text: string, position: number): string {
   let start = position;
   while (start > 0 && !NEWLINE.test(text[start - 1]!)) start -= 1;
+  // It counts as white space, and belongs in front of the document only.
+  if (start === 0 && text[0] === "\uFEFF") start = 1;
   let end = start;
   while (isInlineSpace(text[end])) end += 1;
   return text.slice(start, end);
@@ -208,11 +210,12 @@ function removeMember(source: JsonSource, path: readonly string[]): string {
     spans.push({ start: before, end });
   } else if (ownLineIndent(text, member.keyStart) !== null) {
     if (endsLine) {
-      // The whole line goes, with the line break before it. Empty lines above it stay.
+      // The line goes, with the line break before it. Empty lines above it stay, and so does white space behind the member:
+      // it stood behind the line above before the member was added (putMember).
       let start = member.keyStart;
       while (!NEWLINE.test(text[start - 1]!)) start -= 1;
       start -= text.slice(start - 2, start) === "\r\n" ? 2 : 1;
-      spans.push({ start, end: after });
+      spans.push({ start, end });
     } else spans.push({ start: member.keyStart, end: after });
   } else if (endsLine || isLast) {
     spans.push({ start: before, end });
@@ -268,8 +271,7 @@ function putMember(source: JsonSource, path: readonly string[], value: unknown):
     if (commentsIn(source, container)) {
       // On the comment's own line, so that taking the member out again leaves the line as it was.
       if (oneLine) return `${text.slice(0, contentEnd)} ${name}: ${compact(nested)}${text.slice(contentEnd)}`;
-      const closes = NEWLINE.test(text.slice(contentEnd, container.end - 1)) ? "" : eol + outer;
-      return text.slice(0, contentEnd) + lead + closes + text.slice(contentEnd);
+      return text.slice(0, contentEnd) + lead + text.slice(contentEnd);
     }
     const minified = root.members!.length > 0 && !NEWLINE.test(text.trim());
     const inside = text.slice(container.start + 1, container.end - 1);

@@ -262,6 +262,17 @@ describe("Aside profile desired state, ownership and history", () => {
     expect(saved?.asideProfileSync?.allProfiles).toBe(true);
   });
 
+  test("a catalog saved right before it is replaced is kept", async () => {
+    const io = store.io();
+    const edited = original.replace("{", '{"mine":true,');
+    const result = await mutateAsideProfiles(input({ io: { ...io, writeText: (target, text, expected) => {
+      if (target === path(1)) writeFileSync(target, edited);
+      io.writeText(target, text, expected);
+    } } }), { enabled: true });
+    expect(result.results.map(row => [row.profileId, row.ok])).toEqual([[0, true], [1, false], [2, true]]);
+    expect(readFileSync(path(1), "utf8")).toBe(edited);
+  });
+
   test("missing account directories and aliased child stores are not created or adopted", async () => {
     removeTreeWithRetry(join(home, ".aside", "u", "2"));
     const children = join(store.root, "aside-profiles");

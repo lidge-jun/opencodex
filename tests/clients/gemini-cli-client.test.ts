@@ -1,6 +1,6 @@
 /** Gemini CLI as a client: two files, three values, and everything the person has in them. */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cleanupOwnedIntegrationsBeforeUninstall } from "../../src/cli/uninstall-integrations";
@@ -316,9 +316,44 @@ describe("gemini-cli writes that fail between the two files", () => {
     expect(read(".env")).toBe(`MINE=2\n${LINES}`);
     expect(status().unifiedState).toBe("recovering");
   });
+
+  test("a save after the last comparison is not overwritten or removed", async () => {
+    for (const operation of ["connect", "disconnect"] as const) {
+      for (const name of [".env", "settings.json"] as const) {
+        for (const file of [".env", "settings.json"]) rmSync(join(geminiDir, file), { force: true });
+        // Without a file before, connecting creates it and disconnecting removes it.
+        if (operation === "disconnect") await connect();
+        const before = both();
+        const mine = name === ".env" ? "MINE=1\n" : '{"mine":1}';
+        const base = input().store.io();
+        const save = (path: string) => { if (path.endsWith(name)) write(name, mine); };
+        const racing = input({ io: {
+          ...base,
+          writeText: (path, text, expected) => { save(path); base.writeText(path, text, expected); },
+          removeFile: (path, expected) => { save(path); base.removeFile(path, expected); },
+        } });
+        const failed = await (operation === "connect" ? applyIntegrationCoordinated : disableIntegrationCoordinated)(racing);
+        expect({ operation, name, ok: failed.ok, message: failed.message }).toEqual({ operation, name, ok: false, message: expect.stringContaining("changed meanwhile") });
+        expect({ operation, name, ...both() }).toEqual({ operation, name, ...before, [name === ".env" ? "env" : "settings"]: mine });
+        expect((await disableIntegrationCoordinated(input())).ok).toBe(true);
+        expect({ operation, name, ...both() }).toEqual({ operation, name, env: null, settings: null, [name === ".env" ? "env" : "settings"]: mine });
+      }
+    }
+  });
 });
 
 describe("gemini-cli and a byte order mark in front of our lines", () => {
+  test("connects to empty settings behind one and gives them back", async () => {
+    for (const settings of ["\uFEFF{  }\n", "\uFEFF{}", '\uFEFF{\r\n  "ui": {}\r\n}\r\n']) {
+      write("settings.json", settings);
+      await connect();
+      expect(read("settings.json")!.lastIndexOf("\uFEFF")).toBe(0);
+      expect(status().unifiedState).toBe("on");
+      expect((await disableIntegrationCoordinated(input())).ok).toBe(true);
+      expect(read("settings.json")).toBe(settings);
+    }
+  });
+
   test("refresh and disconnect leave it", async () => {
     await connect();
     write(".env", `\uFEFF${LINES}# mine\r\n`);

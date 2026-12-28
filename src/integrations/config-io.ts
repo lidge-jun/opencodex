@@ -242,6 +242,7 @@ export interface IntegrationIO {
   statKind: (path: string) => StatKind;
   /** Optional no-follow probe for paired-file clients. */
   lstatKind?: (path: string) => StatKind;
+  /** Fails when the file no longer holds "expected", which is checked again right before it is replaced. */
   writeText: (path: string, text: string, expected?: string | null) => void;
   /** Logical targets can refuse mutations that cannot safely be journaled or applied. */
   validateWrite?: (before: string | null, next: string | null) => IntegrationWriteRefusal | null;
@@ -249,10 +250,17 @@ export interface IntegrationIO {
   validateApply?: (before: string | null) => IntegrationWriteRefusal | null;
   /** The files behind a target that stands for more than one, and what each holds when the target holds "text". */
   physicalFiles?: (text: string | null) => readonly { path: string; text: string | null }[];
-  /** Settle a change that died between two such files. Null when the ordinary rules of recovery decide. */
-  settlePartialWrite?: (operation: Pick<IntegrationTransaction, "before" | "nextText" | "record" | "priorRecord">) => SettledPartialWrite | null;
+  /**
+   * Settle a change that died between two such files. Null when the ordinary rules of recovery decide. "recorded" says
+   * that the new ownership was written, so both files had been, and only putting them back can have been interrupted.
+   */
+  settlePartialWrite?: (
+    operation: Pick<IntegrationTransaction, "before" | "nextText" | "record" | "priorRecord">,
+    recorded: boolean,
+  ) => SettledPartialWrite | null;
   /** Read-only active-session model IDs observed during the latest readText. */
   readActiveModels?: () => readonly string[];
+  /** Fails like "writeText" when the file no longer holds "expected". */
   removeFile: (path: string, expected?: string | null) => void;
   mkdirp: (path: string) => void;
   now: () => number;
@@ -320,16 +328,28 @@ export function loadTarget(io: IntegrationIO, configPath: string): TargetState {
  * decides WHERE bookkeeping goes.
  */
 export function fileIO(): Omit<IntegrationIO, "appendJournal" | "putRecord" | "dropRecord"> {
+  const readText = (path: string): ReadResult => {
+    try {
+      return { kind: "text", text: readBoundedRegularFileSync(path, MAX_INTEGRATION_CONFIG_FILE_BYTES).toString("utf8") };
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      return code === "ENOENT" ? { kind: "missing" } : { kind: "failed", ...(code ? { code } : {}) };
+    }
+  };
+  /**
+   * The last look before a file is replaced or removed. Editors and the clients do not use our lock.
+   *
+   * No file system replaces or removes a file on the condition of its content. A save between this look and the system
+   * call that follows it is still lost, and nothing here can prevent or notice that.
+   */
+  const assertStillHolds = (path: string, expected: string | null | undefined): void => {
+    if (expected === undefined) return;
+    const read = readText(path);
+    if (read.kind === "failed" || (read.kind === "text" ? read.text : null) !== expected) throw new Error(`${path} changed meanwhile`);
+  };
   return {
     lstatKind,
-    readText: path => {
-      try {
-        return { kind: "text", text: readBoundedRegularFileSync(path, MAX_INTEGRATION_CONFIG_FILE_BYTES).toString("utf8") };
-      } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        return code === "ENOENT" ? { kind: "missing" } : { kind: "failed", ...(code ? { code } : {}) };
-      }
-    },
+    readText,
     statKind: path => {
       try {
         const stats = statSync(path);
@@ -338,7 +358,7 @@ export function fileIO(): Omit<IntegrationIO, "appendJournal" | "putRecord" | "d
         return (error as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : "failed";
       }
     },
-    writeText: (path, text) => {
+    writeText: (path, text, expected) => {
       /*
        * One bound on both halves of the seam: a file past this size is one
        * readText refuses, so writing it would strand the integration against
@@ -371,13 +391,14 @@ export function fileIO(): Omit<IntegrationIO, "appendJournal" | "putRecord" | "d
               throw new Error(`refusing to replace symbolic-link integration target: ${target}`);
             }
           } catch (error) {
-            if (isMissingPathError(error)) return;
-            throw error;
+            if (!isMissingPathError(error)) throw error;
           }
+          assertStillHolds(target, expected);
         },
       });
     },
-    removeFile: path => {
+    removeFile: (path, expected) => {
+      assertStillHolds(path, expected);
       rmSync(path, { force: true });
       syncParentDirectory(path);
     },

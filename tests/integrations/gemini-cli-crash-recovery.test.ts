@@ -11,7 +11,9 @@ import { join } from "node:path";
 import { recoverInterruptedIntegrations } from "../../src/integrations/interrupted";
 import { readIntegrationState } from "../../src/integrations/state";
 import { createIntegrationStateStore } from "../../src/integrations/store";
-import { applyIntegrationCoordinated, disableIntegrationCoordinated, restoreIntegrationCoordinated } from "../../src/integrations/writer";
+import {
+  applyIntegrationCoordinated, disableIntegrationCoordinated, recoverIntegrationCoordinated, restoreIntegrationCoordinated,
+} from "../../src/integrations/writer";
 import { CRASH_CONFIG, CRASH_STEPS, type CrashOperation, type CrashStep, type IntegrationCrashChildInput } from "../helpers/integration-crash-child";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { helperPath, repoRoot } from "../helpers/repo-root";
@@ -60,11 +62,14 @@ class Scene {
     return [...readdirSync(this.dir), ...(existsSync(this.storeRoot) ? readdirSync(this.storeRoot) : [])]
       .filter(name => name.endsWith(".tmp") || name.startsWith("pending-"));
   }
-  recover() { return recoverInterruptedIntegrations({ config: () => CRASH_CONFIG, env: this.env, home: this.home, store: this.store }); }
-  async run(operation: CrashOperation, step?: CrashStep, file?: number, opId?: string, confirmDrift = false): Promise<void> {
+  recover(store = this.store) { return recoverInterruptedIntegrations({ config: () => CRASH_CONFIG, env: this.env, home: this.home, store }); }
+  async run(
+    operation: CrashOperation, step?: CrashStep, file?: number, opId?: string, confirmDrift = false, failing?: IntegrationCrashChildInput["failing"],
+  ): Promise<void> {
     const input: IntegrationCrashChildInput = {
       clientId: "gemini-cli", operation, home: this.home, storeRoot: this.storeRoot, env: this.env, confirmDrift,
       ...(step === undefined ? {} : { step }), ...(file === undefined ? {} : { file }), ...(opId === undefined ? {} : { opId }),
+      ...(failing === undefined ? {} : { failing }),
     };
     const child = Bun.spawn([process.execPath, helperPath("integration-crash-child.ts"), JSON.stringify(input)], {
       cwd: repoRoot(), stdout: "pipe", stderr: "pipe", env: { ...process.env, OPENCODEX_HOME: join(root, "opencodex-home") },
@@ -120,6 +125,103 @@ describe("a process killed inside a change to both files", () => {
 });
 
 describe("files edited between the crash and the restart", () => {
+  const failures = ["ownership-written", "row-written"] as const;
+  const withoutRow = (scene: Scene) => ({ ...scene.store, appendJournal: () => { throw new Error("killed"); } });
+  const GOOGLE = '{"security":{"auth":{"selectedType":"oauth-personal"}}}';
+
+  for (const theirs of [THEIRS, { env: null, settings: null }]) {
+    test(`killed while the files are put back ${theirs.env === null ? "without files before" : "beside the user's settings"}: the change is undone`, async () => {
+      for (const operation of ["apply", "disable", "restore", "overwrite"] as const) {
+        await Promise.all(failures.flatMap(failing => [3, 4].map(async file => {
+          const where = `${operation}, ${failing} failed, killed after write ${file}`;
+          const scene = new Scene(`${operation}-${failing}-${file}`, operation === "overwrite" ? { ...theirs, settings: GOOGLE } : theirs);
+          const opId = await prepare(scene, operation);
+          const untouched = scene.observe();
+          await scene.run(operation, "client-file-replaced", file, opId, false, failing);
+          expect({ where, env: scene.files().env }).toEqual({ where, env: untouched.files.env });
+          expect({ where, same: scene.files().settings === untouched.files.settings }).toEqual({ where, same: file === 4 });
+          expect({ where, unsettled: await scene.recover() }).toEqual({ where, unsettled: [] });
+          expect({ where, ...scene.observe(), leftovers: scene.leftovers() }).toEqual({ where, ...untouched, leftovers: [] });
+        })));
+      }
+    }, SPAWN_BUDGET_MS * 2);
+  }
+
+  test("killed while the files are put back, then edited: neither edit is lost", async () => {
+    for (const failing of failures) {
+      const scene = new Scene(`edited-${failing}`);
+      await scene.run("apply", "client-file-replaced", 3, undefined, false, failing);
+      const env = `${THEIRS.env}MORE=1\n`;
+      scene.write({ env });
+      // Saved at the last moment, after recovery has read both files.
+      const mine = '{"mine":true}';
+      const io = scene.store.io();
+      let edited = false;
+      const refused = await recoverIntegrationCoordinated({ ...scene.input, io: { ...io, writeText: (path, text, expected) => {
+        scene.write({ settings: mine });
+        edited = true;
+        io.writeText(path, text, expected);
+      } } });
+      expect({ failing, edited, residual: refused?.residual, message: refused?.message })
+        .toEqual({ failing, edited: true, residual: true, message: expect.stringContaining("settings.json changed meanwhile") });
+      expect(scene.files()).toEqual({ env, settings: mine });
+      expect({ failing, unsettled: await scene.recover() }).toEqual({ failing, unsettled: [] });
+      expect({ failing, ...scene.observe() }).toEqual({ failing, files: { env, settings: mine }, state: "off", owned: [], history: [] });
+    }
+  }, SPAWN_BUDGET_MS);
+
+  test("a recovery that dies between the ownership it narrowed and the row still adds the row", async () => {
+    const scene = new Scene("narrowed");
+    await scene.run("apply", "client-file-replaced", 1);
+    scene.write({ settings: '{"security":{"auth":{"selectedType":"gemini-api-key"}},"mine":true}' });
+    expect(await scene.recover(withoutRow(scene))).toHaveLength(1);
+    const owned = ["GOOGLE_GEMINI_BASE_URL", "GEMINI_API_KEY"];
+    expect(scene.observe()).toMatchObject({ state: "recovering", owned, history: [] });
+    expect(await scene.recover()).toEqual([]);
+    expect(scene.observe()).toMatchObject({ state: "on", owned, history: ["apply"] });
+    expect(scene.leftovers()).toEqual([]);
+    const [{ opId }] = scene.store.listOperations("gemini-cli") as [{ opId: string }];
+    expect((await restoreIntegrationCoordinated({ ...scene.input, opId, confirmDrift: true })).ok).toBe(true);
+    expect(scene.files()).toEqual(THEIRS);
+  }, SPAWN_BUDGET_MS);
+
+  test("a recovery that gave up every value and died there claims none of them the next time", async () => {
+    const scene = new Scene("nothing-left");
+    const applied = await connect(scene);
+    const mine = { env: "GOOGLE_GEMINI_BASE_URL=https://mine\nGEMINI_API_KEY=mine\n", settings: API_KEY_MODE };
+    scene.write(mine);
+    await scene.run("restore", "pending-written", 1, applied, true);
+    // The restore never started. In the edited settings nothing tells who wrote the mode.
+    const files = { ...mine, settings: API_KEY_MODE.replace("{\n", '{\n  "later": 1,\n') };
+    scene.write(files);
+    const store = scene.store;
+    expect(await scene.recover({ ...store, dropRecord: clientId => { store.dropRecord(clientId); throw new Error("killed"); } })).toHaveLength(1);
+    expect(scene.observe()).toMatchObject({ state: "recovering", owned: [] });
+    expect(await scene.recover()).toEqual([]);
+    expect({ ...scene.observe(), leftovers: scene.leftovers() }).toMatchObject({ files, owned: [], history: ["apply"], leftovers: [] });
+  }, SPAWN_BUDGET_MS);
+
+  test("both files put back by hand after the ownership was written: the change is undone", async () => {
+    const scene = new Scene("both-by-hand");
+    await scene.run("apply", "ownership-written");
+    const files = { env: "MINE=1\n", settings: '{"mine":1}' };
+    scene.write(files);
+    expect(await scene.recover()).toEqual([]);
+    expect(scene.observe()).toEqual({ files, state: "off", owned: [], history: [] });
+  }, SPAWN_BUDGET_MS);
+
+  test("an endpoint edited after the ownership was written keeps the way back to the old sign-in mode", async () => {
+    const before = { env: "GOOGLE_GEMINI_BASE_URL=https://old\n", settings: GOOGLE };
+    const scene = new Scene("endpoint-by-hand", before);
+    await scene.run("overwrite", "ownership-written");
+    scene.write({ env: "GOOGLE_GEMINI_BASE_URL=https://mine\n" });
+    expect(await scene.recover()).toEqual([]);
+    const [row] = scene.store.listOperations("gemini-cli");
+    expect(row).toMatchObject({ kind: "overwrite" });
+    expect((await restoreIntegrationCoordinated({ ...scene.input, opId: row!.opId, confirmDrift: true })).ok).toBe(true);
+    expect(scene.files()).toEqual(before);
+  }, SPAWN_BUDGET_MS);
+
   test("settings.json edited after only .env was written: .env goes back and the edit stays", async () => {
     const scene = new Scene("settings-edited");
     await scene.run("apply", "client-file-replaced", 1);
