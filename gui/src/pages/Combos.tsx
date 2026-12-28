@@ -259,6 +259,11 @@ function CombosPage({ apiBase, active = true, onCountChange }: CombosProps) {
     try {
       if (authoritative) {
         combosRes = await fetch(`${apiBase}/api/combos/verify${mode === "settle" ? "?fence=replace" : ""}`, { method: "POST", signal });
+        // Not sent, because the server is another version. One whose list has no fence cannot verify, so its list decides.
+        if (combosRes.status === 426) {
+          const listed = await fetch(`${apiBase}/api/combos`, { signal });
+          if (listed.ok && (await listed.clone().json() as { writeFence?: unknown }).writeFence === undefined) combosRes = listed;
+        }
         [configRes, modelsRes] = await Promise.all([
           fetch(`${apiBase}/api/config`, { signal }),
           fetch(`${apiBase}/api/models`, { signal }),

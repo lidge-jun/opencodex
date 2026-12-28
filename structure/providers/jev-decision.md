@@ -516,7 +516,9 @@ a write up after 45 seconds and treats it as unresolved unless a read confirms i
 open marker of another page, or of an earlier load of the same page, until it is 60 seconds old.
 
 The reload is a POST because it changes the live config and the fence, so a dashboard session needs its CSRF token for
-it. `GET /api/combos` changes neither.
+it. `GET /api/combos` changes neither. The dashboard does not send the POST to an older server
+([version mismatch](../dashboard-version-mismatch.md)). If the list of that server has no `writeFence`, the list
+settles the write instead. Such a server cannot refuse a late request, so the order below does not hold there.
 `src/server/management/combo-write-fence.ts` orders the writes against that reload. `GET /api/combos` reports a
 `writeFence`, and the page sends it as `?fence=` with each combo, suggestion and exclusion write. The verified reload
 of a blocked page adds `?fence=replace`, which replaces the fence before the file is read. A write with another

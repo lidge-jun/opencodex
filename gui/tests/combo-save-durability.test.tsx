@@ -1038,6 +1038,34 @@ test("a create with an unknown outcome is verified from its own dialog, which ke
   expect(puts).toBe(2);
 });
 
+const neverSent = () => Response.json({ error: "older", code: "server_too_old" }, { status: 426 });
+
+test("a server without the verified reload settles an unclear save with its ordinary list", async () => {
+  await openPage();
+  await toggleSignals();
+  authoritative = neverSent;
+  // v2.100.38 answers a refused save like this, and its list has no fence.
+  put = () => Response.json({ error: "combo could not be saved" }, { status: 500 });
+  await click(saveButton());
+  expect([puts, blocked()]).toEqual([1, true]);
+  await click(unresolvedNotice()!);
+  expect([blocked(), shared.getItem(LATCH_KEY), signalsOn()]).toEqual([false, null, true]);
+  put = () => { ordinary = () => rows({ signals: true }); return unavailable(); };
+  await click(saveButton());
+  expect([puts, blocked(), signalsOn(), saveButton().disabled]).toEqual([2, false, true, true]);
+});
+
+test("a server that has the verified reload but refused it does not settle an unclear save", async () => {
+  ordinary = () => rows({ signals: false, fence: "f1" });
+  await openPage();
+  await toggleSignals();
+  authoritative = neverSent;
+  put = unavailable;
+  await click(saveButton());
+  await click(unresolvedNotice()!);
+  expect([blocked(), shared.getItem(LATCH_KEY)?.slice(0, 2)]).toEqual([true, "1:"]);
+});
+
 test("a first load that fails shows the translated message", async () => {
   ordinary = unavailable;
   host = document.createElement("div");
