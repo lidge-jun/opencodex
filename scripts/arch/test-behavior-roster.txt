@@ -45892,6 +45892,9 @@
 # moveLayer
 1	ignores out-of-range moves and unknown ids
 1	reorders without duplicating
+# moved WASM ABI golden vectors
+1	every expected answer matches the Bun bridge
+1	every expected leaf mutation fails the Bun reader
 # multi-account auth store
 1	Anthropic auth store advances the persisted credential revision for login, rotation, and import
 1	Kiro account metadata stays attached to each distinct identity
@@ -51036,8 +51039,9 @@
 1	ordinary arguments and runtime version reads remain path-independent
 # parity harness imports
 6	%s is refused as a form and as a path
-16	%s is reported
+17	%s is reported
 1	an engine import behind another harness file is reported
+1	the real-Bun semantics generator has no engine import
 1	the runner reaches nothing outside the harness
 1	the schemas and the loader reach nothing outside the harness
 # parity harness: a suite
@@ -54961,6 +54965,12 @@
 1	Turn 1 stream normalizes default.view_image, and Turn 2 continuation expands normalized replay
 1	negative control: request declaring only 'foo__view_image', upstream returning 'default.view_image' is rejected with 502
 1	negative control: request explicitly declaring 'default.view_image' preserves 'default.view_image'
+# real-Bun JavaScript semantics corpus
+1	%s matches this Bun execution
+1	covers every requested semantics group
+1	every expected leaf mutation is rejected by the Bun reader
+1	unsupported Rust cases are structured coverage debt
+1	uses the pinned generator policy and exact committed bytes
 # real-home write guard
 1	/var and /private/var spellings of one path agree
 1	a checkout that contains a protected tree gains no exemption
@@ -63466,6 +63476,9 @@
 # the real listener
 1	dispatches authenticated link status on a loopback alias with an alias peer
 1	records the connecting peer, so a listed proxy address remembers and an unlisted one is refused
+# the real-Bun JavaScript semantics corpus
+1	runs the corpus check with the test-runner Bun role
+1	selects the Bun CI scope and the reader by its literal vector path
 # the receipt's Part A record
 1	only stopped or absent produce a record, with the bound wrapper set
 1	written at claim, or added by the owner afterwards; read back only when well formed
