@@ -306,9 +306,10 @@ export class ColabRuntimes {
       });
     const cleanupIncomplete = rows.some(row => {
       const current = saved.get(row.account);
-      // A failed ledger write at sign-out may have lost stopWanted. A fresh
-      // registration alone cannot confirm cleanup of the older one.
-      return row.stopWanted === true || !current || (row.registrationTag !== undefined && row.registrationTag !== registrationTag(current));
+      // A failed ledger write may leave a refused stop unmarked. A legacy
+      // row without a tag cannot prove it belongs to the current registration.
+      return row.stopWanted === true || this.#refused.has(row.id) || !current
+        || row.registrationTag !== registrationTag(current);
     });
     return { views, cleanupIncomplete };
   }

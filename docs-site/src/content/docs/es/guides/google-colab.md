@@ -93,8 +93,10 @@ Sin nombre, `ocx colab connect` conecta todos los clientes encontrados en este o
 Se admiten Codex, Claude Code, OpenCode, Cline CLI, WorkBuddy, Qoder y Command Code. Después,
 reinicia el cliente o abre una sesión nueva y permite `opencodex-colab` si el cliente lo pregunta.
 OpenCodex añade una entrada a la configuración del cliente y solo cambia o elimina esa entrada.
+Usa el panel o tu propio terminal para conectar o desconectar clientes y cambiar sus carpetas.
 Si dos clientes usan el mismo archivo de configuración, la entrada se conserva hasta que desconectes
 el último cliente que lo usa. Desactiva el acceso de los agentes para impedir que inicien tareas nuevas.
+Si OpenCodex no puede leer la configuración, repara el archivo y vuelve a intentar la desconexión.
 Si cambia la carpeta de configuración, vuelve a conectar el cliente. Si se interrumpe el traslado,
 corrige el problema del archivo y vuelve a conectarlo para que OpenCodex retire la entrada anterior.
 
@@ -225,9 +227,10 @@ selecciona cada una en el panel.
 
 Si OpenCodex se cierra antes de que veas el aviso, consulta la tarjeta de Google Colab o ejecuta
 `ocx colab status`. El aviso vuelve a aparecer cuando queda una parada pendiente o si falta
-el registro de la cuenta del entorno o se ha sustituido. Al volver a iniciar sesión, OpenCodex
-puede reintentar la limpieza. Comprueba **Gestionar sesiones** en Colab con la cuenta original.
-Ni el inicio de sesión ni la caducidad del registro local confirman que el entorno se haya detenido.
+el registro de la cuenta del entorno o se ha sustituido. Los registros antiguos sin identificador
+también generan un aviso. Si no se pudo guardar la solicitud de parada, su aviso podría desaparecer
+al reiniciar. Vuelve a iniciar sesión para permitir otro intento de limpieza. Comprueba **Gestionar sesiones**
+en Colab con la cuenta original. Ni el inicio de sesión ni la caducidad del registro local confirman la parada.
 
 `ocx uninstall` también quita las herramientas de los clientes.
 

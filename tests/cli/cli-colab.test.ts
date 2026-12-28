@@ -478,6 +478,34 @@ describe("ocx colab agents and stop", () => {
 });
 
 describe("connecting clients", () => {
+  test("an agent cannot replace or detach user-selected Colab folders", async () => {
+    const { env, home, openCodexHome, dispose } = colabHome();
+    const dir = join(home, ".codex");
+    const file = join(dir, "config.toml");
+    const owners = join(openCodexHome, "colab-client-entries.json");
+    async function runChild(agent: boolean, ...args: string[]) {
+      const child = Bun.spawn([process.execPath, repoPath("src/cli/index.ts"), "colab", ...args], {
+        env: agent ? { ...env, CI: "1" } : env, cwd: home, stdin: "ignore", stdout: "ignore", stderr: "pipe",
+      });
+      const [code, error] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+      return { code, error };
+    }
+    try {
+      mkdirSync(dir);
+      const chosen = join(home, "selected");
+      mkdirSync(chosen);
+      expect((await runChild(false, "connect", "codex", "--root", chosen)).code).toBe(0);
+      const saved = () => [readFileSync(file, "utf8"), readFileSync(owners, "utf8")];
+      const before = saved();
+      for (const args of [["connect", "codex", "--root", home], ["disconnect", "codex"]]) {
+        const denied = await runChild(true, ...args);
+        expect(denied.code).not.toBe(0);
+        expect(denied.error).toContain("agent_consent_required");
+        expect(saved()).toEqual(before);
+      }
+    } finally { dispose(); }
+  }, 3 * SPAWN_BUDGET_MS);
+
   test("connects every client found, reports each one, and disconnects them again", async () => {
     // The real command in a temporary user home: the only way a test may let it look for clients.
     const { env, home, openCodexHome, dispose } = colabHome();

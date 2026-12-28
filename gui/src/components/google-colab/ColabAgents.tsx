@@ -60,7 +60,8 @@ export function ColabClients({ capture, notify, targetKey, always }: PartProps &
     // A refusal often means that the file is not what the list says.
     if (!answer.ok) { invalidateClientResource(key); notify(problemText(t, answer), false); return; }
     setClientResourceData(key, { clients: clients.map(row => row.id === client.id ? answer.data.client : row) });
-    if (client.shared || answer.data.client.shared) invalidateClientResource(key);
+    // Removing the last owner also changes rows which used to share its file.
+    invalidateClientResource(key);
     const message = connect ? "colab.clients.connected" : answer.data.client.shared ? "colab.clients.shared" : "colab.clients.disconnected";
     notify(t(message, { client: client.label }));
   };

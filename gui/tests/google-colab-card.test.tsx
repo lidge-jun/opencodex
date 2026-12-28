@@ -118,6 +118,11 @@ function answer(method: string, path: string, query: URLSearchParams, body: Reco
   if (path.startsWith("/api/colab/clients/")) {
     const row = proxy.clients.find(client => client.id === path.split("/").at(-1))!;
     row.state = method === "PUT" ? "connected" : "not_connected";
+    if (row.id.startsWith("workbuddy")) {
+      for (const owner of proxy.clients) {
+        owner.shared = proxy.clients.some(other => other !== owner && other.state === "connected");
+      }
+    }
     return Response.json({ ok: true, changed: true, client: { ...row } });
   }
   return Response.json({});
@@ -459,6 +464,11 @@ test("disconnecting one client shows that its shared Colab entry remains", async
   await shows("A shared file still connects WorkBuddy to Colab");
   expect(page()).not.toContain("WorkBuddy is disconnected.");
   expect(proxy.clients[1]!.state).toBe("connected");
+  await until("the remaining registration has its own row", () => !proxy.clients[1]!.shared && sent.filter(r => r.path === "/api/colab/clients").length >= 2);
+  await click("Disconnect — WorkBuddy AI");
+  await shows("WorkBuddy AI is disconnected.");
+  await until("the shared entry is gone from both rows", () => !page().includes("A shared file still connects WorkBuddy"));
+  expect(page()).not.toContain("A shared file still connects WorkBuddy to Colab");
 });
 
 test("the switch for agents, the clients and the limits save what the user chose", async () => {

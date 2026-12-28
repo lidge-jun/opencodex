@@ -409,7 +409,7 @@ describe("a JSON file", () => {
     expect(connectColabClient("claude", options).changed).toBe(true);
   });
 
-  test("with a comment is refused with what to do, and no longer once the user has taken the entry out", () => {
+  test("an unreadable file keeps its ownership record until removal can be verified", () => {
     write("claude", "{}\n");
     write("codex", "");
     connectColabClient("claude", options);
@@ -418,11 +418,52 @@ describe("a JSON file", () => {
     write("codex", `${read("codex")}model = \n`);
     const refused = () => { try { disconnectRecordedColabClients(options); return ""; } catch (error) { return (error as Error).message; } };
     for (const id of ["claude", "codex"] as const) expect(refused()).toContain(fileOf(id));
-    expect(refused()).toMatch(/a comment.*Take the "opencodex-colab" entry out by hand/);
+    expect(refused()).toMatch(/a comment.*repair/i);
     write("claude", "// mine\n{}\n");
     write("codex", "model = \n");
-    expect([refused(), records()]).toEqual(["", {}]);
+    for (const id of ["claude", "codex"] as const) expect(refused()).toContain(fileOf(id));
+    expect(Object.keys(records()).sort()).toEqual(["claude", "codex"]);
     expect([read("claude"), read("codex")]).toEqual(["// mine\n{}\n", "model = \n"]);
+    write("claude", "{}\n");
+    write("codex", 'model = "fixed"\n');
+    expect([refused(), records()]).toEqual(["", {}]);
+    expect([read("claude"), read("codex")]).toEqual(["{}\n", 'model = "fixed"\n']);
+  });
+
+  test("disconnect reads escaped JSON keys before releasing ownership", () => {
+    const initial = '{"mcpServers":{"other":{"command":"mine"}}}\n';
+    write("claude", initial);
+    connectColabClient("claude", options);
+    write("claude", read("claude").replace(COLAB_MCP_SERVER_NAME, "opencodex\\u002dcolab"));
+    expect(entryOf("claude")).toBeDefined();
+    expect(disconnectColabClient("claude", options).client.state).toBe("not_connected");
+    expect(read("claude")).toBe(initial);
+    expect(records()).toEqual({});
+  });
+
+  test.each([true, false])("a shared renewal interrupted after publication is removable in either order (%s)", first => {
+    const shared = { ...options, env: { WORKBUDDY_CONFIG_DIR: join(home, "shared") } };
+    const file = join(home, "shared", "mcp.json");
+    mkdirSync(dirname(file));
+    const ids = ["workbuddy", "workbuddy-ai"] as const;
+    for (const id of ids) connectColabClient(id, { ...shared, roots: [join(home, "old")] });
+    const save = atomic.atomicWriteFile;
+    let published = false;
+    const failure = spyOn(atomic, "atomicWriteFile").mockImplementation((path, text, io, hooks) => {
+      if (published && path.endsWith("colab-client-entries.json")) throw new Error("interrupted");
+      save(path, text, io, hooks);
+      if (path === file) published = true;
+    });
+    try {
+      expect(refusal(() => connectColabClient(ids[0], { ...shared, roots: [join(home, "next")] })).message).toContain("interrupted");
+    } finally { failure.mockRestore(); }
+    expect(published).toBe(true);
+    const installed = readFileSync(file, "utf8");
+    expect(disconnectColabClient(ids[first ? 0 : 1], shared).changed).toBe(true);
+    expect(readFileSync(file, "utf8")).toEqual(installed);
+    expect(disconnectColabClient(ids[first ? 1 : 0], shared).changed).toBe(true);
+    expect(existsSync(file)).toBe(false);
+    expect(records()).toEqual({});
   });
 
   test("shared by two clients keeps the entry until both are disconnected", () => {

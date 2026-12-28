@@ -662,6 +662,11 @@
       "reason": "Require a human for local sign-out even with only one login and verify both outcomes.",
       "count": 1,
       "replacedBy": "signing out > local agent logout cannot remove the only login, but the user can"
+    },
+    {
+      "name": "a JSON file > with a comment is refused with what to do, and no longer once the user has taken the entry out",
+      "reason": "An escaped server name can be absent from the raw text. Keep unreadable files and ownership records intact until the user repairs the syntax, then verify the missing entry.",
+      "replacedBy": "a JSON file > an unreadable file keeps its ownership record until removal can be verified"
     }
   ]
 }

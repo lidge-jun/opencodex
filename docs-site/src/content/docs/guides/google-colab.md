@@ -87,8 +87,10 @@ Without a name, `ocx colab connect` connects every client found on this computer
 Codex, Claude Code, OpenCode, Cline CLI, WorkBuddy, Qoder and Command Code are supported. Restart
 the client or open a new session afterwards, and allow `opencodex-colab` if the client asks.
 OpenCodex adds one entry to the client's settings and changes or removes only that entry.
+Use the dashboard or your own terminal to connect or disconnect clients and change their folders.
 If two clients use the same settings file, disconnecting one leaves the shared entry in place.
 To remove it, disconnect the last client that uses the file. Turn off agent access to pause new work.
+If OpenCodex cannot read a client's settings, repair the file and retry the disconnect.
 If a settings folder moves, reconnect the client. If the move is interrupted, correct any file
 error and retry the connection so OpenCodex can finish cleaning up the old entry.
 
@@ -212,8 +214,9 @@ command. It could sign out another account. To remove multiple accounts, select 
 
 If OpenCodex closes before you see the warning, check the Google Colab card or run
 `ocx colab status`. The warning survives a restart or account switch while the runtime
-record has a pending stop or a missing or replaced account registration. Signing in again lets OpenCodex retry cleanup
-and does not by itself confirm a stop. Check **Manage sessions** in Colab
+record has a pending stop or a missing or replaced account registration. Older records without
+a registration tag also show a warning. If the stop could not be saved, its warning may disappear
+after a restart. Signing in again allows a cleanup retry. Check **Manage sessions** in Colab
 with the original account. An expired local record cannot confirm that a runtime stopped.
 
 `ocx uninstall` takes the tools out of the clients as well.

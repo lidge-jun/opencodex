@@ -1017,6 +1017,9 @@ describe("the end of the sign-in", () => {
       writeFileSync(path, entry);
       ocx.google.intercept = answer;
     }
+    expect((await status()).cleanupIncomplete).toBe(true);
+    expect((await ocx.call("DELETE", `/api/colab/runtimes/${id}`)).status).toBe(200);
+    expect((await status()).cleanupIncomplete).toBeUndefined();
   });
 
   test("a surviving unmarked row warns after a failed stop and a fresh registration", async () => {
@@ -1034,6 +1037,17 @@ describe("the end of the sign-in", () => {
     ocx.restart();
     await ocx.google.signInAs("one");
     expect(await status()).toMatchObject({ cleanupIncomplete: true, runtimes: [{ id }] });
+    colab.onRest = undefined;
+    expect((await ocx.call("DELETE", `/api/colab/runtimes/${id}`)).status).toBe(200);
+    expect((await status()).cleanupIncomplete).toBeUndefined();
+  });
+
+  test("a legacy ledger cannot confirm the registration of a restored runtime", async () => {
+    const id = await ocx.ready();
+    await changeLedger(rows => rows.map(({ registrationTag: _tag, ...row }) => row));
+    ocx.restart();
+    colab.onRest = method => method === "DELETE" ? new Response(null, { status: 403 }) : undefined;
+    expect((await status()).cleanupIncomplete).toBe(true);
     colab.onRest = undefined;
     expect((await ocx.call("DELETE", `/api/colab/runtimes/${id}`)).status).toBe(200);
     expect((await status()).cleanupIncomplete).toBeUndefined();

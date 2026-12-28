@@ -429,20 +429,31 @@ export function connectColabClient(id: ColabClientId, options?: ColabConnectOpti
       if (original.state === "foreign") throw foreignEntry({ ...target, configPath: own.configPath });
     }
     const current = found.state === "ours" ? found.entry : null;
-    if (current === desired && local?.entry === desired) return false;
     // Whoever added the file or the servers object first, the entry removed last takes it away.
     const sharing = Object.entries(records).filter(([other, record]) => other !== id && samePath(record.configPath, target.configPath));
+    if (current === desired && local?.entry === desired && !local.previous && sharing.every(([, row]) => row.entry === desired && !row.previous)) {
+      return false;
+    }
     const next = current === desired ? null : target.format.put(file.text, desired, current);
     const added = current === null ? next?.added ?? {} : local?.added ?? sharing[0]?.[1].added ?? {};
     const record: EntryRecord = {
       configPath: resolve(target.configPath), entry: desired, roots, added,
       ...(!local && own ? { retiring: own } : {}),
     };
-    // The record comes first: an entry without one would later count as the user's.
-    writeRecords(session.configDir, { ...records, [id]: { ...record, ...(current !== null && current !== desired ? { previous: current } : {}) } });
-    const shared = Object.fromEntries(sharing.map(([other, value]) =>
-      [other, { entry: desired, roots, added, configPath: value.configPath }]));
-    const committed = { ...records, ...shared, [id]: record };
+    const committed = { ...records, [id]: record };
+    for (const [other, value] of sharing) {
+      if (isColabClientId(other)) committed[other] = { entry: desired, roots, added, configPath: value.configPath };
+    }
+    // Either version can be on disk after a crash. Every owner needs both texts
+    // until the destination is published, even if another owner disconnects first.
+    const reserved = { ...committed };
+    if (current !== null && current !== desired) {
+      for (const owner of COLAB_CLIENT_IDS) {
+        const item = committed[owner];
+        if (item && samePath(item.configPath, target.configPath)) reserved[owner] = { ...item, previous: current };
+      }
+    }
+    writeRecords(session.configDir, reserved);
     try {
       if (next) {
         backupOnce(session, target, file.text);
@@ -466,7 +477,7 @@ function removeRecorded(session: Session, id: ColabClientId, owner: EntryRecord,
   const current = session.target(id);
   const record = moving ? owner.retiring! : owner;
   const target: Target = { ...current, configPath: record.configPath, sharedWithRouting: current.sharedWithRouting && samePath(record.configPath, current.configPath) };
-  withClientFile(session, target, `Take the "${COLAB_MCP_SERVER_NAME}" entry out by hand, then try again.`, file => {
+  withClientFile(session, target, "Repair the configuration and retry so OpenCodex can verify removal.", file => {
     const records = readRecords(session.configDir);
     if (!isDeepStrictEqual(records[id], owner)) throw new ConfigChangedError();
     const others = { ...records };
@@ -484,8 +495,9 @@ function removeRecorded(session: Session, id: ColabClientId, owner: EntryRecord,
       remaining[id] = published;
     }
     const shared = sharedWithOther(records, id, record.configPath);
-    const found: FoundEntry = file.text?.includes(COLAB_MCP_SERVER_NAME)
-      ? target.format.find(file.text, entryTexts(record), record.entry) : { state: "absent" };
+    // JSON and TOML can spell the same key in different ways. A parse error
+    // must leave the ownership record in place for a retry.
+    const found = target.format.find(file.text, entryTexts(record), record.entry);
     if (found.state === "foreign" && (!moving || !shared)) throw foreignEntry(target);
     if (found.state === "ours" && !shared && file.text !== null) {
       const next = target.format.remove(file.text, record.added);

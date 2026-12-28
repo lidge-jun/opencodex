@@ -272,6 +272,9 @@ export async function handleColabCommand(argv: string[], deps: ColabAccountDeps 
     if (sub === "stop") return stop(args, json, deps);
     if (sub === "mcp") return mcp(args);
     if (sub === "connect" || sub === "disconnect") {
+      if ((deps.agentDriven ?? isAgentDriven)()) {
+        throw new RuntimeApiError("Only the user can change Colab client connections (agent_consent_required). Use the dashboard or your own terminal.", 403, null);
+      }
       const { connectCommand, disconnectCommand } = await import("./colab-clients");
       return (sub === "connect" ? connectCommand : disconnectCommand)(args, json, USAGE);
     }

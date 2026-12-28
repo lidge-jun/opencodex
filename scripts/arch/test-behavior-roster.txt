@@ -26740,6 +26740,9 @@
 1	a Home that switches off mid-session fences the socket; Codex's retry gets 426 and the request completes over HTTP
 1	a Home whose connection drops mid-turn: Codex's retry reconnects and completes on a new socket
 # a JSON file
+2	a shared renewal interrupted after publication is removable in either order (%s)
+1	an unreadable file keeps its ownership record until removal can be verified
+1	disconnect reads escaped JSON keys before releasing ownership
 10	has everything else back byte for byte: %s
 1	is left alone where the user changed the entry since
 1	keeps its indentation and line breaks, and disappears again when it was made for the entry
@@ -35799,6 +35802,7 @@
 1	published connected-client identity retains the current serving command
 1	supervised recovery holds the lease through the shared mutation
 # connecting clients
+1	an agent cannot replace or detach user-selected Colab folders
 1	connects every client found, reports each one, and disconnects them again
 1	the question after the first sign-in is asked once, and only a person answers it
 # connection test (#7910)
@@ -63301,6 +63305,7 @@
 1	a create retry in another proxy stays stopped throughout logout
 1	a delayed create acknowledgement cannot restore a row another proxy removed at logout
 1	a late ledger row from a legacy writer during removal is named
+1	a legacy ledger cannot confirm the registration of a restored runtime
 1	a login conflict reports an unconfirmed stop even if the ledger update failed
 1	a runtime whose account is not saved any more is left alone, and forgotten once Google must have ended it
 1	a second proxy cannot admit a runtime while logout releases the first one
