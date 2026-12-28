@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 
 pub const MANAGEMENT_READ: &str = "management-read/1";
 pub const SYSTEM_RESTART: &str = "system-restart/1";
-const KNOWN: [&str; 2] = [MANAGEMENT_READ, SYSTEM_RESTART];
+pub const EXPECTED_BUILD: &str = "expected-build/1";
+const KNOWN: [&str; 3] = [MANAGEMENT_READ, SYSTEM_RESTART, EXPECTED_BUILD];
 const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 
 // Presence is mandatory, even when the build is a source checkout without a SHA.
@@ -103,6 +104,18 @@ mod tests {
         assert_eq!(result.engine, "rust-m1");
         assert!(result.optional.is_empty());
         assert_eq!(result.required, [MANAGEMENT_READ]);
+    }
+
+    #[test]
+    fn keeps_every_known_optional_feature() {
+        let mut caps: RuntimeCapabilities = serde_json::from_str(FUTURE).unwrap();
+        caps.optional = vec![
+            SYSTEM_RESTART.into(),
+            "future/2".into(),
+            EXPECTED_BUILD.into(),
+        ];
+        let result = negotiate(200, Some(caps)).unwrap().unwrap();
+        assert_eq!(result.optional, [SYSTEM_RESTART, EXPECTED_BUILD]);
     }
 
     #[test]

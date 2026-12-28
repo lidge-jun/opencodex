@@ -245,3 +245,19 @@ test("the narrow macOS strip and drawer reserve the native controls", () => {
   expect(css).toContain(".app--macos .mobile-topbar { flex-wrap: wrap; }");
   expect(lib).toContain(".min_inner_size(360.0, 320.0)");
 });
+
+test("a pinned version banner starts below the mobile header, also when the macOS header has two rows", () => {
+  const css = (path: string) => readFileSync(new URL("../src/" + path, import.meta.url), "utf8");
+  const number = (source: string, pattern: RegExp) => {
+    const match = pattern.exec(source);
+    if (!match) throw new Error("no match for " + pattern);
+    return Number(match[1]);
+  };
+  const shell = css("styles.css"), banner = css("styles/runtime-compatibility.css");
+  const header = /\n {2}\.mobile-topbar \{([^}]*)\}/.exec(shell)![1]!;
+  const row = number(shell, /\.mobile-topbar-actions \.sidebar-orb \{ width: \d+px; height: (\d+)px/);
+  const oneRow = row + 2 * number(header, /padding: (\d+)px/) + number(header, /border-bottom: (\d+)px/);
+  expect(number(banner, /\n {2}\.runtime-banner--blocked \{ position: sticky; top: (\d+)px/)).toBe(oneRow);
+  expect(css("components/app-titlebar.css")).toMatch(/max-width: 320px\) \{\s*\.app--macos \.mobile-topbar \{ flex-wrap: wrap/);
+  expect(number(banner, /max-width: 320px\) \{\s*\.app--macos \.runtime-banner--blocked \{ top: (\d+)px/)).toBe(oneRow + row + number(header, /gap: (\d+)px/));
+});

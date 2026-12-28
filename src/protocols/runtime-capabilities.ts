@@ -14,7 +14,18 @@ export interface RuntimeCapabilities {
 
 export const MANAGEMENT_READ = "management-read/1";
 export const SYSTEM_RESTART = "system-restart/1";
-const supported = new Set([MANAGEMENT_READ, SYSTEM_RESTART]);
+/** The server refuses a management request that names another build; see src/server/expected-build.ts. */
+export const EXPECTED_BUILD = "expected-build/1";
+const supported = new Set([MANAGEMENT_READ, SYSTEM_RESTART, EXPECTED_BUILD]);
+
+/** A management write may name the build it was prepared for; see src/server/expected-build.ts. */
+export const EXPECTED_BUILD_HEADER = "x-opencodex-expected-build";
+export const BUILD_CHANGED_CODE = "server_build_changed";
+
+/** One text per build: the version, and the commit when the build knows it. Compared for equality only. */
+export function runtimeBuildKey(build: { version: string | null; buildSha: string | null }): string {
+  return build.version + "+" + (build.buildSha ?? "");
+}
 
 export interface RuntimeIdentity {
   pid: number | null;

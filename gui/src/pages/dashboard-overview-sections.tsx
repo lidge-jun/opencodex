@@ -288,6 +288,7 @@ export function DashboardMaintenancePanel({ d }: { d: Dash }) {
               ref={updateTriggerRef}
               type="button"
               className="maintenance-update-anchor"
+              data-draft-neutral
               onClick={openUpdateDialog}
               disabled={updateLoading}
               aria-haspopup="dialog"
