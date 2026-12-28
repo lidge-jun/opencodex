@@ -191,7 +191,10 @@ or shutdown interrupts the turn, reaps its process tree and removes its workspac
   `GET /api/codex-app-server/accounts`, `POST /api/codex-app-server/accounts` (add/use/label/remove
   with D8 SIWC no-rotation `403` enforcement), and `GET /api/codex-app-server/quota` (0-turn
   `account/read` + `account/rateLimits/read` probe that persists observed email/plan metadata and
-  projects email through `projectEmail`).
+  projects email through `projectEmail`). `add` also answers `created` with the `CODEX_HOME=... codex login`
+  command of the new profile, because only the server knows its directory.
+- `ocx account codex-app-server` (`src/cli/account-acp-profiles.ts`) drives all three routes. It offers no
+  rotation or failover action: `use` takes one name and always sends `selectionMode: "manual"`.
 
 Tests: `tests/adapters/codex-app-server-profiles.test.ts`,
 `tests/adapters/codex-app-server-usage.test.ts`,

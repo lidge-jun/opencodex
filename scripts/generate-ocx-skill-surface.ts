@@ -92,7 +92,8 @@ function renderIndex(assignments: Map<Capability, string>): string {
     "Original invocation order. These headings preserve links to the previous single-file reference.", "");
   for (const cap of CAPABILITIES) {
     const invocation = capabilityInvocation(cap);
-    lines.push(capabilityHeading(invocation), "",
+    // A Markdown heading ends its own block. Keep its forwarding link on the next line.
+    lines.push(capabilityHeading(invocation),
       `[${cap.mutates ? "State-changing task" : "Read-oriented task"}](${assignments.get(cap)}#${invocationAnchor(invocation)})`, "");
   }
   lines.push("## Counts", "", `- declared capabilities: ${CAPABILITIES.length}`,

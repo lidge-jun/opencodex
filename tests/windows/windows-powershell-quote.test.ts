@@ -162,11 +162,13 @@ const PLAIN_VALUES: Record<string, Record<string, readonly string[]>> = {
     "src/cli/doctor-codex-update.ts": ["quoted(path, probes.platform)"],
     "src/codex/app-server-processes.ts": ["basenameMatch", "codeModeMatch"], "src/codex/shim-templates.ts": ["internalCommands", "valueOptions", "cliArgs"],
     "src/lib/windows-service-wrappers.ts": ["paths.map(quotePowerShell).join(\", \")"], "src/claude/intercept/picker-trust-windows.ts": ["host"],
+    "src/service/windows-process-evidence.ts": ['loadSystemPowerShellModules("Microsoft.PowerShell.Utility", "CimCmdlets")'],
+    "src/codex/windows-store-codex.ts": ['loadSystemPowerShellModules("Microsoft.PowerShell.Management", "Microsoft.PowerShell.Utility", "Appx")'],
     "scripts/codex-queue.test.mjs": ["args.map((arg, index) => flagPositions.has(index) ? arg : quotePowerShell(arg)).join(' ')"],
   },
   "a fixed part of a script": {
     "src/codex/user-identity.ts": ["signature"], "src/service/desktop-runtime.ts": ["hives"],
-    "src/claude/intercept/picker-trust-windows.ts": ["currentUserRootStore()"],
+    "src/claude/intercept/picker-trust-windows.ts": ["currentUserRootStore()"], "src/lib/env-command.ts": ["variable", "command"],
     "src/link/remote-windows.ts": ["sweep", "run", "overwriteEphemeral", "ephemeral", "clock"],
   },
   "a whole script or expression: the values in it are checked where it is written": {

@@ -122,6 +122,10 @@ describe("generated operating-skill chapter contract", () => {
     const index = files[INDEX]!;
     expect([...index.matchAll(/^### `?(ocx [^`\n]+)`?$/gm)].map(match => match[1]!))
       .toEqual(CAPABILITIES.map(capabilityInvocation));
+    // Compact entries must still render as a heading followed by a standalone link.
+    const html = Bun.markdown.html(index);
+    const links = [...html.matchAll(/<\/h3>\s*<p><a href="(01_surface_[^"]+)">(?:Read-oriented|State-changing) task<\/a><\/p>/g)];
+    expect(links).toHaveLength(CAPABILITIES.length);
     expect(index).toContain(`- declared capabilities: ${CAPABILITIES.length}`);
     expect(index).toContain(`- of those, state-changing: ${CAPABILITIES.filter(cap => cap.mutates).length}`);
     expect(index).toContain(`- head-resolved invocations: ${HEAD_CAPABILITIES.length}`);

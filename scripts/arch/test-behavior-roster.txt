@@ -4512,6 +4512,7 @@
 1	a stable home still runs the shim gate and the tray refresh in order
 1	a stable matching home still refreshes the own tray after the update command
 1	a stable shutdown rewrite consumes the timer armed by its own mutation
+1	a staged payload keeps its full steps
 1	a staging directory abandoned for an hour is removed by the next publication; a recent one is left
 1	a stale CLI process refreshes only the profiles still enabled by the live server
 1	a stale IPv6 loopback URL is moved to the running proxy port
@@ -4580,6 +4581,7 @@
 1	a streamed official-API combo accepts a forced plaintext send_message and still rejects another tool
 1	a streamed sidecar response keeps the search probe until the stream settles
 1	a strict model route keeps its declared account order
+1	a strict runtime folder is verified again and not renewed from the general memo
 1	a stripped dotenv key lets detection fall through to the proxy marker
 1	a subagent fallback that collapses a combo onto its metered target needs key consent
 1	a subscription label never crosses organizations of one account
@@ -4932,6 +4934,7 @@
 1	alibaba-token-plan is pinned to Beijing and warns about a saved international URL
 1	alibaba-token-plan-intl honors its configured international endpoint silently
 1	alibaba-token-plan-intl honors its pay-as-you-go choice too
+1	all 18 provider account routes are declared by a command and none is exempt
 1	all Windows public shim writers refuse a held Worker commit gate before preflight
 1	all accounts denying a model gives a model-specific exhaustion without cycling
 1	all accounts refused retain the upstream 403 and cool each account
@@ -8265,6 +8268,11 @@
 1	mixed total-only coverage reports 12 with 2 of 3 measured across cache reload and rebuild
 1	mixed-case Windows install roots participate in recovery without searching PATH
 1	mixed-case static identity cannot revive caller data on Pool sends
+2	mode + ": a change while the permissions are read does not renew anything"
+2	mode + ": a permission that changed since is repaired"
+2	mode + ": an unreadable permission list does not renew anything"
+2	mode + ": another folder at the same path is hardened"
+2	mode + ": files that come and go do not harden the folder again"
 1	mode resolution: explicit wins, owned disk state keeps what runs, otherwise gateway
 1	mode-only plans differ even when no model has an alias
 1	model IDs and token limits are validated without inventing capabilities
@@ -8333,6 +8341,8 @@
 4	mutation rejects missing requested device/client: $device
 1	mutation workspaces are unique, bounded to known files, and cleaned after a thrown callback
 1	mutual authentication precedes Unix attachment and projects only bounded metadata
+2	name + " has every cmdlet it needs in the modules it names"
+2	name + " turns module auto-loading off before it uses a cmdlet"
 1	name failures refuse before SID allocation and always close the token
 1	named Hermes preview and commit reuse the naming handler and profile store
 1	named frames without data are ignored by the SSE decoder
@@ -21905,6 +21915,7 @@
 1	enforces local_only auth boundary
 1	full lifecycle: list, add-with-optional-label, select, refresh-quota, settings, delete
 1	live wiring: handleManagementAPI dispatches /api/claude-cli/accounts lazily
+5	with privacy.maskEmails=%p every answer shows the login %s as %s
 # Messages -> IR direct decode parity with the Responses bridge
 1	a model the core settled differently is decoded again for that model
 18	name
@@ -26999,6 +27010,18 @@
 1	a stale encoded selection with an empty discovery cache is refused before any send
 1	an OAuth decision route is refused before any credential is resolved or refreshed
 1	an image-bearing request is refused before the vision sidecar describes anything
+# a check of a free home
+1	commits nothing, so repeating it costs no synced write
+1	joins the write that already holds the lock
+1	keeps another command's write out until it ends
+1	refuses a write made under it, and releases the home when it throws
+1	works on a home that nobody has claimed yet
+# a check of a home in use
+2	`is refused after five seconds while the ${evidence} names a running process`
+1	is refused in a server that lost the home to a later writer
+1	is refused while another engine's server holds the home
+1	joins a running server of this engine without changing its epoch
+1	waits for a config transaction of a process without a lease
 # a cleared quota row forgets its baseline
 1	forgetting a baseline does NOT release the claim ledger
 1	forgetting a whole scope leaves other scopes intact
@@ -53973,6 +53996,12 @@
 1	strips proxy userinfo from transport errors
 1	the management write boundary refuses a row that keeps tlsProfile after leaving eligibility
 1	uses manual redirects, browser profile, and caller abort signal
+# provider account commands against a real proxy
+1	claude-cli: accounts, labels, quota refresh, pool settings and removal
+1	codex-app-server: profiles, optional labels, quota and no automatic rotation
+1	grok-acp: isolated GROK_HOME accounts, optional labels, migration note and quota
+1	grok-legacy-oauth: device sign-in, cancel, credits and Legacy Privacy Mode
+1	vibe-acp: accounts, optional labels, pinning, delegation and cooldown
 # provider account quota persistence
 1	Kiro rows require a stable identity without exposing credential fields
 1	a cancelled write leaves no file behind
@@ -56282,6 +56311,9 @@
 1	a pinned member that is not Claude is not blamed on another Claude member
 1	a quota-only combo names the model when its tool loop continues with a forced choice
 1	an encrypted agent task is not recovered for a request that is refused anyway
+# refused before any request
+27	%j
+1	the ocx process exits with the command's code
 # refused forms
 23	%s -> %s
 # refused route forms
@@ -57527,6 +57559,12 @@
 1	a compaction turn keeps working when the session forced a tool
 1	a compaction turn on a combo keeps working too
 1	a forced hosted web search is not a client tool
+# requests and output
+1	a removal of a name the proxy does not list sends no removal
+1	codex-app-server use always asks for a manual selection
+1	grok-legacy-oauth passes its account and window choices
+1	sign-in commands quote the directory for the person's shell
+1	text from the proxy cannot control the terminal, and JSON keeps it unchanged
 # requests that write the config only sometimes
 1	PUT /api/v2 leaves Codex alone when it would also save a mode
 1	a capability probe that saves its result sends nothing
@@ -66995,6 +67033,12 @@
 1	ends a hung start together with its children
 1	reports a late answer instead of a failure
 1	sees an exit that happened while the updater was blocked
+# waiting for the grok-legacy-oauth sign-in
+3	%j is a failure
+1	a proxy that stops answering cannot hold the command past the same limit
+1	a sign-in that stays pending ends after 31 minutes and is cancelled
+3	a start request without an answer ends and says the outcome is unknown %#
+1	status answers that stall on the wire do not end the wait
 # wantsFreshConnection
 1	matches exact hostname and subdomain suffixes case-insensitively, trimming leading dots
 1	returns false for unparseable URLs without throwing
@@ -67283,6 +67327,11 @@
 2	a failing %s keeps the ownership and the file
 1	a preview goes stale when only the ownership changed
 1	the preview names the ownership alone, and an undo claims nothing
+# what the proxy refuses
+8	%j does not accept an answer of another shape
+7	%s
+1	a lost answer is reported as unconfirmed
+1	no proxy and a connected client are refused without a request
 # what the user decides
 1	damaged settings allow cancellation without exposing a finished traceback
 1	limits are off at first, hold when set, and can be removed

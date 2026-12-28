@@ -901,6 +901,45 @@ describe("Management API routes: /api/claude-cli/accounts*", () => {
     expect(await res.json()).toEqual({ error: "local_only" });
   });
 
+  test.each([
+    [undefined, "owner@example.com", "o***r@example.com"],
+    [undefined, '"alice bob"@example.com', '"***"@example.com'],
+    [undefined, '"alice@home"@example.com', '"***"@example.com'],
+    [undefined, "alice bob@example.com", "a***b@example.com"],
+    [false, "owner@example.com", "owner@example.com"],
+  ])("with privacy.maskEmails=%p every answer shows the login %s as %s", async (maskEmails, email, shown) => {
+    const deps = {
+      storeOptions: { configDir, defaultClaudeHome },
+      profileStatePath,
+      probeDeps: {
+        binary: "/usr/local/bin/claude",
+        execStatus: async () => ({ exitCode: 0, stderr: "", stdout: JSON.stringify({ loggedIn: true, email, orgName: `${email}'s Organization`, subscriptionType: "pro" }) }),
+        probeUsageEndpoint: async () => ({ fiveHourPercent: 1, weeklyPercent: 2, updatedAt: Date.now() }),
+        detectDefaultToken: async () => ({ access: "def-tok", refresh: "def-ref" }),
+      },
+    };
+    const send = async (method: string, path: string, body?: unknown) => {
+      const ctx = makeCtx(method, path, body);
+      if (maskEmails !== undefined) ctx.config.privacy = { maskEmails };
+      const response = await handleClaudeCliAccounts(ctx, deps);
+      expect(response.status).toBeLessThan(300);
+      return await response.json() as { accounts: Array<Record<string, unknown>>; created?: Record<string, unknown>; probed?: Array<Record<string, unknown>> };
+    };
+    const base = "/api/claude-cli/accounts";
+    const added = await send("POST", base, { action: "add", label: "work owner@example.com" });
+    const label = maskEmails === false ? "work owner@example.com" : "work o***r@example.com";
+    expect(added.created!.label).toBe(label);
+    const probed = await send("POST", base + "/refresh-quota", { name: "default" });
+    expect(probed.probed![0]!.identity).toMatchObject({ email: shown, organizationName: `${shown}'s Organization` });
+    const answers = [added, probed, await send("GET", base), await send("POST", base, { action: "refresh-quota", name: "default" }),
+      await send("PUT", base + "/settings", { strategy: "sticky-cache" }), await send("DELETE", base + "?name=account-2")];
+    for (const answer of answers.slice(1)) {
+      expect(answer.accounts[0]!.identity).toMatchObject({ email: shown });
+      expect(answer.accounts[0]!.displayLabel).toContain(shown);
+    }
+    if (maskEmails === undefined) for (const answer of answers) expect(JSON.stringify(answer)).not.toMatch(/owner@|alice|bob/);
+  });
+
   test("full lifecycle: list, add-with-optional-label, select, refresh-quota, settings, delete", async () => {
     const deps = {
       storeOptions: { configDir, defaultClaudeHome },
@@ -954,7 +993,7 @@ describe("Management API routes: /api/claude-cli/accounts*", () => {
     expect(refRes.status).toBe(200);
     const refBody = await refRes.json() as { accounts: Array<{ name: string; displayLabel: string; quota?: { fiveHourPercent?: number } }> };
     const a2Row = refBody.accounts.find(a => a.name === "account-2")!;
-    expect(a2Row.displayLabel).toBe("second@example.com (Company · Max 20x)");
+    expect(a2Row.displayLabel).toBe("s***d@example.com (Company · Max 20x)");
     expect(a2Row.quota?.fiveHourPercent).toBe(22);
 
     // 5. PUT /api/claude-cli/accounts/settings updates strategy, delegationMode, autoQuotaProbe

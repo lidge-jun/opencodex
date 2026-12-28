@@ -123,6 +123,25 @@ function createFenceDatabase(path: string): void {
 }
 
 /**
+ * Whether a config transaction is open, for a check that publishes no epoch. Any other failure to look is
+ * left to the check's own transaction on the same file, which refuses with it.
+ */
+export function configTransactionOpen(home: string, waitMs: number): boolean {
+  const path = join(home, FENCE_DATABASE_FILENAME);
+  if (!existsSync(path)) return false;
+  let database: Database | undefined;
+  try {
+    database = new Database(path, { readwrite: true, create: false });
+    database.exec(`PRAGMA busy_timeout = ${Math.max(0, Math.floor(waitMs))}; BEGIN IMMEDIATE; ROLLBACK`);
+    return false;
+  } catch (error) {
+    return isSqliteBusy(error);
+  } finally {
+    try { database?.close(); } catch { /* closing ends any open transaction */ }
+  }
+}
+
+/**
  * Choose the next epoch above both `leaseEpoch` and the fence, and publish it before anyone uses it.
  *
  * Taking the write lock also proves that no config transaction of an earlier writer is still open, so
