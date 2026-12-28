@@ -46,7 +46,9 @@ const browserDeps: ChunkRecoveryDeps = {
 
 let deps: ChunkRecoveryDeps | null = null;
 let decision: Promise<ChunkFailureReason> | null = null;
-let partMissing = false;
+/** Parts that failed and have not loaded since. A part that has loaded once stays in the module cache. */
+const missingParts = new Set<string>();
+const loadedParts = new Set<string>();
 const listeners = new Set<() => void>();
 
 export function installChunkRecovery(overrides: Partial<ChunkRecoveryDeps> = {}): void {
@@ -74,26 +76,37 @@ async function refreshOnce(active: ChunkRecoveryDeps): Promise<ChunkFailureReaso
 }
 
 /**
- * Run a dynamic import. "page" failures are shown in place by ErrorBoundary; "part" failures keep
- * their own fallback (English text, no animation) and are reported by the shell's banner.
+ * Run a dynamic import. "page" failures are shown in place by ErrorBoundary. A part keeps its own
+ * fallback (English text, no animation), and the shell's banner reports it until it loads. Its name
+ * identifies the files, so callers that load the same ones share it.
  */
-export async function loadChunk<T>(load: () => Promise<T>, kind: "page" | "part"): Promise<T> {
+export async function loadChunk<T>(load: () => Promise<T>, kind: "page" | { part: string }): Promise<T> {
   try {
-    return await load();
+    const loaded = await load();
+    if (kind !== "page") {
+      loadedParts.add(kind.part);
+      if (missingParts.delete(kind.part)) notifyParts();
+    }
+    return loaded;
   } catch (error) {
     if (!deps || !(error instanceof Error) || !LOAD_FAILURE.test(error.message)) throw error;
     decision ??= refreshOnce(deps).finally(() => { decision = null; });
     const reason = await decision;
-    if (kind === "part" && !partMissing) {
-      partMissing = true;
-      for (const listener of listeners) listener();
+    // Another attempt may have loaded the part while this one waited for the decision.
+    if (kind !== "page" && !loadedParts.has(kind.part) && !missingParts.has(kind.part)) {
+      missingParts.add(kind.part);
+      notifyParts();
     }
     throw new ChunkLoadError(reason, error);
   }
 }
 
+function notifyParts(): void {
+  for (const listener of listeners) listener();
+}
+
 export function isDashboardPartMissing(): boolean {
-  return partMissing;
+  return missingParts.size > 0;
 }
 
 export function subscribeDashboardParts(listener: () => void): () => void {
@@ -104,6 +117,7 @@ export function subscribeDashboardParts(listener: () => void): () => void {
 export function resetChunkRecoveryForTests(): void {
   deps = null;
   decision = null;
-  partMissing = false;
+  missingParts.clear();
+  loadedParts.clear();
   listeners.clear();
 }

@@ -48,3 +48,8 @@
   .runtime-banner-text { flex-basis: calc(100% - 40px); }
   .btn.runtime-banner-refresh { margin-left: 26px; min-height: 44px; }
 }
+
+/* Here the macOS bar puts its actions on a second row (app-titlebar.css): another 44px and the 2px gap. */
+@media (max-width: 320px) {
+  .app--macos .runtime-banner--blocked { top: 99px; }
+}

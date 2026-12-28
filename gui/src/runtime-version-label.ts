@@ -6,7 +6,9 @@ export function runtimeVersionLabel(
   { dashboard, serving }: RuntimeCompatibilitySnapshot, healthVersion: string | null, t: TFn,
 ): { text: string; title: string; mismatch: boolean } {
   const { state, server } = serving;
-  if (state === "build-unverified" || state === "rebuilt-server") {
+  const otherBuild = state === "unsupported" && dashboard.version === server.version
+    && dashboard.buildSha !== null && server.buildSha !== null && dashboard.buildSha !== server.buildSha;
+  if (state === "build-unverified" || state === "rebuilt-server" || otherBuild) {
     const version = "v" + server.version;
     const builds = { dashboard: dashboard.buildSha?.slice(0, 7) ?? "?", server: server.buildSha?.slice(0, 7) ?? "?" };
     return {

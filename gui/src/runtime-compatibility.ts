@@ -17,7 +17,7 @@ import { isConnectedRuntime, type ApiPlane } from "./api-targets";
 import { withFetchDeadline } from "./bounded-fetch";
 import { catalogValue, type TKey } from "./i18n/loader";
 import { getActiveLocale, interpolate } from "./i18n/shared";
-import { isMissingFromLegacy, isVersionedWrite } from "./management-write-routes";
+import { isCleanupWrite, isMissingFromLegacy, isVersionedWrite } from "./management-write-routes";
 import { NO_BUILD, readServerRuntime, type BuildIdentity, type RuntimeSource, type ServerRuntime } from "./server-build";
 import { hasUnsavedInput } from "./unsaved-input";
 
@@ -135,7 +135,8 @@ interface CheckedServer {
   sequence: number;
   firstBuildSha: string | null;
   status: ServerStatus;
-  /** Sessions the last answer was read under; see mayWriteWhileUnloading. */
+  comparesBuilds: boolean;
+  /** Sessions the last answer was read under; see checkedWhileUnloading. */
   sessions: Record<ApiPlane, object | null>;
 }
 
@@ -211,7 +212,7 @@ function record(target: CheckTarget, sequence: number, server: ServerRuntime | n
   if (targetForPlane(target.role === "hub" ? "shared" : "machine").key !== target.key) return status;
   const after = currentSessions();
   checked.set(target.role, {
-    key: target.key, sequence, firstBuildSha, status,
+    key: target.key, sequence, firstBuildSha, status, comparesBuilds: server.comparesBuilds === true,
     // A session that changed during the check may belong to another process than the one that answered.
     sessions: {
       machine: before.machine === after.machine ? after.machine : null,
@@ -252,9 +253,12 @@ export async function checkRuntimeCompatibility(plane: ApiPlane, signal?: AbortS
   return (await askServer(plane, signal, true)).status;
 }
 
-/** Forget a Hub this dashboard no longer manages. */
-export function forgetHubCompatibility(): void {
-  if (!checked.delete("hub")) return;
+/** Forget the answer of a Hub this dashboard no longer manages, also when another Hub took its place. */
+export function forgetFormerHub(): void {
+  const former = checked.get("hub");
+  const target = targetForPlane("shared");
+  if (!former || (target.role === "hub" && target.key === former.key)) return;
+  checked.delete("hub");
   if (blocked === "hub") blocked = null;
   publish();
 }
@@ -265,17 +269,21 @@ function refusal(status: number, code: string, key: TKey, server: string): Respo
 }
 
 /**
- * No check can finish while the page unloads. The write may go only to the process that was checked:
- * it must carry the session that answer was read under, which no other process accepts. An admin
- * token survives a replacement, so it proves nothing here.
+ * No check can finish while the page unloads. The write may go only to the build that was checked.
+ * The session that answer was read under proves it, because no other process accepts that session. An
+ * admin token or a session renewed since proves nothing. With one of those only a cleanup write goes
+ * out, and it names the build, which the checked server compares. Any other server either refuses it
+ * or finds nothing to clean up.
  */
-function statusWhileUnloading(write: ManagementWrite): ServerStatus | null {
+function checkedWhileUnloading(write: ManagementWrite): { status: ServerStatus; comparesBuilds: boolean; nameBuild: boolean } | null {
   const target = targetForPlane(write.plane);
   const last = checked.get(target.role);
   const session = apiSessionRevision(write.plane);
   // A denied check fails under its own number, so it is excluded together with everything before it.
-  if (!last || last.key !== target.key || last.sequence <= (failedChecks.get(target.role) ?? 0) || last.status.state === "unknown" || !session || last.sessions[write.plane] !== session) return null;
-  return last.status;
+  if (!last || last.key !== target.key || last.sequence <= (failedChecks.get(target.role) ?? 0) || last.status.state === "unknown") return null;
+  const nameBuild = !session || last.sessions[write.plane] !== session;
+  if (nameBuild && (!last.comparesBuilds || !isCleanupWrite(write.method, write.path))) return null;
+  return { status: last.status, comparesBuilds: last.comparesBuilds, nameBuild };
 }
 
 const unverified = () => refusal(503, "server_version_unverified", "runtimeCompat.writeUnverified", "");
@@ -287,14 +295,15 @@ async function decideWrite(write: ManagementWrite): Promise<WriteDecision> {
   return answer instanceof Response ? { refused: answer } : answer;
 }
 
-async function decideVersionedWrite(write: ManagementWrite): Promise<Response | { build: string; comparesBuilds: boolean }> {
+async function decideVersionedWrite(write: ManagementWrite): Promise<Response | { build: string; comparesBuilds: boolean; nameBuild: boolean }> {
   let status: ServerStatus;
   let deniedStatus: number | undefined;
-  let comparesBuilds = false;
+  let comparesBuilds: boolean;
+  let nameBuild = false;
   if (unloading) {
-    const last = statusWhileUnloading(write);
+    const last = checkedWhileUnloading(write);
     if (!last) return unverified();
-    status = last;
+    ({ status, comparesBuilds, nameBuild } = last);
   } else {
     try {
       const answer = await askServer(write.plane, write.signal, write.renewSession !== false);
@@ -319,7 +328,7 @@ async function decideVersionedWrite(write: ManagementWrite): Promise<Response | 
       blocked = null;
       publish();
     }
-    return { build: runtimeBuildKey(status.server), comparesBuilds };
+    return { build: runtimeBuildKey(status.server), comparesBuilds, nameBuild };
   }
   blocked = hub ? "hub" : access === "legacy" ? "older-server" : "refresh";
   publish();

@@ -77,7 +77,7 @@ async function defaultLoadNonEnglishCatalog(locale: NonEnglishLocale): Promise<C
   const [base, lab] = await loadChunk(() => Promise.all([
     BASE_LOCALE_IMPORTERS[locale](),
     import("./lab-translations"),
-  ]), "part");
+  ]), { part: "locale:" + locale });
   return { ...base, ...lab.LAB_CATALOG_OVERRIDES[locale] };
 }
 

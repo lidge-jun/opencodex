@@ -190,6 +190,8 @@ export type WriteDecision = { refused: Response } | {
   build: string | null;
   /** The server advertises that it refuses a write naming another build, and lets other origins name one. */
   comparesBuilds?: boolean;
+  /** Nothing else ties this write to the checked server, so it names the build even with a session. */
+  nameBuild?: boolean;
 };
 export interface ManagementWriteGuard {
   check(write: ManagementWrite): Promise<WriteDecision>;
@@ -323,7 +325,7 @@ export function apiSessionRevision(plane: ApiPlane): object | null {
  * answer may describe a server that is gone, so the check is repeated. The caller compares the
  * session once more in the same turn as it sends.
  */
-async function clearWrite(guard: ManagementWriteGuard, write: ManagementWrite): Promise<{ refused: Response } | { session: object; build: string | null }> {
+async function clearWrite(guard: ManagementWriteGuard, write: ManagementWrite): Promise<{ refused: Response } | { session: object; build: string | null; nameBuild?: boolean }> {
   for (let attempt = 0; attempt < WRITE_CHECK_ATTEMPTS; attempt++) {
     const targetGeneration = apiTargetGeneration;
     const session = runtime(write.plane).generation;
@@ -334,7 +336,7 @@ async function clearWrite(guard: ManagementWriteGuard, write: ManagementWrite): 
     if (decision.build !== null && !decision.comparesBuilds && !hasApiSession(write.plane)
       && targetAbsoluteBase(runtime(write.plane).target).origin !== window.location.origin) return { refused: guard.cannotNameBuild(write.plane) };
     if (apiTargetGeneration !== targetGeneration) return { refused: targetChangedResponse() };
-    if (runtime(write.plane).generation === session) return { session, build: decision.build };
+    if (runtime(write.plane).generation === session) return { session, build: decision.build, nameBuild: decision.nameBuild };
   }
   return { refused: guard.unverified() };
 }
@@ -344,8 +346,10 @@ async function clearWrite(guard: ManagementWriteGuard, write: ManagementWrite): 
  * server that was checked. The write names that build, and a server that replaced it refuses the write.
  * v2.100.38 and older ignore the header, but whatever replaces them may be newer than this page.
  */
-function nameExpectedBuild(plane: ApiPlane, input: RequestInfo | URL, init: RequestInit | undefined, build: string | null): RequestInit | undefined {
-  if (build === null || hasApiSession(plane)) return init;
+function nameExpectedBuild(
+  plane: ApiPlane, input: RequestInfo | URL, init: RequestInit | undefined, { build, nameBuild }: { build: string | null; nameBuild?: boolean },
+): RequestInit | undefined {
+  if (build === null || (hasApiSession(plane) && !nameBuild)) return init;
   const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
   headers.set(EXPECTED_BUILD_HEADER, build);
   return { ...init, headers };
@@ -701,6 +705,18 @@ export function hasRememberedDashboardDevice(plane: ApiPlane): boolean {
   catch { return false; }
 }
 
+const unsentWrites = new WeakSet<Response>();
+
+function markUnsent(response: Response): Response {
+  unsentWrites.add(response);
+  return response;
+}
+
+/** The dashboard refused this Desktop write itself: no server received it. A response body cannot claim that. */
+export function isUnsentWrite(response: Response): boolean {
+  return unsentWrites.has(response);
+}
+
 /** Sensitive Desktop operations never enter renewal, admin fallback or POST replay. */
 export async function fetchDesktopSession(input: RequestInfo | URL, init: RequestInit): Promise<Response> {
   if (!installed) return globalThis.fetch(input, init);
@@ -713,9 +729,9 @@ export async function fetchDesktopSession(input: RequestInfo | URL, init: Reques
       plane: "machine", method, path: relativeTargetPath(state.target, url) ?? url.pathname,
       signal: init.signal ?? undefined, renewSession: false,
     });
-    if ("refused" in cleared) return cleared.refused;
-    if (runtime("machine").generation !== cleared.session) return guard.unverified();
-    return fetchApiSessionValidation("machine", input, nameExpectedBuild("machine", input, init, cleared.build) ?? init);
+    if ("refused" in cleared) return markUnsent(cleared.refused);
+    if (runtime("machine").generation !== cleared.session) return markUnsent(guard.unverified());
+    return fetchApiSessionValidation("machine", input, nameExpectedBuild("machine", input, init, cleared) ?? init);
   }
   return fetchApiSessionValidation("machine", input, init);
 }
@@ -939,10 +955,10 @@ export function installApiAuthFetch(): void {
         signal: init?.signal ?? (input instanceof Request ? input.signal : undefined),
       };
     };
-    let build: string | null = null;
+    let checked: { build: string | null; nameBuild?: boolean } = { build: null };
     // Nothing may be awaited between the last session comparison and the request inside this function.
     const send = async (overrideToken?: string | null): Promise<Response> => {
-      const [sentInput, sentInit] = withAuth(classified.plane, input, nameExpectedBuild(classified.plane, input, init, build), overrideToken);
+      const [sentInput, sentInit] = withAuth(classified.plane, input, nameExpectedBuild(classified.plane, input, init, checked), overrideToken);
       const answer = await originalFetch(sentInput, sentInit);
       return guard && answer.status === 412 ? explainBuildChange(guard, describeWrite(), answer) : answer;
     };
@@ -950,7 +966,7 @@ export function installApiAuthFetch(): void {
       const cleared = await clearWrite(guard, describeWrite());
       if ("refused" in cleared) return cleared.refused;
       if (runtime(classified.plane).generation !== cleared.session) return guard.unverified();
-      build = cleared.build;
+      checked = cleared;
     }
     const state = runtime(classified.plane);
     const generation = state.generation;
@@ -996,7 +1012,7 @@ export function installApiAuthFetch(): void {
         const cleared = await clearWrite(guard, describeWrite());
         if ("refused" in cleared) return cleared.refused;
         if (state.generation !== cleared.session || !state.session.token) return guard.unverified();
-        build = cleared.build;
+        checked = cleared;
       }
       const revision = sessionSnapshot(state);
       const retry = await send();
@@ -1042,7 +1058,7 @@ export function installApiAuthFetch(): void {
       // The check can renew the session itself; the replay uses the one it was made under.
       next = sessionSnapshot(state);
       if (next.generation !== cleared.session || !next.token) return guard.unverified();
-      build = cleared.build;
+      checked = cleared;
       if (callerSignal?.aborted || !canReplayTargetRequest(init)) return response;
     }
     const retry = await send(next.token);

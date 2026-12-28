@@ -4,6 +4,7 @@ import { act } from "react";
 import type { Root } from "react-dom/client";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
 import { RuntimeCompatibilityBanner } from "../src/components/runtime-compatibility-banner";
+import { installChunkRecovery, loadChunk, resetChunkRecoveryForTests } from "../src/lib/chunk-recovery";
 import { resetRuntimeCompatibilityForTests } from "../src/runtime-compatibility";
 import { hasUnsavedInput, installUnsavedInputTracking, resetUnsavedInputForTests } from "../src/unsaved-input";
 import { createFakeProxy, N, N_MINUS_1, N_PLUS_1, SHA_A, SHA_B, type FakeBuild } from "./helpers/runtime-server";
@@ -26,6 +27,7 @@ afterEach(async () => {
   resetApiAuthFetchForTests();
   resetRuntimeCompatibilityForTests();
   resetUnsavedInputForTests();
+  resetChunkRecoveryForTests();
   clearClientResourceStoresForTests();
   win.close();
   for (const [name, descriptor] of previous) {
@@ -214,4 +216,78 @@ test("a newer Hub is described as view-only, an older one only as missing newer 
   expect(await text("older-server", N_MINUS_1, "hub")).toContain("Actions the Hub does not have yet are off here.");
   expect(await text("older-server", N_MINUS_1, "hub")).not.toContain("only be viewed");
   expect(await text("older-server", N_MINUS_1, null)).toBeNull();
+});
+
+test("a missing part is reported with its refresh while a warning that a refresh cannot help is shown", async () => {
+  await openDashboard({ version: N }, "#home");
+  const { LanguageProvider } = await import("../src/i18n/provider");
+  installChunkRecovery({ readBuild: async () => null });
+  const missing = () => Promise.reject(new TypeError("Failed to fetch dynamically imported module: /assets/de-old.js"));
+  const show = async (hub: "newer-server" | null, blocked: "older-server" | null, serving: "compatible" | "older-server" = "compatible") => {
+    await act(async () => root!.render(
+      <LanguageProvider>
+        <RuntimeCompatibilityBanner compatibility={{
+          dashboard: { version: N, buildSha: null }, serving: { state: serving, server: { version: serving === "compatible" ? N : N_MINUS_1, buildSha: null } },
+          hub: hub && { state: hub, server: { version: N_PLUS_1, buildSha: null } }, blocked,
+        }} />
+      </LanguageProvider>,
+    ));
+    return banner()!;
+  };
+  const shown = await show("newer-server", null);
+  expect(shown.querySelector("button")).toBeNull();
+  await act(async () => { await loadChunk(missing, { part: "locale:de" }).catch(() => {}); });
+  expect(shown.textContent).toContain("Hub settings can only be viewed here.");
+  expect(shown.textContent).toContain("A file for the language or an animation could not be loaded.");
+  await act(async () => { shown.querySelector("button")!.click(); });
+  expect(reloads).toBe(1);
+  expect((await show(null, "older-server")).querySelector("button")).not.toBeNull();
+  const older = await show(null, null, "older-server");
+  expect(older.textContent).toContain("could not be loaded");
+  expect(older.querySelectorAll("button")).toHaveLength(1);
+  await show(null, "older-server");
+  await act(async () => { await loadChunk(async () => "ok", { part: "locale:de" }); });
+  expect(banner()!.textContent).not.toContain("could not be loaded");
+  expect(banner()!.querySelector("button")).toBeNull();
+});
+
+test("switching to a Hub that does not answer drops what was known about the previous one", async () => {
+  await openDashboard({ version: N }, "#home");
+  await act(async () => root!.unmount());
+  const [{ createRoot }, api, { standaloneApiTargets }, { useRuntimeCompatibility }, { installRuntimeWriteGuard }] = await Promise.all([
+    import("react-dom/client"), import("../src/api"), import("../src/api-targets"), import("../src/use-runtime-compatibility"), import("../src/runtime-compatibility"),
+  ]);
+  const hubs: Record<string, FakeProxy | undefined> = { "http://hub-a.test": createFakeProxy({ version: N_PLUS_1 }, "http://hub-a.test") };
+  api.resetApiAuthFetchForTests(async () => null);
+  Object.defineProperty(win, "fetch", { configurable: true, writable: true, value: (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), "http://localhost");
+    if (url.origin === "http://localhost") return Response.json({}, { status: 404 });
+    if (!hubs[url.origin]) throw new TypeError("Failed to fetch");
+    return url.pathname === "/api/settings" || url.pathname.includes("capabilities") || url.pathname === "/healthz"
+      ? hubs[url.origin]!.fetch(input, init) : Response.json({}, { status: 404 });
+  }) as typeof fetch });
+  const local = standaloneApiTargets("");
+  const manage = (origin: string) => {
+    api.configureApiTargets({ ...local, connected: true, usageTopology: "hub",
+      shared: { id: "shared", baseUrl: origin, serverOrigin: origin, bootstrapPath: origin + "/opencodex-session", transport: "direct" } });
+    api.installApiSessionFromHtml("shared", createFakeProxy({ version: N }, origin).sessionHtml()
+      .replace('content="' + origin + '"><meta name="opencodex-session-server', 'content="http://localhost"><meta name="opencodex-session-server'));
+  };
+  manage("http://hub-a.test");
+  api.installApiAuthFetch();
+  installRuntimeWriteGuard();
+  Object.defineProperty(globalThis, "fetch", { configurable: true, writable: true, value: win.fetch });
+  function Shell({ hubKey }: { hubKey: string }) {
+    const { hub, blocked } = useRuntimeCompatibility({ enabled: true, hubKey, hubReady: true, healthVersion: null });
+    return <output>{JSON.stringify({ hub: hub?.server.version ?? null, blocked })}</output>;
+  }
+  root = createRoot(host);
+  await act(async () => root!.render(<Shell hubKey="http://hub-a.test" />));
+  const shown = () => JSON.parse(host.querySelector("output")!.textContent!) as { hub: string | null; blocked: string | null };
+  await until(() => shown().hub === N_PLUS_1, "the first Hub");
+  await act(async () => { await fetch("http://hub-a.test/api/settings", { method: "PUT", body: "{}" }); });
+  expect(shown()).toEqual({ hub: N_PLUS_1, blocked: "hub" });
+  manage("http://hub-b.test");
+  await act(async () => root!.render(<Shell hubKey="http://hub-b.test" />));
+  expect(shown()).toEqual({ hub: null, blocked: null });
 });

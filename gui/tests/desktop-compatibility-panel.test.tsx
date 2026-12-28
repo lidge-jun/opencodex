@@ -5,7 +5,8 @@ import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
 import CodexDesktopCompatibility from "../src/pages/codex-desktop-compatibility";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
-import { configureApiTargets, installApiAuthFetch, installApiSessionFromHtml, resetApiAuthFetchForTests, SESSION_CHANGED_EVENT } from "../src/api";
+import { type CompatibilityApiError, runCompatibilitySetup, syncRoutedRuntime } from "../src/desktop-compatibility-api";
+import { configureApiTargets, installApiAuthFetch, installApiSessionFromHtml, resetApiAuthFetchForTests, SESSION_CHANGED_EVENT, setManagementWriteGuard } from "../src/api";
 import { standaloneApiTargets } from "../src/api-targets";
 
 const keys = ["document", "window", "navigator", "localStorage", "sessionStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
@@ -565,4 +566,92 @@ test("a shared-session change does not cancel an authorized machine settings ope
   io.save(); await act(async () => io.release(io.settings()));
   expect(io.sent.filter(request => request.method === "POST").map(request => request.token)).toEqual(["ocx_session_old"]);
   expect(io.toggle.disabled).toBe(false); expect(io.toggle.getAttribute("aria-checked")).toBe("true");
+});
+
+/** Puts the real request wrapper in front of the fake server, with a version guard that refuses later writes. */
+function refuseWritesAfter(allowed: number) {
+  const read = globalThis.fetch, origin = page.location.origin;
+  Object.defineProperty(page, "fetch", { configurable: true, writable: true, value: read });
+  configureApiTargets(standaloneApiTargets("")); installApiAuthFetch();
+  installApiSessionFromHtml("machine", [["token", "ocx_session_one"], ["csrf", "csrf"], ["origin", origin], ["server-origin", origin]]
+    .map(([name, content]) => '<meta name="opencodex-session-' + name + '" content="' + content + '">').join(""));
+  globalThis.fetch = page.fetch as unknown as typeof fetch;
+  const refuse = () => Response.json({ error: "Not saved. Refresh this page.", code: "dashboard_refresh_required" }, { status: 426 });
+  let checks = 0;
+  setManagementWriteGuard({ check: async () => ++checks > allowed ? { refused: refuse() } : { build: null }, unverified: refuse, cannotNameBuild: refuse });
+}
+const posts = () => requests.filter(req => req.method === "POST" && !req.url.endsWith("/opencodex-session"));
+async function mountWithRefusedWrites(authorized = true) {
+  server(false, undefined, undefined, undefined, undefined, authorized);
+  refuseWritesAfter(0);
+  return { container: await mount() };
+}
+
+test("a preference the dashboard itself refused to send stays editable and needs no readback", async () => {
+  const { container } = await mountWithRefusedWrites();
+  const toggle = button(container, "Resume observation when OpenCodex starts"), setting = toggle.closest(".panel")!;
+  await act(async () => toggle.click());
+  expect(posts()).toEqual([]);
+  expect(setting.querySelector('[role="alert"]')!.textContent).toBe("Your last change was not sent. dashboard_refresh_required");
+  expect(toggle.disabled).toBe(false);
+  expect([...setting.querySelectorAll("button")].map(node => node.textContent)).not.toContain("Refresh status");
+});
+
+test("an action the dashboard itself refused to send leaves the shown status current", async () => {
+  const { container } = await mountWithRefusedWrites();
+  await act(async () => button(container, "Register trust").click());
+  await act(async () => (container.querySelector("input[type=checkbox]") as HTMLInputElement).click());
+  await act(async () => button(container, "Confirm action").click());
+  expect(posts()).toEqual([]);
+  expect(container.textContent).toContain("Your last change was not sent.");
+  expect(container.textContent).not.toContain("operation_unconfirmed");
+  expect(button(container, "Register trust").disabled).toBe(false);
+});
+
+test("a one-use code that was never sent stays in the field", async () => {
+  const { container } = await mountWithRefusedWrites(false);
+  const field = container.querySelector<HTMLInputElement>("input[type=password]")!, code = "ocx_pair_" + "a".repeat(43);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value")!.set!.call(field, code);
+    field.dispatchEvent(new (page as unknown as { Event: typeof Event }).Event("input", { bubbles: true }));
+  });
+  await act(async () => button(container, "Authorize Desktop").click());
+  expect(posts()).toEqual([]);
+  expect(field.value).toBe(code);
+  expect(field.closest(".panel")!.querySelector('[role="alert"]')!.textContent).toBe("Your last change was not sent. dashboard_refresh_required");
+});
+
+test("an action of several steps counts as not sent only while none of them was sent", async () => {
+  const failure = (work: Promise<unknown>) => work.then(() => null, (cause: CompatibilityApiError) => ({ name: cause.constructor.name, unsent: cause.unsent }));
+  const setup = () => failure(runCompatibilitySetup("", new AbortController().signal, "A".repeat(64)));
+  const routed = () => failure(syncRoutedRuntime("", true, new AbortController().signal));
+  server(); refuseWritesAfter(0);
+  expect(await setup()).toEqual({ name: "CompatibilityApiError", unsent: true });
+  expect(posts()).toHaveLength(0);
+  server(); resetApiAuthFetchForTests(); refuseWritesAfter(1);
+  expect(await setup()).toEqual({ name: "CompatibilityApiError", unsent: false });
+  expect(posts().map(req => (req.body as { action: string }).action)).toEqual(["trust"]);
+
+  // A running trial is ended first, so the routed policy takes two steps.
+  for (const allowed of [0, 1]) {
+    server(false, "trusted", "applying");
+    const read = globalThis.fetch;
+    globalThis.fetch = (async (input, init) => {
+      const response = await read(input, init);
+      return !init?.method && String(input).endsWith("/runtime") ? Response.json(JSON.parse((await response.text()).replace('"observe"', '"apply"'))) : response;
+    }) as typeof fetch;
+    resetApiAuthFetchForTests(); refuseWritesAfter(allowed);
+    expect(await routed()).toEqual({ name: "CompatibilityApiError", unsent: allowed === 0 });
+    expect(posts()).toHaveLength(allowed);
+  }
+});
+
+test("a setup that needs only the routed policy and is refused reports that nothing was sent", async () => {
+  server(false, "trusted", "observing");
+  const read = globalThis.fetch;
+  globalThis.fetch = (async (input, init) => String(input).endsWith("/settings")
+    ? Response.json({ ok: true, settings: { startOnProxyStart: true, routedProviderUnlock: true, revision: "a".repeat(64) } }) : read(input, init)) as typeof fetch;
+  refuseWritesAfter(0);
+  await expect(runCompatibilitySetup("", new AbortController().signal)).rejects.toMatchObject({ code: "dashboard_refresh_required", unsent: true });
+  expect(posts()).toHaveLength(0);
 });

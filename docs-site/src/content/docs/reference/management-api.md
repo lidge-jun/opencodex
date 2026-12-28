@@ -1019,6 +1019,8 @@ Discard cached results whenever the process, boot ID or build changes.
 A management request can carry `X-OpenCodex-Expected-Build` with `<version>+<buildSha>` from that
 response, leaving the part after `+` empty when `buildSha` is null. If another build is running by
 the time the request arrives, it answers 412 with `code: "server_build_changed"` and changes nothing.
+One request ignores the header. `DELETE /api/hub-relay/credential`, with which a connected
+machine gives up its own relay credential, works on every build.
 The header is optional. A server that supports it lists `expected-build/1` in `optional`.
 
 ### Proxy engine selection

@@ -4,7 +4,7 @@ import { act, Suspense } from "react";
 import type { Root } from "react-dom/client";
 import { createBootScreen } from "../src/boot-screen";
 import ErrorBoundary from "../src/components/ErrorBoundary";
-import { ChunkLoadError, installChunkRecovery, isDashboardPartMissing, loadChunk, resetChunkRecoveryForTests } from "../src/lib/chunk-recovery";
+import { ChunkLoadError, installChunkRecovery, isDashboardPartMissing, loadChunk, resetChunkRecoveryForTests, subscribeDashboardParts } from "../src/lib/chunk-recovery";
 import { retryableLazy } from "../src/lib/retryable-lazy";
 import { readServerRuntime } from "../src/server-build";
 import { hasUnsavedInput, installUnsavedInputTracking, resetUnsavedInputForTests } from "../src/unsaved-input";
@@ -36,7 +36,8 @@ function openTab(storage: Record<string, string> = {}): Window {
 const storageOf = (win: Window): Record<string, string> => Object.fromEntries(
   Array.from({ length: win.sessionStorage.length }, (_, index) => win.sessionStorage.key(index)!).map(key => [key, win.sessionStorage.getItem(key)!]),
 );
-async function failure(kind: "page" | "part" = "page", error: Error = MISSING()): Promise<unknown> {
+const PART = { part: "locale:de" };
+async function failure(kind: "page" | { part: string } = "page", error: Error = MISSING()): Promise<unknown> {
   return loadChunk(() => Promise.reject(error), kind).then(() => "loaded", (reason: unknown) => reason);
 }
 const reason = async () => (await failure() as ChunkLoadError).reason;
@@ -94,7 +95,7 @@ describe("a missing file reloads the page at most once per server build", () => 
   });
 
   test("several files missing at once ask the server once and reload once", async () => {
-    await Promise.all([failure(), failure(), failure("part")]);
+    await Promise.all([failure(), failure(), failure(PART)]);
     expect(reloads).toBe(1);
   });
 
@@ -128,7 +129,7 @@ describe("a missing file reloads the page at most once per server build", () => 
 
   test("a missing part that is not a page is reported to the shell", async () => {
     expect(isDashboardPartMissing()).toBe(false);
-    expect(await failure("part")).toBeInstanceOf(ChunkLoadError);
+    expect(await failure(PART)).toBeInstanceOf(ChunkLoadError);
     expect(isDashboardPartMissing()).toBe(true);
   });
 });
@@ -204,6 +205,29 @@ describe("unsaved input", () => {
     page('<section><a id="link" href="#x">x</a><button id="tab" role="tab">x</button><div data-draft-neutral><button id="update">x</button></div></section>');
     for (const id of ["nav", "link", "tab", "update"]) fire("#" + id, "click");
     expect(hasUnsavedInput()).toBe(false);
+  });
+});
+
+describe("a missing part stops being reported when it loads", () => {
+  test("only the part that loaded is cleared, and the shell is told each time the answer can change", async () => {
+    let notices = 0;
+    const stop = subscribeDashboardParts(() => { notices += 1; });
+    await failure({ part: "locale:de" });
+    await failure({ part: "locale:de" });
+    await failure({ part: "segment-thumb-features" });
+    expect([isDashboardPartMissing(), notices]).toEqual([true, 2]);
+    await loadChunk(async () => "ok", { part: "locale:de" });
+    expect(isDashboardPartMissing()).toBe(true);
+    await loadChunk(async () => "ok", { part: "segment-thumb-features" });
+    expect([isDashboardPartMissing(), notices]).toEqual([false, 4]);
+    stop();
+  });
+
+  test("a failure still waiting for its decision does not bring back a part that loaded meanwhile", async () => {
+    const waiting = failure(PART);
+    await loadChunk(async () => "ok", PART);
+    await waiting;
+    expect(isDashboardPartMissing()).toBe(false);
   });
 });
 

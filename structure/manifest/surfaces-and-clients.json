@@ -56,7 +56,8 @@
     "scope": "Comparison of the loaded dashboard with the running server, the management write guard, and automatic reloads.",
     "documents": [
       "gui/",
-      "src/protocols/"
+      "src/protocols/",
+      "src/server/"
     ]
   },
   {

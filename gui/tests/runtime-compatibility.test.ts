@@ -3,11 +3,12 @@ import { Window } from "happy-dom";
 import { MANAGEMENT_ROUTES } from "../../src/server/management/route-registry";
 import { configureApiTargets, fetchDesktopSession, installApiAuthFetch, installApiSessionFromHtml, logoutApiSession, resetApiAuthFetchForTests } from "../src/api";
 import { standaloneApiTargets, type ApiTargets } from "../src/api-targets";
-import { READ_ONLY_POSTS, SESSION_WRITES, WRITES_MISSING_FROM_LEGACY } from "../src/management-write-routes";
+import { READ_ONLY_POSTS, SESSION_WRITES, WRITES_MISSING_FROM_LEGACY } from "../../src/protocols/management-write-compatibility";
 import {
   assessCompatibility, checkRuntimeCompatibility, compareVersions, installRuntimeWriteGuard, refreshDashboard, refreshDidNotHelp,
   resetRuntimeCompatibilityForTests, runtimeCompatibilitySnapshot,
 } from "../src/runtime-compatibility";
+import { runtimeVersionLabel } from "../src/runtime-version-label";
 import type { ServerContract } from "../src/server-build";
 import legacy from "./fixtures/management-writes-v2.100.38.json";
 import { answerVersionCheck, createFakeProxy, N, N_MINUS_1, N_PLUS_1, SHA_A, SHA_B, type FakeBuild } from "./helpers/runtime-server";
@@ -452,15 +453,74 @@ describe("a write sent while the page unloads", () => {
     });
   }
 
-  test("is dropped when the server was never checked or an admin token would be used", async () => {
-    const proxy = createFakeProxy({ version: N });
-    connect(proxy);
-    lastEvent("pagehide");
-    expect(await code(await save())).toBe("server_version_unverified");
-
-    lastEvent("pageshow");
+  /** Signed in with the admin token and checked, like a page that has started a provider login. */
+  async function checkedWithAdminToken(build: FakeBuild) {
+    const proxy = createFakeProxy(build);
     connectWithAdminToken(proxy);
     await checkRuntimeCompatibility("machine");
+    lastEvent("pagehide");
+    return proxy;
+  }
+  const cancelLogin = () => fetch("/api/oauth/login/cancel", { method: "POST", body: "{}", keepalive: true });
+
+  test("an admin token can still cancel a login, and only on the build that was checked", async () => {
+    const proxy = await checkedWithAdminToken({ version: N });
+    expect((await cancelLogin()).status).toBe(200);
+    expect(proxy.requests.at(-1)).toMatchObject({ path: "/api/oauth/login/cancel", admitted: true, expectedBuild: N + "+" });
+    proxy.swap({ version: N_PLUS_1 });
+    expect((await cancelLogin()).status).toBe(412);
+    expect(proxy.writes()).toHaveLength(1);
+  });
+
+  test("a session renewed since the check names the build too", async () => {
+    const proxy = createFakeProxy({ version: N });
+    connect(proxy);
+    await checkRuntimeCompatibility("machine");
+    proxy.swap({ version: N_PLUS_1 });
+    installApiSessionFromHtml("machine", proxy.sessionHtml());
+    installApiSessionFromHtml("shared", proxy.sessionHtml());
+    lastEvent("pagehide");
+    expect((await cancelLogin()).status).toBe(412);
+    expect(proxy.requests.at(-1)).toMatchObject({ version: N_PLUS_1, admitted: false, expectedBuild: N + "+" });
+    expect(proxy.writes()).toEqual([]);
+  });
+
+  test("an admin token sends nothing but the cleanup, and that only to a server that compares builds", async () => {
+    const proxy = await checkedWithAdminToken({ version: N });
+    // A later server that dropped the comparison would accept anything that carries the token.
+    proxy.swap({ version: N_PLUS_1, comparesBuilds: false });
+    expect(await code(await save())).toBe("server_version_unverified");
+    expect(proxy.writes()).toEqual([]);
+
+    resetRuntimeCompatibilityForTests();
+    const older = await checkedWithAdminToken({ version: N, comparesBuilds: false });
+    expect(await code(await cancelLogin())).toBe("server_version_unverified");
+    expect(older.writes()).toEqual([]);
+  });
+
+  for (const [name, signIn] of [["a session", connect], ["an admin token", connectWithAdminToken]] as const) {
+    test("with " + name + ", a check still running when the page closes lets nothing onto the new server", async () => {
+      const proxy = createFakeProxy({ version: N });
+      signIn(proxy);
+      await checkRuntimeCompatibility("machine");
+      proxy.swap({ version: N_PLUS_1 });
+      let release!: () => void;
+      const held = new Promise<void>(resolve => { release = resolve; });
+      proxy.route("CHECK /api/system/capabilities", async () => { await held; return Response.json({}, { status: 503 }); });
+      proxy.route("CHECK /healthz", async () => { await held; return Response.json({}, { status: 503 }); });
+      const pending = checkRuntimeCompatibility("machine").catch(() => null);
+      lastEvent("pagehide");
+      const answers = [save(), cancelLogin()];
+      await Bun.sleep(5);
+      release();
+      await Promise.all([pending, ...answers]);
+      expect(proxy.writes()).toEqual([]);
+    });
+  }
+
+  test("is dropped when the server was never checked", async () => {
+    const proxy = createFakeProxy({ version: N });
+    connect(proxy);
     lastEvent("pagehide");
     expect(await code(await save())).toBe("server_version_unverified");
     expect(proxy.writes()).toEqual([]);
@@ -550,4 +610,14 @@ test("a refresh that did not help is recognized for the same server build only",
   expect(reloads).toBe(1);
   expect(refreshDidNotHelp(status)).toBe(true);
   expect(refreshDidNotHelp({ ...status, server: { version: "2.100.41", buildSha: null } })).toBe(false);
+});
+
+test("a server this page cannot work with shows both builds even when the version is the same", () => {
+  const label = (dashboardSha: string | null, serverSha: string | null) => runtimeVersionLabel({
+    dashboard: { version: N, buildSha: dashboardSha }, hub: null, blocked: null,
+    serving: { state: "unsupported", server: { version: N, buildSha: serverSha } },
+  }, N, key => key);
+  expect(label(SHA_A, SHA_B)).toMatchObject({ text: "v" + N + " (aaaaaaa / bbbbbbb)", mismatch: true });
+  expect(label(SHA_A, SHA_A)).toMatchObject({ text: "v" + N, mismatch: false });
+  expect(label(SHA_A, null)).toMatchObject({ text: "v" + N, mismatch: false });
 });

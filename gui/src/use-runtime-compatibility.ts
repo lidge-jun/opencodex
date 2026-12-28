@@ -1,7 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { useKeyedClientResource } from "./client-resource";
 import {
-  checkRuntimeCompatibility, forgetHubCompatibility, runtimeCompatibilitySnapshot, subscribeRuntimeCompatibility,
+  checkRuntimeCompatibility, forgetFormerHub, runtimeCompatibilitySnapshot, subscribeRuntimeCompatibility,
   type RuntimeCompatibilitySnapshot,
 } from "./runtime-compatibility";
 
@@ -31,6 +31,6 @@ export function useRuntimeCompatibility({ enabled, hubKey, hubReady, healthVersi
     signal => checkRuntimeCompatibility("shared", signal),
     { pollMs: POLL_MS, enabled: enabled && hubKey !== null && hubReady },
   );
-  useEffect(() => { if (hubKey === null) forgetHubCompatibility(); }, [hubKey]);
+  useEffect(() => { forgetFormerHub(); }, [hubKey]);
   return useSyncExternalStore(subscribeRuntimeCompatibility, runtimeCompatibilitySnapshot);
 }
