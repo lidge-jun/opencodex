@@ -232,6 +232,8 @@ export interface RequestLogContext extends DaybreakProgramFields, UpstreamErrorD
   effectiveEffort?: string;
   reasoningWireField?: string;
   reasoningWireValue?: string | number | boolean;
+  /** An effort was requested, and no reasoning control reaches this target. Copied to the attempt. */
+  reasoningOmitted?: boolean;
   callerServiceTier?: string;
   requestedServiceTier?: string;
   requestedSpeedLabel?: string;
@@ -938,6 +940,8 @@ export function recordAttemptRequestedEffort(logCtx: RequestLogContext): void {
   const attempt = logCtx.activeAttempt;
   if (!attempt || sealedCredentialRefusals.has(attempt)) return;
   delete attempt.requestedEffort;
+  if (logCtx.reasoningOmitted) attempt.reasoningOmitted = true;
+  else delete attempt.reasoningOmitted;
   try {
     if (typeof logCtx.requestedEffort === "string" && logCtx.requestedEffort) {
       attempt.requestedEffort = redactSecretString(logCtx.requestedEffort).slice(0, 64);
@@ -962,6 +966,7 @@ export function recordAdapterReasoning(
     delete attempt.reasoningWireField;
     delete attempt.reasoningWireValue;
   }
+  if (request.reasoningOmitted) logCtx.reasoningOmitted = true;
   recordAttemptRequestedEffort(logCtx);
 
   // Diagnostics must never make an otherwise valid upstream request fail. Config files
@@ -988,7 +993,9 @@ export function recordAdapterReasoning(
     logCtx.effectiveEffort = effectiveEffort;
     logCtx.reasoningWireField = reasoning.wireField;
     logCtx.reasoningWireValue = wireValue;
+    delete logCtx.reasoningOmitted;
     if (attempt) {
+      delete attempt.reasoningOmitted;
       attempt.effectiveEffort = effectiveEffort;
       attempt.reasoningWireField = reasoning.wireField;
       attempt.reasoningWireValue = wireValue;
@@ -1820,7 +1827,7 @@ export function noteProviderAttemptSend(
       fresh.labRouteSubjectId = completed.labRouteSubjectId;
     }
     // Effort/tier metadata describes the request and is captured before the physical send.
-    for (const key of ["requestedEffort", "effectiveEffort", "reasoningWireField", "reasoningWireValue"] as const) {
+    for (const key of ["requestedEffort", "effectiveEffort", "reasoningWireField", "reasoningWireValue", "reasoningOmitted"] as const) {
       if (completed[key] !== undefined) Object.assign(fresh, { [key]: completed[key] });
     }
     // The response observer owns this live object; the sealed row keeps its snapshot.

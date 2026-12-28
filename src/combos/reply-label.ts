@@ -33,14 +33,11 @@ type Attempt = {
   effectiveEffort?: string;
   reasoningWireField?: string;
   reasoningWireValue?: string | number | boolean;
-  reasoningSupported?: boolean;
-  reasoningUnsupported?: boolean;
+  reasoningOmitted?: boolean;
 };
 
 function effort(a: Attempt, copy: Words) {
-  if (a.reasoningUnsupported || a.reasoningSupported === false || a.reasoningWireField === "unsupported") {
-    return copy.missing;
-  }
+  if (a.reasoningOmitted) return copy.missing;
   if (a.sendCount === 1 && (a.reasoningWireField === "reasoning.effort" || a.reasoningWireField === "reasoning_effort")
     && level(a.effectiveEffort) && a.effectiveEffort === a.reasoningWireValue) {
     return title(a.effectiveEffort) + copy.sent;

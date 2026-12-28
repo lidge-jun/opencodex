@@ -261,6 +261,8 @@ export interface PersistedUsageAttempt extends InferenceProviderFields {
   effectiveEffort?: string;
   reasoningWireField?: string;
   reasoningWireValue?: string | number | boolean;
+  /** An effort was requested, and this send carried no reasoning control. Absent otherwise. */
+  reasoningOmitted?: boolean;
   /** Adapter-produced tier fact for this physical attempt; absent on pre-B0 rows. */
   tierOutcome?: AttemptTierOutcome;
   /**
@@ -958,6 +960,7 @@ function normalizeUsageAttempt(raw: unknown): PersistedUsageAttempt | null {
         ? { reasoningWireValue: capMetadataString(attempt.reasoningWireValue) }
         : { reasoningWireValue: attempt.reasoningWireValue }
       : {}),
+    ...(attempt.reasoningOmitted === true ? { reasoningOmitted: true } : {}),
     ...(tierOutcome ? { tierOutcome } : {}),
     ...(codexWsStage ? { codexWsStage } : {}),
     ...attemptWireField(attempt.wire),

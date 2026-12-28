@@ -205,6 +205,8 @@ export interface AdapterRequest {
           wireField: "reasoning_effort" | "reasoning.effort" | "thinking.type" | "configuration_update";
           wireValue: string;
         };
+    /** The adapter dropped a requested effort and the body carries no other reasoning control. */
+    reasoningOmitted?: true;
     /**
      * Exact tier outcome seeded after this adapter serialized the outbound request.
      * This is a live shared observer: response-phase methods mutate `outcome`, so retain

@@ -480,6 +480,15 @@ export async function applyFinalRouteRequestNormalization(args: {
       else raw.reasoning = reasoning;
     }
   }
+  {
+    // A combo or the steps above can remove the effort for a target without that control. The
+    // attempt still names what was asked for, so record that nothing is left to send.
+    const raw = parsed._rawBody as { reasoning?: { effort?: unknown } | null } | undefined;
+    const asked = logCtx.requestedEffort ?? logCtx.activeAttempt?.requestedEffort;
+    if (asked !== undefined && parsed.options.reasoning === undefined
+      && parsed.options.thinkingEnabled === undefined && raw?.reasoning?.effort === undefined) logCtx.reasoningOmitted = true;
+    else delete logCtx.reasoningOmitted;
+  }
   recordAttemptRequestedEffort(logCtx);
   logCtx.modelSupportsServiceTier = SERVICE_TIER_ADAPTERS.has(route.provider.adapter)
     ? modelServiceTierSupport

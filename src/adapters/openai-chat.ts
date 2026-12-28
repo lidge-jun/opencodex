@@ -264,7 +264,9 @@ export function createOpenAIChatAdapter(provider: OcxProviderConfig): ProviderAd
           headers,
           body: bodyJson,
           outboundServiceTier: captureServiceTier(bodyJson, wireBody),
-          ...(reasoningLog ? { reasoningLog } : {}),
+          ...(reasoningLog ? { reasoningLog } : parsed.options.reasoning !== undefined
+            && [body.reasoning_effort, body.reasoning, body.thinking, body.thinking_budget].every(v => v === undefined)
+            ? { reasoningOmitted: true as const } : {}),
           ...(tierLog ? { tierLog } : {}),
         };
       };
