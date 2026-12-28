@@ -1,0 +1,75 @@
+{
+  "v": 1,
+  "id": "formats.envelopes",
+  "kernel": "formats.envelopes",
+  "origin": {
+    "kind": "contract",
+    "refs": [
+      "src/responses/reasoning-envelope.ts#encodeReasoningEnvelope",
+      "src/responses/compaction.ts#encodeCompactionSummary",
+      "src/responses/retained-compaction.ts#expandRetainedCompactionInput"
+    ],
+    "license": "MIT"
+  },
+  "now": "2026-12-28T00:00:00Z",
+  "random": [],
+  "input": {
+    "reasoning": {
+      "sig": "fixture",
+      "red": [
+        "α",
+        "second"
+      ],
+      "txt": "café\n☃",
+      "rawSummary": true
+    },
+    "summary": "Résumé\n雪",
+    "history": [
+      "prior context"
+    ],
+    "badReasoning": "ocxr1:W10=",
+    "opaque": "native-blob"
+  },
+  "expect": {
+    "ok": true,
+    "data": {
+      "reasoning": "ocxr1:eyJzaWciOiJmaXh0dXJlIiwicmVkIjpbIs6xIiwic2Vjb25kIl0sInR4dCI6ImNhZsOpXG7imIMiLCJyYXdTdW1tYXJ5Ijp0cnVlfQ==",
+      "decoded": {
+        "sig": "fixture",
+        "red": [
+          "α",
+          "second"
+        ],
+        "txt": "café\n☃",
+        "rawSummary": true
+      },
+      "compact": "ocx1:UsOpc3Vtw6kK6Zuq",
+      "summary": "Résumé\n雪",
+      "retained": "ocx2:eyJ2ZXJzaW9uIjoyLCJzdW1tYXJ5IjoiUsOpc3Vtw6lcbumbqiIsInJlYXNvbmluZyI6WyJwcmlvciBjb250ZXh0Il19",
+      "expanded": [
+        {
+          "type": "compaction",
+          "encrypted_content": "ocx1:UsOpc3Vtw6kK6Zuq"
+        },
+        {
+          "type": "message",
+          "role": "user",
+          "content": [
+            {
+              "type": "input_text",
+              "text": "prior context"
+            }
+          ]
+        }
+      ],
+      "invalid": null,
+      "opaque": null
+    }
+  },
+  "byteExact": [
+    "/data/reasoning",
+    "/data/compact",
+    "/data/retained",
+    "/data/expanded/0/encrypted_content"
+  ]
+}

@@ -98,6 +98,55 @@ multi-account pool selection, and a sans-IO circuit breaker.
   evaluation (`src/providers/account-pool/circuit-state.ts`), and hinted upstream error
   body replay-veto inspection (`src/lib/turn-replay-receipt.ts`).
 
+## Shared file and wire formats
+
+`native/ocx-e2e/vectors/formats/` holds seven v1 questions. Each file is named for its dotted id.
+`tests/e2e-style/parity-harness-formats.test.ts` loads the inventory through the parity loader and
+gives only the kernel, input and clock to `tests/helpers/parity-format-answer.ts`. Each answer runs
+in a new Bun process and temporary home. The TypeScript reader and writer are authoritative.
+The Rust shared-vector test currently reads only the pool and credential folders.
+
+- Runtime port JSON has two-space indentation and a final LF. The PID file contains decimal digits
+  without an LF. The usage ledger appends compact UTF-8 JSON with one LF per row.
+- The reasoning and compaction vectors bind the exact base64 spellings of `ocxr1:` and `ocx1:`
+  and the expansion of retained `ocx2:` history into the summary and replay messages.
+- The proxy table distinguishes configured routing from the broader process exemption check.
+  Body limits cover declared, observed and decoded byte counts and the compressed ratio ceiling.
+  The zstd fixture binds both the outbound frame and independent decoding at the size limit.
+
+### Test-only HTTP observations
+
+`src/server/responses/pre-send.ts` accepts one observer from a Bun test entrypoint. With no observer,
+the call sites only check the slot. No body copy, stream wrapper, timer or Lab activation runs.
+`src/adapters/openai-responses/passthrough.ts` reports each build in order through
+`up.edit.history`, `up.edit.pairing`, `up.edit.destination`, `up.edit.tools`, `up.edit.compaction`
+and `up.edit.finalize`. The last snapshot is the object about to be serialized.
+`src/server/responses/fetch-helpers.ts` reports `up.request` after admission and HTTP body coding.
+`src/server/index/serve-options.ts` hands the final Responses, Chat and Messages POST responses to
+`down.events` before Bun sends them.
+
+`tests/helpers/parity-pre-send.ts` owns the synthetic fixture's credential aliases and redaction.
+The recorder snapshots each outbound request before executor entry. Only a returned response confirms
+the send. A refused or unconfirmed attempt is omitted and marks the run incomplete.
+The upstream fixture supplies provider and connection aliases in confirmed send order. Each
+target keeps its path and query. Sensitive targets are withheld and mark the run incomplete.
+Each finalized passthrough build has a fresh header object. The test observer keys the build by
+object identity and follows it through the physical dispatch receipt in
+`src/server/responses/passthrough-dispatch.ts`. Only the corresponding HTTP response confirms it.
+An independent send of identical bytes cannot hide an earlier refusal.
+The server tap keeps its own timestamped chunks in the emissions trace. The test client supplies
+the observed status line and raw header pairs in tap order, each read as it arrives, and its own close
+reason. The recorder redacts each header line separately so repeated fields remain distinct.
+Only those client observations supply PH-05 client events. Each read and parsed SSE event takes its
+place in the timeline immediately. SSE uses the parser's effective type, including types in data-only
+frames. Payloads stay private until the complete byte streams match and
+pass redaction checks. A disconnect or mismatched bytes makes the run incomplete even after the server
+has finished. Missing, unsafe or mismatched status lines prevent the recorder from returning a record.
+Unsafe, unsupported or over-8-MiB bodies and incomplete snapshots prevent a successful recording.
+The ordered edit trace accompanies the schema-checked request and client events. A complete comparison
+still needs the harness's upstream closures, process tree and home snapshots.
+`tests/e2e-style/parity-harness-recorder.test.ts` checks the real HTTP exchange and planted secrets.
+
 ## Verification
 
 - `tests/lib/native-set.test.ts` covers modules from another build, wrong targets, missing and truncated files, the

@@ -1,0 +1,63 @@
+{
+  "v": 1,
+  "id": "formats.runtime_port",
+  "kernel": "formats.runtime_port",
+  "origin": {
+    "kind": "contract",
+    "refs": [
+      "src/config/process-state.ts#writeRuntimePort",
+      "src/config/process-state.ts#readRuntimePort"
+    ],
+    "license": "MIT"
+  },
+  "now": "2026-12-28T00:00:00Z",
+  "random": [],
+  "input": {
+    "state": {
+      "pid": 2147483647,
+      "port": 65535,
+      "hostname": "127.0.0.1",
+      "role": "standalone",
+      "command": [
+        "ocx",
+        "start"
+      ],
+      "ownerScope": {
+        "host": "fixture"
+      }
+    },
+    "invalidPorts": [
+      0,
+      65536,
+      2.5
+    ]
+  },
+  "expect": {
+    "ok": true,
+    "data": {
+      "wire": "{\n  \"pid\": 2147483647,\n  \"port\": 65535,\n  \"hostname\": \"127.0.0.1\",\n  \"role\": \"standalone\",\n  \"command\": [\n    \"ocx\",\n    \"start\"\n  ],\n  \"ownerScope\": {\n    \"host\": \"fixture\"\n  }\n}\n",
+      "read": {
+        "pid": 2147483647,
+        "port": 65535,
+        "hostname": "127.0.0.1",
+        "role": "standalone",
+        "command": [
+          "ocx",
+          "start"
+        ],
+        "ownerScope": {
+          "host": "fixture"
+        }
+      },
+      "mismatch": null,
+      "invalid": [
+        null,
+        null,
+        null
+      ]
+    }
+  },
+  "byteExact": [
+    "/data/wire"
+  ]
+}
