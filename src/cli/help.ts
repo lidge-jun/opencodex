@@ -103,7 +103,8 @@ Usage:
   ocx access <sub>            External API keys and endpoint information
   ocx api <sub>               Protocol paths: vocabulary, request-path preview, and policy
   ocx export --client <id>    Print a client config wired to the running proxy (${EXPORT_CLIENT_IDS.length} clients)
-  ocx integration client <sub> Enable, disable, inspect or roll back a client integration
+  ocx client [sub]            List, switch, check or roll back any client OpenCodex can connect
+  ocx integration client <sub> Older spelling of ocx client for clients with a managed file
   ocx connections [--client <id>]  Where Codex, Claude Code and Claude Desktop go now, and why
   ocx grok <sub>              Grok Build model selection and apply
   ocx system <sub>            Runtime settings, startup, sync, OpenCodex updates, and Codex CLI inspection

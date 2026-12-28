@@ -1,9 +1,9 @@
 import { useCallback, useState } from "react";
+import { fileClientState } from "../../../../src/integrations/client-contract";
 import { useT } from "../../i18n/shared";
 import { RetryNotice } from "../../components/shared/FeedbackBanner";
 import { useDataSurface } from "../../data-surface";
 import IntegrationStateBadge from "./IntegrationStateBadge";
-import { unifiedStateOf } from "./integration-api";
 import FileIntegrationPage from "./FileIntegrationPage";
 import { loadHermesProfiles } from "./hermes-profile-api";
 
@@ -50,7 +50,7 @@ export default function HermesProfilesPage({ apiBase, active = true }: { apiBase
                   {profile.error && <span className="text-caption muted">{profile.error}</span>}
                 </div>
                 <div className="aside-profile-controls">
-                  <IntegrationStateBadge state={profile.unifiedState ?? unifiedStateOf({ state: profile.state, installed: profile.installed })} installed={profile.installed}
+                  <IntegrationStateBadge state={fileClientState(profile)} installed={profile.installed}
                     id={`hermes-profile-state-${profile.hermesProfile}`} />
                 </div>
               </li>

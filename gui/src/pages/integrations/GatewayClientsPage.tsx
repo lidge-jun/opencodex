@@ -1,4 +1,6 @@
 import { useCallback, useId, useState } from "react";
+import { gatewayClientState, type GatewayClientId } from "../../../../src/integrations/client-contract";
+import type { UnifiedIntegrationState } from "../../../../src/integrations/unified-state";
 import { useDataSurface } from "../../data-surface";
 import { DataSurfaceSkeleton } from "../../components/data-surface";
 import { StatusPill, type StatusPillTone } from "../../components/shared/StatusPill";
@@ -9,8 +11,6 @@ import {
   runGatewayClientAction,
   type GatewayClientAction,
   type GatewayClientActionOutcome,
-  type GatewayClientId,
-  type GatewayUnifiedState,
   type GatewayClientStatus,
   type GatewayNoteCode,
   type GatewayOverrideCode,
@@ -23,7 +23,7 @@ import {
  */
 
 /** Badge per state, in the words of the buttons next to it rather than the file tabs' "Applied". */
-const BADGE: Record<GatewayUnifiedState, { key: TKey; tone: StatusPillTone }> = {
+const BADGE: Record<UnifiedIntegrationState, { key: TKey; tone: StatusPillTone }> = {
   on: { key: "gatewayClients.connected", tone: "ok" }, off: { key: "gatewayClients.notConnected", tone: "muted" },
   modified: { key: "integrations.state.modified", tone: "warn" }, conflict: { key: "integrations.state.conflict", tone: "warn" },
   recovering: { key: "integrations.state.recovering", tone: "warn" }, unavailable: { key: "integrations.state.unavailable", tone: "muted" },
@@ -103,8 +103,7 @@ function GatewayClientCard({
   const [result, setResult] = useState<OutcomeView | null>(null);
   const modelId = useId();
   const hintId = useId();
-  const unifiedState: GatewayUnifiedState = client.unifiedState
-    ?? (client.state === "connected" ? "on" : client.state === "drifted" ? "modified" : "off");
+  const unifiedState = gatewayClientState(client);
   const badge = BADGE[unifiedState];
   const notes = client.notes.flatMap(note => {
     const key = NOTE_KEYS[note.code];

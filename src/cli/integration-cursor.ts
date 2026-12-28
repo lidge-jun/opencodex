@@ -2,7 +2,9 @@
 import type { CursorIntegrationStatus } from "../server/management/cursor-integration-routes";
 import type { CursorLocalInstallerHint } from "../integrations/cursor-local-installer";
 import { runCatalogAction } from "./catalog-command-result";
-import { CliUsageError, printData, runtimeRequest, takeFlag, type RuntimeApiDeps } from "./runtime-api";
+import { CliUsageError, printData, takeFlag, type RuntimeApiDeps } from "./runtime-api";
+import { cursorInstallerRequest, cursorRequest } from "../integrations/client-contract";
+import { sendClientRequest, type ClientOutput } from "./integration-input";
 import { isUnifiedIntegrationState } from "../integrations/unified-state";
 
 const USAGE = "Usage: ocx integration native cursor [status|local-installer] [--json]";
@@ -74,14 +76,13 @@ function installerDto(raw: unknown): CursorLocalInstallerHint {
 }
 
 /** Arguments start immediately after `integration native cursor`. */
-export async function handleCursorIntegrationCommand(argv: string[], deps: RuntimeApiDeps = {}): Promise<number> {
+export async function handleCursorIntegrationCommand(argv: string[], deps: RuntimeApiDeps = {}, output: ClientOutput = {}): Promise<number> {
   return runCatalogAction(async () => {
     const args = [...argv], wantsJson = takeFlag(args, "--json"), action = args.shift() ?? "status";
     if (args.length || (action !== "status" && action !== "local-installer")) {
       throw new CliUsageError("Cursor supports only status and local-installer reads.", USAGE);
     }
-    const raw = await runtimeRequest(`/api/native-integrations/cursor${action === "local-installer" ? "/local-installer" : ""}`,
-      { method: "GET", redirect: "error" }, deps);
+    const raw = await sendClientRequest(action === "local-installer" ? cursorInstallerRequest() : cursorRequest(), deps, { redirect: "error" });
     if (action === "local-installer") {
       const result = installerDto(raw);
       printData(result, wantsJson, result.available
@@ -89,7 +90,7 @@ export async function handleCursorIntegrationCommand(argv: string[], deps: Runti
         : [`No installer advertised. Reason: ${result.reason ?? "none (Private Inference is already installed)"}.`, "Nothing was downloaded or installed."]);
     } else {
       const result = statusDto(raw);
-      printData(result, wantsJson, [
+      printData(output.serverPayload ? raw : result, wantsJson, [
         `Cursor Private Inference: ${result.privateInference.installed ? "installed" : "not found"}`,
         `Regular Cursor: ${result.regularCursor.installed ? "installed" : "not found"}`,
         `Gateway: ${result.gateway.baseUrl}`,

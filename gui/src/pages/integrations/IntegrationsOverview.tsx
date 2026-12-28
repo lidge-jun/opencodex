@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { canDisconnectClient, fileClientState } from "../../../../src/integrations/client-contract";
 import { useDataSurface } from "../../data-surface";
 import { DataSurfaceSkeleton } from "../../components/data-surface";
 import { navigateHash } from "../../hash-routing";
@@ -35,8 +36,6 @@ import {
   loadIntegrationStates,
   previewIntegrationMutation,
   toggleIntegration,
-  canDisableKiloWithCandidateIssue,
-  unifiedStateOf,
   bindingFor,
   deleteJournalEntry,
   IntegrationApiError,
@@ -127,16 +126,16 @@ function labeledPlansFor(actions: readonly BulkDisableAction[]): LabeledIntegrat
 }
 
 function isApplied(status: IntegrationStatus): boolean {
-  const state = unifiedStateOf(status);
+  const state = fileClientState(status);
   if (state === "recovering") return false;
   const safetyState = status.safetyState ?? status.state;
   return state === "on" || state === "modified"
     || safetyState === "current" || safetyState === "stale"
-    || canDisableKiloWithCandidateIssue(status);
+    || canDisconnectClient(status);
 }
 
 function isRecovering(status: IntegrationStatus): boolean {
-  return unifiedStateOf(status) === "recovering";
+  return fileClientState(status) === "recovering";
 }
 
 /**
@@ -208,7 +207,7 @@ function OverviewCard({
   const activateReapply = onReapply
     ? () => { reapplyActivated.current = true; onReapply(() => titleRef.current); }
     : undefined;
-  const removableKiloIssue = row.status !== null && canDisableKiloWithCandidateIssue(row.status);
+  const canDisconnect = row.status !== null && canDisconnectClient(row.status);
   // One of three readings a glance needs: connected, not yet, needs attention.
   const tone = !row.installed && row.state !== "unknown" ? "idle"
     : row.state === "on" ? "on"
@@ -260,7 +259,7 @@ function OverviewCard({
               disabled={row.state === "unknown"
                 || !row.installed
                 || row.state === "recovering"
-                || ((row.state === "conflict" || row.state === "unavailable") && !removableKiloIssue)
+                || ((row.state === "conflict" || row.state === "unavailable") && !canDisconnect)
                 || toggleBlocked
                 || pending}
               label={`${t(row.labelKey)} — ${toggleOn
@@ -869,7 +868,7 @@ export default function IntegrationsOverview({
       result={cardResults[row.id] ?? null}
       onOpen={onOpen}
       onToggle={row.toggle ? () => requestToggle(row, !(row.toggleOn ?? row.applied)) : null}
-      onOverwrite={row.status !== null && row.status.clientId !== "aside" && unifiedStateOf(row.status) === "conflict" && row.status.reason !== "candidate-conflict" && row.installed
+      onOverwrite={row.status !== null && row.status.clientId !== "aside" && fileClientState(row.status) === "conflict" && row.status.reason !== "candidate-conflict" && row.installed
         ? () => void requestFilePlan(row, "overwrite")
         : null}
       onChooseProfile={row.status?.clientId === "aside" && row.status.state === "conflict" && row.status.reason !== "candidate-conflict" && row.installed

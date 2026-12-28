@@ -1,5 +1,6 @@
 import type { AsideProfile } from "../clients/aside-profiles";
 import { asideHomeDir } from "../clients/config-export";
+import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import type { OwnedIntegrationRefreshOutcome } from "./owned-refresh";
 import type { JournalEntry } from "./journal";
@@ -72,6 +73,8 @@ export interface AsideProfileState extends IntegrationStatus {
 }
 
 export interface AsideProfileList extends IntegrationStatus {
+  /** Set when Aside is there but cannot be read. Without it, "unsafe" and no profiles also mean that Aside is absent. */
+  unavailableEvidence?: boolean;
   profiles: AsideProfileState[];
   allEnabled: boolean;
   enabledCount: number;
@@ -122,34 +125,56 @@ async function profileState(ctx: AsideProfileContext, profile: AsideProfile): Pr
   }
 }
 
+/**
+ * Whether Aside is not here, or was never signed in to. Links are not followed, because discovery refuses them, and
+ * a path that cannot be inspected is not absent.
+ */
+function asideIsAbsent(asideHome: string): boolean {
+  try {
+    if (lstatSync(asideHome).isDirectory()) lstatSync(join(asideHome, "accounts.json"));
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT";
+  }
+}
+
+/**
+ * Interrupted changes that no listed profile accounts for. The legacy profile used the root store, and its row can
+ * disappear while its durable operation remains, so that store is read even when no profile points back to it.
+ */
+function orphanedChanges(input: AsideProfilesInput, registered: ReadonlySet<number>, root?: IntegrationStateStore): { pending: boolean; unreadable: boolean } {
+  let pending = false;
+  try {
+    const rootStore = root ?? asideRootStore(input);
+    const holdsOne = (store: IntegrationStateStore) => store.listPendingOperations().some(row => row.clientId === "aside");
+    pending = holdsOne(rootStore);
+    for (const child of listAsideProfileStores(rootStore)) {
+      if (!registered.has(child.profileId) && holdsOne(child.store)) pending = true;
+    }
+    return { pending, unreadable: false };
+  } catch {
+    return { pending, unreadable: true };
+  }
+}
+
 export async function listAsideProfileStates(input: AsideProfilesInput): Promise<AsideProfileList> {
   let ctx: AsideProfileContext;
   try { ctx = createAsideProfileContext(input); }
   catch (error) {
+    const asideHome = asideHomeDir(input.env, input.home);
+    // A change that was interrupted outlives the account list, and even Aside itself.
+    const orphaned = orphanedChanges(input, new Set());
     return {
       clientId: "aside", profiles: [], total: 0, enabledCount: 0, appliedCount: 0, allEnabled: false,
-      state: "unsafe", unifiedState: "unavailable", safetyState: "unsafe", installed: false, configPath: join(asideHomeDir(input.env, input.home), "u"),
+      state: "unsafe", unifiedState: orphaned.pending ? "recovering" : "unavailable", safetyState: "unsafe", installed: false, configPath: join(asideHome, "u"),
       snapshotCount: -1, retentionDegraded: true, reason: "unresolvable-path",
+      ...(orphaned.unreadable || !asideIsAbsent(asideHome) ? { unavailableEvidence: true } : {}),
       error: asideProfileFailure(0, error).message,
     };
   }
   const profiles: AsideProfileState[] = [];
   for (const profile of ctx.profiles) profiles.push(await profileState(ctx, profile));
-  let orphanPending = false;
-  let orphanUnreadable = false;
-  try {
-    // The legacy profile used the root store. Its profile row can disappear
-    // while its durable operation remains, so inspect that store even when no
-    // registered profile can point back to it.
-    orphanPending = ctx.rootStore.listPendingOperations().some(row => row.clientId === "aside");
-    const registered = new Set(profiles.map(profile => profile.profileId));
-    for (const child of listAsideProfileStores(ctx.rootStore)) {
-      if (registered.has(child.profileId)) continue;
-      if (child.store.listPendingOperations().some(row => row.clientId === "aside")) orphanPending = true;
-    }
-  } catch {
-    orphanUnreadable = true;
-  }
+  const orphaned = orphanedChanges(input, new Set(profiles.map(profile => profile.profileId)), ctx.rootStore);
   const enabledCount = profiles.filter(profile => profile.enabled).length;
   const snapshotCount = profiles.some(profile => profile.snapshotCount < 0) ? -1
     : profiles.reduce((sum, profile) => sum + profile.snapshotCount, 0);
@@ -160,9 +185,9 @@ export async function listAsideProfileStates(input: AsideProfilesInput): Promise
     appliedCount: profiles.filter(profile => profile.safetyState === "current" || profile.safetyState === "stale").length,
     state: listedAggregateState(profiles),
     safetyState: listedAggregateState(profiles),
-    unifiedState: orphanPending || profiles.some(profile => profile.unifiedState === "recovering")
+    unifiedState: orphaned.pending || profiles.some(profile => profile.unifiedState === "recovering")
       ? "recovering"
-      : orphanUnreadable || relevantProfiles.some(profile => profile.unifiedState === "unavailable")
+      : orphaned.unreadable || relevantProfiles.some(profile => profile.unifiedState === "unavailable")
         ? "unavailable"
         : unifiedIntegrationState({
             safetyState: listedAggregateState(profiles),
@@ -172,6 +197,7 @@ export async function listAsideProfileStates(input: AsideProfilesInput): Promise
     installed: profiles.some(profile => profile.installed),
     configPath: profiles.find(profile => profile.current)?.configPath ?? profiles[0]?.configPath ?? "",
     snapshotCount, retentionDegraded: profiles.some(profile => profile.retentionDegraded),
+    ...(orphaned.unreadable ? { unavailableEvidence: true } : {}),
   };
 }
 
