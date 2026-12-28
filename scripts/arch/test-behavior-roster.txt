@@ -12549,7 +12549,9 @@
 # AGY tool continuation ownership
 4	a fresh sign-in during %s stops the turn before it writes to the new login
 3	a held login marked %s cannot receive the next prompt
+1	a kept child and its session cannot cross a named credential replacement with no marker update
 1	a login replaced while reaping a transient failure refuses caller and adapter retries
+5	a named retry checks the actual credential generation with a stale marker at %s
 1	a selection made during tool preparation governs the continuation
 1	an unchanged selection permits a held login to waive only the cooldown
 # AI Studio foreign function call signature (#7298)

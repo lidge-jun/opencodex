@@ -1,5 +1,5 @@
 import { lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { withConfigMutationLockSync } from "../../config/mutation-lock";
@@ -19,9 +19,12 @@ export function requireProfileVersion(version: string): void {
   }
 }
 
+const AGY_DATA_DIR = "antigravity-cli";
+export const profileCredentialFile = (dir: string) => join(dir, AGY_DATA_DIR, "antigravity-oauth-token");
+
 export function profileLaunch(dir: string) {
   return {
-    args: ["--gemini-dir", dir, "--app-data-dir", "antigravity-cli"],
+    args: ["--gemini-dir", dir, "--app-data-dir", AGY_DATA_DIR],
     env: { GEMINI_HOME: dir, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "true" },
   };
 }
@@ -32,11 +35,16 @@ function privateDirectory(dir: string): boolean {
 }
 
 // agy owns and refreshes the credential. Check only filesystem metadata.
+function credentialStat(dir: string) {
+  if (!privateDirectory(dir) || !lstatSync(join(dir, AGY_DATA_DIR), { throwIfNoEntry: false })?.isDirectory()) return;
+  const file = lstatSync(profileCredentialFile(dir), { bigint: true, throwIfNoEntry: false });
+  const uid = process.getuid?.();
+  if (!file?.isFile() || file.size <= 0n || uid === undefined || file.uid !== BigInt(uid) || (file.mode & 0o077n) !== 0n) return;
+  return file;
+}
+
 export function signedInProfile(dir: string): boolean {
-  const data = join(dir, "antigravity-cli");
-  if (!privateDirectory(dir) || !lstatSync(data, { throwIfNoEntry: false })?.isDirectory()) return false;
-  const file = lstatSync(join(data, "antigravity-oauth-token"), { throwIfNoEntry: false });
-  return !!file?.isFile() && file.size > 0 && file.uid === process.getuid?.() && (file.mode & 0o077) === 0;
+  return credentialStat(dir) !== undefined;
 }
 
 export function profileNames(root: string): string[] {
@@ -45,7 +53,7 @@ export function profileNames(root: string): string[] {
 
 /** A private profile the CLI has used. It keeps its label when the CLI signs out and drops the credential. */
 export function registeredProfile(dir: string): boolean {
-  return privateDirectory(dir) && !!lstatSync(join(dir, "antigravity-cli"), { throwIfNoEntry: false })?.isDirectory();
+  return privateDirectory(dir) && !!lstatSync(join(dir, AGY_DATA_DIR), { throwIfNoEntry: false })?.isDirectory();
 }
 
 /** Every named account, signed in or not. */
@@ -95,19 +103,32 @@ export function loginRevision(name: string, root = profileRoot()): string | unde
 /**
  * Identity of one account's login; undefined when signed out. Deleting a label and registering it again, or signing
  * in to it again, gives a new one, so readings, cooldowns and signed-out marks of the old login no longer apply.
+ * Prompt identity additionally binds the file generation the named CLI process starts with.
  */
-export function agyAccountAuthority(name: string, config = getConfigDir(), root = profileRoot()): string | undefined {
+export function agyAccountAuthority(
+  name: string, config = getConfigDir(), root = profileRoot(), purpose: "account" | "prompt" = "account",
+): string | undefined {
   try {
     const scope = ["agy-acp", config, name];
     if (name !== "default") {
       const dir = join(root, name);
-      if (!privateDirectory(root) || !signedInProfile(dir)) return undefined;
+      if (!privateDirectory(root)) return undefined;
+      const file = credentialStat(dir);
+      if (!file) return undefined;
       const stat = lstatSync(dir, { bigint: true });
       scope.push(String(stat.dev), String(stat.ino), String(stat.birthtimeNs));
+      if (purpose === "prompt") {
+        // Named sign-in installs a distinct file by rename before it publishes the
+        // marker. Bind sends to that file even if publication never finishes.
+        // A CLI refresh may also change the generation, without changing pool history.
+        if (file.ino === 0n || (file.mode & 0o400n) === 0n) return undefined;
+        scope.push([file.dev, file.ino, file.birthtimeNs, file.ctimeNs, file.mtimeNs, file.size].join(":"));
+      }
     }
     const revision = loginRevision(name, root);
     if (revision) scope.push(revision);
-    return JSON.stringify(scope);
+    const identity = JSON.stringify(scope);
+    return purpose === "prompt" ? createHash("sha256").update(identity).digest("hex") : identity;
   }
   catch { return undefined; }
 }

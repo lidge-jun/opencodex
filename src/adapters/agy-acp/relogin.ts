@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { ConfigMutationLockError, withConfigMutationLockSync } from "../../config/mutation-lock";
 import { selfHolderIdentity } from "../../lib/process-holder.mjs";
 import {
-  loginMarkerFile, registeredProfile, registeredProfileNames, signedInProfile, validProfileName,
+  loginMarkerFile, profileCredentialFile, registeredProfile, registeredProfileNames, signedInProfile, validProfileName,
 } from "./profiles";
 import { dropTicket, readTicket, replaceFile, signInDir, ticketActive, writeTicket } from "./relogin-ticket";
 
@@ -104,9 +104,10 @@ function commitRelogin(name: string, config: string, root: string, id: string, s
     if (signedIn === undefined) return replaceFile(loginMarkerFile(name, root), id, "");
     if (readTicket(name, root)?.id !== id) throw new Error("This sign-in was cancelled or replaced.");
     if (!registeredProfile(join(root, name))) throw new Error("Unknown Antigravity account.");
-    const token = join("antigravity-cli", "antigravity-oauth-token");
-    // The marker is on disk before the credential moves, so a failed write cannot leave a new login under the old identity.
-    replaceFile(loginMarkerFile(name, root), id, "", () => renameSync(join(signedIn, token), join(root, name, token)));
+    // Stage the marker first, then replace the live credential before publishing the marker.
+    // Prompt identity covers the live file itself in case the last rename never happens.
+    replaceFile(loginMarkerFile(name, root), id, "", () =>
+      renameSync(profileCredentialFile(signedIn), profileCredentialFile(join(root, name))));
   }, config);
 }
 

@@ -133,6 +133,12 @@ A prompt RPC reporting a transient transport drop or a 503 overload before outpu
 up to three sends including the first. Each prompt reserves and consumes the same request budget.
 An early child exit alone gives no such permission.
 
+For a named account, `src/adapters/agy-acp/profiles.ts` binds the prompt to the generation of the private
+credential file selected by the CLI launch arguments. The fingerprint includes the account identity, login marker,
+device, inode, timestamps and size. OpenCodex checks metadata only. Retry admission, child launch and prompt
+dispatch reject a changed or unverifiable generation without a retry. Retained sessions use that same fingerprint.
+The CLI can refresh the file itself, so quota and cooldown keys keep their separate account identity.
+
 The capture bridge cancels the open prompt before handing off tools. `src/adapters/agy-acp/tool-wait.ts`
 checks the full batch of results before claim and collapses identical duplicates by call ID. A partial or conflicting
 batch leaves the session available. For a matching continuation the pool may waive only the original login's
@@ -158,9 +164,9 @@ An existing account signs in again under its own label, so its place in the pool
 `src/adapters/agy-acp/relogin.ts` owns the steps, `ocx account agy login <name|default>` runs them and the dashboard opens that
 command in Terminal. The command exits 4 for an account that does not exist and 5 while another sign-in for it is open:
 
-- A named account signs in to a new private directory with `agy acp --login`. Only a complete sign-in moves its credential
-  file over the old one, so a sign-in that is closed, cancelled or fails changes nothing. OpenCodex never reads the file. The
-  default account signs in to the CLI's own storage.
+- A named account signs in to a new private directory with `agy acp --login`. After the CLI succeeds, OpenCodex
+  stages a marker, renames the new credential over the live file and then publishes the marker. The default
+  account signs in to the CLI's own storage.
 - One private ticket per label, `.relogin-<name>` in the profile directory, admits a single sign-in. The dashboard reserves it
   for one minute before the Terminal opens, and the command then records its own process in it. A ticket whose process is gone
   no longer counts. One whose process cannot be inspected counts for an hour. Deleting the ticket cancels the sign-in, and

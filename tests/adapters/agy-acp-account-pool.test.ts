@@ -1,6 +1,6 @@
 /** Account choice and same-turn failover on the Antigravity ACP adapter. No real agy runs. */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import parity from "../fixtures/acp-parity/agy-usage-cases.json";
@@ -8,7 +8,7 @@ import { clearKeptSessionsForTests } from "../../src/adapters/agy-acp/adapter";
 import { clearAgyVersionCacheForTests } from "../../src/adapters/agy-acp/binary";
 import { agyPoolStatus, chooseAgyAccount, clearAgyPoolStateForTests, noteAgyQuotaRefusal, noteAgySignedOut, poolProvider, type AgyPoolContext } from "../../src/adapters/agy-acp/pool";
 import type { AgyAcpChild } from "../../src/adapters/agy-acp/process";
-import { loginMarkerFile, selectProfile } from "../../src/adapters/agy-acp/profiles";
+import { loginMarkerFile, loginRevision, selectProfile } from "../../src/adapters/agy-acp/profiles";
 import { runWithFeatureSnapshot } from "../../src/features/kill-switches";
 import { closeFeatureSafetyHome, disableInFile, openFeatureSafetyHome } from "../helpers/feature-safety-home";
 import { clearAgyUsageCacheForTests, readAgyAccountQuota, type AgyUsageDeps } from "../../src/adapters/agy-acp/usage";
@@ -455,4 +455,79 @@ describe.skipIf(process.platform === "win32")("AGY tool continuation ownership",
       expect(terminalOf(result.events)).toMatchObject([{ type: "error", retryable: false }]);
     },
   );
+
+  test.each(["admission", "launch", "dispatch", "unreadable", "unchanged"] as const)(
+    "a named retry checks the actual credential generation with a stale marker at %s", async phase => {
+      selectProfile("one", config, profiles);
+      const home = join(profiles, "one");
+      const live = join(home, "antigravity-cli", "antigravity-oauth-token");
+      const staged = join(dir, "staged");
+      const canary = crypto.randomUUID();
+      writeFileSync(live, crypto.randomUUID());
+      writeFileSync(staged, canary, { mode: 0o600 });
+      // Even file length and mtime agree. Only the credential moves, as in commitRelogin.
+      for (const file of [live, staged]) utimesSync(file, 1700000000, 1700000000);
+      writeFileSync(loginMarkerFile("one", profiles), "original");
+      const marker = loginRevision("one", profiles);
+      expect(marker).toBeDefined();
+      let prompts = 0, prepared = 0, fences = 0, reaps = 0;
+      const sends: number[] = [];
+      const budget = createRequestExecutionBudget();
+      const result = await run(script((frame, api) => {
+        if (frame.method !== "session/prompt" || ++prompts !== 1) return;
+        api.error(frame.id, -32603, "HTTP/2 GOAWAY received");
+        return true;
+      }), {
+        provider: { quotaPolling: false },
+        deps: {
+          ...deps(),
+          reap: async () => {
+            if (++reaps !== 1) return;
+            if (phase === "admission") renameSync(staged, live);
+            if (phase === "unreadable") chmodSync(live, 0o000);
+          },
+          fitImages: async input => {
+            if (++prepared === 2 && phase === "launch") renameSync(staged, live);
+            return input;
+          },
+        },
+        sendAccounting: {
+          sendBudget: budget, onPhysicalSend: send => sends.push(send.ordinal),
+          beforePhysicalSend: () => { if (++fences === 2 && phase === "dispatch") renameSync(staged, live); },
+        },
+      });
+      expect(loginRevision("one", profiles)).toBe(marker);
+      expect(labelOf(result.args)).toBe("one");
+      expect(result.env.GEMINI_HOME).toBe(home);
+      expect(result.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe("true");
+      expect(JSON.stringify(result.events).includes(canary)).toBe(false);
+      const success = phase === "unchanged";
+      expect(prompts).toBe(success ? 2 : 1);
+      expect(result.spawned).toBe(success || phase === "dispatch" ? 2 : 1);
+      expect(prepared).toBe(phase === "admission" || phase === "unreadable" ? 1 : 2);
+      expect(sends).toEqual(success ? [1, 2] : [1]);
+      expect(budget.used).toBe(prompts);
+      expect(terminalOf(result.events)).toMatchObject(success ? [{ type: "done" }]
+        : [{ type: "error", code: "agy_acp_unavailable", retryable: false }]);
+    },
+  );
+
+  test("a kept child and its session cannot cross a named credential replacement with no marker update", async () => {
+    selectProfile("one", config, profiles);
+    const options = { deps: deps(), provider: { quotaPolling: false } };
+    const first = await run(script(undefined, { resume: true }), options);
+    expect(terminalOf(first.events)).toEqual([{ type: "done" }]);
+    const staged = join(dir, "staged");
+    writeFileSync(staged, "changed", { mode: 0o600 });
+    renameSync(staged, join(profiles, "one", "antigravity-cli", "antigravity-oauth-token"));
+    const follow = parsed();
+    follow.context.messages.push(
+      { role: "assistant", timestamp: 0, content: [{ type: "text", text: "hello" }] },
+      { role: "user", content: "continue", timestamp: 1 },
+    );
+    const next = await run(script(undefined, { resume: true }), { ...options, parsed: follow });
+    expect(terminalOf(next.events)).toEqual([{ type: "done" }]);
+    expect(first.sent.filter(frame => frame.method === "session/prompt")).toHaveLength(1);
+    expect(next.sent.map(frame => frame.method)).toEqual(["initialize", "session/new", "session/prompt"]);
+  });
 });

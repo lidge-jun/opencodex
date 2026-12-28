@@ -136,7 +136,7 @@ export function chooseAgyAccount(context: AgyPoolContext, request: AgyAccountReq
     // discarded expired windows. Serving this result must not move the pool cursor.
     const account = accounts.find(candidate => candidate.id === held.account);
     if (account && !account.blocked && (account.remainingFraction ?? 1) > 0
-      && held.login === agyAccountAuthority(held.account, config, root)) {
+      && held.login === agyPoolLogin(context, held.account)) {
       return { ok: true, id: held.account };
     }
   }
@@ -156,7 +156,7 @@ export function chooseAgyAccount(context: AgyPoolContext, request: AgyAccountReq
 /** The login a turn on this account starts with. What the turn learns says nothing about one that replaced it meanwhile. */
 export function agyPoolLogin(context: AgyPoolContext, account: string): string | undefined {
   const { config, root } = resolve(context);
-  return agyAccountAuthority(account, config, root);
+  return agyAccountAuthority(account, config, root, "prompt");
 }
 
 /** Record a quota refusal, so the next choices skip this account for this model group until it resets. */
