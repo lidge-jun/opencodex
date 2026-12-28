@@ -209,6 +209,17 @@ describe("Orca usage projection", () => {
     expect(projectUsage(response, 2, pool)).toBe(response);
   });
 
+  test("pooled usage matches the dashboard's 99.5% exhaustion cutoff", () => {
+    const pool = capacity();
+    pool.weekly!.usedPercent = 99.5;
+    pool.fiveHour!.usedPercent = 99.49;
+    const shown = JSON.parse(projectUsage(response, 2, pool)).result;
+    for (const window of [shown.rateLimits, shown.rateLimitsByLimitId.codex]) {
+      expect(window.primary.usedPercent).toBe(100);
+      expect(window.secondary.usedPercent).toBe(99);
+    }
+  });
+
   test("streamed reads match only the requested result and preserve malformed or unrelated lines", async () => {
     const pool = capacity();
     const reader = usageReader(async () => pool);

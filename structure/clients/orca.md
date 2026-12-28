@@ -40,6 +40,6 @@ The short-lived `orca` client alone receives the display projection in
 type and value. Concurrent reads share an in-flight quota lookup in the
 launching proxy's home and require the same loopback port. `orca_desktop` chat, unrelated
 clients, RPC errors, unrecognized limits and oversize lines stay byte-transparent.
-The projection uses only fresh, capacity-weighted routable windows. It rounds
-down to the integer shown in the dashboard, preserves credit and plan metadata
-and omits a shared reset timestamp.
+The projection uses only fresh, capacity-weighted routable windows. Like the
+dashboard header, it rounds down below 99.5% and shows 100% at or above that
+cutoff. It preserves credit and plan metadata and omits a shared reset timestamp.
