@@ -4,7 +4,7 @@
  * It finishes or undoes what is already on disk, and never starts a change or edits a preference of its own.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { mutateAsideProfiles } from "../../src/integrations/aside-profiles";
@@ -130,6 +130,19 @@ describe("an interrupted change of one file", () => {
     expect(await recover("pi")).toMatchObject({ status: 200, body: { resume: { operation: "disable" } } });
   });
 
+  test("is still offered again when the leftover backup marker cannot be removed", async () => {
+    const path = installPi();
+    expect((await applyIntegrationCoordinated(input("pi"))).ok).toBe(true);
+    const { entry } = interruptLatestChange(store, "pi", readFileSync(path, "utf8"));
+    writeFileSync(path, PI_BEFORE);
+    // A directory of that name stands for any file the system will not delete now.
+    const marker = join(store.root, "snapshots", "pi", `${entry.opId}.pending`);
+    rmSync(marker);
+    mkdirSync(join(marker, "held"), { recursive: true });
+    expect(await recover("pi")).toMatchObject({ status: 200, body: { ok: true, resume: { operation: "apply" } } });
+    expect({ pending: pendingIn(store.root), state: readIntegrationState(input("pi")).unifiedState }).toEqual({ pending: [], state: "off" });
+  });
+
   test("with nothing left to settle says so and offers nothing", async () => {
     installPi();
     const settled = await recover("pi");
@@ -239,6 +252,51 @@ describe("an interrupted Cline pair", () => {
     expect({ settings: readFileSync(settings, "utf8"), marker: existsSync(marker), record: store.readRecordsStrict().cline })
       .toEqual({ settings: BEFORE, marker: false, record });
     expect(record?.configPath).toBe(owned);
+  });
+
+  test("of an undo that gives ownership back to another directory is settled like any other", async () => {
+    const env = { CLINE_DIR: join(root, "other-cline") };
+    const current = installCline({});
+    const applied = await applyIntegrationCoordinated(input("cline"));
+    if (!applied.ok) throw new Error(applied.message);
+    const connected = readFileSync(current, "utf8");
+    installCline(env);
+    expect((await applyIntegrationCoordinated(input("cline", env))).ok).toBe(true);
+    const other = store.readRecordsStrict().cline!;
+    // Undone while the other directory owns the integration, so this undo keeps that owner to give it back.
+    const undone = await restoreIntegrationCoordinated({ ...input("cline"), opId: applied.opId! });
+    if (!undone.ok) throw new Error(undone.message);
+    expect(store.findOperation(undone.opId!)?.priorRecord?.configPath).toBe(other.configPath);
+    const before = store.readRecordsStrict().cline ?? null;
+
+    const io = store.io();
+    let killed = false;
+    const interrupted = await restoreIntegrationCoordinated({ ...input("cline"), opId: undone.opId!, io: {
+      ...io,
+      appendJournal: () => { killed = true; throw new Error("killed"); },
+      writeText: (path, text, expected) => { if (killed) throw new Error("killed"); io.writeText(path, text, expected); },
+    } });
+    expect(interrupted).toMatchObject({ ok: false, residual: true });
+    expect(store.readRecordsStrict().cline?.configPath).toBe(other.configPath);
+    expect(readFileSync(current, "utf8")).toBe(connected);
+
+    expect(readIntegrationState(input("cline"))).toMatchObject({ unifiedState: "recovering", pendingOperation: { kind: "restore", restores: undone.opId } });
+    expect(await recover("cline")).toMatchObject({ status: 200, body: { ok: true, resume: { operation: "restore", opId: undone.opId } } });
+    expect({ current: readFileSync(current, "utf8"), record: store.readRecordsStrict().cline ?? null, marker: existsSync(clinePendingPath(store, current)) })
+      .toEqual({ current: BEFORE, record: before, marker: false });
+    expect(await restoreIntegrationCoordinated({ ...input("cline"), opId: undone.opId! })).toMatchObject({ ok: true });
+    expect(store.readRecordsStrict().cline?.configPath).toBe(other.configPath);
+  });
+
+  test.skipIf(process.platform === "win32")("is offered again when Cline names the same directory through a link, and only then", async () => {
+    const real = join(root, "real-cline");
+    const link = join(root, "linked-cline");
+    const { settings } = await interruptCline({ CLINE_DIR: real });
+    symlinkSync(real, link);
+    usePaths({ CLINE_DIR: link });
+    expect(await recover("cline")).toMatchObject({ status: 200, body: { ok: true, resume: { operation: "apply" } } });
+    expect(readFileSync(settings, "utf8")).toBe(BEFORE);
+    expect((await applyIntegrationCoordinated(input("cline", { CLINE_DIR: link }))).ok).toBe(true);
   });
 
   test("that somebody edited since is refused, named, and left as it is", async () => {

@@ -493,13 +493,9 @@ function grokRow(
   if (!native) {
     return { ...base, toggle: null, state: "unknown", installed: false, applied: false, ...detail };
   }
-  return {
-    ...base,
-    state: unifiedNativeState(native),
-    installed: native.installed,
-    applied: unifiedNativeState(native) === "on",
-    ...detail,
-  };
+  const state = unifiedNativeState(native);
+  // "Modified" is a block that stayed after Grok was turned off. It counts as applied, so the switch removes it.
+  return { ...base, state, installed: native.installed, applied: isAppliedState(state), ...detail };
 }
 
 
@@ -520,17 +516,16 @@ function cursorRow(payload: CursorIntegrationStatus | null, now = Date.now()): O
     detailVars: null,
   };
   if (!payload) return { ...base, state: "unknown", installed: false, applied: false, detailKey: null };
-  const installed = payload.privateInference.installed || payload.regularCursor.installed;
-  const state = payload.unifiedState ?? (payload.privateInference.installed
-    ? (payload.lastSeen !== null && now - payload.lastSeen.at < CURSOR_SEEN_WINDOW_MS ? "on" : "off")
-    : "unavailable");
-  if (!installed && state === "unavailable") {
-    return { ...base, state, installed: false, applied: false, detailKey: "integrations.detail.cursorAbsent" };
+  // Only Private Inference can use this gateway. A request from the regular app beside it proves no connection.
+  if (!payload.privateInference.installed) {
+    return { ...base, state: "unavailable", installed: false, applied: false, detailKey: "integrations.detail.cursorAbsent" };
   }
+  const state = payload.unifiedState
+    ?? (payload.lastSeen !== null && now - payload.lastSeen.at < CURSOR_SEEN_WINDOW_MS ? "on" : "off");
   return {
     ...base,
     state,
-    installed,
+    installed: true,
     applied: state === "on" || state === "modified",
     detailKey: state === "on" ? "integrations.detail.cursorSeen" : "integrations.detail.cursorNeverSeen",
   };

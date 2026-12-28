@@ -146,11 +146,12 @@ export function createClineIO(
         let record: OwnershipRecord | null;
         try { record = store.readRecordsStrict().cline ?? null; }
         catch { throw new ClineTransactionError(markerPath); }
-        const elsewhere = ownedElsewhere(record);
-        if (!elsewhere && !sameRecord(record, pending.priorRecord) && !sameRecord(record, pending.record)) throw new ClineTransactionError(markerPath);
+        // An undo can give ownership back to another directory, so this change's own record is recognized first.
+        const written = sameRecord(record, pending.record);
+        if (!written && !ownedElsewhere(record) && !sameRecord(record, pending.priorRecord)) throw new ClineTransactionError(markerPath);
         try {
           writePair(before);
-          if (!elsewhere) {
+          if (written || sameRecord(record, pending.priorRecord)) {
             if (pending.priorRecord) base.putRecord(pending.priorRecord);
             else base.dropRecord("cline");
           }

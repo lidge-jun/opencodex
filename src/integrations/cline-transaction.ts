@@ -26,9 +26,10 @@ export function parseClineTransaction(text: string, configPath: string): Integra
     || value.entry.clientId !== "cline" || value.entry.configPath !== configPath
     || !(typeof value.before === "string" || value.before === null)
     || !(typeof value.nextText === "string" || value.nextText === null)
-    // An undo can replace the ownership of a file in another directory, so only the new record has to name this one.
+    // An undo can replace the ownership of a file in another directory, or give it back. Any other change ends up owning
+    // the file it wrote.
     || !clineRecord(value.record) || !clineRecord(value.priorRecord) || !clineRecord(value.entry.priorRecord)
-    || (value.record !== null && value.record.configPath !== configPath)
+    || (value.record !== null && value.record.configPath !== configPath && value.entry.kind !== "restore")
     || JSON.stringify(value.entry.priorRecord) !== JSON.stringify(value.priorRecord)
     || (value.record !== null && (value.record.opId !== value.entry.opId || value.record.appliedAt !== value.entry.at))) {
     throw new Error("invalid Cline transaction metadata");

@@ -99,11 +99,14 @@ its pending file and is reported. An uninstall has no such limit.
 
 ## Cline
 
-Cline replaces two files, so its change can stop between them. `src/integrations/cline-io.ts` keeps its own marker and rolls
-the pair back. It has no pending file. `ocx start` and `ocx uninstall` run that recovery too, and only while they hold
+Cline replaces two files, so its change can stop between them. `src/integrations/cline-io.ts` keeps its own marker and has no
+pending file. A change whose row is in history is committed: when the pair and the ownership still are its result, the pair stays
+and only the marker is removed. Without the row the pair is rolled back, as long as each file still holds one of the two texts.
+Anything else is refused. `ocx start` and `ocx uninstall` run that recovery too, and only while they hold
 the lock of the settings file. So does every coordinated change. They look at every marker in the store, because `CLINE_DIR`
-and its relatives can have changed since. A marker names its settings file, and the pair is locked and rolled back there, while
-the change itself goes to the file Cline uses now. When the one ownership record names another settings file by then, it stays
+and its relatives can have changed since. A marker names its settings file, and the pair is locked and settled there, while
+a new change goes to the file Cline uses now. Rolling back also takes back the ownership record the interrupted change had
+written, which for an undo can name another directory. A record some other change wrote for another settings file by then stays
 as it is. A damaged marker that names no file, and a marker whose directory is missing, stay and are reported. Both stop every
 change to Cline until the directory is back or a person deletes the marker: the change would report success while the status
 still waits for the earlier one. Without a marker, a Cline path that cannot be used matters to nobody.
@@ -116,7 +119,8 @@ settles under the same locks as a change, starts no other change and needs no mo
 until then it would describe half-changed files, and Cline's is refused.
 
 - When the interrupted operation was undone, the answer names it in `resume` and the dashboard opens its ordinary confirmation.
-  There is none for a file the client no longer uses.
+  There is none for a file the client no longer uses. An apply is also named when the client reaches the same file through
+  another path. The other operations depend on records of the path as it was written.
 - An undo has an ID of its own that never reached history. Its entry therefore keeps the operation it undoes in `restores`, and
   `resume` names that one. An undo without the field, or whose backup expired, is settled and not offered again.
 - An Aside profile never gets a `resume` and its saved preference is not touched. The preference can say the opposite of the

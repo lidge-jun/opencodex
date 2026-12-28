@@ -848,6 +848,7 @@
 11	MiMo empty-input recovery leaves $label unchanged
 1	MiMo empty-input recovery requires the exact wire tool name
 2	MiMo parameter wrapper recovers JavaScript containing an operator: %s
+1	Microsoft 365 roster extensions follow validated model IDs and stay private through logout
 1	Mistral pacing does not make an opaque executor trusted for passive limits
 1	Models mounts RoutingProfiles as a tab, and App no longer owns a Routing row
 1	Mythos: a model ID that merely contains mythos is treated as Mythos (fails closed)
@@ -885,16 +886,25 @@
 1	OAuth automatic commit fails fast under a separate-process config lock, then retries
 1	OAuth betas survive, hidden summaries still allow updates, and old models stay summarized
 1	OAuth cheap rows carry probe mode and enriched rows clear stale failure flags
+1	OAuth corrupt bytes survive ordinary reads, refresh, settings, import and deletion without backup
 1	OAuth disk adoption keeps the running hub topology until restart
+1	OAuth duplicate IDs retain their own extensions until the ID is removed
+1	OAuth explicit deletion can remove an opaque account by ID without losing unrelated siblings
 1	OAuth final projection rejects a replaced configured provider object
 1	OAuth final projection rejects quota from a replaced stored identity
+1	OAuth legacy extras follow the account through migration and rekey without seeding a second slot
+1	OAuth login cannot reset an unsupported root or proceed without backup ownership capacity
+1	OAuth nested metadata keeps extensions private across refresh and logout
+1	OAuth opaque-only input stays unavailable to catalog reads and survives unrelated writes
 1	OAuth policy ABA while waiting for the auth writer never commits the old pause
 1	OAuth preflight releases Messages headers at the first text, before a late signature
 2	OAuth provider override pins manual dispatch after adapter init for %i
+1	OAuth publication refuses corruption that arrived while the mutation was awaiting work
 1	OAuth reconciliation adopts a guarded Claude edit that predates its disk snapshot
 1	OAuth reconciliation adopts a modelCosts edit and refreshes the overlay registry
 1	OAuth reconciliation keeps a pending live Claude subtree authoritative
 1	OAuth reconciliation preserves a cleared account threshold and adopts a disk sibling
+1	OAuth refresh, selection, settings and logout keep private extensions and opaque siblings
 2	OAuth replay preserves unsafe activity through heartbeat eviction (stream=%s)
 1	OAuth scoped rows follow the passive active credential and never repair malformed storage
 1	OAuth threshold, transient neutrality, stored reason, skip and manual resume
@@ -2941,6 +2951,7 @@
 1	a compiled resolver fails closed when its catalog objects change
 1	a complete caller pair built from public inputs cannot address a synthesized identity
 1	a complete create upload that waits for the shared budget is not refused as a slow upload
+1	a complete passthrough build refused before the send tap cannot borrow another dispatch
 1	a complete process table survives interrupted owner enrichment with ownership left unknown
 1	a completed CLI update invalidates the settings runtime even at the same path
 2	a completed commentary terminal honors a refusal reason on either carrier (%j)
@@ -3696,6 +3707,9 @@
 1	a new shared selection aborts obsolete model work and refuses its late publication
 1	a new steer cannot rescue an expired submission when timers are delayed
 2	a newer 429 %s fences the catalog candidate
+1	a newer OAuth format is unavailable even to explicit login and buffer observation
+1	a newer client's opaque active selection survives unrelated writes until an explicit switch
+1	a newer pool format blocks refresh, deletion and login recovery even when truncated
 1	a newer refusal replaces the earned backoff and is read on the next sweep
 1	a newer roster omitting the requested model does not suppress valid model-denial recovery
 1	a newer runtime restores Persistent on a retained native Astra row after an earlier clamp
@@ -3849,6 +3863,7 @@
 1	a plugin directory writable by group or others is refused
 1	a plugin path that cannot be read is reported, not treated as empty
 1	a policy preserves required MCP ownership across translator-budget fallback
+1	a policy revision survives reload when the previous selection was unreadable
 1	a policy skips an empty translated required catalog and retains its native tools
 1	a policy skips incompatible Chat and preserves the mandatory selector for Responses
 1	a polled env A to B to A transition revokes cached and in-flight observations only for that account
@@ -3858,6 +3873,7 @@
 2	a pool account's model refusal does not replace the hard-lock refusal for %s main login
 1	a pool account's quota refusal is still returned while main is locked
 1	a pool edit takes effect beside an unknown field in the same block, which stays in the file
+1	a pool login cannot inherit extensions from a retired ID or a different upstream account
 1	a pool whose every account refuses on spent quota answers the usage limit and its reset (#6991 parity)
 1	a positive fractional inference never publishes zero capacity after rounding
 1	a positive generation cannot carry a null direction
@@ -3967,6 +3983,7 @@
 1	a read-only negotiated session rejects writes before touching its approved root
 1	a readable journal bound to another live home is still refused as foreign
 1	a readable parent that is not Desktop is positive none and clears a latch
+1	a readable pool sibling cannot acknowledge a pending verdict for an opaque account
 1	a reader decoding each R02 terminal fragment independently corrupts UTF-8
 1	a reading younger than 60 s refuses without a WHAM read
 1	a ready Child's /readyz names its current tunnel connection, and a pending or unknown one omits it
@@ -4362,6 +4379,7 @@
 1	a setup that resumes after its deadline cannot leave registrations behind
 1	a shadow-intercepted policy route retries a compatible candidate on the real endpoint
 1	a shadowed alias never advertises a different provider's route
+1	a shared acceptance retries only the opaque alias after partial publication
 1	a shared unpublished inode is never scrubbed
 1	a shell-exported Anthropic key survives the dotenv strip
 1	a short connectTimeoutMs does NOT cut a slow search (total deadline is search.timeoutMs)
@@ -4576,6 +4594,7 @@
 1	a translated route refuses message threads with Claude Code's unsupported code before inference
 1	a translator budget overflow still errors the tapped stream for callers that map it
 1	a transport failure remains attempted instead of recording a definitive failure
+1	a transport refusal after the pre-send tap cannot yield a completed request
 1	a trial disarms on native credential replacement and a fresh runtime can bind the replacement
 1	a trickling create upload through the real server is refused at the deadline and releases its turn and body slots
 1	a truncated listing is a failed read: untrust fails and trust stays unknown
@@ -4706,6 +4725,7 @@
 1	account label validation stays linear on adversarial domain labels
 3	account list refuses malformed %s rows in one JSON result
 1	account list rejects incomplete provider discovery before claiming an empty roster
+1	account metadata extensions remain bound to the original pause and credential revision
 1	account refresh strips terminal controls from custom window labels
 1	account refresh strips terminal controls from unknown budget labels
 1	account refresh validates pending accounts only for ordinary dashboard sessions
@@ -5991,12 +6011,16 @@
 1	client compatibility and multi-candidate probes handle persistent evidence boundaries
 2	client connect/disconnect remain paired through repeated saves (OAuth adoption=%s)
 1	client disconnect after send (abandon): nothing committed, pending cleared
+1	client disconnect after server completion cannot be counted as a complete delivery
 2	client disconnect waits for parent ACL admission before its first phase (timeout=%p)
+1	client head preserves separate HTTP header lines and masks each credential
 1	client link sidecar clear is owner checked
 1	client link sidecar rejects unknown fields, invalid ports, fingerprints, and JSON
 1	client link sidecar round-trips with private POSIX permissions
 1	client listener without enrollment refuses
+1	client observation preserves split UTF-8 reads, offsets, cancellation and errors
 1	client reads refuse an oversized profile and a non-regular settings file
+1	client reads retain their timing and boundaries independently of the pre-send stream
 1	client runtime publication includes its creation identity
 1	client tool execution stays protected, and all-busy saturation keeps the 503 refusal
 1	client-filtered hub usage requires a matching safe scope echo
@@ -6190,6 +6214,7 @@
 1	confirmed main roster projects only its bounded message onto a bare native row
 1	confirmed redemption exhausts five local settlement attempts without another spend
 1	confirmed redemption settles after a real child releases the config mutation lock
+1	confirmed sends require observed upstream connection evidence
 1	confirmed service disappearance skips service control while retaining foreground and package-only contracts
 2	confirming another key for an alias a Home-initiated link owns (%s) is refused and writes nothing
 1	confirming the same key again is allowed, and a case variant leaves exactly one matching line
@@ -6293,6 +6318,7 @@
 1	corrupt or unknown state refuses update without replacing existing bytes
 1	corrupt origin classification makes export purge report incomplete instead of clean success
 1	corrupt origin provenance cannot retain mandatory local export bytes and reports incomplete classification
+1	corrupt pool store refuses refresh, validation, removal and ordinary saves without backup
 1	corrupt settings.json is reported, never overwritten
 1	corrupt sidecar fails closed without spawning
 1	count preflight accounts for the active turn removed by the same settings change
@@ -6436,8 +6462,10 @@
 2	delayed response repair sheds duplicate raw input (active child %s)
 3	delegated sync refuses %s lease in plain and JSON mode
 2	deleted reset target remains retryable across publication failure and restart (restart before delete: %p)
+1	deleting a different opaque account keeps the selected row and advances its revision
 1	deleting a recovered destination retries an unreadable sole source
 1	deleting a saved split child releases its source claim exactly once
+1	deleting accounts preserves the relative order of readable and opaque survivors
 1	deleting an unsaved split child never edits its saved parent
 1	deleting first-login defaults while the browser runs does not recreate the config
 1	deleting one recovered destination leaves all unrelated saved turns above the live cap
@@ -6582,6 +6610,7 @@
 1	dispose leaves the channel in place when an ancestor could be replaced or the platform is Windows
 1	distinct Team/Business workspace members sharing chatgptAccountId remain eligible during rotation
 1	distributed image 401 cools the failed key without replaying the paid POST
+1	divergent client bytes cannot release unsafe pre-send chunks
 1	doctor classifies and explicitly backs up a stable zero-byte coordinator
 1	doctor confirms a remote forward is stopped when no legacy record remains
 1	doctor considers unreadable private registries but ignores lookalike filenames
@@ -6884,6 +6913,7 @@
 1	explicit off full cap waits and returns account_capacity without moving
 1	explicit output metadata takes precedence and survives Fast expansion
 1	explicit pause reset retry survives loss of process-local pending state
+1	explicit pool login preserves corrupt bytes and needs a successful backup
 1	explicit proactive off keeps the healthy active account despite model evidence
 1	explicit profile model naming keeps its legacy scoped path
 1	explicit provisioning selection survives ticks/defaults, and Home inherit revision clears only that client
@@ -7083,6 +7113,7 @@
 1	fixed proxy diagnostics retain cyber and context contract precedence
 1	fixed sequential reads project safe DTO fields and preserve window/completeness metadata
 1	fixed snapshot GET refuses a real redirect without contacting its destination
+1	fixed translation order and privacy-safe PH-05 fingerprints
 1	fixture capture reads skip a line another process is still appending
 1	fixture cleanup restores env and attempts later roots when a removal throws
 1	fixture cleanup restores environment and retains trees when drain fails
@@ -7225,6 +7256,7 @@
 1	google-antigravity requires a resolved baseUrl once override is enabled
 1	gpt-6.3-astra carries the 128K output ceiling into native and API admission
 1	gpt-6.3-astra retains its native windows, modalities, ladder and distinct public API limits
+1	grant-only rotation retains each holder's private bearer metadata without copying claim extensions
 1	grok config.toml writer scanner ignores comments but catches code writes
 1	group-only supervision keeps the fence even after a successful install
 1	guard replacement retires a colliding echo flag and preserves callback-before-output
@@ -8604,6 +8636,7 @@
 1	only dispatched attempts participate in credit completeness
 1	only drive-absolute images are evidence: relative, UNC, device and rooted forms prove nothing
 1	only edits routed to the xAI bridge use its request limit
+1	only explicit OAuth login can salvage corrupt bytes and uninstall removes the private copy
 1	only explicit service absence receives unloaded registration credit
 1	only family buckets become decision windows; per-model and Argon rows stay display-only
 1	only inline keys are persisted; every value the resolver reads elsewhere stays in memory
@@ -8860,6 +8893,7 @@
 2	pause while queued for pacing never sends the cached bearer (enabled=%s)
 2	paused Antigravity account API publishes only current model quota (replaced=%s)
 1	paused and drained accounts are ineligible
+1	pausing a readable fallback publishes the next choice and fences stale selections
 1	pausing an already-sent successful turn does not cancel its result
 1	pausing an enabled duplicate preserves an enabled same-reference selection
 1	pausing an inactive pool account retires the cached pooled report
@@ -8908,6 +8942,7 @@
 1	persists strict compensation markers atomically with private permissions
 2	phase + ": config retry refuses newer in-place peer bytes and keeps the journal"
 1	physical Fable refusal switches bearer, while another Sonnet session keeps A eligible
+1	physical HTTP recording follows compression, ignores nested passes and excludes aborted sends
 1	physical WS A->B upgrades and response.create frames use each selected identity
 1	physical WS exchange sends delta on the same explicit proxy and new request id
 1	physical combo provider without configured combos preserves routed decoding
@@ -8960,6 +8995,7 @@
 4	plan upgrade retires an exhausted short window without credit consent (hard lock=%j, tertiary null=%j)
 1	plan-only mode does not read any token
 1	plans that report no Fable row get no Fable bar
+1	planted credentials never appear in output, even inside edits, encoded bytes and split SSE
 1	platform + '/' + format + '/' + client + '/' + cache
 2	platform discovery, inspection and purge with route %p
 1	plugin setup exceptions expose only a bounded category
@@ -8991,11 +9027,15 @@
 1	pool binds multiple turns and separates sessions while preserving the native session
 1	pool default, explicit opt-out, preview and actual count ingress agree without credentials or network
 1	pool exhaustion never falls back to an observed paused main caller
+1	pool failure evidence retries with disk extensions and is acknowledged only on success
 1	pool history records fresh windows only and preserves identity across token refresh
+1	pool legacy token extensions survive CAS and cannot leak into another account
 2	pool login fills a missing Team balance (%s)
 1	pool login keeps WHAM observation and succeeds when workspace balance lookup fails
+1	pool login refuses an opaque target and unsupported parsed roots without recovery
 2	pool reads honor Retry-After %s even when forced
 5	pool reauth remains bound to its own flow when %s
+1	pool refresh, active switch, validation and logout keep extensions scoped to each alias
 2	pool rows require an enabled provider and registered account (disabled=%s)
 1	pool-off proactive and reactive recovery ignore stored per-account thresholds
 1	pool-on fill-first 429 successors use candidate thresholds without escaping route
@@ -9042,6 +9082,8 @@
 4	pre-output 429 reaches Grok as HTTP 429 (stream=$stream heartbeat=$heartbeat)
 1	pre-output refusal failover transfers lease before retry
 2	pre-pacing %s returns an unused reservation without acquiring a slot
+1	pre-send observation is off by default, exclusive and unavailable to an ordinary Bun entrypoint
+1	pre-send responses require a matching status line from the client
 1	preabort and SIGTERM retain signal exits without late output
 1	preabort does no discovery, fetch or output and removes signal listeners
 1	prechecks distinguish client role and ephemeral public ports
@@ -9366,6 +9408,7 @@
 1	real HTTP translation carries audio and refuses media the Chat wire cannot hold
 1	real Node launcher regenerates proof, forwards argv/stdin, mirrors exit and bypasses Bun lookup
 1	real Pi RPC starts with only the explicit Remote Workspace extension
+1	real Responses turns record each edit group and the exact HTTP bytes on both sides
 1	real Vertex hosted search refunds replay cancelled after reservation while queued for pacing
 4	real WebSocket ingress refuses owned continuation for %s despite body identity claims
 1	real bytes after empty chunks pause and then reset the window
@@ -9442,6 +9485,7 @@
 2	recorded field evidence survives marker removal: %s
 1	recorded macOS ls output accepts harmless runner ancestor ACLs
 1	recorded macOS ls output rejects effective non-owner write grants
+1	recorded upstream targets include safe queries and preserve connection reuse
 1	recordedPidIsForeign compares a creation identity only when one is passed
 1	records above 1 MiB are rejected before any read
 1	records an oversized forward response status before returning the size error
@@ -9649,6 +9693,7 @@
 1	remove: the alias is the pin and stays; removing the last extra route restores the one-route record
 1	removed fallback route account returns 429 using cooling ordinary-pool accounts
 1	removed file-less Aside profiles retire their ownership before selecting userIds
+3	removing %s from a mixed OAuth bundle fences prior selection proposals
 1	removing a port override does not report an active intercept as stopped
 1	removing a port override keeps live routing until the operator disables interception
 1	removing a retained signing key refuses normalization without rewriting the history
@@ -9660,6 +9705,7 @@
 1	removing only the oldest thinking preserves the remaining valid run
 1	removing the Auto overlay cannot restore a withdrawn default
 1	removing the last custom model deletes the key rather than leaving []
+1	removing the readable fallback keeps the opaque choice and promotes a usable survivor
 1	rename exact id and name only, projects secret-free receipt
 1	renamed CommandCode gathered effort tables reach DSH and ZCode exports
 1	renaming routed or custom models marks both profile and toggle Desktop gateways stale and guards preview labels (#9327)
@@ -11571,6 +11617,7 @@
 1	with the record still listed, a plain purge runs the Child purge again rather than trusting a receipt
 1	withLedgerMutation rejects async callbacks and invalidates their context
 1	withheld Advisor adds no worker allowance to repeated Anthropic searches
+1	withholding a compressed body alone prevents a successful parity result
 1	withholds an opaque high-entropy path credential with no recognizable prefix
 1	withholds every path segment, not just the credential-looking one
 1	within-bound non-error rename retains suffix fields in original order
@@ -24266,6 +24313,7 @@
 1	the guard recognizes runtime edges and ignores type-only imports
 1	the passive key transport proof is an import-free runtime leaf
 1	the physical-send receipt is an import-free runtime leaf
+1	the pre-send slot reaches only the Bun test entrypoint guard
 # Responses final tool arguments
 2	%s completion echoes stay settled and reused identities belong to the next turn
 2	%s stays protected after EOF until the real handler accepts its result
@@ -26582,9 +26630,17 @@
 1	persistent is removed before Codex 0.177.0, and other new levels stay from 0.138.0
 1	the message names at most three models
 # a change that cannot be saved
+1	a mismatch that cannot acquire the mutation lock retains the pre-exchange alias generations
+1	a partially saved round keeps its lease until the opaque alias is accounted for
+2	a pending workspace mismatch survives opaque holder %s during partial publication
 1	a refused grant is not forgotten while the store is missing
+1	a rotated workspace mismatch waits for fence repair and keeps private alias fields
+2	a second exchange supersedes the first while the alias remains opaque (mismatch: %s)
+2	a successful exchange fences aliases that became opaque in flight (mismatch: %s)
+1	a superseded workspace mismatch cannot enter the next home's recovery queue
 1	a token for another workspace ends the old token, and the next write saves its grant
 1	another process does not take over a claim whose round is not saved
+1	grant cleanup cannot discard the refusal of an opaque holder beside a readable account
 1	it is not dropped, however many there are
 1	it waits for its own config home
 # a change while a large NanoGPT body is compressed (%s)
@@ -28271,6 +28327,7 @@
 1	a nonexistent agy override does not count as installed
 1	a profile edited after connect loses only the marked block
 1	a profile edited while connected keeps the edit through a reconnect and disconnect
+1	an agy on PATH counts as installed beside an override that is missing, relative or valid
 1	existing CRLF profile gets a CRLF block, is replaced in place, and restores byte for byte
 1	malformed agy original bytes are unavailable evidence
 1	valid agy pending evidence wins over a malformed sibling stash
@@ -28510,16 +28567,19 @@
 # an interrupted Cline pair
 1	does not lend its operation to another client
 1	is locked in one order, whichever of two directories a process uses now and however it names them
+1	is offered again when Cline names the same directory through a link, and only then
 1	is settled although its preview is refused, and can be planned right after
 1	is settled in every directory that holds one, not only the first
 1	is undone without touching the ownership of another directory
 1	of a directory that is missing stops the next change until it is back or its record is deleted
 1	of an earlier directory does not redirect the next change away from the current one
 1	of an earlier directory is settled there, and the current directory is left alone
+1	of an undo that gives ownership back to another directory is settled like any other
 1	that somebody edited since is refused, named, and left as it is
 2	whose record is stranded (%s) is named by an undo as well, also while the current directory is missing
 1	whose record of an earlier directory is damaged stops the next change and names the record
 # an interrupted change of one file
+1	is still offered again when the leftover backup marker cannot be removed
 1	names a client, and Aside only by its profile
 1	that was undone is offered again as the same operation
 1	whose directory is missing is refused with the record to look at
@@ -36632,6 +36692,8 @@
 2	native passthrough rejects unconfirmed updates (%j)
 1	ordinary client metadata includes its real template, not only Aside
 1	restore keeps a server drift refusal and never auto-confirms or retries
+1	the text status of a disabled profile with a leftover block says how to reconnect it
+2	the text status without profiles keeps the state and explains it (error=%p)
 # declared short-window producer evidence
 10	`${transport} ${shape} monthly requires governing evidence, preserving legacy bars`
 45	`header ${slot} invalid %s stays unknown or retains short99 until valid zero`
@@ -60075,6 +60137,15 @@
 1	the vectors cover every kernel
 # shared flight retention (#8115)
 1	successes under revoked generations or other PATs do not accumulate
+# shared format vectors
+1	formats.body_limits.json
+1	formats.envelopes.json
+1	formats.no_proxy.json
+1	formats.pid.json
+1	formats.runtime_port.json
+1	formats.usage.json
+1	formats.zstd.json
+1	the complete inventory loads together with unique ids
 # shared incremental tool-envelope filter
 1	drops a truncated result marker at normal end after preserved prose
 1	drops a truncated result marker followed by a split CRLF line

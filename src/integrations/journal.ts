@@ -491,7 +491,8 @@ export function endPendingOperation(
 ): void {
   const path = pendingOperationPath(entry, dir);
   rmSync(path, { force: true });
-  rmSync(pendingMarkerPath(entry, dir), { force: true });
+  // The change is settled from here on. Reporting a leftover empty marker as a failure would lose that answer.
+  try { rmSync(pendingMarkerPath(entry, dir), { force: true }); } catch { /* the next cleanup of the folder collects it */ }
   syncParentDirectory(path);
 }
 

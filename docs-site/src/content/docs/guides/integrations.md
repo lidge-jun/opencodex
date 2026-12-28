@@ -477,7 +477,9 @@ stays in the `integrations` folder of the opencodex config directory. The next `
 or `ocx uninstall` uses it to finish or undo the change. Edits you made to the file in the meantime are kept.
 
 Until then the dashboard shows the client as recovering. **Retry** finishes or undoes the change right away. If the operation
-never took effect, its usual confirmation opens so you can run it again. For an Aside profile, Retry keeps your sync choice as it is.
+never took effect, its usual confirmation opens so you can run it again. No confirmation opens when the client uses another
+config file by now, or when the backup an interrupted undo needs has expired. An Aside profile is only settled: Retry keeps your
+sync choice as it is and opens nothing.
 
 `ocx uninstall` stops before it deletes the opencodex config directory when such a change cannot be settled, because the
 record may be the only proof that a block in the client's file came from opencodex. The service and proxy can already be
@@ -984,7 +986,7 @@ OpenCodex. A primary path named `models.json` is refused because the files must 
 Each file replacement is atomic, but no filesystem operation replaces both simultaneously.
 One journal operation snapshots both original files; a write or bookkeeping failure compensates
 both. An interrupted operation retains a private recovery record. Status reports incomplete
-recovery as unsafe, and the next explicit mutation recovers only if neither file nor its
+recovery as recovering, and Retry or the next explicit mutation recovers only if neither file nor its
 ownership has an unrelated edit. If recovery refuses, preserve the files and the recovery path
 reported by the operation; resolve the conflict before retrying.
 

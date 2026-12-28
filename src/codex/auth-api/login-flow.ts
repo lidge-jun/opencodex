@@ -143,6 +143,7 @@ export function persistNewCodexAccount(
 
     try {
       const generation = saveCodexAccountCredential(addedAccount.id, staged.credential, {
+        explicitLogin: true,
         validationPending: staged.validatedAt === undefined,
       });
       if (staged.validatedAt !== undefined) markCodexAccountValidated(addedAccount.id, staged.validatedAt, generation);
@@ -445,6 +446,7 @@ export async function handleCodexAuthLoginStart(req: Request, config: OcxConfig,
               if (existingIdx >= 0) {
                 assertPersistedConfigNotNewer();
                 const generation = saveCodexAccountCredential(accountId, credential, {
+                  explicitLogin: true,
                   validationPending: warmup.validatedAt === undefined,
                 });
                 // A successful reauthentication replaces the credential generation. Do not let a

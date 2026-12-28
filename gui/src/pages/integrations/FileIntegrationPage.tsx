@@ -221,11 +221,25 @@ function FileIntegrationControls({
   } | null>(null);
   const previewAbortRef = useRef<AbortController | null>(null);
   const previewGenerationRef = useRef(0);
+  const recoveryAbortRef = useRef<AbortController | null>(null);
 
-  useEffect(() => () => {
-    previewGenerationRef.current += 1;
-    previewAbortRef.current?.abort();
-  }, []);
+  // A visited tab stays mounted. Leaving it, like unmounting, drops what is still loading, so nothing opens over another
+  // page or after the user came back. An already loaded confirmation is modal and cannot be left this way.
+  useEffect(() => {
+    if (!active) return undefined;
+    return () => {
+      previewGenerationRef.current += 1;
+      previewAbortRef.current?.abort();
+      previewAbortRef.current = null;
+      setPlannedMutation(current => current?.loading ? null : current);
+      // The server finishes a recovery it has begun. Only the wait ends here, or one without an answer would lock the page.
+      if (recoveryAbortRef.current) {
+        recoveryAbortRef.current.abort();
+        recoveryAbortRef.current = null;
+        setPending(false);
+      }
+    };
+  }, [active]);
 
   const fetchState = useCallback(
     (signal: AbortSignal) => loadIntegrationState(apiBase, client, signal, profileId, hermesProfile),
@@ -319,17 +333,23 @@ function FileIntegrationControls({
    */
   const recoverInterrupted = async () => {
     if (pending) return;
-    // Leaving the page moves the generation, and the answer must not open a dialog for it afterwards.
+    // Leaving the page or its tab moves the generation, and the answer must not open a dialog for it afterwards.
     const generation = previewGenerationRef.current;
+    const controller = new AbortController();
+    recoveryAbortRef.current = controller;
     setPending(true);
     setFailure(null);
     let resume: IntegrationRecoveryResult["resume"];
     try {
-      ({ resume } = await recoverIntegration(apiBase, client, { profileId, hermesProfile }));
+      ({ resume } = await recoverIntegration(apiBase, client, { profileId, hermesProfile, signal: controller.signal }));
     } catch (error) {
-      setFailure(describeRefusal(t, error));
+      if (!controller.signal.aborted) setFailure(describeRefusal(t, error));
     } finally {
-      setPending(false);
+      // After leaving, "pending" can already belong to a newer action.
+      if (!controller.signal.aborted) {
+        recoveryAbortRef.current = null;
+        setPending(false);
+      }
       refresh();
     }
     if (!resume || generation !== previewGenerationRef.current) return;

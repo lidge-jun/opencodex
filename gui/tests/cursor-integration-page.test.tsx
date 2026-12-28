@@ -374,10 +374,12 @@ test("overview: installed but never seen is off; a recent request is on and appl
   expect(seen.applied).toBe(true);
   expect(seen.detailKey).toBe("integrations.detail.cursorSeen");
 
+  // Only Private Inference can use the gateway. The regular app beside it, and a request from it, prove no connection.
   const missing = cursorRow(payload({
     privateInference: { installed: false, path: null, version: null },
-    regularCursor: { installed: false, path: null },
+    regularCursor: { installed: true, path: "/Applications/Cursor.app" },
+    lastSeen: { at: Date.now() - 60_000, userAgent: "Cursor/3.18.25" },
   }));
-  expect(missing.state).toBe("unavailable");
+  expect(missing).toMatchObject({ state: "unavailable", installed: false, applied: false });
   expect(missing.detailKey).toBe("integrations.detail.cursorAbsent");
 });

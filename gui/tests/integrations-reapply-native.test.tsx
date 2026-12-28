@@ -30,6 +30,7 @@ let codexDesiredEnabled = true;
 let desktopStale = false;
 let desktopApplied = false;
 let desktopNativeDesiredEnabled = true;
+let grokCleanupPending = false;
 let desktopApplyWarning: "first_party_mode_unsaved" | "gateway_state_unsaved" | undefined;
 /** Codex's enable PUT saves intent but its sync does not complete (`apply_incomplete`). */
 let codexApplyIncomplete = false;
@@ -85,6 +86,7 @@ beforeEach(() => {
   desktopStale = false;
   desktopApplied = false;
   desktopNativeDesiredEnabled = true;
+  grokCleanupPending = false;
   desktopApplyWarning = undefined;
   codexApplyIncomplete = false;
 
@@ -161,7 +163,10 @@ beforeEach(() => {
           configPath: "/tmp/desktop",
           desiredEnabled: desktopNativeDesiredEnabled,
           disableBlocked: null,
-        }],
+        }, ...(grokCleanupPending ? [{
+          clientId: "grok", state: "stale", unifiedState: "modified", installed: true,
+          configPath: "/tmp/grok/config.toml", desiredEnabled: false, disableBlocked: null,
+        }] : [])],
       });
     }
     if (url.includes("/api/claude-code")) return json({ enabled: false });
@@ -212,6 +217,24 @@ test("the Update needed pill re-applies a drifted Claude Desktop in one click an
   expect(pill()).toBeNull();
   // The pill the keyboard user pressed is gone; focus lands on the card title, not <body>.
   expect(testWindow.document.activeElement).toBe(card.querySelector(".integration-card-link") as never);
+});
+
+test("a Grok block that stayed after Grok was turned off can be removed again, and not switched on", async () => {
+  grokCleanupPending = true;
+  await mountOverview();
+  const card = container.querySelector(".integration-card[data-client='grok']")!;
+  expect(card.querySelector(".badge")?.getAttribute("data-integration-state")).toBe("modified");
+  expect(card.querySelector("button.integration-badge-action")).toBeNull();
+  expect(switchFor("grok")?.getAttribute("aria-checked")).toBe("true");
+
+  await act(async () => { switchFor("grok")!.click(); });
+  await act(async () => { await new Promise<void>(resolve => testWindow.setTimeout(resolve, 50)); });
+  expect(requests.some(request => request.method === "PUT")).toBe(false);
+  const confirm = [...container.querySelectorAll<HTMLButtonElement>("dialog .modal-actions button")].at(-1)!;
+  await act(async () => { confirm.click(); });
+  await act(async () => { await new Promise<void>(resolve => testWindow.setTimeout(resolve, 50)); });
+  expect(requests.filter(request => request.method === "PUT").map(({ url, body }) => ({ path: new URL(url).pathname, body })))
+    .toEqual([{ path: "/api/native-integrations/grok", body: { enabled: false } }]);
 });
 
 test("the Claude Desktop Update needed badge cannot re-enable a client whose native intent is off", async () => {

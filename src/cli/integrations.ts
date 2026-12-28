@@ -275,7 +275,7 @@ function singleClientStatusLines(result: unknown): string[] {
   const raycast = raycastBlock(result);
   if (!raycast) {
     const aside = (normalized as { clientId?: unknown } | null)?.clientId === "aside";
-    return [...summaryLines(normalized), ...(aside ? asideProfileRecoveryLines([normalized]) : [])];
+    return [...summaryLines(normalized), ...(aside ? asideProfileRecoveryLines([result]) : [])];
   }
   const rest = Object.fromEntries(Object.entries(normalized as Record<string, unknown>).filter(([key]) => key !== "raycast"));
   const lines = [...summaryLines(rest), `plan: ${raycast.plan}`];
@@ -362,7 +362,7 @@ export async function handleClientIntegrationCommand(
             ...profiles.map(row => `${String(row.profileId)}  ${String(row.name ?? "Aside")}: ${row.enabled ? "on" : "off"} (${String(row.unifiedState ?? row.state)})${row.current ? " [current]" : ""}`),
             ...asideProfileRecoveryLines(profiles),
           ]
-          : aggregateLines.length > 0 ? aggregateLines : [String((result as { error?: string }).error ?? "No Aside profiles found.")]
+          : [...aggregateLines, String((result as { error?: string }).error ?? "No Aside profiles found.")]
         : rows
         /*
          * `supersededBy` is named here and not only in the single-client view

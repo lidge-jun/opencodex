@@ -159,6 +159,16 @@ nonnegative integer account ID returned by the profile list; it is not a browser
 | `POST /api/client-integrations/aside/profiles/{profileId}/restore` | Undo an operation using `{ "opId": "..." }`; optional `confirmDrift: true` permits replacing later edits | 404 missing operation/profile; 409 busy, mismatch, or required drift confirmation; 410 expired snapshot; 500 save/write failure |
 | `POST /api/client-integrations/aside/sync` | Refresh enabled profiles through the server's mutation owner; body `{}` | 400 nonempty body/profile selector; 409 busy; 207 per-profile refusals |
 
+## Settling an interrupted change
+
+These routes write. They take the same locks as every other change, and finish or undo one that was interrupted: they can
+update the ownership record and the history, remove the pending record and, for Cline, put both of its files back. They start
+no other change. The Aside route is listed under [Aside profile controls](#aside-profile-controls).
+
+| Route | Purpose | Notable responses |
+| --- | --- | --- |
+| `POST /api/client-integrations/recover` | Settle one client's interrupted change; body `{ "clientId": "..." }`. `resume` names an operation that never took effect and still needs a confirmation | 400 invalid client; 400 `invalid_aside_profile_path`; 409 busy or a change that cannot be settled |
+
 ## Previewing an integration change
 
 A preview reports what a change would do without doing it. These routes write nothing: no
@@ -167,7 +177,6 @@ snapshot, no ownership record, no journal row, no lock, and no maintenance or re
 | Route | Purpose | Notable responses |
 | --- | --- | --- |
 | `POST /api/client-integrations/preview` | Plan `apply`, `overwrite` or `disable` for one client; body `{ "clientId": "...", "operation": "..." }` | 400 invalid client or operation; 400 `invalid_aside_profile_path`; 409 `integration_preview_unavailable` |
-| `POST /api/client-integrations/recover` | Settle one client's interrupted change without starting another; body `{ "clientId": "..." }`. `resume` names an operation that never took effect and still needs a confirmation | 400 invalid client; 400 `invalid_aside_profile_path`; 409 busy or a change that cannot be settled |
 | `POST /api/client-integrations/restore/preview` | Plan an undo; body `{ "opId": "...", "confirmDrift": false }` | 404 unknown operation; 400 `invalid_aside_profile_path`; 409 `integration_preview_unavailable` |
 | `POST /api/client-integrations/aside/profiles/{profileId}/preview` | Plan one Aside profile's change, including `restore` with an `opId` | 400 invalid body or unscoped request; 404 unknown profile or operation, 409 `integration_preview_unavailable` |
 

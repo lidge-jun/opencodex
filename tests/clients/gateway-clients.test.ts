@@ -303,6 +303,21 @@ describe("agy connector", () => {
     expect(gatewayClientsStatus(ctx, target).find(row => row.id === "agy")).toMatchObject({ unifiedState: "unavailable" });
   });
 
+  test.skipIf(process.platform === "win32")("an agy on PATH counts as installed beside an override that is missing, relative or valid", () => {
+    const bin = join(root, "bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "agy"), "#!/bin/sh\n", { mode: 0o755 });
+    const state = () => gatewayClientsStatus(ctx, target).find(row => row.id === "agy")?.unifiedState;
+    ctx.env.PATH = bin;
+    for (const override of [undefined, join(root, "missing", "agy"), "agy"]) {
+      if (override === undefined) delete ctx.env.OPENCODEX_AGY_BIN; else ctx.env.OPENCODEX_AGY_BIN = override;
+      expect({ override, state: state() }).toEqual({ override, state: "off" });
+    }
+    ctx.env.PATH = join(root, "empty");
+    ctx.env.OPENCODEX_AGY_BIN = join(bin, "agy");
+    expect(state()).toBe("off");
+  });
+
   test("zsh profile created when none exists, then removed with its file on disconnect", () => {
     const agy = GATEWAY_CLIENTS.agy;
     expect(agy.connect(ctx, target).ok).toBe(true);

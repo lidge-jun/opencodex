@@ -10,7 +10,7 @@ import { ANTIGRAVITY_CONNECTOR } from "./antigravity";
 import { GATEWAY_PLACEHOLDER_KEY, clientRefusal, hasStash, removeEmptyStashDirectory } from "./io";
 import type { GatewayClientConnector, GatewayClientContext, GatewayClientId, GatewayClientResult, GatewayClientSafetyStatus, GatewayClientStatus, GatewayTarget } from "./types";
 import { unifiedIntegrationState } from "../unified-state";
-import { isAgyExecutable, resolveAgyBinary } from "../../adapters/agy-acp/binary";
+import { AGY_BIN_ENV, isAgyExecutable, resolveAgyBinary } from "../../adapters/agy-acp/binary";
 import { clientWriteRefusal } from "../../features/kill-switches";
 
 export type * from "./types";
@@ -49,13 +49,19 @@ export function gatewayClientsStatus(ctx: GatewayClientContext, target?: Gateway
   return GATEWAY_CLIENT_IDS.map(id => publicGatewayStatus(GATEWAY_CLIENTS[id].status(ctx, target), ctx));
 }
 
+/** The shell function calls the agy a terminal finds. The provider's binary override neither replaces nor hides that one. */
+function agyInstalled(ctx: GatewayClientContext): boolean {
+  const env: NodeJS.ProcessEnv = { ...ctx.env, HOME: ctx.home };
+  return [env, { ...env, [AGY_BIN_ENV]: undefined }].some(candidate => {
+    const binary = resolveAgyBinary(candidate, name => Bun.which(name, { PATH: ctx.env.PATH ?? "" }), ctx.platform);
+    return binary !== undefined && isAgyExecutable(binary);
+  });
+}
+
 function publicGatewayStatus(status: GatewayClientSafetyStatus, ctx: GatewayClientContext): GatewayClientStatus {
   const safetyState = status.state;
   const available = status.id === "agy"
-    ? (() => {
-      const binary = resolveAgyBinary({ ...ctx.env, HOME: ctx.home }, name => Bun.which(name), ctx.platform);
-      return binary !== undefined && isAgyExecutable(binary);
-    })()
+    ? agyInstalled(ctx)
     : Bun.which("antigravity") !== null
       || [join(ctx.home, "Applications", "Antigravity.app"), "/Applications/Antigravity.app"].some(existsSync);
   const unifiedState = unifiedIntegrationState({

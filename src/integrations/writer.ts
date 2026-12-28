@@ -1131,7 +1131,8 @@ function lockFiles(frozen: FrozenIntegrationInput, journaledPath?: string): Map<
   return pairs.length === 0 ? locks : new Map([...locks].sort(([left], [right]) => left < right ? -1 : 1));
 }
 
-function lockKey(file: string): string {
+/** The same key means the same file, also when two paths lead to its directory. */
+export function lockKey(file: string): string {
   try {
     const { dev, ino } = statSync(dirname(file), { bigint: true });
     return `${dev}:${ino}:${basename(file)}`;

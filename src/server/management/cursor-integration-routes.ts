@@ -113,7 +113,8 @@ export async function buildCursorIntegrationStatus(
     ? { source: "bundle" as const, version: table.version, families: table.families.length }
     : { source: "static" as const, version: null, families: null };
 
-  const installed = privateInference !== undefined || regular !== undefined;
+  // Only Private Inference can be pointed at this gateway.
+  const installed = privateInference !== undefined;
   const seenRecently = cursorLastSeen() !== null
     && Date.now() - cursorLastSeen()!.at < 24 * 60 * 60 * 1000;
   const safetyState = seenRecently ? "current" as const : "absent" as const;

@@ -12,7 +12,7 @@ import type { IntegrationPlanOperation } from "./mutation-plan";
 import type { IntegrationClientId } from "./registry";
 import { readIntegrationState } from "./state";
 import { createIntegrationStateStore, type IntegrationStateStore } from "./store";
-import { recoverIntegrationCoordinated, type CoordinatedIntegrationOptions, type IntegrationWriteInput, type WriteRefused } from "./writer";
+import { lockKey, recoverIntegrationCoordinated, type CoordinatedIntegrationOptions, type IntegrationWriteInput, type WriteRefused } from "./writer";
 
 /** An operation the person asked for that did not take effect. It still needs their confirmation. */
 export interface ResumableOperation {
@@ -33,7 +33,11 @@ export interface SettledIntegration {
 /** What an undone change was for, or nothing when that can no longer be asked for in the same way. */
 function resumable(entry: JournalEntry, input: IntegrationWriteInput, store: IntegrationStateStore): ResumableOperation | undefined {
   // The change may have been to a file this client no longer uses.
-  if (readIntegrationState({ ...input, store }).configPath !== entry.configPath) return undefined;
+  const { configPath } = readIntegrationState({ ...input, store });
+  if (lockKey(configPath) !== lockKey(entry.configPath)) return undefined;
+  if (entry.kind === "apply") return { operation: "apply" };
+  // The others need the ownership record or the history row, and those are bound to the path as it was written.
+  if (configPath !== entry.configPath) return undefined;
   if (entry.kind === "refresh") return { operation: "apply" };
   if (entry.kind !== "restore") return { operation: entry.kind };
   // An undo is offered under the operation it was undoing. Its own ID never reached history.

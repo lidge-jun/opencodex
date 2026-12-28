@@ -23,9 +23,11 @@ let container: HTMLElement;
 let root: Root | null = null;
 type Sent = { path: string; method: string; body: Record<string, unknown> | undefined };
 let sent: Sent[];
+let signals: (AbortSignal | null | undefined)[];
 let state: Record<string, unknown>;
-let recovery: () => Response;
+let recovery: () => Response | Promise<Response>;
 let list: () => Record<string, unknown>;
+let preview: (() => Promise<Response>) | null;
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -49,6 +51,8 @@ beforeEach(() => {
   Object.defineProperty(testWindow.navigator, "language", { configurable: true, value: "en-US" });
   apiBase = `http://ocx-recovery-${mounts += 1}.invalid`;
   sent = [];
+  signals = [];
+  preview = null;
   state = {
     clientId: "pi", state: "current", unifiedState: "recovering", installed: true, configPath: "/tmp/home/.pi/agent/models.json",
     snapshotCount: 1, retentionDegraded: false,
@@ -61,8 +65,12 @@ beforeEach(() => {
     const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : undefined;
     const path = url.pathname + url.search;
     sent.push({ path, method, body });
-    if (url.pathname.endsWith("/recover")) return recovery();
+    if (url.pathname.endsWith("/recover")) {
+      signals.push(init?.signal);
+      return recovery();
+    }
     if (url.pathname.endsWith("/restore/preview")) return json(plan("restore", String(state.clientId)));
+    if (preview && url.pathname.endsWith("/preview")) return preview();
     if (url.pathname.endsWith("/preview")) return json(plan(String(body?.operation), String(state.clientId)));
     if (method !== "GET") return json({ ok: true, clientId: state.clientId, changed: true, state: "current", message: "changed" });
     if (url.pathname.endsWith("/journal")) return json({ operations: [] });
@@ -241,3 +249,63 @@ test.each([["of a profile Aside no longer lists", "on", false], ["of a listed pr
     expect(retry() !== undefined).toBe(locked);
   },
 );
+
+test.each([
+  ["apply", { operation: "apply" }], ["restore", { operation: "restore", opId: "op-original" }],
+] as const)("an interrupted %s that settles after the tab was left opens nothing, also when the user is back by then", async (_kind, resume) => {
+  let answer: (response: Response) => void = () => {};
+  recovery = () => new Promise<Response>(resolve => { answer = resolve; });
+  await mountClient("pi");
+  await pressRetry();
+  const { default: FileIntegrationPage } = await import("../src/pages/integrations/FileIntegrationPage");
+  const { LanguageProvider } = await import("../src/i18n/provider");
+  const show = (active: boolean) => act(async () => {
+    root!.render(<LanguageProvider><FileIntegrationPage apiBase={apiBase} client="pi" active={active} /></LanguageProvider>);
+  });
+  await show(false);
+  await show(true);
+  await act(async () => { answer(json({ ok: true, clientId: "pi", changed: true, message: "settled", resume })); });
+  await settle();
+  expect(writes().map(request => request.path)).toEqual([`${PREFIX}/recover`]);
+  expect(container.querySelector("dialog")).toBeNull();
+  expect(retry()?.disabled).toBe(false);
+});
+
+test("a preview that is still loading when the tab is left does not open there afterwards", async () => {
+  recovery = () => json({ ok: true, clientId: "pi", changed: true, message: "settled", resume: { operation: "apply" } });
+  let answer: (response: Response) => void = () => {};
+  preview = () => new Promise<Response>(resolve => { answer = resolve; });
+  await mountClient("pi");
+  await pressRetry();
+  const { default: FileIntegrationPage } = await import("../src/pages/integrations/FileIntegrationPage");
+  const { LanguageProvider } = await import("../src/i18n/provider");
+  const show = (active: boolean) => act(async () => {
+    root!.render(<LanguageProvider><FileIntegrationPage apiBase={apiBase} client="pi" active={active} /></LanguageProvider>);
+  });
+  await show(false);
+  await act(async () => { answer(json(plan("apply", "pi"))); });
+  await show(true);
+  await settle();
+  expect(container.querySelector("dialog")).toBeNull();
+});
+
+test("a recovery that never answers does not keep the page locked after the tab was left", async () => {
+  recovery = () => new Promise<Response>(() => {});
+  await mountClient("pi");
+  await pressRetry();
+  expect(retry()?.disabled).toBe(true);
+  const { default: FileIntegrationPage } = await import("../src/pages/integrations/FileIntegrationPage");
+  const { LanguageProvider } = await import("../src/i18n/provider");
+  for (const active of [false, true]) {
+    await act(async () => {
+      root!.render(<LanguageProvider><FileIntegrationPage apiBase={apiBase} client="pi" active={active} /></LanguageProvider>);
+    });
+  }
+  await settle();
+  expect(signals.at(-1)?.aborted).toBe(true);
+  expect(retry()?.disabled).toBe(false);
+  recovery = () => json({ ok: true, clientId: "pi", changed: true, message: "settled" });
+  await pressRetry();
+  expect(writes()).toHaveLength(2);
+  expect(retry()?.disabled).toBe(false);
+});

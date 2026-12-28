@@ -625,14 +625,14 @@ export async function previewIntegrationRestore(
 export async function recoverIntegration(
   apiBase: string,
   client: FileIntegrationClientId,
-  { profileId, hermesProfile }: { profileId?: number; hermesProfile?: string } = {},
+  { profileId, hermesProfile, signal }: { profileId?: number; hermesProfile?: string; signal?: AbortSignal } = {},
 ): Promise<IntegrationRecoveryResult> {
   const path = profileId === undefined
     ? withQuery("/api/client-integrations/recover", hermesScope(hermesProfile, true))
     : `${profilePath(profileId)}/recover`;
   const result = await readResponse<IntegrationRecoveryResult>(await fetch(`${apiBase}${path}`, {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(profileId === undefined ? { clientId: client } : {}),
+    body: JSON.stringify(profileId === undefined ? { clientId: client } : {}), signal,
   }));
   if (profileId !== undefined && result.profileId !== profileId) throw new IntegrationApiError(502, { code: "invalid_aside_profile_response" });
   return result;

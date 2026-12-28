@@ -316,12 +316,12 @@ function elsewhere(row: OverviewRow): boolean {
  * when the switch is off (stale there means cleanup is pending, and applying would
  * undo the user's choice), and never for Aside, whose apply is per profile.
  */
-function canReapply(row: OverviewRow, desktopNativeOff: boolean): boolean {
+function canReapply(row: OverviewRow, nativeOff: boolean): boolean {
   return row.state === "modified"
     && row.installed
     && row.toggle !== null
     && Boolean(row.toggleOn ?? row.applied)
-    && !(row.toggle === "claude-desktop" && desktopNativeOff)
+    && !nativeOff
     && row.status?.clientId !== "aside";
 }
 
@@ -486,7 +486,7 @@ export default function IntegrationsOverview({
    */
   const clientsSettled = statesResource.state.data !== undefined;
   const native = nativeResource.state.data ?? null;
-  const desktopNativeOff = native?.some(status => status.clientId === "claude-desktop" && status.desiredEnabled === false) ?? false;
+  const nativeOff = (row: OverviewRow) => native?.some(status => status.clientId === row.toggle && status.desiredEnabled === false) ?? false;
   // `readOptional` returns null for a failed probe. Only an actual array is a
   // settled contract; an empty array is meaningful and removes both switches.
   const nativeSettled = native !== null;
@@ -875,7 +875,7 @@ export default function IntegrationsOverview({
       onChooseProfile={row.status?.clientId === "aside" && row.status.state === "conflict" && row.status.reason !== "candidate-conflict" && row.installed
         ? () => onOpen(row.hash)
         : null}
-      onReapply={canReapply(row, desktopNativeOff) ? fallbackFocus => reapplyCard(row, fallbackFocus) : null}
+      onReapply={canReapply(row, nativeOff(row)) ? fallbackFocus => reapplyCard(row, fallbackFocus) : null}
     />
   );
 
