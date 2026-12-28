@@ -61,6 +61,7 @@ let putResponse: (request: RecordedRequest) => Response;
 let codexRoutingResponse: () => Response;
 let codexDesiredEnabled = true;
 let deleteResponse: () => Response;
+let recoverResponse: () => Response;
 let previewResponse: (body: Record<string, unknown>, signal?: AbortSignal | null) => Response | Promise<Response>;
 /**
  * The overview also reads Codex routing, API keys, Claude Code, Claude Desktop
@@ -136,6 +137,7 @@ beforeEach(() => {
   codexRoutingResponse = () => json({ routingInjected: false, status: "native", recommendedCommand: null });
   codexDesiredEnabled = true;
   deleteResponse = () => json({ ok: true, clientId: "hermes", opId: "op-old", snapshotRemoved: true });
+  recoverResponse = () => json({ ok: true, clientId: "hermes", changed: true, message: "settled" });
   previewResponse = body => {
     const clientId = body.clientId ?? "hermes";
     return json(previewPlan((body.operation as "apply" | "overwrite" | "disable") ?? "apply", {
@@ -156,6 +158,7 @@ beforeEach(() => {
     };
     requests.push(request);
     if (url.endsWith("/api/advisor/settings")) return advisorResponse();
+    if (url.endsWith("/api/client-integrations/recover")) return recoverResponse();
     if (url.endsWith("/api/client-integrations/restore/preview")) return json(previewPlan("restore"));
     if (url.endsWith("/api/client-integrations/preview")) {
       const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {};
@@ -1016,6 +1019,18 @@ test("a failed first status read on a client page offers Retry, which reads agai
   expect(after).toBeGreaterThan(before);
 });
 
+test("recovery Retry replays an interrupted disable instead of applying", async () => {
+  stateResponse = () => json(status({ state: "absent", unifiedState: "recovering", pendingOperation: { kind: "disable" } }));
+  recoverResponse = () => json({ ok: true, clientId: "hermes", changed: true, message: "settled", resume: { operation: "disable" } });
+  await mountClient();
+  const retry = buttonByText("Retry");
+  expect(retry).toBeDefined();
+  await act(async () => { retry!.click(); });
+  await act(async () => { await new Promise<void>(resolve => testWindow.setTimeout(resolve, 30)); });
+  const preview = requests.find(request => request.method === "POST" && request.url.endsWith("/api/client-integrations/preview"));
+  expect(preview?.body).toMatchObject({ clientId: "hermes", operation: "disable" });
+});
+
 test("the aggregate Aside overview toggle stays unbound", async () => {
   let applied = true;
   stateResponse = () => json({ clients: [asideStatus({ state: applied ? "current" : "absent" })] });
@@ -1609,7 +1624,7 @@ test("Codex disable uses Codex consequences and refreshes observed routing", asy
   // was refreshed.
   expect(switchFor("codex")?.getAttribute("aria-checked")).toBe("false");
   expect(container.querySelector(".integration-card[data-client='codex'] .badge")
-    ?.getAttribute("data-integration-state")).toBe("absent");
+    ?.getAttribute("data-integration-state")).toBe("off");
 });
 
 test("a source that cannot be read is unknown, never 'not applied'", async () => {
@@ -1636,7 +1651,7 @@ test("a source that cannot be read is unknown, never 'not applied'", async () =>
   const hermes = container.querySelector(
     ".integration-card[data-client='hermes'] .badge",
   ) as unknown as HTMLElement | null;
-  expect(hermes?.getAttribute("data-integration-state")).toBe("current");
+  expect(hermes?.getAttribute("data-integration-state")).toBe("on");
 });
 
 test("a loopback-only refusal is localized, not the server's English message", async () => {

@@ -193,7 +193,7 @@ describe("turning Codex off", () => {
     const response = await dispatch(serverConfig, "/api/native-integrations");
     const body = await response!.json() as { clients: { clientId: string; state: string; desiredEnabled: boolean }[] };
     expect(body.clients.find(client => client.clientId === "codex")).toMatchObject({
-      state: "current",
+      state: "stale",
       desiredEnabled: true,
     });
   });

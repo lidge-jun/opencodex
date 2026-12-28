@@ -107,7 +107,10 @@ export function mutatePersistedConfig<T>(
         commitBase.diagnostics.config,
         projectConfigRebaseProvenance(confirmedConfig),
       );
-      if (persistConfigUnlocked(projected, { deleted: pendingConfigDeletionKeys(confirmedConfig) })) bumpGenerationForCooperatingConfigWrite();
+      if (persistConfigUnlocked(projected, {
+        deleted: pendingConfigDeletionKeys(confirmedConfig),
+        replaceEngine: confirmedConfig.engine !== commitBase.diagnostics.config.engine,
+      })) bumpGenerationForCooperatingConfigWrite();
       return { status: "committed", value: confirmed.value };
     }
     return { status: "unavailable", reason: "conflict" };

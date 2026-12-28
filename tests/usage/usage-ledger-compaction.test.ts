@@ -4,7 +4,7 @@ import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  compactUsageLedger, readCompactionFailure, restoreUsageLedger, writeCompactionFailure, type CompactionOptions, type CompactionStep,
+  compactUsageLedger, LedgerCompactionError, readCompactionFailure, restoreUsageLedger, writeCompactionFailure, type CompactionOptions, type CompactionStep,
 } from "../../src/usage/ledger-compaction";
 import { openUsageLedger, readUsageLedgerToEnd } from "../../src/usage/ledger-file";
 import { enforceUsageLedgerSizeLimit } from "../../src/usage/ledger-retention";
@@ -41,6 +41,20 @@ const later = (): number => Date.now() + HOUR + 1000;
 const compact = (extra: Partial<CompactionOptions> = {}) => compactUsageLedger({ ledgerPath: ledger, ...settings, ...extra });
 
 const restore = (extra: Partial<CompactionOptions> = {}) => restoreUsageLedger({ ledgerPath: ledger, settleMs: 0, ...extra });
+
+const WRITTEN_MEANWHILE = "another program wrote to the usage history; run the command again";
+/**
+ * Does what the refusal asks for, once. It comes when another program creates usage.jsonl during the restore.
+ * The file exists from then on, and only a compaction renames it, so a second refusal is a defect.
+ */
+async function restoreWhileAppending(extra: Partial<CompactionOptions> = {}) {
+  try {
+    return await restoreUsageLedger({ ledgerPath: ledger, ...extra });
+  } catch (error) {
+    if (!(error instanceof LedgerCompactionError) || error.message !== WRITTEN_MEANWHILE) throw error;
+    return await restoreUsageLedger({ ledgerPath: ledger, ...extra });
+  }
+}
 
 describe("compressing", () => {
   test("the plain file stays for the grace period and goes only after that", async () => {
@@ -400,7 +414,7 @@ test("a program that appends all the time loses nothing to compressing and resto
   for (let round = 0; round < 4; round += 1) {
     for (let pass = 0; pass < 6; pass += 1) await compact({ graceMs: 50 });
     // The real wait, since this program opens and closes the file as OpenCodex does.
-    await restoreUsageLedger({ ledgerPath: ledger });
+    await restoreWhileAppending();
   }
   child.stdin.write("stop");
   child.stdin.end();
@@ -411,6 +425,40 @@ test("a program that appends all the time loses nothing to compressing and resto
   expect(found.length).toBe(500 + last - 100_000);
   expect(new Set(found).size).toBe(found.length);
 }, 60_000);
+
+describe("running a refused restore again", () => {
+  test.each(["restore-marked", "restore-linked"] as const)("a usage.jsonl created at %s is refused without a loss, and the second run restores every row", async step => {
+    writeFileSync(ledger, rows(0, 500));
+    await compact();
+    expect(existsSync(ledger)).toBe(false);
+    let runs = 0;
+    const outcome = await restoreWhileAppending({ settleMs: 0, onStep: name => {
+      if (name === "restore-written" && ++runs === 2) expect(ids()).toEqual(range(501));
+      if (name === step && runs === 1) appendFileSync(ledger, row(500));
+    } });
+    expect(runs).toBe(2);
+    expect(outcome.kind).toBe("restored");
+    expect(readFileSync(ledger, "utf8")).toBe(rows(0, 501));
+    expect(existsSync(usageSegmentsDir(ledger))).toBe(false);
+  });
+
+  test.each([
+    ["a second refusal", new LedgerCompactionError(WRITTEN_MEANWHILE), 2],
+    ["another refusal", new LedgerCompactionError("a ledger file ended early"), 1],
+    ["the same words from elsewhere", new Error(WRITTEN_MEANWHILE), 1],
+  ] as const)("%s is reported", async (_, error, expected) => {
+    writeFileSync(ledger, rows(0, 500));
+    await compact();
+    let runs = 0;
+    await expect(restoreWhileAppending({ settleMs: 0, onStep: name => {
+      if (name !== "restore-written") return;
+      runs += 1;
+      throw error;
+    } })).rejects.toBe(error);
+    expect(runs).toBe(expected);
+    expect(ids()).toEqual(range(500));
+  });
+});
 
 describe("rows that arrive while a restore runs", () => {
   test.each(["restore-written", "restore-marked", "restore-linked", "restore-committed", "restore-piece-deleted"] as const)("into a renamed file at %s", async step => {

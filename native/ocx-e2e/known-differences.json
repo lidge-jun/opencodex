@@ -433,11 +433,12 @@
     },
     {
       "id": "dashboard-health",
-      "reason": "The health answers of ocx-host name its own version, engine and build, and lack the instance id, boot id, state schema, state of the home lease and lists of features and capabilities.",
+      "reason": "The health answers of ocx-host name its own version, engine and build, and lack the instance id, boot id, state schema, engine selection, state of the home lease and lists of features and capabilities.",
       "owner": "@lidge-jun",
       "expires": "2027-03-20",
       "differences": [
         "R10 state.diff|/dashboard/reads/GET ~1api~1system~1health (admin)/body/coreBrain|missing",
+        "R10 state.diff|/dashboard/reads/GET ~1api~1system~1health (admin)/body/engineSelection|missing",
         "R10 state.diff|/dashboard/reads/GET ~1api~1system~1health (admin)/body/homeLease|missing",
         "R10 state.diff|/dashboard/reads/GET ~1api~1system~1health (admin)/body/spendLedger|missing",
         "R10 state.diff|/dashboard/reads/GET ~1api~1system~1health (admin)/body/version|0|-13|value ts=b04a0113e7a4 rust=108e7d250be1",

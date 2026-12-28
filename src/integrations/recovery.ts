@@ -102,10 +102,15 @@ function removeTemporaryFiles({ operation }: PendingRecovery): void {
   }
 }
 
-/** Settle one interrupted change, or throw and leave its pending file for the next attempt. */
-export function settlePendingOperation(recovery: PendingRecovery): void {
+/**
+ * Settle one interrupted change, or throw and leave its pending file for the next attempt.
+ *
+ * True when the change was undone: it never reached the client file, and nothing has replaced it since.
+ */
+export function settlePendingOperation(recovery: PendingRecovery): boolean {
   const { operation: { entry, record, priorRecord }, io, store } = recovery;
   const { clientId, configPath, opId } = entry;
+  let undone = false;
   /*
    * The row is the commit point: with it, only the pending file was left to remove. After a later operation of this
    * client the file and its ownership are that operation's result, or what the user made of it. Both cases leave
@@ -127,6 +132,7 @@ export function settlePendingOperation(recovery: PendingRecovery): void {
         else io.dropRecord(clientId);
       }
       if (landed === false) {
+        undone = true;
         // An unused backup that cannot be removed now is collected with the next change.
         try { store.discardUncommittedSnapshot(clientId, opId); } catch { /* see above */ }
       } else {
@@ -136,4 +142,5 @@ export function settlePendingOperation(recovery: PendingRecovery): void {
   }
   removeTemporaryFiles(recovery);
   store.endPendingOperation(entry);
+  return undone;
 }

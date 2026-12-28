@@ -49,12 +49,22 @@ export interface GatewayOverride {
 export interface GatewayClientStatus {
   id: GatewayClientId;
   label: string;
-  state: "connected" | "disconnected" | "drifted";
+  state: GatewaySafetyState;
+  unifiedState: import("../unified-state").UnifiedIntegrationState;
+  safetyState: GatewaySafetyState;
+  pending?: boolean;
+  unavailableEvidence?: boolean;
   files: { path: string; role: string; exists: boolean }[];
   overrides: GatewayOverride[];
   notes: GatewayNote[];
   /** Antigravity only: `models.defaultModelId` as the settings file holds it now. */
   defaultModel?: string;
+}
+
+export type GatewaySafetyState = "connected" | "disconnected" | "drifted";
+
+export interface GatewayClientSafetyStatus extends Omit<GatewayClientStatus, "state" | "safetyState" | "unifiedState"> {
+  state: GatewaySafetyState;
 }
 
 export type GatewayRefusalCode = "unsupported-file" | "agy-profile-restore-required" | "io-error";
@@ -74,7 +84,7 @@ export interface GatewayClientResult {
 export interface GatewayClientConnector {
   id: GatewayClientId;
   label: string;
-  status(ctx: GatewayClientContext, target?: GatewayTarget): GatewayClientStatus;
+  status(ctx: GatewayClientContext, target?: GatewayTarget): GatewayClientSafetyStatus;
   connect(ctx: GatewayClientContext, target: GatewayTarget): GatewayClientResult;
   disconnect(ctx: GatewayClientContext): GatewayClientResult;
 }

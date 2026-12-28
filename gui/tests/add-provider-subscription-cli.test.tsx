@@ -237,12 +237,10 @@ test("Anthropic Paid API card shows the localized monthly API credit badge, Max/
   expect(hint?.textContent).toContain("Max $100 · Ultra $200 · Team up to $500");
   expect(hint?.textContent).toContain("Console organization");
 
-  // Guard both modern and classic stylesheets so narrow viewports (360px) never crush the card text column.
+  // Guard the modern stylesheet so narrow viewports (360px) never crush the card text column.
   const { readFileSync } = await import("node:fs");
   const { join } = await import("node:path");
   const modernCss = readFileSync(join(import.meta.dir, "../src/styles/provider-catalog.css"), "utf8");
-  const classicCss = readFileSync(join(import.meta.dir, "../classic/src/styles/provider-catalog.css"), "utf8");
-  expect(classicCss).toBe(modernCss);
   expect(modernCss).toMatch(/\.list-row\.provider-catalog-preset-row\s*\{[^}]*flex-wrap:\s*wrap;/);
   expect(modernCss).toMatch(/\.provider-catalog-badges\s*\{[^}]*flex-wrap:\s*wrap;/);
   expect(modernCss).toMatch(/provider-catalog-preset-info\s*\{[^}]*flex:\s*1 1 160px;/);

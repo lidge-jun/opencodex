@@ -19,6 +19,8 @@ export interface CursorModelExpectation {
 }
 
 export interface CursorIntegrationStatus {
+  state?: "off" | "on" | "modified" | "conflict" | "recovering" | "unavailable";
+  unifiedState?: "off" | "on" | "modified" | "conflict" | "recovering" | "unavailable";
   privateInference: { installed: boolean; path: string | null; version: string | null };
   regularCursor: { installed: boolean; path: string | null };
   gateway: { baseUrl: string; apiKeyMode: "credential" | "placeholder"; placeholder: string };

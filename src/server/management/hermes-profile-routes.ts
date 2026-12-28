@@ -9,7 +9,7 @@
  *
  * Accepted spellings, all with `profile=<name>`:
  * - `/api/client-integrations/hermes` (GET, PUT)
- * - `/api/client-integrations/{journal,preview,restore,restore/preview}` with `client=hermes`
+ * - `/api/client-integrations/{journal,preview,recover,restore,restore/preview}` with `client=hermes`
  *
  * The `profile` selector is removed before the request continues (the Aside
  * handlers treat any `profile` as an Aside account id, and a Hermes name such as
@@ -56,6 +56,7 @@ const HERMES_CLIENT_PATH = "/api/client-integrations/hermes";
 const HISTORY_PATHS = [
   "/api/client-integrations/journal",
   "/api/client-integrations/preview",
+  "/api/client-integrations/recover",
   "/api/client-integrations/restore",
   "/api/client-integrations/restore/preview",
 ];
@@ -139,7 +140,7 @@ export async function hermesProfileListResponse(
       catch (error) {
         if (!(error instanceof HermesProfileError)) throw error;
         return {
-          clientId: "hermes", configPath: profile.configPath, state: "unsafe", installed: true,
+          clientId: "hermes", configPath: profile.configPath, state: "unsafe", unifiedState: "unavailable", safetyState: "unsafe", installed: true,
           snapshotCount: -1, retentionDegraded: true, hermesProfile: profile.name, error: error.message,
         };
       }

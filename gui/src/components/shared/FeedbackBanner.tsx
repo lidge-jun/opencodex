@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 
 /**
  * Shared inline failure notice with a retry action. Uses `Notice` + `.btn-ghost.btn-sm`
- * in legacy/classic-safe mode so every surface (Home, Route, Subagents) renders consistent
+ * so every surface (Home, Route, Subagents) renders consistent
  * error recovery without duplicating notice+retry wrappers.
  */
 export function RetryNotice({

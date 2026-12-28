@@ -130,6 +130,16 @@ export function selectsParity(crates: readonly Crate[], changed: readonly string
   return [...crateInputs(engine, crates), ...PARITY_INPUTS].some(input => changed.some(path => path.startsWith(input)));
 }
 
+/** What the suites of scripts/ci/netns-parity-e2e.ts run or import, and what their job installs. */
+export const NETNS_INPUTS: readonly string[] = [
+  "src/", "scripts/", "native/ocx-e2e/", "tests/e2e-style/", "tests/helpers/", "tests/fixtures/", "tests/preload.ts",
+  ".github/actions/setup-project-bun/", "package.json", "bun.lock", "bunfig.toml",
+];
+/** Whether the suites that need a network namespace have to run. Here src/ is an input: they start the TypeScript proxy. */
+export function selectsNetnsParity(changed: readonly string[] | null): boolean {
+  return changed === null || changed.some(path => CHECK_INPUTS.includes(path) || NETNS_INPUTS.some(input => path.startsWith(input)));
+}
+
 function git(args: string[]): string[] {
   const result = Bun.spawnSync(["git", ...args], { stdout: "pipe", stderr: "pipe", env: withoutGitRepositoryEnv(process.env) });
   if (!result.success) throw new Error("git " + args[0] + " failed: " + result.stderr.toString().trim());
@@ -158,6 +168,7 @@ if (import.meta.main) {
       "wasm=" + selected.includes("native/ocx-core-wasm"),
       "package=" + selectsPackageCheck(changed),
       "parity=" + selectsParity(crates, changed),
+      "netns=" + selectsNetnsParity(changed),
     ].join("\n") + "\n");
   }
 }

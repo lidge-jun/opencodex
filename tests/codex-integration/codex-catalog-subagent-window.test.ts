@@ -91,11 +91,9 @@ describe("featured roster window", () => {
     for (const row of rows) expect(row.details!.join(" ")).toContain(`At most ${MAX_SUBAGENT_MODELS} models;`);
   });
 
-  test("both dashboards offer the slots the proxy keeps", async () => {
-    for (const path of ["gui/src", "gui/classic/src"]) {
-      const source = await Bun.file(repoPath(`${path}/components/subagents-workspace/SubagentsWorkspace.tsx`)).text();
-      expect(source).toContain(`export const FEATURED_MAX = ${MAX_SUBAGENT_MODELS};`);
-    }
+  test("the dashboard offers the slots the proxy keeps", async () => {
+    const source = await Bun.file(repoPath("gui/src/components/subagents-workspace/SubagentsWorkspace.tsx")).text();
+    expect(source).toContain(`export const FEATURED_MAX = ${MAX_SUBAGENT_MODELS};`);
   });
 });
 

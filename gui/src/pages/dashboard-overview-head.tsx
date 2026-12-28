@@ -1,3 +1,4 @@
+import { DashboardEngineSelection } from "./dashboard-engine-selection";
 import { IconAlert, IconChevron } from "../icons";
 import { type TKey, useT } from "../i18n/shared";
 import { subagentSurfaceModes } from "../subagent-surface";
@@ -55,6 +56,7 @@ export function DashboardOverviewHead({
           </HeadTile>
         </div>
 
+        <DashboardEngineSelection health={health} />
         <div className="startup-health-slot" aria-live="polite">
           {startupHealth ? (
             <button type="button" onClick={() => navigateHash("startup")}

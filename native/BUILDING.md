@@ -132,7 +132,7 @@ The scripts read that clone as it is. Bring an older one up to date before an im
   copy without that line when the file names goat2 or when the crate it comes from is in `goat2/`. It cannot
   recognize other copied code, so mark a copy when you make it.
 
-ocx-acp and ocx-child need Rust 1.95, as the imported crates do.
+ocx-acp, ocx-child and ocx-core-wasm need Rust 1.95, as the imported crates do.
 
 ## Porting Rust code
 
@@ -280,6 +280,19 @@ count toward that list. The registry update command refuses a ledger.
 `ci.yml` checks ocx-child and the remote-workspace helper. Shared port policy changes
 and manual check runs select those packages in the Rust workflow too. See
 [Cross-platform CI](../structure/ops/cross-platform-ci.md).
+
+The suites under `tests/e2e-style/` skip their namespace cases where a namespace is not available, as on the
+self-hosted runners. To run them as the hosted `netns parity` job does, with every skipped case a failure:
+
+    bun scripts/ci/netns-parity-e2e.ts
+
+The harness also checks that its comparator notices defects. This runs the TypeScript engine with one injected
+fault at a time, and requires the mismatches that belong to it and no others:
+
+    bun native/ocx-e2e/mutate/run-live.ts --faults all
+
+`--faults pull-request` is the part that the test suite runs. The tests skip it without a network namespace, unless
+`OCX_REQUIRE_NETNS=1` makes that a failure. The command itself also runs there with `--allow-open-egress`.
 
 The published-home parity cases live under `native/ocx-e2e/cases/homes/`. Their driver
 (`native/ocx-e2e/drive/swap.ts`) admits only checked-in synthetic fixtures, copies them into

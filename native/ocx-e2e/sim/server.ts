@@ -278,11 +278,11 @@ export async function startUpstreamServer(options: { port?: number; initialScena
     server, port, baseUrl, reset, close, release: (name: string) => epoch.release(name),
     isWaiting: (name: string) => !!epoch.waiting.get(name)?.size,
     inspect: () => epoch.inspect(), settled: () => epoch.settled(),
-    async afterStop() {
+    /** How many connections are still open after they had a second to close. */
+    async drain() {
       const deadline = performance.now() + 1000;
       while (sockets.size && performance.now() < deadline) await Bun.sleep(10);
-      if (sockets.size) throw new Error("Engine left " + sockets.size + " upstream sockets open");
-      return epoch.settled();
+      return sockets.size;
     },
     get timeline() { return epoch.timeline; },
   };

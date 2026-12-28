@@ -37,7 +37,7 @@ export function useCodexResetCreditPopup(apiBase: string, capture: ApiTargetCapt
     if (!isApiTargetCaptureCurrent(capture)) return;
     pendingRead.current?.abort();
     const opening: ResetCreditOpening = { id: ++nextOpening.current, account, capture };
-    // Older classic builds kept unresolved attempts under the relay URL without the hub identity.
+    // Older clients kept unresolved attempts under the relay URL without the hub identity.
     const legacyRelayBase = capture.transport === "same-origin" ? null
       : `${captureApiTarget("machine").apiBase}/api/machine/hub-relay`;
     const legacyHold = legacyRelayBase && holdScope !== legacyRelayBase ? readResetCreditHold(legacyRelayBase, account.id) : null;

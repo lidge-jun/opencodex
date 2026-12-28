@@ -54,7 +54,7 @@ manual run, a branch of this repository, or a pull request by an owner, member o
 uses `ubuntu-latest`. This routing is operational. The approval policy for fork pull requests is the security
 boundary, because a pull request can edit the workflow that it runs. The machines of the pool keep their home,
 tool and package caches between jobs. Docker, the credential store and the global npm install therefore
-stay on hosted runners.
+stay on hosted runners, and so do the two parity jobs.
 
 The Linux suite has two shards. On the pool each runs four workers with batches of 48 files and 240 seconds, so
 one worker process still sees about twelve files. A hosted runner keeps one worker, twelve files and 120 seconds,
@@ -126,7 +126,7 @@ request, which compares the folder with `family.lock` without the network, and c
 `family.lock` with the upstream repository. On a manual run it also refuses a
 pending patch that is older than the last stable release. `native/BUILDING.md` describes the folder. Pull requests run Linux. A manual run from `dev`
 (`gh workflow run rust-crates.yml --ref dev`) checks every crate on Linux, macOS and Windows. Run it after a
-batch that changed `native/`, because `lane=all` does not include it. It is not release evidence.
+batch that changed `native/`, because `lane=all` includes only its `netns parity` suites. It is not release evidence.
 
 The selector also checks the configured Rust version and the Clippy policy for every owned
 package on every run. Changes to the shared port rules and manual runs select both
@@ -143,7 +143,7 @@ Before selecting crates on a pull request, the workflow runs the base commit's
 `scripts/ci/check-oracle-protection.ts` against the base and the proposed merge. Changes under
 `src/` or a native crate's immediate `src/` (except the harness) must land separately from edits,
 deletions or renames of existing parity oracles or either parity checker. The protected paths under
-`native/ocx-e2e` are the vectors, verifier, compare, cases, ledger, schema and coverage directories and the files
+`native/ocx-e2e` are the vectors, verifier, compare, cases, ledger, mutate, schema and coverage directories and the files
 rules.json, ledger.json and frozen-areas.json. A port can add files, including cases that
 supersede older ones. The check uses Git paths and statuses for these oracles and compares the
 contents of the known differences list separately. It runs even when the engine
@@ -224,12 +224,47 @@ without one. Ubuntu's AppArmor keeps ordinary users from using such a namespace,
 its own machine first. It never passes `--allow-open-egress`, which is for developer machines without namespaces.
 `tests/ci-workflows/native-parity.test.ts` and `tests/ci-workflows/rust-crates-workflow.test.ts` pin this.
 
+**Network namespace suites.** The self-hosted pool refuses unprivileged user namespaces, and that isolation stays.
+The suites under `tests/e2e-style/` that need a namespace therefore skip those cases there, and so they do on a
+developer machine without namespaces. The `netns parity` job runs them where they cannot be skipped. It uses a hosted
+runner only, lifts Ubuntu's AppArmor restriction on that machine and runs `scripts/ci/netns-parity-e2e.ts`. The script
+sets `OCX_REQUIRE_NETNS=1`, with which `tests/helpers/netns.ts` turns an unavailable namespace into a failure. It then reads the
+JUnit report of each suite and fails for a skipped or todo case, for no executed case, for a report that is missing
+or contradicts itself, and for a nonzero exit code. It sets `CI=true`, with which Bun refuses `test.only`. A suite that does not use the helper is held to the same report.
+
+The script finds a suite in that folder by its source text. The file has to contain one of the words `unshare`,
+`namespaceGate`, `namespaceCommand`, `namespaceUnavailableReason`, `requireNamespace` or `isInNamespace` (`NAMESPACE_USE` in the
+script). Such a suite needs no edit there. One that reaches a namespace only through another module or program is not found, so
+check that a new suite appears in the job summary. The home swap, runner and simulator suites have to be found. A suite that starts a child `bun test` writes the child's report to `OCX_NETNS_REPORT_DIR`, where its cases are
+counted too, as `parity-harness-home-swap.test.ts` does. A case in such a suite may not be skipped on hosted Ubuntu for any reason.
+`rust-crates.yml` starts the job for a change of `src/`, the harness, the suites, their helpers and fixtures or `scripts/`
+(`selectsNetnsParity`), and `rust crates` requires it. `ci.yml` has the same job for manual runs, where `ci` and the release evidence
+require it. The evidence policy pins the script and the helper. It does not pin the suites, because each change of one would then need a
+policy entry. Review and the test case roster cover those. `tests/ci-workflows/netns-parity-e2e.test.ts` covers the script, the failure and the clean skip.
+
 The twelve Responses cases in `native/ocx-e2e/cases/responses/` supply the requests, scripts and
 per-engine expectations. The verifier runs the built-in `native/ocx-e2e/sim/` listener in its own
 process and orders the client's observed deltas and gate releases on a shared monotonic timeline.
 Each engine starts with a fresh home per case. CI uses the R aliases and the exact registry below.
 Local TS/Rust comparisons can also supply a ledger of approved wording differences. The verifier
 rejects expired or unused approvals. See [Responses parity cases](../../native/BUILDING.md#responses-parity-cases).
+
+**Checks of the comparator itself.** `native/ocx-e2e/mutate/` breaks things on purpose and requires the comparator to
+notice. `trace.ts` takes two recordings of one engine, changes the second in one place at a time (values, keys, events,
+order, number spelling) and requires a report at that place. It derives the changes from the recording and fails when no
+change of a value is aimed at a compared one, or when a rule of `rules.json` covers a changed place. A rule for a new place
+fails as well until the list in `trace.ts` names it too. Rules for dashboard reads and stored state are exempt from that.
+The four negative controls are named mutations of this kind. `live.ts` runs the real TypeScript engine between two
+loopback relays, which drop, repeat or hold back data, repeat a request, or keep or delay the end of a canceled one. Other
+faults leave a child process or a file behind. The trace of each run goes through the normal recording steps. Each fault must
+produce its own mismatches and no others, and the same run with idle relays must equal a run without relays.
+`tests/e2e-style/parity-harness-live-faults.test.ts` runs a part of the faults where a network namespace is available, and
+fails without one when `OCX_REQUIRE_NETNS=1` is set. The self-check of the verifier runs all of them
+(`bun native/ocx-e2e/mutate/run-live.ts`).
+
+A trace also records what the engine left behind: an unclean shutdown, open upstream connections and the files below its
+temporary homes. Two runs of one engine must leave the same files, except for the price list that the TypeScript engine
+downloads in the background.
 
 Outputs are compared in full, apart from the run-specific values in `native/ocx-e2e/rules.json`. What `ocx-host` still does
 differently is listed in `native/ocx-e2e/known-differences.json` by scenario and fingerprint, in groups with a reason, an
@@ -247,7 +282,7 @@ dependency, declared target or included file of a packaged crate therefore needs
 of `package.json`. Outside that job the test does not compile.
 
 The macOS suite has four duration-weighted shards (`macos N/4`, `TEST_SHARD=N/4`), each capped
-at 30 minutes. With the widget/bundle job, `lane=all` requests at least five macOS jobs for five
+at 45 minutes. With the widget/bundle job, `lane=all` requests at least five macOS jobs for five
 runner slots; a `ci.yml` change also selects the setup-action macOS leg. The unsharded `macos
 control` runs only on a `lane=macos-control` dispatch: on `lane=all` it repeated the suite the
 four shards had already passed on the same commit, on one worker, for 50 to 60 minutes, and
@@ -257,7 +292,7 @@ does not require it.
 `.github/scripts/release-evidence-policy.json` has one approved entry per line. A `ci` entry pins the blob
 IDs of the workflow and its helpers and states the job shape they produce with `linuxShards`,
 `macosShards`, `windowsShards` and `jobSet`, the number of a job list in `release-evidence.cjs`. A published
-list never changes: set 3 is the current one, in which `changes`, `static` and `gates` took over four former jobs. A run
+list never changes. In set 3 `changes`, `static` and `gates` took over four former jobs. Set 4, the current one, adds `netns parity`. A run
 qualifies only with exactly the shards and at least the jobs of the first entry its commit matches. An
 older entry without a field means 5 Linux, 4 macOS and 11 Windows shards and job set 1. An invalid value
 stops the lookup. After a reviewed change to a pinned file,
