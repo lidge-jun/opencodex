@@ -4205,6 +4205,7 @@
 1	a replayed cell without a recorded result still tells the model it searched, with its sources
 1	a replayed committed enrollment that planted the Child prints planted: true
 1	a replayed residual plant gets the CLI's own purge guidance for both platforms, never the disconnect step
+1	a report that contradicts itself or ends early is a problem
 1	a reported external receipt cannot be taken over by an adapter
 1	a request after the startup inspection is not erased by another reset
 1	a request cancelled during the post-decision recheck keeps its usage and sends nothing
@@ -10997,6 +10998,7 @@
 1	the migration is idempotent
 1	the minted key is not a context principal and grants no data-plane authority
 1	the named error keeps an errno code so disk-failure classification still applies
+1	the namespace suites follow the TypeScript engine, the harness, the suites and their runner
 1	the native Windows probe reports links and junctions, not regular files
 1	the native attribute query runs on Windows except ARM64, whose Bun build cannot load FFI
 1	the native route advertises Claude Desktop and OFF persists intent before removal
@@ -11109,6 +11111,7 @@
 1	the replacement send's request copy is released before the replacement stream is relayed
 1	the reported oversized repeated failed-item snapshot is refused
 1	the reported reset is the last quota window to reopen, not the admission deadline that wins
+1	the repository's suites are found, and a change of anything they import starts them
 1	the request preview does not name a pinned main under pool-only
 1	the request reader finds every request wherever the reads split
 1	the request's client_version reaches entitlement discovery (#2886)
@@ -27557,6 +27560,9 @@
 1	liveness saying dead does not override an enumeration that still lists the process
 # a stored Advisor item that fails validation
 1	is dropped instead of becoming an empty web_search
+# a suite on a machine that refuses network namespaces
+1	%s fails when a namespace is required
+3	%s skips cleanly when none is required
 # a supplied roster replaces the gather and keeps the projection
 1	management models flag only cross-provider redirects for the recovery picker
 1	rows come from the roster the caller brought
@@ -63567,6 +63573,12 @@
 1	repeated, unknown and malformed rows fail
 1	the twelve scenarios are the ones the harness knows
 1	twelve passes are accepted for both comparisons
+# the script
+1	counts the cases that a suite ran in a child process
+1	fails before it runs anything when a required suite is gone, and takes no arguments
+6	fails for %s
+1	fails for a suite without a case and for one that throws while it loads
+1	passes when every case of every suite ran, also those of a suite added later
 # the script with a stand-in harness
 1	a full pass is reported for every check and scenario
 1	a process the harness leaves behind cannot write to the log
@@ -63580,6 +63592,7 @@
 1	a replay failure is a miss with its own reason; a refused unexpanded continuation becomes missing
 1	nothing is written without log fields, and a forged turn header claims nothing
 # the selection script on a pull request's merge commit
+1	a change of the TypeScript engine starts the namespace suites alone
 1	a change of the harness starts the engine comparison
 1	a change outside native/ starts nothing
 1	a changed crate is selected with the tools it needs
@@ -63836,6 +63849,7 @@
 1	pull requests run Linux only
 1	starts on every pull request, never on a push, and reads only the repository
 1	the Rust version is pinned for the installation and for each Cargo run
+1	the namespace suites run on a hosted machine only, here and in lane=all, and nothing passes over a failure
 1	the package job compiles what it unpacks
 1	the parity job builds the host from its own checkout and lets nothing pass over a failure
 # the wrapper admits the coded identity and nothing else

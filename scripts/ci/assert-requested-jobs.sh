@@ -27,7 +27,7 @@ if [ "$EVENT_NAME" = "pull_request" ] && [ "$scoped" = requested ] && [ "${CHANG
   full_tests=not-requested
   changed_tests=requested
 fi
-# widget never runs on a pull request, and platform-macos only with its label.
+# widget and netns-parity never run on a pull request, and platform-macos only with its label.
 # desktop-shell (ubuntu) carries the ordinary scope gate AND the native or
 # package-E2E path filters. This mirrors those expressions exactly; where it
 # disagrees with the jobs' own `if:`, the gate fails by name instead of demanding
@@ -95,7 +95,7 @@ fi
 GATED_JOBS="changes static test test-changed gates"
 GATED_JOBS="$GATED_JOBS platform-macos keyring-smoke docker-smoke npm-global-smoke"
 GATED_JOBS="$GATED_JOBS macos-control platform-windows docs-site-build"
-GATED_JOBS="$GATED_JOBS widget desktop-shell"
+GATED_JOBS="$GATED_JOBS widget desktop-shell netns-parity"
 GATED_JOBS="$GATED_JOBS setup-action remote-helper"
 
 expected_for() {
@@ -107,7 +107,7 @@ expected_for() {
     docker-smoke) echo "$docker" ;;
     keyring-smoke) echo "$keyring" ;;
     platform-macos) echo "$macos" ;;
-    widget) echo "$native" ;;
+    widget|netns-parity) echo "$native" ;;
     desktop-shell) echo "$desktop_shell" ;;
     npm-global-smoke) echo "$packaging" ;;
     docs-site-build) echo "$docs" ;;

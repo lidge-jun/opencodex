@@ -849,6 +849,24 @@ jobs:
       - name: Build, start, and recreate the container
         run: bun scripts/ci/docker-smoke.ts
 
+  # The parity suites skip their network namespace cases on the self-hosted pool, which refuses namespaces.
+  # This job runs them on a hosted machine and fails when one is skipped. Pull requests get it from rust-crates.yml.
+  netns-parity:
+    name: netns parity
+    needs: changes
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *setup_test_bun
+      - *install_root
+      # Ubuntu's AppArmor keeps ordinary users from using a namespace. The machine is discarded after the job.
+      - name: Allow network namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Run the network namespace suites
+        run: bun scripts/ci/netns-parity-e2e.ts
+
   # Nothing else builds the site on a pull request. The frozen install also fails when the manifest and the
   # lockfile of docs-site disagree.
   docs-site-build:
@@ -1139,7 +1157,7 @@ jobs:
   ci:
     name: ci
     if: always() && (github.event_name != 'workflow_dispatch' || github.event.inputs.lane != 'windows-native-claim')
-    needs: [changes, static, test, test-changed, gates, platform-macos, macos-control, platform-windows, keyring-smoke, docker-smoke, docs-site-build, npm-global-smoke, widget, desktop-shell, setup-action, remote-helper]
+    needs: [changes, static, test, test-changed, gates, platform-macos, macos-control, platform-windows, keyring-smoke, docker-smoke, netns-parity, docs-site-build, npm-global-smoke, widget, desktop-shell, setup-action, remote-helper]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
