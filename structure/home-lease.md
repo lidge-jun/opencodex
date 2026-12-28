@@ -97,7 +97,8 @@ the exact entry. A changed file, a later lease or a late callback cannot authori
 The OS creates a process before it gives the caller a PID. A crash between that operation and synchronous
 registration can leave an unrecorded process. Recovery covers durably registered leaders. Before returning
 a managed child to its caller, the server records its identity and syncs the temporary file. If publication
-fails for a live or unverified child it immediately requests termination by handle and suspends launches.
+fails for a live or unverified child it immediately requests termination by handle and suspends launches. On Windows
+it kills the process tree first, because the handle can be that of cmd.exe.
 A probe whose exit is already confirmed by its handle or by an absent PID needs no registration.
 The caller still receives the handle to collect its output and exit status. A failed identity lookup
 alone never proves exit.
@@ -119,6 +120,28 @@ records. Setting `OPENCODEX_DISABLE_ORPHAN_CLEANUP=1` skips startup signalling w
 and normal shutdown. Standalone client tunnels have their own adoption lifecycle.
 
 `tests/lib/owned-processes.test.ts` exercises crash recovery and refusal with real processes.
+
+### Windows batch launchers
+
+npm installs a CLI on Windows as a `.cmd` shim, and Bun refuses to start such a file directly (`EINVAL`). `spawnOwnedAcp` in
+`src/runtime/owned-processes.ts` starts every ACP and app-server child: `codex-app-server`, `agy-acp`, `grok-acp`, `vibe-acp`,
+`cursor-acp` and the Muse probe. It sends a batch file through `commandInvocation` in `src/lib/win-exec.ts`, and starts
+everything else by its unchanged path, so a multi-call launcher keeps its `argv[0]`.
+
+- cmd.exe is the leader, and the CLI is below it. Only a tree kill of the live leader ends both. Crash recovery signals the
+  recorded leader alone. The CLI then ends at the end of its input, which closed with the proxy.
+- A CLI leaves at the end of its input, and `taskkill` needs a live leader. The close of `codex-app-server` and the
+  release of a kept `agy-acp` or `cursor-acp` session therefore end the input on Windows after the tree kill.
+- A shim parses its arguments a second time, and a quote inside one of them moves what is quoted in all that follow.
+  `commandInvocation` therefore looks at the whole line. If a command character would end up outside of the quotes, it
+  writes every inner quote as `""`. An argument with a line break is refused for these children, because cmd.exe would
+  drop everything after it.
+- A parenthesis outside of the quotes gets a caret, which protects it for one shim. It is not protected in a shim of
+  npm 6 or older behind another launcher.
+- `ComSpec` comes from the scoped environment of the child in any casing, and otherwise is the cmd.exe in System32.
+
+`tests/windows/windows-acp-cmd-shim.test.ts` and `tests/windows/win-exec.test.ts` run real shims on Windows.
+`tests/adapters/acp-launcher-name.test.ts` covers the symlinked launcher elsewhere.
 
 ### Retiring records after a PID namespace change
 
