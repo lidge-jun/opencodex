@@ -3343,6 +3343,7 @@
 1	a healthy subscription serves the aliased id with the same wire body as the plain route
 1	a held Kiro capacity lease cannot invalidate its own affinity or dispatch admission
 1	a held REAL config transaction refuses 409 config_busy, and release lets a retry through
+1	a held answer ends the turn with a gate that opened unseen, and only when a fault run asks for it
 1	a held picker CA lock never permits publication outside the critical section
 1	a held report cannot be relabeled as another provider with the same configuration
 1	a helper whose identity cannot be read is never handed the lock, and a scoped record never names a process by number
@@ -11078,6 +11079,7 @@
 1	the reported oversized repeated failed-item snapshot is refused
 1	the reported reset is the last quota window to reopen, not the admission deadline that wins
 1	the request preview does not name a pinned main under pool-only
+1	the request reader finds every request wherever the reads split
 1	the request's client_version reaches entitlement discovery (#2886)
 1	the reserved functions namespace does not create a same-name collision
 1	the resolver keeps invalid direct callers finite even without schema validation
@@ -43800,6 +43802,12 @@
 1	complete provider roster distinguishes a self-namespaced model
 1	dot-segment stored IDs cannot select a different route
 1	self-namespaced encoded collision refuses even the exact spelling
+# live faults around the real engine
+1	a cancellation reaches the upstream, stays there under the fault, and nothing outlives the run
+1	the comparator rejects %s for the expected reason only
+2	the comparator sees no difference in %s when the relays only pass bytes on
+1	the recorded mutations of the engine's own trace are all noticed
+1	the run has exactly the expected steps
 # live model provenance (#448 custom-model misclassification)
 1	a failed refresh keeps the last successful count so a stale catalog stays live-origin
 1	a non-empty discovery records how many rows it actually returned
@@ -50944,6 +50952,7 @@
 6	%s is refused as a form and as a path
 17	%s is reported
 1	an engine import behind another harness file is reported
+1	the generator guard rejects a dynamic engine import
 1	the real-Bun semantics generator has no engine import
 1	the runner reaches nothing outside the harness
 1	the schemas and the loader reach nothing outside the harness
@@ -55166,6 +55175,17 @@
 1	never throws into the request, whatever it is handed
 1	with the switch off or absent nothing is recorded and no field appears
 1	with the switch on the dispatch plan is compared at finalize
+# recorded mutations
+1	a JSON document is changed in one place at a time
+1	a mutation that the comparator misses is a problem
+1	a rule for one more place fails, also when the recording does not have the place
+1	a value that no change is aimed at is a problem, also when its whole record is deleted
+1	each rule is noticed when it is widened, and the comparator really loses a difference
+1	every change is reported at its place, and every compared value is changed
+1	the four controls of the native parity job are among them
+1	the mutation engines are part of the harness hash
+4	the whole check fails when %s also covers %s
+1	two recordings that differ or share their ports prove nothing
 # records of finished updates
 3	%i finished ones: the newest few stay and nothing is refused
 1	a file that only Windows writes is of an unknown kind elsewhere, and its record stays and refuses as before
@@ -63024,6 +63044,13 @@
 # the live account selector
 2	agrees on %s
 1	agrees with the bridge on 5000 generated requests
+# the live faults
+1	a canceled request is followed to the upstream, with and without the fault
+1	a connection that outlives the relays or a failed relay is a problem of any run
+1	a failed stop is left to the comparator only when it is about the processes and the home is gone
+1	a fault that did not happen, was not reported or came with something else is not detected
+1	cover every defect class, with one of each part of a recording on every pull request
+1	the command line names its faults
 # the live quota parser
 1	classifies %s
 1	every known difference names a vector
@@ -63286,6 +63313,13 @@
 1	a dist-tag that names the release is confirmed
 1	an unreadable dist-tag list stays unconfirmed
 1	pending registry reads leave both npm outcomes unconfirmed and still continue
+# the relay
+1	close() also ends a repeated request that never gets a complete answer
+1	close() does not wait for a delayed cancellation, an idle connection or an open answer
+1	keeps only the connection of a POST open when it ignores a cancellation, and close() ends it
+1	names the reason when it cannot edit an answer, and ends both sides
+1	passes an answer through unchanged and ends the far side with the near one
+1	recognizes each POST of a connection, also when the reads split its method
 # the relayed rejection lands on the shared cause
 1	a ciphertext refusal after output reached the caller is not repaired either
 1	is a ciphertext refusal, repaired rather than repeated
@@ -63322,6 +63356,11 @@
 1	the burst refusal counts only entries younger than the floor: 1024 settled three hours ago no longer refuse
 1	the guarantee: a repeat within 2 hours of the answer gets it; pruning waits for 2 hours plus the lock wait and a minute
 1	under a burst, an entry settled 2 hours minus a second ago stays, and one just past the floor can go
+# the reply editor
+1	gives the same answer wherever the reads split, also with several answers on a connection
+1	holds a body back until its end only when the fault asks for it
+1	refuses a stream that it cannot edit
+1	sends a frame as soon as it is complete, so a gate behind it can open
 # the report of the pinned Bun
 1	a file that ends the process leaves no usable report
 1	names each file that fails, whatever the kind of failure
@@ -66040,6 +66079,8 @@
 1	a real WHAM weekly value always wins over the carry
 1	an invalid reset clears only the explicitly measured window's deadline
 1	measured updates retain omitted reset times and replace valid ones
+# what an engine leaves behind
+1	only decides between two runs of one engine, and needs both
 # what counts as a correct result
 7	%s
 1	a list that is no longer protected is not accepted

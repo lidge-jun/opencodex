@@ -2,7 +2,7 @@ import { isBrokenUpload } from "./types";
 import { modelProbe, scenario } from "../sim/cases";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { RunView, type RunFacts, type TimeWindow } from "../compare/allowlist";
+import { RunView, type CompiledRules, type RunFacts, type TimeWindow } from "../compare/allowlist";
 import { bodyKind, viewAnswer, viewBytes, viewHeaderMap, viewHeaders } from "../compare/body-view";
 import { findSecrets, type Secret, type SecretPlace } from "../compare/secrets";
 import { base64Schema, type JsonValue } from "../schema";
@@ -213,8 +213,8 @@ function leakedSecrets(trace: ScenarioTrace, secrets: readonly Secret[]): string
 }
 
 /** The output of one engine that is compared and that ledger pointers refer to. */
-export function normalizeTrace(trace: ScenarioTrace, secrets: readonly Secret[] = secretsOf(trace), peer?: ScenarioTrace): { output: JsonValue; problems: string[]; leaks: string[] } {
-  const run = new RunView(trace.scenario, runFacts(trace));
+export function normalizeTrace(trace: ScenarioTrace, secrets: readonly Secret[] = secretsOf(trace), peer?: ScenarioTrace, rules?: CompiledRules): { output: JsonValue; problems: string[]; leaks: string[] } {
+  const run = new RunView(trace.scenario, runFacts(trace), rules);
   const { upstream, management } = trace;
   const output: JsonValue = {
     scenario: trace.scenario,

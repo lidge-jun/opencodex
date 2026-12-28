@@ -122,11 +122,17 @@ export type AllowRule = z.infer<typeof rulesSchema>["rules"][number];
 
 export const ALLOW_RULES: readonly AllowRule[] = rulesSchema.parse(rulesFile).rules;
 
-function pointerPattern(pointers: readonly string[]): RegExp {
+/** Matches the places that a list of pointers with * covers. */
+export function pointerPattern(pointers: readonly string[]): RegExp {
   const parts = pointers.map((pointer) => pointer.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replaceAll("*", "[^/]*"));
   return new RegExp("^(?:" + parts.join("|") + ")$");
 }
-const COMPILED = ALLOW_RULES.map((rule) => ({ ...rule, pattern: pointerPattern(rule.at) }));
+/** Rules as the comparator applies them. mutate/trace.ts compiles widened ones to show that they would be noticed. */
+export type CompiledRules = readonly (AllowRule & { pattern: RegExp })[];
+export function compileRules(rules: readonly AllowRule[]): CompiledRules {
+  return rules.map((rule) => ({ ...rule, pattern: pointerPattern(rule.at) }));
+}
+const COMPILED = compileRules(ALLOW_RULES);
 const TIMING_TOKENS = ALLOW_RULES.filter((rule) => TIMING_CHECKS.has(rule.check)).map((rule) => token(rule.id));
 
 /** Whether a normalized value stands for a clock value, a duration or a retry delay. */
@@ -143,11 +149,11 @@ export function hasRunToken(value: string): boolean {
 export class RunView {
   /** Reasons why the recording cannot be compared at all. A ledger entry never excuses these. */
   readonly problems: string[] = [];
-  private readonly rules: typeof COMPILED;
+  private readonly rules: CompiledRules;
   private readonly aliases = new Map<string, Map<string, string>>();
 
-  constructor(caseId: string, private readonly facts: RunFacts = {}) {
-    this.rules = COMPILED.filter((rule) => rule.case === undefined || rule.case === caseId);
+  constructor(caseId: string, private readonly facts: RunFacts = {}, rules: CompiledRules = COMPILED) {
+    this.rules = rules.filter((rule) => rule.case === undefined || rule.case === caseId);
   }
 
   /** The value to compare, or undefined for a header that a rule leaves out. */
