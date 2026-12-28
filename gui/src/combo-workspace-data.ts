@@ -9,6 +9,7 @@ import { SUPPORTED_NATIVE_OPENAI_SLUGS } from "../../src/codex/catalog/native-mo
 import { PROVIDER_QUOTA_MAX_AGE_MS } from "../../src/providers/quota-types";
 import { normalizeJevSessionPin, type JevSessionPinConfig } from "../../src/combos/jev-session-pin-config";
 import { isComboSpeedTiers, type OcxComboSpeedTier } from "../../src/types/combo-speed-tier";
+import { isJevCostTier, type JevCostTier } from "../../src/combos/jev-decision-contract";
 import type { TKey } from "./i18n/shared";
 import {
   CANONICAL_JEV_DECISION_PROVIDER,
@@ -123,6 +124,8 @@ export function comboDefaultEfforts(
 
 export interface ComboTarget {
   metered?: boolean;
+  lastResort?: boolean;
+  costTier?: JevCostTier | null;
   provider: string;
   model: string;
   weight?: number;
@@ -146,6 +149,8 @@ let comboTargetKeySeq = 0;
 export function newComboTarget(partial: Partial<ComboTarget> = {}): ComboTarget {
   return {
     ...(partial.metered !== undefined ? { metered: partial.metered } : {}),
+    ...(partial.lastResort !== undefined ? { lastResort: partial.lastResort } : {}),
+    ...(partial.costTier !== undefined ? { costTier: partial.costTier } : {}),
     provider: partial.provider ?? "",
     model: partial.model ?? "",
     ...(partial.weight !== undefined ? { weight: partial.weight } : {}),
@@ -165,7 +170,7 @@ export function withTargetSpeedRules(targets: readonly ComboTarget[], enabled: b
 
 export function retargetComboTarget(target: ComboTarget, selector: Pick<ComboTarget, "provider" | "model">): ComboTarget {
   if (target.provider === selector.provider && target.model === selector.model) return target;
-  const { reasoningEfforts: _reasoningEfforts, speedTiers, modelProfile: _modelProfile, ...rest } = target;
+  const { reasoningEfforts: _reasoningEfforts, speedTiers, modelProfile: _modelProfile, lastResort: _lastResort, costTier: _costTier, ...rest } = target;
   // Speed permission belongs to the old destination. An explicit rule stays in standard-only mode.
   return { ...rest, ...selector, ...(speedTiers !== undefined ? { speedTiers: [] } : {}) };
 }
@@ -190,9 +195,13 @@ export interface ComboItem extends ComboPolicies {
   nativeAlias: boolean;
   /** Display-only catalog label used by native aliases. */
   displayName: string | null;
+  description?: string | null;
   strategy: ComboStrategy;
   stickyLimit: number;
   defaultEffort: ComboEffort | null;
+  cooldownMs?: number;
+  waitForCooldownMs?: number;
+  defaultEffortMode?: "fallback" | "force";
   imageInput?: "auto" | "disabled";
   /**
    * Picker-ladder policy. `adaptive` lets targets that advertise no effort control drop
@@ -333,6 +342,8 @@ export function parseComboList(payload: unknown): ComboItem[] {
         provider,
         model,
         ...(tr.metered === true ? { metered: true } : {}),
+        ...(tr.lastResort === true ? { lastResort: true } : {}),
+        ...(isJevCostTier(tr.costTier) ? { costTier: tr.costTier } : {}),
         ...(weight !== undefined ? { weight } : {}),
         ...(reasoningEfforts !== undefined ? { reasoningEfforts } : {}),
         ...(speedTiers !== undefined ? { speedTiers } : {}),
@@ -355,10 +366,16 @@ export function parseComboList(payload: unknown): ComboItem[] {
       ...(r.quotaOnlyFallback === true ? { quotaOnlyFallback: true } : {}),
       ...(r.preserveFallbackModel === true ? { preserveFallbackModel: true } : {}),
       displayName: normalizeAlias(r.displayName),
+      description: typeof r.description === "string" ? r.description : null,
       strategy: normalizeStrategy(r.strategy),
       ...parseComboPolicies(r),
       stickyLimit: normalizeStickyLimit(r.stickyLimit),
       defaultEffort: normalizeDefaultEffort(r.defaultEffort),
+      ...(typeof r.cooldownMs === "number" && Number.isInteger(r.cooldownMs) && r.cooldownMs >= 1 && r.cooldownMs <= 600_000
+        ? { cooldownMs: r.cooldownMs } : {}),
+      ...(typeof r.waitForCooldownMs === "number" && Number.isInteger(r.waitForCooldownMs) && r.waitForCooldownMs >= 0 && r.waitForCooldownMs <= 600_000
+        ? { waitForCooldownMs: r.waitForCooldownMs } : {}),
+      ...(r.defaultEffortMode === "force" ? { defaultEffortMode: "force" as const } : {}),
       imageInput: normalizeImageInput(r.imageInput),
       reasoningEffortMode: normalizeReasoningEffortMode(r.reasoningEffortMode),
       // Sparse like the wire: only a JEV combo that names a service or deadline carries them.
@@ -537,6 +554,7 @@ export function draftEquals(a: ComboItem, b: ComboItem): boolean {
     || a.alias !== b.alias
     || a.nativeAlias !== b.nativeAlias
     || a.displayName !== b.displayName
+    || a.description !== b.description
     || a.strategy !== b.strategy
     || Object.keys(comboPolicyPatch(a, b)).length > 0
     || Boolean(a.allowMeteredTargets) !== Boolean(b.allowMeteredTargets)
@@ -544,6 +562,9 @@ export function draftEquals(a: ComboItem, b: ComboItem): boolean {
       || Boolean(a.preserveFallbackModel) !== Boolean(b.preserveFallbackModel)))
     || a.stickyLimit !== b.stickyLimit
     || a.defaultEffort !== b.defaultEffort
+    || (a.cooldownMs ?? null) !== (b.cooldownMs ?? null)
+    || (a.waitForCooldownMs ?? 0) !== (b.waitForCooldownMs ?? 0)
+    || (a.defaultEffortMode ?? "fallback") !== (b.defaultEffortMode ?? "fallback")
     || (a.imageInput ?? "auto") !== (b.imageInput ?? "auto")
     || (a.reasoningEffortMode ?? "strict") !== (b.reasoningEffortMode ?? "strict")
     // Only JEV sends these; another strategy keeps them in the draft for a switch back.
@@ -562,6 +583,8 @@ export function draftEquals(a: ComboItem, b: ComboItem): boolean {
     return t.provider === o.provider
       && t.model === o.model
       && Boolean(t.metered) === Boolean(o.metered)
+      && Boolean(t.lastResort) === Boolean(o.lastResort)
+      && (t.costTier ?? null) === (o.costTier ?? null)
       && (t.weight ?? 1) === (o.weight ?? 1)
       && targetReasoningEffortsEqual(t, o)
       && targetSpeedTiersEqual(t, o)
@@ -618,6 +641,10 @@ export function toPutBody(
   // The server carries an omitted flag over per target, matched on trimmed provider+model.
   const storedMetered = new Map(stored?.targets.map(target =>
     [`${target.provider.trim()}/${target.model.trim()}`, target.metered]));
+  const storedLastResort = new Map(stored?.targets.map(target =>
+    [`${target.provider.trim()}/${target.model.trim()}`, target.lastResort]));
+  const storedCostTier = new Map(stored?.targets.map(target =>
+    [`${target.provider.trim()}/${target.model.trim()}`, target.costTier]));
   return {
     id: item.id.trim(),
     ...(stored?.revision !== undefined ? { ifRevision: stored.revision } : {}),
@@ -632,6 +659,8 @@ export function toPutBody(
         ...(changed(target.metered, storedMetered.get(`${target.provider.trim()}/${target.model.trim()}`))
           ? { metered: Boolean(target.metered) }
           : {}),
+        ...(target.lastResort ? { lastResort: true } : storedLastResort.get(`${target.provider.trim()}/${target.model.trim()}`) ? { lastResort: false } : {}),
+        ...(target.costTier ? { costTier: target.costTier } : storedCostTier.get(`${target.provider.trim()}/${target.model.trim()}`) !== undefined ? { costTier: null } : {}),
         ...(weighted ? { weight: target.weight ?? 1 } : {}),
         ...(target.reasoningEfforts !== undefined
           ? { reasoningEfforts: [...target.reasoningEfforts] }
@@ -822,6 +851,7 @@ export function emptyDraft(id = ""): ComboItem {
     alias: null,
     nativeAlias: false,
     displayName: null,
+    description: null,
     strategy: "failover",
     stickyLimit: 1,
     defaultEffort: null,
@@ -850,6 +880,7 @@ export function jevAutoDraft(
     alias: "jev-auto",
     nativeAlias: false,
     displayName: null,
+    description: null,
     strategy: "jev",
     stickyLimit: 1,
     defaultEffort: null,

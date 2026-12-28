@@ -37,6 +37,7 @@ export function AddComboModal({
   initialDraft,
   onClose,
   onSubmit,
+  mutationBlocked = false,
 }: {
   apiBase?: string;
   routingRevision?: string;
@@ -52,6 +53,7 @@ export function AddComboModal({
   initialDraft?: ComboItem;
   onClose: () => void;
   onSubmit: (item: ComboItem) => Promise<{ ok: boolean; error?: string }>;
+  mutationBlocked?: boolean;
 }) {
   const t = useT();
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -263,7 +265,7 @@ export function AddComboModal({
         </div>
         <div className="cwi-modal-actions">
           <button type="button" className="btn btn-ghost" onClick={requestClose} disabled={busy}>{t("common.cancel")}</button>
-          <button type="button" className="btn btn-primary" onClick={() => { void submit(); }} disabled={busy || allTargetsExhausted || jevCollision}>
+          <button type="button" className="btn btn-primary" onClick={() => { void submit(); }} disabled={mutationBlocked || busy || allTargetsExhausted || jevCollision}>
             {busy ? t("common.saving") : t("cws.create")}
           </button>
         </div>

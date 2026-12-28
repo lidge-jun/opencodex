@@ -583,10 +583,11 @@ Persistence can rebase the whole live configuration before a write. Rollback the
 the original plain-object/array graph in place, including property descriptors, symbols, absent
 versus undefined fields, provider key insertion order, container identities and pending deletion provenance. Opaque
 runtime objects and accessor descriptors retain their identity; snapshotting invokes no getters.
-After atomic publication (or an already-identical persisted body), a bookkeeping failure remains
-an error but retains the published live state. `ConfigWritePublishedError` from
-the configuration persistence boundary distinguishes that outcome from a refused write; rolling back
-only memory would disagree with disk. Follow-up refresh work may remain pending after this error.
+After atomic publication (or an already-identical persisted body), a bookkeeping failure retains the
+published live state. `ConfigWritePublishedError` from the configuration persistence boundary
+distinguishes that outcome from a refused write, and the management dispatcher answers it with a sanitized
+committed-write envelope. Combo writes also confirm the stored row, see
+[Combo write outcomes](providers/jev-decision.md#combo-write-outcomes). Follow-up refresh work may remain pending.
 Reconciliation, model-cache invalidation, quota/thread-cache changes, priming and catalog
 convergence remain after successful persistence in their existing order. Pacing-only updates
 keep their existing no-catalog-refresh behavior. The regression suite is

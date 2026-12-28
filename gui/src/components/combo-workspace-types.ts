@@ -47,10 +47,12 @@ export interface ComboWorkspaceProps {
   /** Vision Sidecar enabled state from /api/sidecar-settings; undefined = unknown, no warning. */
   visionEnabled?: boolean;
   loading?: boolean;
+  mutationBlocked?: boolean;
   onRefresh: () => void;
   /** `stored` is the combo as loaded when editing began, or null for a new combo (see `toPutBody`). */
   onSave: (item: ComboItem, isCreate: boolean, renameFrom?: string, stored?: ComboItem | null) => Promise<{ ok: boolean; error?: string; item?: ComboItem }>;
-  onRemove: (id: string) => Promise<{ ok: boolean; error?: string }>;
+  /** "revision" is the one of the row that was shown when the confirmation opened. */
+  onRemove: (id: string, revision?: string) => Promise<{ ok: boolean; error?: string }>;
   onAdd: (intent?: ComboAddIntent) => void;
   adding: boolean;
   addIntent?: ComboAddIntent;

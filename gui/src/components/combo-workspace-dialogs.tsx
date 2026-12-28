@@ -6,10 +6,12 @@ export function RemoveComboDialog({
   model,
   onCancel,
   onConfirm,
+  disabled = false,
 }: {
   model: string;
   onCancel: () => void;
   onConfirm: () => void;
+  disabled?: boolean;
 }) {
   const t = useT();
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -37,7 +39,7 @@ export function RemoveComboDialog({
         <p className="muted pwi-remove-confirm-desc">{t("cws.removeConfirmDesc")}</p>
         <div className="pwi-remove-confirm-actions">
           <button ref={cancelRef} type="button" className="btn btn-ghost" onClick={onCancel}>{t("common.cancel")}</button>
-          <button type="button" className="btn pwi-remove-confirm-danger" onClick={onConfirm}>{t("common.remove")}</button>
+          <button type="button" className="btn pwi-remove-confirm-danger" disabled={disabled} onClick={onConfirm}>{t("common.remove")}</button>
         </div>
       </div>
     </dialog>

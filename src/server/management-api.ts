@@ -74,10 +74,32 @@ import { siblingOfLivePort, siblingSkipMessage } from "../codex/sibling-start";
 import { packageVersion } from "../lib/package-version";
 import { isLocalAccountSwitchPath } from "../lib/local-account-switch-capability";
 import { readVerifiedAccountSwitchBody } from "./local-account-switch-auth";
+import { ConfigWritePublishedError } from "../config/persist-unlocked";
+import { notifyLiveConfigObservers } from "../lib/state-store-registrations";
+import { adoptPublishedConfigSnapshot } from "../config/live-reconcile";
+import { readConfigFileSnapshot } from "../config/diagnostics";
 
 // installed npm version instead of a stale hardcode.
 const MANAGEMENT_VERSION_FALLBACK = "0.0.0";
 export const VERSION = packageVersion(MANAGEMENT_VERSION_FALLBACK);
+
+const CONFIG_BOOKKEEPING_WARNING = "config_bookkeeping_failed" as const;
+
+function publishedConfigWriteResponse(req: Request, config: OcxConfig): Response {
+  try {
+    const snapshot = readConfigFileSnapshot();
+    if (snapshot.diagnostics.source === "file") adoptPublishedConfigSnapshot(config, snapshot.diagnostics.config);
+  } catch { /* the response remains explicitly published and unverified */ }
+  notifyLiveConfigObservers(config);
+  return jsonResponse({
+    ok: false,
+    success: false,
+    published: true,
+    error: "Configuration was published, but post-publication bookkeeping failed",
+    warning: CONFIG_BOOKKEEPING_WARNING,
+    bookkeepingError: { code: CONFIG_BOOKKEEPING_WARNING },
+  }, 500, req, config);
+}
 
 const managementConvergenceBindings = new WeakMap<object, Readonly<{
   factory: (config: Readonly<OcxConfig>) => ConvergeCodex;
@@ -310,7 +332,14 @@ async function handleClaudeRemoteRoutesOnDemand(ctx: ManagementContext): Promise
 
 export function handleManagementAPI(...args: Parameters<typeof routeManagementRequest>): Promise<Response | null> {
   const [req, , config, , principal] = args;
-  return withConfigRefusalBoundary(req, config, principal, () => routeManagementRequest(...args));
+  return withConfigRefusalBoundary(req, config, principal, async () => {
+    try {
+      return await routeManagementRequest(...args);
+    } catch (error) {
+      if (error instanceof ConfigWritePublishedError) return publishedConfigWriteResponse(req, config);
+      throw error;
+    }
+  });
 }
 
 async function routeManagementRequest(

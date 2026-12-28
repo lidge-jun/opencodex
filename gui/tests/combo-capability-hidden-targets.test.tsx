@@ -10,7 +10,7 @@ import { parseComboList } from "../src/combo-workspace-data";
 import { chooseOption, selectOptionValues, selectTrigger, selectValue } from "./helpers/custom-select";
 
 const API_BASE = "http://localhost";
-const CACHE_KEY = `ocx.combos.workspace.v3:${API_BASE}`;
+const CACHE_KEY = `ocx.combos.workspace.v4:${API_BASE}`;
 const globals = ["document", "window", "navigator", "localStorage", "sessionStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
 let previousGlobals: Record<(typeof globals)[number], unknown>;
 let testWindow: Window;
@@ -38,7 +38,7 @@ const audioModel: CatalogRow = {
 };
 const target = (row: CatalogRow): Target => ({ provider: row.provider, model: row.id });
 const combo = (targets: Target[], extra: Record<string, unknown> = {}) => ({
-  id: "hidden-test", model: "combo/hidden-test", strategy: "failover", stickyLimit: 1,
+  id: "hidden-test", revision: "fixture-revision", model: "combo/hidden-test", strategy: "failover", stickyLimit: 1,
   imageInput: "auto", targets, ...extra,
 });
 

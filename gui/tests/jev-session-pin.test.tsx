@@ -15,7 +15,7 @@ let root: Root | undefined;
 let host: HTMLDivElement;
 let originalFetch: typeof fetch;
 let sequence = 0;
-const row = { id: "pin", model: "combo/pin", strategy: "jev", targets: [{ provider: "openai", model: "gpt-5" }] };
+const row = { id: "pin", model: "combo/pin", revision: "rev-pin", strategy: "jev", targets: [{ provider: "openai", model: "gpt-5" }] };
 
 beforeEach(() => {
   previous = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)]));
@@ -163,20 +163,19 @@ test("invalid and blank enabled TTL show accessible bounds errors without sendin
   expect(puts.at(-1)!.combo.sessionPin).toEqual({ ttlMs: 86400000 });
 });
 
-for (const failure of ["http", "network"] as const) test(`${failure} save failure retains the edited pin and allows retry`, async () => {
+for (const failure of ["http", "network"] as const) test(`${failure} save failure retains the edited pin and blocks retry until verified`, async () => {
   const page = await openPage({ ttlMs: 90001 });
   await enter("#cwi-edit-session-pin-ttl", "180000");
   page.fail(failure);
   await submit();
   expect(input("#cwi-edit-session-pin-ttl").value).toBe("180000");
   expect(input("#cwi-edit-session-pin").checked).toBe(true);
-  expect(save().disabled).toBe(false);
+  expect(save().disabled).toBe(true);
   expect(host.querySelector(".notice-err")).not.toBeNull();
   page.fail();
   await submit();
-  expect(page.puts).toHaveLength(2);
-  expect(page.puts[1]!.combo.sessionPin).toEqual({ ttlMs: 180000 });
-  expect(save().disabled).toBe(true);
+  expect(page.puts).toHaveLength(1);
+  expect(page.puts[0]!.combo.sessionPin).toEqual({ ttlMs: 180000 });
 });
 
 test("same-ID refresh after save replaces optimistic pin state before another save", async () => {

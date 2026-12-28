@@ -105,6 +105,7 @@ const recipientFields = ["decisionProvider", "decisionModel"] as const;
 const jevFields = [
   ...recipientFields, "decisionTimeoutMs", "sessionPin",
   "decisionQuotaSignals", "decisionQuotaTiers", "jevSubscriptionFallback", "jevEffortMode",
+  "jevQuotaPacing", "decisionTrustModelProfiles",
 ] as const;
 
 // Keep dependent fields together so both conflict actions restore a coherent choice.

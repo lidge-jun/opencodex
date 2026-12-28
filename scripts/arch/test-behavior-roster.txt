@@ -1015,6 +1015,7 @@
 1	POST /v1/responses honors the per-model response_format opt-out
 1	POST run rejects when a job is already running
 1	POST run starts job promptly; skipped/success land on GET
+2	PUT %s reports a published write whose bookkeeping failed
 1	PUT /api/grok/selection dedupes, sorts, and persists
 1	PUT /api/grok/selection rejects a non-array body
 1	PUT /api/grok/selection with an empty list removes the field
@@ -3132,6 +3133,7 @@
 1	a delegated unknown baseline keeps only the stable package-only replacement
 1	a delete interruption leaves the standard pivot selected and reports only residual paths
 1	a deleted token flips an applied env to stale and inspection does not recreate it
+1	a deletion refused by the save itself answers with the reason and keeps the combo
 1	a delivered hard-lock refusal is recorded with its local usage limit code
 1	a delta that merely mentions a terminal type is forwarded byte for byte
 1	a denied combo member is skipped and the permitted sibling serves the turn
@@ -3746,6 +3748,7 @@
 1	a new live turn cannot mask a disk-only destination during deletion
 1	a new login, which has no pool row yet, takes the provider's route
 1	a new operation is refused only for a burst of settled operations within the prune floor, and the refusal says which bound
+1	a new pool account survives a failed commit of the config lock
 1	a new process restores URL-only recovery after abrupt process exit
 1	a new registration replaces the link's previous proof, and dispose removes only its own
 1	a new shared selection aborts obsolete model work and refuses its late publication
@@ -4001,6 +4004,7 @@
 2	a published %s choice survives a failed discovery finalizer
 1	a published backup is recorded even when both temporary unlink attempts fail
 2	a published junction cannot supply foreign bytes during an A-B-A retarget (released=%s)
+1	a published pool login keeps its account and credential when bookkeeping fails
 1	a published-size Windows npm backing binds; one past the shared finite limit refuses
 1	a publisher key ACL failure without a bounded code keeps the plain message
 1	a purge with an operation id records the Child's purged:true as its receipt and replays without SSH
@@ -6122,6 +6126,7 @@
 1	collectStatus keeps a viable registered service marked NOT serving without a live proxy
 1	collector preserves a parsed non-error record as its original verdict
 1	combined credit evidence retains invalid readings through later additions
+2	combo %s is recovered as published when the commit of the config lock fails
 1	combo A to B preserves exact current permit exclusion
 1	combo aliases decode against the independently generated Home registry, even with owned_by openai
 1	combo children carry the structured preflight limit without Retry-After
@@ -9400,6 +9405,9 @@
 1	publishFeedback is a stable useCallback with an empty dependency list
 1	published Node CLI plans with the production inspector and prefix-local toolchain
 1	published Node CLI plans with the production inspector and separate PATH toolchain
+1	published provider deletion removes the row from every active live owner
+1	published recovery adopts a newer subtree over historical deletion provenance
+1	published recovery refreshes derived registries from merged live pricing
 2	published retryable=%s remains live when the config snapshot disappears
 1	published token stays usable when removal of its own temporary entry fails
 1	publisher key ACL failures preserve their underlying cause
@@ -12573,6 +12581,7 @@
 1	PUT /api/telemetry on a fresh install holds the decision without creating config.json
 1	PUT /api/telemetry refuses admin-token and remembered-admin sessions, and POST /api/telemetry/notice is removed (D13)
 1	a decline held before config.json exists survives a management request that creates config.json
+3	a published decline follows the file when bookkeeping fails (%s on disk)
 # /api/telemetry/profile management routes
 1	GET reports a disconnected profile without contacting the collector
 1	a human session connects; no response ever contains the secret; the telemetry decision is unchanged
@@ -34662,6 +34671,11 @@
 1	PUT stores and echoes jevEffortMode only for the client opt-in (#8041)
 1	PUT validates a non-record target instead of throwing in the lastResort carry-over
 1	a draft preview resolves redirects with the same billing policy as dispatch
+1	authoritative GET drops a combo that only the live config has, also when it was the last one
+1	authoritative GET rejects a combo whose disk account namespace binding differs from live
+1	authoritative GET rejects a provider-alias swap that adoption would leave unroutable
+1	authoritative GET rejects combos whose disk snapshot lost a target or decision provider
+1	authoritative GET resolves combo provider aliases from the disk provider map
 1	bare alias precedence yields back to a non-OpenAI selector after rename and deletion
 1	defaultEffortMode force round-trips sparsely and invalid policy never mutates config
 1	invalid PUT and all-disabled PUT leave config and disk unchanged
@@ -35061,6 +35075,12 @@
 1	a target skipped for cooldown is not claimed to be too small
 1	a target that reached the provider keeps the provider wording
 2	says the proxy refused it, with estimate and windows (stream=%s)
+# combo write fence
+4	%s that arrives after a verifying reload changes nothing
+4	%s that waits in its handler during a verifying reload changes nothing
+1	DELETE with a revision removes only the combo that the user saw
+1	a write without a fence is not checked
+1	an ordinary read and a reload after a known save keep the fence
 # combo zero-output bare Responses error failover
 1	JSON keepalive carrying extra fields still commits target A and blocks failover (#9927)
 2	`${stream ? "streaming" : "non-streaming"} combo exhaustion on zero-output token limit returns incomplete response and preserves usage`
@@ -36433,6 +36453,7 @@
 1	overlay-only refresh without a live config does not preserve every disk provider
 1	overlay-only refresh without live config clears stale preservation so a deleted provider cannot resurrect
 1	process-wide stop clears preservation so a later save cannot resurrect a deleted provider
+1	published recovery preserves a provider absent from another active owner
 # current behaviour claims
 1	Chat and Messages reach a Responses upstream through their codec, with no detour
 1	Chat to Chat is native and honours the caller's stream bit
@@ -44189,6 +44210,7 @@
 1	runDoctor reports a separate fenced service process, not its local gate
 # live owner lifecycle and published combo writes
 2	`${method}: published save error still adopts the combo activation state`
+1	management API reports a published quota-signal save as active
 1	notify, live config adoption and live reconciliation toggle the activation owner
 1	optional-listener construction registers nothing; start and stop own activation
 1	start twice keeps one live observer; a stale stop cannot detach its replacement

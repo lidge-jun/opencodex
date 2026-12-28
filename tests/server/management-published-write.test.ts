@@ -1,0 +1,130 @@
+/** A config write that reached the file but not its bookkeeping answers the same way on every management route. */
+import { Database } from "bun:sqlite";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { armClaudeCodeBaseline, getConfigPath, getDefaultConfig, loadConfig, saveConfig } from "../../src/config";
+import * as derivedRegistries from "../../src/config/derived-registries";
+import { getCodexAccountCredential } from "../../src/codex/account-store";
+import { persistNewCodexAccount } from "../../src/codex/auth-api/login-flow";
+import { handleManagementAPI } from "../../src/server/management-api";
+import type { OcxConfig } from "../../src/types";
+import { catalogConvergenceFactory } from "../helpers/catalog-convergence";
+import { removeTreeWithRetry } from "../helpers/remove-tree";
+
+let home = "";
+let previousHome: string | undefined;
+
+beforeEach(() => {
+  previousHome = process.env.OPENCODEX_HOME;
+  home = mkdtempSync(join(tmpdir(), "ocx-published-write-"));
+  process.env.OPENCODEX_HOME = home;
+});
+
+afterEach(() => {
+  if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
+  else process.env.OPENCODEX_HOME = previousHome;
+  removeTreeWithRetry(home);
+});
+
+test.each([
+  ["/api/settings", { replayRefusalRetryable: true }, "replayRefusalRetryable", true],
+  ["/api/codex-auth/auto-switch", { threshold: 37 }, "autoSwitchThreshold", 37],
+] as const)("PUT %s reports a published write whose bookkeeping failed", async (path, body, key, value) => {
+  saveConfig(getDefaultConfig());
+  const live = loadConfig();
+  armClaudeCodeBaseline(live);
+  const url = new URL(`http://localhost${path}`);
+  const fault = spyOn(derivedRegistries, "refreshConfigDerivedRegistries").mockImplementationOnce(() => { throw new Error("fixture cause"); });
+  try {
+    const response = await handleManagementAPI(new Request(url, {
+      method: "PUT", headers: { host: "localhost", "content-type": "application/json" }, body: JSON.stringify(body),
+    }), url, live, {}, "gui-session");
+    expect(response?.status).toBe(500);
+    const answer = await response!.json();
+    expect(answer).toMatchObject({ ok: false, published: true, bookkeepingError: { code: "config_bookkeeping_failed" } });
+    expect(JSON.stringify(answer)).not.toContain("fixture");
+  } finally {
+    fault.mockRestore();
+  }
+  expect((JSON.parse(readFileSync(getConfigPath(), "utf8")) as OcxConfig)[key]).toBe(value);
+  expect(live[key]).toBe(value);
+});
+
+test("a published pool login keeps its account and credential when bookkeeping fails", () => {
+  saveConfig(getDefaultConfig());
+  const live = loadConfig();
+  armClaudeCodeBaseline(live);
+  const account = { id: "pool-a", email: "pool@example.com", isMain: false };
+  const credential = { accessToken: "fixture-access", refreshToken: "fixture-refresh", expiresAt: Date.now() + 3_600_000, chatgptAccountId: "acct-a" };
+  const fault = spyOn(derivedRegistries, "refreshConfigDerivedRegistries").mockImplementationOnce(() => { throw new Error("fixture cause"); });
+  try {
+    expect(persistNewCodexAccount(live, live, account, { credential, validatedAt: Date.now() }).status).toBe("committed");
+  } finally {
+    fault.mockRestore();
+  }
+  const stored = (JSON.parse(readFileSync(getConfigPath(), "utf8")) as OcxConfig).codexAccounts;
+  expect([stored, live.codexAccounts].map(accounts => accounts?.map(item => item.id))).toEqual([["pool-a"], ["pool-a"]]);
+  expect(getCodexAccountCredential("pool-a")?.refreshToken).toBe("fixture-refresh");
+});
+
+/** Fail the commit of the config lock once, after the config file has been replaced. */
+function failCommitAfterPublication() {
+  const before = readFileSync(getConfigPath(), "utf8");
+  const exec = Database.prototype.exec;
+  let failed = false;
+  const spy = spyOn(Database.prototype, "exec").mockImplementation(function (this: Database, ...args: Parameters<typeof exec>) {
+    if (args[0] === "COMMIT" && !failed && readFileSync(getConfigPath(), "utf8") !== before) {
+      failed = true;
+      throw new Error("fixture commit");
+    }
+    return exec.apply(this, args);
+  });
+  return { failed: () => failed, restore: () => spy.mockRestore() };
+}
+
+const comboFixture = () => {
+  const config = getDefaultConfig();
+  config.providers.a = { adapter: "openai-chat", baseUrl: "https://a.example/v1", apiKey: "k", models: ["m1", "m2"], liveModels: false };
+  config.combos = { free: { targets: [{ provider: "a", model: "m1" }] } };
+  saveConfig(config);
+  const live = loadConfig();
+  armClaudeCodeBaseline(live);
+  return live;
+};
+
+test.each([
+  ["PUT", "/api/combos", { id: "free", combo: { targets: [{ provider: "a", model: "m2" }] } }, "m2"],
+  ["DELETE", "/api/combos?id=free", undefined, undefined],
+] as const)("combo %s is recovered as published when the commit of the config lock fails", async (method, path, body, model) => {
+  const live = comboFixture();
+  const url = new URL(`http://localhost${path}`);
+  const fault = failCommitAfterPublication();
+  try {
+    const response = await handleManagementAPI(new Request(url, {
+      method, headers: { host: "localhost", "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}),
+    }), url, live, { createManagementConvergeCodex: catalogConvergenceFactory(async () => {}) }, "gui-session");
+    expect(fault.failed()).toBe(true);
+    expect(response?.status).toBe(200);
+    expect(await response!.json()).toMatchObject({ published: true, warning: "config_bookkeeping_failed" });
+  } finally {
+    fault.restore();
+  }
+  expect([loadConfig(), live].map(config => config.combos?.free?.targets[0]?.model)).toEqual([model, model]);
+});
+
+test("a new pool account survives a failed commit of the config lock", () => {
+  const live = comboFixture();
+  const account = { id: "pool-b", email: "pool-b@example.com", isMain: false };
+  const credential = { accessToken: "fixture-access", refreshToken: "fixture-refresh", expiresAt: Date.now() + 3_600_000, chatgptAccountId: "acct-b" };
+  const fault = failCommitAfterPublication();
+  try {
+    expect(persistNewCodexAccount(live, live, account, { credential, validatedAt: Date.now() }).status).toBe("committed");
+    expect(fault.failed()).toBe(true);
+  } finally {
+    fault.restore();
+  }
+  expect([loadConfig(), live].map(config => config.codexAccounts?.map(item => item.id))).toEqual([["pool-b"], ["pool-b"]]);
+  expect(getCodexAccountCredential("pool-b")?.refreshToken).toBe("fixture-refresh");
+});

@@ -2,6 +2,7 @@ import { isConfigWriteRefusal } from "../../config/write-refusal";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { CatalogModel } from "../../codex/catalog";
+import type { CatalogDisposition } from "../../codex/convergence-types";
 import { catalogModelSlug, invalidateCodexModelsCache, nativeModelRows, uniqueCatalogModelsForPublicList } from "../../codex/catalog";
 import {
   DEFAULT_SUBAGENT_MODELS,
@@ -33,6 +34,7 @@ import { clearProviderQuotaCache, fetchProviderQuotaReports } from "../../provid
 import { isCanonicalOpenAiForwardProvider } from "../../providers/openai-tiers";
 import {
   CODEX_ACCOUNT_NAMESPACE_COMBO_ALIAS_COLLISION_ERROR,
+  codexAccountNamespaceAccountId,
   codexAccountNamespaceForModel,
 } from "../../codex/account-namespace-match";
 import { clearThreadAccountMap } from "../../codex/routing";
@@ -58,7 +60,8 @@ import { modelRecordValue } from "../../reasoning-effort";
 import { commitProviderPatch } from "./provider-patch-transaction";
 import { ConfigWritePublishedError } from "../../config/persist-unlocked";
 import { readConfigFileSnapshot } from "../../config/diagnostics";
-import { adoptPersistedCombos } from "../../config/live-reconcile";
+import { withConfigMutationLockSync } from "../../config/mutation-lock";
+import { adoptPersistedCombos, adoptPersistedConfigField, adoptPublishedConfigSnapshot, projectPublishedConfigForManagement } from "../../config/live-reconcile";
 import {
   customRowInputModalities,
   isVisionSidecarConsumer,
@@ -76,11 +79,15 @@ import { applySystemEnvToggle } from "../system-env";
 import { isPlainRecord, parseDebugLogQuery, tokPerSecondResult, unavailableCostReason, costResult, requestLogDto, stripRegistryOnlyStaticHeaders, fetchAllModels } from "./shared";
 import type { MetricUnavailableReason, TokPerSecondResult, CostEstimateReason, CostResult, MetricSource } from "./shared";
 import type { ManagementContext } from "./context";
+import { comboWriteExpired, comboWriteExpiredResponse, comboWriteFence, replaceComboWriteFence } from "./combo-write-fence";
 import { readManagementJsonBody, rethrowManagementBodyTooLarge } from "./body";
 import { shadowCallTargetError } from "./shadow-call-validation";
 import { decisionModelRouteError, normalizeDecisionModelSelector } from "./decision-model-validation";
 import { comboConfigIssues, resolveComboId } from "../../combos/types";
 import { COMBO_DEFAULT_WAIT_FOR_COOLDOWN_MS } from "../../combos";
+import { clearConfigTopLevelDeletionIntent } from "../../config/rebase-provenance";
+import { preservedProviderOwnerConfigs, refreshPreservedProviderOwner } from "../../usage/user-cost-overlays";
+import { resolveComboTargetProvider } from "../../combos/target-provider";
 
 
 /**
@@ -156,8 +163,177 @@ function comboRevision(combo: OcxComboConfig): string {
 }
 
 /** `stored` carries the persisted combos when the durable check refused the save. */
+class ComboWriteExpired extends Error {}
+
 class ComboRevisionConflict extends Error {
   constructor(readonly stored?: Readonly<Record<string, OcxComboConfig>>) { super("combo revision conflict"); }
+}
+
+const CONFIG_BOOKKEEPING_WARNING = "config_bookkeeping_failed" as const;
+
+function configSaveStateUnknownResponse(req: Request, config: OcxConfig): Response {
+  return jsonResponse({
+    error: "Combo save state is unknown; reload the Combos page before editing again",
+    code: "config_save_state_unknown",
+    published: true,
+  }, 409, req, config);
+}
+
+function publishedComboWarning(catalogRefresh: CatalogDisposition = {
+  status: "skipped", reason: "not-requested", retryable: true,
+}) {
+  return {
+    ok: true,
+    success: true,
+    published: true,
+    warning: CONFIG_BOOKKEEPING_WARNING,
+    bookkeepingError: { code: CONFIG_BOOKKEEPING_WARNING },
+    catalogRefresh,
+  };
+}
+
+function adoptPublishedCombos(
+  config: OcxConfig,
+  persistedConfig: OcxConfig | undefined,
+  persisted: Readonly<Record<string, OcxComboConfig>>,
+  ids: readonly string[],
+  clearSelection: (id: string) => void,
+  clearCooldown: (id: string) => void,
+): boolean {
+  let adopted = true;
+  try {
+    if (persistedConfig) adoptPublishedConfigSnapshot(config, persistedConfig);
+    adoptStoredCombos(config, persisted, ids);
+    // Advance the live-save baseline even when the live row already equals disk. Otherwise
+    // a later external reversal can be mistaken for pending live intent and overwritten.
+    adoptPersistedCombos(config, persisted, ids);
+  } catch {
+    adopted = false;
+  }
+  notifyLiveConfigObservers(config);
+  try { reconcileLiveStateStores(); } catch { /* publication remains authoritative */ }
+  for (const id of ids) {
+    try { clearSelection(id); } catch { /* cleanup is retryable bookkeeping */ }
+    try { clearCooldown(id); } catch { /* cleanup is retryable bookkeeping */ }
+  }
+  return adopted;
+}
+
+async function publishedPutResponse(
+  req: Request,
+  config: OcxConfig,
+  persistedConfig: OcxConfig,
+  persisted: Readonly<Record<string, OcxComboConfig>>,
+  id: string,
+  sourceId: string,
+  stored: OcxComboConfig,
+  publicModel: string,
+  sidecarTargets: readonly VisionSidecarTarget[],
+  sidecarWriteTargets: readonly VisionSidecarTarget[],
+  persistedRaw: string | undefined,
+  clearSelection: (id: string) => void,
+  clearCooldown: (id: string) => void,
+  convergeCodexCatalog: () => Promise<CatalogDisposition>,
+  syncClaudeAgentDefs?: () => Promise<void>,
+): Promise<Response> {
+  const durable = persisted[id];
+  const followUp = async (): Promise<CatalogDisposition> => {
+    let catalogRefresh: CatalogDisposition;
+    try {
+      catalogRefresh = await convergeCodexCatalog();
+    } catch {
+      catalogRefresh = { status: "failed", reason: "internal", phase: "gather", retryable: true, partialWrite: false };
+    }
+    if (syncClaudeAgentDefs) {
+      try { await syncClaudeAgentDefs(); } catch { /* retryable follow-up bookkeeping */ }
+    }
+    return catalogRefresh;
+  };
+  if (!durable || comboRevision(durable) !== comboRevision(stored)
+    || (sourceId !== id && Object.hasOwn(persisted, sourceId))) {
+    adoptPublishedCombos(config, persistedConfig, persisted, sourceId === id ? [id] : [sourceId, id], clearSelection, clearCooldown);
+    await followUp();
+    return configSaveStateUnknownResponse(req, config);
+  }
+  const adopted = adoptPublishedCombos(config, persistedConfig, persisted, sourceId === id ? [id] : [sourceId, id], clearSelection, clearCooldown);
+  if (!adopted) {
+    await followUp();
+    return configSaveStateUnknownResponse(req, config);
+  }
+  const sidecarConfirmed = sidecarTargets.every(({ provider, model }) => {
+    const capability = persistedConfig.providers?.[provider]?.modelCapabilities?.[model]?.inputModalities;
+    let rawParseSuccess = false;
+    let rawCapabilityPresent = false;
+    let rawExact = false;
+    if (persistedRaw) {
+      try {
+        const raw = JSON.parse(persistedRaw.replace(/^\uFEFF/, "")) as { providers?: Record<string, { modelCapabilities?: Record<string, { inputModalities?: unknown }> }> };
+        rawParseSuccess = true;
+        const input = raw.providers?.[provider]?.modelCapabilities?.[model]?.inputModalities;
+        rawCapabilityPresent = input !== undefined;
+        rawExact = Array.isArray(input) && input.length === 1 && input[0] === "text";
+      } catch { /* malformed raw evidence cannot prove the declaration */ }
+    }
+    const requiresExactWrite = sidecarWriteTargets.some(target => target.provider === provider && target.model === model);
+    return (rawExact && capability?.length === 1 && capability[0] === "text"
+      && isVisionSidecarConsumer(config, provider, model))
+      || (!requiresExactWrite && rawParseSuccess && !rawCapabilityPresent && capability === undefined
+        && isVisionSidecarConsumer(config, provider, model));
+  });
+  if (!sidecarConfirmed) {
+    await followUp();
+    return configSaveStateUnknownResponse(req, config);
+  }
+  const catalogRefresh = await followUp();
+  return jsonResponse({
+    ...publishedComboWarning(catalogRefresh),
+    id,
+    model: publicModel,
+    combo: { ...sparseComboConfig(durable), revision: comboRevision(durable) },
+  }, 200, req, config);
+}
+
+async function publishedDeleteResponse(
+  req: Request,
+  config: OcxConfig,
+  persistedConfig: OcxConfig,
+  persisted: Readonly<Record<string, OcxComboConfig>>,
+  id: string,
+  clearSelection: (id: string) => void,
+  clearCooldown: (id: string) => void,
+  convergeCodexCatalog: () => Promise<CatalogDisposition>,
+): Promise<Response> {
+  const followUp = async (): Promise<CatalogDisposition> => {
+    try { return await convergeCodexCatalog(); }
+    catch { return { status: "failed", reason: "internal", phase: "gather", retryable: true, partialWrite: false }; }
+  };
+  const finalDelete = config.combos === undefined || Object.keys(config.combos).length === 0;
+  if (finalDelete && Object.keys(persisted).length > 0) {
+    // The deleted row was published, but a newer cooperating writer created a
+    // combo before recovery read disk. Consume the deletion tombstone first so
+    // authoritative adoption retains that newer combo map.
+    clearConfigTopLevelDeletionIntent(config, ["combos"]);
+    adoptPublishedCombos(config, persistedConfig, persisted, [id], clearSelection, clearCooldown);
+    adoptPersistedCombos(config, persisted, Object.keys(persisted));
+    clearConfigTopLevelDeletionIntent(config, ["combos"]);
+    await followUp();
+    return configSaveStateUnknownResponse(req, config);
+  }
+  if (Object.hasOwn(persisted, id)) {
+    adoptPublishedCombos(config, persistedConfig, persisted, [id], clearSelection, clearCooldown);
+    await followUp();
+    return configSaveStateUnknownResponse(req, config);
+  }
+  const adopted = adoptPublishedCombos(config, persistedConfig, persisted, [id], clearSelection, clearCooldown);
+  if (!adopted) {
+    await followUp();
+    return configSaveStateUnknownResponse(req, config);
+  }
+  // The final-combo deletion was confirmed on disk. Consume only this field's tombstone so a
+  // later cooperating save cannot reapply the already-committed top-level deletion to a new combo.
+  clearConfigTopLevelDeletionIntent(config, ["combos"]);
+  const catalogRefresh = await followUp();
+  return jsonResponse({ id, ...publishedComboWarning(catalogRefresh) }, 200, req, config);
 }
 
 /**
@@ -238,6 +414,94 @@ function parseVisionSidecarTargets(
   return { targets };
 }
 
+function firstComboDependencyIssue(config: Pick<OcxConfig, "providers" | "combos" | "codexAccountNamespaces">) {
+  return Object.entries(config.combos ?? {}).flatMap(([id, combo]) =>
+    comboConfigIssues(id, combo, config.providers, {
+      combos: config.combos,
+      codexAccountNamespaces: config.codexAccountNamespaces,
+    }),
+  )[0];
+}
+
+function comboNamespaceBindingMismatch(
+  combos: OcxConfig["combos"],
+  expectedNamespaces: OcxConfig["codexAccountNamespaces"],
+  actualNamespaces: OcxConfig["codexAccountNamespaces"],
+): boolean {
+  for (const combo of Object.values(combos ?? {})) {
+    for (const target of combo.targets) {
+      const expectedAccount = codexAccountNamespaceAccountId(expectedNamespaces, target.provider);
+      if (expectedAccount !== codexAccountNamespaceAccountId(actualNamespaces, target.provider)) return true;
+    }
+    if (typeof combo.decisionModel === "string") {
+      const expectedNamespace = codexAccountNamespaceForModel(expectedNamespaces, combo.decisionModel);
+      const actualNamespace = codexAccountNamespaceForModel(actualNamespaces, combo.decisionModel);
+      if (expectedNamespace !== actualNamespace) return true;
+      if (expectedNamespace !== undefined
+        && codexAccountNamespaceAccountId(expectedNamespaces, expectedNamespace)
+          !== codexAccountNamespaceAccountId(actualNamespaces, expectedNamespace)) return true;
+    }
+  }
+  return false;
+}
+
+function comboPhysicalBindingMismatch(
+  combos: OcxConfig["combos"],
+  expected: Pick<OcxConfig, "providers" | "codexAccountNamespaces">,
+  actual: Pick<OcxConfig, "providers" | "codexAccountNamespaces">,
+): boolean {
+  const compareSelector = (selector: string): boolean => {
+    const slash = selector.indexOf("/");
+    if (slash <= 0 || selector.slice(0, slash) === "combo") return false;
+    const provider = selector.slice(0, slash);
+    const expectedResolved = resolveComboTargetProvider(expected, { provider });
+    const actualResolved = resolveComboTargetProvider(actual, { provider });
+    return expectedResolved.providerName !== actualResolved.providerName
+      || expectedResolved.codexAccountId !== actualResolved.codexAccountId;
+  };
+  for (const combo of Object.values(combos ?? {})) {
+    for (const target of combo.targets) {
+      const expectedResolved = resolveComboTargetProvider(expected, target);
+      const actualResolved = resolveComboTargetProvider(actual, target);
+      if (expectedResolved.providerName !== actualResolved.providerName
+        || expectedResolved.codexAccountId !== actualResolved.codexAccountId) return true;
+    }
+    if (typeof combo.decisionModel === "string" && compareSelector(combo.decisionModel)) return true;
+  }
+  return false;
+}
+
+/** Call this under the config lock. The live row and the row in the file both have to be the one the user saw. */
+function assertStoredRevision(config: OcxConfig, id: string, revision: string): void {
+  const persisted = readConfigFileSnapshot({ passive: true }).diagnostics;
+  if (persisted.source !== "file") throw new Error("config unavailable");
+  const stored = persisted.config.combos ?? {};
+  const live = config.combos?.[id];
+  if (!live || comboRevision(live) !== revision || !Object.hasOwn(stored, id) || comboRevision(stored[id]!) !== revision) {
+    throw new ComboRevisionConflict(stored);
+  }
+}
+
+async function revisionConflictResponse(
+  { config, convergeCodexCatalog }: Pick<ManagementContext, "config" | "convergeCodexCatalog">,
+  conflict: ComboRevisionConflict,
+  ids: readonly string[],
+): Promise<Response> {
+  const adopted = conflict.stored ? adoptStoredCombos(config, conflict.stored, ids) : [];
+  if (adopted.length > 0) {
+    // Same follow-up as a save: runtime state and the catalog track the adopted rows.
+    const { clearComboSelectionState, clearComboTargetCooldowns } = await import("../../combos");
+    notifyLiveConfigObservers(config);
+    reconcileLiveStateStores();
+    for (const adoptedId of adopted) {
+      clearComboSelectionState(adoptedId);
+      clearComboTargetCooldowns(adoptedId);
+    }
+    await convergeCodexCatalog();
+  }
+  return jsonResponse({ error: "combo revision conflict", code: "combo_revision_conflict" }, 409);
+}
+
 /** Handle the `/api/combos` management routes (list, save, delete and related combo endpoints), validating and preserving the opt-in quota signal fields; null when no route matches. */
 export async function handleComboRoutes(ctx: ManagementContext): Promise<Response | null> {
   const { req, url, config, deps, convergeCodexCatalog, syncClaudeAgentDefsBestEffort } = ctx;
@@ -249,6 +513,57 @@ export async function handleComboRoutes(ctx: ManagementContext): Promise<Respons
   }
 
   if (url.pathname === "/api/combos" && req.method === "GET") {
+    const authoritative = url.searchParams.get("authoritative") === "disk";
+    // Before the file is read: an earlier write is either in the file already or refused from now on.
+    if (authoritative && url.searchParams.get("fence") === "replace") replaceComboWriteFence();
+    const authoritativeSnapshot = authoritative ? readConfigFileSnapshot().diagnostics : undefined;
+    const responseConfig = authoritative
+      ? authoritativeSnapshot?.source === "file" ? authoritativeSnapshot.config : undefined
+      : config;
+    if (!responseConfig) return jsonResponse({ error: "authoritative config unavailable" }, 503);
+    if (authoritative) {
+      const dependencyIssue = firstComboDependencyIssue(responseConfig);
+      if (dependencyIssue) {
+        return jsonResponse({ error: "authoritative combo dependencies unavailable" }, 503);
+      }
+      const projected = projectPublishedConfigForManagement(config, responseConfig);
+      // Every write changes the live config and the file in one synchronous turn. A combo that only the live
+      // config still has was left behind by a failed recovery, so the file decides.
+      const storedCombos = responseConfig.combos ?? {};
+      const liveOnly = Object.keys(projected.combos ?? {}).filter(id => !Object.hasOwn(storedCombos, id));
+      adoptPersistedCombos(projected, storedCombos, liveOnly);
+      const liveDependencyIssue = firstComboDependencyIssue(projected);
+      if (liveDependencyIssue || comboNamespaceBindingMismatch(
+        responseConfig.combos,
+        responseConfig.codexAccountNamespaces,
+        projected.codexAccountNamespaces,
+      ) || comboPhysicalBindingMismatch(
+        responseConfig.combos,
+        responseConfig,
+        projected,
+      )) {
+        return jsonResponse({ error: "authoritative combo dependencies unavailable" }, 503);
+      }
+      try {
+        clearConfigTopLevelDeletionIntent(config, ["combos"]);
+        adoptPublishedConfigSnapshot(config, responseConfig);
+        adoptPersistedCombos(config, storedCombos, [...Object.keys(storedCombos), ...liveOnly]);
+        if (responseConfig.combos === undefined) adoptPersistedConfigField(config, "combos", undefined);
+        clearConfigTopLevelDeletionIntent(config, ["combos"]);
+        if (liveOnly.length > 0) {
+          const { clearComboSelectionState, clearComboTargetCooldowns } = await import("../../combos");
+          for (const id of liveOnly) {
+            clearComboSelectionState(id);
+            clearComboTargetCooldowns(id);
+          }
+        }
+        notifyLiveConfigObservers(config);
+        reconcileLiveStateStores();
+        await convergeCodexCatalog();
+      } catch {
+        return jsonResponse({ error: "authoritative config could not be adopted" }, 503);
+      }
+    }
     const selectors = url.searchParams.getAll("fallbackTarget");
     if (selectors.length) {
       if (selectors.length > 64 || selectors.some(selector => selector.length > 512)) {
@@ -277,18 +592,21 @@ export async function handleComboRoutes(ctx: ManagementContext): Promise<Respons
     }
     const { comboPublicModelId, getCombo, listComboIds } = await import("../../combos");
     const { configuredComboProviderBilling } = await import("../../combos/billing");
+    // After adoption the live combos are the persisted ones.
+    const outputConfig = authoritative ? config : responseConfig;
     return jsonResponse({
-      combos: listComboIds(config).map(id => {
-        const combo = getCombo(config, id)!;
+      writeFence: comboWriteFence(),
+      combos: listComboIds(outputConfig).map(id => {
+        const combo = getCombo(outputConfig, id)!;
         return {
           id,
           model: comboPublicModelId(id, combo),
           ...sparseComboConfig(combo),
-          revision: comboRevision(config.combos![id]!),
+          revision: comboRevision(outputConfig.combos![id]!),
         };
       }),
       // The dashboard labels targets with the billing class the quota-only dispatcher applies.
-      providerBilling: Object.fromEntries(Object.entries(config.providers)
+      providerBilling: Object.fromEntries(Object.entries(outputConfig.providers)
         .map(([name, provider]) => [name, configuredComboProviderBilling({ ...provider, name })])),
     });
   }
@@ -628,6 +946,7 @@ export async function handleComboRoutes(ctx: ManagementContext): Promise<Respons
     // declarations, and every migrated reference together, never partially.
     try {
       commitProviderPatch(config, () => {
+        if (comboWriteExpired(url)) throw new ComboWriteExpired("combo write expired");
         const current = config.combos?.[sourceId];
         if (body.ifRevision !== undefined && (!current || comboRevision(current) !== body.ifRevision)) throw new ComboRevisionConflict();
         if (ifAbsent && current) throw new ComboRevisionConflict();
@@ -709,28 +1028,38 @@ export async function handleComboRoutes(ctx: ManagementContext): Promise<Respons
         }
       }, deps.saveConfigPreservingClaudeCode ?? saveConfigPreservingClaudeCode);
     } catch (error) {
+      if (error instanceof ComboWriteExpired) return comboWriteExpiredResponse(ctx);
       if (error instanceof ComboRevisionConflict) {
         // The transaction has rolled back; adopt only after it, or the rollback would undo it.
-        const adopted = error.stored ? adoptStoredCombos(config, error.stored, [sourceId, id]) : [];
-        if (adopted.length > 0) {
-          // Same follow-up as a save: runtime state and the catalog track the adopted rows.
-          notifyLiveConfigObservers(config);
-          reconcileLiveStateStores();
-          for (const adoptedId of adopted) {
-            clearComboSelectionState(adoptedId);
-            clearComboTargetCooldowns(adoptedId);
-          }
-          await convergeCodexCatalog();
-        }
-        return jsonResponse({ error: "combo revision conflict", code: "combo_revision_conflict" }, 409);
+        return revisionConflictResponse(ctx, error, [sourceId, id]);
       }
       if (isConfigWriteRefusal(error)) throw error;
       if (!(error instanceof ConfigWritePublishedError)) {
         return jsonResponse({ error: "combo could not be saved" }, 500);
       }
-      // Published but bookkeeping failed: live observers (JEV quota activation) still follow the saved combo.
-      notifyLiveConfigObservers(config);
-      throw error;
+      // Publication is authoritative. Confirm the exact durable combo before returning a
+      // success receipt, and never serialize the bookkeeping cause to the client.
+      try {
+        const persistedSnapshot = readConfigFileSnapshot();
+        const persisted = persistedSnapshot.diagnostics;
+        if (persisted.source !== "file") {
+          notifyLiveConfigObservers(config);
+          try { await convergeCodexCatalog(); } catch { /* retryable follow-up */ }
+          if (shouldSyncClaudeAgentDefs) try { await syncClaudeAgentDefsBestEffort(); } catch { /* retryable follow-up */ }
+          return configSaveStateUnknownResponse(req, config);
+        }
+        return await publishedPutResponse(req, config, persisted.config, persisted.config.combos ?? {}, id, sourceId, stored, newPublicModel,
+          sidecarParsed.targets ?? [],
+          sidecarParsed.targets?.filter(({ provider, model }) => Object.hasOwn(sidecarPatches.get(provider) ?? {}, model)) ?? [],
+          persistedSnapshot.raw,
+          clearComboSelectionState, clearComboTargetCooldowns, convergeCodexCatalog,
+          shouldSyncClaudeAgentDefs ? syncClaudeAgentDefsBestEffort : undefined);
+      } catch {
+        notifyLiveConfigObservers(config);
+        try { await convergeCodexCatalog(); } catch { /* retryable follow-up */ }
+        if (shouldSyncClaudeAgentDefs) try { await syncClaudeAgentDefsBestEffort(); } catch { /* retryable follow-up */ }
+        return configSaveStateUnknownResponse(req, config);
+      }
     }
     const saved = structuredClone(config.combos![id]!);
     reconcileLiveStateStores();
@@ -749,9 +1078,10 @@ export async function handleComboRoutes(ctx: ManagementContext): Promise<Respons
   if (url.pathname === "/api/combos" && req.method === "DELETE") {
     const id = url.searchParams.get("id")?.trim();
     if (!id) return jsonResponse({ error: "id query param is required" }, 400);
-    if (!Object.hasOwn(config.combos ?? {}, id)) {
-      return jsonResponse({ error: "unknown combo" }, 404);
-    }
+    const unknown = () => Object.hasOwn(config.combos ?? {}, id) ? null : jsonResponse({ error: "unknown combo" }, 404);
+    const missing = unknown();
+    if (missing) return missing;
+    const ifRevision = url.searchParams.get("ifRevision");
     const dependents = Object.entries(config.combos ?? {}).filter(([otherId, combo]) =>
       otherId !== id && typeof combo.decisionModel === "string"
       && resolveComboId(config, normalizeDecisionModelSelector(config, combo.decisionModel.trim())) === id,
@@ -761,13 +1091,44 @@ export async function handleComboRoutes(ctx: ManagementContext): Promise<Respons
         code: "combo_has_dependent_combos", combos: dependents }, 409);
     }
     const { clearComboSelectionState, clearComboTargetCooldowns } = await import("../../combos");
-    delete config.combos![id];
-    if (Object.keys(config.combos!).length === 0) deleteConfigTopLevelKey(config, "combos");
+    if (comboWriteExpired(url)) return comboWriteExpiredResponse(ctx);
+    const removed = unknown();
+    if (removed) return removed;
+    const deletedCombo = structuredClone(config.combos![id]!);
+    let saved = false;
     try {
-      saveConfigPreservingClaudeCode(config);
-    } catch (error) {
-      if (error instanceof ConfigWritePublishedError) notifyLiveConfigObservers(config);
-      throw error;
+      withConfigMutationLockSync(() => {
+        if (ifRevision !== null) assertStoredRevision(config, id, ifRevision);
+        delete config.combos![id];
+        if (Object.keys(config.combos!).length === 0) deleteConfigTopLevelKey(config, "combos");
+        saveConfigPreservingClaudeCode(config);
+        saved = true;
+      });
+    } catch (cause) {
+      if (cause instanceof ComboRevisionConflict) return revisionConflictResponse(ctx, cause, [id]);
+      // The lock commits after the file was replaced, and that failure does not take the deletion back.
+      const error = saved && !(cause instanceof ConfigWritePublishedError) ? new ConfigWritePublishedError(cause) : cause;
+      // The refusal boundary takes the deletion back and answers with the reason.
+      if (isConfigWriteRefusal(error)) throw error;
+      if (!(error instanceof ConfigWritePublishedError)) {
+        (config.combos ??= {})[id] = deletedCombo;
+        clearConfigTopLevelDeletionIntent(config, ["combos"]);
+        return jsonResponse({ error: "combo could not be deleted" }, 500);
+      }
+      try {
+        const persisted = readConfigFileSnapshot().diagnostics;
+        if (persisted.source !== "file") {
+          notifyLiveConfigObservers(config);
+          try { await convergeCodexCatalog(); } catch { /* retryable follow-up */ }
+          return configSaveStateUnknownResponse(req, config);
+        }
+        return await publishedDeleteResponse(req, config, persisted.config, persisted.config.combos ?? {}, id,
+          clearComboSelectionState, clearComboTargetCooldowns, convergeCodexCatalog);
+      } catch {
+        notifyLiveConfigObservers(config);
+        try { await convergeCodexCatalog(); } catch { /* retryable follow-up */ }
+        return configSaveStateUnknownResponse(req, config);
+      }
     }
     reconcileLiveStateStores();
     clearComboSelectionState(id);

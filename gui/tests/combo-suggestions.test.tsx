@@ -16,10 +16,13 @@ import {
 } from "../src/combo-suggestions";
 import { isValidComboId, type ComboItem } from "../src/combo-workspace-data";
 import { ComboSuggestions, type ComboSuggestionsProps } from "../src/components/route-board/ComboSuggestions";
+import type { ComboWriteGuard } from "../src/combo-write-marker";
 import { useSuggestionExclusions } from "../src/components/route-board/use-suggestion-exclusions";
 import { WorkspaceSuggestions } from "../src/components/route-board/WorkspaceSuggestions";
 import { LanguageProvider } from "../src/i18n/provider";
 
+const sendAlways: ComboWriteGuard = async send => ({ value: await send() });
+const sendToTest = (path: string, init: RequestInit) => fetch(`/test${path}`, init);
 const combo = (id: string, targets: Array<[string, string]>, extra: Partial<ComboItem> = {}): ComboItem => ({
   id,
   model: `combo/${id}`,
@@ -507,7 +510,7 @@ describe("ComboSuggestions card", () => {
     try {
       let state: ReturnType<typeof useSuggestionExclusions> | null = null;
       const Probe = ({ base }: { base: string }) => {
-        const exclusions = useSuggestionExclusions(base);
+        const exclusions = useSuggestionExclusions(base, sendAlways, (path, init) => fetch(`${base}${path}`, init));
         useEffect(() => { state = exclusions; }, [exclusions]);
         return null;
       };
@@ -555,7 +558,7 @@ describe("ComboSuggestions card", () => {
       return Response.json({ excludedProviders: persistedExclusions, meteredComboIds: revoke ? [] : ["opus"] });
     }) as typeof fetch;
     try {
-      const view = (combos: ComboItem[]) => <LanguageProvider><WorkspaceSuggestions
+      const view = (combos: ComboItem[]) => <LanguageProvider><WorkspaceSuggestions sendWrite={sendToTest} guardWrite={sendAlways}
         active apiBase="/test" combos={combos} providers={PROVIDERS} models={catalog}
         quotaReports={null} quotaNow={0} lockedComboId={null} onRefresh={() => {}}
       /></LanguageProvider>;
@@ -662,7 +665,7 @@ describe("ComboSuggestions card", () => {
         return Response.json({ excludedProviders: persistedExclusions, meteredComboIds: persistedConsent ? ["opus"] : [] });
       }) as typeof fetch;
       try {
-        const view = (allowMeteredTargets: boolean) => <LanguageProvider><WorkspaceSuggestions
+        const view = (allowMeteredTargets: boolean) => <LanguageProvider><WorkspaceSuggestions sendWrite={sendToTest} guardWrite={sendAlways}
           active apiBase="/test" combos={[{ ...existing, allowMeteredTargets }]} providers={PROVIDERS}
           models={catalog}
           quotaReports={null} quotaNow={0} lockedComboId={null}
@@ -701,12 +704,36 @@ describe("ComboSuggestions card", () => {
     });
   }
 
+  test("a suggestion or an exclusion that cannot be recorded is not sent", async () => {
+    const originalFetch = globalThis.fetch;
+    const name = "kimi-k3-1-pro";
+    const writes: string[] = [];
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      if (init?.method) writes.push(`${init.method} ${url}`);
+      return Response.json({ excludedProviders: [], meteredComboIds: ["opus"] });
+    }) as typeof fetch;
+    try {
+      let guarded = 0;
+      await mount(<LanguageProvider><WorkspaceSuggestions sendWrite={sendToTest} guardWrite={async () => { guarded += 1; return null; }}
+        active apiBase="/test" combos={[combo("opus", [["kimi", name]], { allowMeteredTargets: true })]} providers={PROVIDERS}
+        models={models([["kimi", name], ["google-vertex", name]])}
+        quotaReports={null} quotaNow={0} lockedComboId={null} onRefresh={() => {}}
+      /></LanguageProvider>);
+      await act(async () => { button(card("opus"), "Add to combo").click(); });
+      await act(async () => { host.querySelector<HTMLButtonElement>(".rb-suggest-exclude-toggle")!.click(); });
+      await act(async () => { host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(); });
+      expect([guarded, writes]).toEqual([2, []]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   test("failed exclusions hide actions until a successful retry", async () => {
     const originalFetch = globalThis.fetch;
     const pending: Array<(response: Response) => void> = [];
     globalThis.fetch = (() => new Promise<Response>((resolve) => pending.push(resolve))) as typeof fetch;
     try {
-      await mount(<LanguageProvider><WorkspaceSuggestions
+      await mount(<LanguageProvider><WorkspaceSuggestions sendWrite={sendToTest} guardWrite={sendAlways}
         active apiBase="/test" combos={[]} providers={PROVIDERS}
         models={models([["kimi", "kimi-x"], ["xai", "kimi-x"]])}
         quotaReports={null} quotaNow={0} lockedComboId={null} onRefresh={() => {}}
