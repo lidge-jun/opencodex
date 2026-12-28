@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readOwnedTunnelPid, spawnOwnedNode } from "../runtime/owned-processes";
+import { observeOwnedTunnel, spawnOwnedNode, type TunnelObservation } from "../runtime/owned-processes";
 import type { OcxClaudeRemoteHostConfig } from "../types";
 
 /**
@@ -80,8 +80,8 @@ function tunnelKey(host: string): string {
   return "claude:" + createHash("sha256").update(host).digest("hex");
 }
 
-export function readClaudeRemoteTunnelPid(configDir: string, host: string): number | null {
-  return readOwnedTunnelPid(configDir, tunnelKey(host));
+export function observeClaudeRemoteTunnel(configDir: string, host: string): TunnelObservation {
+  return observeOwnedTunnel(configDir, tunnelKey(host));
 }
 
 export interface TunnelChildProcess {

@@ -49,10 +49,13 @@ a claim on a home without locks or with a damaged fence database. The fence is t
 the holder can read `home-lease.sqlite`. It is raised first, so a crash in between skips an epoch and
 never reuses one. A start that cannot raise it fails and gives the lock back. SQLite's `SQLITE_NOTADB` result preserves legacy startup, OAuth saves and spend compaction beside
 a damaged database. Other nonbusy open and read failures on a lock-capable home refuse the write
-with `HOME_LEASE_UNAVAILABLE`. Admission to a token refresh waits only for contention. A failed
-fence check before admission stops the exchange. If upstream has already rotated the grant, the
-caller receives the refusal through the config mutation error. The refresh retains the successor
-in memory and holds the grant lock while retrying the generation-checked save with backoff. A
+with `HOME_LEASE_UNAVAILABLE`. Codex and the generic, xAI and Anthropic OAuth refresh paths
+check the original home and epoch and probe fresh write authority before exchanging a grant.
+Anthropic does this before recording the dispatch intent. A refusal stops the exchange.
+The probe holds no lock over network I/O, so publication checks the fence again. If upstream
+has already rotated the grant when the fence refuses publication, the caller sees the refusal.
+The refresh retains the successor in memory and holds the grant lock while retrying the
+generation-checked save with backoff. A
 changed home, lease epoch or credential generation ends that attempt. The [account store](providers/openai-accounts.md)
 defines refresh settlement and the limits of in-memory recovery. Every engine raises both the fence and its own record.
 

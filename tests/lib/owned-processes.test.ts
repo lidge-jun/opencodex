@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { acquireSpendLedgerServerLifecycle } from "../../src/server/index/spend-ledger-lifecycle";
 import { SpendLedgerOwnerError } from "../../src/lib/spend-ledger-owner";
-import { readOwnedTunnelPid, serverTracksChildren, spawnOwnedProcess } from "../../src/runtime/owned-processes";
+import { observeOwnedTunnel, serverTracksChildren, spawnOwnedProcess } from "../../src/runtime/owned-processes";
 import { createLinkSupervisor } from "../../src/link/supervisor";
 import { startIdentityOf } from "../../src/lib/process-holder.mjs";
 import * as processHolder from "../../src/lib/process-holder.mjs";
@@ -255,7 +255,7 @@ test("a lock-unsupported home records a real managed child privately and leaves 
         pid: child.pid, startId: startIdentityOf(child.pid), ownerPid: process.pid, engine: "ts", writerEpoch: 2,
       }]);
       expect(readFileSync(registry(), "utf8")).toBe(previous);
-      expect(readOwnedTunnelPid(home, "owned-test")).toBe(child.pid);
+      expect(observeOwnedTunnel(home, "owned-test")).toEqual({ state: "running", pid: child.pid });
       expect(alive()).toHaveLength(names.length);
       child.kill("SIGKILL");
       await child.exited;

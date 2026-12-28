@@ -1,12 +1,12 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { acquireHomeLease, type HomeLease } from "../../src/runtime/home-lease";
 import { getValidAccessTokenForAccount, OAUTH_PROVIDERS, refreshGenericAccountWithLock } from "../../src/oauth";
 import {
-  createOAuthRefreshIntentLock, getAccountCredential, getAccountSet, getAuthRefreshIntentLockPath, getAuthRefreshIntentPath,
+  createOAuthRefreshIntentLock, getAccountCredential, getAccountSet, getAuthRefreshIntentLockPath, getAuthRefreshIntentPath, getAuthStoreLockPath,
   readOAuthRefreshIntent, saveAccountCredential, saveCredential,
 } from "../../src/oauth/store";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -143,3 +143,52 @@ test("losing the account guard during a delayed interim save stops the remaining
   expect(readFileSync(path, "utf8")).toBe("replacement");
   expect(getAccountCredential("kimi", id)?.refresh).toBe("first");
 }, SPAWN_BUDGET_MS);
+
+test("a retained OAuth successor survives an auth store lock timeout after fence repair", async () => {
+  const original = { access: "old", refresh: "first", expires: 1 };
+  await saveCredential("kimi", original);
+  const id = getAccountSet("kimi")!.activeAccountId;
+  const accountLock = getAuthRefreshIntentLockPath("kimi", id);
+  const storeLock = getAuthStoreLockPath();
+  const seen: string[] = [];
+  let elapsed = 0;
+  const work = refreshGenericAccountWithLock("kimi", id, {
+    ...OAUTH_PROVIDERS.kimi!,
+    async refresh(token) {
+      seen.push(token);
+      unavailable = true;
+      return { access: "fresh", refresh: "second", expires: Date.now() + 3_600_000 };
+    },
+  }, original, {
+    storeLock: { waitTimeoutMs: 1, now: () => elapsed, sleep: async () => { elapsed++; } },
+  });
+  await expect(work).rejects.toMatchObject({ code: "HOME_LEASE_UNAVAILABLE" });
+  writeFileSync(storeLock, "another writer");
+  unavailable = false;
+  // The next attempt hits the real file lock and exhausts its one-tick deadline.
+  await until(() => elapsed > 0);
+  expect(getAccountCredential("kimi", id)?.refresh).toBe("first");
+  unlinkSync(storeLock);
+  await until(() => !existsSync(accountLock));
+  expect(getAccountCredential("kimi", id)?.refresh).toBe("second");
+  expect(seen).toEqual(["first"]);
+}, SPAWN_BUDGET_MS);
+
+for (const provider of providers) {
+  test(`${provider} refuses an unreadable writer fence before the OAuth exchange`, async () => {
+    const original = { access: "old", refresh: "first", expires: 1, accountId: "test", source: "oauth" as const };
+    await saveCredential(provider, original);
+    const id = getAccountSet(provider)!.activeAccountId;
+    const def = OAUTH_PROVIDERS[provider]!;
+    const previous = def.refresh;
+    restore.push(() => { def.refresh = previous; });
+    let calls = 0;
+    def.refresh = async () => { calls++; throw new Error("unexpected exchange"); };
+    unavailable = true;
+    const failure = await getValidAccessTokenForAccount(provider, id).catch(error => error);
+    expect(calls).toBe(0);
+    expect(failure).toMatchObject({ code: "HOME_LEASE_UNAVAILABLE" });
+    expect(readOAuthRefreshIntent(provider, id)).toBeUndefined();
+    expect(getAccountCredential(provider, id)?.refresh).toBe("first");
+  });
+}

@@ -1,10 +1,10 @@
 /** Keep a rotated grant and its account lock while only the fenced store mutation is retried. */
 import { getConfigDir } from "../config/config-dir";
-import { homeLeaseSnapshot, WriterFenceBusyError, WriterFenceUnavailableError } from "../runtime/home-lease";
+import { assertRefreshAdmission, homeLeaseSnapshot, WriterFenceBusyError, WriterFenceUnavailableError } from "../runtime/home-lease";
 import { OAuthTokenRefreshStaleError } from "./refresh-flight-errors";
 import type { OAuthRefreshFlightEvidence } from "./refresh-flight-retirement";
 import {
-  createOAuthRefreshIntentLock, readOAuthRefreshIntent, sameOAuthRefreshIntentAttempt,
+  createOAuthRefreshIntentLock, OAuthFileLockError, readOAuthRefreshIntent, sameOAuthRefreshIntentAttempt,
   type OAuthFileLockGuard, type OAuthRefreshIntent,
 } from "./refresh-intent";
 import { oauthLoginIncarnation } from "./refresh-outcomes";
@@ -23,7 +23,7 @@ export async function withRefreshCommit(
   provider: string,
   accountId: string,
   deps: { intentLock?: ReturnType<typeof createOAuthRefreshIntentLock>; flight?: OAuthRefreshFlightEvidence },
-  run: (save: SaveRefresh, guard: OAuthFileLockGuard) => Promise<string>,
+  run: (save: SaveRefresh, guard: OAuthFileLockGuard, admit: () => void) => Promise<string>,
 ): Promise<string> {
   const home = getConfigDir();
   const epoch = homeLeaseSnapshot(home).writerEpoch;
@@ -61,7 +61,8 @@ export async function withRefreshCommit(
         });
       } catch (error) {
         const fence = error instanceof WriterFenceUnavailableError || error instanceof WriterFenceBusyError;
-        if (!fence && !(retry && error instanceof OAuthMutationBusyError)) throw error;
+        const storeBusy = error instanceof OAuthMutationBusyError || error instanceof OAuthFileLockError;
+        if (!fence && !(retry && storeBusy)) throw error;
         if (!retry) {
           retry = true;
           if (!retained) {
@@ -77,7 +78,7 @@ export async function withRefreshCommit(
       }
     }
   };
-  const work = run(save, guard).finally(() => guard.release());
+  const work = run(save, guard, () => assertRefreshAdmission(home, epoch)).finally(() => guard.release());
   // The flight map keeps its bounded slot until work settles. Direct callers have no map.
   return deps.flight?.refuseWait ? work : Promise.race([work, refused.promise]);
 }

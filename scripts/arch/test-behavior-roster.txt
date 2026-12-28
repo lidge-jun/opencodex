@@ -1548,6 +1548,7 @@
 2	`${protocol} upstream failure delivers 502 and releases ${input === "buffered" ? "a buffered" : "an"} unfinished upload`
 12	`${protocol}: ${scenario} invokes real admission and real native parser/handler`
 2	`${provider} orders full and partial observations per window and generation`
+3	`${provider} refuses an unreadable writer fence before the OAuth exchange`
 3	`${provider} retains a rotated OAuth successor across a writer fence refusal`
 3	`${rejection} refusal has no fabricated history ID`
 6	`${removal} revocation ignores an unrelated malformed journal (${malformed})`
@@ -2028,6 +2029,7 @@
 4	`disk-only destination refuses unresolved move (legacy ${legacy}, source rejected ${rejectSource})`
 5	`disposed budget ignores late ${operation} without resurrecting either accounting scope`
 3	`distributed pause rejects stale or unowned ${change}`
+2	`doctor keeps a down forward unverified with ${evidence} in the child registry`
 9	`does not memoize a ${variant} replacement`
 2	`echo flag survives guard, tap and rewrite=${rewrite}`
 2	`empty choice error retains ordinary SSE framing: ${error}`
@@ -4151,6 +4153,7 @@
 1	a resumed intent whose write fails leaves no live mark behind, so the link stays suspended
 1	a resumed removal that skips a recorded cleanup still runs as an open revoke, so a failed commit leaves the owner unresolved and suspended
 1	a resumed retirement settles its entry before clearing the receipt, so a failed settle is resumed again
+1	a retained OAuth successor survives an auth store lock timeout after fence repair
 8	a retained child deadline refuses %s without publishing or losing cleanup ownership
 1	a retained command delays a later overlapping step
 1	a retained stop defers periodic sync while Home requests keep their original result
@@ -56986,6 +56989,7 @@
 1	preserves OpenCode Go session affinity across key rotation
 1	re-applies xAI cache affinity without OAuth CLI headers after key rotation
 # rotated Codex credential under config lock contention
+1	Codex rechecks the writer fence between grant lock admission and exchange
 2	`a refused forced refresh settles only after repair or takeover (takeover=${takeover})`
 2	`refresh admission surfaces ${code} without waiting for contention`
 1	a busy publication fence is retried without blocking the event loop

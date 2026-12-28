@@ -272,7 +272,7 @@ test("doctor marks a remote forward without an owned tunnel as unverified", asyn
   expect(remote.hint).toContain("confirming its command and ownership");
 });
 
-test("doctor confirms a remote forward is stopped when no legacy record remains", async () => {
+async function inspectDownForward() {
   const config = baseConfig({
     claudeCode: {
       enabled: true,
@@ -299,12 +299,34 @@ test("doctor confirms a remote forward is stopped when no legacy record remains"
     }),
   });
 
-  const remote = report.remoteHosts[0]!;
+  return report.remoteHosts[0]!;
+}
+
+test("doctor confirms a remote forward is stopped when no legacy record remains", async () => {
+  const remote = await inspectDownForward();
   expect(remote).toMatchObject({ tunnelStatus: "stopped", legacyPidfile: "absent", level: "warn" });
   expect(remote.detail).toContain("tunnel=stopped (confirmed)");
   expect(remote.detail).toContain("forward unreachable");
   expect(remote.detail).not.toContain("unverified");
 });
+
+for (const evidence of ["unreadable", "unknown identity"]) {
+  test(`doctor keeps a down forward unverified with ${evidence} in the child registry`, async () => {
+    const path = join(root, "owned-processes.json");
+    const row = {
+      kind: "ssh", key: "claude:" + createHash("sha256").update("gpu-stopped").digest("hex"),
+      role: "server", engine: "ts", homeId: "test-home", writerEpoch: 1, pid: process.pid,
+      startId: "unobservable", ownerScope: { unprovable: true }, ownerPid: process.pid + 1, ownerStartId: "old",
+    };
+    const bytes = evidence === "unreadable" ? "{broken" : JSON.stringify({ schema: 1, children: [row] });
+    writeFileSync(path, bytes);
+    const remote = await inspectDownForward();
+    expect(remote).toMatchObject({ tunnelStatus: "unverified", tunnelPid: null, level: "warn" });
+    expect(remote.detail).not.toContain("stopped");
+    expect(remote.detail).toContain("forward unreachable");
+    expect(readFileSync(path, "utf8")).toBe(bytes);
+  });
+}
 
 test("stale settings.json reports exact token, port, and NO_PROXY loopback drift with remediation", async () => {
   ensureLocalInterceptCa(root);

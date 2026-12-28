@@ -60,14 +60,24 @@ function ownerFile(holder: HomeLeaseHolder, epoch: number): string {
   return `owned-processes-${digest}.json`;
 }
 
-/** Doctor reads a live identity, never a PID by itself. */
-export function readOwnedTunnelPid(configDir: string, key: string): number | null {
+export type TunnelObservation =
+  | { state: "running"; pid: number }
+  | { state: "absent" | "unknown"; pid: null };
+
+/** Only a complete, readable lookup can establish absence. A verified live match takes precedence. */
+export function observeOwnedTunnel(configDir: string, key: string): TunnelObservation {
   try {
     const descriptor = readHomeLeaseDescriptor(configDir);
     const file = descriptor?.engineSwitchBlocked ? ownerFile(descriptor, descriptor.writerEpoch) : FILE;
-    const row = parse(read(join(configDir, file))).find(r => r.kind === "ssh" && r.key === key && observeHolder(r) === "running");
-    return row?.pid ?? null;
-  } catch { return null; }
+    let unknown = false;
+    for (const row of parse(read(join(configDir, file)))) {
+      if (row.kind !== "ssh" || row.key !== key) continue;
+      const state = observeHolder(row);
+      if (state === "running") return { state, pid: row.pid };
+      if (state === "unknown") unknown = true;
+    }
+    return { state: unknown ? "unknown" : "absent", pid: null };
+  } catch { return { state: "unknown", pid: null }; }
 }
 
 function ownerExited(row: RecordEntry): boolean {

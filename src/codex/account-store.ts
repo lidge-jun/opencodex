@@ -19,7 +19,7 @@ import {
 } from "../config";
 import { configGenerationFailureReason } from "../config/mutation-lock";
 import {
-  assertWriterEpoch, HomeLeaseError, homeLeaseSnapshot, isWriterSuperseded, WriterFenceBusyError, WriterFenceUnavailableError,
+  assertRefreshAdmission, assertWriterEpoch, HomeLeaseError, homeLeaseSnapshot, isWriterSuperseded, WriterFenceBusyError, WriterFenceUnavailableError,
 } from "../runtime/home-lease";
 import { notifyCodexStoreLoaded } from "../lib/decision-quota-sink";
 import { didRunOptionalShutdownHooks } from "../lib/optional-shutdown-hooks";
@@ -1647,6 +1647,8 @@ async function resolveCodexToken(
     }
     // Shutdown has stopped waiting for new refreshes; the stored token is still unspent, so keep it.
     if (didRunOptionalShutdownHooks()) throw new CodexCredentialRefreshBusyError();
+    // The fence may have changed since acquiring the grant lock.
+    assertRefreshAdmission(flightHome, flightEpoch);
     // An account with its own route (codexAccounts[].egress) refreshes through it, like its requests.
     const res = await codexAccountFetch(id)(CHATGPT_TOKEN_URL, {
       method: "POST",

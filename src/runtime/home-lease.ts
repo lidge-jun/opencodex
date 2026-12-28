@@ -531,6 +531,12 @@ export function withHomeWriteAuthority<T>(configDir: string, write: () => T): T 
   }
 }
 
+/** Probe fresh write authority just before spending a refresh grant. Never hold it over network I/O. */
+export function assertRefreshAdmission(home: string, epoch: number | null): void {
+  if (home !== getConfigDir() || homeLeaseSnapshot(home).writerEpoch !== epoch) throw staleEpochError();
+  withHomeWriteAuthority(home, () => {});
+}
+
 /** The id of a home this process holds, for the state manifest. */
 export function heldHomeId(configDir = getConfigDir()): string | null {
   return activeLeases.get(homeAt(configDir).key)?.homeId ?? null;

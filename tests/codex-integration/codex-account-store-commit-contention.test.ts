@@ -215,6 +215,28 @@ describe("rotated Codex credential under config lock contention", () => {
     });
   }
 
+  test("Codex rechecks the writer fence between grant lock admission and exchange", async () => {
+    const lease = acquireHomeLease({ role: "server" });
+    const exec = Database.prototype.exec;
+    const sent = singleUseTokenEndpoint();
+    saveCodexAccountCredential("preflight", credential("preflight"));
+    let refused = false;
+    const fault = spyOn(Database.prototype, "exec").mockImplementation(function (this: Database, sql: string, ...args: never[]) {
+      if (!refused && sql.endsWith("; BEGIN") && readdirSync(home).some(name => name.startsWith("codex-refresh-") && name.endsWith(".lock"))) {
+        refused = true;
+        throw Object.assign(new Error("open failed"), { code: "SQLITE_CANTOPEN" });
+      }
+      return exec.call(this, sql, ...args);
+    });
+    try {
+      const error = await failure(getValidCodexToken("preflight"));
+      expect(refused).toBe(true);
+      expect(sent).toEqual([]);
+      expect(error).toMatchObject({ code: "HOME_LEASE_UNAVAILABLE" });
+      expect(storedRefreshToken("preflight")).toBe("preflight-grant-1");
+    } finally { fault.mockRestore(); lease.release(); }
+  });
+
   test("refresh admission still waits for actual writer-fence contention", async () => {
     const lease = acquireHomeLease({ role: "server" });
     saveCodexAccountCredential("busy-fence", credential("busy-fence"));

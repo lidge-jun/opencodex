@@ -143,7 +143,7 @@ export async function refreshXaiAccountWithLock(
 ): Promise<string> {
   const writerGeneration = captureConfigGeneration();
   const now = deps.now ?? Date.now;
-  return withRefreshCommit(provider, accountId, deps, async save => {
+  return withRefreshCommit(provider, accountId, deps, async (save, _guard, admit) => {
     const row = getAccountCredentialWithStatus(provider, accountId);
     if (!row) throw new OAuthLoginRequiredError(provider);
     if (row.paused) throw new OAuthAccountPausedError();
@@ -166,6 +166,7 @@ export async function refreshXaiAccountWithLock(
     }
     if (cached(provider, accountId, candidate, now)) throw new OAuthLoginRequiredError(provider);
     try {
+      admit();
       const fresh = merged(await observeOAuthRefresh(provider, accountId, () => def.refresh(candidate.refresh, deps.signal), row), candidate);
       const outcome = await save(fresh, {
         refreshedToken: true, storeLock: deps.storeLock, expectedGeneration: generation,
@@ -246,7 +247,7 @@ export async function refreshAnthropicAccountWithLock(
   if (!isAnthropicOAuthInstance(provider)) throw new UnsupportedOAuthProviderError(provider);
   const writerGeneration = captureConfigGeneration();
   const now = deps.now ?? Date.now;
-  return withRefreshCommit(provider, accountId, deps, async save => {
+  return withRefreshCommit(provider, accountId, deps, async (save, _guard, admit) => {
     const accountSet = getAccountSet(provider);
     const account = accountSet?.accounts.find(candidate => candidate.id === accountId);
     if (!accountSet || !account) throw new OAuthLoginRequiredError(provider);
@@ -324,6 +325,8 @@ export async function refreshAnthropicAccountWithLock(
     let refreshMayHaveReachedProvider = false;
     let attemptIntent: OAuthRefreshIntent | undefined;
     try {
+      // Refuse before creating a replay guard for a request that will not be sent.
+      admit();
       attemptIntent = writeOAuthRefreshIntent(provider, accountId, generation, now(), deps.flight?.flightId);
       if (deps.signal?.aborted) throw deps.signal.reason;
       // From this point on, even a synchronous client error is conservatively post-dispatch:
@@ -387,7 +390,7 @@ export async function refreshGenericAccountWithLock(
 ): Promise<string> {
   const writerGeneration = captureConfigGeneration();
   logOAuthEvent("OAuth refresh started", { provider, accountId });
-  return withRefreshCommit(provider, accountId, deps, async (save, guard) => {
+  return withRefreshCommit(provider, accountId, deps, async (save, guard, admit) => {
     // Re-read under the lock: a pause committed while this caller waited must stop the refresh.
     const row = getAccountCredentialWithStatus(provider, accountId);
     if (!row) throw new OAuthLoginRequiredError(provider);
@@ -445,6 +448,7 @@ export async function refreshGenericAccountWithLock(
     };
     try {
       if (deps.authorityCurrent && !deps.authorityCurrent()) throw new OAuthDiscoveryRefreshCancelledError();
+      admit();
       const refreshed = await observeOAuthRefresh(provider, accountId, () => def.refresh(stored.refresh, deps.signal, stored, accountId, onRotatedRefresh), row)
         .catch(async (error: unknown) => {
           if (unsavedRefresh !== undefined) await onRotatedRefresh(unsavedRefresh);

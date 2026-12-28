@@ -84,7 +84,8 @@ A rotation already dispatched still persists its result under the existing crede
 For generic, xAI and Anthropic refreshes, `src/oauth/refresh-commit.ts` keeps the account lock
 and the bounded refresh slot when the [home fence](../home-lease.md#taking-over-and-the-writer-epoch)
 refuses a rotated credential. Callers see the refusal. The owner renews its lock and retries only
-the store mutation with backoff outside the store queue. It rechecks the home, epoch, account
+the store mutation with backoff outside the store queue. A queue refusal or a timeout acquiring
+`auth.store.lock` during this retry leaves the successor pending. It rechecks the home, epoch, account
 login, credential generation, lock ownership and any Anthropic attempt before publication.
 A replacement wins. The pending credential exists only in memory, so process exit before repair
 can require a new login.

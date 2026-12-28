@@ -26,7 +26,7 @@ import {
 } from "../claude/intercept/settings";
 import { noProxyCoversLoopback } from "../claude/intercept/settings-no-proxy";
 import { inspectRemoteHost, type InspectRemoteHostOptions, type RemoteInspectionResult } from "../claude/remote-provision";
-import { readClaudeRemoteTunnelPid } from "../claude/remote-tunnel";
+import { observeClaudeRemoteTunnel } from "../claude/remote-tunnel";
 import { getConfigDir } from "../config/paths";
 import type { OcxConfig } from "../types";
 
@@ -397,7 +397,7 @@ export async function collectClaudeFirstPartyDoctorReport(
   const legacy = configuredRemotes.length ? readLegacyTunnels(configDir) : new Map<string, number>();
 
   for (const item of configuredRemotes) {
-    const tunnelPid = readClaudeRemoteTunnelPid(configDir, item.host);
+    const { state: registryState, pid: tunnelPid } = observeClaudeRemoteTunnel(configDir, item.host);
     const tunnelAlive = tunnelPid !== null;
     const legacyPid = legacy?.get(item.host);
     const legacyUnknown = legacy === null || legacyPid !== undefined;
@@ -414,12 +414,13 @@ export async function collectClaudeFirstPartyDoctorReport(
     }
 
     let level: DoctorCheckLevel = "ok";
-    const observedDown = !legacyUnknown && remoteProbe?.ok && !remoteProbe.portForwardReachable;
+    const observedDown = registryState === "absent" && !legacyUnknown && remoteProbe?.ok && !remoteProbe.portForwardReachable;
     const tunnelStatus = tunnelAlive ? "live" : observedDown ? "stopped" : "unverified";
     const parts: string[] = [
       `port=${item.remotePort}`,
       `tunnel=${tunnelStatus === "live" ? `live(pid ${tunnelPid})` : tunnelStatus === "stopped" ? "stopped (confirmed)" : "unverified"}`,
     ];
+    if (registryState === "unknown") parts.push("registry unverified");
     if (legacyUnknown) {
       parts.push(`legacy pidfile${legacyPid === undefined ? " unreadable" : ` (pid ${legacyPid})`}`);
     }
@@ -464,6 +465,11 @@ export async function collectClaudeFirstPartyDoctorReport(
           hint = `Ensure OpenCodex is running so the reverse SSH tunnel to ${item.host} is active (\`ocx claude remote status ${item.host} --probe\`).`;
         }
       }
+    }
+
+    if (registryState === "unknown") {
+      level = "warn";
+      hint = "Check the managed child registry and verify the SSH process and forward before restarting.";
     }
 
     // A verified current child can coexist with a legacy tunnel on another port.
