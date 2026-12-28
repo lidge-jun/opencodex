@@ -11,7 +11,7 @@ pub use crate::security::load_or_create_admin_token;
 /// Limit the wire identifier before making copies for routing, retries and request logs.
 const MAX_MODEL_BYTES: usize = 1024;
 
-fn check_model_size(model: &str) -> Result<(), String> {
+pub(crate) fn check_model_size(model: &str) -> Result<(), String> {
     if model.len() > MAX_MODEL_BYTES {
         return Err(format!("model exceeds {MAX_MODEL_BYTES} UTF-8 bytes"));
     }

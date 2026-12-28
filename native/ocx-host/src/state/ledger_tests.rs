@@ -313,6 +313,10 @@ fn zero_send_row_pressure_preserves_accounting_slots_and_one_separate_gap() {
 fn last_failed_settlement_recovers_the_warning_after_a_stalled_backlog() {
     let ledger = TestLedger::new();
     let target = ledger.path();
+    let path = ledger.0.join(HOME_LOCK_FILE);
+    let file = fs::File::create_new(&path).unwrap();
+    file.try_lock().unwrap();
+    let probe = fs::File::options().write(true).open(&path).unwrap();
     let (sent, seen) = mpsc::channel();
     let (release, blocked) = mpsc::channel();
     let timeout = Duration::from_secs(5);
@@ -326,6 +330,10 @@ fn last_failed_settlement_recovers_the_warning_after_a_stalled_backlog() {
             online |= id == "last";
             return Err("settlement could not be written".to_owned());
         }
+        assert!(matches!(
+            probe.try_lock(),
+            Err(fs::TryLockError::WouldBlock)
+        ));
         if !online {
             return Err("marker unavailable".to_owned());
         }
@@ -333,11 +341,14 @@ fn last_failed_settlement_recovers_the_warning_after_a_stalled_backlog() {
         writeln!(file, "{line}").unwrap();
         Ok(())
     });
+    writer.set_home(Some(file));
     writer.enqueue_line("first".into(), "{}".into());
     assert_eq!(seen.recv_timeout(timeout).unwrap(), "first");
     for id in ["middle", "last"] {
         writer.enqueue_line(id.into(), "{}".into());
     }
+    // Only the admitted items retain the lock during both marker attempts.
+    writer.set_home(None);
     release.send(()).unwrap();
     assert!(writer.flush_bounded(timeout));
     assert_eq!(writer.failures(), 3);

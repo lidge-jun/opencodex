@@ -254,8 +254,10 @@ pub fn handle_models(state: &HostState) -> Response<RespBody> {
                     row.insert("displayNameSource".into(), json!("fallback"));
                 }
             }
+            // Routing checks the complete selector before decoding the native ID.
+            let disabled = crate::config::check_model_size(&namespaced).is_err();
             row.insert("namespaced".into(), json!(namespaced));
-            row.insert("disabled".into(), json!(false));
+            row.insert("disabled".into(), json!(disabled));
             if let Some(window) = window {
                 row.insert("contextWindow".into(), json!(window));
             }

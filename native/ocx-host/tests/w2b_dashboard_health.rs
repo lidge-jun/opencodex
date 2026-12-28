@@ -522,6 +522,38 @@ fn dashboard_trusted_proxy_config_is_validated_fail_closed() {
     }
 }
 
+#[tokio::test]
+async fn model_rows_apply_the_routing_bound_to_the_full_utf8_selector() {
+    use ocx_host::config::{ModelEntry, ProviderModelSpec};
+    let home = TestHome::new("selector_limit");
+    let mut cfg = make_host_config(9, 10);
+    let edge = format!("org/{}", "한".repeat(339));
+    let over = format!("{edge}x");
+    cfg.providers.get_mut("p1").unwrap().models = Some(vec![
+        ProviderModelSpec::Id(edge.clone()),
+        ProviderModelSpec::Entry(ModelEntry {
+            id: over.clone(),
+            name: Some("Long model".to_owned()),
+            context_window: None,
+        }),
+    ]);
+    let server = spawn_host(&home, cfg.clone()).await;
+    let models = get_admin_json(server.port(), "/api/models").await;
+    for (i, model) in [edge, over].into_iter().enumerate() {
+        let row = &models[i];
+        assert_eq!(row["id"], model);
+        let selector = row["namespaced"].as_str().unwrap();
+        assert_eq!(selector.len(), 1024 + i);
+        assert_eq!(row["disabled"], i == 1);
+        let routed = cfg.resolve_model(selector);
+        assert_eq!(routed.is_err(), i == 1);
+        if let Ok(plan) = routed {
+            assert_eq!(plan.targets[0].model, model);
+        }
+    }
+    server.shutdown().await;
+}
+
 /// The TS management wire shapes R10 compares black-box (`native/ocx-e2e` R10).
 #[tokio::test]
 async fn management_wire_shapes_match_the_typescript_authority() {

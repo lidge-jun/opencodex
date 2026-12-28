@@ -45,6 +45,10 @@ before binding the listener if replay hits an I/O error. Restore read access,
 resolve file locks or repair storage, then restart. An absent ledger is valid.
 Do not remove an unreadable ledger to make startup succeed.
 
+The 1,024-byte routing limit includes the provider prefix and slash.
+The dashboard keeps longer model selectors visible but marks them disabled.
+Shorten the configured selector before using it with the native host.
+
 Check each combo target's `model` in `config.json`, including fallback targets.
 The native host now checks every target model ID at startup. Previously the
 check ran only when a request used the combo. An ID over 1,024 UTF-8 bytes,
