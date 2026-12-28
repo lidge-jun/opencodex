@@ -380,7 +380,9 @@ function outstandingBindings(base: Tree, pending: PendingCase[]) {
     throw new Error("Fetch full history to verify outstanding rust-pending associations");
   }
 
-  const paths = [MANIFEST, CASES, LEDGER];
+  // A trailing slash hides a symlink at the suite root from Git. Keep the
+  // slash on the directory constants for the prefix checks below.
+  const paths = [MANIFEST, CASES, LEDGER].map(path => path.replace(/\/$/, ""));
   const revisions = utf8.decode(git("rev-list", "--first-parent", base.ref, "--", ...paths)).trim();
   const ledgerCases = new Map<string, string[]>();
   const caseInfo = new Map<string, { id: string; phase: string }>();

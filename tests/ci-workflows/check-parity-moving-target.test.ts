@@ -324,6 +324,36 @@ describe("parity moving target Git guard", () => {
     expect(check(ref, 2, ref).error).toContain("full history");
   });
 
+  test.each(["ledger", "cases"])("a historical symlink at the %s root invalidates pending history", directory => {
+    const original = mergedException();
+    const path = harness + directory;
+    // Build the link in the index so the test needs no OS symlink privileges.
+    const blob = git("rev-parse", original + ":" + source).trim();
+    git("rm", "-r", "--cached", "--", path);
+    git("update-index", "--add", "--cacheinfo", "120000," + blob + "," + path);
+    git("commit", "-qm", "replace suite root with a link");
+    const invalid = git("rev-parse", "HEAD").trim();
+    expect(git("ls-tree", "-rz", "--full-tree", invalid, "--", path)).toBe("120000 blob " + blob + "\t" + path + "\0");
+
+    // Restore the regular files. A missing ledger snapshot would look like
+    // resolution and allow the original phase to be replaced on this tip.
+    git("rm", "--cached", "--", path);
+    if (directory === "ledger") {
+      write(manifest, { v: 1, areas: [{ ...area, phase: "15b" }] });
+      write(scenario, { ...example, covers: { ...example.covers, phase: "15b" }, targets: { ts: "supported", rust: "pending" } });
+    }
+    const tip = commit();
+    expect(check(tip, 2, tip).error).toBe("Invalid parity history at " + invalid);
+  });
+
+  test("similarly named siblings do not belong to the pending suite", () => {
+    mergedException();
+    write(harness + "ledger-x/invalid.json", "{");
+    write(harness + "cases-x/other/case.json", "{");
+    const tip = commit();
+    expect(check(tip, 0, tip).blockers).toEqual([blocker]);
+  });
+
   test("another matching area cannot replace an outstanding association", () => {
     const ref = mergedException();
     const extra = { ...area, id: "extra" };
