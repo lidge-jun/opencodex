@@ -264,7 +264,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.netns == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
@@ -276,14 +276,26 @@ jobs:
         with:
           role: test-runner
 
+      # One suite builds ocx-child and links it to the TypeScript proxy.
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+
       - name: Install dependencies
         run: bun install --frozen-lockfile
+
+      # Without this a missing program shows up only as a failure inside a case.
+      - name: Require the programs of the suites
+        run: which unshare setpriv ip openssl
 
       # Ubuntu's AppArmor keeps ordinary users from using a namespace. The machine is discarded after the job.
       - name: Allow network namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
       - name: Run the network namespace suites
+        env:
+          RUSTUP_TOOLCHAIN: ${{ env.RUST_VERSION }}
         run: bun scripts/ci/netns-parity-e2e.ts
 
   # One result for every pull request, including those that change no crate.

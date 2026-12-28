@@ -200,14 +200,17 @@ describe("crate selection", () => {
 });
 
 test("the namespace suites follow the TypeScript engine, the harness, the suites and their runner", () => {
-  const files = ["src/router.ts", "native/ocx-e2e/drive/network.ts", "tests/e2e-style/parity-pool-d12.test.ts", "tests/helpers/netns.ts",
+  // One suite builds ocx-child, so the crates it links count as well, directly or through another one.
+  const files = ["native/ocx-child/src/relay.rs", "native/ocx-acp/src/lib.rs", "native/goat2/crates/goat2-usage/src/lib.rs", "src/router.ts",
+    "native/ocx-e2e/drive/network.ts", "tests/e2e-style/parity-pool-d12.test.ts", "tests/helpers/netns.ts",
     "tests/fixtures/homes/v2.100.38/linux-x64/clean/usage.jsonl", "scripts/ci/netns-parity-e2e.ts", "scripts/ci/native-parity.ts"];
-  for (const path of [...files, ...NETNS_INPUTS.filter(input => !input.endsWith("/")), ...CHECK_INPUTS]) expect(selectsNetnsParity([path]), path).toBe(true);
-  expect(selectsNetnsParity(null)).toBe(true);
-  for (const path of ["README.md", "gui/src/main.tsx", "docs-site/index.md", "native/ocx-acp/src/lib.rs", "tests/router/a.test.ts"]) {
-    expect(selectsNetnsParity([path]), path).toBe(false);
+  for (const path of [...files, ...NETNS_INPUTS.filter(input => !input.endsWith("/")), ...CHECK_INPUTS]) expect(selectsNetnsParity(crates, [path]), path).toBe(true);
+  expect(selectsNetnsParity(crates, null)).toBe(true);
+  for (const path of ["README.md", "gui/src/main.tsx", "docs-site/index.md", "native/ocx-host/src/lib.rs", "tests/router/a.test.ts"]) {
+    expect(selectsNetnsParity(crates, [path]), path).toBe(false);
   }
-  expect(selectsNetnsParity([])).toBe(false);
+  expect(selectsNetnsParity(crates, [])).toBe(false);
+  expect(() => selectsNetnsParity([], ["README.md"])).toThrow("native/ocx-child");
 });
 
 describe("crates added later", () => {
@@ -316,8 +319,9 @@ describe("the workflow", () => {
     expect(workflow.env.RUST_VERSION).toBe("1.95");
     const steps = Object.values(workflow.jobs).flatMap(job => job.steps);
     const setups = steps.filter(candidate => candidate.uses?.startsWith("dtolnay/rust-toolchain@"));
-    expect(setups.map(setup => setup.with?.toolchain)).toEqual(["check", "package", "parity"].map(() => "${{ env.RUST_VERSION }}"));
+    expect(setups.map(setup => setup.with?.toolchain)).toEqual(["check", "package", "parity", "netns-parity"].map(() => "${{ env.RUST_VERSION }}"));
     expect(step("parity", "Build ocx-host").env?.RUSTUP_TOOLCHAIN).toBe("${{ env.RUST_VERSION }}");
+    expect(step("netns-parity", "Run the network namespace suites").env?.RUSTUP_TOOLCHAIN).toBe("${{ env.RUST_VERSION }}");
     for (const name of ["Format, lint and test", "Build ocx-core-wasm for WebAssembly"]) {
       expect(step("check", name).env?.RUSTUP_TOOLCHAIN).toBe("${{ env.RUST_VERSION }}");
     }
@@ -351,6 +355,8 @@ describe("the workflow", () => {
     const [here, all] = [workflow, load("ci.yml")].map(({ jobs }) => jobs["netns-parity"] as HostedJob);
     expect(here!.if).toBe("needs.changes.outputs.netns == 'true'");
     expect((workflow.jobs.changes as unknown as { outputs: Record<string, string> }).outputs.netns).toBe("${{ steps.select.outputs.netns }}");
+    // ocx-child needs Rust 1.95. ci.yml uses the stable toolchain in every job.
+    expect([here!, all!].map(job => job.steps[2]!.with?.toolchain)).toEqual(["${{ env.RUST_VERSION }}", "stable"]);
     // ci.yml leaves pull requests to this workflow, and a full dispatch there has to run the suites itself.
     expect(all!.if).toBe("github.event_name != 'pull_request'");
     for (const job of [here!, all!]) {
@@ -358,12 +364,17 @@ describe("the workflow", () => {
       expect([job.name, job.needs, job["runs-on"]]).toEqual(["netns parity", "changes", "ubuntu-latest"]);
       expect([job["continue-on-error"], job.permissions, job.env]).toEqual([undefined, undefined, undefined]);
       expect(job.steps.map(candidate => candidate.name)).toEqual([
-        "Checkout", "Setup project Bun", "Install dependencies", "Allow network namespaces", "Run the network namespace suites",
+        "Checkout", "Setup project Bun", "Setup Rust", "Install dependencies", "Require the programs of the suites",
+        "Allow network namespaces", "Run the network namespace suites",
       ]);
       for (const candidate of job.steps) for (const key of ["if", "continue-on-error"]) expect(candidate, candidate.name).not.toHaveProperty(key);
       expect(job.steps[0]!.with?.["persist-credentials"]).toBe(false as never);
       expect(job.steps[1]!.with).toEqual({ role: "test-runner" });
-      expect(job.steps.slice(3).map(candidate => candidate.run)).toEqual([
+      // A cold build of ocx-child and all suites have to fit.
+      expect((job as { "timeout-minutes"?: number })["timeout-minutes"]).toBe(45);
+      expect(job.steps[2]!.uses).toMatch(/^dtolnay\/rust-toolchain@[0-9a-f]{40}$/);
+      expect(job.steps.slice(4).map(candidate => candidate.run)).toEqual([
+        "which unshare setpriv ip openssl",
         "sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0", "bun scripts/ci/netns-parity-e2e.ts",
       ]);
     }
@@ -545,7 +556,11 @@ describe("the selection script on a pull request's merge commit", () => {
   });
 
   test("a crate ci.yml checks starts only the package check", () => {
-    expect(outputs(() => write("native/ocx-child/src/lib.rs", "// changed\n"))).toEqual({ crates: "", bun: "false", wasm: "false", package: "true", parity: "false", netns: "false" });
+    expect(outputs(() => write("native/remote-workspace-helper/src/lib.rs", "// changed\n"))).toEqual({ crates: "", bun: "false", wasm: "false", package: "true", parity: "false", netns: "false" });
+  });
+
+  test("a change of ocx-child also starts the namespace suites, one of which builds it", () => {
+    expect(outputs(() => write("native/ocx-child/src/lib.rs", "// changed\n"))).toEqual({ crates: "", bun: "false", wasm: "false", package: "true", parity: "false", netns: "true" });
   });
 
   test("a change of the harness starts the engine comparison", () => {

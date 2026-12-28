@@ -856,11 +856,19 @@ jobs:
     needs: changes
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - *checkout
       - *setup_test_bun
+      # One suite builds ocx-child and links it to the TypeScript proxy.
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master
+        with:
+          toolchain: stable
       - *install_root
+      # Without this a missing program shows up only as a failure inside a case.
+      - name: Require the programs of the suites
+        run: which unshare setpriv ip openssl
       # Ubuntu's AppArmor keeps ordinary users from using a namespace. The machine is discarded after the job.
       - name: Allow network namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0

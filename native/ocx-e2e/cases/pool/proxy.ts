@@ -90,6 +90,12 @@ export class ProxyRun {
       mkdirSync(path, { recursive: true, mode: 0o700 });
       writeFileSync(join(path, "antigravity-oauth-token"), "fixture", { mode: 0o600 });
     }
+    if (!this.scenario.mode) {
+      // The default login, which the proxy looks for in a file because of the variable that start() sets.
+      const path = join(home, ".gemini", "antigravity-cli");
+      mkdirSync(path, { recursive: true, mode: 0o700 });
+      writeFileSync(join(path, "antigravity-oauth-token"), "fixture", { mode: 0o600 });
+    }
     if (this.scenario.mode === "siwc") {
       for (const name of ["first", "second"]) {
         const path = join(ocxHome, "codex-app-server-profiles", name);
@@ -125,6 +131,7 @@ export class ProxyRun {
       homes: this.homes, listenPort: port, allowOpenEgress: false,
       argv: [process.execPath, "run", join(repo, "src/cli/index.ts"), "start", "--port", String(port)],
       env: { OPENCODEX_AGY_BIN: this.bin, OPENCODEX_CODEX_APP_SERVER_BIN: this.bin, D12_CANARY_SECRET: this.secret,
+        ...(this.scenario.mode ? {} : { OPENCODEX_AGY_DEFAULT_FILE_STORAGE: "1" }),
         ...(this.scenario.waitMs ? { OPENCODEX_AGY_TOOL_WAIT_MS: String(this.scenario.waitMs) } : {}) },
     });
     this.tree = new TreeObserver(this.engine.pid);
