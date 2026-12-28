@@ -62,6 +62,7 @@ failure behaviour it already had.
 
 | Store | While a newer version is on disk |
 | --- | --- |
+| `auth`, `codex-accounts` | No credential is served from the newer store. Refresh, account changes and login recovery leave it alone. |
 | `codex-reset-credit-journal` | No reset credit is redeemed automatically. |
 | `api-key-budgets` | Every budget reads as unavailable (`storage`) and closes what it covers. New consumption is held in `api-key-budgets.unwritten.json`, which grows with every request of a configured key until the store can be written again. |
 | `thought-signature-replay` | Signatures replay from memory until the process ends. |
@@ -94,9 +95,10 @@ failure behaviour it already had.
 - A thought-signature or Responses file that cannot be read at all has an unknown format, so it is not
   replaced either.
 
-`tests/config/config-state-forward-format.test.ts` covers each store, and
+`tests/oauth/oauth-store-preservation.test.ts` and `tests/codex-integration/codex-account-store-preservation.test.ts`
+cover the credential stores. `tests/config/config-state-forward-format.test.ts` covers the other stores, and
 `tests/cli/cli-start-forward-format.test.ts` starts, uses, inspects and stops OpenCodex on a home where
-all of them are newer.
+those stores are newer.
 
 ## Update contract
 
