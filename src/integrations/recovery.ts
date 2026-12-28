@@ -146,7 +146,7 @@ export function settlePendingOperation(recovery: PendingRecovery): boolean {
       // The stored record stays when it is the right one already, also without the values an earlier attempt gave up.
       let wanted = landed === null || (landed ? ownsNew : ownsOld) ? stored : landed ? record : priorRecord;
       if (partial && partial.released.length > 0 && wanted) {
-        wanted = ownedRemainder(wanted, parseConfig(target.before, recovery.format), partial.released);
+        wanted = ownedRemainder(wanted, partial.document, partial.released);
       }
       if (!sameRecord(stored, wanted)) {
         if (wanted) io.putRecord(wanted);

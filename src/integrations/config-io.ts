@@ -255,7 +255,7 @@ export interface IntegrationIO {
    * that the new ownership was written, so both files had been, and only putting them back can have been interrupted.
    */
   settlePartialWrite?: (
-    operation: Pick<IntegrationTransaction, "before" | "nextText" | "record" | "priorRecord">,
+    operation: Pick<IntegrationTransaction, "entry" | "before" | "nextText" | "record" | "priorRecord">,
     recorded: boolean,
   ) => SettledPartialWrite | null;
   /** Read-only active-session model IDs observed during the latest readText. */
@@ -285,6 +285,8 @@ export interface SettledPartialWrite {
   landed: boolean | null;
   /** Managed paths the record that is kept may not claim. */
   released: readonly (readonly string[])[];
+  /** What the files hold, for the values of the record that is kept. A file that cannot be read is missing from it alone. */
+  document: unknown;
 }
 
 export type TargetState =

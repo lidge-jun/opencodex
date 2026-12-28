@@ -193,14 +193,14 @@ describe("files edited between the crash and the restart", () => {
     const mine = { env: "GOOGLE_GEMINI_BASE_URL=https://mine\nGEMINI_API_KEY=mine\n", settings: API_KEY_MODE };
     scene.write(mine);
     await scene.run("restore", "pending-written", 1, applied, true);
-    // The restore never started. In the edited settings nothing tells who wrote the mode.
+    // The restore never started. In the edited settings nothing tells who wrote the mode, or that the rest is not the restored text.
     const files = { ...mine, settings: API_KEY_MODE.replace("{\n", '{\n  "later": 1,\n') };
     scene.write(files);
     const store = scene.store;
     expect(await scene.recover({ ...store, dropRecord: clientId => { store.dropRecord(clientId); throw new Error("killed"); } })).toHaveLength(1);
     expect(scene.observe()).toMatchObject({ state: "recovering", owned: [] });
     expect(await scene.recover()).toEqual([]);
-    expect({ ...scene.observe(), leftovers: scene.leftovers() }).toMatchObject({ files, owned: [], history: ["apply"], leftovers: [] });
+    expect({ ...scene.observe(), leftovers: scene.leftovers() }).toMatchObject({ files, owned: [], history: ["restore", "apply"], leftovers: [] });
   }, SPAWN_BUDGET_MS);
 
   test("both files put back by hand after the ownership was written: the change is undone", async () => {
@@ -220,7 +220,7 @@ describe("files edited between the crash and the restart", () => {
     for (const [name, edit, owned, left] of [
       ["settings", { settings: apiKeyMode }, ENV, { env: THEIRS.env, settings: apiKeyMode }],
       ["beside", { env: beside }, [...ENV, "selectedType"], { ...THEIRS, env: THEIRS.env + "MORE=1\n" }],
-      ["endpoint", { env: endpoint }, ["selectedType"], { ...THEIRS, env: endpoint }],
+      ["endpoint", { env: endpoint }, ["GEMINI_API_KEY", "selectedType"], { ...THEIRS, env: endpoint.replace("GEMINI_API_KEY=opencodex-loopback\n", "") }],
     ] as const) {
       const scene = new Scene("recorded-" + name);
       await scene.run("apply", "ownership-written");
@@ -229,6 +229,22 @@ describe("files edited between the crash and the restart", () => {
       expect({ name, ...scene.observe() }).toMatchObject({ name, owned, history: ["apply"] });
       expect((await disableIntegrationCoordinated(scene.input)).ok).toBe(true);
       expect({ name, files: scene.files() }).toEqual({ name, files: left });
+    }
+  }, SPAWN_BUDGET_MS);
+
+  test("settings.json broken after the ownership was written: the lines in .env stay ours to remove", async () => {
+    for (const settings of ["{ broken", '{"mine":1,']) {
+      const scene = new Scene("recorded-broken-" + settings.length);
+      await scene.run("apply", "ownership-written");
+      const { env } = scene.files();
+      scene.write({ settings });
+      expect(await scene.recover()).toEqual([]);
+      expect(scene.observe()).toMatchObject({ files: { env, settings }, owned: ["GOOGLE_GEMINI_BASE_URL", "GEMINI_API_KEY"], history: ["apply"] });
+      expect((await disableIntegrationCoordinated(scene.input)).ok).toBe(false);
+      const repaired = '{"mine":1,"security":{"auth":{"selectedType":"gemini-api-key"}}}';
+      scene.write({ settings: repaired });
+      expect((await disableIntegrationCoordinated(scene.input)).ok).toBe(true);
+      expect(scene.files()).toEqual({ env: THEIRS.env, settings: repaired });
     }
   }, SPAWN_BUDGET_MS);
 
@@ -391,6 +407,29 @@ describe("a restore of files that nothing of ours describes", () => {
       const [{ opId }] = scene.store.listOperations("gemini-cli") as [{ opId: string }];
       expect((await restoreIntegrationCoordinated({ ...scene.input, opId, confirmDrift: true })).ok).toBe(true);
       expect({ name, files: scene.files(), owned: scene.owned() }).toEqual({ name, files: before, owned });
+    }
+  }, SPAWN_BUDGET_MS);
+
+  test("a restore whose sign-in mode was edited beside other restored settings keeps the backup", async () => {
+    // Connected, and both files edited since. The undo of the connection takes those edits out again.
+    const mode = (selectedType: string) => JSON.stringify({ ui: { theme: "GitHub" }, security: { auth: { selectedType } } });
+    for (const [name, stop] of [["one-file", 1], ["both-files", 2]] as const) {
+      // Another mode, and the one the connection had, which looks like a restore that never came this far.
+      for (const selectedType of ["vertex-ai", "gemini-api-key"]) {
+        const where = name + "-" + selectedType;
+        const scene = new Scene(where);
+        const applied = await connect(scene);
+        const before = { env: scene.files().env + "ONLY_IN_THE_BACKUP=1\n", settings: scene.files().settings!.replace("{", '{"onlyInTheBackup":1,') };
+        scene.write(before);
+        const owned = scene.owned();
+        await scene.run("restore", "client-file-replaced", stop, applied, true);
+        scene.write({ settings: mode(selectedType) });
+        expect({ where, unsettled: await scene.recover(), leftovers: scene.leftovers() }).toEqual({ where, unsettled: [], leftovers: [] });
+        expect({ where, ...scene.observe() }).toMatchObject({ where, files: { ...before, settings: mode(selectedType) }, history: ["restore", "apply"] });
+        const [{ opId }] = scene.store.listOperations("gemini-cli") as [{ opId: string }];
+        expect((await restoreIntegrationCoordinated({ ...scene.input, opId, confirmDrift: true })).ok).toBe(true);
+        expect({ where, files: scene.files(), owned: scene.owned() }).toEqual({ where, files: before, owned });
+      }
     }
   }, SPAWN_BUDGET_MS);
 

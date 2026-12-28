@@ -19766,6 +19766,8 @@
 1	request-level summary hiding preserves the suffix-only Argon request
 1	summary opt-in sends the selected Argon tier and includeThoughts together
 1	usage collapses every Argon wire id onto the picker id
+# Gemini CLI recovery, for every stop and kind of edit
+8	operation.name
 # Gemini Interactions inbound
 2	%s keeps ACP turn labels out of provider requests
 1	a buffered create on /v1beta and /v1 answers an Interaction and reaches the provider as Chat
@@ -27441,6 +27443,7 @@
 1	undoing a confirmed drift-restore leaves the user's edit protected
 # a restore of files that nothing of ours describes
 1	a restore that reached one file only is taken back, not recorded as done
+1	a restore whose sign-in mode was edited beside other restored settings keeps the backup
 1	a roll back that stopped before settings.json, which was edited since, keeps the backup
 1	recovery never claims a value the user had changed before the interrupted restore
 1	settings that are not JSON come back, and a crash after both files is settled
@@ -39455,6 +39458,7 @@
 1	edits beside our values after both files were written: the endpoint stays ours to remove
 1	files edited after the ownership was written: only the values of the edited file can be given up
 1	killed while the files are put back, then edited: neither edit is lost
+1	settings.json broken after the ownership was written: the lines in .env stay ours to remove
 1	settings.json edited after only .env was written: .env goes back and the edit stays
 # files that no module imports
 1	a comment is not a dependency, and guard data reaches only its guards

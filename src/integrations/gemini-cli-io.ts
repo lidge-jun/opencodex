@@ -92,7 +92,7 @@ export function createGeminiCliIO(base: IntegrationIO, configPath: string, env: 
       const files = decodeGeminiCliFiles(text);
       return GEMINI_CLI_FILES.map(name => ({ path: paths[name], text: files[name] }));
     },
-    settlePartialWrite: ({ before, nextText, record, priorRecord }, recorded): SettledPartialWrite | null => {
+    settlePartialWrite: ({ entry, before, nextText, record, priorRecord }, recorded): SettledPartialWrite | null => {
       const old = decodeGeminiCliFiles(before);
       const wanted = decodeGeminiCliFiles(nextText);
       const changed = GEMINI_CLI_FILES.filter(name => old[name] !== wanted[name]);
@@ -104,9 +104,11 @@ export function createGeminiCliIO(base: IntegrationIO, configPath: string, env: 
 
       const managed = [record, priorRecord].flatMap(owner => owner?.fragmentPaths ?? []);
       const pathsIn = (name: FileName) => managed.filter(path => path[0] === name);
+      const parse = (files: GeminiCliFiles, name: FileName): unknown =>
+        parseConfig(encodeGeminiCliFiles({ env: null, settings: null, [name]: files[name] }), "dotenv+json");
       /** Null for a file that cannot be read. */
       const valuesIn = (files: GeminiCliFiles, name: FileName): unknown[] | null => {
-        const document = parseConfig(encodeGeminiCliFiles({ env: null, settings: null, [name]: files[name] }), "dotenv+json");
+        const document = parse(files, name);
         return document === PARSE_FAILED ? null : pathsIn(name).map(path => readPath(document, path));
       };
       const sameValues = (left: GeminiCliFiles, right: GeminiCliFiles, name: FileName): boolean => {
@@ -119,10 +121,25 @@ export function createGeminiCliIO(base: IntegrationIO, configPath: string, env: 
         for (const state of [wanted, old]) if (is(state, name)) return state;
         return valuesTell(name) ? [wanted, old].find(state => sameValues(current, state, name)) ?? null : null;
       };
+      /**
+       * Whether the backup has nothing of this file that could be missing in it now. Only then may the change count as
+       * undone, because that drops the backup. A restore replaces the whole text, so nothing but the old text says it.
+       * The other changes only touch the managed values, and those can be compared.
+       */
+      const needsNoBackup = (name: FileName): boolean => {
+        if (is(old, name)) return true;
+        const [now, was] = [valuesIn(current, name), valuesIn(old, name)];
+        return entry.kind !== "restore" && now !== null && was !== null
+          && was.every((value, index) => value === undefined || Bun.deepEquals(value, now[index]));
+      };
+      const settled = (landed: boolean | null, released: SettledPartialWrite["released"]): SettledPartialWrite => ({
+        landed, released,
+        document: Object.assign({}, ...GEMINI_CLI_FILES.map(name => parse(current, name)).filter(part => part !== PARSE_FAILED)),
+      });
       // A change to one file leaves nothing in between, and an edit to the other one says nothing about it.
       if (changed.length === 1) {
         const state = stateOf(changed[0]!);
-        return { landed: state && state === wanted, released: [] };
+        return settled(state === wanted ? true : state === old && needsNoBackup(changed[0]!) ? false : null, []);
       }
 
       // ".env" is also the first one to be put back when a later step fails, so the old one beside our exact
@@ -133,7 +150,7 @@ export function createGeminiCliIO(base: IntegrationIO, configPath: string, env: 
       }
       // Otherwise that text proves that ".env" was written too.
       const written = is(wanted, "settings");
-      if (!recorded && !is(old, "settings") && !written && pathsIn("settings").length > 0 && valuesIn(current, "settings") === null) {
+      if (!recorded && is(wanted, "env") && !is(old, "settings") && !written && pathsIn("settings").length > 0 && valuesIn(current, "settings") === null) {
         throw new Error(`${paths.settings} is not valid JSON`);
       }
       if (!recorded && !is(old, "env") && !is(wanted, "env") && !written) {
@@ -145,24 +162,26 @@ export function createGeminiCliIO(base: IntegrationIO, configPath: string, env: 
           throw new Error(`${paths.env} was edited since and still holds ${names}. Take ${left.length > 1 ? "those lines" : "that line"} out of it and try again`);
         }
       }
-      const [env, settings] = [stateOf("env"), stateOf("settings")];
-      // With the new ownership both files were written, and only old values in both say that the change was taken back since.
-      const landed = written || (recorded && (env !== old || settings !== old)) ? true
-        // An edited "settings.json" that is not the old one can still hold what the change wrote, and only the backup has the rest.
-        : env === old ? (settings === old ? false : null)
-          : env === wanted && settings === wanted ? true
-            // Only the exact text can be put back.
-            : is(wanted, "env") && (settings === old || valuesTell("settings")) ? false : null;
-      if (landed === false && is(wanted, "env")) {
+      const settings = stateOf("settings");
+      const bothNew = stateOf("env") === wanted && settings === wanted;
+      // Only the exact text can be put back. With the new ownership both files were written, and ".env" is right.
+      if (!recorded && !written && !bothNew && is(wanted, "env") && (settings === old || valuesTell("settings"))) {
         replaceFile("env", wanted.env, old.env);
         current.env = old.env;
       }
+      let landed: boolean | null = null;
+      if (written || bothNew) landed = true;
+      // An edited "settings.json" with the new values can still be the one the change wrote. This does not ask for the
+      // ownership: a recovery that gave up all of it and died before the row could not tell any more that there was one.
+      else if (stateOf("env") === old && settings !== wanted && GEMINI_CLI_FILES.every(needsNoBackup)) landed = false;
+      else if (recorded) landed = true;
       const state = landed ? wanted : old;
-      return {
-        landed,
+      const [now, right] = [current, state].map(files => valuesIn(files, "env")!);
+      return settled(landed, [
+        ...pathsIn("env").filter((_, index) => !Bun.deepEquals(now![index], right![index])),
         // The sign-in mode is an ordinary word. In an edited file nothing tells who wrote it.
-        released: [...(is(state, "env") || sameValues(current, state, "env") ? [] : pathsIn("env")), ...(is(state, "settings") ? [] : pathsIn("settings"))],
-      };
+        ...(is(state, "settings") ? [] : pathsIn("settings")),
+      ]);
     },
   };
 }

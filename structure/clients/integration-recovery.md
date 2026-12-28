@@ -131,27 +131,30 @@ row that matches counts:
 
 | `.env` | `settings.json` | Result |
 | --- | --- | --- |
-| Is the old text, or was edited and holds the old managed values | Is the new text | Undone: `settings.json` gets its old text back |
+| Is the old text, or was edited and holds the old managed values | Is the new text | `settings.json` gets its old text back, then the last two rows |
 | Anything else | Is the new text | Finished, because `.env` is written before it |
-| Anything | Edited since, no valid JSON, and holds a managed path | Refused, and the change stays pending |
+| Is the new text | Edited since, no valid JSON, and has a managed path | Refused, and the change stays pending |
 | Edited since, and still holds a value the change brought | Anything else | Refused, and the change stays pending. The message names the lines to take out |
-| Is the old text, or was edited and holds the old managed values | The same | Undone, both files stay |
 | Is the new text, or was edited and holds the new managed values | The same | Finished |
-| Is the new text | Is the old text, or was edited and its managed values tell the two texts apart | Undone: `.env` gets its old text back |
+| Is the new text | Is the old text, or was edited and its managed values tell the two texts apart | `.env` gets its old text back, then the last two rows |
+| Is the old text, or was edited and holds the old managed values | Does not hold the new managed values | Undone, when nothing the backup holds can be missing |
 | Anything else | Anything else | Nothing tells. Both files and the ownership stay, and the row is added, so the backup can be reached by an undo |
 
-So an old `.env` alone does not undo a change. `settings.json` can have been edited after a roll back stopped before it, and still hold what the
-change wrote. Only the backup has the text from before then.
+Undone drops the backup, so it needs both files. A file that is exactly the old text needs no backup. An edited one after a restore always does:
+the restore replaced the whole text, and an edit in it can look like the old values. The other changes only touch the managed values, so there
+the backup can go when each old managed value is still in place. An old `.env` alone never undoes a change.
 
-The table is for the ownership from before the change. The one after it proves that both files were written, so only its first row counts
-then. Two edited files that both hold the old managed values are undone as well, and anything else is finished.
+That is for the ownership from before the change. The one after it proves that both files were written. Then nothing is refused, `.env` is not put
+back, and what is not undone is finished. A recovery that gave up all values and died before the row leaves no trace of that ownership,
+so the next attempt has to reach the same result without it.
 
 Managed values only answer for a file that has a managed path. A restore between two states without an owner has none, so only its exact
 texts count.
 
-The ownership that is kept, from before or after the change, claims no value nobody can attribute: none in `.env` when the values there are not the ones of the result,
-no sign-in mode when `settings.json` was edited, because that mode is an ordinary word a user writes too, and in both cases nothing the
-user had changed before. As for every client, a file that holds exactly the text or the values of the change counts as written by it.
+The ownership that is kept, from before or after the change, claims no value nobody can attribute: none in `.env` that is not the one of the
+result, no sign-in mode when `settings.json` was edited, because that mode is an ordinary word a user writes too, and nothing the user had
+changed before. The files are read one by one for this, so a broken `settings.json` gives up its own value and none in `.env`. As for every client,
+a file that holds exactly the text or the values of the change counts as written by it.
 
 ## Clients of a newer version
 
@@ -209,6 +212,7 @@ line that is neither a valid row nor torn keeps them waiting.
 `tests/integrations/integration-crash-recovery.test.ts` kills real processes at every step and compares the restarted state
 with the untouched and the completed one, with and without edits in between.
 `tests/integrations/gemini-cli-crash-recovery.test.ts` does the same for both files of Gemini CLI.
+`tests/integrations/gemini-cli-recovery-matrix.test.ts` stops every change to them at every step, edits them in every way, and checks the rules above.
 `tests/integrations/pending-operation.test.ts` covers the format, versions, damage and failures inside the process.
 `tests/integrations/interrupted-integrations.test.ts` covers start, uninstall, profile stores, the Copilot database and Cline.
 `tests/integrations/settle-interrupted.test.ts` and `gui/tests/integrations-recovery-retry.test.tsx` cover Retry.
