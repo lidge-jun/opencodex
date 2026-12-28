@@ -161,7 +161,11 @@ describe.skipIf(process.platform === "win32")("end-to-end Home <-> compiled ocx-
     };
 
     const catalogCallbacks = new Set<(keyId: string) => void>();
+    let future = "future/1";
+    let offer: string | null = null;
+    let turns = 0;
     const relaySessions = createLinkRelaySessions({
+      homeFeatures: () => ["relay-auth/2", future],
       fingerprints: (keyId, linkId) => {
         const store = readLinkStore(linkStorePath());
         const link = store.links.find(l => l.id === linkId && l.apiKeyId === keyId);
@@ -179,6 +183,7 @@ describe.skipIf(process.platform === "win32")("end-to-end Home <-> compiled ocx-
       idleTimeout: 60,
       fetch(req, server) {
         const u = new URL(req.url);
+        if (u.pathname === "/.well-known/opencodex/link-relay-auth") offer = req.headers.get("x-opencodex-link-offer");
         // Only admit requests that completed same-socket link-relay-auth v2!
         if (u.pathname !== "/.well-known/opencodex/link-relay-auth" && !req.headers.has(LINK_RELAY_SESSION_HEADER)) {
           return new Response(JSON.stringify({ error: "session_required" }), { status: 401 });
@@ -210,6 +215,7 @@ describe.skipIf(process.platform === "win32")("end-to-end Home <-> compiled ocx-
             return Response.json({ models: catalogModels });
           }
           if (url.pathname === "/v1/responses" && innerReq.method === "POST") {
+            turns++;
             const encoder = new TextEncoder();
             const stream = new ReadableStream<Uint8Array>({
               start(ctrl) {
@@ -395,6 +401,22 @@ describe.skipIf(process.platform === "win32")("end-to-end Home <-> compiled ocx-
       const lastUpHdr = observedUpstreamHeaders.at(-1)!;
       expect(lastUpHdr["x-api-key"]).toBeUndefined();
       expect(lastUpHdr["authorization"]).not.toContain("caller-secret-short");
+
+      // A real Rust daemon must verify this TS Home's signature to distinguish M08 from M09.
+      expect(turns).toBe(1);
+      future = "future/1;req";
+      const refused = await fetch(`http://127.0.0.1:${childListenPort}/v1/responses`, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ input: "held" }),
+      });
+      expect(refused.status).toBe(503);
+      expect(await refused.json()).toMatchObject({ code: "link_relay_auth_failed" });
+      expect(turns).toBe(1);
+      expect(offer).toBe("relay-auth/2");
+      const pending = await fetch(`http://127.0.0.1:${childListenPort}/readyz`);
+      expect(pending.status).toBe(503);
+      expect(await pending.json()).toMatchObject({ link: { reason: "link_required_capability_unsupported" } });
+      future = "future/1";
+      expect((await fetch(`http://127.0.0.1:${childListenPort}/readyz`)).status).toBe(200);
 
       // Native Child does not serve the dashboard management relay.
       for (const method of ["GET", "HEAD"]) {

@@ -1,6 +1,14 @@
 {
   "removals": [
     {
+      "name": "\"namespace bootstrap \" + [ \"round-trips a published home and preserves accounts and unknown fields\", \"fails the round-trip contract when a transition drops an unknown field\", \"checks preservation after current before a later engine can restore it\", \"ignores object key order while checking preserved JSON\", \"rejects a server that exits before the driver sends SIGTERM\", \"bounds a readiness probe that never replies\", \"refuses a future state format with identical bytes and SHA-256\", \"requires an engine refusal before returning a future-format refusal\", \"rejects a refusal that changes only the isolated root mode\", \"rejects a real user home before materializing or starting anything\", \"strictly rejects a duplicate key and a non-future format in a home case\", \"rejects port 10100 at the driver boundary\", ].join(\" | \")",
+      "reason": "the namespace bootstrap became a literal batch-safe wrapper so filtered runs execute the selected PH-12 case in the loopback namespace"
+    },
+    {
+      "name": "runs PH-12 live cases in a loopback-only namespace",
+      "reason": "the namespace bootstrap became a normal dynamic wrapper test so filtered runs execute the selected PH-12 case in the loopback namespace"
+    },
+    {
       "name": "account reset-credits --credit-id > a missing receipt or confirmed route on an old server never falls back to a spend",
       "reason": "CLI-10 removes CLI credit redemption. Inspection stays read-only even with a receipt.",
       "replacedBy": "account reset-credits --credit-id > an old server missing the receipt fails confirmed inspection after one GET"
@@ -593,6 +601,34 @@
       "name": "codex-auth API > a dead pool grant is probed again after an explicit refresh command or a new credential",
       "reason": "renamed: a grant the token endpoint refused is never sent again, not even by an explicit refresh command",
       "replacedBy": "codex-auth API > a dead pool grant is sent again only after a new credential, never by an explicit refresh command"
+    },
+    {
+      "name": "a directory with its own index.html is served as a separate app with the session bootstrap",
+      "reason": "retired in D15: the Classic dashboard was deleted and legacy routes now redirect to the modern dashboard"
+    },
+    {
+      "name": "check:i18n unified gate > preserves classic baseline entries when shrinking without --include-classic and scans classic when enabled",
+      "reason": "retired in D15: the Classic dashboard and its opt-in i18n scan were deleted"
+    },
+    {
+      "name": "featured roster window > both dashboards offer the slots the proxy keeps",
+      "reason": "renamed in D15: the Classic dashboard was deleted, leaving one dashboard",
+      "replacedBy": "featured roster window > the dashboard offers the slots the proxy keeps"
+    },
+    {
+      "name": "index.html and classic/index.html boot scripts set <html lang> exactly like detectInitial()",
+      "reason": "renamed in D15: the Classic boot page was deleted and the modern boot page now covers the contract",
+      "replacedBy": "index.html boot script sets <html lang> exactly like detectInitial()"
+    },
+    {
+      "name": "reachability > tests and the classic dashboard do not make a module reachable",
+      "reason": "renamed in D15: the Classic dashboard was deleted and the reachability guard now covers tests",
+      "replacedBy": "reachability > tests do not make a module reachable"
+    },
+    {
+      "name": "startup health UI decisions > confirmed absent supervision reaches both dashboard editions and their recovery guidance",
+      "reason": "renamed in D15: the Classic dashboard was deleted and the modern dashboard remains covered",
+      "replacedBy": "startup health UI decisions > confirmed absent supervision reaches the dashboard and its recovery guidance"
     }
   ]
 }

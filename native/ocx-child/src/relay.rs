@@ -19,11 +19,10 @@ use crate::platform::{
     FileLock, SecretBytes, constant_time_eq, format_iso8601_utc, now_epoch_ms, random_hex,
 };
 use crate::relay_auth::{
-    LINK_RELAY_AUTH_PATH, LINK_RELAY_AUTH_VERSION, LINK_RELAY_CONNECTION_HEADER,
-    LINK_RELAY_CONNECTION_PROOF_HEADER, LINK_RELAY_PROBE_HEADER, LINK_RELAY_PROOF_HEADER,
-    LINK_RELAY_SESSION_HEADER, compute_child_shutdown_proof, compute_connection_proof,
-    create_relay_challenge, is_valid_connection_generation, relay_proof_matches,
+    LINK_RELAY_AUTH_PATH, LINK_RELAY_AUTH_VERSION, LINK_RELAY_PROBE_HEADER,
+    LINK_RELAY_SESSION_HEADER, compute_child_shutdown_proof, create_relay_challenge,
 };
+mod capabilities;
 use crate::relay_exchange::{
     ExchangeFailure, REQUEST_ID_HEADER, exchange_heads, write_home_unreachable,
     write_lost_exchange, write_refused_response,
@@ -56,6 +55,7 @@ const PEER_FEATURES: &str = "relay-auth/2,link-management-relay,link-peer-report
 pub enum UpstreamError {
     HomeUnreachable(String),
     RelayAuthFailed(String),
+    UnsupportedRequired,
     ResponseHeadersTooLarge,
     ResponseBodyTooLarge,
     BadUpstreamResponse(String),
@@ -66,6 +66,12 @@ pub struct RelayCredentials {
     pub link_id: String,
     pub token_fingerprint: String,
     pub raw_token: SecretBytes,
+}
+
+impl RelayCredentials {
+    pub(crate) fn requirement_refused(&self) -> bool {
+        capabilities::refused(&self.link_id, &self.api_key_id)
+    }
 }
 
 /// Upstream socket reader that enforces an optional whole-request deadline: each read is
@@ -226,6 +232,8 @@ pub struct AuthenticatedUpstream {
     pub connection_generation: Option<String>,
     /// Whether this very answer named the link WebSocket as on (verified; link_ws_advert).
     pub link_ws_on: bool,
+    /// Locally supported mechanism eligible after the mandatory v2 proof.
+    pub negotiated_auth: &'static str,
 }
 
 fn url_encode_component(s: &str) -> String {
@@ -274,6 +282,7 @@ fn open_authenticated_upstream_with(
     probe_only: bool,
     limits: RequestLimits<'_>,
 ) -> Result<AuthenticatedUpstream, UpstreamError> {
+    let attempt = capabilities::Attempt::new(&creds.link_id);
     let addr = SocketAddr::from(([127, 0, 0, 1], tunnel_port));
     let connect_cap = if limits.cancel.is_some() {
         CANCELLABLE_CONNECT_TIMEOUT
@@ -296,8 +305,7 @@ fn open_authenticated_upstream_with(
     let challenge =
         create_relay_challenge(&creds.token_fingerprint, &creds.api_key_id, &creds.link_id)
             .map_err(UpstreamError::RelayAuthFailed)?;
-    // Taken before the preflight is written: it orders this answer's link WebSocket state.
-    let preflight_seq = crate::link_ws_advert::next_preflight();
+    let offer = capabilities::AUTH.join(",");
 
     let target = format!(
         "{LINK_RELAY_AUTH_PATH}?version={LINK_RELAY_AUTH_VERSION}&key={}&link={}&nonce={}&proof={}",
@@ -308,7 +316,7 @@ fn open_authenticated_upstream_with(
     );
     let conn_hdr = if probe_only { "close" } else { "keep-alive" };
     let mut preflight = format!(
-        "GET {target} HTTP/1.1\r\nHost: 127.0.0.1:{tunnel_port}\r\nAccept-Encoding: identity\r\nConnection: {conn_hdr}\r\nx-opencodex-link-peer-version: {OCX_PROTOCOL_COMPAT_VERSION}\r\nx-opencodex-link-peer-features: {PEER_FEATURES}\r\n"
+        "GET {target} HTTP/1.1\r\nHost: 127.0.0.1:{tunnel_port}\r\nAccept-Encoding: identity\r\nConnection: {conn_hdr}\r\nx-opencodex-link-offer: {offer}\r\nx-opencodex-link-peer-version: {OCX_PROTOCOL_COMPAT_VERSION}\r\nx-opencodex-link-peer-features: {PEER_FEATURES}\r\n"
     );
     if probe_only {
         preflight.push_str(&format!("{LINK_RELAY_PROBE_HEADER}: 1\r\n"));
@@ -355,40 +363,8 @@ fn open_authenticated_upstream_with(
             "preflight 204 carried transfer-encoding".to_owned(),
         ));
     }
-    if !relay_proof_matches(
-        resp.header(LINK_RELAY_PROOF_HEADER),
-        Some(&challenge.expected_listener_proof),
-    ) {
-        return Err(UpstreamError::RelayAuthFailed(
-            "listener HMAC proof mismatch".to_owned(),
-        ));
-    }
-
-    let mut verified_gen = None;
-    if let (Some(gen_val), Some(gen_proof)) = (
-        resp.header(LINK_RELAY_CONNECTION_HEADER),
-        resp.header(LINK_RELAY_CONNECTION_PROOF_HEADER),
-    ) && is_valid_connection_generation(gen_val)
-    {
-        let expected_conn = compute_connection_proof(
-            &creds.token_fingerprint,
-            &creds.api_key_id,
-            &creds.link_id,
-            &challenge.nonce,
-            gen_val,
-        );
-        if relay_proof_matches(Some(gen_proof), expected_conn.as_deref()) {
-            verified_gen = Some(gen_val.to_owned());
-        }
-    }
-    let link_ws_on = crate::link_ws_advert::answer_is_on(
-        &resp.headers,
-        &creds.token_fingerprint,
-        &creds.api_key_id,
-        &creds.link_id,
-        &challenge.nonce,
-    );
-    crate::link_ws_advert::apply(&creds.link_id, preflight_seq, link_ws_on);
+    let (verified_gen, link_ws_on, negotiated_auth) =
+        attempt.verify(&resp.headers, creds, &challenge)?;
 
     Ok(AuthenticatedUpstream {
         reader,
@@ -396,6 +372,7 @@ fn open_authenticated_upstream_with(
         nonce: challenge.nonce,
         connection_generation: verified_gen,
         link_ws_on,
+        negotiated_auth,
     })
 }
 
@@ -503,6 +480,9 @@ fn fetch_home_inner(
     }
     after.push_str("\r\n");
     let head = token_request_head(&before, auth_kind, creds.raw_token.as_slice(), &after);
+    if creds.requirement_refused() {
+        return Err(UpstreamError::UnsupportedRequired);
+    }
     upstream
         .writer
         .write_all(head.as_slice())
@@ -1090,17 +1070,22 @@ fn handle_client_connection(
             br#"{"error":{"message":"cross-origin data-plane request blocked","type":"invalid_request_error","code":"origin_rejected"}}"#,
         ),
         RouteDecision::Reject426Websocket => {
-            // The link WebSocket is tried only with ocx-child's gate open and the Home's "on" applied for
-            // the current link; otherwise today's 426, with no network I/O.
-            if crate::link_ws_advert::gate_open()
-                && let StateReadOutcome::Valid(st) = read_child_state(&shared.paths.state_file)
-                && let Ok(creds) = shared.load_live_creds()
-                && crate::link_ws_advert::advertised(&creds.link_id)
-            {
-                let Some(_turn) = shared.admit_relay() else {
-                    return write_draining(&mut writer);
-                };
-                return crate::link_ws::serve(&mut reader, &mut writer, &req, st.tunnel_port, creds);
+            if let StateReadOutcome::Valid(st) = read_child_state(&shared.paths.state_file) {
+                let refused = capabilities::refused(&st.link_id, &st.api_key_id);
+                // Recheck a known refusal on a fresh preflight even after WS off. A closed
+                // gate never opens a socket and must not invite HTTP fallback on refusal.
+                if crate::link_ws_advert::gate_open()
+                    && let Ok(creds) = shared.load_live_creds()
+                    && (refused || crate::link_ws_advert::advertised(&creds.link_id))
+                {
+                    let Some(_turn) = shared.admit_relay() else {
+                        return write_draining(&mut writer);
+                    };
+                    return crate::link_ws::serve(&mut reader, &mut writer, &req, st.tunnel_port, creds);
+                }
+                if refused {
+                    return write_required_refusal(&mut writer);
+                }
             }
             crate::link_ws::write_upgrade_required(&mut writer)
         }
@@ -1210,6 +1195,8 @@ fn handle_local_readyz<W: Write>(
         }
         Err(err) => {
             let reason = match err {
+                _ if creds.requirement_refused() => capabilities::REASON,
+                UpstreamError::UnsupportedRequired => capabilities::REASON,
                 UpstreamError::RelayAuthFailed(_) => "link_auth_failed",
                 _ => "home_unreachable",
             };
@@ -1234,6 +1221,16 @@ fn handle_local_readyz<W: Write>(
             )
         }
     }
+}
+
+pub(crate) fn write_required_refusal(writer: &mut TcpStream) -> std::io::Result<()> {
+    write_json_response(
+        writer,
+        503,
+        "Service Unavailable",
+        &[],
+        br#"{"error":"unsupported required link capability","code":"link_relay_auth_failed"}"#,
+    )
 }
 
 fn relay_data_request(
@@ -1317,7 +1314,7 @@ fn relay_data_request(
     let req_id = random_hex(16).unwrap_or_else(|_| "00000000000000000000000000000000".to_owned());
     let mut upstream = match open_authenticated_upstream(st.tunnel_port, &creds, false) {
         Ok(u) => u,
-        Err(UpstreamError::RelayAuthFailed(_)) => {
+        Err(UpstreamError::RelayAuthFailed(_) | UpstreamError::UnsupportedRequired) => {
             return write_json_response(
                 client_writer,
                 503,
@@ -1327,6 +1324,11 @@ fn relay_data_request(
             );
         }
         Err(err) => {
+            // Only an authenticated answer can clear the refusal. A failed recheck
+            // must not run this turn locally or advertise it as eligible for fallback.
+            if creds.requirement_refused() {
+                return write_required_refusal(client_writer);
+            }
             if crate::acp_fallback::try_err(&err, client_writer, req, &req_body, &shared.paths)? {
                 return Ok(());
             }
@@ -1374,6 +1376,9 @@ fn relay_data_request(
     after.push_str("\r\n");
     let out_head = token_request_head(&before, auth_kind, creds.raw_token.as_slice(), &after);
 
+    if creds.requirement_refused() {
+        return write_required_refusal(client_writer);
+    }
     let upstream_writer = upstream.writer.try_clone();
     let exchanged = exchange_heads(
         &mut upstream.writer,

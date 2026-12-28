@@ -87,6 +87,9 @@ dependencies = [
 [[package]]
 name = "ocx-protocol"
 version = "0.0.0"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "proc-macro2"

@@ -212,7 +212,10 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { listListenPids, scanListenPids, type ListenPidScan } from \"../server/port-reclaim\";",
     "import { guardedReclaimListenPort as reclaimListenPort } from \"./guarded-port-reclaim\";",
     "import { guardedKillProxy, guardedRemovePid, guardedRemoveRuntimePort, guardedDropWindowsTcp, guardedPublishJob, type KillProxy } from \"./guarded-runtime-ops\";",
-    "import { isHealthzVersion, isOpencodexHealthz, probeHostname, proxyIdentityAt, type HealthzIdentity, } from \"../server/proxy-liveness\";",
+    // Bounded local identity and proof reads. None of these helpers controls a process.
+    "import { observeStartupEndpoint, proxyIdentityAt } from \"../server/proxy-liveness\";",
+    "import { RuntimeCapabilityCache } from \"../protocols/runtime-capabilities\";",
+    "import { discoverRuntimeCapabilities, RuntimeDiscoveryUnavailable } from \"../server/runtime-discovery\";",
     "import { isServiceInstalled, isServiceViable } from \"../service\";",
     "import { stopWindowsServiceForRestart, WINDOWS_SERVICE_STOP_ABORT } from \"./job-windows-restart\";",
     "import { createUpdateServiceHomePolicy, inspectUpdateServiceHome, type UpdateServiceHomeInspector } from \"./service-home-authority\";",

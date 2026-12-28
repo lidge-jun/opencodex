@@ -89,7 +89,9 @@ One JSON document naming the config home, the effective port, and the identity-c
 
 State-changing: no. JSON mode: `envelope`.
 
-Drives no management route.
+| Method | Route |
+|---|---|
+| GET | `/api/system/capabilities` |
 
 | Flag | Value | Meaning |
 |---|---|---|
