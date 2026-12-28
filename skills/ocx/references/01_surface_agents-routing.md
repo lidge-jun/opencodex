@@ -323,7 +323,7 @@ Drives no management route.
 
 ### `ocx agy-task run`
 
-Usage: `ocx agy-task run --workspace <abs> (--task <text> | --task-stdin) [--constraint <text>]... [--acceptance <text>]... [--model <id>] [--effort <level>] [--timeout-ms <ms>] [--mode <default|plan|accept-edits|auto>] [--json]`
+Usage: `ocx agy-task run --workspace <abs> (--task <text> | --task-stdin) [--constraint <text>]... [--acceptance <text>]... [--combo <id> | [--model <id>] [--effort <level>]] [--timeout-ms <ms>] [--mode <default|plan|accept-edits|auto>] [--json]`
 
 Delegate one complete engineering task to the official Antigravity CLI inside an authorized workspace.
 
@@ -338,6 +338,7 @@ Drives no management route.
 | `--task-stdin` | boolean | Read task description from stdin. |
 | `--constraint` | string | Optional constraint (repeatable). |
 | `--acceptance` | string | Optional acceptance criterion (repeatable). |
+| `--combo` | string | Optional saved task delegation combo; exclusive with --model and --effort. |
 | `--model` | string | Optional supported Antigravity model identifier. |
 | `--effort` | string | Optional reasoning effort (minimal\|low\|medium\|high\|xhigh\|max). |
 | `--timeout-ms` | number | Execution timeout in ms (5000-1800000). |
@@ -345,6 +346,7 @@ Drives no management route.
 | `--json` | boolean | Emit structured task result JSON. |
 
 - Requires human opt-in and an authorized workspace. Launches `agy acp --sandbox` directly and never enables `--dangerously-skip-permissions`.
+- A saved task delegation combo chooses its own model and effort, so --combo cannot be combined with --model or --effort.
 
 ### `ocx agy-task mcp`
 

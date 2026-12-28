@@ -142,10 +142,12 @@ describe("local Codex executor", () => {
       const marker = join(root, "processes.json");
       const codexStub = join(root, "codex.js");
       writeFileSync(codexStub, `
-        import { writeFileSync } from "node:fs";
+        import { renameSync, writeFileSync } from "node:fs";
         const descendant = Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 20000)"],
           { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
-        writeFileSync(${JSON.stringify(marker)}, JSON.stringify([process.pid, descendant.pid]));
+        const marker = ${JSON.stringify(marker)};
+        writeFileSync(marker + ".tmp", JSON.stringify([process.pid, descendant.pid]));
+        renameSync(marker + ".tmp", marker);
         setTimeout(() => {}, 20000);
       `);
       const hostScript = join(root, "host.js");

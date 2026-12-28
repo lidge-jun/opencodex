@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { getDefaultConfig } from "../../src/config/proxy-env";
 import { validateConfigCandidate } from "../../src/config/diagnostics";
 import { gptCompactionRoutingConfigError } from "../../src/config/schema/gpt-compaction-config";
@@ -529,6 +532,9 @@ describe("compaction routing with AGY-safe GPT fallback", () => {
   });
 
   test("leaves non-AGY combo compactionRouting untouched while locking AGY-switched lanes to openai/gpt-6-luna", async () => {
+    const previousHome = process.env.OPENCODEX_HOME;
+    const tempHome = mkdtempSync(join(tmpdir(), "agy-luna-routing-"));
+    process.env.OPENCODEX_HOME = tempHome;
     const { markLaneSwitchedToAgy, resetComboAgySessionRegistryForTests } = await import("../../src/task-delegation-combo/combo-agy-session-registry");
     const { sessionLaneIdFromRequest } = await import("../../src/server/request-log-conversation");
     resetComboAgySessionRegistryForTests();
@@ -559,7 +565,7 @@ describe("compaction routing with AGY-safe GPT fallback", () => {
           compaction: { trigger: "auto", implementation: "responses" },
         }),
       });
-      markLaneSwitchedToAgy(sessionLaneIdFromRequest(agyHeaders), "owner-1");
+      expect(markLaneSwitchedToAgy(sessionLaneIdFromRequest(agyHeaders), "owner-1")).toBe(true);
       const switchedBody = { model: "combo/gpt-only", input: [{ type: "compaction_trigger" }] };
       const switchedOverride = applyCompactionRoutingOverride(switchedBody, agyHeaders, config, { endpoint: "responses", ownerPrincipal: "owner-1" });
       expect(switchedOverride).toMatchObject({ excludeAgyTargets: true, autoGptFallback: true });
@@ -582,6 +588,39 @@ describe("compaction routing with AGY-safe GPT fallback", () => {
       expect(manualOverride?.autoGptFallback).toBeUndefined();
     } finally {
       resetComboAgySessionRegistryForTests();
+      if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
+      else process.env.OPENCODEX_HOME = previousHome;
+      rmSync(tempHome, { recursive: true, force: true });
+    }
+  });
+
+  test("persists AGY-switched lane history across registry resets, expiry, and marker volume", async () => {
+    const previousHome = process.env.OPENCODEX_HOME;
+    const tempHome = mkdtempSync(join(tmpdir(), "agy-luna-history-"));
+    process.env.OPENCODEX_HOME = tempHome;
+    try {
+      const {
+        isLaneSwitchedToAgy,
+        markLaneSwitchedToAgy,
+        resetComboAgySessionRegistryForTests,
+      } = await import("../../src/task-delegation-combo/combo-agy-session-registry");
+      expect(isLaneSwitchedToAgy("missing-lane", "owner-1")).toBe(false);
+      expect(existsSync(join(tempHome, "agy-switched-lanes"))).toBe(false);
+
+      expect(markLaneSwitchedToAgy("persistent-lane", "owner-1", Date.now() - 60 * 60 * 1_000)).toBe(true);
+      for (let index = 0; index < 520; index += 1) {
+        expect(markLaneSwitchedToAgy(`other-lane-${index}`, "owner-1")).toBe(true);
+      }
+      resetComboAgySessionRegistryForTests();
+
+      expect(isLaneSwitchedToAgy("persistent-lane", "owner-1", Date.now() + 24 * 60 * 60 * 1_000)).toBe(true);
+      expect(isLaneSwitchedToAgy("persistent-lane", "owner-2")).toBe(false);
+      expect(isLaneSwitchedToAgy("ordinary-lane", "owner-1")).toBe(false);
+      expect(markLaneSwitchedToAgy(undefined, "owner-1")).toBe(true);
+    } finally {
+      if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
+      else process.env.OPENCODEX_HOME = previousHome;
+      rmSync(tempHome, { recursive: true, force: true });
     }
   });
 });

@@ -53,7 +53,7 @@ export type ComboAgySwitchBoundaryKind = "new_task_entry" | "post_tool_boundary"
 
 export type ComboAgySwitchBoundaryResult =
   | { allowed: true; kind: ComboAgySwitchBoundaryKind }
-  | { allowed: false; reason: "compaction_turn" | "mid_stream_output" | "uncertain_tool_outcome"; message: string };
+  | { allowed: false; reason: "compaction_turn" | "mid_stream_output" | "uncertain_tool_outcome" | "unsupported_input_image"; message: string };
 
 export interface ComboAgyActiveSessionHint {
   delegationSessionId: string;
@@ -85,6 +85,31 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? value as Record<string, unknown>
     : undefined;
+}
+
+function containsUnsupportedImagePart(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(containsUnsupportedImagePart);
+  const rec = asRecord(value);
+  if (!rec) return false;
+  if (rec.type === "input_image" || rec.type === "image_url") return true;
+  return Object.values(rec).some(containsUnsupportedImagePart);
+}
+
+/** ACP cannot receive Responses image payloads. Call only on an AGY delegation path. */
+export function hasUnsupportedAgyInputImage(body: unknown): boolean {
+  const input = asRecord(body)?.input;
+  if (!Array.isArray(input)) return false;
+  let latestAssistantIndex = -1;
+  for (let i = input.length - 1; i >= 0; i -= 1) {
+    if (asRecord(input[i])?.role === "assistant") {
+      latestAssistantIndex = i;
+      break;
+    }
+  }
+  return input.slice(latestAssistantIndex + 1).some(item => {
+    const rec = asRecord(item);
+    return rec?.role === "user" && containsUnsupportedImagePart(rec.content);
+  });
 }
 
 function clipText(value: string, maxChars: number): string {
@@ -202,7 +227,7 @@ function confirmedOutput(item: Record<string, unknown>, name: string): string | 
   if (failedResult(item)) return;
   if (item.type === "tool_search_output") {
     if (!Array.isArray(item.tools) || !item.tools.every(tool => asRecord(tool))) return;
-    return `${item.tools.length} tool(s) returned`;
+    return item.tools.length === 0 ? "0 tool(s) returned" : undefined;
   }
   const mutating = MUTATING_TOOL_NAMES.has(name.toLowerCase().split(/__|\.|\//).at(-1)!);
   const parts = Array.isArray(item.output) ? item.output : [item.output];
@@ -412,6 +437,13 @@ export function evaluateComboAgySwitchBoundary(params: {
       allowed: false,
       reason: "mid_stream_output",
       message: "Quota exhausted after response output or a tool call was already streamed. Stopping instead of switching to Antigravity mid-response to preserve consistency.",
+    };
+  }
+  if (hasUnsupportedAgyInputImage(params.body)) {
+    return {
+      allowed: false,
+      reason: "unsupported_input_image",
+      message: "Antigravity ACP cannot receive input images. Continue with a GPT target or remove the image before delegating.",
     };
   }
   if (hasToolContinuation(params.body)) {

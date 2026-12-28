@@ -139,7 +139,7 @@ export async function tryExecuteDirectSubagentAgyDelegation(
     abortSignal: options.abortSignal ?? req.signal,
     sendBudget: isRequestExecutionBudget(options.sendBudget) ? options.sendBudget : undefined,
     onPrompt: () => noteAttemptSend(logCtx.activeAttempt, undefined),
-    ...(isFollowUp && active ? { activeSession: active, forcedBoundaryKind: "active_agy_followup" as const } : {}),
+    ...(isFollowUp ? { activeSession: active } : { replacing: active }),
     ...(params.pool ? { pool: params.pool } : {}),
     ...(params.configDir ? { configDir: params.configDir } : {}),
     ...(params.platform ? { platform: params.platform } : {}),

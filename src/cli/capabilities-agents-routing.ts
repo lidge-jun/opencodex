@@ -117,7 +117,7 @@ export const AGENT_ROUTING_CAPABILITIES: readonly Capability[] = [
   },
   {
     command: ["agy-task", "run"],
-    usage: "ocx agy-task run --workspace <abs> (--task <text> | --task-stdin) [--constraint <text>]... [--acceptance <text>]... [--model <id>] [--effort <level>] [--timeout-ms <ms>] [--mode <default|plan|accept-edits|auto>] [--json]",
+    usage: "ocx agy-task run --workspace <abs> (--task <text> | --task-stdin) [--constraint <text>]... [--acceptance <text>]... [--combo <id> | [--model <id>] [--effort <level>]] [--timeout-ms <ms>] [--mode <default|plan|accept-edits|auto>] [--json]",
     summary: "Delegate one complete engineering task to the official Antigravity CLI inside an authorized workspace.",
     routes: [],
     flags: [
@@ -126,6 +126,7 @@ export const AGENT_ROUTING_CAPABILITIES: readonly Capability[] = [
       { name: "--task-stdin", value: "boolean", summary: "Read task description from stdin." },
       { name: "--constraint", value: "string", summary: "Optional constraint (repeatable)." },
       { name: "--acceptance", value: "string", summary: "Optional acceptance criterion (repeatable)." },
+      { name: "--combo", value: "string", summary: "Optional saved task delegation combo; exclusive with --model and --effort." },
       { name: "--model", value: "string", summary: "Optional supported Antigravity model identifier." },
       { name: "--effort", value: "string", summary: "Optional reasoning effort (minimal|low|medium|high|xhigh|max)." },
       { name: "--timeout-ms", value: "number", summary: "Execution timeout in ms (5000-1800000)." },
@@ -134,7 +135,7 @@ export const AGENT_ROUTING_CAPABILITIES: readonly Capability[] = [
     ],
     mutates: true,
     json: "payload",
-    details: ["Requires human opt-in and an authorized workspace. Launches `agy acp --sandbox` directly and never enables `--dangerously-skip-permissions`."],
+    details: ["Requires human opt-in and an authorized workspace. Launches `agy acp --sandbox` directly and never enables `--dangerously-skip-permissions`.", "A saved task delegation combo chooses its own model and effort, so --combo cannot be combined with --model or --effort."],
   },
   {
     command: ["agy-task", "mcp"],

@@ -33,14 +33,97 @@ class FakeAgyChild extends EventEmitter {
 
 const roots: string[] = [];
 
+function createTestRoot(prefix: string): string {
+  const root = mkdtempSync(join(tmpdir(), prefix));
+  roots.push(root);
+  return root;
+}
+
 afterEach(() => {
   while (roots.length) rmSync(roots.pop()!, { recursive: true, force: true });
 });
 
 describe("AGY session pool per-prompt admission", () => {
+  test("a late follow-up admission refusal preserves the session for a live retry", async () => {
+    const root = createTestRoot("ocx-agy-before-prompt-retry-");
+    const workspace = join(root, "workspace");
+    const configDir = join(root, "config");
+    mkdirSync(workspace);
+    mkdirSync(configDir);
+
+    const child = new FakeAgyChild();
+    const methods: string[] = [];
+    let promptCount = 0;
+    let buffer = "";
+    child.stdin.setEncoding("utf8");
+    child.stdin.on("data", (chunk: string) => {
+      buffer += chunk;
+      let newline: number;
+      while ((newline = buffer.indexOf("\n")) >= 0) {
+        const line = buffer.slice(0, newline);
+        buffer = buffer.slice(newline + 1);
+        const frame = JSON.parse(line) as { id: unknown; method?: string };
+        if (!frame.method) continue;
+        methods.push(frame.method);
+        if (frame.method === "initialize") {
+          child.emitFrame({ jsonrpc: "2.0", id: frame.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+        } else if (frame.method === "session/new") {
+          child.emitFrame({ jsonrpc: "2.0", id: frame.id, result: { sessionId: "session-retry", configOptions: [] } });
+        } else if (frame.method === "session/prompt") {
+          promptCount++;
+          child.emitFrame({ jsonrpc: "2.0", id: frame.id, result: { stopReason: "end_turn" } });
+        }
+      }
+    });
+
+    const pool = createAgyDelegationSessionPool();
+    const deps = {
+      resolveBinary: () => process.execPath,
+      probeVersion: async () => ({ ok: true as const, version: "1.6.4" }),
+      createTempWorkspace: async (): Promise<TurnWorkspace> => {
+        const dir = join(root, "turn");
+        mkdirSync(dir);
+        return { dir, tmp: dir, remove: async () => { rmSync(dir, { recursive: true, force: true }); } };
+      },
+      spawn: (() => child as unknown as AgyAcpChild) as AgyAcpSpawn,
+      reap: async () => { child.finishExit(); },
+      runGit: async () => null,
+      limiter: createAgyDelegationLimiter(),
+    };
+    const options = {
+      config: resolveAgyDelegationConfig({ enabled: true, allowedWorkspaces: [workspace] }),
+      configDir,
+    };
+
+    const first = await pool.runTurn({ task: "Start task", workspace }, options, deps);
+    expect(first.status).toBe("completed");
+    expect(first.sessionId).toBeDefined();
+
+    const denied = await pool.runTurn(
+      { task: "Continue task", workspace, sessionId: first.sessionId },
+      { ...options, beforePrompt: () => { throw new Error("send admission denied"); } },
+      deps,
+    );
+    expect(denied.diagnostics.code).toBe("agy_send_admission_refused");
+    expect(denied.sessionId).toBe(first.sessionId);
+    expect(pool.hasSession(first.sessionId!)).toBe(true);
+    expect(promptCount).toBe(1);
+
+    const retried = await pool.runTurn(
+      { task: "Retry task", workspace, sessionId: first.sessionId },
+      options,
+      deps,
+    );
+    expect(retried.status).toBe("completed");
+    expect(retried.sessionReused).toBe(true);
+    expect(retried.sessionId).toBe(first.sessionId);
+    expect(promptCount).toBe(2);
+    expect(methods.filter(method => method === "session/new")).toHaveLength(1);
+    await pool.closeAll();
+  });
+
   test("a denied beforePrompt hook sends no prompt and reaps the child", async () => {
-    const root = mkdtempSync(join(tmpdir(), "ocx-agy-before-prompt-"));
-    roots.push(root);
+    const root = createTestRoot("ocx-agy-before-prompt-");
     const workspace = join(root, "workspace");
     const configDir = join(root, "config");
     mkdirSync(workspace);
@@ -100,8 +183,7 @@ describe("AGY session pool per-prompt admission", () => {
   });
 
   test("a configured invalid binary path fails closed before spawning", async () => {
-    const root = mkdtempSync(join(tmpdir(), "ocx-agy-invalid-binary-"));
-    roots.push(root);
+    const root = createTestRoot("ocx-agy-invalid-binary-");
     const workspace = join(root, "workspace");
     mkdirSync(workspace);
     let spawned = false;

@@ -1661,7 +1661,23 @@ export function createAgyDelegationSessionPool(poolOptions: {
       detachEarlyChild?.();
       detachEarlyChild = undefined;
       const outcome = await turn;
-      const keepSession = rawRequest.keepSession !== false && outcome.canKeepLive && Boolean(outcome.acpSessionId);
+      // A refusal before session/prompt leaves the existing conversation untouched.
+      const preserveRejectedFollowup = Boolean(
+        existing
+        && outcome.code === "agy_send_admission_refused"
+        && outcome.acpSessionId
+        && live.child.exitCode === null
+        && live.child.signalCode === null
+        && live.child.stdin
+        && !live.child.stdin.destroyed
+        && !live.child.stdin.writableEnded
+        && live.child.stdout
+        && !live.child.stdout.destroyed
+        && !live.child.stdout.readableEnded
+        && (!slot.markChildIdle || slot.markChildIdle()),
+      );
+      const keepSession = preserveRejectedFollowup ||
+        (rawRequest.keepSession !== false && outcome.canKeepLive && Boolean(outcome.acpSessionId));
       let cleanupUnconfirmed = false;
       if (keepSession && outcome.acpSessionId) {
         live.state = outcome.state;
@@ -1691,7 +1707,7 @@ export function createAgyDelegationSessionPool(poolOptions: {
         if (slot.markChildIdle) {
           live.slot = slot;
           retainSlot = true;
-          slot.markChildIdle();
+          if (!preserveRejectedFollowup) slot.markChildIdle();
         }
         entry.live = live;
         entry.inFlight = false;

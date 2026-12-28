@@ -61,6 +61,8 @@ Codex invoca `delegate_antigravity_task` con `{ task, workspace, constraints?, a
 ocx agy-task run --workspace /path/to/your/worktree --task "Fix the parser bug and run bun test" --json
 ```
 
+Para usar un combo de delegación guardado, añade `--combo <id>`. El combo selecciona su propio modelo y nivel de esfuerzo, así que no combines `--combo` con `--model` ni con `--effort`.
+
 ## Uso de Antigravity con Codex y los Combos
 
 La sección 6(b) de los términos de servicio de Antigravity permite usar su entorno de ejecución sin modificar como herramienta o subagente. Prohíbe reutilizarlo como proxy de modelos para el bucle de un agente externo o como servicio de inferencia.

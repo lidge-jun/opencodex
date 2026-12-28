@@ -60,6 +60,19 @@ describe("ocx agy-task CLI and MCP server", () => {
     expect(parseAgyTaskArgs(["mcp", "--allow-workspace", "relative/dir"])).toBeNull();
   });
 
+  test("rejects model and effort overrides when a task delegation combo is selected", () => {
+    const base = ["run", "--workspace", "/tmp/repo", "--task", "fix"];
+    expect(parseAgyTaskArgs([...base, "--combo", "default"])?.subcommand).toBe("run");
+    for (const overrides of [
+      ["--model", "gpt-6"],
+      ["--effort", "high"],
+      ["--model", "gpt-6", "--effort", "high"],
+    ]) {
+      expect(parseAgyTaskArgs([...base, "--combo", "default", ...overrides])).toBeNull();
+      expect(parseAgyTaskArgs([...base, ...overrides, "--combo", "default"])).toBeNull();
+    }
+  });
+
   test("refuses enable/disable/config when agent-driven environment markers are set", async () => {
     const root = makeTempDir("ocx-agy-cli-");
     const ws = join(root, "repo");

@@ -280,6 +280,7 @@ export function parseAgyTaskArgs(argv: readonly string[]): ParsedAgyTaskCommand 
       }
     }
     if (!workspace || (!task && !taskStdin)) return null;
+    if (comboId !== undefined && (model !== undefined || reasoningEffort !== undefined)) return null;
     return {
       subcommand: "run",
       workspace,
@@ -353,7 +354,7 @@ function printUsageError(stderr: (text: string) => void): number {
     + "  enable [--workspace <abs>]... [--agy-bin <abs>] [--timeout-ms <ms>] [--max-concurrent <n>] [--mode <default|plan|accept-edits|auto>] [--json]\n"
     + "  disable [--json]\n"
     + "  config [--add-workspace <abs>]... [--remove-workspace <abs>]... [--agy-bin <abs|->] [--timeout-ms <ms>] [--max-concurrent <n>] [--mode <default|plan|accept-edits|auto>] [--json]\n"
-    + "  run --workspace <abs> (--task <text> | --task-stdin) [--constraint <text>]... [--acceptance <text>]... [--model <id>] [--effort <level>] [--timeout-ms <ms>] [--mode <default|plan|accept-edits|auto>] [--json]\n"
+    + "  run --workspace <abs> (--task <text> | --task-stdin) [--constraint <text>]... [--acceptance <text>]... [--combo <id> | [--model <id>] [--effort <level>]] [--timeout-ms <ms>] [--mode <default|plan|accept-edits|auto>] [--json]\n"
     + "  mcp [--agy-bin <abs>] [--allow-workspace <abs>]...",
   );
   return 64;
