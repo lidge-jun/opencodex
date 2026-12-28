@@ -90,6 +90,7 @@ type FileOnlyManifest = {
  */
 export const CONFIG_FILE_ONLY_MANIFEST = ".opencodex-uninstall-files.json";
 const FILE_ONLY_TEMP_PATTERN = /^\.opencodex-uninstall-files\.json\.\d+\.[0-9a-f-]{36}\.tmp$/;
+const OWNER_TEMP_PATTERN = /^\.opencodex-owner\.json\.\d+\.[0-9a-f-]{36}\.tmp$/;
 
 const METADATA_MAX_BYTES = 64 * 1024;
 const MANIFEST_MAX_PATHS = 1024;
@@ -407,6 +408,11 @@ function removeAbandonedMetadataTemps(configDir: string, owner: ConfigOwner): vo
       let content: unknown;
       try { content = readBoundedJson(path, METADATA_MAX_BYTES); } catch { continue; }
       if (!isFileOnlyManifest(content) || content.ownerId !== owner.ownerId || !samePath(content.root, owner.root)) continue;
+      unlinkSync(path);
+    } else if (OWNER_TEMP_PATTERN.test(name)) {
+      let content: unknown;
+      try { content = readBoundedJson(path, METADATA_MAX_BYTES); } catch { continue; }
+      if (!isOwner(content) || !samePath(content.root, owner.root)) continue;
       unlinkSync(path);
     }
   }
@@ -1187,7 +1193,8 @@ export function registerOwnedConfigPath(
       // Under a tombstone only this process's own uninstall rerun registers: it records a path it is
       // about to create, so its remover takes that path too, and never adopts an existing entry the
       // snapshot does not list (with or without the owner marker).
-      if (tombstoned && entryExists(join(configDir, ...rel.split("/")))) return null;
+      const targetPath = join(configDir, ...rel.split("/"));
+      if (tombstoned && entryExists(targetPath)) return null;
 
       // File-only paths live in the sidecar, never in the manifest, so an older build cannot
       // mistake a reviewed regular file for permission to recurse. Remove a legacy manifest
@@ -1198,7 +1205,7 @@ export function registerOwnedConfigPath(
         throw new ConfigOwnershipLockError("file-only ownership metadata is invalid or belongs to another home");
       }
       const listedAsFileOnly = existingFileOnlyState.present && (existingFileOnlyState.paths ?? []).includes(rel);
-      const nextPaths = options.fileOnly || listedAsFileOnly
+          const nextPaths = options.fileOnly || listedAsFileOnly
         ? current.manifest.paths.filter(path => path !== rel)
         : current.manifest.paths.includes(rel)
           ? current.manifest.paths
