@@ -58,6 +58,8 @@ export type GuardCommand = SupervisorCommand | { type: "abandon" };
 /** "lost": the supervisor is gone and the guard has killed what was left. treeGone is false when that did not work. */
 export type GuardEvent = SupervisorEvent | { type: "lost"; treeGone: boolean };
 
+/** How often the supervisor collects ended orphans while the main process runs. */
+export const ORPHAN_POLL_MS = 20;
 /** After the main process ends, its children get this long to end by themselves before they count as left over. */
 export const SETTLE_MS = 250;
 /** A left over process has no requests to finish, so it must end soon after its own SIGTERM. */

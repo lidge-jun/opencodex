@@ -588,7 +588,7 @@ async fn finish_and_exit_after(app: &AppHandle, reason: ExitReason) {
     match (reason, verdict) {
         (ExitReason::UserQuit, _) => app.exit(0),
         (ExitReason::CoordinatedRestart, DrainVerdict::Drained) => {
-            crate::process_spawn::with_spawn(|| app.restart());
+            crate::process_spawn::with_launcher(|| app.restart());
         }
         (ExitReason::CoordinatedRestart, _) => {
             crate::logging::log_once("the update restart was refused", verdict.describe());
@@ -653,7 +653,7 @@ where
 
 /// Come back, once the installer has finished and returned.
 pub fn complete_restart(app: &AppHandle) -> ! {
-    crate::process_spawn::with_spawn(|| app.restart())
+    crate::process_spawn::with_launcher(|| app.restart())
 }
 
 /// Stop the runtime this app owns and confirm it is gone.

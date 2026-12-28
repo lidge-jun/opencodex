@@ -1,3 +1,4 @@
+import { engineDiagnostics } from "./engine-settings";
 import { runtimeCapabilities } from "../runtime-capabilities";
 import { requestContainerBudget } from "../request-container-budget";
 import { currentUpstreamHistorySlim } from "../responses/history-slim";
@@ -73,7 +74,7 @@ function cachedResponseSpillReport(): ResponseSpillDirInspection {
 export async function handleSystemRoutes(ctx: ManagementContext): Promise<Response | null> {
   const { req, url, config, version } = ctx;
   if (url.pathname === "/api/system/capabilities" && req.method === "GET") {
-    const response = jsonResponse(runtimeCapabilities);
+    const response = jsonResponse({ ...runtimeCapabilities, ...engineDiagnostics(homeLeaseSnapshot()) });
     response.headers.set("Cache-Control", "no-store");
     return response;
   }
@@ -81,6 +82,7 @@ export async function handleSystemRoutes(ctx: ManagementContext): Promise<Respon
     // Authenticated management counterpart to /healthz. Remote Hub deliberately keeps the
     // unauthenticated liveness route off its management ingress, while the connected dashboard
     // still needs bounded process identity and PID replacement evidence (#3158).
+    const homeLease = homeLeaseSnapshot();
     return jsonResponse({
       status: "ok",
       service: "opencodex",
@@ -88,7 +90,8 @@ export async function handleSystemRoutes(ctx: ManagementContext): Promise<Respon
       uptime: process.uptime(),
       pid: process.pid,
       spendLedger: spendLedgerDiagnosticsSnapshot(),
-      homeLease: homeLeaseSnapshot(),
+      homeLease,
+      ...engineDiagnostics(homeLease),
       coreBrain: getOcxCoreBrainDiagnostics(),
     });
   }

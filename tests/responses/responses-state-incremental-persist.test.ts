@@ -24,6 +24,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  truncateSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -216,6 +217,26 @@ describe("responses-state incremental delta journal and bounded compaction (#102
     expect(expandPreviousResponseInput(truncReq)).toBe(truncReq);
   });
 
+  for (const [name, cut] of [
+    ["a line that a crash cut short", () => appendFileSync(journal, "{\"v\":1,\"op\":\"put\",\"id\":\"resp_trunc")],
+    ["a header that a crash cut short", () => truncateSync(journal, 10)],
+  ] as const) test("a record is not appended to " + name, async () => {
+    setResponseStateDeltaCompactionThresholdsForTests({ enableFromBytes: 0, minCompactBytes: 256 * 1024, maxCompactBytes: 256 * 1024 });
+    remember("resp_base", "base-data");
+    await flushResponseState();
+    remember("resp_before", "before-crash");
+    await runPendingResponseStatePersistForTests();
+    cut();
+    const before = statSync(journal).size > 10 ? [["resp_before", "before-crash"]] : [];
+    clearResponseStateMemoryForTests();
+    remember("resp_after", "after-crash");
+    await runPendingResponseStatePersistForTests();
+    clearResponseStateMemoryForTests();
+    for (const [id, text] of [["resp_base", "base-data"], ...before, ["resp_after", "after-crash"]]) {
+      expect(JSON.stringify(expandPreviousResponseInput({ previous_response_id: id, input: "x" }))).toContain(text!);
+    }
+  });
+
   test("a stale delta journal whose base digest does not match responses-state.json is ignored", async () => {
     setResponseStateDeltaCompactionThresholdsForTests({ enableFromBytes: 0, minCompactBytes: 256 * 1024, maxCompactBytes: 256 * 1024 });
     remember("resp_epoch1", "epoch-1");
@@ -379,8 +400,8 @@ describe("responses-state incremental delta journal and bounded compaction (#102
   test("uncompacted delta journal spill stubs remain owned during inspection and survive crash recovery", async () => {
     setResponseStateDeltaCompactionThresholdsForTests({ enableFromBytes: 0, minCompactBytes: 256 * 1024, maxCompactBytes: 256 * 1024 });
     // Entries above the resident cap go directly to spill. Windows publishes a spill off the event loop and
-    // keeps the entry resident until then: persisting earlier would journal the payload, and a small resident
-    // seed would be demoted to make room. So both entries spill, and each publication settles first.
+    // keeps the entry resident until then: persisting earlier would journal the payload. So each
+    // publication settles first.
     setResponseStateByteCapForTests(2_048);
     remember("resp_sp_base", "b".repeat(4_096));
     await awaitResponseSpillPublicationTailForTests();

@@ -3,7 +3,7 @@ import { projectPersistedConfigMigrations } from "./persisted-projections";
 import { readConfigFileSnapshot, type ConfigFileSnapshot } from "./diagnostics";
 import { bumpGenerationForCooperatingConfigWrite, withConfigMutationLockSync } from "./mutation-lock";
 import { assertConfigNotNewer } from "./newer-version";
-import { persistConfigUnlocked, readRawConfigJson } from "./persist-unlocked";
+import { ConfigWritePublishedError, persistConfigUnlocked, readRawConfigJson } from "./persist-unlocked";
 import { pendingConfigDeletionKeys, projectConfigRebaseProvenance } from "./rebase-provenance";
 
 export type PersistedConfigMutation<T> = {
@@ -64,7 +64,9 @@ export function mutatePersistedConfig<T>(
   if (observed.diagnostics.source !== "file" || observed.raw === undefined) {
     return { status: "unavailable", reason: unavailableConfigMutationReason(observed) };
   }
-  return withConfigMutationLockSync(() => {
+  let published = false;
+  try {
+    return withConfigMutationLockSync(() => {
     let base = readConfigFileSnapshot();
     for (let attempt = 0; attempt < CONFIG_MUTATION_MAX_REBASE_ATTEMPTS; attempt += 1) {
       if (base.diagnostics.source !== "file" || base.raw === undefined) {
@@ -107,9 +109,18 @@ export function mutatePersistedConfig<T>(
         commitBase.diagnostics.config,
         projectConfigRebaseProvenance(confirmedConfig),
       );
-      if (persistConfigUnlocked(projected, { deleted: pendingConfigDeletionKeys(confirmedConfig) })) bumpGenerationForCooperatingConfigWrite();
+      const changed = persistConfigUnlocked(projected, {
+        deleted: pendingConfigDeletionKeys(confirmedConfig),
+        replaceEngine: confirmedConfig.engine !== commitBase.diagnostics.config.engine,
+      });
+      published = true;
+      if (changed) bumpGenerationForCooperatingConfigWrite();
       return { status: "committed", value: confirmed.value };
     }
     return { status: "unavailable", reason: "conflict" };
-  });
+    });
+  } catch (error) {
+    if (published) throw new ConfigWritePublishedError(error);
+    throw error;
+  }
 }

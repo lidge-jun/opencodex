@@ -24,8 +24,10 @@
  *    silent no-op for a silent loss.
  */
 import { EXPORT_CLIENTS, ClientPathError, zcodeLegacyHomeDir, zcodeProviderStorePath, type BuildContribution, type ConfigFormat } from "../clients/config-export";
+import type { TargetFormat } from "./serialize";
 import { PARSE_FAILED, loadTarget, parseConfig, type IntegrationIO } from "./config-io";
 import { AmbiguousSelectorError, InvalidSelectorError, readPath } from "./merge";
+import { namesProxy } from "./moved-entry";
 import type { OwnershipRecord } from "./ownership";
 import { INTEGRATION_CLIENTS, resolveIntegrationPaths, type ResolvedIntegrationPaths, type IntegrationClientId } from "./registry";
 
@@ -33,7 +35,7 @@ export interface IntegrationTarget {
   /** The file this operation reads, writes, journals and records ownership for. */
   readonly configPath: string;
   /** Text format of that file, which is not always the client's config format. */
-  readonly format: ConfigFormat;
+  readonly format: TargetFormat;
   /** The contribution shape that file's reader understands. */
   readonly buildContribution: BuildContribution;
   /**
@@ -42,8 +44,8 @@ export interface IntegrationTarget {
    * different shapes, so this belongs to the target rather than the client.
    */
   readonly sourcePreservingYaml: { readonly path: readonly string[] } | null;
-  /** The owned TOML tables are replaced in place rather than the document re-rendered. */
-  readonly sourcePreservingToml: boolean;
+  /** The owned entries are changed in the text of the file (source-patch.ts) rather than the document re-rendered. */
+  readonly sourcePreserving: boolean;
   /**
    * Set when a write to the file above would not reach the client.
    *
@@ -92,10 +94,10 @@ function configFileTarget(
   const exportSpec = EXPORT_CLIENTS[clientId];
   return {
     configPath,
-    format: exportSpec.format,
+    format: INTEGRATION_CLIENTS[clientId].targetFormat ?? exportSpec.format,
     buildContribution: exportSpec.buildContribution,
     sourcePreservingYaml: INTEGRATION_CLIENTS[clientId].sourcePreservingYaml ?? null,
-    sourcePreservingToml: INTEGRATION_CLIENTS[clientId].sourcePreservingToml === true,
+    sourcePreserving: INTEGRATION_CLIENTS[clientId].sourcePreserving === true,
     ineffective,
   };
 }
@@ -110,7 +112,7 @@ function storeTarget(
     format: declared.format,
     buildContribution: declared.buildContribution,
     sourcePreservingYaml: declared.sourcePreservingYaml ?? null,
-    sourcePreservingToml: false,
+    sourcePreserving: false,
     ineffective,
   };
 }
@@ -121,20 +123,23 @@ function storeTarget(
  * Uncertainty answers yes. An unreadable or unparseable config file is a state
  * the classifier is about to refuse on, and it must refuse on the file our
  * record is about rather than silently move the operation to a different one.
- * An ambiguous or invalid selector is the same kind of answer.
+ * An ambiguous or invalid selector is the same kind of answer. With "baseUrl",
+ * an entry under another name that leads there counts too.
  */
-function recordedBlockStillPresent(
+export function recordedBlockStillPresent(
   io: IntegrationIO,
-  format: ConfigFormat,
+  format: TargetFormat,
   configPath: string,
   record: OwnershipRecord,
+  { jsonc = false, baseUrl }: { jsonc?: boolean; baseUrl?: string } = {},
 ): boolean {
   const loaded = loadTarget(io, configPath);
   if (!loaded.ok) return true;
-  const parsed = parseConfig(loaded.before, format);
+  const parsed = parseConfig(loaded.before, format, { jsonc });
   if (parsed === PARSE_FAILED) return true;
   try {
-    return record.fragmentPaths.some(path => readPath(parsed, path) !== undefined);
+    return record.fragmentPaths.some(path => readPath(parsed, path) !== undefined)
+      || (baseUrl !== undefined && namesProxy(parsed, baseUrl));
   } catch (error) {
     if (error instanceof AmbiguousSelectorError || error instanceof InvalidSelectorError) return true;
     throw error;

@@ -61,13 +61,21 @@ export function commitPoolPatch(config: OcxConfig, edit: () => void): void {
 }
 
 function withProviderPatchRollback(config: OcxConfig, commit: () => void): void {
-  withConfigMutationLockSync(() => {
-    const rollback = captureConfigGraphRollback(config);
-    try {
-      commit();
-    } catch (error) {
-      if (!(error instanceof ConfigWritePublishedError)) rollback();
-      throw error;
-    }
-  });
+  let published = false;
+  try {
+    withConfigMutationLockSync(() => {
+      const rollback = captureConfigGraphRollback(config);
+      try {
+        commit();
+        published = true;
+      } catch (error) {
+        if (!(error instanceof ConfigWritePublishedError)) rollback();
+        throw error;
+      }
+    });
+  } catch (error) {
+    // The lock commits after the file was replaced. That failure takes neither the file nor the live edit back.
+    if (published && !(error instanceof ConfigWritePublishedError)) throw new ConfigWritePublishedError(error);
+    throw error;
+  }
 }

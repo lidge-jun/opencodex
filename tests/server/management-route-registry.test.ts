@@ -342,7 +342,6 @@ describe("management route registry reconciliation", () => {
         module: "server/management/hermes-profile-routes",
         mutates: false,
         mechanism: "path-constant",
-        exempt: { reason: "gui-only" },
       });
   });
 

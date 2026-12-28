@@ -739,7 +739,9 @@ describe("unified pool-settings contract (#695 wp5c)", () => {
       expect(await read()).toMatchObject({ stickyLimit: 1, upstreamFailoverThreshold: 3 });
       expect(JSON.parse(readFileSync(path, "utf8"))).toEqual(disk);
       fault = spyOn(derivedRegistries, "refreshConfigDerivedRegistries").mockImplementationOnce(() => { throw new Error("fixture post-write failure"); });
-      await expect(write()).rejects.toThrow("published");
+      const published = await write();
+      expect(published!.status).toBe(500);
+      expect(await published!.json()).toMatchObject({ published: true, bookkeepingError: { code: "config_bookkeeping_failed" } });
       expect(await read()).toMatchObject({ stickyLimit: 9, upstreamFailoverThreshold: 17 });
       const saved = JSON.parse(readFileSync(path, "utf8"));
       expect(saved.upstreamFailoverThreshold).toBe(17);

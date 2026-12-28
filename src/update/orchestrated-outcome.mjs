@@ -5,6 +5,7 @@ function validOutcome(outcome) {
   if (!["preflight", "mutating", "installed", "failed", "refused", "overrun"].includes(outcome.phase)) return false;
   if (outcome.error !== undefined && typeof outcome.error !== "string") return false;
   if (outcome.rollbackPerformed !== undefined && typeof outcome.rollbackPerformed !== "boolean") return false;
+  if (outcome.stateRestoreFailed !== undefined && typeof outcome.stateRestoreFailed !== "boolean") return false;
   if (outcome.terminationConfirmed !== undefined && typeof outcome.terminationConfirmed !== "boolean") return false;
   return outcome.phase !== "installed" || (typeof outcome.activeRoot === "string" && isAbsolute(outcome.activeRoot));
 }
@@ -21,6 +22,8 @@ export function classifyOrchestratedOutcome(input) {
   if (input.outcome.terminationConfirmed === false) return done(12, input.outcome.error || "installer-termination-unconfirmed");
   if (input.outcome.phase === "refused" && input.childExitCode !== 0) return done(10, input.outcome.error || "runtime-ownership-refused");
   if (input.outcome.phase === "failed" && input.outcome.error === "installer-termination-unconfirmed") return done(12, input.outcome.error);
+  // Whatever serves now may run on partly restored state: neither a finished rollback nor a healthy runtime.
+  if (input.outcome.stateRestoreFailed === true) return done(12, "state-restore-failed");
   if (input.outcome.phase === "installed") {
     result.applied = input.targetVerified;
     result.restarted = input.restarted;

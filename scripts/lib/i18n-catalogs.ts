@@ -7,6 +7,7 @@ import {
   GUI_LOCALES,
   isSharedUntranslatableValue,
   loadTypeScript,
+  localeExportName,
   NON_ENGLISH_GUI_LOCALES,
   normalizeRel,
   walkFiles,
@@ -14,6 +15,12 @@ import {
   type TsNode,
   type TsSourceFile,
 } from "./i18n-layout";
+import {
+  checkLocaleLayout,
+  findCopyTableOverlaps,
+  planLocaleLayout,
+  type LocaleLayoutOptions,
+} from "./i18n-locale-files";
 
 export interface CatalogError {
   kind:
@@ -23,6 +30,10 @@ export interface CatalogError {
     | "duplicate-key"
     | "placeholder-mismatch"
     | "spread-locale-mismatch"
+    | "unreadable-source"
+    | "unmapped-key"
+    | "layout-drift"
+    | "oversized-file"
     | "metadata-mismatch"
     | "invalid-t-reference";
   file: string;
@@ -50,69 +61,6 @@ export interface CatalogCheckResult {
     docsDataFiles: number;
     tReferencesChecked: number;
   };
-}
-
-/**
- * Inspect a GUI locale file AST for duplicate keys, spread locale mismatches, and direct key ownership.
- */
-function inspectLocaleSourceAst(
-  repoRoot: string,
-  locale: GuiLocale,
-  errors: CatalogError[],
-): Set<string> {
-  const ts = loadTypeScript(repoRoot);
-  const absPath = join(repoRoot, "gui/src/i18n", `${locale}.ts`);
-  const relPath = normalizeRel(repoRoot, absPath);
-  const directKeys = new Set<string>();
-  if (!existsSync(absPath)) {
-    errors.push({
-      kind: "missing-key",
-      file: relPath,
-      locale,
-      key: "<file>",
-      detail: `Missing locale catalog file ${relPath}`,
-    });
-    return directKeys;
-  }
-
-  const text = readFileSync(absPath, "utf8");
-  const sf = ts.createSourceFile(absPath, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-
-  const seen = new Set<string>();
-  const visit = (node: TsNode): void => {
-    if (ts.isPropertyAssignment(node) && ts.isStringLiteral(node.name)) {
-      const key = node.name.text;
-      if (seen.has(key)) {
-        errors.push({
-          kind: "duplicate-key",
-          file: relPath,
-          locale,
-          key,
-          detail: `Duplicate key "${key}" in ${relPath}`,
-        });
-      } else {
-        seen.add(key);
-        directKeys.add(key);
-      }
-    } else if (ts.isSpreadAssignment(node) && ts.isCallExpression(node.expression)) {
-      const arg0 = node.expression.arguments[0];
-      if (arg0 && ts.isStringLiteral(arg0) && arg0.text !== locale) {
-        const callee = ts.isIdentifier(node.expression.expression)
-          ? node.expression.expression.text
-          : "<spread>";
-        errors.push({
-          kind: "spread-locale-mismatch",
-          file: relPath,
-          locale,
-          key: callee,
-          detail: `${callee}("${arg0.text}") in ${relPath} should pass "${locale}"`,
-        });
-      }
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(sf);
-  return directKeys;
 }
 
 /**
@@ -463,7 +411,10 @@ function checkTReferences(
   return checked;
 }
 
-export async function runCatalogChecks(repoRoot = DEFAULT_REPO_ROOT): Promise<CatalogCheckResult> {
+export async function runCatalogChecks(
+  repoRoot = DEFAULT_REPO_ROOT,
+  layout: LocaleLayoutOptions = {},
+): Promise<CatalogCheckResult> {
   const catalogErrors: CatalogError[] = [];
   const untranslated: UntranslatedEntry[] = [];
   const referenceErrors: CatalogError[] = [];
@@ -474,11 +425,9 @@ export async function runCatalogChecks(repoRoot = DEFAULT_REPO_ROOT): Promise<Ca
   let tReferencesChecked = 0;
 
   if (existsSync(join(i18nDir, "en.ts"))) {
-    // 1. AST source checks on all 12 locale files (duplicates, spread locale arg, direct ownership)
-    const directKeyMap = new Map<GuiLocale, Set<string>>();
-    for (const locale of GUI_LOCALES) {
-      directKeyMap.set(locale, inspectLocaleSourceAst(repoRoot, locale, catalogErrors));
-    }
+    // 1. Source layout: key placement, duplicates, entry files, order and file size
+    const plan = planLocaleLayout(repoRoot, layout);
+    catalogErrors.push(...checkLocaleLayout(repoRoot, plan), ...await findCopyTableOverlaps(repoRoot, plan));
 
     // 2. Load sidecar key ownership map
     const sidecarInfo = await loadSidecarKeyOwners(repoRoot);
@@ -490,7 +439,7 @@ export async function runCatalogChecks(repoRoot = DEFAULT_REPO_ROOT): Promise<Ca
       const modPath = join(i18nDir, `${locale}.ts`);
       if (!existsSync(modPath)) continue;
       const mod = (await import(pathToFileURL(modPath).href)) as Record<string, unknown>;
-      const exportKey = locale === "zh-TW" ? "zhTW" : locale;
+      const exportKey = localeExportName(locale);
       const dict = mod[exportKey] as Record<string, string> | undefined;
       if (!dict) {
         catalogErrors.push({
@@ -516,7 +465,7 @@ export async function runCatalogChecks(repoRoot = DEFAULT_REPO_ROOT): Promise<Ca
         if (!enBase[key]?.trim()) {
           catalogErrors.push({
             kind: "empty-value",
-            file: sidecarInfo.keyOwners.get(key) ?? "gui/src/i18n/en.ts",
+            file: plan.keyFiles.get("en")?.get(key) ?? sidecarInfo.keyOwners.get(key) ?? "gui/src/i18n/en.ts",
             locale: "en",
             key,
             detail: `Empty English value for "${key}"`,
@@ -528,15 +477,16 @@ export async function runCatalogChecks(repoRoot = DEFAULT_REPO_ROOT): Promise<Ca
       for (const locale of NON_ENGLISH_GUI_LOCALES) {
         const dict = baseExports.get(locale);
         if (!dict) continue;
-        const directKeys = directKeyMap.get(locale) ?? new Set<string>();
+        const keyFiles = plan.keyFiles.get(locale);
         compareDictionary({
           enDict: enBase,
           locale,
           localeDict: dict,
           resolveFile: key =>
-            directKeys.has(key)
-              ? `gui/src/i18n/${locale}.ts`
-              : (sidecarInfo.keyOwners.get(key) ?? `gui/src/i18n/${locale}.ts`),
+            keyFiles?.get(key)
+              ?? sidecarInfo.keyOwners.get(key)
+              ?? plan.keyFiles.get("en")?.get(key)?.replace("/locales/en/", `/locales/${locale}/`)
+              ?? `gui/src/i18n/${locale}.ts`,
           errors: catalogErrors,
           untranslated,
         });

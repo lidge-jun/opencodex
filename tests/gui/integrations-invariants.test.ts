@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { EXPORT_CLIENTS, EXPORT_CLIENT_IDS, type ExportModel } from "../../src/clients/config-export";
 import { createClineIO } from "../../src/integrations/cline-io";
+import { clientFileIO } from "../../src/integrations/client-file-io";
 import { parseClineDocument } from "../../src/integrations/cline-document";
 import { parseConfig } from "../../src/integrations/config-io";
 import { INTEGRATION_CLIENTS, INTEGRATION_CLIENT_IDS, type IntegrationClientId } from "../../src/integrations/registry";
@@ -88,7 +89,7 @@ afterEach(() => {
 describe("the client registries cannot drift apart", () => {
   test("every list of clients holds exactly the same registered ids", async () => {
     /*
-     * Five lists name the same registered clients, and two of them are maintained by
+     * Five lists name the same registered clients, and one of them is maintained by
      * hand: the GUI cannot import the backend registry, because that would
      * pull node:os and node:path into the browser bundle. A client added
      * server-side renders no row until someone remembers the tuple, and the
@@ -283,6 +284,7 @@ describe("every client survives a full lifecycle", () => {
     t3code: '{"favorites":[],"providerInstances":{"codex_personal":{"driver":"codex","config":{"homePath":"~/.codex"}}}}\n',
     // Copilot's providers and models are arrays keyed by name and id, so the user's entry is a sibling element.
     "github-copilot": '{"providers":[{"name":"mine","type":"openai","baseUrl":"http://keep-me/v1"}],"models":[{"id":"mine","provider":"mine"}]}\n',
+    "gemini-cli": "# mine\nGOOGLE_CLOUD_PROJECT=keep-me\n",
   };
   /** Where the seed's user-owned entry lives when the seed is a sequence. */
   const USER_ELEMENT: Partial<Record<IntegrationClientId, readonly string[]>> = {
@@ -304,6 +306,11 @@ describe("every client survives a full lifecycle", () => {
       // Paired Cline files are one logical ownership document, but remain native files on disk.
       if (clientId === "cline") writeFileSync(join(dirname(configPath), "models.json"), '{"version":1,"providers":{}}\n');
       const readDocument = () => {
+        if (clientId === "gemini-cli") {
+          const files = clientFileIO(clientId, store.io(), configPath, TEST_ENV).readText(configPath);
+          if (files.kind !== "text") throw new Error("missing Gemini CLI fixture");
+          return parseConfig(files.text, "dotenv+json");
+        }
         if (clientId !== "cline") return parseConfig(readFileSync(configPath, "utf8"), format);
         const read = createClineIO(store.io(), configPath, store).readText(configPath);
         if (read.kind !== "text") throw new Error("missing Cline fixture pair");

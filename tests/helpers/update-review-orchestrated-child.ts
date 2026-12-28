@@ -22,6 +22,8 @@ export const orchestratedChildReview: UpdateReviewTable = {
       'import { canonicalOrchestratedPnpmOwner, verifyOrchestratedPnpmInstall } from "./orchestrated-pnpm.mjs";',
       'import { resolvePnpmGlobalOwner } from "./pnpm-global-install.mjs";',
       'import { parseOrchestratedUpdateArgs } from "./orchestrated-arguments.mjs";',
+      // Read-only: refuses while an earlier update has not finished putting the state back.
+      'import { interruptedRestoreRefusal } from "./npm-state-snapshot.mjs";',
     ],
     "src/update/orchestrated-outcome.mjs": [
       // Read-only outcome path validation.

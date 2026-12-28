@@ -210,6 +210,12 @@ it grants nothing, and an open it blocks fails by itself. A wrong result repeats
 page. A file or folder that already grants only the user, and is unchanged since before the read,
 needs no command.
 
+Every file that comes or goes changes the time of its folder, which ends the memo of a finished sequence.
+A folder that this process hardened, that is still the same object and whose list still shows the state
+above keeps its memo without another command. Without that rule a folder with explicit entries for SYSTEM
+or Administrators, which are kept, ran the three commands after every write into it. A strict runtime
+folder and elevated staging do not use the rule (`tests/windows/windows-acl-folder-renewal.test.ts`).
+
 `src/lib/windows-secret-repair.ts` restores a private file that lost the entry of its user. It accepts a
 regular file with one name that belongs to the user and whose list is empty, or is cut off from its
 folder and holds only explicit entries of SYSTEM, Administrators and a logon session that may read,

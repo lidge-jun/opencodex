@@ -133,7 +133,7 @@ describe("desktop CLI contracts", () => {
     expect(body).toContain("Err(_) => deadline_passed(),");
     const deadline = resolveRs.slice(resolveRs.indexOf("fn deadline_passed() -> Resolution {"));
     expect(deadline.slice(0, deadline.indexOf("\n}"))).toContain("Resolution::Unknown(");
-    expect(body).toContain("crate::process_spawn::with_spawn_async(command.output())");
+    expect(body).toContain("crate::process_spawn::with_spawn_by(deadline, command.output()).await");
   });
 
   test("the startup sequence refuses to start on anything but a proven absence", () => {

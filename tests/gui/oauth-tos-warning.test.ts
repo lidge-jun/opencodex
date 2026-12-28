@@ -6,6 +6,7 @@ import {
   oauthTosRiskBodyKey,
   oauthTosRiskTitleKey,
 } from "../../gui/src/oauth-tos-risk";
+import { DICTS } from "../../gui/src/i18n/catalogs";
 import { ANTIGRAVITY_RISK_ACK_FIELD, ANTIGRAVITY_TOS_BAN_MESSAGE, hasAntigravityRiskAcknowledgement } from "../../src/oauth/antigravity-risk";
 
 describe("oauth ToS risk map", () => {
@@ -112,7 +113,7 @@ describe("oauth ToS warning UI seam", () => {
     expect(warn).not.toContain('?? "elevated"');
   });
 
-  test("i18n locales define oauthTos keys", async () => {
+  test("i18n locales define oauthTos keys", () => {
     const keys = [
       "oauthTos.highTitle",
       "oauthTos.elevatedTitle",
@@ -132,15 +133,15 @@ describe("oauth ToS warning UI seam", () => {
       "oauthTos.antigravitySaferPath",
       "oauthTos.antigravityAcknowledge",
       "oauthTos.antigravityContinue",
-    ];
-    for (const locale of ["en", "de", "fr", "ja", "ko", "pt", "ru", "tr", "vi", "zh", "zh-TW"]) {
-      const text = await Bun.file(`gui/src/i18n/${locale}.ts`).text();
+    ] as const;
+    for (const locale of ["en", "de", "fr", "ja", "ko", "pt", "ru", "tr", "vi", "zh", "zh-TW"] as const) {
+      const dict = DICTS[locale];
       for (const key of keys) {
-        expect(text).toContain(`"${key}"`);
+        expect(dict[key], `${locale} ${key}`).toBeTruthy();
       }
       // The ban message is quoted verbatim, in English, in every locale: it is what the user
       // will actually see from Google, so a translation would make it unrecognisable.
-      expect(text, locale).toContain(ANTIGRAVITY_TOS_BAN_MESSAGE);
+      expect(Object.values(dict).some(value => value.includes(ANTIGRAVITY_TOS_BAN_MESSAGE)), locale).toBe(true);
     }
   });
 });

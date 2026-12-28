@@ -74,10 +74,29 @@ import { siblingOfLivePort, siblingSkipMessage } from "../codex/sibling-start";
 import { packageVersion } from "../lib/package-version";
 import { isLocalAccountSwitchPath } from "../lib/local-account-switch-capability";
 import { readVerifiedAccountSwitchBody } from "./local-account-switch-auth";
+import { ConfigWritePublishedError } from "../config/persist-unlocked";
+import { notifyLiveConfigObservers } from "../lib/state-store-registrations";
+import { adoptPublishedWrite } from "../config/live-reconcile";
 
 // installed npm version instead of a stale hardcode.
 const MANAGEMENT_VERSION_FALLBACK = "0.0.0";
 export const VERSION = packageVersion(MANAGEMENT_VERSION_FALLBACK);
+
+const CONFIG_BOOKKEEPING_WARNING = "config_bookkeeping_failed" as const;
+
+function publishedConfigWriteResponse(req: Request, config: OcxConfig, error: ConfigWritePublishedError): Response {
+  // The response remains explicitly published and unverified, also when nothing can be adopted.
+  adoptPublishedWrite(config, error);
+  notifyLiveConfigObservers(config);
+  return jsonResponse({
+    ok: false,
+    success: false,
+    published: true,
+    error: "Configuration was published, but post-publication bookkeeping failed",
+    warning: CONFIG_BOOKKEEPING_WARNING,
+    bookkeepingError: { code: CONFIG_BOOKKEEPING_WARNING },
+  }, 500, req, config);
+}
 
 const managementConvergenceBindings = new WeakMap<object, Readonly<{
   factory: (config: Readonly<OcxConfig>) => ConvergeCodex;
@@ -310,7 +329,14 @@ async function handleClaudeRemoteRoutesOnDemand(ctx: ManagementContext): Promise
 
 export function handleManagementAPI(...args: Parameters<typeof routeManagementRequest>): Promise<Response | null> {
   const [req, , config, , principal] = args;
-  return withConfigRefusalBoundary(req, config, principal, () => routeManagementRequest(...args));
+  return withConfigRefusalBoundary(req, config, principal, async () => {
+    try {
+      return await routeManagementRequest(...args);
+    } catch (error) {
+      if (error instanceof ConfigWritePublishedError) return publishedConfigWriteResponse(req, config, error);
+      throw error;
+    }
+  });
 }
 
 async function routeManagementRequest(

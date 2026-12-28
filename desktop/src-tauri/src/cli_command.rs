@@ -454,7 +454,7 @@ mod tests {
     }
     fn selected_observation_case(case: &str) {
         let t = Temp::new();
-        let result = crate::process_spawn::with_spawn(|| {
+        let result = crate::process_spawn::output(
             std::process::Command::new(std::env::current_exe().unwrap())
                 .args([
                     "--exact",
@@ -464,9 +464,8 @@ mod tests {
                 .env("OCX_CLI_OBSERVATION_TEST", case)
                 .env("HOME", &t.0)
                 .env("ZDOTDIR", &t.0)
-                .env("XDG_CONFIG_HOME", t.0.join(".config"))
-                .output()
-        })
+                .env("XDG_CONFIG_HOME", t.0.join(".config")),
+        )
         .unwrap();
         assert!(result.status.success(), "selected-observation-failed");
         assert!(
@@ -580,7 +579,7 @@ mod tests {
         }
     }
     fn disabled_selector_case(action: &str) {
-        let result = crate::process_spawn::with_spawn(|| {
+        let result = crate::process_spawn::output(
             std::process::Command::new(std::env::current_exe().unwrap())
                 .args([
                     "--exact",
@@ -588,9 +587,8 @@ mod tests {
                     "--nocapture",
                 ])
                 .env("OCX_CLI_SELECTOR_TEST", action)
-                .env("ZDOTDIR", "/invalid:zdotdir")
-                .output()
-        })
+                .env("ZDOTDIR", "/invalid:zdotdir"),
+        )
         .unwrap();
         assert!(result.status.success(), "disabled-selector-failed");
         assert!(

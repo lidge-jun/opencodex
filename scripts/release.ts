@@ -9,6 +9,7 @@ import { commandInvocation } from "../src/lib/win-exec";
 import { gitRepositoryEnvNames } from "./git-repository-env";
 import { Git } from "./family/git";
 import { newestStable, requireFreshPatches } from "./family/release-gate";
+import { checkStableOnGitHub } from "./release-promotion-check";
 
 export { compareVersions as compareReleaseVersions } from "./version-line";
 
@@ -139,6 +140,16 @@ async function refuseStalePatches(sourceSha: string): Promise<void> {
   console.log(`Imported crates: ${requireFreshPatches(Git.checkout(root), sourceSha, newestStable(tags))}.`);
 }
 
+/**
+ * The promotion check that release.yml repeats, so that a refusal needs no workflow run. It reads the hold file and
+ * the preview evidence from GitHub. The workflow derives the release version, so only it can see a hold on that version.
+ */
+async function refuseUntestedStable(sourceSha: string): Promise<void> {
+  const report = await checkStableOnGitHub(Git.checkout(join(import.meta.dir, "..")), sourceSha);
+  if (!report.ok) throw new Error(`the stable release is refused:\n${report.problems.map(problem => `  ${problem.message}`).join("\n")}`);
+  console.log(`Release promotion check: tested as ${report.preview!.tag}.`);
+}
+
 async function main(args: string[]): Promise<void> {
   const [channel, ...options] = args;
   if (channel === "watch" && options.length === 0) { await watchLatest(); return; }
@@ -170,6 +181,7 @@ async function main(args: string[]): Promise<void> {
   }
   console.log(`Selected source ${evidence.sourceSha} from CI run ${evidence.ciRunId}; ${publish ? "publication requested" : "dry run"}.`);
   await refuseStalePatches(evidence.sourceSha);
+  if (channel === "latest") await refuseUntestedStable(evidence.sourceSha);
   const workflowIdText = await command(["gh", "api", `repos/${releaseRepository}/actions/workflows/release.yml`, "--hostname", "github.com", "--jq", ".id"], "Release workflow identity lookup");
   const workflowId = Number(workflowIdText);
   if (!/^[1-9][0-9]*$/.test(workflowIdText) || !Number.isSafeInteger(workflowId)) throw new Error("Invalid release workflow identity");

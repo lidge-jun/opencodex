@@ -10,6 +10,10 @@ export interface ComboPolicies {
   decisionQuotaTiers?: JevQuotaTiers | null;
   jevSubscriptionFallback?: boolean | null;
   jevEffortMode?: OcxComboJevEffortMode;
+  jevQuotaPacing?: boolean | null;
+  decisionTrustModelProfiles?: boolean | null;
+  cooldownWaitPolicy?: "before-last-resort" | null;
+  onUnservable?: "reject" | "degrade" | null;
 }
 
 export const REPROBE_MIN_MS = 1000;
@@ -25,6 +29,8 @@ export function parseComboPolicies(row: Record<string, unknown>): ComboPolicies 
   const result: ComboPolicies = {};
   if (row.capabilityPolicy === "union") result.capabilityPolicy = "union";
   if (row.contextWindowPolicy === "max") result.contextWindowPolicy = "max";
+  if (row.cooldownWaitPolicy === "before-last-resort") result.cooldownWaitPolicy = "before-last-resort";
+  if (row.onUnservable === "reject") result.onUnservable = "reject";
   const probe = row.cooldownReprobe;
   if (probe && typeof probe === "object" && "enabled" in probe && probe.enabled === true) {
     const intervalMs = "intervalMs" in probe ? probe.intervalMs : REPROBE_DEFAULT_MS;
@@ -36,6 +42,8 @@ export function parseComboPolicies(row: Record<string, unknown>): ComboPolicies 
     if (row.jevEffortMode === "client") result.jevEffortMode = "client";
     if (row.decisionQuotaSignals === true) result.decisionQuotaSignals = true;
     if (row.jevSubscriptionFallback === true) result.jevSubscriptionFallback = true;
+    if (row.jevQuotaPacing === true) result.jevQuotaPacing = true;
+    if (row.decisionTrustModelProfiles === true) result.decisionTrustModelProfiles = true;
     const tiers = normalizeJevQuotaTiers(row.decisionQuotaTiers);
     if (tiers) result.decisionQuotaTiers = tiers;
   }
@@ -57,11 +65,15 @@ export function comboPolicyValues(item: PolicyDraft) {
     capabilityPolicy: item.capabilityPolicy ?? "intersection",
     contextWindowPolicy: item.contextWindowPolicy ?? "min",
     cooldownReprobe: item.cooldownReprobe?.enabled ? item.cooldownReprobe.intervalMs ?? REPROBE_DEFAULT_MS : null,
+    cooldownWaitPolicy: item.cooldownWaitPolicy ?? null,
+    onUnservable: item.onUnservable ?? "degrade",
     ...(item.strategy === "jev" ? {
       jevEffortMode: item.jevEffortMode ?? "decide",
       decisionQuotaSignals: !!item.decisionQuotaSignals,
       jevSubscriptionFallback: !!item.jevSubscriptionFallback,
       decisionQuotaTiers: tierValues(item.decisionQuotaTiers),
+      jevQuotaPacing: !!item.jevQuotaPacing,
+      decisionTrustModelProfiles: !!item.decisionTrustModelProfiles,
     } : {}),
   };
 }
@@ -77,9 +89,15 @@ export function comboPolicyPatch(item: PolicyDraft, stored?: PolicyDraft | null)
   if (next.cooldownReprobe !== before.cooldownReprobe) {
     patch.cooldownReprobe = item.cooldownReprobe?.enabled ? item.cooldownReprobe : { enabled: false };
   }
+  if (next.cooldownWaitPolicy !== before.cooldownWaitPolicy) {
+    patch.cooldownWaitPolicy = item.cooldownWaitPolicy ?? null;
+  }
+  if (next.onUnservable !== before.onUnservable) {
+    patch.onUnservable = item.onUnservable ?? null;
+  }
   if (item.strategy === "jev") {
     if (next.jevEffortMode !== (before.jevEffortMode ?? "decide")) patch.jevEffortMode = next.jevEffortMode;
-    for (const key of ["decisionQuotaSignals", "jevSubscriptionFallback"] as const) {
+    for (const key of ["decisionQuotaSignals", "jevSubscriptionFallback", "jevQuotaPacing", "decisionTrustModelProfiles"] as const) {
       if (next[key] !== !!before[key]) patch[key] = item[key] ?? null;
     }
     if (JSON.stringify(next.decisionQuotaTiers) !== JSON.stringify(before.decisionQuotaTiers ?? null)) {

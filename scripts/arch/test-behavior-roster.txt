@@ -26,6 +26,7 @@
 4	"restore-default refuses a " + form + " table it cannot address and leaves the override untouched"
 16	"revoked recovery pool=" + enabled + " native=" + nativeMode + " stream=" + stream + " " + instance
 80	"scanner rejects raw reference/alias: "+text
+4	"state primitives stay visible to the review: " + name
 5	"static imports/exports require explicit admission: " + probe
 3	"unsupported presets keep permanent validation for " + state
 3	"update matrix detects removal of " + target
@@ -105,6 +106,8 @@
 2	%s dispatch retains normal handler exit codes
 5	%s does not admit
 2	%s does not renew the retained blocking window's age
+2	%s downgrade to v2.100.38 verifies the registered home and refreshes the service
+6	%s driver %s when its post-install identity probe throws
 2	%s driver retains verified install when its post-install identity probe throws
 2	%s drops the cached report on a plain dashboard read once the sign-in cache expires
 5	%s during pacing rebuilds the serving binding correctly
@@ -112,6 +115,7 @@
 6	%s executor cannot authorize a native socket
 2	%s executor preserves normal native socket turns
 31	%s exposes and forwards every measured effort
+2	%s fails closed without a namespace only when explicitly requested
 3	%s family-only rejection leaves Sonnet manual and affinity on A
 2	%s first-party success registers the routed roster before responding
 2	%s first-party with injection disabled prunes only marker-owned definitions
@@ -189,6 +193,7 @@
 2	%s-owned refresh keeps the 401 when the replacement stops before dispatch
 1	%s: %s after the paid decision
 2	%s: a second trigger starts no second termination
+21	%s: a server's error text cannot control the terminal
 3	%s: excludedAccountIds prevents returning to an already-tried account even after its short pause expires
 3	%s: explicit 5h/7d window rejection passes 6 accounts and succeeds on account 8
 5	%s: headerless 429 retries once on A, then detours once to sibling B and preserves conversation affinity on A
@@ -263,6 +268,14 @@
 1	ACL-only release failure deletes only its owned lock and permits a later lease acquisition
 1	ACP continuation authority requires a verified principal and the same thread-bound socket
 1	ACP login prints host sign-in guidance without opening a browser or reading a key
+1	AGY closes bound handles even when the original group reap fails
+1	AGY never binds below an exited or reused leader
+1	AGY observes a late detached fork during grace and releases the handle after adoption
+1	AGY parallel tool claims require the complete original batch and identical duplicates
+1	AGY rechecks refused descendants after group teardown and accepts only a proven exit
+1	AGY refuses unproven detached descendants without signalling a replacement
+1	AGY retries a pre-output transient through the send budget and stops on output
+1	AGY tool wait uses the 150 second park bound without changing end-turn retention
 1	AM-2 record refusal names the record, repair and exact bypass for every issue
 1	AM-8 an executable with a missing interpreter exits 127 without Bun fallback
 1	AM-8 synchronous and asynchronous spawn failures never resume the package
@@ -576,6 +589,7 @@
 1	Command Code releases drained bytes before reading the next fragment
 1	Copilot Desktop applies, refreshes and restores locally without a linked Home's route intent
 1	Cursor Fast listing keeps the advertised Fast identity
+1	D12 namespace requirement fails closed only when explicitly requested
 1	D7: accepted WS receipt remains charged if send and local HTTP admission both fail
 1	D: a routed provider turn replays on the same connection scope
 1	D: the combo path replays on the same connection scope
@@ -948,8 +962,12 @@
 1	P4: count_tokens body is normalized identically to the real send
 1	P5: Files API image source passes through untouched
 1	PATCH sets, clears and type-checks messagePhaseInference
+1	PATH Bun validation runs the real identity expression outside the project
 1	PATH manager shim cannot authorize stopping or spawning when trusted systemd is active
 1	PH-12 published home swap namespace bootstrap round-trips a published home and preserves accounts and unknown fields | fails the round-trip contract when a transition drops an unknown field | checks preservation after current before a later engine can restore it | ignores object key order while checking preserved JSON | rejects a server that exits before the driver sends SIGTERM | bounds a readiness probe that never replies | refuses a future state format with identical bytes and SHA-256 | requires an engine refusal before returning a future-format refusal | rejects a refusal that changes only the isolated root mode | rejects a real user home before materializing or starting anything | strictly rejects a duplicate key and a non-future format in a home case | rejects port 10100 at the driver boundary
+1	PH-13 ACP names every case of the runner
+1	PH-13 link names every case of the runner
+5	PH-13 link refuses a fixture that %s
 1	PID markers are invisible until complete atomic publication
 1	POSIX T3CODE_HOME keeps rooted paths and tilde expansion
 1	POSIX config reads still apply private directory and file permissions
@@ -999,6 +1017,8 @@
 1	POST /v1/responses honors the per-model response_format opt-out
 1	POST run rejects when a job is already running
 1	POST run starts job promptly; skipped/success land on GET
+4	PUT %s keeps the published value when the commit of the config lock fails
+2	PUT %s reports a published write whose bookkeeping failed
 1	PUT /api/grok/selection dedupes, sorts, and persists
 1	PUT /api/grok/selection rejects a non-array body
 1	PUT /api/grok/selection with an empty list removes the field
@@ -1155,6 +1175,7 @@
 1	W2 local fail calls each retain a producer disposition
 2	WHAM included-plan refusal respects the main spending control (%j)
 1	WS upstream does not reload config after reserving its session
+1	WSL probe preserves the explicit Windows profile among two Codex homes
 3	WSL with networking mode %s keeps the refusal-only rule and never binds (#9416)
 1	WebSocket before the header is read from frames: off
 1	WebSocket frames retain local or keyed consent and reject spoofed consent
@@ -1223,6 +1244,7 @@
 1	Windows reload retains fingerprint and issues no trust mutations
 1	Windows removal refuses foreign recovery certificates but supports legacy picker roots
 1	Windows repeated stop proofs stay in-process and within the fixture budget
+1	Windows requires independent confirmation from an older cwd-aware entry
 1	Windows revisits old migration markers and every shell enable uses the quoted writer
 1	Windows runtime inspection reports the served pair's version over the Desktop copy (#8359)
 1	Windows selected profile retains blind recovery with picker and Desktop intent off
@@ -1676,6 +1698,7 @@
 2	`B: an in-flight completion retains state only for a live scope (closed=${closed})`
 2	`Bun direct recovery checks home after runtime provenance I/O (${changed})`
 4	`Bun home refusal restores only a running own tray through a verified launcher (${running}/${verified})`
+2	`Bun-hosted ${name} probe ignores project preloads`
 5	`CLI malformed ${kind} journal emits only the authored local error`
 18	`CLI refuses lexical bundle escape before an accepting verifier: ${scenario.name}, backing=${backing}`
 4	`CLI renamed bundle rechecks revocation: shim backing=${backing}, symlink=${symlink}`
@@ -2587,6 +2610,7 @@
 3	`the real Node updater restores only an own stopped tray on ${scenario}`
 2	`the retry helper stops before a second upstream call (spend=${enforced})`
 5	`the row validator refuses unknown history direction ${JSON.stringify(direction)}`
+3	`the update ${role} callback runs its diagnostic outside the project`
 5	`the wait probes the name the send resolves: ${label}`
 3	`throwing diagnostic sinks preserve ${kind} admission`
 2	`toggle initial spawn validator retains recovery protection (missing=${missing})`
@@ -2647,6 +2671,7 @@
 2	a %s answer whose plant rollback failed gives purge guidance, not 'no Child files were modified'
 2	a %s child publishes through the channel a parent created under a non-default temp root
 2	a %s child refuses a destination reached through a directory link
+4	a %s dashboard update %s
 3	a %s failure outside connect (syscall %s) provides no bind evidence
 2	a %s gather that must not start Codex shares no result with one that may
 2	a %s is logged as its own outcome
@@ -2782,6 +2807,8 @@
 1	a Windows gated command over the budget throws the named error
 1	a Windows install consults neither the Linux nor the macOS bundle directory
 1	a Windows ocx that cannot be contained in a kill-on-close job is refused before it runs
+2	a Windows probe recognizes the caller drive's registration for %s
+2	a Windows probe refuses the package drive's false match for %s
 1	a Windows update kill still fails while the PID refuses the probe or stays the same live process
 1	a Windows update kill whose target exited before taskkill reached it is a completed stop
 1	a ZCode change interrupted in a data root the settings name only later is settled under that file's lock
@@ -2837,6 +2864,7 @@
 1	a cached empty report becomes the newly recorded account without a forced refresh
 1	a cached free plan does not drop the weekly window when WHAM omits its plan
 1	a call after an earlier call's output in the same run starts a new turn after the search result
+1	a call for the snapshot of another home leaves its fence alone
 1	a call this proxy created keeps the Pool account that created it
 1	a call-create alias is judged as the model it forwards
 1	a call-create that names no model has no destination a model list can allow
@@ -3110,6 +3138,7 @@
 1	a delegated unknown baseline keeps only the stable package-only replacement
 1	a delete interruption leaves the standard pivot selected and reports only residual paths
 1	a deleted token flips an applied env to stale and inspection does not recreate it
+1	a deletion refused by the save itself answers with the reason and keeps the combo
 1	a delivered hard-lock refusal is recorded with its local usage limit code
 1	a delta that merely mentions a terminal type is forwarded byte for byte
 1	a denied combo member is skipped and the permitted sibling serves the turn
@@ -3136,8 +3165,10 @@
 6	a different error envelope cannot authorize persisted-context recovery (%j)
 1	a different home is not excluded by a live acquisition
 1	a different link after a crashed enrollment keeps the first original
+1	a direct call of a state primitive is judged by its own review
 1	a direct caller's own bearer keeps the process-wide route under a provider proxy
 1	a direct reader exception quoting overflow wording does not gain an overflow code
+1	a direct start is refused before the config is read
 1	a direct stop still reaches the proxy while a service mutation owns the lock
 1	a direct target replacing itself with identical bytes still advances the generation
 1	a directory at the credential path is not a credential
@@ -3229,11 +3260,13 @@
 1	a failed save leaves the shared config on, so a retry neither prunes nor reports success
 1	a failed ssh client re-check leaves a proven tunnel connected and applies to the next round
 1	a failed start keeps the lease until every listener has actually stopped
+1	a failed state restore is never presented as a finished rollback or a healthy runtime
 1	a failed toggle preserves a concurrently populated home
 1	a failed toggle preserves a pre-existing empty home
 1	a failed toggle preserves an empty replacement home
 1	a failed transition reports the failure reason, not a fixed lock claim
 1	a failed usage reread still leaves the reset account eligible
+1	a failed write leaves the restore interrupted, and a repeated restore changes nothing
 1	a failed_clean owner whose removal resumes from its receipt settles committed
 1	a failed_clean receipt owner refused at the tombstone limit finishes with its own id once capacity is freed; a new id is refused
 1	a failing dd falls through without reading the census (#8359)
@@ -3267,6 +3300,7 @@
 1	a first authoritative discovery bootstraps without hiding the existing catalog
 1	a first discovery failure backs off even with no last good list
 1	a first display-only observation stays unknown and opt-out observations never become receipts
+5	a first release never named %s as its proxy
 1	a first route that hangs is abandoned at the probe bound and the second is tried
 1	a first turn with an assistant or tool item is never new, however many user messages it has
 1	a first-party Desktop off saves nothing and says so
@@ -3276,6 +3310,7 @@
 3	a flagged one-route link that gains routes while its pidfile %s
 1	a flight that outlives the ACL deadline lets the command proceed
 1	a flush never rewrites a row it did not touch and never shortens a longer foreign cooldown
+1	a folder that a restore creates again is durable in its parent as well
 1	a force revoke cannot slip in while a purge holds the alias lock: it waits, then runs
 1	a force revoke that died after revoking the key, with the link still listed, settles unknown
 1	a forced revoke of a lease points at the instance, not at a tombstone recovery
@@ -3343,6 +3378,7 @@
 1	a healthy subscription serves the aliased id with the same wire body as the plain route
 1	a held Kiro capacity lease cannot invalidate its own affinity or dispatch admission
 1	a held REAL config transaction refuses 409 config_busy, and release lets a retry through
+1	a held answer ends the turn with a gate that opened unseen, and only when a fault run asks for it
 1	a held picker CA lock never permits publication outside the critical section
 1	a held report cannot be relabeled as another provider with the same configuration
 1	a helper whose identity cannot be read is never handed the lock, and a scoped record never names a process by number
@@ -3362,6 +3398,7 @@
 1	a home flip between the tray handoff and the update command refuses before replacement
 1	a home flip during the worker preflight refuses before any command is shaped
 1	a home rebound while its write is still blocked gets its pending hold back at once
+2	a home requesting %s boots on TS and keeps its exact selection through unrelated saves
 1	a home that becomes unknown before stop blocks package replacement
 1	a home whose lock is busy when another home takes over keeps its pending holds and writes them later
 1	a home without an ownership manifest still persists affinity and gains no manifest
@@ -3557,6 +3594,7 @@
 1	a local-read response carries the server's proof over the request nonce
 1	a lock directory inside the real OpenCodex home is refused under test before anything is created
 1	a lock is cleared when its owner is gone or its PID names another process
+1	a lock restriction first discovered during CLI admission vetoes a reset
 1	a lock that records its owner's identity is not evicted by age while that owner lives
 1	a lock-unsupported home records a real managed child privately and leaves other owners untouched
 1	a locked coordinator returns the exact typed busy outcome
@@ -3606,6 +3644,7 @@
 1	a managed release directory shows the npm latest, no git-pull hint and no manual update
 1	a managed release with an unknown latest version stays read-only and can be rechecked
 1	a managed service is stopped through the previous version before the swap and repaired after it
+1	a management write prepared for another build is refused before it changes anything
 1	a manager query timeout remains unknown despite a matching state record
 1	a manager's explicit refusal cannot turn into an ordinary fallback
 2	a mandatory tool capability change applies to the next request (%s)
@@ -3678,6 +3717,7 @@
 1	a multi-route record parses and keeps its order, direct routes first
 1	a multipart call-create states its model in the session field
 1	a mutation after the stable revision check retains its own pending pass
+1	a named Hermes profile is settled in its own store, and the default profile's is left alone
 1	a named frame without data commits combo preflight before a retryable error
 1	a named provider row answers with its own strategy and polling setting
 1	a named tier wins over the disk, also when the running server already had the value
@@ -3719,6 +3759,7 @@
 1	a new live turn cannot mask a disk-only destination during deletion
 1	a new login, which has no pool row yet, takes the provider's route
 1	a new operation is refused only for a burst of settled operations within the prune floor, and the refusal says which bound
+1	a new pool account survives a failed commit of the config lock
 1	a new process restores URL-only recovery after abrupt process exit
 1	a new registration replaces the link's previous proof, and dispose removes only its own
 1	a new shared selection aborts obsolete model work and refuses its late publication
@@ -3893,6 +3934,7 @@
 1	a pool account's quota refusal is still returned while main is locked
 1	a pool edit takes effect beside an unknown field in the same block, which stays in the file
 1	a pool login cannot inherit extensions from a retired ID or a different upstream account
+3	a pool login keeps an account that was added to the file before its recovery read it (%s, %i failures)
 1	a pool whose every account refuses on spent quota answers the usage limit and its reset (#6991 parity)
 1	a positive fractional inference never publishes zero capacity after rounding
 1	a positive generation cannot carry a null direction
@@ -3934,8 +3976,10 @@
 1	a production plan is deterministic while Windows apply stays explicitly disabled
 1	a profile can fill the missing account while retaining the exchange organization
 1	a profile for a different proven account leaves token identity and labels untouched
+1	a profile that cannot be read safely stops the restore before anything changes, as its preview says
 1	a program that appends all the time loses nothing to compressing and restoring
 1	a project dotenv compact window does not come back through auto-context
+1	a project preload runs with dotenv disabled and ordinary launcher commands retain the project
 1	a promoted local-CLI account cannot adopt another account after entering the refresh skew
 1	a proof admitted in time whose answer settles after its deadline, before the next tick, does not promote
 1	a proof header that cannot be taken off the request is not reported
@@ -3972,7 +4016,12 @@
 1	a publication-time competing custom-row write wins; B credential stays orphaned and A/defaults survive
 2	a published %s choice survives a failed discovery finalizer
 1	a published backup is recorded even when both temporary unlink attempts fail
+1	a published combo rename keeps an edit of a list that it rewrote when that edit reached the file before the recovery read it
 2	a published junction cannot supply foreign bytes during an A-B-A retarget (released=%s)
+1	a published management write keeps an edit of the same list that reached the file before the recovery read it
+1	a published pool login keeps its account and credential when bookkeeping fails
+1	a published save whose bookkeeping failed releases the live binding like any other
+1	a published write error never shows the config in a log
 1	a published-size Windows npm backing binds; one past the shared finite limit refuses
 1	a publisher key ACL failure without a bounded code keeps the plain message
 1	a purge with an operation id records the Child's purged:true as its receipt and replays without SSH
@@ -4024,6 +4073,7 @@
 1	a receipt for another endpoint does not defer this proxy's stop
 1	a receipt for the port this listener is bound to is honoured without its runtime record, whatever port is configured
 1	a receipt keeps the operation that claimed it, refuses a malformed one, and still reads without one
+1	a receipt that cannot be read stops the restore before its first change
 1	a receipt whose owning entry was pruned is finished only by a plain revoke, never by a journalled one
 1	a receipt with no raw metadata starts a chat
 1	a recent lock whose owner cannot be signalled is held, not cleared
@@ -4104,6 +4154,7 @@
 1	a refused retry and a measured send total the measured cost on the summary
 1	a refused second stop after wrapper cleanup says the proxy is unsupervised and starts nothing
 1	a refused service restart reports the service's own reason, not its log path
+1	a refused service start waits, so that its manager does not repeat it at once
 1	a refused signal stop can reschedule a canceled recycle after disconnect recovery
 1	a refused spend lock cannot sweep and a corrupt registry prevents managed launches
 1	a refused stop keeps the proxy serving and never reports a completed restart
@@ -4191,6 +4242,7 @@
 1	a replayed cell without a recorded result still tells the model it searched, with its sources
 1	a replayed committed enrollment that planted the Child prints planted: true
 1	a replayed residual plant gets the CLI's own purge guidance for both platforms, never the disconnect step
+1	a report that contradicts itself or ends early is a problem
 1	a reported external receipt cannot be taken over by an adapter
 1	a request after the startup inspection is not erased by another reset
 1	a request cancelled during the post-decision recheck keeps its usage and sends nothing
@@ -4221,7 +4273,12 @@
 1	a restart is asked for only after this process changed the profile, never after a plain opencodex restart
 1	a restart whose sync fence cannot be written abandons the restart before the listener closes
 4	a restore cut off at %s %d whose manifest is lost never counts rows twice
+2	a restore depends on nothing but the snapshot when %s
+1	a restore killed before any of its writes is reported and can be finished
 1	a restore of a plain ledger removes the empty folder that a refused pass left
+2	a restore refused because %s changes nothing and leaves no receipt
+2	a restore that is killed while it %s blocks a start
+2	a restore that is refused because %s changes nothing and still blocks a start
 1	a restored shared binding survives a model eligibility detour
 1	a result destination is accepted only when it is exactly an issued capability file
 1	a resumed cleanup that fails before it runs keeps the tunnel down when an earlier attempt may have reached the Child
@@ -4256,6 +4313,7 @@
 2	a revoked key is marked needsReauth and the turn fails over (stream=%s)
 1	a rewriter can redirect the URL and add headers while keeping credentials
 1	a rewriter that edits the target and then throws leaves the send unmodified
+1	a rollback killed during the state restore never puts the previous package back
 1	a rollback that does not settle reports both errors and keeps the home
 1	a rolled-over window arrives as an append that both clients trim to the limit
 1	a root change during active discovery cannot start sibling probes in the new home
@@ -4263,6 +4321,7 @@
 1	a root exhausted during initial admission has the workflow refusal header and code
 1	a root installed between the predecessor lookup and its deletion stays trusted
 1	a root-only fast downgrade counts each physical send once and preserves the next allowance
+1	a rooted SQLite home needs a caller volume but qualified Windows homes do not
 1	a roster edited during the preference write is not the roster written
 1	a roster fetched with a different main bearer cannot supply a prompt for the active login
 1	a roster replaced during the paid decision applies to the next request
@@ -4319,6 +4378,7 @@
 1	a save that published before failing keeps the new value, so a later On is a real transition
 1	a saved deferred move requires successful source cleanup before deletion
 1	a saved reading with malformed model refusals counts as never checked
+2	a saved suggestion uses the account of the file or is not confirmed (account edited in the %s config)
 1	a scheduled disconnect waits for a busy config transaction without tearing down twice
 1	a scheduled recycle cannot skip restoration or spawn after signal shutdown
 1	a scheduler restart stops the surviving tracked proxy instead of aborting on its own respawn refusal
@@ -4426,6 +4486,7 @@
 1	a slow CLI does not hold the list, and its answer is there on the next read
 1	a small payload settles with no reader, which is the buffering and size contrast
 1	a snapshot still waiting for ACL admission is dropped by cancellation
+1	a snapshot that was copied from another home is refused, and that is recorded
 1	a snapshot write waits for an in-flight config-root ACL flight, then lands
 1	a source checkout serves its own gui/dist and never consults a bundle layout
 1	a source checkout update plan emits one JSON refusal in a temporary home
@@ -4447,6 +4508,7 @@
 1	a stable home still runs the shim gate and the tray refresh in order
 1	a stable matching home still refreshes the own tray after the update command
 1	a stable shutdown rewrite consumes the timer armed by its own mutation
+1	a staged payload keeps its full steps
 1	a staging directory abandoned for an hour is removed by the next publication; a recent one is left
 1	a stale CLI process refreshes only the profiles still enabled by the live server
 1	a stale IPv6 loopback URL is moved to the running proxy port
@@ -4514,6 +4576,7 @@
 1	a streamed official-API combo accepts a forced plaintext send_message and still rejects another tool
 1	a streamed sidecar response keeps the search probe until the stream settles
 1	a strict model route keeps its declared account order
+1	a strict runtime folder is verified again and not renewed from the general memo
 1	a stripped dotenv key lets detection fall through to the proxy marker
 1	a subagent fallback that collapses a combo onto its metered target needs key consent
 1	a subscription label never crosses organizations of one account
@@ -4524,6 +4587,9 @@
 1	a successful prefix clear does not delete future peer rows on a later write
 1	a successful query completed after close cannot restore private proof
 1	a successful usage replacement releases the previous large owner before the next leg
+1	a suggested target whose provider the proxy has not loaded yet is refused before anything is written
+1	a suggestion is saved beside a combo whose provider the proxy has not loaded yet
+3	a suggestion is saved beside a stored combo with %s
 1	a superseded cache snapshot is refused before advancing the baseline
 1	a superseded foreign publication for the same id cannot pull a scoped write to disk
 1	a supervision latch only clears a Desktop veto on positive none evidence
@@ -4535,6 +4601,7 @@
 1	a suspended link reads failed with the fixed reason revoke_unsettled, which the CLI's strict status check accepts
 1	a suspended link with an unverified orphan still reads revoke_unsettled: the suspension is what to act on
 1	a swapped temporary symlink is neither written through nor removed as our inode
+1	a switch says what it did and how to take it back
 1	a symbolic link is refused even when it points to a trusted file
 1	a symlink is refused before SQLite can mutate its target
 1	a symlink loop is skipped within the bounded resolver
@@ -4664,6 +4731,7 @@
 1	a well-formed section survives the load intact
 1	a whitespace-wrapped stale marker cannot follow an external destination
 1	a whole-config save from a stale snapshot keeps a newer decline on disk
+1	a whole-config save from before the preference was added cannot erase it
 1	a wide retained row is refused even when its individual fields are small
 1	a wide socket history over the resident limit is refused without spilling or evicting another socket
 1	a wire key that differs from routing's cached key cannot claim the account
@@ -4861,6 +4929,7 @@
 1	alibaba-token-plan is pinned to Beijing and warns about a saved international URL
 1	alibaba-token-plan-intl honors its configured international endpoint silently
 1	alibaba-token-plan-intl honors its pay-as-you-go choice too
+1	all 18 provider account routes are declared by a command and none is exempt
 1	all Windows public shim writers refuse a held Worker commit gate before preflight
 1	all accounts denying a model gives a model-specific exhaustion without cycling
 1	all accounts refused retain the upstream 403 and cool each account
@@ -5005,6 +5074,7 @@
 1	an arrival whose persistence fails publishes no catalog change
 1	an async OAuth pause cannot commit after policy opt-out
 1	an async write refused right before its rename leaves the target and removes its temp
+1	an async write reports its rename before any other queued work, and only once it is done
 1	an async write through its own file operations is validated before the rename too
 1	an asynchronous authorizer cannot dispatch a wrapper terminate after the outer cap
 1	an asynchronous authorizer never dispatches a primitive
@@ -5286,6 +5356,7 @@
 1	an opencodex first rollout with invalid latest metadata is indeterminate
 1	an opencodex-desktop symlink to another executable cannot grant protection
 1	an operator cross-provider redirect may move a Pool 2 selector; the send uses the target's own pool
+1	an option may carry its value in one word, whichever handler reads it
 1	an ordinary Combo keeps the upstream 429 after the last pool account refuses
 1	an ordinary dashboard save preserves a metered flag cleared by the CLI
 1	an ordinary reclaim timeout under stable authority still warns and continues
@@ -5359,6 +5430,8 @@
 1	an uncovered reset-derived cooldown can still be recovered by the reset reread
 1	an undetermined platform carries the remote reason as a hint (#8972)
 1	an unfinished sibling prevents replaying a completed advisor call
+1	an unfinished snapshot has no restore state
+2	an uninstall after the person deleted our %s gives up the ownership and writes nothing
 1	an unknown cause word is not echoed
 1	an unknown delivery close cannot resend a delta
 1	an unknown entry in the shared native-profile vault still reaches the observer
@@ -5432,6 +5505,7 @@
 1	an unrelated later live save does not revert the persisted next-start preference
 1	an unrelated loadConfig does not refresh the armed baseline
 2	an unrelated outer quote does not determine nested refusal (refusal=%s)
+2	an unrelated save after a published pool login keeps an account that another process added (%i failures)
 1	an unrelated save does not clobber the hand edit
 1	an unrelated save does not resurrect an invalid persisted subagent effort
 1	an unrelated save preserves every live provider UUID
@@ -5651,6 +5725,7 @@
 1	blocked main and all refused pool accounts return a local refusal without a send
 1	blocked main reroutes to its configured fallback when all pool accounts are refused
 1	blocked main uses the pool account without an observed refusal
+1	blocked settings refuse the whole patch and CLI set and import leave the same bytes
 1	blocked worker completion preserves concurrent policy PUT edits
 1	body byte cap cancels and explains how to reduce the window
 1	body refusal maps after its row, preserves retry advice and recovers
@@ -5777,6 +5852,7 @@
 1	by default the pool moves to another account instead of the full main login
 1	byte pressure deletes connection-owned state instead of spilling it to disk
 1	bytes past the cap after message_stop do not turn a finished turn into a failure
+1	bytes that are no text are not ours, for the restore and its preview
 1	cache drops previous values on a pid, boot, build, version, endpoint or engine change
 1	cache intent cannot replace even identical catalog bytes
 1	cache read below P: nothing new commits and the entry is deleted
@@ -6087,6 +6163,7 @@
 1	collectStatus keeps a viable registered service marked NOT serving without a live proxy
 1	collector preserves a parsed non-error record as its original verdict
 1	combined credit evidence retains invalid readings through later additions
+2	combo %s is recovered as published when the commit of the config lock fails
 1	combo A to B preserves exact current permit exclusion
 1	combo aliases decode against the independently generated Home registry, even with owned_by openai
 1	combo children carry the structured preflight limit without Retry-After
@@ -6191,6 +6268,7 @@
 10	config display $args preserves the offline, redacted show contract
 2	config export JSON=%s preserves content and emits the selected receipt
 1	config export and import preserve a reasoning choice and reject a malformed mark
+2	config export and import restore %s on the original and a fresh home without switching
 6	config fallback %j warns and returns exit 1 with parseable stdout
 2	config help %j documents optional show and display flags
 1	config import cannot add a plaintext model entry without the dedicated transition (#8953)
@@ -6623,6 +6701,7 @@
 1	discovery survives restart and failed discovery with actual adapter wire effort selection
 1	disk sanitizer preserves valid precise plan credits only
 1	disk-only destination with a settled move can retry a bounded check
+1	disk-only engine edits survive live saves and invalid or newer files never report cached intent
 1	disk-only interrupted slots can keep a new capture memory-only
 1	dispatch override on completion fallback sends the rebuilt initial request
 1	dispatch readmission observes the refreshed key interval and releases its replacement lease
@@ -6646,6 +6725,7 @@
 1	doctor inspection is immutable and refuses sidecars, unsafe modes, and symlinks
 1	doctor marks a remote forward without an owned tunnel as unverified
 1	doctor mentions a file that cannot be written and ignores the read-only attribute
+1	doctor names off only where the server would accept it
 1	doctor names the refusal and its recovery step instead of a restart command
 1	doctor recognizes the native ID retained on an alias row
 1	doctor reports a legacy Claude tunnel as unverified without authorizing a signal
@@ -6664,6 +6744,9 @@
 1	drain selection protects duplicates using memory without reading native credentials
 1	drift during the async runtime-readiness wait refuses synchronously before spawn
 1	drifted file-backed model reads project arrival disables without changing live config or disk
+1	drive-relative SQLite cannot claim the isolated package directory on another drive
+1	drive-relative SQLite honors a saved directory on a different drive
+1	drive-relative SQLite uses the requested drive root without a saved directory
 1	dropped attempts are counted, and every total stays that of the full request
 1	dropping a real OpenSSH channel kills the contained remote process
 1	dropping duplicate raw input on load protects the saved original through a later capture
@@ -6757,6 +6840,9 @@
 1	endpoint wiring: configured bodyStallSec bounds a stalled native passthrough stream
 1	enforced spend counts a local refusal after beforeSend as one started send
 1	enforces the existing model contract and bounded input and nesting
+2	engine %s retries a released unsupported lease when locking recovers
+2	engine settings wait for parent ACL admission before saving or adopting (timeout=%s)
+1	engine validation and blocker responses do not wait for parent ACL admission
 1	enriched key rows retain per-key values without activating or exposing credentials
 1	enrolled peers together never occupy the owner's reserved connections
 1	enrollment appearing during stdin refuses before operation
@@ -6812,7 +6898,9 @@
 2	every account held on quota answers usage_limit_reached with resets_at (pool enabled: %p)
 1	every ad-hoc holder probe reads the kernel through the shared rule
 1	every authentication rejection includes a Basic proxy challenge before any dial
+1	every character a catalog path can hold is recognized as OpenCodex writes it
 1	every confirm-host write goes through the locked pin check
+1	every contended entry point and probe answers from one attempt that never waits
 1	every cooperating writer bumps only when its committed bytes change
 1	every credentialGroups issue shape keeps operator strings out of the warning
 1	every entry form Bun 1.5.0 treats as a bypass is a bypass here
@@ -7340,6 +7428,7 @@
 1	held ordinary text survives malformed SSE and pending-call truncation
 1	held response stays pending until its owner releases it
 4	help resolves executable route-to leaves: $path
+1	help still works
 1	helper cancellation joins TERM/KILL cleanup, releases aggregate reservations and never prints stderr
 1	hidden filter self-test succeeds without streaming stdin
 1	hidden ordinary bare native rows qualify while account-only rows do not
@@ -7357,6 +7446,7 @@
 1	history inspection refuses aggregate rollout work above 64 MiB
 1	history isolates existing Pool client metadata without changing encrypted arguments
 1	history maps installation-secret refusal before fetch
+1	history remove takes Aside with or without a profile, and Hermes only with one
 1	history slimming applies to the init a WS dispatch override supplies
 1	hold state wait checks persisted state without notifications and propagates bad reads
 1	home authority preserves physical directory aliases
@@ -7407,6 +7497,7 @@
 1	identity failure after auth preparation and before adapter build returns 503
 1	identity probe is passive through both Node and Bun entrypoints
 1	identity requires a stable, attested runtime record
+1	identity survives a removed or unreadable caller directory
 1	idle comments preserve bytes, reset on data, and reuse one pending read
 1	idle deadline is bounded and reports uncertainty without inventing a continuation
 1	idle harness failure reaps a retained child and forces a cold resume
@@ -7453,6 +7544,7 @@
 1	import accepts a profile saved with a UTF-8 byte-order mark
 1	import rejects invalid profiles without replacing saved state
 1	import retargets the real key and leaves assignment-shaped multiline prose untouched
+1	import without an engine preserves the preference and a blocked CLI change names the home restriction
 1	importing the unactivated subsystem allocates no listener, timer, child or socket
 1	in-flight observation is fail-closed and distinguishes a sync-only holder
 1	in-flight second fork on a matched parent: off and deleted
@@ -7586,6 +7678,7 @@
 1	invalid chat completions body returns OpenAI-style 400
 1	invalid configured header assembly is refused before an Images send
 1	invalid connection and mismatched token fail before any request
+1	invalid drive context cannot silently fall back to the isolated probe
 1	invalid epochs load as unknown and the recovery write mints only configured providers
 4	invalid explicit mode cannot fall into legacy dispatch
 5	invalid explicit pool %j is refused without mutation
@@ -7762,6 +7855,7 @@
 1	legacy JSONL compares full row occurrences including identical duplicates and same-ID amendments
 1	legacy Node and Bun update refuse a sync holder before their work
 1	legacy Pro/Max usage keeps its shared 5h, weekly and model windows
+5	legacy Windows confirmation checks a final SQLite read of %s
 1	legacy and fast aliases keep their exact IDs and derive matching names
 1	legacy bare fallback stays intact and main turns have no route override
 1	legacy byte reader still reads and wipes normally without signal
@@ -7771,6 +7865,8 @@
 1	legacy cleanup is not attempted before start or after stop
 1	legacy cleanup keeps config-directory resolution failure best-effort
 1	legacy cleanup resolves the default config home when no override is given
+1	legacy compatibility shares the home probe budget and cannot replace its foreign subject
+2	legacy confirmation refuses SQLite becoming relative on the final read (ignores cwd=%s)
 1	legacy connection refreshes all profiles, and an individual off survives selection refresh and reload
 1	legacy dashboard toggles durably decide Home intent without changing Child defaults
 1	legacy explicit recovery recognizes exactly marked blocks, preserving neighboring tables
@@ -7792,6 +7888,7 @@
 1	legacy snapshot events reconstruct removals and use null cursor without empty-poll flooding
 1	legacy source owns the JSON inspection size bound
 1	legacy trust is recognised but its shared nickname is never used for deletion
+1	legacy v1 service authority follows effective SQLite inputs and rejects cwd-dependent records
 1	legitimate multi-call batches preserve questions and every excess call's paired result
 1	lifecycle acquisition opts in for its parent and still hardens its database
 1	lifecycle hook uses current runtime port and skips missing runtime, stale generation and hub
@@ -8161,6 +8258,11 @@
 1	mixed total-only coverage reports 12 with 2 of 3 measured across cache reload and rebuild
 1	mixed-case Windows install roots participate in recovery without searching PATH
 1	mixed-case static identity cannot revive caller data on Pool sends
+2	mode + ": a change while the permissions are read does not renew anything"
+2	mode + ": a permission that changed since is repaired"
+2	mode + ": an unreadable permission list does not renew anything"
+2	mode + ": another folder at the same path is hardened"
+2	mode + ": files that come and go do not harden the folder again"
 1	mode resolution: explicit wins, owned disk state keeps what runs, otherwise gateway
 1	mode-only plans differ even when no model has an alias
 1	model IDs and token limits are validated without inventing capabilities
@@ -8228,6 +8330,8 @@
 4	mutation rejects missing requested device/client: $device
 1	mutation workspaces are unique, bounded to known files, and cleaned after a thrown callback
 1	mutual authentication precedes Unix attachment and projects only bounded metadata
+2	name + " has every cmdlet it needs in the modules it names"
+2	name + " turns module auto-loading off before it uses a cmdlet"
 1	name failures refuse before SID allocation and always close the token
 1	named Hermes preview and commit reuse the naming handler and profile store
 1	named frames without data are ignored by the SSE decoder
@@ -8647,6 +8751,7 @@
 1	only a DNS resolution failure waits; refused, unreachable and IP-literal failures return at once
 1	only a Home write deciding Desktop creates the gateway profile
 1	only a body that sends Persistent receives the texts, after the leading developer messages
+1	only a dashboard request with a valid CSRF token verifies the combos, and no GET does
 1	only a distinct live identity in the default-home record counts
 1	only a link whose every route refuses the pinned key fails terminally
 1	only a live server binds the file, and its final release detaches it
@@ -8810,6 +8915,7 @@
 1	oversized database is disabled without changing its bytes
 1	oversized image async construction preserves current JSON schema downgrade
 2	oversized injection is refused while another result awaits acknowledgement (public API = %s)
+1	oversized names remain exact on disk without exceeding the signed capabilities budget
 2	oversized removal metadata preserves all files with selected gateway=%s
 1	oversized retained fields are refused before cloning any picker rows
 1	oversized rich continuation is refused before send; original call remains available
@@ -9022,6 +9128,7 @@
 1	plain user message with an effort change inserts one change point
 1	plaintext restoration refuses malformed identity arrays
 1	plaintext startup warning requires explicit opt-in and names retention
+1	plan and nested status probes reject invalid OpenCodex home values before resolving relative paths
 1	plan decision matrix refuses unsafe installs, unknown identity and unsafe versions
 1	plan exclusions still apply
 1	plan merging preserves unobserved metadata but never inherits across identities
@@ -9346,6 +9453,9 @@
 1	publishFeedback is a stable useCallback with an empty dependency list
 1	published Node CLI plans with the production inspector and prefix-local toolchain
 1	published Node CLI plans with the production inspector and separate PATH toolchain
+1	published provider deletion removes the row from every active live owner
+1	published recovery adopts a newer subtree over historical deletion provenance
+1	published recovery refreshes derived registries from merged live pricing
 2	published retryable=%s remains live when the config snapshot disappears
 1	published token stays usable when removal of its own temporary entry fails
 1	publisher key ACL failures preserve their underlying cause
@@ -10267,6 +10377,7 @@
 1	service repair waits for a late child before any foreground fallback
 1	service start refuses a changed install environment before it starts the launcher
 1	service, start, stop and update consumers apply Desktop evidence on Windows
+1	service-home keeps relative SQLite config ahead of the environment after cwd isolation
 1	session revocation while each POST body is read prevents every service call
 1	session-less depth one restores while depth two places independently
 1	setCatalogAutoRefreshLinkFanout(null) removes the slot
@@ -10338,6 +10449,7 @@
 1	signature updates replace across heartbeats without manufacturing a second progress block
 1	signed client tool search keeps the real result and normalizes its turn group
 1	signed early items reconstruct the exact buffered second-turn request
+1	signed names are accepted exactly as by the app
 1	signed progress preceding image generation remains thinking on the internal replay
 1	signed zero is distinct in both complete comparison and completed replay
 1	signing runs the absolute codesign with an ad-hoc forced signature
@@ -10491,6 +10603,7 @@
 1	static and disabled Kiro discovery never start a roster request
 1	static catalog keeps B provider identity and needs no credential resolution
 1	static usage and human output escape terminal controls
+1	status and dashboard health follow a CLI reset without restarting and a later live save keeps the explicit choice
 1	status is observational; disabling preserves and restores custom priorities
 1	status is read-only and reports inheritance instead of guessing on an old proxy
 1	status never attests a snapshot that raced an OAuth publication, even while another process holds the config lock
@@ -10691,6 +10804,7 @@
 1	text that exceeds the same 64 MiB budget still cannot seed a delta
 1	text, small media, remote references and ambiguous audio stay literal
 3	the %s head awaits async shim preflight before becoming dispatchable
+2	the %s service probe isolates the entry directory and its ancestors
 2	the %s startup save keeps the reasoning repair whose own save failed
 1	the /v1/responses route hands handleResponses the Grok-promoted request
 1	the 128-record limit refuses an additional device without overwriting the store
@@ -10735,6 +10849,7 @@
 1	the Linux bundle directory and the resource path follow the desktop Tauri config
 1	the Messages surface replaces the adapter detail with the fixed condition copy
 1	the Node launcher classifies orchestration before package-manager update and boot recovery
+1	the Node launcher keeps the same record without the config module
 1	the Node launcher's npm apply asks its Bun plan for the same downgrade permission
 1	the Node launcher's npm apply refusal also names its reason on stderr
 1	the Node sharedObjects resolver drives the real probe path and fails closed when it rejects
@@ -10747,6 +10862,7 @@
 1	the WSL networking mode lookup is shared, budgeted, and caches only conclusive answers (#9416)
 1	the Windows census is found where its writer's getConfigDir puts it (#8359)
 1	the Windows command carries the containment helper source intact
+1	the Windows home probe carries hidden drive directories across the isolated spawn
 1	the Windows install id is read from the roaming app config directory
 1	the Windows overwrite sync carries the same gate and ocx-child refusal within the SSH budget
 1	the Windows overwrite sync fits the command line for every route client
@@ -10767,7 +10883,9 @@
 1	the advisory projection carries the same monthly window as the display, without a reset
 1	the aggregate gate expects the job instead of ignoring it
 1	the agy-acp forced tool choice refusal keeps its 400 and its text on the direct fold
+1	the app's updater uses the same endpoints and redirect hosts
 1	the applied routing digest reaches status only on ?routing=1; an older five-key report still lands
+1	the apply parent reads a real plan outside the project and refuses a mismatched token
 1	the asset snapshot restores changed bytes and removes an asset that did not exist
 3	the asset snapshot restores the original $kind byte for byte, even bytes its encoding cannot round-trip
 1	the async Windows helper bounds taskkill and rejects a failed tree receipt
@@ -10783,6 +10901,7 @@
 1	the bounded JSON (stream:false) passthrough path scrubs the same shape (#3217)
 1	the builder excludes native feature betas for absent, forged and compatible identities
 1	the byte bound covers all pages together
+1	the caller directory wins over a stale per-drive entry regardless of letter case
 1	the candidate loop respects both the observed version and a still-valid pin
 1	the cap never splits a surrogate pair and lone surrogates are dropped
 1	the catalog contracts do not start for unrelated source, and no entry is stale
@@ -10790,6 +10909,7 @@
 1	the cc catalog follows the CLI client and CLI intent; the bootstrap follows CLI intent alone
 1	the census reader prints only the first record's command (#8359)
 12	the census reader rejects %s (#8359)
+1	the character those bytes are read as is text when the file holds it
 1	the check above recognizes each kind of direct read
 1	the check before a tool result looks at the account that issued the call
 1	the check runs under Node, as the launcher needs
@@ -10861,6 +10981,7 @@
 1	the exact 32 MiB JSON response boundary is accepted
 1	the execFile translation classifies exit codes, timeouts, and spawn failures
 1	the exit fallback signals a tree only while its leader has not exited
+1	the exit hook signals only children that have not exited
 1	the expiry sweep schedules persistence only when it prunes durable rows
 1	the explicitly raised public singleton admits eight tiny parsed bodies with live responses
 1	the exported native fingerprint retains its SHA-256 contract
@@ -10955,6 +11076,7 @@
 1	the migration is idempotent
 1	the minted key is not a context principal and grants no data-plane authority
 1	the named error keeps an errno code so disk-failure classification still applies
+1	the namespace suites follow the TypeScript engine, the harness, the suites and their runner
 1	the native Windows probe reports links and junctions, not regular files
 1	the native attribute query runs on Windows except ARM64, whose Bun build cannot load FFI
 1	the native route advertises Claude Desktop and OFF persists intent before removal
@@ -10976,6 +11098,7 @@
 1	the observed toolchain denies replacement until an asynchronous resolver settles
 1	the official API child reply round-trips through flat tool choice and client restoration only when opted in
 1	the offline resend reports its own recovery kind, and a later reset retry still reports connection-reset
+1	the older spelling keeps its reduced receipt, and takes a Hermes profile too
 1	the opaque capability never exposes a reachable database handle
 1	the opaque coordinator capability cannot reach a second connection
 1	the opaque coordinator capability is one-shot
@@ -11017,6 +11140,7 @@
 1	the placeholder probe accepts braces that never form a placeholder
 1	the placeholder probe reports the first closed brace span
 1	the placeholder probe stays linear on brace-only input
+1	the plain Home downgrade probe ignores project preloads
 1	the policy loads from config.json and appears in diagnostics and the management config view
 1	the preflight probe proves the Home without sending the link key
 1	the prepublish audit ignores only the reviewed GUI build-tool advisory
@@ -11024,6 +11148,7 @@
 4	the preview channel refuses the malformed registry answer %j
 1	the printed command changes nothing when the new name is already taken
 1	the printed command moves exactly the config directory, whatever its path
+1	the private orchestrated identity probe ignores project preloads
 1	the process-marked hub management listener can remember; unmarked and relayed planes cannot
 1	the production attribute helpers read and clear the owner-write bit
 1	the production runner kills an overflowing child on either pipe before it can finish
@@ -11065,7 +11190,9 @@
 1	the replacement send's request copy is released before the replacement stream is relayed
 1	the reported oversized repeated failed-item snapshot is refused
 1	the reported reset is the last quota window to reopen, not the admission deadline that wins
+1	the repository's suites are found, and a change of anything they import starts them
 1	the request preview does not name a pinned main under pool-only
+1	the request reader finds every request wherever the reads split
 1	the request's client_version reaches entitlement discovery (#2886)
 1	the reserved functions namespace does not create a same-name collision
 1	the resolver keeps invalid direct callers finite even without schema validation
@@ -11076,6 +11203,7 @@
 1	the retained tail is exact for tiny, wrapping and oversized chunks
 1	the revoke helper prints only a validated link id in its commands, a placeholder otherwise
 1	the revoke helper re-checks the outcome itself: a value outside the closed set is never printed
+2	the rollback of %s
 1	the roster a coordinated write checked is the one it writes
 1	the roster adds at most 64 observed ids to the catalog
 1	the rotator prefers a sibling with room when a cap is configured
@@ -11116,6 +11244,7 @@
 1	the selected tests use the batched CI per-test timeout
 1	the server's installed config sets the refusal status
 1	the service report quotes a refusal logged after the mark, and never an older one
+1	the service-home probe ignores project preloads and returns a verified foreign home
 1	the session writes the worker's identity into every marker phase
 1	the settled check and secret mutation cannot be split by a queued hardener
 1	the shard runner asks Bun for the report it parses
@@ -11134,6 +11263,9 @@
 1	the sidecar fallback refuses the backend it would have spent
 1	the size limit does not bring back old parts after a restore that was cut off
 1	the ssh sentinel stops both Bun spawn APIs and passes every other command through
+4	the startup repair leaves the previous package aside after a restore that %s
+2	the startup repair puts the previous package back once %s
+1	the startup repair still puts the previous package back when the new version changed nothing
 1	the state lock records its holder's identity in a v2 owner file older readers do not parse, and appears whole
 1	the status routes never mint the proxy token
 1	the status row follows a changed home through a directory alias without a config file
@@ -11450,6 +11582,7 @@
 6	unrelated removal withholds proof until a %s routing reread
 2	unrelated saves cannot resurrect retired Claude routes (healthy disk edit: %s)
 1	unrelated settings saves do not activate a direct config edit
+1	unrelated writes preserve the exact opaque engine JSON until explicit repair
 1	unreported credits and other units do not become measured zero
 1	unresolvable owner paths and journals fail closed without a blocking read
 1	unrestricted search remains offered and deferred functions are included normally
@@ -11551,6 +11684,8 @@
 1	uses precise remaining capacity and frozen credits, and keeps zero distinct from unknown
 1	uses the last top-level model, ignoring nested values and string decoys
 1	v1 WebSocket continuation works without a caller principal
+1	v1 downgrade through pnpm refuses relative SQLite paths before stopping or activating
+1	v1 downgrade through pnpm restores the original service if SQLite becomes relative during stop
 1	v1 mode is unchanged: a scope is ignored and unscoped loopback replay still works
 1	valid API-key-only native login has no ChatGPT collision identity
 3	valid but mismatched target/action fails %#
@@ -11628,6 +11763,7 @@
 1	when a newer server for another home stops, the surviving server's home gets its cooldowns back
 1	while a reload is stuck stopping one link, another link's probe result starts no tunnel until the reload ends
 1	while a request is held the tunnel is probed on every check, and otherwise it backs off
+1	while a state restore is unfinished, an orchestrated apply is refused before anything is asked
 1	whole-config saves durably capture a pre-version custom-model slug
 1	wide integers in unrelated dotted provider settings remain opaque
 1	win32 is a supported picker platform with first-party desired
@@ -12331,6 +12467,11 @@
 3	the other providers keep working
 # %s
 42	%s at every file operation keeps every row exactly once
+5	an edit beside our entries survives refresh and disconnect, and the file ends as the person's own
+1	an uninstall gives up the ownership and leaves the file alone
+5	connecting and disconnecting gives a file with Windows line ends back byte for byte
+1	so does one after the whole file was deleted, without creating it again
+5	undo brings the exact text from before the connection back
 # %s developer role
 2	a config saved before the record is resolved with the fold
 2	a fresh seed records the fold
@@ -12370,6 +12511,29 @@
 4	sidecars ask for low effort
 # %s, cut off at every operation
 2	with a %s manifest no row is read twice and no older row is missing
+# %s: our entry under another name
+1	still leads to the proxy, so an uninstall keeps the ownership or takes the entry out
+# --compare-ref
+1	a change that only the registry or the loader makes is a difference
+1	a copy table of the catalogs may be split, unless it also exports something else
+1	a lab override does not hide a changed key under it
+1	a table that disappeared counts as removed keys
+1	an unknown ref or an incomplete side is an error, never zero differences
+1	names each added, removed and changed key, also on a second run in one process
+1	splitting the catalogs is no difference, and the index and tree stay as they were
+1	text that a component reads without a catalog is compared by module
+# --fix-layout
+15	`refuses ${name} and writes nothing`
+1	a CRLF checkout has no drift
+1	a file that appears at a new path is kept, and no partial file is left
+1	an undone run keeps a file that was saved after it had been written
+1	keeps a key that English lacks, for the catalog check to report
+1	leaves another run's work directory and an edit made after planning alone
+1	moves a key from the entry file or a wrong module to its domain, by the longest prefix
+1	moves single-file catalogs into domain modules without changing a literal
+1	never replaces a file that is saved while it runs
+1	puts every file back when a write fails part way
+1	seeds missing keys from English only when asked
 # --ignore-activity (T5d3b)
 3	%s %p without a single-link restart is a usage error
 1	a restart on one link sends ignoreActivity: true
@@ -12497,6 +12661,7 @@
 1	PUT /api/telemetry on a fresh install holds the decision without creating config.json
 1	PUT /api/telemetry refuses admin-token and remembered-admin sessions, and POST /api/telemetry/notice is removed (D13)
 1	a decline held before config.json exists survives a management request that creates config.json
+3	a published decline follows the file when bookkeeping fails (%s on disk)
 # /api/telemetry/profile management routes
 1	GET reports a disconnected profile without contacting the collector
 1	a human session connects; no response ever contains the secret; the telemetry decision is unchanged
@@ -12753,6 +12918,18 @@
 1	streams normal prose immediately and never misclassifies multi-line or non-quota warnings
 # ACP usage mapping
 1	normalizes exclusive ACP inputTokens plus cache read/write into inclusive OcxUsage and rejects invalid or overflowing counts
+# AGY tool continuation ownership
+4	a fresh sign-in during %s stops the turn before it writes to the new login
+3	a held login marked %s cannot receive the next prompt
+1	a kept child and its session cannot cross a named credential replacement with no marker update
+1	a login replaced while reaping a transient failure refuses caller and adapter retries
+5	a named retry checks the actual credential generation with a stale marker at %s
+1	a selection made during tool preparation governs the continuation
+1	an unchanged selection permits a held login to waive only the cooldown
+2	an unverifiable default tool follow-up respects cooldown (%s)
+5	default retry requires a verified live file generation (%s)
+3	default sessions require the original file generation (%s)
+7	round-robin routes an unverifiable default follow-up without session reuse (%s)
 # AI Studio foreign function call signature (#7298)
 1	a call issued by another model gets the validator sentinel on Gemini
 1	a non-Gemini model on AI Studio never receives the Gemini-only sentinel
@@ -13610,9 +13787,15 @@
 1	Undo never enables policy from a snapshot whose prior owner names another profile
 1	Undo of explicit overwrite restores a foreign block and leaves its profile off
 1	a captured stored copy survives lookup-only divergence without bypassing source guards
+1	a catalog saved right before it is replaced is kept
 1	a disconnected implicit refresh loads no catalog and creates no ownership store
 1	a disconnected single-profile enable leaves other profiles off
+1	a pending root-store operation remains recovering after its legacy profile is removed
+1	a profile store that cannot be used hides no interrupted change of another one
 1	an account switch during persistence does not retarget a selected write
+1	an interrupted change in a store its listed profile does not use is not that profile's
+1	an interrupted change stays visible when its listed profile can only report something else
+1	an interrupted first apply in the root store belongs to its profile before anything pinned it
 1	bulk intent clears overrides without conflating desired and actual outcomes
 1	conflicting available snapshot copies refuse lookup and restore before saving or writing
 1	default status is safe when discovery fails and non-Aside history stays available
@@ -13628,6 +13811,7 @@
 1	mixed legacy history imports a sibling snapshot without clobbering the root owner
 1	one flight covers save and writes across different profile scopes
 1	one profile IO failure does not suppress later writes
+1	ownership records nobody can read are evidence, also of a profile Aside does not list
 1	repeated oversized profile writes discard only their unused store snapshots
 1	restore preflight refuses drift and expired snapshots before saving intent
 1	restore save failure leaves history, bytes and existing policy unchanged
@@ -16852,7 +17036,7 @@
 1	test reset settles an active flight and suppresses late terminal state
 1	uses intrinsic listener registration for validated request signals
 # Codex restore preview matches the real restore
-6	scenario
+12	scenario
 # Codex resume --if-healthy (#8398)
 1	a failed quota read keeps the pause
 1	a fresh quota read by the live credential resumes an automatically paused account
@@ -18394,6 +18578,21 @@
 1	removal takes either shape whole and leaves an unrelated user table byte-identical
 1	restore and retention treat the old and new shapes as the same table
 1	the restore preview lists the capability line the writer emits, in both directions
+# D12 real pool processes
+1	D12-1 switches once before output and respects the physical send ceiling
+1	D12-2 never switches after visible text, reasoning or a tool call
+1	D12-3 keeps a waiting turn on its login despite a concurrent cooldown
+1	D12-4 replays a completed tool result on the next account
+1	D12-5 discards late frames during account switch
+1	D12-6 waits for a complete parallel batch and deduplicates results
+1	D12-7 releases the timed-out child and cold-resumes its session
+1	D12-8 restart reaps a detached grandchild and recovers from history
+1	D12-9 bounds same-login retries and never rotates SIWC on 429
+1	observes exit before a prompt reply
+1	reads complete rows while a simulator is still writing one
+1	rejects a real extra dispatch after output
+1	rejects a row still unfinished after the simulator has ended
+1	rejects a surviving grandchild after reparenting
 # D8 SIWC no-account-rotation guard
 1	allows explicit manual selection of a single SIWC profile
 1	blocks automatic cycling modes on SIWC accounts
@@ -19744,6 +19943,8 @@
 1	request-level summary hiding preserves the suffix-only Argon request
 1	summary opt-in sends the selected Argon tier and includeThoughts together
 1	usage collapses every Argon wire id onto the picker id
+# Gemini CLI recovery, for every stop and kind of edit
+8	operation.name
 # Gemini Interactions inbound
 2	%s keeps ACP turn labels out of provider requests
 1	a buffered create on /v1beta and /v1 answers an Interaction and reaches the provider as Chat
@@ -21673,6 +21874,7 @@
 1	enforces local_only auth boundary
 1	full lifecycle: list, add-with-optional-label, select, refresh-quota, settings, delete
 1	live wiring: handleManagementAPI dispatches /api/claude-cli/accounts lazily
+5	with privacy.maskEmails=%p every answer shows the login %s as %s
 # Messages -> IR direct decode parity with the Responses bridge
 1	a model the core settled differently is decoded again for that model
 18	name
@@ -23405,6 +23607,13 @@
 1	requires an engine refusal before returning a future-format refusal
 1	round-trips a published home and preserves accounts and unknown fields
 1	strictly rejects a duplicate key and a non-future format in a home case
+# PH-13 real CLI processes
+1	%s
+# PH-13 real Home and ocx-child
+6	%s
+# POSIX identities
+1	device and inode of the real directories are accepted, and any difference is refused
+1	fields above 2^63 stay unsigned, and a file is not a directory
 # POSIX plant scripts keep a binary another relay uses
 1	a receipt proves nothing while a planted file remains or its directory cannot be read
 1	the enrollment rollback purge leaves a binary the Child kept
@@ -24191,6 +24400,8 @@
 2	shared WHAM recovery preserves Reserve, older Reserve=%s
 1	shared reset-derived limits do not imply Reserve exhaustion
 # Response spill admission headroom (#6747)
+1	a response that is still being written pushes no other response to disk
+1	a store over its memory limit moves only as many responses to disk as it has to
 1	case 10: no-superseded fallback with cleanup debt refuses without collateral eviction
 1	case 11a: failed large oldest unlink makes admission impossible and preserves the small continuation
 1	case 11b: failed small victim stays charged, next victim frees room, orphan recovery clears the charge
@@ -25415,6 +25626,83 @@
 1	stores a paid decision-service credential without publishing a model
 # TypeSafe decision request golden
 1	default and explicit jev combos send the pre-backend request bytes
+# U-06 Node state snapshots
+1	a failed restore keeps its snapshot through later updates
+4	a refusal because of %s names nothing from the config
+1	a snapshot that could not be completed keeps no copies of user state and does not pile up
+1	an attempt directory left empty by a killed updater goes, and one that holds anything stays
+1	an attempt whose folder cannot be made durable leaves no empty folder behind
+1	an update that retires its snapshot late keeps the snapshot of the later update
+2	an updater killed before it writes %s leaves nothing behind after the next update
+1	copies only config, manifest, and registered restore rows with hashes and modes
+1	does not include consumed-use records or snapshot internals as source entries
+1	does not resurrect a deleted defaultProvider
+1	fails closed for a corrupt config before publishing restored stores
+1	fails closed for a provider field absent from the older snapshot contract
+1	fails closed for an unrecognized field on a newly added provider
+1	fails closed for strict spend and subscription policies
+1	fails closed when a combo decision model references a deleted provider
+1	fails closed when a combo target references a deleted provider
+1	fails closed when a pre-contract snapshot cannot safely replace a newer manifest
+1	fails closed when config was absent before update and N creates incompatible credentials
+1	fails closed when current routing sections reference a deleted provider
+1	fails closed when the current Child key no longer matches the snapshotted Child state
+1	keeps a newly added provider structurally valid while restoring incompatible config
+1	keeps defaultProvider aligned with providers retained during restore
+1	keeps deleted credentials and providers deleted during probation
+8	keeps effort pins that were added after the update only if the previous version reads them (%j)
+1	keeps readable legacy selectors for providers removed during probation
+1	keeps the current provider endpoint with rotated credentials
+6	keeps the snapshot while %s
+1	never overwrites the first clean snapshot on a retry
+1	preserves and deletes artificial-analysis API keys during incompatible config restore
+1	preserves current readable config and newer credentials while restoring idempotently
+1	refuses a known reader range for an unknown derived store at a newer format
+1	refuses a symlinked backups parent
+1	registry has the exact restorable rows from the source table
+1	rejects a snapshot entry with mode bits outside the POSIX permission mask
+1	rejects an invalid value or missing required field on a new provider
+1	rejects malformed authoritative format metadata and permits rebuild stores
+1	removes a restore-registered file created after the snapshot
+1	restore fails closed for a changed snapshot file and keeps the target untouched
+1	restores a client-initiated link that has no native Child state
+1	restores a native Child home without client-link sidecar state
+1	restores a same-format corrupted registered file and preserves its live bytes in the attempt
+1	restores incompatible config from the snapshot while keeping current API keys
+1	retires cold successful snapshots and bounds the retained attempts
+1	retiring after the update lease was released leaves the attempt of another updater alone
+1	retiring keeps the retired attempt itself when the clock went back
+1	runs through plain Node without importing Bun or TypeScript
+1	snapshots whose updater died before the new package went live do not pile up
+1	validates the completion marker attempt and entry count
+1	write failure leaves no accepted complete snapshot
+# U-06 Node state snapshots > starting while a state restore is unfinished
+1	agrees with the parsers of the CLI about which arguments ask for help
+1	an updater may start a proxy only without an unfinished restore, asked each time
+1	every command of the CLI is known to start a proxy or not to
+2	every start in %s asks that
+1	is allowed for an attempt that was killed before it wrote its fence
+1	is allowed without any backups, also when that name is a file
+1	is refused for an attempt whose manifest cannot be read, but not for one that never swapped
+1	is refused when the backups or an attempt are a link without a target
+7	is refused when the fence %s
+2	is refused while the fence says %s, and allowed after the folder was moved away
+1	knows every CLI file that starts a proxy
+1	names the folder as the snapshot recorded it, also when the home is reached through another path
+# U-06 transactional snapshot hook
+1	a failed state restore is reported as such and starts nothing
+1	a new package that fails its check after the swap was live: the state goes back first, and the snapshot stays
+1	a package that cannot move after the state restore keeps the new version, which reads that state
+1	a rollback restores the state while the new version is still installed, and then moves the package
+2	a state restore that %s leaves both packages where they are
+3	after a failed check no package moves when %s
+1	keeps N's rejected package when state restore fails
+1	reports snapshot failures as keeping the previous package
+1	runs after staging and before the first live-tree rename
+1	snapshot failure leaves the live package untouched
+2	the steps for %s name the scheduled task only on Windows
+1	the swap is recorded while neither version is live, and a failed record puts the previous one back
+1	without a snapshot there is no state to restore, and the previous package still returns
 # Ultra Fast Pool eligibility
 1	Ultra Fast pool excludes an active account outside the tier allowlist
 1	Ultra Fast requires a confirmed model grant and skips an exhausted pinned account
@@ -26615,6 +26903,11 @@
 1	an owned catalog that is missing is reported, and one that exists is not
 1	the commands it names are real
 1	the report names the file and both ways out
+# a Grok CLI that ends during a turn while its helper holds its stdout
+2	closes its end of the output when the CLI %s and the helper has left the group
+1	ends the turn with an error and leaves no helper
+1	sends no late signal to the group when the helper has left it
+1	still delivers an answer that was written just before the end
 # a Home downgrade never leaves a Child behind
 1	a Child that connects on its own blocks only when it is known to be newer
 1	a Child that is newer than the target blocks; one that went first does not
@@ -26626,6 +26919,14 @@
 1	a Home that refuses the upgrade (an older Home's 404, a full Home's 426) sends the session to HTTP at once
 1	a Home that switches off mid-session fences the socket; Codex's retry gets 426 and the request completes over HTTP
 1	a Home whose connection drops mid-turn: Codex's retry reconnects and completes on a new socket
+# a Remote Link Child
+1	cannot reach an option of ocx route to through a switch
+1	is mentioned after a switch on the Home only for a client it has a default for
+1	is told that a client Remote Link does not route is switched only on the Home itself
+1	keeps the older spelling's refusal of a routed client's bound change
+8	refuses %j and names a command that works on the Home
+3	refuses to switch %s %s and names the Home command
+1	still gets a usage error for a switch that is wrong anywhere
 # a Responses default flip must carry Responses-side reasoning preservation
 1	declaring a Responses wire default without the Responses flag fails here
 1	the Chat wire already preserves reasoning content for the live-verified models
@@ -26645,6 +26946,8 @@
 1	positive evidence opens the ended-connection recycle: desktop, a manager's marker, or no OCX_SERVICE
 # a bulk routing reset fences every in-flight refresh
 1	a pre-reset failure is ignored while a post-reset failure still counts
+# a bundle without a feed
+1	cannot be published, and is allowed for a dry run and for a resume of an unsigned release
 # a busy ownership lock (#8093)
 1	a usage row is persisted while another process holds the ownership lock
 1	an already listed path is still accepted while another process holds the lock
@@ -26722,6 +27025,28 @@
 1	a stale encoded selection with an empty discovery cache is refused before any send
 1	an OAuth decision route is refused before any credential is resolved or refreshed
 1	an image-bearing request is refused before the vision sidecar describes anything
+# a check of a free home
+2	`is noticed when it follows a ${engine} server that exits while a write looks at its descriptor`
+5	`makes a ${mode} wait although a crashed ${engine} server left its descriptor beside a ${journal} lock file`
+2	`waits for a rename but not for a reader, and leaves the ${journal} database as it is`
+1	commits nothing, so repeating it costs no synced write
+1	holds back a credential save whose server exited after the save joined it
+1	is not taken for a server when the lock file cannot be read
+1	joins the write that already holds the lock
+1	keeps another command's write out until it ends
+1	refuses a write made under it, and releases the home when it throws
+1	works on a home that nobody has claimed yet
+# a check of a home in use
+2	`is refused after five seconds while the ${evidence} names a running process`
+2	`makes the ${name} of another command beside the server wait`
+1	a credential save beside a server uses the config transaction its process has open
+1	a server's config save and a command's credential save beside it do not wait for each other
+1	does not make a server wait for a config transaction
+1	is refused in a server that lost the home to a later writer
+1	is refused while another engine's server holds the home
+1	joins a running server of this engine without changing its epoch
+1	joins, like a credential write, a server that holds the lock but cannot be observed
+1	waits for a config transaction of a process without a lease
 # a cleared quota row forgets its baseline
 1	forgetting a baseline does NOT release the claim ledger
 1	forgetting a whole scope leaves other scopes intact
@@ -26763,10 +27088,14 @@
 # a combo's required-tool check (#8601 review)
 1	an outbound body that denies every tool still denies every call
 1	takes what it needs from the outbound body when it is built and keeps no reference to the parsed body
+# a comment inside an entry of ours
+2	%s refuses instead of dropping it, and says where it is
 # a comment on the line after the v2 limit stays put
 6	`${form}, ${spacing}: a same-value save is a byte-identical no-op`
 1	a next-line comment is not migrated onto the limit across a backend switch
 1	the limit's own trailing comment is still carried across a backend switch
+# a complete signed bundle
+2	`${version} passes in every mode without warnings`
 # a configured ladder is bounded by the request budget
 1	a configured one-send total cannot draw the final recovery reserve
 1	a configured total is measured against what the request already sent
@@ -26986,6 +27315,7 @@
 # a history file that ends in a torn row
 1	a finished change whose pending file stayed does not take back what followed it
 1	a row an earlier version glued to a torn one stays uncertain
+1	a row of a client this version does not know hides no commit of the others
 1	a row of a newer version stays in history, and retention keeps its backup
 1	a stored backup without its path is no row
 1	a torn row proves its own operation was not committed
@@ -27013,6 +27343,11 @@
 1	the hub's models become ocx-*.md even when their provider is absent locally
 1	the local roster is ignored entirely when a hub roster is supplied
 1	the roster cap still applies to a longer hub roster
+# a kept Claude Code CLI that ends by itself
+1	between two turns leaves no helper
+1	during a turn ends the turn and the helper that holds its stdout, and keeps what it wrote
+1	ends the turn when the helper that holds its stdout has left the group
+1	is not the target of a Windows tree kill once it has exited
 # a late failure from the replaced credential cannot re-cool the new one
 1	a stale fence is ignored and a current one still counts
 1	the refresh flight captures the fence before it settles
@@ -27181,6 +27516,9 @@
 # a pool login
 1	refuses a token that names only an organization, before any request or write
 1	stores the claimed workspace in the pool and leaves the generic ChatGPT login alone
+# a preview is refused before it is offered
+1	changed payload bytes are refused after the download
+11	name
 # a preview reads only a roster an authoritative load already finished
 1	a cold process has none, and an ordinary load leaves the final projection behind
 1	a completed discovery retires the snapshot even though the config never changed
@@ -27191,13 +27529,30 @@
 1	an unchanged roster keeps the identity a caller is already holding
 1	changing what the roster depends on retires the snapshot
 1	the snapshot does not share objects with the caller that produced it
+# a process killed inside a change to both files
+10	`${operation} ${theirs.env === null ? "without files before" : "beside the user's settings"}: complete or absent at every step`
 # a process killed inside a client change
+3	`${clientId}: a restart finds a disable complete or absent at every step`
 4	`${clientId}: a restart finds an apply complete or absent at every step`
 5	`${operation}: a restart finds the change complete or absent at every step`
 1	a change that keeps the bytes and only takes ownership is finished, because the file already holds it
 1	an undo that removes the file it once created is settled too
 1	recovering twice changes nothing more
 1	the next change to the client recovers without a restart, and says what it did to a recovered state
+# a process that died while it gave up the ownership
+1	Cline: neither file is written, and an edited one is left to the person
+1	after the record was dropped, and a block is back: its only trace stays and the uninstall stops
+1	after the record was dropped, and the block is in another file OpenCode reads: the same
+1	after the record was dropped, and the block is in the file it was for, which DSH left since: the same
+1	after the record was dropped: the change is finished, also beside an edit
+1	before the record was dropped, and the block is back: the uninstall takes it out
+1	before the record was dropped: nothing happened, and the next uninstall does it
+# a profile OpenCodex generated
+1	is recognized as an earlier release wrote it (%i)
+1	is recognized in every form this version writes
+# a profile with anything else in it is the person's
+5	%s
+2	%s: one added or changed line
 # a prototype-shaped model id resolves to no override
 4	%s yields null rather than an inherited function
 1	so the behavior fingerprint stays computable
@@ -27224,6 +27579,10 @@
 # a real user document is not rejected for being richer than ours
 1	hermes: YAML nulls survive an apply and a disable
 1	kimi: a numeric TOML array survives an apply and a disable
+# a record for a file the client does not use any more
+1	DSH: it imported settings.yaml into its profile, with or without our entry
+1	Kilo: the file was deleted and Kilo would create another one
+1	a record of another home still says nothing about this one
 # a record naming this process's own PID
 3	`a record with ${label} still refuses`
 1	a pid file alone carries no owner scope and still refuses
@@ -27411,12 +27770,23 @@
 1	a runtime record still naming the pre-restart process is not the restarted proxy
 # a restore never launders a foreign edit into owned content
 1	undoing a confirmed drift-restore leaves the user's edit protected
+# a restore of files that nothing of ours describes
+1	a restore that reached one file only is taken back, not recorded as done
+1	a restore whose sign-in mode was edited beside other restored settings keeps the backup
+1	a roll back that stopped before settings.json, which was edited since, keeps the backup
+1	recovery never claims a value the user had changed before the interrupted restore
+1	settings that are not JSON come back, and a crash after both files is settled
+1	with an edit nobody can attribute both files stay, and the backup can be reached
 # a rolling window's natural creep is not a reset
 1	a baseline written before observedAt existed fails OPEN
 1	a deadline that jumps a whole window is still a surprise reset
 1	a standing-still deadline with falling usage is the clearest surprise signature
 1	an hour into a 5h window, a 27-point decay fires nothing
 1	the creep rule does not touch the scheduled branch
+# a row that answers for something else is not repaired
+1	a profile list of another client is reported as unread and starts no recovery
+4	doctor --retry: %s
+1	the profile that was asked for is repaired
 # a row whose program goes on after a long stop
 1	another program's row behind it stays a row of its own, and a line that is no row is kept
 1	is whole after a restore, begun in usage.jsonl and cut %s, going on at %s
@@ -27502,8 +27872,52 @@
 # a stop is only ever claimed when the enumeration agrees (measured on Windows)
 1	a re-probe that cannot run is a survivor, never a silent success
 1	liveness saying dead does not override an enumeration that still lists the process
+# a store behind a symbolic link > responses-state
+2	"a " + name + " whose link moved to a missing file stays pending until the file is there"
+2	"a save publishes nothing while a newer journal lies beside " + name
+1	a background save whose link moved is scheduled again
+1	a copy is accepted once a write that failed halfway has given the store the same records
+1	a copy with more records is accepted once the store has the same ones, although it was refused before
+1	a deleted directory is no moved link, whichever way it is reached
+1	a journal is checked once when the directory of the store is a link
+1	a link that moves because its target's directory was renamed is noticed as well
+1	a link that moves is noticed even if the temporary file cannot be removed
+1	a link that moves right after the rename gets the save as well
+1	a link that moves to a missing file is noticed as well
+1	a link that moves to a place that cannot be inspected is noticed as well
+1	a link that moves to an empty store takes the next save there
+1	a linked directory that moves during the first save is noticed as well
+1	a newer journal beside the file a save started with is enough
+1	a relative link in a linked directory leads where the system follows it
+1	a save creates the target of the link again when it was deleted meanwhile
+1	a save does not replace the file it started with once that is newer, although the link moved on
+1	a save leaves neither the link nor its target to be read again
+1	a save still removes current journals at both places
+1	a shutdown repeats a save whose link moved
+1	a shutdown that could save nowhere reports it
+1	a shutdown whose link moved to a newer file keeps everything in memory
+1	a start with a newer journal beside the link keeps everything in memory
+1	a store file that becomes a link during a save is not replaced
+1	an entry that a failed write got into the journal does not come back once it is deleted
+1	only the file that was written counts as read
+# a store behind a symbolic link > responses-state > that moves to a store with its own data
+2	"a copy is still exact when the store was loaded with " + name
+3	"a save " + (saved ? "goes on in " : "stops at ") + name + " of its store"
+1	a journal without a snapshot counts as data
+1	a move between two saves is no different
+1	a shutdown replaces neither its snapshot nor its journal and reports that
+1	background saves leave it alone until the link leads back
+1	data that arrives while a save writes its file counts
+1	the next start loads it untouched
+1	the spill files beside it are not swept
+# a store behind a symbolic link > thought-signature-replay
+1	a save does not replace the file it started with once that is newer, although the link moved on
+1	a save through a link that stays writes its target and keeps the link
 # a stored Advisor item that fails validation
 1	is dropped instead of becoming an empty web_search
+# a suite on a machine that refuses network namespaces
+1	%s fails when a namespace is required
+3	%s skips cleanly when none is required
 # a supplied roster replaces the gather and keeps the projection
 1	management models flag only cross-provider redirects for the recovery picker
 1	rows come from the roster the caller brought
@@ -27546,6 +27960,10 @@
 1	plaintext V2 answer with an unsupported content type keeps a header veto
 # a withheld dispatch reaches the client as a bounded refusal
 1	it answers 429 with Retry-After and never borrows the quota-cooldown wording
+# a wrong feed is refused in every mode
+1	a signature for another version or for another file
+1	a signed file that is not an AppImage
+6	name
 # abliteration credits quota probe
 1	a custom-named provider on the canonical host reads /v1/credits into creditsUsd
 1	a malformed successful reply keeps the last-good row
@@ -28235,6 +28653,21 @@
 1	question-only never reads the parsed conversation and bounds the question
 3	question-only tool is lossless under Google's strict policy (%s)
 1	renders user, tool calls, and tool results the worker produced
+# against the real management routes
+1	Gemini CLI connects, and a setting the user changed stays when it is switched off
+3	Hermes %s: a preview binds the change, the change binds its undo, and a stale one is refused
+1	a Hermes profile that does not exist exits 4
+2	a dangling link in place of %s is a finding
+1	a recovery the server refuses exits 5 and names the record in the way
+1	a store that cannot be read is a finding even without Aside
+1	an Aside home that cannot be entered is a finding
+1	an Aside home that is a file is a finding, and one without an account list is not
+1	an Aside profile whose record belongs to another file is a finding
+1	an Aside whose account list is damaged is a finding
+1	an interrupted change is found, settled and only then made again
+2	an interrupted change of Aside profile %s stays a finding after the account list, and Aside, are gone
+1	clients that are not on this machine are not findings
+1	on adds only its own settings and off takes only those back
 # agent assertion redaction
 1	diagnostic strings never keep the assertion bytes
 1	header records redact both the AgentAssertion Authorization and the dual_header header
@@ -28386,9 +28819,14 @@
 # agy connector
 1	Windows writes PowerShell 7 profile and only an existing .bashrc
 1	a UTF-16LE PowerShell profile stays UTF-16LE; UTF-16BE is refused untouched
+1	a Windows override counts as installed only when Windows can start it
+1	a nonexistent agy override does not count as installed
 1	a profile edited after connect loses only the marked block
 1	a profile edited while connected keeps the edit through a reconnect and disconnect
+1	an agy on PATH counts as installed beside an override that is missing, relative or valid
 1	existing CRLF profile gets a CRLF block, is replaced in place, and restores byte for byte
+1	malformed agy original bytes are unavailable evidence
+1	valid agy pending evidence wins over a malformed sibling stash
 1	zsh gets its own .zshrc even when a .bashrc already exists
 1	zsh profile created when none exists, then removed with its file on disconnect
 # agy provider quota row
@@ -28570,6 +29008,19 @@
 1	--check only reports it and binds nothing
 1	an image that is not the installed ocx, or a runtime that cannot be bound, is never restarted
 1	is bound before the restart and replaced through its owner
+# an edit made while a journal puts the profile back
+1	an edit that is the earlier profile already is not taken for the restore's own write
+2	back to %s without an edit
+2	back to %s: the edit stays, nothing is half restored and the journal is kept
+# an edit made while a restore runs
+1	is not written over when a later step fails and config.toml is rolled back
+1	keeps the profile also when it changed into another one OpenCodex could have written
+1	keeps the profile, and the restore says so
+1	without one, that roll back brings the removed profile back
+# an edit made while a roll back puts the profile back
+3	%s completes without one
+3	%s keeps the edit and reports the roll back as incomplete
+2	bytes that only read like ours are an edit (back to %j)
 # an edit to a shared answer vector alone
 1	starts the Bun suite, whose affected-test selection finds the vector test
 1	starts the Rust suite that reads the same files
@@ -28591,6 +29042,21 @@
 1	forty uploads of an ordinary session are admitted together on the default budget
 1	no room before the wait ends is a busy refusal, not a body that is too large
 1	the reservation follows the wire size between the floor and the decode bound
+# an entry that comes back while its ownership is given up
+3	%s: in its own file
+1	Cline: nothing came back, and the ownership goes
+1	Hermes: a YAML value of the person that contains itself is looked at once
+1	OpenCode: in another file it reads
+1	OpenCode: under another name
+# an entry that could still be there keeps the ownership
+2	%s: an edited entry
+3	%s: the entry was moved into %s, which the client reads too
+1	Cline: only one of the two files was cleaned
+2	Droid: a row whose %s was edited
+1	Kimi Code: the provider is gone and a model is left
+1	OpenCode: a file that cannot be read as JSON
+1	OpenCode: a value sits where our section would be
+1	a client directory that is away, because the entry comes back with it
 # an existing plant is replaced only under its transaction lock
 1	a build without install-plant cannot replace an existing plant (fail closed)
 1	a fresh plant and a later one both go through install-plant
@@ -28620,6 +29086,33 @@
 1	a configured ceiling reaches the shared ledger, including one built before it
 1	an empty spend section is the same as no spend section
 1	no ceiling means no ledger is resolved and no journal is opened
+# an interrupted Aside profile
+2	an interrupted %s is settled while the saved preference says the opposite
+# an interrupted Cline pair
+1	does not lend its operation to another client
+1	is locked in one order, whichever of two directories a process uses now and however it names them
+1	is offered again when Cline names the same directory through a link, and only then
+1	is settled although its preview is refused, and can be planned right after
+1	is settled in every directory that holds one, not only the first
+1	is undone without touching the ownership of another directory
+1	of a directory that is missing stops the next change until it is back or its record is deleted
+1	of an earlier directory does not redirect the next change away from the current one
+1	of an earlier directory is settled there, and the current directory is left alone
+1	of an undo that gives ownership back to another directory is settled like any other
+1	that somebody edited since is refused, named, and left as it is
+2	whose record is stranded (%s) is named by an undo as well, also while the current directory is missing
+1	whose record of an earlier directory is damaged stops the next change and names the record
+# an interrupted change of one file
+1	is still offered again when the leftover backup marker cannot be removed
+1	names a client, and Aside only by its profile
+1	that was undone is offered again as the same operation
+1	whose directory is missing is refused with the record to look at
+1	with nothing left to settle says so and offers nothing
+# an interrupted undo
+1	keeps the operation it was undoing, apart from its own ID
+1	that did reach the file is finished and offers nothing
+1	that never reached the file is offered again under the original operation, which can still be undone
+1	written before the original was recorded is settled and offers nothing
 # an overwrite that moves the provider carries none of it
 1	PATCH naming only baseUrl keeps the three retry policies
 1	POST changing only authMode drops the three retry policies
@@ -29038,17 +29531,25 @@
 1	throws when no project id is available
 1	wraps the gemini body in the CCA envelope with project/userAgent/requestType/requestId/sessionId
 # antigravity connector
+1	a connection to an earlier target is modified, also where the app cannot be found
 1	a file with comments is refused and left untouched; disconnect without a record changes nothing
 2	a pending reconnect is restorable with settings writes landed = %s
+1	a pending settings stash projects recovering
 1	a user edit after connect is kept and only the three stashed paths are restored
 1	admin_settings and env overrides surface in status without leaking secrets
 1	an admin_settings.json that exists but cannot be read is an admin-unreadable override, not a throw
 1	an edit made while connected survives a reconnect and the later disconnect
+1	an incomplete Antigravity prior value is unavailable evidence
+1	an invalid restore record projects unavailable
 1	an upgraded legacy-only connection is drifted until connect creates modern settings
 1	connect then disconnect restores a user file byte for byte, and re-connect is idempotent
 2	creates both settings files and cleans up with an existing Gemini directory = %s
+1	malformed Antigravity original bytes are unavailable evidence
+1	malformed agy markers are unavailable evidence
 2	status prefers the modern default model when it is %s
 4	status reports the gateway match for %s
+1	unreadable or non-regular settings evidence projects unavailable
+1	valid pending evidence wins over a malformed sibling stash
 # antigravity credential persistence (projectId survives the store)
 1	saveCredential + getCredential round-trips projectId (regression: was stripped by normalizeCredential)
 # antigravity history preserves tool-call thoughtSignature
@@ -30196,6 +30697,9 @@
 1	the probe itself refuses a lookalike host even after the canonical check selected it
 1	zero balance and full concurrency do not veto the default target or change local pacing
 # binary and version
+1	a regular but non-executable override is unavailable
+1	on Windows a link counts by its own name or by the name of its target
+1	on Windows the extension decides whether an override is executable
 1	replacing a file at the same path with the same mtime invalidates a passing version
 1	the probe is cached per executable identity and an unreadable probe is retried
 1	version parsing and comparison
@@ -30927,6 +31431,24 @@
 1	navigation and check failures clear a previous manual hint
 1	ships a nonce-bearing app page with only four native commands
 1	the macOS grip drags and zooms, and stays hidden elsewhere
+# bundled desktop update surface > a change made outside the page
+1	a check that answers after the page stopped waiting replaces the timeout
+1	a dashboard that does not open and a failed check are both reported
+1	a failed check is reported until a later check or a change of channel replaces it
+1	a late answer explains an offered version and brings back no withdrawn one
+1	a status read before the late answer cannot remove its reason
+1	a status that cannot be read never hides that a check is still unanswered
+1	an installation names the version that the person saw
+1	an installation that fails after the page stopped waiting shows its reason
+1	an older answer never replaces a newer one
+1	an update that can be installed during a check is named
+1	gets a failed check from the phase that every check and change of channel sets
+1	is announced by the app for every published state, to its own page only
+1	keeps the reason of a failed install only while that version is offered
+1	one that arrives during an action is read after it
+1	shows an update that was found in the background
+1	withdraws an update that the page still offers
+1	withdraws the reason of a failed install with its version
 # bundled-skill elision for routed models (devlog 260712 060)
 4	`text-block carrier: ${prefix} marker path at ${pathLength} characters`
 1	claude-api result body is stubbed by default; pairing and other tools intact
@@ -31637,6 +32159,12 @@
 # change point position through the real serializer (round 13)
 1	developer item in the new suffix: the index still lands before the user message
 1	tool loop: the change point lands after the tool result and before the new user message
+# channel round trip
+1	a pinned preview needs the preview channel
+1	a preview installation back on stable waits for stable B and takes it
+1	a stable release from before versions were signed is not an error while it is not newer
+1	an opted-in app goes from stable A to preview B and on to stable B
+1	the default channel never asks for previews and moves from stable to stable
 # character policy
 1	a well-formed surrogate pair is not flagged
 1	accepts printable text, newlines, non-BMP and U+2028/U+2029
@@ -31722,6 +32250,8 @@
 # cheapestSufficientCandidate
 1	prefers the lowest sufficient tier, then the lowest price
 1	steps up a tier when the requested one is empty and returns null when none reach it
+# check:i18n arguments
+1	reads values in both forms and rejects what it does not know
 # check:i18n unified gate
 1	detects invalid static t() references
 1	passes cleanly on a fully translated fixture with zero hardcoded UI text
@@ -33022,6 +33552,7 @@
 1	unknown and foreign routing never read or inject the service token
 # codex launcher credential destination
 8	`does not load a token for ${name}`
+1	classifies a multiline root URL from parsed TOML
 1	custom project roots cannot hide an outer override behind a nested .git
 1	directory and remote overrides never read a service token
 1	loads the service token for the managed provider on this installation's local listener
@@ -34343,6 +34874,12 @@
 1	toPutBody always sends imageInput so auto can replace a stored disabled
 1	toPutBody carries visionSidecarTargets as a top-level request-only field
 # combo management API
+2	"a combo that the proxy cannot route does not stop a verified read, and " + repair + " repairs it"
+2	"a combo whose target a redirect sends elsewhere here is not taken over alone (redirect edited in the " + edited + " config)"
+2	"a refused removal does not move the combo to another account (account edited in the " + edited + " config)"
+2	"a refused removal does not separate a combo from the one that decides for it (all providers loaded: " + loaded + ")"
+2	"a refused save does not change what decides for another combo (all providers loaded: " + loaded + ")"
+2	"a save gives the file and the live config one account for a combo that was left out (verified read first: " + verified + ")"
 1	DELETE is own-property safe and removes the final combo map
 1	DELETE refresh immediately retires the final managed combo catalog row
 1	GET is sorted and PUT upserts normalized whole values
@@ -34374,7 +34911,25 @@
 1	PUT stores aliases and GET exposes the public model
 1	PUT stores and echoes jevEffortMode only for the client opt-in (#8041)
 1	PUT validates a non-record target instead of throwing in the lastResort carry-over
+1	a decision model of a provider that is not loaded never goes to the default one, and the next save ends the conflict
 1	a draft preview resolves redirects with the same billing policy as dispatch
+1	a verified read drops a combo that only the live config has, also when it was the last one
+1	a verified read keeps a routable live combo whose disk row names a provider that is not loaded
+1	a verified read keeps the live provider of a combo when a provider-alias swap would leave it unroutable
+1	a verified read keeps the live route of a combo whose disk account namespace binding differs
+1	a verified read names a combo whose deciding combo differs from the file
+1	a verified read names a combo whose provider is switched off here and on in the file
+1	a verified read resolves combo provider aliases from the disk provider map
+1	a verified read takes over nothing when an unqualified decision model would go to another provider here
+1	a verified read that cannot take over the file changes nothing in the live config
+1	authoritative GET drops a combo that only the live config has, also when it was the last one
+1	authoritative GET keeps a routable live combo whose disk row names a provider that is not loaded
+1	authoritative GET keeps the live provider of a combo when a provider-alias swap would leave it unroutable
+1	authoritative GET keeps the live route of a combo whose disk account namespace binding differs
+1	authoritative GET rejects a combo whose disk account namespace binding differs from live
+1	authoritative GET rejects a provider-alias swap that adoption would leave unroutable
+1	authoritative GET rejects combos whose disk snapshot lost a target or decision provider
+1	authoritative GET resolves combo provider aliases from the disk provider map
 1	bare alias precedence yields back to a non-OpenAI selector after rename and deletion
 1	defaultEffortMode force round-trips sparsely and invalid policy never mutates config
 1	invalid PUT and all-disabled PUT leave config and disk unchanged
@@ -34774,6 +35329,12 @@
 1	a target skipped for cooldown is not claimed to be too small
 1	a target that reached the provider keeps the provider wording
 2	says the proxy refused it, with estimate and windows (stream=%s)
+# combo write fence
+4	%s that arrives after a verifying reload changes nothing
+4	%s that waits in its handler during a verifying reload changes nothing
+1	DELETE with a revision removes only the combo that the user saw
+1	a write without a fence is not checked
+1	an ordinary read and a reload after a known save keep the fence
 # combo zero-output bare Responses error failover
 1	JSON keepalive carrying extra fields still commits target A and blocks failover (#9927)
 2	`${stream ? "streaming" : "non-streaming"} combo exhaustion on zero-output token limit returns incomplete response and preserves usage`
@@ -36146,6 +36707,7 @@
 1	overlay-only refresh without a live config does not preserve every disk provider
 1	overlay-only refresh without live config clears stale preservation so a deleted provider cannot resurrect
 1	process-wide stop clears preservation so a later save cannot resurrect a deleted provider
+1	published recovery preserves a provider absent from another active owner
 # current behaviour claims
 1	Chat and Messages reach a Responses upstream through their codec, with no detour
 1	Chat to Chat is native and honours the caller's stream bit
@@ -36577,9 +37139,11 @@
 1	project-config diagnostics uses a single 30s owner cadence
 1	stale poll after successful mutation cannot commit
 # dashboard restart after a failed service refresh
+1	a direct start is refused as well while a state restore is unfinished
 1	a failed manager restart falls back to a direct start reported as unsupervised
 1	a healthy UNSUPERVISED fallback fails the job with the warning
 1	a listener left in place after a failed manager restart is still unproven ownership
+3	a restore that is %s once the lease is given back decides about the service repair
 1	a supervised manager restart replaces the direct start
 1	a supervised or unmanaged restart that stays healthy still succeeds
 1	an install without a service starts directly and asks no manager
@@ -36714,6 +37278,8 @@
 2	native passthrough rejects unconfirmed updates (%j)
 1	ordinary client metadata includes its real template, not only Aside
 1	restore keeps a server drift refusal and never auto-confirms or retries
+1	the text status of a disabled profile with a leftover block says how to reconnect it
+2	the text status without profiles keeps the state and explains it (error=%p)
 # declared short-window producer evidence
 10	`${transport} ${shape} monthly requires governing evidence, preserving legacy bars`
 45	`header ${slot} invalid %s stays unknown or retains short99 until valid zero`
@@ -37048,6 +37614,7 @@
 1	an absent session is unknown desktop state, never package state
 1	new sessions evict the oldest after the fixed entry limit
 1	rejects extra fields, malformed values and forged availability
+1	the channel is the one the app reports, whatever version is installed or offered
 1	two desktop sessions do not see one another
 # desktop executor platform shell (devlog 260715_cross_platform_audit/020)
 1	POSIX invocation stays byte-identical to sh -c for both configured commands
@@ -37289,6 +37856,9 @@
 1	watch command locates the latest dev release without dispatching
 1	watches the dispatched run when dev advances before dispatch
 1	watches the returned ID when an unrelated earlier run is also listed
+# dev release helper: holds and preview evidence
+6	%s stops a stable release before the dispatch
+1	they do not stop a preview
 # dev release helper: patches of imported crates
 1	a failed lookup stops it, and git's error text stays private
 1	a patch of the current release line does not
@@ -37720,7 +38290,12 @@
 1	renders names as text, follows ?profile=, and never fetches an invalid handle
 1	the client never writes HTML and the dashboard page mounts the section
 # doctor
+1	--retry settles each interrupted change, starts no other one and reads again
 1	Orca home diagnostic warns only for the Windows Orca runtime mismatch
+1	a client that is named but not installed is a finding
+1	a refused recovery exits 5, keeps the finding and does not stop the next one
+1	a settled change is reported even when the state cannot be read again
+1	an interrupted change of a profile Aside no longer lists is reported without a command that cannot work
 1	collectConfiguredProxy diagnoses an inherited env reference instead of throwing
 1	collectConfiguredProxy reports effective config proxy without leaking values
 1	collectProxyEnv reports presence without leaking the value
@@ -37730,6 +38305,9 @@
 1	collectWslDualInstall reports both sides plus interop codex on PATH
 1	detectFsType flags /mnt drvfs mounts and leaves ext4 home alone
 1	detectFsType returns n/a when mounts content is unavailable
+1	exits 0 when nothing needs attention, and an absent client is no finding
+1	judges Aside and Hermes by profile
+1	names the command for each state, and only reads
 1	offline doctor explains a hashless routed journal without exposing or changing either state
 1	parseProcessEnvBlock stores prototype-like names as own keys
 1	parseProcessEnvBlock supports proxy presence without carrying secret values
@@ -37737,6 +38315,7 @@
 1	probeWham classifies ok, http error, timeout, and connect failures
 1	probeWham suppresses credential and network reads during retained recovery
 1	probeWham suppresses credential and network reads when the cross-process claim is unavailable
+1	profiles that cannot be read are reported beside the client itself
 1	resolveCodexHomeDir discovers a single Windows Codex Desktop home from WSL
 1	resolveCodexHomeDir expands ~ like the hardened runtime paths
 1	resolveCodexHomeDir keeps Linux CODEX_HOME default when it already has config.toml
@@ -37877,6 +38456,10 @@
 8	`${quickstart.locale} quickstart states ${INIT_PRESETS} selectable presets`
 1	the registry is the only source of the numbers under test
 1	the structure ops record carries the same split
+# dotenv source
+1	a long run of empty lines is read in one pass
+1	changes single lines and leaves the rest of the text
+11	reads %j as dotenv does
 # dotted namespace restoration uses the declaration collision boundary
 2	a bare canonical declaration prevents dotted shadowing in either order
 1	different dotted coordinates remain ambiguous and canonical forms remain distinct
@@ -39354,6 +39937,7 @@
 # file-size ratchet: exemption classification
 1	면제: --update는 면제 경로에 캡을 만들지 않고 기존 캡을 올리지도 않는다
 1	분류: generated로 분류된 파일만 생성기 배너를 가진다
+1	분류: 두 목록은 서로소이고 합집합이 면제 목록이다
 1	분류: 세 목록은 서로소이고 합집합이 면제 목록이다
 # file-size ratchet: native/goat2
 1	unchanged upstream crates have no limit and the ocx crates keep theirs
@@ -39361,6 +39945,21 @@
 1	저장소 스캔: 커밋된 기준선 대비 offender가 없다
 # file-size ratchet: scan filter
 1	스캔제외: 화이트리스트 밖·제외 접두·bun.lock은 evaluate에 안 들어온다
+# files edited between the crash and the restart
+1	.env edited after only it was written: recovery waits, and names only the lines this change added
+2	`killed while the files are put back ${theirs.env === null ? "without files before" : "beside the user's settings"}: the change is undone`
+1	a disconnect that only gave up the ownership is finished, whatever the files hold by then
+1	a recovery that dies between the ownership it narrowed and the row still adds the row
+1	a recovery that gave up every value and died there claims none of them the next time
+1	a sign-in mode written by hand after the crash is never claimed
+1	an endpoint edited after the ownership was written keeps the way back to the old sign-in mode
+1	both files edited after the endpoint and a hand-written mode: nothing is claimed until the lines are gone
+1	both files put back by hand after the ownership was written: the change is undone
+1	edits beside our values after both files were written: the endpoint stays ours to remove
+1	files edited after the ownership was written: only the values of the edited file can be given up
+1	killed while the files are put back, then edited: neither edit is lost
+1	settings.json broken after the ownership was written: the lines in .env stay ours to remove
+1	settings.json edited after only .env was written: .env goes back and the edit stays
 # files that no module imports
 1	a comment is not a dependency, and guard data reaches only its guards
 1	a comment is not a dependency, and the layout maps reach only their guards
@@ -40076,6 +40675,36 @@
 1	retries a transient 503 then succeeds
 # gcpCredentialMarkerAccount
 1	extracts the account from a marker
+# gemini-cli
+1	a file we created stays when the person wrote a comment in it
+1	a key and a sign-in mode of the person's own are used and never taken
+1	another sign-in mode is a conflict, and only an explicit overwrite replaces it
+1	connects over two files and gives both back byte for byte
+1	exports the two lines for .env
+1	files we created are gone after disconnect, and undo brings them back
+1	follows GEMINI_CLI_HOME and refuses a relative one
+1	needs loopback and never writes a real key
+1	reads JSON with comments, and refuses settings that are not JSON
+# gemini-cli and a byte order mark in front of our lines
+1	connects to empty settings behind one and gives them back
+1	refresh and disconnect leave it
+# gemini-cli files beside the two
+4	%s refuses the connection, and disconnect still works
+1	a mode the user enforces does not hide another one the system file selects
+1	a selected mode in the system defaults is below the person's and does not count
+1	names the system files as Gemini CLI finds them
+1	never hides variables in ~/.env
+# gemini-cli settings the person changes while connected
+1	a value the person deleted does not block disconnect
+1	disconnect leaves a changed value and takes the others out
+1	with every value changed, disconnect gives up the ownership and writes neither file
+# gemini-cli settings the person deletes while connected
+1	with none of the three left, disconnect gives up the ownership and an uninstall can finish
+# gemini-cli writes that fail between the two files
+1	a file the change leaves alone still has to be the one it knows
+1	a save after the last comparison is not overwritten or removed
+1	an edit made in between is never lost, and the state says that something is left
+1	the first file is put back
 # generated model metadata stays in sync with its source
 1	regenerating reproduces the committed file byte for byte
 # generated operating-skill chapter contract
@@ -40968,6 +41597,10 @@
 1	transitionMultiAgentV2 runs under a caller-held lock
 # help banner command coverage
 1	every visible canonical command appears in the rendered full reference
+# help describes the spelling that was asked for
+1	every ocx client command has its own grammar
+1	status and sync say what they do here, not what the older spelling does
+1	the older list is described as the older list
 # helper spellings are fenced from every declared-name set, in every namespace
 1	a bare selector still SELECTS the helper tool and declares its own spellings
 1	a foreign namespace donates no helper spelling
@@ -40980,6 +41613,16 @@
 1	canonical and dotted selectors are unaffected for a helper name
 1	the fence is the spelling, not the namespace that declared it
 1	the withheld name is exactly what would have turned helper normalization on
+# helpers of a coding-agent CLI after the turn
+3	$label: a helper is ended when the CLI exits by itself
+1	a CLI that fails ends the turn with its exit code, also while a helper out of reach holds its output
+1	a group whose leader's pid was given to another process is left alone
+1	a helper is ended when the CLI fails in the middle of a turn
+1	a helper that ignores SIGTERM is ended after an answered turn
+1	a turn that is still running ends with the process that runs it
+1	everything the CLI wrote before its exit arrives, also while the helper holds its output open
+1	no later signal goes to the group after the CLI's exit, also while its output stays open
+1	the Windows tree kill is not aimed at the pid of a CLI that has already exited
 # hermes
 1	HERMES_HOME wins over the platform default
 1	a non-loopback bind adds the admission header, loopback does not
@@ -41333,6 +41976,12 @@
 # human logs request identity
 2	preserves %s data
 1	prints persisted request IDs and omits absent IDs
+# i18n layout check
+1	a copy table that only English has is added to the other locales
+1	a key that a copy table and a domain module both define stops the fix
+1	a prefix in two domains is an error, and the longest prefix wins
+1	reports a file over the size limit
+1	this repository follows its own layout in every locale
 # icacls executable authority
 1	default runners resolve icacls from the trusted System32 path, not PATH
 # icacls failure paths (injected seams)
@@ -41888,6 +42537,8 @@
 1	a fetched URL is charged a flat minute, not the 850-token image tile
 1	inline bytes are charged at the video rate, not the image tile proxy
 1	the same unpadded clip is refused before send on a translated route
+# input that names nothing valid sends nothing
+34	$argv
 # inspectBatchDispatcher
 1	a PowerShell hop cannot carry empty arguments
 1	an npm cmd-shim and a comment that merely names PowerShell forward %* intact
@@ -42590,6 +43241,14 @@
 1	a failed remote_cleanup intent leaves the tunnel running and answers with the operation id
 1	a journalled force revoke whose first intent cannot be written leaves the tunnel running
 1	a purge receipt that cannot be written stops the revoke before the key, unknown, with no tunnel restart toward the purged Child
+# json source patching
+27	adds and removes a member in %s without a trace
+1	empty lines somebody added around our only member stay
+1	gives up on what it cannot tell apart
+1	keeps a container we made when somebody left a comment in it
+1	random documents keep their meaning and every comment
+1	removes a member between others and leaves every comment
+1	replaces a value where it stands
 # jsonUtf8Bytes
 1	applies optional depth and node limits to the serialized values, including array holes
 1	matches the UTF-8 length of JSON.stringify for plain data
@@ -43412,6 +44071,9 @@
 1	malformed notice before a valid suffix remains byte-for-byte
 1	retains prefix trailing spaces after a successful peel and failed next candidate
 1	twenty thousand footers after many fences are dropped without repeated prefix scans
+# lines that no release wrote together
+7	%s
+1	taking out one line leaves a file of ours only where a release or setting has none
 # link Codex injection
 1	keeps websocket support for a localhost hub routing target
 1	rebuilds an earlier env_key link table into the root form
@@ -43673,6 +44335,13 @@
 1	flags common token prefixes
 1	flags credential-shaped strings
 1	flags instruction-override phrasing
+# list
+1	a source that fails is named, exits 1 and hides no other row
+1	a source with an answer it does not understand counts as unread
+5	a state it does not know in %s is unread, never off
+1	server text cannot drive the terminal
+1	shows one row per client in one shape
+1	without a proxy it says so once and prints no rows
 # listHermesProfiles
 1	HERMES_HOME pointed at a profile makes it the default target and keeps its siblings
 1	a missing Hermes home lists only the default profile
@@ -43787,6 +44456,12 @@
 1	complete provider roster distinguishes a self-namespaced model
 1	dot-segment stored IDs cannot select a different route
 1	self-namespaced encoded collision refuses even the exact spelling
+# live faults around the real engine
+1	a cancellation reaches the upstream, stays there under the fault, and nothing outlives the run
+1	the comparator rejects %s for the expected reason only
+2	the comparator sees no difference in %s when the relays only pass bytes on
+1	the recorded mutations of the engine's own trace are all noticed
+1	the run has exactly the expected steps
 # live model provenance (#448 custom-model misclassification)
 1	a failed refresh keeps the last successful count so a stale catalog stays live-origin
 1	a non-empty discovery records how many rows it actually returned
@@ -43801,6 +44476,7 @@
 1	runDoctor reports a separate fenced service process, not its local gate
 # live owner lifecycle and published combo writes
 2	`${method}: published save error still adopts the combo activation state`
+1	management API reports a published quota-signal save as active
 1	notify, live config adoption and live reconciliation toggle the activation owner
 1	optional-listener construction registers nothing; start and stop own activation
 1	start twice keeps one live observer; a stale stop cannot detach its replacement
@@ -47961,6 +48637,7 @@
 1	a word from a newer proxy is printed as sent
 1	every state, owner and drift reason has the dashboard's words
 1	prints every row with its state, owner, reasons and what switching back would change
+1	says that switching back keeps a Codex profile OpenCodex did not generate
 # ocx connect|disconnect antigravity|agy
 1	a running proxy gets the POST, and a 409 refusal exits 5 with the message
 1	agy disconnect identifies the profile and repair after manual block removal
@@ -48669,6 +49346,9 @@
 1	guarded JSON stop forwards approval and rejects partial args before action
 1	preserves the history exit codes across the JSON boundary
 1	without --json the human output and warning stay on stdout
+# ocx stop on a standalone home with the lifecycle lock held elsewhere
+1	a brief holder no longer fails the stop or the update that ran it
+1	a holder that outlasts the budget still refuses, keeps the receipt and exits 1
 # ocx stop under an update handover
 1	a failed /api/stop that falls back to a signal restores instead of claiming a handover
 1	a manager-bound standalone stop without a runtime record restores instead of handing over a guessed receipt
@@ -49263,6 +49943,10 @@
 2	rejects distinct %s values that collide as numbers
 1	the path follows HOME before USERPROFILE
 1	writes [codex].agents.<role>.model and keeps sibling keys and indentation
+# on Windows itself
+1	Bun and plain Node read the FILE_ID_INFO of the real directories
+1	a file, a missing path and a junction have no directory identity
+1	a restore accepts the recorded directories and refuses changed ones
 # on a Home's link listener
 11	%s drops the quota alone: same 204, earlier report kept
 1	4,096 bytes is the last accepted size
@@ -49318,6 +50002,9 @@
 # one config recovery section
 1	a journal replaced between selection and cleanup survives
 1	missing-config removal racing an injector publication preserves its profile
+# one contract for the dashboard and the terminal
+9	$name
+1	list reads the four sources the dashboard overview reads
 # one fill at a time per OPENCODEX_HOME
 1	a fill that lost its lock during a download publishes no manifest and no record
 1	a live process's lock older than an hour is reclaimed; a fresh one is respected
@@ -49341,9 +50028,11 @@
 # one-UAC create/run/rollback elevated script
 1	embeds create, run, and delete rollback without a second RunAs or temp file writes
 # one-click re-login
+1	Terminal explicitly inherits the proxy default storage choice even when unset
 1	a Terminal that cannot open leaves nothing behind
 1	a Terminal that fails late does not hide how the next sign-in ended
 1	a click survives a short config lock, and a cancel that cannot be done is not reported as done
+1	a failed default sign-in invalidates the login without reporting success
 1	a second click is refused, while other labels, cancelling and deleting still answer
 1	a sign-in from the command line is read once too
 1	a sign-in that was closed is reported until the next one
@@ -50160,6 +50849,9 @@
 1	releasing a half-open request adds no evidence and permits another probe
 1	retention pressure never evicts an active admission lease
 1	the retention cap evicts the stalest unleased origin
+# opting in is explicit
+1	--tag preview is per run and stable is the default
+1	a Home on a preview never opts a linked Child in
 # option list
 1	auth-slot options carry the slot flag; list is stably sorted
 1	persisted now-illegal model is display-grandfathered; new writes still rejected
@@ -50350,6 +51042,9 @@
 1	preflights every candidate before issuing the first delete
 1	preserves an orphan while a live run head branch still contains its workflow file
 1	workflow is default-branch-only, least-privilege, bounded, and pinned
+# orphans below the harness's supervisor
+1	an ended orphan is collected while the main process runs
+1	orphans that end together with the main process do not cost it its exit code
 # other Windows shim consumers refuse an invalid record
 1	a fresh install refuses an empty launcher instead of recording an unusable backup
 1	a side-by-side launcher that is a hard link to another file is never written through
@@ -50931,6 +51626,9 @@
 6	%s is refused as a form and as a path
 17	%s is reported
 1	an engine import behind another harness file is reported
+1	the ACP and link cases and their executable child reach nothing outside the harness
+1	the D12 runner and its executable child reach nothing outside the harness
+1	the generator guard rejects a dynamic engine import
 1	the real-Bun semantics generator has no engine import
 1	the runner reaches nothing outside the harness
 1	the schemas and the loader reach nothing outside the harness
@@ -52749,6 +53447,7 @@
 1	a named account is addressed by directory with file token storage
 1	an outdated, unreadable or missing CLI never receives a usage command
 1	an unconfirmed tree cleanup keeps the probe workspace
+1	explicit default file storage reaches the CLI quota probe
 1	the default account uses the CLI's own login storage and a scoped environment
 # probe state retention
 1	a retired account is forgotten only once it can no longer pace a probe (#4546)
@@ -52895,6 +53594,8 @@
 1	keeps the root keys an operator added to the profile
 1	leaves the generated profile alone when there is nothing to carry
 1	never carries a key this build owns, even when the template omits it
+# profiles with a store of their own
+1	an Aside account and a named Hermes profile give up their ownership too
 # projectCodexAccountHealth
 1	a non-terminal validation failure does not claim the credential is dead
 2	a stored verification failure surfaces %s as %s
@@ -53096,6 +53797,12 @@
 1	strips proxy userinfo from transport errors
 1	the management write boundary refuses a row that keeps tlsProfile after leaving eligibility
 1	uses manual redirects, browser profile, and caller abort signal
+# provider account commands against a real proxy
+1	claude-cli: accounts, labels, quota refresh, pool settings and removal
+1	codex-app-server: profiles, optional labels, quota and no automatic rotation
+1	grok-acp: isolated GROK_HOME accounts, optional labels, migration note and quota
+1	grok-legacy-oauth: device sign-in, cancel, credits and Legacy Privacy Mode
+1	vibe-acp: accounts, optional labels, pinning, delegation and cooldown
 # provider account quota persistence
 1	Kiro rows require a stable identity without exposing credential fields
 1	a cancelled write leaves no file behind
@@ -54562,6 +55269,10 @@
 1	apply appends beside the user's provider, disable removes only ours
 # re-login of an existing agy label
 1	a cancel that breaks the sign-in before it is noticed is still reported as a cancel
+1	a cancelled default writer holds the label until its CLI exits
+1	a default CLI failure after changing live storage cannot revive the prior cooldown
+1	a default CLI still writing after its wrapper dies keeps the login fenced
+1	a failed marker rename after credential replacement cannot keep old account state
 1	a kept CLI process does not serve the next turn with the login it started with
 1	a label admits one sign-in at a time and other labels stay free
 1	a label whose credential the CLI removed is still an account and can sign in again or be deleted
@@ -54573,13 +55284,19 @@
 1	a running sign-in is not cleared, and a short config lock does not lose a finished one
 1	a sign-in that is not finished changes nothing
 1	a sign-in whose process is gone does not hold the label
+1	a starting ticket protects a live wrapper and recovers after death or an unknown holder timeout
+1	a verified live wrapper or registered default writer still protects the label past one hour
+1	a wrapper killed before registration releases the ticket without launching the default CLI
 1	an account deleted and added again during a sign-in keeps its new login
+1	an unverifiable registered default writer expires after one hour without reviving the pending login
 1	cancelling aborts the open sign-in and discards what it produced
+1	default sign-in suspends the old authority before the CLI can change live storage
 1	deleting the account while its sign-in is open does not bring it back
 1	ocx account agy login signs in through the official CLI in a terminal
 1	only the default login and existing labels are accepted
 1	the credential of a killed sign-in is removed by whoever looks next
 1	the default login has no private directory and only gets a new identity
+1	the default writer cannot touch storage when registration fails
 1	the pool drops the cooldown and the signed-out mark of the old login
 # reachability
 1	a file loaded by path is reachable only while its loader is
@@ -55153,6 +55870,23 @@
 1	never throws into the request, whatever it is handed
 1	with the switch off or absent nothing is recorded and no field appears
 1	with the switch on the dispatch plan is compared at finalize
+# recorded identities
+11	%s is no identity
+1	a verbatim Windows path is compared by its ordinary spelling
+1	digits and escapes inside strings are left alone
+1	the upper 64 bits of a file id decide as well
+2	volume %s matches itself and none of its neighbours
+# recorded mutations
+1	a JSON document is changed in one place at a time
+1	a mutation that the comparator misses is a problem
+1	a rule for one more place fails, also when the recording does not have the place
+1	a value that no change is aimed at is a problem, also when its whole record is deleted
+1	each rule is noticed when it is widened, and the comparator really loses a difference
+1	every change is reported at its place, and every compared value is changed
+1	the four controls of the native parity job are among them
+1	the mutation engines are part of the harness hash
+4	the whole check fails when %s also covers %s
+1	two recordings that differ or share their ports prove nothing
 # records of finished updates
 3	%i finished ones: the newest few stay and nothing is refused
 1	a file that only Windows writes is of an unknown kind elsewhere, and its record stays and refuses as before
@@ -55215,6 +55949,7 @@
 1	Cline is not rolled back without its lock when the directory is back after the locks were taken
 1	Cline's own two-file marker is settled as well
 1	a Cline marker of an earlier CLINE_DIR is reported until that directory is configured again
+1	a Cline marker of an earlier CLINE_DIR is settled in that directory, and stops an uninstall while it is away
 1	a Cline path that cannot be used stops only a change to Cline
 1	a bounded recovery that ran out of time leaves the rest for later and says so
 1	a bounded recovery waits once for all busy clients, and still settles the free ones
@@ -55242,6 +55977,11 @@
 1	an Aside profile is settled in its own store
 # recovery refuses a wrong-family echoed routing header
 6	refuses %s
+# recreating a removed combo
+1	an update of a stored combo still leaves these fields to the server
+1	does not force an effort that the draft has cleared
+1	keeps the description and the cooldown and effort settings of the draft
+1	matches the draft when the server trims the description
 # recycling exit flag (#563)
 1	markRecyclingForExit flips the recycle sentinel for syncCleanup
 # redactHeaders
@@ -55373,6 +56113,9 @@
 1	a pinned member that is not Claude is not blamed on another Claude member
 1	a quota-only combo names the model when its tool loop continues with a forced choice
 1	an encrypted agent task is not recovered for a request that is refused anyway
+# refused before any request
+27	%j
+1	the ocx process exits with the command's code
 # refused forms
 23	%s -> %s
 # refused route forms
@@ -55728,6 +56471,13 @@
 # release feed
 9	`refuses ${name}`
 1	selects the exact Windows x64 MSI asset
+# release index
+1	a tag whose release is still a draft is skipped for the next preview
+1	an answer that is not the whole list of this repository is a failed check, not an empty list
+1	an unreadable preview channel still offers a newer stable release and otherwise reports the failure
+1	lists only well-formed previews, newest first
+1	previews at or below the installed or the stable version are not requested
+1	text inside release notes is not an entry
 # release metadata parsers
 1	accepts full SHA-1 and SHA-256 object ids
 1	fails closed on malformed git-log records
@@ -55781,6 +56531,45 @@
 1	lookup failure propagates even when stdout says true
 1	publication failure remains a failed step
 1	upload failure prevents lookup and publication
+# release promotion check: arguments
+10	%j is wrong usage
+# release promotion check: evidence on GitHub
+1	a failed request refuses it
+1	refuses drafts, other channels, incomplete uploads and changed bytes
+1	refuses when no preview has this commit, or an annotated tag hides it
+1	takes the evidence of the published preview of exactly this commit
+1	the release helper reads the hold file from GitHub's dev
+# release promotion check: preview
+1	a hold on this very preview refuses it and writes nothing
+1	an invalid hold file, or a hold for the stable release, only warns
+1	only a stable release and the evidence itself need the source commit
+1	writes the same evidence every time, and a stable release accepts it
+# release promotion check: stable
+1	--hold-from-dev fetches dev after the evidence was read, so a hold merged meanwhile counts
+1	--hold-ref reads the hold file of that ref and ignores the checkout
+1	a commit that the preview did not test is refused, even with equal lockfiles
+1	a folder at the path of the hold file is no hold file
+7	a hold by %s refuses the candidate and says why
+1	a hold file that is not UTF-8 refuses it
+21	a hold file with %s refuses it
+1	a hold on something else does not refuse it
+1	a lockfile on one side only refuses it
+1	a missing or unreadable hold file refuses it
+1	an unheld candidate with the commit and lockfiles of its preview passes
+1	every problem is reported in one run, one line each
+1	every valid JSON notation is read, and a repeated key is found behind any of them
+1	lockfiles come from the commit, not from a stamped work tree
+1	lockfiles of a new package or package manager are covered, and a commit without a required one is refused
+1	missing, damaged or foreign evidence refuses it
+1	one changed digest of any lockfile refuses the same commit
+# release promotion check: wiring
+1	a preview packs its evidence after the bundle was verified and before its digests are bound
+1	nothing comes between the check on the current dev and npm publish, and a refusal stops it
+1	nothing that runs on a user's machine reads the hold file or the check
+1	the committed hold file is valid and holds nothing
+1	the committed hold file is valid, whatever it holds
+1	the draft becomes public only after the check passed again on the current dev
+1	the preflight runs it before packaging, for dry runs and resumes too
 # release publication hold
 1	does not run the outcome script after dispatch validation fails
 1	refuses real publication unless the repository variable is exactly true
@@ -55808,6 +56597,9 @@
 1	increments same-day previews and never reuses a version
 1	refuses a higher published preview and clock regression
 1	starts the next preview above a published stable
+# release wiring
+1	the bundler and the Windows re-signing record the version they sign
+1	verify-release always checks the feed, before anything binds or publishes the bundle
 # release workflow Windows signing gates
 1	every SignPath step is pinned, gated on the decision, and can never fail the release
 1	signing is decided once per Windows leg from the token and repository variables
@@ -56548,6 +57340,12 @@
 1	a compaction turn keeps working when the session forced a tool
 1	a compaction turn on a combo keeps working too
 1	a forced hosted web search is not a client tool
+# requests and output
+1	a removal of a name the proxy does not list sends no removal
+1	codex-app-server use always asks for a manual selection
+1	grok-legacy-oauth passes its account and window choices
+1	sign-in commands quote the directory for the person's shell
+1	text from the proxy cannot control the terminal, and JSON keeps it unchanged
 # requests that write the config only sometimes
 1	PUT /api/v2 leaves Codex alone when it would also save a mode
 1	a capability probe that saves its result sends nothing
@@ -57103,6 +57901,7 @@
 1	eviction keeps the spill files of a snapshot that turned newer after it was loaded
 1	the save check finds a newer minimum reader however the file spells it
 # responses-state incremental delta journal and bounded compaction (#10282)
+2	"a record is not appended to " + name
 1	a stale delta journal whose base digest does not match responses-state.json is ignored
 1	active mutations over a large snapshot append small deltas without rewriting responses-state.json
 1	bounded compaction folds journal into responses-state.json on byte ceiling, record ceiling, and shutdown flush
@@ -57202,6 +58001,7 @@
 1	a detached proxy the manager does not own is a failure
 1	a fresh serving record that is the manager's job (or its child) is supervised
 1	a record still naming the pre-restart process never counts as the restarted proxy
+1	an unfinished state restore keeps the service manager from being asked
 1	no manager, or a refused restart, fails without polling
 1	the update lease is released before the manager restart, and kept when there is no manager
 # restore
@@ -57211,6 +58011,14 @@
 1	refuses to replace post-operation edits without confirmation
 1	restoring an apply that created the file removes it again
 1	undoes an apply back to the exact prior bytes
+# restore boundary lifecycle contention
+5	%s is unproven at once, without a retry
+1	a real lock released within the budget yields the ownership its holder committed
+1	contention past the budget stays unproven and never reads the connection
+1	contention that clears lets an ordinary stop restore
+1	neither a slow attempt nor a late wake-up is followed by another attempt
+5	no retry starts at or after a stop deadline %i ms away
+1	the recorded stop deadline caps the wait on Windows and is ignored elsewhere
 # restore expected-client boundary
 8	`Aside operation cannot escape the expected client at ${endpoint}: %s`
 1	`conflicting body identity cannot replace the path owner at ${endpoint}`
@@ -58615,6 +59423,9 @@
 1	the flag overrides activity only: Windows and ocx-child stay unsupported
 1	the override is logged with the link id and the activity it passed, nothing else
 1	without the flag a busy link is still withheld (unchanged)
+# running a refused restore again
+3	%s is reported
+2	a usage.jsonl created at %s is refused without a loss, and the second run restores every row
 # running the handoff
 1	a --plan outside the opencodex home is refused without being deleted
 1	a caller that outlives the window is refused rather than guessed about
@@ -58782,6 +59593,7 @@
 1	a signed-out account passes the turn on, unseen and without counting as a send
 1	a spent send budget ends with the account's own refusal
 1	an exhausted account keeps its 429 when only signed-out accounts are left, and serves again after the wait
+3	credential refresh preserves %s bookkeeping
 1	each move spends the send budget and is reported as a rate-limit recovery
 1	every account is tried once and the client gets one 429
 1	pinned and a single account never move
@@ -58951,6 +59763,8 @@
 1	a run that never reached the registry reports nothing as confirmed and does not fail
 1	each unconfirmed fact gets its own row and warning
 # scripts/ci/release-preflight.sh, executed
+1	a damaged hold file or a missing preview does not stop a preview
+1	a stable release needs a valid hold file that does not name it, and a preview of its commit
 1	does not require a dev pre-move and uses source rather than workflow SHA for tags
 1	passes a release every check can already approve
 1	refuses a resume with nothing on npm to resume from
@@ -60052,6 +60866,10 @@
 1	an expired memo stays observable while its refresh runs, then gives way to the result
 1	an unknown settings version retries at the normal resolver interval
 1	settings reuse a known version for five minutes without extending catalog authority
+# settings that cannot be judged are not mistaken for a missing client
+1	an Aside that is not here needs nothing, and one that cannot be read does
+1	an unsafe Aside profile is reported with the server's explanation
+1	an unsafe client is reported even when its app was not detected
 # settings unlock route
 1	a known reset that changes during the read is refused
 1	a known reset unlocks without a read and the settings view reports it
@@ -60383,6 +61201,8 @@
 1	an explicit openai sidecar backend keeps its model on an openai bridge
 1	an unset global sidecar backend resolves to openai and matches only an openai bridge
 1	reasoning, timeout, and describeImages still come from the sidecar block, the plan, and the context
+# signatures from before versions were signed
+1	pass only when a published source is resumed
 # signed artifact swap (scripts/ci/apply-signed-windows-artifact.ps1)
 1	-FailOnError turns the same failure into a failed step
 1	a verified installer is swapped in with an updater signature over the signed bytes
@@ -60586,6 +61406,36 @@
 # spend reservation ledger, send identity
 1	a duplicate send id is refused instead of authorising a free dispatch
 1	an undispatched reservation is released and only a dispatched one becomes unresolved
+# spill files behind a linked config directory
+2	"a continuation survives being asked for while its directory is renamed and the link leads " + name
+2	"a save goes on in " + name + ", and so do later spills"
+3	"a save stays pending while the link leads to " + name
+2	"a spill file has one path from its first byte to its deletion when the config directory " + name
+1	a copy that got two interrupted saves is still known, although the journal of the first store grew between them
+1	a journal beside a linked snapshot counts as data of the other store
+1	a renamed directory is not created again before the link follows it
+1	a renamed directory is not created again while the link leads to another store
+1	a save does not go where its spill files are missing
+1	a save does not name a spill file that went missing, although its entry was replaced meanwhile
+1	a save goes to an empty directory that lacks only a spill file no entry names any more
+1	a save is complete after a journal was cut short while the link led elsewhere
+1	a spill file counts as saved from the moment its snapshot is in place
+1	a store that went its own way keeps files with the same names
+1	an interrupted save to a directory without a snapshot does not count as one to the first store
+1	nothing is deleted while the link of the snapshot alone leads to another store beside the same files
+1	one warning says that a save waits, whatever it waits for
+1	the first store goes on when the link stays there after an interrupted move
+1	the size limit applies to the second store once a repeated save has moved there
+1	the size limit holds as well while the link of the snapshot leads nowhere
+1	the size limit spares the files of the first store when the link moved back and forth during a save
+1	the size limit still holds while a save waits, and spares the files of the last save
+1	what spills while the link leads elsewhere is there after the link came back
+# spill files behind a linked config directory > a spill file that a failed save did not publish
+2	"is " + (written ? "kept" : "evicted") + " when writing a journal failed " + name
+1	can still be evicted after the link moved before the first record of a journal
+1	can still be evicted after the rename of the snapshot failed
+1	can still be evicted when it was written after the snapshot was put together
+1	can still be evicted while Windows waits to repeat the rename
 # spill jobs after a newer snapshot was refused
 2	"continuations stay replayable when their jobs would " + name + " afterwards"
 1	a continuation too large for memory goes alone when its job ends
@@ -62458,6 +63308,11 @@
 1	qwen3.8-flash keeps the chat upstream on a chat inbound replay
 1	qwen3.8-flash reaches the Responses upstream, never /chat/completions
 1	qwen3.8-max (unpinned) keeps the chat upstream on a responses inbound
+# the Windows FILE_ID_INFO query
+1	asks the trusted PowerShell once for both directories and accepts the recorded ones
+1	passes paths through unchanged whatever characters they hold
+4	refuses %s and leaves the state alone
+9	refuses after %s and leaves the state alone
 # the Windows chain walk
 1	WinSW XML present but exe missing is unknown (fail closed)
 1	WinSW and Task Scheduler both present is a conflict
@@ -62920,6 +63775,7 @@
 1	isolated entries run once alone without changing shard membership or order
 1	more than three failed batches are not repeated
 3	single-worker control keeps %s failures red
+1	the macOS and Windows shards have their approved limits and unchanged batches
 1	unsharded single-worker control selects every file and dedicated family exactly once
 1	windows scope runs exactly the listed files, dedicated families included
 1	without GNU timeout a batch that ignores TERM is killed and reports 137, as GNU does
@@ -63011,6 +63867,13 @@
 # the live account selector
 2	agrees on %s
 1	agrees with the bridge on 5000 generated requests
+# the live faults
+1	a canceled request is followed to the upstream, with and without the fault
+1	a connection that outlives the relays or a failed relay is a problem of any run
+1	a failed stop is left to the comparator only when it is about the processes and the home is gone
+1	a fault that did not happen, was not reported or came with something else is not detected
+1	cover every defect class, with one of each part of a recording on every pull request
+1	the command line names its faults
 # the live quota parser
 1	classifies %s
 1	every known difference names a vector
@@ -63132,7 +63995,9 @@
 # the pending file of a change
 1	a change that cannot be written down first does not touch the client file
 1	a recovery that is interrupted itself starts again from the same file
+1	a rollback leaves what somebody saved after the change
 1	a rollback that failed in the process is settled by the next change
+1	a save in the last moment before the file is replaced is kept, and the next change goes on from it
 1	a write that failed after it landed is reported, and the next change settles it
 1	a write that failed before it changed anything leaves nothing to recover
 1	after a cleanup of the backups nothing is claimed, and the change leaves no file behind
@@ -63219,6 +64084,9 @@
 1	a claim with no hardenPath runs the real ACL sequence under a forced win32
 1	an owner with no hardenPath runs the real ACL sequence under a forced win32
 1	the production owner default consumes one timeout memo and then acquires
+# the provider name
+8	%j is one OpenCodex never writes
+5	%j is recognized as OpenCodex writes it
 # the provider send boundary
 1	a destination rebuilt by a dispatch override is decided before its dispatch receipt
 1	a route that is not exempted still dispatches once through the proxy
@@ -63273,6 +64141,13 @@
 1	a dist-tag that names the release is confirmed
 1	an unreadable dist-tag list stays unconfirmed
 1	pending registry reads leave both npm outcomes unconfirmed and still continue
+# the relay
+1	close() also ends a repeated request that never gets a complete answer
+1	close() does not wait for a delayed cancellation, an idle connection or an open answer
+1	keeps only the connection of a POST open when it ignores a cancellation, and close() ends it
+1	names the reason when it cannot edit an answer, and ends both sides
+1	passes an answer through unchanged and ends the far side with the near one
+1	recognizes each POST of a connection, also when the reads split its method
 # the relayed rejection lands on the shared cause
 1	a ciphertext refusal after output reached the caller is not repaired either
 1	is a ciphertext refusal, repaired rather than repeated
@@ -63309,6 +64184,11 @@
 1	the burst refusal counts only entries younger than the floor: 1024 settled three hours ago no longer refuse
 1	the guarantee: a repeat within 2 hours of the answer gets it; pruning waits for 2 hours plus the lock wait and a minute
 1	under a burst, an entry settled 2 hours minus a second ago stays, and one just past the floor can go
+# the reply editor
+1	gives the same answer wherever the reads split, also with several answers on a connection
+1	holds a body back until its end only when the fault asks for it
+1	refuses a stream that it cannot edit
+1	sends a frame as soon as it is complete, so a gate behind it can open
 # the report of the pinned Bun
 1	a file that ends the process leaves no usable report
 1	names each file that fails, whatever the kind of failure
@@ -63432,6 +64312,12 @@
 1	repeated, unknown and malformed rows fail
 1	the twelve scenarios are the ones the harness knows
 1	twelve passes are accepted for both comparisons
+# the script
+1	counts the cases that a suite ran in a child process
+1	fails before it runs anything when a required suite is gone, and takes no arguments
+6	fails for %s
+1	fails for a suite without a case and for one that throws while it loads
+1	passes when every case of every suite ran, also those of a suite added later
 # the script with a stand-in harness
 1	a full pass is reported for every check and scenario
 1	a process the harness leaves behind cannot write to the log
@@ -63445,6 +64331,8 @@
 1	a replay failure is a miss with its own reason; a refused unexpanded continuation becomes missing
 1	nothing is written without log fields, and a forged turn header claims nothing
 # the selection script on a pull request's merge commit
+1	a change of ocx-child also starts the namespace suites, one of which builds it
+1	a change of the TypeScript engine starts the namespace suites alone
 1	a change of the harness starts the engine comparison
 1	a change outside native/ starts nothing
 1	a changed crate is selected with the tools it needs
@@ -63471,6 +64359,12 @@
 # the shared Bun crash classifier, executed
 12	%s
 3	a real parallel worker that %s
+# the shared client contract
+1	addresses an Aside profile in the path and a Hermes profile in the query
+1	knows which blocked clients can still be disconnected
+1	names every client the server has, once
+1	never drops a selector or a required profile
+1	reads an older server's detailed state the way the current server projects it
 # the shared config generation fence
 1	a reconcile at the same generation is not newer
 1	a writer at the same generation may commit, and a live key survives an older writer
@@ -63493,6 +64387,9 @@
 # the sign-in command
 2	appears in the not-signed-in error on %s
 1	quotes the profile directory for the shell it is meant for
+# the size of both files together
+1	files that are too large, or would become it, are refused and nothing stays pending
+1	the largest files a change accepts can be recovered
 # the smoke matrices
 1	consume their matrices from validated changes outputs
 1	keep the keyring legs shaped as name/runner pairs
@@ -63503,6 +64400,8 @@
 1	absence of the journal is evidence, not a hole
 1	every authority field moves the id
 1	intent follows the persisted switch
+# the stable channel refuses a prerelease
+2	`one served on the stable feed ends the check on ${channel}`
 # the startup gate
 1	a catalog-sync warning leaves the gate ready; only ok=false fails it
 1	a hub with an unauthenticated loopback listener syncs only enabled local clients (#3306)
@@ -63607,6 +64506,11 @@
 1	a history with no legacy name is returned by reference
 1	a mixed replay repairs only the damaged item and preserves the rest by reference
 1	the caller's tool catalog is never rewritten
+# the unified six-state status contract
+1	a P3-5b pending journal is reported as recovering by the reader
+1	a pending journal takes precedence over a missing client directory
+1	projects every detailed condition into the same six values
+1	the projection is client-independent for every registered integration
 # the update contract in the npm tarball
 1	a contract for another version, commit or schema is not released
 1	a contract that disagrees with the packed table is not released
@@ -63696,6 +64600,7 @@
 1	pull requests run Linux only
 1	starts on every pull request, never on a push, and reads only the repository
 1	the Rust version is pinned for the installation and for each Cargo run
+1	the namespace suites run on a hosted machine only, here and in lane=all, and nothing passes over a failure
 1	the package job compiles what it unpacks
 1	the parity job builds the host from its own checkout and lets nothing pass over a failure
 # the wrapper admits the coded identity and nothing else
@@ -64234,6 +65139,10 @@
 1	standalone aggregate translator bytes admit exactly 32 MiB and fail one byte over
 1	translator observed snapshot maps activeCalls to active and omits internal overflows
 1	translator overflow terminates with response.failed, no truncated done item, and one upstream cancel
+# transport
+1	a missing file carries its HTTP status
+1	a preview feed is never read through a redirect to another place
+1	the index is one exact first request and never a redirect target
 # transport finalize race (hidden parallel sibling)
 1	a complete compressed sibling in the live transport survives a tool grace deadline
 1	an admission backlog places snapshots after complete frames and before a partial suffix
@@ -64589,6 +65498,7 @@
 1	a block the crash left without ownership is removed too
 1	a client directory that disappears while its change is being settled stops the uninstall too
 1	a client directory that is away stops the uninstall, because the block comes back with it
+1	a pending change of a client this version does not know stops the uninstall and is reported at a start
 1	an interrupted change that cannot be settled keeps the recovery state
 # uninstall after a full fill
 1	builds, manifest, markers, a stale lock and leftover temps all go, and uninstall ends removed
@@ -65769,6 +66679,15 @@
 1	ends a hung start together with its children
 1	reports a late answer instead of a failure
 1	sees an exit that happened while the updater was blocked
+# waiting for the grok-legacy-oauth sign-in
+3	%j is a failure
+2	a finished sign-in does not name the active account %j
+1	a proxy that stops answering cannot hold the command past the same limit
+1	a sign-in for an account that was removed meanwhile is not a success
+1	a sign-in that stays pending ends after 31 minutes and is cancelled
+3	a start request without an answer ends and says the outcome is unknown %#
+4	a timeout does not claim a cancellation when the sign-in %s
+1	status answers that stall on the wire do not end the wait
 # wantsFreshConnection
 1	matches exact hostname and subdomain suffixes case-insensitively, trimming leading dots
 1	returns false for unparseable URLs without throwing
@@ -66027,6 +66946,8 @@
 1	a real WHAM weekly value always wins over the carry
 1	an invalid reset clears only the explicitly measured window's deadline
 1	measured updates retain omitted reset times and replace valid ones
+# what an engine leaves behind
+1	only decides between two runs of one engine, and needs both
 # what counts as a correct result
 7	%s
 1	a list that is no longer protected is not accepted
@@ -66036,6 +66957,22 @@
 1	a Rust file from outside the crate, once the files it reads are named as well
 1	an executable file with its folder, and not alone
 1	not a file that the scripts write
+# what is left of a profile Aside no longer lists is not hidden by a listed one
+1	Hermes itself is its default profile and is reported once
+2	a record that cannot be read beside a profile that is only not installed: %s
+2	an interrupted change beside one of a listed profile: %s
+1	an interrupted change of a listed profile alone is reported once
+2	and beside %s both are reported
+1	without such a record a profile that is not installed still needs nothing
+# what the person is shown and can take back
+2	a failing %s keeps the ownership and the file
+1	a preview goes stale when only the ownership changed
+1	the preview names the ownership alone, and an undo claims nothing
+# what the proxy refuses
+8	%j does not accept an answer of another shape
+7	%s
+1	a lost answer is reported as unconfirmed
+1	no proxy and a connected client are refused without a request
 # what turns a feature off
 1	%s can be turned off by the file and by the variable
 1	a damaged config.json changes nothing
@@ -66298,12 +67235,18 @@
 1	per-turn effort: a disabled decision model keeps the pinned target and effort, and a new session is refused
 1	the same code from an upstream is a real failure and ends the pin
 # with real proxies
+1	a home that only a project .env names is checked as well
 1	a new version that crashes on startup is replaced by the previous one, which serves again
 1	a new version that serves keeps the backup until it proved healthy, then removes it
+1	a rollback whose state cannot be restored keeps the new package and starts nothing
 1	a staged version that cannot run its service check never replaces the live one
+2	an update changes nothing and leaves the proxy running if a state restore was cut off %s
+1	four updates of a stopped proxy leave only the snapshot of the last one
+1	the launcher starts nothing while a state restore is unfinished
 # with real proxies > commands other than start
 1	a third version installed by hand cancels the swap and is left alone
 1	missing dependencies bring the previous version back only while the swap is open
+1	missing dependencies do not bring the previous version back while a state restore is unfinished
 1	status never deletes the backup
 # with the rules of Windows
 1	a disk that takes nothing does not hold it up forever: %s

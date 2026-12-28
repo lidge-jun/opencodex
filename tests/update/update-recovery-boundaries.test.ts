@@ -18,6 +18,7 @@ import { transactionalNpmUpdate, transactionalNpmUpdateAsync, launcherUsableAfte
 import { STATE_STORE_FORMATS } from "../../src/state/formats";
 import { writeStateManifest } from "../../src/state/manifest";
 import { createLegacyUpdateSession } from "../../src/update/orchestrated-session.mjs";
+import { createStateSnapshot } from "../../src/update/state-snapshot.mjs";
 
 const node = readFileSync(repoPath("bin/ocx.mjs"), "utf8");
 const bun = readFileSync(repoPath("src/update/index.ts"), "utf8");
@@ -106,7 +107,7 @@ for (const platform of ["win32", "linux"] as const) {
           transactionalNpmUpdateAsync, transactionalNpmUpdateSync: transactionalNpmUpdate,
           runNpmInstall: async (invocation: { args: string[] }) => { await Promise.resolve(); return stage(invocation.args); },
           runPosixInstallerSync: ({ args }: { args: string[] }) => ({ ...stage(args), groupExited: true, groupKilled: false }),
-          launcherUsableAfterNpmUpdate, npmUpdateFailureGuidance, repairCodexShimIfNeeded() {}, launcherStartHint: () => "fixture start",
+          launcherUsableAfterNpmUpdate, npmUpdateFailureGuidance, createStateSnapshot, repairCodexShimIfNeeded() {}, launcherStartHint: () => "fixture start",
         }).catch((error: unknown) => { if (typeof error !== "number") throw error; });
         expect(installed).toBe(true);
         expect(exits).toEqual([success ? packageOnly ? UPDATE_PACKAGE_ONLY_EXIT_CODE : 0 : 1]);

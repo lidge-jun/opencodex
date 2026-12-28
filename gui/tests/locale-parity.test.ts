@@ -2,11 +2,12 @@ import { expect, test } from "bun:test";
 import ts from "typescript";
 import { gatewayClientsCopy } from "../src/i18n/gateway-clients-copy";
 import { LOCALES } from "../src/i18n/shared";
+import { readLocaleModules } from "./helpers/locale-modules";
 
 const LOCALE_CODES = LOCALES.map(locale => locale.code);
 
 async function readDict(locale: string): Promise<Map<string, string>> {
-  const src = await Bun.file(new URL(`../src/i18n/${locale}.ts`, import.meta.url)).text();
+  const src = await readLocaleModules(locale);
   const out = new Map<string, string>();
   // Parse property assignments: a JSON/config example inside translated prose can itself
   // contain quoted keys, and must never become a phantom dictionary entry.
@@ -18,7 +19,8 @@ async function readDict(locale: string): Promise<Map<string, string>> {
   };
   visit(file);
   // Resolve the copy the catalog actually spreads and assert that it selects its own locale.
-  const spread = src.match(/\.\.\.gatewayClientsCopy\("([^"]+)"\)/);
+  const entry = await Bun.file(new URL(`../src/i18n/${locale}.ts`, import.meta.url)).text();
+  const spread = entry.match(/\.\.\.gatewayClientsCopy\("([^"]+)"\)/);
   expect(spread?.[1]).toBe(locale);
   const copy = gatewayClientsCopy(spread![1] as Parameters<typeof gatewayClientsCopy>[0]);
   for (const [key, value] of Object.entries(copy)) {
@@ -198,6 +200,8 @@ const ZH_TW_KEEP_ENGLISH: ReadonlySet<string> = new Set([
   // GitHub Copilot is a product name, identical in every locale.
   "integrations.tab.githubCopilot",
   "api.clientConfig.clientGithubCopilot",
+  // Gemini CLI is a product name, identical in every locale.
+  "integrations.tab.geminiCli",
   // Antigravity is a product name, identical in every locale.
   "gatewayClients.tab",
   "api.clientConfig.clientT3code",

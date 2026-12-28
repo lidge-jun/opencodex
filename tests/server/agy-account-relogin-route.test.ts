@@ -11,7 +11,7 @@ import { selectProfile } from "../../src/adapters/agy-acp/profiles";
 import { activeRelogin, reloginProfile } from "../../src/adapters/agy-acp/relogin";
 import { clearAgyUsageCacheForTests, type AgyUsageDeps } from "../../src/adapters/agy-acp/usage";
 import type { UnifiedAccountQuota } from "../../src/providers/quota-unified/types";
-import { handleAgyAccounts } from "../../src/server/management/agy-account-routes";
+import { handleAgyAccounts, loginTerminalArgv } from "../../src/server/management/agy-account-routes";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 type Row = { name: string; quota: UnifiedAccountQuota; checking?: boolean; cooldownUntil?: number; relogin?: string };
@@ -145,6 +145,30 @@ describe.skipIf(process.platform === "win32")("one-click re-login", () => {
     expect(row(await call(), "work").relogin).toBe("running");
     await expect(reloginProfile("work", async () => { throw new Error("closed"); }, { config: home, root: profiles, reserved: opened[1]!.ticket })).rejects.toThrow("closed");
     expect(row(await call(), "work").relogin).toBe("failed");
+  });
+
+  test("a failed default sign-in invalidates the login without reporting success", async () => {
+    await relogin("default");
+    await expect(reloginProfile("default", async () => { throw new Error("closed"); },
+      { config: home, root: profiles, reserved: opened[0]!.ticket })).rejects.toThrow("closed");
+    expect(row(await call(), "default").relogin).toBe("failed");
+    expect(row(await call(), "default").relogin).toBe("failed");
+    await relogin("default");
+    await finish();
+    expect(row(await call(), "default").relogin).toBeUndefined();
+  });
+
+  test("Terminal explicitly inherits the proxy default storage choice even when unset", () => {
+    const previous = process.env.OPENCODEX_AGY_DEFAULT_FILE_STORAGE;
+    try {
+      delete process.env.OPENCODEX_AGY_DEFAULT_FILE_STORAGE;
+      expect(loginTerminalArgv("agy", "default", "ticket")).toContain("OPENCODEX_AGY_DEFAULT_FILE_STORAGE=0");
+      process.env.OPENCODEX_AGY_DEFAULT_FILE_STORAGE = "1";
+      expect(loginTerminalArgv("agy", "default", "ticket")).toContain("OPENCODEX_AGY_DEFAULT_FILE_STORAGE=1");
+    } finally {
+      if (previous === undefined) delete process.env.OPENCODEX_AGY_DEFAULT_FILE_STORAGE;
+      else process.env.OPENCODEX_AGY_DEFAULT_FILE_STORAGE = previous;
+    }
   });
 
   test("the default login can sign in again too", async () => {

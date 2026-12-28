@@ -41,7 +41,8 @@ export async function cleanupOwnedIntegrationsBeforeUninstall(
   deps: UninstallIntegrationCleanupDeps = defaults,
 ): Promise<UninstallIntegrationCleanupResult> {
   const store = deps.createStore();
-  // A change that died before it recorded its ownership left a block the records below do not name.
+  // A change that died before it recorded its ownership left a block the records below do not name. That includes one of a
+  // client only a newer version knows: deleting its pending file would delete the only trace of what it wrote.
   const [unsettled] = await recoverInterruptedIntegrations({
     config: deps.loadConfig, store, ...(deps.env ? { env: deps.env } : {}), ...(deps.home ? { home: deps.home } : {}),
   });
@@ -143,8 +144,11 @@ export async function cleanupOwnedIntegrationsBeforeUninstall(
       throw new Error(`integration cleanup refused for ${clientId}: ${result.message}`
         + (result.residual ? "; recovery did not complete; inspect the client file and retained snapshots before retrying" : ""));
     }
-    if (targetStore.readRecordsStrict()[clientId]) {
-      throw new Error(`integration cleanup did not retire ownership for ${clientId}`);
+    const left = targetStore.readRecordsStrict()[clientId];
+    if (left) {
+      throw new Error(`integration cleanup did not retire ownership for ${clientId}: its record is for ${left.configPath}, and whether that file `
+        + "still holds opencodex entries could not be checked. Put its directory back, or set the environment variable that selected it, and try again. "
+        + "If the client is gone for good, an empty directory in its place is enough.");
     }
     if (result.changed) changed++;
   }

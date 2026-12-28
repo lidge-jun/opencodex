@@ -563,21 +563,25 @@ export function summaryLines(value: unknown, prefix = "", depth = 0): string[] {
   return lines;
 }
 
+/** An error can quote a server or a file, so its text is escaped like every other line. Its own line breaks stay. */
+const printableMessage = (error: unknown): string =>
+  (error instanceof Error ? error.message : String(error)).split("\n").map(terminalSafeText).join("\n");
+
 export async function runCliAction(action: () => Promise<void>): Promise<number> {
   try {
     await action();
     return 0;
   } catch (error) {
     if (error instanceof CliUsageError) {
-      console.error(`Error: ${error.message}`);
+      console.error(`Error: ${printableMessage(error)}`);
       if (error.usage) console.error(error.usage);
       return 2;
     }
     if (error instanceof RuntimeApiError) {
-      console.error(`Error: ${error.message}`);
+      console.error(`Error: ${printableMessage(error)}`);
       return error.status === 404 ? 4 : error.status === 409 ? 5 : 1;
     }
-    console.error(`Error: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`Error: ${printableMessage(error)}`);
     return 1;
   }
 }

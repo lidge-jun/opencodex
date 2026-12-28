@@ -61,6 +61,7 @@ let putResponse: (request: RecordedRequest) => Response;
 let codexRoutingResponse: () => Response;
 let codexDesiredEnabled = true;
 let deleteResponse: () => Response;
+let recoverResponse: () => Response;
 let previewResponse: (body: Record<string, unknown>, signal?: AbortSignal | null) => Response | Promise<Response>;
 /**
  * The overview also reads Codex routing, API keys, Claude Code, Claude Desktop
@@ -136,6 +137,7 @@ beforeEach(() => {
   codexRoutingResponse = () => json({ routingInjected: false, status: "native", recommendedCommand: null });
   codexDesiredEnabled = true;
   deleteResponse = () => json({ ok: true, clientId: "hermes", opId: "op-old", snapshotRemoved: true });
+  recoverResponse = () => json({ ok: true, clientId: "hermes", changed: true, message: "settled" });
   previewResponse = body => {
     const clientId = body.clientId ?? "hermes";
     return json(previewPlan((body.operation as "apply" | "overwrite" | "disable") ?? "apply", {
@@ -156,6 +158,7 @@ beforeEach(() => {
     };
     requests.push(request);
     if (url.endsWith("/api/advisor/settings")) return advisorResponse();
+    if (url.endsWith("/api/client-integrations/recover")) return recoverResponse();
     if (url.endsWith("/api/client-integrations/restore/preview")) return json(previewPlan("restore"));
     if (url.endsWith("/api/client-integrations/preview")) {
       const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {};
@@ -245,7 +248,7 @@ afterEach(async () => {
 
 async function mountClient(
   active = true,
-  client: "hermes" | "dsh" | "kilo" | "droid" | "qoder" = "hermes",
+  client: "hermes" | "dsh" | "kilo" | "droid" | "qoder" | "gemini-cli" = "hermes",
 ): Promise<void> {
   const [{ createRoot }, { LanguageProvider }, { default: FileIntegrationPage }] = await Promise.all([
     import("react-dom/client"),
@@ -287,7 +290,7 @@ test("mounted Qoder retains Advisor installation guidance", async () => {
  * replays the first response and the new `stateResponse` has no effect. Rotating
  * the base is what makes a state sweep in a single test possible at all.
  */
-async function remountClient(client: "hermes" | "dsh" | "kilo" | "droid" = "hermes"): Promise<void> {
+async function remountClient(client: "hermes" | "dsh" | "kilo" | "droid" | "gemini-cli" = "hermes"): Promise<void> {
   if (root) {
     const current = root;
     await act(async () => { current.unmount(); });
@@ -633,6 +636,18 @@ test("an owned Kilo candidate conflict still offers Disable", async () => {
   expect(requests.find(request => request.method === "PUT")?.body).toEqual({
     enabled: false, operation: "disable", planFingerprint: previewPlan("disable").fingerprint,
   });
+});
+
+test("a Gemini CLI conflict the server can disconnect keeps its switch, any other one locks it", async () => {
+  const conflict = { clientId: "gemini-cli", state: "conflict", reason: "foreign-edit", lastOpId: "owned-operation" };
+  stateResponse = () => json(status({ ...conflict, canDisconnect: true }));
+  await mountClient(true, "gemini-cli");
+  expect(toggleSwitch().disabled).toBe(false);
+  expect(toggleSwitch().getAttribute("aria-checked")).toBe("true");
+
+  stateResponse = () => json(status(conflict));
+  await remountClient("gemini-cli");
+  expect(toggleSwitch().disabled).toBe(true);
 });
 
 test("Kilo can disable past an unsafe later candidate, but not an unsafe selected file", async () => {
@@ -1014,6 +1029,18 @@ test("a failed first status read on a client page offers Retry, which reads agai
   await act(async () => { await new Promise<void>(resolve => testWindow.setTimeout(resolve, 30)); });
   const after = requests.filter(request => request.method === "GET" && !request.url.includes("/journal")).length;
   expect(after).toBeGreaterThan(before);
+});
+
+test("recovery Retry replays an interrupted disable instead of applying", async () => {
+  stateResponse = () => json(status({ state: "absent", unifiedState: "recovering", pendingOperation: { kind: "disable" } }));
+  recoverResponse = () => json({ ok: true, clientId: "hermes", changed: true, message: "settled", resume: { operation: "disable" } });
+  await mountClient();
+  const retry = buttonByText("Retry");
+  expect(retry).toBeDefined();
+  await act(async () => { retry!.click(); });
+  await act(async () => { await new Promise<void>(resolve => testWindow.setTimeout(resolve, 30)); });
+  const preview = requests.find(request => request.method === "POST" && request.url.endsWith("/api/client-integrations/preview"));
+  expect(preview?.body).toMatchObject({ clientId: "hermes", operation: "disable" });
 });
 
 test("the aggregate Aside overview toggle stays unbound", async () => {
@@ -1609,7 +1636,7 @@ test("Codex disable uses Codex consequences and refreshes observed routing", asy
   // was refreshed.
   expect(switchFor("codex")?.getAttribute("aria-checked")).toBe("false");
   expect(container.querySelector(".integration-card[data-client='codex'] .badge")
-    ?.getAttribute("data-integration-state")).toBe("absent");
+    ?.getAttribute("data-integration-state")).toBe("off");
 });
 
 test("a source that cannot be read is unknown, never 'not applied'", async () => {
@@ -1636,7 +1663,7 @@ test("a source that cannot be read is unknown, never 'not applied'", async () =>
   const hermes = container.querySelector(
     ".integration-card[data-client='hermes'] .badge",
   ) as unknown as HTMLElement | null;
-  expect(hermes?.getAttribute("data-integration-state")).toBe("current");
+  expect(hermes?.getAttribute("data-integration-state")).toBe("on");
 });
 
 test("a loopback-only refusal is localized, not the server's English message", async () => {

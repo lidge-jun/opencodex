@@ -9,6 +9,7 @@ export const CAPABILITY_DATA_FILES = [
   "capabilities-settings.ts",
   "capabilities-provider-models.ts",
   "capabilities-accounts.ts",
+  "capabilities-provider-accounts.ts",
   "capabilities-agents-routing.ts",
   "capabilities-route-to.ts",
   "capabilities-integrations.ts",
@@ -17,6 +18,7 @@ export const CAPABILITY_DATA_FILES = [
   "capabilities-lab.ts",
   "capabilities-quota-budget.ts",
   "capabilities-connections.ts",
+  "capabilities-client.ts",
 
 ] as const;
 
@@ -29,6 +31,7 @@ const ROLES: Readonly<Record<string, readonly string[]>> = {
     "import:value:capabilities-settings.ts",
     "import:value:capabilities-provider-models.ts",
     "import:value:capabilities-accounts.ts",
+    "import:value:capabilities-provider-accounts.ts",
     "import:value:capabilities-agents-routing.ts",
     "import:value:capabilities-route-to.ts",
     "import:value:capabilities-integrations.ts",
@@ -37,6 +40,7 @@ const ROLES: Readonly<Record<string, readonly string[]>> = {
     "import:value:capabilities-lab.ts",
     "import:value:capabilities-quota-budget.ts",
     "import:value:capabilities-connections.ts",
+    "import:value:capabilities-client.ts",
 
   ],
   "capabilities-base.ts": ["import:type:capability-types.ts"],
@@ -45,6 +49,7 @@ const ROLES: Readonly<Record<string, readonly string[]>> = {
   "capabilities-settings.ts": ["import:type:capability-types.ts"],
   "capabilities-provider-models.ts": ["import:type:capability-types.ts"],
   "capabilities-accounts.ts": ["import:type:capability-types.ts"],
+  "capabilities-provider-accounts.ts": ["import:type:capability-types.ts"],
   "capabilities-agents-routing.ts": ["import:type:capability-types.ts"],
   "capabilities-route-to.ts": ["import:type:capability-types.ts"],
   "capabilities-integrations.ts": ["import:type:capability-types.ts"],
@@ -53,6 +58,7 @@ const ROLES: Readonly<Record<string, readonly string[]>> = {
   "capabilities-lab.ts": ["import:type:capability-types.ts"],
   "capabilities-quota-budget.ts": ["import:type:capability-types.ts"],
   "capabilities-connections.ts": ["import:type:capability-types.ts"],
+  "capabilities-client.ts": ["import:type:capability-types.ts"],
 
 };
 

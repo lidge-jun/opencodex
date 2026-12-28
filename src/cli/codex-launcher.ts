@@ -27,7 +27,8 @@ import { loadConfig } from "../config";
 import { getCodexRoutingKind, type CodexRoutingKind } from "../codex/inject";
 import { inspectCodexShimBackingForCommand } from "../codex/shim";
 import { validatedCodexExecInvocationAsync, type CodexExecBoundaryAsyncDeps } from "../codex/exec-boundary";
-import { CODEX_GLOBAL_OPTIONS_WITH_VALUE, CODEX_INTERNAL_COMMANDS, CODEX_SHIM_ENSURE_FAILED_DIAGNOSTIC } from "../codex/shim-templates";
+import { CODEX_SHIM_ENSURE_FAILED_DIAGNOSTIC } from "../codex/shim-templates";
+import { codexFastPathReason } from "../lib/forwarded-argv.mjs";
 import { withoutSiblingMarker } from "../codex/sibling-start";
 import { withProcessRuntimeProvenance } from "../lib/bun-runtime";
 import { tokenCollidesWithAdmin } from "../lib/admin-secrets";
@@ -45,31 +46,7 @@ export interface CodexLaunchEnv {
   [key: string]: string | undefined;
 }
 
-type FastPathReason = "help" | "version" | "internal";
-
-/**
- * Mirrors the generated shim wrapper's argv grammar (src/codex/shim-templates.ts):
- * an invocation whose first positional operand is a Codex-internal subcommand, or
- * which only asks for help/version, never needs the proxy. The shell scanners
- * inline these sets — the exported constants here are the single source they are
- * read from — while the option-value rules (`--model x`, `-c k=v`, ...) stay in
- * this scanner in sync with the same templates.
- */
-export function codexFastPathReason(args: readonly string[]): FastPathReason | null {
-  let skipNext = false;
-  for (const arg of args) {
-    if (skipNext) { skipNext = false; continue; }
-    if (arg === "--") return null; // the shim's `break`: rest is operands, ensure runs
-    const options = CODEX_GLOBAL_OPTIONS_WITH_VALUE;
-    if (options.includes(arg)) { skipNext = true; continue; }
-    if (arg === "--help" || arg === "-h") return "help";
-    if (arg === "--version" || arg === "-V") return "version";
-    if (arg.startsWith("-")) continue;
-    const value = arg;
-    return (CODEX_INTERNAL_COMMANDS.includes(value)) ? "internal" : null;
-  }
-  return null;
-}
+export { codexFastPathReason };
 
 export const CODEX_ROUTING_NATIVE_NOTICE =
   "ℹ️ Codex does not route through OpenCodex (no injected routing in ~/.codex/config.toml). Launching `codex` unchanged. Run `ocx ensure` to start the proxy and sync Codex config.";

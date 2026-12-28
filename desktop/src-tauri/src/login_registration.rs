@@ -586,16 +586,15 @@ mod command {
             // writers may hold the test spawn lock longer than this test's timing budget.
             const CHILD: &str = "OCX_LOGIN_COMMAND_DEADLINE_CHILD";
             if std::env::var_os(CHILD).is_none() {
-                let output = crate::process_spawn::with_spawn(|| {
+                let output = crate::process_spawn::output(
                     Command::new(std::env::current_exe().unwrap())
                         .args([
                             "--exact",
                             "login_registration::command::tests::a_command_past_its_deadline_holds_the_only_slot_until_it_ends",
                             "--nocapture",
                         ])
-                        .env(CHILD, "1")
-                        .output()
-                })
+                        .env(CHILD, "1"),
+                )
                 .unwrap();
                 assert!(
                     output.status.success(),

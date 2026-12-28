@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { DICTS } from "../src/i18n/catalogs";
 
 const LOCALES = ["en", "de", "fr", "ja", "ko", "ru", "zh", "zh-TW"] as const;
 
@@ -43,7 +44,7 @@ test("the Grok surface is reachable through the Integrations route", async () =>
   expect(resolveAppHashChange("grok").replaceTo).toBe("integrations/grok");
 });
 
-test("every locale carries the Grok keys", async () => {
+test("every locale carries the Grok keys", () => {
   const keys = ["nav.grok", "grok.title", "grok.subtitle", "grok.loading", "grok.loadFail",
     "grok.notConfiguredTitle", "grok.notConfiguredHint", "grok.endpoint",
     "grok.colModel", "grok.colAlias", "grok.colContext",
@@ -53,10 +54,9 @@ test("every locale carries the Grok keys", async () => {
     "grok.unsaved", "grok.upToDate", "grok.toggleModel"];
   const missing: string[] = [];
   for (const locale of LOCALES) {
-    const dict = await read(`../src/i18n/${locale}.ts`);
+    const dict: Record<string, string> = DICTS[locale];
     for (const key of keys) {
-      const match = new RegExp(`"${key.replace(".", "\\.")}":\\s*"([^"]+)"`).exec(dict);
-      if (!match) missing.push(`${locale}:${key}`);
+      if (!dict[key]) missing.push(`${locale}:${key}`);
     }
   }
   expect(missing).toEqual([]);

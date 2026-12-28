@@ -60,7 +60,7 @@ export const CLAUDE_CLI_SETTINGS_FILE = "claude-cli-settings.json";
 
 const PROFILE_SLUG_RE = /^[a-z][a-z0-9-]{0,31}$/;
 const MAX_JSON_FILE_BYTES = 4 * 1024 * 1024;
-const MAX_LABEL_CHARS = 64;
+export const MAX_LABEL_CHARS = 64;
 const NAMED_KEYCHAIN_TIMEOUT_MS = 5_000;
 const NAMED_KEYCHAIN_BACKOFF_MS = 60_000;
 const MAX_KEYCHAIN_STDOUT_BYTES = 1024 * 1024;

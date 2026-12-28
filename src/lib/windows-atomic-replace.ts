@@ -39,6 +39,10 @@ export type ReplacePublisher =
 
 /** Called immediately before every rename attempt, including each Windows retry. */
 export interface RenameValidationHooks { validateBeforeRename?: (destination: string) => void }
+export interface AsyncRenameHooks extends RenameValidationHooks {
+  /** Runs right after the rename. Whoever awaits the write goes on later, after other work that is queued. */
+  afterRename?: (destination: string) => void;
+}
 
 /** The Windows error codes this module treats as a momentary hold. */
 export type ReplaceRetryCode = "EBUSY" | "EPERM" | "EACCES";
@@ -157,13 +161,12 @@ export async function renameAtomicFileAsync(
   source: string,
   destination: string,
   publisher: ReplacePublisher = "config",
-  hooks: RenameValidationHooks = {},
+  hooks: AsyncRenameHooks = {},
 ): Promise<void> {
   for (let attempt = 0; ; attempt += 1) {
     hooks.validateBeforeRename?.(destination);
     try {
       renameSync(source, destination);
-      return;
     } catch (error) {
       const code = transientWindowsReplaceCode(process.platform, error);
       if (!code) throw error;
@@ -173,6 +176,9 @@ export async function renameAtomicFileAsync(
       }
       bump(publisher, code, "retried");
       await Bun.sleep(25 * (attempt + 1));
+      continue;
     }
+    hooks.afterRename?.(destination);
+    return;
   }
 }

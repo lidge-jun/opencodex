@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import { resolveAgyBinary } from "../../adapters/agy-acp/binary";
 import { agyPoolStatus, poolProvider } from "../../adapters/agy-acp/pool";
 import {
-  agyAccountAuthority, nextProfileName, profileNames, profileRoot, registeredProfileNames, removeProfile, selectedName, selectProfile, validProfileName,
+  agyAccountAuthority, completedLogin, defaultFileStorage, nextProfileName, profileNames, profileRoot, registeredProfileNames, removeProfile, selectedName, selectProfile, validProfileName,
 } from "../../adapters/agy-acp/profiles";
 import { activeRelogin, cancelRelogin, clearDeadRelogin, canRelogin, RELOGIN_TICKET_ENV, reserveRelogin } from "../../adapters/agy-acp/relogin";
 import { peekAgyAccountQuota, readAgyAccountQuota, type AgyUsageDeps } from "../../adapters/agy-acp/usage";
@@ -22,6 +22,14 @@ import { jsonResponse } from "../auth-cors";
 import { readManagementJsonBodyOr } from "./body";
 import type { ManagementContext } from "./context";
 
+/** Terminal starts with its own environment. Override either inherited storage choice. */
+export function loginTerminalArgv(binary: string, name: string, ticket?: string): string[] {
+  return ["/usr/bin/env", "HOME=" + homedir(), "OPENCODEX_HOME=" + getConfigDir(),
+    "OPENCODEX_AGY_DEFAULT_FILE_STORAGE=" + (defaultFileStorage() ? "1" : "0"),
+    "OPENCODEX_AGY_BIN=" + binary, ...(ticket ? [RELOGIN_TICKET_ENV + "=" + ticket] : []), process.execPath,
+    ...selfLaunchArgv(["account", "agy", ticket ? "login" : "add", name], { sourceEntrypoint: join(import.meta.dir, "../../cli/index.ts") })];
+}
+
 // Open a short-lived, private Terminal document. The official CLI owns all login I/O.
 // With a ticket it signs in again to an existing account, else it adds one.
 async function openLoginTerminal(name: string, ticket?: string): Promise<void> {
@@ -30,9 +38,7 @@ async function openLoginTerminal(name: string, ticket?: string): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), "ocx-agy-"));
   const file = join(dir, "Antigravity.command");
   try {
-    const argv = ["/usr/bin/env", "HOME=" + homedir(), "OPENCODEX_HOME=" + getConfigDir(),
-      "OPENCODEX_AGY_BIN=" + binary, ...(ticket ? [RELOGIN_TICKET_ENV + "=" + ticket] : []), process.execPath,
-      ...selfLaunchArgv(["account", "agy", ticket ? "login" : "add", name], { sourceEntrypoint: join(import.meta.dir, "../../cli/index.ts") })];
+    const argv = loginTerminalArgv(binary, name, ticket);
     const script = ["#!/bin/sh", "/bin/rm -f " + shellQuote(file), "/bin/rmdir " + shellQuote(dir),
       "exec " + argv.map(shellQuote).join(" "), ""].join("\n");
     await writeFile(file, script, { flag: "wx", mode: 0o700 });
@@ -68,7 +74,7 @@ function reloginState(name: string, root: string, now = Date.now()): "running" |
   clearDeadRelogin(name, getConfigDir(), root);
   const known = knownLogins.get(key);
   knownLogins.set(key, login);
-  if (login !== undefined && login !== known) {
+  if (login !== undefined && login !== known && (name !== "default" || completedLogin(name, root))) {
     relogins.delete(key);
     return "done";
   }

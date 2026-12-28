@@ -562,7 +562,8 @@ describe("headless GUI parity CLI", () => {
   test("every GUI management endpoint belongs to a documented CLI resource", () => {
     const guiRoot = repoPath("gui", "src");
     const endpoints = new Set<string>();
-    for (const path of sourceFiles(guiRoot)) {
+    // The dashboard's client requests are built in the contract it shares with ocx client.
+    for (const path of [...sourceFiles(guiRoot), repoPath("src", "integrations", "client-contract.ts")]) {
       const source = readFileSync(path, "utf8");
       for (const match of source.matchAll(/\/api\/[A-Za-z0-9_./-]+/g)) {
         endpoints.add(match[0].replace(/\.+$/, "").replace(/\/$/, ""));
@@ -599,7 +600,7 @@ describe("headless GUI parity CLI", () => {
       ["/api/pricing/refresh", "(none — GUI price-list refresh; CLI verb deferred in the route registry)"],
       ["/api/combos", "ocx combo"],
       ["/api/client-config", "ocx export"],
-      ["/api/client-integrations", "ocx integration client"],
+      ["/api/client-integrations", "ocx client"],
       // Antigravity app and agy CLI: status, connect and disconnect are
       // `ocx connect antigravity|agy [status]` and `ocx disconnect antigravity|agy`.
       ["/api/gateway-clients", "ocx connect/disconnect antigravity|agy"],

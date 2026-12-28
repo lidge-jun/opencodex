@@ -10,7 +10,7 @@ import { parseComboList } from "../src/combo-workspace-data";
 import { chooseOption, selectOptionValues, selectTrigger, selectValue } from "./helpers/custom-select";
 
 const API_BASE = "http://localhost";
-const CACHE_KEY = `ocx.combos.workspace.v3:${API_BASE}`;
+const CACHE_KEY = `ocx.combos.workspace.v4:${API_BASE}`;
 const globals = ["document", "window", "navigator", "localStorage", "sessionStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
 let previousGlobals: Record<(typeof globals)[number], unknown>;
 let testWindow: Window;
@@ -38,7 +38,7 @@ const audioModel: CatalogRow = {
 };
 const target = (row: CatalogRow): Target => ({ provider: row.provider, model: row.id });
 const combo = (targets: Target[], extra: Record<string, unknown> = {}) => ({
-  id: "hidden-test", model: "combo/hidden-test", strategy: "failover", stickyLimit: 1,
+  id: "hidden-test", revision: "fixture-revision", model: "combo/hidden-test", strategy: "failover", stickyLimit: 1,
   imageInput: "auto", targets, ...extra,
 });
 
@@ -317,6 +317,43 @@ test("a combo removed on the server keeps the draft and Recreate creates it only
   expect(bodies[1]).not.toHaveProperty("renameFrom");
   expect(bodies[1]!.ifAbsent).toBe(true);
   expect((bodies[1]!.combo as { targets: Array<{ model: string }> }).targets.map(t => t.model)).toEqual(["hidden"]);
+});
+
+test("Recreate keeps the description and the cooldown and effort settings, and reports no conflict", async () => {
+  const visible = { ...hiddenImage, id: "visible", disabled: false };
+  const retained = { description: "Night shift", cooldownMs: 45_000, waitForCooldownMs: 12_000, defaultEffort: "high", defaultEffortMode: "force" };
+  mockCatalog([hiddenImage, visible], [target(visible)], { revision: "old", ...retained });
+  const fetchCatalog = globalThis.fetch;
+  let rows: unknown[] | undefined;
+  let created: Record<string, unknown> | undefined;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === "PUT") {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      if (!body.ifAbsent) {
+        rows = [];
+        return Response.json({ code: "combo_revision_conflict" }, { status: 409 });
+      }
+      created = { ...(body.combo as object), revision: "recreated" };
+      rows = [{ ...created, id: body.id, model: "combo/" + String(body.id) }];
+      return Response.json({ success: true, id: body.id, model: "combo/" + String(body.id), combo: created });
+    }
+    if (rows && new URL(String(input)).pathname === "/api/combos") return Response.json({ combos: rows });
+    return fetchCatalog(input, init);
+  }) as typeof fetch;
+  await mount();
+  await openDetail();
+  await chooseOption(selectTrigger(container, MODEL), "hidden");
+  const save = async () => {
+    await act(async () => { container.querySelector<HTMLButtonElement>("#cwi-edit-save")!.click(); });
+    await act(async () => { await new Promise<void>(resolve => testWindow.setTimeout(resolve, 0)); });
+  };
+  await save();
+  expect(container.querySelector("#cwi-edit-save")?.textContent).toBe("Recreate");
+  await save();
+  expect(created).toMatchObject(retained);
+  expect(container.textContent).not.toContain("The saved settings changed on this server while you were editing");
+  expect(container.querySelector("#cwi-edit-save")?.textContent).toBe("Save");
+  expect(container.querySelector<HTMLButtonElement>("#cwi-edit-save")!.disabled).toBe(true);
 });
 
 test("Add creates only if the id is free and keeps the dialog when another client took it", async () => {

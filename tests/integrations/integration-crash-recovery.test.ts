@@ -161,6 +161,11 @@ describe("a process killed inside a client change", () => {
       await killAtEveryStep(clientId, "apply");
     }, SPAWN_BUDGET_MS);
   }
+  for (const clientId of ["hermes", "kimi", "openclaw"] as const) {
+    test(`${clientId}: a restart finds a disable complete or absent at every step`, async () => {
+      await killAtEveryStep(clientId, "disable");
+    }, SPAWN_BUDGET_MS);
+  }
 
   test("an undo that removes the file it once created is settled too", async () => {
     for (const step of ["pending-written", "client-file-replaced", "ownership-written", "half-row"] as const) {

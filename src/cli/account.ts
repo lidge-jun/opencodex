@@ -51,6 +51,11 @@ const REPLACEMENT_STYLE_OAUTH = new Set<string>();
 
 const ACCOUNT_USAGE = `Usage:
   ocx account agy [status|list] [--provider <id>] [--refresh] [--json] | add [name] | login <name|default> | use <name|default> | remove <name>
+  ocx account codex-app-server [list] | add <name> [--label <text>] | use <name> | label <name> <text|-> | remove <name> --yes | quota [name]   (each with [--json])
+  ocx account grok-acp [list] | add <name> [--label <text>] | use <name|default> | label <name|default> <text|-> | remove <name> --yes | quota [name|default]   (each with [--json])
+  ocx account grok-legacy-oauth [status] [--flow <flow-id>] | login [--id <account-id>] [--add-account on|off] [--no-wait] | cancel [--flow <flow-id>] | quota [--id <account-id>] [--no-monthly-fallback]   (each with [--json])
+  ocx account claude-cli [list] | add [name] [--label <text>] | use <name|default> | label <name|default> <text|-> | remove <name> --yes | refresh-quota [name|default] | settings [--strategy <name>] [--delegation-mode <mode>] [--auto-quota-probe on|off]   (each with [--json])
+  ocx account vibe-acp [list] | add [--label <text>] | use <name|default> | label <name|default> <text|-> | clear-cooldown <name|default> | remove <name> --yes | settings [--strategy <name>] [--pinned-profile <name|default|->] [--restrict-to-local-interactive on|off]   (each with [--json])
   ocx account list [provider] [--json] [--all] [--quota [--refresh]]
   ocx account history openai <pool-account-id> [--limit <1-200>] [--json]
   ocx account history openai --pool-windows [--json]
@@ -585,6 +590,11 @@ export async function cmdAccount(args: string[], deps: AccountDeps = {}): Promis
     if (sub === "add-key") return await cmdAddKey(rest, deps);
     if (sub === "import") return await cmdImport(rest, deps);
     if (sub === "agy") return await (await import("./account-agy")).cmdAgyAccount(rest, deps);
+    if (sub === "codex-app-server") return await (await import("./account-acp-profiles")).cmdCodexAppServerAccounts(rest, deps);
+    if (sub === "grok-acp") return await (await import("./account-acp-profiles")).cmdGrokAcpAccounts(rest, deps);
+    if (sub === "grok-legacy-oauth") return await (await import("./account-grok-legacy")).cmdGrokLegacyAccounts(rest, deps);
+    if (sub === "claude-cli") return await (await import("./account-claude-cli")).cmdClaudeCliAccounts(rest, deps);
+    if (sub === "vibe-acp") return await (await import("./account-vibe-acp")).cmdVibeAcpAccounts(rest, deps);
     if (sub === "import-orca") {
       const { cmdOrcaImport } = await import("./account-orca-import");
       return await cmdOrcaImport(rest);

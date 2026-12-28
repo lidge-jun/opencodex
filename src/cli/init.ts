@@ -176,7 +176,7 @@ export async function runInit(): Promise<void> {
           console.log("   Sign in on the proxy host by running: vibe");
           if (p.dashboardUrl) console.log(`   Setup: ${p.dashboardUrl}`);
         } else if (isCodexAppServer) {
-          console.log("   Create and sign in to an isolated named CODEX_HOME profile via /api/codex-app-server/accounts (`CODEX_HOME=<profile> codex login`).");
+          console.log("   After setup, add an account with the proxy running: ocx account codex-app-server add <name>");
           if (p.dashboardUrl) console.log(`   Setup: ${p.dashboardUrl}`);
         } else if (p.dashboardUrl) {
           console.log(`   🔑 Get your key: ${p.dashboardUrl}`);

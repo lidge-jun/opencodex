@@ -2,7 +2,7 @@ use crate::{
     exit::{self, ExitReason},
     formatting, popup,
     proxy::ProxyClient,
-    updater, widget, window,
+    updater, updater_channel, widget, window,
 };
 use serde_json::Value;
 use std::sync::{
@@ -28,6 +28,7 @@ pub struct TrayState {
 pub struct TrayMenu {
     check_updates: MenuItem<Wry>,
     install_update: MenuItem<Wry>,
+    preview_updates: CheckMenuItem<Wry>,
     stop: MenuItem<Wry>,
     #[cfg(target_os = "macos")]
     pub(crate) login: CheckMenuItem<Wry>,
@@ -118,6 +119,14 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
     )?;
     let install_update =
         MenuItem::with_id(app, "install-update", "Install update", false, None::<&str>)?;
+    let preview_updates = CheckMenuItem::with_id(
+        app,
+        "preview-updates",
+        "Get preview updates",
+        true,
+        updater_channel::channel(app) == updater_channel::Channel::Preview,
+        None::<&str>,
+    )?;
     // Every platform needs a menu path to the popup, not only Linux.
     //
     // On macOS the icon click cannot be the only way in: `tray-icon` assigns the menu to the
@@ -142,6 +151,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
             &PredefinedMenuItem::separator(app)?,
             &check_updates,
             &install_update,
+            &preview_updates,
             &PredefinedMenuItem::separator(app)?,
             &quit,
         ],
@@ -150,6 +160,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         *state = Some(TrayMenu {
             check_updates: check_updates.clone(),
             install_update: install_update.clone(),
+            preview_updates: preview_updates.clone(),
             stop: stop.clone(),
             #[cfg(target_os = "macos")]
             login: login.clone(),
@@ -235,7 +246,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
                 else {
                     return;
                 };
-                let _ = crate::process_spawn::with_spawn(|| {
+                let _ = crate::process_spawn::with_launcher(|| {
                     app.opener()
                         .open_url(format!("{}#/usage", endpoint.url("/")), None::<String>)
                 });
@@ -268,12 +279,22 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
             }
             "install-update" => {
                 let app = app.clone();
+                // The label is drawn on this thread too, so it still names the version that was clicked.
+                let label = menu_handles(&app).and_then(|menu| menu.install_update.text().ok());
+                let Some(version) = label
+                    .as_deref()
+                    .and_then(offered_version)
+                    .map(str::to_owned)
+                else {
+                    return;
+                };
                 tauri::async_runtime::spawn(async move {
-                    if let Err(error) = updater::install_pending(&app).await {
+                    if let Err(error) = updater::install_pending(&app, &version).await {
                         error.log();
                     }
                 });
             }
+            "preview-updates" => updater_channel::toggle(app, &preview_updates),
             // The only gesture that ends the app. It does not call `exit` itself: the coordinator
             // holds the exit, drains an app-owned runtime and only then lets the process end.
             "quit" => exit::request(app, ExitReason::UserQuit),
@@ -337,22 +358,35 @@ pub fn set_owned(app: &AppHandle, owned: bool) {
     }
 }
 
+/// The version named by the install item's label, see `updater::update_label` and `updater::retry_label`.
+pub(crate) fn offered_version(label: &str) -> Option<&str> {
+    label.split_once(" update v")?.1.split(' ').next()
+}
+
 pub fn show_update_available(app: &AppHandle, label: String) {
     if let Some(menu) = menu_handles(app) {
         let _ = menu.install_update.set_text(label);
         let _ = menu.install_update.set_enabled(true);
         let _ = menu.check_updates.set_enabled(true);
         let _ = menu.check_updates.set_text("Check for Updates…");
+        let _ = menu.preview_updates.set_enabled(true);
     }
     apply_update_indicator(app, true);
 }
 
 pub fn show_up_to_date(app: &AppHandle) {
+    show_no_update(app, &format!("Up to date (v{})", env!("CARGO_PKG_VERSION")));
+}
+
+pub fn show_unchecked(app: &AppHandle) {
+    show_no_update(app, "Check for Updates…");
+}
+
+fn show_no_update(app: &AppHandle, label: &str) {
     if let Some(menu) = menu_handles(app) {
-        let _ = menu
-            .check_updates
-            .set_text(format!("Up to date (v{})", env!("CARGO_PKG_VERSION")));
+        let _ = menu.check_updates.set_text(label);
         let _ = menu.check_updates.set_enabled(true);
+        let _ = menu.preview_updates.set_enabled(true);
         let _ = menu.install_update.set_enabled(false);
         let _ = menu.install_update.set_text("Install update");
     }
@@ -371,6 +405,8 @@ pub fn show_installing(app: &AppHandle, version: &str) {
             .set_text(format!("Installing update v{version}…"));
         let _ = menu.install_update.set_enabled(false);
         let _ = menu.check_updates.set_enabled(false);
+        // The channel cannot change under an installation that is running.
+        let _ = menu.preview_updates.set_enabled(false);
     }
 }
 
