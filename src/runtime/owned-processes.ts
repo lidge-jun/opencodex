@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { atomicWriteFileNoFollow, atomicWriteFileNoFollowUnclaimed } from "../config/atomic-write";
 import { ownerScope, samePidSpace, startIdentityOf } from "../lib/process-holder.mjs";
 import { assertSpendLedgerOwnerHeld } from "../lib/spend-ledger-owner";
+import { commandInvocation } from "../lib/win-exec";
 import { openVerifiedPidfd } from "../service/health-sentinel-linux";
 import { windowsOwnedProcessNative } from "../service/windows-process-native";
 import { heldHomeId, holdWriterEpoch, homeLeaseSnapshot, recordLockPaths, type HomeLease } from "./home-lease";
@@ -269,6 +270,10 @@ function launchOwned<T extends ManagedChild>(
     onExit(child, release);
     return child;
   } catch (cause) {
+    // For a batch shim the handle is cmd.exe. Ending only that would leave the CLI it started.
+    if (process.platform === "win32" && !exited(child)) {
+      try { killOwnedProcessTreeSync(child.pid); } catch { /* the handle below still ends the leader */ }
+    }
     try { child.kill("SIGKILL"); } finally { registry.block(); }
     throw new Error("Could not register managed child", { cause });
   }
@@ -288,6 +293,29 @@ export function serverTracksChildren(): boolean {
 
 export function spawnOwnedCli(command: string, args: readonly string[], options: SpawnOptions): ChildProcess {
   return spawnOwnedNode("cli", () => spawn(command, args, options));
+}
+
+/**
+ * One ACP or app-server child with piped stdio, started by its own path so that a launcher sees the name it was called
+ * by. A Windows batch shim (`codex.cmd` from npm) has to run through cmd.exe, because Bun refuses it with EINVAL.
+ * cmd.exe is then the leader, so only a tree kill reaches the CLI.
+ */
+export function spawnOwnedAcp(binary: string, args: readonly string[], options: { cwd: string; env: Record<string, string> }): ChildProcess {
+  const { file, args: argv, options: extra } = commandInvocation(binary, args, process.platform, { env: options.env });
+  // cmd.exe reads one line. It would drop the rest of the arguments without an error.
+  if (extra.windowsVerbatimArguments && args.some(arg => /[\0\r\n]/.test(arg))) {
+    throw new Error("A Windows batch launcher cannot take an argument with a line break.");
+  }
+  // A bare name would be searched for. Take the one from Windows when the scoped environment names none.
+  const command = /^cmd(\.exe)?$/i.test(file) ? `${process.env.SystemRoot ?? "C:\\Windows"}\\System32\\cmd.exe` : file;
+  return spawnOwnedNode("acp", () => spawn(command, argv, {
+    ...options,
+    ...extra,
+    stdio: ["pipe", "pipe", "pipe"],
+    windowsHide: true,
+    shell: false,
+    detached: process.platform !== "win32",
+  }));
 }
 
 /** Synchronous last resort for still-owned live trees, separate from restart recovery. */

@@ -1130,7 +1130,10 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
             detach();
             // Snapshot detached helpers before EOF lets the leader exit.
             released = reap(child);
-            try { stdin.end(); } catch { /* already closed */ }
+            const endInput = (): void => { try { stdin.end(); } catch { /* already closed */ } };
+            // Windows confirms a tree only while its leader lives, so there EOF waits for the kill.
+            if (process.platform === "win32") void released.then(endInput, endInput);
+            else endInput();
             try { stdout.destroy(); } catch { /* already closed */ }
           }
           return released;

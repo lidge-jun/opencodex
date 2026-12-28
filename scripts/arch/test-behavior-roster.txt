@@ -7988,6 +7988,7 @@
 1	live refresh with no spend ceiling creates neither journal nor salt
 1	live zero-token seed pins every target
 1	live-config writers contain no untracked direct top-level deletion
+2	live-model discovery %s
 1	live-reconcile explicit automatic row replacement clears an external custom policy
 1	load and save preserve a prototype shaped model id as data
 1	load drops a malformed global auto-review override and keeps a valid one
@@ -20012,6 +20013,8 @@
 1	usage collapses every Argon wire id onto the picker id
 # Gemini CLI recovery, for every stop and kind of edit
 8	operation.name
+# Gemini CLI recovery, for every stop and kind of edit > operation.name
+48	at
 # Gemini Interactions inbound
 2	%s keeps ACP turn labels out of provider requests
 1	a buffered create on /v1beta and /v1 answers an Interaction and reaches the provider as Chat
@@ -27494,6 +27497,17 @@
 1	beside a config file from a later build a recorded outcome replays, and nothing new starts
 1	reserves the ids before any effect, marks every Home effect, commits and replays without SSH
 1	the same id with other parameters is refused before anything runs
+# a local agent behind an npm .cmd shim
+4	%s: the CLI gets its arguments unchanged, and a reap ends it and its helper
+1	Antigravity model discovery reads the version and the catalog through the shim
+1	a Grok turn reads the version, answers, and an abort in the next turn leaves no process
+1	a child that cannot be registered is ended with the CLI below it
+2	a kept %s session is reaped with a confirmed cleanup
+1	an aborted usage command leaves nothing behind
+1	an argument that cmd.exe would cut at a line break is refused
+1	closing Codex confirms the cleanup although Codex exits at the end of its input
+1	the scoped environments keep what cmd.exe and a shim with a bare program name need
+1	without ComSpec the cmd.exe of Windows runs, and not one beside the shim
 # a local upgrade that never opened
 1	a socket Bun opens clears that bound at once
 1	a socket Bun upgraded but never opened is stopped after the close bound
@@ -28043,6 +28057,8 @@
 1	a version installed between the renames stays
 1	nothing is synced to disk while the live path is vacant
 1	when neither the new nor the previous package goes in at first, the new one is tried again
+# a symlinked multi-call launcher
+3	%s starts it by the link, in a group of its own, with untouched arguments
 # a token refusal is legible on the wire
 1	a refusal decided outside admission still names its ceiling once
 1	the response carries the ceiling and never the scope id
@@ -30242,6 +30258,8 @@
 1	settlement shares one deadline and needs a definitive dead probe
 1	the tracked-record inspection and stop guard accept a verified legacy default
 1	timeout, active, unknown and reappearing managers never report guarded success
+# arguments through real batch files
+1	npm's global, local and older shims and a launcher in front of them pass every argument on unchanged
 # argv of an explicit-route link
 1	a link without an explicit route still reads ssh_config
 1	every command reads no ssh_config: -F none exactly once, before the destination
@@ -34129,6 +34147,7 @@
 1	keeps client registered during close so concurrent shutdown hook waits for reap, and blocks post-shutdown spawn
 1	locks down local tools/skills, bypasses OpenCodex shims, and preserves symlinked multi-call launcher argv[0]
 1	maps unauthorized and rateLimitExceeded turn errors to fixed non-retryable proxy errors
+1	orders stdin EOF around process tree cleanup and propagates a failed reap
 1	propagates beforePhysicalSend exceptions and SendBudgetExhaustedError cleanly
 1	refuses SIWC automatic rotation before spawning any child process
 1	refuses missing manual profile, invalid proxy, relative binary overrides, and validates protocol framing
@@ -35599,8 +35618,12 @@
 1	POSIX platforms pass through untouched
 1	win32 .exe target spawns directly with preserved args
 1	win32 ComSpec falls back to cmd.exe
+1	win32 ComSpec is found whatever its casing
+1	win32 a parenthesis outside of the quotes gets its own caret, and quotes stay readable for every program
+1	win32 an empty ComSpec falls back to cmd.exe
 1	win32 generic .cmd routes through ComSpec /d /s /c with single escaping
 1	win32 npm local-bin shim gets cross-spawn double escaping
+1	win32 quotes are doubled only where the shim's second parse would reach a command character
 # commandcode restore owner scope
 12	`wrapper scope cannot be overridden ${flags.join(" ")}: %j`
 3	fixed commandcode identity reaches the restore request: %s
@@ -39074,6 +39097,7 @@
 1	local refusals and successes get no condition
 1	only closed proxy sentences become failure detail, rebuilt from their bounded number
 # escapeCmdArg / escapeCmdCommand (cross-spawn parity)
+1	a caret behind each percent keeps cmd.exe from expanding %NAME:a=b%
 1	command token is escaped without quoting
 1	double escaping (cmd shims) escapes the carets again
 1	percent and shell metacharacters are caret-escaped

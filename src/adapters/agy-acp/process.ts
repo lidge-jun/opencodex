@@ -7,8 +7,8 @@
  * POSIX signals the child's group and waits for leader exit and group disappearance. Windows
  * requires a successful System32 taskkill /T /F while the leader is alive and leader closure.
  */
-import { spawnOwnedNode } from "../../runtime/owned-processes";
-import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { spawnOwnedAcp } from "../../runtime/owned-processes";
+import { execFile, type ChildProcess } from "node:child_process";
 import { chmod, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
@@ -75,13 +75,7 @@ export function agySpawnCreatedNoProcess(child: AgyAcpChild, error: NodeJS.Errno
   return child.pid === undefined && error.code !== undefined && NO_PROCESS_SPAWN_ERRORS.has(error.code);
 }
 
-export const defaultAgyAcpSpawn: AgyAcpSpawn = (binary, args, options) => spawnOwnedNode("acp", () => spawn(binary, args, {
-  ...options,
-  stdio: ["pipe", "pipe", "pipe"],
-  windowsHide: true,
-  shell: false,
-  detached: process.platform !== "win32",
-}));
+export const defaultAgyAcpSpawn: AgyAcpSpawn = spawnOwnedAcp;
 
 export interface ReapOptions {
   graceMs: number;
