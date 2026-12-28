@@ -10545,6 +10545,7 @@
 5	stderr %j is a %s route outcome
 1	stderr is discarded without a lifetime capture limit or retained output reservation
 1	stdin EOF lets an acknowledged subscription finish on a healthy output
+3	stdin EOF reports a drain timeout to the %s caller
 1	stdin failure terminates and releases open readers
 1	stdin is bounded UTF-8 including split codepoints, invalid bytes and open pipes
 1	stdin, process exit and output drain share one deadline
@@ -12967,7 +12968,7 @@
 1	sends reasoning_effort only as low, medium or high
 1	the note states the observed routing instead of promising zero retention for every model
 # Advisor MCP stdio
-4	serves %s, isolates cancellation, and closes on %s loss
+7	serves %s, isolates cancellation, and closes on %s loss
 # Advisor client MCP safety
 1	Codex can remove its EOF block after routing removed the unterminated prefix
 1	Codex cleanup never substitutes a newer same-path digest for a recorded or queued digest

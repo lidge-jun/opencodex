@@ -16,9 +16,12 @@ never sees — even a worker that never spawns anything can be advised.
 
 ## External clients and full context
 
-`ocx advisor mcp` supports `initialize` with MCP `2025-06-18` and `2025-11-25`, and `server/discover` with MCP `2026-07-28`. Discovery and tool listing do not start a consultation.
+`ocx advisor mcp` supports `initialize` with MCP `2024-10-07`, `2024-11-05`, `2025-03-26`, `2025-06-18` and `2025-11-25`, and `server/discover` with MCP `2026-07-28`. Discovery and tool listing do not start a consultation.
 The host decides whether to reuse a helper across chats. Protocol support alone guarantees neither reuse nor a separate process for each project or account.
 On shutdown the helper stops waiting on pending MCP calls and gives final messages up to one second to reach the host.
+If that deadline expires, the command exits with status 1 or preserves an existing nonzero status.
+An application embedding `serveAdvisorMcp` can use `onShutdownTimeout` to detect the timeout.
+Keep reading the output until the helper closes. If delivery is uncertain, check the consultation before sending it again.
 The proxy can keep processing a consultation it already accepted. Closing the helper does not confirm cancellation at the provider.
 If the host stops reading, it may miss the result or the ID needed to poll for it.
 

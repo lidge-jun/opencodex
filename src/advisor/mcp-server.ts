@@ -260,11 +260,12 @@ function createAdvisorServer(options: AdvisorMcpOptions, shutdown: AbortSignal, 
 /** Only the dedicated CLI owns its process. A blocked Bun pipe can keep it alive even after
  * the transport has detached. An embedded server must never terminate its caller. */
 export async function runAdvisorMcpCli(options: AdvisorMcpOptions = {}): Promise<void> {
-  if (!await runServer(options)) process.exit(process.exitCode ?? 0);
+  if (!await runServer(options)) process.exit(Number(process.exitCode) || 1);
 }
 
-export async function serveAdvisorMcp(options: AdvisorMcpOptions = {}): Promise<void> {
-  await runServer(options);
+/** Final output may be incomplete at the deadline. Notify the host after detaching its streams. */
+export async function serveAdvisorMcp(options: AdvisorMcpOptions & { onShutdownTimeout?: () => void } = {}): Promise<void> {
+  if (!await runServer(options)) options.onShutdownTimeout?.();
 }
 
 // An embedding app may start another server before the previous write has

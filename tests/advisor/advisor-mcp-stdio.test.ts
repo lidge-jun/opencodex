@@ -49,7 +49,8 @@ const advisorStdioFixture = `
     throw new Error("Unexpected fixture payload");
   };
   globalThis.fetch = () => { throw new Error("Unexpected network request"); };
-  await serveAdvisorMcp({ baseUrl: "http://advisor.test.invalid", fetchImpl, waitMs: 20_000, progressIntervalMs: 25 });
+  await serveAdvisorMcp({ baseUrl: "http://advisor.test.invalid", fetchImpl, waitMs: 20_000, progressIntervalMs: 25,
+    onShutdownTimeout() { console.error("Shutdown timed out"); } });
   console.error("Fixture host returned");
 `;
 
@@ -62,6 +63,9 @@ type AdvisorMcpFrame = {
 
 describe("Advisor MCP stdio", () => {
   test.each([
+    ["2024-10-07", "stdin"],
+    ["2024-11-05", "stdin"],
+    ["2025-03-26", "stdin"],
     ["2025-06-18", "stdin"],
     ["2025-11-25", "stdin"],
     ["2026-07-28", "stdin"],
@@ -197,8 +201,9 @@ const listen = JSON.stringify({
   },
 }) + "\n";
 
-test("stdin EOF lets an acknowledged subscription finish on a healthy output", async () => {
-  const child = Bun.spawn([process.execPath, "--no-env-file", "-e", advisorStdioFixture], {
+/** Half-close only once the wire has acknowledged the subscription. */
+async function runUntilEof(fixture: string) {
+  const child = Bun.spawn([process.execPath, "--no-env-file", "-e", fixture], {
     cwd: repoRoot(), env: { ...process.env, OPENCODEX_HOME: tempHome("ocx-advisor-eof-") },
     stdin: "pipe", stdout: "pipe", stderr: "pipe", timeout: 8_000, killSignal: "SIGKILL",
   });
@@ -217,15 +222,49 @@ test("stdin EOF lets an acknowledged subscription finish on a healthy output", a
       }
     }
     expect(halfClosed).toBe(true);
-    expect(await child.exited).toBe(0);
-    expect(await stderr).toContain("Fixture host returned");
-    const frames = buffer.trim().split("\n").map(line => JSON.parse(line));
-    expect(frames).toHaveLength(2);
-    expect(frames[1]).toMatchObject({ id: 11, result: { resultType: "complete" } });
+    const status = await child.exited;
+    expect(child.signalCode).toBeNull();
+    return { status, diagnostics: await stderr, frames: buffer.trim().split("\n").map(line => JSON.parse(line)) };
   } finally {
     if (child.exitCode === null) child.kill("SIGKILL");
     await child.exited;
   }
+}
+
+test("stdin EOF lets an acknowledged subscription finish on a healthy output", async () => {
+  const { status, diagnostics, frames } = await runUntilEof(advisorStdioFixture);
+  expect(status).toBe(0);
+  expect(diagnostics).toContain("Fixture host returned");
+  expect(diagnostics).not.toContain("Shutdown timed out");
+  expect(frames).toHaveLength(2);
+  expect(frames[1]).toMatchObject({ id: 11, result: { resultType: "complete" } });
+}, 12_000);
+
+test.each(["cli", "preset", "embedded"] as const)("stdin EOF reports a drain timeout to the %s caller", async mode => {
+  const { status, diagnostics, frames } = await runUntilEof(`
+    import { runAdvisorMcpCli, serveAdvisorMcp } from "./src/advisor/mcp-server.ts";
+    globalThis.fetch = () => { throw new Error("Unexpected network request"); };
+    const write = process.stdout.write.bind(process.stdout);
+    let finish;
+    process.stdout.write = (chunk, ...args) => {
+      if (JSON.parse(chunk.toString()).result?.resultType !== "complete") return write(chunk, ...args);
+      finish = args.at(-1);
+      console.error("held completion");
+      return false;
+    };
+    const mode = "${mode}";
+    process.exitCode = mode === "preset" ? 7 : 0;
+    if (mode === "embedded") {
+      let notices = 0;
+      await serveAdvisorMcp({ onShutdownTimeout() { notices++; } });
+      finish();
+      console.error("host returned", notices);
+    } else await runAdvisorMcpCli();
+  `);
+  expect(frames).toHaveLength(1);
+  expect(diagnostics).toContain("held completion");
+  if (mode === "embedded") expect(diagnostics.trim().split("\n").at(-1)).toBe("host returned 1");
+  expect(status).toBe(mode === "cli" ? 1 : mode === "preset" ? 7 : 0);
 }, 12_000);
 
 const testShutdown = process.platform === "win32" ? test.skip : test;
@@ -370,7 +409,7 @@ testShutdown.each(["draining", "blocked", "embedded", "late-error", "host-listen
     } else {
       expect(report).toContain("backpressure true");
     }
-    expect(status).toBe(0);
+    expect(status).toBe(mode === "blocked" ? 1 : 0);
     expect(child.signalCode).toBeNull();
   } finally {
     if (child.exitCode === null) child.kill("SIGKILL");
