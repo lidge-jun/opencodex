@@ -354,6 +354,7 @@ describe("GET /api/native-integrations/cursor", () => {
       );
       expect(status.gateway.baseUrl).toBe("http://127.0.0.1:10100/v1");
       expect(status.regularCursor.installed).toBe(true);
+      expect(status.unifiedState).toBe("unavailable");
       expect(status.privateInference.installed).toBe(false);
       expect("localInstaller" in status).toBe(false);
     } finally {

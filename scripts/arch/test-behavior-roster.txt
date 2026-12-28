@@ -3681,6 +3681,7 @@
 1	a multi-route record parses and keeps its order, direct routes first
 1	a multipart call-create states its model in the session field
 1	a mutation after the stable revision check retains its own pending pass
+1	a named Hermes profile is settled in its own store, and the default profile's is left alone
 1	a named frame without data commits combo preflight before a retryable error
 1	a named provider row answers with its own strategy and polling setting
 1	a named tier wins over the disk, also when the running server already had the value
@@ -13627,7 +13628,9 @@
 1	a captured stored copy survives lookup-only divergence without bypassing source guards
 1	a disconnected implicit refresh loads no catalog and creates no ownership store
 1	a disconnected single-profile enable leaves other profiles off
+1	a pending root-store operation remains recovering after its legacy profile is removed
 1	an account switch during persistence does not retarget a selected write
+1	an interrupted first apply in the root store belongs to its profile before anything pinned it
 1	bulk intent clears overrides without conflating desired and actual outcomes
 1	conflicting available snapshot copies refuse lookup and restore before saving or writing
 1	default status is safe when discovery fails and non-Aside history stays available
@@ -28401,9 +28404,13 @@
 # agy connector
 1	Windows writes PowerShell 7 profile and only an existing .bashrc
 1	a UTF-16LE PowerShell profile stays UTF-16LE; UTF-16BE is refused untouched
+1	a nonexistent agy override does not count as installed
 1	a profile edited after connect loses only the marked block
 1	a profile edited while connected keeps the edit through a reconnect and disconnect
+1	an agy on PATH counts as installed beside an override that is missing, relative or valid
 1	existing CRLF profile gets a CRLF block, is replaced in place, and restores byte for byte
+1	malformed agy original bytes are unavailable evidence
+1	valid agy pending evidence wins over a malformed sibling stash
 1	zsh gets its own .zshrc even when a .bashrc already exists
 1	zsh profile created when none exists, then removed with its file on disconnect
 # agy provider quota row
@@ -28635,6 +28642,33 @@
 1	a configured ceiling reaches the shared ledger, including one built before it
 1	an empty spend section is the same as no spend section
 1	no ceiling means no ledger is resolved and no journal is opened
+# an interrupted Aside profile
+2	an interrupted %s is settled while the saved preference says the opposite
+# an interrupted Cline pair
+1	does not lend its operation to another client
+1	is locked in one order, whichever of two directories a process uses now and however it names them
+1	is offered again when Cline names the same directory through a link, and only then
+1	is settled although its preview is refused, and can be planned right after
+1	is settled in every directory that holds one, not only the first
+1	is undone without touching the ownership of another directory
+1	of a directory that is missing stops the next change until it is back or its record is deleted
+1	of an earlier directory does not redirect the next change away from the current one
+1	of an earlier directory is settled there, and the current directory is left alone
+1	of an undo that gives ownership back to another directory is settled like any other
+1	that somebody edited since is refused, named, and left as it is
+2	whose record is stranded (%s) is named by an undo as well, also while the current directory is missing
+1	whose record of an earlier directory is damaged stops the next change and names the record
+# an interrupted change of one file
+1	is still offered again when the leftover backup marker cannot be removed
+1	names a client, and Aside only by its profile
+1	that was undone is offered again as the same operation
+1	whose directory is missing is refused with the record to look at
+1	with nothing left to settle says so and offers nothing
+# an interrupted undo
+1	keeps the operation it was undoing, apart from its own ID
+1	that did reach the file is finished and offers nothing
+1	that never reached the file is offered again under the original operation, which can still be undone
+1	written before the original was recorded is settled and offers nothing
 # an overwrite that moves the provider carries none of it
 1	PATCH naming only baseUrl keeps the three retry policies
 1	POST changing only authMode drops the three retry policies
@@ -29053,17 +29087,25 @@
 1	throws when no project id is available
 1	wraps the gemini body in the CCA envelope with project/userAgent/requestType/requestId/sessionId
 # antigravity connector
+1	a connection to an earlier target is modified, also where the app cannot be found
 1	a file with comments is refused and left untouched; disconnect without a record changes nothing
 2	a pending reconnect is restorable with settings writes landed = %s
+1	a pending settings stash projects recovering
 1	a user edit after connect is kept and only the three stashed paths are restored
 1	admin_settings and env overrides surface in status without leaking secrets
 1	an admin_settings.json that exists but cannot be read is an admin-unreadable override, not a throw
 1	an edit made while connected survives a reconnect and the later disconnect
+1	an incomplete Antigravity prior value is unavailable evidence
+1	an invalid restore record projects unavailable
 1	an upgraded legacy-only connection is drifted until connect creates modern settings
 1	connect then disconnect restores a user file byte for byte, and re-connect is idempotent
 2	creates both settings files and cleans up with an existing Gemini directory = %s
+1	malformed Antigravity original bytes are unavailable evidence
+1	malformed agy markers are unavailable evidence
 2	status prefers the modern default model when it is %s
 4	status reports the gateway match for %s
+1	unreadable or non-regular settings evidence projects unavailable
+1	valid pending evidence wins over a malformed sibling stash
 # antigravity credential persistence (projectId survives the store)
 1	saveCredential + getCredential round-trips projectId (regression: was stripped by normalizeCredential)
 # antigravity history preserves tool-call thoughtSignature
@@ -30211,6 +30253,7 @@
 1	the probe itself refuses a lookalike host even after the canonical check selected it
 1	zero balance and full concurrency do not veto the default target or change local pacing
 # binary and version
+1	a regular but non-executable override is unavailable
 1	replacing a file at the same path with the same mtime invalidates a passing version
 1	the probe is cached per executable identity and an unreadable probe is retried
 1	version parsing and comparison
@@ -33037,6 +33080,7 @@
 1	unknown and foreign routing never read or inject the service token
 # codex launcher credential destination
 8	`does not load a token for ${name}`
+1	classifies a multiline root URL from parsed TOML
 1	custom project roots cannot hide an outer override behind a nested .git
 1	directory and remote overrides never read a service token
 1	loads the service token for the managed provider on this installation's local listener
@@ -36729,6 +36773,8 @@
 2	native passthrough rejects unconfirmed updates (%j)
 1	ordinary client metadata includes its real template, not only Aside
 1	restore keeps a server drift refusal and never auto-confirms or retries
+1	the text status of a disabled profile with a leftover block says how to reconnect it
+2	the text status without profiles keeps the state and explains it (error=%p)
 # declared short-window producer evidence
 10	`${transport} ${shape} monthly requires governing evidence, preserving legacy bars`
 45	`header ${slot} invalid %s stays unknown or retains short99 until valid zero`
@@ -55248,6 +55294,7 @@
 1	Cline is not rolled back without its lock when the directory is back after the locks were taken
 1	Cline's own two-file marker is settled as well
 1	a Cline marker of an earlier CLINE_DIR is reported until that directory is configured again
+1	a Cline marker of an earlier CLINE_DIR is settled in that directory, and stops an uninstall while it is away
 1	a Cline path that cannot be used stops only a change to Cline
 1	a bounded recovery that ran out of time leaves the rest for later and says so
 1	a bounded recovery waits once for all busy clients, and still settles the free ones
@@ -63659,6 +63706,11 @@
 1	a history with no legacy name is returned by reference
 1	a mixed replay repairs only the damaged item and preserves the rest by reference
 1	the caller's tool catalog is never rewritten
+# the unified six-state status contract
+1	a P3-5b pending journal is reported as recovering by the reader
+1	a pending journal takes precedence over a missing client directory
+1	projects every detailed condition into the same six values
+1	the projection is client-independent for every registered integration
 # the update contract in the npm tarball
 1	a contract for another version, commit or schema is not released
 1	a contract that disagrees with the packed table is not released

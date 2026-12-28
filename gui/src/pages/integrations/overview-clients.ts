@@ -20,6 +20,7 @@ import {
   type FileIntegrationClientId,
   type IntegrationJournalRow,
   type IntegrationStatus,
+  unifiedStateOf,
 } from "./integration-api";
 import type { NativeIntegrationClientId, NativeStatus } from "./native-api";
 import { CURSOR_SEEN_WINDOW_MS, type CursorIntegrationStatus } from "./cursor-api";
@@ -191,18 +192,24 @@ export const JOURNAL_KIND_KEY: Record<IntegrationJournalRow["kind"], TKey> = {
 };
 
 export function isAppliedState(state: VisualIntegrationState): boolean {
-  return state === "current" || state === "stale";
+  return state === "on" || state === "modified";
+}
+
+function unifiedNativeState(status: Pick<NativeStatus, "state" | "unifiedState">): VisualIntegrationState {
+  if (status.unifiedState) return status.unifiedState;
+  const state = status.state;
+  if (state === "current") return "on";
+  if (state === "absent") return "off";
+  if (state === "unsafe") return "unavailable";
+  return state as VisualIntegrationState;
 }
 
 /**
  * Codex CLI.
  *
- * The native status owns the desired switch state, install detection, and the
- * real Codex config path. The startup-health payload owns observed routing:
- * `routingInjected` — server-derived as `routingKind === "opencodex-local"` —
- * answers whether opencodex is in Codex's path right now. Keeping those facts
- * separate lets the card show a disabled switch while the observed state still
- * reports what Codex is actually using.
+ * The native status owns the badge, desired switch state, install detection,
+ * and the real Codex config path. The startup-health payload supplies detail
+ * text about observed routing, but it cannot calculate a competing badge.
  */
 function codexRow(
   payload: CodexRoutingPayload | null,
@@ -228,7 +235,7 @@ function codexRow(
     if (payload.routingInjected !== true) {
       return {
         ...base,
-        state: "absent",
+        state: "off",
         installed: true,
         applied: false,
         detail: payload.recommendedCommand ?? null,
@@ -237,7 +244,7 @@ function codexRow(
     }
     return {
       ...base,
-      state: payload.status === "error" ? "stale" : "current",
+      state: payload.status === "error" ? "modified" : "on",
       installed: true,
       applied: true,
       detailKey: "integrations.detail.codexRouted",
@@ -252,16 +259,18 @@ function codexRow(
   }
 
   const toggleOn = native.desiredEnabled;
+  const nativeState = unifiedNativeState(native);
+  const applied = payload?.routingInjected === true && isAppliedState(nativeState);
   if (!payload) {
-    return { ...base, state: "unknown", installed: native.installed, applied: false, toggleOn, detailKey: null };
+    return { ...base, state: nativeState, installed: native.installed, applied, toggleOn, detailKey: null };
   }
 
   if (payload.routingInjected !== true) {
     return {
       ...base,
-      state: "absent",
+      state: nativeState,
       installed: native.installed,
-      applied: false,
+      applied,
       toggleOn,
       // The command that would fix it beats a restatement of the badge.
       detail: payload.recommendedCommand ?? null,
@@ -270,9 +279,9 @@ function codexRow(
   }
   return {
     ...base,
-    state: payload.status === "error" ? "stale" : "current",
+    state: nativeState,
     installed: native.installed,
-    applied: true,
+    applied,
     toggleOn,
     detailKey: "integrations.detail.codexRouted",
   };
@@ -339,7 +348,7 @@ function claudeRow(
   if (nativeSettled === undefined) {
     if (!payload) return { ...base, state: "unknown", installed: false, applied: false, detailKey };
     const enabled = payload.enabled === true;
-    return { ...base, state: enabled ? "current" : "absent", installed: true, applied: enabled, detailKey };
+    return { ...base, state: enabled ? "on" : "off", installed: true, applied: enabled, detailKey };
   }
   if (!nativeSettled) {
     return { ...base, state: "unknown", installed: false, applied: false, detailKey };
@@ -349,9 +358,9 @@ function claudeRow(
   }
   return {
     ...base,
-    state: native.state,
+    state: unifiedNativeState(native),
     installed: native.installed,
-    applied: native.state === "current",
+    applied: unifiedNativeState(native) === "on",
     detailKey,
   };
 }
@@ -359,12 +368,11 @@ function claudeRow(
 /**
  * Claude Desktop.
  *
- * `activeProfile === false` is a real applied-but-not-in-effect state: our
+ * `activeProfile === false` is a real applied-but-not-in-effect detail: our
  * profile exists in the config library while Desktop serves a different one.
- * It folds into `stale` — the amber badge already means "our block is there
- * but is not what it should be" — rather than claiming a green connection
- * Desktop is not honoring. `null` is undeterminable and must not downgrade a
- * healthy `current`.
+ * The native endpoint owns the badge, while this payload keeps the detail
+ * sentence that explains why an otherwise healthy native state needs attention.
+ * `null` is undeterminable and must not change that badge.
  */
 function claudeDesktopRow(
   payload: ClaudeDesktopPayload | null,
@@ -387,6 +395,9 @@ function claudeDesktopRow(
     return { ...base, toggle: null, state: "unknown", installed: false, applied: false, detailKey: null };
   }
   const toggleOn = payload.desiredEnabled;
+  const nativeState = unifiedNativeState(native);
+  const applied = isAppliedState(nativeState);
+  const detailDrifted = payload.stale === true || payload.activeProfile === false;
   // Desired OFF keeps the switch off, but a still-selected gateway is not
   // "absent": Desktop is still routing through OpenCodex until cleanup lands.
   if (!toggleOn) {
@@ -395,18 +406,18 @@ function claudeDesktopRow(
     if (gatewayStillSelected) {
       return {
         ...base,
-        state: "stale",
-        installed: payload.installed === true,
-        applied: true,
+        state: nativeState === "on" && detailDrifted ? "modified" : nativeState,
+        installed: native.installed,
+        applied,
         toggleOn: false,
         detailKey: "integrations.detail.desktopDesiredOffCleanupPending",
       };
     }
     return {
       ...base,
-      state: "absent",
-      installed: payload.installed === true,
-      applied: false,
+      state: nativeState === "on" && detailDrifted ? "modified" : nativeState,
+      installed: native.installed,
+      applied,
       toggleOn: false,
       detailKey: "integrations.detail.desktopDesiredOff",
     };
@@ -414,9 +425,9 @@ function claudeDesktopRow(
   if (payload.applied !== true) {
     return {
       ...base,
-      state: "absent",
-      installed: payload.installed === true,
-      applied: false,
+      state: nativeState === "on" && detailDrifted ? "modified" : nativeState,
+      installed: native.installed,
+      applied,
       toggleOn,
       detailKey: "integrations.detail.desktopDesiredOnNotApplied",
     };
@@ -424,9 +435,9 @@ function claudeDesktopRow(
   const drifted = payload.stale === true || payload.activeProfile === false;
   return {
     ...base,
-    state: drifted ? "stale" : "current",
-    installed: true,
-    applied: true,
+    state: nativeState === "on" && detailDrifted ? "modified" : nativeState,
+    installed: native.installed,
+    applied,
     toggleOn,
     // Separate sentences: a drifted file and a profile Desktop is not serving
     // are different problems with different fixes.
@@ -474,7 +485,7 @@ function grokRow(
   if (nativeSettled === undefined) {
     if (!payload) return { ...base, state: "unknown", installed: false, applied: false, ...detail };
     const present = payload.present === true;
-    return { ...base, state: present ? "current" : "absent", installed: present, applied: present, ...detail };
+    return { ...base, state: present ? "on" : "off", installed: present, applied: present, ...detail };
   }
   if (!nativeSettled) {
     return { ...base, state: "unknown", installed: false, applied: false, ...detail };
@@ -482,13 +493,9 @@ function grokRow(
   if (!native) {
     return { ...base, toggle: null, state: "unknown", installed: false, applied: false, ...detail };
   }
-  return {
-    ...base,
-    state: native.state,
-    installed: native.installed,
-    applied: native.state === "current",
-    ...detail,
-  };
+  const state = unifiedNativeState(native);
+  // "Modified" is a block that stayed after Grok was turned off. It counts as applied, so the switch removes it.
+  return { ...base, state, installed: native.installed, applied: isAppliedState(state), ...detail };
 }
 
 
@@ -509,29 +516,32 @@ function cursorRow(payload: CursorIntegrationStatus | null, now = Date.now()): O
     detailVars: null,
   };
   if (!payload) return { ...base, state: "unknown", installed: false, applied: false, detailKey: null };
+  // Only Private Inference can use this gateway. A request from the regular app beside it proves no connection.
   if (!payload.privateInference.installed) {
-    return { ...base, state: "not-installed", installed: false, applied: false, detailKey: "integrations.detail.cursorAbsent" };
+    return { ...base, state: "unavailable", installed: false, applied: false, detailKey: "integrations.detail.cursorAbsent" };
   }
-  const seenRecently = payload.lastSeen !== null && now - payload.lastSeen.at < CURSOR_SEEN_WINDOW_MS;
+  const state = payload.unifiedState
+    ?? (payload.lastSeen !== null && now - payload.lastSeen.at < CURSOR_SEEN_WINDOW_MS ? "on" : "off");
   return {
     ...base,
-    state: seenRecently ? "current" : "absent",
+    state,
     installed: true,
-    applied: seenRecently,
-    detailKey: seenRecently ? "integrations.detail.cursorSeen" : "integrations.detail.cursorNeverSeen",
+    applied: state === "on" || state === "modified",
+    detailKey: state === "on" ? "integrations.detail.cursorSeen" : "integrations.detail.cursorNeverSeen",
   };
 }
 
 function fileRow(status: IntegrationStatus): OverviewRow {
+  const state = unifiedStateOf(status);
   return {
     id: status.clientId,
     hash: `integrations/${status.clientId}`,
     labelKey: FILE_LABEL_KEY[status.clientId],
     // The badge collapses an uninstalled client to "not installed" regardless
     // of its file state; do the same here so the grid and the count agree.
-    state: status.installed ? status.state : "not-installed",
+    state,
     installed: status.installed,
-    applied: status.installed && (isAppliedState(status.state) || canDisableKiloWithCandidateIssue(status)),
+    applied: status.installed && (isAppliedState(state) || canDisableKiloWithCandidateIssue(status)),
     detail: status.configPath,
     detailKey: null,
     detailVars: null,
@@ -605,7 +615,7 @@ export function countOverviewRows(rows: readonly OverviewRow[]): OverviewCounts 
   return {
     detected: rows.filter(row => row.installed).length,
     applied: rows.filter(row => row.applied).length,
-    stale: rows.filter(row => row.state === "stale").length,
+    stale: rows.filter(row => row.state === "modified").length,
     unknown: rows.filter(row => row.state === "unknown").length,
   };
 }

@@ -39,12 +39,13 @@ function row(overrides: Partial<OverviewSources>, id: "claude" | "grok") {
 
 test("settled native state owns the badge, applied flag, and installed detection", () => {
   for (const state of ["current", "absent", "unsafe"] as const) {
+    const visualState = state === "current" ? "on" : state === "absent" ? "off" : "unavailable";
     const grok = row({
       native: [nativeStatus("claude"), nativeStatus("grok", { state, installed: state !== "unsafe" })],
       // Deliberately disagree: detail payloads must never regain state authority.
       grok: { present: state !== "current", models: [{}, {}] },
     }, "grok");
-    expect(grok.state).toBe(state);
+    expect(grok.state).toBe(visualState);
     expect(grok.applied).toBe(state === "current");
     expect(grok.installed).toBe(state !== "unsafe");
     expect(grok.toggle).toBe("grok");
@@ -56,7 +57,7 @@ test("an installed but unfenced Grok client is detected from the native payload"
     native: [nativeStatus("claude"), nativeStatus("grok", { state: "absent", installed: true })],
     grok: { present: false, models: [] },
   }, "grok");
-  expect(grok.state).toBe("absent");
+  expect(grok.state).toBe("off");
   expect(grok.installed).toBe(true);
   expect(grok.applied).toBe(false);
 });
@@ -89,7 +90,7 @@ test("native badge state and applied never disagree", () => {
           claude: { enabled: detailApplied, authMode: "proxy" },
           grok: { present: detailApplied, models: [{}] },
         }, clientId);
-        expect(candidate.applied).toBe(candidate.state === "current");
+        expect(candidate.applied).toBe(state === "current");
       }
     }
   }
@@ -100,14 +101,14 @@ test("detail lines still come from the per-client payloads", () => {
     native: [nativeStatus("claude", { state: "absent" }), nativeStatus("grok")],
     claude: { enabled: true, authMode: "subscription" },
   }, "claude");
-  expect(claude.state).toBe("absent");
+  expect(claude.state).toBe("off");
   expect(claude.detailKey).toBe("claude.authModeSubscription");
 
   const grok = row({
     native: [nativeStatus("claude"), nativeStatus("grok", { state: "absent" })],
     grok: { present: true, models: [{}, {}, {}] },
   }, "grok");
-  expect(grok.state).toBe("absent");
+  expect(grok.state).toBe("off");
   expect(grok.detailKey).toBe("integrations.detail.grokModels");
   expect(grok.detailVars).toEqual({ count: "3" });
 });
