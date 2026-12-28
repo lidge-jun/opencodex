@@ -113,6 +113,7 @@
 6	%s executor cannot authorize a native socket
 2	%s executor preserves normal native socket turns
 31	%s exposes and forwards every measured effort
+2	%s fails closed without a namespace only when explicitly requested
 3	%s family-only rejection leaves Sonnet manual and affinity on A
 2	%s first-party success registers the routed roster before responding
 2	%s first-party with injection disabled prunes only marker-owned definitions
@@ -961,6 +962,9 @@
 1	PATH Bun validation runs the real identity expression outside the project
 1	PATH manager shim cannot authorize stopping or spawning when trusted systemd is active
 1	PH-12 published home swap namespace bootstrap round-trips a published home and preserves accounts and unknown fields | fails the round-trip contract when a transition drops an unknown field | checks preservation after current before a later engine can restore it | ignores object key order while checking preserved JSON | rejects a server that exits before the driver sends SIGTERM | bounds a readiness probe that never replies | refuses a future state format with identical bytes and SHA-256 | requires an engine refusal before returning a future-format refusal | rejects a refusal that changes only the isolated root mode | rejects a real user home before materializing or starting anything | strictly rejects a duplicate key and a non-future format in a home case | rejects port 10100 at the driver boundary
+1	PH-13 ACP names every case of the runner
+1	PH-13 link names every case of the runner
+5	PH-13 link refuses a fixture that %s
 1	PID markers are invisible until complete atomic publication
 1	POSIX T3CODE_HOME keeps rooted paths and tilde expansion
 1	POSIX config reads still apply private directory and file permissions
@@ -23499,6 +23503,10 @@
 1	requires an engine refusal before returning a future-format refusal
 1	round-trips a published home and preserves accounts and unknown fields
 1	strictly rejects a duplicate key and a non-future format in a home case
+# PH-13 real CLI processes
+1	%s
+# PH-13 real Home and ocx-child
+6	%s
 # POSIX plant scripts keep a binary another relay uses
 1	a receipt proves nothing while a planted file remains or its directory cannot be read
 1	the enrollment rollback purge leaves a binary the Child kept
@@ -50632,6 +50640,9 @@
 1	preflights every candidate before issuing the first delete
 1	preserves an orphan while a live run head branch still contains its workflow file
 1	workflow is default-branch-only, least-privilege, bounded, and pinned
+# orphans below the harness's supervisor
+1	an ended orphan is collected while the main process runs
+1	orphans that end together with the main process do not cost it its exit code
 # other Windows shim consumers refuse an invalid record
 1	a fresh install refuses an empty launcher instead of recording an unusable backup
 1	a side-by-side launcher that is a hard link to another file is never written through
@@ -51213,6 +51224,7 @@
 6	%s is refused as a form and as a path
 17	%s is reported
 1	an engine import behind another harness file is reported
+1	the ACP and link cases and their executable child reach nothing outside the harness
 1	the D12 runner and its executable child reach nothing outside the harness
 1	the generator guard rejects a dynamic engine import
 1	the real-Bun semantics generator has no engine import
