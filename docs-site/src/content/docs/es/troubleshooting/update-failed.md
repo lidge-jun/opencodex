@@ -96,50 +96,74 @@ La carpeta de la instantánea es `backups/update-<id>` en el directorio de OpenC
 | `files/` | Tus archivos anteriores a la actualización |
 | `live/` | Los archivos más recientes que la restauración ya había sustituido. No existe si no se sustituyó nada |
 | `update-snapshot-manifest.json` | La lista de archivos guardados. `"present": false` marca un archivo que no existía antes de la actualización |
-| `update-snapshot-receipt.json` | Lo que hizo la restauración. `createdByRestore` enumera los archivos que la versión nueva no tenía. Puede faltar si la restauración se detuvo antes de su primer cambio |
+| `update-snapshot-receipt.json` | Lo que hizo la restauración. Se escribe después de todas las comprobaciones y antes del primer cambio, así que si falta, la restauración no cambió ningún archivo |
+| `update-snapshot-fence.json` | El estado de la restauración. Si se rechazó o falló, `error` indica el motivo |
 
-Ambas carpetas se dividen según el lugar al que pertenecen los archivos: `opencodex-home` es el directorio de OpenCodex, `codex-home` es el de Codex (normalmente `~/.codex`) y `user-home` es tu carpeta de usuario. Pueden contener claves de API y otras credenciales, así que no las compartas ni las subas a ningún sitio.
+Ambas carpetas se dividen según el lugar al que pertenecen los archivos: `opencodex-home` es el directorio de OpenCodex, `codex-home` es el de Codex y `user-home` es tu carpeta de usuario. `roots` en el manifiesto indica la ruta exacta de cada uno. Los archivos pueden contener claves de API y otras credenciales, así que no los compartas ni los subas a ningún sitio.
 
 Estos pasos no necesitan un comando `ocx` que funcione:
 
 1. Detén todo lo que pueda iniciar OpenCodex y mantenlo detenido hasta el paso 6. La versión nueva se niega a iniciarse mientras la carpeta de la instantánea esté en `backups`, pero es posible que la versión anterior no tenga esta comprobación.
 
-   En Windows, empieza por la tarea programada. Su script puede restaurar por sí solo la versión anterior cuando faltan archivos de la versión nueva, sin tener en cuenta tu configuración.
+   **Espera antes a que termine el trabajo en curso.** Este paso finaliza todos los proxies de OpenCodex de tu cuenta, también los de otros directorios de OpenCodex, e interrumpe sus solicitudes. Desde fuera no se sabe con certeza qué directorio usa un proxy, y la instalación del paso 4 puede sustituir el paquete desde el que se ejecutan todos.
+
+   **No detengas un proxy de la forma habitual.** `ocx stop`, la opción de detener de la bandeja, salir de la aplicación de escritorio, Ctrl+C en la terminal del proxy y un `kill` normal pueden hacer que cambie archivos que pertenecen a las versiones descritas más abajo, por ejemplo los de una conexión de Remote Link. Tampoco cierres la sesión ni reinicies el equipo antes del paso 6, porque el servicio puede volver a iniciarse cuando inicies sesión. Si ocurre de todos modos, repite el paso 1 antes de continuar.
+
+   **En Windows, desactiva ahora la tarea programada**, si la usas. Su script puede volver a poner por sí solo la versión anterior cuando faltan archivos de la nueva, sin comprobar tu configuración:
+
+   ```bat
+   schtasks /change /tn opencodex-proxy /disable
+   schtasks /end /tn opencodex-proxy
+   ```
+
+   **Muestra la lista de procesos.** No te guíes por el puerto, porque un proxy bloqueado tampoco responde. En macOS y Linux:
+
+   ```bash
+   ps axww -o pid,user,command | grep -Ei 'ocx|opencodex|src/cli(/index)?\.ts' | grep -wE 'start|opencodex-desktop'
+   ```
+
+   En Windows, usa PowerShell abierto como administrador, porque otras terminales pueden no mostrar todas las líneas de comandos:
+
+   ```powershell
+   Get-CimInstance Win32_Process | Where-Object CommandLine -match 'ocx|opencodex|src[\\/]cli([\\/]index)?\.ts' |
+     Select-Object ProcessId, @{n='User';e={$o = Invoke-CimMethod -InputObject $_ -MethodName GetOwner; $o.Domain + '\' + $o.User}}, CommandLine |
+     Format-List
+   ```
+
+   La lista muestra también el usuario de cada proceso. En lo que sigue, finaliza solo los procesos de la cuenta con la que usas OpenCodex, y uno que hayas iniciado para este directorio como otro usuario, por ejemplo con `sudo`. No toques nada más, tampoco un proceso sin nombre de usuario. Para finalizar un proceso, usa `kill -9 <pid>`, o `sudo kill -9 <pid>` si lo iniciaste con `sudo`. En Windows, usa `taskkill /f /pid <pid>` en el mismo PowerShell.
+
+   **Finaliza la aplicación de escritorio**, si la lista contiene `opencodex-desktop`. De lo contrario, volvería a iniciar su proxy. Después, cierra la bandeja con `Exit Tray` y cierra los clientes que inicias mediante `ocx`, como `ocx codex` o Codex con el shim de OpenCodex.
+
+   **Detén el servicio en segundo plano.** Esto es seguro para los archivos mencionados, porque un proxy que se ejecuta como servicio no los toca al detenerse. Si no usas uno de estos servicios, su comando indica que no existe. Puedes ignorarlo.
 
    | Servicio en segundo plano | Comandos |
    |---|---|
-   | Windows, tarea programada | `schtasks /change /tn opencodex-proxy /disable`, después `schtasks /end /tn opencodex-proxy` |
    | Windows, servicio nativo (terminal abierta como administrador) | `sc.exe stop opencodex-proxy-native` |
    | macOS | `launchctl bootout gui/$(id -u)/com.opencodex.proxy` y `launchctl bootout user/$(id -u)/com.opencodex.proxy` |
    | Linux | `systemctl --user stop opencodex-proxy` |
 
-   Si no usas uno de estos servicios, su comando indica que no existe. Puedes ignorarlo. Después, cierra la aplicación de escritorio, la bandeja y los clientes que inicias mediante `ocx`, como `ocx codex` o Codex con el shim de OpenCodex.
+   **Muestra otra vez la lista y finaliza lo que quede.** En Windows, empieza por todos los procesos `wscript.exe` o `cmd.exe` cuya línea de comandos contenga `opencodex-service`, porque vuelven a iniciar el proxy. Después, finaliza todos los proxies. Un proxy es un proceso cuya línea de comandos ejecuta `ocx`, `opencodex`, `src/cli/index.ts` o `src/cli.ts` con el argumento `start`.
 
-   Comprueba que no quede ningún proxy de este directorio. El archivo `runtime-port.json` de tu directorio de OpenCodex indica el `pid` y el `port` de su último proxy. Si el archivo no existe, no hay ninguno registrado. Abre `http://127.0.0.1:<port>/healthz`, o usa el `hostname` del archivo si indica otra dirección:
+   Muestra la lista una vez más. Si un proxy vuelve a aparecer con otro `pid`, algo todavía lo inicia. En ese caso, empieza de nuevo el paso 1. **No continúes con el paso 2 mientras aparezca en la lista un proxy que debas finalizar.**
+2. Copia todo el directorio de OpenCodex, que contiene la carpeta de la instantánea, a un lugar seguro. Conserva esta copia hasta que OpenCodex vuelva a funcionar bien.
+3. Mira en la carpeta de la instantánea. **No copies ni muevas a mano ninguno de sus archivos a su lugar.** La restauración combina tus claves actuales, compara los formatos de los archivos y comprueba a qué directorio pertenece cada uno. Una copia a mano no hace nada de eso.
 
-   - Si no hay respuesta, ese proxy está detenido.
-   - Una respuesta con `"service":"opencodex"` y el mismo `pid` es del proxy de este directorio. Finaliza ese proceso con `kill -9 <pid>`, o con `taskkill /f /pid <pid>` en Windows. En Windows, finaliza antes cualquier `wscript.exe` o `cmd.exe` restante cuya línea de comandos contenga el archivo `opencodex-service.cmd` de este directorio, porque vuelve a iniciar el proxy. Después, compruébalo otra vez.
-   - Cualquier otra respuesta es de otro directorio de OpenCodex o de otro programa. No toques ese proceso.
-
-   No uses `ocx stop` ni un `kill` normal para esto. Ambos pueden hacer que el proxy cambie archivos que pertenecen a las versiones descritas más abajo, por ejemplo los de una conexión de Remote Link. Tampoco cierres la sesión ni reinicies el equipo antes del paso 6, porque el servicio puede volver a iniciarse cuando inicies sesión. Si ocurre de todos modos, repite el paso 1 y después el paso 3.
-2. Copia todo el directorio de OpenCodex, que contiene la carpeta de la instantánea, a un lugar seguro. Si el manifiesto enumera archivos en `codex-home` o `user-home`, copia también los archivos actuales de esas ubicaciones.
-3. Decide qué versión quieres y usa un solo conjunto de archivos para ella:
-   - Para la versión anterior, copia los archivos de `files/` a su lugar y aparta todos los archivos que el manifiesto marque con `"present": false`. Una clave de API añadida después de la actualización solo está en el `config.json` más reciente.
-   - Para la versión nueva, copia los archivos de `live/` a su lugar y aparta todos los archivos que `update-snapshot-receipt.json` enumere en `createdByRestore`. Si no existen ni la carpeta `live/` ni esa lista, tus archivos siguen siendo los de la versión nueva.
-
-   En cualquier otro caso, no dejes los archivos como están: pueden ser una mezcla de ambas versiones.
-4. Instala con npm la versión que corresponda a esos archivos, incluso si ya está instalada, porque ese paquete puede estar incompleto. Indica la versión:
+   - **No contiene ni `update-snapshot-receipt.json` ni una carpeta `live/`.** La restauración se rechazó o se detuvo antes de cambiar nada. Tus archivos siguen siendo los de la versión nueva. Déjalos como están y continúa con el paso 4.
+   - **En cualquier otro caso**, también si no puedes ver el contenido de la carpeta, no continúes. Mantén todo detenido, deja todas las carpetas como están y [pide ayuda](https://github.com/lidge-jun/opencodex/issues/new/choose). Indica qué archivos hay en la carpeta de la instantánea y qué dice `error` en `update-snapshot-fence.json`. No adjuntes ninguno de los archivos.
+4. Instala de nuevo con npm la versión nueva, porque el paquete instalado puede estar incompleto. Para encontrar su número, mira las carpetas `.ocx-backup-<timestamp>` ([dónde están](#leftover-folders)). Usa solo aquella cuyo `.ocx-swap.json` nombre tu carpeta de instantánea `update-<id>` en `snapshot`, porque otro directorio de OpenCodex también puede tener una. El número es `installed` en ese archivo. Si ninguna carpeta nombra tu instantánea, pide ayuda en lugar de adivinar:
 
    ```bash
    npm install -g --allow-scripts=bun @bitkyc08/opencodex@<version>
    ```
 
-5. Solo ahora mueve la carpeta de la instantánea fuera de `backups`. Así OpenCodex sabe que los archivos están resueltos. Si la mueves antes de instalar, un comando `ocx` puede sustituir una versión nueva incompleta por la anterior, que quizá no pueda leer los archivos más recientes.
-6. Inicia OpenCodex mediante su servicio, la aplicación de escritorio o `ocx start`. Si desactivaste la tarea programada en Windows, actívala primero:
+5. Solo ahora mueve la carpeta de la instantánea fuera de `backups`. Así OpenCodex sabe que los archivos están resueltos. Si la mueves antes de instalar, un comando `ocx` puede sustituir una versión nueva incompleta por la anterior, que quizá no pueda leer tus archivos.
+6. Inicia OpenCodex mediante su servicio, la aplicación de escritorio o `ocx start`, y también los proxies de tus otros directorios. Si desactivaste la tarea programada en Windows, actívala primero:
 
    ```bat
    schtasks /change /tn opencodex-proxy /enable
    ```
+
+Si la versión nueva no se inicia, instala una posterior o pide ayuda. No instales la versión anterior sobre estos archivos, porque la restauración no confirmó que pueda leerlos.
 
 OpenCodex conserva la instantánea de la última actualización correcta y la de cada actualización fallida. Puedes eliminar la de una actualización fallida cuando OpenCodex vuelva a funcionar bien.
 

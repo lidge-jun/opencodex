@@ -58,7 +58,10 @@ const files = ["config.json", "state-manifest.json", "child/state.json", "child/
 const published = ({ home }: Home) => Object.fromEntries(files.map(file => [file, read(join(home, file))]));
 const preserved = ({ snapshotDir }: Home) => Object.fromEntries(files.map(file => [file, read(join(snapshotDir, "live/opencodex-home", file))]));
 
-/** The manual steps of the troubleshooting page, applied to a copy of an interrupted home. */
+/**
+ * Either set of files, rebuilt in a copy of an interrupted home. The troubleshooting page asks nobody to do this, but the
+ * snapshot has to hold enough for it wherever the restore stopped.
+ */
 function settledByHand(home: Home, version: "previous" | "new") {
   const copy = join(root, "settled");
   rmSync(copy, { recursive: true, force: true });
@@ -99,7 +102,7 @@ test("a restore killed before any of its writes is reported and can be finished"
   expect(expected["child/codex-routing.json"]).toBeNull();
   expect(preserved(reference)).toEqual(before);
 
-  let mixed = 0;
+  let mixed = 0, withoutReceipt = 0;
   for (let rename = 1; ; rename++) {
     const home = changedHome("round-" + rename);
     const run = restoreKilledAt(home, rename);
@@ -115,6 +118,13 @@ test("a restore killed before any of its writes is reported and can be finished"
     expect(state, "rename " + rename).toBe(rename === 1 ? "not-started" : "interrupted");
     if (rename === 1) expect(published(home)).toEqual(before);
     const now = published(home);
+    // The page relies on this: without a receipt the files are still the ones of the new version.
+    const receipt = read(join(home.snapshotDir, "update-snapshot-receipt.json"));
+    if (receipt === null) {
+      expect(now, "rename " + rename).toEqual(before);
+      expect(existsSync(join(home.snapshotDir, "live")), "rename " + rename).toBe(false);
+      if (state === "interrupted") withoutReceipt++;
+    }
     if (files.some(file => now[file] === expected[file]) && files.some(file => now[file] !== expected[file])) mixed++;
     // Wherever it stopped, a person can put either complete set of files in place.
     expect(settledByHand(home, "new"), "rename " + rename).toEqual(before);
@@ -129,6 +139,26 @@ test("a restore killed before any of its writes is reported and can be finished"
   }
   // Some rounds really stopped between two stores.
   expect(mixed).toBeGreaterThan(2);
+  expect(withoutReceipt).toBeGreaterThan(0);
+});
+
+test.each([
+  ["the previous version cannot read a file that the snapshot does not hold", "N-1 cannot read", ({ home }: Home) => {
+    const current = JSON.parse(readFileSync(join(home, "state-manifest.json"), "utf8"));
+    current.stores["admin-api-token"].format++;
+    writeFileSync(join(home, "state-manifest.json"), JSON.stringify(current));
+  }],
+  ["a file of the snapshot is damaged", "snapshot", ({ snapshotDir }: Home) => writeFileSync(join(snapshotDir, "files/opencodex-home/config.json"), "{}")],
+] as [string, string, (home: Home) => void][])("a restore refused because %s changes nothing and leaves no receipt", (_name, reason, damage) => {
+  const home = changedHome("refused");
+  damage(home);
+  const before = published(home);
+  let error = "";
+  try { error = restoreState(home).error ?? ""; } catch (thrown) { error = (thrown as Error).message; }
+  expect(error).toStartWith(reason);
+  expect(JSON.parse(read(join(home.snapshotDir, "update-snapshot-fence.json"))!)).toMatchObject({ state: "failed", error });
+  expect(published(home)).toEqual(before);
+  for (const name of ["update-snapshot-receipt.json", "live"]) expect(existsSync(join(home.snapshotDir, name))).toBe(false);
 });
 
 test.each(["the new version is still installed", "no package is installed"])("a restore depends on nothing but the snapshot when %s", installed => {

@@ -4276,6 +4276,7 @@
 2	a restore depends on nothing but the snapshot when %s
 1	a restore killed before any of its writes is reported and can be finished
 1	a restore of a plain ledger removes the empty folder that a refused pass left
+2	a restore refused because %s changes nothing and leaves no receipt
 2	a restore that is killed while it %s blocks a start
 2	a restore that is refused because %s changes nothing and still blocks a start
 1	a restored shared binding survives a model eligibility detour
