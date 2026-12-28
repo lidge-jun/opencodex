@@ -1,5 +1,4 @@
-// Copy of goat-si/goat@9f94716d7c13f57d13e60858cac709c9449e944a crates/goat2-engine-codex/src/usage_credits_tests.rs (MIT).
-//! Paid credits, earned resets and the backend's word on included usage (pinned schema 0.179.0).
+//! Paid credits, earned resets and the backend's word on included usage (pinned schema 0.180.0).
 use super::*;
 use serde_json::json;
 
@@ -13,8 +12,8 @@ fn update(value: Value) -> RateLimitSnapshot {
     serde_json::from_value(value).unwrap()
 }
 
-fn instance() -> ProviderInstanceId {
-    ProviderInstanceId::new("codex")
+fn instance() -> String {
+    "codex".to_owned()
 }
 
 #[test]
@@ -45,7 +44,7 @@ fn a_read_carries_credits_and_the_reset_that_expires_first() {
     );
     assert_eq!(
         resets.next_expires_at,
-        Some(crate::items::rfc3339_ms(1_900_100_000_000))
+        Some(crate::time::rfc3339_ms(1_900_100_000_000))
     );
     let none = snapshot_from_read(&instance(), read(json!({"rateLimits": {}})), NOW);
     assert_eq!((none.credits, none.reset_credits), (None, None));

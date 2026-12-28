@@ -1,15 +1,4 @@
-// Copy of goat-si/goat@9f94716d7c13f57d13e60858cac709c9449e944a crates/goat2-engine-api/src/time.rs (MIT).
 //! Shared UTC RFC 3339 timestamp formatting and strict parsing helpers.
-
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
-
-/// Current time in milliseconds since the Unix epoch.
-pub fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
-}
 
 /// Format epoch milliseconds as canonical UTC RFC 3339 with milliseconds
 /// (`YYYY-MM-DDTHH:MM:SS.sssZ`), using Euclidean division for pre-epoch values.
@@ -25,17 +14,6 @@ pub fn rfc3339_ms(ms: i64) -> String {
         time % 3600 / 60,
         time % 60
     )
-}
-
-/// Current time as canonical UTC RFC 3339 (`YYYY-MM-DDTHH:MM:SS.sssZ`).
-pub fn now_rfc3339() -> String {
-    rfc3339_ms(now_ms())
-}
-
-/// Canonical UTC RFC 3339 time `after` from now.
-pub fn rfc3339_after(after: Duration) -> String {
-    let delta = i64::try_from(after.as_millis()).unwrap_or(i64::MAX);
-    rfc3339_ms(now_ms().saturating_add(delta))
 }
 
 fn is_leap_year(year: i64) -> bool {

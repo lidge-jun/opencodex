@@ -84,7 +84,7 @@ describe.skipIf(skipped)("the Rust sources in the npm package", () => {
           expect(existsSync(path), path).toBe(true);
         }
       }
-      if (manifest.includes("ocx-child")) expect(local.map(entry => entry.name).sort()).toEqual(["goat2-secret-redaction", "ocx-acp", "opencodex-child"]);
+      if (manifest.includes("ocx-child")) expect(local.map(entry => entry.name).sort()).toEqual(["goat2-secret-redaction", "goat2-usage", "ocx-acp", "opencodex-child"]);
     }, 2 * CARGO_MS);
 
     test.skipIf(process.env.OCX_PACKAGED_RUST_CHECK !== "1")(manifest + " compiles from the packed files", () => {

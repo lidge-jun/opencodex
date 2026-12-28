@@ -5,9 +5,9 @@ use std::fmt;
 use crate::engine_acp::agents::grok_xai_oauth::{
     RealPace, XaiOAuthEndpoint, device_sign_in_with_client, legacy_slot_auth_file,
 };
-use crate::engine_api::time::now_ms;
 use crate::env::{ProxyConfig, current_host_env};
 use crate::http::client_builder;
+use crate::usage_wire::now_ms;
 
 /// The contents for `auth.json` in a Grok home directory. They hold the tokens, so the file has
 /// to be readable by its owner only.
@@ -37,7 +37,8 @@ pub async fn grok_sign_in(
     let tokens = device_sign_in_with_client(&endpoint, &RealPace::start(), &show, client)
         .await
         .map_err(|err| opencodex_message(&err).to_string())?;
-    let (contents, email) = legacy_slot_auth_file(&tokens, now_ms());
+    let (contents, email) =
+        legacy_slot_auth_file(&tokens, i64::try_from(now_ms()).unwrap_or(i64::MAX));
     Ok(GrokAuthFile { contents, email })
 }
 

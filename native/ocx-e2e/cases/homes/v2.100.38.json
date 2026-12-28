@@ -1,0 +1,30 @@
+{
+  "v": 1,
+  "id": "home.swap.v2_100_38",
+  "summary": "A published synthetic home survives repeated current-engine reopens and refuses a future state format without a write.",
+  "origin": {
+    "kind": "contract",
+    "refs": ["AGENTS.md"],
+    "behaviours": ["repeated current-engine home reopen", "newer format is byte-identical on refusal"]
+  },
+  "published": {
+    "version": "2.100.38",
+    "platform": "linux-x64",
+    "variant": "clean",
+    "syntheticOnly": true
+  },
+  "preserve": {
+    "accountFiles": ["config.json", "auth.json", "codex-accounts.json"],
+    "unknownFields": [
+      { "file": "config.json", "pointer": "/xFutureTopLevel" },
+      { "file": "config.json", "pointer": "/xFutureScalar" }
+    ],
+    "byteExactFiles": ["auth.json", "codex-accounts.json"]
+  },
+  "future": {
+    "manifestFile": "state-manifest.json",
+    "storeId": "config",
+    "currentFormat": 2,
+    "futureFormat": 3
+  }
+}
