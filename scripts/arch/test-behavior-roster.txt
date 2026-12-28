@@ -55689,6 +55689,11 @@
 1	an Aside profile is settled in its own store
 # recovery refuses a wrong-family echoed routing header
 6	refuses %s
+# recreating a removed combo
+1	an update of a stored combo still leaves these fields to the server
+1	does not force an effort that the draft has cleared
+1	keeps the description and the cooldown and effort settings of the draft
+1	matches the draft when the server trims the description
 # recycling exit flag (#563)
 1	markRecyclingForExit flips the recycle sentinel for syncCleanup
 # redactHeaders

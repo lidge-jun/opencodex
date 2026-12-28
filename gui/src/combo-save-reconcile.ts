@@ -25,6 +25,9 @@ function normalizeSerializedCombo(item: ComboItem): ComboItem {
   return {
     ...item,
     id: item.id.trim(),
+    // The server trims the description, and drops "force" when there is no effort to force.
+    ...(item.description ? { description: item.description.trim() || null } : {}),
+    defaultEffortMode: item.defaultEffort === null ? undefined : item.defaultEffortMode,
     decisionModel: item.decisionModel?.trim() || undefined,
     targets: item.targets.map(target => ({
       ...target,

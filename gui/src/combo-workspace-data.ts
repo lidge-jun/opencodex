@@ -627,6 +627,10 @@ export function toPutBody(
     quotaOnlyFallback?: boolean;
     preserveFallbackModel?: boolean;
     displayName?: string;
+    description?: string;
+    cooldownMs?: number;
+    waitForCooldownMs?: number;
+    defaultEffortMode?: "force";
     decisionProvider?: string | null;
     decisionModel?: string | null;
     decisionTimeoutMs?: number | null;
@@ -690,6 +694,15 @@ export function toPutBody(
       ...(item.alias && item.alias.trim() ? { alias: item.alias.trim() } : {}),
       ...(item.nativeAlias ? { nativeAlias: true } : {}),
       ...(item.displayName && item.displayName.trim() ? { displayName: item.displayName.trim() } : {}),
+      // The page does not edit these, and the server keeps them on an update that omits them. A new
+      // combo has no stored row to keep them from, so recreating a removed one has to send them.
+      ...(stored === null ? {
+        ...(item.description?.trim() ? { description: item.description.trim() } : {}),
+        ...(item.cooldownMs !== undefined ? { cooldownMs: item.cooldownMs } : {}),
+        ...(item.waitForCooldownMs ? { waitForCooldownMs: item.waitForCooldownMs } : {}),
+        // The server refuses "force" without an effort to force.
+        ...(item.defaultEffortMode === "force" && item.defaultEffort !== null ? { defaultEffortMode: "force" as const } : {}),
+      } : {}),
       // JEV only: explicit null selects the default, since the server keeps an omitted field.
       // Other strategies omit both; the server drops stored values and rejects sent ones.
       // One normalized model value drives both selectors, so a blank model input cannot send
