@@ -9,6 +9,9 @@ import {
   RetiredSessions,
 } from "../../src/adapters/agy-acp/recovery";
 import { errorCode, fixtureResumeOwner, methods, parsed, run, script, terminal } from "../fixtures/agy-acp/harness";
+import { useAgyDefaultHome } from "../helpers/agy-default-home";
+
+useAgyDefaultHome();
 
 afterEach(() => clearKeptSessionsForTests());
 
