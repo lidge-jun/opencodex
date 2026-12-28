@@ -34,12 +34,13 @@ export function isCleanupWrite(method: string, path: string): boolean {
   return listed(CLEANUP_WRITES, method, path);
 }
 
-/** The route, or something in the JSON body, came after v2.100.38. */
-export function isMissingFromLegacy(method: string, path: string, body?: string): boolean {
+/** The route, provider, or JSON body value came after v2.100.38. */
+export function isMissingFromLegacy(method: string, path: string, body?: string, queryProvider?: string): boolean {
   if (listed(WRITES_MISSING_FROM_LEGACY, method, path)) return true;
   const limits = FIELDS_MISSING_FROM_LEGACY.filter(([rowMethod, pattern]) => rowMethod === method && pathMatches(pattern, path));
   if (limits.length === 0) return false;
   const fields = bodyFields(body);
   return limits.some(([, , field, values]) =>
+    (field === "provider" && queryProvider !== undefined && values?.includes(queryProvider)) ||
     Object.hasOwn(fields, field) && (values === undefined || values.includes(fields[field] as string)));
 }

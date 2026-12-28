@@ -56,6 +56,17 @@ export const WRITES_MISSING_FROM_LEGACY: readonly RouteRow[] = [
   ["PUT", "/api/vibe-acp/settings"],
   ["POST", "/api/client-integrations/recover"],
   ["POST", "/api/client-integrations/aside/profiles/{profileId}/recover"],
+  ["PUT", "/api/colab/client"],
+  ["DELETE", "/api/colab/client"],
+  ["PUT", "/api/colab/settings"],
+  ["POST", "/api/colab/run"],
+  ["POST", "/api/colab/runtimes"],
+  ["DELETE", "/api/colab/runtimes/{id}"],
+  ["DELETE", "/api/colab/agent/runtimes/{id}"],
+  ["PUT", "/api/colab/runtimes/{id}/files"],
+  ["POST", "/api/colab/jobs/{id}"],
+  ["PUT", "/api/colab/clients/{client}"],
+  ["DELETE", "/api/colab/clients/{client}"],
 ];
 
 /**
@@ -68,4 +79,9 @@ export const FIELDS_MISSING_FROM_LEGACY: readonly (readonly [method: string, pat
   ["PATCH", "/api/providers", "accountPoolStrategy"],
   ["PUT", "/api/pool/settings", "strategy", ["sticky-cache"]],
   ["POST", "/api/antigravity-acp/accounts", "action", ["relogin", "cancel_relogin"]],
+  ["POST", "/api/oauth/login", "provider", ["google-colab"]],
+  ["POST", "/api/oauth/login/code", "provider", ["google-colab"]],
+  ["PUT", "/api/oauth/accounts/active", "provider", ["google-colab"]],
+  ["DELETE", "/api/oauth/accounts", "provider", ["google-colab"]],
+  ["POST", "/api/oauth/logout", "provider", ["google-colab"]],
 ];

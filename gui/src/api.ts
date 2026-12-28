@@ -179,6 +179,8 @@ export interface ManagementWrite {
   method: string;
   /** Path below the plane's base URL. */
   path: string;
+  /** Only the provider selector is needed. Keep the rest of the query private. */
+  queryProvider?: string;
   /** The JSON text of the request, when it has one. */
   body?: string;
   signal?: AbortSignal;
@@ -951,6 +953,7 @@ export function installApiAuthFetch(): void {
       const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
       return {
         plane: classified.plane, method, path: relativeTargetPath(runtime(classified.plane).target, url) ?? url.pathname,
+        queryProvider: url.searchParams.get("provider") ?? undefined,
         ...(typeof init?.body === "string" ? { body: init.body } : {}),
         signal: init?.signal ?? (input instanceof Request ? input.signal : undefined),
       };
