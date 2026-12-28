@@ -40,12 +40,13 @@ missing successful terminal suppresses decoration. For one final prose message i
 suffix consistently to the delta stream and snapshots. Tool iterations, JSON content, commentary,
 subagents and native WebSocket delivery have no suffix. Copies and saved history include the text.
 
-A terminal response can carry an explicitly empty `output`. The deltas, text closures and finished item
-must then agree with each other. `src/server/responses/reply-label-closing.ts` binds the response, lane and
-model identity and recognizes output-free control events and signed reasoning after the message.
+A terminal response can carry an explicitly empty `output`. The streamed text, the text closures and the
+finished item must then agree with each other. `src/server/responses/reply-label-closing.ts` binds the response,
+lane and model identity and recognizes output-free control events and signed reasoning after the message.
 `src/server/responses/reply-label-notices.ts` judges `response.metadata` notices without interpreting category
-names. Every flag and decision must hold its exact neutral value. A decision against the reply suppresses the
-label wherever it arrives. An unreviewed event, field or identity among the closing frames does the same.
+names. Among the closing frames every flag and decision must hold its exact neutral value, and an unreviewed
+event, field or identity suppresses the label. Earlier notices are scanned for decisions only. One that
+blocks, hides or holds this reply, or names no item, suppresses the label in any shape.
 All of these events are forwarded unchanged apart from consistent sequence numbers.
 
 `src/server/responses/reply-label-history.ts` removes the reserved ending on replayed final assistant

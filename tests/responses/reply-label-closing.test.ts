@@ -94,6 +94,26 @@ test("a decision against the reply wins wherever it arrives", async () => {
   other.splice(3, 0, decision({ item_id: "other", moderated: true }));
   await labeled(number(other));
 });
+test("an early decision counts in any shape, and between content parts", async () => {
+  const against = { final_answer_moderation: { item_id: "m", moderated: true } };
+  const M = (value: Row) => ({ openai_chatgpt_moderation_metadata: value });
+  const place = (n: Row, index = 3) => { const rows = stream(); rows.splice(index, 0, structuredClone(n)); return number(rows); };
+  for (const n of [
+    notice({ new_field: 1, ...M(against) }), notice({ type: "unfamiliar", ...M(against) }),
+    notice(M({ final_answer_moderation: { moderated: true } })), { ...notice(M(against)), extra: 1 },
+    { type: "response.metadata", metadata: { guardian: { item_id: "m", requires_review: true } } },
+    notice(M({ safety_block: { reason: "x" } })), notice(M({ generation: { is_blocked: true } })),
+    notice({ ...M(against), padding: "x".repeat(70_000) }),
+    { ...notice({}), safety_block: { reason: "x" } },
+  ]) await untouched(place(n));
+  for (const n of [notice({ new_field: 1 }), notice(M({ prompt: { is_blocked: false } })),
+    notice(M({ final_answer_moderation: { item_id: "other", moderated: true } }))]) await labeled(place(n));
+  const split = stream();
+  const half = [{ ...at, delta: "isolated " }, { ...at, delta: text.slice(9) }];
+  split.splice(2, 1, { type: "response.output_text.delta", ...half[0] }, { type: "response.output_text.done", ...at, text: "isolated " },
+    notice(M(against)), { type: "response.output_text.delta", ...half[1] });
+  await untouched(number(split));
+});
 test("active flags, tool data, foreign identities and unknown fields keep the original bytes", async () => {
   const flags = (v: unknown) => classified({ A1: v });
   for (const late of [

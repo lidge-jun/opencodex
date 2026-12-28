@@ -1,7 +1,7 @@
 import { replaceSseDataPayload, sseDataPayload } from "../sse-payload-rewrite";
 import { excludedFields, HiddenTail, needsBinding, outputFree, StreamIdentity } from "./reply-label-closing";
 import { strip } from "./reply-label-history";
-import { mayDecide, reviewNotice } from "./reply-label-notices";
+import { adverseTargets, reviewNotice } from "./reply-label-notices";
 type Row = Record<string, any>;
 type Find = () => string | undefined;
 const cap = 4 * 1024 * 1024;
@@ -102,10 +102,10 @@ function consistentText(tail: Frame[], delta: Row | undefined, closed: Row, sour
 }
 
 type Closing = {
-  tail: Frame[]; early: Frame[]; delta: Row | undefined;
+  tail: Frame[]; adverse: Set<string>; delta: Row | undefined;
   identity: StreamIdentity; omit: Set<string>; lastSequence: number;
 };
-function amend({ tail, early, delta, identity, omit, lastSequence }: Closing, find: Find) {
+function amend({ tail, adverse, delta, identity, omit, lastSequence }: Closing, find: Find) {
   let closed: Row | undefined, terminal: Row | undefined;
   let sequence = lastSequence, bindingNeeded = false, echoedModel = false;
   const hidden = new HiddenTail(omit);
@@ -161,9 +161,9 @@ function amend({ tail, early, delta, identity, omit, lastSequence }: Closing, fi
     source = prose(item),
     r = terminal.response,
     copy = snapshot(r);
-  if (!source || copy === null) return;
-  // Earlier notices were already forwarded. Only a decision about this reply counts.
-  if (early.some(({ e, raw }) => mayDecide(e) && reviewNotice(e, identity, item.id, raw.length) === "against")) return;
+  if (!source || copy === null || (!copy && r.output_text != null && r.output_text !== source.text)) return;
+  // A decision against this reply counts wherever it arrived in the stream.
+  if (adverse.has("") || adverse.has(item.id)) return;
   if (notices.some(({ e, raw }) => reviewNotice(e, identity, item.id, raw.length) !== "neutral")) return;
   // The ChatGPT backend ends a streamed reply with an explicitly empty output
   // array. The items were already delivered, so there is no copy to compare.
@@ -225,7 +225,7 @@ function amend({ tail, early, delta, identity, omit, lastSequence }: Closing, fi
 // Only closing frames wait. Live deltas go straight through. An EOF without a
 // successful terminal, abort, malformed event or inconsistent ID keeps original bytes.
 function frames(find: Find, identity: StreamIdentity, omit: Set<string>) {
-  const early: Frame[] = [];
+  const adverse = new Set<string>();
   let tail: Frame[] = [],
     held = 0,
     fragment: Buffer = Buffer.alloc(0),
@@ -257,6 +257,7 @@ function frames(find: Find, identity: StreamIdentity, omit: Set<string>) {
     const kind = e?.type;
     if (kind === "response.created" && identity.id) passthrough = true;
     if (kind) identity.track(e);
+    if (kind === "response.metadata") for (const id of adverseTargets(e, raw.length)) adverse.add(id);
     if (kind === "response.output_item.added" && e.item?.type === "message") currentItem = e.item.id;
     if (kind === "response.output_text.delta" && e.item_id && currentItem && currentItem !== e.item_id)
       passthrough = true;
@@ -281,7 +282,7 @@ function frames(find: Find, identity: StreamIdentity, omit: Set<string>) {
       (kind === "response.output_text.delta" && (typeof e.delta !== "string"
         || (delta?.text?.length ?? 0) + e.delta.length > cap)) ||
       held + raw.length > cap ||
-      tail.length >= maxFrames || early.length >= maxFrames
+      tail.length >= maxFrames || adverse.size >= maxFrames
     )
       passthrough = true;
     if (passthrough) {
@@ -346,7 +347,6 @@ function frames(find: Find, identity: StreamIdentity, omit: Set<string>) {
       held += raw.length;
     } else {
       if (Number.isSafeInteger(e.sequence_number)) lastSequence = e.sequence_number;
-      if (kind === "response.metadata") early.push({ e, raw });
       c.enqueue(raw);
     }
   }
@@ -397,7 +397,7 @@ function frames(find: Find, identity: StreamIdentity, omit: Set<string>) {
       if (terminal && !passthrough) {
         let amended;
         try {
-          amended = amend({ tail, early, delta, identity, omit, lastSequence }, find);
+          amended = amend({ tail, adverse, delta, identity, omit, lastSequence }, find);
         } catch {
           // The original frames remain available even if an optional rewrite fails.
           return emit(c);

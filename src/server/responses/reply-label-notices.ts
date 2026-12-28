@@ -176,8 +176,28 @@ export function reviewNotice(e: Row, identity: StreamIdentity, itemId: string, b
   return "neutral";
 }
 
-/** Whether a notice that was already forwarded could carry a decision about a reply. */
-export function mayDecide(e: Row) {
-  const m = e.metadata;
-  return !!(m?.guardian || m?.final_answer_moderation || m?.[moderation]?.final_answer_moderation);
+// A notice can arrive before the closing frames, in a shape nobody reviewed.
+// Collect whom an adverse decision names. "" means it names no item, so it
+// counts against any reply. Unfamiliar neutral fields are not a decision.
+export function adverseTargets(event: unknown, bytes: number): string[] {
+  const found = new Set<string>();
+  let left = 4096;
+  function walk(value: unknown, target: string, depth: number) {
+    if (value === null || typeof value !== "object" || found.has("")) return;
+    if (--left < 0 || depth > 12) { found.add(""); return; }
+    if (Array.isArray(value)) { for (const v of value) walk(v, target, depth + 1); return; }
+    const entries = Object.entries(value);
+    const own = entries.find(([key]) => key === "item_id")?.[1];
+    const named = typeof own === "string" && own ? own : target;
+    for (const [key, v] of entries) {
+      const name = key.toLowerCase().replace(/[_.-]/g, "");
+      if (["requiresreview", "moderated", "blocked", "isblocked", "flagged"].includes(name) ? v !== false
+        : ["safetyblock", "safetyrecourse"].includes(name) ? v !== null
+        : name === "display" && !visible(v)) found.add(named);
+      else walk(v, named, depth + 1);
+    }
+  }
+  if (bytes > 65536) return [""];
+  walk(event, "", 0);
+  return [...found];
 }

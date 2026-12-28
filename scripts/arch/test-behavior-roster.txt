@@ -4918,6 +4918,7 @@
 1	an available preflight dispatches the turn
 1	an earlier tunnel identified by pid, argv and start time is stopped before any candidate, rechecked before SIGKILL
 1	an early child exit fails the request write with EPIPE in the case that wrote it
+1	an early decision counts in any shape, and between content parts
 1	an early same-parent rich continuation cannot escape to normal dispatch
 1	an edit made before the first save still survives
 1	an edit refused while a removal of the link is unfinished names the way to finish that removal
