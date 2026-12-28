@@ -60,7 +60,7 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { npmCachePreflightFailureMessage, resolveNpmCachePath, runNpmCachePreflight, } from \"../src/update/npm-cache-preflight.mjs\";",
     "import { handoffWindowsTrayForUpdate, planWindowsTrayUpdate, windowsTrayStopConfirmed } from \"../src/update/tray-update-plan.mjs\";",
     "import { launcherUsableAfterNpmUpdate, transactionalNpmUpdate as transactionalNpmUpdateSync, transactionalNpmUpdateAsync } from \"../src/update/transactional-install.mjs\";",
-    'import { openManagedActivation } from "../src/update/managed-activation.mjs";',
+    'import { openManagedActivation, settleManagedActivation } from "../src/update/managed-activation.mjs";',
     "import { openLauncherActivation, restorePending, runLauncherUpdateStartup, updateContention } from \"../src/update/launcher-update-flow.mjs\";",
     // Rollback of an npm swap whose new version did not start; the caller authorizes the live rename.
     'import { settleFailedStart } from "../src/update/update-rollback.mjs";',
@@ -87,6 +87,7 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { freshServingPid, hasRestartableServiceManager, readParentPid, readServiceManagerPid, restartServiceManagerJob, supervisionVerdict, unsettledManagerWarning, unsupervisedRuntimeWarning, } from \"./supervised-recovery.mjs\";",
   ],
   "src/update/managed-activation.mjs": [
+    "import { settleRecordedSnapshot } from \"./state-snapshot.mjs\";",
     "import { lstatSync, readFileSync, readlinkSync, realpathSync } from \"node:fs\";",
     "import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from \"node:path\";",
     "import { acquireActivationLock, beginActivationJournal, createUpdateRecord, readActivationJournal, transitionActivationJournal } from \"./activation-journal.mjs\";",
@@ -109,7 +110,7 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { chooseLkgName, clearRestorable, durableMove, externalInstallDecision, failedPath, lkgName, markRestorable, observedInstallIdentity, rollbackTwoAction, syncDirectories, syncFiles } from \"./lkg.mjs\";",
     "import { bootRestoreProbe, listUpdateBackups, readSwapState, renameWithRetry, verifyInstallTree, writeRecoveryMarker } from \"./transactional-install.mjs\";",
     "import { isUpdateInFlight, inspectUpdateMarker, inspectUpdateSyncMutex, parentOwnsUpdateMutex, updateMutexAgeMs } from \"./sync-update-mutex.mjs\";",
-    "import { asksForHelp, checkNpmStateSnapshot, effectiveCodexHome, interruptedSnapshot, previousPackageMayReturn, settleActivationSnapshot } from \"./npm-state-snapshot.mjs\";",
+    "import { asksForHelp, checkNpmStateSnapshot, effectiveCodexHome, interruptedSnapshot, previousPackageMayReturn, settleRecordedSnapshot, UNMOVED } from \"./npm-state-snapshot.mjs\";",
     "import { inspectStateRestore, restoreState } from \"./state-restore.mjs\";",
     "import { snapshotPath } from \"./state-snapshot.mjs\";",
     "import { guardedRenameSync, ownedArtifactRm, ownedArtifactRmAsync } from \"./mutation-guard.mjs\";",
@@ -160,7 +161,7 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     'import { runWindowsInstallerSync } from "./npm-install.mjs";',
     // Formatting only: recovery guidance for a refusal by a witnessless update marker (#8524).
     'import { staleUpdateMarkerHint } from "./sync-update-mutex.mjs";',
-    'import { openManagedActivation } from "./managed-activation.mjs";',
+    'import { openManagedActivation, settleManagedActivation } from "./managed-activation.mjs";',
     "import { updateContention } from \"./launcher-update-flow.mjs\";",
     "import { guardedRun, guardedSpawn, guardedSpawnSync } from \"./mutation-guard.mjs\";",
     "import { probeSpawn, probeSpawnSync } from \"./mutation-guard.mjs\";",
@@ -547,7 +548,7 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
   ],
   "src/update/npm-state-snapshot.mjs": [
     'export { interruptedSnapshot } from "./state-restore.mjs";',
-    'export { settleActivationSnapshot } from "./state-snapshot.mjs";',
+    'export { settleActivationSnapshot, settleRecordedSnapshot, UNMOVED } from "./state-snapshot.mjs";',
     "import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from \"node:fs\";",
     "import { homedir } from \"node:os\";",
     "import { basename, dirname, join, resolve } from \"node:path\";",

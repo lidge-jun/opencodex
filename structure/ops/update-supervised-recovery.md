@@ -89,11 +89,11 @@ reserved for U-08b and holds an owner epoch.
 
 `runLauncherUpdateStartup` runs in `bin/ocx.mjs` before Bun is resolved. `start` and `service install|repair|start` settle
 an abandoned attempt and may enter probation. All other commands do neither and move or remove no package. Children of a
-running updater, also of an older one, pass when their parent holds the update mutex. During a rollback they pass only
-after it recorded `package-kept`: the state is back, no move is under way and the live package is complete. An unreadable
-journal, a lock whose owner is unknown and a recovery that cannot finish refuse the start with exit code 10. An unknown,
-malformed or oversized journal refuses only a new update. A final or missing journal never restores a `.ocx-lkg-*` package,
-so a missing Bun binary is downloaded again as usual.
+running updater, also of an older one, pass when their parent holds the update mutex. During a rollback they wait. If only
+the package move failed (step `package-kept`), the updater ends the rollback as `recovery_required` before it starts the
+complete new version, which may then write new state. An unreadable journal, a lock whose owner is unknown and a recovery
+that cannot finish refuse the start with exit code 10. An unknown, malformed or oversized journal refuses only a new
+update. A final or missing journal never restores a `.ocx-lkg-*` package, so a missing Bun binary is downloaded again.
 
 An interrupted state restore belongs to the home. It is finished before any command that uses the home, or the command is
 refused, whichever installation or journal it came from. `ocx update` settles it before it plans. A plan alone changes
@@ -109,8 +109,8 @@ launchd, systemd and the Windows service wrapper can start Bun without `bin/ocx.
 The selector of U-07b covers them. U-08b resumes a rollback killed between its steps on those paths.
 
 Bun and pnpm replace their own package trees, so their records admit, exclude and record an update but keep no previous
-package. Their `from.root` equals `to.root`, `manager` names the package manager, and `activeRoot` names the verified path,
-which pnpm may change. The npm startup check never acts on them.
+package. Their `from.root` equals `to.root`, `manager` names the package manager, and `activeRoot` names the verified
+path, which pnpm may change. The npm startup check never acts on them. `ocx update` closes them even when up to date.
 
 The home is resolved to its real path once per operation (`activationHome`), so a home that is itself a link works and the
 journal names the same directory as the snapshot. Before the proxy is stopped, an update refuses links in the `update`

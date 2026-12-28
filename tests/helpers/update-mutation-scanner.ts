@@ -60,7 +60,7 @@ function stateCallAllowed(node: ts.CallExpression, file: string): boolean {
     "src/update/state-snapshot.mjs": {
       chmodSync: new Set(["writeExclusiveDurable", "writeReplaceDurable"]),
       closeSync: new Set(["syncDirectory", "writeExclusiveDurable", "writeReplaceDurable"]),
-      existsSync: new Set(["createStateSnapshot"]),
+      existsSync: new Set(["createStateSnapshot", "settleRecordedSnapshot"]),
       fsyncSync: new Set(["syncDirectory", "writeExclusiveDurable", "writeReplaceDurable"]),
       lstatSync: new Set(["ensureRegular", "safeJoin", "applyWindowsPrivateAcl", "createStateSnapshot"]),
       mkdirSync: new Set(["createStateSnapshot"]),
@@ -95,7 +95,7 @@ function stateCallAllowed(node: ts.CallExpression, file: string): boolean {
   const line = node.getSourceFile().getLineAndCharacterOfPosition(node.getStart()).line + 1;
   const allowedLines = {
     "src/update/state-snapshot.mjs": {
-      chmodSync: [95, 107], closeSync: [76, 98, 108], existsSync: [373], fsyncSync: [72, 96, 107],
+      chmodSync: [95, 107], closeSync: [76, 98, 108], existsSync: [373, 577], fsyncSync: [72, 96, 107],
       lstatSync: [41, 54, 58, 188, 370], mkdirSync: [374, 402], openSync: [71, 91, 106],
       readFileSync: [172, 173, 248, 257, 486, 487, 488], readdirSync: [157, 256, 295],
       renameSync: [100, 109], rmSync: [275, 277, 278, 379, 451], rmdirSync: [305], statSync: [216],

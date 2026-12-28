@@ -8,15 +8,13 @@ import { launcherModules } from "./launcher-modules.mjs";
 import { chooseLkgName, clearRestorable, durableMove, externalInstallDecision, failedPath, lkgName, markRestorable, observedInstallIdentity, rollbackTwoAction, syncDirectories, syncFiles } from "./lkg.mjs";
 import { bootRestoreProbe, listUpdateBackups, readSwapState, renameWithRetry, verifyInstallTree, writeRecoveryMarker } from "./transactional-install.mjs";
 import { isUpdateInFlight, inspectUpdateMarker, inspectUpdateSyncMutex, parentOwnsUpdateMutex, updateMutexAgeMs } from "./sync-update-mutex.mjs";
-import { asksForHelp, checkNpmStateSnapshot, effectiveCodexHome, interruptedSnapshot, previousPackageMayReturn, settleActivationSnapshot } from "./npm-state-snapshot.mjs";
+import { asksForHelp, checkNpmStateSnapshot, effectiveCodexHome, interruptedSnapshot, previousPackageMayReturn, settleRecordedSnapshot, UNMOVED } from "./npm-state-snapshot.mjs";
 import { inspectStateRestore, restoreState } from "./state-restore.mjs";
 import { snapshotPath } from "./state-snapshot.mjs";
 import { guardedRenameSync, ownedArtifactRm, ownedArtifactRmAsync } from "./mutation-guard.mjs";
 
 const terminal = new Set(["cancelled", "committed", "closed", "recovery_required"]);
 const preMove = new Set(["pre_snapshot", "pre_spawn"]);
-/** The `step` of a cancelled record whose first package rename cannot have happened. */
-const UNMOVED = "before-first-rename";
 const present = path => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
 const matches = (path, expected) => present(path) &&
   !externalInstallDecision(observedInstallIdentity(path), { ...expected, root: path }).cancelled;
@@ -43,10 +41,8 @@ function parkedTrees(scopeRoot, record) {
   return [...(record.previousTrees ?? []), record.from, ...rejected].filter(tree => ownsTree(scopeRoot, tree));
 }
 
+/** The `step` of a rollback that restored the state and then left a package in place. */
 const PACKAGE_KEPT = "package-kept";
-/** Whether a rollback ended with a complete package in place after it had restored the state. */
-const mayStartAfterRollback = (home, packageDir, record) => record.step === PACKAGE_KEPT && !interruptedSnapshot(home)
-  && [record.to, record.from].some(tree => complete(packageDir, tree));
 const REMOVING_PREFIX = ".ocx-removing-";
 const REMOVING_NAME = /^\.ocx-removing-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
@@ -77,19 +73,15 @@ function resume({ home, packageDir, lock, record, io, roots, serving = false, re
       throw new Error("Activation journal changed");
     }
   };
-  const settle = () => {
-    check();
-    // An npm update goes without a snapshot only when it has no permission over the home, so it leaves all others there.
-    if (record.snapshot) settleActivationSnapshot({ home, attempt: record.attempt,
-      outcome: record.phase === "closed" ? "rolled_back" : record.phase, packagesUnmoved: record.phase === "cancelled" && record.step === UNMOVED });
-  };
-  /** A kill between a final record and its snapshot leaves the snapshot open. Repeating the settlement is harmless. */
-  const settleAgain = () => { if (!record.snapshot || present(record.snapshot)) settle(); };
+  /** Repeating this is harmless, and a kill right after a final record makes it necessary. */
+  const settle = () => { check(); settleRecordedSnapshot({ home, record }); };
+  /** After a final record. What is left to tidy up may keep no version from starting, and the next start or update repeats it. */
+  const tidy = work => { try { work(); } catch { /* see above */ } };
   const cancel = reason => {
     // "activating" is durable before the first rename, and that rename is what fills the kept folder.
     const unmoved = preMove.has(record.phase) || record.phase === "activating" && matches(packageDir, record.from) && !present(record.from.root);
     change("cancelled", { reason, step: unmoved ? UNMOVED : undefined });
-    settle();
+    tidy(settle);
   };
   const requireLive = expected => {
     check();
@@ -114,7 +106,7 @@ function resume({ home, packageDir, lock, record, io, roots, serving = false, re
     if (!complete(from.root, from)) return { ok: false, phase: "backup", error: "the previous version is incomplete or was changed" };
     if (authorize() !== true) return { ok: false, phase: "authorize", error: "a proxy may be running, or another owner has the installation" };
     change("rolling_back", { step: "restore-state" });
-    // For the time after the state is back and while no move is under way. The updater may then start what is live.
+    // The state is back and no move is under way. The updater may then start what is live, see allowStart().
     const keepPackage = () => { try { change("rolling_back", { step: PACKAGE_KEPT }); } catch { /* then only a later start may */ } };
     // The new version stays installed without the state. It knows the restore fence, and the previous one may not.
     try { restoreSnapshot(); }
@@ -141,8 +133,21 @@ function resume({ home, packageDir, lock, record, io, roots, serving = false, re
       return { ok: false, phase: "swap", error };
     }
     if (!current) throw new Error("Rollback journal changed");
-    restored();
+    tidy(restored);
     return { ok: true, phase: "done" };
+  }
+  /**
+   * For the updater, before it starts what a failed rollback left in place. The new version may write user state from
+   * then on, so this ends the rollback: a later start must not put the previous version back onto that state.
+   */
+  function allowStart() {
+    if (record.phase !== "rolling_back") return;
+    const back = complete(packageDir, from);
+    if (record.step !== PACKAGE_KEPT || interruptedSnapshot(home) || !back && !complete(packageDir, record.to)) {
+      throw new Error("the installed version may not start before the rollback is finished");
+    }
+    change(back ? "closed" : "recovery_required", back ? { step: "restored" } : {});
+    tidy(back ? restored : settle);
   }
   /** The outcome is already durable, so what cannot be removed now waits for the next attempt. */
   function discard(path) {
@@ -202,7 +207,7 @@ function resume({ home, packageDir, lock, record, io, roots, serving = false, re
     if (ownsTree(scopeRoot, { ...record.to, root: parked })) removeEarlier(tree => scopedOldTree(scopeRoot, tree));
   }
   function cleanup() {
-    settleAgain();
+    settle();
     if (!complete(from.root, from) || !complete(packageDir, record.to)) return;
     removeAbandoned();
     removeEarlier(tree => tree.root === from.root);
@@ -221,7 +226,7 @@ function resume({ home, packageDir, lock, record, io, roots, serving = false, re
     if (record.phase !== "verified_committed") change("verified_committed");
     requireLive(record.to);
     change("committed");
-    cleanup();
+    tidy(cleanup);
     return record;
   }
   function probation() {
@@ -232,14 +237,14 @@ function resume({ home, packageDir, lock, record, io, roots, serving = false, re
   function reconcile(authorize, updating) {
     if (terminal.has(record.phase)) {
       if (record.phase === "committed" && matches(packageDir, record.to)) cleanup();
-      else settleAgain();
+      else settle();
       return;
     }
     if (matches(packageDir, from)) {
       if (record.phase === "rolling_back") {
         restoreSnapshot();
         change("closed", { step: "restored" });
-        restored();
+        tidy(restored);
       } else cancel("previous-version-in-place");
       return;
     }
@@ -257,7 +262,7 @@ function resume({ home, packageDir, lock, record, io, roots, serving = false, re
       if (!complete(packageDir, from)) throw new Error("Restored package failed verification");
       settleMark();
       change("closed", { step: "restored" });
-      restored();
+      tidy(restored);
       return;
     }
     if (preMove.has(record.phase) || !matches(packageDir, record.to)) {
@@ -289,7 +294,7 @@ function resume({ home, packageDir, lock, record, io, roots, serving = false, re
   }
   return {
     get record() { return record; },
-    release: () => lock.release(), commit, probation, rollback, reconcile, settleAgain,
+    release: () => lock.release(), commit, probation, rollback, allowStart, reconcile, settle,
     beforeSpawn() {
       requireLive(from);
       change("pre_spawn");
@@ -381,8 +386,11 @@ export function openLauncherActivation({ home, packageDir, currentVersion, targe
     if (prior.status === "known" && !foreign) {
       const active = resume({ ...scope, io, packageDir, record: prior.value });
       active.reconcile(authorize, true);
+      // This record is about to be replaced, so its snapshot has to be settled now.
+      active.settle();
       previousTrees = parkedTrees(scopeRoot, active.record);
     }
+    if (foreign) settleRecordedSnapshot({ home, record: prior.value });
     if (interruptedSnapshot(home)) throw new Error("A previous state restore must finish before updating");
     if (snapshotRequired) checkNpmStateSnapshot({ home });
     const attempt = randomUUID();
@@ -531,6 +539,16 @@ export function runLauncherUpdateStartup({ home, packageDir, roots, argv = proce
   const parent = busy(state) && recoveryOwner(home, process.ppid);
   if (marked && !parent) return fenced("recovery-owner-mismatch");
   if (stopping) return startup;
+  // The prior release sends no marker. Authenticate direct children using the live lease.
+  const managed = argv[2] === "start" && process.env.OCX_SERVICE === "1" &&
+    (process.env.OCX_SERVICE_MANAGED === "1" || process.env.OCX_WINDOWS_WRAPPER_PROTOCOL === "1");
+  if (busy(state) && !parent && !managed) return fenced("update-in-flight");
+  /** For a start that cannot finish an interrupted restore itself. */
+  const halfRestored = why => {
+    try { if (!findInterrupted(home)) return undefined; } catch (error) { return unreadable(error, warn); }
+    warn("opencodex: a restore of your previous settings is not finished, and this start cannot finish it: " + why);
+    return fenced("state-restore-pending");
+  };
   const scopeRoot = dirname(packageDir);
   let lock;
   try {
@@ -540,21 +558,21 @@ export function runLauncherUpdateStartup({ home, packageDir, roots, argv = proce
     catch (error) {
       if (!busy(state) && error.code === "ENOENT" && !present(home)) return legacy();
       if (["EJOURNALLINK", "EJOURNALOWNER"].includes(error.code) && !present(join(home, "update"))) {
-        return busy(state) ? startup : legacy();
+        // Such a home cannot be locked.
+        return halfRestored(error.message) ?? (busy(state) ? startup : legacy());
       }
       throw error;
     }
     if (busy(state)) {
-      // The prior release sends no marker. Authenticate direct children using the live lease.
-      const managed = argv[2] === "start" && process.env.OCX_SERVICE === "1" &&
-        (process.env.OCX_SERVICE_MANAGED === "1" || process.env.OCX_WINDOWS_WRAPPER_PROTOCOL === "1");
-      if (!parent && !managed) return fenced("update-in-flight");
       if (initial.status !== "free" && !(initial.status === "alive" && initial.record.kind === "update"
         && recoveryOwner(home, initial.record.pid))) return fenced("recovery-owner-mismatch");
-      const current = readActivationJournal({ home, scopeRoot });
-      if (current.status === "known" && current.value.to.root === packageDir && current.value.phase === "rolling_back"
-        && !mayStartAfterRollback(home, packageDir, current.value)) return fenced("state-restore-pending");
-      return startup;
+      // A rollback concerns everyone who uses the home. Without a lock owner the updater is an older one, and only a
+      // record of this installation can be its own.
+      const current = readActivationJournal({ home });
+      if (current.status === "unreadable") return fenced("journal-inspection-failed");
+      if (current.status === "known" && current.value.phase === "rolling_back"
+        && (initial.status === "alive" || current.value.to.root === packageDir)) return fenced("state-restore-pending");
+      return halfRestored("an update is running") ?? startup;
     }
     if (!["free","gone","abandoned_claim"].includes(initial.status)) return fenced("update-in-flight");
     const first = readActivationJournal({ home, scopeRoot });
@@ -580,7 +598,7 @@ export function runLauncherUpdateStartup({ home, packageDir, roots, argv = proce
     const active = resume({ home, lock, packageDir, record, roots: currentRoots(roots), restore, inspectRestore });
     if (terminal.has(record.phase)) {
       // The installation is settled, so nothing about its snapshot may keep it from starting.
-      try { active.settleAgain(); } catch (error) { warn("opencodex: the snapshot of the last update could not be settled: " + error.message); }
+      try { active.settle(); } catch (error) { warn("opencodex: the snapshot of the last update could not be settled: " + error.message); }
       return startup;
     }
     active.reconcile(() => canRecover(home), false);

@@ -562,3 +562,18 @@ export function settleActivationSnapshot({ home, attempt, outcome, packagesUnmov
   recordInMarker({ path }, { activationOutcome: outcome, retired });
   if (outcome !== "recovery_required") pruneSnapshots(dirname(path), attempt, outcome);
 }
+
+/** The `step` of a cancelled record whose first package rename cannot have happened. */
+export const UNMOVED = "before-first-rename";
+const FINAL_OUTCOME = Object.freeze({ closed: "rolled_back", committed: "committed", cancelled: "cancelled", recovery_required: "recovery_required" });
+
+/**
+ * Carry out what a final journal record decided about its snapshot. Whoever replaces the record does this first, also
+ * for another installation, because nothing could settle the snapshot afterwards. An npm update goes without a snapshot
+ * only when it has no permission over the home. Then its record names none, and all others stay as they are.
+ */
+export function settleRecordedSnapshot({ home, record }) {
+  const outcome = FINAL_OUTCOME[record.phase];
+  if (!outcome || !record.snapshot || !existsSync(record.snapshot)) return;
+  settleActivationSnapshot({ home, attempt: record.attempt, outcome, packagesUnmoved: record.phase === "cancelled" && record.step === UNMOVED });
+}

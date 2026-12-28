@@ -7,7 +7,7 @@ import { inspectStateRestore, previousVersionReadsState } from "./state-restore.
 import { SNAPSHOT_FENCE_FILENAME, SNAPSHOT_MANIFEST_FILENAME } from "./state-snapshot-registry.mjs";
 import { stateRestoreRecoverySteps } from "./update-failure-guidance.mjs";
 export { interruptedSnapshot } from "./state-restore.mjs";
-export { settleActivationSnapshot } from "./state-snapshot.mjs";
+export { settleActivationSnapshot, settleRecordedSnapshot, UNMOVED } from "./state-snapshot.mjs";
 
 function currentRoots() {
   return { "codex-home": effectiveCodexHome(), "user-home": homedir() };

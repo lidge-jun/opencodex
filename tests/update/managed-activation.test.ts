@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSy
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createLegacyUpdateSession } from "../../src/update/orchestrated-session.mjs";
-import { openManagedActivation } from "../../src/update/managed-activation.mjs";
+import { openManagedActivation, settleManagedActivation } from "../../src/update/managed-activation.mjs";
 import { runPnpmGlobalUpdate } from "../../src/update/pnpm-global-install.mjs";
 import { helperPath, repoPath, repoRoot } from "../helpers/repo-root";
 import { createTempHome, type TempHome } from "../helpers/temp-home";
@@ -29,6 +29,24 @@ test("the Bun updater refuses an unknown journal before stopping the proxy or st
   expect(JSON.parse(trace!.slice("UPDATE_LEASE_PROBE:".length))).toEqual([expect.objectContaining({ phase: "after", reacquired: true })]);
   expect(readFileSync(journal(), "utf8")).toBe(unknown);
   expect(existsSync(fixture.path("update/journal.lock"))).toBe(false);
+}, 20000);
+
+test("the Bun updater settles its interrupted attempt when there is nothing newer to install", async () => {
+  mkdirSync(fixture.codexHome);
+  writeFileSync(fixture.path("config.json"), JSON.stringify({ port: 23456, providers: {} }));
+  const { version } = JSON.parse(readFileSync(repoPath("package.json"), "utf8"));
+  const session = await enter();
+  const active = openManagedActivation({ home: fixture.root, packageDir: repoRoot(), manager: "bun", currentVersion: version, targetVersion: version });
+  active.beforeSpawn();
+  active.release();
+  session.finish({ phase: "failed" });
+  rmSync(fixture.path("update-orchestrated.json"));
+  const { attempt } = read();
+  const child = spawnSync(process.execPath, [helperPath("update-bun-ownership-child.ts"), fixture.root, "up-to-date"],
+    { cwd: repoRoot(), encoding: "utf8", timeout: 15000 });
+  expect(child.status, child.stdout + child.stderr).toBe(0);
+  expect(child.stdout).toContain("Already on the latest");
+  expect(read()).toMatchObject({ attempt, phase: "recovery_required" });
 }, 20000);
 
 const name = "@bitkyc08/opencodex";
@@ -237,6 +255,63 @@ describe("managed activation", () => {
     openManagedActivation({ ...options(), packageDir: other, manager: "bun" }).release();
     expect(read().to.root).toBe(other);
     expect(archive(before.attempt).phase).toBe("cancelled");
+  });
+
+  test("an installation that is up to date settles its own interrupted attempt, so that another one can update", () => {
+    const other = fixture.path("global/v11/node_modules/@bitkyc08/other");
+    tree(other);
+    const updateOther = () => openManagedActivation({ ...options(), packageDir: other, manager: "bun" });
+    const settle = (packageDir: string, warn = (line: string) => { throw new Error(line); }) => settleManagedActivation({ home: fixture.root, packageDir, manager: "bun", currentVersion: "2.0.0", warn });
+    settle(pkg());
+    expect(existsSync(fixture.path("update"))).toBe(false);
+    const active = openBun();
+    active.beforeSpawn();
+    tree(pkg(), "2.0.0");
+    active.release();
+    const open = read();
+    tree(other, "2.0.0");
+    settle(other);
+    expect(read()).toEqual(open);
+    tree(other);
+    expect(updateOther).toThrow(/another installation/);
+    settle(pkg());
+    const settled = read();
+    expect(settled).toMatchObject({ attempt: open.attempt, phase: "recovery_required" });
+    settle(pkg());
+    expect(read()).toEqual(settled);
+    updateOther().release();
+    expect(archive(open.attempt)).toEqual(settled);
+    // A record that cannot be settled is named, and the command goes on.
+    writeFileSync(journal(), JSON.stringify(open));
+    const lines: string[] = [];
+    tree(pkg(), "3.0.0");
+    settle(pkg(), line => { lines.push(line); });
+    expect(lines.join()).toContain("could not be closed");
+    expect(read()).toEqual(open);
+    writeFileSync(journal(), "{");
+    settle(pkg(), line => { lines.push(line); });
+    expect(lines).toHaveLength(2);
+    expect(lines[1]).toContain("malformed");
+    expect(readFileSync(journal(), "utf8")).toBe("{");
+  });
+
+  test("a lock that cannot be removed does not fail an update that has nothing to install", async () => {
+    const active = openBun();
+    active.beforeSpawn();
+    active.release();
+    const fs = (await import("node:fs")).default;
+    const { syncBuiltinESMExports } = await import("node:module");
+    const native = fs.unlinkSync, lines: string[] = [], lock = fixture.path("update/journal.lock");
+    try {
+      fs.unlinkSync = (path => {
+        if (path === lock) throw Object.assign(new Error("i/o error"), { code: "EIO" });
+        native(path);
+      }) as typeof fs.unlinkSync;
+      syncBuiltinESMExports();
+      settleManagedActivation({ home: fixture.root, packageDir: pkg(), manager: "bun", currentVersion: "1.0.0", warn: line => { lines.push(line); } });
+    } finally { fs.unlinkSync = native; syncBuiltinESMExports(); }
+    expect(lines.join()).toContain("i/o error");
+    expect(read().phase).toBe("recovery_required");
   });
 
   test("replacement of the original directory with a same-version tree vetoes installer launch", () => {

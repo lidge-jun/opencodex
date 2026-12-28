@@ -20,3 +20,8 @@ export declare function settleActivationSnapshot(options: {
   /** The journal rules out that a package was moved. Then a cancelled attempt leaves no copies of user state. */
   packagesUnmoved?: boolean;
 }): void;
+export declare const UNMOVED: "before-first-rename";
+export declare function settleRecordedSnapshot(options: {
+  home: string;
+  record: { attempt: string; phase: string; step?: string; snapshot?: string };
+}): void;
