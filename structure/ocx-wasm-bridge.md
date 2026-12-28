@@ -154,7 +154,7 @@ still needs the harness's upstream closures, process tree and home snapshots.
   and runs the release step against packed tarballs.
 - `native/ocx-core-wasm/tests/` covers circuit-breaker lifecycles, pool preflight and quota
   parsing, protocol JSON ABI, the `ocx-core-wasm-wasi` stdin/stdout binary, and the shared
-  golden corpus in `native/ocx-core-wasm/tests/fixtures/golden_parity_vectors.json`.
+  golden corpus in `native/ocx-e2e/vectors/wasm/golden_parity_vectors.json`.
 - `native/ocx-e2e/vectors/` holds the answers both languages must give for account selection, 429
   failover, quota parsing, the circuit breaker and credential generations.
   `native/ocx-core-wasm/tests/shared_vectors.rs` and `tests/lib/ocx-core-shared-vectors.test.ts` read

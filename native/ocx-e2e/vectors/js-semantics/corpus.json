@@ -1,0 +1,1771 @@
+{
+  "version": 1,
+  "generatedBy": "native/ocx-e2e/vectors/js-semantics/generate.ts",
+  "policy": {
+    "bunPin": "package.json:testRunnerBun=1.5.0",
+    "timezone": "UTC",
+    "locale": "en-US-u-ca-gregory-nu-latn"
+  },
+  "cases": [
+    {
+      "id": "S01.number_boundaries",
+      "semantics": "S01",
+      "operation": "numbers",
+      "input": {
+        "values": [
+          {
+            "name": "1.0",
+            "literal": "1.0"
+          },
+          {
+            "name": "-0",
+            "literal": "-0"
+          },
+          {
+            "name": "1e21",
+            "literal": "1e21"
+          },
+          {
+            "name": "9007199254740991",
+            "literal": "9007199254740991"
+          },
+          {
+            "name": "9007199254740992",
+            "literal": "9007199254740992"
+          },
+          {
+            "name": "9007199254740993",
+            "literal": "9007199254740993"
+          },
+          {
+            "name": "1e400",
+            "literal": "1e400"
+          }
+        ]
+      },
+      "rust": {
+        "status": "supported"
+      },
+      "expect": {
+        "type": "array",
+        "value": [
+          {
+            "type": "object",
+            "value": {
+              "name": {
+                "type": "string",
+                "value": "1.0"
+              },
+              "value": {
+                "type": "number",
+                "value": "1"
+              },
+              "json": {
+                "type": "string",
+                "value": "{\"value\":1}"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "value": {
+              "name": {
+                "type": "string",
+                "value": "-0"
+              },
+              "value": {
+                "type": "number",
+                "value": "-0"
+              },
+              "json": {
+                "type": "string",
+                "value": "{\"value\":0}"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "value": {
+              "name": {
+                "type": "string",
+                "value": "1e21"
+              },
+              "value": {
+                "type": "number",
+                "value": "1e+21"
+              },
+              "json": {
+                "type": "string",
+                "value": "{\"value\":1e+21}"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "value": {
+              "name": {
+                "type": "string",
+                "value": "9007199254740991"
+              },
+              "value": {
+                "type": "number",
+                "value": "9007199254740991"
+              },
+              "json": {
+                "type": "string",
+                "value": "{\"value\":9007199254740991}"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "value": {
+              "name": {
+                "type": "string",
+                "value": "9007199254740992"
+              },
+              "value": {
+                "type": "number",
+                "value": "9007199254740992"
+              },
+              "json": {
+                "type": "string",
+                "value": "{\"value\":9007199254740992}"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "value": {
+              "name": {
+                "type": "string",
+                "value": "9007199254740993"
+              },
+              "value": {
+                "type": "number",
+                "value": "9007199254740992"
+              },
+              "json": {
+                "type": "string",
+                "value": "{\"value\":9007199254740992}"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "value": {
+              "name": {
+                "type": "string",
+                "value": "1e400"
+              },
+              "value": {
+                "type": "number",
+                "value": "Infinity"
+              },
+              "json": {
+                "type": "string",
+                "value": "{\"value\":null}"
+              }
+            }
+          }
+        ]
+      },
+      "expectSha256": "68b26ff3e79c4469b7bc10647e04ed62102a9c8cb459bddfe0b551b14b67be92"
+    },
+    {
+      "id": "S01.token_id_boundaries",
+      "semantics": "S01",
+      "operation": "token-boundaries",
+      "input": {
+        "tokens": [
+          {
+            "name": "integer",
+            "literal": "42"
+          },
+          {
+            "name": "float",
+            "literal": "42.5"
+          },
+          {
+            "name": "unsafe-integer",
+            "literal": "9007199254740993"
+          }
+        ]
+      },
+      "rust": {
+        "status": "unsupported",
+        "owner": "native/ocx-core-wasm",
+        "phase": "future-parity-port",
+        "reason": "Rust core has no token and identifier numeric-tag boundary"
+      },
+      "expect": {
+        "type": "array",
+        "value": [
+          {
+            "type": "object",
+            "value": {
+              "name": {
+                "type": "string",
+                "value": "integer"
+              },
+              "value": {
+                "type": "number",
+                "value": "42"
+              },
+              "json": {
+                "type": "string",
+                "value": "{\"id\":42}"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "value": {
+              "name": {
+                "type": "string",
+                "value": "float"
+              },
+              "value": {
+                "type": "number",
+                "value": "42.5"
+              },
+              "json": {
+                "type": "string",
+                "value": "{\"id\":42.5}"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "value": {
+              "name": {
+                "type": "string",
+                "value": "unsafe-integer"
+              },
+              "value": {
+                "type": "number",
+                "value": "9007199254740992"
+              },
+              "json": {
+                "type": "string",
+                "value": "{\"id\":9007199254740992}"
+              }
+            }
+          }
+        ]
+      },
+      "expectSha256": "88bd3c421c139582e8d7ddacfaef931be70076723497bf7871a86c95078fb2f0"
+    },
+    {
+      "id": "S02.math_round_ties",
+      "semantics": "S02",
+      "operation": "rounding",
+      "input": {
+        "values": [
+          -2.5,
+          -1.5,
+          -0.5,
+          0.5,
+          2.5,
+          "NaN",
+          "Infinity"
+        ]
+      },
+      "rust": {
+        "status": "supported"
+      },
+      "expect": {
+        "type": "array",
+        "value": [
+          {
+            "type": "object",
+            "value": {
+              "input": {
+                "type": "number",
+                "value": "-2.5"
+              },
+              "output": {
+                "type": "number",
+                "value": "-2"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "value": {
+              "input": {
+                "type": "number",
+                "value": "-1.5"
+              },
+              "output": {
+                "type": "number",
+                "value": "-1"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "value": {
+              "input": {
+                "type": "number",
+                "value": "-0.5"
+              },
+              "output": {
+                "type": "number",
+                "value": "-0"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "value": {
+              "input": {
+                "type": "number",
+                "value": "0.5"
+              },
+              "output": {
+                "type": "number",
+                "value": "1"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "value": {
+              "input": {
+                "type": "number",
+                "value": "2.5"
+              },
+              "output": {
+                "type": "number",
+                "value": "3"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "value": {
+              "input": {
+                "type": "number",
+                "value": "NaN"
+              },
+              "output": {
+                "type": "number",
+                "value": "NaN"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "value": {
+              "input": {
+                "type": "number",
+                "value": "Infinity"
+              },
+              "output": {
+                "type": "number",
+                "value": "Infinity"
+              }
+            }
+          }
+        ]
+      },
+      "expectSha256": "8a3fec010864061147df4f86b1333e3ce31f4e0bd27a77d352681eb212840b84"
+    },
+    {
+      "id": "S03.logical_nullish",
+      "semantics": "S03",
+      "operation": "logical",
+      "input": {
+        "kinds": [
+          "undefined",
+          "null",
+          "empty",
+          "zero",
+          "false",
+          "nan"
+        ]
+      },
+      "rust": {
+        "status": "supported"
+      },
+      "expect": {
+        "type": "array",
+        "value": [
+          {
+            "type": "object",
+            "value": {
+              "kind": {
+                "type": "string",
+                "value": "undefined"
+              },
+              "or": {
+                "type": "string",
+                "value": "fallback"
+              },
+              "nullish": {
+                "type": "string",
+                "value": "fallback"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "value": {
+              "kind": {
+                "type": "string",
+                "value": "null"
+              },
+              "or": {
+                "type": "string",
+                "value": "fallback"
+              },
+              "nullish": {
+                "type": "string",
+                "value": "fallback"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "value": {
+              "kind": {
+                "type": "string",
+                "value": "empty"
+              },
+              "or": {
+                "type": "string",
+                "value": "fallback"
+              },
+              "nullish": {
+                "type": "string",
+                "value": ""
+              }
+            }
+          },
+          {
+            "type": "object",
+            "value": {
+              "kind": {
+                "type": "string",
+                "value": "zero"
+              },
+              "or": {
+                "type": "string",
+                "value": "fallback"
+              },
+              "nullish": {
+                "type": "number",
+                "value": "0"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "value": {
+              "kind": {
+                "type": "string",
+                "value": "false"
+              },
+              "or": {
+                "type": "string",
+                "value": "fallback"
+              },
+              "nullish": {
+                "type": "boolean",
+                "value": false
+              }
+            }
+          },
+          {
+            "type": "object",
+            "value": {
+              "kind": {
+                "type": "string",
+                "value": "nan"
+              },
+              "or": {
+                "type": "string",
+                "value": "fallback"
+              },
+              "nullish": {
+                "type": "number",
+                "value": "NaN"
+              }
+            }
+          }
+        ]
+      },
+      "expectSha256": "5b9f006acfad2f11499132c7e8d1c191a968a6c908cd81cabbc0ed5cdaad436b"
+    },
+    {
+      "id": "S04.field_presence",
+      "semantics": "S04",
+      "operation": "presence",
+      "input": {
+        "present": false,
+        "explicitNull": false
+      },
+      "rust": {
+        "status": "supported"
+      },
+      "expect": {
+        "type": "object",
+        "value": {
+          "hasValue": {
+            "type": "boolean",
+            "value": false
+          },
+          "value": {
+            "type": "undefined"
+          }
+        }
+      },
+      "expectSha256": "976bdac12a63e4d69ab3dbfebf6849cb2d5ac4d71bbe4febe80e9b7a592421f0"
+    },
+    {
+      "id": "S04.field_null",
+      "semantics": "S04",
+      "operation": "presence",
+      "input": {
+        "present": false,
+        "explicitNull": true
+      },
+      "rust": {
+        "status": "supported"
+      },
+      "expect": {
+        "type": "object",
+        "value": {
+          "hasValue": {
+            "type": "boolean",
+            "value": true
+          },
+          "value": {
+            "type": "null"
+          }
+        }
+      },
+      "expectSha256": "7e356aed410f74363bf96308accd8a6e494ef6ad4e56618f3c0afc05362c54db"
+    },
+    {
+      "id": "S04.field_value",
+      "semantics": "S04",
+      "operation": "presence",
+      "input": {
+        "present": true,
+        "value": 7
+      },
+      "rust": {
+        "status": "supported"
+      },
+      "expect": {
+        "type": "object",
+        "value": {
+          "hasValue": {
+            "type": "boolean",
+            "value": true
+          },
+          "value": {
+            "type": "number",
+            "value": "7"
+          }
+        }
+      },
+      "expectSha256": "1111429b411ada5422439fa92a5b8c3d50dcedf5f7a0f0153e32ffae02b7e1be"
+    },
+    {
+      "id": "S05.json_undefined_nan",
+      "semantics": "S05",
+      "operation": "json-properties",
+      "input": {},
+      "rust": {
+        "status": "unsupported",
+        "owner": "ocx-wire",
+        "phase": "PH-14",
+        "reason": "JSON property omission and non-finite serialization are owned by the planned wire layer"
+      },
+      "expect": {
+        "type": "object",
+        "value": {
+          "text": {
+            "type": "string",
+            "value": "{\"b\":null,\"c\":null,\"d\":null}"
+          },
+          "array": {
+            "type": "string",
+            "value": "[null,null,null,null]"
+          }
+        }
+      },
+      "expectSha256": "2fbe2e174953f59c54bf251b9148f987ed7ae54cf5269dc5ad25fc745e9b2ccf"
+    },
+    {
+      "id": "S05.json_key_order",
+      "semantics": "S05",
+      "operation": "json-order",
+      "input": {},
+      "rust": {
+        "status": "unsupported",
+        "owner": "ocx-wire",
+        "phase": "PH-14",
+        "reason": "serialized object key order is not preserved by serde_json"
+      },
+      "expect": {
+        "type": "object",
+        "value": {
+          "insertion": {
+            "type": "string",
+            "value": "{\"z\":1,\"a\":1,\"m\":1}"
+          },
+          "indices": {
+            "type": "string",
+            "value": "{\"0\":1,\"2\":1,\"10\":1,\"b\":1}"
+          }
+        }
+      },
+      "expectSha256": "8c8015cdb4cf1c86e0ed813a2f2446fe28cab119d7bc43ebdd797c0b667076f4"
+    },
+    {
+      "id": "S05.json_duplicate_last_wins",
+      "semantics": "S05",
+      "operation": "json-duplicate",
+      "input": {
+        "raw": "{\"x\":1,\"x\":2}"
+      },
+      "rust": {
+        "status": "unsupported",
+        "owner": "ocx-wire",
+        "phase": "PH-14",
+        "reason": "duplicate-key raw-byte policy is owned by the planned wire layer"
+      },
+      "expect": {
+        "type": "object",
+        "value": {
+          "value": {
+            "type": "number",
+            "value": "2"
+          },
+          "text": {
+            "type": "string",
+            "value": "{\"x\":2}"
+          }
+        }
+      },
+      "expectSha256": "444969731fc4f8b126e4d34fa9107fe51516d3b6b0255823a2a44564bfe44894"
+    },
+    {
+      "id": "S06.parse_lone_surrogate",
+      "semantics": "S06",
+      "operation": "json-parse-surrogate",
+      "input": {
+        "raw": "\"\\ud800\""
+      },
+      "rust": {
+        "status": "unsupported",
+        "owner": "ocx-wire",
+        "phase": "PH-14",
+        "reason": "lone-surrogate preservation is owned by the planned wire layer"
+      },
+      "expect": {
+        "type": "string-code-units",
+        "value": [
+          55296
+        ]
+      },
+      "expectSha256": "35e81895019c072b2512ce31452de4cde9973f1cee1a3926506ee277924df047"
+    },
+    {
+      "id": "S06.parse_duplicate_keys",
+      "semantics": "S06",
+      "operation": "json-parse-duplicate",
+      "input": {
+        "raw": "{\"x\":1,\"x\":2}"
+      },
+      "rust": {
+        "status": "unsupported",
+        "owner": "ocx-wire",
+        "phase": "PH-14",
+        "reason": "duplicate-key parsing policy is owned by the planned wire layer"
+      },
+      "expect": {
+        "type": "object",
+        "value": {
+          "last": {
+            "type": "number",
+            "value": "2"
+          },
+          "keys": {
+            "type": "array",
+            "value": [
+              {
+                "type": "string",
+                "value": "x"
+              }
+            ]
+          }
+        }
+      },
+      "expectSha256": "4cc2c4bc050b1bc57232908d2489dc03e27e569c28f2ca4ea8a00915a0ae0cc6"
+    },
+    {
+      "id": "S07.utf16_boundaries",
+      "semantics": "S07",
+      "operation": "utf16",
+      "input": {
+        "value": "😀한é",
+        "slices": [
+          [
+            0,
+            1
+          ],
+          [
+            0,
+            2
+          ],
+          [
+            2,
+            3
+          ],
+          [
+            3,
+            5
+          ]
+        ]
+      },
+      "rust": {
+        "status": "unsupported",
+        "owner": "native/ocx-core-wasm",
+        "phase": "future-parity-port",
+        "reason": "Rust core has no JavaScript UTF-16 string boundary"
+      },
+      "expect": {
+        "type": "object",
+        "value": {
+          "codeUnits": {
+            "type": "number",
+            "value": "5"
+          },
+          "utf8Bytes": {
+            "type": "number",
+            "value": "10"
+          },
+          "scalars": {
+            "type": "number",
+            "value": "4"
+          },
+          "slices": {
+            "type": "array",
+            "value": [
+              {
+                "type": "string-code-units",
+                "value": [
+                  55357
+                ]
+              },
+              {
+                "type": "string",
+                "value": "😀"
+              },
+              {
+                "type": "string",
+                "value": "한"
+              },
+              {
+                "type": "string",
+                "value": "é"
+              }
+            ]
+          },
+          "order": {
+            "type": "array",
+            "value": [
+              {
+                "type": "string",
+                "value": "é"
+              },
+              {
+                "type": "string",
+                "value": "한"
+              },
+              {
+                "type": "string",
+                "value": "😀"
+              },
+              {
+                "type": "string",
+                "value": ""
+              }
+            ]
+          }
+        }
+      },
+      "expectSha256": "0457a1dd1ab4e156a63d6a79681e3aa2a324b14bb0f983246b0a2f5760bae99c"
+    },
+    {
+      "id": "S08.whitespace_casefold",
+      "semantics": "S08",
+      "operation": "whitespace-case",
+      "input": {
+        "value": "﻿  \t\nx",
+        "dotted": "İstanbul"
+      },
+      "rust": {
+        "status": "unsupported",
+        "owner": "native/ocx-core-wasm",
+        "phase": "future-parity-port",
+        "reason": "Rust core has no JavaScript whitespace and Unicode case-folding boundary"
+      },
+      "expect": {
+        "type": "object",
+        "value": {
+          "trimmed": {
+            "type": "string",
+            "value": "x"
+          },
+          "lower": {
+            "type": "string",
+            "value": "i̇stanbul"
+          },
+          "ascii": {
+            "type": "boolean",
+            "value": true
+          }
+        }
+      },
+      "expectSha256": "76b0524d3171e9390e19ffad9ec860d08d15431b1a9a17b34e8d97a704e60ed0"
+    },
+    {
+      "id": "S09.regex_boundaries",
+      "semantics": "S09",
+      "operation": "regex",
+      "input": {},
+      "rust": {
+        "status": "unsupported",
+        "owner": "native/ocx-core-wasm",
+        "phase": "future-parity-port",
+        "reason": "Rust core has no JavaScript RegExp boundary"
+      },
+      "expect": {
+        "type": "object",
+        "value": {
+          "asciiDigits": {
+            "type": "null"
+          },
+          "fullWidthDigits": {
+            "type": "string",
+            "value": "１２３"
+          },
+          "dot": {
+            "type": "array",
+            "value": [
+              {
+                "type": "string",
+                "value": "a"
+              },
+              {
+                "type": "string",
+                "value": "b"
+              }
+            ]
+          },
+          "any": {
+            "type": "array",
+            "value": [
+              {
+                "type": "string",
+                "value": "a"
+              },
+              {
+                "type": "string",
+                "value": "\n"
+              },
+              {
+                "type": "string",
+                "value": "b"
+              }
+            ]
+          },
+          "lookahead": {
+            "type": "string",
+            "value": "foo"
+          },
+          "lookbehind": {
+            "type": "string",
+            "value": "bar"
+          },
+          "backreference": {
+            "type": "boolean",
+            "value": true
+          },
+          "largeInput": {
+            "type": "boolean",
+            "value": true
+          }
+        }
+      },
+      "expectSha256": "2458da0640324744edd8eb1c8c5ef73036f0585ea6ee6451a2527cbf87b08eb2"
+    },
+    {
+      "id": "S10.collection_order",
+      "semantics": "S10",
+      "operation": "ordering",
+      "input": {},
+      "rust": {
+        "status": "unsupported",
+        "owner": "native/ocx-core-wasm",
+        "phase": "future-parity-port",
+        "reason": "Rust core has no JavaScript Map, Set, or default sort boundary"
+      },
+      "expect": {
+        "type": "object",
+        "value": {
+          "map": {
+            "type": "array",
+            "value": [
+              {
+                "type": "array",
+                "value": [
+                  {
+                    "type": "string",
+                    "value": "z"
+                  },
+                  {
+                    "type": "number",
+                    "value": "3"
+                  }
+                ]
+              },
+              {
+                "type": "array",
+                "value": [
+                  {
+                    "type": "string",
+                    "value": "a"
+                  },
+                  {
+                    "type": "number",
+                    "value": "2"
+                  }
+                ]
+              }
+            ]
+          },
+          "set": {
+            "type": "array",
+            "value": [
+              {
+                "type": "string",
+                "value": "z"
+              },
+              {
+                "type": "string",
+                "value": "a"
+              }
+            ]
+          },
+          "sorted": {
+            "type": "array",
+            "value": [
+              {
+                "type": "number",
+                "value": "1"
+              },
+              {
+                "type": "number",
+                "value": "10"
+              },
+              {
+                "type": "number",
+                "value": "2"
+              }
+            ]
+          },
+          "stable": {
+            "type": "boolean",
+            "value": true
+          }
+        }
+      },
+      "expectSha256": "e919991664eccb9a51fe3344ca0d16af01a7b8eb381cdd4d2da9f05974405491"
+    },
+    {
+      "id": "S11.utc_time",
+      "semantics": "S11",
+      "operation": "date-timezone",
+      "input": {
+        "zone": "UTC",
+        "instant": "2026-12-27T00:00:00Z",
+        "midnight": "2026-12-28T00:00:00Z",
+        "invalid": "invalid"
+      },
+      "rust": {
+        "status": "unsupported",
+        "owner": "native/ocx-core-wasm",
+        "phase": "future-parity-port",
+        "reason": "Rust core has no JavaScript Intl time-zone boundary"
+      },
+      "expect": {
+        "type": "object",
+        "value": {
+          "zone": {
+            "type": "string",
+            "value": "UTC"
+          },
+          "parts": {
+            "type": "object",
+            "value": {
+              "month": {
+                "type": "string",
+                "value": "12"
+              },
+              "day": {
+                "type": "string",
+                "value": "27"
+              },
+              "year": {
+                "type": "string",
+                "value": "2026"
+              },
+              "hour": {
+                "type": "string",
+                "value": "00"
+              },
+              "minute": {
+                "type": "string",
+                "value": "00"
+              },
+              "second": {
+                "type": "string",
+                "value": "00"
+              },
+              "timeZoneName": {
+                "type": "string",
+                "value": "GMT+00:00"
+              }
+            }
+          },
+          "midnight": {
+            "type": "object",
+            "value": {
+              "month": {
+                "type": "string",
+                "value": "12"
+              },
+              "day": {
+                "type": "string",
+                "value": "28"
+              },
+              "year": {
+                "type": "string",
+                "value": "2026"
+              },
+              "hour": {
+                "type": "string",
+                "value": "00"
+              },
+              "minute": {
+                "type": "string",
+                "value": "00"
+              },
+              "second": {
+                "type": "string",
+                "value": "00"
+              },
+              "timeZoneName": {
+                "type": "string",
+                "value": "GMT+00:00"
+              }
+            }
+          },
+          "invalid": {
+            "type": "boolean",
+            "value": true
+          }
+        }
+      },
+      "expectSha256": "05a4bbf8e10e46a9dc56c9a6b5eb9531923433aa87adfb624f7fcd9379598549"
+    },
+    {
+      "id": "S11.seoul_midnight",
+      "semantics": "S11",
+      "operation": "date-timezone",
+      "input": {
+        "zone": "Asia/Seoul",
+        "instant": "2026-12-26T15:00:00Z",
+        "midnight": "2026-12-27T15:00:00Z",
+        "invalid": "2026-02-30T00:00:00Z"
+      },
+      "rust": {
+        "status": "unsupported",
+        "owner": "native/ocx-core-wasm",
+        "phase": "future-parity-port",
+        "reason": "Rust core has no JavaScript Intl time-zone boundary"
+      },
+      "expect": {
+        "type": "object",
+        "value": {
+          "zone": {
+            "type": "string",
+            "value": "Asia/Seoul"
+          },
+          "parts": {
+            "type": "object",
+            "value": {
+              "month": {
+                "type": "string",
+                "value": "12"
+              },
+              "day": {
+                "type": "string",
+                "value": "27"
+              },
+              "year": {
+                "type": "string",
+                "value": "2026"
+              },
+              "hour": {
+                "type": "string",
+                "value": "00"
+              },
+              "minute": {
+                "type": "string",
+                "value": "00"
+              },
+              "second": {
+                "type": "string",
+                "value": "00"
+              },
+              "timeZoneName": {
+                "type": "string",
+                "value": "GMT+09:00"
+              }
+            }
+          },
+          "midnight": {
+            "type": "object",
+            "value": {
+              "month": {
+                "type": "string",
+                "value": "12"
+              },
+              "day": {
+                "type": "string",
+                "value": "28"
+              },
+              "year": {
+                "type": "string",
+                "value": "2026"
+              },
+              "hour": {
+                "type": "string",
+                "value": "00"
+              },
+              "minute": {
+                "type": "string",
+                "value": "00"
+              },
+              "second": {
+                "type": "string",
+                "value": "00"
+              },
+              "timeZoneName": {
+                "type": "string",
+                "value": "GMT+09:00"
+              }
+            }
+          },
+          "invalid": {
+            "type": "boolean",
+            "value": false
+          }
+        }
+      },
+      "expectSha256": "ecf5ff1380a5c52ab7372ac06273f454941084d50c45d2bcc0ac7c468cafdb29"
+    },
+    {
+      "id": "S11.new_york_dst_before",
+      "semantics": "S11",
+      "operation": "date-timezone",
+      "input": {
+        "zone": "America/New_York",
+        "instant": "2026-03-08T06:59:59Z",
+        "midnight": "2026-03-08T05:00:00Z",
+        "invalid": "not-a-date"
+      },
+      "rust": {
+        "status": "unsupported",
+        "owner": "native/ocx-core-wasm",
+        "phase": "future-parity-port",
+        "reason": "Rust core has no JavaScript DST boundary"
+      },
+      "expect": {
+        "type": "object",
+        "value": {
+          "zone": {
+            "type": "string",
+            "value": "America/New_York"
+          },
+          "parts": {
+            "type": "object",
+            "value": {
+              "month": {
+                "type": "string",
+                "value": "03"
+              },
+              "day": {
+                "type": "string",
+                "value": "08"
+              },
+              "year": {
+                "type": "string",
+                "value": "2026"
+              },
+              "hour": {
+                "type": "string",
+                "value": "01"
+              },
+              "minute": {
+                "type": "string",
+                "value": "59"
+              },
+              "second": {
+                "type": "string",
+                "value": "59"
+              },
+              "timeZoneName": {
+                "type": "string",
+                "value": "GMT-05:00"
+              }
+            }
+          },
+          "midnight": {
+            "type": "object",
+            "value": {
+              "month": {
+                "type": "string",
+                "value": "03"
+              },
+              "day": {
+                "type": "string",
+                "value": "08"
+              },
+              "year": {
+                "type": "string",
+                "value": "2026"
+              },
+              "hour": {
+                "type": "string",
+                "value": "00"
+              },
+              "minute": {
+                "type": "string",
+                "value": "00"
+              },
+              "second": {
+                "type": "string",
+                "value": "00"
+              },
+              "timeZoneName": {
+                "type": "string",
+                "value": "GMT-05:00"
+              }
+            }
+          },
+          "invalid": {
+            "type": "boolean",
+            "value": true
+          }
+        }
+      },
+      "expectSha256": "608104fd5562103dfbb51220987c6c0931086254997d35e5d9a07ce9b2e63d9d"
+    },
+    {
+      "id": "S11.new_york_dst_after",
+      "semantics": "S11",
+      "operation": "date-timezone",
+      "input": {
+        "zone": "America/New_York",
+        "instant": "2026-11-01T06:00:00Z",
+        "midnight": "2026-11-01T04:00:00Z",
+        "invalid": "invalid"
+      },
+      "rust": {
+        "status": "unsupported",
+        "owner": "native/ocx-core-wasm",
+        "phase": "future-parity-port",
+        "reason": "Rust core has no JavaScript DST boundary"
+      },
+      "expect": {
+        "type": "object",
+        "value": {
+          "zone": {
+            "type": "string",
+            "value": "America/New_York"
+          },
+          "parts": {
+            "type": "object",
+            "value": {
+              "month": {
+                "type": "string",
+                "value": "11"
+              },
+              "day": {
+                "type": "string",
+                "value": "01"
+              },
+              "year": {
+                "type": "string",
+                "value": "2026"
+              },
+              "hour": {
+                "type": "string",
+                "value": "01"
+              },
+              "minute": {
+                "type": "string",
+                "value": "00"
+              },
+              "second": {
+                "type": "string",
+                "value": "00"
+              },
+              "timeZoneName": {
+                "type": "string",
+                "value": "GMT-05:00"
+              }
+            }
+          },
+          "midnight": {
+            "type": "object",
+            "value": {
+              "month": {
+                "type": "string",
+                "value": "11"
+              },
+              "day": {
+                "type": "string",
+                "value": "01"
+              },
+              "year": {
+                "type": "string",
+                "value": "2026"
+              },
+              "hour": {
+                "type": "string",
+                "value": "00"
+              },
+              "minute": {
+                "type": "string",
+                "value": "00"
+              },
+              "second": {
+                "type": "string",
+                "value": "00"
+              },
+              "timeZoneName": {
+                "type": "string",
+                "value": "GMT-04:00"
+              }
+            }
+          },
+          "invalid": {
+            "type": "boolean",
+            "value": true
+          }
+        }
+      },
+      "expectSha256": "8bc2d23906c6f1f4ed34de3a443ffe3181610a37fa42b7f15060bf10b61ef298"
+    },
+    {
+      "id": "S19.textdecoder_split_1byte",
+      "semantics": "S19",
+      "operation": "textdecoder",
+      "input": {
+        "bytes": [
+          65
+        ],
+        "splits": [
+          0,
+          1
+        ]
+      },
+      "rust": {
+        "status": "unsupported",
+        "owner": "native/ocx-protocol",
+        "phase": "future-parity-port",
+        "reason": "Utf8StreamDecoder is crate-private and ocx-core-wasm has no adapter"
+      },
+      "expect": {
+        "type": "object",
+        "value": {
+          "bomStripped": {
+            "type": "string",
+            "value": "A"
+          },
+          "splits": {
+            "type": "array",
+            "value": [
+              {
+                "type": "object",
+                "value": {
+                  "split": {
+                    "type": "number",
+                    "value": "0"
+                  },
+                  "streaming": {
+                    "type": "string",
+                    "value": "A"
+                  },
+                  "lossyPerChunk": {
+                    "type": "string",
+                    "value": "A"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "value": {
+                  "split": {
+                    "type": "number",
+                    "value": "1"
+                  },
+                  "streaming": {
+                    "type": "string",
+                    "value": "A"
+                  },
+                  "lossyPerChunk": {
+                    "type": "string",
+                    "value": "A"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "expectSha256": "e2b50ad852b09c616245d2dc2f290e043419e5708c0bbfe6ef6b3a28bcd217de"
+    },
+    {
+      "id": "S19.textdecoder_split_2byte",
+      "semantics": "S19",
+      "operation": "textdecoder",
+      "input": {
+        "bytes": [
+          195,
+          169
+        ],
+        "splits": [
+          0,
+          1,
+          2
+        ]
+      },
+      "rust": {
+        "status": "unsupported",
+        "owner": "native/ocx-protocol",
+        "phase": "future-parity-port",
+        "reason": "Utf8StreamDecoder is crate-private and ocx-core-wasm has no adapter"
+      },
+      "expect": {
+        "type": "object",
+        "value": {
+          "bomStripped": {
+            "type": "string",
+            "value": "é"
+          },
+          "splits": {
+            "type": "array",
+            "value": [
+              {
+                "type": "object",
+                "value": {
+                  "split": {
+                    "type": "number",
+                    "value": "0"
+                  },
+                  "streaming": {
+                    "type": "string",
+                    "value": "é"
+                  },
+                  "lossyPerChunk": {
+                    "type": "string",
+                    "value": "é"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "value": {
+                  "split": {
+                    "type": "number",
+                    "value": "1"
+                  },
+                  "streaming": {
+                    "type": "string",
+                    "value": "é"
+                  },
+                  "lossyPerChunk": {
+                    "type": "string",
+                    "value": "��"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "value": {
+                  "split": {
+                    "type": "number",
+                    "value": "2"
+                  },
+                  "streaming": {
+                    "type": "string",
+                    "value": "é"
+                  },
+                  "lossyPerChunk": {
+                    "type": "string",
+                    "value": "é"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "expectSha256": "c35562822bf312b1134e86e7346b14f868be0629f382c4cb895d31aa0561863b"
+    },
+    {
+      "id": "S19.textdecoder_split_3byte",
+      "semantics": "S19",
+      "operation": "textdecoder",
+      "input": {
+        "bytes": [
+          237,
+          149,
+          156
+        ],
+        "splits": [
+          0,
+          1,
+          2,
+          3
+        ]
+      },
+      "rust": {
+        "status": "unsupported",
+        "owner": "native/ocx-protocol",
+        "phase": "future-parity-port",
+        "reason": "Utf8StreamDecoder is crate-private and ocx-core-wasm has no adapter"
+      },
+      "expect": {
+        "type": "object",
+        "value": {
+          "bomStripped": {
+            "type": "string",
+            "value": "한"
+          },
+          "splits": {
+            "type": "array",
+            "value": [
+              {
+                "type": "object",
+                "value": {
+                  "split": {
+                    "type": "number",
+                    "value": "0"
+                  },
+                  "streaming": {
+                    "type": "string",
+                    "value": "한"
+                  },
+                  "lossyPerChunk": {
+                    "type": "string",
+                    "value": "한"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "value": {
+                  "split": {
+                    "type": "number",
+                    "value": "1"
+                  },
+                  "streaming": {
+                    "type": "string",
+                    "value": "한"
+                  },
+                  "lossyPerChunk": {
+                    "type": "string",
+                    "value": "���"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "value": {
+                  "split": {
+                    "type": "number",
+                    "value": "2"
+                  },
+                  "streaming": {
+                    "type": "string",
+                    "value": "한"
+                  },
+                  "lossyPerChunk": {
+                    "type": "string",
+                    "value": "��"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "value": {
+                  "split": {
+                    "type": "number",
+                    "value": "3"
+                  },
+                  "streaming": {
+                    "type": "string",
+                    "value": "한"
+                  },
+                  "lossyPerChunk": {
+                    "type": "string",
+                    "value": "한"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "expectSha256": "7b717d80990d6cbc68ca558efc23a4bce0412d4c60482808213433c67dcf7d40"
+    },
+    {
+      "id": "S19.textdecoder_split_4byte",
+      "semantics": "S19",
+      "operation": "textdecoder",
+      "input": {
+        "bytes": [
+          240,
+          159,
+          152,
+          128
+        ],
+        "splits": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ]
+      },
+      "rust": {
+        "status": "unsupported",
+        "owner": "native/ocx-protocol",
+        "phase": "future-parity-port",
+        "reason": "Utf8StreamDecoder is crate-private and ocx-core-wasm has no adapter"
+      },
+      "expect": {
+        "type": "object",
+        "value": {
+          "bomStripped": {
+            "type": "string",
+            "value": "😀"
+          },
+          "splits": {
+            "type": "array",
+            "value": [
+              {
+                "type": "object",
+                "value": {
+                  "split": {
+                    "type": "number",
+                    "value": "0"
+                  },
+                  "streaming": {
+                    "type": "string",
+                    "value": "😀"
+                  },
+                  "lossyPerChunk": {
+                    "type": "string",
+                    "value": "😀"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "value": {
+                  "split": {
+                    "type": "number",
+                    "value": "1"
+                  },
+                  "streaming": {
+                    "type": "string",
+                    "value": "😀"
+                  },
+                  "lossyPerChunk": {
+                    "type": "string",
+                    "value": "����"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "value": {
+                  "split": {
+                    "type": "number",
+                    "value": "2"
+                  },
+                  "streaming": {
+                    "type": "string",
+                    "value": "😀"
+                  },
+                  "lossyPerChunk": {
+                    "type": "string",
+                    "value": "���"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "value": {
+                  "split": {
+                    "type": "number",
+                    "value": "3"
+                  },
+                  "streaming": {
+                    "type": "string",
+                    "value": "😀"
+                  },
+                  "lossyPerChunk": {
+                    "type": "string",
+                    "value": "��"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "value": {
+                  "split": {
+                    "type": "number",
+                    "value": "4"
+                  },
+                  "streaming": {
+                    "type": "string",
+                    "value": "😀"
+                  },
+                  "lossyPerChunk": {
+                    "type": "string",
+                    "value": "😀"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "expectSha256": "cee7b30fb0c16a9296a91af088c5df5af55937f1203add4bec6ebff61f8669d7"
+    }
+  ]
+}
