@@ -165,6 +165,8 @@ then starts with a warning, unless the descriptor names a server the OS shows ru
 `engineSwitchBlocked: "home-lock-unsupported"` appears in `home-lease.json` and in the `homeLease` field
 of `GET /api/system/health`, and an engine switch must refuse such a home. Config writes still fail
 there, because the config mutation lock cannot be taken either, so startup migrations apply in memory only.
+A descriptor marked `released: true` retains its epoch but no longer vetoes a CLI engine change.
+The CLI rechecks the acquired lease before writing, so unsupported locking still blocks the change.
 If locks work at a later start, that server must be gone first, and the next epoch is above its own.
 If they worked at an earlier start, the server reads `home-lease.sqlite` and the fence
 without a lock (`immutable=1`) and continues from the recorded id and the highest epoch it finds.
