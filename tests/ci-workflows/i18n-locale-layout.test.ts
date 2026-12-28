@@ -351,6 +351,38 @@ describe("i18n layout check", () => {
     expect((await import(pathToFileURL(join(root, file)).href)).calls).toBe(0);
   });
 
+  test("child paths, local table prefixes and literal overrides keep their source in spread order", async () => {
+    const root = splitFixture();
+    addEnglishTable(root, "table.key");
+    const wrapper = `${I18N}/extra-copy.ts`;
+    const direct = `${I18N}/direct-copy.ts`;
+    const child = `${I18N}/child-copy.ts`;
+    writeFixtureFile(root, child, [
+      'export function childCopy(locale: string) { return { "child.key": locale === "ko" ? "이름" : locale + " {name}" }; }',
+    ].join("\n"));
+    writeFixtureFile(root, `${I18N}/nested/part-copy.ts`, [
+      'import { childCopy } from "../child-copy";',
+      'export const partCopy = (locale: string) => { const part = childCopy(locale); return { ...part }; };',
+    ].join("\n"));
+    writeFixtureFile(root, direct, [
+      'const copyTable = (prefix, rows) => locale => ({ [prefix + ".key"]: rows.key(locale) });',
+      'const rows = { key: locale => locale === "ko" ? "이름" : locale + " {name}" };',
+      'const baseCopy = copyTable("table", rows);',
+      'export const directCopy = locale => ({ ...baseCopy(locale), "table.override": locale });',
+    ].join("\n"));
+    writeFixtureFile(root, wrapper, [
+      'import { partCopy } from "./nested/part-copy";',
+      'import { directCopy } from "./direct-copy";',
+      'export const extraCopy = locale => ({ "table.key": locale, ...directCopy(locale), ...partCopy(locale),',
+      '  "table.override": locale === "ko" ? "이름" : locale + " {name}" });',
+    ].join("\n"));
+    const report = await runCheckI18n({ rootDir: root, domains, fixLayout: true });
+    const mismatches = report.catalogErrors.filter(error => error.kind === "placeholder-mismatch" && error.locale === "ko");
+    expect(Object.fromEntries(mismatches.map(error => [error.key, error.file]))).toEqual({
+      "child.key": child, "table.key": direct, "table.override": wrapper,
+    });
+  });
+
   test("a key that a copy table and a domain module both define stops the fix", async () => {
     const root = splitFixture();
     addEnglishTable(root, "action.save");
