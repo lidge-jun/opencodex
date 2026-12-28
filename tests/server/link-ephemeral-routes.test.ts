@@ -3,9 +3,10 @@
  * SSH runner that records and fails any call, so "no SSH" is asserted, not assumed.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { handleManagementAPI } from "../../src/server/management-api";
 import type { ManagementApiDeps } from "../../src/server/management/context";
+import { getConfigPath, getDefaultConfig } from "../../src/config";
 import type { OcxConfig } from "../../src/types";
 import type { LinkStore } from "../../src/link/store";
 import type { LinkSupervisor } from "../../src/link/supervisor";
@@ -330,4 +331,23 @@ describe("lease key admission", () => {
     // The lease's expiry instant: the link ingress refuses it before any sweep.
     expect(resolveApiAuth(req(), linkPolicy(NOW + 60_000))).toBeNull();
   });
+});
+
+test("beside a config file from a later build a lease is issued and revoked, and a link with a config key is refused before its tunnel stops", async () => {
+  const link = { id: "lnk_0123456789abcdef", alias: "child", direction: "client-initiated" as const, hostKeyFingerprint: null, tunnelPort: 19300, apiKeyId: "key-config", createdAt: new Date(NOW).toISOString() };
+  const h = harness({ version: 1, listenerPort: 18181, links: [link] });
+  h.cfg.apiKeys = [{ id: "key-config", name: "link:child", key: "ocx_data_" + "1".repeat(40), createdAt: link.createdAt }];
+  writeFileSync(getConfigPath(), JSON.stringify({ ...getDefaultConfig(), openaiProviderTierVersion: 3 }));
+  const lease = await h.issue("vm-a", 1);
+  expect(lease.status).toBe(200);
+  expect((await h.call("/api/link/" + lease.body!.linkId, undefined, "admin-token", "DELETE")).status).toBe(200);
+  h.events.length = 0;
+  const refused = await h.call("/api/link/" + link.id, undefined, "admin-token", "DELETE");
+  expect([refused.status, refused.body!.code]).toEqual([409, "CONFIG_NEWER_VERSION"]);
+  expect(h.events).toEqual([]);
+  expect(h.store.links.map(row => row.id)).toEqual([link.id]);
+  // Once the config no longer holds the key, removing the link does not need the file.
+  h.cfg.apiKeys = [];
+  expect((await h.call("/api/link/" + link.id, undefined, "admin-token", "DELETE")).status).toBe(200);
+  expect(h.store.links).toEqual([]);
 });

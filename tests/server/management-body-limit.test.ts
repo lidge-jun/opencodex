@@ -182,10 +182,10 @@ describe("management routes that read a body", () => {
       expect(await start(options, "gzip")).toEqual(refused);
       expect(await start(options, "unknown")).toEqual(refused);
       expect((await start()).logins).toBe(1);
-      expect(login.mock.calls[0]![1]).toEqual({ forceLogin: true });
+      expect(login.mock.calls[0]![1]).toEqual({ forceLogin: true, persistToStore: false });
       expect((await start(" \n")).logins).toBe(1);
       expect((await start(options)).logins).toBe(1);
-      expect(login.mock.calls[0]![1]).toEqual({ forceLogin: true, flow: "device" });
+      expect(login.mock.calls[0]![1]).toEqual({ forceLogin: true, persistToStore: false, flow: "device" });
     } finally {
       login.mockRestore();
     }

@@ -19,7 +19,7 @@ import { HOME_NATIVE_ROUTE_CLIENTS, homeNativeRouteDefaults, type HomeNativeRout
 import type { OcxConfig } from "../types";
 import { readRouteIntentState, routeIntentStatePath, updateRouteIntentState, type RouteIntentState } from "./route-intent-state";
 
-function captured(state: RouteIntentState): boolean {
+export function nativeRouteDefaultsCaptured(state: RouteIntentState): boolean {
   return HOME_NATIVE_ROUTE_CLIENTS.every(client => state.defaults[client] !== undefined);
 }
 
@@ -65,7 +65,7 @@ export function fillHomeNativeRouteDefaults(state: RouteIntentState, defaults: R
 export function captureHomeRouteDefaults(fallback?: OcxConfig, options: CaptureHomeRouteDefaultsOptions = {}): boolean {
   if (fallback?.runtimeRole === "client") return false;
   if (options.whenLinked && !homeHasLinks()) return false;
-  if (captured(readRouteIntentState())) return false;
+  if (nativeRouteDefaultsCaptured(readRouteIntentState())) return false;
   return withConfigMutationLockSync(() => {
     const defaults = durableHomeNativeRouteDefaults(fallback);
     if (!defaults) return false;

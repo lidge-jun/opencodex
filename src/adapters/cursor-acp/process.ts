@@ -6,6 +6,7 @@
  * exit and group disappearance (`ESRCH`); Windows terminates the tree via `System32\taskkill.exe
  * /PID <pid> /T /F` and confirms leader closure.
  */
+import { spawnOwnedNode } from "../../runtime/owned-processes";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { chmod, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -98,13 +99,13 @@ export function cursorSpawnCreatedNoProcess(child: CursorAcpChild, error: NodeJS
   return child.pid === undefined && error.code !== undefined && NO_PROCESS_SPAWN_ERRORS.has(error.code);
 }
 
-export const defaultCursorAcpSpawn: CursorAcpSpawn = (binary, args, options) => spawn(binary, args, {
+export const defaultCursorAcpSpawn: CursorAcpSpawn = (binary, args, options) => spawnOwnedNode("acp", () => spawn(binary, args, {
   ...options,
   stdio: ["pipe", "pipe", "pipe"],
   windowsHide: true,
   shell: false,
   detached: process.platform !== "win32",
-});
+}));
 
 export interface CursorReapOptions {
   graceMs: number;

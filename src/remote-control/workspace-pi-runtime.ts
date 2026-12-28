@@ -1,3 +1,4 @@
+import { spawnOwnedProcess } from "../runtime/owned-processes";
 import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -334,14 +335,14 @@ export class PiRemoteWorkspaceRuntimeFactory implements RemoteWorkspaceRuntimeFa
     ], { env: childEnv });
     let child: Bun.Subprocess<"pipe", "pipe", "pipe">;
     try {
-      child = Bun.spawn([invocation.file, ...invocation.args], {
+      child = spawnOwnedProcess("cli", () => Bun.spawn([invocation.file, ...invocation.args], {
         cwd: isolation,
         env: childEnv,
         stdin: "pipe",
         stdout: "pipe",
         stderr: "pipe",
         ...invocation.options,
-      });
+      }));
     } catch (error) {
       await bridge.stop();
       removeRemoteWorkspaceIsolation(isolation);

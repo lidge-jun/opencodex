@@ -107,6 +107,10 @@ export type CodexUpstreamOutcomeMeta = {
   mainFailureWindowDispatch?: MainQuotaDispatch | null;
   /** Pool sample provenance retained by a terminal callback even if its context is reused. */
   failureWindowCredentialGeneration?: number;
+  /** What was known when the account's 401 arrived. A success since then refutes it. */
+  rejection?: import("../refresh-grant-state").AccountEvidence;
+  /** The same for a 401 that names a reason. Only a completed validation refutes that. */
+  refusal?: import("../refresh-grant-state").AccountEvidence;
 };
 
 export function computeCodexUsageScore(quota: {

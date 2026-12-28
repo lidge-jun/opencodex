@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { buildIsolatedEnv, type IsolatedHomes } from "../../native/ocx-e2e/drive/guards";
 import { runNegativeControls } from "../../native/ocx-e2e/verifier/negative-controls";
-import { M1_SCENARIOS } from "../../native/ocx-e2e/verifier/types";
+import { M1_SCENARIOS } from "../../native/ocx-e2e/sim/cases";
 import { CONTROLS, SCENARIOS, checkComparison, checkControls, type Expected } from "../../scripts/ci/native-parity";
 import { fixtureGitEnv } from "../helpers/git-fixture";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -38,6 +38,12 @@ describe("the scenario rows", () => {
         states: Object.fromEntries(SCENARIOS.map(id => [id, "PASS"])), problems: [],
       });
     }
+  });
+
+  test("known differences are counted against Rust and refused between two TypeScript runs", () => {
+    expect(checkComparison(jsonl(changed({ knownDifferences: 3 })), native)).toMatchObject({ known: { R05: 3 }, problems: [] });
+    expect(checkComparison(jsonl(changed({ knownDifferences: 3, verdict: "FAIL" })), native).known).toBeUndefined();
+    expect(checkComparison(jsonl(rows(same).map(row => ({ ...row, knownDifferences: 0 }))), same).problems).toHaveLength(12);
   });
 
   test("a scenario without a row is reported as not run", () => {
@@ -181,7 +187,7 @@ describe("the script with a stand-in harness", () => {
       'const sha = process.env.FIXTURE_SHA!;',
       "const ids = " + JSON.stringify(SCENARIOS) + ".filter(id => !(mode === \"partial\" && id === \"R09\"));",
       'writeFileSync(value("--out-jsonl"), ids.map(id => JSON.stringify({ run: value("--run-id"), scope: "M1-v1", id, ts_sha: sha, candidate_sha: sha, partialRun: false,',
-      "  allowStaleRustBin: false, buildSha: rust ? sha : null, buildDirty: rust ? false : null, ts: \"PASS\", rust: rust ? \"PASS\" : \"NOT_RUN\",",
+      "  allowStaleRustBin: false, buildSha: rust ? sha : null, buildDirty: rust ? false : null, ...(rust && id === \"R10\" ? { knownDifferences: 2 } : {}), ts: \"PASS\", rust: rust ? \"PASS\" : \"NOT_RUN\",",
       '  diff: "PASS", verdict: mode === "blocked" ? "BLOCKED" : "PASS" })).join("\\n") + "\\n");',
       'process.exit(mode === "exit" ? 1 : mode === "blocked" ? 2 : 0);', "",
     ].join("\n"));
@@ -224,7 +230,7 @@ describe("the script with a stand-in harness", () => {
     expect(result.summary).toContain("### Native parity: passed");
     for (const name of ["upstream", "verifier"]) expect(result.summary).toContain("| " + name + " self-check | PASS |");
     for (const id of CONTROLS) expect(result.summary).toContain("| negative control " + id + " | REJECTED |");
-    for (const id of SCENARIOS) expect(result.summary).toContain("| " + id + " | PASS | PASS |");
+    for (const id of SCENARIOS) expect(result.summary).toContain("| " + id + " | PASS | PASS" + (id === "R10" ? " (2 known differences) |" : " |"));
   });
 
   test("each failure fails the script and still leaves the whole report", () => {

@@ -1,0 +1,48 @@
+{
+  "v": 1,
+  "id": "formats.pid",
+  "kernel": "formats.pid",
+  "origin": {
+    "kind": "contract",
+    "refs": [
+      "src/config/process-state.ts#writePid",
+      "src/config/process-state.ts#readPidFileValue"
+    ],
+    "license": "MIT"
+  },
+  "now": "2026-12-28T00:00:00Z",
+  "random": [],
+  "input": {
+    "pid": 4242,
+    "spellings": [
+      " 0042\r\n",
+      "0",
+      "-1",
+      "+2",
+      "1e2",
+      "42x",
+      "9007199254740992",
+      ""
+    ]
+  },
+  "expect": {
+    "ok": true,
+    "data": {
+      "wire": "4242",
+      "read": 4242,
+      "parsed": [
+        42,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ]
+    }
+  },
+  "byteExact": [
+    "/data/wire"
+  ]
+}

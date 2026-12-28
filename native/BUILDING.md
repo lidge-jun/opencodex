@@ -205,6 +205,78 @@ sources or another commit:
 The engines run in a Linux network namespace that has no way to the public network. Without one, for example
 on macOS, the harness refuses to start. Add `--allow-open-egress` to run it without the block.
 
+`native/ocx-e2e/known-differences.json` lists what ocx-host still does differently. The comparison fails on a
+difference that is not in the list and on a listed one that no longer occurs. So a change that fixes ocx-host also
+removes its lines. With the fix committed and the host built from that commit, this rewrites the list:
+
+    bun native/ocx-e2e/verifier/run-m1.ts --engine-a ts --engine-b rust --rust-bin native/ocx-host/target/debug/ocx-host --update-known-differences
+
+A new difference goes to a group named "new", which the check always refuses. So does another value at a listed place.
+Fix ocx-host instead of listing a difference that your change caused. Otherwise move each line to a group with a
+reason, an owner and an expiry that fit.
+
+A pull request that changes an engine may only remove lines, and a group with its last line. Every other edit of the
+list needs its own pull request without an engine change.
+
+### Responses parity cases
+
+The built-in simulator, client and event observer run in the same Bun process. Each case gets
+a fresh engine home. The engine runs as a separate process under the existing supervisor.
+Use the repository's pinned Bun version for the network namespace probes.
+
+    bun native/ocx-e2e/verifier/run-m1.ts --engine-a ts --engine-b ts --cases R01,R07A,R07B,R07C
+
+Under `native/ocx-e2e/cases/responses/`, each directory named for a dotted case ID holds
+`case.json`, `checks.json` and the response bodies. The single `supersedes` alias is the R ID
+used in CLI selection, reports, normalization rules and the known-difference list. File references
+start at `native/ocx-e2e/`. Shared synthetic configs in `homes/` use a placeholder origin
+that the runner replaces with the assigned loopback address. The strict checks file describes
+additional expectations for each turn, such as tool arguments, log fields and usage settlement.
+The M1 runner accepts serial Responses requests, delta waits, releases, aborts, close waits
+and dashboard reads. It rejects unsupported steps.
+
+The simulator serves both provider paths on one HTTP/1 listener. An unlisted dispatch fails.
+The only background exemption is a complete, empty GET for a configured provider's model
+list, including the dashboard fixture's extra provider. The upstream keeps one recording from engine
+startup through shutdown, including any attempt repeated across midnight. An unfinished request head fails the run. A scripted
+upload that breaks off after the head contributes to the received count and retains its
+target, headers and partial bytes in `abortedUploads`. It consumes no scripted reply and
+does not count as a dispatch. A client cancelling a response after a complete request
+still appears on that dispatch. The simulator also reports unfinished and aborted uploads
+in `otherRequests` for PH-05 readers. The verifier checks that the two views agree.
+
+A request body can be at most 1 MiB. Each epoch admits up to 256 requests and reserves
+4 MiB total for request heads, bodies and chunk framing, including 404s. The parser charges
+bytes as they arrive, even for partial heads, and reserves the outstanding bytes of each
+declared body or chunk before buffering them. Exceeding a limit fails the epoch. Reset
+closes outstanding data sockets and starts with a fresh budget. After failure the standalone
+diagnostic server accepts one reset request at a time with a separate 8 KiB limit.
+
+The harness hash covers the validated normalization rules loaded by the comparator and
+the same registry bytes used for judgement. A local edit to `rules.json` takes effect at
+the next process start.
+
+`headerDelayMs` delays the reply head. A file range begins just after the event named by
+`from` and includes the event named by `until`. `event:first-text-delta` marks the end of the
+first response.output_text.delta frame. `splitAt` offsets count bytes from the range start.
+Separate writes can arrive together. To prove streaming, put a gate after the delta,
+wait for its text at the client, then release it. A deadline fails the turn and leaves
+the gate closed. A reply can finish normally, hold for cancellation, send a FIN before
+the terminating chunk (`fin`), or reset the TCP connection (`reset`).
+
+### Approved differences
+
+Pass `--ledger native/ocx-e2e/ledger` or a single entry file to a TS/Rust comparison.
+Store each approval in `<id>.json` and use dotted case IDs inside it. Select all cases
+named by the supplied entries. An unknown, expired, duplicate or unused approval fails.
+The verifier reads UTC time and the current port phase from `verifier/ledger.ts` and
+records the clock and digest in the results. Advance the phase there when the port moves on.
+
+Only wording in error or message fields, HTTP reason phrases, SSE spacing and comments,
+and Server, Via or X-Powered-By values can qualify. The comparator checks actual values
+even when a pattern is broad. Exact matches already in the known-difference list still
+count toward that list. The registry update command refuses a ledger.
+
 `ci.yml` checks ocx-child and the remote-workspace helper. Shared port policy changes
 and manual check runs select those packages in the Rust workflow too. See
 [Cross-platform CI](../structure/ops/cross-platform-ci.md).

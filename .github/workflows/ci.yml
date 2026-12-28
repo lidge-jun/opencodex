@@ -475,6 +475,14 @@ jobs:
       - name: GUI lint
         if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.changes.outputs.gui == 'true' }}
         run: bun run lint:gui
+      - name: Setup test-runner Bun for the JavaScript semantics corpus
+        if: *ci_scope
+        uses: ./.github/actions/setup-project-bun
+        with:
+          role: test-runner
+      - name: Check the real-Bun JavaScript semantics corpus
+        if: *ci_scope
+        run: bun native/ocx-e2e/vectors/js-semantics/generate.ts --check
 
   # The full suite in two shards. scripts/ci/run-bun-test-batches.sh assigns the files by recorded duration
   # and runs small batches, each in a fresh Bun process. The storage-policy and api-usage families run in

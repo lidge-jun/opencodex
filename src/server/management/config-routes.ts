@@ -1,3 +1,4 @@
+import { assertPersistedConfigNotNewer } from "../../config/persisted-mutation";
 import { autoSpeedSchema, autoSpeedSettings } from "../../config/schema/auto-speed";
 import { readConfigForAdmittedMutation } from "../../config/persisted-mutation";
 import { adoptPersistedCompactionRecovery } from "../../config/live-reconcile";
@@ -532,6 +533,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
     if (Object.hasOwn(parsedBody, MAIN_HARD_LOCK_UNLOCK_KEY) || Object.hasOwn(parsedBody, MAIN_HARD_LOCK_RESUME_KEY)) {
       return handleMainHardLockUnlockRequest(parsedBody, config, req.signal);
     }
+    assertPersistedConfigNotNewer();
     const body = parsedBody as {
       codexAutoStart?: unknown;
       replayRefusalRetryable?: unknown;

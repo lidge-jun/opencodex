@@ -3,6 +3,7 @@
  * "Operation journal"): the per-alias lock around apply and revoke, the handle apply marks its effects through,
  * the replay of a recorded outcome, and the recovery of an entry whose process died before it finished.
  */
+import { assertPersistedConfigNotNewer } from "../../config/persisted-mutation";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { AliasLockError, withAliasLock } from "../../link/alias-lock";
@@ -187,6 +188,9 @@ export async function replayOperation(ctx: ManagementContext, state: LinkRouteSt
   }
   if (!op) return null;
   if (op.kind !== kind || op.digest !== request.digest) return fail("operation_mismatch", "This operation id was used with other parameters.", 409);
+  // Undoing an interrupted enrollment revokes its key in config.json. A recorded outcome needs nothing.
+  if (op.state === "open" && kind === "enroll" && !hasEffect(op, "relay_verified", "done")
+    && (ctx.config.apiKeys ?? []).some(key => key.id === op!.reserved?.apiKeyId)) assertPersistedConfigNotNewer();
   if (op.state === "open") op = kind === "enroll" ? await recoverEnroll(ctx, state, op) : recoverRevoke(ctx, op);
   return replayResponse(op);
 }

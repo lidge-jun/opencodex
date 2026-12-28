@@ -93,7 +93,7 @@ describe("an edit to the setup action alone", () => {
 // Keep runtime and test-runner role selection distinct even when package.json pins both to 1.5.0.
 // Check the active setup at each test command, so a later role switch cannot evade the guard.
 const runsBunTests = (step: Step): boolean =>
-  /\bbun\s+test\b|\bbun\s+run\s+test(?::changed)?(?:\s|$)|\bbun\s+(?:run\s+)?scripts\/test\.ts\b|scripts\/ci\/run-(?:bun|changed|named)-tests?(?:-batches)?\.sh/.test(
+  /\bbun\s+test\b|\bbun\s+run\s+test(?::changed)?(?:\s|$)|\bbun\s+(?:run\s+)?scripts\/test\.ts\b|scripts\/ci\/run-(?:bun|changed|named)-tests?(?:-batches)?\.sh|native\/ocx-e2e\/vectors\/js-semantics\/generate\.ts\s+--check/.test(
     (step.run ?? "").split("\n").filter(line => !line.trimStart().startsWith("#")).join("\n"),
   );
 const workflowJobs = new Map(readdirSync(repoPath(".github", "workflows"))
@@ -133,7 +133,9 @@ describe("CI Bun roles", () => {
         for (const step of steps) {
           if (step.uses === "./.github/actions/setup-project-bun") {
             activeSetup = step;
-            expect(`${name}:${step.with?.role ?? "runtime"}`).toBe(`${name}:${testing ? "test-runner" : "runtime"}`);
+            const role = step.with?.role ?? "runtime";
+            const staticRuntimeSetup = file === "ci.yml" && name === "static" && step.with?.role === undefined;
+            expect(`${name}:${role}`).toBe(`${name}:${staticRuntimeSetup ? "runtime" : testing ? "test-runner" : "runtime"}`);
           } else if (step.uses?.startsWith("oven-sh/setup-bun@")) {
             activeSetup = undefined;
           }
@@ -274,6 +276,26 @@ describe("an edit to a shared answer vector alone", () => {
     expect(selectCrates([crate], [VECTOR])).toEqual([crate.dir]);
     expect(selectCrates([crate], ["native/ocx-e2e/verifier/types.ts"])).toEqual([]);
     expect(readFileSync(repoPath("native", "ocx-core-wasm", "tests", "shared_vectors.rs"), "utf8")).toContain('join("../ocx-e2e/vectors")');
+  });
+});
+
+describe("the real-Bun JavaScript semantics corpus", () => {
+  const VECTOR = "native/ocx-e2e/vectors/js-semantics/corpus.json";
+  const READER = "tests/lib/ocx-js-semantics.test.ts";
+
+  test("selects the Bun CI scope and the reader by its literal vector path", () => {
+    expect(filtersMatching(VECTOR)).toEqual(["ci"]);
+    const plan = planAffectedTests({ paths: new Set([VECTOR, READER]), read: path => readFileSync(repoPath(...path.split("/")), "utf8") }, [VECTOR], new Map());
+    expect(plan.selected.map(candidate => [candidate.path, candidate.reason])).toEqual([[READER, "names"]]);
+  });
+
+  test("runs the corpus check with the test-runner Bun role", () => {
+    const staticJob = jobs.static;
+    const setup = (staticJob?.steps ?? []).find(step => step.uses === "./.github/actions/setup-project-bun" && step.with?.role === "test-runner");
+    const check = (staticJob?.steps ?? []).find(step => step.run === "bun native/ocx-e2e/vectors/js-semantics/generate.ts --check");
+    expect(setup).toBeDefined();
+    expect(check).toBeDefined();
+    expect((staticJob?.steps ?? []).indexOf(setup!)).toBeLessThan((staticJob?.steps ?? []).indexOf(check!));
   });
 });
 

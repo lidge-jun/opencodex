@@ -1,0 +1,13 @@
+{
+  "turns": [
+    {
+      "responseId": "resp_r04",
+      "abortMs": 2000,
+      "log": {
+        "status": 499,
+        "closeReason": "client_cancel",
+        "spendSends": 1
+      }
+    }
+  ]
+}

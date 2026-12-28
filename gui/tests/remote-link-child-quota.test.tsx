@@ -118,7 +118,7 @@ test("the page asks for ?children=1 and puts the block under its own row only", 
   }) as typeof fetch;
   const host = await mount(<RemoteLink apiBase="http://fixture" diagnosticsApiBase="http://fixture" sessionReady />);
   for (let i = 0; i < 100 && !host.querySelector(".remote-link-child-quota"); i += 1) await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
-  expect(paths).toContain("/api/link/status?children=1");
+  expect(paths).toContain("/api/link/status?children=1&routes=1");
   const rows = [...host.querySelectorAll(".remote-link-row")];
   expect(rows.map(item => item.querySelectorAll(".remote-link-child-quota").length)).toEqual([1, 0]);
   expect(rows[0]!.textContent).toContain("Gemini Models");

@@ -1,3 +1,5 @@
+import { assertPersistedConfigNotNewer } from "../../config/persisted-mutation";
+import { isConfigWriteRefusal } from "../../config/write-refusal";
 import { randomBytes } from "node:crypto";
 import { isRouteClientId, ROUTE_CLIENT_IDS } from "../../link/route-intent";
 import { seedRouteDeviceClients, reconcileHomeRouteDevices } from "../../routing/home-route-intent";
@@ -92,7 +94,10 @@ async function issue(ctx: ManagementContext): Promise<Response> {
   if (selection !== undefined && (!Array.isArray(selection) || selection.length === 0 || selection.length > ROUTE_CLIENT_IDS.length || !selection.every(isRouteClientId) || new Set(selection).size !== selection.length)) return fail("invalid_body", "selectedClients must contain unique supported clients", 400);
   let issued: IssuedApiKey;
   try { issued = issueKey(ctx, `link:${body.alias}`); }
-  catch { return fail("key_issue_failed", "The link key could not be issued.", 503); }
+  catch (error) {
+    if (isConfigWriteRefusal(error)) throw error;
+    return fail("key_issue_failed", "The link key could not be issued.", 503);
+  }
   const id = newLinkId();
   const state = stateFor(ctx);
   if (!state) {
@@ -127,8 +132,9 @@ async function issue(ctx: ManagementContext): Promise<Response> {
     const boundStore = readStoreFor(ctx);
     if (!port(boundStore.listenerPort)) throw new Error("link listener did not bind");
     return Response.json({ linkId: id, apiKeyId: issued.id, key: issued.key, listenerPort: boundStore.listenerPort });
-  } catch {
+  } catch (error) {
     const compensation = await compensateNewLink(ctx, state, record);
+    if (!compensation && isConfigWriteRefusal(error)) throw error;
     return compensation ?? fail(failureCode, failureCode === "listener_unavailable" ? "The link listener is unavailable." : "The link could not be issued.", 503);
   }
 }
@@ -269,6 +275,8 @@ async function remove(ctx: ManagementContext, state: LinkRouteState, id: string)
   // An interrupted removal resumes from its retirement receipt even after the record is gone.
   const target = readRemovalTarget(ctx, id);
   if ("response" in target) return target.response;
+  // Before the tunnel stops: this key is revoked in config.json. A lease has its key in the link record.
+  if (!target.record.lease && (ctx.config.apiKeys ?? []).some(key => key.id === target.record.apiKeyId)) assertPersistedConfigNotNewer();
   // A queued or running job would keep opening SSH sessions to a Child this removal disconnects, so removal takes the
   // link's job admission lock before its first teardown await and holds it to the end: a job submitted meanwhile gets
   // 409 (single link) or a busy item, and a link a job already holds is refused here, before anything is stopped.
@@ -415,8 +423,12 @@ async function resumeRetirementBeforeReplay(
   const keyIntact = (held: LinkRetirement): boolean => held.link.lease
     ? readStoreFor(ctx).links.some(link => JSON.stringify(link) === JSON.stringify(held.link))
     : (ctx.config.apiKeys ?? []).some(key => key.id === held.link.apiKeyId);
-  if (receipt && receipt.operationId === undefined && receipt.formerOwner === operation.id && receipt.mode === removalMode(force, purge)
-    && recordListed && keyIntact(receipt)) {
+  const reowns = receipt !== null && receipt.operationId === undefined && receipt.formerOwner === operation.id
+    && receipt.mode === removalMode(force, purge) && recordListed && keyIntact(receipt);
+  // As in a fresh removal, before the tunnel stops or the Child is cleaned: the key is revoked in config.json.
+  if (receipt && receipt.mode === removalMode(force, purge) && (reowns || receipt.operationId === operation.id)
+    && !receipt.link.lease && keyIntact(receipt)) assertPersistedConfigNotNewer();
+  if (receipt && reowns) {
     try {
       if (reownLinkRetirement(receipt, operation.id)) receipt = readLinkRetirement(id);
     } catch { return fail("link_remove_failed", "The link retirement could not be updated.", 503); }

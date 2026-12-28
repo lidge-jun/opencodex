@@ -12,7 +12,7 @@ import { closeSync, existsSync, lstatSync, openSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { initializeConfigGeneration } from "../codex/generation";
-import { isWriterEpoch } from "./home-lease-descriptor";
+import { isWriterEpoch, nextWriterEpoch } from "./home-lease-descriptor";
 
 export const FENCE_DATABASE_FILENAME = "config-mutation.sqlite";
 const FENCE_READ_WAIT_MS = 1_000;
@@ -56,11 +56,8 @@ export function fenceSignature(home: string): string | null {
   }
 }
 
-/**
- * The published fence, or `busy` when a writer kept it locked for a second. Null when there is no database, or
- * one that cannot be read at all: no later holder can have published an epoch there either.
- */
-export type FenceReading = number | "busy" | null;
+/** Only a legacy file SQLite identifies as not a database can stand in for an absent fence. */
+export type FenceReading = number | "busy" | "unavailable" | null;
 
 /**
  * Read the fence and keep a read lock on it until `release`. No higher epoch can be published meanwhile, so a
@@ -74,7 +71,6 @@ export function holdFence(home: string): { fence: FenceReading; release(): void 
     try { database?.close(); } catch { /* closing ends the read transaction */ }
     database = undefined;
   };
-  if (!existsSync(path)) return { fence: null, release };
   try {
     // Not `readonly`: Apple's SQLite then refuses this process a write lock on the same file as an I/O error
     // (SQLITE_IOERR_LOCK), which reads as a filesystem without locks instead of a busy database.
@@ -83,7 +79,8 @@ export function holdFence(home: string): { fence: FenceReading; release(): void 
     return { fence: readFenceInTransaction(database), release };
   } catch (error) {
     release();
-    return { fence: isSqliteBusy(error) ? "busy" : null, release };
+    const legacy = (error as { code?: unknown })?.code === "SQLITE_NOTADB";
+    return { fence: isSqliteBusy(error) ? "busy" : legacy ? null : "unavailable", release };
   }
 }
 
@@ -149,14 +146,14 @@ export function claimNextEpoch(home: string, leaseEpoch: number, waitMs: number)
     if (mode?.journal_mode === "wal") return "busy";
     database.exec("BEGIN IMMEDIATE");
     initializeConfigGeneration(database);
-    const next = Math.max(leaseEpoch, readFenceInTransaction(database)) + 1;
+    const next = nextWriterEpoch(leaseEpoch, readFenceInTransaction(database));
     raiseFenceInTransaction(database, next);
     database.exec("COMMIT");
     return next;
   } catch (error) {
     if (isSqliteBusy(error)) return "busy";
     const code = String((error as { code?: unknown }).code);
-    if (/^SQLITE_(?:NOTADB|CORRUPT)/.test(code) && readFence(home) === null) return leaseEpoch + 1;
+    if (code === "SQLITE_NOTADB" && readFence(home) === null) return nextWriterEpoch(leaseEpoch);
     throw error;
   } finally {
     try { database?.close(); } catch { /* closing ends any open transaction */ }

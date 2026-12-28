@@ -1,0 +1,465 @@
+{
+  "v": 1,
+  "id": "responses.r10_dashboard",
+  "summary": "Dashboard",
+  "origin": {
+    "kind": "ported-test",
+    "refs": [
+      "ec8bdaf993:R10"
+    ],
+    "behaviours": [
+      "dashboard"
+    ]
+  },
+  "covers": {
+    "endpoint": "/v1/responses",
+    "client": "http",
+    "adapter": "openai-responses",
+    "scenario": "R10",
+    "phase": "M1"
+  },
+  "home": {
+    "config": {
+      "file": "cases/responses/homes/dashboard.json"
+    },
+    "files": {}
+  },
+  "time": {
+    "mode": "real",
+    "timeZone": "UTC"
+  },
+  "upstreams": {
+    "p2": {
+      "origin": "http://loopback.invalid",
+      "script": [
+        {
+          "match": {
+            "method": "POST",
+            "path": "/p2/v1/responses"
+          },
+          "times": 1,
+          "reply": {
+            "status": 200,
+            "headers": [
+              [
+                "content-type",
+                "text/event-stream; charset=utf-8"
+              ],
+              [
+                "cache-control",
+                "no-cache, no-transform"
+              ],
+              [
+                "connection",
+                "keep-alive"
+              ]
+            ],
+            "body": [
+              {
+                "file": "cases/responses/responses.r10_dashboard/bodies/d1-1.sse"
+              }
+            ],
+            "end": "complete"
+          }
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "do": "http",
+      "id": "t1",
+      "request": {
+        "method": "POST",
+        "path": "/v1/responses",
+        "auth": "none",
+        "body": {
+          "json": {
+            "model": "p2/m2",
+            "stream": true,
+            "input": [
+              {
+                "role": "user",
+                "content": "r10-usage-row"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "do": "await",
+      "event": "client.closed",
+      "of": "t1"
+    },
+    {
+      "do": "http",
+      "id": "read1",
+      "request": {
+        "method": "GET",
+        "path": "/healthz",
+        "auth": "none"
+      }
+    },
+    {
+      "do": "http",
+      "id": "read2",
+      "request": {
+        "method": "GET",
+        "path": "/readyz",
+        "auth": "none"
+      }
+    },
+    {
+      "do": "admin",
+      "id": "read3",
+      "request": {
+        "method": "GET",
+        "path": "/api/system/health"
+      }
+    },
+    {
+      "do": "http",
+      "id": "read4",
+      "request": {
+        "method": "GET",
+        "path": "/api/system/health",
+        "auth": "none"
+      }
+    },
+    {
+      "do": "admin",
+      "id": "read5",
+      "request": {
+        "method": "GET",
+        "path": "/api/config"
+      }
+    },
+    {
+      "do": "http",
+      "id": "read6",
+      "request": {
+        "method": "GET",
+        "path": "/api/config",
+        "auth": "none"
+      }
+    },
+    {
+      "do": "admin",
+      "id": "read7",
+      "request": {
+        "method": "GET",
+        "path": "/api/providers"
+      }
+    },
+    {
+      "do": "http",
+      "id": "read8",
+      "request": {
+        "method": "GET",
+        "path": "/api/providers",
+        "auth": "none"
+      }
+    },
+    {
+      "do": "admin",
+      "id": "read9",
+      "request": {
+        "method": "GET",
+        "path": "/api/models"
+      }
+    },
+    {
+      "do": "http",
+      "id": "read10",
+      "request": {
+        "method": "GET",
+        "path": "/api/models",
+        "auth": "none"
+      }
+    },
+    {
+      "do": "admin",
+      "id": "read11",
+      "request": {
+        "method": "GET",
+        "path": "/api/combos"
+      }
+    },
+    {
+      "do": "http",
+      "id": "read12",
+      "request": {
+        "method": "GET",
+        "path": "/api/combos",
+        "auth": "none"
+      }
+    },
+    {
+      "do": "admin",
+      "id": "read13",
+      "request": {
+        "method": "GET",
+        "path": "/api/settings"
+      }
+    },
+    {
+      "do": "http",
+      "id": "read14",
+      "request": {
+        "method": "GET",
+        "path": "/api/settings",
+        "auth": "none"
+      }
+    },
+    {
+      "do": "admin",
+      "id": "read15",
+      "request": {
+        "method": "GET",
+        "path": "/api/usage?range=today"
+      }
+    },
+    {
+      "do": "http",
+      "id": "read16",
+      "request": {
+        "method": "GET",
+        "path": "/api/usage?range=today",
+        "auth": "none"
+      }
+    },
+    {
+      "do": "admin",
+      "id": "read17",
+      "request": {
+        "method": "GET",
+        "path": "/api/usage?range=7d"
+      }
+    },
+    {
+      "do": "http",
+      "id": "read18",
+      "request": {
+        "method": "GET",
+        "path": "/api/usage?range=7d",
+        "auth": "none"
+      }
+    },
+    {
+      "do": "admin",
+      "id": "read19",
+      "request": {
+        "method": "GET",
+        "path": "/api/usage?range=30d"
+      }
+    },
+    {
+      "do": "http",
+      "id": "read20",
+      "request": {
+        "method": "GET",
+        "path": "/api/usage?range=30d",
+        "auth": "none"
+      }
+    },
+    {
+      "do": "admin",
+      "id": "read21",
+      "request": {
+        "method": "GET",
+        "path": "/api/usage?range=all"
+      }
+    },
+    {
+      "do": "http",
+      "id": "read22",
+      "request": {
+        "method": "GET",
+        "path": "/api/usage?range=all",
+        "auth": "none"
+      }
+    },
+    {
+      "do": "http",
+      "id": "read23",
+      "request": {
+        "method": "GET",
+        "path": "/readyz/",
+        "auth": "none"
+      }
+    },
+    {
+      "do": "http",
+      "id": "read24",
+      "request": {
+        "method": "GET",
+        "path": "/readyz%2F",
+        "auth": "none"
+      }
+    },
+    {
+      "do": "http",
+      "id": "read25",
+      "request": {
+        "method": "GET",
+        "path": "/readyz%2f",
+        "auth": "none"
+      }
+    },
+    {
+      "do": "http",
+      "id": "read26",
+      "request": {
+        "method": "POST",
+        "path": "/readyz",
+        "auth": "none"
+      }
+    },
+    {
+      "do": "http",
+      "id": "read27",
+      "request": {
+        "method": "GET",
+        "path": "/healthz",
+        "auth": "none",
+        "headers": [
+          [
+            "x-opencodex-attestation-challenge",
+            "r10ChallengeAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+          ]
+        ]
+      }
+    },
+    {
+      "do": "http",
+      "id": "read28",
+      "request": {
+        "method": "GET",
+        "path": "/healthz",
+        "auth": "none",
+        "headers": [
+          [
+            "x-opencodex-attestation-challenge",
+            "not-a-challenge"
+          ]
+        ]
+      }
+    }
+  ],
+  "expect": {
+    "dispatches": [
+      {
+        "id": "d1",
+        "upstream": "p2"
+      }
+    ],
+    "client": {
+      "t1": {
+        "status": 200,
+        "terminal": "response.completed",
+        "terminalCount": 1,
+        "text": "r10-p2-ok"
+      },
+      "read1": {
+        "status": 200
+      },
+      "read2": {
+        "status": 200
+      },
+      "read3": {
+        "status": 200
+      },
+      "read4": {
+        "status": 401
+      },
+      "read5": {
+        "status": 200
+      },
+      "read6": {
+        "status": 401
+      },
+      "read7": {
+        "status": 200
+      },
+      "read8": {
+        "status": 401
+      },
+      "read9": {
+        "status": 200
+      },
+      "read10": {
+        "status": 401
+      },
+      "read11": {
+        "status": 200
+      },
+      "read12": {
+        "status": 401
+      },
+      "read13": {
+        "status": 200
+      },
+      "read14": {
+        "status": 401
+      },
+      "read15": {
+        "status": 200
+      },
+      "read16": {
+        "status": 401
+      },
+      "read17": {
+        "status": 200
+      },
+      "read18": {
+        "status": 401
+      },
+      "read19": {
+        "status": 200
+      },
+      "read20": {
+        "status": 401
+      },
+      "read21": {
+        "status": 200
+      },
+      "read22": {
+        "status": 401
+      },
+      "read23": {
+        "status": 404
+      },
+      "read24": {
+        "status": 404
+      },
+      "read25": {
+        "status": 404
+      },
+      "read26": {
+        "status": 404
+      },
+      "read27": {
+        "status": 200
+      },
+      "read28": {
+        "status": 200
+      }
+    },
+    "happensBefore": [],
+    "state": [],
+    "after": {
+      "activeTurns": 0,
+      "openUpstreamSockets": 0,
+      "engineChildren": 0,
+      "stopSignal": "SIGTERM"
+    }
+  },
+  "targets": {
+    "ts": "supported",
+    "rust": "supported"
+  },
+  "supersedes": [
+    "R10"
+  ]
+}

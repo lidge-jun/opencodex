@@ -15,7 +15,7 @@ import {
   CHATGPT_TOKEN_URL,
   credsFromToken,
   decodeJwtPayload,
-  extractAccountId,
+  explicitChatGptAccountId,
 } from "../oauth/chatgpt";
 import type { OAuthCredentials } from "../oauth/types";
 import { resolveNativeWorkspace } from "./native-workspace";
@@ -757,9 +757,7 @@ function inFlightMainAccountToken(
 ): { accessToken: string; chatgptAccountId: string } {
   return {
     accessToken: refreshed.access,
-    chatgptAccountId: refreshed.accountId
-      ?? extractAccountId(undefined, refreshed.access)
-      ?? expected.chatgptAccountId,
+    chatgptAccountId: explicitChatGptAccountId(refreshed.access) ?? expected.chatgptAccountId,
   };
 }
 
@@ -835,7 +833,7 @@ async function refreshThroughCodex(
   if (dependencies.signal?.aborted) throw dependencies.signal.reason;
   const result = Object.freeze({
     accessToken: token,
-    chatgptAccountId: extractAccountId(undefined, token) ?? locked?.chatgptAccountId ?? "",
+    chatgptAccountId: explicitChatGptAccountId(token) ?? locked?.chatgptAccountId ?? "",
   });
   const writer = observeCodexOwnedMainAccountCredential(token);
   if (writer) codexOwnedQuotaWriters.set(result, { writer, home: codexHome, credentialGeneration: getMainQuotaCredentialGeneration() });

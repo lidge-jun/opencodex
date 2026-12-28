@@ -32,7 +32,7 @@ function seedPoolAccount(config: OcxConfig, account: { id: string; email: string
   config.codexAccounts!.push({ id: account.id, email: account.email, isMain: false });
   saveCodexAccountCredential(account.id, {
     accessToken: `access-${account.id}`, refreshToken: `refresh-${account.id}`,
-    expiresAt: Date.now() + 300_000, chatgptAccountId: account.chatgptAccountId ?? `acct-${account.id}`,
+    expiresAt: Date.now() + 60 * 60_000, chatgptAccountId: account.chatgptAccountId ?? `acct-${account.id}`,
   });
 }
 
