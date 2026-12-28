@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createAgyDelegationMcpServer } from "../../src/agy-delegation/mcp-server";
@@ -9,6 +11,7 @@ import { resolveAgyDelegationConfig } from "../../src/agy-delegation/config";
 import { getDefaultConfig } from "../../src/config/proxy-env";
 import { runTaskDelegationCombo } from "../../src/task-delegation-combo/runner";
 import type { OcxConfig } from "../../src/types";
+import { repoPath } from "../helpers/repo-root";
 
 const tempRoots: string[] = [];
 
@@ -130,6 +133,61 @@ describe("local Codex executor", () => {
       expect(result.diagnostics.cleanupUnconfirmed).toBeUndefined();
       writeFileSync(stub, "process.exit(0);");
       expect((await run()).status).toBe("completed");
+    }, 15_000);
+  }
+
+  for (const termination of ["exit", "SIGHUP"] as const) {
+    test.skipIf(process.platform === "win32")(`kills a detached writer group on host ${termination}`, async () => {
+      const root = makeTempDir("ocx-local-gpt-host-exit-");
+      const marker = join(root, "processes.json");
+      const codexStub = join(root, "codex.js");
+      writeFileSync(codexStub, `
+        import { writeFileSync } from "node:fs";
+        const descendant = Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 20000)"],
+          { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+        writeFileSync(${JSON.stringify(marker)}, JSON.stringify([process.pid, descendant.pid]));
+        setTimeout(() => {}, 20000);
+      `);
+      const hostScript = join(root, "host.js");
+      const moduleUrl = (...path: string[]) => JSON.stringify(pathToFileURL(repoPath("src", ...path)).href);
+      writeFileSync(hostScript, `
+        import { runCodexProcess } from ${moduleUrl("task-delegation-combo", "codex-process.ts")};
+        import { runAgyTaskCommand } from ${moduleUrl("cli", "agy-task-command.ts")};
+        const root = ${JSON.stringify(root)};
+        const code = await runAgyTaskCommand(["run", "--json", "--workspace", root, "--task", "Check"], {
+          configDir: root,
+          readConfig: () => ({ config: { agyDelegation: { enabled: true, allowedWorkspaces: [root] } }, source: "file" }),
+          runTask: async (_, { signal }) => {
+            const pending = runCodexProcess([process.execPath, ${JSON.stringify(codexStub)}], root, signal);
+            while (!await Bun.file(${JSON.stringify(marker)}).exists()) await Bun.sleep(10);
+            if (${termination === "exit"}) process.exit(0);
+            process.kill(process.pid, "SIGHUP");
+            const result = await pending;
+            return { status: signal.aborted && result.cleanupConfirmed ? "cancelled" : "failed" };
+          },
+        });
+        process.exit(code);
+      `);
+
+      const host = spawn(process.execPath, [hostScript], { stdio: ["ignore", "ignore", "inherit"] });
+      const deadline = setTimeout(() => host.kill("SIGKILL"), 10_000);
+      try {
+        const code = await new Promise<number | null>((resolve, reject) => {
+          host.once("error", reject);
+          host.once("exit", resolve);
+        });
+        expect(code).toBe(termination === "exit" ? 0 : 129);
+        const pids = JSON.parse(readFileSync(marker, "utf8")) as number[];
+        for (const pid of pids) {
+          for (let i = 0; i < 150; i++) {
+            try { process.kill(pid, 0); } catch { break; }
+            await Bun.sleep(10);
+          }
+          expect(() => process.kill(pid, 0)).toThrow(/ESRCH|no such process/i);
+        }
+      } finally {
+        clearTimeout(deadline);
+      }
     }, 15_000);
   }
 });

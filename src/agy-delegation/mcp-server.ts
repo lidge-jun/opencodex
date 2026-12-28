@@ -234,6 +234,7 @@ export async function serveAgyDelegationMcp(
   host.server.server.onclose = stop;
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
+  process.on("SIGHUP", stop);
   process.stdin.once("end", stop);
   process.stdin.once("close", stop);
   try {
@@ -245,6 +246,7 @@ export async function serveAgyDelegationMcp(
     await host.server.close();
     process.removeListener("SIGINT", stop);
     process.removeListener("SIGTERM", stop);
+    process.removeListener("SIGHUP", stop);
     process.stdin.removeListener("end", stop);
     process.stdin.removeListener("close", stop);
   }

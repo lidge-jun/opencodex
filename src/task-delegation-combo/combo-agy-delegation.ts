@@ -508,6 +508,7 @@ export interface ExecuteComboAgyDelegationParams {
   effort?: OcxComboDefaultEffort | null;
   abortSignal?: AbortSignal;
   activeSession?: ComboAgyLaneEntry;
+  replacing?: ComboAgyLaneEntry;
   forcedBoundaryKind?: ComboAgySwitchBoundaryKind;
   pool?: AgyDelegationSessionPool;
   configDir?: string;
@@ -606,7 +607,9 @@ export async function executeComboAgyDelegation(
 
   const reusingSession = boundary.kind === "active_agy_followup" && params.activeSession !== undefined;
   if (reusingSession && !pool.hasSession(params.activeSession!.delegationSessionId)) {
-    forgetComboAgyLane(params.lane, params.comboId, params.ownerPrincipal);
+    if (lookupComboAgyLane(params.lane, params.comboId, params.ownerPrincipal) === params.activeSession) {
+      forgetComboAgyLane(params.lane, params.comboId, params.ownerPrincipal);
+    }
     return {
       ok: false,
       retryable: false,
@@ -637,6 +640,12 @@ export async function executeComboAgyDelegation(
   if (reserved && !reserved.allowed) return { ok: false, retryable: false, status: 429, errorCode: SEND_BUDGET_EXHAUSTED_CODE, response: budgetRefusal() };
   const permit = params.dispatchPermit ?? (reserved?.allowed ? reserved.permit : undefined);
   const run = async () => {
+    const prior = params.replacing;
+    if (prior && lookupComboAgyLane(params.lane, params.comboId, params.ownerPrincipal) === prior) {
+      // Release the idle workspace slot, but keep the resumable session and binding
+      // until the new prompt passes the final destination and budget checks.
+      await pool.reclaimIdle(prior.delegationSessionId);
+    }
     const result = await pool.runTurn({
       task: taskPrompt,
       workspace: auth.workspacePath,
@@ -654,6 +663,9 @@ export async function executeComboAgyDelegation(
         promptRefusal = remoteRefusal() ?? params.sendRefusal?.();
         if (!promptRefusal && permit && !permit.assumeCharge()) promptRefusal = budgetRefusal();
         if (promptRefusal) throw new Error("Antigravity prompt admission refused");
+        if (prior && lookupComboAgyLane(params.lane, params.comboId, params.ownerPrincipal) === prior) {
+          forgetComboAgyLane(params.lane, params.comboId, params.ownerPrincipal);
+        }
         params.onPrompt?.();
       },
     });
@@ -680,7 +692,9 @@ export async function executeComboAgyDelegation(
   const responseId = `resp_agy_${randomUUID()}`;
   const text = result.summary ?? "";
   const stream = asRecord(params.body)?.stream === true;
-  if (params.lane) {
+  // A continuation may have finished after its binding was retired or replaced.
+  const current = lookupComboAgyLane(params.lane, params.comboId, params.ownerPrincipal);
+  if (params.lane && (reusingSession ? current === params.activeSession : !params.replacing || !current)) {
     if (result.sessionId) {
       rememberComboAgyLane({
         lane: params.lane,
@@ -738,6 +752,7 @@ export async function tryComboAgyActiveFollowup(params: {
   admission?: DataPlaneAdmission;
   abortSignal?: AbortSignal;
   targetEligible?: (target: NormalizedComboTarget) => boolean;
+  onNewTask?: (active: ComboAgyLaneEntry) => void;
   resolveTarget?: (target: NormalizedComboTarget) => RouteResult | null;
   sendRefusal?: (target: NormalizedComboTarget, route: RouteResult) => Response | undefined;
   sendBudget?: RequestExecutionBudget;
@@ -759,10 +774,7 @@ export async function tryComboAgyActiveFollowup(params: {
     );
   }
   if (continuation !== "same_task_followup") {
-    if (active.ownerPrincipal === params.ownerPrincipal) {
-      forgetComboAgyLane(params.lane, params.comboId, params.ownerPrincipal);
-      await (params.pool ?? getComboAgySessionPool()).reclaimIdle(active.delegationSessionId);
-    }
+    params.onNewTask?.(active);
     return null;
   }
   const member = params.combo.targets.find(

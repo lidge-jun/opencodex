@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { reapProcessTree } from "../adapters/agy-acp/process";
+import { trackAgyChild } from "../adapters/agy-acp/shutdown";
 import { resolveWindowsCommand } from "../lib/win-exec";
 
 interface CodexExit {
@@ -51,13 +52,14 @@ export async function runCodexProcess(
   if (process.platform === "win32") return runWindows(command, args, cwd, signal);
   signal.throwIfAborted();
   const child = spawn(command, args, { cwd, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+  const untrack = trackAgyChild(child);
   const out: Buffer[] = [], err: Buffer[] = [];
   let failed = false;
   let bytes = 0;
   let cleanup: Promise<boolean> | undefined;
   const stop = () => {
     cleanup ??= reapProcessTree(child, { graceMs: 100, reapTimeoutMs: 5000 })
-      .then(() => true, () => false);
+      .then(() => { untrack(); return true; }, () => false);
     return cleanup;
   };
   const onError = () => { failed = true; void stop(); };

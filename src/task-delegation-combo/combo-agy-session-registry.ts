@@ -103,6 +103,14 @@ export function forgetComboAgyLane(lane: string | undefined, comboId?: string, o
   }
 }
 
+/** A late response must not discard a binding created by another turn. */
+export function retireComboAgyLane(prior: ComboAgyLaneEntry): void {
+  const { lane, comboId, ownerPrincipal, delegationSessionId } = prior;
+  if (lookupComboAgyLane(lane, comboId, ownerPrincipal) !== prior) return;
+  forgetComboAgyLane(lane, comboId, ownerPrincipal);
+  void getComboAgySessionPool().reclaimIdle(delegationSessionId);
+}
+
 export function markLaneSwitchedToAgy(lane: string | undefined, ownerPrincipal: string, now = Date.now()): void {
   if (!lane || !ownerPrincipal) return;
   const key = switchedLaneKey(lane, ownerPrincipal);

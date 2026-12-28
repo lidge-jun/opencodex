@@ -674,14 +674,19 @@ export async function runAgyTaskCommand(argv: readonly string[], deps: AgyTaskCo
   };
 
   const controller = new AbortController();
-  let terminatedBySigterm = false;
+  let cancellationCode = 130;
   const onSigInt = (): void => controller.abort();
   const onSigTerm = (): void => {
-    terminatedBySigterm = true;
+    cancellationCode = 143;
+    controller.abort();
+  };
+  const onHangup = (): void => {
+    cancellationCode = 129;
     controller.abort();
   };
   process.on("SIGINT", onSigInt);
   process.on("SIGTERM", onSigTerm);
+  process.on("SIGHUP", onHangup);
 
   const execute = deps.runTask ?? ((req, opts) => runAgyDelegatedTask(req, opts, deps.runnerDeps));
   let result: AgyDelegationTaskResult;
@@ -705,6 +710,7 @@ export async function runAgyTaskCommand(argv: readonly string[], deps: AgyTaskCo
   } finally {
     process.off("SIGINT", onSigInt);
     process.off("SIGTERM", onSigTerm);
+    process.off("SIGHUP", onHangup);
   }
 
   if (parsed.json) {
@@ -730,6 +736,6 @@ export async function runAgyTaskCommand(argv: readonly string[], deps: AgyTaskCo
   }
 
   if (result.status === "completed") return 0;
-  if (result.status === "cancelled") return terminatedBySigterm ? 143 : 130;
+  if (result.status === "cancelled") return cancellationCode;
   return 1;
 }

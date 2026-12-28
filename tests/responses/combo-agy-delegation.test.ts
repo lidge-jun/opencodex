@@ -200,6 +200,17 @@ describe("AGY tool handoff confirmation", () => {
     expect(buildStructuredAgyHandoffPrompt({ input }, "active_agy_followup").task).toBe(instruction);
   });
 
+  test("retained follow-ups do not revive an old instruction when the current user item is metadata", () => {
+    const body = { previous_response_id: "resp_1", input: [
+      { role: "user", content: "Earlier instruction that must not be sent again" },
+      { role: "assistant", content: "Completed the earlier instruction" },
+      { role: "user", content: "<environment_context><cwd>repo</cwd></environment_context>" },
+    ] };
+
+    expect(classifyAgyLaneContinuation(body, new Headers(), activeSession)).toBe("same_task_followup");
+    expect(buildStructuredAgyHandoffPrompt(body, "active_agy_followup").task).toBe("Continue the current task.");
+  });
+
   test("stale response and AGY assistant ids take precedence over prose task markers", () => {
     expect(classifyAgyLaneContinuation({
       previous_response_id: "resp_old",
@@ -263,7 +274,12 @@ describe("AGY tool handoff confirmation", () => {
       }
     }
     expect(check("ok")).toBe("allow");
-    expect(check(screenshot)).toBe("allow");
+    const screenshotRefusal = check(screenshot);
+    expect(screenshotRefusal).toBeInstanceOf(Response);
+    if (screenshotRefusal instanceof Response) {
+      expect(screenshotRefusal.status).toBe(409);
+      expect(await screenshotRefusal.json()).toMatchObject({ error: { code: "agy_switch_uncertain_tool_outcome" } });
+    }
   });
 
   test("pairs statusless Codex results by call_id across parallel calls and commentary", () => {
@@ -308,14 +324,20 @@ describe("AGY tool handoff confirmation", () => {
     expect(run("apply_patch verification failed: missing context")).toMatchObject(blocked);
   });
 
-  test("keeps mixed Codex content parts without copying image data into the prompt", () => {
+  test("refuses tool results whose image or file content cannot be represented in the prompt", () => {
     const body = { input: [{ ...call, name: "view_image" }, { ...result, output: [
       { type: "input_text", text: "Screenshot" },
       { type: "input_image", image_url: "data:image/png;base64,AA==" },
     ] }] };
-    expect(boundary(body)).toEqual(confirmed);
-    expect(buildStructuredAgyHandoffPrompt(body, "post_tool_boundary").parts?.confirmedToolResults)
-      .toBe("- view_image: ({}) Screenshot\n[image]");
+    expect(boundary(body)).toMatchObject(blocked);
+    expect(buildStructuredAgyHandoffPrompt(body, "post_tool_boundary").parts).toBeUndefined();
+
+    const fileBody = { input: [{ ...call, name: "read_file" }, { ...result, output: [
+      { type: "input_text", text: "File attached" },
+      { type: "input_file", file_id: "file-1" },
+    ] }] };
+    expect(boundary(fileBody)).toMatchObject(blocked);
+    expect(buildStructuredAgyHandoffPrompt(fileBody, "post_tool_boundary").parts).toBeUndefined();
   });
 
   test("requires every shell outcome to be successful and summarizes only the latest batch", () => {
@@ -1256,5 +1278,100 @@ describe("Phase 2: AGY inside standard Responses Combos", () => {
       if (prevHome === undefined) delete process.env.OPENCODEX_HOME;
       else process.env.OPENCODEX_HOME = prevHome;
     }
+  });
+});
+
+describe("new task admission with a retained ACP binding", () => {
+  function setup() {
+    const ws = makeTempDir("ocx-cagy-replace-");
+    const { pool, calls } = makeFakePool({ hasSession: () => true });
+    const reclaimed: string[] = [];
+    pool.reclaimIdle = async id => { reclaimed.push(id); return true; };
+    setComboAgySessionPoolForTests(pool);
+    const headers = { "content-type": "application/json", "session-id": "lane-replace" };
+    const lane = sessionLaneIdFromRequest(new Headers(headers))!;
+    const current = () => lookupComboAgyLane(lane, "mix", "owner");
+    const old = { lane, comboId: "mix", provider: "antigravity-acp", model: "gemini-3.8-flash",
+      delegationSessionId: "old", workspacePath: ws, ownerPrincipal: "owner", executionMode: "default" as const,
+      lastResponseId: "resp_agy_old" };
+    rememberComboAgyLane(old);
+    const send = (cwd: string, child?: () => Promise<Response>, followup = false) => executeComboResponsesLocal(
+      new Request("http://localhost/v1/responses", { method: "POST", headers }),
+      { model: "combo/mix", metadata: { cwd, ...(!followup && { task_boundary: "new" }) },
+        ...(followup && { previous_response_id: old.lastResponseId }), input: [{ role: "user", content: "Check this" }] },
+      "mix",
+      makeConfig(ws, { combos: { mix: { strategy: "failover", targets: [
+        child ? { provider: "openai", model: "gpt-6-luna" } : { provider: old.provider, model: old.model },
+      ] } } }),
+      { model: "combo/mix", provider: "combo" },
+      { translatorBudget: createTranslatorBudget(), replayPrincipal: { clientPrincipalId: "owner" } },
+      { handleResponses: child ?? (() => { throw new Error("unexpected provider"); }) } as never,
+    );
+    return { ws, old, send, current, calls, reclaimed, pool };
+  }
+
+  test("a refused workspace keeps the old session available to its next follow-up", async () => {
+    const { ws, send, current, calls, reclaimed } = setup();
+    expect((await send(makeTempDir("ocx-denied-"))).status).toBe(403);
+    expect(current()?.delegationSessionId).toBe("old");
+    expect(reclaimed).toEqual([]);
+    expect((await send(ws, undefined, true)).status).toBe(200);
+    expect(calls[0]?.sessionId).toBe("old");
+  });
+
+  test("ordinary routing refusal preserves the old session", async () => {
+    const { ws, send, current, reclaimed } = setup();
+    expect((await send(ws, async () => new Response("denied", { status: 403 }))).status).toBe(403);
+    expect(current()?.delegationSessionId).toBe("old");
+    expect(reclaimed).toEqual([]);
+  });
+
+  test("ordinary routing retires the old session after a successful replacement", async () => {
+    const { ws, send, current, reclaimed } = setup();
+    expect((await send(ws, async () => Response.json({ id: "resp_new" }))).status).toBe(200);
+    expect(current()).toBeUndefined();
+    expect(reclaimed).toEqual(["old"]);
+  });
+
+  test("final prompt refusal leaves the reclaimed session bound for cold resume", async () => {
+    const { ws, old, current, calls, reclaimed, pool, send } = setup();
+    const outcome = await executeComboAgyDelegationLocal({
+      req: new Request("http://localhost/v1/responses", { method: "POST" }),
+      body: { metadata: { cwd: ws, task_boundary: "new" }, input: "New task: check" },
+      comboId: "mix", config: makeConfig(ws), pool, ownerPrincipal: "owner", lane: old.lane, replacing: current(),
+      target: old, targetRoute: { providerName: old.provider, modelId: old.model },
+      responseModel: "combo/mix", sendRefusal: () => new Response(null, { status: 403 }),
+    });
+    expect(outcome).toMatchObject({ ok: false, status: 403 });
+    expect(reclaimed).toEqual(["old"]);
+    expect(current()?.delegationSessionId).toBe("old");
+    expect(calls).toHaveLength(0);
+    expect((await send(ws, undefined, true)).status).toBe(200);
+    expect(calls[0]?.sessionId).toBe("old");
+  });
+
+  test("a slow ACP follow-up cannot overwrite its admitted replacement", async () => {
+    const { ws, send, current, pool } = setup();
+    const runTurn = pool.runTurn;
+    pool.runTurn = async (request, options) => {
+      const result = await runTurn(request, options);
+      if (request.sessionId === "old") {
+        expect((await send(ws)).status).toBe(200);
+        expect(current()?.delegationSessionId).toBe("sess-agy-1");
+      }
+      return result;
+    };
+    expect((await send(ws, undefined, true)).status).toBe(200);
+    expect(current()?.delegationSessionId).toBe("sess-agy-1");
+  });
+
+  test("late completion never retires a newer binding", async () => {
+    const { ws, old, send, current } = setup();
+    const response = await send(ws, async () => {
+      rememberComboAgyLane({ ...old, delegationSessionId: "newer", lastResponseId: "resp_agy_newer" });
+      return Response.json({ id: "resp_new" });
+    });
+    expect(response.status).toBe(200);
+    expect(current()?.delegationSessionId).toBe("newer");
   });
 });

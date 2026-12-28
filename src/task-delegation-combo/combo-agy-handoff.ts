@@ -215,14 +215,7 @@ function confirmedOutput(item: Record<string, unknown>, name: string): string | 
     }
     const rec = asRecord(part);
     if (!rec || failedResult(rec)) return;
-    if ((rec.type === "input_image" || rec.type === "computer_screenshot") && (rec.file_id || rec.image_url)) {
-      texts.push("[image]");
-      continue;
-    }
-    if (rec.type === "input_file" && (rec.file_id || rec.file_url || rec.file_data)) {
-      texts.push("[file]");
-      continue;
-    }
+    if (rec.type === "input_image" || rec.type === "computer_screenshot" || rec.type === "input_file") return;
     const text = [rec.text, rec.output, rec.content, rec.message, rec.stdout].find(value => typeof value === "string");
     if (typeof text === "string" && !hasZeroExit(rec) && uncertainText(text, mutating)) return;
     if (text) texts.push(text);
@@ -446,15 +439,15 @@ export function buildStructuredAgyHandoffPrompt(
   body: unknown,
   kind: ComboAgySwitchBoundaryKind,
 ): StructuredAgyHandoffPrompt {
-  const latestUser = getLatestUserText(body);
-
   if (kind === "active_agy_followup") {
+    const currentUser = getCurrentUserText(body);
     return {
-      task: latestUser || "Continue the current task.",
+      task: currentUser || "Continue the current task.",
     };
   }
 
   if (kind === "post_tool_boundary") {
+    const latestUser = getLatestUserText(body);
     const lastCompletedWork = getLastCompletedAssistantText(body) || "No prior assistant summary recorded.";
     const batch = inspectTrailingToolBatch(body);
     if (!batch.confirmed) return { task: latestUser };
@@ -477,6 +470,7 @@ export function buildStructuredAgyHandoffPrompt(
     };
   }
 
+  const latestUser = getLatestUserText(body);
   return {
     task: latestUser || "Complete the requested task.",
   };

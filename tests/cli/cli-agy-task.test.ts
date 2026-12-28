@@ -23,6 +23,29 @@ afterEach(() => {
 });
 
 describe("ocx agy-task CLI and MCP server", () => {
+  test("SIGHUP cancels the task and awaits cleanup before returning", async () => {
+    const root = makeTempDir("ocx-hangup-");
+    const previous = process.listeners("SIGHUP");
+    let cleaned = false;
+    const code = await runAgyTaskCommand(["run", "--json", "--workspace", root, "--task", "Check"], {
+      configDir: root,
+      readConfig: () => ({ config: { agyDelegation: { enabled: true, allowedWorkspaces: [root] } }, source: "file" }) as never,
+      runTask: async (_req, opts) => {
+        const hangup = process.listeners("SIGHUP").find(listener => !previous.includes(listener));
+        expect(hangup).toBeDefined();
+        hangup!.call(process, "SIGHUP");
+        expect(opts.signal?.aborted).toBe(true);
+        await Bun.sleep(1);
+        cleaned = true;
+        return { status: "cancelled" } as never;
+      },
+      stdout: () => {},
+    });
+    expect(code).toBe(129);
+    expect(cleaned).toBe(true);
+    expect(process.listeners("SIGHUP")).toEqual(previous);
+  });
+
   test("parses subcommands strictly and rejects --agy-bin on run", () => {
     expect(parseAgyTaskArgs(["status", "--json"])).toEqual({ subcommand: "status", json: true });
     expect(parseAgyTaskArgs(["enable", "--workspace", "/tmp/repo", "--mode", "accept-edits"])).toEqual({
@@ -571,7 +594,7 @@ describe("ocx agy-task CLI and MCP server", () => {
     const targeted = clearUnconfirmedDelegationLocks(root, { expectedEntries: [{ id: entryA.id, status: entryA.status }] });
     expect(targeted.clearedCount).toBe(1);
     expect(targeted.retainedActiveCount).toBe(1);
-    expect(acquireCrossProcessSlot(root, 2, wsB, process.platform)).toEqual({ ok: false, reason: "workspace_busy" });
+    expect(acquireCrossProcessSlot(root, 2, wsB, process.platform)).toEqual({ ok: false, reason: "workspace_busy", cleanupUnconfirmed: true });
 
     // Unfiltered reset removes wsB's entry and clears its taint so wsB can be acquired again.
     const full = clearUnconfirmedDelegationLocks(root);

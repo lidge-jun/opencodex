@@ -24,11 +24,7 @@ import { parseSyntheticRowId } from "../fast-row";
 import { resolveOpenAiVirtualModel } from "../../providers/openai-virtual-models";
 import { isDefiniteContextOverflow, type CodexAccountModelRefusal } from "../../combos/failover";
 import { fallbackTriggerForStatus, guardFallbackHop } from "../../routing/fallback-policy";
-import {
-  isCodexReasoningEffort,
-  isDeclaredReasoningEffort,
-  resolveEffortAtOrBelow,
-} from "../../reasoning-effort";
+import { isCodexReasoningEffort, isDeclaredReasoningEffort, resolveEffortAtOrBelow } from "../../reasoning-effort";
 import { admissionModelDeniedResponse, AdmissionModelDeniedError, earliestReopeningRefusal, projectAdmissionModelDeniedLog, routeAllowedByScope } from "../admission-model-scope";
 import { recordAttemptRequestedEffort } from "../request-log";
 import { bindLinkTurnChild, failLinkTurnExpansion, markLinkTurnMissing, observeLinkTurnExpansion } from "../link-turn";
@@ -94,11 +90,7 @@ import { poolAccountProviderLabel } from "../../providers/label";
 import { isCanonicalOpenAiForwardProvider, OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers";
 import { isCanonicalOpenRouterTarget } from "../../providers/openrouter-routing";
 import type { AgentTaskRecoveryFailureReason } from "./agent-task-recovery";
-import {
-  agentTaskRecoveryConfig,
-  discardEncryptedAgentTaskRecovery,
-  recoverEncryptedAgentTaskWithResult,
-} from "./agent-task-recovery";
+import { agentTaskRecoveryConfig, discardEncryptedAgentTaskRecovery, recoverEncryptedAgentTaskWithResult } from "./agent-task-recovery";
 import { isThreadSpawnRequest, supportedLadderFor } from "../effort-policy";
 import { eligibleJevComboChoices, jevChoiceEfforts, type JevComboChoice } from "./jev-combo-choice";
 import { applyDroidResponsesReasoningDefault } from "../droid-reasoning-default";
@@ -176,6 +168,7 @@ import { createJevModelInvoker } from "./jev-model-invoke";
 import { createComboKeyScope, createJevSubscriptionGate } from "./jev-subscription-gate";
 import { comboRequestedEffortLabel } from "./combo-requested-effort";
 import { comboAgyCompactionPolicy, isAgyProviderTarget } from "./gpt-compaction-routing";
+import { retireComboAgyLane, type ComboAgyLaneEntry } from "../../task-delegation-combo/combo-agy-session-registry";
 import { checkToolLoopQuotaSwitchToAgy, executeComboAgyDelegation, resolveComboJevDecisionSafe, tryComboAgyActiveFollowup } from "../../task-delegation-combo/combo-agy-delegation";
 import { clientWireOf } from "../inference/client-wire";
 import { resolveContextPrincipal } from "../auth-cors";
@@ -574,8 +567,14 @@ export async function executeComboResponses(
   // selectable (#7298). Override routes never record a lane target, so they never pin either.
   // The model that served the lane's last turn is read first, since an unusable pin can forget its lane.
   const overrideRoute = Boolean(options.compactionRoutingOverride || options.mainHardLockFallbackOverride);
+  let replacing: ComboAgyLaneEntry | undefined;
   if (!overrideRoute && !autoCompactionExcludesAgy && toolLoopLane) {
-    const activeAgyResponse = await tryComboAgyActiveFollowup({ req, body, comboId, combo, config: selectionConfig, responseModel, lane: toolLoopLane, ownerPrincipal: replayPrincipal.clientPrincipalId ?? "anonymous", admission: options.admission, abortSignal: options.abortSignal, targetEligible, resolveTarget: target => denial.route(target.provider, target.model), sendRefusal: agySendRefusal, sendBudget: comboSendScope });
+    const activeAgyResponse = await tryComboAgyActiveFollowup({
+      req, body, comboId, combo, config: selectionConfig, responseModel, lane: toolLoopLane,
+      ownerPrincipal: replayPrincipal.clientPrincipalId ?? "anonymous", admission: options.admission, abortSignal: options.abortSignal,
+      targetEligible, resolveTarget: target => denial.route(target.provider, target.model), sendRefusal: agySendRefusal,
+      sendBudget: comboSendScope, onNewTask: active => { replacing = active; },
+    });
     if (activeAgyResponse) return activeAgyResponse;
   }
   const recordedServingModel = overrideRoute || !isToolLoopContinuation(body) ? undefined : servingModelForLane(toolLoopLane, comboId);
@@ -1343,6 +1342,7 @@ export async function executeComboResponses(
     const settleServingSuccess = (): void => {
       if (comboSuccessSettled) return;
       comboSuccessSettled = true;
+      if (replacing) retireComboAgyLane(replacing);
       noteComboSuccess(comboId, combo, servingPick.target, writerGeneration);
       settleComboReprobeSuccess(servingPick);
     };
@@ -1400,7 +1400,7 @@ export async function executeComboResponses(
       const agyOutcome = await executeComboAgyDelegation({
         req, body, comboId, config: selectionConfig, target: pick.target, targetRoute, responseModel, lane: toolLoopLane,
         ownerPrincipal: replayPrincipal.clientPrincipalId ?? "anonymous", admission: options.admission, effort: jevEffortApplies ? turnEffort?.effort : combo.defaultEffort,
-        abortSignal: options.abortSignal,
+        abortSignal: options.abortSignal, replacing,
         sendRefusal: () => agySendRefusal(pick!.target, targetRoute), dispatchPermit: initialSend?.permit, onPrompt: () => noteAttemptSend(attempt, undefined),
         onSuccess: info => { settleServingSuccess(); if (!overrideRoute) { rememberComboForLane(toolLoopLane, comboId, completedTarget, info.model, writerGeneration, jevEffortApplies ? turnEffort : undefined); jevPin?.complete(targetKey(completedTarget), failedPinEffortDecision ? undefined : initialJevDecision, writerGeneration); } },
       });
