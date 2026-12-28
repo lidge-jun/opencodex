@@ -24,6 +24,11 @@ async function call(name: string, args?: Record<string, unknown>, session = agen
   return result;
 }
 
+/** If the request failed before reaching the stand-in, fail the test without waiting for its timeout. */
+function waitForRequest<T>(arrived: Promise<T>, result: Promise<unknown>): Promise<T> {
+  return Promise.race([arrived, result.then(() => { throw new Error("Colab tool finished before reaching the proxy"); })]);
+}
+
 beforeAll(async () => {
   proxy = new ColabStandIn();
   agent = await proxy.connect();
@@ -104,7 +109,7 @@ describe("colab_status", () => {
     };
     const giveUp = new AbortController();
     const waiting = agent.call("colab_run", { code: "train()" }, giveUp.signal).catch(() => "given up");
-    const client = await arrived.promise;
+    const client = await waitForRequest(arrived.promise, waiting);
     giveUp.abort();
     expect(await waiting).toBe("given up");
     const { fields, text } = await call("colab_status");
@@ -235,7 +240,7 @@ describe("running code", () => {
     };
     const giveUp = new AbortController();
     const waiting = agent.call("colab_run", { code: "while True: pass" }, giveUp.signal).catch(() => "given up");
-    await arrived.promise;
+    await waitForRequest(arrived.promise, waiting);
     giveUp.abort();
     expect(await waiting).toBe("given up");
     release.resolve();
@@ -316,7 +321,7 @@ describe("running code", () => {
       const release = Promise.withResolvers<void>();
       proxy.answer = async () => { arrived.resolve(); await release.promise; return view("early", "ocx-one"); };
       const early = call("colab_run", { code: "2" }, session);
-      await arrived.promise;
+      await waitForRequest(arrived.promise, early);
       try {
         await run("late", "ocx-two");
       } finally {
@@ -345,7 +350,7 @@ describe("running code", () => {
       expect((await call("colab_run", { code: "1" }, session)).fields.code).toBe("no_answer");
       writeFileSync(join(proxy.project, "pending.txt"), "x");
       const upload = call("colab_upload", { path: "pending.txt", runtime: "ocx-two" }, session);
-      await entered.promise;
+      await waitForRequest(entered.promise, upload);
       proxy.answer = () => Response.json(jobView({ client, jobId: "lost", startedAt, runtime: runtimeView({ id: "ocx-one" }) }));
       expect((await call("colab_job", { job_id: "lost" }, session)).fields.job_id).toBe("lost");
       proxy.answer = () => undefined;

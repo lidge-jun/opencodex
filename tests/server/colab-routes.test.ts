@@ -236,7 +236,7 @@ describe("/api/colab/client", () => {
     google.shipClient();
     await google.signIn();
     expect(await call("PUT", "/api/colab/client", { clientFile: clientFile() })).toMatchObject({ status: 409, body: { code: "signed_in" } });
-    expect((await call("POST", `/api/oauth/logout?provider=${ID}`)).status).toBe(200);
+    expect((await call("POST", `/api/oauth/logout?provider=${ID}`, undefined, config(), "gui-session")).status).toBe(200);
     expect((await call("PUT", "/api/colab/client", { clientFile: clientFile() })).body.client).toMatchObject({ source: "imported" });
     expect((await call("DELETE", "/api/colab/client")).body.client).toMatchObject({ source: "built_in" });
   });
@@ -264,7 +264,9 @@ describe("shared sign-in routes", () => {
     const accounts = (await call("GET", `/api/oauth/accounts?provider=${ID}`)).body;
     expect(accounts.supportsPause).toBeUndefined();
     expect((await call("PUT", "/api/oauth/accounts/pause", { provider: ID, accountId: accounts.activeAccountId, paused: true })).status).toBe(400);
-    expect((await call("POST", `/api/oauth/logout?provider=${ID}`)).status).toBe(200);
+    expect(await call("POST", `/api/oauth/logout?provider=${ID}`)).toMatchObject({ status: 409, body: { code: "agent_consent_required" } });
+    expect((await call("GET", `/api/oauth/status?provider=${ID}`)).body).toMatchObject({ loggedIn: true });
+    expect((await call("POST", `/api/oauth/logout?provider=${ID}`, undefined, config(), "gui-session")).status).toBe(200);
     expect(getCredential(ID)).toBeNull();
     expect(getLoginStatus(ID).loggedIn).toBe(false);
     expect(Object.keys(JSON.parse(readFileSync(join(google.home, "config.json"), "utf8")).providers)).toEqual(["openai"]);

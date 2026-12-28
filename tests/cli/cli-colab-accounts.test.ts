@@ -11,8 +11,6 @@ import { importColabClient, removeColabClient } from "../../src/colab/state";
 import { colabLedgerPath } from "../../src/lib/colab-ledger-path";
 import { OAUTH_PROVIDERS, removeOAuthAccount } from "../../src/oauth";
 import { getAccountSet, listAccounts, saveAccountCredential, setAccountAlias, setAccountPlan, setActiveAccount } from "../../src/oauth/store";
-import { getRuntimePortPath } from "../../src/config/process-state";
-import { createLocalAttestationProof, createLocalAttestationSecret, LOCAL_ATTESTATION_CHALLENGE_HEADER, LOCAL_ATTESTATION_PROOF_HEADER } from "../../src/lib/local-management-attestation";
 import { managementPrincipal, requireManagementAuth, type ManagementAuthState } from "../../src/server/management-auth";
 import { handleManagementAPI } from "../../src/server/management-api";
 import { clientFile, ColabFixture, MARKER } from "../helpers/google-colab-fixture";
@@ -44,30 +42,8 @@ async function capture(command: () => Promise<number>) {
 const colab = (args: string[], deps: ColabAccountDeps = {}) => capture(() => handleColabCommand(args, { ...person, ...deps }));
 const inUse = () => ids.indexOf(getAccountSet(ID)!.activeAccountId) + 1;
 
-const healthServers: Array<{ stop: (closeActive?: boolean) => unknown }> = [];
-
-/** #10416 checks the selected runtime independently of injected management requests. */
-function localRecord(hostname = "127.0.0.1") {
-  const pid = process.pid;
-  const attestationSecret = createLocalAttestationSecret();
-  const server = Bun.serve({
-    hostname, port: 0,
-    fetch(request, listener) {
-      if (new URL(request.url).pathname !== "/healthz") return new Response(null, { status: 404 });
-      const nonce = request.headers.get(LOCAL_ATTESTATION_CHALLENGE_HEADER);
-      const proof = nonce && createLocalAttestationProof(attestationSecret, nonce, pid, listener.port!);
-      if (!proof) return new Response(null, { status: 403 });
-      return Response.json({ service: "opencodex", pid }, { headers: { [LOCAL_ATTESTATION_PROOF_HEADER]: proof } });
-    },
-  });
-  healthServers.push(server);
-  const record = { pid, port: server.port!, attestationSecret };
-  writeFileSync(getRuntimePortPath(), JSON.stringify(record));
-  return record;
-}
-
 function switchingProxy() {
-  const local = localRecord();
+  const local = google.localRecord();
   const auth: ManagementAuthState = { available: true, source: "environment", token: "fixture-operator", sessions: new Map(), pairingGrants: new Map() };
   const config = { port: local.port, defaultProvider: "openai", providers: {} };
   let mode = "normal";
@@ -113,10 +89,7 @@ beforeEach(async () => {
   ids = listAccounts(ID).map(account => account.id);
   await setAccountAlias(ID, ids[1]!, "lab");
 });
-afterEach(async () => {
-  for (const server of healthServers.splice(0)) await server.stop(true);
-  await google.dispose();
-});
+afterEach(async () => { await google.dispose(); });
 
 describe("ocx colab accounts", () => {
   test("both diagnostics commands guard saved accounts before requesting the roster", async () => {
@@ -351,7 +324,7 @@ describe("the account commands", () => {
   const account = (args: string[], deps = proxy().deps) => capture(() => cmdAccount(args, deps));
 
   test("account removal pins one discovery for both reads and the operator request", async () => {
-    const local = localRecord("::1");
+    const local = google.localRecord("::1");
     const auth: ManagementAuthState = { available: true, source: "environment", token: "fixture-operator", sessions: new Map(), pairingGrants: new Map() };
     const config = { port: local.port, defaultProvider: "openai", providers: {} };
     let discoveries = 0;

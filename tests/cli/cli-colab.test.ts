@@ -9,7 +9,6 @@ import { listColabClients } from "../../src/colab/client-connect";
 import { getColabStatePath, readColabClient, readColabState, updateColabSettings } from "../../src/colab/state";
 import type { ColabStatus } from "../../src/colab/status";
 import { getCredential } from "../../src/oauth/store";
-import { getRuntimePortPath } from "../../src/config/process-state";
 import { managementPrincipal, requireManagementAuth, type ManagementAuthState } from "../../src/server/management-auth";
 import { COLAB_OPERATOR_HEADER, colabOperatorHeaders } from "../../src/lib/colab-operator";
 import { createLocalAttestationSecret } from "../../src/lib/local-management-attestation";
@@ -164,8 +163,7 @@ describe("with a running proxy", () => {
   }
 
   test("only an authenticated user command adds a one-use Colab grant for the selected runtime", async () => {
-    const target = { pid: 12345, port: 10100, attestationSecret: createLocalAttestationSecret() };
-    writeFileSync(getRuntimePortPath(), JSON.stringify(target));
+    const target = google.localRecord();
     updateColabSettings({ agentAccess: false, limits: { maxRuntimes: 1 } });
     const auth: ManagementAuthState = {
       available: true, source: "environment", token: "fixture-operator", sessions: new Map(), pairingGrants: new Map(),
@@ -349,7 +347,7 @@ describe("ocx colab status", () => {
     ]);
     const json = JSON.parse((await run(["status", "--json"])).out) as ColabStatus;
     expect(json).toMatchObject({ plan: "pro", problem: null, agentAccess: true });
-    const loggedOut = await run([], () => handleLogoutCommand(["google-colab"], { findLiveProxy: async () => null }));
+    const loggedOut = await run([], () => handleLogoutCommand(["google-colab"], { findLiveProxy: async () => null, agentDriven: () => false }));
     expect(loggedOut).toMatchObject({ code: 0, out: "Logged out of google-colab." });
     expect(getCredential("google-colab")).toBeNull();
     // Signing out keeps the client, so the next sign-in needs no setup.

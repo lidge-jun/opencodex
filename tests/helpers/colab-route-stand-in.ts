@@ -99,6 +99,8 @@ export class ColabStandIn {
 
   constructor() {
     mkdirSync(this.project);
+    // This process owns the stand-in listener. Discovery must see the same live PID in both records.
+    writeFileSync(join(this.openCodexHome, "ocx.pid"), String(process.pid), { flag: "wx" });
     writeFileSync(join(this.openCodexHome, "auth.json"), "{}");
     writeFileSync(join(this.openCodexHome, "colab.json"), JSON.stringify({ version: 1, agentAccess: true, limits: {} }));
   }

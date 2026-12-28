@@ -13,6 +13,8 @@ import { clearLoginState, runLogin } from "../../src/oauth";
 import { OPENCODEX_GOOGLE_CLIENT, OPENCODEX_GOOGLE_SERVICE_CLIENTS, type GoogleOAuthClient } from "../../src/oauth/opencodex-google-client";
 import type { OAuthCredentials } from "../../src/oauth/types";
 import { pretendWebSocket, type AcceptSocket, type SocketRequest } from "./pretend-socket";
+import { getRuntimePortPath } from "../../src/config/process-state";
+import { createLocalAttestationProof, createLocalAttestationSecret, LOCAL_ATTESTATION_CHALLENGE_HEADER, LOCAL_ATTESTATION_PROOF_HEADER } from "../../src/lib/local-management-attestation";
 import { removeTreeWithRetry } from "./remove-tree";
 
 export const COLAB_SCOPE = "https://www.googleapis.com/auth/colaboratory";
@@ -86,6 +88,27 @@ export class ColabFixture {
   readonly #previousServiceClients = { ...OPENCODEX_GOOGLE_SERVICE_CLIENTS };
   readonly #realFetch = globalThis.fetch;
   readonly #realWebSocket = globalThis.WebSocket;
+  readonly #healthServers: Array<{ stop: (closeActive?: boolean) => unknown }> = [];
+
+  /** Discovery verifies the mock runtime before the injected management transport runs. */
+  localRecord(hostname = "127.0.0.1") {
+    const pid = process.pid;
+    const attestationSecret = createLocalAttestationSecret();
+    const server = Bun.serve({
+      hostname, port: 0,
+      fetch(request, listener) {
+        if (new URL(request.url).pathname !== "/healthz") return new Response(null, { status: 404 });
+        const nonce = request.headers.get(LOCAL_ATTESTATION_CHALLENGE_HEADER);
+        const proof = nonce && createLocalAttestationProof(attestationSecret, nonce, pid, listener.port!);
+        if (!proof) return new Response(null, { status: 403 });
+        return Response.json({ service: "opencodex", pid }, { headers: { [LOCAL_ATTESTATION_PROOF_HEADER]: proof } });
+      },
+    });
+    this.#healthServers.push(server);
+    const record = { pid, port: server.port!, attestationSecret };
+    writeFileSync(getRuntimePortPath(), JSON.stringify(record));
+    return record;
+  }
 
   constructor() {
     setIcaclsRunnerForTests(() => ICACLS_OK);
@@ -162,6 +185,7 @@ export class ColabFixture {
   }
 
   async dispose(): Promise<void> {
+    for (const server of this.#healthServers.splice(0)) await server.stop(true);
     globalThis.fetch = this.#realFetch;
     globalThis.WebSocket = this.#realWebSocket;
     clearLoginState("google-colab");
