@@ -1,3 +1,4 @@
+import { spawnOwnedProcess } from "../runtime/owned-processes";
 import { chmodSync, linkSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
@@ -405,14 +406,14 @@ export class CodexRemoteWorkspaceRuntimeFactory implements RemoteWorkspaceRuntim
           "-c", `${mcpPrefix}.default_tools_approval_mode="approve"`,
           "app-server", "--listen", "stdio://",
         ], { env: childEnv, platform });
-        child = Bun.spawn([invocation.file, ...invocation.args], {
+        child = spawnOwnedProcess("cli", () => Bun.spawn([invocation.file, ...invocation.args], {
           cwd: isolation,
           env: childEnv,
           stdin: "pipe",
           stdout: "pipe",
           stderr: "pipe",
           ...invocation.options,
-        });
+        }));
       } finally {
         selectionWrite.exit();
       }

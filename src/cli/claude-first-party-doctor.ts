@@ -1,4 +1,5 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { createConnection } from "node:net";
 import { connect as tlsConnect } from "node:tls";
 import { claudeConfigDir } from "../claude/auth-detect";
@@ -25,7 +26,7 @@ import {
 } from "../claude/intercept/settings";
 import { noProxyCoversLoopback } from "../claude/intercept/settings-no-proxy";
 import { inspectRemoteHost, type InspectRemoteHostOptions, type RemoteInspectionResult } from "../claude/remote-provision";
-import { readRemoteTunnelPids } from "../claude/remote-tunnel";
+import { observeClaudeRemoteTunnel } from "../claude/remote-tunnel";
 import { getConfigDir } from "../config/paths";
 import type { OcxConfig } from "../types";
 
@@ -74,6 +75,8 @@ export interface ClaudeRemoteHostDoctorCheck {
   enabled: boolean;
   tunnelAlive: boolean;
   tunnelPid: number | null;
+  tunnelStatus: "live" | "stopped" | "unverified";
+  legacyPidfile: "absent" | "unverified";
   probe: RemoteInspectionResult | null;
   level: DoctorCheckLevel;
   detail: string;
@@ -97,17 +100,32 @@ export interface ClaudeFirstPartyDoctorDeps {
   inspectRemote?: (options: InspectRemoteHostOptions) => Promise<RemoteInspectionResult>;
   inspectPickerTrustOverride?: () => Promise<PickerTrustState | "not_configured">;
   pickerSecurity?: SecurityRunner;
-  isPidAlive?: (pid: number) => boolean;
 }
 
-function defaultIsPidAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 1) return false;
+/** A legacy record is diagnostic evidence only. Never probe or signal its numeric PID. */
+function readLegacyTunnels(configDir: string): Map<string, number> | null {
+  const path = join(configDir, "claude-intercept", "remote-tunnels.json");
+  const records = new Map<string, number>();
   try {
-    process.kill(pid, 0);
-    return true;
+    const file = lstatSync(path);
+    if (!file.isFile() || file.size > 2 * 1024 * 1024) return null;
+    const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
+    if (!Array.isArray(parsed)) return null;
+    for (const item of parsed) {
+      if (typeof item?.host !== "string" || !Number.isInteger(item.pid) || item.pid <= 1 || item.pid > 0x7fffffff) return null;
+      records.set(item.host, item.pid);
+    }
+    return records;
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? records : null;
   }
+}
+
+function unverifiedTunnelHint(host: string, legacy: boolean): string {
+  const target = legacy ? "any earlier SSH forward" : "the SSH forward";
+  const verify = `Inspect ${target} for ${host}. Stop a tunnel only after confirming its command and ownership. Verify that the process exited and the forward closed. OpenCodex will not signal an unverified tunnel.`;
+  if (!legacy) return verify;
+  return verify + " Archive claude-intercept/remote-tunnels.json outside the home only after verifying every legacy forward has closed. If unsure, leave it in place.";
 }
 
 /**
@@ -215,7 +233,6 @@ export async function collectClaudeFirstPartyDoctorReport(
   const claudeDir = deps.claudeConfigDir ?? claudeConfigDir();
   const platform = deps.platform ?? process.platform;
   const hostEnv = deps.hostEnv ?? process.env;
-  const isPidAlive = deps.isPidAlive ?? defaultIsPidAlive;
 
   const configured = claudeInterceptConfigured(config);
   const linkedChild = isLinkedChildConfig(config);
@@ -374,16 +391,16 @@ export async function collectClaudeFirstPartyDoctorReport(
   }
 
   // 4) Configured SSH remote hosts (`claudeCode.remoteHosts`).
-  const pidRecords = readRemoteTunnelPids(configDir);
-  const pidByHost = new Map(pidRecords.map(rec => [rec.host, rec]));
   const inspectRemoteFn = deps.inspectRemote ?? inspectRemoteHost;
   const configuredRemotes = Array.isArray(config.claudeCode?.remoteHosts) ? config.claudeCode.remoteHosts : [];
   const remoteHosts: ClaudeRemoteHostDoctorCheck[] = [];
+  const legacy = configuredRemotes.length ? readLegacyTunnels(configDir) : new Map<string, number>();
 
   for (const item of configuredRemotes) {
-    const pidRec = pidByHost.get(item.host);
-    const tunnelPid = pidRec?.pid ?? null;
-    const tunnelAlive = tunnelPid !== null && isPidAlive(tunnelPid);
+    const { state: registryState, pid: tunnelPid } = observeClaudeRemoteTunnel(configDir, item.host);
+    const tunnelAlive = tunnelPid !== null;
+    const legacyPid = legacy?.get(item.host);
+    const legacyUnknown = legacy === null || legacyPid !== undefined;
     const enabled = item.enabled !== false;
 
     let remoteProbe: RemoteInspectionResult | null = null;
@@ -397,10 +414,16 @@ export async function collectClaudeFirstPartyDoctorReport(
     }
 
     let level: DoctorCheckLevel = "ok";
+    const observedDown = registryState === "absent" && !legacyUnknown && remoteProbe?.ok && !remoteProbe.portForwardReachable;
+    const tunnelStatus = tunnelAlive ? "live" : observedDown ? "stopped" : "unverified";
     const parts: string[] = [
       `port=${item.remotePort}`,
-      `tunnel=${tunnelAlive ? `live(pid ${tunnelPid})` : "stopped"}`,
+      `tunnel=${tunnelStatus === "live" ? `live(pid ${tunnelPid})` : tunnelStatus === "stopped" ? "stopped (confirmed)" : "unverified"}`,
     ];
+    if (registryState === "unknown") parts.push("registry unverified");
+    if (legacyUnknown) {
+      parts.push(`legacy pidfile${legacyPid === undefined ? " unreadable" : ` (pid ${legacyPid})`}`);
+    }
     let hint: string | undefined;
 
     if (!enabled) {
@@ -410,11 +433,13 @@ export async function collectClaudeFirstPartyDoctorReport(
       level = "warn";
       const errMsg = remoteProbe && !remoteProbe.ok ? remoteProbe.message : "probe failed";
       parts.push(`ssh=${errMsg}`);
-      hint = `Check SSH BatchMode connectivity to ${item.host}, then re-sync with \`ocx claude remote add ${item.host}\`.`;
+      if (!legacyUnknown) hint = `Check SSH BatchMode connectivity to ${item.host}, then re-sync with \`ocx claude remote add ${item.host}\`.`;
     } else {
       const issues: string[] = [];
-      if (!tunnelAlive) issues.push("local tunnel stopped");
+      if (tunnelStatus === "stopped") issues.push("local tunnel stopped");
+      else if (tunnelStatus === "unverified") issues.push("local tunnel unverified");
       if (!remoteProbe.portForwardReachable) issues.push("forward unreachable");
+      else parts.push("forward=reachable");
       if (remoteProbe.caStatus === "drift") issues.push("CA drift");
       else if (remoteProbe.caStatus === "missing") issues.push("CA missing");
       if (remoteProbe.settingsKind !== "applied") {
@@ -426,11 +451,13 @@ export async function collectClaudeFirstPartyDoctorReport(
         }
       }
       if (issues.length === 0) {
-        parts.push("forward=reachable", "ca=match", "settings=applied");
+        parts.push("ca=match", "settings=applied");
       } else {
         level = "warn";
         parts.push(issues.join(", "));
-        if (remoteProbe.settingsKind === "foreign") {
+        if (tunnelStatus === "unverified") {
+          if (!legacyUnknown) hint = unverifiedTunnelHint(item.host, false);
+        } else if (remoteProbe.settingsKind === "foreign") {
           hint = `Remote ~/.claude/settings.json on ${item.host} contains a foreign proxy; clear it before re-running \`ocx claude remote add ${item.host}\`.`;
         } else if (remoteProbe.caStatus !== "match" || remoteProbe.settingsKind !== "applied") {
           hint = `Re-provision ${item.host} to clear CA/settings drift: \`ocx claude remote add ${item.host}\`.`;
@@ -440,12 +467,26 @@ export async function collectClaudeFirstPartyDoctorReport(
       }
     }
 
+    if (registryState === "unknown") {
+      level = "warn";
+      hint = "Check the managed child registry and verify the SSH process and forward before restarting.";
+    }
+
+    // A verified current child can coexist with a legacy tunnel on another port.
+    if (legacyUnknown) {
+      level = "warn";
+      const legacyHint = unverifiedTunnelHint(item.host, true);
+      hint = hint ? `${legacyHint} ${hint}` : legacyHint;
+    }
+
     remoteHosts.push({
       host: item.host,
       remotePort: item.remotePort,
       enabled,
       tunnelAlive,
       tunnelPid,
+      tunnelStatus,
+      legacyPidfile: legacyUnknown ? "unverified" : "absent",
       probe: remoteProbe,
       level,
       detail: parts.join("; "),

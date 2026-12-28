@@ -1,3 +1,4 @@
+import { spawnOwnedProcess } from "../runtime/owned-processes";
 import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -161,14 +162,14 @@ export class ClaudeRemoteWorkspaceRuntimeFactory implements RemoteWorkspaceRunti
       ];
       const childEnv = { ...process.env, ...this.options.env };
       const invocation = remoteWorkspaceProcessInvocation(args, { env: childEnv });
-      const child = Bun.spawn([invocation.file, ...invocation.args], {
+      const child = spawnOwnedProcess("cli", () => Bun.spawn([invocation.file, ...invocation.args], {
         cwd: isolation,
         env: childEnv,
         stdin: "pipe",
         stdout: "pipe",
         stderr: "pipe",
         ...invocation.options,
-      });
+      }));
       active = child;
       try {
         child.stdin.write(text);
