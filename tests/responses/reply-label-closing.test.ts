@@ -35,12 +35,12 @@ function stream(late: Row[] = [], done: Row = {}, closed: Row = item): Row[] {
 // OCX writes keepalives itself, outside the numbered backend events.
 const number = (rows: Row[]) => rows.map((e, sequence_number) => e.type === "keepalive" ? e : { ...e, sequence_number });
 const encode = (rows: Row[]) => rows.map(e => "event: " + e.type + "\ndata: " + JSON.stringify(e) + "\n\n").join("");
-async function run(rows: Row[], header: string | null = "target", exclude: string | null = null) {
+async function run(rows: Row[], header: string | null = "target", exclude: string | null = null, echoes?: string[]) {
   const headers = new Headers({ "content-type": "text/event-stream" });
   if (header) headers.set("openai-model", header);
   const bytes = encode(rows);
   let lookups = 0;
-  const out = await decorateReply(new Response(bytes, { headers }), () => { lookups++; return mark; }, exclude).text();
+  const out = await decorateReply(new Response(bytes, { headers }), () => { lookups++; return mark; }, exclude, echoes).text();
   const events = out.split("\n\n").filter(Boolean).map(f => JSON.parse(f.slice(f.indexOf("data: ") + 6))) as Row[];
   return { same: out === bytes, lookups, events, streamed: events.filter(e => e.type === "response.output_text.delta").map(e => e.delta).join("") };
 }
@@ -223,4 +223,23 @@ test("desktop conversations and forked threads are ordinary user turns", () => {
   expect(identify({ "session-id": session })?.thread).toBe(thread);
   for (const bad of [{ "session-id": "not-a-uuid" }, { "session-id": session, "x-codex-parent-thread-id": session }])
     expect(identify(bad)).toBeUndefined();
+});
+
+test("a model name that OCX wrote into the stream is not a conflicting model", async () => {
+  const named = (created: string, completed: string, late: Row[] = []) => {
+    const rows = stream(late);
+    rows[0]!.response.model = created;
+    rows.at(-1)!.response.model = completed;
+    return number(rows);
+  };
+  const echoes = ["chain", "the requested model"];
+  for (const late of [[], [classified()], [quota, classified()]]) {
+    for (const echo of echoes) {
+      expect((await run(named(echo, echo, late), "target", null, echoes)).streamed).toBe(text + mark);
+      // Without knowing the echo, or beside a real disagreement, the original stream stays.
+      expect((await run(named(echo, echo, late))).same).toBe(true);
+      expect((await run(named(echo, "other", late), "target", null, echoes)).same).toBe(true);
+    }
+    expect((await run(named("other", "other", late), "target", null, echoes)).same).toBe(true);
+  }
 });

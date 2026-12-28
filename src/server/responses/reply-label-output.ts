@@ -177,10 +177,10 @@ function amend({ tail, adverse, delta, identity, omit, lastSequence }: Closing, 
     && (r.output_text === undefined || r.output_text === source.text);
   const index = closed.output_index;
   if (!identity.bound() || !identity.modelsAgree(r.model)) return;
-  if (bindingNeeded && (!identity.bound() || !(copy || streamed))) return;
-  if (echoedModel && r.model != null && r.model !== identity.served) return;
+  if (bindingNeeded && !(copy || streamed)) return;
+  if (echoedModel && r.model != null && r.model !== identity.served && !identity.echo(r.model)) return;
   if (notices.length) {
-    if (!identity.bound() || !identity.modelsAgree(r.model) || !(copy || streamed) || !delta?.coordinates
+    if (!(copy || streamed) || !delta?.coordinates
       || !Number.isSafeInteger(index) || index < 0 || item.content.length !== 1 || item.status !== "completed"
       || (r.output_text !== undefined && r.output_text !== source.text)) return;
     if (copy && (!hidden.matches(r.output, index, copy) || copy.status !== "completed"
@@ -443,12 +443,12 @@ function jsonBody(find: Find) {
   });
 }
 
-export function decorateReply(r: Response, find: Find, excluded: string | null = null) {
+export function decorateReply(r: Response, find: Find, excluded: string | null = null, echoes?: readonly string[]) {
   if (r.status !== 200 || r.bodyUsed || !r.body || r.body.locked || r.headers.has("content-encoding"))
     return r;
   const mime = r.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
   const t = mime === "text/event-stream"
-    ? frames(find, new StreamIdentity(r.headers.get("openai-model")), excludedFields(excluded)) : mime === "application/json" ? jsonBody(find) : null;
+    ? frames(find, new StreamIdentity(r.headers.get("openai-model"), echoes), excludedFields(excluded)) : mime === "application/json" ? jsonBody(find) : null;
   if (!t) return r;
   const headers = new Headers(r.headers);
   for (const name of ["content-length", "etag", "content-md5", "digest", "content-digest"])

@@ -1,4 +1,5 @@
 import { CODEX_EXCLUDE_STREAM_FIELDS_HEADER } from "../../codex/forward-transport-headers";
+import { clientFacingModelText } from "../../lib/error-destination";
 import type { OcxConfig } from "../../types";
 import { addRequestLog, type RequestLogContext, type RequestLogEntry } from "../request-log";
 import { finalReplyLabel, fixedSelection } from "./reply-label-evidence";
@@ -30,7 +31,7 @@ export function captureReplyLabel(request: Request, requestId: string, config: O
         const settings = config.routedReplyLabels;
         if (!entry || request.signal.aborted || !settings?.enabled) return;
         return finalReplyLabel(entry, requestId, request.headers, owner.selector, header, settings.locale);
-      }, request.headers.get(CODEX_EXCLUDE_STREAM_FIELDS_HEADER));
+      }, request.headers.get(CODEX_EXCLUDE_STREAM_FIELDS_HEADER), [owner.selector, clientFacingModelText(undefined)]);
     },
   };
 }

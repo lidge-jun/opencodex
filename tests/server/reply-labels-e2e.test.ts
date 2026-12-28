@@ -42,8 +42,14 @@ test("Codex HTTP ingress labels only the successful fallback, follows the hub la
         { type: "response.output_item.done", output_index: 0, item },
         { type: "response.completed", response },
       ];
-      return new Response(events.map(e => "event: " + e.type + "\ndata: " + JSON.stringify(e) + "\n\n").join(""),
-        { headers: { ...headers, "content-type": "text/event-stream" } });
+      const bytes = events.map(e => new TextEncoder().encode("event: " + e.type + "\ndata: " + JSON.stringify(e) + "\n\n"));
+      // A real stream is still open when its headers have been routed.
+      const live = new ReadableStream<Uint8Array>({ async pull(c) {
+        await Bun.sleep(2);
+        const next = bytes.shift();
+        if (next) c.enqueue(next); else c.close();
+      } }, { highWaterMark: 0 });
+      return new Response(live, { headers: { ...headers, "content-type": "text/event-stream" } });
     }) as typeof fetch,
   });
   const chatWire: Record<string, unknown>[] = [];
@@ -74,7 +80,7 @@ test("Codex HTTP ingress labels only the successful fallback, follows the hub la
       ...Object.fromEntries(["chatty", ...Object.keys(effortless)].map(name => [name, { strategy: "failover" as const,
         alias: "pool-" + name, targets: [{ provider: name, model: name.startsWith("chat") ? plain : last }] }])),
     },
-    routingProfiles: { dynamic: { alias: "choose", candidates: [targets[1]!] } },
+    routingProfiles: { dynamic: { alias: "choose", candidates: [targets[1]!] }, ordered: { alias: "chain", candidates: targets } },
     routedReplyLabels: { enabled: true, locale: "en" },
   };
   const busy = () => new Response(null, { status: 503 });
@@ -103,14 +109,18 @@ test("Codex HTTP ingress labels only the successful fallback, follows the hub la
     return text;
   };
   try {
-    const reply = await send("daily", true);
+    // After a failed candidate the stream names the caller's selection. Only the header names the winner.
+    expect(await send("chain", true)).toEndWith("Route · GPT-6.2 Sol · Routed effort Low\x60");
     expect(sends.map(s => s.model)).toEqual([first, last]);
+    const reply = await send("daily", true);
+    expect(sends.slice(2).map(s => s.model)).toEqual([first, last]);
     expect(reply).toBe("A reply\n\n---\n\n\x60Combo · GPT-6.2 Sol · Routed effort Low\x60");
     config.routedReplyLabels = { enabled: true, locale: "zh" };
     expect(await send("choose", false)).toEndWith("路由 · GPT-6.2 Sol · 路由档位 Low\x60");
+    expect(await send("choose", true)).toEndWith("路由 · GPT-6.2 Sol · 路由档位 Low\x60");
     // Routing already names the model of a fixed selection, so its closing frames are never held.
     const wrapped = decorated.mock.calls.length;
-    expect(wrapped).toBe(2);
+    expect(wrapped).toBe(4);
     expect(await send("second/" + last, true)).toBe("A reply");
     expect(await send("second/" + last, false)).toBe("A reply");
     expect(decorated.mock.calls.length).toBe(wrapped);

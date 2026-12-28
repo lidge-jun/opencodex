@@ -16,7 +16,8 @@ export class StreamIdentity {
   private created = false;
   private completed = false;
   private initialModel?: unknown;
-  constructor(readonly served: string | null) {}
+  /** `echoes` are names OCX itself writes as `response.model`. They say nothing about the answer. */
+  constructor(readonly served: string | null, private readonly echoes: readonly string[] = []) {}
   track(event: Row) {
     const lane = event.stream_id;
     if (event.type === "response.created") {
@@ -37,8 +38,11 @@ export class StreamIdentity {
   bound() {
     return !this.conflict && this.completed && (!this.lane || this.laneConfirmed);
   }
+  echo(model: unknown) {
+    return typeof model === "string" && this.echoes.includes(model);
+  }
   modelsAgree(model: unknown) {
-    const named = [this.initialModel, model, this.served ?? undefined].filter(v => v !== undefined);
+    const named = [this.initialModel, model, this.served ?? undefined].filter(v => v !== undefined && !this.echo(v));
     return named.every(v => typeof v === "string" && !!v && v === named[0]);
   }
   matches(event: Row) {
