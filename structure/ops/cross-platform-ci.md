@@ -2,6 +2,35 @@
 
 `.github/workflows/catalog-async-contracts.yml` runs the Rust-owned Bun-module catalog contracts on Linux, macOS and Windows for affected pull requests or manual dispatch. A pull request is affected when it changes a module that the contracts load, a direct import of one, the fixture or the toolchain; `tests/ci-workflows/ci-catalog-contract-paths.test.ts` compares the filter with the imports. The portable fixture uses synthetic homes and cleared child environments. This read-only workflow has no secrets, publication step or release-eligibility effect.
 
+## Update compatibility
+
+`.github/workflows/update-compatibility.yml` runs on Ubuntu for every pull request into `dev`
+and on manual dispatch from `dev`. Its read-only job runs
+`bun scripts/ci/update-compatibility/run.ts` and uploads the JSON report, including failed rows.
+It contributes no release evidence. The matrix in `tests/fixtures/update-peer/matrix.json` records
+both peers, initial state, outcome and owning units for M01 through M14. Activating a row requires
+a matching probe and an update to the expected scopes in `tests/update/update-compatibility.test.ts`.
+
+Each active row requires all three peer fixtures and the verified Linux x64
+[release home](release-home-fixtures.md) from v2.100.38. The runner reads the captured config's
+unknown block and checks its format. It runs the candidate in fresh temporary homes.
+
+- M10 exercises the candidate as the compatible reader. It starts the server on loopback,
+  checks the configured provider and compares unknown JSON values after startup, a nested
+  edit and deletion, and another save. It does not execute a previous proxy binary.
+- M12 exercises the config and the eight [guarded stores](../state-formats.md#stores-in-a-newer-format)
+  independently at their current format plus one. Each owner must report the expected refusal.
+  The supervisor checks SHA-256 after worker exit, including SQLite sidecars and Responses spill
+  data. Other files such as locks may change.
+
+The schema 1 report names the checked-out commit. Each receipt hashes the JSON array of that
+commit, the peer fixture hash and the receipt without its hash, serialized with `JSON.stringify`.
+A pass covers only the executed portion. The report counts rows with nonempty `pending` arrays,
+including U-04b on M10 and U-10b safe mode on M12. The other twelve receipts remain pending.
+The test removes each of the three guards in isolation and checks that the corresponding row fails.
+
+## Platform coverage
+
 The [desktop membership contract](../runtime.md#codex-desktop-process-membership) has adapter regression coverage on every host and real PowerShell prefilter regression coverage with synthetic CIM rows on Windows in `tests/clients/desktop-app-restart.test.ts`. A skipped Windows lane does not exercise that native filter; uid-dependent POSIX cases in `tests/clients/desktop-app-restart-posix.test.ts` are skipped on Windows.
 
 `.github/workflows/ci.yml` runs scoped Ubuntu checks for pull requests and has no push or
@@ -134,6 +163,13 @@ The harness runs the engines in a network namespace that cannot reach the public
 without one. Ubuntu's AppArmor keeps ordinary users from using such a namespace, so the job lifts that restriction on
 its own machine first. It never passes `--allow-open-egress`, which is for developer machines without namespaces.
 `tests/ci-workflows/native-parity.test.ts` and `tests/ci-workflows/rust-crates-workflow.test.ts` pin this.
+
+The twelve Responses cases in `native/ocx-e2e/cases/responses/` supply the requests, scripts and
+per-engine expectations. The verifier runs the built-in `native/ocx-e2e/sim/` listener in its own
+process and orders the client's observed deltas and gate releases on a shared monotonic timeline.
+Each engine starts with a fresh home per case. CI uses the R aliases and the exact registry below.
+Local TS/Rust comparisons can also supply a ledger of approved wording differences. The verifier
+rejects expired or unused approvals. See [Responses parity cases](../../native/BUILDING.md#responses-parity-cases).
 
 Outputs are compared in full, apart from the run-specific values in `native/ocx-e2e/rules.json`. What `ocx-host` still does
 differently is listed in `native/ocx-e2e/known-differences.json` by scenario and fingerprint, in groups with a reason, an

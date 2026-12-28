@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import { createServer, request, type IncomingMessage } from "node:http";
 import { configuredOutboundFetch, ExplicitProxyExemptedError } from "../../src/lib/proxy-env";
-import { pairHeaders } from "../../native/ocx-e2e/upstream/server";
 import { recordSchema, type ParityRecord } from "../../native/ocx-e2e/schema";
 import { saveConfig } from "../../src/config";
 import { startServer } from "../../src/server";
@@ -29,6 +28,14 @@ const identity = {
 const peer = { upstream: "fixture", connection: "fixture-connection" };
 const endpoint = "https://chatgpt.com/backend-api/codex/responses";
 const reply = Object.assign(async () => new Response("ok"), { preconnect: fetch.preconnect });
+
+/** IncomingMessage.rawHeaders alternates names and values, including repeated lines. */
+function pairHeaders(raw: readonly string[]): [string, string][] {
+  if (raw.length % 2 !== 0) throw new Error("Incomplete HTTP header pair");
+  const pairs: [string, string][] = [];
+  for (let i = 0; i < raw.length; i += 2) pairs.push([raw[i]!, raw[i + 1]!]);
+  return pairs;
+}
 
 function payloads(record: ParityRecord, kind: "upstream.request" | "client.read"): Buffer[] {
   return record.flatMap(event => {

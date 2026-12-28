@@ -1,22 +1,47 @@
 import assert from "node:assert/strict";
 import { RunView } from "../compare/allowlist";
-import { compareTraces } from "./comparator";
+import { scenario } from "../sim/cases";
+import { compareTraces, validateScenarioInvariants } from "./comparator";
 import { recordedRequest } from "./negative-controls";
 import { parseSseText } from "./sse-spec-parser";
 import type { DashboardProbe, DashboardRead, ScenarioTrace, TurnTrace } from "./types";
-import { preOutputFailureClass, r09ComboUnavailableMessage, r09RetryAfter, validateR09Invariants } from "./wave2-cooldown";
+import { preOutputFailureClass, retryMessage, retryAfterFacts } from "./wave2-cooldown";
 import {
   allowedTurnCounts,
   crossesMidnight,
   expectedAttestationProof,
   expectedUsageSince,
-  R10_MANAGEMENT_PATHS,
-  R10_NOT_FOUND_READS,
-  R10_VALID_CHALLENGE,
-  UNAUTHORIZED_BODY,
-  validateR10Invariants,
+  validateDashboard,
   viewDashboardProbe,
 } from "./wave2-dashboard";
+
+const R10_MANAGEMENT_PATHS = [
+  "/api/system/health",
+  "/api/config",
+  "/api/providers",
+  "/api/models",
+  "/api/combos",
+  "/api/settings",
+  "/api/usage?range=today",
+  "/api/usage?range=7d",
+  "/api/usage?range=30d",
+  "/api/usage?range=all",
+] as const;
+
+const R10_NOT_FOUND_READS: ReadonlyArray<{ method: string; path: string }> = [
+  { method: "GET", path: "/readyz/" },
+  { method: "GET", path: "/readyz%2F" },
+  { method: "GET", path: "/readyz%2f" },
+  { method: "POST", path: "/readyz" },
+];
+
+/** A fixed, valid 43-character base64url challenge and a malformed one. */
+const R10_VALID_CHALLENGE = "r10ChallengeAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+const UNAUTHORIZED_BODY = { error: "opencodex admin token required" } as const;
+
+
+const validateR10Invariants = (probe: DashboardProbe) => validateDashboard(probe, scenario("R10"));
+const r09ComboUnavailableMessage = (seconds: number) => retryMessage(seconds, scenario("R09").checks.turns[3]!.retry!);
 
 function turn(overrides: Partial<TurnTrace>): TurnTrace {
   return {
@@ -78,17 +103,17 @@ function assertR09Checks(): void {
     turn({
       turnIndex: 3,
       status: 503,
-      headers: { "retry-after": String(seconds) },
+      headers: { "retry-after": String(seconds), "x-opencodex-request-id": "r09-refusal" },
       jsonBody: { error: { message, type: "server_error", code: "combo_unavailable",
         combo: { cause: "transient", targets: 2, attempted: 0, causes: { transient: 2 } } } },
     });
-  const r09Errors = (t4: TurnTrace) => validateR09Invariants({
+  const r09Errors = (t4: TurnTrace) => validateScenarioInvariants({
     engine: "rust",
     scenario: "R09",
     turns: [turn({ turnIndex: 0 }), turn({ turnIndex: 1 }), turn({ sse: parseSseText(
       'data: {"type":"response.failed","response":{"status":"failed","error":{"code":"server_is_overloaded"}}}\n\n') }), t4],
     upstream: { scenario: "R09", activeResponses: 0, receivedRequests: 1, otherRequests: [], dispatches: [], dispatchesByTarget: { p1: 0, p2: 0 }, gates: { r01_completion: { waiting: false, released: false } } },
-    management: { activeTurnCount: 0, isDraining: false, logsTotal: 0, logs: [], usageTotals: null },
+    management: { activeTurnCount: 0, isDraining: false, logsTotal: 4, logs: Array.from({ length: 4 }, () => ({ requestId: "r09-refusal", status: 503, attemptCount: 0, spendSends: null } as ScenarioTrace["management"]["logs"][number])), usageTotals: null },
   }).filter((e) => e.startsWith("R09 turn[3]"));
   assert.deepEqual(r09Errors(refusal(58)), []);
   assert.deepEqual(r09Errors(refusal(60)), []);
@@ -99,7 +124,7 @@ function assertR09Checks(): void {
     turns: [turn({ turnIndex: 0, elapsedMs }), turn({ turnIndex: 1 }), tsShape, t4],
   });
   // The advice may be left out only as far as the run can explain it: 2.5 s of turns leave at least 56 s.
-  const explained = (seconds: number, elapsedMs: number) => r09RetryAfter(refusalTrace(refusal(seconds), elapsedMs));
+  const explained = (seconds: number, elapsedMs: number) => retryAfterFacts(refusalTrace(refusal(seconds), elapsedMs));
   assert.deepEqual(explained(60, 10), { header: "60", message: r09ComboUnavailableMessage(60) });
   assert.equal(explained(56, 2_500)?.header, "56");
   assert.equal(explained(55, 2_500), null);

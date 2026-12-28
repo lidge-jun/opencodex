@@ -94,8 +94,9 @@ const scriptedReplySchema = z.strictObject({
     status: statusSchema,
     headers: headerListSchema,
     body: z.array(replyPartSchema),
-    /** What follows the last part: a clean end (the default), a connection reset, or an open connection. */
-    end: z.enum(["complete", "reset", "hold"]).optional(),
+    /** What follows the last part: a complete message, FIN before the last chunk, TCP RST, or an open connection. */
+    end: z.enum(["complete", "fin", "reset", "hold"]).optional(),
+    headerDelayMs: z.int().min(1).max(30_000).optional(),
   }),
 });
 

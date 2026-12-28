@@ -37,7 +37,7 @@ async function withPoolEnv<T>(name: string, run: (config: OcxConfig, signal: Abo
     for (const id of ["pool-a", "pool-b"]) {
       saveCodexAccountCredential(id, {
         accessToken: `${id}-access-token`, refreshToken: `${id}-refresh-token`,
-        expiresAt: Date.now() + 300_000,
+        expiresAt: Date.now() + 60 * 60_000,
         chatgptAccountId: id === "pool-a" ? "pool_acc_a" : "pool_acc_b",
       });
       updateAccountQuota(id, id === "pool-a" ? 10 : 20);

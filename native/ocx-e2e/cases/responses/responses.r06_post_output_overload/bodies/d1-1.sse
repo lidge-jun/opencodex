@@ -1,0 +1,21 @@
+event: codex.rate_limits
+data: {"type":"codex.rate_limits","rate_limits":{"primary":{"used_percent":50,"window_minutes":300}}}
+
+event: response.created
+data: {"type":"response.created","response":{"id":"resp_r06","object":"response","status":"in_progress","model":"m-combo-fail","output":[]}}
+
+event: response.in_progress
+data: {"type":"response.in_progress","response":{"id":"resp_r06","object":"response","status":"in_progress","model":"m-combo-fail","output":[]}}
+
+event: response.output_item.added
+data: {"type":"response.output_item.added","output_index":0,"item":{"id":"msg_r06","type":"message","status":"in_progress","role":"assistant","content":[]}}
+
+event: response.content_part.added
+data: {"type":"response.content_part.added","item_id":"msg_r06","output_index":0,"content_index":0,"part":{"type":"output_text","text":"","annotations":[]}}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","item_id":"msg_r06","output_index":0,"content_index":0,"delta":"partial"}
+
+event: error
+data: {"type":"error","status":503,"error":{"type":"server_error","code":"server_is_overloaded","message":"post-output overload"}}
+
