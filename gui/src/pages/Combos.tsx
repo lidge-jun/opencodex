@@ -919,8 +919,9 @@ function CombosPage({ apiBase, active = true, onCountChange }: CombosProps) {
           cataloguedComboIds={cataloguedComboIds}
           visionEnabled={visionEnabled}
           mutationBlocked={mutationBlocked}
+          outcomeUnknown={unknownLatched}
           loading={false}
-          onRefresh={() => { void verifiedRefresh(); }}
+          onRefresh={verifiedRefresh}
           renderSuggestions={(lockedComboId) => (
             <WorkspaceSuggestions
               key={apiBase}

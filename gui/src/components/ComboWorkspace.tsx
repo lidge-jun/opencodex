@@ -41,6 +41,7 @@ export default function ComboWorkspace({
   onCreated,
   renderSuggestions,
   mutationBlocked = false,
+  outcomeUnknown = false,
 }: ComboWorkspaceProps) {
   const t = useT();
   const providerMap = useMemo(
@@ -348,6 +349,8 @@ export default function ComboWorkspace({
           initialDraft={addDraft}
           onClose={onCloseAdd}
           mutationBlocked={mutationBlocked}
+          blockedMessage={t(outcomeUnknown ? "cws.saveOutcomeUnknownBanner" : "cws.loadFailed")}
+          onVerify={onRefresh}
           onSubmit={async (item) => {
             if (mutationBlocked) return { ok: false, error: t("cws.saveOutcomeUnknown") };
             const res = await onSave(item, true, undefined, null);

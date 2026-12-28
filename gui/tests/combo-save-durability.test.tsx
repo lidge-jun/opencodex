@@ -1003,6 +1003,40 @@ test("a save is not confirmed by a read that says the proxy uses the combo diffe
   expect(blocked()).toBe(true);
 });
 
+const dialog = () => host.querySelector<HTMLDialogElement>("dialog.modal-overlay");
+const dialogButton = (name: string) => [...dialog()!.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent?.trim() === name);
+async function openAddDialog(id: string) {
+  await click([...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent?.trim() === "Create JEV Auto")!);
+  const input = dialog()!.querySelector<HTMLInputElement>("#cwi-new-id")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")!.set!.call(input, id);
+    input.dispatchEvent(new (window as unknown as { Event: typeof Event }).Event("input", { bubbles: true }));
+  });
+  await flush();
+  return input;
+}
+
+test("a create with an unknown outcome is verified from its own dialog, which keeps the draft", async () => {
+  await openPage();
+  await openAddDialog("mine");
+  expect(dialogButton("Retry")).toBeUndefined();
+  put = unknownReply;
+  await click(dialogButton("Create combo")!);
+  expect([puts, blocked(), dialogButton("Create combo")!.disabled]).toEqual([1, true, true]);
+  // The page cannot be reached behind an open dialog, so the dialog offers the check itself.
+  authoritative = unavailable;
+  await click(dialogButton("Retry")!);
+  expect([blocked(), dialogButton("Create combo")!.disabled, dialogButton("Retry") !== undefined]).toEqual([true, true, true]);
+  authoritative = () => rows({ signals: false });
+  await click(dialogButton("Retry")!);
+  expect(requests.at(-2) + requests.at(-1)!).toContain("fence=replace");
+  expect([blocked(), dialogButton("Retry"), dialogButton("Create combo")!.disabled]).toEqual([false, undefined, false]);
+  expect(dialog()!.querySelector<HTMLInputElement>("#cwi-new-id")!.value).toBe("mine");
+  expect(dialog()!.textContent).not.toContain("unclear whether");
+  await click(dialogButton("Create combo")!);
+  expect(puts).toBe(2);
+});
+
 test("a first load that fails shows the translated message", async () => {
   ordinary = unavailable;
   host = document.createElement("div");

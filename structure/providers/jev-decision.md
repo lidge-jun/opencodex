@@ -507,6 +507,7 @@ A decision model of such a provider does not, because its requests would go to t
 Otherwise the conflict takes over the whole file under the condition above. If neither is possible, an edit of that
 combo keeps conflicting until the next successful config save or a restart. A saved suggestion follows the same rule and
 answers `config_save_state_unknown` if neither is possible. `src/server/management/combo-takeover.ts` holds the rule.
+The dialog for a new combo covers the banner of the page, so it offers the same verified reload and keeps its draft.
 A 409 counts as a refusal only when its body is readable. Any other one is an unclear outcome. A window holds a Web Lock
 while it writes, where the browser offers one, because the marker of one tab can reach another tab late.
 
@@ -524,8 +525,9 @@ confirmation opened. When a request ends without a clear answer, the page confir
 reload that replaces the fence, so the request cannot take effect afterwards.
 
 A pool login goes on after a published config write whose bookkeeping failed, so that the account in the file has
-its credential. The commit of the config lock counts as bookkeeping too: `commitProviderPatch` reports a failure there as
-a published write.
+its credential. Recovery of a login, combo or settings write measures later saves against the state that was written, not
+against a later read of the file, so an account or list entry that another process added in between survives.
+The commit of the config lock counts as bookkeeping too: `commitProviderPatch` reports a failure there as a published write.
 
 Coverage: `tests/routing/{combo-authoritative-read,combo-write-fence,jev-quota-activation,combo-vision-enrollment}.test.ts`,
 `tests/server/management-published-write.test.ts` and

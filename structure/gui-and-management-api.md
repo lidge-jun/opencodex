@@ -586,7 +586,7 @@ runtime objects and accessor descriptors retain their identity; snapshotting inv
 After atomic publication (or an already-identical persisted body), a bookkeeping failure retains the
 published live state. `ConfigWritePublishedError` from the configuration persistence boundary
 distinguishes that outcome from a refused write, and the management dispatcher answers it with a sanitized
-committed-write envelope. Combo writes also confirm the stored row, see
+committed-write envelope. Its recovery (`adoptPublishedWrite`) keeps edits that reached the file since. Combo writes also confirm the stored row, see
 [Combo write outcomes](providers/jev-decision.md#combo-write-outcomes). Follow-up refresh work may remain pending.
 Reconciliation, model-cache invalidation, quota/thread-cache changes, priming and catalog
 convergence remain after successful persistence in their existing order. Pacing-only updates

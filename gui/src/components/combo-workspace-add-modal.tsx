@@ -1,5 +1,6 @@
 import { ComboPolicyFields } from "./combo-workspace-policies";
 import { useCallback, useMemo, useRef, useState } from "react";
+import { RetryNotice } from "./shared/FeedbackBanner";
 import { useManagedDialog } from "./shared/use-managed-dialog";
 import {
   type ComboItem,
@@ -38,6 +39,8 @@ export function AddComboModal({
   onClose,
   onSubmit,
   mutationBlocked = false,
+  blockedMessage,
+  onVerify,
 }: {
   apiBase?: string;
   routingRevision?: string;
@@ -54,6 +57,9 @@ export function AddComboModal({
   onClose: () => void;
   onSubmit: (item: ComboItem) => Promise<{ ok: boolean; error?: string }>;
   mutationBlocked?: boolean;
+  blockedMessage?: string;
+  /** Ends the block. The page offers this as well, but an open dialog covers the page. */
+  onVerify?: () => void | Promise<void>;
 }) {
   const t = useT();
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -62,6 +68,7 @@ export function AddComboModal({
     : emptyDraft());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [verifying, setVerifying] = useState(false);
   const effortMap = useMemo(() => {
     const map = new Map<string, string[] | undefined>();
     for (const model of capabilityModels) {
@@ -118,6 +125,14 @@ export function AddComboModal({
     }
   };
 
+  const verify = async () => {
+    if (!onVerify) return;
+    setVerifying(true);
+    setError("");
+    await onVerify();
+    setVerifying(false);
+  };
+
   return (
     <dialog
       ref={dialogRef}
@@ -137,7 +152,10 @@ export function AddComboModal({
         <p className="muted" style={{ marginTop: 0, maxWidth: "62ch", overflowWrap: "anywhere" }}>
           {isJevPreset ? t("cws.jev.setupHint") : t("cws.addSubtitle")}
         </p>
-        {error && <Notice tone="err">{error}</Notice>}
+        {mutationBlocked && onVerify && (
+          <RetryNotice tone="warn" message={blockedMessage} onRetry={() => { void verify(); }} retryDisabled={busy || verifying} />
+        )}
+        {error && !(mutationBlocked && error === t("cws.saveOutcomeUnknown")) && <Notice tone="err">{error}</Notice>}
         {jevCollision && <Notice tone="err">{t("cws.jev.exists")}</Notice>}
         {allTargetsExhausted && (
           <div className="cwi-quota-banner" role="status" aria-live="polite">

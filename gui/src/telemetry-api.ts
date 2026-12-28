@@ -200,8 +200,11 @@ export async function putTelemetryDecision(
       if (failure && typeof failure === "object" && (failure as { published?: unknown }).published === true) {
         // If it cannot be read, that error goes on, as for a request that dropped, and the choice stays unconfirmed.
         const saved = await fetchTelemetryStatus(apiBase);
-        notifyTelemetryStatusChanged(saved);
-        if (saved.decision === decision) return saved;
+        // Another writer may have saved the opposite choice since. That is no success, and must not look like one elsewhere.
+        if (saved.decision === decision) {
+          notifyTelemetryStatusChanged(saved);
+          return saved;
+        }
       }
       throw new TelemetrySaveError(res.status, code);
     }

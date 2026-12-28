@@ -3924,6 +3924,7 @@
 1	a pool account's quota refusal is still returned while main is locked
 1	a pool edit takes effect beside an unknown field in the same block, which stays in the file
 1	a pool login cannot inherit extensions from a retired ID or a different upstream account
+3	a pool login keeps an account that was added to the file before its recovery read it (%s, %i failures)
 1	a pool whose every account refuses on spent quota answers the usage limit and its reset (#6991 parity)
 1	a positive fractional inference never publishes zero capacity after rounding
 1	a positive generation cannot carry a null direction
@@ -4004,9 +4005,12 @@
 1	a publication-time competing custom-row write wins; B credential stays orphaned and A/defaults survive
 2	a published %s choice survives a failed discovery finalizer
 1	a published backup is recorded even when both temporary unlink attempts fail
+1	a published combo rename keeps an edit of a list that it rewrote when that edit reached the file before the recovery read it
 2	a published junction cannot supply foreign bytes during an A-B-A retarget (released=%s)
+1	a published management write keeps an edit of the same list that reached the file before the recovery read it
 1	a published pool login keeps its account and credential when bookkeeping fails
 1	a published save whose bookkeeping failed releases the live binding like any other
+1	a published write error never shows the config in a log
 1	a published-size Windows npm backing binds; one past the shared finite limit refuses
 1	a publisher key ACL failure without a bounded code keeps the plain message
 1	a purge with an operation id records the Child's purged:true as its receipt and replays without SSH

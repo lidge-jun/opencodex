@@ -23,7 +23,7 @@ import {
   projectConfigRebaseProvenance,
 } from "./rebase-provenance";
 import { withConfigMutationLockSync, bumpGenerationForCooperatingConfigWrite } from "./mutation-lock";
-import { ConfigWritePublishedError, persistConfigUnlocked, readQuietly, readRawConfigJson } from "./persist-unlocked";
+import { ConfigWritePublishedError, persistConfigUnlocked, publishedConfigOf, readQuietly, readRawConfigJson, rememberPublishedBytes } from "./persist-unlocked";
 import { configDiagnosticsFromRaw, openaiBatchConfigError, readConfigDiagnostics, validateConfigCandidate } from "./diagnostics";
 import { normalizePersistedClaudeCode } from "./load-degrade";
 import { assertReadableConfigEdits, knownConfigBlock, removedConfigBlocks } from "./unknown-config-fields";
@@ -327,6 +327,26 @@ export function adoptPublishedConfigSnapshot(config: OcxConfig, persisted: OcxCo
   for (const key of knownAbsentBaselineKeys) (nextBaseline as unknown as Record<string, unknown>)[key] = undefined;
   if (liveConfigBaseline.has(config)) liveConfigBaseline.set(config, nextBaseline);
   refreshConfigDerivedRegistries(withPreservedDiskOnlyProviders(config));
+}
+
+/**
+ * Measure later changes against what a save wrote when it reached the file but not its own bookkeeping. This comes before
+ * any new read of the file: with that read as the baseline, an edit that somebody else made since looks like a deletion here.
+ */
+export function adoptPublishedBaseline(config: OcxConfig, error: ConfigWritePublishedError): void {
+  try {
+    const written = publishedConfigOf(error);
+    if (written) adoptPublishedConfigSnapshot(config, written);
+  } catch { /* the live config already has the change that was written */ }
+}
+
+/** Recover a live config from such a save, and take over what the file holds by now. */
+export function adoptPublishedWrite(config: OcxConfig, error: ConfigWritePublishedError): void {
+  adoptPublishedBaseline(config, error);
+  try {
+    const { source, config: persisted } = readConfigDiagnostics();
+    if (source === "file") adoptPublishedConfigSnapshot(config, persisted);
+  } catch { /* the same */ }
 }
 
 /** Adopt the committed telemetry consent subtree without advancing unrelated pending live intent. */
@@ -888,6 +908,7 @@ export function saveConfigPreservingClaudeCode(
   if (pinError) throw new Error(pinError);
   assertConfigSavable(config);
   let published = false;
+  let written: string | undefined;
   // Decided before the merge below adopts anything: what this writer deleted, and what it ever held.
   const deleted = pendingConfigDeletionKeys(config);
   const armedBaseline = liveConfigBaseline.get(config);
@@ -901,7 +922,7 @@ export function saveConfigPreservingClaudeCode(
       const validation = validateConfigCandidate(candidate);
       if (!validation.ok) throw new Error(validation.error);
     }
-    const changed = persistConfigUnlocked(candidate, { deleted, held, removed, editsChecked: writerBaseline !== undefined });
+    const changed = persistConfigUnlocked(candidate, { deleted, held, removed, editsChecked: writerBaseline !== undefined, onPublished: bytes => { written = bytes; } });
     published = true;
       if (changed) bumpGenerationForCooperatingConfigWrite();
   };
@@ -1073,9 +1094,8 @@ export function saveConfigPreservingClaudeCode(
     if (!published && writerBaseline && error instanceof ConfigUnreadableBlockError) revertLiveEdit(config, writerBaseline, error.path);
     // Generation/baseline updates and the lock's COMMIT run after publication.
     // They may fail, but the file replacement cannot be undone by a live rollback.
-    if (published && !(error instanceof ConfigWritePublishedError)) {
-      throw new ConfigWritePublishedError(error);
-    }
-    throw error;
+    const failure = published && !(error instanceof ConfigWritePublishedError) ? new ConfigWritePublishedError(error) : error;
+    if (failure instanceof ConfigWritePublishedError && written !== undefined) rememberPublishedBytes(failure, written);
+    throw failure;
   }
 }

@@ -48,7 +48,9 @@ export interface ComboWorkspaceProps {
   visionEnabled?: boolean;
   loading?: boolean;
   mutationBlocked?: boolean;
-  onRefresh: () => void;
+  /** Blocked because the outcome of a write is not known. Otherwise a block means that the workspace did not load. */
+  outcomeUnknown?: boolean;
+  onRefresh: () => void | Promise<void>;
   /** `stored` is the combo as loaded when editing began, or null for a new combo (see `toPutBody`). */
   onSave: (item: ComboItem, isCreate: boolean, renameFrom?: string, stored?: ComboItem | null) => Promise<{ ok: boolean; error?: string; item?: ComboItem }>;
   /** "revision" is the one of the row that was shown when the confirmation opened. */

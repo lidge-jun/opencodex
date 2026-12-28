@@ -113,7 +113,7 @@ function saveLoginConfig(sourceConfig: OcxConfig, runtimeConfig: OcxConfig): voi
     saveRuntimeConfig(sourceConfig, runtimeConfig);
   } catch (error) {
     if (!(error instanceof ConfigWritePublishedError)) throw error;
-    adoptPublishedRuntimeConfig(sourceConfig, runtimeConfig);
+    adoptPublishedRuntimeConfig(sourceConfig, runtimeConfig, error);
   }
 }
 

@@ -60,7 +60,7 @@ import { commitProviderPatch } from "./provider-patch-transaction";
 import { ConfigWritePublishedError } from "../../config/persist-unlocked";
 import { readConfigFileSnapshot } from "../../config/diagnostics";
 import { withConfigMutationLockSync } from "../../config/mutation-lock";
-import { adoptPersistedCombos, adoptPublishedConfigSnapshot } from "../../config/live-reconcile";
+import { adoptPersistedCombos, adoptPublishedBaseline, adoptPublishedConfigSnapshot } from "../../config/live-reconcile";
 import {
   customRowInputModalities,
   isVisionSidecarConsumer,
@@ -913,6 +913,7 @@ export async function handleComboRoutes(ctx: ManagementContext): Promise<Respons
       if (!(error instanceof ConfigWritePublishedError)) {
         return jsonResponse({ error: "combo could not be saved" }, 500);
       }
+      adoptPublishedBaseline(config, error);
       // Publication is authoritative. Confirm the exact durable combo before returning a
       // success receipt, and never serialize the bookkeeping cause to the client.
       try {
@@ -991,6 +992,7 @@ export async function handleComboRoutes(ctx: ManagementContext): Promise<Respons
         clearConfigTopLevelDeletionIntent(config, ["combos"]);
         return jsonResponse({ error: "combo could not be deleted" }, 500);
       }
+      adoptPublishedBaseline(config, error);
       try {
         const persisted = readConfigFileSnapshot().diagnostics;
         if (persisted.source !== "file") {
