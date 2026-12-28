@@ -1,19 +1,36 @@
 /** Input shared by integration preview and journal commands; no writer imports. */
-import { CliUsageError, takeOptionWithSyntax } from "./runtime-api";
+import { CliUsageError, runtimeRequest, takeOptionWithSyntax, type RuntimeApiDeps } from "./runtime-api";
+import type { ClientRequest, FileClientTarget } from "../integrations/client-contract";
 import { isExportModelNames, supportsAliasModelNames, type ExportModelNames } from "../clients/config-export/model-names";
 
-export function validateAsideProfile(profile: string | undefined, client: string | undefined, usage: string): void {
+/** An Aside account ID or a Hermes profile name. The server resolves it; no other client has profiles. */
+export function validateClientProfile(profile: string | undefined, client: string | undefined, usage: string): void {
   if (profile === undefined) return;
-  if (client !== "aside") throw new CliUsageError("--profile requires --client aside", usage);
+  if (client === "hermes") {
+    if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(profile)) throw new CliUsageError("--profile must be a Hermes profile name", usage);
+    return;
+  }
+  if (client !== "aside") throw new CliUsageError("--profile requires --client aside or hermes", usage);
   if (!/^(0|[1-9][0-9]*)$/.test(profile) || !Number.isSafeInteger(Number(profile))) {
     throw new CliUsageError("--profile must be a nonnegative integer account ID", usage);
   }
 }
 
-export function clientIntegrationPath(client: string, profile?: string): string {
-  const base = `/api/client-integrations/${encodeURIComponent(client)}`;
-  return client === "aside" ? `${base}/profiles${profile === undefined ? "" : `/${encodeURIComponent(profile)}`}` : base;
+export function clientTarget(client: string, profile?: string): FileClientTarget;
+export function clientTarget(client: string | undefined, profile?: string): FileClientTarget | null;
+export function clientTarget(client: string | undefined, profile?: string): FileClientTarget | null {
+  return client === undefined ? null : { clientId: client, ...(profile === undefined ? {} : { profile }) };
 }
+
+/** Send one request of the contract that the dashboard uses too. */
+export function sendClientRequest<T = unknown>(
+  { method, path, body }: ClientRequest, deps: RuntimeApiDeps, init: RequestInit = {}, options?: { readTimeoutMs?: number },
+): Promise<T> {
+  return runtimeRequest<T>(path, { ...init, method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }, deps, options);
+}
+
+/** How a handler prints its result: as the older spellings always did, or exactly as the server sent it. */
+export interface ClientOutput { serverPayload?: boolean }
 
 export function integrationOption(args: string[], flag: string): string | undefined {
   return takeOptionWithSyntax(args, flag)?.value;

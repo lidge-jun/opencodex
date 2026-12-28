@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { canDisconnectClient, fileClientState } from "../../../../src/integrations/client-contract";
 import { useDataSurface } from "../../data-surface";
 import { DataSurfaceSkeleton } from "../../components/data-surface";
 import { InlineEmptyState, RetryNotice } from "../../components/shared/FeedbackBanner";
@@ -20,9 +21,7 @@ import { previewRecoveryFor, type PreviewRecovery } from "./preview-recovery";
 import {
   loadIntegrationJournal,
   loadIntegrationState,
-  unifiedStateOf,
   previewIntegrationMutation,
-  canDisableKiloWithCandidateIssue,
   toggleIntegration,
   recoverIntegration,
   bindingFor,
@@ -103,6 +102,7 @@ const SEMANTICS_KEY: Record<FileIntegrationClientId, TKey> = {
   t3code: "integrations.semantics.t3code",
   "github-copilot-app": "integrations.semantics.githubCopilotApp",
   "github-copilot": "integrations.semantics.githubCopilot",
+  "gemini-cli": "integrations.semantics.geminiCli",
 };
 
 const TAB_LABEL_KEY: Record<FileIntegrationClientId, TKey> = {
@@ -132,6 +132,7 @@ const TAB_LABEL_KEY: Record<FileIntegrationClientId, TKey> = {
   t3code: "integrations.tab.t3code",
   "github-copilot-app": "integrations.tab.githubCopilotApp",
   "github-copilot": "integrations.tab.githubCopilot",
+  "gemini-cli": "integrations.tab.geminiCli",
 };
 
 type FileIntegrationPageProps = {
@@ -459,15 +460,15 @@ function FileIntegrationControls({
     );
   }
 
-  const removableKiloIssue = canDisableKiloWithCandidateIssue(status);
-  const unifiedState = unifiedStateOf(status);
-  const applied = unifiedState === "on" || unifiedState === "modified" || removableKiloIssue;
+  const canDisconnect = canDisconnectClient(status);
+  const unifiedState = fileClientState(status);
+  const applied = unifiedState === "on" || unifiedState === "modified" || canDisconnect;
   const enabled = profileId !== undefined ? status.enabled === true : applied;
   const profileUnavailable = profileId !== undefined && (stateResource.state.showError || stateResource.state.refreshing);
   // A profile may stop future sync even when its file cannot be changed; the
   // writer still refuses unsafe deletion and reports the actual state separately.
   const locked = (!status.installed || unifiedState === "recovering"
-    || ((unifiedState === "conflict" || unifiedState === "unavailable") && !removableKiloIssue))
+    || ((unifiedState === "conflict" || unifiedState === "unavailable") && !canDisconnect))
     && !(profileId !== undefined && enabled && unifiedState !== "recovering");
 
   return (

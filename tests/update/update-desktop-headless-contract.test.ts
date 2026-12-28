@@ -22,7 +22,7 @@ function signer() {
   const id = Buffer.from("99aabbccddeeff00", "hex");
   const pubkey = Buffer.from(`untrusted comment: fixture\n${Buffer.concat([Buffer.from("Ed"), id, raw]).toString("base64")}\n`).toString("base64");
   const signBytes = (bytes: Uint8Array) => {
-    const comment = "timestamp:1\tfile:OpenCodex.app.tar.gz";
+    const comment = "timestamp:1\tfile:OpenCodex.app.tar.gz\tversion:2.100.18";
     const signature = sign(null, createHash("blake2b512").update(bytes).digest(), privateKey);
     const global = sign(null, Buffer.concat([signature, Buffer.from(comment)]), privateKey);
     const packet = Buffer.concat([Buffer.from("ED"), id, signature]).toString("base64");

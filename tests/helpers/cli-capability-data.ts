@@ -17,6 +17,7 @@ export const CAPABILITY_DATA_FILES = [
   "capabilities-lab.ts",
   "capabilities-quota-budget.ts",
   "capabilities-connections.ts",
+  "capabilities-client.ts",
 
 ] as const;
 
@@ -37,6 +38,7 @@ const ROLES: Readonly<Record<string, readonly string[]>> = {
     "import:value:capabilities-lab.ts",
     "import:value:capabilities-quota-budget.ts",
     "import:value:capabilities-connections.ts",
+    "import:value:capabilities-client.ts",
 
   ],
   "capabilities-base.ts": ["import:type:capability-types.ts"],
@@ -53,6 +55,7 @@ const ROLES: Readonly<Record<string, readonly string[]>> = {
   "capabilities-lab.ts": ["import:type:capability-types.ts"],
   "capabilities-quota-budget.ts": ["import:type:capability-types.ts"],
   "capabilities-connections.ts": ["import:type:capability-types.ts"],
+  "capabilities-client.ts": ["import:type:capability-types.ts"],
 
 };
 

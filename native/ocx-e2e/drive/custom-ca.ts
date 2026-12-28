@@ -15,7 +15,7 @@ export type CustomCaReport = {
   reason: string | null;
 };
 
-const OPENSSL_CONFIG = [
+const opensslConfig = (subjectAltName: string) => [
   "[req]",
   "distinguished_name = name",
   "prompt = no",
@@ -28,7 +28,7 @@ const OPENSSL_CONFIG = [
   "[server]",
   "basicConstraints = critical,CA:FALSE",
   "extendedKeyUsage = serverAuth",
-  "subjectAltName = IP:127.0.0.1",
+  "subjectAltName = " + subjectAltName,
   "",
 ].join("\n");
 
@@ -38,8 +38,9 @@ function openssl(cwd: string, args: string[]): void {
   if (result.exitCode !== 0) throw new Error("openssl " + args[0] + " failed: " + result.stderr.toString().trim());
 }
 
-function createCertificates(folder: string): void {
-  writeFileSync(join(folder, "openssl.cnf"), OPENSSL_CONFIG);
+/** Writes a throwaway authority (ca.pem) and a server certificate of it (server.pem, server.key) for the given name. */
+export function createCertificates(folder: string, subjectAltName = "IP:127.0.0.1"): void {
+  writeFileSync(join(folder, "openssl.cnf"), opensslConfig(subjectAltName));
   const newKey = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes"];
   openssl(folder, ["req", "-x509", ...newKey, "-extensions", "authority", "-days", "1", "-keyout", "ca.key", "-out", "ca.pem"]);
   openssl(folder, ["req", "-new", ...newKey, "-subj", "/CN=127.0.0.1", "-keyout", "server.key", "-out", "server.csr"]);

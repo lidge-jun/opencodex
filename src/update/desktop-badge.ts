@@ -1,5 +1,4 @@
 import type { UpdateBadge } from "./badge";
-import { defaultUpdateTag } from "./index";
 
 export type DesktopPhase =
   | "idle" | "checking" | "available" | "current"
@@ -12,6 +11,8 @@ export interface DesktopSnapshot {
   available: boolean;
   checkedAtMs: number | null;
   phase: DesktopPhase;
+  /** Present while the app gets preview updates. Without it the app follows the stable channel. */
+  channel?: "preview";
 }
 
 const SESSION = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -31,8 +32,9 @@ export function validDesktopSession(value: unknown): value is string {
 export function parseDesktopSnapshot(value: unknown, nowMs: number): DesktopSnapshot | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const body = value as Record<string, unknown>;
-  const keys = Object.keys(body).sort();
+  const keys = Object.keys(body).filter(key => key !== "channel").sort();
   if (keys.join(",") !== "available,checkedAtMs,currentVersion,latestVersion,phase,sessionId") return null;
+  if ("channel" in body && body.channel !== "preview") return null;
   if (!validDesktopSession(body.sessionId)
     || typeof body.currentVersion !== "string" || !VERSION.test(body.currentVersion)
     || (body.latestVersion !== null && (typeof body.latestVersion !== "string" || !VERSION.test(body.latestVersion)))
@@ -84,7 +86,7 @@ export class DesktopBadgeStore {
       updateAvailable: snapshot.available,
       currentVersion: snapshot.currentVersion,
       latestVersion: snapshot.latestVersion,
-      channel: defaultUpdateTag(snapshot.currentVersion),
+      channel: snapshot.channel ?? "latest",
       installer: "desktop",
       canUpdate: true,
       unknown: snapshot.phase === "idle"

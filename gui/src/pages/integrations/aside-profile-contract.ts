@@ -1,4 +1,5 @@
-import type { IntegrationJournalRow, IntegrationReason, IntegrationSafetyState, IntegrationState, IntegrationStatus, UnifiedIntegrationState } from "./integration-api";
+import { isUnifiedIntegrationState } from "../../../../src/integrations/unified-state";
+import type { IntegrationJournalRow, IntegrationReason, IntegrationSafetyState, IntegrationState, IntegrationStatus } from "./integration-api";
 
 export interface AsideProfileStatus extends IntegrationStatus {
   clientId: "aside"; profileId: number; name?: string; current: boolean; enabled: boolean; error?: string;
@@ -8,7 +9,6 @@ export interface AsideProfileOutcome {
   message?: string; snapshotPath?: string; residual?: boolean;
 }
 const STATES = new Set<IntegrationState>(["absent", "current", "stale", "conflict", "unsafe"]);
-const UNIFIED_STATES = new Set<UnifiedIntegrationState>(["off", "on", "modified", "conflict", "recovering", "unavailable"]);
 const REASONS = new Set<IntegrationReason>(["unparseable", "not-regular-file", "foreign-edit", "unowned-key", "blocked-container", "unresolvable-path"]);
 function record(value: unknown): value is Record<string, unknown> { return value !== null && typeof value === "object" && !Array.isArray(value); }
 function id(value: unknown): value is number { return typeof value === "number" && Number.isSafeInteger(value) && value >= 0; }
@@ -18,7 +18,7 @@ export function parseAsideProfileStatus(value: unknown): AsideProfileStatus | nu
   if (!record(value) || value.clientId !== "aside" || !id(value.profileId)
     || typeof value.current !== "boolean" || typeof value.enabled !== "boolean"
     || !STATES.has(value.state as IntegrationState) || typeof value.installed !== "boolean"
-    || (value.unifiedState !== undefined && !UNIFIED_STATES.has(value.unifiedState as UnifiedIntegrationState))
+    || (value.unifiedState !== undefined && !isUnifiedIntegrationState(value.unifiedState))
     || typeof value.configPath !== "string" || !Number.isSafeInteger(value.snapshotCount)
     || (value.snapshotCount as number) < -1 || typeof value.retentionDegraded !== "boolean"
     || (value.reason !== undefined && !REASONS.has(value.reason as IntegrationReason))) return null;
@@ -31,7 +31,7 @@ export function parseAsideProfileStatus(value: unknown): AsideProfileStatus | nu
   return {
     clientId: "aside", profileId: value.profileId, current: value.current, enabled: value.enabled,
     state: value.state as IntegrationState, installed: value.installed, configPath: value.configPath,
-    ...(value.unifiedState !== undefined ? { unifiedState: value.unifiedState as UnifiedIntegrationState } : {}),
+    ...(value.unifiedState !== undefined ? { unifiedState: value.unifiedState } : {}),
     snapshotCount: value.snapshotCount as number, retentionDegraded: value.retentionDegraded,
     ...(typeof value.name === "string" ? { name: value.name } : {}),
     ...(typeof value.error === "string" ? { error: value.error } : {}),

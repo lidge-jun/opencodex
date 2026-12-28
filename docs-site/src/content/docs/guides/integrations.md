@@ -1,6 +1,6 @@
 ---
 title: Integrations
-description: Connect opencodex to OpenCode, Pi, Gentle Shell, OMP, Hermes, OpenClaw, Kimi Code, gjc, DeepSeek Harness, MiniMax Code, ZCode, Prime Agent, Aside, Raycast, omo, Qoder, Cline CLI, Kilo, Command Code, Factory Droid and T3 Code from the dashboard — one switch per client, with a backup taken before every write.
+description: Connect opencodex to OpenCode, Pi, Gentle Shell, OMP, Hermes, OpenClaw, Kimi Code, gjc, DeepSeek Harness, MiniMax Code, ZCode, Prime Agent, Aside, Raycast, omo, Qoder, Cline CLI, Kilo, Command Code, Factory Droid, T3 Code and Gemini CLI from the dashboard — one switch per client, with a backup taken before every write.
 ---
 
 The **Route** page writes opencodex's provider block into a client's own config
@@ -33,10 +33,11 @@ file, and removes it again. Each client below has its own switch:
 | Factory Droid | `~/.factory/settings.json` (`%USERPROFILE%\.factory\settings.json` on Windows) | JSON | immediately via file watching | none — keyless loopback |
 | T3 Code | `$T3CODE_HOME/userdata/settings.json` (default `~/.t3/userdata/settings.json`) | JSON | immediately — T3 Code watches the file | non-secret loopback marker |
 | GitHub Copilot Desktop App | `~/.copilot/data.db` | SQLite | reopen the desktop app if its picker has not refreshed | none — keyless loopback |
+| Gemini CLI | `~/.gemini/.env` and `settings.json` beside it (`GEMINI_CLI_HOME` moves both) | dotenv and JSON | next launch | loopback placeholder, or the key already there |
 
 See the [GitHub Copilot Desktop App setup guide](/guides/github-copilot-app/) for database requirements and session protection.
 
-From the CLI, `ocx integration client enable|disable --client <id>` changes this machine only, like the dashboard toggle. On a Remote Link Home that uses route intent, the change is recorded as the Home's own decision, so `ocx sync` keeps it, and linked Children keep their defaults. To change what Children inherit, use `ocx route to <client> on|off`. On a Remote Link Child a plain toggle is refused and prints the Home command for that device; use `ocx route to <client> off --local` there to opt that Child out. See [Remote Link](/guides/remote-link/#route-clients-per-device).
+From the CLI, `ocx client on|off <id>` (or `ocx integration client enable|disable --client <id>`) changes this machine only, like the dashboard toggle. On a Remote Link Home that uses route intent, the change is recorded as the Home's own decision, so `ocx sync` keeps it, and linked Children keep their defaults. To change what Children inherit, use `ocx route to <client> on|off`. On a Remote Link Child a plain toggle is refused and prints the Home command for that device; use `ocx route to <client> off --local` there to opt that Child out. See [Remote Link](/guides/remote-link/#route-clients-per-device).
 
 ## Gentle Shell
 
@@ -434,20 +435,20 @@ always recoverable:
 
 Disable removes only the entries opencodex recorded as its own. If your file changed
 after we wrote it, what happens depends on whether our own entries are still intact
-and on the file's format. For strict-JSON configs (OpenCode, Pi), an edit **next to**
+and on the file's format. For strict-JSON configs (such as Pi), an edit **next to**
 our block — adding an MCP server, a provider of your own — shows as **Update needed**:
 refreshing merges around your entries and keeps them, though formatting may be
 normalized. The exception is something JSON cannot rewrite exactly — a non-finite
 number like `1e999`, a number a rewrite would round (a very large integer, or one
 so small it collapses to zero), `-0`, the same key written twice in one object, or nesting deeper
 than 1000 levels — which locks the switch instead, so nothing is silently changed or dropped.
-**OMP, DSH, Hermes and Kimi Code** are unaffected by sibling edits too, for a different reason: their writers
-patch only their own managed provider ranges byte-wise, so the rest of the
+**OpenCode, OpenClaw, OMP, DSH, Hermes, Kimi Code and Gemini CLI** are unaffected by sibling edits: their writers
+patch only their own managed ranges byte-wise, so the rest of the
 file is never rewritten. For the remaining formats that can carry comments
-(OpenClaw, gjc, MiniMax Code, Raycast — JSON5
-written as whole documents, or generic YAML without source preservation), or
+(gjc, MiniMax Code, Raycast — generic YAML without source preservation), or
 whenever our own entries were edited, the switch locks and disable refuses rather
-than guessing which edits were yours.
+than guessing which edits were yours. [Gemini CLI](#gemini-cli) is the exception: its switch still
+turns off, and leaves the settings you changed.
 
 That lock is no longer a dead end. A conflicted client shows **Replace** next to its
 switch, on both the overview card and the client's own page. It replaces whatever
@@ -476,7 +477,7 @@ If opencodex is killed or the machine loses power while it changes a client's co
 stays in the `integrations` folder of the opencodex config directory. The next `ocx start`, change to the same client
 or `ocx uninstall` uses it to finish or undo the change. Edits you made to the file in the meantime are kept.
 
-Until then the dashboard shows the client as recovering. **Retry** finishes or undoes the change right away. If the operation
+Until then the dashboard shows the client as recovering. **Retry**, or `ocx client recover <client>` in a terminal, finishes or undoes the change right away. If the operation
 never took effect, its usual confirmation opens so you can run it again. No confirmation opens when the client uses another
 config file by now, or when the backup an interrupted undo needs has expired. An Aside profile is only settled: Retry keeps your
 sync choice as it is and opens nothing.
@@ -497,6 +498,19 @@ beside the others with `.corrupt` at the end of its name and stops nothing. Clin
 a damaged record, or an edit to one of the files after the interruption, stops the uninstall. Close Cline and follow the message.
 A damaged record, or one whose directory is missing, also stops every other change to Cline. The message names the record. Delete it
 only when the two files are in order or the directory is gone for good.
+
+### Before you go back to an older opencodex version
+
+An older version cannot read what a newer one left behind. Do this with the newer version first:
+
+1. Run `ocx start` or **Retry** until no client shows as recovering. Version 2.100.38 and older ignore the records of interrupted
+   changes, and their `ocx uninstall` would delete them.
+2. Turn off every client the older version does not have, such as Gemini CLI. Their `ocx uninstall` refuses while such a
+   client is still connected.
+
+The history keeps the entries of those clients. Version 2.100.38 and older cannot finish an interrupted Cline change beside such an
+entry. If that happens, start the newer version again to settle it. Versions that include Gemini CLI report a record of a client they
+do not know at every start, and their `ocx uninstall` stops instead of deleting it.
 
 ## Hermes session affinity
 
@@ -606,8 +620,10 @@ For GitHub Copilot Desktop App, the 4 MiB limit applies to the serialized manage
 and model rows, not to the size of `data.db`. Do not reduce the database to meet this limit.
 
 **Formatting is generally not preserved.** Applying parses a config and writes it back
-out, so JSON and JSON5 may be reformatted and comments in JSON5 are lost.
-OMP, DSH, Hermes and Kimi Code are the exceptions: OMP and Hermes patch only `providers.opencodex`.
+out, so JSON may be reformatted.
+OpenCode, OpenClaw, OMP, DSH, Hermes, Kimi Code and Gemini CLI are the exceptions. For OpenCode, OpenClaw and Gemini CLI, only
+the entries opencodex manages change, and comments, key order and unknown keys stay. If one of
+your comments is inside an entry that would be removed, the operation refuses instead. OMP and Hermes patch only `providers.opencodex`.
 DSH patches only `[id=llm-pi-ai].config.providers.opencodex` in the Desktop profile patch,
 or `llm-pi-ai.providers.opencodex` in `settings.yaml` when there is no Desktop profile.
 Their YAML writers preserve unrelated provider comments and formatting byte-for-byte. If that exact
@@ -635,6 +651,8 @@ typed values into quoted strings. This includes values inside arrays and inline
 tables. Quoted date strings remain supported; an unquoted date must be preserved
 by editing the configuration manually.
 
+**Gemini CLI only works against a loopback bind.** It has one key field and would send the placeholder.
+
 **Pi, Kimi Code, gjc, MiniMax Code, Prime Agent, Aside, Raycast, omo and the managed DSH integration only work against a loopback bind.**
 The first four have no config field for the `x-opencodex-api-key` header a non-loopback bind
 requires. DSH has a generic headers map, but rc.6 does not document that dedicated admission
@@ -660,14 +678,37 @@ reasoning choices. The switch here is what matters when you launch `opencode` di
 
 ## From the terminal
 
-The same operations are available headlessly:
+`ocx client` covers every client on this page, and also Codex, Claude Code, Claude Desktop, Grok,
+Antigravity and `agy`. It sends the same requests as the dashboard:
+
+```bash
+ocx client list                       # every client with its state
+ocx client on hermes --preview        # what would change, without changing it
+ocx client on hermes                  # connect; adds only OpenCodex's own settings
+ocx client off hermes                 # disconnect; removes only those
+ocx client status hermes --json       # one client in full
+ocx client doctor                     # what needs attention, with the command for it
+ocx client recover hermes             # settle an interrupted change, like Retry
+ocx client history hermes
+ocx client restore --op <opId> [--confirm-drift]
+```
+
+- `--profile` selects an Aside account ID or a Hermes profile name. `ocx client profiles aside` and
+  `ocx client profiles hermes` list them.
+- A conflict is refused. Add `--overwrite-conflict` to `on` only when you want to replace the settings
+  that are there.
+- `ocx client doctor --retry` settles every interrupted change. When a change did not take effect, it
+  prints the command that repeats it and leaves the decision to you.
+- Cursor is listed, but it is connected [inside Cursor](/guides/cursor-private-inference/).
+- Exit codes: 0 done or nothing to fix, 1 something needs attention or failed, 2 wrong usage, 4 not
+  found, 5 refused.
+
+The older `ocx integration client` commands keep working, as in the examples below:
 
 ```bash
 ocx integration client status
 ocx integration client enable --client hermes
 ocx integration client disable --client hermes
-ocx integration client history --client hermes
-ocx integration client restore --op <opId> [--confirm-drift]
 ```
 
 ### Opt-in alias model names
@@ -1008,6 +1049,36 @@ configure the desktop app to use OpenCodex's local Responses endpoint. See the
 [GitHub Copilot Desktop App guide](/guides/github-copilot-app/) for setup, catalog refresh,
 and how the integration protects session associations. This is separate from the upstream
 `github-copilot` provider, which uses a Copilot subscription as a backend for OpenCodex.
+
+## Gemini CLI
+
+Run Gemini CLI once, so that opencodex finds it, then use the dashboard toggle or
+`ocx integration client enable --client gemini-cli`. Start it with a model opencodex serves:
+
+```bash
+gemini -m openai/gpt-5.5
+```
+
+opencodex writes `GOOGLE_GEMINI_BASE_URL` and a placeholder `GEMINI_API_KEY` to `~/.gemini/.env`, and sets
+`security.auth.selectedType` to `gemini-api-key` in `~/.gemini/settings.json`, because Gemini CLI ignores the address in its
+other sign-in modes. A `GEMINI_API_KEY` you already have there stays and is never removed.
+
+Both files are in the home directory Gemini CLI uses, which is `~` unless you set `GEMINI_CLI_HOME`. With it they are
+`$GEMINI_CLI_HOME/.gemini/.env` and `$GEMINI_CLI_HOME/.gemini/settings.json`, and opencodex has to run with the same value.
+
+- **You signed in with Google.** That is another sign-in mode, so the client shows a conflict. **Replace** switches it, and
+  **Undo** brings your sign-in back.
+- **You keep variables in `~/.env`, or in `$GEMINI_CLI_HOME/.env` if you set that.** Gemini CLI reads only the first file it finds and would
+  stop reading that one. opencodex refuses until you create `.gemini/.env` in the same directory with the variables you need.
+- **Your organisation sets another sign-in mode.** opencodex refuses, because the connection would have no effect.
+- **A project has its own `.env` or `.gemini/.env`.** Gemini CLI reads that one instead, so it does not use opencodex there.
+- **Gemini CLI does not trust the folder.** It then does not use the connection. Trust the folder in Gemini CLI.
+
+If you change one of the three settings while connected, turning the switch off removes the others and leaves yours.
+
+If opencodex stopped between the two files and you edited `~/.gemini/.env` (`$GEMINI_CLI_HOME/.gemini/.env` if you set that) before the
+next start, **Retry** can name lines in it that hold what opencodex was writing. If you still need one of those values, save it first.
+Delete the lines it names from that file, keep everything else, retry, and then put your own value back.
 
 ## omo (Codex / LazyCodex) role models
 

@@ -169,6 +169,7 @@ export const SHARED_UNTRANSLATABLE_VALUES: ReadonlySet<string> = new Set([
   "GitHub",
   "GitHub Copilot",
   "GitHub Copilot CLI",
+  "Gemini CLI",
   "Google",
   "Gemini",
   "Antigravity",

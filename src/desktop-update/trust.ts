@@ -15,6 +15,13 @@ export const DESKTOP_UPDATER_PUBKEY =
 /** The published channel the GUI updater checks; identical to `plugins.updater.endpoints[0]`. */
 export const DESKTOP_UPDATE_FEED_URL = "https://github.com/lidge-jun/opencodex/releases/latest/download/latest.json";
 
+/**
+ * Where the opt-in preview channel learns which previews exist. A published release cannot change its assets and
+ * `/releases/latest` never names a prerelease, so no release can point at the newest preview. This list only supplies
+ * version numbers: the feed is then the `latest.json` of that preview's own release (`./channel.ts`).
+ */
+export const DESKTOP_RELEASE_INDEX_URL = "https://github.com/lidge-jun/opencodex/releases.atom";
+
 /** Every request starts on this exact release source. */
 export const DESKTOP_RELEASE_ORIGIN = "https://github.com";
 export const DESKTOP_RELEASE_PATH_PREFIX = "/lidge-jun/opencodex/releases/";
@@ -31,6 +38,8 @@ export const DESKTOP_ACQUIRE_LIMITS = Object.freeze({
   /** Implementation maximum for the installer; a Content-Length header is advisory only. */
   maxArtifactBytes: 1024 * 1024 * 1024,
   maxFeedBytes: 256 * 1024,
+  /** The release index carries the notes of its ten entries. */
+  maxIndexBytes: 8 * 1024 * 1024,
   connectMs: 10_000,
   idleReadMs: 30_000,
   totalMs: 20 * 60_000,

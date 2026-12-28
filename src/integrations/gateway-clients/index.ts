@@ -54,7 +54,7 @@ function agyInstalled(ctx: GatewayClientContext): boolean {
   const env: NodeJS.ProcessEnv = { ...ctx.env, HOME: ctx.home };
   return [env, { ...env, [AGY_BIN_ENV]: undefined }].some(candidate => {
     const binary = resolveAgyBinary(candidate, name => Bun.which(name, { PATH: ctx.env.PATH ?? "" }), ctx.platform);
-    return binary !== undefined && isAgyExecutable(binary);
+    return binary !== undefined && isAgyExecutable(binary, ctx.platform);
   });
 }
 

@@ -112,6 +112,15 @@ fn is_app_origin(url: &Url) -> bool {
     }
 }
 
+/// Tell an open update page that the update state changed, so it reads the status again. Only the app's own page is told.
+pub fn announce_update_status(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        if require_update_page(&window).is_ok() {
+            let _ = window.eval("window.dispatchEvent(new Event('ocx-update-status'))");
+        }
+    }
+}
+
 pub fn require_update_page(window: &WebviewWindow) -> Result<(), String> {
     if window.label() != "main" {
         return Err("update page unavailable".into());

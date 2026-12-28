@@ -369,6 +369,16 @@ test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("Antigravi
 });
 
 describe("agy connector", () => {
+  test("a Windows override counts as installed only when Windows can start it", () => {
+    const win: GatewayClientContext = { ...ctx, platform: "win32", env: { PATH: join(root, "empty") } };
+    for (const [name, expected] of [["agy", "unavailable"], ["agy.txt", "unavailable"], ["agy.exe", "off"]] as const) {
+      const override = join(root, name);
+      writeFileSync(override, "fixture");
+      win.env.OPENCODEX_AGY_BIN = override;
+      expect({ name, state: gatewayClientsStatus(win, target).find(row => row.id === "agy")?.unifiedState }).toEqual({ name, state: expected });
+    }
+  });
+
   test.skipIf(process.platform === "win32")("an agy on PATH counts as installed beside an override that is missing, relative or valid", () => {
     const bin = join(root, "bin");
     mkdirSync(bin);

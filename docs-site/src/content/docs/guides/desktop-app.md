@@ -327,6 +327,19 @@ whole-number zeros: ten million tokens is `10M`, not `1M`.
 Choose **Check for Updates…** in the tray menu to check immediately. Release builds also
 check automatically after startup and every six hours.
 
+### Preview updates
+
+By default the app installs stable releases only. To try upcoming versions, turn on **Get preview updates** in the tray
+menu. The app then offers the newest signed preview, and also every newer stable release. Previews are less tested than stable releases.
+
+Turn the item off to go back. The app withdraws a preview it has not installed yet. If a preview is already installed, it
+stays until a newer stable release is published, and the app then updates to that. You cannot change the setting while an
+update is installing.
+
+Version 2.100.38 and earlier do not have this setting. Update to a newer stable release first.
+
+### Install an update
+
 When the Tauri updater finds a newer app version, a blue dot appears on the macOS menu-bar icon or the Windows/Linux tray icon where a tray host is available. The embedded dashboard shows the same desktop update signal. A normal browser connected to the same proxy still shows the proxy package update state. If the shell stops reporting for about three minutes, the embedded badge becomes unknown until it reconnects. The dot reports availability; installation remains an explicit action.
 
 In the desktop app, choose the dashboard's update button to open the app's update page.
@@ -357,8 +370,8 @@ on that proxy instead.
 Updates are verified with the
 project's signed updater public key before installation. On macOS, in-app updates download
 `OpenCodex-<version>-macos.app.tar.gz`; the DMG is for the first installation.
-The release manifest is generated only when the updater key secret is configured and then
-requires all four platforms to be signed.
+A new release is published only with a signed manifest that covers Windows, macOS, AppImage and
+Debian.
 
 You can also update without the app window, for example over SSH, with the installation's own
 `ocx` signed in as the account that runs OpenCodex:
@@ -369,8 +382,9 @@ You can also update without the app window, for example over SSH, with the insta
 - Linux, Debian package, as root or with non-interactive `sudo` allowed: `/usr/bin/ocx update --desktop`.
 
 A service, a SYSTEM scheduled task or another account has its own OpenCodex home, does not find
-this proxy, and would leave it running the old version. The command checks the same published
-release the tray does, verifies the package with the same updater key and its published SHA-256,
+this proxy, and would leave it running the old version. The command considers stable releases only,
+even when **Get preview updates** is on in the tray menu. Add `--tag preview` to include signed
+previews for that run. It verifies the package with the same updater key as the app and with its published SHA-256,
 refuses on any mismatch, and installs it: silently on Windows, by swapping the app bundle in one
 step on macOS, and through `dpkg` on Linux. It then restarts the proxy that is still running the old
 version, through Desktop, the background service or the proxy itself, so that the new version is the

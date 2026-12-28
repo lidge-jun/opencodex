@@ -93,7 +93,7 @@ describe("an edit to the setup action alone", () => {
 // Keep runtime and test-runner role selection distinct even when package.json pins both to 1.5.0.
 // Check the active setup at each test command, so a later role switch cannot evade the guard.
 const runsBunTests = (step: Step): boolean =>
-  /\bbun\s+test\b|\bbun\s+run\s+test(?::changed)?(?:\s|$)|\bbun\s+(?:run\s+)?scripts\/test\.ts\b|scripts\/ci\/run-(?:bun|changed|named)-tests?(?:-batches)?\.sh|native\/ocx-e2e\/vectors\/js-semantics\/generate\.ts\s+--check/.test(
+  /\bbun\s+test\b|\bbun\s+run\s+test(?::changed)?(?:\s|$)|\bbun\s+(?:run\s+)?scripts\/test\.ts\b|scripts\/ci\/run-(?:bun|changed|named)-tests?(?:-batches)?\.sh|scripts\/ci\/netns-parity-e2e\.ts|native\/ocx-e2e\/vectors\/js-semantics\/generate\.ts\s+--check/.test(
     (step.run ?? "").split("\n").filter(line => !line.trimStart().startsWith("#")).join("\n"),
   );
 const workflowJobs = new Map(readdirSync(repoPath(".github", "workflows"))
@@ -106,7 +106,8 @@ const workflowJobs = new Map(readdirSync(repoPath(".github", "workflows"))
 describe("CI Bun roles", () => {
   test("recognizes direct tests, both suite wrappers, and keeps Swift tests on runtime", () => {
     for (const run of ["bun test --isolate tests", "bun run test", "bun run test:changed",
-      "bun scripts/test.ts", "bun run scripts/test.ts", "bash scripts/ci/run-bun-test-batches.sh 1/4", "bash scripts/ci/run-named-tests.sh"]) {
+      "bun scripts/test.ts", "bun run scripts/test.ts", "bash scripts/ci/run-bun-test-batches.sh 1/4", "bash scripts/ci/run-named-tests.sh",
+      "bun scripts/ci/netns-parity-e2e.ts"]) {
       expect(runsBunTests({ run })).toBeTrue();
     }
     expect(runsBunTests({ run: "bun run test:macos" })).toBeFalse();
@@ -118,8 +119,8 @@ describe("CI Bun roles", () => {
       .filter(([, job]) => job.steps?.some(runsBunTests)).map(([name]) => `${file}/${name}`));
     expect(testing).toEqual(expect.arrayContaining([
       "ci.yml/gates", "ci.yml/macos-control", "ci.yml/platform-macos",
-      "ci.yml/platform-windows", "ci.yml/test", "ci.yml/test-changed",
-      "dev-version-bump.yml/open-bump-pr", "windows-files.yml/windows-files",
+      "ci.yml/platform-windows", "ci.yml/test", "ci.yml/test-changed", "ci.yml/netns-parity",
+      "dev-version-bump.yml/open-bump-pr", "rust-crates.yml/netns-parity", "windows-files.yml/windows-files",
     ]));
   });
 

@@ -451,7 +451,7 @@ than nudged.
   order. A pass is reported as flaky in the job summary. Fix a flaky test instead of relying on the repeat.
   A crash or a timeout is never repeated.
 - A manual `lane=all` dispatch is a **batch check on `dev`**, never a per-PR gate.
-  One run is 34 jobs (12 Windows, 9 macOS, 13 Linux) and several runner-hours, and the
+  One run is 35 jobs (12 Windows, 9 macOS, 14 Linux) and several runner-hours, and the
   account has only five macOS slots (a macOS job can queue), so per-PR dispatches starve
   every other check. On 2026-10-27, parallel agent lanes dispatched 48 of them in twelve hours (about 13,000
   runner-minutes). The queue passed 200 runs, and ordinary PR checks waited hours to start.

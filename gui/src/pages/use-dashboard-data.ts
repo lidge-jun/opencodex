@@ -4,6 +4,7 @@ import { useKeyedClientResource } from "../client-resource";
 import { replaceHash } from "../hash-routing";
 import { useI18n } from "../i18n/shared";
 import { openDesktopUpdatePage } from "../lib/desktop-shell";
+import { reloadAfterUpdate } from "../runtime-compatibility";
 import { clearSessionListCache, readSessionListCache, writeSessionListCache } from "../session-list-cache";
 import {
   PROJECT_CONFIG_DIAGNOSTICS_POLL_MS,
@@ -564,7 +565,7 @@ const [maBusy, setMaBusy] = useState(false);
     if (!data) return;
     if ("job" in data && data.job) setUpdateJob(data.job);
     setReconnecting(data.reconnecting);
-    if ("reload" in data && data.reload) window.location.reload();
+    if ("reload" in data && data.reload) reloadAfterUpdate();
   }, [updatePoll.data]);
   /* oxlint-enable react/react-compiler */
 

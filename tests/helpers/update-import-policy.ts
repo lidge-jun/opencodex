@@ -92,9 +92,6 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     'import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";',
     'import { configDiagnosticsFromRaw } from "../config/diagnostics";'
   ],
-  "src/update/desktop-badge.ts": [
-    "import { defaultUpdateTag } from \"./index\";"
-  ],
   "src/update/guarded-port-reclaim.ts": [
     "import { reclaimListenPort, type ReclaimListenPortOptions } from \"../server/port-reclaim\";"
   ],

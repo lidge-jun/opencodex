@@ -522,4 +522,23 @@ describe("uninstall after a crash", () => {
     })).rejects.toThrow(`${dirname(path)} is missing`);
     expect(pendingIn(store.root)).toHaveLength(1);
   });
+
+  test("a pending change of a client this version does not know stops the uninstall and is reported at a start", async () => {
+    await interruptApply("opencode");
+    expect(await recover()).toEqual([]);
+    // What a newer version leaves when it dies before it recorded any ownership.
+    for (const directory of [store.root, hermesProfileStore(store, "work").root]) {
+      mkdirSync(directory, { recursive: true });
+      const file = join(directory, "pending-future-cli-0123456789abcdef.json");
+      const content = JSON.stringify({ version: 1, before: "MINE=1", nextText: "MINE=1 and ours" });
+      writeFileSync(file, content);
+      await expect(uninstall()).rejects.toThrow("integration cleanup refused for future-cli");
+      await expect(uninstall()).rejects.toThrow(file);
+      expect(await recover()).toMatchObject([{ client: "future-cli", reason: expect.stringContaining("newer opencodex version") }]);
+      // Nothing was disconnected before the refusal, and the only record of that change is still there.
+      expect({ owned: Object.keys(store.readRecordsStrict()), content: readFileSync(file, "utf8") }).toEqual({ owned: ["opencode"], content });
+      rmSync(file);
+    }
+    expect(await uninstall()).toEqual({ attempted: 1, changed: 1 });
+  }, SPAWN_BUDGET_MS);
 });

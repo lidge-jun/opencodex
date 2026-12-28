@@ -1,39 +1,18 @@
+import {
+  FILE_CLIENT_IDS,
+  fileClientRequest, fileClientsRequest, fileHistoryRemoveRequest, fileHistoryRequest, filePreviewRequest,
+  fileRecoverRequest, fileRestorePreviewRequest, fileRestoreRequest, fileSwitchRequest,
+  type ClientPlanBinding, type ClientPlanOperation, type FileClientId, type FileClientTarget,
+} from "../../../../src/integrations/client-contract";
+import type { UnifiedIntegrationState } from "../../../../src/integrations/unified-state";
 import { readJsonIfOk } from "../../fetch-json";
 import { parseAsideProfileStatus, parseAsideProfileOutcomes, type AsideProfileOutcome } from "./aside-profile-contract";
+import { sendClientRequest } from "./client-request";
 
-export const FILE_INTEGRATION_CLIENTS = [
-  "qoder",
-  "qoder-cn",
-  "workbuddy",
-  "workbuddy-ai",
-  "opencode",
-  "pi",
-  "omp",
-  "hermes",
-  "openclaw",
-  "kimi",
-  "gajae",
-  "dsh",
-  "mcode",
-  "zcode",
-  "commandcode",
-  "prime",
-  "aside",
-  "raycast",
-  "omo",
-  "cline",
-  "kilo",
-  "droid",
-  "gentle-shell",
-  "t3code",
-  "github-copilot-app",
-  "github-copilot",
-] as const;
-
-export type FileIntegrationClientId = (typeof FILE_INTEGRATION_CLIENTS)[number];
+export const FILE_INTEGRATION_CLIENTS = FILE_CLIENT_IDS;
+export type FileIntegrationClientId = FileClientId;
 export type IntegrationClientId = FileIntegrationClientId;
 export type IntegrationState = "absent" | "current" | "stale" | "conflict" | "unsafe";
-export type UnifiedIntegrationState = "off" | "on" | "modified" | "conflict" | "recovering" | "unavailable";
 export type IntegrationSafetyState = IntegrationState;
 export type IntegrationReason =
   | "unparseable"
@@ -90,6 +69,8 @@ export interface IntegrationStatus {
   reason?: IntegrationReason;
   conflictPaths?: string[];
   candidateFailurePath?: string;
+  /** A conflict that turning the integration off resolves: it takes out what is ours and leaves the user's changes. */
+  canDisconnect?: boolean;
   /**
    * The store this client reads instead of `configPath`, when one exists.
    *
@@ -115,14 +96,6 @@ export interface IntegrationStatus {
   droidReasoning?: DroidReasoningStatus;
 }
 
-export function unifiedStateOf(status: Pick<IntegrationStatus, "state" | "unifiedState" | "installed">): UnifiedIntegrationState {
-  if (status.unifiedState) return status.unifiedState;
-  if (!status.installed || status.state === "unsafe") return "unavailable";
-  if (status.state === "conflict") return "conflict";
-  if (status.state === "stale") return "modified";
-  return status.state === "current" ? "on" : "off";
-}
-
 export interface DroidReasoningModel {
   model: string;
   label: string;
@@ -132,14 +105,6 @@ export interface DroidReasoningModel {
 export interface DroidReasoningStatus {
   models: DroidReasoningModel[];
   defaults: Record<string, string>;
-}
-
-/** A candidate issue can block adding Kilo while removal still targets its recorded file. */
-export function canDisableKiloWithCandidateIssue(status: IntegrationStatus): boolean {
-  return status.clientId === "kilo" && !!status.lastOpId
-    && (status.reason === "candidate-conflict"
-      || ((status.safetyState ?? status.state) === "unsafe" && !!status.candidateFailurePath
-        && status.candidateFailurePath !== status.configPath));
 }
 
 export interface IntegrationStateListEnvelope {
@@ -193,7 +158,7 @@ export type IntegrationRestoreResult = IntegrationMutationResult;
 /** Kept as the shared name consumed by the page surfaces. */
 export type IntegrationMutationEnvelope = IntegrationMutationResult;
 
-export type IntegrationPlanOperation = "apply" | "overwrite" | "disable" | "restore";
+export type IntegrationPlanOperation = ClientPlanOperation;
 export type IntegrationPlanChangeKind = "add" | "replace" | "remove" | "snapshot" | "ownership" | "journal";
 export type IntegrationPlanForeignEdit = "none" | "unowned" | "foreign-edit" | "drift";
 
@@ -219,10 +184,7 @@ export interface IntegrationMutationPlan {
   profileId?: number;
 }
 
-export interface IntegrationPlanBinding {
-  operation: IntegrationPlanOperation;
-  planFingerprint: string;
-}
+export type IntegrationPlanBinding = ClientPlanBinding;
 
 export interface ToggleIntegrationOptions {
   enabled: boolean;
@@ -329,6 +291,9 @@ const PLAN_SCHEMA_PATHS = new Set([
   // GitHub Copilot keeps its provider and model rows in two arrays; model rows
   // share the `models.*` template above.
   "providers.[name=opencodex]",
+  "env.GOOGLE_GEMINI_BASE_URL",
+  "env.GEMINI_API_KEY",
+  "settings.security.auth.selectedType",
   "llm-pi-ai.providers.opencodex",
   "custom_provider.opencodex",
   "providers.[id=opencodex]",
@@ -499,31 +464,19 @@ export function bindingFor(plan: IntegrationMutationPlan): IntegrationPlanBindin
   return { operation: plan.operation, planFingerprint: plan.fingerprint };
 }
 
-function profilePath(profileId: number): string {
-  if (!Number.isSafeInteger(profileId) || profileId < 0) throw new IntegrationApiError(400, { code: "invalid_aside_profile" });
-  return `/api/client-integrations/aside/profiles/${profileId}`;
-}
-
-function clientPath(client: FileIntegrationClientId, profileId?: number): string {
-  if (profileId !== undefined) {
-    if (client !== "aside") throw new IntegrationApiError(400, { code: "invalid_aside_profile" });
-    return profilePath(profileId);
+/** The selected configuration: an Aside account, a named Hermes profile, or the client's only one. */
+function targetOf(client: FileIntegrationClientId, profileId?: number, hermesProfile?: string): FileClientTarget {
+  if (profileId !== undefined && (client !== "aside" || !Number.isSafeInteger(profileId) || profileId < 0)) {
+    throw new IntegrationApiError(400, { code: "invalid_aside_profile" });
   }
-  return client === "aside" ? "/api/client-integrations/aside/profiles" : `/api/client-integrations/${encodeURIComponent(client)}`;
+  if (hermesProfile !== undefined && client !== "hermes") throw new IntegrationApiError(400, { code: "invalid_hermes_profile" });
+  return { clientId: client, profile: profileId ?? hermesProfile };
 }
 
-/**
- * The query that scopes a request to a named Hermes profile. Shared paths also name the client,
- * which the server requires before it reads `profile` as a Hermes name rather than an Aside id.
- */
-function hermesScope(hermesProfile: string | undefined, sharedPath: boolean): string {
-  if (hermesProfile === undefined) return "";
-  const profile = `profile=${encodeURIComponent(hermesProfile)}`;
-  return sharedPath ? `client=hermes&${profile}` : profile;
-}
-
-function withQuery(path: string, query: string): string {
-  return query ? `${path}${path.includes("?") ? "&" : "?"}${query}` : path;
+/** History operations are found by ID. Only a store of its own has to be named beside it. */
+function historyTargetOf(profileId?: number, hermesProfile?: string): FileClientTarget | null {
+  if (profileId !== undefined) return targetOf("aside", profileId);
+  return hermesProfile === undefined ? null : targetOf("hermes", undefined, hermesProfile);
 }
 
 function invalidHermesResponse(): IntegrationApiError {
@@ -532,7 +485,7 @@ function invalidHermesResponse(): IntegrationApiError {
 
 export async function loadIntegrationStates(apiBase: string, signal?: AbortSignal) {
   return readResponse<IntegrationStateListEnvelope>(
-    await fetch(`${apiBase}/api/client-integrations`, { signal }),
+    await sendClientRequest(apiBase, fileClientsRequest(), signal),
   );
 }
 
@@ -544,9 +497,9 @@ export async function loadIntegrationState(
   hermesProfile?: string,
 ) {
   const result = await readResponse<IntegrationStatus>(
-    await fetch(`${apiBase}${withQuery(clientPath(client, profileId), hermesScope(hermesProfile, false))}`, { signal }),
+    await sendClientRequest(apiBase, fileClientRequest(targetOf(client, profileId, hermesProfile)), signal),
   );
-  if (hermesProfile !== undefined && (client !== "hermes" || result.hermesProfile !== hermesProfile)) throw invalidHermesResponse();
+  if (hermesProfile !== undefined && result.hermesProfile !== hermesProfile) throw invalidHermesResponse();
   if (profileId !== undefined) {
     const parsed = parseAsideProfileStatus(result);
     if (!parsed || parsed.profileId !== profileId) throw new IntegrationApiError(502, { code: "invalid_aside_profile_response" });
@@ -562,13 +515,8 @@ export async function loadIntegrationJournal(
   profileId?: number,
   hermesProfile?: string,
 ) {
-  if (profileId !== undefined && client !== "aside") throw new IntegrationApiError(400, { code: "invalid_aside_profile" });
-  if (hermesProfile !== undefined && client !== "hermes") throw new IntegrationApiError(400, { code: "invalid_hermes_profile" });
-  const path = client === "aside" ? `${clientPath(client, profileId)}/journal`
-    : withQuery(`/api/client-integrations/journal${client ? `?client=${encodeURIComponent(client)}` : ""}`, hermesScope(hermesProfile, false));
-  const result = await readResponse<IntegrationJournalEnvelope>(
-    await fetch(`${apiBase}${path}`, { signal }),
-  );
+  const target = client === undefined ? historyTargetOf(profileId, hermesProfile) : targetOf(client, profileId, hermesProfile);
+  const result = await readResponse<IntegrationJournalEnvelope>(await sendClientRequest(apiBase, fileHistoryRequest(target), signal));
   if (profileId !== undefined && (!Array.isArray(result.operations)
     || result.operations.some(row => row.clientId !== "aside" || row.profileId !== profileId))) throw new IntegrationApiError(502, { code: "invalid_aside_profile_response" });
   return result;
@@ -583,17 +531,10 @@ export async function previewIntegrationMutation(
   droidReasoningDefaults?: Record<string, string>,
   hermesProfile?: string,
 ) {
-  const path = profileId === undefined
-    ? withQuery("/api/client-integrations/preview", hermesScope(hermesProfile, true))
-    : `${profilePath(profileId)}/preview`;
-  const requestBody = {
-    ...(profileId === undefined ? { clientId: client } : {}),
-    operation,
-    ...(client === "droid" && droidReasoningDefaults !== undefined ? { droidReasoningDefaults } : {}),
-  };
-  const plan = parseIntegrationMutationPlan(await readResponse<unknown>(await fetch(`${apiBase}${path}`, {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(requestBody), signal,
-  })));
+  const request = filePreviewRequest(targetOf(client, profileId, hermesProfile), {
+    operation, ...(client === "droid" ? { droidReasoningDefaults } : {}),
+  });
+  const plan = parseIntegrationMutationPlan(await readResponse<unknown>(await sendClientRequest(apiBase, request, signal)));
   if (plan.clientId !== client || plan.operation !== operation || plan.profileId !== profileId) throw invalidPreviewResponse();
   return plan;
 }
@@ -606,13 +547,8 @@ export async function previewIntegrationRestore(
   profileId?: number,
   hermesProfile?: string,
 ) {
-  const path = profileId === undefined
-    ? withQuery("/api/client-integrations/restore/preview", hermesScope(hermesProfile, true))
-    : `${profilePath(profileId)}/preview`;
-  const body = profileId === undefined ? { opId, confirmDrift } : { operation: "restore", opId, confirmDrift };
-  const plan = parseIntegrationMutationPlan(await readResponse<unknown>(await fetch(`${apiBase}${path}`, {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal,
-  })));
+  const request = fileRestorePreviewRequest(historyTargetOf(profileId, hermesProfile), { opId, confirmDrift });
+  const plan = parseIntegrationMutationPlan(await readResponse<unknown>(await sendClientRequest(apiBase, request, signal)));
   if (plan.operation !== "restore" || plan.profileId !== profileId) throw invalidPreviewResponse();
   return plan;
 }
@@ -627,30 +563,23 @@ export async function recoverIntegration(
   client: FileIntegrationClientId,
   { profileId, hermesProfile, signal }: { profileId?: number; hermesProfile?: string; signal?: AbortSignal } = {},
 ): Promise<IntegrationRecoveryResult> {
-  const path = profileId === undefined
-    ? withQuery("/api/client-integrations/recover", hermesScope(hermesProfile, true))
-    : `${profilePath(profileId)}/recover`;
-  const result = await readResponse<IntegrationRecoveryResult>(await fetch(`${apiBase}${path}`, {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(profileId === undefined ? { clientId: client } : {}), signal,
-  }));
+  const request = fileRecoverRequest(targetOf(client, profileId, hermesProfile));
+  const result = await readResponse<IntegrationRecoveryResult>(await sendClientRequest(apiBase, request, signal));
   if (profileId !== undefined && result.profileId !== profileId) throw new IntegrationApiError(502, { code: "invalid_aside_profile_response" });
   return result;
 }
 
 export async function toggleIntegration(apiBase: string, client: FileIntegrationClientId, options: ToggleIntegrationOptions) {
   const { enabled, signal, overwriteConflict, profileId, binding, droidReasoningDefaults, hermesProfile } = options;
-  if (hermesProfile !== undefined && client !== "hermes") throw new IntegrationApiError(400, { code: "invalid_hermes_profile" });
+  const request = fileSwitchRequest(targetOf(client, profileId, hermesProfile), {
+    enabled, overwriteConflict, binding, ...(client === "droid" ? { droidReasoningDefaults } : {}),
+  });
   const expectedOperation: IntegrationPlanOperation = enabled ? (overwriteConflict ? "overwrite" : "apply") : "disable";
   let result: IntegrationToggleResult | { ok: false; message?: string; results?: unknown };
   try {
-    result = await readResponse<IntegrationToggleResult | { ok: false; message?: string; results?: unknown }>(await fetch(`${apiBase}${withQuery(clientPath(client, profileId), hermesScope(hermesProfile, false))}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ enabled, ...(overwriteConflict === true ? { overwriteConflict: true } : {}), ...binding,
-        ...(client === "droid" && droidReasoningDefaults !== undefined ? { droidReasoningDefaults } : {}) }),
-      signal,
-    }));
+    result = await readResponse<IntegrationToggleResult | { ok: false; message?: string; results?: unknown }>(
+      await sendClientRequest(apiBase, request, signal),
+    );
   } catch (error) {
     if (error instanceof IntegrationApiError && error.stalePlan
       && (error.stalePlan.clientId !== client || error.stalePlan.operation !== expectedOperation
@@ -677,12 +606,9 @@ export async function restoreIntegration(
   const { opId, confirmDrift = false, signal, profileId, binding, hermesProfile } = options;
   let result: IntegrationRestoreResult;
   try {
-    result = await readResponse<IntegrationRestoreResult>(await fetch(`${apiBase}${profileId === undefined ? withQuery("/api/client-integrations/restore", hermesScope(hermesProfile, true)) : `${profilePath(profileId)}/restore`}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ opId, confirmDrift, ...binding }),
-      signal,
-    }));
+    result = await readResponse<IntegrationRestoreResult>(await sendClientRequest(
+      apiBase, fileRestoreRequest(historyTargetOf(profileId, hermesProfile), { opId, confirmDrift, binding }), signal,
+    ));
   } catch (error) {
     if (error instanceof IntegrationApiError && error.stalePlan
       && (error.stalePlan.operation !== "restore" || error.stalePlan.profileId !== profileId)) throw invalidPreviewResponse();
@@ -692,13 +618,7 @@ export async function restoreIntegration(
   return result;
 }
 
-/**
- * Retire one rollback row.
- *
- * The opId rides in the query string because the route reads it there. CSRF is
- * not set here on purpose: api.ts attaches the header to every method that is
- * not GET or HEAD, so a second copy would only be able to disagree.
- */
+/** Retire one rollback row. */
 export async function deleteJournalEntry(
   apiBase: string,
   opId: string,
@@ -713,10 +633,7 @@ export async function deleteJournalEntry(
     snapshotRemoved: boolean;
     profileId?: number;
   }>(
-    await fetch(`${apiBase}${withQuery(profileId === undefined ? "/api/client-integrations/journal" : `${profilePath(profileId)}/journal`, hermesScope(hermesProfile, true))}${hermesProfile === undefined ? "?" : "&"}opId=${encodeURIComponent(opId)}`, {
-      method: "DELETE",
-      signal,
-    }),
+    await sendClientRequest(apiBase, fileHistoryRemoveRequest(historyTargetOf(profileId, hermesProfile), opId), signal),
   );
   if (profileId !== undefined && result.profileId !== profileId) throw new IntegrationApiError(502, { code: "invalid_aside_profile_response" });
   return result;

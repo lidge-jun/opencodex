@@ -85,8 +85,26 @@ failure behaviour it already had.
   database at exit, so a budget store that is still open then goes through the same check first.
 - The check and the replacement are two steps. A newer build that replaces a JSON file between them is
   not seen. The Responses and thought-signature stores write asynchronously, so they check again right before
-  each rename attempt, and the Responses store also before it removes the delta journal. A recorded refusal
-  ends a save that is already under way: its temporary file is removed and its changes stay in memory. The journal and the cooldown file are checked and written under the config mutation lock.
+  each rename attempt, and the Responses store also before it removes the delta journal. They check the
+  path of the store and, when that is a link, the file the save is about to replace. The Responses store
+  checks the journals beside both, since a save removes both. If the link points elsewhere by then, its save
+  publishes nothing and is repeated. If the link moves right after the rename, the old file has the save,
+  and it is repeated for the new one. A shutdown repeats it once. If that fails too, it reports a failure.
+  The save stays pending until one succeeds. It follows the link only to an empty store or to an exact
+  copy of the snapshot and journal this process has loaded or saved. If the link moves again right after
+  such a save has replaced the file there, the state stays with the first store and its spill files until
+  a later save succeeds, which may go to either place. A store with any other content is
+  left unchanged, with its journal and spill files. In the meantime only spill files that no save
+  has named yet are deleted, because both stores may name the others. If those others fill the size limit
+  already, a new response that would spill is evicted at once. Two snapshots in one config directory
+  share its spill files, so a save that did move can still end files the first one names. If the whole
+  config directory is a link, spill files are read and written in the directory the store was loaded
+  from, or not written if that is gone. A save then goes to another directory only when every spill file
+  it names is there too. A replaced spill file that only waits for its deletion may be missing there.
+  Otherwise saves wait until the link leads back, and a restart loads the other store. This also holds for a link that moved between two saves. A recorded refusal ends a save that is
+  already under way: it tries to remove its temporary file, which can fail and leave the file behind, and
+  its changes stay in memory.
+  The journal and the cooldown file are checked and written under the config mutation lock.
 - A JSON store is parsed when it is loaded, and before a save if it changed since. When it is not valid
   JSON, the plain members before its first object or array still count, and so does any `minReader`. In
   the delta journal every record is checked. A Responses snapshot above its size limit is judged by its

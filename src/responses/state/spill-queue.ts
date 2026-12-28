@@ -700,6 +700,18 @@ export function spillQueueResidentCandidates(): Array<{ id: string; candidate: R
   return candidates;
 }
 
+/**
+ * Bytes of stored residents that a queued publication is already moving to disk. The payload leaves
+ * the store when its file is published, so demoting other entries for these bytes gains nothing.
+ */
+export function spillQueueOutgoingResidentBytes(): number {
+  let total = 0;
+  for (const [id, job] of pendingResponseSpillById) {
+    if (job.candidate && requireStore().currentEntry(id) === job.candidate) total += job.sizeBytes;
+  }
+  return total;
+}
+
 /** Bytes pinned by queued jobs themselves (not their superseded generations). */
 export function spillQueuePendingBytes(): number {
   return pendingResponseSpillBytes;

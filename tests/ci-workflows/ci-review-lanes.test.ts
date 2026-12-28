@@ -436,7 +436,7 @@ describe("Windows and nightly CI contracts", () => {
         checkouts += 1;
       }
     }
-    expect(checkouts).toBe(16);
+    expect(checkouts).toBe(17);
     expect(diagnosticCheckouts).toBe(1);
   });
 

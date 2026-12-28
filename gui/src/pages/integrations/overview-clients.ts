@@ -12,18 +12,17 @@
  * is NOT "not applied", and it is counted in neither summary number.
  */
 
+import { canDisconnectClient, cursorClientState, fileClientState, nativeClientState } from "../../../../src/integrations/client-contract";
 import type { TKey } from "../../i18n/shared";
 import type { VisualIntegrationState } from "./IntegrationStateBadge";
 import {
   FILE_INTEGRATION_CLIENTS,
-  canDisableKiloWithCandidateIssue,
   type FileIntegrationClientId,
   type IntegrationJournalRow,
   type IntegrationStatus,
-  unifiedStateOf,
 } from "./integration-api";
 import type { NativeIntegrationClientId, NativeStatus } from "./native-api";
-import { CURSOR_SEEN_WINDOW_MS, type CursorIntegrationStatus } from "./cursor-api";
+import type { CursorIntegrationStatus } from "./cursor-api";
 
 export type OverviewClientId =
   | "codex"
@@ -168,6 +167,7 @@ const FILE_LABEL_KEY: Record<FileIntegrationClientId, TKey> = {
   t3code: "integrations.tab.t3code",
   "github-copilot-app": "integrations.tab.githubCopilotApp",
   "github-copilot": "integrations.tab.githubCopilot",
+  "gemini-cli": "integrations.tab.geminiCli",
 };
 
 /** A file client's block is in the file for both `current` and `stale`. */
@@ -195,15 +195,6 @@ export function isAppliedState(state: VisualIntegrationState): boolean {
   return state === "on" || state === "modified";
 }
 
-function unifiedNativeState(status: Pick<NativeStatus, "state" | "unifiedState">): VisualIntegrationState {
-  if (status.unifiedState) return status.unifiedState;
-  const state = status.state;
-  if (state === "current") return "on";
-  if (state === "absent") return "off";
-  if (state === "unsafe") return "unavailable";
-  return state as VisualIntegrationState;
-}
-
 /**
  * Codex CLI.
  *
@@ -214,7 +205,7 @@ function unifiedNativeState(status: Pick<NativeStatus, "state" | "unifiedState">
 function codexRow(
   payload: CodexRoutingPayload | null,
   native: NativeStatus | undefined,
-  nativeSettled: boolean | undefined,
+  nativeSettled: boolean,
 ): OverviewRow {
   const base = {
     id: "codex" as const,
@@ -228,29 +219,6 @@ function codexRow(
     detailVars: null,
   };
 
-  // Compatibility for callers written before native status joined the
-  // overview. The live page always passes nativeSettled explicitly.
-  if (nativeSettled === undefined) {
-    if (!payload) return { ...base, state: "unknown", installed: false, applied: false, detailKey: null };
-    if (payload.routingInjected !== true) {
-      return {
-        ...base,
-        state: "off",
-        installed: true,
-        applied: false,
-        detail: payload.recommendedCommand ?? null,
-        detailKey: payload.recommendedCommand ? null : "integrations.detail.codexAbsent",
-      };
-    }
-    return {
-      ...base,
-      state: payload.status === "error" ? "modified" : "on",
-      installed: true,
-      applied: true,
-      detailKey: "integrations.detail.codexRouted",
-    };
-  }
-
   if (!nativeSettled) {
     return { ...base, state: "unknown", installed: false, applied: false, detailKey: null };
   }
@@ -259,7 +227,7 @@ function codexRow(
   }
 
   const toggleOn = native.desiredEnabled;
-  const nativeState = unifiedNativeState(native);
+  const nativeState = nativeClientState(native);
   const applied = payload?.routingInjected === true && isAppliedState(nativeState);
   if (!payload) {
     return { ...base, state: nativeState, installed: native.installed, applied, toggleOn, detailKey: null };
@@ -329,7 +297,7 @@ function claudeDetailKey(payload: ClaudeCodePayload | null): TKey | null {
 function claudeRow(
   payload: ClaudeCodePayload | null,
   native: NativeStatus | undefined,
-  nativeSettled: boolean | undefined,
+  nativeSettled: boolean,
 ): OverviewRow {
   const base = {
     id: "claude" as const,
@@ -343,24 +311,19 @@ function claudeRow(
     detailVars: null,
   };
   const detailKey = claudeDetailKey(payload);
-  // Compatibility for non-overview callers written before the native source
-  // existed. The live page always passes nativeSettled explicitly.
-  if (nativeSettled === undefined) {
-    if (!payload) return { ...base, state: "unknown", installed: false, applied: false, detailKey };
-    const enabled = payload.enabled === true;
-    return { ...base, state: enabled ? "on" : "off", installed: true, applied: enabled, detailKey };
-  }
   if (!nativeSettled) {
     return { ...base, state: "unknown", installed: false, applied: false, detailKey };
   }
   if (!native) {
     return { ...base, toggle: null, state: "unknown", installed: false, applied: false, detailKey };
   }
+  const state = nativeClientState(native);
   return {
     ...base,
-    state: unifiedNativeState(native),
+    state,
     installed: native.installed,
-    applied: unifiedNativeState(native) === "on",
+    applied: isAppliedState(state),
+    toggleOn: native.desiredEnabled,
     detailKey,
   };
 }
@@ -395,7 +358,7 @@ function claudeDesktopRow(
     return { ...base, toggle: null, state: "unknown", installed: false, applied: false, detailKey: null };
   }
   const toggleOn = payload.desiredEnabled;
-  const nativeState = unifiedNativeState(native);
+  const nativeState = nativeClientState(native);
   const applied = isAppliedState(nativeState);
   const detailDrifted = payload.stale === true || payload.activeProfile === false;
   // Desired OFF keeps the switch off, but a still-selected gateway is not
@@ -469,7 +432,7 @@ function grokDetail(payload: GrokPayload | null): Pick<OverviewRow, "detailKey" 
 function grokRow(
   payload: GrokPayload | null,
   native: NativeStatus | undefined,
-  nativeSettled: boolean | undefined,
+  nativeSettled: boolean,
 ): OverviewRow {
   const base = {
     id: "grok" as const,
@@ -482,18 +445,13 @@ function grokRow(
     detail: null,
   };
   const detail = grokDetail(payload);
-  if (nativeSettled === undefined) {
-    if (!payload) return { ...base, state: "unknown", installed: false, applied: false, ...detail };
-    const present = payload.present === true;
-    return { ...base, state: present ? "on" : "off", installed: present, applied: present, ...detail };
-  }
   if (!nativeSettled) {
     return { ...base, state: "unknown", installed: false, applied: false, ...detail };
   }
   if (!native) {
     return { ...base, toggle: null, state: "unknown", installed: false, applied: false, ...detail };
   }
-  const state = unifiedNativeState(native);
+  const state = nativeClientState(native);
   // "Modified" is a block that stayed after Grok was turned off. It counts as applied, so the switch removes it.
   return { ...base, state, installed: native.installed, applied: isAppliedState(state), ...detail };
 }
@@ -503,7 +461,7 @@ function grokRow(
  * Cursor has no switch: its gateway is configured inside Cursor, and this proxy never
  * writes there. "Applied" therefore means a Cursor client actually called us recently.
  */
-function cursorRow(payload: CursorIntegrationStatus | null, now = Date.now()): OverviewRow {
+function cursorRow(payload: CursorIntegrationStatus | null): OverviewRow {
   const base = {
     id: "cursor" as const,
     hash: "integrations/cursor",
@@ -516,12 +474,10 @@ function cursorRow(payload: CursorIntegrationStatus | null, now = Date.now()): O
     detailVars: null,
   };
   if (!payload) return { ...base, state: "unknown", installed: false, applied: false, detailKey: null };
-  // Only Private Inference can use this gateway. A request from the regular app beside it proves no connection.
+  const state = cursorClientState(payload);
   if (!payload.privateInference.installed) {
-    return { ...base, state: "unavailable", installed: false, applied: false, detailKey: "integrations.detail.cursorAbsent" };
+    return { ...base, state, installed: false, applied: false, detailKey: "integrations.detail.cursorAbsent" };
   }
-  const state = payload.unifiedState
-    ?? (payload.lastSeen !== null && now - payload.lastSeen.at < CURSOR_SEEN_WINDOW_MS ? "on" : "off");
   return {
     ...base,
     state,
@@ -532,7 +488,7 @@ function cursorRow(payload: CursorIntegrationStatus | null, now = Date.now()): O
 }
 
 function fileRow(status: IntegrationStatus): OverviewRow {
-  const state = unifiedStateOf(status);
+  const state = fileClientState(status);
   return {
     id: status.clientId,
     hash: `integrations/${status.clientId}`,
@@ -541,7 +497,7 @@ function fileRow(status: IntegrationStatus): OverviewRow {
     // of its file state; do the same here so the grid and the count agree.
     state,
     installed: status.installed,
-    applied: status.installed && (isAppliedState(state) || canDisableKiloWithCandidateIssue(status)),
+    applied: status.installed && (isAppliedState(state) || canDisconnectClient(status)),
     detail: status.configPath,
     detailKey: null,
     detailVars: null,

@@ -3,10 +3,11 @@
  * or fixture, below a guard. On Linux it adopts orphans, so a grandchild stays visible after it changes
  * its group, session or environment.
  */
-import { adoptOrphans } from "./linux";
+import { adoptOrphans, collectEndedOrphans } from "./linux";
 import { ignoresSigterm, presenceOf, readProcess, signalProcess } from "./process-table";
 import {
   LEFTOVER_LIMIT_MS,
+  ORPHAN_POLL_MS,
   SETTLE_MS,
   type ProcessExit,
   type ProcessNote,
@@ -87,6 +88,7 @@ function start(command: Extract<SupervisorCommand, { type: "start" }>): void {
     const entry = readProcess(proc.pid);
     const note = entry ? noteOf(entry) : { pid: proc.pid, startTime: "", executable: null, ppid: process.pid };
     main = { proc, note, graceMs: command.graceMs };
+    if (LINUX) setInterval(() => collectEndedOrphans(proc.pid), ORPHAN_POLL_MS);
     void proc.exited.then(() => {
       const signal = proc.signalCode === null ? null : String(proc.signalCode);
       const ended = { code: signal === null ? proc.exitCode : null, signal };

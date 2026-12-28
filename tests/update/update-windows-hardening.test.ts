@@ -364,7 +364,7 @@ describe("Windows binary replacement, MSI elevation admission, and transactional
     const id = Buffer.from("8899aabbccddeeff", "hex");
     const pubkey = Buffer.from(`untrusted comment: fixture\n${Buffer.concat([Buffer.from("Ed"), id, raw]).toString("base64")}\n`).toString("base64");
     const msi = Buffer.concat([Buffer.from("d0cf11e0a1b11ae1", "hex"), Buffer.from("fixture")]);
-    const comment = "timestamp:1\tfile:OpenCodex_2.100.30_x64_en-US.msi";
+    const comment = "timestamp:1\tfile:OpenCodex_2.100.30_x64_en-US.msi\tversion:2.100.30";
     const sig = sign(null, createHash("blake2b512").update(msi).digest(), privateKey);
     const globalSig = sign(null, Buffer.concat([sig, Buffer.from(comment)]), privateKey);
     const signature = Buffer.from(`untrusted comment: s\n${Buffer.concat([Buffer.from("ED"), id, sig]).toString("base64")}\ntrusted comment: ${comment}\n${globalSig.toString("base64")}\n`).toString("base64");
