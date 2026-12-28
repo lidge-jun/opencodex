@@ -23,7 +23,7 @@ import {
 import { recordOwnedConfigPath } from "../lib/config-ownership";
 import { holderPidMayBeAlive, startIdentityOf } from "../lib/process-holder.mjs";
 import { isWriterSuperseded } from "../runtime/home-lease";
-import type { CodexAccountCredentialRecord, SameBearer401State } from "../types/accounts";
+import type { CodexAccountCredentialRecord, CodexAccountCredentials, SameBearer401State } from "../types/accounts";
 import { fallbackCodexAccountLogLabel } from "./account-label";
 import type { ForcedRefreshOutcome } from "./account-store";
 import type { ChatgptRefreshDiagnosticCode } from "./chatgpt-refresh-failure";
@@ -55,10 +55,14 @@ function accountStore(): AccountStorePort {
  * A change of the records, applied again to every load until a write has saved it. It judges the records it
  * gets, so it does nothing where a newer login or validation came first. Returns whether it changed any.
  */
-type RecordChange = (store: RecordStore) => boolean;
+type RecordChange = (store: RecordStore, remaining?: ReadonlySet<string>) => boolean;
 interface UnsavedChange {
   home: string;
   change: RecordChange;
+  targets: readonly string[];
+  /** After partial publication, only the holders we could not read still need the change. */
+  remaining?: ReadonlySet<string>;
+  rotation?: PendingRotation;
   /** Runs once the change is saved, or has nothing to change any more. */
   settled?: () => void;
 }
@@ -68,7 +72,8 @@ interface UnsavedChange {
  */
 // `var`, as above: the store can be read before this module has run.
 var unsavedChanges: Map<string, UnsavedChange> | undefined;
-var appliedChanges: WeakMap<RecordStore, { entries: [string, UnsavedChange, boolean][]; changed: boolean }> | undefined;
+interface AppliedChange { key: string; entry: UnsavedChange; missing: string[]; changed: boolean }
+var appliedChanges: WeakMap<RecordStore, { entries: AppliedChange[]; changed: boolean }> | undefined;
 /** Above this many, changes that have become pointless are looked for. One that still says something is never dropped. */
 const MANY_UNSAVED_CHANGES = 1_024;
 function forgetChange(key: string, entry: UnsavedChange): void {
@@ -81,26 +86,42 @@ function forgetChange(key: string, entry: UnsavedChange): void {
 export function applyUnsavedChanges(store: RecordStore): void {
   if (!unsavedChanges?.size) return;
   const home = getConfigDir();
-  const entries: [string, UnsavedChange, boolean][] = [];
-  for (const [key, entry] of unsavedChanges) if (entry.home === home) entries.push([key, entry, entry.change(store)]);
-  (appliedChanges ??= new WeakMap()).set(store, { entries, changed: entries.some(([, , changed]) => changed) });
+  const entries: AppliedChange[] = [];
+  let changed = false;
+  for (const [key, entry] of unsavedChanges) {
+    if (entry.home !== home) continue;
+    // Only a readable target can prove that its evidence applied or was superseded.
+    // Capture this before the caller can add a new account to the working store.
+    const targets = entry.remaining ? [...entry.remaining] : entry.targets;
+    const missing = targets.filter(id => !Object.hasOwn(store, id));
+    const applied = entry.change(store, entry.remaining);
+    changed ||= applied;
+    entries.push({ key, entry, missing, changed: applied });
+  }
+  (appliedChanges ??= new WeakMap()).set(store, { entries, changed });
 }
-/** For the store's writer: the store that was loaded is on disk now, with the changes applied to it. */
+/** A successful write acknowledges only the targets visible on its locked read. */
 export function unsavedChangesStored(store: RecordStore): void {
-  for (const [key, entry] of appliedChanges?.get(store)?.entries ?? []) forgetChange(key, entry);
+  for (const { key, entry, missing } of appliedChanges?.get(store)?.entries ?? []) {
+    if (unsavedChanges?.get(key) !== entry) continue;
+    if (missing.length) entry.remaining = new Set(missing);
+    else forgetChange(key, entry);
+  }
 }
 
 /** Apply a change in this process from now on, without saving it. The next write of any kind does that. */
-export function keepUnsaved(key: string, change: RecordChange, settled?: () => void): UnsavedChange {
+export function keepUnsaved(key: string, change: RecordChange, settled?: () => void, targets: readonly string[] = []): UnsavedChange {
   const id = homeKey(key);
-  const entry: UnsavedChange = { home: getConfigDir(), change, ...(settled ? { settled } : {}) };
+  const entry: UnsavedChange = { home: getConfigDir(), targets, change, ...(settled ? { settled } : {}) };
   const unsaved = unsavedChanges ??= new Map();
   unsaved.delete(id);
   unsaved.set(id, entry);
   if (unsaved.size > MANY_UNSAVED_CHANGES) {
     const store = accountStore().load();
-    // An empty store proves nothing: its file can be missing for a moment.
-    if (Object.keys(store).length > 0) for (const [other, known, changed] of appliedChanges?.get(store)?.entries ?? []) if (!changed) forgetChange(other, known);
+    // Neither a missing file nor an opaque target proves a change obsolete.
+    for (const item of appliedChanges?.get(store)?.entries ?? []) {
+      if (!item.changed && !item.missing.length) forgetChange(item.key, item.entry);
+    }
   }
   return entry;
 }
@@ -109,14 +130,17 @@ export function keepUnsaved(key: string, change: RecordChange, settled?: () => v
  * Apply a change at once and save it now, or as soon as the config lock is free; shutdown waits for it.
  * Changes with one key say the same, so the last one stands for all. Never rejects.
  */
-function saveSoon(key: string, change: RecordChange, what: string, settled?: () => void): Promise<void> {
+function saveSoon(key: string, targets: readonly string[], change: RecordChange, what: string, settled?: () => void): Promise<void> {
   const id = homeKey(key);
-  const entry = keepUnsaved(key, change, settled);
+  const entry = keepUnsaved(key, change, settled, targets);
   const saved = commitWhenUnlocked(() => {
     // Another config home may be active by now. The change waits for the next write in its own.
     if (unsavedChanges?.get(id) !== entry || getConfigDir() !== entry.home) return;
-    const known = accountStore().update(store => ({ value: Object.keys(store).length > 0, changed: appliedChanges?.get(store)?.changed === true }));
-    // It changes nothing any more. An empty store proves nothing here either.
+    const known = accountStore().update(store => {
+      const applied = appliedChanges?.get(store);
+      return { value: applied?.entries.some(item => item.entry === entry && !item.missing.length), changed: applied?.changed === true };
+    });
+    // A no-op needs no write, but must still have observed every target.
     if (known) forgetChange(id, entry);
   }, error => accountStore().isContention(error), () => {});
   settleBeforeShutdown(saved);
@@ -331,9 +355,13 @@ export function rememberFailedGrant(fingerprint: string, failure: RefreshGrantFa
   failedGrantFingerprints.set(homeKey(fingerprint), fence);
   if (failedGrantFingerprints.size > MAX_REMEMBERED_GRANTS) {
     try {
-      const held = new Set(Object.values(accountStore().load()).map(record => homeKey(recordGrantFingerprint(record) ?? "")));
-      // A store that is missing or unreadable for a moment loads as an empty one, and says nothing about who holds what.
-      if (held.size > 0) for (const key of failedGrantFingerprints.keys()) if (key.startsWith(homeKey("")) && !held.has(key)) failedGrantFingerprints.delete(key);
+      const store = accountStore().load();
+      const held = new Set(Object.values(store).map(record => homeKey(recordGrantFingerprint(record) ?? "")));
+      // A readable sibling cannot tell us that an opaque holder gave up a grant.
+      if (held.size > 0) for (const [key, prior] of failedGrantFingerprints) {
+        if (!key.startsWith(homeKey("")) || held.has(key)) continue;
+        if ([...prior.holders.keys()].every(id => Object.hasOwn(store, id))) failedGrantFingerprints.delete(key);
+      }
     } catch { /* Keep them all. */ }
   }
   return fence;
@@ -451,10 +479,97 @@ export function holdMismatchedGrant(
 ): { id: string; generation: number }[] {
   const owner = store[id];
   if (!ownsCredential(owner) || owner.generation !== generation) return [];
+  return holdWorkspaceGrant(store, recordGrantFingerprint(owner), owner.credential.chatgptAccountId, refreshToken);
+}
+
+interface PendingRotation {
+  next: CodexAccountCredentials | { refreshToken: string };
+}
+
+/** An alias may stay unreadable through several exchanges. Never hand it a
+ * replacement grant that a later exchange in this home has already spent. */
+function advancePendingRotations(grant: string, workspace: string, next: PendingRotation["next"]): void {
+  if (!unsavedChanges?.size) return;
+  const home = getConfigDir();
+  for (const { home: source, rotation } of unsavedChanges.values()) {
+    if (source !== home || !rotation || !("chatgptAccountId" in rotation.next)) continue;
+    if (rotation.next.chatgptAccountId === workspace && refreshGrantFingerprintForToken(rotation.next.refreshToken) === grant) {
+      rotation.next = next;
+    }
+  }
+}
+
+/** The owner committed while these pre-exchange aliases could not be read.
+ * Retain only the issued credential, spent fingerprint and eligible generations. */
+export function keepAliasRotation(
+  grant: string, credential: CodexAccountCredentials, targets: ReadonlyMap<string, number>,
+  rotate: (store: RecordStore, prior: CodexAccountCredentialRecord, next: CodexAccountCredentials) => CodexAccountCredentialRecord,
+): void {
+  const workspace = credential.chatgptAccountId;
+  advancePendingRotations(grant, workspace, credential);
+  if (!targets.size) return;
+  const rotation: PendingRotation = { next: credential };
+  const apply: RecordChange = (store, remaining) => {
+    const next = rotation.next;
+    if (!("accessToken" in next)) {
+      return holdWorkspaceGrant(store, grant, workspace, next.refreshToken, targets, remaining).length > 0;
+    }
+    let changed = false;
+    for (const [id, generation] of targets) {
+      if (remaining && !remaining.has(id)) continue;
+      const row = store[id];
+      if (!ownsCredential(row) || row.generation !== generation || recordGrantFingerprint(row) !== grant) continue;
+      if (row.credential.chatgptAccountId !== workspace) continue;
+      store[id] = rotate(store, row, next);
+      changed = true;
+    }
+    return changed;
+  };
+  keepUnsaved(`rotation ${workspace} ${grant}`, apply, undefined, [...targets.keys()]).rotation = rotation;
+}
+
+/** Preserve the mismatch for every generation the write could not reach.
+ * A readable holder can retire its spent grant even if the owner cannot. */
+export function keepMismatchedGrant(
+  id: string, generation: number, refreshToken: string, dispatched: RecordStore,
+  attempted: readonly { id: string; generation: number }[], published = false,
+): { id: string; generation: number }[] {
+  const owner = dispatched[id];
+  if (!ownsCredential(owner) || owner.generation !== generation) return [];
   const spentGrant = recordGrantFingerprint(owner);
   const workspace = owner.credential.chatgptAccountId;
+  if (spentGrant) advancePendingRotations(spentGrant, workspace, { refreshToken });
+  // The config lock can fail before the publication attempt enumerates
+  // holders. Start with the immutable pre-exchange snapshot in either case.
+  const targets = new Map<string, number>();
+  for (const [key, row] of Object.entries(dispatched)) {
+    if (ownsCredential(row) && row.credential.chatgptAccountId === workspace && recordGrantFingerprint(row) === spentGrant) {
+      targets.set(key, row.generation);
+    }
+  }
+  for (const row of attempted) {
+    if (published) targets.delete(row.id);
+    else targets.set(row.id, row.generation - 1);
+  }
+  if (!targets.size) return [];
+  let held: { id: string; generation: number }[] = [];
+  const apply: RecordChange = (store, remaining) => {
+    held = holdWorkspaceGrant(store, spentGrant, workspace, refreshToken, targets, remaining);
+    return held.length > 0;
+  };
+  keepUnsaved(`mismatched ${id} ${generation}`, apply, undefined, [...targets.keys()]);
+  if (!published) accountStore().load();
+  return held;
+}
+
+function holdWorkspaceGrant(
+  store: RecordStore, spentGrant: string | undefined, workspace: string, refreshToken: string,
+  targets?: ReadonlyMap<string, number>, remaining?: ReadonlySet<string>,
+): { id: string; generation: number }[] {
   const held: { id: string; generation: number }[] = [];
   for (const [heldId, record] of Object.entries(store)) {
+    if (remaining && !remaining.has(heldId)) continue;
+    if (targets && targets.get(heldId) !== record.generation) continue;
     if (!ownsCredential(record) || recordGrantFingerprint(record) !== spentGrant || record.credential.chatgptAccountId !== workspace) continue;
     const { sameBearer401State: _state, accessTokenGeneration: _introduced, ...rest } = record;
     store[heldId] = {
@@ -607,18 +722,20 @@ export function announceLiftedVerdicts(lifted: readonly LiftedVerdict[]): void {
 }
 
 /** The evidence an accepted request refutes: the rounds counted by then, the one still running, and each account's last rejection. */
-interface BearerAcceptance { rounds: string[]; claimIds: string[]; rejections: Record<string, string> }
+interface BearerAcceptance { holders: string[]; rounds: string[]; claimIds: string[]; rejections: Record<string, string> }
 /** What an acceptance of this token has to clear, on any account holding it. */
 function refutedByAcceptance(store: RecordStore, bearerFingerprint: string): BearerAcceptance | undefined {
   const history = bearerHistory(Object.values(store), bearerFingerprint);
   if (!history) return undefined;
   const rejections: Record<string, string> = {};
+  const holders: string[] = [];
   for (const [id, record] of Object.entries(store)) {
     const state = record.sameBearer401State?.bearerFingerprint === bearerFingerprint ? sameBearerState(record) : undefined;
+    if (state) holders.push(id);
     if (state?.rejected) rejections[id] = state.rejected;
   }
   if (history.count === 0 && history.activeClaim?.accepted && Object.keys(rejections).length === 0) return undefined;
-  return { rounds: history.rounds ?? [], rejections, claimIds: history.activeClaim ? [history.activeClaim.claimId] : [] };
+  return { holders, rounds: history.rounds ?? [], rejections, claimIds: history.activeClaim ? [history.activeClaim.claimId] : [] };
 }
 
 /** Tokens handed out in this process, by account and generation. The record may hold another one by the time of the answer. */
@@ -655,14 +772,15 @@ export function noteCodexBearerAccepted(id: string, generation: number): void {
   // One that is not saved yet has cleared its part in what this process sees. Together they clear both.
   const earlier = savingAcceptances.get(homeKey(bearer));
   if (earlier) {
+    seen.holders = [...new Set([...earlier.holders, ...seen.holders])];
     seen.rounds.push(...earlier.rounds);
     seen.claimIds.push(...earlier.claimIds);
     seen.rejections = { ...earlier.rejections, ...seen.rejections };
   }
   savingAcceptances.set(homeKey(bearer), seen);
   let lifted: LiftedVerdict[] = [];
-  void saveSoon("accepted " + bearer, store => {
-    const cleared = clearBearerRejections(store, bearer, seen);
+  void saveSoon("accepted " + bearer, seen.holders, (store, remaining) => {
+    const cleared = clearBearerRejections(store, bearer, seen, remaining);
     lifted = cleared.lifted;
     return cleared.changed;
   }, "an accepted Codex token").then(() => {
@@ -680,11 +798,12 @@ export function noteCodexBearerAccepted(id: string, generation: number): void {
  * Only the evidence of that moment goes; later rounds and rejections still count.
  */
 export function clearBearerRejections(
-  store: RecordStore, bearerFingerprint: string, seen: BearerAcceptance,
+  store: RecordStore, bearerFingerprint: string, seen: BearerAcceptance, remaining?: ReadonlySet<string>,
 ): { changed: boolean; lifted: LiftedVerdict[] } {
   let changed = false;
   const lifted: LiftedVerdict[] = [];
   for (const [id, record] of Object.entries(store)) {
+    if (remaining && !remaining.has(id)) continue;
     const state = record.sameBearer401State?.bearerFingerprint === bearerFingerprint ? sameBearerState(record) : undefined;
     if (!state) continue;
     const { sameBearer401State: _state, ...rest } = record;
@@ -791,7 +910,7 @@ export type SameBearerClaim =
   | { kind: "repeated"; generation: number }
   /** `local` is set when the refresh runs in this process and can be waited for. */
   | { kind: "busy"; local?: Promise<unknown> }
-  | { kind: "claimed"; claimId: string; settled: () => void };
+  | { kind: "claimed"; claimId: string; holders: string[]; settled: () => void };
 
 /** An earlier cause keeps its code: an accepted request refutes the rejections, not that cause. */
 const quarantined = (record: CodexAccountCredentialRecord): CodexAccountCredentialRecord => ({
@@ -839,7 +958,7 @@ export function noteCodexBearerRejected(id: string, generation: number, evidence
     if (!evidence || !withRejection(accountStore().load(), id, generation)) return false;
   } catch { return false; }
   const rejection = randomUUID();
-  void saveSoon(evidenceKey("rejected", id, evidence), store => {
+  void saveSoon(evidenceKey("rejected", id, evidence), [id], store => {
     const noted = rejectionStands(store[id], evidence) ? withRejection(store, id, generation, rejection) : undefined;
     if (noted) store[id] = noted;
     return noted !== undefined;
@@ -896,7 +1015,7 @@ export function failValidation(store: RecordStore, id: string, reason: string, o
   return true;
 }
 function failSoon(id: string, reason: string, evidence: AccountEvidence, options: ValidationFailure, what: string): void {
-  void saveSoon(evidenceKey("failed " + reason, id, evidence), store => failValidation(store, id, reason, { ...options, evidence }), what);
+  void saveSoon(evidenceKey("failed " + reason, id, evidence), [id], store => failValidation(store, id, reason, { ...options, evidence }), what);
 }
 
 /** The evidence that came with an error; one that was found just now has none yet. */
@@ -1003,7 +1122,7 @@ export function claimSameBearerRefresh(
     } };
   }
   return {
-    claim: { kind: "claimed", claimId, settled: () => { liveClaims.delete(claimId); lease.close(); } },
+    claim: { kind: "claimed", claimId, holders: holders.map(([id]) => id), settled: () => { liveClaims.delete(claimId); lease.close(); } },
     changed: true,
   };
 }
@@ -1013,11 +1132,12 @@ export function claimSameBearerRefresh(
  * that arrives after the claim was replaced does nothing.
  */
 export function settleSameBearerRefresh(
-  store: RecordStore, id: string, claimId: string, outcome: ForcedRefreshOutcome, grantDead: boolean, rejection?: AccountEvidence,
+  store: RecordStore, id: string, claimId: string, outcome: ForcedRefreshOutcome, grantDead: boolean, rejection?: AccountEvidence, remaining?: ReadonlySet<string>,
 ): { quarantine: boolean; changed: boolean } {
   let quarantine = false;
   let changed = false;
   for (const [holderId, holder] of Object.entries(store)) {
+    if (remaining && !remaining.has(holderId)) continue;
     if (holder.sameBearer401State?.activeClaim?.claimId !== claimId) continue;
     changed = true;
     const { sameBearer401State: _settled, ...rest } = holder;
@@ -1144,8 +1264,8 @@ export async function recoverSameBearer<T extends { rotated: boolean; generation
     let quarantine = false;
     // Until it is saved the round counts here, and the lease stays held: another process that could take the
     // claim over would not know of the round. The next write saves it, and the end of this process frees the lease.
-    await saveSoon("settled " + claim.claimId, store => {
-      const settled = settleSameBearerRefresh(store, id, claim.claimId, end, end.kind === "failed" && io.isGrantDead(end.error), rejected.evidence);
+    await saveSoon("settled " + claim.claimId, claim.holders, (store, remaining) => {
+      const settled = settleSameBearerRefresh(store, id, claim.claimId, end, end.kind === "failed" && io.isGrantDead(end.error), rejected.evidence, remaining);
       quarantine = settled.quarantine;
       return settled.changed;
     }, "the result of a rejected token's refresh", claim.settled);
