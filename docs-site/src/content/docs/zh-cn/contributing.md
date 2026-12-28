@@ -78,20 +78,39 @@ cd docs-site && bun install && bun dev
 
 ## 向目录中添加 provider
 
-所有 provider picker 与 seed 都来自 canonical registry（`src/providers/registry/entries-extended.ts`）：
+将预设追加到 `data/providers/registry.v1.json` 的 `providers` 数组末尾。多个条目共用同一目标地址时，优先使用第一个匹配项。在 `data/providers/capability-map.json` 中查找每个字段对应的能力，将其列入 `requires`，并在 `evidence` 中记录一手来源。运行 `bun test tests/providers/provider-registry-data.test.ts`，检查顺序和内容的变化后再更新预期哈希值。
 
-```ts
+```json
 {
-  id: "my-provider",
-  label: "My Provider",
-  baseUrl: "https://api.example.com/v1",
-  adapter: "openai-chat",
-  authKind: "key",
-  dashboardUrl: "https://example.com/keys",
-  models: ["model-a", "model-b"],
-  defaultModel: "model-a",
-  noVisionModels: ["model-a"],   // text-only models → vision sidecar describes images
-},
+  "id": "my-provider",
+  "label": "My Provider",
+  "baseUrl": "https://api.example.com/v1",
+  "adapter": "openai-chat",
+  "authKind": "key",
+  "dashboardUrl": "https://example.com/keys",
+  "models": [
+    "model-a",
+    "model-b"
+  ],
+  "defaultModel": "model-a",
+  "noVisionModels": [
+    "model-a"
+  ],
+  "requires": [
+    "provider.id",
+    "provider.label",
+    "provider.baseUrl",
+    "provider.adapter",
+    "provider.authKind",
+    "provider.dashboardUrl",
+    "provider.models",
+    "provider.defaultModel",
+    "provider.noVisionModels"
+  ],
+  "evidence": [
+    "https://example.com/docs/chat"
+  ]
+}
 ```
 
 `src/providers/derive.ts` 会把该条目提供给 `ocx init`、`ocx provider`、仪表盘 preset、API-key

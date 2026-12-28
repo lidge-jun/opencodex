@@ -8,6 +8,7 @@
  * so hosts enforcing a ~60s MCP tool timeout receive a clean `in_progress` + `consultationId`
  * response and can resume waiting immediately without aborting slow reasoning advisors.
  */
+import { Writable } from "node:stream";
 import { McpServer } from "@modelcontextprotocol/server";
 import { StdioServerTransport, serveStdio } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
@@ -256,12 +257,31 @@ function createAdvisorServer(options: AdvisorMcpOptions, shutdown: AbortSignal, 
   return server;
 }
 
-/** The SDK negotiates legacy or request-scoped MCP on the host's stdio connection. */
+/** Only the dedicated CLI owns its process. A blocked Bun pipe can keep it alive even after
+ * the transport has detached. An embedded server must never terminate its caller. */
+export async function runAdvisorMcpCli(options: AdvisorMcpOptions = {}): Promise<void> {
+  if (!await runServer(options)) process.exit(process.exitCode ?? 0);
+}
+
 export async function serveAdvisorMcp(options: AdvisorMcpOptions = {}): Promise<void> {
+  await runServer(options);
+}
+
+async function runServer(options: AdvisorMcpOptions): Promise<boolean> {
   const controller = new AbortController();
   const pending = new Set<Promise<unknown>>();
   const stop = (): void => controller.abort();
   const done = new Promise<void>(resolve => controller.signal.addEventListener("abort", () => resolve(), { once: true }));
+  // Own the SDK's drain waiters. Destroying this stream releases them without
+  // emitting a synthetic error on, or closing, the caller's stdout.
+  const output = new Writable({
+    highWaterMark: 1,
+    write(chunk, _encoding, complete) {
+      process.stdout.write(chunk, complete);
+    },
+  });
+  const closed = new Promise<void>(resolve => output.once("close", resolve));
+  const failed = (error: Error): void => { output.destroy(error); };
   // The wire outlives a discovery probe that the SDK discards during negotiation.
   const wire = new class extends StdioServerTransport {
     override async close(): Promise<void> {
@@ -271,17 +291,36 @@ export async function serveAdvisorMcp(options: AdvisorMcpOptions = {}): Promise<
         stop();
       }
     }
-  }();
+  }(process.stdin, output);
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
-  const transport = serveStdio(() => createAdvisorServer(options, controller.signal, pending), { transport: wire });
+  process.stdout.on("error", failed);
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
+    const transport = serveStdio(() => createAdvisorServer(options, controller.signal, pending), { transport: wire });
     await done;
+    // Closing sends a final result to each live subscription. Give all of them
+    // one grace period, even if the host keeps stdin open and stops reading.
+    const expired = new Promise<false>(resolve => {
+      timer = setTimeout(() => resolve(false), 1_000);
+    });
+    const graceful = Promise.allSettled([transport.close(), ...pending]).then(async () => {
+      // An ordinary response, too, may still be waiting for the reader.
+      output.end();
+      await closed;
+      return true;
+    });
+    return await Promise.race([graceful, expired]);
   } finally {
-    stop();
-    await Promise.allSettled([...pending]);
-    await transport.close();
-    process.removeListener("SIGINT", stop);
-    process.removeListener("SIGTERM", stop);
+    if (timer !== undefined) clearTimeout(timer);
+    process.off("SIGINT", stop);
+    process.off("SIGTERM", stop);
+    try {
+      await wire.close();
+    } finally {
+      if (!output.destroyed) output.destroy(new Error("Advisor MCP output closed"));
+      await closed;
+      process.stdout.off("error", failed);
+    }
   }
 }

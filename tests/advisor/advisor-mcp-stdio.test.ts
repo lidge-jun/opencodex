@@ -184,3 +184,78 @@ describe("Advisor MCP stdio", () => {
     }
   }, 35_000);
 });
+
+const testShutdown = process.platform === "win32" ? test.skip : test;
+testShutdown.each(["draining", "blocked", "embedded"] as const)("SIGTERM with a live subscription and %s stdout", async mode => {
+  // Do not start reading the pipe in the blocked case. The child acknowledges the
+  // subscription on stderr first, then fills the pipe without closing either end.
+  const fixture = `
+    import { runAdvisorMcpCli, serveAdvisorMcp } from "./src/advisor/mcp-server.ts";
+    const mode = process.env.STDIO_TEST_MODE;
+    const listeners = () => [process.listenerCount("SIGINT"), process.listenerCount("SIGTERM"),
+      process.stdin.listenerCount("data"), process.stdout.listenerCount("error")].join(",");
+    const before = listeners();
+    const write = process.stdout.write.bind(process.stdout);
+    process.stdout.write = (chunk, ...args) => {
+      const frame = JSON.parse(chunk.toString());
+      if (mode === "embedded" && frame.id === 11 && frame.result?.resultType === "complete") {
+        // Never complete this write. The embedding application still owns stdout.
+        console.error("held completion");
+        return false;
+      }
+      const accepted = write(chunk, ...args);
+      if (frame.method === "notifications/subscriptions/acknowledged") {
+        console.error("ack");
+        if (mode === "blocked") {
+          const drained = write(" ".repeat(2 * 1024 * 1024));
+          console.error("backpressure", !drained);
+        }
+        process.kill(process.pid, "SIGTERM");
+      }
+      return accepted;
+    };
+    globalThis.fetch = () => { throw new Error("Unexpected network request"); };
+    if (mode === "embedded") await serveAdvisorMcp();
+    else await runAdvisorMcpCli();
+    process.stdout.write = write;
+    if (listeners() !== before || process.stdout.destroyed) console.error("Unexpected listener or closed stdout");
+    console.error("host returned");
+  `;
+  const child = Bun.spawn([process.execPath, "--no-env-file", "-e", fixture], {
+    cwd: repoRoot(), env: { ...process.env, OPENCODEX_HOME: tempHome("ocx-advisor-sub-"), STDIO_TEST_MODE: mode },
+    stdin: "pipe", stdout: "pipe", stderr: "pipe", lazy: true, timeout: 8_000, killSignal: "SIGKILL",
+  });
+  const stderr = child.stderr.text();
+  try {
+    const _meta = {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": { name: "advisor-stdio-test", version: "1.0.0" },
+      "io.modelcontextprotocol/clientCapabilities": {},
+    };
+    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 11, method: "subscriptions/listen",
+      params: { _meta, notifications: { toolsListChanged: true } } }) + "\n");
+    await child.stdin.flush();
+    const response = mode === "draining" ? child.stdout.text() : undefined;
+    const status = await child.exited;
+    const report = await stderr;
+    expect(report).toContain("ack");
+    expect(report).not.toContain("Unexpected");
+    if (mode === "embedded") {
+      expect(report).toContain("held completion");
+      expect(report).toContain("host returned");
+    } else if (response) {
+      const frames = (await response).trim().split("\n").map(s => JSON.parse(s));
+      expect(frames.map(frame => frame.method ?? frame.result?.resultType)).toEqual(["notifications/subscriptions/acknowledged", "complete"]);
+      expect(frames[1].id).toBe(11);
+      expect(report).toContain("host returned");
+    } else {
+      expect(report).toContain("backpressure true");
+    }
+    expect(status).toBe(0);
+    expect(child.signalCode).toBeNull();
+  } finally {
+    if (child.exitCode === null) child.kill("SIGKILL");
+    await child.exited;
+    if (mode !== "draining") await child.stdout.cancel();
+  }
+}, 12_000);

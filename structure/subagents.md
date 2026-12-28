@@ -570,7 +570,7 @@ vision support from a provider-wide multimodal label.
 [Anthropic seed image metadata](runtime.md#capability-aware-image-admission) supplies missing capability evidence; subagent selection and eligibility rules remain unchanged.
 
 Opper's fallback pool seeds carry provider-scoped text/image declarations from
-`src/providers/registry/model-seeds.ts`. They feed the same capability-aware image admission and
+`data/providers/registry.v1.json`. They feed the same capability-aware image admission and
 do not change subagent selection, roster order, or eligibility.
 
 Provider-scoped approval reviewer settings are projected by the [catalog owner](catalog.md#provider-scoped-approval-reviewer); this surface retains its existing routing, transport and account-selection behavior.

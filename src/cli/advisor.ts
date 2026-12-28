@@ -289,8 +289,8 @@ async function consult(argv: string[], deps: RuntimeApiDeps): Promise<void> {
 async function mcp(argv: string[]): Promise<void> {
   const args = [...argv];
   rejectArgs(args, USAGE);
-  const { serveAdvisorMcp } = await import("../advisor/mcp-server");
-  await serveAdvisorMcp();
+  const { runAdvisorMcpCli } = await import("../advisor/mcp-server");
+  await runAdvisorMcpCli();
 }
 
 export async function handleAdvisorCommand(argv: string[], deps: RuntimeApiDeps = {}): Promise<number> {

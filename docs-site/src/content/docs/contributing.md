@@ -193,20 +193,39 @@ does not allow direct pushes, force-pushes or deletion.
 
 ## Adding a provider to the catalog
 
-All provider pickers and seeds derive from the canonical registry (`src/providers/registry/entries-extended.ts`):
+Append the preset to `providers` in `data/providers/registry.v1.json`. Order determines which shared destination matches first. Use `data/providers/capability-map.json` to list each field’s capability in `requires`. Record primary sources in `evidence`. Run `bun test tests/providers/provider-registry-data.test.ts` and review the ordered digest changes.
 
-```ts
+```json
 {
-  id: "my-provider",
-  label: "My Provider",
-  baseUrl: "https://api.example.com/v1",
-  adapter: "openai-chat",
-  authKind: "key",
-  dashboardUrl: "https://example.com/keys",
-  models: ["model-a", "model-b"],
-  defaultModel: "model-a",
-  noVisionModels: ["model-a"],   // text-only models → vision sidecar describes images
-},
+  "id": "my-provider",
+  "label": "My Provider",
+  "baseUrl": "https://api.example.com/v1",
+  "adapter": "openai-chat",
+  "authKind": "key",
+  "dashboardUrl": "https://example.com/keys",
+  "models": [
+    "model-a",
+    "model-b"
+  ],
+  "defaultModel": "model-a",
+  "noVisionModels": [
+    "model-a"
+  ],
+  "requires": [
+    "provider.id",
+    "provider.label",
+    "provider.baseUrl",
+    "provider.adapter",
+    "provider.authKind",
+    "provider.dashboardUrl",
+    "provider.models",
+    "provider.defaultModel",
+    "provider.noVisionModels"
+  ],
+  "evidence": [
+    "https://example.com/docs/chat"
+  ]
+}
 ```
 
 `src/providers/derive.ts` feeds that entry into `ocx init`, `ocx provider`, dashboard presets,

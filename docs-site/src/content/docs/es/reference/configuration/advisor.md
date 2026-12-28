@@ -15,6 +15,7 @@ Es distinto de los [subagentes](/es/reference/configuration/agents/), que el mod
 
 `ocx advisor mcp` admite `initialize` con MCP `2025-06-18` y `2025-11-25`, y `server/discover` con MCP `2026-07-28`. El descubrimiento y el listado de herramientas no inician ninguna consulta.
 La aplicación cliente decide si reutiliza un proceso entre chats. La compatibilidad con el protocolo por sí sola no garantiza la reutilización ni un proceso independiente para cada proyecto o cuenta.
+Al cerrar, el comando cancela las consultas pendientes y espera hasta un segundo para entregar los últimos mensajes. Si la aplicación deja de leer, el proceso termina y se pierden los mensajes pendientes.
 
 `autoMountMcp` está desactivado por defecto. Actívalo con `ocx advisor set --auto-mount-mcp on` para seguir rutas compatibles, o elige clientes con `--mcp-clients <ids>`. `auto` borra la lista explícita y `none` no selecciona clientes. Los clientes externos pueden usar `consult_advisor` mediante `ocx advisor mcp`, o `ocx advisor consult --question "..."` y consultar el resultado con `ocx advisor consult --consultation-id <id>`. Se exige consentimiento vigente.
 

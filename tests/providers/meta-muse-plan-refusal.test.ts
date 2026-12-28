@@ -23,7 +23,7 @@ import { createTestTranslatorBudget } from "../helpers/translator-budget";
 import { deriveRequestFailureAttribution } from "../../src/lib/request-failure-attribution";
 import { resendPermission } from "../../src/lib/request-failure-model";
 import { classifyPermanentAccountRefusal } from "../../src/oauth/account-auto-pause-policy";
-import { PROVIDER_REGISTRY_CORE } from "../../src/providers/registry/entries-core";
+import { PROVIDER_REGISTRY } from "../../src/providers/registry";
 import type { RequestFailureCause } from "../../src/usage/telemetry-contract";
 import {
   isMetaMusePlanFailure,
@@ -291,7 +291,7 @@ describe("meta-muse plan refusal: bounded match", () => {
 
 describe("meta-muse plan refusal: documentation and registry", () => {
   test("the registry note states the restriction and the supported key", () => {
-    const entry = PROVIDER_REGISTRY_CORE.find(row => row.id === "meta-muse");
+    const entry = PROVIDER_REGISTRY.find(row => row.id === "meta-muse");
     expect(entry?.note).toContain("pay-as-you-go");
     expect(entry?.note).toContain("plan restriction");
   });

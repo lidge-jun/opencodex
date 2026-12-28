@@ -1,3 +1,4 @@
+import { providerCapabilityRefusal } from "./provider-capability-refusal";
 /**
  * Public GPT-Live session creation (`POST /v1/live/sessions`) for external audio keys.
  *
@@ -41,7 +42,9 @@ function invalid(message: string, status = 400): Response {
 
 /** The API-key provider a GPT-Live session must use, or the refusal when none is configured. */
 export function liveSessionProviderName(config: OcxConfig): string | Response {
-  return selectOpenAiImagesProvider(config).keyed?.providerName
+  const selection = selectOpenAiImagesProvider(config, false, "openai-apikey");
+  if (selection.unsupported) return providerCapabilityRefusal(selection.unsupported);
+  return selection.keyed?.providerName
     ?? invalid("GPT-Live sessions require an OpenAI API-key provider");
 }
 
