@@ -1,0 +1,23 @@
+{
+  "turns": [
+    {
+      "tuple": {
+        "type": "response.completed",
+        "responseStatus": "completed",
+        "errorCode": null,
+        "incompleteReason": null
+      },
+      "responseId": "resp_r02",
+      "usage": {
+        "input_tokens": 12,
+        "output_tokens": 8,
+        "total_tokens": 20
+      },
+      "tool": {
+        "arguments": "{\"text\":\"한글𐐀\"}",
+        "deltaArguments": "{\"text\":\"한글𐐀\"}"
+      },
+      "validUtf8": true
+    }
+  ]
+}

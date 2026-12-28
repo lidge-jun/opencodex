@@ -2,34 +2,7 @@ import type { CustomCaReport } from "../drive/custom-ca";
 import type { EgressReport } from "../drive/network";
 import type { TeardownReport } from "../drive/protocol";
 
-export type ScenarioId =
-  | "R01"
-  | "R02"
-  | "R03"
-  | "R04"
-  | "R05"
-  | "R06"
-  | "R07A"
-  | "R07B"
-  | "R07C"
-  | "R08"
-  | "R09"
-  | "R10";
-
-export const M1_SCENARIOS: readonly ScenarioId[] = [
-  "R01",
-  "R02",
-  "R03",
-  "R04",
-  "R05",
-  "R06",
-  "R07A",
-  "R07B",
-  "R07C",
-  "R08",
-  "R09",
-  "R10",
-] as const;
+export type ScenarioId = string;
 
 export const ENGINE_KINDS = ["ts", "rust"] as const;
 export type EngineKind = (typeof ENGINE_KINDS)[number];
@@ -117,6 +90,7 @@ export interface UpstreamDispatchRecord {
   connection: number;
   /** Every header line in order. Node drops a repeated user-agent or authorization from the map above. */
   rawHeaders: [string, string][];
+  rawHeadBase64?: string;
   body: unknown;
   /** The request body exactly as received. The parsed body loses key order checks and number spelling. */
   bodyBase64: string;
@@ -134,10 +108,19 @@ export interface OtherRequest {
   /** With the query. */
   path: string;
   rawHeaders: [string, string][];
+  rawHeadBase64?: string;
   /** The bytes that arrived, or null while the request is still open. */
   bodyBase64: string | null;
   /** The request broke off before its end. */
   aborted: boolean;
+}
+
+/** The head was complete, but the provider request never reached the reply script. */
+export interface AbortedUpload extends OtherRequest {
+  target: TargetName;
+  received: number;
+  aborted: true;
+  bodyBase64: string;
 }
 
 export interface UpstreamInspectResponse {
@@ -145,6 +128,7 @@ export interface UpstreamInspectResponse {
   activeResponses: number;
   /** Every request to a scripted endpoint, also one that broke off before it became a dispatch. */
   receivedRequests: number;
+  abortedUploads?: AbortedUpload[];
   /** In the order of arrival. */
   otherRequests: OtherRequest[];
   dispatches: UpstreamDispatchRecord[];
@@ -152,22 +136,7 @@ export interface UpstreamInspectResponse {
     p1: number;
     p2: number;
   };
-  gates: {
-    r01_completion: {
-      waiting: boolean;
-      released: boolean;
-    };
-    /** Held until the client has the delta before the R07A close (absent on older upstreams). */
-    r07a_close?: {
-      waiting: boolean;
-      released: boolean;
-    };
-    /** Held until the client has the R07C pre-RST delta (absent on older upstreams). */
-    r07c_rst?: {
-      waiting: boolean;
-      released: boolean;
-    };
-  };
+  gates: Record<string, { waiting: boolean; released: boolean }>;
 }
 
 export interface TurnTrace {
@@ -182,6 +151,7 @@ export interface TurnTrace {
   rawBodyText: string;
   /** The response body exactly as received, as in the client.read events of a record. Absent in traces that are written by hand. */
   rawBodyBase64?: string;
+  statusLine?: string;
   firstDeltaBeforeRelease: boolean | null;
   abortedByClient: boolean;
   clientAbortedAtMs: number | null;
@@ -314,6 +284,7 @@ export interface RunsJsonlRow {
   verdict: VerdictState;
   /** How many differences known-differences.json lists for this scenario. Absent when the same engine ran twice. */
   knownDifferences?: number;
+  ledger?: { currentPhase: string; now: string; digest: string };
   command: string | null;
   evidence: string | null;
   /** Whether the engines were cut off from the network, and how each engine ended. */
@@ -327,4 +298,9 @@ export interface RunIsolation {
   tsConfigAdditions: { clientIntegrations: { codex: boolean } };
   /** One entry per process start, in the order in which they were stopped. */
   teardowns: ({ process: EngineKind | "upstream" | "certificate check" } & TeardownReport)[];
+}
+
+/** PH-05 retains these requests without advancing the script or the dispatch count. */
+export function isBrokenUpload(request: Pick<OtherRequest, "method" | "path" | "aborted">) {
+  return request?.aborted === true && request.method === "POST" && /^\/p[12]\/v1\/responses(?:\?|$)/.test(request.path);
 }

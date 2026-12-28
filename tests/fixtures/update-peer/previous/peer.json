@@ -1,0 +1,7 @@
+{
+  "version": "2.100.38",
+  "platform": "linux-x64",
+  "manifestSha256": "bb6d2e5023dddf19dd79e8b71b551f7bbf8f035b0b16fbb2b3ada06b1a144b36",
+  "configSha256": "b94f0b8c241468932b3d96416d222a97da686412d277270fafebc18c67557ff6",
+  "capabilities": ["relay"]
+}

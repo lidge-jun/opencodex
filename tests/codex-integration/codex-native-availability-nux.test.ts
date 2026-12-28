@@ -276,7 +276,7 @@ test.each(["retained", "convergence"] as const)("%s projects fresh per-account r
   }));
   saveCodexAccountCredential("synthetic-pool", {
     accessToken: "synthetic-pool-token", refreshToken: "synthetic-pool-refresh",
-    expiresAt: Date.now() + 300_000, chatgptAccountId: "synthetic-pool-account",
+    expiresAt: Date.now() + 60 * 60_000, chatgptAccountId: "synthetic-pool-account",
   });
   globalThis.fetch = (async (input, init) => {
     const url = new URL(typeof input === "string" ? input : input instanceof URL ? input : input.url);

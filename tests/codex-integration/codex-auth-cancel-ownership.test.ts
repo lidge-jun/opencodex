@@ -13,6 +13,7 @@ import { registerStateStore } from "../../src/lib/state-store-sweeper";
 import { cancelLoginFlow, clearLoginState, getLoginStatus, OAUTH_PROVIDERS, startLoginFlow, waitForLoginSettled } from "../../src/oauth";
 import { saveCredential } from "../../src/oauth/store";
 import type { OcxConfig } from "../../src/types";
+import { withWorkspaceClaim } from "../helpers/fake-chatgpt-jwt";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 const OLD_ID = "cancel-ownership-old";
@@ -106,7 +107,7 @@ test.each([
     const unrelatedId = "pool-unrelated";
     const identity = "fixture-chatgpt-account";
     const expires = Date.now() + 60_000;
-    const oauthCredential = { access: "fixture-oauth-access", refresh: "fixture-oauth-refresh", expires, accountId: identity };
+    const oauthCredential = { access: withWorkspaceClaim("fixture-oauth-access", identity), refresh: "fixture-oauth-refresh", expires, accountId: identity };
     const poolCredential = { accessToken: "fixture-pool-access", refreshToken: "fixture-pool-refresh", expiresAt: expires, chatgptAccountId: identity };
     const config: OcxConfig = {
       port: 10100, defaultProvider: "openai",

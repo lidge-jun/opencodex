@@ -806,6 +806,7 @@ describe("bun test argv", () => {
     }
     expect(rows).toContain("clients/link-ocx-child-conformance.test.ts\t300");
     expect(rows).toContain("codex-integration/codex-shim.test.ts");
+    expect(rows).toContain("update/update-plain-downgrade.test.ts");
   });
 
   test("a control budget is bounded and changes only the main lane", () => {

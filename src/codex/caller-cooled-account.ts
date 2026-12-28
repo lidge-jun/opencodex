@@ -1,6 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { authorizationCredential } from "../lib/authorization-scheme";
-import { extractAccountId, extractEmail } from "../oauth/chatgpt";
+import { explicitChatGptAccountId, extractEmail } from "../oauth/chatgpt";
 import type { OcxConfig } from "../types";
 import { getCodexAccountCredential } from "./account-store";
 import { MAIN_CODEX_ACCOUNT_ID } from "./main-account";
@@ -26,7 +26,7 @@ function sameCredentialMaterial(a: string, b: string): boolean {
 export function callerIsCooledPoolAccount(headers: Headers, config: OcxConfig, accountId: string): boolean {
   const bearer = authorizationCredential(headers);
   if (!bearer) return true;
-  const callerAccountId = headers.get("chatgpt-account-id") ?? extractAccountId(undefined, bearer);
+  const callerAccountId = headers.get("chatgpt-account-id") ?? explicitChatGptAccountId(bearer);
   if (callerAccountId === undefined) return true;
   if (accountId === MAIN_CODEX_ACCOUNT_ID) {
     // No physical-main read to identify the caller: the observed-main equality tag suffices.

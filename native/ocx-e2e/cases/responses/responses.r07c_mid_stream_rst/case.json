@@ -1,0 +1,149 @@
+{
+  "v": 1,
+  "id": "responses.r07c_mid_stream_rst",
+  "summary": "Mid stream rst",
+  "origin": {
+    "kind": "ported-test",
+    "refs": [
+      "ec8bdaf993:R07C"
+    ],
+    "behaviours": [
+      "mid_stream_rst"
+    ]
+  },
+  "covers": {
+    "endpoint": "/v1/responses",
+    "client": "http",
+    "adapter": "openai-responses",
+    "scenario": "R07C",
+    "phase": "M1"
+  },
+  "home": {
+    "config": {
+      "file": "cases/responses/homes/default.json"
+    },
+    "files": {}
+  },
+  "time": {
+    "mode": "real",
+    "timeZone": "UTC"
+  },
+  "upstreams": {
+    "p1": {
+      "origin": "http://loopback.invalid",
+      "script": [
+        {
+          "match": {
+            "method": "POST",
+            "path": "/p1/v1/responses"
+          },
+          "times": 1,
+          "reply": {
+            "status": 200,
+            "headers": [
+              [
+                "content-type",
+                "text/event-stream; charset=utf-8"
+              ],
+              [
+                "cache-control",
+                "no-cache, no-transform"
+              ],
+              [
+                "connection",
+                "keep-alive"
+              ]
+            ],
+            "body": [
+              {
+                "file": "cases/responses/responses.r07c_mid_stream_rst/bodies/d1-1.sse"
+              },
+              {
+                "gate": "r07c_rst"
+              }
+            ],
+            "end": "reset"
+          }
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "do": "http",
+      "id": "t1",
+      "request": {
+        "method": "POST",
+        "path": "/v1/responses",
+        "auth": "none",
+        "body": {
+          "json": {
+            "model": "p1/m1",
+            "stream": true,
+            "input": [
+              {
+                "role": "user",
+                "content": "r07c-tcp-rst"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "do": "await",
+      "event": "client.delta",
+      "of": "t1",
+      "text": "before-rst"
+    },
+    {
+      "do": "release",
+      "gate": "r07c_rst"
+    },
+    {
+      "do": "await",
+      "event": "client.closed",
+      "of": "t1"
+    }
+  ],
+  "expect": {
+    "dispatches": [
+      {
+        "id": "d1",
+        "upstream": "p1"
+      }
+    ],
+    "client": {
+      "t1": {
+        "status": 200,
+        "terminal": "response.failed",
+        "terminalCount": 1,
+        "text": "before-rst"
+      }
+    },
+    "happensBefore": [
+      [
+        "t1.delta:before-rst",
+        "gate:r07c_rst"
+      ],
+      [
+        "gate:r07c_rst",
+        "t1.closed"
+      ]
+    ],
+    "state": [],
+    "after": {
+      "activeTurns": 0,
+      "openUpstreamSockets": 0,
+      "engineChildren": 0,
+      "stopSignal": "SIGTERM"
+    }
+  },
+  "targets": {
+    "ts": "supported",
+    "rust": "supported"
+  },
+  "supersedes": [
+    "R07C"
+  ]
+}

@@ -27,6 +27,7 @@
 80	"scanner rejects raw reference/alias: "+text
 5	"static imports/exports require explicit admission: " + probe
 3	"unsupported presets keep permanent validation for " + state
+3	"update matrix detects removal of " + target
 15	"wrapper lint rejects known import/root pattern: " + target + ": " + probe
 1	#2792 snapshots a static asset before server framing can outlive the file
 1	#4532: appending a newer image does not re-encode history (position pinned to image identity)
@@ -120,6 +121,7 @@
 3	%s gateway apply reports first-party cleanup exception as partial
 3	%s gateway inspection exception rolls back first-party settings
 3	%s general exception after intent reports committed state
+3	%s has the specified TCP ending after fragmented Expect and chunked upload
 13	%s initial credit evidence stays refused until recovery observes spendable funds
 17	%s is a usage error before any request
 4	%s is no refusal, so nothing is repaired or opened again
@@ -198,6 +200,7 @@
 2	(stream ? "streaming" : "buffered") + " Copilot quota refusal after empty thinking advances planners to GPT"
 1	--allow-downgrade is accepted only with an exact --version, and never reaches legacy update
 1	--first-party off tells the operator when Claude Desktop keeps the shared proxy env
+1	--ledger routes only four text classes through the PH05 judge and fails closed
 1	--left names a test that lost its marker, was deleted or was renamed out of the set
 1	/api/sync never enters Desktop discovery for a first-party install
 1	/v1/chat/completions non-OK upstream preserves structured model_not_found
@@ -226,6 +229,7 @@
 1	402 credit refusals from every pool account still cool the combo target
 1	403 continuation after assistant output never switches accounts
 2	403 with $label cannot cool the selected stored credential
+1	404 body budget includes concurrent uploads before encoding or inspection
 1	429 replacement stays bound after other conversations and cooldown expiry
 1	429 rotation reports the rotator's recovery kind
 1	45-second flight deadline bounds an uncooperative executor and next load succeeds
@@ -2867,6 +2871,7 @@
 1	a choice a proxied request keeps in memory survives a refusal that was already on its way
 1	a choice held in memory is forgotten once a later one is saved
 1	a chosen target that collapses to a model-locked Combo keeps the model-change refusal
+2	a claim's lease outlives a failed save only while this process can still save (home taken over: %s)
 1	a classified child failure keeps its verdict without displacing the formatter's own refusals
 2	a clean completion with %s that misses a required tool stays on the first Combo target
 1	a cleanup conflict retains the connection, credential and pending disconnect evidence
@@ -3409,6 +3414,7 @@
 1	a late orphan surfaced by the WRITER still maps to 409, never to absent
 1	a late package failure uses the child's exit and dashboard stop reason
 1	a late permission failure reports already-applied row and file progress
+1	a late request to a diagnostic upstream fails the run after engine shutdown
 1	a late result keeps its text and image together after intervening conversation
 1	a late row is moved although another program appends the same row at that moment
 1	a late same-home owner keeps its PID and generation when a connected client starts
@@ -3593,6 +3599,7 @@
 1	a microtask-only empty producer still lets queued tasks run before the deadline
 1	a mid-gather configuration change falls back to the pre-gather projection
 1	a mid-stream upstream reset ends the native stream with an Anthropic error event and logs a failed turn
+1	a midnight retry cannot discard a late model probe carrying the admin token
 1	a missing GROK_HOME refuses not_installed
 1	a missing coordinator with only the generated profile refuses initialization
 1	a missing database initializes only from clean integration and native state
@@ -3950,6 +3957,7 @@
 1	a read-only negotiated session rejects writes before touching its approved root
 1	a readable journal bound to another live home is still refused as foreign
 1	a readable parent that is not Desktop is positive none and clears a latch
+1	a reader decoding each R02 terminal fragment independently corrupts UTF-8
 1	a reading younger than 60 s refuses without a WHAM read
 1	a ready Child's /readyz names its current tunnel connection, and a pending or unknown one omits it
 1	a real Codex first turn (environment context plus prompt, after developer items) starts a history
@@ -4134,6 +4142,7 @@
 1	a replayed committed enrollment that planted the Child prints planted: true
 1	a replayed residual plant gets the CLI's own purge guidance for both platforms, never the disconnect step
 1	a reported external receipt cannot be taken over by an adapter
+1	a request after the startup inspection is not erased by another reset
 1	a request cancelled during the post-decision recheck keeps its usage and sends nothing
 1	a request carrying the header is tagged grok; one without is not
 1	a request refused beside a config file from a later build names the cause, never the server's text
@@ -4535,6 +4544,7 @@
 1	a toggle-only client's choice survives strength policy and is restored on fallback
 1	a token renewed during a turn costs one more refused launch, then the limit holds
 1	a token symlink never reads or chmods its external target
+1	a token without a workspace claim is known as the main account's when it is the observed one
 1	a token-only first Vertex page is an empty page whose token is followed
 1	a tool call with 3,000 streamed argument fragments drains without overflowing the real queue
 1	a tools-disabled forced-answer announcement does not trigger continuation
@@ -4611,6 +4621,7 @@
 1	a worker whose PID now names another process no longer fences, even when it cannot be signalled
 1	a wrapped 400 cache miss recovers without projecting the intermediate refusal
 1	a wrapped 503 reaches the final row as an upstream overload instead of a generic 502
+1	a write during worker shutdown fails the byte comparison even after typed refusal
 1	a write error and a closing socket settle at once
 1	a writer holding a live permit performs the real transition
 1	a writer-free invalidation drops the measurement times with the policy reading
@@ -6089,6 +6100,7 @@
 1	concurrent completions use the same ratio
 1	concurrent handshakes replace idle sockets without over-admitting or leaking leases
 1	concurrent identity-less CLI slots both require explicit reauth
+1	concurrent incomplete 404 headers share the byte budget from the first read
 1	concurrent native requests do not share plaintext alias metadata
 1	concurrent processes publish one complete secret and retain the same identity
 1	concurrent readers both receive the reconciled Claude CLI observation
@@ -6923,6 +6935,7 @@
 1	failed enqueue disposes held bytes and emits no rescue frame
 1	failed enrollment compensation retires override/revision rows and prior orphans
 1	failed enrollment preserves a later user edit to the temporary Codex intent
+1	failed epochs bound the diagnostic reset separately and keep rejecting data traffic
 1	failed export plus ledger does not persist a targetless tombstone
 1	failed export plus sqlite still rebuilds projection from the unchanged ledger
 1	failed export purge is omitted from the durable tombstone action set
@@ -6997,6 +7010,7 @@
 1	file cleanup refuses a connection replaced across its asynchronous writer boundary
 1	file identities that differ only beyond 2^53 still count as a replacement
 1	file ids beyond double precision still distinguish a replaced directory
+1	file ranges and splitAt operate on bytes and preserve irregular SSE framing
 1	file sync failure cannot publish a replacement or reach the directory sync
 1	file transcription refuses a provider the key may not reach
 1	file transcription still runs when the scope names its destination
@@ -7148,6 +7162,7 @@
 1	gate normalizes a non-finite busyMs to one immediate attempt
 1	gate propagates a non-busy BEGIN failure without retrying
 1	gate rejects redirected, hardlinked and non-file paths without touching targets
+2	gate requires a client delta through the relay (buffering=%s)
 1	gates reports what leaves the set in the fast and in the full lane
 1	gateway apply rebases its committed subtree before a later hand edit
 4	gateway maintenance: %s
@@ -7946,6 +7961,7 @@
 1	manual switch while native throttle waits must win
 1	manual, affinity and identity-less strategy priorities remain unchanged
 1	many registration orders finish
+1	many small chunks and a large final chunk retain the exact 404 body across capture pages
 1	many tiny fragments retain one bounded error copy and a second block starts cleanly
 1	mapped non-loopback IPv4 remains eligible for the bind proof
 1	maps the per-image upload deadline to a structured turn error
@@ -8557,6 +8573,7 @@
 1	only authenticated local dashboard mutations reach the service
 1	only automatic moves keep a selection on the same line
 1	only closed xAI error vocabulary is returned
+1	only complete empty GET probes to configured model lists are exempt after startup
 1	only construction identity can carry a local frame or echo flag
 1	only declared config writes are refused, and reads and process control are not
 1	only directories representable as one PATH entry qualify for discovery
@@ -8691,6 +8708,7 @@
 1	overlapping sign-in reads publish the newer account after an older sign-out finishes
 1	overlapping sweeps share one credit renewal and release ownership
 1	overlaps admitted before timeout stay guarded until the last child reaps
+2	oversized 404 upload fails before its body arrives with %s
 2	oversized Desktop %s output refuses before file mutation
 1	oversized Desktop replacement is refused before writing a backup
 1	oversized JSON snapshots are rejected before creating any image artifacts
@@ -8773,6 +8791,7 @@
 1	partial pending flush preserves reserve dispatch and terminal order without duplicate liability
 1	partial refresh scope governs later login even when the profile repeats a conflicting organization
 1	partial refresh scope survives a same-bearer account write and protects an identity-less legacy slot
+1	partial request heads fail closed and cannot cross a reset
 1	partial tiers keep their wire identity even with identical display labels
 1	partial write failure removes only the unpublished temporary name
 1	partially observed Desktop evidence fails closed when its sibling or permissions are invalid
@@ -9712,6 +9731,7 @@
 1	requires the armed home guard even for an owned fixture
 1	requires valid complete JSON, including after an apparent model
 1	reserved provider IDs cannot claim consent
+1	reset cancels unfinished 404 uploads and releases the epoch budget
 1	reset drains a worker that is still blocked mid-run
 1	reset expires before TTL and missing or invalid resets cannot prove a rise
 1	reset recovery keeps rebuilt credentials bound to their destination
@@ -10228,6 +10248,7 @@
 1	sliding idle resets do not rearm steering, but a new window does
 1	slot admission and cleanup apply the read budget in the same order
 2	slow Windows ACL work yields and bounds the queue (clock rolls back: %s)
+1	slow response headers and length framing preserve a binary upload
 1	small legacy JSON remains readable
 1	small nested metadata is independently cloned on both Desktop surfaces
 1	snapshot and injected-state writers fill legacy, refresh owned native snapshots, and adopt stale bindings
@@ -10347,6 +10368,7 @@
 1	startup readiness follows the child signal across a wall-clock jump
 1	startup retries CA contention after the publisher releases its lease
 1	startup settings migration after the proxy bind waits for a parent flight over a nested Claude home
+2	startup traffic to %s cannot disappear before a case starts
 1	startup, profiles, request headers and reconciliation agree across a native rollover
 1	stat milliseconds use whole seconds plus the nanosecond remainder
 1	stat seam refuses foreign ownership for either path without requiring root
@@ -10671,6 +10693,7 @@
 1	the command fails on an unrecorded deletion, passes on a recorded one, and sees through a move
 1	the command reads the diff of the merge commit, renames included, and rejects a missing base
 1	the commit edits the fresh store: another record and this record's optional fields changed meanwhile survive
+1	the compatibility command binds fourteen receipts to HEAD and reports both unfinished scopes
 1	the composed tap observes the grant and keeps exactly today's classifier lines
 1	the composed tap runs a capture tap after the observer and keeps its decision
 1	the config lock remains held after legacy publication until Home intent is recorded
@@ -10760,6 +10783,7 @@
 1	the guard rejects an over-long label
 1	the guarded launcher argv carries the parent baseline; the raw bun lane stays raw
 1	the handle reveals neither the upstream id nor the model
+1	the harness hash uses the comparator's loaded rule snapshot
 1	the harness starts its children without the user's service manager or a transpiler cache
 1	the headless updater's request window admits a connected client's bound restart
 1	the history job does not resolve before its Worker closes
@@ -11024,11 +11048,13 @@
 1	the transaction release frees the lease for a child outside the process tree
 1	the translator independently filters failure counters and inherited opaque usage
 1	the traversal deadline stops a later send
+1	the twelve scripts preserve PH05 replies, byte for byte, and aliases
 1	the unavoidable selector refuses non-dev manual dispatches
 1	the unit runs the real transition under H
 1	the update preflight accepts a file only a later build can read
 1	the upstream budget refuses excess h2 streams without dialing and recovers
 1	the version check names an old Node, and a registry failure stays one
+1	the version matrix rejects missing, duplicate, unowned, skipped and unimplemented rows
 1	the visited set and shared four-send limit bound an entirely refusing pool
 1	the wait belongs to the first send only; a later transient-5xx leg never waits
 1	the wait ends at its limit and keeps the original failure
@@ -11158,6 +11184,7 @@
 1	turning the integration on fetches no models and leaves the roster to launch-time sync
 1	two CAs never share a serial or key
 1	two Copilot quota refusals advance to the next provider in planners
+1	two aborted scripted uploads compare the received bytes without a completed dispatch
 1	two accounts of one provider send through their own proxies, and a moved request follows its account
 1	two bound conversations can send together
 1	two cells after one reasoning item stay in one assistant turn with that reasoning
@@ -11191,6 +11218,7 @@
 1	unavailable explicit B remains a configurable slot and GET reports refusal without falling back to A
 1	unavailable lexical alias restore fences a pending heal
 1	unavailable management authority rejects log cursors before parsing
+1	unavailable peer inputs and unverified release bytes fail every dependent row
 1	unavailable persisted config produces nonzero without restart or output success
 1	unavailable profile import remains identityless and cannot overwrite an unrelated slot
 1	unavailable selected B never returns a legacy-discovery fallback
@@ -11351,6 +11379,7 @@
 1	untrusted upstream certificate yields an empty 502
 1	unverified matching account metadata cannot stand in for the old bearer proof
 1	update --desktop reaches the headless updater with and without --json
+1	update compatibility always runs read-only on dev pull requests and retains exact-run receipts
 2	update dispatch preserves updater exit %s without executing the updater
 1	update inventory descends into nested module directories
 1	update reclaim checks authority after option getters and after availability awaits
@@ -15755,6 +15784,7 @@
 1	a dedicated-header main caller keeps its own bearer as passthrough (#1686)
 1	a failed Pool account may fall back once to the validated caller-owned main credential
 1	a fresh request can reuse caller main after the selected Pool account enters cooldown
+1	a missing pool credential throws before fallback without quarantining a later login
 1	a parent-bearing Desktop request keys as its own thread, not as its parent (#4546 wp8)
 1	a retired reset preserves the bound Pool account across subsequent requests
 1	a successful shared recovery probe leaves Reserve cooldown intact
@@ -26381,6 +26411,20 @@
 2	production buildUnit values round trip quotes, percent, backslash, spaces and newline
 # `upgraded ${model} after ${passCount} ${method} passes`
 8	preserves catalog, derived cache, live builder and HTTP discovery bytes
+# a 401 of a model request
+5	%s, %s answer: it counts from its arrival, although its body is read before (%j)
+2	a 2xx before the outcome is recorded refutes a %s 401 only if it names no reason
+# a 401 on the request path
+2	%s does not repeat a verdict that a validation has refuted since
+2	%s keeps the rejection of a replay that names no reason
+2	%s never replays the rejected token and quarantines on the second round
+4	%s quarantines at once without a refresh
+2	%s stores a terminal code although upstream forbids a retry
+2	%s stores a terminal code that answers the replay
+2	%s stores the terminal code of the account that took over from a limited one
+2	%s: a late terminal code does not end a login that kept the token
+1	a terminal code for a token that a login replaced meanwhile uses the login
+1	an accepted request clears an earlier rejection
 # a 429 on the last allowed attempt keeps its body-stated wait
 1	AI Studio returns the raw 429 with Retry-After
 1	Vertex returns the normalized 429 with Retry-After
@@ -26513,6 +26557,12 @@
 1	only the displayed names are shortened, including defaults and refusal reasons
 1	persistent is removed before Codex 0.177.0, and other new levels stay from 0.138.0
 1	the message names at most three models
+# a change that cannot be saved
+1	a refused grant is not forgotten while the store is missing
+1	a token for another workspace ends the old token, and the next write saves its grant
+1	another process does not take over a claim whose round is not saved
+1	it is not dropped, however many there are
+1	it waits for its own config home
 # a change while a large NanoGPT body is compressed (%s)
 3	a cancelled client gets its answer before the compression ends
 3	a changed destination is used instead of the old one
@@ -26666,6 +26716,39 @@
 # a failover combo moves past a native Codex overload that preceded any output (#8107)
 1	a rate-limit frame ahead of the preamble does not commit the native target
 1	output after the rate-limit frame still commits the native target
+# a failure and a success that cross
+2	%s: a refused refresh does not end a login validated since
+2	a %s 401 that could not be saved holds in this process until a validation
+2	a %s that could not be saved lifts no fence and refutes nothing
+1	a 401 ends the token's grace before its body is read
+1	a caller that was validated since does not get the answer of a refresh that was refused before
+1	a caller with a newer 401 does not inherit a recovery that was called off
+1	a delayed clear removes only the rounds it saw
+1	a home that cannot be written keeps every refused grant that is still held
+1	a login that was issued the refused grant again lifts the fence everywhere
+2	a named usage 401 that a validation has refuted is not reported (after a refresh: %s)
+1	a recovery that waited for the grant's lock spends nothing once its 401 is refuted
+1	a recovery that was called off is no network failure
+2	a refresh that keeps the token does not hand it out once upstream has ended it (lock busy: %s)
+2	a refusal (%s) counts from the arrival of the response, however long its body takes
+1	a refused grant does not replace a verdict that names a reason
+2	a rejection %s survives a refresh that rotates only the grant
+1	a rejection that waits for the lock ends the token's grace at once
+1	a round whose result could not be saved still counts
+1	a search's 401 counts from the arrival of the response as well
+1	a search's 401 is kept although the grant was rotated meanwhile
+1	a store that is missing for a moment refutes nothing
+1	a success that could not be saved still refutes a round that could not be saved either
+1	a usage probe whose refresh was refused does not end a login validated since
+1	a validation allows a refused grant one more try, for every account that holds it
+1	a validation ends a used-up token's verdict under the code an older version stored
+1	a validation in another process ends a quarantine whose verdict was never saved
+1	a validation that finds the lock busy changes nothing and says so
+1	a waiting 401 is judged by its own token, however many others are accepted
+1	a warmup's 401 counts from the arrival of the response as well
+1	the usage probe reads a reason next to an error object
+1	two validations in one millisecond are two validations
+1	unsaved successes and rejections apply in their order
 # a fake 2.96 Child on the real gated script
 1	never receives update --yes, even when the Home believes it can apply
 # a fallback to another credential domain rebuilds from the envelope
@@ -26741,6 +26824,13 @@
 1	a foreign fence stays closed even when the host reports owned
 # a guard that fails closed still releases the response-body reservation
 3	%s does not strand the body
+# a guardian warmup is a model request
+2	a refused grant reaches the %s's result while the config lock is busy
+2	its 401 (%s) survives a busy config lock and does not stop the sweep
+1	its 401 is kept on record, with the code that ends the credential
+1	its success is not a failure when the config lock is busy
+1	its success lifts a verdict that came while it ran, although the grant has changed since
+1	the warmup that finishes a pending registration keeps its 401 through a busy config lock
 # a header deadline before the physical send is an ordinary timeout
 1	a Codex WebSocket upgrade still pending sends nothing, so the turn is not sealed
 1	a WS-eligible dispatch override still preparing remains unsent
@@ -26946,6 +27036,9 @@
 1	an unrelated 401 keeps the 60-second default
 6	cools the target for ten minutes, not 60s (%s)
 1	still blacks out the whole provider, exactly as before
+# a pool login
+1	refuses a token that names only an organization, before any request or write
+1	stores the claimed workspace in the pool and leaves the generic ChatGPT login alone
 # a preview reads only a roster an authoritative load already finished
 1	a cold process has none, and an ordinary load leaves the final projection behind
 1	a completed discovery retires the snapshot even though the config never changed
@@ -27001,6 +27094,20 @@
 1	an equal network namespace from another boot still refuses
 1	another alive ocx PID beside the self record still refuses
 1	once this process has published ownership, its own PID still reads as a live owner
+# a refresh grant the token endpoint refused
+5	%s fences every account that holds it, across a restart
+1	a fence another process writes while this one waits for the grant lock stops the request
+1	a new login and a completed validation both lift the fence
+1	a process killed between the refusal and the stamp leaves no fence, so the grant is sent again
+2	an unwritable store (%s) still stops this process from resending it
+1	another workspace's own verdict does not end the grace of the accounts that share the grant
+# a refresh that answers for another workspace
+2	an account of another workspace that joined the refresh is judged by its own state (rotated: %s)
+1	an account rebound to another workspace while it waited is not served from the old request
+1	an account that joined a refresh does not get the owner's verdict about the owner's token
+1	an unrotated grant is not held against another workspace that shares it
+1	keeps the new grant without its token and ends the account with its aliases
+1	two disagreeing claims in one token count as another workspace; an opaque token does not
 # a refreshed token waits out the auth.json lock of a dead process
 3	`${provider} saves the rotated token`
 1	a write without a refreshed token still gives up after 5 seconds
@@ -27045,6 +27152,56 @@
 1	a refused turn is not
 1	a streamed bridged apply_patch turn is remembered as the declared exec call
 1	a streamed turn refused mid-stream is not remembered, even when the terminal snapshot is empty
+# a rejected token that a refresh returns unchanged
+1	a caller that leaves does not stop the count
+1	a delayed 401 of a usage read belongs to the round it was sent in
+1	a different token, an accepted request and a completed validation each clear the count
+1	a failed refresh that proves nothing frees the claim and counts nothing
+1	a grant refused after a login that kept the token does not end the login
+1	a held lease keeps a claim even when its PID is this process's own
+1	a late 401 of a replaced login does not end the login, even when its token is used up elsewhere
+1	a late 401 of the first round is not a second round
+2	a late 401 of the first round on another account (%s) is not a second round either
+1	a late clear keeps the rejection that came after the success, and only that one
+1	a late success of a token served in grace clears it on the other account
+1	a live owner in another process keeps its claim past any age; its death frees it uncounted
+1	a named reason that waits for the lock is void once the login passes a validation
+1	a recovery that waits for the lock starts no refresh once upstream has accepted the token
+1	a refresh running in this process is joined at any age, never replaced
+1	a refused grant during recovery makes the rejected account terminal
+1	a rejected token gets no grace after a refresh that failed for the moment, until upstream accepts it
+1	a rejection that waits for the lock is void once upstream accepts the token, a named reason is not
+1	a request accepted while the refresh for an earlier 401 runs takes that round back
+2	a search that succeeds clears the token it sent and no other (login replaced: %s)
+1	a second round on another account gives no grace back to the one rejected first
+1	a settlement after a new login leaves the login alone
+1	a settlement whose claim was replaced saves the new grant and changes nothing else
+2	a stored %s verdict holds after a restart, at any expiry
+1	a success that arrives after its account got another token still clears the old token elsewhere
+1	a success that overtakes the end of a used-up token wins
+1	a successful usage read clears the count, and the probe keeps no terminal note of its own
+1	a token upstream rejected gets no grace when its next refresh fails
+1	a usage 401 that starts no refresh still ends the grace of the token
+1	a usage replay that is rejected as well is kept on record, and ends the account if its token is used up
+1	a used-up token is not refreshed by an ordinary caller either, and stays terminal
+1	a used-up token that expires on an unrejected account ends it until a later success
+1	a verdict another process lifts ends this process's quarantine, but no other one
+1	a verdict with another cause survives the last rejection and a later accepted request
+1	accounts holding the same token share its budget
+1	an acceptance that meets a busy lock is saved later and spares rejections that came after it
+1	an accepted request lifts the verdict that rested on rejections, and no other
+1	an account keeps its grace when only its alias was rejected
+1	an account that joined a refresh does not bring its 401 back after a success
+1	an account that shares a used-up token may use it until it expires or is rejected there
+1	an account whose own grant yields a used-up token shares its history, and its success clears it
+1	an ordinary refresh waiting for the grant lock sees a budget another process used up
+1	concurrent rejections share one refresh and count once
+1	the owner of a grant lock keeps it young while it works, and only then
+1	the second round ends every account the token was rejected on, however long it still lives
+1	the second round ends it, no later 401 sends a refresh, and time does not reset the count
+# a rejected token that a refresh returns unchanged > without a lease file
+1	a dead PID and a reused PID free the claim without counting
+1	a live PID that cannot be told apart keeps the claim
 # a relayed POST whose traffic accounting throws (#8613 review)
 1	decides its body observation (not accepted) and releases its lease
 1	returns its lease even when ending the broken flow throws too, before and after dispatch
@@ -27215,6 +27372,13 @@
 1	the response carries the ceiling and never the scope id
 1	the sentence names the scope, the ceiling and what the send would have taken it to
 1	without a denial in hand the sentence is the one it always was
+# a token that is still valid when its refresh fails
+2	%s ends the live token as well
+1	a refused grant keeps serving the live token, without a terminal verdict, and is not sent again
+1	a terminal account gets no grace
+1	a token endpoint that is down costs one early attempt per half minute
+1	grace is measured from the failure, so asking again does not extend it
+1	the guardian reports the failure and leaves the serving account in place
 # a tool result stays with the account that issued the call
 1	a call from another provider is answered, without failover
 1	a record outlives a long-running tool and ends with its lifetime
@@ -27329,6 +27493,11 @@
 2	rotation %s requires both IDs before transport
 1	scope set replaces named dimensions and preserves repeatable values
 1	secret-returning actions are family handoffs, never executable headings
+# access token expiry
+1	a new token expires at the earlier of its two hints, and never after 14 days
+1	a request refreshes five minutes ahead, the guardian thirty
+1	grace ends a minute before expiry or a day after the failure, whichever is first
+1	only a plain object with an integer exp in range gives an expiry
 # access-key recipes keep plaintext outside agent sessions
 1	all key aliases reject creation/start and preserve non-secret commit/abort
 1	explicit management POST recipes are detected without banning commit or abort
@@ -33311,6 +33480,7 @@
 9	`${mode} refuses principal %s with issuance %s before processing the spend`
 1	a background main account refresh does not retract a reauth quarantine (#327)
 1	a dead pool grant is probed again after an explicit refresh command or a new credential
+1	a dead pool grant is sent again only after a new credential, never by an explicit refresh command
 1	a fresh upgraded plan controls quota projection in the same accounts response
 1	a freshly parsed main resetCredits of zero overrides the stored value
 1	a live WHAM plan_type still outranks a contradicting access-token JWT
@@ -53762,6 +53932,11 @@
 1	parses the documented plaintext table with validation and dedupe
 1	passes PAT only in scoped env and supports Windows cmd shims
 1	sequential accounts receive only their own PAT and authentication failures are redacted
+# quarantine names the credential that failed
+1	a failure that arrives after a new login does not quarantine the login
+1	an error without a generation is logged and quarantines nothing
+1	the same failure on the stored credential quarantines exactly that generation
+1	the usage probe quarantines the generation its error names, and nothing without one
 # quiet period
 1	a burst coalesces into one job 60 s after the last change
 1	a change submits one automatic no-restart sync 60 s later
@@ -64733,6 +64908,12 @@
 1	a valid stage survives the normalize round trip
 1	corrupt stage shapes are dropped, not passed through
 1	malformed terminal fields become null without dropping the stage (#6740)
+# usage reads and the rounds of a token
+1	a late 401 of the first round does not start the second one
+1	a second usage 401 is the token's second round, and a third sends nothing
+1	a usage read that succeeded lets a later 401 start again
+2	a usage read that succeeds while a refresh runs lets a later 401 start again (same token: %s)
+1	model requests that succeed do not let every refused usage read refresh
 # usage status for google-vertex stays reported
 1	usageForFinalLog does not force-estimate google-vertex (but does for kiro)
 # usage summary retained-store accounting
