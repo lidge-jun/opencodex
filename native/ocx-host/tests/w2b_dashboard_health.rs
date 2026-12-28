@@ -614,8 +614,15 @@ async fn management_wire_shapes_match_the_typescript_authority() {
     );
 
     // `generatedAt` is epoch milliseconds on both reads.
-    for path in ["/api/usage?range=all", "/api/logs"] {
+    for path in [
+        "/api/usage?range=all",
+        "/api/usage?range=today",
+        "/api/usage?range=7d",
+        "/api/usage?range=30d",
+        "/api/logs",
+    ] {
         let v = get_admin_json(port, path).await;
+        assert!(v.get("usagePersistenceWarning").is_none(), "{path}: {v}");
         assert!(
             v["generatedAt"]
                 .as_i64()

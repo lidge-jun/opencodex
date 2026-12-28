@@ -212,16 +212,23 @@ pub fn handle_system_memory(state: &HostState) -> Response<RespBody> {
     )
 }
 
+// Keep healthy snapshots identical to the existing management contract.
+fn usage_response(state: &HostState, mut body: Value) -> Response<RespBody> {
+    if state.usage_persistence_warning() {
+        body["usagePersistenceWarning"] = Value::Bool(true);
+    }
+    json_response(StatusCode::OK, &body)
+}
+
 pub fn handle_logs(state: &HostState) -> Response<RespBody> {
     let (total, logs) = state.snapshot_logs();
-    json_response(
-        StatusCode::OK,
-        &json!({
+    usage_response(
+        state,
+        json!({
             "timeZone": "UTC",
             "generatedAt": unix_now_ms(),
             "total": total,
             "logs": logs,
-            "usagePersistenceWarning": state.usage_persistence_warning(),
         }),
     )
 }
@@ -248,15 +255,14 @@ pub fn handle_usage(state: &HostState, uri: &Uri) -> Response<RespBody> {
         );
     };
     let (summary, since) = state.summarize_usage_range(parsed_range);
-    json_response(
-        StatusCode::OK,
-        &json!({
+    usage_response(
+        state,
+        json!({
             "range": parsed_range.as_str(),
             "surface": "all",
             "since": since,
             "generatedAt": unix_now_ms(),
             "summary": summary,
-            "usagePersistenceWarning": state.usage_persistence_warning(),
         }),
     )
 }

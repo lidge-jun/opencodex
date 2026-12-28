@@ -58,8 +58,9 @@ the limit before restarting.
 
 ## Recovering append capacity
 
-Check `usagePersistenceWarning` on `/api/logs` or `/api/usage` and the host's
-diagnostics. A warning can also indicate other write or replay problems. On
+Check for `usagePersistenceWarning: true` on `/api/logs` or `/api/usage` and
+check the host's diagnostics. The field is absent on a healthy snapshot.
+A warning can also indicate other write or replay problems. On
 startup the host warns conservatively near 112 MiB because a large row may
 already have been refused.
 
