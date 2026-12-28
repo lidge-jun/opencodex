@@ -28,6 +28,20 @@ export class ConfigWritePublishedError extends Error {
   }
 }
 
+/** The bytes stay out of the error itself, because they hold keys and an error may be logged. */
+const publishedBytes = new WeakMap<ConfigWritePublishedError, string>();
+
+export function rememberPublishedBytes(error: ConfigWritePublishedError, bytes: string): void {
+  publishedBytes.set(error, bytes);
+}
+
+/** The config exactly as the failed save wrote it, whatever the file holds by now. */
+export function publishedConfigOf(error: ConfigWritePublishedError): OcxConfig | undefined {
+  const bytes = publishedBytes.get(error);
+  const diagnostics = bytes === undefined ? undefined : readQuietly(JSON.parse(bytes) as object);
+  return diagnostics?.source === "file" ? diagnostics.config : undefined;
+}
+
 /** The literal file, with no schema merge or default injection; preserve-only leaves it unprojected. */
 export function readRawConfigJson(projectRetired: boolean | "preserve-only" = false): Record<string, unknown> | undefined {
   return readConfigDocument(projectRetired)?.value;
@@ -103,7 +117,11 @@ function failClosedClientPersistenceError(
  * build does not know.
  */
 export function persistConfigUnlocked(
-  config: OcxConfig, { deleted = pendingConfigDeletionKeys(config), held, removed, editsChecked, replaceEngine }: ConfigWriterIntent & { replaceEngine?: boolean } = {},
+  config: OcxConfig, { deleted = pendingConfigDeletionKeys(config), held, removed, editsChecked, replaceEngine, onPublished }: ConfigWriterIntent & {
+    replaceEngine?: boolean;
+    /** Called with the bytes of the file once they are in place, before any step that can still fail. */
+    onPublished?: (bytes: string) => void;
+  } = {},
 ): boolean {
   const pinError = configReasoningPinsConfigError(config);
   if (pinError) throw new Error(pinError);
@@ -166,6 +184,7 @@ export function persistConfigUnlocked(
         { references: [...new Set([...osStoreAccounts(rawBeforeWrite), ...osStoreAccounts(document)])] });
       published = true;
     }
+    onPublished?.(bytes);
     // Publication, not successful cache refresh, is the rollback boundary. A
     // byte-identical save already has the requested state on disk as well.
     observeAccountAutoPauseRevisions(persisted, persisted, beforeFingerprints);
@@ -175,7 +194,9 @@ export function persistConfigUnlocked(
   } catch (error) {
     if (published) {
       if (!observedPublication) observeAccountAutoPauseRevisions(persisted, persisted, beforeFingerprints);
-      throw new ConfigWritePublishedError(error);
+      const failure = new ConfigWritePublishedError(error);
+      rememberPublishedBytes(failure, bytes);
+      throw failure;
     }
     throw error;
   }

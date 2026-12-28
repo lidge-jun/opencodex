@@ -124,7 +124,10 @@ export function createClineIO(
     // The append is the commit boundary. Cleanup failure never rolls back a committed pair.
     try { base.removeFile(markerPath); } catch { /* The next mutation recognizes the committed record. */ }
   };
+  /** While this very object makes a change, the files are its own to look at. */
+  let changing = false;
   const pendingSafe = (): boolean => {
+    if (changing) return true;
     const pending = readPending();
     return pending === null || committed(pending, readPair());
   };
@@ -150,7 +153,8 @@ export function createClineIO(
         const written = sameRecord(record, pending.record);
         if (!written && !ownedElsewhere(record) && !sameRecord(record, pending.priorRecord)) throw new ClineTransactionError(markerPath);
         try {
-          writePair(before);
+          // A change that only gave up the ownership wrote neither file.
+          if (pending.before !== pending.nextText) writePair(before);
           if (written || sameRecord(record, pending.priorRecord)) {
             if (pending.priorRecord) base.putRecord(pending.priorRecord);
             else base.dropRecord("cline");
@@ -186,6 +190,7 @@ export function createClineIO(
       base.mkdirp(store.root);
       const { entry, before, nextText, record, priorRecord } = transaction;
       base.writeText(markerPath, JSON.stringify({ entry, before, nextText, record, priorRecord }));
+      changing = true;
     },
     writeText: (path, text) => {
       if (path !== configPath) return base.writeText(path, text);
@@ -195,6 +200,6 @@ export function createClineIO(
       if (path !== configPath) return base.removeFile(path);
       writePair({ settings: null, catalog: null });
     },
-    finishTransaction: cleanup,
+    finishTransaction: () => { changing = false; cleanup(); },
   };
 }

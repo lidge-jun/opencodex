@@ -4,7 +4,9 @@
  * the operator across browsers.
  */
 import { useEffect, useRef, useState } from "react";
+import { isUnreadableConflict } from "../../combo-save-reconcile";
 import type { ComboItem } from "../../combo-workspace-data";
+import type { ComboWriteGuard, ComboWriteSender } from "../../combo-write-marker";
 
 interface SuggestionPolicy {
   excludedProviders: string[];
@@ -21,7 +23,13 @@ function parse(body: unknown): SuggestionPolicy | null {
   return isStringList(excludedProviders) && isStringList(meteredComboIds) ? { excludedProviders, meteredComboIds } : null;
 }
 
-export function useSuggestionExclusions(apiBase: string, combos?: readonly ComboItem[]) {
+export function useSuggestionExclusions(
+  apiBase: string,
+  guardWrite: ComboWriteGuard,
+  sendWrite: ComboWriteSender,
+  combos?: readonly ComboItem[],
+  onUnknownOutcome?: () => void,
+) {
   const retry = () => setAttempt((value) => value + 1);
   const [saving, setSaving] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -49,23 +57,45 @@ export function useSuggestionExclusions(apiBase: string, combos?: readonly Combo
     return () => controller.abort();
   }, [apiBase, attempt, combos]);
 
-  const save = async (provider: string, excluded: boolean) => {
+  const put = async (signal: AbortSignal, provider: string, excluded: boolean) => {
     if (saving || !current?.policy) return false;
     setSaving(true);
     try {
-      const response = await fetch(`${apiBase}/api/combo-suggestions`, {
+      const response = await sendWrite("/api/combo-suggestions", {
         method: "PUT",
+        signal,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ provider, excluded }),
       });
-      return response.ok;
+      const responseStatus = response.status;
+      if (!response.ok) {
+        const payload = await response.json().catch(() => null) as unknown;
+        const knownClientError = responseStatus >= 400 && responseStatus < 500 && !isUnreadableConflict(responseStatus, payload)
+          && !(payload && typeof payload === "object" && (payload as Record<string, unknown>).published === true);
+        if (!knownClientError) onUnknownOutcome?.();
+        return false;
+      }
+      const payload = await response.json().catch(() => null) as unknown;
+      const succeeded = payload && typeof payload === "object" && !Array.isArray(payload)
+        && Array.isArray((payload as { excludedProviders?: unknown }).excludedProviders)
+        && Array.isArray((payload as { meteredComboIds?: unknown }).meteredComboIds)
+        && (payload as { excludedProviders: unknown[] }).excludedProviders.every(entry => typeof entry === "string")
+        && (payload as { meteredComboIds: unknown[] }).meteredComboIds.every(entry => typeof entry === "string")
+        && (payload as { excludedProviders: string[] }).excludedProviders.includes(provider) === excluded;
+      if (succeeded) return true;
+      onUnknownOutcome?.();
+      return false;
     } catch {
+      onUnknownOutcome?.();
       return false;
     } finally {
       retry();
       setSaving(false);
     }
   };
+
+  const save = async (provider: string, excluded: boolean) =>
+    (await guardWrite(signal => put(signal, provider, excluded)))?.value ?? false;
 
   return {
     excluded: cached?.policy?.excludedProviders ?? [],

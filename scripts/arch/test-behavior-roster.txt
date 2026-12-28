@@ -1017,6 +1017,8 @@
 1	POST /v1/responses honors the per-model response_format opt-out
 1	POST run rejects when a job is already running
 1	POST run starts job promptly; skipped/success land on GET
+4	PUT %s keeps the published value when the commit of the config lock fails
+2	PUT %s reports a published write whose bookkeeping failed
 1	PUT /api/grok/selection dedupes, sorts, and persists
 1	PUT /api/grok/selection rejects a non-array body
 1	PUT /api/grok/selection with an empty list removes the field
@@ -3136,6 +3138,7 @@
 1	a delegated unknown baseline keeps only the stable package-only replacement
 1	a delete interruption leaves the standard pivot selected and reports only residual paths
 1	a deleted token flips an applied env to stale and inspection does not recreate it
+1	a deletion refused by the save itself answers with the reason and keeps the combo
 1	a delivered hard-lock refusal is recorded with its local usage limit code
 1	a delta that merely mentions a terminal type is forwarded byte for byte
 1	a denied combo member is skipped and the permitted sibling serves the turn
@@ -3297,6 +3300,7 @@
 1	a first authoritative discovery bootstraps without hiding the existing catalog
 1	a first discovery failure backs off even with no last good list
 1	a first display-only observation stays unknown and opt-out observations never become receipts
+5	a first release never named %s as its proxy
 1	a first route that hangs is abandoned at the probe bound and the second is tried
 1	a first turn with an assistant or tool item is never new, however many user messages it has
 1	a first-party Desktop off saves nothing and says so
@@ -3755,6 +3759,7 @@
 1	a new live turn cannot mask a disk-only destination during deletion
 1	a new login, which has no pool row yet, takes the provider's route
 1	a new operation is refused only for a burst of settled operations within the prune floor, and the refusal says which bound
+1	a new pool account survives a failed commit of the config lock
 1	a new process restores URL-only recovery after abrupt process exit
 1	a new registration replaces the link's previous proof, and dispose removes only its own
 1	a new shared selection aborts obsolete model work and refuses its late publication
@@ -3929,6 +3934,7 @@
 1	a pool account's quota refusal is still returned while main is locked
 1	a pool edit takes effect beside an unknown field in the same block, which stays in the file
 1	a pool login cannot inherit extensions from a retired ID or a different upstream account
+3	a pool login keeps an account that was added to the file before its recovery read it (%s, %i failures)
 1	a pool whose every account refuses on spent quota answers the usage limit and its reset (#6991 parity)
 1	a positive fractional inference never publishes zero capacity after rounding
 1	a positive generation cannot carry a null direction
@@ -3970,6 +3976,7 @@
 1	a production plan is deterministic while Windows apply stays explicitly disabled
 1	a profile can fill the missing account while retaining the exchange organization
 1	a profile for a different proven account leaves token identity and labels untouched
+1	a profile that cannot be read safely stops the restore before anything changes, as its preview says
 1	a program that appends all the time loses nothing to compressing and restoring
 1	a project dotenv compact window does not come back through auto-context
 1	a project preload runs with dotenv disabled and ordinary launcher commands retain the project
@@ -4009,7 +4016,12 @@
 1	a publication-time competing custom-row write wins; B credential stays orphaned and A/defaults survive
 2	a published %s choice survives a failed discovery finalizer
 1	a published backup is recorded even when both temporary unlink attempts fail
+1	a published combo rename keeps an edit of a list that it rewrote when that edit reached the file before the recovery read it
 2	a published junction cannot supply foreign bytes during an A-B-A retarget (released=%s)
+1	a published management write keeps an edit of the same list that reached the file before the recovery read it
+1	a published pool login keeps its account and credential when bookkeeping fails
+1	a published save whose bookkeeping failed releases the live binding like any other
+1	a published write error never shows the config in a log
 1	a published-size Windows npm backing binds; one past the shared finite limit refuses
 1	a publisher key ACL failure without a bounded code keeps the plain message
 1	a purge with an operation id records the Child's purged:true as its receipt and replays without SSH
@@ -4365,6 +4377,7 @@
 1	a save that published before failing keeps the new value, so a later On is a real transition
 1	a saved deferred move requires successful source cleanup before deletion
 1	a saved reading with malformed model refusals counts as never checked
+2	a saved suggestion uses the account of the file or is not confirmed (account edited in the %s config)
 1	a scheduled disconnect waits for a busy config transaction without tearing down twice
 1	a scheduled recycle cannot skip restoration or spawn after signal shutdown
 1	a scheduler restart stops the surviving tracked proxy instead of aborting on its own respawn refusal
@@ -4494,6 +4507,7 @@
 1	a stable home still runs the shim gate and the tray refresh in order
 1	a stable matching home still refreshes the own tray after the update command
 1	a stable shutdown rewrite consumes the timer armed by its own mutation
+1	a staged payload keeps its full steps
 1	a staging directory abandoned for an hour is removed by the next publication; a recent one is left
 1	a stale CLI process refreshes only the profiles still enabled by the live server
 1	a stale IPv6 loopback URL is moved to the running proxy port
@@ -4561,6 +4575,7 @@
 1	a streamed official-API combo accepts a forced plaintext send_message and still rejects another tool
 1	a streamed sidecar response keeps the search probe until the stream settles
 1	a strict model route keeps its declared account order
+1	a strict runtime folder is verified again and not renewed from the general memo
 1	a stripped dotenv key lets detection fall through to the proxy marker
 1	a subagent fallback that collapses a combo onto its metered target needs key consent
 1	a subscription label never crosses organizations of one account
@@ -4571,6 +4586,9 @@
 1	a successful prefix clear does not delete future peer rows on a later write
 1	a successful query completed after close cannot restore private proof
 1	a successful usage replacement releases the previous large owner before the next leg
+1	a suggested target whose provider the proxy has not loaded yet is refused before anything is written
+1	a suggestion is saved beside a combo whose provider the proxy has not loaded yet
+3	a suggestion is saved beside a stored combo with %s
 1	a superseded cache snapshot is refused before advancing the baseline
 1	a superseded foreign publication for the same id cannot pull a scoped write to disk
 1	a supervision latch only clears a Desktop veto on positive none evidence
@@ -5411,6 +5429,7 @@
 1	an undetermined platform carries the remote reason as a hint (#8972)
 1	an unfinished sibling prevents replaying a completed advisor call
 1	an unfinished snapshot has no restore state
+2	an uninstall after the person deleted our %s gives up the ownership and writes nothing
 1	an unknown cause word is not echoed
 1	an unknown delivery close cannot resend a delta
 1	an unknown entry in the shared native-profile vault still reaches the observer
@@ -5484,6 +5503,7 @@
 1	an unrelated later live save does not revert the persisted next-start preference
 1	an unrelated loadConfig does not refresh the armed baseline
 2	an unrelated outer quote does not determine nested refusal (refusal=%s)
+2	an unrelated save after a published pool login keeps an account that another process added (%i failures)
 1	an unrelated save does not clobber the hand edit
 1	an unrelated save does not resurrect an invalid persisted subagent effort
 1	an unrelated save preserves every live provider UUID
@@ -5830,6 +5850,7 @@
 1	by default the pool moves to another account instead of the full main login
 1	byte pressure deletes connection-owned state instead of spilling it to disk
 1	bytes past the cap after message_stop do not turn a finished turn into a failure
+1	bytes that are no text are not ours, for the restore and its preview
 1	cache drops previous values on a pid, boot, build, version, endpoint or engine change
 1	cache intent cannot replace even identical catalog bytes
 1	cache read below P: nothing new commits and the entry is deleted
@@ -6140,6 +6161,7 @@
 1	collectStatus keeps a viable registered service marked NOT serving without a live proxy
 1	collector preserves a parsed non-error record as its original verdict
 1	combined credit evidence retains invalid readings through later additions
+2	combo %s is recovered as published when the commit of the config lock fails
 1	combo A to B preserves exact current permit exclusion
 1	combo aliases decode against the independently generated Home registry, even with owned_by openai
 1	combo children carry the structured preflight limit without Retry-After
@@ -6874,7 +6896,9 @@
 2	every account held on quota answers usage_limit_reached with resets_at (pool enabled: %p)
 1	every ad-hoc holder probe reads the kernel through the shared rule
 1	every authentication rejection includes a Basic proxy challenge before any dial
+1	every character a catalog path can hold is recognized as OpenCodex writes it
 1	every confirm-host write goes through the locked pin check
+1	every contended entry point and probe answers from one attempt that never waits
 1	every cooperating writer bumps only when its committed bytes change
 1	every credentialGroups issue shape keeps operator strings out of the warning
 1	every entry form Bun 1.5.0 treats as a bypass is a bypass here
@@ -8232,6 +8256,11 @@
 1	mixed total-only coverage reports 12 with 2 of 3 measured across cache reload and rebuild
 1	mixed-case Windows install roots participate in recovery without searching PATH
 1	mixed-case static identity cannot revive caller data on Pool sends
+2	mode + ": a change while the permissions are read does not renew anything"
+2	mode + ": a permission that changed since is repaired"
+2	mode + ": an unreadable permission list does not renew anything"
+2	mode + ": another folder at the same path is hardened"
+2	mode + ": files that come and go do not harden the folder again"
 1	mode resolution: explicit wins, owned disk state keeps what runs, otherwise gateway
 1	mode-only plans differ even when no model has an alias
 1	model IDs and token limits are validated without inventing capabilities
@@ -8299,6 +8328,8 @@
 4	mutation rejects missing requested device/client: $device
 1	mutation workspaces are unique, bounded to known files, and cleaned after a thrown callback
 1	mutual authentication precedes Unix attachment and projects only bounded metadata
+2	name + " has every cmdlet it needs in the modules it names"
+2	name + " turns module auto-loading off before it uses a cmdlet"
 1	name failures refuse before SID allocation and always close the token
 1	named Hermes preview and commit reuse the naming handler and profile store
 1	named frames without data are ignored by the SSE decoder
@@ -8718,6 +8749,7 @@
 1	only a DNS resolution failure waits; refused, unreachable and IP-literal failures return at once
 1	only a Home write deciding Desktop creates the gateway profile
 1	only a body that sends Persistent receives the texts, after the leading developer messages
+1	only a dashboard request with a valid CSRF token verifies the combos, and no GET does
 1	only a distinct live identity in the default-home record counts
 1	only a link whose every route refuses the pinned key fails terminally
 1	only a live server binds the file, and its final release detaches it
@@ -9419,6 +9451,9 @@
 1	publishFeedback is a stable useCallback with an empty dependency list
 1	published Node CLI plans with the production inspector and prefix-local toolchain
 1	published Node CLI plans with the production inspector and separate PATH toolchain
+1	published provider deletion removes the row from every active live owner
+1	published recovery adopts a newer subtree over historical deletion provenance
+1	published recovery refreshes derived registries from merged live pricing
 2	published retryable=%s remains live when the config snapshot disappears
 1	published token stays usable when removal of its own temporary entry fails
 1	publisher key ACL failures preserve their underlying cause
@@ -10872,6 +10907,7 @@
 1	the cc catalog follows the CLI client and CLI intent; the bootstrap follows CLI intent alone
 1	the census reader prints only the first record's command (#8359)
 12	the census reader rejects %s (#8359)
+1	the character those bytes are read as is text when the file holds it
 1	the check above recognizes each kind of direct read
 1	the check before a tool result looks at the account that issued the call
 1	the check runs under Node, as the launcher needs
@@ -12430,7 +12466,9 @@
 # %s
 42	%s at every file operation keeps every row exactly once
 5	an edit beside our entries survives refresh and disconnect, and the file ends as the person's own
+1	an uninstall gives up the ownership and leaves the file alone
 5	connecting and disconnecting gives a file with Windows line ends back byte for byte
+1	so does one after the whole file was deleted, without creating it again
 5	undo brings the exact text from before the connection back
 # %s developer role
 2	a config saved before the record is resolved with the fold
@@ -12471,6 +12509,29 @@
 4	sidecars ask for low effort
 # %s, cut off at every operation
 2	with a %s manifest no row is read twice and no older row is missing
+# %s: our entry under another name
+1	still leads to the proxy, so an uninstall keeps the ownership or takes the entry out
+# --compare-ref
+1	a change that only the registry or the loader makes is a difference
+1	a copy table of the catalogs may be split, unless it also exports something else
+1	a lab override does not hide a changed key under it
+1	a table that disappeared counts as removed keys
+1	an unknown ref or an incomplete side is an error, never zero differences
+1	names each added, removed and changed key, also on a second run in one process
+1	splitting the catalogs is no difference, and the index and tree stay as they were
+1	text that a component reads without a catalog is compared by module
+# --fix-layout
+15	`refuses ${name} and writes nothing`
+1	a CRLF checkout has no drift
+1	a file that appears at a new path is kept, and no partial file is left
+1	an undone run keeps a file that was saved after it had been written
+1	keeps a key that English lacks, for the catalog check to report
+1	leaves another run's work directory and an edit made after planning alone
+1	moves a key from the entry file or a wrong module to its domain, by the longest prefix
+1	moves single-file catalogs into domain modules without changing a literal
+1	never replaces a file that is saved while it runs
+1	puts every file back when a write fails part way
+1	seeds missing keys from English only when asked
 # --ignore-activity (T5d3b)
 3	%s %p without a single-link restart is a usage error
 1	a restart on one link sends ignoreActivity: true
@@ -12598,6 +12659,7 @@
 1	PUT /api/telemetry on a fresh install holds the decision without creating config.json
 1	PUT /api/telemetry refuses admin-token and remembered-admin sessions, and POST /api/telemetry/notice is removed (D13)
 1	a decline held before config.json exists survives a management request that creates config.json
+3	a published decline follows the file when bookkeeping fails (%s on disk)
 # /api/telemetry/profile management routes
 1	GET reports a disconnected profile without contacting the collector
 1	a human session connects; no response ever contains the secret; the telemetry decision is unchanged
@@ -13727,7 +13789,10 @@
 1	a disconnected implicit refresh loads no catalog and creates no ownership store
 1	a disconnected single-profile enable leaves other profiles off
 1	a pending root-store operation remains recovering after its legacy profile is removed
+1	a profile store that cannot be used hides no interrupted change of another one
 1	an account switch during persistence does not retarget a selected write
+1	an interrupted change in a store its listed profile does not use is not that profile's
+1	an interrupted change stays visible when its listed profile can only report something else
 1	an interrupted first apply in the root store belongs to its profile before anything pinned it
 1	bulk intent clears overrides without conflating desired and actual outcomes
 1	conflicting available snapshot copies refuse lookup and restore before saving or writing
@@ -13744,6 +13809,7 @@
 1	mixed legacy history imports a sibling snapshot without clobbering the root owner
 1	one flight covers save and writes across different profile scopes
 1	one profile IO failure does not suppress later writes
+1	ownership records nobody can read are evidence, also of a profile Aside does not list
 1	repeated oversized profile writes discard only their unused store snapshots
 1	restore preflight refuses drift and expired snapshots before saving intent
 1	restore save failure leaves history, bytes and existing policy unchanged
@@ -16968,7 +17034,7 @@
 1	test reset settles an active flight and suppresses late terminal state
 1	uses intrinsic listener registration for validated request signals
 # Codex restore preview matches the real restore
-6	scenario
+12	scenario
 # Codex resume --if-healthy (#8398)
 1	a failed quota read keeps the pause
 1	a fresh quota read by the live credential resumes an automatically paused account
@@ -26956,6 +27022,18 @@
 1	a stale encoded selection with an empty discovery cache is refused before any send
 1	an OAuth decision route is refused before any credential is resolved or refreshed
 1	an image-bearing request is refused before the vision sidecar describes anything
+# a check of a free home
+1	commits nothing, so repeating it costs no synced write
+1	joins the write that already holds the lock
+1	keeps another command's write out until it ends
+1	refuses a write made under it, and releases the home when it throws
+1	works on a home that nobody has claimed yet
+# a check of a home in use
+2	`is refused after five seconds while the ${evidence} names a running process`
+1	is refused in a server that lost the home to a later writer
+1	is refused while another engine's server holds the home
+1	joins a running server of this engine without changing its epoch
+1	waits for a config transaction of a process without a lease
 # a cleared quota row forgets its baseline
 1	forgetting a baseline does NOT release the claim ledger
 1	forgetting a whole scope leaves other scopes intact
@@ -27448,6 +27526,20 @@
 1	an undo that removes the file it once created is settled too
 1	recovering twice changes nothing more
 1	the next change to the client recovers without a restart, and says what it did to a recovered state
+# a process that died while it gave up the ownership
+1	Cline: neither file is written, and an edited one is left to the person
+1	after the record was dropped, and a block is back: its only trace stays and the uninstall stops
+1	after the record was dropped, and the block is in another file OpenCode reads: the same
+1	after the record was dropped, and the block is in the file it was for, which DSH left since: the same
+1	after the record was dropped: the change is finished, also beside an edit
+1	before the record was dropped, and the block is back: the uninstall takes it out
+1	before the record was dropped: nothing happened, and the next uninstall does it
+# a profile OpenCodex generated
+1	is recognized as an earlier release wrote it (%i)
+1	is recognized in every form this version writes
+# a profile with anything else in it is the person's
+5	%s
+2	%s: one added or changed line
 # a prototype-shaped model id resolves to no override
 4	%s yields null rather than an inherited function
 1	so the behavior fingerprint stays computable
@@ -27474,6 +27566,10 @@
 # a real user document is not rejected for being richer than ours
 1	hermes: YAML nulls survive an apply and a disable
 1	kimi: a numeric TOML array survives an apply and a disable
+# a record for a file the client does not use any more
+1	DSH: it imported settings.yaml into its profile, with or without our entry
+1	Kilo: the file was deleted and Kilo would create another one
+1	a record of another home still says nothing about this one
 # a record naming this process's own PID
 3	`a record with ${label} still refuses`
 1	a pid file alone carries no owner scope and still refuses
@@ -28899,6 +28995,19 @@
 1	--check only reports it and binds nothing
 1	an image that is not the installed ocx, or a runtime that cannot be bound, is never restarted
 1	is bound before the restart and replaced through its owner
+# an edit made while a journal puts the profile back
+1	an edit that is the earlier profile already is not taken for the restore's own write
+2	back to %s without an edit
+2	back to %s: the edit stays, nothing is half restored and the journal is kept
+# an edit made while a restore runs
+1	is not written over when a later step fails and config.toml is rolled back
+1	keeps the profile also when it changed into another one OpenCodex could have written
+1	keeps the profile, and the restore says so
+1	without one, that roll back brings the removed profile back
+# an edit made while a roll back puts the profile back
+3	%s completes without one
+3	%s keeps the edit and reports the roll back as incomplete
+2	bytes that only read like ours are an edit (back to %j)
 # an edit to a shared answer vector alone
 1	starts the Bun suite, whose affected-test selection finds the vector test
 1	starts the Rust suite that reads the same files
@@ -28920,6 +29029,21 @@
 1	forty uploads of an ordinary session are admitted together on the default budget
 1	no room before the wait ends is a busy refusal, not a body that is too large
 1	the reservation follows the wire size between the floor and the decode bound
+# an entry that comes back while its ownership is given up
+3	%s: in its own file
+1	Cline: nothing came back, and the ownership goes
+1	Hermes: a YAML value of the person that contains itself is looked at once
+1	OpenCode: in another file it reads
+1	OpenCode: under another name
+# an entry that could still be there keeps the ownership
+2	%s: an edited entry
+3	%s: the entry was moved into %s, which the client reads too
+1	Cline: only one of the two files was cleaned
+2	Droid: a row whose %s was edited
+1	Kimi Code: the provider is gone and a model is left
+1	OpenCode: a file that cannot be read as JSON
+1	OpenCode: a value sits where our section would be
+1	a client directory that is away, because the entry comes back with it
 # an existing plant is replaced only under its transaction lock
 1	a build without install-plant cannot replace an existing plant (fail closed)
 1	a fresh plant and a later one both go through install-plant
@@ -32113,6 +32237,8 @@
 # cheapestSufficientCandidate
 1	prefers the lowest sufficient tier, then the lowest price
 1	steps up a tier when the requested one is empty and returns null when none reach it
+# check:i18n arguments
+1	reads values in both forms and rejects what it does not know
 # check:i18n unified gate
 1	detects invalid static t() references
 1	passes cleanly on a fully translated fixture with zero hardcoded UI text
@@ -34735,6 +34861,12 @@
 1	toPutBody always sends imageInput so auto can replace a stored disabled
 1	toPutBody carries visionSidecarTargets as a top-level request-only field
 # combo management API
+2	"a combo that the proxy cannot route does not stop a verified read, and " + repair + " repairs it"
+2	"a combo whose target a redirect sends elsewhere here is not taken over alone (redirect edited in the " + edited + " config)"
+2	"a refused removal does not move the combo to another account (account edited in the " + edited + " config)"
+2	"a refused removal does not separate a combo from the one that decides for it (all providers loaded: " + loaded + ")"
+2	"a refused save does not change what decides for another combo (all providers loaded: " + loaded + ")"
+2	"a save gives the file and the live config one account for a combo that was left out (verified read first: " + verified + ")"
 1	DELETE is own-property safe and removes the final combo map
 1	DELETE refresh immediately retires the final managed combo catalog row
 1	GET is sorted and PUT upserts normalized whole values
@@ -34766,7 +34898,25 @@
 1	PUT stores aliases and GET exposes the public model
 1	PUT stores and echoes jevEffortMode only for the client opt-in (#8041)
 1	PUT validates a non-record target instead of throwing in the lastResort carry-over
+1	a decision model of a provider that is not loaded never goes to the default one, and the next save ends the conflict
 1	a draft preview resolves redirects with the same billing policy as dispatch
+1	a verified read drops a combo that only the live config has, also when it was the last one
+1	a verified read keeps a routable live combo whose disk row names a provider that is not loaded
+1	a verified read keeps the live provider of a combo when a provider-alias swap would leave it unroutable
+1	a verified read keeps the live route of a combo whose disk account namespace binding differs
+1	a verified read names a combo whose deciding combo differs from the file
+1	a verified read names a combo whose provider is switched off here and on in the file
+1	a verified read resolves combo provider aliases from the disk provider map
+1	a verified read takes over nothing when an unqualified decision model would go to another provider here
+1	a verified read that cannot take over the file changes nothing in the live config
+1	authoritative GET drops a combo that only the live config has, also when it was the last one
+1	authoritative GET keeps a routable live combo whose disk row names a provider that is not loaded
+1	authoritative GET keeps the live provider of a combo when a provider-alias swap would leave it unroutable
+1	authoritative GET keeps the live route of a combo whose disk account namespace binding differs
+1	authoritative GET rejects a combo whose disk account namespace binding differs from live
+1	authoritative GET rejects a provider-alias swap that adoption would leave unroutable
+1	authoritative GET rejects combos whose disk snapshot lost a target or decision provider
+1	authoritative GET resolves combo provider aliases from the disk provider map
 1	bare alias precedence yields back to a non-OpenAI selector after rename and deletion
 1	defaultEffortMode force round-trips sparsely and invalid policy never mutates config
 1	invalid PUT and all-disabled PUT leave config and disk unchanged
@@ -35166,6 +35316,12 @@
 1	a target skipped for cooldown is not claimed to be too small
 1	a target that reached the provider keeps the provider wording
 2	says the proxy refused it, with estimate and windows (stream=%s)
+# combo write fence
+4	%s that arrives after a verifying reload changes nothing
+4	%s that waits in its handler during a verifying reload changes nothing
+1	DELETE with a revision removes only the combo that the user saw
+1	a write without a fence is not checked
+1	an ordinary read and a reload after a known save keep the fence
 # combo zero-output bare Responses error failover
 1	JSON keepalive carrying extra fields still commits target A and blocks failover (#9927)
 2	`${stream ? "streaming" : "non-streaming"} combo exhaustion on zero-output token limit returns incomplete response and preserves usage`
@@ -36538,6 +36694,7 @@
 1	overlay-only refresh without a live config does not preserve every disk provider
 1	overlay-only refresh without live config clears stale preservation so a deleted provider cannot resurrect
 1	process-wide stop clears preservation so a later save cannot resurrect a deleted provider
+1	published recovery preserves a provider absent from another active owner
 # current behaviour claims
 1	Chat and Messages reach a Responses upstream through their codec, with no detour
 1	Chat to Chat is native and honours the caller's stream bit
@@ -39767,6 +39924,7 @@
 # file-size ratchet: exemption classification
 1	면제: --update는 면제 경로에 캡을 만들지 않고 기존 캡을 올리지도 않는다
 1	분류: generated로 분류된 파일만 생성기 배너를 가진다
+1	분류: 두 목록은 서로소이고 합집합이 면제 목록이다
 1	분류: 세 목록은 서로소이고 합집합이 면제 목록이다
 # file-size ratchet: native/goat2
 1	unchanged upstream crates have no limit and the ocx crates keep theirs
@@ -41805,6 +41963,12 @@
 # human logs request identity
 2	preserves %s data
 1	prints persisted request IDs and omits absent IDs
+# i18n layout check
+1	a copy table that only English has is added to the other locales
+1	a key that a copy table and a domain module both define stops the fix
+1	a prefix in two domains is an error, and the longest prefix wins
+1	reports a file over the size limit
+1	this repository follows its own layout in every locale
 # icacls executable authority
 1	default runners resolve icacls from the trusted System32 path, not PATH
 # icacls failure paths (injected seams)
@@ -43894,6 +44058,9 @@
 1	malformed notice before a valid suffix remains byte-for-byte
 1	retains prefix trailing spaces after a successful peel and failed next candidate
 1	twenty thousand footers after many fences are dropped without repeated prefix scans
+# lines that no release wrote together
+7	%s
+1	taking out one line leaves a file of ours only where a release or setting has none
 # link Codex injection
 1	keeps websocket support for a localhost hub routing target
 1	rebuilds an earlier env_key link table into the root form
@@ -44296,6 +44463,7 @@
 1	runDoctor reports a separate fenced service process, not its local gate
 # live owner lifecycle and published combo writes
 2	`${method}: published save error still adopts the combo activation state`
+1	management API reports a published quota-signal save as active
 1	notify, live config adoption and live reconciliation toggle the activation owner
 1	optional-listener construction registers nothing; start and stop own activation
 1	start twice keeps one live observer; a stale stop cannot detach its replacement
@@ -48456,6 +48624,7 @@
 1	a word from a newer proxy is printed as sent
 1	every state, owner and drift reason has the dashboard's words
 1	prints every row with its state, owner, reasons and what switching back would change
+1	says that switching back keeps a Codex profile OpenCodex did not generate
 # ocx connect|disconnect antigravity|agy
 1	a running proxy gets the POST, and a 409 refusal exits 5 with the message
 1	agy disconnect identifies the profile and repair after manual block removal
@@ -49164,6 +49333,9 @@
 1	guarded JSON stop forwards approval and rejects partial args before action
 1	preserves the history exit codes across the JSON boundary
 1	without --json the human output and warning stay on stdout
+# ocx stop on a standalone home with the lifecycle lock held elsewhere
+1	a brief holder no longer fails the stop or the update that ran it
+1	a holder that outlasts the budget still refuses, keeps the receipt and exits 1
 # ocx stop under an update handover
 1	a failed /api/stop that falls back to a signal restores instead of claiming a handover
 1	a manager-bound standalone stop without a runtime record restores instead of handing over a guessed receipt
@@ -53409,6 +53581,8 @@
 1	keeps the root keys an operator added to the profile
 1	leaves the generated profile alone when there is nothing to carry
 1	never carries a key this build owns, even when the template omits it
+# profiles with a store of their own
+1	an Aside account and a named Hermes profile give up their ownership too
 # projectCodexAccountHealth
 1	a non-terminal validation failure does not claim the credential is dead
 2	a stored verification failure surfaces %s as %s
@@ -55784,6 +55958,11 @@
 1	an Aside profile is settled in its own store
 # recovery refuses a wrong-family echoed routing header
 6	refuses %s
+# recreating a removed combo
+1	an update of a stored combo still leaves these fields to the server
+1	does not force an effort that the draft has cleared
+1	keeps the description and the cooldown and effort settings of the draft
+1	matches the draft when the server trims the description
 # recycling exit flag (#563)
 1	markRecyclingForExit flips the recycle sentinel for syncCleanup
 # redactHeaders
@@ -57804,6 +57983,14 @@
 1	refuses to replace post-operation edits without confirmation
 1	restoring an apply that created the file removes it again
 1	undoes an apply back to the exact prior bytes
+# restore boundary lifecycle contention
+5	%s is unproven at once, without a retry
+1	a real lock released within the budget yields the ownership its holder committed
+1	contention past the budget stays unproven and never reads the connection
+1	contention that clears lets an ordinary stop restore
+1	neither a slow attempt nor a late wake-up is followed by another attempt
+5	no retry starts at or after a stop deadline %i ms away
+1	the recorded stop deadline caps the wait on Windows and is ignored elsewhere
 # restore expected-client boundary
 8	`Aside operation cannot escape the expected client at ${endpoint}: %s`
 1	`conflicting body identity cannot replace the path owner at ${endpoint}`
@@ -63869,6 +64056,9 @@
 1	a claim with no hardenPath runs the real ACL sequence under a forced win32
 1	an owner with no hardenPath runs the real ACL sequence under a forced win32
 1	the production owner default consumes one timeout memo and then acquires
+# the provider name
+8	%j is one OpenCodex never writes
+5	%j is recognized as OpenCodex writes it
 # the provider send boundary
 1	a destination rebuilt by a dispatch override is decided before its dispatch receipt
 1	a route that is not exempted still dispatches once through the proxy
@@ -66730,6 +66920,17 @@
 1	a Rust file from outside the crate, once the files it reads are named as well
 1	an executable file with its folder, and not alone
 1	not a file that the scripts write
+# what is left of a profile Aside no longer lists is not hidden by a listed one
+1	Hermes itself is its default profile and is reported once
+2	a record that cannot be read beside a profile that is only not installed: %s
+2	an interrupted change beside one of a listed profile: %s
+1	an interrupted change of a listed profile alone is reported once
+2	and beside %s both are reported
+1	without such a record a profile that is not installed still needs nothing
+# what the person is shown and can take back
+2	a failing %s keeps the ownership and the file
+1	a preview goes stale when only the ownership changed
+1	the preview names the ownership alone, and an undo claims nothing
 # what turns a feature off
 1	%s can be turned off by the file and by the variable
 1	a damaged config.json changes nothing

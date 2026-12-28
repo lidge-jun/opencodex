@@ -39,7 +39,7 @@ function installFetch(): { hits: Map<string, number> } {
     if (url.includes("/api/provider-context-caps")) return Response.json({ providers: {} });
     if (url.includes("/api/providers")) return Response.json([{ name: "openai", disabled: false }]);
     if (url.includes("/api/selected-models")) return Response.json({});
-    if (url.includes("/api/combos")) return Response.json([]);
+    if (url.includes("/api/combos")) return Response.json({ combos: [] });
     if (url.includes("/api/config")) return Response.json({ providers: { openai: { defaultModel: "gpt-5" } } });
     if (url.includes("/api/routing-profiles")) return Response.json([]);
     if (url.includes("/api/routing-analytics")) return Response.json(null);
@@ -376,7 +376,7 @@ test("a failed combos reload keeps the workspace instead of replacing it", async
     if (url.includes("/api/provider-context-caps")) return Response.json({ providers: {} });
     if (url.includes("/api/providers")) return Response.json([]);
     if (url.includes("/api/selected-models")) return Response.json({});
-    if (url.includes("/api/combos")) return Response.json([]);
+    if (url.includes("/api/combos")) return Response.json({ combos: [] });
     if (url.includes("/api/config")) return Response.json({ providers: {} });
     return new Response(null, { status: 404 });
   }) as typeof fetch;

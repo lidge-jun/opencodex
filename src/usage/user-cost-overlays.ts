@@ -142,10 +142,14 @@ export function registerPreservedProviderOwner(config: OcxConfig): void {
  * disappeared from disk are no longer considered owned, and newly present
  * providers are adopted only when this live config actually has the row.
  */
-export function refreshPreservedProviderOwner(config: OcxConfig, disk: OcxConfig): void {
+export function refreshPreservedProviderOwner(config: OcxConfig, disk: OcxConfig, options?: { adoptedSnapshot?: boolean }): void {
   const state = (config as PreservationTaggedConfig)[PRESERVATION_OWNER_STATE];
   if (!state || !preservationOwnerStates.has(state)) return;
   const diskNames = providerNames(disk);
+  if (options?.adoptedSnapshot) {
+    state.ownedProviders = new Set([...providerNames(config)].filter(name => diskNames.has(name)));
+    return;
+  }
   for (const name of [...state.ownedProviders]) {
     if (!diskNames.has(name)) state.ownedProviders.delete(name);
   }
@@ -167,6 +171,11 @@ export function unregisterPreservedProviderOwner(config: OcxConfig): void {
   }
 }
 
+/** Return the live configs participating in provider preservation. */
+export function preservedProviderOwnerConfigs(): OcxConfig[] {
+  return [...preservationOwnerStates].map(state => state.config);
+}
+
 /**
  * Remember provider rows that exist on disk but are intentionally absent from
  * the live routing config (added by an external editor after the proxy booted).
@@ -177,6 +186,16 @@ export function setPreservedDiskOnlyProviders(
   providers: Record<string, OcxProviderConfig> | null,
 ): void {
   preservedDiskOnlyProviders = providers;
+}
+
+/** Rebuild disk-only preservation from an authoritative snapshot after live recovery. */
+export function refreshPreservedDiskOnlyProviders(config: OcxConfig, disk: OcxConfig): void {
+  const liveConfigs = [config, ...[...preservationOwnerStates]
+    .map(state => state.config)
+    .filter(owner => owner !== config)];
+  const preserved = Object.fromEntries(Object.entries(disk.providers ?? {})
+    .filter(([name]) => liveConfigs.some(live => !Object.hasOwn(live.providers ?? {}, name))));
+  preservedDiskOnlyProviders = Object.keys(preserved).length > 0 ? preserved : null;
 }
 
 /**

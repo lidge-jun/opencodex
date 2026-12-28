@@ -8,6 +8,7 @@ import { observeClientStopOwner, readClientStopProcessStart } from "../../src/cl
 import { resolveWindowsCurrentSid } from "../../src/codex/windows-current-sid";
 
 import { resolveTrustedWindowsPowerShellExe, resolveTrustedWindowsSystemDirectory } from "../../src/lib/windows-elevation";
+import { loadSystemPowerShellModules } from "../../src/lib/powershell-system-modules";
 import { windowsLauncherVbsPath } from "../../src/service/state";
 import {
   decodeServiceStatusProcess,
@@ -393,7 +394,9 @@ async function ownerEnrichmentCase(budget: keyof typeof ownerBudgetCases, deadli
   // A cap equal to the reserve puts the owner cutoff at the helper's own start.
   const script = windowsProcessSnapshotScript(budget === "cap-reached" ? SNAPSHOT_OWNER_RESERVE_MS : 60_000).replace(
     "[Security.Principal.WindowsIdentity]::GetCurrent().User.Value", "'S-1-5-21-100-200-300-1001'",
-  ).replace("[Diagnostics.Stopwatch]::StartNew()", "(New-FixtureClock)");
+  ).replace("[Diagnostics.Stopwatch]::StartNew()", "(New-FixtureClock)")
+    // PowerShell on Linux has no CimCmdlets module. The fixture defines both of its cmdlets itself.
+    .replace(process.platform === "win32" ? "" : loadSystemPowerShellModules("Microsoft.PowerShell.Utility", "CimCmdlets"), "");
   const prelude = [
     "$script:ownerReads = 0; $script:refreshReads = 0;",
     "function New-FixtureClock { $script:elapsed = " + (budget === "expired" ? 1500 : 0) + "; $clock = [pscustomobject]@{};",

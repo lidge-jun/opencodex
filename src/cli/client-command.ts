@@ -59,6 +59,8 @@ interface ObservedRow extends ClientRow {
   supersededBy?: string;
   /** The client's settings are there and could not be judged, whether or not its app was detected. */
   unreadable?: boolean;
+  /** Aside itself only: an interrupted change belongs to none of its listed profiles. */
+  unlistedPending?: boolean;
   /** Switching it off works although its state blocks switching it on. */
   canDisconnect?: boolean;
   /** The conflict is an ordinary choice of a user who never connected this client. */
@@ -116,6 +118,7 @@ function detailedRow(family: ClientFamily, row: Json): ObservedRow {
   return {
     ...rowOf(family, row, row.clientId, fileClientState(row as unknown as Detailed), row.installed),
     ...(unsafe || row.unavailableEvidence === true ? { unreadable: true } : {}),
+    ...(row.unlistedPending === true ? { unlistedPending: true } : {}),
     ...(canDisconnectClient(row as unknown as Parameters<typeof canDisconnectClient>[0]) ? { canDisconnect: true } : {}),
     ...(ownChoice ? { ownChoice } : {}),
   };
@@ -367,8 +370,8 @@ function findingFor(row: ObservedRow, named: boolean): Finding | null {
   switch (row.unifiedState) {
     case "recovering":
       if (row.family !== "file") return found("interrupted", "A change to its settings did not finish. Repeat it with on, or take it back with off.", `ocx client on ${scope}`);
-      // Aside is recovered by profile. What is left on the whole client belongs to a profile Aside no longer lists.
-      if (row.clientId === "aside" && row.profile === undefined) return found("interrupted", "A change to a profile that Aside no longer lists did not finish. It can be settled once that account is signed in to Aside again.");
+      // Aside is recovered by profile. What is left on the whole client is in a store no listed profile uses.
+      if (row.clientId === "aside" && row.profile === undefined) return found("interrupted", "A change that no listed Aside profile shows did not finish. OpenCodex settles it when it starts while that account is signed in to Aside.");
       return found("interrupted", "A change to its file did not finish.", `ocx client recover ${scope}`);
     case "conflict":
       if (row.ownChoice && !named) return null;
@@ -402,8 +405,12 @@ async function examine(client: string | undefined, profile: string | undefined, 
       const own = profileRowsOf(row.clientId, await sendClientRequest(clientProfilesRequest(row.clientId), deps, {}, READ));
       // Hermes's default profile is the client itself, and every command means it when none is named.
       judged.push(...own.map(entry => entry.profile === "default" ? { ...entry, profile: undefined } : entry));
-      const explained = own.some(entry => entry.unifiedState === row.unifiedState);
-      if (own.length === 0 || ((row.unifiedState === "recovering" || row.unifiedState === "unavailable") && !explained)) judged.push(row);
+      const interrupted = row.unifiedState === "recovering";
+      const explained = !row.unlistedPending && own.some(entry => entry.unifiedState === row.unifiedState && (interrupted || !row.unreadable || entry.unreadable));
+      const kept = own.length === 0 || ((interrupted || row.unifiedState === "unavailable") && !explained);
+      if (kept) judged.push(row);
+      // Aside itself is "unreadable" when a record can be one no listed profile shows, so neither a profile nor an interrupted change explains that.
+      if (row.clientId === "aside" && row.unreadable && (interrupted || !kept)) judged.push({ ...row, unifiedState: "unavailable" });
     } catch (error) {
       judged.push(row);
       unavailable.push(unread(`${row.clientId}-profiles`, error));

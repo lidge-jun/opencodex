@@ -52,27 +52,6 @@ export const GENERATED_PATHS = [
 ] as const;
 
 /**
- * Translation catalogues. Hand-written, and exempt for a different reason: they grow by one
- * line per UI string in ten locales at once, so a cap would block every new string in the
- * GUI rather than any oversized module. gui/src/i18n/en.ts describes itself as the TKey
- * source of truth; nothing generates these.
- */
-export const I18N_CATALOG_PATHS = [
-  "gui/src/i18n/de.ts",
-  "gui/src/i18n/en.ts",
-  "gui/src/i18n/es.ts",
-  "gui/src/i18n/fr.ts",
-  "gui/src/i18n/ja.ts",
-  "gui/src/i18n/ko.ts",
-  "gui/src/i18n/pt.ts",
-  "gui/src/i18n/ru.ts",
-  "gui/src/i18n/tr.ts",
-  "gui/src/i18n/vi.ts",
-  "gui/src/i18n/zh.ts",
-  "gui/src/i18n/zh-TW.ts",
-] as const;
-
-/**
  * Hand-maintained data snapshots. Records, not code: their size tracks how much was recorded,
  * and splitting one would hide provenance rather than reduce complexity.
  *
@@ -87,7 +66,6 @@ export const DATA_SNAPSHOT_PATHS = [
 /** Every path exempt from a size cap, whatever the reason. */
 export const EXEMPT_PATHS = [
   ...GENERATED_PATHS,
-  ...I18N_CATALOG_PATHS,
   ...DATA_SNAPSHOT_PATHS,
 ].sort() as readonly string[];
 

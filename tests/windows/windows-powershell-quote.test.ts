@@ -163,6 +163,8 @@ const PLAIN_VALUES: Record<string, Record<string, readonly string[]>> = {
     "src/cli/doctor-codex-update.ts": ["quoted(path, probes.platform)"],
     "src/codex/app-server-processes.ts": ["basenameMatch", "codeModeMatch"], "src/codex/shim-templates.ts": ["internalCommands", "valueOptions", "cliArgs"],
     "src/lib/windows-service-wrappers.ts": ["paths.map(quotePowerShell).join(\", \")"], "src/claude/intercept/picker-trust-windows.ts": ["host"],
+    "src/service/windows-process-evidence.ts": ['loadSystemPowerShellModules("Microsoft.PowerShell.Utility", "CimCmdlets")'],
+    "src/codex/windows-store-codex.ts": ['loadSystemPowerShellModules("Microsoft.PowerShell.Management", "Microsoft.PowerShell.Utility", "Appx")'],
     "scripts/codex-queue.test.mjs": ["args.map((arg, index) => flagPositions.has(index) ? arg : quotePowerShell(arg)).join(' ')"],
   },
   "a fixed part of a script": {

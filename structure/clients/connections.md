@@ -45,7 +45,9 @@ service manager is not probed: restore refuses only a `foreign` verdict, which o
 service state yields (a manager definition naming other homes reads `unknown`), so the recorded state
 alone decides the preview's refusal. `tests/server/connection-status-routes.test.ts` runs
 `tests/fixtures/connection-restore-preview-runner.ts` in temporary homes and compares the preview
-with the real restore for injected, edited, native, external-provider and foreign-owner homes.
+with the real restore for injected, edited, native, external-provider and foreign-owner homes, and for homes without a journal whose
+profile is generated or the user's. `profilePreserved` says that restore keeps `opencodex.config.toml` because it holds content OpenCodex
+did not generate ([Codex home](../codex-home.md)), and `ocx connections` prints it.
 
 **Claude** (`src/claude/connection-projection.ts`): one Claude Code row per registered home —
 `registeredClaudeConfigDirs` (`src/claude/auth-detect.ts`) returns the default `claudeConfigDir`

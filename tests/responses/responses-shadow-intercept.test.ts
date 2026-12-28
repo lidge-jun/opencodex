@@ -797,6 +797,7 @@ async function shadowApi(
   method: string,
   body?: unknown,
   save?: (config: OcxConfig) => void,
+  status = 200,
 ): Promise<Record<string, unknown>> {
   // Management API enforces a same-origin gate; a browserless caller must look local.
   const headers: Record<string, string> = { origin: "http://127.0.0.1:10100", host: "127.0.0.1:10100" };
@@ -811,7 +812,7 @@ async function shadowApi(
     ...(save ? { saveConfigPreservingClaudeCode: save } : {}),
   });
   expect(res).not.toBeNull();
-  expect(res!.status).toBe(200);
+  expect(res!.status).toBe(status);
   return await res!.json() as Record<string, unknown>;
 }
 
@@ -1039,11 +1040,11 @@ describe("shadow-call settings API reports the intercepted source models", () =>
       } as OcxConfig;
       const error = new ConfigWritePublishedError(new Error("bookkeeping"));
 
-      await expect(shadowApi(config, "PUT", {
+      expect(await shadowApi(config, "PUT", {
         enabled: false,
         model: "xai/grok-4.6",
         sourceModels: ["gpt-6-luna"],
-      }, () => { throw error; })).rejects.toBe(error);
+      }, () => { throw error; }, 500)).toMatchObject({ published: true, bookkeepingError: { code: "config_bookkeeping_failed" } });
 
       expect(config.shadowCallIntercept).toEqual({
         enabled: false,

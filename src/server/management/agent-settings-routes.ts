@@ -505,7 +505,7 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
         }
         (deps.saveConfigPreservingClaudeCode ?? saveConfigPreservingClaudeCode)(config);
       } catch (error) {
-        rollback();
+        if (!(error instanceof ConfigWritePublishedError)) rollback();
         throw error;
       }
       return null;

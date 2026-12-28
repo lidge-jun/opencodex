@@ -39,7 +39,10 @@ refusals have one implementation.
 - `list` (`ocx.clients/1`) and `doctor` (`ocx.client-doctor/1`) combine four sources. One that cannot be read is named in
   `unavailable` and exits 1, while the other rows are printed. When none can be read, the first error is the result.
 - `doctor` judges Aside and Hermes by profile, because that is how they are changed. An interrupted change of a profile Aside no
-  longer lists is named without a command, because nothing can settle it until the profile is back.
+  longer lists is named without a command, because nothing can settle it until the profile is back. `unlistedPending` on Aside itself
+  tells it from one of a listed profile, also when it is in a store that a listed profile does not use, so both are reported when both
+  exist. A record in any of Aside's own stores that cannot be read (`unavailableEvidence` on Aside itself) is always reported, also beside a listed profile that is unavailable for a
+  reason of its own and beside an interrupted change.
 - `doctor` reports settings the server calls `unsafe` even when the client's app was not detected. Aside is the exception. Its row
   is also `unsafe` when Aside is absent, so without a listed profile it counts only with `unavailableEvidence`, which
   `src/integrations/aside-profiles.ts` sends when an account list or a store exists and cannot be read. An interrupted change
