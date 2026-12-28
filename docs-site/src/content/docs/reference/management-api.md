@@ -1016,6 +1016,11 @@ Ignore unfamiliar optional features. If a required feature is unknown, update th
 before starting a turn. Older servers without this endpoint support only baseline behavior.
 Discard cached results whenever the process, boot ID or build changes.
 
+A management request can carry `X-OpenCodex-Expected-Build` with `<version>+<buildSha>` from that
+response, leaving the part after `+` empty when `buildSha` is null. If another build is running by
+the time the request arrives, it answers 412 with `code: "server_build_changed"` and changes nothing.
+The header is optional. A server that supports it lists `expected-build/1` in `optional`.
+
 ### Proxy engine selection
 
 Open **Proxy → Overview** in the Modern dashboard or run `ocx status` to compare

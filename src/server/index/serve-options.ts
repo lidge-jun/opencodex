@@ -1,4 +1,5 @@
 import { runtimeHealth } from "../runtime-capabilities";
+import { expectedBuildRefusal } from "../expected-build";
 import { CAPABILITIES_PROOF_HEADER, capabilitiesProof } from "../../lib/runtime-capability-proof";
 import { preSend } from "../responses/pre-send";
 import { rethrowRequestContainerCapacity } from "../request-container-budget";
@@ -705,6 +706,8 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         };
         const apiAuthError = requireManagementAuth(req, managementAuth, config, localManagementAuth);
         if (apiAuthError) return withManagementCors(apiAuthError, req, config);
+        const otherBuild = expectedBuildRefusal(req);
+        if (otherBuild) return withManagementCors(otherBuild, req, config);
         // Which credential passed the gate, resolved from the same session table the
         // gate used. Consent-bearing routes need this: request headers are forgeable
         // by anything holding the admin token, the credential is not.

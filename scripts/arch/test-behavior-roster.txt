@@ -3617,6 +3617,7 @@
 1	a managed release directory shows the npm latest, no git-pull hint and no manual update
 1	a managed release with an unknown latest version stays read-only and can be rechecked
 1	a managed service is stopped through the previous version before the swap and repaired after it
+1	a management write prepared for another build is refused before it changes anything
 1	a manager query timeout remains unknown despite a matching state record
 1	a manager's explicit refusal cannot turn into an ordinary fallback
 2	a mandatory tool capability change applies to the next request (%s)
