@@ -64,11 +64,15 @@ describe("the setting", () => {
   test("accepts only http origins with a private IPv4 address", () => {
     for (const origin of ["http://10.0.0.5:10100", "http://172.16.0.1", "http://172.31.255.1:8080", LAN]) {
       expect(parseDashboardRememberHttpOrigins([origin])).toEqual(new Set([origin]));
+      expect(parseDashboardRememberHttpOrigins([`${origin}/`])).toEqual(new Set([origin]));
     }
+    // A browser drops the default port from its origin.
+    expect(parseDashboardRememberHttpOrigins(["http://10.0.0.5:80"])).toEqual(new Set(["http://10.0.0.5"]));
     for (const value of [
       LAN, [], [1], ["https://192.168.1.20:10100"], ["http://nas.local:10100"], ["http://203.0.113.9:10100"], ["http://172.32.0.1"],
       ["http://127.0.0.1:10100"], ["http://169.254.1.1"], ["http://100.64.0.1"], ["http://[fd00::1]:10100"], ["http://192.168.1.20.example.test"],
-      ["http://192.168.1.*:10100"], [`${LAN}/path`], ["http://user@192.168.1.20:10100"], [LAN, "http://nas.local"],
+      ["http://192.168.1.*:10100"], [`${LAN}/path`], [`${LAN}/dir/..`], [`${LAN}/.`], [`${LAN}?a`], [`${LAN}#a`], [`${LAN}\\`], [` ${LAN}`],
+      ["http://user@192.168.1.20:10100"], ["http://@192.168.1.20:10100"], [LAN, "http://nas.local"],
       Array.from({ length: 17 }, (_, i) => `http://10.0.0.${i + 1}`),
     ]) expect(parseDashboardRememberHttpOrigins(value)).toBeString();
   });

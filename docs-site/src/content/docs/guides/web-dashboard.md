@@ -104,8 +104,9 @@ you trust, list the exact origins:
 - The setting is honored only on a non-loopback bind of a standalone instance. A Hub ignores it.
 - Removing an origin and restarting blocks its remembered devices, but does not delete them: listing
   the origin again within the 30 days lets them back in. To revoke them for good, use **Forget this
-  device** in each browser before you remove the origin, or delete `dashboard-sessions.json` in the
-  OpenCodex home, which signs out every remembered device.
+  device** in each browser before you remove the origin. Or stop OpenCodex, delete
+  `dashboard-sessions.json` in the OpenCodex home, and start it again; that signs out every
+  remembered device.
 - The Origin checks, the 30-day expiry, Forget and the consent restrictions above are unchanged. A
   remembered device still cannot spend resets.
 

@@ -10,6 +10,8 @@ import { z } from "zod";
  */
 export const MAX_DASHBOARD_REMEMBER_HTTP_ORIGINS = 16;
 
+/** Checked on the raw text: the URL parser would fold `/dir/..` into a bare origin. */
+const BARE_HTTP_ORIGIN = /^http:\/\/[^/\\?#@\s]+\/?$/i;
 const PRIVATE_IPV4 = /^(?:10\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])|192\.168)\.\d{1,3}\.\d{1,3}$/;
 
 /** The canonical origins, or the reason the setting is unusable. */
@@ -20,9 +22,10 @@ export function parseDashboardRememberHttpOrigins(value: unknown): ReadonlySet<s
   const origins = new Set<string>();
   for (const entry of value) {
     let url: URL;
-    try { url = new URL(typeof entry === "string" ? entry : ""); } catch { return "each entry must be one exact http origin"; }
+    if (typeof entry !== "string") return "each entry must be one exact http origin";
+    try { url = new URL(entry); } catch { return "each entry must be one exact http origin"; }
     if (url.protocol !== "http:") return "each origin must use http (an https origin needs no entry)";
-    if (url.username || url.password || url.pathname !== "/" || url.search || url.hash) {
+    if (!BARE_HTTP_ORIGIN.test(entry)) {
       return "each entry must be an origin without credentials, path, query, or fragment";
     }
     // The URL parser canonicalizes other IPv4 spellings (0x0a.0.0.1) before this check sees them.
