@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { copyFileSync, existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { parseArgs, runCheckI18n } from "../../scripts/check-i18n";
 import { compareWithRef } from "../../scripts/lib/i18n-compare-ref";
 import { domainByPrefix, domainOfKey, LOCALE_DOMAINS } from "../../scripts/lib/i18n-domains";
@@ -304,6 +305,24 @@ describe("i18n layout check", () => {
     const report = await runCheckI18n({ rootDir: root, domains, fixLayout: true });
     expect(report.catalogErrors).toEqual([]);
     expect(read(root, `${I18N}/tr.ts`)).toContain('...extraCopy("tr")');
+  });
+
+  test("the checker attributes copy errors without calling unrelated exports", async () => {
+    const root = splitFixture();
+    addEnglishTable(root, "table.key");
+    const file = `${I18N}/extra-copy.ts`;
+    writeFixtureFile(root, file, [
+      'export const extraCopy = (locale: string) => ({ "table.key": locale === "ko" ? "테스트" : locale + " {name}" });',
+      'export let calls = 0;',
+      'export function useCopy() { calls++; }',
+      'export function helper() { calls++; }',
+    ].join("\n"));
+    const report = await runCheckI18n({ rootDir: root, domains, fixLayout: true });
+    expect(report.catalogErrors).toContainEqual(expect.objectContaining({
+      kind: "placeholder-mismatch", file, locale: "ko", key: "table.key",
+    }));
+    expect((await import(pathToFileURL(join(root, file)).href)).calls).toBe(0);
+    expect(report.summary.sidecarFiles).toBe(1);
   });
 
   test("a key that a copy table and a domain module both define stops the fix", async () => {

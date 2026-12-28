@@ -418,12 +418,18 @@ export function checkLocaleLayout(repoRoot: string, plan: LocaleLayoutPlan): Lay
 
 /**
  * Find keys that two copy tables, or a copy table and a domain module, both define. The later spread
- * would win, so moving a key or adding a table could then change a text.
+ * would win, so moving a key or adding a table could then change a text. Keep each key’s source
+ * for diagnostics without loading other modules or calling unrelated exports.
  */
-export async function findCopyTableOverlaps(repoRoot: string, plan: LocaleLayoutPlan): Promise<LayoutError[]> {
+export async function inspectCopyTables(repoRoot: string, plan: LocaleLayoutPlan): Promise<{
+  errors: LayoutError[];
+  keyFiles: LocaleLayoutPlan["keyFiles"];
+}> {
+  const keyFiles: LocaleLayoutPlan["keyFiles"] = new Map();
   const errors = new Map<string, LayoutError>();
   for (const locale of GUI_LOCALES) {
     const owners = new Map(plan.keyFiles.get(locale) ?? []);
+    keyFiles.set(locale, owners);
     for (const { callee, specifier } of plan.copyTables) {
       const path = join(repoRoot, I18N_REL, `${specifier}.ts`);
       const file = normalizeRel(repoRoot, path);
@@ -439,7 +445,7 @@ export async function findCopyTableOverlaps(repoRoot: string, plan: LocaleLayout
       }
     }
   }
-  return [...errors.values()];
+  return { errors: [...errors.values()], keyFiles };
 }
 
 /**
@@ -594,6 +600,6 @@ export async function fixLocaleLayout(
   options: LocaleLayoutOptions = {},
 ): Promise<{ plan: LocaleLayoutPlan; changed: string[] }> {
   const plan = planLocaleLayout(repoRoot, options);
-  if (plan.blocking.length === 0) plan.blocking.push(...await findCopyTableOverlaps(repoRoot, plan));
+  if (plan.blocking.length === 0) plan.blocking.push(...(await inspectCopyTables(repoRoot, plan)).errors);
   return { plan, changed: writeLocaleLayout(repoRoot, plan) };
 }

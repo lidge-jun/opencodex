@@ -41861,6 +41861,7 @@
 1	a key that a copy table and a domain module both define stops the fix
 1	a prefix in two domains is an error, and the longest prefix wins
 1	reports a file over the size limit
+1	the checker attributes copy errors without calling unrelated exports
 1	this repository follows its own layout in every locale
 # icacls executable authority
 1	default runners resolve icacls from the trusted System32 path, not PATH
