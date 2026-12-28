@@ -22,9 +22,11 @@ export function replyIdentity(h: Headers, input: unknown): Identity | undefined 
     || h.has("x-openai-subagent") || h.has("x-codex-parent-thread-id")) return;
   const m = requestTurnMetadata(input, h);
   if (m?.request_kind !== "turn" || m.subagent_kind != null || m.parent_thread_id != null
-    || (m.thread_source != null && m.thread_source !== "user") || (m.model != null && m.model !== b?.model)
+    // Desktop keeps the second source on ordinary user-created conversations.
+    || (m.thread_source != null && m.thread_source !== "user" && m.thread_source !== "cloud_threads.create") || (m.model != null && m.model !== b?.model)
     || !uuid(m.thread_id) || !uuid(m.turn_id) || m.thread_id === m.turn_id
-    || h.get("thread-id") !== m.thread_id) return;
+    || h.get("thread-id") !== m.thread_id
+    || ["session_id", "session-id"].some(name => !!h.get(name) && !uuid(h.get(name)))) return;
   return { thread: m.thread_id, turn: m.turn_id, selector: b!.model };
 }
 

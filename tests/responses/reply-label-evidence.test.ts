@@ -34,7 +34,7 @@ function row(input = "personal-pool", kind = "combo", actual = model) {
     ],
   } as any;
 }
-const read = (r: any, header?: string, input = r.requestedModel) => finalReplyLabel(r, id, thread, input, header ?? null, "zh");
+const read = (r: any, header?: string, input = r.requestedModel) => finalReplyLabel(r, id, new Headers({ "thread-id": thread }), input, header ?? null, "zh");
 const mark = (prefix = "组合", name = model) =>
   "\n\n---\n\n\x60" + prefix + " · " + name + " · 路由档位 Low\x60";
 
@@ -232,6 +232,6 @@ test("language changes preserve identifiers and distinguish sent, routed and mis
     }
   }
   const r = row("daily", "combo", alt);
-  expect(finalReplyLabel(r, id, thread, "daily", null, "en")).toEndWith("Combo · GPT-6.2 Sol · Routed effort Low\x60");
+  expect(finalReplyLabel(r, id, new Headers({ "thread-id": thread }), "daily", null, "en")).toEndWith("Combo · GPT-6.2 Sol · Routed effort Low\x60");
   expect(strip("reply" + mark().replace("路由档位", "Routed effort"))).toContain("Routed effort");
 });

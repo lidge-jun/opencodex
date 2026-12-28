@@ -1,8 +1,15 @@
 import { replaceSseDataPayload, sseDataPayload } from "../sse-payload-rewrite";
+import { excludedFields, HiddenTail, needsBinding, outputFree, StreamIdentity } from "./reply-label-closing";
 import { strip } from "./reply-label-history";
+import { mayDecide, reviewNotice } from "./reply-label-notices";
 type Row = Record<string, any>;
 type Find = () => string | undefined;
 const cap = 4 * 1024 * 1024;
+const maxFrames = 32;
+// The backend can finish its last item well before the response terminal.
+// Once the terminal arrives the stream normally closes at once.
+const upstreamClosureWaitMs = 8_000;
+const afterTerminalWaitMs = 750;
 const decoder = new TextDecoder("utf-8", { fatal: true });
 function skipItem(item?: Row) {
   if (!item) return false;
@@ -65,26 +72,76 @@ function nonstream(buf: Buffer, find: Find) {
 
 type Frame = { raw: Buffer; e: Row };
 function decode(raw: Buffer) {
-  const data = sseDataPayload(decoder.decode(raw));
+  const source = decoder.decode(raw);
+  const data = sseDataPayload(source);
   if (!data) return { type: ":comment" };
   if (data === "[DONE]") return { type: ":done" };
   const e = JSON.parse(data);
   if (typeof e?.type !== "string" || e.type.startsWith(":")) throw Error();
+  // A payload cannot mask a conflicting SSE event name such as "error".
+  if (source.split(/\r?\n/).some(line => line.startsWith("event:") && !["", "message", e.type].includes(line.slice(6).trim())))
+    throw Error();
   return e;
 }
 function encode(f: Frame) {
   return Buffer.from(replaceSseDataPayload(decoder.decode(f.raw), JSON.stringify(f.e)));
 }
 
-function amend(tail: Frame[], delta: Row | undefined, find: Find) {
+function consistentText(tail: Frame[], delta: Row | undefined, closed: Row, source: Row) {
+  const item = closed.item;
+  const same = (e: Row) =>
+    (e.item_id == null || e.item_id === item.id) &&
+    (e.output_index == null || e.output_index === closed.output_index) &&
+    (e.content_index == null || e.content_index === item.content.length - 1);
+  if (delta && (!same(delta) || delta.text !== source.text)) return false;
+  return tail.every(({ e }) => {
+    if (e.type === "response.output_text.done") return same(e) && e.text === source.text;
+    if (e.type === "response.content_part.done") return same(e) && e.part?.type === "output_text" && e.part.text === source.text;
+    return true;
+  });
+}
+
+type Closing = {
+  tail: Frame[]; early: Frame[]; delta: Row | undefined;
+  identity: StreamIdentity; omit: Set<string>; lastSequence: number;
+};
+function amend({ tail, early, delta, identity, omit, lastSequence }: Closing, find: Find) {
   let closed: Row | undefined, terminal: Row | undefined;
-  for (const { e } of tail) {
+  let sequence = lastSequence, bindingNeeded = false, echoedModel = false;
+  const hidden = new HiddenTail(omit);
+  const notices: Frame[] = [];
+  // Events that are not part of the reply are forwarded without changes.
+  const foreign = new Set<Row>();
+  for (const f of tail) {
+    const { e } = f;
     if (e.type === ":comment") continue;
     if (e.type === ":done" && terminal) continue;
     if (terminal) return;
+    if (e.sequence_number !== undefined) {
+      if (!Number.isSafeInteger(e.sequence_number) || e.sequence_number <= sequence
+        || e.sequence_number >= Number.MAX_SAFE_INTEGER) return;
+      sequence = e.sequence_number;
+    }
+    if (outputFree(e, identity)) {
+      foreign.add(e);
+      bindingNeeded ||= needsBinding(e);
+      echoedModel ||= e.type === "codex.response.metadata" && Object.hasOwn(e.headers, "openai-model");
+      continue;
+    }
+    if (e.type === "response.metadata") {
+      foreign.add(e);
+      notices.push(f);
+      continue;
+    }
     switch (e.type) {
+      case "response.output_item.added":
       case "response.output_item.done":
-        if (closed || e.item?.type !== "message") return;
+        if (closed) {
+          if (!hidden.accept(e, closed.output_index)) return;
+          foreign.add(e);
+          break;
+        }
+        if (e.type !== "response.output_item.done" || e.item?.type !== "message") return;
         closed = e;
         break;
       case "response.completed":
@@ -99,31 +156,42 @@ function amend(tail: Frame[], delta: Row | undefined, find: Find) {
         return;
     }
   }
-  if (!closed || !terminal) return;
+  if (!closed || !terminal || !hidden.settled()) return;
   const item = closed.item,
     source = prose(item),
     r = terminal.response,
     copy = snapshot(r);
   if (!source || copy === null) return;
+  // Earlier notices were already forwarded. Only a decision about this reply counts.
+  if (early.some(({ e, raw }) => mayDecide(e) && reviewNotice(e, identity, item.id, raw.length) === "against")) return;
+  if (notices.some(({ e, raw }) => reviewNotice(e, identity, item.id, raw.length) !== "neutral")) return;
+  // The ChatGPT backend ends a streamed reply with an explicitly empty output
+  // array. The items were already delivered, so there is no copy to compare.
+  // The deltas, both text closures and the finished item must still agree.
+  const streamed = !copy && Array.isArray(r.output) && !r.output.length && !hidden.items.length
+    && !!delta?.coordinates && item.content.length === 1 && item.status === "completed"
+    && (r.output_text === undefined || r.output_text === source.text);
+  const index = closed.output_index;
+  if (bindingNeeded && (!identity.bound() || !(copy || streamed))) return;
+  if (echoedModel && r.model != null && r.model !== identity.served) return;
+  if (notices.length) {
+    if (!identity.bound() || !identity.modelsAgree(r.model) || !(copy || streamed) || !delta?.coordinates
+      || !Number.isSafeInteger(index) || index < 0 || item.content.length !== 1 || item.status !== "completed"
+      || (r.output_text !== undefined && r.output_text !== source.text)) return;
+    if (copy && (!hidden.matches(r.output, index, copy) || copy.status !== "completed"
+      || r.output.filter((v: Row) => v.id === item.id).length !== 1
+      || r.output.slice(0, index).some((v: Row) => v.type !== "reasoning"
+        && !(v.type === "message" && v.phase === "commentary")))) return;
+  }
+  if (hidden.items.length && (!copy || !hidden.matches(r.output, index, copy))) return;
+  if (!consistentText(tail, delta, closed, source)) return;
   const part = prose(copy);
   if (copy && (copy.id !== item.id || part?.text !== source.text || copy.content.length !== item.content.length
     || copy.content.some((p: Row, i: number) => p.text !== item.content[i].text))) return;
-  const same = (e: Row) =>
-    (e.item_id == null || e.item_id === item.id) &&
-    (e.output_index == null || e.output_index === closed.output_index) &&
-    (e.content_index == null || e.content_index === item.content.length - 1);
-  if (delta && (!same(delta) || delta.text !== source.text)) return;
-  for (const { e } of tail) {
-    if (e.type === "response.output_text.done" && (!same(e) || e.text !== source.text)) return;
-    if (
-      e.type === "response.content_part.done" &&
-      (!same(e) || e.part?.type !== "output_text" || e.part.text !== source.text)
-    )
-      return;
-  }
   const suffix = find();
   if (!suffix) return;
   const out: Buffer[] = [];
+  const renumber = !!delta && !omit.has("delta.sequence_number");
   // Preserve sequence order and make streaming, completed and history text agree.
   if (delta) {
     const d = {
@@ -132,7 +200,7 @@ function amend(tail: Frame[], delta: Row | undefined, find: Find) {
       output_index: closed.output_index,
       content_index: item.content.length - 1,
       delta: suffix,
-      sequence_number: tail[0]?.e.sequence_number,
+      sequence_number: renumber ? tail[0]?.e.sequence_number : undefined,
     };
     const nl = tail[0]!.raw.includes("\r\n") ? "\r\n" : "\n";
     out.push(Buffer.from("event: " + d.type + nl + "data: " + JSON.stringify(d) + nl + nl));
@@ -142,13 +210,13 @@ function amend(tail: Frame[], delta: Row | undefined, find: Find) {
   if (part) part.text += suffix;
   for (const f of tail) {
     const { e, raw } = f;
-    if (e.type.startsWith(":")) {
+    if (e.type.startsWith(":") || (foreign.has(e) && (!renumber || e.sequence_number === undefined))) {
       out.push(raw);
       continue;
     }
     if (e.type === "response.output_text.done") e.text += suffix;
     if (e.type === "response.content_part.done") e.part.text += suffix;
-    if (delta && Number.isSafeInteger(e.sequence_number)) ++e.sequence_number;
+    if (renumber && Number.isSafeInteger(e.sequence_number)) ++e.sequence_number;
     out.push(encode(f));
   }
   return Buffer.concat(out);
@@ -156,7 +224,8 @@ function amend(tail: Frame[], delta: Row | undefined, find: Find) {
 
 // Only closing frames wait. Live deltas go straight through. An EOF without a
 // successful terminal, abort, malformed event or inconsistent ID keeps original bytes.
-function frames(find: Find) {
+function frames(find: Find, identity: StreamIdentity, omit: Set<string>) {
+  const early: Frame[] = [];
   let tail: Frame[] = [],
     held = 0,
     fragment: Buffer = Buffer.alloc(0),
@@ -165,7 +234,7 @@ function frames(find: Find) {
   let passthrough = false,
     terminal = false,
     messages = 0;
-  let responseID: string | undefined, currentItem: string | undefined;
+  let currentItem: string | undefined, lastSequence = -1;
   let timeout: ReturnType<typeof setTimeout> | undefined;
   function cancelTimeout() {
     if (timeout) clearTimeout(timeout);
@@ -186,10 +255,8 @@ function frames(find: Find) {
       passthrough = true;
     }
     const kind = e?.type;
-    if (kind === "response.created") {
-      if (responseID) passthrough = true;
-      responseID = e.response?.id;
-    }
+    if (kind === "response.created" && identity.id) passthrough = true;
+    if (kind) identity.track(e);
     if (kind === "response.output_item.added" && e.item?.type === "message") currentItem = e.item.id;
     if (kind === "response.output_text.delta" && e.item_id && currentItem && currentItem !== e.item_id)
       passthrough = true;
@@ -204,20 +271,37 @@ function frames(find: Find) {
       ++messages;
     if (
       !kind ||
+      e.error || e.last_error || e.incomplete_details ||
+      (kind === ":done" && !terminal) ||
       messages > 1 ||
       skipItem(e?.item) ||
       ["error", "response.failed", "response.cancelled", "response.incomplete"].includes(kind) ||
       (terminal && !kind.startsWith(":")) ||
-      (kind === "response.completed" && responseID && e.response?.id !== responseID) ||
+      (kind === "response.completed" && identity.id && e.response?.id !== identity.id) ||
       (kind === "response.output_text.delta" && (typeof e.delta !== "string"
         || (delta?.text?.length ?? 0) + e.delta.length > cap)) ||
       held + raw.length > cap ||
-      tail.length >= 32
+      tail.length >= maxFrames || early.length >= maxFrames
     )
       passthrough = true;
     if (passthrough) {
       emit(c);
       c.enqueue(raw);
+      return;
+    }
+    // A finished progress message must not use up the reply's closing deadline.
+    if (kind === "response.output_item.done" && e.item?.type === "message" && e.item.phase === "commentary" && tail.length) {
+      const parts = e.item.content;
+      if (typeof e.item.id !== "string" || !e.item.id || e.item.role !== "assistant" || e.item.status !== "completed"
+        || !Array.isArray(parts) || !parts.length
+        || !parts.every((p: Row) => p?.type === "output_text" && typeof p.text === "string")
+        || !tail.every(f => [":comment", "response.output_text.done", "response.content_part.done"].includes(f.e.type)
+          || outputFree(f.e, identity))
+        || !consistentText(tail, delta, e, parts.at(-1))) passthrough = true;
+      emit(c);
+      c.enqueue(raw);
+      currentItem = undefined;
+      delta = undefined;
       return;
     }
     if (
@@ -227,6 +311,10 @@ function frames(find: Find) {
       delta =
         kind === "response.output_text.delta"
           ? { item_id: e.item_id, output_index: e.output_index, content_index: e.content_index,
+              // Every delta names the same item and position.
+              coordinates: typeof e.item_id === "string" && !!e.item_id && e.content_index === 0
+                && Number.isSafeInteger(e.output_index) && e.output_index >= 0 && (!delta
+                  || (delta.coordinates && e.item_id === delta.item_id && e.output_index === delta.output_index)),
               text: (delta && delta.content_index === e.content_index ? delta.text : "") + e.delta }
           : undefined;
       emit(c);
@@ -239,9 +327,11 @@ function frames(find: Find) {
       (kind === "response.content_part.done" && e.part?.type === "output_text") ||
       (kind === "response.output_item.done" && e.item?.type === "message" && e.item?.phase !== "commentary")
     ) {
-      if (!tail.length) {
+      if (!tail.length || kind === "response.completed") {
         // Do not hold the final item indefinitely if a proxy keeps sending
-        // heartbeats or never closes an otherwise successful response.
+        // heartbeats or never closes an otherwise successful response. Only
+        // the terminal of this response switches to the short deadline.
+        cancelTimeout();
         timeout = setTimeout(() => {
           passthrough = true;
           try {
@@ -249,12 +339,16 @@ function frames(find: Find) {
           } catch {
             tail = [];
           } // downstream already cancelled
-        }, 750);
+        }, terminal ? afterTerminalWaitMs : upstreamClosureWaitMs);
         timeout.unref();
       }
       tail.push({ e, raw });
       held += raw.length;
-    } else c.enqueue(raw);
+    } else {
+      if (Number.isSafeInteger(e.sequence_number)) lastSequence = e.sequence_number;
+      if (kind === "response.metadata") early.push({ e, raw });
+      c.enqueue(raw);
+    }
   }
   return new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, c) {
@@ -303,7 +397,7 @@ function frames(find: Find) {
       if (terminal && !passthrough) {
         let amended;
         try {
-          amended = amend(tail, delta, find);
+          amended = amend({ tail, early, delta, identity, omit, lastSequence }, find);
         } catch {
           // The original frames remain available even if an optional rewrite fails.
           return emit(c);
@@ -344,11 +438,12 @@ function jsonBody(find: Find) {
   });
 }
 
-export function decorateReply(r: Response, find: Find) {
+export function decorateReply(r: Response, find: Find, excluded: string | null = null) {
   if (r.status !== 200 || r.bodyUsed || !r.body || r.body.locked || r.headers.has("content-encoding"))
     return r;
   const mime = r.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
-  const t = mime === "text/event-stream" ? frames(find) : mime === "application/json" ? jsonBody(find) : null;
+  const t = mime === "text/event-stream"
+    ? frames(find, new StreamIdentity(r.headers.get("openai-model")), excludedFields(excluded)) : mime === "application/json" ? jsonBody(find) : null;
   if (!t) return r;
   const headers = new Headers(r.headers);
   for (const name of ["content-length", "etag", "content-md5", "digest", "content-digest"])

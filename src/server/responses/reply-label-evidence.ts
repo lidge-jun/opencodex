@@ -3,8 +3,8 @@
 import { replyLabel, type ReplyLabelLocale, type ReplyLabelSource as Source } from "../../combos/reply-label";
 import { outboundCredentials } from "../../lib/outbound-credential-registry";
 import type { PersistedUsageAttempt } from "../../usage/log-normalize";
-import { normalizeLogConversationId } from "../../usage/log-conversation-id";
 import type { RequestLogEntry } from "../request-log";
+import { nativeLogConversationIdFromHeaders } from "../request-log-conversation";
 
 const isJevAuto = (v: unknown) => v === "jev-auto" || v === "combo/jev-auto";
 export function selector(v: unknown): v is string {
@@ -191,11 +191,12 @@ function successfulModel(r: RequestLogEntry, last: PersistedUsageAttempt, header
 // The final log entry is captured in the same request closure, before
 // publication. No disk scan, latest-row query, or correlation by timestamp.
 export function finalReplyLabel(
-  r: RequestLogEntry, requestId: string, thread: string, selector: string,
+  r: RequestLogEntry, requestId: string, headers: Headers, selector: string,
   servedHeader: string | null, locale: ReplyLabelLocale,
 ): string | undefined {
   if (r.requestId !== requestId || r.inboundProtocol !== "responses" || r.status !== 200
-    || r.conversationId !== normalizeLogConversationId(thread)
+    // A forked thread is logged under the session it inherited.
+    || !r.conversationId || r.conversationId !== nativeLogConversationIdFromHeaders(headers)
     || r.surface || r.link || r.errorCode || r.localTerminalReason || r.failureStage || r.failureCause
     || r.terminalSource === "synthetic" || r.attemptNormalizationDropped
     || (r.terminalStatus && r.terminalStatus !== "completed")

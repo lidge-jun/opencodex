@@ -25,22 +25,33 @@ When the two languages differ, the setting displays the hub language and offers 
 
 For opted-in loopback Codex HTTP turns, `src/server/responses/reply-labels.ts` captures the original
 selector and one final request-log entry in the authenticated request closure. The normal log writer
-still receives that entry. `src/server/responses/reply-label-evidence.ts` checks the conversation digest,
+still receives that entry. `src/server/responses/reply-label-evidence.ts` checks the conversation digest
+that the request log derives from the same headers, so a forked thread matches the session it inherited, plus
 terminal status, route kind, last successful physical attempt and any served/wire identities. A
 routing decision can identify a combo or policy but cannot identify the winner after fallback.
 Ambiguity suppresses the label. Effort comes from the last attempt. A matching effective effort and
 explicit wire field on one send show the sent value as unconfirmed. Requested effort is routing intent.
 
 `src/server/responses/reply-label-output.ts` runs after accounting and before delivery to the client.
-It passes live deltas through, retaining at most 32 closing frames for 750 ms. JSON bodies, individual
+It passes live deltas through and retains at most 32 closing frames. The response terminal has 8 seconds
+to follow the finished message, and the stream 750 ms to close after it. JSON bodies, individual
 SSE events and retained closing bytes have a 4 MiB limit. Overflow, cancellation, malformed data or a
 missing successful terminal suppresses decoration. For one final prose message it appends one Markdown
 suffix consistently to the delta stream and snapshots. Tool iterations, JSON content, commentary,
 subagents and native WebSocket delivery have no suffix. Copies and saved history include the text.
+
+A terminal response can carry an explicitly empty `output`. The deltas, text closures and finished item
+must then agree with each other. `src/server/responses/reply-label-closing.ts` binds the response, lane and
+model identity and recognizes output-free control events and signed reasoning after the message.
+`src/server/responses/reply-label-notices.ts` judges `response.metadata` notices without interpreting category
+names. Every flag and decision must hold its exact neutral value. A decision against the reply suppresses the
+label wherever it arrives. An unreviewed event, field or identity among the closing frames does the same.
+All of these events are forwarded unchanged apart from consistent sequence numbers.
+
 `src/server/responses/reply-label-history.ts` removes the reserved ending on replayed final assistant
 messages in local Responses and compact requests, including after disabling or changing languages.
 Identical assistant-authored endings match the same grammar.
 
 `tests/server/reply-labels-e2e.test.ts` covers HTTP ingress, fallback and replay.
-`tests/responses/reply-label-output.test.ts` and `tests/responses/reply-label-evidence.test.ts` cover
-wire consistency and attribution.
+`tests/responses/reply-label-output.test.ts`, `tests/responses/reply-label-closing.test.ts` and
+`tests/responses/reply-label-evidence.test.ts` cover wire consistency, closing events and attribution.

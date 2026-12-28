@@ -1,3 +1,4 @@
+import { CODEX_EXCLUDE_STREAM_FIELDS_HEADER } from "../../codex/forward-transport-headers";
 import type { OcxConfig } from "../../types";
 import { addRequestLog, type RequestLogEntry } from "../request-log";
 import { finalReplyLabel } from "./reply-label-evidence";
@@ -27,8 +28,8 @@ export function captureReplyLabel(request: Request, requestId: string, config: O
       return decorateReply(response, () => {
         const settings = config.routedReplyLabels;
         if (!entry || request.signal.aborted || !settings?.enabled) return;
-        return finalReplyLabel(entry, requestId, owner.thread, owner.selector, header, settings.locale);
-      });
+        return finalReplyLabel(entry, requestId, request.headers, owner.selector, header, settings.locale);
+      }, request.headers.get(CODEX_EXCLUDE_STREAM_FIELDS_HEADER));
     },
   };
 }

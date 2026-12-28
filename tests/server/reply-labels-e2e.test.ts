@@ -63,11 +63,11 @@ test("Codex HTTP ingress labels only the successful fallback, follows the hub la
   } as unknown as ServeOptionsContext);
   const server = Bun.serve<WsData>({ ...options, hostname: "127.0.0.1", port: 0 });
   const thread = crypto.randomUUID();
-  const send = async (model: string, stream: boolean, input: unknown = "Hello") => {
+  const send = async (model: string, stream: boolean, input: unknown = "Hello", session = thread) => {
     const metadata = { thread_id: thread, turn_id: crypto.randomUUID(), request_kind: "turn", model };
     const response = await fetch(new URL("/v1/responses", server.url), {
       method: "POST", headers: { "Content-Type": "application/json", "thread-id": thread,
-        "session-id": thread, "x-codex-turn-metadata": JSON.stringify(metadata) },
+        "session-id": session, "x-codex-turn-metadata": JSON.stringify(metadata) },
       body: JSON.stringify({ model, input, stream, reasoning: { effort: "low" } }),
     });
     expect(response.status).toBe(200);
@@ -85,6 +85,8 @@ test("Codex HTTP ingress labels only the successful fallback, follows the hub la
     config.routedReplyLabels = { enabled: true, locale: "zh" };
     expect(await send("choose", false)).toEndWith("路由 · GPT-6.2 Sol · 路由档位 Low\x60");
     expect(await send("second/" + last, true)).toBe("A reply");
+    // A forked thread keeps the session, and so the log identity, of its original.
+    expect(await send("daily", true, "Hello", crypto.randomUUID())).toEndWith("组合 · GPT-6.2 Sol · 路由档位 Low`");
     config.routedReplyLabels.enabled = false;
     expect(await send("daily", false, [{ role: "assistant", content: reply }, { role: "user", content: "Next" }])).toBe("A reply");
     const replay = JSON.stringify(sends.at(-1)!.input);
