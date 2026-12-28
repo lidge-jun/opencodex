@@ -744,6 +744,7 @@
 1	Home gateway writer refusal leaves the mode and fingerprint unchanged
 2	Home off restores before discovery fails or stalls (failure %s)
 1	Home stale gateway apply rechecks first-party mode at write admission
+1	Home swap during overlapping preflights cannot restore an earlier generation
 1	Home writes are not recorded
 2	Home-local Claude off preserves shared Messages exposure (%s)
 1	Hub rejects generic clients before reading a credential or attempting connect
@@ -829,6 +830,9 @@
 1	Lite declarations, choice, schemas and 190 client call/result pairs survive repeated native Sol turns
 1	Live upgrade disconnect releases admission while resolution remains pending
 1	Logs detail renders a route-decision section with an honest empty state
+1	M05/M07 Home keeps legacy v2 and signs sorted exact bytes for bounded offers
+1	M06–M08 authenticated body selection is per socket even with a warm unsigned hint
+1	M09 signed unknown requirement blocks HTTP, readiness and WS before data or fallback
 1	MCP allowed-tools null name preserves its raw selector without accepting function null names
 1	MESSAGE cache remains isolated by message type, account, parent and sender
 1	MESSAGE recovery reaches the provider and survives tool-result replay
@@ -1090,6 +1094,7 @@
 1	T3CODE_HOME binds detection, apply and Undo to the same relocated file
 1	TLS accepts claude.ai and rejects an off-host leaf issued by the picker root
 1	TLS rejects an IP-address leaf issued by the picker root
+1	TS and Rust share a proof vector and inclusive 8/64/80 limits
 1	TTL boundary admits at five minutes and refuses just beyond it
 1	TTL, total entry limit and config-home/provider scope are bounded
 1	TTY refuses without adding input listeners
@@ -3682,6 +3687,7 @@
 1	a new shared selection aborts obsolete model work and refuses its late publication
 1	a new steer cannot rescue an expired submission when timers are delayed
 2	a newer 429 %s fences the catalog candidate
+1	a newer Child's bound parity report ignores extensions and still validates every known field
 1	a newer refusal replaces the earned backoff and is read on the next sweep
 1	a newer roster omitting the requested model does not suppress valid model-denial recovery
 1	a newer runtime restores Persistent on a retained native Astra row after an earlier clamp
@@ -4594,6 +4600,7 @@
 1	a vision sidecar edit while a describe probe waits for its credential applies to the next request
 1	a waiting step holds removal for its own path
 1	a waiting step rechecks remembered state before starting
+1	a warm zstd hint never sends coded bytes on an unsigned or tampered connection
 1	a watch whose pidfile turns unreadable does not lift the block when its process ends
 1	a web-search sidecar send carries the routed account's credential
 1	a webSearchSidecar backend with no credential does not fall through to another paid backend
@@ -5485,6 +5492,7 @@
 1	auth mutation owner publishes pause, reauth, replacement and deletion without JEV loading
 1	auth refusals on one route are retried at most once per five minutes even while the other route flaps
 1	auth retries reach the Home's sshd at most 12 times in any hour
+1	auth upgrade waits for another verified socket and cannot cross a key, restart, reconnect or late reply
 1	auth, host-key, and forwarding failures become terminal until spawned again
 1	authMode-only PUT triggers system-env reconciliation (audit R2 #1)
 1	authenticated job reads require an active turn and remain available after the creation workflow fills
@@ -7685,6 +7693,7 @@
 1	legacy missing inbound policy is response-only; invalid consent is never coerced
 1	legacy no-map observations delete/recreate without reviving a pre-deletion attempt
 1	legacy owned env infers Desktop only without CLI intent
+1	legacy peer self-report omits new optional IDs and unknown fields cannot replace known facts
 1	legacy prepaid reports record the first physical send as well as later sends
 1	legacy records without per-key evidence cannot guess ownership from comments
 1	legacy recovery surfaces its full destructive scope before execution

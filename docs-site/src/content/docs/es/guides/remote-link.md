@@ -330,6 +330,8 @@ Eliminar los drenajes finales de enlace Home pendientes de solicitudes de retran
 
 ### Versiones del Home y del Child
 
+El Child verifica la lista de capacidades firmada por el Home en cada conexión. Con un Home anterior, las solicitudes siguen funcionando y el Child envía los cuerpos sin comprimir. Si el Home exige una capacidad que el Child no admite, el Child se detiene antes de enviar la solicitud e indica `link_required_capability_unsupported` en `/readyz`. Actualice el Child antes de volver a intentarlo.
+
 En el Home, `ocx link status --json` informa la versión `local` del Home, la versión de autenticación del relé y sus capacidades, y añade un bloque `peer` a cada enlace. No consulta nada por SSH: el Home aprende esos datos mediante la comprobación de autenticación que el Child envía antes de cada solicitud retransmitida. Desde 2.91.0, esa comprobación también contiene la versión y las capacidades del Child. El Home guarda lo aprendido en memoria; tras reiniciarlo, un enlace muestra `unknown` hasta que su Child retransmita otra solicitud.
 
 | Parte del enlace | Primera versión |

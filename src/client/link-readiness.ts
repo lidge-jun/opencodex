@@ -12,6 +12,8 @@
  *   `LINK_READINESS_WAIT_MS` for a running preflight before it answers `link_unverified`. An
  *   unauthenticated caller can therefore cause at most one preflight per TTL.
  */
+import { linkAuthNegotiation } from "./link-auth-negotiation";
+import { UNSUPPORTED_REQUIRED } from "../link/relay-capabilities";
 import { LINK_RELAY_AUTH_TIMEOUT_MS } from "../link/relay-auth";
 import { isLinkPort } from "../link/ports";
 import { probeLinkRelayPreflight, type BoundLinkRelayTarget, type LinkRelayPreflightResult } from "./link-relay-transport";
@@ -25,7 +27,7 @@ import type { ClientLinkSupervisorStatus } from "./link-tunnel";
 export const LINK_READINESS_REASONS = [
   "tunnel_idle", "tunnel_connecting", "tunnel_failed", "tunnel_unavailable", "sidecar_invalid",
   "home_unreachable", "home_unauthorized", "link_auth_failed", "link_credential_unavailable",
-  "link_unverified", "client_state_changed",
+  "link_unverified", "client_state_changed", UNSUPPORTED_REQUIRED,
 ] as const;
 
 export type LinkReadinessReason = typeof LINK_READINESS_REASONS[number];
@@ -66,6 +68,7 @@ export function clientInitiatedLinkReadiness(status: ClientLinkSupervisorStatus)
 
 function fromPreflight(result: LinkRelayPreflightResult): LinkReadiness {
   if (result === "ok") return READY;
+  if (result === UNSUPPORTED_REQUIRED) return notReady(result);
   return notReady(result === "unreachable" ? "home_unreachable" : "link_auth_failed");
 }
 
@@ -104,8 +107,11 @@ export function createHomeInitiatedLinkReadiness(deps: HomeInitiatedLinkReadines
     try { admissionKey = deps.linkKey(); } catch { admissionKey = null; }
     if (!admissionKey) return notReady("link_credential_unavailable");
     const at = now();
-    if (last && at >= last.at && at - last.at < LINK_READINESS_TTL_MS) return last.verdict;
-    const unverified = notReady("link_unverified");
-    return await Promise.race([run(admissionKey), delay(LINK_READINESS_WAIT_MS).then(() => unverified)]);
+    const verdict = last && at >= last.at && at - last.at < LINK_READINESS_TTL_MS
+      ? last.verdict
+      : await Promise.race([run(admissionKey), delay(LINK_READINESS_WAIT_MS).then(() => notReady("link_unverified"))]);
+    // A later refusal overrides a cached ready verdict and survives unanswered rechecks.
+    const { linkId, apiKeyId } = deps.target;
+    return linkId && apiKeyId && linkAuthNegotiation.refused(linkId, apiKeyId) ? notReady(UNSUPPORTED_REQUIRED) : verdict;
   };
 }

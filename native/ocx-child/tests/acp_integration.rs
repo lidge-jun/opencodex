@@ -677,6 +677,17 @@ fn live_ocx_child_serve_falls_back_on_home_unreachable_but_never_on_relay_auth_f
     );
     assert!(!counter.exists(), "the local account ran the turn too");
 
+    // An unanswered recheck cannot turn a known protocol refusal into a local turn.
+    let eligible = json!({ "model": "antigravity-acp/gemini-3.8-flash", "input": "held" });
+    home.state.require_future.store(true, Ordering::SeqCst);
+    let required = send_post(eligible.clone());
+    *home.state.data_fault.lock().unwrap() = common::DataFault::DropDuringPreflight;
+    let interrupted = send_post(eligible);
+    let ran_locally = counter.exists();
+    home.state.require_future.store(false, Ordering::SeqCst);
+    *home.state.data_fault.lock().unwrap() = common::DataFault::None;
+    let recovered = send_post(json!({ "model": "m", "input": "recovered" }));
+
     // 2. Shut down Home (simulating Home restart -> 503 home_unreachable).
     home.shutdown();
 
@@ -712,5 +723,12 @@ fn live_ocx_child_serve_falls_back_on_home_unreachable_but_never_on_relay_auth_f
     // Cleanly stop the detached relay via authenticated detach.
     let mut detach_cmd = common::child_command(&ocx_home, &codex_home, listen_port, &["detach"]);
     let _ = common::output_child(&mut detach_cmd);
+    assert!(required.contains("link_relay_auth_failed"));
+    assert!(
+        interrupted.contains("link_relay_auth_failed"),
+        "{interrupted}"
+    );
+    assert!(!ran_locally);
+    assert!(recovered.starts_with("HTTP/1.1 200"));
     let _ = std::fs::remove_dir_all(&root);
 }

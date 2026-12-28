@@ -23,6 +23,7 @@ use ocx_child::relay_auth::{
 
 pub struct MockHomeState {
     pub spoof_listener_proof: AtomicBool,
+    pub require_future: AtomicBool,
     pub fast_mode: Mutex<Option<bool>>,
     pub catalog_slug: Mutex<String>,
     pub catalog_status: AtomicU16,
@@ -83,6 +84,7 @@ impl MockHomeServer {
         let link_id = link_id.to_owned();
         let state = Arc::new(MockHomeState {
             spoof_listener_proof: AtomicBool::new(false),
+            require_future: AtomicBool::new(false),
             fast_mode: Mutex::new(None),
             catalog_slug: Mutex::new("home-initial".to_owned()),
             catalog_status: AtomicU16::new(200),
@@ -213,8 +215,13 @@ fn handle_mock_home_socket(
     };
     let generation = "mock-home-inst:1";
     let conn_proof = compute_connection_proof(fp, key_id, link_id, &nonce, generation).unwrap();
+    let caps = if st.require_future.load(Ordering::SeqCst) {
+        required_capability_headers(fp, key_id, link_id, &nonce)
+    } else {
+        String::new()
+    };
     let pre_resp = format!(
-        "HTTP/1.1 204 No Content\r\nx-opencodex-link-proof: {listener_proof}\r\nx-opencodex-link-connection: {generation}\r\nx-opencodex-link-connection-proof: {conn_proof}\r\ncache-control: no-store\r\n\r\n"
+        "HTTP/1.1 204 No Content\r\nx-opencodex-link-proof: {listener_proof}\r\nx-opencodex-link-connection: {generation}\r\nx-opencodex-link-connection-proof: {conn_proof}\r\ncache-control: no-store\r\n{caps}\r\n"
     );
     if writer.write_all(pre_resp.as_bytes()).is_err() || writer.flush().is_err() || is_probe {
         return;
@@ -669,4 +676,13 @@ pub mod config {
     pub fn var(key: &str) -> Result<String, std::env::VarError> {
         std::env::var(key)
     }
+}
+
+pub fn required_capability_headers(fp: &str, key: &str, link: &str, nonce: &str) -> String {
+    use hmac::{Hmac, Mac};
+    use ocx_child::platform::{hex_decode_lower, hex_encode};
+    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(&hex_decode_lower(fp).unwrap()).unwrap();
+    mac.update(format!("opencodex-link-caps-v1\0{key}\0{link}\0{nonce}\0future;req").as_bytes());
+    let proof = hex_encode(&mac.finalize().into_bytes());
+    format!("x-opencodex-link-caps: future;req\r\nx-opencodex-link-caps-proof: {proof}\r\n")
 }

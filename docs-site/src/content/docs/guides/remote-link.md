@@ -312,6 +312,8 @@ Removing the final Home link drains pending authenticated relay requests before 
 
 ### Home and Child versions
 
+A Child verifies the Home’s signed feature list on each connection. With an older Home, requests still work and the Child sends uncompressed bodies. If the Home requires a feature the Child does not support, the Child stops before sending the request and reports `link_required_capability_unsupported` on `/readyz`. Upgrade the Child before retrying.
+
 On the Home, `ocx link status --json` reports the Home's own `local` version, relay authentication version and features, and gives every link a `peer` block. Nothing is read over SSH: the Home learns about a Child from the relay authentication check the Child sends before each relayed request. From 2.91.0 that check also carries the Child's version and feature list. The Home keeps what it learned in memory, so after a Home restart a link reads `unknown` until its Child relays a request again.
 
 | Part of the link | First release |

@@ -44,6 +44,7 @@ struct HomeFlags {
     advertise: AtomicBool,
     /// Answer relay-auth with 404 (a failed preflight).
     refuse_auth: AtomicBool,
+    require_future: AtomicBool,
     /// Answer the parity report with 404, which stops the Child's parity loop.
     parity_404: AtomicBool,
     /// Connections accepted so far.
@@ -129,6 +130,11 @@ fn home_connection(stream: TcpStream, flags: &HomeFlags, log: HomeLog) {
         "HTTP/1.1 204 No Content\r\nx-opencodex-link-proof: {}\r\n",
         compute_relay_proof(&fp, "listener", KEY_ID, LINK_ID, &nonce).unwrap()
     );
+    if flags.require_future.load(Ordering::SeqCst) {
+        answer.push_str(&common::required_capability_headers(
+            &fp, KEY_ID, LINK_ID, &nonce,
+        ));
+    }
     if flags.advertise.load(Ordering::SeqCst) {
         answer.push_str(&format!(
             "x-opencodex-link-ws-state: on\r\nx-opencodex-link-ws-proof: {}\r\n",
@@ -533,4 +539,49 @@ fn the_readyz_probe_teaches_and_an_authenticated_shutdown_closes_both_legs_with_
     assert_eq!(home.closes.recv().unwrap(), Some(1001));
     let mut relay = relay;
     assert!(relay.child.wait().unwrap().success());
+}
+
+#[test]
+fn required_capability_refuses_before_upgrade_without_http_fallback() {
+    let scratch = Scratch::new("link-ws-required");
+    let home = home(true, true);
+    let relay = relay(&scratch, home.port, &home.parity, true);
+    home.flags.require_future.store(true, Ordering::SeqCst);
+    let before = home.flags.connections.load(Ordering::SeqCst);
+    let (status, _, body, _, _) = upgrade(relay.port, "");
+    assert_eq!(status, 503);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap()["code"],
+        "link_relay_auth_failed"
+    );
+    assert!(home.upgrades.try_recv().is_err());
+    assert_eq!(home.flags.connections.load(Ordering::SeqCst), before + 1);
+}
+
+#[test]
+fn known_refusal_precedes_cached_off_and_closed_gate() {
+    for gate in [true, false] {
+        let scratch = Scratch::new("link-ws-required-off");
+        let home = home(false, true);
+        let relay = relay(&scratch, home.port, &home.parity, gate);
+        home.flags.require_future.store(true, Ordering::SeqCst);
+        assert_eq!(relayed_http_status(relay.port), 503);
+        let before = home.flags.connections.load(Ordering::SeqCst);
+        let (status, _, body, _, _) = upgrade(relay.port, "");
+        assert_eq!(status, 503);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&body).unwrap()["code"],
+            "link_relay_auth_failed"
+        );
+        assert!(home.upgrades.try_recv().is_err());
+        if !gate {
+            assert_eq!(home.flags.connections.load(Ordering::SeqCst), before);
+        }
+        home.flags.refuse_auth.store(true, Ordering::SeqCst);
+        assert_eq!(upgrade(relay.port, "").0, 503);
+        home.flags.refuse_auth.store(false, Ordering::SeqCst);
+        home.flags.require_future.store(false, Ordering::SeqCst);
+        relayed_http(relay.port);
+        assert_eq!(upgrade(relay.port, "").0, 426);
+    }
 }

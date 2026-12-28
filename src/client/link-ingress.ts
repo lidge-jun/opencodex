@@ -3,7 +3,8 @@ import { formatErrorResponse } from "../bridge";
 import { readServiceApiTokenState, type ServiceApiTokenState } from "../lib/service-secrets";
 import { linkRouteAllowed } from "../link/routes";
 import { isAllowedRequestOrigin, type RequestPolicyView } from "../server/auth-cors";
-import { relayLinkDataRequest, type LinkRelayDeps } from "./link-relay";
+import { linkAuthNegotiation } from "./link-auth-negotiation";
+import { relayAuthenticationFailed, relayLinkDataRequest, type LinkRelayDeps } from "./link-relay";
 import type { LinkWebsocketRelay } from "./link-websocket";
 
 /** How often an unavailable link key is looked for again. A valid key is never re-read. */
@@ -53,8 +54,8 @@ export interface LinkIngress {
   /**
    * The Responses WebSocket over the link (link-websocket.ts). It is tried only when it wants the
    * upgrade (the Child's release gate is open, no opt-out, and the Home's last applied answer for the link
-   * did not say off; with no answer yet since start the upgrade tries); otherwise the
-   * upgrade keeps the 426 below, with no network I/O.
+   * did not say off or a requirement needs rechecking). Otherwise the listener answers
+   * locally with 503 for a known refusal and 426 for ordinary HTTP fallback.
    */
   websocket?: Pick<LinkWebsocketRelay, "wanted" | "upgrade">;
 }
@@ -85,7 +86,7 @@ function liftRequestIdleTimer(req: Request, server: Pick<Server<unknown>, "timeo
  *
  * - A `/v1/responses` WebSocket upgrade gets 426, the answer codex-rs turns into an HTTP
  *   fallback, unless the link WebSocket wants it (link-websocket.ts): then it is carried over the link
- *   or, on any failure, answered with the same 426 (or 503 while the tunnel reconnects).
+ *   or answered with 503 on a signed refusal or reconnect, and 426 on other setup failures.
  * - Every relayed route passes the standalone loopback Host/Origin gate before any upstream
  *   fetch, so a rebinding or cross-site browser page cannot reach the Home through this port.
  * - Without the committed link key nothing is fetched, and the caller gets
@@ -105,11 +106,14 @@ export function handleLinkIngress(
     if (!isAllowedRequestOrigin(req, ingress.policy)) {
       return formatErrorResponse(403, "origin_rejected", "WebSocket upgrade blocked: non-local Origin");
     }
-    if (ingress.websocket && server?.upgrade && ingress.websocket.wanted(ingress.linkId)) {
+    // A cached WS-off hint must not turn a known protocol refusal into an HTTP retry.
+    // An enabled relay can recheck on its own socket. Closed gates never contact Home.
+    const refused = !!ingress.linkId && !!ingress.apiKeyId && linkAuthNegotiation.refused(ingress.linkId, ingress.apiKeyId);
+    if (ingress.websocket && server?.upgrade && ingress.websocket.wanted(ingress.linkId, refused)) {
       liftRequestIdleTimer(req, server);
       return ingress.websocket.upgrade(req, server as Server<unknown>, ingress) as Promise<Response>;
     }
-    return upgradeRequiredResponse();
+    return refused ? relayAuthenticationFailed("unsupported required link capability") : upgradeRequiredResponse();
   }
   if (url.pathname === "/readyz" || !linkRouteAllowed(url, req)) return null;
   if (!isAllowedRequestOrigin(req, ingress.policy)) {

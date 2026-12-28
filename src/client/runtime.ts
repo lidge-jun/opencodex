@@ -11,6 +11,8 @@ import { currentServingCommand, recordServingRuntime } from "../config/serving-r
 import { packageVersion } from "../lib/package-version";
 import { installCrashGuards } from "../lib/crash-guard";
 import { observeLocalCredentials } from "../local-credentials/runtime-observation";
+import { linkAuthNegotiation } from "./link-auth-negotiation";
+import { UNSUPPORTED_REQUIRED } from "../link/relay-capabilities";
 import { verifiedHomeConnection } from "./link-connection";
 import { createLocalAttestationSecret } from "../lib/local-management-attestation";
 import { loadServiceTokenFromFile, serviceApiTokenFingerprint } from "../lib/service-secrets";
@@ -445,7 +447,8 @@ export async function startClientRuntime(
     // link the shared relay preflight. A link with neither refuses every relayed request.
     const link = state.value.link;
     const linkReadiness: MachineListenerDeps["linkReadiness"] = !linkMode ? undefined
-      : supervisor ? () => clientInitiatedLinkReadiness(supervisor.status())
+      : supervisor ? () => link && linkAuthNegotiation.refused(link.linkId, state.value.apiKeyId)
+        ? { ready: false, reason: UNSUPPORTED_REQUIRED } : clientInitiatedLinkReadiness(supervisor.status())
       : homeInitiated && link && linkKey
         ? createHomeInitiatedLinkReadiness({ target: { tunnelPort: link.tunnelPort, linkId: link.linkId, apiKeyId: state.value.apiKeyId }, linkKey })
         : () => ({ ready: false, reason: "tunnel_unavailable" });
