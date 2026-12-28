@@ -24,6 +24,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  truncateSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -214,6 +215,26 @@ describe("responses-state incremental delta journal and bounded compaction (#102
 
     const truncReq = { previous_response_id: "resp_trunc", input: "x" };
     expect(expandPreviousResponseInput(truncReq)).toBe(truncReq);
+  });
+
+  for (const [name, cut] of [
+    ["a line that a crash cut short", () => appendFileSync(journal, "{\"v\":1,\"op\":\"put\",\"id\":\"resp_trunc")],
+    ["a header that a crash cut short", () => truncateSync(journal, 10)],
+  ] as const) test("a record is not appended to " + name, async () => {
+    setResponseStateDeltaCompactionThresholdsForTests({ enableFromBytes: 0, minCompactBytes: 256 * 1024, maxCompactBytes: 256 * 1024 });
+    remember("resp_base", "base-data");
+    await flushResponseState();
+    remember("resp_before", "before-crash");
+    await runPendingResponseStatePersistForTests();
+    cut();
+    const before = statSync(journal).size > 10 ? [["resp_before", "before-crash"]] : [];
+    clearResponseStateMemoryForTests();
+    remember("resp_after", "after-crash");
+    await runPendingResponseStatePersistForTests();
+    clearResponseStateMemoryForTests();
+    for (const [id, text] of [["resp_base", "base-data"], ...before, ["resp_after", "after-crash"]]) {
+      expect(JSON.stringify(expandPreviousResponseInput({ previous_response_id: id, input: "x" }))).toContain(text!);
+    }
   });
 
   test("a stale delta journal whose base digest does not match responses-state.json is ignored", async () => {

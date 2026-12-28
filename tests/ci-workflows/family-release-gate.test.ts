@@ -151,7 +151,8 @@ describe("the release workflow", () => {
     // A resume skips it, so nothing on that path may publish to npm.
     const publish = steps.filter(candidate => /^\s*npm publish\b/m.test(candidate.run ?? ""));
     expect(publish.map(candidate => candidate.name)).toEqual(["Publish verified npm tarball"]);
-    expect(publish[0]!.run!.replace(/\s+/g, " ")).toMatch(/^set -euo pipefail if \[ "\$RESUME" = true \]; then .*exit 1 fi echo "[^"]*npm publish skipped\." else npm publish [^;]* fi /);
+    // Between else and npm publish is only the promotion check (release-promotion-check.test.ts).
+    expect(publish[0]!.run!.replace(/\s+/g, " ")).toMatch(/^set -euo pipefail if \[ "\$RESUME" = true \]; then .*exit 1 fi echo "[^"]*npm publish skipped\." else bun scripts\/release-promotion-check\.ts [^;|&]*--hold-from-dev unset GH_TOKEN npm publish [^;]* fi /);
     expect(step.if).toBeUndefined();
     expect(step["continue-on-error"]).toBeUndefined();
     expect(steps.indexOf(step)).toBeLessThan(steps.findIndex(candidate => candidate.name === "Publish verified npm tarball"));

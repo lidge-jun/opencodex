@@ -498,7 +498,7 @@ describe("the packaged desktop selection", () => {
 
 /** The jobs of a full dispatch that release evidence requires, by how their names are built. */
 const EVIDENCE_JOBS = {
-  scalar: ["changes", "static", "gates", "docker-smoke", "docs-site-build", "widget", "desktop-shell", "ci"],
+  scalar: ["changes", "static", "gates", "docker-smoke", "netns-parity", "docs-site-build", "widget", "desktop-shell", "ci"],
   shards: ["test", "platform-macos", "platform-windows"],
   emitted: ["keyring-smoke", "npm-global-smoke"],
   perSystem: ["setup-action", "remote-helper"],

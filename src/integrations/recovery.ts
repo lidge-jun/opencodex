@@ -11,12 +11,13 @@
  */
 import { lstatSync, readdirSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import type { ConfigFormat } from "../clients/config-export";
 import { readBoundedRegularFileSync } from "../lib/bounded-file-read";
 import { PARSE_FAILED, loadTarget, parseConfig, type IntegrationIO } from "./config-io";
 import type { PendingOperation } from "./journal";
 import { AmbiguousSelectorError, InvalidSelectorError, readPath } from "./merge";
 import { semanticContribution, type OwnershipRecord } from "./ownership";
+import { isRemainderOf, ownedRemainder } from "./ownership-policy";
+import type { TargetFormat } from "./serialize";
 import type { IntegrationStateStore } from "./store";
 
 export interface PendingRecovery {
@@ -24,7 +25,7 @@ export interface PendingRecovery {
   io: IntegrationIO;
   store: IntegrationStateStore;
   /** How to read the client file, for the case that somebody edited it since. */
-  format: ConfigFormat;
+  format: TargetFormat;
   jsonc?: boolean;
 }
 
@@ -59,6 +60,8 @@ function managedValues(
 function hasLanded(recovery: PendingRecovery, current: string | null): Landed {
   const { before, nextText } = recovery.operation;
   if (current === nextText) return true;
+  // Only the ownership was given up. No text tells that, and there is nothing in the file to undo.
+  if (before === nextText && recovery.operation.record === null) return true;
   if (current === before) return false;
   const [now, old, wanted] = [current, before, nextText].map(text => managedValues(recovery, text));
   if (!now || !old || !wanted) return null;
@@ -77,11 +80,17 @@ function hasLanded(recovery: PendingRecovery, current: string | null): Landed {
  * A temporary file is a copy of the client file with everything in it. The name carries the writer's PID, and the bytes
  * are the beginning of a text of this very change, so another program's file never matches.
  */
-function removeTemporaryFiles({ operation }: PendingRecovery): void {
+function removeTemporaryFiles({ operation, io }: PendingRecovery): void {
   const { entry: { configPath }, pid, before, nextText } = operation;
-  const directory = dirname(configPath);
-  const prefix = `${basename(configPath)}.ocx.${pid}.`;
-  const texts = [before, nextText].filter(text => text !== null).map(text => Buffer.from(text, "utf8"));
+  const files = io.physicalFiles ?? ((text: string | null) => [{ path: configPath, text }]);
+  const after = files(nextText);
+  files(before).forEach(({ path, text }, index) => removeTemporaryFilesOf(path, pid, [text, after[index]!.text]));
+}
+
+function removeTemporaryFilesOf(file: string, pid: number, contents: readonly (string | null)[]): void {
+  const directory = dirname(file);
+  const prefix = `${basename(file)}.ocx.${pid}.`;
+  const texts = contents.filter(text => text !== null).map(text => Buffer.from(text, "utf8"));
   const longest = Math.max(0, ...texts.map(text => text.length));
   let names: string[];
   try {
@@ -102,31 +111,49 @@ function removeTemporaryFiles({ operation }: PendingRecovery): void {
   }
 }
 
-/** Settle one interrupted change, or throw and leave its pending file for the next attempt. */
-export function settlePendingOperation(recovery: PendingRecovery): void {
+/**
+ * Settle one interrupted change, or throw and leave its pending file for the next attempt.
+ *
+ * True when the change was undone: it never reached the client file, and nothing has replaced it since.
+ */
+export function settlePendingOperation(recovery: PendingRecovery): boolean {
   const { operation: { entry, record, priorRecord }, io, store } = recovery;
   const { clientId, configPath, opId } = entry;
+  let undone = false;
   /*
    * The row is the commit point: with it, only the pending file was left to remove. After a later operation of this
    * client the file and its ownership are that operation's result, or what the user made of it. Both cases leave
    * ownership alone. Missing it costs a question, while claiming it wrongly lets a disable delete the user's own block.
    */
   if (!store.hasOperationRow(opId) && !store.mayHaveLaterOperation(recovery.operation)) {
+    const stored = store.readRecordsStrict()[clientId] ?? null;
+    let ownsNew = sameRecord(stored, record);
+    let ownsOld = sameRecord(stored, priorRecord);
+    if (!ownsNew && !ownsOld) {
+      // An earlier attempt gave values up, as below, and died before the row. What it left of a record still tells which.
+      ownsOld = isRemainderOf(stored, priorRecord);
+      ownsNew = !ownsOld && isRemainderOf(stored, record);
+    }
+    const judged = stored === null || ownsNew || ownsOld;
+    // A change to two files can have reached one of them, and so can the attempt to put both back.
+    const partial = judged ? io.settlePartialWrite?.(recovery.operation, ownsNew && !ownsOld) ?? null : null;
     const target = loadTarget(io, configPath);
     if (!target.ok) throw new Error(`${configPath} cannot be read`);
-    const stored = store.readRecordsStrict()[clientId] ?? null;
-    const ownsNew = sameRecord(stored, record);
-    const ownsOld = sameRecord(stored, priorRecord);
     // Any other record was written by an operation whose row did not reach history.
-    if (stored === null || ownsNew || ownsOld) {
+    if (judged) {
       // Ownership is only written after the client file, so finding it there answers what the file cannot.
-      const landed = hasLanded(recovery, target.before) ?? (ownsNew && !ownsOld ? true : null);
-      const wanted = landed === null ? stored : landed ? record : priorRecord;
+      const landed = partial ? partial.landed : hasLanded(recovery, target.before) ?? (ownsNew && !ownsOld ? true : null);
+      // The stored record stays when it is the right one already, also without the values an earlier attempt gave up.
+      let wanted = landed === null || (landed ? ownsNew : ownsOld) ? stored : landed ? record : priorRecord;
+      if (partial && partial.released.length > 0 && wanted) {
+        wanted = ownedRemainder(wanted, partial.document, partial.released);
+      }
       if (!sameRecord(stored, wanted)) {
         if (wanted) io.putRecord(wanted);
         else io.dropRecord(clientId);
       }
       if (landed === false) {
+        undone = true;
         // An unused backup that cannot be removed now is collected with the next change.
         try { store.discardUncommittedSnapshot(clientId, opId); } catch { /* see above */ }
       } else {
@@ -136,4 +163,5 @@ export function settlePendingOperation(recovery: PendingRecovery): void {
   }
   removeTemporaryFiles(recovery);
   store.endPendingOperation(entry);
+  return undone;
 }

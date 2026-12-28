@@ -5,7 +5,7 @@
  * so an answer is never repeated or mixed. Each account is tried once, and every further prompt spends
  * the request's own send budget, so the loop always ends.
  */
-import { SendBudgetExhaustedError } from "../../lib/upstream-retry";
+import { SendBudgetExhaustedError, TRANSIENT_RETRY_MAX_ATTEMPTS } from "../../lib/upstream-retry";
 import type { PoolDecision } from "../../providers/account-pool/selector";
 import type { AdapterEvent } from "../../types";
 import type { AttemptRecoveryKind } from "../../usage/telemetry-contract";
@@ -71,5 +71,48 @@ export async function runAcrossAccounts(turn: AccountTurn): Promise<void> {
     if (started || turn.signal?.aborted) return;
     if (isQuota(refusal) || !isQuota(last)) last = refusal;
     tried.push(choice.id);
+  }
+}
+
+type Transient = "connection-reset" | "transient-5xx";
+const transient = new WeakMap<ErrorEvent, Transient>();
+
+export function retryablePromptError(event: ErrorEvent, kind: Transient): ErrorEvent {
+  transient.set(event, kind);
+  return event;
+}
+
+/** Re-enter the normal physical send gate on the same login. Never retry setup,
+ * a corrupt session, an ambiguous child exit or an already-visible response. */
+export async function retryAgyPrompt(
+  attempt: (emit: AccountTurn["emit"], recovery?: Transient) => Promise<void>,
+  emit: AccountTurn["emit"],
+  admission: { allowed: () => boolean; loginRefusal: () => ErrorEvent | undefined },
+): Promise<void> {
+  let previous: ErrorEvent | undefined;
+  for (let number = 1; ; number++) {
+    let started = false;
+    let retry: ErrorEvent | undefined;
+    try {
+      await attempt(event => {
+        if (event.type === "error" && transient.has(event)) {
+          // Cleanup can outlive the login. Do not hand a retryable failure to the
+          // caller when the original login is no longer available.
+          const refusal = admission.loginRefusal();
+          if (refusal) return emit(refusal);
+          if (!started && number < TRANSIENT_RETRY_MAX_ATTEMPTS && admission.allowed()) {
+            retry = event;
+            return;
+          }
+        }
+        if (event.type !== "heartbeat" || event.replayUnsafe || event.preflightReady) started = true;
+        emit(event);
+      }, previous && transient.get(previous));
+    } catch (error) {
+      if (previous && error instanceof SendBudgetExhaustedError) return emit(admission.loginRefusal() ?? previous);
+      throw error;
+    }
+    if (!retry) return;
+    previous = retry;
   }
 }

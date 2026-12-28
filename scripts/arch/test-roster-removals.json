@@ -603,6 +603,11 @@
       "replacedBy": "codex-auth API > a dead pool grant is sent again only after a new credential, never by an explicit refresh command"
     },
     {
+      "name": "recovery at start > a Cline marker of an earlier CLINE_DIR is reported until that directory is configured again",
+      "reason": "renamed: a Cline marker is now settled in the directory it was written for, so only a missing directory is still reported",
+      "replacedBy": "recovery at start > a Cline marker of an earlier CLINE_DIR is settled in that directory, and stops an uninstall while it is away"
+    },
+    {
       "name": "a directory with its own index.html is served as a separate app with the session bootstrap",
       "reason": "retired in D15: the Classic dashboard was deleted and legacy routes now redirect to the modern dashboard"
     },
@@ -629,6 +634,11 @@
       "name": "startup health UI decisions > confirmed absent supervision reaches both dashboard editions and their recovery guidance",
       "reason": "renamed in D15: the Classic dashboard was deleted and the modern dashboard remains covered",
       "replacedBy": "startup health UI decisions > confirmed absent supervision reaches the dashboard and its recovery guidance"
+    },
+    {
+      "name": "release promotion check: wiring > the committed hold file is valid and holds nothing",
+      "reason": "renamed in #10443: merging a hold must not break CI, so only the empty fixture is expected to hold nothing",
+      "replacedBy": "release promotion check: wiring > the committed hold file is valid, whatever it holds"
     }
   ]
 }

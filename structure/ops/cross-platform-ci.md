@@ -54,7 +54,7 @@ manual run, a branch of this repository, or a pull request by an owner, member o
 uses `ubuntu-latest`. This routing is operational. The approval policy for fork pull requests is the security
 boundary, because a pull request can edit the workflow that it runs. The machines of the pool keep their home,
 tool and package caches between jobs. Docker, the credential store and the global npm install therefore
-stay on hosted runners.
+stay on hosted runners, and so do the two parity jobs.
 
 The Linux suite has two shards. On the pool each runs four workers with batches of 48 files and 240 seconds, so
 one worker process still sees about twelve files. A hosted runner keeps one worker, twelve files and 120 seconds,
@@ -126,7 +126,7 @@ request, which compares the folder with `family.lock` without the network, and c
 `family.lock` with the upstream repository. On a manual run it also refuses a
 pending patch that is older than the last stable release. `native/BUILDING.md` describes the folder. Pull requests run Linux. A manual run from `dev`
 (`gh workflow run rust-crates.yml --ref dev`) checks every crate on Linux, macOS and Windows. Run it after a
-batch that changed `native/`, because `lane=all` does not include it. It is not release evidence.
+batch that changed `native/`, because `lane=all` includes only its `netns parity` suites. It is not release evidence.
 
 The selector also checks the configured Rust version and the Clippy policy for every owned
 package on every run. Changes to the shared port rules and manual runs select both
@@ -224,6 +224,28 @@ without one. Ubuntu's AppArmor keeps ordinary users from using such a namespace,
 its own machine first. It never passes `--allow-open-egress`, which is for developer machines without namespaces.
 `tests/ci-workflows/native-parity.test.ts` and `tests/ci-workflows/rust-crates-workflow.test.ts` pin this.
 
+**Network namespace suites.** The self-hosted pool refuses unprivileged user namespaces, and that isolation stays.
+The suites under `tests/e2e-style/` that need a namespace therefore skip those cases there, and so they do on a
+developer machine without namespaces. The `netns parity` job runs them where they cannot be skipped. It uses a hosted
+runner only, installs Rust for the suite that builds `ocx-child`, requires `unshare`, `setpriv`, `ip` and `openssl`,
+lifts Ubuntu's AppArmor restriction on that machine and runs `scripts/ci/netns-parity-e2e.ts`. The script
+sets `OCX_REQUIRE_NETNS=1`, with which `tests/helpers/netns.ts` turns an unavailable namespace into a failure. It then reads the
+JUnit report of each suite and fails for a skipped or todo case, for no executed case, for a report that is missing
+or contradicts itself, and for a nonzero exit code. It sets `CI=true`, with which Bun refuses `test.only`. A suite that does not use the helper is held to the same report.
+
+The script finds a suite in that folder by its source text. The file has to contain one of the words `unshare`,
+`namespaceGate`, `namespaceCommand`, `namespaceUnavailableReason`, `requireNamespace` or `isInNamespace` (`NAMESPACE_USE` in the
+script). Such a suite needs no edit there. One that reaches a namespace only through another module or program is not found, so
+check that a new suite appears in the job summary. The script requires the home swap, runner and simulator suites.
+The discovery test also checks for `tests/e2e-style/parity-pool-d12.test.ts`, which runs nine real-process
+cases and three controls. The test simulating a denied namespace lives in `tests/ci-workflows/parity-pool-netns.test.ts`.
+A suite that starts a child `bun test` writes the child's report to `OCX_NETNS_REPORT_DIR`, where its cases are
+counted too, as `parity-harness-home-swap.test.ts` does. A case in such a suite may not be skipped on hosted Ubuntu for any reason.
+`rust-crates.yml` starts the job for a change of `src/`, `ocx-child` or a crate it links, the harness, the suites, their helpers and fixtures or `scripts/`
+(`selectsNetnsParity`), and `rust crates` requires it. `ci.yml` has the same job for manual runs, where `ci` and the release evidence
+require it. The evidence policy pins the script and the helper. It does not pin the suites, because each change of one would then need a
+policy entry. Review and the test case roster cover those. `tests/ci-workflows/netns-parity-e2e.test.ts` covers the script, the failure and the clean skip.
+
 The twelve Responses cases in `native/ocx-e2e/cases/responses/` supply the requests, scripts and
 per-engine expectations. The verifier runs the built-in `native/ocx-e2e/sim/` listener in its own
 process and orders the client's observed deltas and gate releases on a shared monotonic timeline.
@@ -264,7 +286,7 @@ dependency, declared target or included file of a packaged crate therefore needs
 of `package.json`. Outside that job the test does not compile.
 
 The macOS suite has four duration-weighted shards (`macos N/4`, `TEST_SHARD=N/4`), each capped
-at 30 minutes. With the widget/bundle job, `lane=all` requests at least five macOS jobs for five
+at 45 minutes. With the widget/bundle job, `lane=all` requests at least five macOS jobs for five
 runner slots; a `ci.yml` change also selects the setup-action macOS leg. The unsharded `macos
 control` runs only on a `lane=macos-control` dispatch: on `lane=all` it repeated the suite the
 four shards had already passed on the same commit, on one worker, for 50 to 60 minutes, and
@@ -274,7 +296,7 @@ does not require it.
 `.github/scripts/release-evidence-policy.json` has one approved entry per line. A `ci` entry pins the blob
 IDs of the workflow and its helpers and states the job shape they produce with `linuxShards`,
 `macosShards`, `windowsShards` and `jobSet`, the number of a job list in `release-evidence.cjs`. A published
-list never changes: set 3 is the current one, in which `changes`, `static` and `gates` took over four former jobs. A run
+list never changes. In set 3 `changes`, `static` and `gates` took over four former jobs. Set 4, the current one, adds `netns parity`. A run
 qualifies only with exactly the shards and at least the jobs of the first entry its commit matches. An
 older entry without a field means 5 Linux, 4 macOS and 11 Windows shards and job set 1. An invalid value
 stops the lookup. After a reviewed change to a pinned file,

@@ -155,8 +155,19 @@ nonnegative integer account ID returned by the profile list; it is not a browser
 | `GET /api/client-integrations/aside/profiles/{profileId}/journal` | List one profile's history, including matching legacy operations | 400 invalid ID; 404 unknown profile |
 | `DELETE /api/client-integrations/aside/profiles/journal?opId=...` | Retire an older operation, resolving its profile from history | 400 missing ID; 404 missing operation; 409 newest operation for its profile |
 | `DELETE /api/client-integrations/aside/profiles/{profileId}/journal?opId=...` | Retire an older operation belonging to the selected profile | Same deletion errors; an operation cannot target a different profile |
+| `POST /api/client-integrations/aside/profiles/{profileId}/recover` | Settle the profile's interrupted change; body `{}`. The saved preference is not changed | 400 nonempty body; 404 unknown profile; 409 busy or a change that cannot be settled |
 | `POST /api/client-integrations/aside/profiles/{profileId}/restore` | Undo an operation using `{ "opId": "..." }`; optional `confirmDrift: true` permits replacing later edits | 404 missing operation/profile; 409 busy, mismatch, or required drift confirmation; 410 expired snapshot; 500 save/write failure |
 | `POST /api/client-integrations/aside/sync` | Refresh enabled profiles through the server's mutation owner; body `{}` | 400 nonempty body/profile selector; 409 busy; 207 per-profile refusals |
+
+## Settling an interrupted change
+
+These routes write. They take the same locks as every other change, and finish or undo one that was interrupted: they can
+update the ownership record and the history, remove the pending record and, for Cline, put both of its files back. They start
+no other change. The Aside route is listed under [Aside profile controls](#aside-profile-controls).
+
+| Route | Purpose | Notable responses |
+| --- | --- | --- |
+| `POST /api/client-integrations/recover` | Settle one client's interrupted change; body `{ "clientId": "..." }`. `resume` names an operation that never took effect and still needs a confirmation | 400 invalid client; 400 `invalid_aside_profile_path`; 409 busy or a change that cannot be settled |
 
 ## Previewing an integration change
 
@@ -1004,6 +1015,13 @@ Use authenticated `GET /api/system/capabilities` for feature checks. Schema 1 in
 Ignore unfamiliar optional features. If a required feature is unknown, update the client
 before starting a turn. Older servers without this endpoint support only baseline behavior.
 Discard cached results whenever the process, boot ID or build changes.
+
+A management request can carry `X-OpenCodex-Expected-Build` with `<version>+<buildSha>` from that
+response, leaving the part after `+` empty when `buildSha` is null. If another build is running by
+the time the request arrives, it answers 412 with `code: "server_build_changed"` and changes nothing.
+One request ignores the header. `DELETE /api/hub-relay/credential`, with which a connected
+machine gives up its own relay credential, works on every build.
+The header is optional. A server that supports it lists `expected-build/1` in `optional`.
 
 ### Proxy engine selection
 

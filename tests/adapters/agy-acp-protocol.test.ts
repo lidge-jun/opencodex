@@ -7,7 +7,7 @@ import { posix, join } from "node:path";
 import { ACP_TRUNCATION_NOTICE, acpPromptBlocks, acpTerminal, buildAcpPrompt, classifyFrame, MAX_ACP_PROMPT_BYTES, permissionCancelledFrame } from "../../src/adapters/agy-acp/acp";
 import { matchValue, parseConfigOptions, proveModel } from "../../src/adapters/agy-acp/options";
 import { AcpTurnOutput } from "../../src/adapters/agy-acp/output-redaction";
-import { agyInstallCandidates, clearAgyVersionCacheForTests, parseAgyVersion, probeAgyVersion, resolveAgyBinary, versionAtLeast } from "../../src/adapters/agy-acp/binary";
+import { agyInstallCandidates, clearAgyVersionCacheForTests, isAgyExecutable, parseAgyVersion, probeAgyVersion, resolveAgyBinary, versionAtLeast } from "../../src/adapters/agy-acp/binary";
 import { createTurnWorkspace, reapProcessTree, type AgyAcpChild } from "../../src/adapters/agy-acp/process";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import type { OcxParsedRequest } from "../../src/types";
@@ -502,6 +502,14 @@ describe("binary and version", () => {
     expect(await probeAgyVersion(bin, async () => "1.5.2")).toEqual({ ok: false, reason: "too_old", version: "1.5.2" });
     clearAgyVersionCacheForTests();
     expect(await probeAgyVersion(bin, async () => "1.5.3")).toEqual({ ok: true, version: "1.5.3" });
+  });
+  test("a regular but non-executable override is unavailable", () => {
+    const root = mkdtempSync(join(tmpdir(), "ocx-agy-nonexec-"));
+    roots.push(root);
+    const bin = join(root, "agy");
+    writeFileSync(bin, "fixture");
+    chmodSync(bin, 0o600);
+    expect(isAgyExecutable(bin)).toBe(false);
   });
   test("replacing a file at the same path with the same mtime invalidates a passing version", async () => {
     const root = mkdtempSync(join(tmpdir(), "ocx-agy-bin-replace-"));

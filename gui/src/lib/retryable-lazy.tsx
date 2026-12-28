@@ -1,4 +1,5 @@
 import { lazy, type ComponentType, type LazyExoticComponent } from "react";
+import { loadChunk } from "./chunk-recovery";
 
 const failedRouteResetters = new Set<() => void>();
 
@@ -26,7 +27,7 @@ export function retryableLazy<P extends object>(
   let rejected = false;
   const createInner = (): LazyExoticComponent<ComponentType<P>> =>
     lazy(() =>
-      loader().catch((error: unknown) => {
+      loadChunk(loader, "page").catch((error: unknown) => {
         rejected = true;
         throw error;
       }),

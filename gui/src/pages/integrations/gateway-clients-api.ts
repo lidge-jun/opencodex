@@ -8,6 +8,7 @@ import { readJsonIfOk } from "../../fetch-json";
 
 export type GatewayClientId = "antigravity" | "agy";
 export type GatewayClientState = "connected" | "disconnected" | "drifted";
+export type GatewayUnifiedState = "off" | "on" | "modified" | "conflict" | "recovering" | "unavailable";
 export type GatewayClientAction = "connect" | "disconnect";
 export type GatewayNoteCode =
   | "restart-app" | "no-google-sign-in" | "agy-follows-app" | "settings-not-json" | "settings-not-object"
@@ -20,6 +21,8 @@ export interface GatewayClientStatus {
   id: GatewayClientId;
   label: string;
   state: GatewayClientState;
+  unifiedState?: GatewayUnifiedState;
+  safetyState?: "connected" | "disconnected" | "drifted";
   files: { path: string; role: string; exists: boolean }[];
   overrides: { source: "admin_settings" | "env"; code: GatewayOverrideCode; detail: string }[];
   notes: { code: GatewayNoteCode; text: string }[];
@@ -54,7 +57,11 @@ export async function loadGatewayClients(apiBase: string, signal?: AbortSignal):
   }
 }
 
-type GatewayClientOverview = Partial<Record<GatewayClientId, { state: GatewayClientState; overridden: boolean }>>;
+type GatewayClientOverview = Partial<Record<GatewayClientId, { state: GatewayUnifiedState; overridden: boolean }>>;
+
+function unifiedGatewayState(client: Pick<GatewayClientStatus, "state" | "unifiedState">): GatewayUnifiedState {
+  return client.unifiedState ?? (client.state === "connected" ? "on" : client.state === "drifted" ? "modified" : "off");
+}
 
 function hasValidOverrides(value: unknown): value is { code: GatewayOverrideCode }[] {
   return Array.isArray(value)
@@ -85,14 +92,15 @@ export async function loadGatewayClientOverview(apiBase: string, signal?: AbortS
       && hasValidNotes(client.notes)
     ) {
       // The connected agy function sets these variables itself, so an exported URL does not win.
+      const unifiedState = unifiedGatewayState(client);
       const wrapped = client.id === "agy" && client.state === "connected";
       const overridden = client.overrides.some(override =>
         override.code === "admin-gateway" || (override.code === "env-gateway" && !wrapped));
       const adminUnreadable = client.overrides.some(override => override.code === "admin-unreadable");
       // The server reports settings it can't parse as disconnected, but the app may still read them.
-      const unparsed = client.state === "disconnected"
+      const unparsed = (client.safetyState ?? client.state) === "disconnected"
         && client.notes.some(note => note.code === "settings-not-json" || note.code === "settings-not-object");
-      if (overridden || (!unparsed && !adminUnreadable)) result[client.id] = { state: client.state, overridden };
+      if (overridden || unifiedState === "recovering" || unifiedState === "unavailable" || (!unparsed && !adminUnreadable)) result[client.id] = { state: unifiedState, overridden };
     }
   }
   return result;

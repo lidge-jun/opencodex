@@ -222,6 +222,6 @@ describe("serializeDocument", () => {
   });
 
   test("media types are declared for every format", () => {
-    expect(Object.keys(FORMAT_MEDIA_TYPE).sort()).toEqual(["json", "json5", "toml", "yaml"]);
+    expect(Object.keys(FORMAT_MEDIA_TYPE).sort()).toEqual(["dotenv", "json", "json5", "toml", "yaml"]);
   });
 });

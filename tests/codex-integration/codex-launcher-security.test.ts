@@ -40,6 +40,10 @@ function fixture(run: (home: string, codexHome: string, ocxHome: string) => void
 }
 
 describe("codex launcher credential destination", () => {
+  test("classifies a multiline root URL from parsed TOML", () => {
+    expect(classifyCodexRouting('openai_base_url = """\nhttp://127.0.0.1:12199/v1\n"""\n')).toBe("custom-local");
+  });
+
   // Keep the shared positive control separate so unsafe hosts still execute all negatives.
   codexLaunchOwnershipTest("the managed starting configuration reads the service token exactly once", () => fixture((_home, codexHome) => {
     writeFileSync(join(codexHome, "config.toml"), local);

@@ -30,6 +30,7 @@ let codexDesiredEnabled = true;
 let desktopStale = false;
 let desktopApplied = false;
 let desktopNativeDesiredEnabled = true;
+let grokCleanupPending = false;
 let desktopApplyWarning: "first_party_mode_unsaved" | "gateway_state_unsaved" | undefined;
 /** Codex's enable PUT saves intent but its sync does not complete (`apply_incomplete`). */
 let codexApplyIncomplete = false;
@@ -85,6 +86,7 @@ beforeEach(() => {
   desktopStale = false;
   desktopApplied = false;
   desktopNativeDesiredEnabled = true;
+  grokCleanupPending = false;
   desktopApplyWarning = undefined;
   codexApplyIncomplete = false;
 
@@ -148,6 +150,7 @@ beforeEach(() => {
         clients: [{
           clientId: "codex",
           state: codexDesiredEnabled ? "current" : "absent",
+          unifiedState: "modified",
           installed: true,
           configPath: "/tmp/codex/config.toml",
           desiredEnabled: codexDesiredEnabled,
@@ -155,11 +158,15 @@ beforeEach(() => {
         }, {
           clientId: "claude-desktop",
           state: "absent",
+          unifiedState: desktopStale ? "modified" : desktopNativeDesiredEnabled ? "on" : "off",
           installed: true,
           configPath: "/tmp/desktop",
           desiredEnabled: desktopNativeDesiredEnabled,
           disableBlocked: null,
-        }],
+        }, ...(grokCleanupPending ? [{
+          clientId: "grok", state: "stale", unifiedState: "modified", installed: true,
+          configPath: "/tmp/grok/config.toml", desiredEnabled: false, disableBlocked: null,
+        }] : [])],
       });
     }
     if (url.includes("/api/claude-code")) return json({ enabled: false });
@@ -196,7 +203,7 @@ test("the Update needed pill re-applies a drifted Claude Desktop in one click an
   );
   expect(pill()?.textContent?.trim()).toBe("Update needed");
   // A plain, current card keeps its badge a label, not a control.
-  expect(container.querySelector(".integration-card[data-client='codex'] button.integration-badge-action")).toBeNull();
+  expect(container.querySelector(".integration-card[data-client='codex'] button.integration-badge-action")).not.toBeNull();
 
   await act(async () => { pill()!.focus(); pill()!.click(); });
   await act(async () => { await new Promise<void>(resolve => testWindow.setTimeout(resolve, 50)); });
@@ -206,10 +213,28 @@ test("the Update needed pill re-applies a drifted Claude Desktop in one click an
   expect(put?.body).toEqual({ enabled: true });
   const card = container.querySelector(".integration-card[data-client='claudeDesktop']")!;
   expect(card.textContent).toContain("was re-applied.");
-  expect(card.querySelector(".badge")?.getAttribute("data-integration-state")).toBe("current");
+  expect(card.querySelector(".badge")?.getAttribute("data-integration-state")).toBe("on");
   expect(pill()).toBeNull();
   // The pill the keyboard user pressed is gone; focus lands on the card title, not <body>.
   expect(testWindow.document.activeElement).toBe(card.querySelector(".integration-card-link") as never);
+});
+
+test("a Grok block that stayed after Grok was turned off can be removed again, and not switched on", async () => {
+  grokCleanupPending = true;
+  await mountOverview();
+  const card = container.querySelector(".integration-card[data-client='grok']")!;
+  expect(card.querySelector(".badge")?.getAttribute("data-integration-state")).toBe("modified");
+  expect(card.querySelector("button.integration-badge-action")).toBeNull();
+  expect(switchFor("grok")?.getAttribute("aria-checked")).toBe("true");
+
+  await act(async () => { switchFor("grok")!.click(); });
+  await act(async () => { await new Promise<void>(resolve => testWindow.setTimeout(resolve, 50)); });
+  expect(requests.some(request => request.method === "PUT")).toBe(false);
+  const confirm = [...container.querySelectorAll<HTMLButtonElement>("dialog .modal-actions button")].at(-1)!;
+  await act(async () => { confirm.click(); });
+  await act(async () => { await new Promise<void>(resolve => testWindow.setTimeout(resolve, 50)); });
+  expect(requests.filter(request => request.method === "PUT").map(({ url, body }) => ({ path: new URL(url).pathname, body })))
+    .toEqual([{ path: "/api/native-integrations/grok", body: { enabled: false } }]);
 });
 
 test("the Claude Desktop Update needed badge cannot re-enable a client whose native intent is off", async () => {

@@ -229,6 +229,12 @@ export const EXPORT_CLIENT_METADATA: Readonly<Record<string, ExportClientMetadat
     protocolFields: [{ path: "providers.*.type", values: OPENAI_FAMILY }],
     test: { file: "tests/clients/copilot-cli-client.test.ts", title: "the provider routes Copilot's OpenAI provider through the proxy with a non-secret placeholder", mentions: ["github-copilot", "Copilot"] },
   },
+  "gemini-cli": {
+    label: "Gemini CLI",
+    // The export has no protocol field. Only the API-key mode of the Gemini API reads this variable.
+    protocolFields: [{ path: "GEMINI_API_KEY", values: { "opencodex-loopback": "gemini-compatible" } }],
+    test: { file: "tests/clients/gemini-cli-client.test.ts", title: "connects over two files and gives both back byte for byte", mentions: ["gemini-cli"] },
+  },
 };
 
 /**

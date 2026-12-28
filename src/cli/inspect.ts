@@ -53,6 +53,7 @@ const NATIVE_CLIENTS = ["claude", "claude-desktop", "codex", "grok"] as const;
 interface NativeClientRow {
   clientId?: string;
   state?: string;
+  unifiedState?: string;
   installed?: boolean;
   desiredEnabled?: boolean;
   configPath?: string;
@@ -72,7 +73,7 @@ function nativeLines(payload: unknown): string[] {
   for (const row of clients) {
     lines.push([
       (row.clientId ?? "?").padEnd(16),
-      (row.state ?? "?").padEnd(10),
+      (row.unifiedState ?? row.state ?? "?").padEnd(10),
       (row.installed === true ? "yes" : row.installed === false ? "no" : "?").padEnd(10),
       (row.desiredEnabled === true ? "on" : row.desiredEnabled === false ? "off" : "?").padEnd(8),
       row.configPath ?? "",

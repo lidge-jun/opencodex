@@ -24,6 +24,7 @@
  *    silent no-op for a silent loss.
  */
 import { EXPORT_CLIENTS, ClientPathError, zcodeLegacyHomeDir, zcodeProviderStorePath, type BuildContribution, type ConfigFormat } from "../clients/config-export";
+import type { TargetFormat } from "./serialize";
 import { PARSE_FAILED, loadTarget, parseConfig, type IntegrationIO } from "./config-io";
 import { AmbiguousSelectorError, InvalidSelectorError, readPath } from "./merge";
 import type { OwnershipRecord } from "./ownership";
@@ -33,7 +34,7 @@ export interface IntegrationTarget {
   /** The file this operation reads, writes, journals and records ownership for. */
   readonly configPath: string;
   /** Text format of that file, which is not always the client's config format. */
-  readonly format: ConfigFormat;
+  readonly format: TargetFormat;
   /** The contribution shape that file's reader understands. */
   readonly buildContribution: BuildContribution;
   /**
@@ -42,8 +43,8 @@ export interface IntegrationTarget {
    * different shapes, so this belongs to the target rather than the client.
    */
   readonly sourcePreservingYaml: { readonly path: readonly string[] } | null;
-  /** The owned TOML tables are replaced in place rather than the document re-rendered. */
-  readonly sourcePreservingToml: boolean;
+  /** The owned entries are changed in the text of the file (source-patch.ts) rather than the document re-rendered. */
+  readonly sourcePreserving: boolean;
   /**
    * Set when a write to the file above would not reach the client.
    *
@@ -92,10 +93,10 @@ function configFileTarget(
   const exportSpec = EXPORT_CLIENTS[clientId];
   return {
     configPath,
-    format: exportSpec.format,
+    format: INTEGRATION_CLIENTS[clientId].targetFormat ?? exportSpec.format,
     buildContribution: exportSpec.buildContribution,
     sourcePreservingYaml: INTEGRATION_CLIENTS[clientId].sourcePreservingYaml ?? null,
-    sourcePreservingToml: INTEGRATION_CLIENTS[clientId].sourcePreservingToml === true,
+    sourcePreserving: INTEGRATION_CLIENTS[clientId].sourcePreserving === true,
     ineffective,
   };
 }
@@ -110,7 +111,7 @@ function storeTarget(
     format: declared.format,
     buildContribution: declared.buildContribution,
     sourcePreservingYaml: declared.sourcePreservingYaml ?? null,
-    sourcePreservingToml: false,
+    sourcePreserving: false,
     ineffective,
   };
 }

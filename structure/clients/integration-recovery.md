@@ -19,6 +19,10 @@ An error between two steps is compensated in the process, as before. When the co
 stays. A flush that the file system refuses fails the change for a replaced file and is ignored for the row and for
 directories.
 
+Editors and the clients do not use the writer lock. So `fileIO` in `src/integrations/config-io.ts` compares the file once more right
+before the call that replaces or removes it, also when an error is compensated and during recovery, and fails when somebody saved it
+since. The pending file then stays. Cline's pair and the Copilot database have checks of their own.
+
 ## Pending file
 
 `pending-<client id>-<key>.json` in the integration store. The key is a hash of the client file's path. Mode `0600`, because
@@ -53,7 +57,7 @@ hold when that operation was interrupted as well or the history file was damaged
 ## Settling
 
 `src/integrations/recovery.ts` settles one change. It never writes the client file: that file is always whole, and it may
-hold edits made after the crash.
+hold edits made after the crash. The one exception is [Gemini CLI](#gemini-cli), which has two.
 
 With the row of the change in history, or a sign of a later operation of the same client, only the pending file is removed.
 Ownership stays as it is, even when the client file holds the text of the change: the user may have written it again after
@@ -69,6 +73,12 @@ user's own block. Otherwise:
 | Any | Neither of the two | Everything stays, the pending file is removed |
 | Unreadable, or `records.json` or `journal.jsonl` cannot be read | Any | Nothing changes and the change that asked is refused |
 
+A change that kept the bytes and only gave up ownership is always finished: no text can tell it apart, and the file has nothing to
+undo.
+
+A recovery can give up values ([Gemini CLI](#gemini-cli)) and die before it added the row. The smaller record it left counts as the one it
+came from, so the next attempt still adds the row and the undo with it.
+
 Managed values are the values at the recorded fragment paths. When old and new hold the same values there, or the current
 ones match neither, the presence of the paths is compared the same way.
 
@@ -80,6 +90,7 @@ beginning of one of the two texts.
 | Entry | Scope |
 | --- | --- |
 | Every coordinated change, with all locks held and before the confirmation is validated again | This client |
+| Retry in the dashboard (`src/integrations/settle.ts`) | This client, or one Aside or Hermes profile |
 | `ocx start` (`src/cli/start-interrupted-integrations.ts`), also on a machine connected to a hub, there under the start lease and before its runtime | Every store: the root, Aside profiles, named Hermes profiles, and every Cline marker |
 | `ocx uninstall` (`src/cli/uninstall-integrations.ts`), before it reads ownership | Every store. A change that cannot be settled stops the uninstall |
 
@@ -98,10 +109,81 @@ its pending file and is reported. An uninstall has no such limit.
 
 ## Cline
 
-Cline replaces two files, so its change can stop between them. `src/integrations/cline-io.ts` keeps its own marker and rolls
-the pair back. It has no pending file. `ocx start` and `ocx uninstall` run that recovery too, and only while they hold
-the lock of the settings file. They look at every marker in the store, because `CLINE_DIR` and its relatives can have changed
-since. A marker of another path stays and is reported. Without a marker, a Cline path that cannot be used matters to nobody.
+Cline replaces two files, so its change can stop between them. `src/integrations/cline-io.ts` keeps its own marker and has no
+pending file. A change whose row is in history is committed: when the pair and the ownership still are its result, the pair stays
+and only the marker is removed. Without the row the pair is rolled back, as long as each file still holds one of the two texts.
+Anything else is refused. `ocx start` and `ocx uninstall` run that recovery too, and only while they hold
+the lock of the settings file. So does every coordinated change. They look at every marker in the store, because `CLINE_DIR`
+and its relatives can have changed since. A marker names its settings file, and the pair is locked and settled there, while
+a new change goes to the file Cline uses now. Rolling back also takes back the ownership record the interrupted change had
+written, which for an undo can name another directory. A record some other change wrote for another settings file by then stays
+as it is. A damaged marker that names no file, and a marker whose directory is missing, stay and are reported. Both stop every
+change to Cline until the directory is back or a person deletes the marker: the change would report success while the status
+still waits for the earlier one. Without a marker, a Cline path that cannot be used matters to nobody.
+
+## Gemini CLI
+
+[Gemini CLI](gemini-cli.md) keeps the connection in `.env` and `settings.json`, written in this order. A change to both can stop between
+them, and so can putting both back after an error, which starts with `.env` as well. It uses the ordinary pending file, whose texts hold
+both files. `settlePartialWrite` in `src/integrations/gemini-cli-io.ts` answers. Two files that both hold the exact old or both the exact new text
+follow the table above, without being parsed. A change to only one of the files is judged by that file alone. Otherwise the first
+row that matches counts:
+
+| `.env` | `settings.json` | Result |
+| --- | --- | --- |
+| Is the old text, or was edited and holds the old managed values | Is the new text | `settings.json` gets its old text back, then the last two rows |
+| Anything else | Is the new text | Finished, because `.env` is written before it |
+| Is the new text | Edited since, no valid JSON, and has a managed path | Refused, and the change stays pending |
+| Edited since, and still holds a value the change brought | Anything else | Refused, and the change stays pending. The message names the lines to take out |
+| Is the new text, or was edited and holds the new managed values | The same | Finished |
+| Is the new text | Is the old text, or was edited and its managed values tell the two texts apart | `.env` gets its old text back, then the last two rows |
+| Is the old text, or was edited and holds the old managed values | Does not hold the new managed values | Undone, when nothing the backup holds can be missing |
+| Anything else | Anything else | Nothing tells. Both files and the ownership stay, and the row is added, so the backup can be reached by an undo |
+
+Undone drops the backup, so it needs both files. A file that is exactly the old text needs no backup. An edited one after a restore always does:
+the restore replaced the whole text, and an edit in it can look like the old values. The other changes only touch the managed values, so there
+the backup can go when each old managed value is still in place. An old `.env` alone never undoes a change.
+
+That is for the ownership from before the change. The one after it proves that both files were written. Then nothing is refused, `.env` is not put
+back, and what is not undone is finished. A recovery that gave up all values and died before the row leaves no trace of that ownership,
+so the next attempt has to reach the same result without it.
+
+Managed values only answer for a file that has a managed path. A restore between two states without an owner has none, so only its exact
+texts count.
+
+The ownership that is kept, from before or after the change, claims no value nobody can attribute: none in `.env` that is not the one of the
+result, no sign-in mode when `settings.json` was edited, because that mode is an ordinary word a user writes too, and nothing the user had
+changed before. The files are read one by one for this, so a broken `settings.json` gives up its own value and none in `.env`. As for every client,
+a file that holds exactly the text or the values of the change counts as written by it.
+
+## Clients of a newer version
+
+A version reads only the pending files of the clients it knows. For any other client `listUnknownPendingOperations` in
+`src/integrations/journal.ts` names the file, in the root store and in the profile stores. A start reports it, and `ocx uninstall`
+refuses before it disconnects anything, because the file can be the only trace of a half-written change. Nothing settles or deletes it.
+The strict history reader the Cline recovery uses skips the rows of unknown clients. A damaged row of a known client still stops it.
+
+Version 2.100.38 and older have neither rule, and no pending files at all. Their uninstall refuses for the ownership record of an
+unknown client, but deletes a pending file without a word, and one history row of Gemini CLI stops their Cline recovery. So before such a
+downgrade every pending change has to be settled and Gemini CLI disconnected, both with the newer version. Disconnecting leaves rows in
+the history. A Cline change that is interrupted under the older version afterwards waits until a newer one runs again. The
+[public guide](../../docs-site/src/content/docs/guides/integrations.md) tells users the same.
+
+## Retry
+
+A status is `recovering` while a pending file or a Cline marker is left. Retry in the dashboard sends
+`POST /api/client-integrations/recover`, or the `recover` path of one Aside profile. Both run `src/integrations/settle.ts`, which
+settles under the same locks as a change, starts no other change and needs no model list. A preview comes only afterwards:
+until then it would describe half-changed files, and Cline's is refused.
+
+- When the interrupted operation was undone, the answer names it in `resume` and the dashboard opens its ordinary confirmation.
+  There is none for a file the client no longer uses. An apply is also named when the client reaches the same file through
+  another path. The other operations depend on records of the path as it was written.
+- An undo has an ID of its own that never reached history. Its entry therefore keeps the operation it undoes in `restores`, and
+  `resume` names that one. An undo without the field, or whose backup expired, is settled and not offered again.
+- An Aside profile never gets a `resume` and its saved preference is not touched. The preference can say the opposite of the
+  interrupted operation, and it decides what happens next.
+- What cannot be settled is a refusal that names the record.
 
 ## History file
 
@@ -115,6 +197,8 @@ line that is neither a valid row nor torn keeps them waiting.
 
 ## Not covered
 
+- No file system replaces or removes a file on the condition of its content. A save between the last comparison and the system call after
+  it is lost, on every platform and for every client.
 - A process that dies between the backup and the pending file leaves the backup and the marker. The next change to that
   client collects them.
 - The signs of a later operation can also come from this version: deleting a history entry of the client cleans the backup
@@ -127,5 +211,8 @@ line that is neither a valid row nor torn keeps them waiting.
 
 `tests/integrations/integration-crash-recovery.test.ts` kills real processes at every step and compares the restarted state
 with the untouched and the completed one, with and without edits in between.
+`tests/integrations/gemini-cli-crash-recovery.test.ts` does the same for both files of Gemini CLI.
+`tests/integrations/gemini-cli-recovery-matrix.test.ts` stops every change to them at every step, edits them in every way, and checks the rules above.
 `tests/integrations/pending-operation.test.ts` covers the format, versions, damage and failures inside the process.
 `tests/integrations/interrupted-integrations.test.ts` covers start, uninstall, profile stores, the Copilot database and Cline.
+`tests/integrations/settle-interrupted.test.ts` and `gui/tests/integrations-recovery-retry.test.tsx` cover Retry.
