@@ -64,13 +64,14 @@ describe("release feed", () => {
 describe("installer verification", () => {
   const signer = fixtureSigner();
   const candidate = (signature: string, version = "2.100.3") => ({ version, url: desktopInstallerUrl(version), signature });
-  const comment = "timestamp:1794619257\tfile:OpenCodex_2.100.3_x64_en-US.msi";
+  const unversioned = "timestamp:1794619257\tfile:OpenCodex_2.100.3_x64_en-US.msi";
+  const comment = `${unversioned}\tversion:2.100.3`;
   const code = (work: () => unknown) => { try { work(); } catch (error) { return (error as DesktopUpdateRefusal).code; } return "accepted"; };
 
   test("accepts the exact signed MSI for its version and target", () => {
     expect(verifyDesktopInstaller(MSI, candidate(signer.signBytes(MSI, comment)), signer.pubkey).trustedComment).toBe(comment);
-    const signedVersion = `${comment}\tversion:2.100.3`;
-    expect(code(() => verifyDesktopInstaller(MSI, candidate(signer.signBytes(MSI, signedVersion)), signer.pubkey))).toBe("accepted");
+    // Releases signed before the signer recorded a version cannot prove which one they are.
+    expect(code(() => verifyDesktopInstaller(MSI, candidate(signer.signBytes(MSI, unversioned)), signer.pubkey))).toBe("signed_version");
   });
 
   test("refuses changed bytes, another key and the legacy unhashed form", () => {
@@ -85,7 +86,7 @@ describe("installer verification", () => {
 
   test("refuses a signature bound to another version or target", () => {
     const wrong = (signed: string) => code(() => verifyDesktopInstaller(MSI, candidate(signer.signBytes(MSI, signed)), signer.pubkey));
-    expect(wrong(`${comment}\tversion:2.100.2`)).toBe("signed_version");
+    expect(wrong(`${unversioned}\tversion:2.100.2`)).toBe("signed_version");
     expect(wrong("timestamp:1\tfile:OpenCodex_2.100.2_x64_en-US.msi")).toBe("signed_target");
     expect(wrong("timestamp:1\tfile:OpenCodex_2.100.3_arm64_en-US.msi")).toBe("signed_target");
     expect(wrong("timestamp:1\tfile:OpenCodex_2.100.3_x64-setup.exe")).toBe("signed_target");
@@ -100,7 +101,7 @@ describe("installer verification", () => {
 
   test("a prerelease is signed under its full version name, never its numeric core or another version", () => {
     const pre = "2.101.0-preview.1";
-    const sig = (file: string) => signer.signBytes(MSI, `timestamp:1\tfile:${file}`);
+    const sig = (file: string) => signer.signBytes(MSI, `timestamp:1\tfile:${file}\tversion:${pre}`);
     // The release signs the full name, as published for v2.99.0-preview.20261108.
     expect(code(() => verifyDesktopInstaller(MSI, candidate(sig("OpenCodex_2.101.0-preview.1_x64_en-US.msi"), pre), signer.pubkey))).toBe("accepted");
     expect(code(() => verifyDesktopInstaller(MSI, candidate(sig("OpenCodex_2.101.0_x64_en-US.msi"), pre), signer.pubkey))).toBe("signed_target");

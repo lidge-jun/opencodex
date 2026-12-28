@@ -23,6 +23,9 @@ GitHub release. The same input gives the same bytes, so a resumed run matches an
 The stable check takes the newest preview tag at the commit, requires a published prerelease, and compares the
 downloaded file with the digest that GitHub reports.
 
+People who opted in receive a published preview as a desktop update
+([desktop update channels](desktop-update-channels.md)).
+
 ## Where the check runs
 
 The check decides three times in `.github/workflows/release.yml`, and each time reads the hold file from a freshly fetched

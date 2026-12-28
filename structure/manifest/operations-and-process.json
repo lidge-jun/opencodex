@@ -68,6 +68,19 @@
     ]
   },
   {
+    "path": "ops/desktop-update-channels.md",
+    "tier": 6,
+    "title": "Desktop update channels",
+    "scope": "Stable and opt-in preview desktop updates: release lookup, checks before an offer, channel changes in the app and the release feed check.",
+    "documents": [
+      ".github/",
+      "desktop/",
+      "scripts/",
+      "src/desktop-update/",
+      "src/update/"
+    ]
+  },
+  {
     "path": "ops/service-logging.md",
     "tier": 6,
     "title": "Managed Service Logging",

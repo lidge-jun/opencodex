@@ -10389,6 +10389,7 @@
 1	signature updates replace across heartbeats without manufacturing a second progress block
 1	signed client tool search keeps the real result and normalizes its turn group
 1	signed early items reconstruct the exact buffered second-turn request
+1	signed names are accepted exactly as by the app
 1	signed progress preceding image generation remains thinking on the internal replay
 1	signed zero is distinct in both complete comparison and completed replay
 1	signing runs the absolute codesign with an ad-hoc forced signature
@@ -10821,6 +10822,7 @@
 1	the advisory projection carries the same monthly window as the display, without a reset
 1	the aggregate gate expects the job instead of ignoring it
 1	the agy-acp forced tool choice refusal keeps its 400 and its text on the direct fold
+1	the app's updater uses the same endpoints and redirect hosts
 1	the applied routing digest reaches status only on ?routing=1; an older five-key report still lands
 1	the apply parent reads a real plan outside the project and refuses a mismatched token
 1	the asset snapshot restores changed bytes and removes an asset that did not exist
@@ -26754,6 +26756,8 @@
 1	positive evidence opens the ended-connection recycle: desktop, a manager's marker, or no OCX_SERVICE
 # a bulk routing reset fences every in-flight refresh
 1	a pre-reset failure is ignored while a post-reset failure still counts
+# a bundle without a feed
+1	cannot be published, and is allowed for a dry run and for a resume of an unsigned release
 # a busy ownership lock (#8093)
 1	a usage row is persisted while another process holds the ownership lock
 1	an already listed path is still accepted while another process holds the lock
@@ -26878,6 +26882,8 @@
 6	`${form}, ${spacing}: a same-value save is a byte-identical no-op`
 1	a next-line comment is not migrated onto the limit across a backend switch
 1	the limit's own trailing comment is still carried across a backend switch
+# a complete signed bundle
+2	`${version} passes in every mode without warnings`
 # a configured ladder is bounded by the request budget
 1	a configured one-send total cannot draw the final recovery reserve
 1	a configured total is measured against what the request already sent
@@ -27293,6 +27299,9 @@
 # a pool login
 1	refuses a token that names only an organization, before any request or write
 1	stores the claimed workspace in the pool and leaves the generic ChatGPT login alone
+# a preview is refused before it is offered
+1	changed payload bytes are refused after the download
+11	name
 # a preview reads only a roster an authoritative load already finished
 1	a cold process has none, and an ordinary load leaves the final projection behind
 1	a completed discovery retires the snapshot even though the config never changed
@@ -27716,6 +27725,10 @@
 1	plaintext V2 answer with an unsupported content type keeps a header veto
 # a withheld dispatch reaches the client as a bounded refusal
 1	it answers 429 with Retry-After and never borrows the quota-cooldown wording
+# a wrong feed is refused in every mode
+1	a signature for another version or for another file
+1	a signed file that is not an AppImage
+6	name
 # abliteration credits quota probe
 1	a custom-named provider on the canonical host reads /v1/credits into creditsUsd
 1	a malformed successful reply keeps the last-good row
@@ -31155,6 +31168,24 @@
 1	navigation and check failures clear a previous manual hint
 1	ships a nonce-bearing app page with only four native commands
 1	the macOS grip drags and zooms, and stays hidden elsewhere
+# bundled desktop update surface > a change made outside the page
+1	a check that answers after the page stopped waiting replaces the timeout
+1	a dashboard that does not open and a failed check are both reported
+1	a failed check is reported until a later check or a change of channel replaces it
+1	a late answer explains an offered version and brings back no withdrawn one
+1	a status read before the late answer cannot remove its reason
+1	a status that cannot be read never hides that a check is still unanswered
+1	an installation names the version that the person saw
+1	an installation that fails after the page stopped waiting shows its reason
+1	an older answer never replaces a newer one
+1	an update that can be installed during a check is named
+1	gets a failed check from the phase that every check and change of channel sets
+1	is announced by the app for every published state, to its own page only
+1	keeps the reason of a failed install only while that version is offered
+1	one that arrives during an action is read after it
+1	shows an update that was found in the background
+1	withdraws an update that the page still offers
+1	withdraws the reason of a failed install with its version
 # bundled-skill elision for routed models (devlog 260712 060)
 4	`text-block carrier: ${prefix} marker path at ${pathLength} characters`
 1	claude-api result body is stubbed by default; pairing and other tools intact
@@ -31865,6 +31896,12 @@
 # change point position through the real serializer (round 13)
 1	developer item in the new suffix: the index still lands before the user message
 1	tool loop: the change point lands after the tool result and before the new user message
+# channel round trip
+1	a pinned preview needs the preview channel
+1	a preview installation back on stable waits for stable B and takes it
+1	a stable release from before versions were signed is not an error while it is not newer
+1	an opted-in app goes from stable A to preview B and on to stable B
+1	the default channel never asks for previews and moves from stable to stable
 # character policy
 1	a well-formed surrogate pair is not flagged
 1	accepts printable text, newlines, non-BMP and U+2028/U+2029
@@ -37279,6 +37316,7 @@
 1	an absent session is unknown desktop state, never package state
 1	new sessions evict the oldest after the fixed entry limit
 1	rejects extra fields, malformed values and forged availability
+1	the channel is the one the app reports, whatever version is installed or offered
 1	two desktop sessions do not see one another
 # desktop executor platform shell (devlog 260715_cross_platform_audit/020)
 1	POSIX invocation stays byte-identical to sh -c for both configured commands
@@ -50484,6 +50522,9 @@
 1	releasing a half-open request adds no evidence and permits another probe
 1	retention pressure never evicts an active admission lease
 1	the retention cap evicts the stalest unleased origin
+# opting in is explicit
+1	--tag preview is per run and stable is the default
+1	a Home on a preview never opts a linked Child in
 # option list
 1	auth-slot options carry the slot flag; list is stably sorted
 1	persisted now-illegal model is display-grandfathered; new writes still rejected
@@ -56077,6 +56118,13 @@
 # release feed
 9	`refuses ${name}`
 1	selects the exact Windows x64 MSI asset
+# release index
+1	a tag whose release is still a draft is skipped for the next preview
+1	an answer that is not the whole list of this repository is a failed check, not an empty list
+1	an unreadable preview channel still offers a newer stable release and otherwise reports the failure
+1	lists only well-formed previews, newest first
+1	previews at or below the installed or the stable version are not requested
+1	text inside release notes is not an entry
 # release metadata parsers
 1	accepts full SHA-1 and SHA-256 object ids
 1	fails closed on malformed git-log records
@@ -56196,6 +56244,9 @@
 1	increments same-day previews and never reuses a version
 1	refuses a higher published preview and clock regression
 1	starts the next preview above a published stable
+# release wiring
+1	the bundler and the Windows re-signing record the version they sign
+1	verify-release always checks the feed, before anything binds or publishes the bundle
 # release workflow Windows signing gates
 1	every SignPath step is pinned, gated on the decision, and can never fail the release
 1	signing is decided once per Windows leg from the token and repository variables
@@ -60782,6 +60833,8 @@
 1	an explicit openai sidecar backend keeps its model on an openai bridge
 1	an unset global sidecar backend resolves to openai and matches only an openai bridge
 1	reasoning, timeout, and describeImages still come from the sidecar block, the plan, and the context
+# signatures from before versions were signed
+1	pass only when a published source is resumed
 # signed artifact swap (scripts/ci/apply-signed-windows-artifact.ps1)
 1	-FailOnError turns the same failure into a failed step
 1	a verified installer is swapped in with an updater signature over the signed bytes
@@ -63971,6 +64024,8 @@
 1	absence of the journal is evidence, not a hole
 1	every authority field moves the id
 1	intent follows the persisted switch
+# the stable channel refuses a prerelease
+2	`one served on the stable feed ends the check on ${channel}`
 # the startup gate
 1	a catalog-sync warning leaves the gate ready; only ok=false fails it
 1	a hub with an unauthenticated loopback listener syncs only enabled local clients (#3306)
@@ -64708,6 +64763,10 @@
 1	standalone aggregate translator bytes admit exactly 32 MiB and fail one byte over
 1	translator observed snapshot maps activeCalls to active and omits internal overflows
 1	translator overflow terminates with response.failed, no truncated done item, and one upstream cancel
+# transport
+1	a missing file carries its HTTP status
+1	a preview feed is never read through a redirect to another place
+1	the index is one exact first request and never a redirect target
 # transport finalize race (hidden parallel sibling)
 1	a complete compressed sibling in the live transport survives a tool grace deadline
 1	an admission backlog places snapshots after complete frames and before a partial suffix
