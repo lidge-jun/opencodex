@@ -1,7 +1,7 @@
 # Per-file Bun test durations in milliseconds, read from hosted CI job logs.
 # Consumed by scripts/ci/run-bun-test-batches.sh to balance shards; a file without a row weighs the median.
 # Regenerate with scripts/ci/test-durations.ts (usage in its header); do not edit by hand.
-# Source: green run 51208401040 of pull request 10089 at 9fd9e4183 (dev cad9ac28c and new usage ledger tests), all five Linux and four macOS jobs
+# Source: green run 51208401040 of pull request 10089 at 9fd9e4183 (dev cad9ac28c and new usage ledger tests), all five Linux and four macOS jobs; new usage-ledger rows from green hosted Ubuntu run 52211938095, both test shards at 5101b43be
 417	tests/adapters/abort-race.test.ts
 472	tests/adapters/adapter-buffered-tool-conformance.test.ts
 196	tests/adapters/adapter-error-inline.test.ts
@@ -332,7 +332,6 @@
 136	tests/ci-workflows/docs-readme-memory-inventory.test.ts
 59	tests/ci-workflows/docs-readme-translation-parity.test.ts
 58	tests/ci-workflows/docs-remote-hub-claims.test.ts
-601	tests/ci-workflows/docs-spanish-localization.test.ts
 201	tests/ci-workflows/docs-telemetry-dashboard.test.ts
 270	tests/ci-workflows/docs-telemetry-leaderboard.test.ts
 162	tests/ci-workflows/dsh-path-contract.test.ts
@@ -2097,7 +2096,6 @@
 70	tests/providers/cursor/cursor-native-grep-globs.test.ts
 94	tests/providers/cursor/cursor-oauth-shell.test.ts
 725	tests/providers/cursor/cursor-oauth.test.ts
-46	tests/providers/cursor/cursor-pool.test.ts
 69	tests/providers/cursor/cursor-protobuf-events.test.ts
 98	tests/providers/cursor/cursor-repetition-breaker.test.ts
 133	tests/providers/cursor/cursor-request-builder.test.ts
@@ -3613,9 +3611,32 @@
 11749	tests/usage/usage-filter-index.test.ts
 1267	tests/usage/usage-filter-paging.test.ts
 53	tests/usage/usage-haiku-5-5-pricing.test.ts
+7734	tests/usage/usage-ledger-compaction-schedule.test.ts
+27222	tests/usage/usage-ledger-compaction.test.ts
+11632	tests/usage/usage-ledger-faults-compress.test.ts
+12703	tests/usage/usage-ledger-faults-cut-off-rows.test.ts
+13737	tests/usage/usage-ledger-faults-delete.test.ts
+2257	tests/usage/usage-ledger-faults-disk.test.ts
+5008	tests/usage/usage-ledger-faults-manifest.test.ts
+12545	tests/usage/usage-ledger-faults-restore-late-again.test.ts
+10307	tests/usage/usage-ledger-faults-restore-late.test.ts
+12928	tests/usage/usage-ledger-faults-restore.test.ts
 208	tests/usage/usage-ledger-file.test.ts
+4569	tests/usage/usage-ledger-layout.test.ts
+10139	tests/usage/usage-ledger-line-ends-compress.test.ts
+8050	tests/usage/usage-ledger-line-ends-limit-1.test.ts
+8253	tests/usage/usage-ledger-line-ends-limit-2.test.ts
+9387	tests/usage/usage-ledger-line-ends-limit-3.test.ts
+4961	tests/usage/usage-ledger-line-ends-limit-4.test.ts
+5397	tests/usage/usage-ledger-line-ends-restore.test.ts
+8764	tests/usage/usage-ledger-model-windows-rules.test.ts
+11064	tests/usage/usage-ledger-model.test.ts
+80	tests/usage/usage-ledger-outgoing-gaps.test.ts
+214	tests/usage/usage-ledger-part.test.ts
 210	tests/usage/usage-ledger-retention.test.ts
+1366	tests/usage/usage-ledger-row.test.ts
 210	tests/usage/usage-ledger-scanner.test.ts
+12047	tests/usage/usage-ledger-switch.test.ts
 76	tests/usage/usage-log-ws-stage.test.ts
 1943	tests/usage/usage-log.test.ts
 185	tests/usage/usage-partly-measured-cost.test.ts
