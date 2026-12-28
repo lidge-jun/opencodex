@@ -3873,9 +3873,9 @@ describe("Responses state admission boundary (oversized direct-spill)", () => {
     setResponseStateByteCapForTests(4 * 1024);
     rememberResponseState({ model: "m", input: "a" }, completedResponse("resp_keep_w", "keep"));
     await flushPendingResponseSpillsForTests();
-    // Unlike the sync lane, the queued candidate counts against the RAM cap while it waits,
-    // which demotes "keep" too. Fail only the oversized candidate's write so the case still
-    // proves the tombstone is scoped to the failing generation.
+    // Fail only the oversized candidate's write, so the case proves that the tombstone is scoped
+    // to the failing generation. The queued candidate does not count against the RAM cap while it
+    // waits, so "keep" stays resident as in the sync lane.
     const bigBytes = 8 * 1024;
     setSpillIoForTest({
       write: (fd, bytes) => {

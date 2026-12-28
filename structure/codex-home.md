@@ -441,7 +441,7 @@ serialized publication queue and remains replayable while `hardenSecretDirAsync`
 `hardenSecretPathAsync` run. Publication installs a spill stub only when the map still contains the
 same resident object; a superseded job deletes its newly published file instead of overwriting newer
 state. Pending payloads are pinned and capped at 256 MiB, so an ACL outage cannot grow an unbounded
-queue or be misreported as evictable memory. One caller-owned retry is allowed after a real
+queue or be misreported as evictable memory. Pruning to the in-memory cap leaves them out, so a slow publication pushes no unrelated resident to disk. One caller-owned retry is allowed after a real
 `ETIMEDOUT`; the first timeout does not install a `spill-failed` tombstone. Required ACL failures
 remain fail-closed after that bounded recovery. Optional config-directory hardening uses a separate
 per-directory async single-flight, while required config mutation writers retain their existing

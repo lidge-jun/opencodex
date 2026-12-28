@@ -400,8 +400,8 @@ describe("responses-state incremental delta journal and bounded compaction (#102
   test("uncompacted delta journal spill stubs remain owned during inspection and survive crash recovery", async () => {
     setResponseStateDeltaCompactionThresholdsForTests({ enableFromBytes: 0, minCompactBytes: 256 * 1024, maxCompactBytes: 256 * 1024 });
     // Entries above the resident cap go directly to spill. Windows publishes a spill off the event loop and
-    // keeps the entry resident until then: persisting earlier would journal the payload, and a small resident
-    // seed would be demoted to make room. So both entries spill, and each publication settles first.
+    // keeps the entry resident until then: persisting earlier would journal the payload. So each
+    // publication settles first.
     setResponseStateByteCapForTests(2_048);
     remember("resp_sp_base", "b".repeat(4_096));
     await awaitResponseSpillPublicationTailForTests();
