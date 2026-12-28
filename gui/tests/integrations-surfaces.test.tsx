@@ -638,6 +638,18 @@ test("an owned Kilo candidate conflict still offers Disable", async () => {
   });
 });
 
+test("a Gemini CLI conflict the server can disconnect keeps its switch, any other one locks it", async () => {
+  const conflict = { clientId: "gemini-cli", state: "conflict", reason: "foreign-edit", lastOpId: "owned-operation" };
+  stateResponse = () => json(status({ ...conflict, canDisconnect: true }));
+  await mountClient(true, "gemini-cli");
+  expect(toggleSwitch().disabled).toBe(false);
+  expect(toggleSwitch().getAttribute("aria-checked")).toBe("true");
+
+  stateResponse = () => json(status(conflict));
+  await remountClient("gemini-cli");
+  expect(toggleSwitch().disabled).toBe(true);
+});
+
 test("Kilo can disable past an unsafe later candidate, but not an unsafe selected file", async () => {
   const configPath = "/tmp/home/.config/kilo/kilo.jsonc";
   stateResponse = () => json(status({ clientId: "kilo", configPath, state: "unsafe", reason: "unparseable",

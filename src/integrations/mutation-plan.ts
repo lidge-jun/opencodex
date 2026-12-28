@@ -16,6 +16,7 @@
 import { createHash } from "node:crypto";
 import { dirname } from "node:path";
 import { canonicalContribution, fingerprint, type OwnershipRecord } from "./ownership";
+import { ownedRemainder } from "./ownership-policy";
 import { ClientPathError } from "../clients/client-path";
 import { EXPORT_CLIENTS, type ExportModel, type ManagedContribution } from "../clients/config-export";
 import { OPENCODE_PROVIDER_ID } from "../clients/config-export/constants";
@@ -25,7 +26,7 @@ import {
   ZCODE_STORE_PROVIDER_RULES_PATH,
 } from "../clients/config-export/zcode-store";
 import { createClineIO, ClineTransactionError } from "./cline-io";
-import { createGithubCopilotAppIO } from "./github-copilot-app-io";
+import { clientFileIO } from "./client-file-io";
 import { parseClineDocument } from "./cline-document";
 import { PARSE_FAILED, defaultIntegrationIO, loadTarget, parseConfig, type IntegrationIO, type IntegrationWriteRefusal } from "./config-io";
 import {
@@ -179,6 +180,7 @@ const CLIENT_MANAGED_PATHS = {
   t3code: [["providerInstances", OPENCODE_PROVIDER_ID]],
   "github-copilot-app": [["model_providers", OPENCODE_PROVIDER_ID], ["provider_models", OPENCODE_PROVIDER_ID]],
   "github-copilot": [["providers", `[name=${OPENCODE_PROVIDER_ID}]`], ["models", DYNAMIC_SEGMENT]],
+  "gemini-cli": [["env", "GOOGLE_GEMINI_BASE_URL"], ["env", "GEMINI_API_KEY"], ["settings", "security", "auth", "selectedType"]],
 } satisfies Record<IntegrationClientId, readonly (readonly string[])[]>;
 
 /** Not a configuration surface. Exported so a parity case can compare it against the shipped clients. */
@@ -686,7 +688,7 @@ export function observeRestore(
       return { failed: { ...observationFailure("unsafe", "unsafe", error.message, error.snapshotPath), residual: true } } as const;
     }
   }
-  if (clientId === "github-copilot-app") io = createGithubCopilotAppIO(io, configPath);
+  io = clientFileIO(clientId, io, configPath, input.env);
   const snapshot = store.readSnapshot(entry);
   /*
    * Expiry is decided before the target is read, exactly as the writer decides it. Reading first
@@ -1008,7 +1010,7 @@ export function observeIntegration(
   }
   if (effects.maintenance) store.retryPendingPrunes();
 
-  if (clientId === "github-copilot-app") io = createGithubCopilotAppIO(io, configPath);
+  io = clientFileIO(clientId, io, configPath, input.env);
   const loaded = loadTarget(io, configPath);
   if (!loaded.ok) {
     return {
@@ -1039,7 +1041,7 @@ export function observeIntegration(
     ? stored
     : null;
   if (operation !== "disable" && !(clientId === "github-copilot-app" && before === null)) {
-    const refusal = exportSpec.validateApply?.({ ...exportContextOf(input), document: parsed });
+    const refusal = exportSpec.validateApply?.({ ...exportContextOf(input), document: parsed }) ?? io.validateApply?.(before)?.message;
     if (refusal) return { failed: observationFailure("unsafe", "unsafe", refusal) } as const;
   }
   let contribution: ManagedContribution;
@@ -1058,10 +1060,24 @@ export function observeIntegration(
   // ownership of ONE file, and the writer mutates whatever path resolves NOW.
   // Without them a record written for another home directory would grant
   // ownership here and disable would delete fragments it never wrote.
-  const classified = classifyIntegration({
-    fileText: before, fileIsRegular: true, parsed, record, contribution, configPath, clientId,
-    format: effective.format, sourcePreserving: effective.sourcePreservingYaml !== null || effective.sourcePreservingToml,
+  const classify = (owner: OwnershipRecord | null, wanted: ManagedContribution) => classifyIntegration({
+    fileText: before, fileIsRegular: true, parsed, record: owner, contribution: wanted, configPath, clientId,
+    format: effective.format, sourcePreserving: effective.sourcePreservingYaml !== null || effective.sourcePreserving,
   });
+  let classified = classify(record, contribution);
+  /*
+   * A client whose entries are single settings can still be disconnected after the user changed one: that one is theirs,
+   * and only the others come out. With none left, the ownership is all there is to give up.
+   */
+  let owned = record;
+  let retiresOwnership = false;
+  if (operation === "disable" && classified.state === "conflict" && record?.fragmentFingerprints) {
+    owned = ownedRemainder(record, parsed);
+    retiresOwnership = owned === null;
+    const paths = new Set(owned?.fragmentPaths.map(path => path.join("\u0000")));
+    contribution = { ...contribution, fragments: contribution.fragments.filter(({ path }) => paths.has(path.join("\u0000"))) };
+    classified = owned === null ? { state: "stale" } : classify(owned, contribution);
+  }
   if (clientId === "droid" && record && (classified.state === "current" || classified.state === "stale")) {
     try { assertDroidRecordedSettingsUnambiguous(detectDir, parsed, record); }
     catch (error) {
@@ -1079,6 +1095,6 @@ export function observeIntegration(
     ineffectiveWrite: effective.ineffective === null
       ? null
       : `${effective.ineffective.why}\u0000${effective.ineffective.store}`,
-    before, parsed, contribution, record, classified, modelNames,
+    before, parsed, contribution, record: owned, storedRecord: record, retiresOwnership, classified, modelNames,
   } as const;
 }

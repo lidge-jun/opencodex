@@ -1,6 +1,6 @@
 ---
 title: Integrations
-description: Connect opencodex to OpenCode, Pi, Gentle Shell, OMP, Hermes, OpenClaw, Kimi Code, gjc, DeepSeek Harness, MiniMax Code, ZCode, Prime Agent, Aside, Raycast, omo, Qoder, Cline CLI, Kilo, Command Code, Factory Droid and T3 Code from the dashboard — one switch per client, with a backup taken before every write.
+description: Connect opencodex to OpenCode, Pi, Gentle Shell, OMP, Hermes, OpenClaw, Kimi Code, gjc, DeepSeek Harness, MiniMax Code, ZCode, Prime Agent, Aside, Raycast, omo, Qoder, Cline CLI, Kilo, Command Code, Factory Droid, T3 Code and Gemini CLI from the dashboard — one switch per client, with a backup taken before every write.
 ---
 
 The **Route** page writes opencodex's provider block into a client's own config
@@ -33,6 +33,7 @@ file, and removes it again. Each client below has its own switch:
 | Factory Droid | `~/.factory/settings.json` (`%USERPROFILE%\.factory\settings.json` on Windows) | JSON | immediately via file watching | none — keyless loopback |
 | T3 Code | `$T3CODE_HOME/userdata/settings.json` (default `~/.t3/userdata/settings.json`) | JSON | immediately — T3 Code watches the file | non-secret loopback marker |
 | GitHub Copilot Desktop App | `~/.copilot/data.db` | SQLite | reopen the desktop app if its picker has not refreshed | none — keyless loopback |
+| Gemini CLI | `~/.gemini/.env` and `settings.json` beside it (`GEMINI_CLI_HOME` moves both) | dotenv and JSON | next launch | loopback placeholder, or the key already there |
 
 See the [GitHub Copilot Desktop App setup guide](/guides/github-copilot-app/) for database requirements and session protection.
 
@@ -434,20 +435,20 @@ always recoverable:
 
 Disable removes only the entries opencodex recorded as its own. If your file changed
 after we wrote it, what happens depends on whether our own entries are still intact
-and on the file's format. For strict-JSON configs (OpenCode, Pi), an edit **next to**
+and on the file's format. For strict-JSON configs (such as Pi), an edit **next to**
 our block — adding an MCP server, a provider of your own — shows as **Update needed**:
 refreshing merges around your entries and keeps them, though formatting may be
 normalized. The exception is something JSON cannot rewrite exactly — a non-finite
 number like `1e999`, a number a rewrite would round (a very large integer, or one
 so small it collapses to zero), `-0`, the same key written twice in one object, or nesting deeper
 than 1000 levels — which locks the switch instead, so nothing is silently changed or dropped.
-**OMP, DSH, Hermes and Kimi Code** are unaffected by sibling edits too, for a different reason: their writers
-patch only their own managed provider ranges byte-wise, so the rest of the
+**OpenCode, OpenClaw, OMP, DSH, Hermes, Kimi Code and Gemini CLI** are unaffected by sibling edits: their writers
+patch only their own managed ranges byte-wise, so the rest of the
 file is never rewritten. For the remaining formats that can carry comments
-(OpenClaw, gjc, MiniMax Code, Raycast — JSON5
-written as whole documents, or generic YAML without source preservation), or
+(gjc, MiniMax Code, Raycast — generic YAML without source preservation), or
 whenever our own entries were edited, the switch locks and disable refuses rather
-than guessing which edits were yours.
+than guessing which edits were yours. [Gemini CLI](#gemini-cli) is the exception: its switch still
+turns off, and leaves the settings you changed.
 
 That lock is no longer a dead end. A conflicted client shows **Replace** next to its
 switch, on both the overview card and the client's own page. It replaces whatever
@@ -606,8 +607,10 @@ For GitHub Copilot Desktop App, the 4 MiB limit applies to the serialized manage
 and model rows, not to the size of `data.db`. Do not reduce the database to meet this limit.
 
 **Formatting is generally not preserved.** Applying parses a config and writes it back
-out, so JSON and JSON5 may be reformatted and comments in JSON5 are lost.
-OMP, DSH, Hermes and Kimi Code are the exceptions: OMP and Hermes patch only `providers.opencodex`.
+out, so JSON may be reformatted.
+OpenCode, OpenClaw, OMP, DSH, Hermes, Kimi Code and Gemini CLI are the exceptions. For OpenCode, OpenClaw and Gemini CLI, only
+the entries opencodex manages change, and comments, key order and unknown keys stay. If one of
+your comments is inside an entry that would be removed, the operation refuses instead. OMP and Hermes patch only `providers.opencodex`.
 DSH patches only `[id=llm-pi-ai].config.providers.opencodex` in the Desktop profile patch,
 or `llm-pi-ai.providers.opencodex` in `settings.yaml` when there is no Desktop profile.
 Their YAML writers preserve unrelated provider comments and formatting byte-for-byte. If that exact
@@ -634,6 +637,8 @@ TOML dates and times also refuse managed rewrites: the merge step would turn the
 typed values into quoted strings. This includes values inside arrays and inline
 tables. Quoted date strings remain supported; an unquoted date must be preserved
 by editing the configuration manually.
+
+**Gemini CLI only works against a loopback bind.** It has one key field and would send the placeholder.
 
 **Pi, Kimi Code, gjc, MiniMax Code, Prime Agent, Aside, Raycast, omo and the managed DSH integration only work against a loopback bind.**
 The first four have no config field for the `x-opencodex-api-key` header a non-loopback bind
@@ -1008,6 +1013,32 @@ configure the desktop app to use OpenCodex's local Responses endpoint. See the
 [GitHub Copilot Desktop App guide](/guides/github-copilot-app/) for setup, catalog refresh,
 and how the integration protects session associations. This is separate from the upstream
 `github-copilot` provider, which uses a Copilot subscription as a backend for OpenCodex.
+
+## Gemini CLI
+
+Run Gemini CLI once, so that opencodex finds it, then use the dashboard toggle or
+`ocx integration client enable --client gemini-cli`. Start it with a model opencodex serves:
+
+```bash
+gemini -m openai/gpt-5.5
+```
+
+opencodex writes `GOOGLE_GEMINI_BASE_URL` and a placeholder `GEMINI_API_KEY` to `~/.gemini/.env`, and sets
+`security.auth.selectedType` to `gemini-api-key` in `~/.gemini/settings.json`, because Gemini CLI ignores the address in its
+other sign-in modes. A `GEMINI_API_KEY` you already have there stays and is never removed.
+
+- **You signed in with Google.** That is another sign-in mode, so the client shows a conflict. **Replace** switches it, and
+  **Undo** brings your sign-in back.
+- **You keep variables in `~/.env`.** Gemini CLI reads only the first file it finds and would stop reading that one.
+  opencodex refuses until you create `~/.gemini/.env` with the variables you need.
+- **Your organisation sets another sign-in mode.** opencodex refuses, because the connection would have no effect.
+- **A project has its own `.env` or `.gemini/.env`.** Gemini CLI reads that one instead, so it does not use opencodex there.
+- **Gemini CLI does not trust the folder.** It then does not use the connection. Trust the folder in Gemini CLI.
+
+If you change one of the three settings while connected, turning the switch off removes the others and leaves yours.
+
+If opencodex stopped between the two files and you edited `~/.gemini/.env` before the next start, **Retry** can name lines it cannot
+attribute. Delete the lines it names, keep everything else, and retry.
 
 ## omo (Codex / LazyCodex) role models
 

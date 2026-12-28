@@ -53,7 +53,7 @@ hold when that operation was interrupted as well or the history file was damaged
 ## Settling
 
 `src/integrations/recovery.ts` settles one change. It never writes the client file: that file is always whole, and it may
-hold edits made after the crash.
+hold edits made after the crash. The one exception is [Gemini CLI](#gemini-cli), which has two.
 
 With the row of the change in history, or a sign of a later operation of the same client, only the pending file is removed.
 Ownership stays as it is, even when the client file holds the text of the change: the user may have written it again after
@@ -68,6 +68,9 @@ user's own block. Otherwise:
 | Neither | Before the change | Client file and ownership stay. The row is added, so the backup can be reached by an undo, which asks for confirmation |
 | Any | Neither of the two | Everything stays, the pending file is removed |
 | Unreadable, or `records.json` or `journal.jsonl` cannot be read | Any | Nothing changes and the change that asked is refused |
+
+A change that kept the bytes and only gave up ownership is always finished: no text can tell it apart, and the file has nothing to
+undo.
 
 Managed values are the values at the recorded fragment paths. When old and new hold the same values there, or the current
 ones match neither, the presence of the paths is compared the same way.
@@ -111,6 +114,24 @@ as it is. A damaged marker that names no file, and a marker whose directory is m
 change to Cline until the directory is back or a person deletes the marker: the change would report success while the status
 still waits for the earlier one. Without a marker, a Cline path that cannot be used matters to nobody.
 
+## Gemini CLI
+
+[Gemini CLI](gemini-cli.md) keeps the connection in `.env` and `settings.json`, written in this order. A change to both can stop between
+them. It uses the ordinary pending file, whose texts hold both files. While the ownership is still the one from before the change,
+`settlePartialWrite` in `src/integrations/gemini-cli-io.ts` answers first:
+
+| `.env` | `settings.json` | Result |
+| --- | --- | --- |
+| Is the new text, or holds the new managed values | The same | Finished |
+| Anything | Is the new text | Finished, because `.env` is written before it |
+| Is the new text | Anything else | Undone: `.env` gets its old text back |
+| Edited since, and still holds a value of the change | Not the new text | Refused, and the change stays pending. The message names the lines to take out |
+| Anything else | Anything else | Undone, both files stay |
+
+The ownership that is kept claims no value nobody can attribute: none in `.env` when the values there are not the ones of the result,
+and no sign-in mode when `settings.json` was edited. That mode is an ordinary word a user writes too. A `settings.json` that is not valid
+JSON refuses. As for every client, a file that holds exactly the text or the values of the change counts as written by it.
+
 ## Retry
 
 A status is `recovering` while a pending file or a Cline marker is left. Retry in the dashboard sends
@@ -151,6 +172,7 @@ line that is neither a valid row nor torn keeps them waiting.
 
 `tests/integrations/integration-crash-recovery.test.ts` kills real processes at every step and compares the restarted state
 with the untouched and the completed one, with and without edits in between.
+`tests/integrations/gemini-cli-crash-recovery.test.ts` does the same for both files of Gemini CLI.
 `tests/integrations/pending-operation.test.ts` covers the format, versions, damage and failures inside the process.
 `tests/integrations/interrupted-integrations.test.ts` covers start, uninstall, profile stores, the Copilot database and Cline.
 `tests/integrations/settle-interrupted.test.ts` and `gui/tests/integrations-recovery-retry.test.tsx` cover Retry.

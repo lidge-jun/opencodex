@@ -2071,6 +2071,8 @@ export const ko: Record<TKey, string> = {
   "integrations.tab.githubCopilot": "GitHub Copilot CLI",
   "api.clientConfig.clientGithubCopilot": "GitHub Copilot CLI",
   "integrations.semantics.githubCopilot": "GitHub Copilot CLI의 providers.json에 opencodex 공급자를 추가합니다(COPILOT_HOME 또는 COPILOT_PROVIDERS_CONFIG로 위치 변경). 라우팅된 모델이 opencodex/<provider>/<model>로 CLI 모델 선택기에 표시됩니다. 루프백 접근이 필요합니다. 다른 공급자는 유지되며 실행 취소 시 스냅샷을 복원합니다.",
+  "integrations.tab.geminiCli": "Gemini CLI",
+  "integrations.semantics.geminiCli": "~/.gemini/.env의 두 줄과 같은 폴더 settings.json의 API 키 로그인 방식으로 Gemini CLI를 opencodex에 연결합니다(GEMINI_CLI_HOME으로 두 파일의 위치 변경). gemini -m <provider>/<model>로 시작하세요. 자체 .env 파일이 있는 폴더나 Gemini CLI가 신뢰하지 않는 폴더에서는 이 연결을 쓰지 않습니다. 루프백 접근이 필요합니다. 다른 설정과 주석은 유지됩니다.",
   "integrations.tab.cline": "Cline CLI",
   "integrations.tab.kilo": "Kilo",
   "integrations.tab.droid": "Factory Droid",

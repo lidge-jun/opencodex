@@ -776,11 +776,11 @@ describe("ownership is scoped to recorded fragments", () => {
 
   // Re-serializing a whole document in these formats would drop any comments
   // the user keeps next to our block, so file-level drift stays a hard
-  // conflict for every one of them — a regression that narrowed the condition
-  // (say, to yaml only) must fail here, not in a user's config.
+  // conflict for every one of them. OpenClaw left this list when its JSON5 file
+  // came to be patched in place (tests/clients/file-client-preservation.test.ts).
   for (const { clientId, configPath } of [
     { clientId: "gajae" as const, configPath: "/tmp/gajae-models.yaml" },
-    { clientId: "openclaw" as const, configPath: "/tmp/openclaw.json5" },
+    { clientId: "raycast" as const, configPath: "/tmp/raycast-providers.yaml" },
   ]) {
     test(`${clientId} (comment-capable) still conflicts on an unrelated source edit`, () => {
       const contribution = { ...ownedContribution, clientId };
@@ -851,7 +851,7 @@ describe("installation detection is independent of config state", () => {
 describe("the loopback-only set is one fact, read through one seam", () => {
   test("identifies exactly the registered loopback-only clients", () => {
     const loopbackOnly = INTEGRATION_CLIENT_IDS.filter(id => isLoopbackOnly(id));
-    expect(loopbackOnly).toEqual(["qoder", "qoder-cn", "workbuddy", "workbuddy-ai", "pi", "omp", "kimi", "gajae", "dsh", "mcode", "zcode", "commandcode", "prime", "aside", "raycast", "omo", "cline", "droid", "gentle-shell", "t3code", "github-copilot-app", "github-copilot"]);
+    expect(loopbackOnly).toEqual(["qoder", "qoder-cn", "workbuddy", "workbuddy-ai", "pi", "omp", "kimi", "gajae", "dsh", "mcode", "zcode", "commandcode", "prime", "aside", "raycast", "omo", "cline", "droid", "gentle-shell", "t3code", "github-copilot-app", "github-copilot", "gemini-cli"]);
   });
 
   test("the registry restates nothing — it reads the export spec", () => {

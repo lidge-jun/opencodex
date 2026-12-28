@@ -166,6 +166,7 @@ export const INTEGRATION_TAB_HASHES = [
   "integrations/t3code",
   "integrations/github-copilot-app",
   "integrations/github-copilot",
+  "integrations/gemini-cli",
 ] as const;
 
 /**

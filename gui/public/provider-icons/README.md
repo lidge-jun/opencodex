@@ -448,3 +448,9 @@ committing it.
 - `github-copilot-color.svg` — reused without modification from the existing
   GitHub Copilot provider asset in this repository (`8dc2dea9`). The artwork
   uses a single dark ink, so the client mark is masked to follow the theme.
+
+## Gemini CLI
+
+- `gemini-color.svg` — reused without modification from the existing Gemini provider
+  asset in this repository (`db31c44669`). Google ships the CLI under the Gemini name
+  and mark. It is multi-color, so the client mark is not masked.

@@ -37,6 +37,8 @@ export interface IntegrationCrashChildInput {
   step?: CrashStep;
   /** For "restore". */
   opId?: string;
+  /** For a client with two files: which of the files it writes the step is about. The first one when omitted. */
+  file?: number;
   /** Behave like a version that knows nothing of pending files. */
   older?: boolean;
 }
@@ -58,8 +60,9 @@ export function olderVersion(store: IntegrationStateStore): IntegrationStateStor
   return { ...store, listPendingOperations: () => [], beginPendingOperation: () => {}, endPendingOperation: () => {} };
 }
 
-function crashing(store: IntegrationStateStore, step: CrashStep): { store: IntegrationStateStore; io: IntegrationIO } {
+function crashing(store: IntegrationStateStore, step: CrashStep, file = 1): { store: IntegrationStateStore; io: IntegrationIO } {
   const io = store.io();
+  let written = 0;
   const after = <Args extends unknown[]>(run: (...args: Args) => void, at: CrashStep) =>
     (...args: Args): void => { run(...args); if (step === at) die(); };
   return {
@@ -74,6 +77,8 @@ function crashing(store: IntegrationStateStore, step: CrashStep): { store: Integ
     io: {
       ...io,
       writeText: (path, text, expected) => {
+        written += 1;
+        if (written !== file) return io.writeText(path, text, expected);
         if (step === "half-temp-file") {
           writeFileSync(`${path}.ocx.${process.pid}.1.tmp`, text.slice(0, Math.ceil(text.length / 2)), { mode: 0o600 });
           die();
@@ -84,7 +89,11 @@ function crashing(store: IntegrationStateStore, step: CrashStep): { store: Integ
         io.writeText(path, text, expected);
         if (step === "client-file-replaced") die();
       },
-      removeFile: after(io.removeFile, "client-file-replaced"),
+      removeFile: (path, expected) => {
+        written += 1;
+        io.removeFile(path, expected);
+        if (written === file && step === "client-file-replaced") die();
+      },
       putRecord: after(io.putRecord, "ownership-written"),
       dropRecord: after(io.dropRecord, "ownership-written"),
       appendJournal: entry => {
@@ -106,7 +115,7 @@ if (import.meta.main) {
   const store = input.older ? olderVersion(current) : current;
   const write = {
     clientId: input.clientId, models: [CRASH_MODEL], config: CRASH_CONFIG, port: CRASH_CONFIG.port!, env: {}, home: input.home,
-    ...(input.step === undefined ? { store } : crashing(store, input.step)),
+    ...(input.step === undefined ? { store } : crashing(store, input.step, input.file)),
   };
   const outcome = await {
     apply: () => applyIntegrationCoordinated(write),

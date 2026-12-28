@@ -12347,6 +12347,9 @@
 3	the other providers keep working
 # %s
 42	%s at every file operation keeps every row exactly once
+5	an edit beside our entries survives refresh and disconnect, and the file ends as the person's own
+5	connecting and disconnecting gives a file with Windows line ends back byte for byte
+5	undo brings the exact text from before the connection back
 # %s developer role
 2	a config saved before the record is resolved with the fold
 2	a fresh seed records the fold
@@ -26781,6 +26784,8 @@
 # a combo's required-tool check (#8601 review)
 1	an outbound body that denies every tool still denies every call
 1	takes what it needs from the outbound body when it is built and keeps no reference to the parsed body
+# a comment inside an entry of ours
+2	%s refuses instead of dropping it, and says where it is
 # a comment on the line after the v2 limit stays put
 6	`${form}, ${spacing}: a same-value save is a byte-identical no-op`
 1	a next-line comment is not migrated onto the limit across a backend switch
@@ -27209,7 +27214,10 @@
 1	an unchanged roster keeps the identity a caller is already holding
 1	changing what the roster depends on retires the snapshot
 1	the snapshot does not share objects with the caller that produced it
+# a process killed inside a change to both files
+10	`${operation} ${theirs.env === null ? "without files before" : "beside the user's settings"}: complete or absent at every step`
 # a process killed inside a client change
+3	`${clientId}: a restart finds a disable complete or absent at every step`
 4	`${clientId}: a restart finds an apply complete or absent at every step`
 5	`${operation}: a restart finds the change complete or absent at every step`
 1	a change that keeps the bytes and only takes ownership is finished, because the file already holds it
@@ -37938,6 +37946,9 @@
 8	`${quickstart.locale} quickstart states ${INIT_PRESETS} selectable presets`
 1	the registry is the only source of the numbers under test
 1	the structure ops record carries the same split
+# dotenv source
+1	changes single lines and leaves the rest of the text
+11	reads %j as dotenv does
 # dotted namespace restoration uses the declaration collision boundary
 2	a bare canonical declaration prevents dotted shadowing in either order
 1	different dotted coordinates remain ambiguous and canonical forms remain distinct
@@ -39422,6 +39433,13 @@
 1	저장소 스캔: 커밋된 기준선 대비 offender가 없다
 # file-size ratchet: scan filter
 1	스캔제외: 화이트리스트 밖·제외 접두·bun.lock은 evaluate에 안 들어온다
+# files edited between the crash and the restart
+1	.env edited after only it was written: recovery waits, and names only the lines this change added
+1	a disconnect that only gave up the ownership is finished, whatever the files hold by then
+1	a sign-in mode written by hand after the crash is never claimed
+1	both files edited after the endpoint and a hand-written mode: nothing is claimed until the lines are gone
+1	edits beside our values after both files were written: the endpoint stays ours to remove
+1	settings.json edited after only .env was written: .env goes back and the edit stays
 # files that no module imports
 1	a comment is not a dependency, and guard data reaches only its guards
 1	a comment is not a dependency, and the layout maps reach only their guards
@@ -40137,6 +40155,28 @@
 1	retries a transient 503 then succeeds
 # gcpCredentialMarkerAccount
 1	extracts the account from a marker
+# gemini-cli
+1	a file we created stays when the person wrote a comment in it
+1	a key and a sign-in mode of the person's own are used and never taken
+1	another sign-in mode is a conflict, and only an explicit overwrite replaces it
+1	connects over two files and gives both back byte for byte
+1	exports the two lines for .env
+1	files we created are gone after disconnect, and undo brings them back
+1	follows GEMINI_CLI_HOME and refuses a relative one
+1	needs loopback and never writes a real key
+1	reads JSON with comments, and refuses settings that are not JSON
+# gemini-cli files beside the two
+4	%s refuses the connection, and disconnect still works
+1	a selected mode in the system defaults is below the person's and does not count
+1	names the system files as Gemini CLI finds them
+1	never hides variables in ~/.env
+# gemini-cli settings the person changes while connected
+1	a value the person deleted does not block disconnect
+1	disconnect leaves a changed value and takes the others out
+1	with every value changed, disconnect gives up the ownership and writes neither file
+# gemini-cli writes that fail between the two files
+1	an edit made in between is never lost, and the state says that something is left
+1	the first file is put back
 # generated model metadata stays in sync with its source
 1	regenerating reproduces the committed file byte for byte
 # generated operating-skill chapter contract
@@ -42651,6 +42691,13 @@
 1	a failed remote_cleanup intent leaves the tunnel running and answers with the operation id
 1	a journalled force revoke whose first intent cannot be written leaves the tunnel running
 1	a purge receipt that cannot be written stops the revoke before the key, unknown, with no tunnel restart toward the purged Child
+# json source patching
+12	adds and removes a member in %s without a trace
+1	gives up on what it cannot tell apart
+1	keeps a container we made when somebody left a comment in it
+1	random documents keep their meaning and every comment
+1	removes a member between others and leaves every comment
+1	replaces a value where it stands
 # jsonUtf8Bytes
 1	applies optional depth and node limits to the serialized values, including array holes
 1	matches the UTF-8 length of JSON.stringify for plain data
@@ -63592,6 +63639,9 @@
 # the sign-in command
 2	appears in the not-signed-in error on %s
 1	quotes the profile directory for the shell it is meant for
+# the size of both files together
+1	files that are too large, or would become it, are refused and nothing stays pending
+1	the largest files a change accepts can be recovered
 # the smoke matrices
 1	consume their matrices from validated changes outputs
 1	keep the keyring legs shaped as name/runner pairs
