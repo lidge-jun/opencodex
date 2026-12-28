@@ -13,6 +13,7 @@
 2	"image relay drops an invalid image request id (" + value.length + " bytes)"
 18	"inventory includes sensitive capability acquisition/call: " + text
 11	"launcher mutation-entry refusal: " + name
+1	"namespace bootstrap " + [ "round-trips a published home and preserves accounts and unknown fields", "fails the round-trip contract when a transition drops an unknown field", "checks preservation after current before a later engine can restore it", "ignores object key order while checking preserved JSON", "rejects a server that exits before the driver sends SIGTERM", "bounds a readiness probe that never replies", "refuses a future state format with identical bytes and SHA-256", "requires an engine refusal before returning a future-format refusal", "rejects a refusal that changes only the isolated root mode", "rejects a real user home before materializing or starting anything", "strictly rejects a duplicate key and a non-future format in a home case", "rejects port 10100 at the driver boundary", ].join(" | ")
 3	"raw named-options mutant is rejected: "+options
 1	"real NSS cleanup retains the journal when store preference changes and the recorded store is replaced" + nssSkipReason
 1	"real NSS identifies both same-subject roots and removes only the selected one" + nssSkipReason
@@ -922,6 +923,7 @@
 1	P5: Files API image source passes through untouched
 1	PATCH sets, clears and type-checks messagePhaseInference
 1	PATH manager shim cannot authorize stopping or spawning when trusted systemd is active
+1	PH-12 published home swap namespace bootstrap round-trips a published home and preserves accounts and unknown fields | fails the round-trip contract when a transition drops an unknown field | checks preservation after current before a later engine can restore it | ignores object key order while checking preserved JSON | rejects a server that exits before the driver sends SIGTERM | bounds a readiness probe that never replies | refuses a future state format with identical bytes and SHA-256 | requires an engine refusal before returning a future-format refusal | rejects a refusal that changes only the isolated root mode | rejects a real user home before materializing or starting anything | strictly rejects a duplicate key and a non-future format in a home case | rejects port 10100 at the driver boundary
 1	PID markers are invisible until complete atomic publication
 1	POSIX T3CODE_HOME keeps rooted paths and tilde expansion
 1	POSIX config reads still apply private directory and file permissions
@@ -23170,11 +23172,16 @@
 1	the product check rejects a Bun whose ancestor is only group-writable
 # PH-12 published home swap
 1	bounds a readiness probe that never replies
+1	checks preservation after current before a later engine can restore it
+1	checks the first previous transition before a later engine can restore it
 1	fails the round-trip contract when a transition drops an unknown field
+1	ignores object key order while checking preserved JSON
 1	refuses a future state format with identical bytes and SHA-256
 1	rejects a real user home before materializing or starting anything
+1	rejects a refusal that changes only the isolated root mode
 1	rejects a server that exits before the driver sends SIGTERM
 1	rejects port 10100 at the driver boundary
+1	requires an engine refusal before returning a future-format refusal
 1	round-trips a published home and preserves accounts and unknown fields
 1	strictly rejects a duplicate key and a non-future format in a home case
 # POSIX plant scripts keep a binary another relay uses

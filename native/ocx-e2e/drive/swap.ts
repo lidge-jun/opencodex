@@ -232,7 +232,9 @@ function walkFiles(root: string, current = root): string[] {
 }
 
 function walkDirectories(root: string, current = root): HomeDirectorySnapshot[] {
-  const directories: HomeDirectorySnapshot[] = [];
+  const directories: HomeDirectorySnapshot[] = current === root
+    ? [{ path: ".", mode: (statSync(root).mode & 0o7777).toString(8).padStart(4, "0") }]
+    : [];
   for (const entry of readdirSync(current, { withFileTypes: true })) {
     const path = join(current, entry.name);
     if (entry.isSymbolicLink()) continue;
@@ -291,6 +293,18 @@ function valueAtJsonPointer(value: unknown, pointer: string): unknown {
   }, value);
 }
 
+function jsonValuesEqual(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (Array.isArray(left) || Array.isArray(right)) {
+    return Array.isArray(left) && Array.isArray(right) && left.length === right.length && left.every((value, index) => jsonValuesEqual(value, right[index]));
+  }
+  if (left === null || right === null || typeof left !== "object" || typeof right !== "object") return false;
+  const leftRecord = left as Record<string, unknown>;
+  const rightRecord = right as Record<string, unknown>;
+  const keys = Object.keys(leftRecord);
+  return keys.length === Object.keys(rightRecord).length && keys.every((key) => Object.hasOwn(rightRecord, key) && jsonValuesEqual(leftRecord[key], rightRecord[key]));
+}
+
 function assertPreservedJsonFields(before: HomeSnapshot, after: HomeSnapshot, fields: readonly { file: string; pointer: string }[]): void {
   const left = fileMap(before);
   const right = fileMap(after);
@@ -300,7 +314,7 @@ function assertPreservedJsonFields(before: HomeSnapshot, after: HomeSnapshot, fi
     if (!a || !b) throw new Error("Home swap lost preserved field file " + field.file);
     const beforeValue = valueAtJsonPointer(JSON.parse(Buffer.from(a.content).toString("utf8")), field.pointer);
     const afterValue = valueAtJsonPointer(JSON.parse(Buffer.from(b.content).toString("utf8")), field.pointer);
-    if (afterValue === undefined || JSON.stringify(afterValue) !== JSON.stringify(beforeValue)) {
+    if (afterValue === undefined || !jsonValuesEqual(afterValue, beforeValue)) {
       throw new Error("Home swap lost preserved field " + field.file + field.pointer);
     }
   }
@@ -334,18 +348,23 @@ function newerFormatReason(home: string, state: NewerFormatState): string | null
 function changedOutsideHome(before: HomeSnapshot, after: HomeSnapshot): string[] {
   return snapshotDifferences(before, after).filter((path) => {
     const actual = path.startsWith("directory:") ? path.slice("directory:".length) : path;
-    return !["ocx-home", "home", "tmp", "codex-home", "bin"].some((root) => actual === root || actual.startsWith(root + "/"));
+    return actual !== "." && !["ocx-home", "home", "tmp", "codex-home", "bin"].some((root) => actual === root || actual.startsWith(root + "/"));
   });
 }
 
 function assertNoLivePortArgument(argv: readonly string[]): void {
-  if (argv.some((argument) => /(?:^|[-=:\/])10100(?:$|[\/?#&])/.test(argument))) {
+  if (argv.some((argument) => {
+    const normalized = /^\d+$/.test(argument) ? argument.replace(/^0+/, "") || "0" : argument;
+    return normalized === "10100" || /(?:^|[-=:\/])0*10100(?:$|[\/?#&])/.test(argument);
+  })) {
     throw new Error("Refusing port 10100: it belongs to the user's own OpenCodex");
   }
 }
 
 function assertNoLivePortEnvironment(env: Record<string, string> | undefined): void {
-  if (env && Object.entries(env).some(([name, value]) => (name === "PORT" || name.endsWith("_PORT")) ? value === "10100" : /(?:^|[-=:\/])10100(?:$|[\/?#&])/.test(value))) {
+  if (env && Object.entries(env).some(([name, value]) => (name === "PORT" || name.endsWith("_PORT"))
+    ? (/^\d+$/.test(value) && (value.replace(/^0+/, "") || "0") === "10100")
+    : /(?:^|[-=:\/])0*10100(?:$|[\/?#&])/.test(value))) {
     throw new Error("Refusing port 10100: it belongs to the user's own OpenCodex");
   }
 }
@@ -460,6 +479,10 @@ export async function runHomeSwap(options: SwapOptions): Promise<SwapResult> {
     restoreFixture(source, homes.ocxHome, variant);
     const initial = snapshotHome(homes.ocxHome);
     if (options.newerFormat !== undefined) {
+      const expected = options.previous.expectedExit;
+      if (expected === undefined || expected.code === 0 || expected.messageIncludes === undefined || !expected.messageIncludes.includes(options.newerFormat.storeId)) {
+        throw new Error("A newer-format refusal requires a nonzero expected exit and a store-specific diagnostic");
+      }
       const prepared = await runEngine(options.current, homes);
       writeFutureManifest(homes.ocxHome, options.newerFormat);
       const before = snapshotHome(homes.ocxHome);
@@ -471,8 +494,13 @@ export async function runHomeSwap(options: SwapOptions): Promise<SwapResult> {
       return { homesRoot: homes.root, initial, afterCurrent: null, afterPrevious: null, transitions: [prepared, refusal], refusal: { reason, before, after } };
     }
     const firstPrevious = await runEngine(options.previous, homes);
+    const afterFirstPrevious = snapshotHome(homes.ocxHome);
+    if (options.byteExactFiles) assertExactFiles(initial, afterFirstPrevious, options.byteExactFiles);
+    if (options.preserveJsonFields) assertPreservedJsonFields(initial, afterFirstPrevious, options.preserveJsonFields);
     const current = await runEngine(options.current, homes);
     const afterCurrent = snapshotHome(homes.ocxHome);
+    if (options.byteExactFiles) assertExactFiles(initial, afterCurrent, options.byteExactFiles);
+    if (options.preserveJsonFields) assertPreservedJsonFields(initial, afterCurrent, options.preserveJsonFields);
     const previous = await runEngine(options.previous, homes);
     const afterPrevious = snapshotHome(homes.ocxHome);
     if (options.byteExactFiles) assertExactFiles(initial, afterPrevious, options.byteExactFiles);

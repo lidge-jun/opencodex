@@ -43,6 +43,45 @@ const droppingEngine = writeEngine([
   'writeFileSync(home + "/config.json", JSON.stringify(config, null, 2) + "\\n");',
 ].join("\n"));
 
+const restoringEngine = writeEngine([
+  'import { readFileSync, writeFileSync } from "node:fs";',
+  'const home = process.env.OPENCODEX_HOME;',
+  'const config = JSON.parse(readFileSync(home + "/config.json", "utf8"));',
+  'config.xFutureTopLevel = { schema: 99, note: "A later release wrote this block.", nested: { keep: [true, null, "text"] } };',
+  'writeFileSync(home + "/config.json", JSON.stringify(config, null, 2) + "\\n");',
+].join("\n"));
+
+const dropThenRestoreEngine = writeEngine([
+  'import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";',
+  'const home = process.env.OPENCODEX_HOME;',
+  'const configPath = home + "/config.json";',
+  'const marker = home + "/.ph12-drop-marker";',
+  'const config = JSON.parse(readFileSync(configPath, "utf8"));',
+  'if (!existsSync(marker)) { delete config.xFutureTopLevel; writeFileSync(marker, "drop"); }',
+  'else { config.xFutureTopLevel = { schema: 99, note: "A later release wrote this block.", nested: { keep: [true, null, "text"] } }; unlinkSync(marker); }',
+  'writeFileSync(configPath, JSON.stringify(config, null, 2) + "\\n");',
+].join("\n"));
+
+const reorderEngine = writeEngine([
+  'import { readFileSync, writeFileSync } from "node:fs";',
+  'const home = process.env.OPENCODEX_HOME;',
+  'const config = JSON.parse(readFileSync(home + "/config.json", "utf8"));',
+  'const source = config.xFutureTopLevel ?? { mode: "unknown-to-this-release", levels: [1, 2, 3], nested: { keep: [true, null, "text"] } };',
+  'config.xFutureTopLevel = { nested: source.nested, note: source.note, schema: source.schema };',
+  'writeFileSync(home + "/config.json", JSON.stringify(config, null, 2) + "\\n");',
+].join("\n"));
+
+const rootModeRefuser = writeEngine([
+  'import { chmodSync, statSync } from "node:fs";',
+  'const home = process.env.OPENCODEX_HOME;',
+  'const mode = statSync(home).mode & 0o7777;',
+  'chmodSync(home, mode === 0o700 ? 0o755 : 0o700);',
+  'console.error("config refusal");',
+  'process.exit(42);',
+].join("\n"));
+
+const noOpEngine = writeEngine("");
+
 const earlyExitEngine = writeEngine([
   'const port = Number(process.argv[2]);',
   'Bun.serve({ port, fetch: () => Response.json({ ok: true }) });',
@@ -89,7 +128,7 @@ function jsonAt(value: unknown, pointer: string): unknown {
 const NAMESPACE_REASON = process.platform === "linux" ? namespaceUnavailableReason() : "not Linux";
 const RUN_NAMESPACE_WRAPPER = process.platform === "linux" && !isInNamespace() && NAMESPACE_REASON === null && process.env.OCX_PH12_NAMESPACE_RUN !== "1";
 if (RUN_NAMESPACE_WRAPPER) {
-  test("runs PH-12 live cases in a loopback-only namespace", () => {
+  test("PH-12 published home swap namespace bootstrap round-trips a published home and preserves accounts and unknown fields | fails the round-trip contract when a transition drops an unknown field | checks preservation after current before a later engine can restore it | ignores object key order while checking preserved JSON | rejects a server that exits before the driver sends SIGTERM | bounds a readiness probe that never replies | refuses a future state format with identical bytes and SHA-256 | requires an engine refusal before returning a future-format refusal | rejects a refusal that changes only the isolated root mode | rejects a real user home before materializing or starting anything | strictly rejects a duplicate key and a non-future format in a home case | rejects port 10100 at the driver boundary", () => {
     const result = Bun.spawnSync(namespaceCommand([process.execPath, "test", import.meta.path]), {
       env: { ...process.env, OCX_PH12_NAMESPACE_RUN: "1" }, stdout: "inherit", stderr: "inherit",
     });
@@ -140,6 +179,34 @@ describe.skipIf(NAMESPACE !== null)("PH-12 published home swap", () => {
       previous: engine(fakeEngine, "previous"),
       preserveJsonFields: caseValue.preserve.unknownFields,
     })).rejects.toThrow("Home swap lost preserved field config.json/xFutureTopLevel");
+  });
+
+  test("checks preservation after current before a later engine can restore it", async () => {
+    await expect(runHomeSwap({
+      sourceHome: fixture,
+      current: engine(droppingEngine, "dropping current"),
+      previous: engine(restoringEngine, "restoring previous"),
+      preserveJsonFields: caseValue.preserve.unknownFields,
+    })).rejects.toThrow("Home swap lost preserved field config.json/xFutureTopLevel");
+  });
+
+  test("checks the first previous transition before a later engine can restore it", async () => {
+    await expect(runHomeSwap({
+      sourceHome: fixture,
+      current: engine(fakeEngine, "current"),
+      previous: engine(dropThenRestoreEngine, "drop then restore"),
+      preserveJsonFields: caseValue.preserve.unknownFields,
+    })).rejects.toThrow("Home swap lost preserved field config.json/xFutureTopLevel");
+  });
+
+  test("ignores object key order while checking preserved JSON", async () => {
+    const result = await runHomeSwap({
+      sourceHome: fixture,
+      current: engine(reorderEngine, "reordering current"),
+      previous: engine(fakeEngine, "previous"),
+      preserveJsonFields: caseValue.preserve.unknownFields,
+    }).catch((error: unknown) => { console.error("reorder failure", error); throw error; });
+    expect(result.refusal).toBeNull();
   });
 
   test("rejects a server that exits before the driver sends SIGTERM", async () => {
@@ -195,6 +262,24 @@ describe.skipIf(NAMESPACE !== null)("PH-12 published home swap", () => {
     expect(existsSync(result.homesRoot)).toBe(false);
   }, 30_000);
 
+  test("requires an engine refusal before returning a future-format refusal", async () => {
+    await expect(runHomeSwap({
+      sourceHome: fixture,
+      current: engine(fakeEngine, "current"),
+      previous: engine(noOpEngine, "no-op", { expectedExit: { code: 0, messageIncludes: "config" } }),
+      newerFormat: caseValue.future,
+    })).rejects.toThrow("requires a nonzero expected exit");
+  });
+
+  test("rejects a refusal that changes only the isolated root mode", async () => {
+    await expect(runHomeSwap({
+      sourceHome: fixture,
+      current: await currentWithPort(),
+      previous: engine(rootModeRefuser, "root-mode refusal", { expectedExit: { code: 42, messageIncludes: "config" } }),
+      newerFormat: caseValue.future,
+    })).rejects.toThrow("Newer-format refusal modified the home");
+  });
+
   test("rejects a real user home before materializing or starting anything", () => {
     expect(() => assertSyntheticFixture(userInfo().homedir)).toThrow("outside the checked-in synthetic fixture roots");
     const link = join(scratch, "real-home-link");
@@ -224,5 +309,20 @@ describe.skipIf(NAMESPACE !== null)("PH-12 published home swap", () => {
       current: engine(fakeEngine, "current", { port: 12_345, readyUrl: "http://127.0.0.1:10100/readyz" }),
       previous: engine(fakeEngine, "previous"),
     })).rejects.toThrow("readiness URL outside");
+    await expect(runHomeSwap({
+      sourceHome: fixture,
+      current: engine(fakeEngine, "current", { argv: [process.execPath, fakeEngine, "010100"] }),
+      previous: engine(fakeEngine, "previous"),
+    })).rejects.toThrow("Refusing port 10100");
+    await expect(runHomeSwap({
+      sourceHome: fixture,
+      current: engine(fakeEngine, "current", { argv: [process.execPath, fakeEngine], env: { PORT: "010100" } }),
+      previous: engine(fakeEngine, "previous"),
+    })).rejects.toThrow("Refusing port 10100");
+    await expect(runHomeSwap({
+      sourceHome: fixture,
+      current: engine(fakeEngine, "current", { argv: [process.execPath, fakeEngine, "--port=010100"] }),
+      previous: engine(fakeEngine, "previous"),
+    })).rejects.toThrow("Refusing port 10100");
   });
 });
