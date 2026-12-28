@@ -1319,6 +1319,8 @@ jobs:
         run: bash scripts/ci/verify-packed-native-set.sh npm-artifact/package.tgz
 
       - name: Verify release assets
+        env:
+          FEED_MODE: ${{ inputs.dry-run && 'dry-run' || inputs.resume-after-npm-publish && 'resume' || 'release' }}
         run: |
           set -euo pipefail
           tar -xzOf npm-artifact/package.tgz package/native/ocx-child/SHA256SUMS > verification-ocx-child-SHA256SUMS
@@ -1335,6 +1337,7 @@ jobs:
             args+=(--manifest-out dist/release/latest.json --require-signatures)
           fi
           bun desktop/scripts/verify-release-assets.ts "${args[@]}"
+          bun scripts/desktop-update-feed.ts --version "$RELEASE_VERSION" --dir dist/release --mode "$FEED_MODE"
           # The commit and lockfile digests a later stable promotion is compared with. The next step binds this file too.
           if [[ "$RELEASE_VERSION" == *-preview.* ]]; then
             git fetch --no-tags --depth=1 origin "$SOURCE_SHA"

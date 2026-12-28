@@ -18,6 +18,7 @@ mod identity;
 mod installer_telemetry;
 mod logging;
 mod login_autostart;
+mod marker_preference;
 // The judgment is portable so Linux CI runs its fixture parity tests; only macOS reads launchd.
 #[cfg(any(target_os = "macos", test))]
 mod login_registration;
@@ -66,6 +67,7 @@ mod tray;
 mod tray_availability;
 mod update_drain;
 mod updater;
+mod updater_channel;
 mod widget;
 mod window;
 
@@ -295,12 +297,15 @@ async fn update_check(
 async fn update_install(
     window: tauri::WebviewWindow,
     app: tauri::AppHandle,
+    version: String,
 ) -> Result<updater::PageUpdateStatus, tauri::ipc::InvokeError> {
     window::require_update_page(&window)?;
-    updater::install_pending(&app).await.map_err(|error| {
-        error.log();
-        error.into()
-    })
+    updater::install_pending(&app, &version)
+        .await
+        .map_err(|error| {
+            error.log();
+            error.into()
+        })
 }
 
 #[tauri::command]
@@ -366,6 +371,9 @@ pub fn run() {
                 app.package_info().version.to_string(),
             ));
             app.manage(updater::CheckGeneration::default());
+            app.manage(updater_channel::Preference::load(
+                app.path().app_config_dir().ok(),
+            ));
             updater::start_ui_projection_worker(app.handle().clone());
             updater::start_snapshot_publisher(app.handle().clone());
             app.manage(tray::TrayState::default());

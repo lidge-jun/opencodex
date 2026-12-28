@@ -37,6 +37,19 @@ describe("desktop badge snapshot store", () => {
     expect(store.read(null).unknown).toBe(true);
   });
 
+  test("the channel is the one the app reports, whatever version is installed or offered", () => {
+    const store = new DesktopBadgeStore(() => WALL_MS, () => 1_000);
+    const preview = "2.63.0-preview.20261228.1";
+    expect(store.put({ ...snapshot(A), latestVersion: preview, channel: "preview" })).toBe(true);
+    expect(store.read(A)).toMatchObject({ channel: "preview", latestVersion: preview });
+    // Previews were turned off while a preview is installed. Apps without the setting report no channel either.
+    expect(store.put({ ...snapshot(A), currentVersion: preview, latestVersion: "2.63.0" })).toBe(true);
+    expect(store.read(A)).toMatchObject({ channel: "latest", currentVersion: preview });
+    for (const channel of ["latest", "nightly", null, 1]) {
+      expect(parseDesktopSnapshot({ ...snapshot(A), channel }, WALL_MS)).toBeNull();
+    }
+  });
+
   test("two desktop sessions do not see one another", () => {
     let now = 1_000;
     const store = new DesktopBadgeStore(() => WALL_MS, () => now);

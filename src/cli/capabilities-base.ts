@@ -286,7 +286,7 @@ export const CAPABILITIES: readonly Capability[] = [
       { name: "--plan", value: "boolean", summary: "Preview an orchestrated update with --json." },
       { name: "--yes", value: "boolean", summary: "Apply an orchestrated update with --json." },
       { name: "--json", value: "boolean", summary: "Emit a versioned plan or result." },
-      { name: "--tag", value: "string", summary: "Select latest or preview for the legacy update or plan." },
+      { name: "--tag", value: "string", summary: "Select latest or preview for the legacy update or plan. With --desktop, preview lets this run install a signed preview; without it only stable releases are considered." },
       { name: "--version", value: "string", summary: "Select an exact package version for a plan or apply. With --desktop, pin the published release or the installed version. An installed pin can report up-to-date even when a newer release exists." },
       { name: "--allow-downgrade", value: "boolean", summary: "With a package --plan or --yes and --version, permit an older version (minimum 2.97.0)." },
       { name: "--expect-plan", value: "string", summary: "Require the apply plan to match this planToken." },
