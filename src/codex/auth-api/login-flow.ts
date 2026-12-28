@@ -18,6 +18,7 @@ import { CodexWarmupError, codexWarmupFailureReason, isCodexWarmupProvisioningFa
 import { codexAccountFetch } from "../account-egress-runtime";
 import { withWorkspaceCreditBalance } from "../workspace-credit-balance";
 import type { CodexAccount, CodexAccountCredentials, OcxConfig } from "../../types";
+import { explicitChatGptAccountId } from "../../oauth/chatgpt";
 import type { OAuthCredentials } from "../../oauth/types";
 import type { CatalogDisposition } from "../convergence-types";
 import { isValidCodexAccountId } from "../account-id";
@@ -235,11 +236,12 @@ export async function handleCodexAuthLoginStart(req: Request, config: OcxConfig,
     const { startLoginFlow, getLoginStatus, publicOAuthAuthenticationErrorMessage } = await import("../../oauth");
     const result = await startLoginFlow("chatgpt", {
       forceLogin: true,
+      // The pool store keeps this credential. The separate `chatgpt` login must not be replaced by it.
+      persistToStore: false,
       ...(useDeviceFlow ? { flow: "device" as const } : {}),
     }, {
       flowId,
       retainOutcome: () => ownsFlow() && (loginOwner.status === "starting" || loginOwner.status === "pending"),
-      // ChatGPT's scratch slot can be replaced by another login before this poller wakes up.
       onCredentialPersisted: credential => { persistedCredential = credential; },
     });
 
@@ -288,7 +290,9 @@ export async function handleCodexAuthLoginStart(req: Request, config: OcxConfig,
             const cred = persistedCredential;
             persistedCredential = undefined;
             if (cred) {
-              const oauthAccountId = cred.accountId;
+              // The workspace must come from the token that will be sent with it. `cred.accountId` may
+              // be an organization membership, which upstream does not accept as an account.
+              const oauthAccountId = explicitChatGptAccountId(cred.access);
               if (!oauthAccountId) {
                 settlePoolLogin({
                   status: "error",

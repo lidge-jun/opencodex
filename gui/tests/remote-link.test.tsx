@@ -443,7 +443,7 @@ test("a Remote Link Child reads its status from its own listener and shows the c
   await settleUntil(() => (host.textContent ?? "").includes("ocx restart"));
   const statusReads = calls.filter(call => call.url.includes("/api/link/status")).map(call => call.url);
   expect(statusReads.length).toBeGreaterThan(0);
-  expect(new Set(statusReads)).toEqual(new Set(["http://child/api/link/status?children=1"]));
+  expect(new Set(statusReads)).toEqual(new Set(["http://child/api/link/status?children=1&routes=1"]));
   expect(host.textContent).not.toContain("Remote link request could not be completed");
   expect(host.textContent).toContain("home-one");
   const panel = host.querySelector("[data-section='link-child-disconnect']");
@@ -464,7 +464,7 @@ test("a Child's own session gates its status read even before the shared session
   const host = await mount({ apiBase: "http://child/api/machine/hub-relay", sessionReady: false, statusApiBase: "http://child", statusSessionReady: true,
     childLink: { linkId: "lnk_0123456789abcdef", home: null } });
   await settleUntil(() => (host.textContent ?? "").includes("ocx restart"));
-  expect(calls.filter(url => url.includes("/api/link/status"))[0]).toBe("http://child/api/link/status?children=1");
+  expect(calls.filter(url => url.includes("/api/link/status"))[0]).toBe("http://child/api/link/status?children=1&routes=1");
   expect(host.textContent).not.toContain("Sign in to the local dashboard session");
   expect(host.querySelector("[data-section='link-child-disconnect']")?.textContent).toContain("ocx disconnect --expect-link lnk_0123456789abcdef");
 });

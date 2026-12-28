@@ -161,7 +161,16 @@ export type OAuthActiveTokenObservation =
 
 const MAX_OAUTH_TOKEN_REFRESH_FLIGHTS = 32;
 const OAUTH_TOKEN_REFRESH_FLIGHT_STALE_MS = 120_000;
-interface OAuthTokenRefreshFlight extends OAuthRefreshFlightEvidence { promise: Promise<OAuthAccessSnapshot>; startedAt: number; abort: AbortController; settled?: boolean; retirementDeferredLogged?: boolean; requireUsable?: boolean }
+interface OAuthTokenRefreshFlight extends OAuthRefreshFlightEvidence {
+  wait?: Promise<OAuthAccessSnapshot>;
+  retaining?: boolean;
+  promise: Promise<OAuthAccessSnapshot>;
+  startedAt: number;
+  abort: AbortController;
+  settled?: boolean;
+  retirementDeferredLogged?: boolean;
+  requireUsable?: boolean;
+}
 const tokenRefreshes = new Map<string, OAuthTokenRefreshFlight>();
 export class OAuthTokenRefreshBusyError extends Error {
   readonly code = "OAUTH_TOKEN_REFRESH_BUSY";
@@ -220,13 +229,19 @@ export interface LoginOpts {
   codeMode?: boolean;
   /** Publish this sibling row (see credential-siblings.ts) instead of the login's own row. */
   publishRow?: string;
+  /**
+   * `false` hands the credential to `onCredentialPersisted` without writing the provider's own row.
+   * For a caller that stores it elsewhere, such as a Codex pool login. Only `chatgpt` supports it:
+   * the other providers publish a config row that needs the stored credential.
+   */
+  persistToStore?: boolean;
 }
 
 export interface LoginFlowLifecycle {
   flowId?: string;
   /** Protect this flow's outcome from automatic cleanup while its outer login owns it. */
   retainOutcome?: () => boolean;
-  /** Internal handoff of this flow's credential after its store write is confirmed. */
+  /** Internal handoff of this flow's credential after its store write, or without one for `persistToStore: false`. */
   onCredentialPersisted?: (credential: OAuthCredentials) => void;
   /** Runs after background credential/config persistence settles, before status becomes done. */
   onSettled?: () => void | Promise<void>;
@@ -442,7 +457,7 @@ async function resolveAccessSnapshotForAccount(
   const key = `${provider}\u0000${accountId}`;
   let existing = tokenRefreshes.get(key);
   let replacedStaleFlight: OAuthRefreshFlightEvidence | undefined;
-  if (existing && (existing.abort.signal.reason instanceof OAuthTokenRefreshStaleError
+  if (existing && !existing.retaining && (existing.abort.signal.reason instanceof OAuthTokenRefreshStaleError
     || Date.now() - existing.startedAt > OAUTH_TOKEN_REFRESH_FLIGHT_STALE_MS)) {
     replacedStaleFlight = { flightId: existing.flightId, dispatched: existing.dispatched };
     existing.abort.abort(new OAuthTokenRefreshStaleError());
@@ -458,7 +473,8 @@ async function resolveAccessSnapshotForAccount(
       // A replacement would wait for this owner's lock anyway. Keep its registry slot
       // through definitive-result cleanup and durable retirement, even with spare capacity.
       // In particular, an ignored abort must not mark a late explicit rejection as uncertain.
-      await existing.promise.catch(() => {});
+      await (existing.wait ?? existing.promise).catch(() => {});
+      if (existing.retaining) return await existing.wait!;
       if (tokenRefreshes.get(key) === existing && !retireSettledOAuthRefreshFlight(tokenRefreshes, key, existing)) {
         throw new OAuthTokenRefreshStaleError();
       }
@@ -467,7 +483,7 @@ async function resolveAccessSnapshotForAccount(
     }
     if (existing) {
       logOAuthEvent("OAuth refresh joined existing operation", { provider, accountId });
-      const joined = await existing.promise;
+      const joined = await (existing.wait ?? existing.promise);
       // The owner may not have required usability; a mark that landed meanwhile still rejects us.
       if (requireUsableAccount && getAccountCredentialWithStatus(provider, accountId)?.needsReauth) throw new OAuthAccountUnusableError(provider);
       return joined;
@@ -480,7 +496,12 @@ async function resolveAccessSnapshotForAccount(
     }
 
     const abort = new AbortController();
+    const refusal = Promise.withResolvers<never>();
     const flight: OAuthTokenRefreshFlight = {
+      refuseWait(error) {
+        flight.retaining = true;
+        refusal.reject(error);
+      },
       promise: undefined as unknown as Promise<OAuthAccessSnapshot>,
       startedAt: Date.now(),
       abort,
@@ -510,8 +531,9 @@ async function resolveAccessSnapshotForAccount(
       } else tokenRefreshes.delete(key);
     });
     flight.promise = refresh;
+    flight.wait = Promise.race([refresh, refusal.promise]);
     tokenRefreshes.set(key, flight);
-    return await refresh;
+    return await flight.wait;
   } catch (error) {
     // An unrestricted caller that joined a usable-only owner is not bound by that owner's rejection.
     if (!requireUsableAccount && error instanceof OAuthAccountUnusableError) unrestrictedRetry = true;
@@ -1076,6 +1098,8 @@ export async function runLogin(
   assertProviderAvailable(provider);
   const def = OAUTH_PROVIDERS[provider];
   if (!def) throw new UnsupportedOAuthProviderError(provider);
+  const persistToStore = opts?.persistToStore !== false;
+  if (!persistToStore && provider !== "chatgpt") throw new UnsupportedOAuthProviderError(provider);
   const row = opts?.publishRow ?? provider;
   assertProviderAvailable(row);
   if (row !== provider && !isOAuthCredentialSiblingOf(row, provider)) throw new UnsupportedOAuthProviderError(row);
@@ -1131,7 +1155,9 @@ export async function runLogin(
       const preCommitConfig = loadLatestConfig();
       upsertOAuthProvider(preCommitConfig, provider, row);
     }
-    if (opts?.reauthAccountId) {
+    if (!persistToStore) {
+      // The caller owns this credential; the provider's own login stays as it is.
+    } else if (opts?.reauthAccountId) {
       const existing = precheckOAuthReauthIdentity(provider, opts.reauthAccountId, cred);
       const assertAccounts = isAnthropicOAuthInstance(provider) ? anthropicReauthSlotGuard(opts.reauthAccountId, cred,
         await observeAnthropicSlotOrganizations(getAccountSet(provider)?.accounts ?? [], cred, opts.reauthAccountId)) : undefined;
@@ -1383,7 +1409,7 @@ export async function startLoginFlow(
       if (abandonIfNotOwner(error)) return;
       let finalError = error;
       try {
-        if (credential && persistedAccountId) lifecycle?.onCredentialPersisted?.(credential);
+        if (credential && (persistedAccountId || opts?.persistToStore === false)) lifecycle?.onCredentialPersisted?.(credential);
         await lifecycle?.onSettled?.();
       } catch (settleError) {
         // A successful credential/config commit is not fully live until its owner reconciles the

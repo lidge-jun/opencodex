@@ -1,0 +1,20 @@
+{
+  "turns": [
+    {
+      "tuple": {
+        "type": "response.incomplete",
+        "responseStatus": "incomplete",
+        "errorCode": null,
+        "incompleteReason": "adapter_eof"
+      },
+      "responseId": "resp_r07b",
+      "done": true,
+      "maxMalformed": 1,
+      "consistentErrors": false,
+      "log": {
+        "terminalSource": "synthetic",
+        "spendSends": 1
+      }
+    }
+  ]
+}

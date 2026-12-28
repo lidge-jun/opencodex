@@ -39,6 +39,7 @@ export interface ChildOpsRowView {
 export interface ChildJobItemView { linkId: string; alias: string; state: string; reason: string | null; hint: string | null;
   fromVersion: string | null; toVersion: string | null;
   sync: { state: string; reason: string | null } | null;
+  desktop: { outcome: string; artifactSha256: string | null; runtimeVersion: string | null } | null;
   restart: { requested: string; outcome: string } | null }
 export interface ChildJobView { jobId: string; op: ChildOp; trigger: "manual" | "auto"; restart: "none" | "app-server" | "codex";
   state: "queued" | "running" | "done"; items: ChildJobItemView[] }
@@ -125,9 +126,10 @@ export function parseChildJob(value: unknown): ChildJobView {
     state: member(["queued", "running", "done"] as const, value.state) ?? "running",
     items: value.items.filter(isRecord).map(raw => {
       const sync = isRecord(raw.sync) ? { state: text(raw.sync.state) ?? "failed", reason: text(raw.sync.reason) } : null;
+      const desktop = isRecord(raw.desktop) ? { outcome: text(raw.desktop.outcome) ?? "unknown", artifactSha256: text(raw.desktop.artifactSha256), runtimeVersion: text(raw.desktop.runtimeVersion) } : null;
       const restart = isRecord(raw.restart) ? { requested: text(raw.restart.requested) ?? "app-server", outcome: text(raw.restart.outcome) ?? "" } : null;
       return { linkId: text(raw.linkId) ?? "", alias: text(raw.alias) ?? "", state: text(raw.state) ?? "failed",
-        reason: text(raw.reason), hint: text(raw.hint), fromVersion: text(raw.fromVersion), toVersion: text(raw.toVersion), sync, restart };
+        reason: text(raw.reason), hint: text(raw.hint), fromVersion: text(raw.fromVersion), toVersion: text(raw.toVersion), sync, desktop, restart };
     }),
   };
 }

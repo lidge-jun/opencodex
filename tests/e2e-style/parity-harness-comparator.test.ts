@@ -21,7 +21,8 @@ import { buildBaselineR01Trace, recordedRequest } from "../../native/ocx-e2e/ver
 import { startUpstreamServer } from "../../native/ocx-e2e/upstream/server";
 import { parseSseText } from "../../native/ocx-e2e/verifier/sse-spec-parser";
 import { normalizeTrace } from "../../native/ocx-e2e/verifier/trace-view";
-import { r09ComboUnavailableMessage } from "../../native/ocx-e2e/verifier/wave2-cooldown";
+import { scenario } from "../../native/ocx-e2e/sim/cases";
+import { retryMessage } from "../../native/ocx-e2e/verifier/wave2-cooldown";
 import type { DashboardProbe, OtherRequest } from "../../native/ocx-e2e/verifier/types";
 import type { JsonValue, LedgerEntry, ParityCase, ParityRecord, RecordEvent } from "../../native/ocx-e2e/schema";
 
@@ -731,9 +732,10 @@ describe("parity comparator: scripted upstream", () => {
       const [first, second, third, fourth] = await dispatched(4);
       expect([second === first, third === first, fourth === third]).toEqual([true, false, false]);
       expect(dispatches[0].rawHeaders).toEqual([["Host", "x"], ["User-Agent", "a"], ["user-agent", "b"], ["Authorization", "one"], ["authorization", "two"], ["Content-Length", "16"]]);
-      await send("PUT /p3/x?a=1 HTTP/1.1\r\nHost: x\r\nX-A: 1\r\nContent-Length: " + body.length + "\r\n\r\n" + body, false);
+      const otherHead = "PUT /p3/x?a=1 HTTP/1.1\r\nHost: x\r\nX-A: 1\r\nContent-Length: " + body.length + "\r\n\r\n";
+      await send(otherHead + body, false);
       expect((await inspect()).otherRequests).toEqual([
-        { method: "PUT", path: "/p3/x?a=1", rawHeaders: [["Host", "x"], ["X-A", "1"], ["Content-Length", "16"]], bodyBase64: Buffer.from(body).toString("base64"), aborted: false },
+        { method: "PUT", path: "/p3/x?a=1", rawHeadBase64: Buffer.from(otherHead).toString("base64"), rawHeaders: [["Host", "x"], ["X-A", "1"], ["Content-Length", "16"]], bodyBase64: Buffer.from(body).toString("base64"), aborted: false },
       ]);
     } finally {
       await upstream.close();
@@ -897,7 +899,7 @@ describe("parity comparator: M1 traces", () => {
     ["accept-encoding", (trace) => { raw(trace).push(["Accept-Encoding", "gzip"]); }, [UPSTREAM + "accept-encoding"]],
     ["another upstream port", (trace) => { raw(trace)[1]![1] = "127.0.0.1:9999"; }, [UPSTREAM + "host/0"]],
     ["another engine port", (trace) => { trace.turns[0]!.headers["access-control-allow-origin"] = "http://localhost:9999"; }, ["/client/t1/headers/access-control-allow-origin"]],
-    ["a request to another endpoint", (trace) => { trace.upstream.otherRequests.push(other("GET", "/p1/v1/models"), other("POST", "/p1/v1/responses/compact")); }, ["/upstream/otherRequests/0"]],
+    ["a request to another endpoint", (trace) => { trace.upstream.otherRequests.push(other("GET", "/p1/v1/models", "a", ""), other("POST", "/p1/v1/responses/compact")); }, ["/upstream/otherRequests/0"]],
     ["another target", (trace) => { trace.upstream.dispatches[0]!.target = "p2"; }, ["/upstream/dispatches/0/target"]],
     ["another count per target", (trace) => { trace.upstream.dispatchesByTarget.p2 = 1; }, ["/upstream/dispatchesByTarget/p2"]],
     ["another sequence number", (trace) => { trace.upstream.dispatches[0]!.seq = 9; }, ["/upstream/dispatches/0/seq"]],
@@ -913,7 +915,7 @@ describe("parity comparator: M1 traces", () => {
     ["another upstream status", (trace) => { trace.upstream.dispatches[0]!.statusSent = 503; }, ["/upstream/dispatches/0/statusSent"]],
     ["a buffered first delta", (trace) => { trace.turns[0]!.firstDeltaBeforeRelease = false; }, ["/client/t1/firstDeltaBeforeRelease"]],
     ["an injected reset", (trace) => { trace.upstream.dispatches[0]!.rstInjected = true; }, ["/upstream/dispatches/0/rstInjected"]],
-    ["another gate", (trace) => { trace.upstream.gates.r01_completion.released = false; }, ["/upstream/releasedGates/0"]],
+    ["another gate", (trace) => { trace.upstream.gates.r01_completion!.released = false; }, ["/upstream/releasedGates/0"]],
     ["response key order", (trace) => {
       const raw = trace.turns[0]!.rawBodyText.replace('"type":"response.output_text.delta","item_id":"msg_r01"', '"item_id":"msg_r01","type":"response.output_text.delta"');
       trace.turns[0]!.rawBodyText = raw;
@@ -936,7 +938,8 @@ describe("parity comparator: M1 traces", () => {
     const [method, path] = ["POST", "/p1/v1/responses/compact"];
     expect(pair(other(method, path), other(method, path)).ok).toBe(true);
     expect(pointers(pair(other(method, path), other("PUT", path + "?a", "b", '{"a":1}')))).toEqual(["body/a", "headers/x-a/0", "method", "path"].map((name) => "/upstream/otherRequests/0/" + name));
-    expect(pair(other("GET", "/p1/v1/models", "a"), other("GET", "/p2/v1/models", "b")).ok).toBe(true);
+    expect(pair(other("GET", "/p1/v1/models", "a", ""), other("GET", "/p2/v1/models", "b", "")).ok).toBe(true);
+    expect(pair(other("GET", "/p1/v1/models", "a"), other("GET", "/p2/v1/models", "b")).ok).toBe(false);
     const leak = pair(other(method, path), other("GET", "/p1/v1/models?a", "sk-r10-api-key-secret"));
     expect(leak.mismatches.some((line) => line.endsWith("appears in request 1 without a dispatch"))).toBe(true);
   });
@@ -1073,13 +1076,13 @@ describe("parity comparator: M1 traces", () => {
     const pointersFor = (message: string) => {
       const [ts, rust] = (["ts", "rust"] as const).map((engine) => {
         const trace = buildBaselineR01Trace(engine);
-        const refusal = { ...trace.turns[0]!, turnIndex: 3, sse: null, contentType: "application/json", headers: { "retry-after": "60" }, rawBodyText: JSON.stringify({ error: { message: engine === "rust" ? message : r09ComboUnavailableMessage(60) } }) };
+        const refusal = { ...trace.turns[0]!, turnIndex: 3, sse: null, contentType: "application/json", headers: { "retry-after": "60" }, rawBodyText: JSON.stringify({ error: { message: engine === "rust" ? message : retryMessage(60, scenario("R09").checks.turns[3]!.retry!) } }) };
         return { ...trace, scenario: "R09" as const, turns: [trace.turns[0]!, trace.turns[0]!, trace.turns[0]!, refusal] };
       });
       return compareTraces(ts!, rust!).differences.map((difference) => difference.pointer);
     };
-    expect(pointersFor(r09ComboUnavailableMessage(60))).toEqual([]);
-    expect(pointersFor(r09ComboUnavailableMessage(58))).toEqual(["/client/t4/body/error/message"]);
+    expect(pointersFor(retryMessage(60, scenario("R09").checks.turns[3]!.retry!))).toEqual([]);
+    expect(pointersFor(retryMessage(58, scenario("R09").checks.turns[3]!.retry!))).toEqual(["/client/t4/body/error/message"]);
   });
 
   test("usage totals are compared where the runner waits for them", () => {

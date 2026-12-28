@@ -1,3 +1,4 @@
+import { noteArrivedRejection } from "../codex/refresh-grant-state";
 import { formatErrorResponse } from "../bridge";
 import { cancelBodyOnAbort, clearableDeadline, signalWithTimeout } from "../lib/abort";
 import type { AdmissionLease } from "../lib/admission";
@@ -179,6 +180,7 @@ async function transcribeAdmitted(
     }
     const upstream = await fetch(url, { method: "POST", headers, body: form, signal: signal.signal, redirect: "manual" });
     outcome = upstream.status;
+    noteArrivedRejection(relay.authContext, upstream.status);
     const detach = cancelBodyOnAbort(upstream.body, signal.signal);
     let body: ArrayBuffer | Response;
     try {

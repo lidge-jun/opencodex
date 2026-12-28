@@ -4,7 +4,7 @@
  * resolve; importing this from the CLI composition root (src/cli/index.ts) puts them in every bundle.
  */
 import { readDarwinProcessStart } from "../server/recorded-pid-identity";
-import { windowsProcessNative } from "../service/windows-process-native";
+import { windowsOwnedProcessNative } from "../service/windows-process-native";
 import { registerNativeIdentityReaders } from "./process-holder.mjs";
 
-registerNativeIdentityReaders({ readDarwinStart: readDarwinProcessStart, windowsNative: windowsProcessNative });
+registerNativeIdentityReaders({ readDarwinStart: readDarwinProcessStart, windowsNative: windowsOwnedProcessNative });

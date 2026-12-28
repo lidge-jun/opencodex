@@ -583,6 +583,16 @@
       "name": "mistral-vibe-acp configuration (#9569) > never an unattended target: subagent fallback, subagent default, auto compaction, memory or shadow calls",
       "reason": "PR #10349 covers default-open Vibe delegation alongside the restricted behavior and tool lockdown.",
       "replacedBy": "mistral-vibe-acp configuration (#9569) > with the Vibe provider opt-out > never an unattended target: subagent fallback, subagent default, auto compaction, memory or shadow calls"
+    },
+    {
+      "name": "Codex auth context > pool token failure marks reauth and throws before fallback",
+      "reason": "renamed: a failure that cannot name a credential generation no longer quarantines the whole account, because the mark would outlive the login that replaces the credential",
+      "replacedBy": "Codex auth context > a missing pool credential throws before fallback without quarantining a later login"
+    },
+    {
+      "name": "codex-auth API > a dead pool grant is probed again after an explicit refresh command or a new credential",
+      "reason": "renamed: a grant the token endpoint refused is never sent again, not even by an explicit refresh command",
+      "replacedBy": "codex-auth API > a dead pool grant is sent again only after a new credential, never by an explicit refresh command"
     }
   ]
 }

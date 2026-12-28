@@ -7,7 +7,7 @@
  * so they cannot drift.
  */
 import { CodexInstallationIdUnavailableError } from "../../codex/installation-id";
-import { capturePoolQuotaWriter, TokenRefreshError, forceRefreshCodexPoolToken } from "../../codex/account-store";
+import { capturePoolQuotaWriter } from "../../codex/account-store";
 import { formatErrorResponse } from "../../bridge";
 import { resolveProviderApiKey } from "../../providers/key-store";
 import { FORWARD_HEADERS } from "../../adapters/openai-responses";
@@ -33,7 +33,7 @@ import { codexAccountSelectionForTurn } from "../lifecycle";
 import type { AdmissionLease } from "../../lib/admission";
 import { rebindPoolCreditPolicy } from "../../codex/pool-credit-policy";
 import { clientCancelledResponse } from "./core-errors";
-import { poolCredentialRefreshIncompleteResponse } from "./core";
+import { poolCredentialRefreshIncompleteResponse, recoverPoolBearer401, type Pool401 } from "./core-auth";
 import { mapCodexAuthContextErrorToResponse, nativeMainRefreshFailureResponse } from "./codex-auth-error";
 
 import type { HandleResponsesCompactOptions } from "./compact";
@@ -122,11 +122,6 @@ export async function refreshNativeMainCompactContext(args: {
   }
 }
 
-/** See the core counterpart: only a dead grant is terminal (#2887). */
-function isTerminalCompactPoolRefreshFailure(error: unknown): boolean {
-  return error instanceof TokenRefreshError && (error.reason === "revoked" || error.reason === "expired");
-}
-
 /**
  * Compact's forced refresh for an ordinary stored pool credential rejected with a
  * pre-stream 401. Mirrors {@link refreshNativeMainCompactContext} so the two 401
@@ -147,29 +142,24 @@ export async function refreshPoolCompactContext(args: {
    * for the identical failure.
    */
   codexAccountNamespace?: string;
+  /** The reading of the 401, taken when it arrived. */
+  rejection?: Pool401;
   substituteMainCredential: boolean;
   options: HandleResponsesCompactOptions;
 }): Promise<
   | { ok: true; authCtx: CodexAuthContext; provider: OcxProviderConfig; headers: Headers }
-  | { ok: false; response: Response; quarantine: boolean; quarantineGeneration?: number }
+  | { ok: false; response: Response; quarantine: boolean; quarantineGeneration?: number; quarantineEvidence?: import("./core-auth").QuarantineEvidence }
 > {
   const { req, config, authCtx, provider, codexAccountMode, substituteMainCredential, options } = args;
-  const reauthResponse = () => formatErrorResponse(
-    401,
-    "authentication_error",
-    "Selected Codex account needs reauthentication",
-  );
+  const incomplete = () => poolCredentialRefreshIncompleteResponse({
+    authCtx,
+    config,
+    accountSelector: args.codexAccountNamespace,
+  });
   try {
-    const refreshed = await forceRefreshCodexPoolToken(authCtx.accountId, {
-      rejectedGeneration: authCtx.generation,
-      rejectedAccessToken: authCtx.accessToken,
-      signal: req.signal,
-    });
-    // See the core counterpart: a successful response can rotate only the refresh grant,
-    // so the credential may already sit at a later generation than the one we rejected.
-    if (!refreshed.rotated) {
-      return { ok: false, quarantine: true, quarantineGeneration: refreshed.generation, response: reauthResponse() };
-    }
+    const recovered = await recoverPoolBearer401({ authCtx, rejection: args.rejection, signal: req.signal, incomplete });
+    if (!recovered.ok) return recovered;
+    const { refreshed } = recovered;
     if (refreshed.selfRefreshed) {
       handOffThreadAffinityGeneration(authCtx.accountId, authCtx.generation, refreshed.generation);
     }
@@ -209,9 +199,6 @@ export async function refreshPoolCompactContext(args: {
     }
     return { ok: true, authCtx: refreshedAuthCtx, provider: refreshedProvider, headers };
   } catch (error) {
-    if (isTerminalCompactPoolRefreshFailure(error)) {
-      return { ok: false, quarantine: true, response: reauthResponse() };
-    }
     if (req.signal.aborted) {
       return { ok: false, quarantine: false, response: clientCancelledResponse() };
     }
@@ -222,15 +209,7 @@ export async function refreshPoolCompactContext(args: {
       accountSelector: args.codexAccountNamespace,
     });
     if (policyResponse) return { ok: false, quarantine: false, response: policyResponse };
-    return {
-      ok: false,
-      quarantine: false,
-      response: poolCredentialRefreshIncompleteResponse({
-        authCtx,
-        config,
-        accountSelector: args.codexAccountNamespace,
-      }),
-    };
+    return { ok: false, quarantine: false, response: incomplete() };
   }
 }
 

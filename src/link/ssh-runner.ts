@@ -99,6 +99,8 @@ export interface SshRunner {
 }
 
 export interface SshTunnelOptions {
+  /** Home server registration must finish before even the output readers see the child. */
+  launch?: (spawn: () => Bun.Subprocess) => Bun.Subprocess;
   /**
    * Opt-in SSH capture (src/link/ssh-capture.ts): called with every stderr line as it arrives.
    * Returns whether the line belongs in the stderr text the exit classifier reads; the 64 KiB cap
@@ -261,7 +263,8 @@ export function createSshRunner(deps: { spawn?: typeof Bun.spawn; timeoutMs?: nu
   const spawnChild = (argv: readonly string[], options: SshTunnelOptions = {}): SshChild => {
     let child: Bun.Subprocess;
     try {
-      child = spawn([...argv], { stdin: "ignore", stdout: "pipe", stderr: "pipe", ...spawnEnv() });
+      const launch = () => spawn([...argv], { stdin: "ignore", stdout: "pipe", stderr: "pipe", ...spawnEnv() });
+      child = options.launch ? options.launch(launch) : launch();
     } catch (error) {
       throw new SshRunnerError("spawn", `could not spawn ${argv[0] ?? "ssh"}`, { cause: error });
     }
