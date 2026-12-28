@@ -264,7 +264,7 @@ dependency, declared target or included file of a packaged crate therefore needs
 of `package.json`. Outside that job the test does not compile.
 
 The macOS suite has four duration-weighted shards (`macos N/4`, `TEST_SHARD=N/4`), each capped
-at 30 minutes. With the widget/bundle job, `lane=all` requests at least five macOS jobs for five
+at 45 minutes. With the widget/bundle job, `lane=all` requests at least five macOS jobs for five
 runner slots; a `ci.yml` change also selects the setup-action macOS leg. The unsharded `macos
 control` runs only on a `lane=macos-control` dispatch: on `lane=all` it repeated the suite the
 four shards had already passed on the same commit, on one worker, for 50 to 60 minutes, and
