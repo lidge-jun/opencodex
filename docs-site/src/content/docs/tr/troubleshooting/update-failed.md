@@ -85,72 +85,112 @@ Anlık görüntü klasörü, OpenCodex ana dizinindeki `backups/update-<id>` kla
 | `files/` | Güncellemeden önceki dosyalarınız |
 | `live/` | Geri yüklemenin değiştirdiği daha yeni dosyalar. Hiçbir dosya değiştirilmediyse bu klasör yoktur |
 | `update-snapshot-manifest.json` | Kaydedilen dosyaların listesi. `"present": false`, güncellemeden önce var olmayan bir dosyayı gösterir |
-| `update-snapshot-receipt.json` | Geri yüklemenin yaptıkları. `createdByRestore`, yeni sürümde bulunmayan dosyaları listeler. Geri yükleme ilk değişikliğinden önce durduysa bu dosya olmayabilir |
+| `update-snapshot-receipt.json` | Geri yüklemenin yaptıkları. Tüm denetimlerden sonra ve ilk değişiklikten önce yazılır. Bu nedenle dosya yoksa geri yükleme hiçbir dosyayı değiştirmemiştir |
+| `update-snapshot-fence.json` | Geri yüklemenin durumu. Geri yükleme reddedildiyse veya başarısız olduysa `error` nedeni gösterir |
 
 Her iki klasör de dosyaların ait olduğu yere göre ayrılır: `opencodex-home` OpenCodex ana dizini, `codex-home` Codex
-ana dizini (genellikle `~/.codex`), `user-home` ise kullanıcı klasörünüzdür. API anahtarları ve başka kimlik bilgileri
-içerebilirler; bu yüzden paylaşmayın ve bir yere yüklemeyin.
+ana dizini, `user-home` ise kullanıcı klasörünüzdür. `update-snapshot-manifest.json` içindeki `roots` her birinin tam yolunu
+gösterir. Dosyalar API anahtarları ve başka kimlik bilgileri içerebilir, bu yüzden onları paylaşmayın ve bir yere
+yüklemeyin.
 
 Bu adımlar için çalışan bir `ocx` komutu gerekmez:
 
 1. OpenCodex'i başlatabilecek her şeyi durdurun ve 6. adıma kadar durdurulmuş tutun. Anlık görüntü klasörü `backups`
    içinde olduğu sürece yeni sürüm başlamayı reddeder, ancak önceki sürümde bu denetim bulunmayabilir.
 
-   Windows'ta zamanlanmış görevle başlayın. Görevin betiği, yeni sürümün dosyaları eksik olduğunda ayarlarınıza
-   bakmadan önceki sürümü kendiliğinden geri getirebilir.
+   **Önce süren işlerin bitmesini bekleyin.** Bu adım, diğer OpenCodex ana dizinlerine ait olanlar dahil hesabınızın tüm
+   OpenCodex proxy'lerini sonlandırır ve isteklerini keser. Bir proxy'nin hangi ana dizini kullandığı dışarıdan kesin
+   olarak anlaşılmaz ve 4. adımdaki kurulum hepsinin çalıştığı paketi değiştirebilir.
+
+   **Proxy'yi her zamanki yolla durdurmayın.** `ocx stop`, tepsideki durdurma komutu, masaüstü uygulamasından çıkmak,
+   proxy'nin terminalinde Ctrl+C ve normal bir `kill`, proxy'nin aşağıda açıklanan sürümlere ait dosyaları, örneğin bir
+   Remote Link bağlantısının dosyalarını değiştirmesine yol açabilir. 6. adımdan önce oturumu kapatmayın ve bilgisayarı
+   yeniden başlatmayın, çünkü oturum açtığınızda servis yeniden başlayabilir. Yine de olursa devam etmeden önce 1. adımı
+   yineleyin.
+
+   **Windows'ta zamanlanmış görevi kullanıyorsanız şimdi devre dışı bırakın.** Yeni sürümün dosyaları eksik olduğunda
+   görevin betiği, ayarlarınıza bakmadan önceki sürümü kendiliğinden geri koyabilir:
+
+   ```bat
+   schtasks /change /tn opencodex-proxy /disable
+   schtasks /end /tn opencodex-proxy
+   ```
+
+   **İşlemleri listeleyin.** Bağlantı noktasına bakarak karar vermeyin, çünkü takılmış bir proxy de yanıt vermez. macOS ve
+   Linux'ta:
+
+   ```bash
+   ps axww -o pid,user,command | grep -Ei 'ocx|opencodex|src/cli(/index)?\.ts' | grep -wE 'start|opencodex-desktop'
+   ```
+
+   Windows'ta yönetici olarak açılmış PowerShell kullanın, çünkü diğer terminaller tüm komut satırlarını göstermeyebilir:
+
+   ```powershell
+   Get-CimInstance Win32_Process | Where-Object CommandLine -match 'ocx|opencodex|src[\\/]cli([\\/]index)?\.ts' |
+     Select-Object ProcessId, @{n='User';e={$o = Invoke-CimMethod -InputObject $_ -MethodName GetOwner; $o.Domain + '\' + $o.User}}, CommandLine |
+     Format-List
+   ```
+
+   Liste her işlemin kullanıcısını da gösterir. Aşağıda yalnızca OpenCodex'i kullandığınız hesabın işlemlerini ve bu ana
+   dizin için başka bir kullanıcı olarak, örneğin `sudo` ile, kendiniz başlattığınız işlemi sonlandırın. Kullanıcı adı
+   görünmeyen işlemler dahil başka hiçbir şeye dokunmayın. Bir işlemi `kill -9 <pid>` ile, `sudo` ile başlattıysanız
+   `sudo kill -9 <pid>` ile sonlandırın. Windows'ta aynı PowerShell'de `taskkill /f /pid <pid>` kullanın.
+
+   **Listede `opencodex-desktop` varsa masaüstü uygulamasını sonlandırın.** Aksi hâlde proxy'sini yeniden başlatır.
+   Ardından tepsiyi `Exit Tray` ile kapatın ve `ocx codex` veya OpenCodex shim'li Codex gibi `ocx` üzerinden
+   başlattığınız istemcileri kapatın.
+
+   **Arka plan servisini durdurun.** Bu, yukarıda anılan dosyalar için güvenlidir, çünkü servis olarak çalışan bir proxy
+   durdurulurken onlara dokunmaz. Kullanmadığınız bir servisin komutu, servisin bulunmadığını bildirir. Bunu yok
+   sayabilirsiniz.
 
    | Arka plan servisi | Komutlar |
    |---|---|
-   | Windows, zamanlanmış görev | `schtasks /change /tn opencodex-proxy /disable`, ardından `schtasks /end /tn opencodex-proxy` |
    | Windows, yerel servis (yönetici olarak açılmış terminal) | `sc.exe stop opencodex-proxy-native` |
    | macOS | `launchctl bootout gui/$(id -u)/com.opencodex.proxy` ve `launchctl bootout user/$(id -u)/com.opencodex.proxy` |
    | Linux | `systemctl --user stop opencodex-proxy` |
 
-   Kullanmadığınız bir servisin komutu, servisin bulunmadığını bildirir. Bunu yok sayabilirsiniz. Ardından masaüstü
-   uygulamasını, sistem tepsisini ve `ocx codex` veya OpenCodex shim'i kullanan Codex gibi `ocx` üzerinden başlattığınız
-   istemcileri kapatın.
+   **İşlemleri yeniden listeleyin ve kalanları sonlandırın.** Windows'ta önce komut satırında `opencodex-service` geçen
+   tüm `wscript.exe` ve `cmd.exe` işlemlerini sonlandırın, çünkü bunlar proxy'yi yeniden başlatır. Ardından tüm
+   proxy'leri sonlandırın. Proxy, komut satırı `ocx`, `opencodex`, `src/cli/index.ts` veya `src/cli.ts` öğesini `start`
+   argümanıyla çalıştıran işlemdir.
 
-   Bu ana dizine ait çalışan proxy kalmadığını kontrol edin. OpenCodex ana dizinindeki `runtime-port.json`, son proxy'nin
-   `pid` ve `port` değerlerini gösterir. Dosya yoksa kayıtlı proxy de yoktur. `http://127.0.0.1:<port>/healthz` adresini
-   açın. Dosyadaki `hostname` başka bir adres gösteriyorsa onu kullanın:
+   İşlemleri bir kez daha listeleyin. Bir proxy yeni bir `pid` ile yeniden görünürse onu hâlâ başlatan bir şey vardır.
+   Bu durumda 1. adıma baştan başlayın. **Listede sonlandırmanız gereken bir proxy varken 2. adıma geçmeyin.**
+2. Anlık görüntü klasörünü de içeren OpenCodex ana dizininin tamamını güvenli bir yere kopyalayın. Bu kopyayı OpenCodex
+   yeniden düzgün çalışana kadar saklayın.
+3. Anlık görüntü klasörüne bakın. **İçindeki hiçbir dosyayı elle yerine kopyalamayın veya taşımayın.** Geri yükleme güncel
+   anahtarlarınızı birleştirir, dosya biçimlerini karşılaştırır ve bir dosyanın hangi ana dizine ait olduğunu denetler.
+   Elle yapılan bir kopyalama bunların hiçbirini yapmaz.
 
-   - Yanıt yoksa bu proxy durmuştur.
-   - `"service":"opencodex"` ve aynı `pid` değerini içeren yanıt bu ana dizinin proxy'sinden gelir. Bu işlemi
-     `kill -9 <pid>` ile, Windows'ta `taskkill /f /pid <pid>` ile sonlandırın. Windows'ta önce komut satırında bu ana
-     dizindeki `opencodex-service.cmd` geçen `wscript.exe` veya `cmd.exe` işlemini sonlandırın, çünkü bu işlem proxy'yi
-     yeniden başlatır. Ardından yeniden kontrol edin.
-   - Başka her yanıt, başka bir OpenCodex ana dizininden veya başka bir programdan gelir. O işleme dokunmayın.
-
-   Bunun için `ocx stop` veya normal bir `kill` kullanmayın. İkisi de proxy'nin aşağıda açıklanan sürümlere ait
-   dosyaları, örneğin bir Remote Link bağlantısının dosyalarını değiştirmesine yol açabilir. 6. adımdan önce oturumu
-   kapatmayın ve bilgisayarı yeniden başlatmayın, çünkü oturum açtığınızda servis yeniden başlayabilir. Yine de olursa
-   1. adımı, ardından 3. adımı yineleyin.
-2. Anlık görüntü klasörünü de içeren OpenCodex ana dizininin tamamını güvenli bir yere kopyalayın. Listede `codex-home`
-   veya `user-home` altında dosyalar varsa oradaki güncel dosyaları da kopyalayın.
-3. Hangi sürümü istediğinize karar verin ve onun için tek bir dosya kümesi kullanın:
-   - Önceki sürüm için `files/` içindeki dosyaları ait oldukları yere kopyalayın ve listede `"present": false` ile
-     gösterilen dosyaları başka yere taşıyın. Güncellemeden sonra eklediğiniz bir API anahtarı yalnızca daha yeni
-     `config.json` dosyasındadır.
-   - Yeni sürüm için `live/` içindeki dosyaları ait oldukları yere kopyalayın ve `update-snapshot-receipt.json` dosyasının
-     `createdByRestore` altında listelediği dosyaları başka yere taşıyın. `live/` klasörü de bu liste de yoksa dosyalarınız hâlâ
-     yeni sürümün dosyalarıdır.
-
-   Bunun dışında dosyaları olduğu gibi bırakmayın; iki sürümün karışımı olabilirler.
-4. Bu dosyalara uyan sürümü, zaten kurulu olsa bile npm ile yeniden kurun; çünkü o paket eksik olabilir.
-   Sürümü belirtin:
+   - **Klasörde `update-snapshot-receipt.json` da `live/` klasörü de yok.** Geri yükleme reddedilmiş veya bir şey
+     değiştirmeden durmuştur. Dosyalarınız hâlâ yeni sürümün dosyalarıdır. Onları olduğu gibi bırakın ve 4. adımla devam
+     edin.
+   - **Diğer her durumda**, klasörün içine bakamıyorsanız da, burada durun. Her şeyi durdurulmuş tutun, tüm klasörleri
+     olduğu gibi bırakın ve [yardım isteyin](https://github.com/lidge-jun/opencodex/issues/new/choose). Anlık görüntü klasöründe hangi dosyaların bulunduğunu ve
+     `update-snapshot-fence.json` içindeki `error` değerini yazın. Dosyaların hiçbirini eklemeyin.
+4. Yeni sürümü npm ile yeniden kurun, çünkü kurulu paket eksik olabilir. Numarasını bulmak için `.ocx-backup-<timestamp>`
+   klasörlerine bakın ([yerleri](#kalan-klasörler)). Yalnızca `.ocx-swap.json` dosyasındaki `snapshot` değeri sizin
+   `update-<id>` anlık görüntü klasörünüzü gösteren klasörü kullanın, çünkü başka bir OpenCodex ana dizininin de böyle bir
+   klasörü olabilir. Numara bu dosyadaki `installed` değeridir. Hiçbir klasör anlık görüntünüzü göstermiyorsa tahmin etmek
+   yerine yardım isteyin:
 
    ```bash
    npm install -g --allow-scripts=bun @bitkyc08/opencodex@<version>
    ```
 
 5. Anlık görüntü klasörünü ancak şimdi `backups` dışına taşıyın. OpenCodex böylece dosyaların düzeltildiğini anlar.
-   Klasörü kurulumdan önce taşırsanız bir `ocx` komutu eksik yeni sürümün yerine önceki sürümü koyabilir. O sürüm daha yeni dosyaları okuyamayabilir.
-6. OpenCodex'i servisiyle, masaüstü uygulamasıyla veya `ocx start` ile başlatın. Windows'ta zamanlanmış görevi devre
-   dışı bıraktıysanız önce onu etkinleştirin:
+   Klasörü kurulumdan önce taşırsanız bir `ocx` komutu eksik yeni sürümün yerine önceki sürümü koyabilir. O sürüm
+   dosyalarınızı okuyamayabilir.
+6. OpenCodex'i servisiyle, masaüstü uygulamasıyla veya `ocx start` ile başlatın. Diğer ana dizinlerinizin proxy'lerini
+   de yeniden başlatın. Windows'ta zamanlanmış görevi devre dışı bıraktıysanız önce onu etkinleştirin:
 
    ```bat
    schtasks /change /tn opencodex-proxy /enable
    ```
+
+Yeni sürüm başlamazsa daha sonraki bir sürümü kurun veya yardım isteyin. Önceki sürümü bu dosyaların üzerine kurmayın,
+çünkü geri yükleme o sürümün bunları okuyabildiğini doğrulamamıştır.
 
 OpenCodex, son başarılı güncellemenin ve başarısız olan her güncellemenin anlık görüntüsünü saklar. OpenCodex yeniden
 düzgün çalıştığında başarısız güncellemenin anlık görüntüsünü silebilirsiniz.

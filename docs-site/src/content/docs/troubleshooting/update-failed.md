@@ -140,73 +140,107 @@ Windows, `~/.opencodex` elsewhere, or the folder in `OPENCODEX_HOME`):
 | `files/` | Your files from before the update |
 | `live/` | The newer files that the restore had already replaced. It is missing if nothing was replaced |
 | `update-snapshot-manifest.json` | The list of saved files. `"present": false` marks a file that did not exist before the update |
-| `update-snapshot-receipt.json` | What the restore did. `createdByRestore` lists files that the new version did not have. It can be missing if the restore stopped before its first change |
+| `update-snapshot-receipt.json` | What the restore did. It is written after all checks and before the first change, so without it the restore changed no file |
+| `update-snapshot-fence.json` | The state of the restore. If it was refused or failed, `error` names the reason |
 
 Both folders are split by where the files belong: `opencodex-home` is the OpenCodex home, `codex-home`
-is the Codex home (usually `~/.codex`), and `user-home` is your user folder. They can contain API keys and
-other credentials, so do not share or upload them.
+is the Codex home, and `user-home` is your user folder. `roots` in the manifest gives the exact path of each one.
+The files can contain API keys and other credentials, so do not share or upload them.
 
 These steps need no working `ocx` command:
 
 1. Stop everything that can start OpenCodex, and keep it stopped until step 6. The new version refuses to start
    while the snapshot folder is in `backups`, but the previous version may not have this check.
 
-   On Windows, begin with the scheduled task. Its script can put the previous version back by itself when files
-   of the new version are missing, without looking at your settings.
+   **Let running work finish first.** This step ends every OpenCodex proxy of your account, also those of other
+   OpenCodex homes, and interrupts their requests. From outside it is not certain which home a proxy uses, and the
+   install in step 4 can replace the package that they all run from.
+
+   **Do not stop a proxy in the usual way.** `ocx stop`, the stop command in the tray, quitting the desktop app, Ctrl+C in
+   the terminal of the proxy and an ordinary `kill` can all make it change files that belong to the versions described
+   below, for example those of a Remote Link connection. Do not sign out or restart the computer before step 6 either,
+   because the service can start again when you sign in. If that happens anyway, repeat step 1 before you go on.
+
+   **On Windows, disable the scheduled task now**, if you use it. Its script can put the previous version back by itself
+   when files of the new version are missing, without looking at your settings:
+
+   ```bat
+   schtasks /change /tn opencodex-proxy /disable
+   schtasks /end /tn opencodex-proxy
+   ```
+
+   **List the processes.** Do not judge by the port, because a proxy that hangs does not answer either. On macOS and
+   Linux:
+
+   ```bash
+   ps axww -o pid,user,command | grep -Ei 'ocx|opencodex|src/cli(/index)?\.ts' | grep -wE 'start|opencodex-desktop'
+   ```
+
+   On Windows, in PowerShell opened as administrator, because other terminals may not show every command line:
+
+   ```powershell
+   Get-CimInstance Win32_Process | Where-Object CommandLine -match 'ocx|opencodex|src[\\/]cli([\\/]index)?\.ts' |
+     Select-Object ProcessId, @{n='User';e={$o = Invoke-CimMethod -InputObject $_ -MethodName GetOwner; $o.Domain + '\' + $o.User}}, CommandLine |
+     Format-List
+   ```
+
+   The list also shows the user of each process. In the steps below, end only processes of the account under which you
+   use OpenCodex, and one that you started for this home as another user, for example with `sudo`. Leave everything else
+   alone, also a process without a user name. To end a process, use `kill -9 <pid>`, or `sudo kill -9 <pid>` if you
+   started it with `sudo`. On Windows, use `taskkill /f /pid <pid>` in the same PowerShell.
+
+   **End the desktop app**, if the list contains `opencodex-desktop`. It would start its proxy again. Then close the tray
+   with `Exit Tray`, and close clients that you start through `ocx`, such as `ocx codex` or Codex with the OpenCodex
+   shim.
+
+   **Stop the background service.** This is safe for the files described above, because a proxy that runs as a service
+   leaves them alone when it is stopped. A command for a service that you do not use reports that it does not exist. You can
+   ignore that.
 
    | Background service | Commands |
    |---|---|
-   | Windows, scheduled task | `schtasks /change /tn opencodex-proxy /disable`, then `schtasks /end /tn opencodex-proxy` |
    | Windows, native service (terminal opened as administrator) | `sc.exe stop opencodex-proxy-native` |
    | macOS | `launchctl bootout gui/$(id -u)/com.opencodex.proxy` and `launchctl bootout user/$(id -u)/com.opencodex.proxy` |
    | Linux | `systemctl --user stop opencodex-proxy` |
 
-   A command for a service that you do not use reports that it does not exist. You can ignore that. Then quit the
-   desktop app and the tray, and close clients that you start through `ocx`, such as `ocx codex` or Codex with
-   the OpenCodex shim.
+   **List the processes again and end what is left.** On Windows, begin with every `wscript.exe` or `cmd.exe` whose
+   command line contains `opencodex-service`, because these start the proxy again. Then end every proxy. A proxy is a
+   process whose command line runs `ocx`, `opencodex`, `src/cli/index.ts` or `src/cli.ts` with the argument `start`.
 
-   Check that no proxy of this home is left. `runtime-port.json` in your OpenCodex home names the `pid` and
-   `port` of its last proxy. Without that file, none is registered. Open `http://127.0.0.1:<port>/healthz`, or use
-   the `hostname` from the file if it names another address:
+   List the processes once more. If a proxy comes back with a new `pid`, something still starts it, so begin step 1
+   again. **Do not go on to step 2 while a proxy that you have to end is listed.**
+2. Copy your whole OpenCodex home, which contains the snapshot folder, to a safe place. Keep this copy until OpenCodex
+   runs well again.
+3. Look into the snapshot folder. **Do not copy or move any of its files into place by hand.** The restore merges your
+   current keys, compares file formats and checks which home a file belongs to, and a copy by hand does none of that.
 
-   - No answer means that this proxy is stopped.
-   - An answer with `"service":"opencodex"` and the same `pid` is the proxy of this home. End that process with
-     `kill -9 <pid>`, or with `taskkill /f /pid <pid>` on Windows. On Windows, first end a remaining `wscript.exe` or
-     `cmd.exe` whose command line names `opencodex-service.cmd` in this home, because it starts the proxy again.
-     Then check once more.
-   - Any other answer comes from another OpenCodex home or another program. Leave that process alone.
-
-   Do not use `ocx stop` or an ordinary `kill` for this. Both can make the proxy change files that belong to the
-   versions described below, for example those of a Remote Link connection. Do not sign out or restart the computer
-   before step 6 either, because the service can start again when you sign in. If that happens anyway, repeat step 1
-   and then step 3.
-2. Copy your whole OpenCodex home, which contains the snapshot folder, to a safe place. If the manifest lists files
-   under `codex-home` or `user-home`, copy the current ones from there as well.
-3. Decide which version you want, and use one set of files for it:
-   - For the previous version, copy the files from `files/` back to where they belong, and move aside
-     every file that the manifest marks with `"present": false`. An API key that you added after the
-     update is only in the newer `config.json`.
-   - For the new version, copy the files from `live/` back to where they belong, and move aside every file
-     that the receipt lists under `createdByRestore`. Without a `live/` folder and without that list, your files are
-     still the ones of the new version.
-
-   Do not keep the files as they are otherwise. They may be a mix of both versions.
-4. Install the version that fits those files with npm, also if it is already installed, because that package
-   may be incomplete. Name the version:
+   - **It holds neither `update-snapshot-receipt.json` nor a `live/` folder.** The restore was refused or stopped before
+     it changed anything. Your files are still the ones of the newer version. Leave them as they are, and go on with
+     step 4.
+   - **In every other case**, also if you cannot look into the folder, stop here. Keep everything stopped, keep all
+     folders as they are, and [ask for help](https://github.com/lidge-jun/opencodex/issues/new/choose). Say which files are in the snapshot folder and what `error`
+     in `update-snapshot-fence.json` says. Do not attach any of the files.
+4. Install the newer version again with npm, because the installed package may be incomplete. To find its number, look at
+   the `.ocx-backup-<timestamp>` folders ([where they are](#leftover-folders)). Use only the one whose `.ocx-swap.json`
+   names your snapshot folder `update-<id>` under `snapshot`, because another OpenCodex home can have one as well. The
+   number is `installed` in that file. If no folder names your snapshot, ask for help instead of guessing:
 
    ```bash
    npm install -g --allow-scripts=bun @bitkyc08/opencodex@<version>
    ```
 
 5. Only now move the snapshot folder out of `backups`. This tells OpenCodex that the files are settled. If you
-   move it before the install, an `ocx` command can replace an incomplete new version with the previous one, which
-   may not be able to read the newer files.
-6. Start OpenCodex through its service, the desktop app or `ocx start`. If you disabled the scheduled task on
-   Windows, enable it first:
+   move it before the install, an `ocx` command can replace an incomplete newer version with the previous one, which
+   may not be able to read your files.
+6. Start OpenCodex through its service, the desktop app or `ocx start`, and also the proxies of your other
+   homes. If you disabled the scheduled task on Windows, enable it first:
 
    ```bat
    schtasks /change /tn opencodex-proxy /enable
    ```
+
+If the newer version does not start, install a later one or ask for help. Do not install the previous version over these
+files, because the restore did not confirm that it can read them.
 
 OpenCodex keeps the snapshot of the latest successful update and the snapshot of every failed one.
 You can delete the snapshot of a failed update once OpenCodex runs well again.
