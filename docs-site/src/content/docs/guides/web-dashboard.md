@@ -44,7 +44,7 @@ the browser or password manager's decision.
 
 **Remember this device** is off by default. On a direct HTTPS dashboard (or local loopback), it exchanges the admin token for a server-issued HttpOnly, SameSite=Strict device cookie plus a separate device proof stored in this site's localStorage. HTTPS cookies are Secure and host-only. Neither the cookie nor the proof is the admin token, and neither works alone. Cookies are shared across ports of the same hostname; the origin-scoped proof binds the remembered device to this dashboard origin. Still prefer a dedicated hostname. The admin token is never written to localStorage or sessionStorage. If browser storage is unavailable or cannot save the proof, Remember reports unavailable. On a standalone dashboard behind a TLS-terminating reverse proxy, OpenCodex sees a plain HTTP request, so by default it refuses Remember for that address; the sign-in dialog says so and turns the option off, and signing in without Remember still works. To allow it, name that one proxy with `dashboardTrustedProxy` (see [Remember behind a reverse proxy](#remember-behind-a-reverse-proxy)). A trusted Hub management listener can also remember devices.
 
-The private dashboard-sessions.json stores hashes of the cookie, proof, admin credential and browser identity, the server origin and a fixed 30-day expiry. Relaunching the Safari home-screen app resumes a short-lived GUI session while that device record is valid. Remembered sessions cannot approve consent actions: GitHub stars, reset-credit consumption, prompt-layer edits, Meta Muse sign-in, desktop compatibility changes or quota validation. Use a fresh local or paired session for those actions. The reset dialogs disable spending and say so when the current sign-in cannot do it. A standalone proxy that listens on every interface (`0.0.0.0` or `::`) starts no such session by itself; see [Use resets when the proxy listens on every interface](#use-resets-when-the-proxy-listens-on-every-interface). One bound to a single non-loopback address cannot issue either session, so use the [hub role](/guides/remote-hub/) with HTTPS pairing or Tailscale sign-in there. On a shared host, do not switch to a loopback bind just for this: a loopback bind does not check proxy API keys, so every local user could use the proxy. Cross-origin/relayed dashboards and remote plaintext HTTP do not support Remember. Expiry, a browser identity change, or rotating the admin token and restarting the server requires sign-in again.
+The private dashboard-sessions.json stores hashes of the cookie, proof, admin credential and browser identity, the server origin and a fixed 30-day expiry. Relaunching the Safari home-screen app resumes a short-lived GUI session while that device record is valid. Remembered sessions cannot approve consent actions: GitHub stars, reset-credit consumption, prompt-layer edits, Meta Muse sign-in, desktop compatibility changes or quota validation. Use a fresh local or paired session for those actions. The reset dialogs disable spending and say so when the current sign-in cannot do it. A standalone proxy that listens on every interface (`0.0.0.0` or `::`) starts no such session by itself; see [Use resets when the proxy listens on every interface](#use-resets-when-the-proxy-listens-on-every-interface). One bound to a single non-loopback address cannot issue either session, so use the [hub role](/guides/remote-hub/) with HTTPS pairing or Tailscale sign-in there. On a shared host, do not switch to a loopback bind just for this: a loopback bind does not check proxy API keys, so every local user could use the proxy. Cross-origin/relayed dashboards do not support Remember, and remote plaintext HTTP supports it only at the addresses you list (see [Remember on a private network without HTTPS](#remember-on-a-private-network-without-https)). Expiry, a browser identity change, or rotating the admin token and restarting the server requires sign-in again.
 
 Successful **Forget this device** in the sidebar or mobile action bar (and session logout) immediately revokes the record and all sessions resumed from it, and removes the browser proof. Failed logout keeps the proof so you can retry. The server syncs the record contents before publishing the change; directory-entry durability after a crash is best effort. Older remembered bearer-token keys are removed without being read or migrated. Use only on a device you trust. This does not make Safari offer password AutoFill.
 
@@ -82,6 +82,29 @@ uses and the addresses the proxy connects from:
 
 Remember still needs the admin token; a client certificate checked by the proxy grants nothing on its
 own. The Origin checks, the 30-day expiry, Forget and the consent restrictions above are unchanged.
+`ocx config set` refuses a malformed value with the reason, and a malformed hand edit disables the
+setting. Restart OpenCodex after changing it.
+
+### Remember on a private network without HTTPS
+
+If you open a standalone dashboard at `http://<LAN address>:<port>`, Remember is disabled because
+the connection is not encrypted. Prefer HTTPS or an SSH tunnel. If you accept the risk on a network
+you trust, list the exact origins:
+
+```json
+"dashboardRememberHttpOrigins": ["http://192.168.1.20:10100"]
+```
+
+- Anyone who can read traffic on that network could copy the remembered session. The sign-in dialog
+  says so. The admin token already crosses the same connection each time you sign in there; with
+  Remember, you type it once every 30 days.
+- Each entry must be `http://` with a private IPv4 address (`10.0.0.0/8`, `172.16.0.0/12` or
+  `192.168.0.0/16`) and the port you type in the browser. Host names, public addresses, wildcards
+  and paths are refused.
+- The setting is honored only on a non-loopback bind of a standalone instance. A Hub ignores it.
+- The Origin checks, the 30-day expiry, Forget and the consent restrictions above are unchanged. A
+  remembered device still cannot spend resets.
+
 `ocx config set` refuses a malformed value with the reason, and a malformed hand edit disables the
 setting. Restart OpenCodex after changing it.
 

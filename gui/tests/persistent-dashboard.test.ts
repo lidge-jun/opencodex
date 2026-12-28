@@ -220,3 +220,26 @@ test("a bootstrap URL outside the dashboard origin receives no proof", async () 
   configureApiTargets({ connected: false, machine: { ...target, id: "machine" }, shared: { ...target, id: "shared" } });
   expect(await bootstrapApiSession("shared")).toBe(false);
 });
+
+for (const [label, url, tag, expected] of [
+  ["a listed plain-HTTP address", "http://192.168.1.20:10100/", "1", true],
+  ["an unlisted plain-HTTP address", "http://192.168.1.20:10100/", null, false],
+  ["an HTTPS address", "https://dashboard.example.test/", null, true],
+] as const) {
+  test(`Remember is ${expected ? "offered" : "disabled"} at ${label}`, async () => {
+    browser.happyDOM.setURL(url);
+    resetApiAuthFetchForTests();
+    if (tag) { const meta = document.createElement("meta"); meta.name = "opencodex-remember-http"; meta.content = tag; document.head.append(meta); }
+    let allowed: boolean | undefined;
+    resetApiAuthFetchForTests(async (_verify, remember) => { allowed = remember; return null; });
+    window.fetch = (async () => new Response(null, { status: 401 })) as typeof fetch;
+    installApiAuthFetch();
+    await window.fetch("/api/config");
+    expect(allowed).toBe(expected);
+    const pending = promptForAdminToken(async () => "accepted", "en", allowed);
+    expect(document.querySelector<HTMLInputElement>('input[name="remember-device"]')!.disabled).toBe(!expected);
+    expect(document.querySelector("dialog")!.textContent!.includes("unencrypted HTTP")).toBe(tag !== null);
+    document.querySelector<HTMLButtonElement>("dialog .btn-ghost")!.click();
+    expect(await pending).toBeNull();
+  });
+}

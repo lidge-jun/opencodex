@@ -144,6 +144,15 @@ function runtimeRoleMeta(runtimeRole: string): string {
 function managementAuthRequiredMeta(required: boolean): string {
   return `<meta name="opencodex-management-auth-required" content="${required ? "1" : "0"}">`;
 }
+
+/**
+ * Emitted only when the operator listed this page's plain-HTTP origin in
+ * `dashboardRememberHttpOrigins`. The sign-in dialog cannot tell such an address from any other
+ * plaintext one, so without the tag it keeps Remember disabled. Non-secret: the server still
+ * decides every enrollment.
+ */
+const REMEMBER_HTTP_META = '<meta name="opencodex-remember-http" content="1">';
+
 function htmlDocumentResponse(html: string): Response {
   return new Response(html, {
     headers: {
@@ -160,11 +169,13 @@ function htmlResponse(
   session?: GuiSessionBootstrap,
   runtimeRole?: string,
   managementAuthRequired?: boolean,
+  rememberOverHttp = false,
 ): Response {
   let html = readFileSync(path, "utf8");
   const bootstrap = [
     runtimeRole ? runtimeRoleMeta(runtimeRole) : "",
     managementAuthRequired === undefined ? "" : managementAuthRequiredMeta(managementAuthRequired),
+    rememberOverHttp ? REMEMBER_HTTP_META : "",
     session ? sessionBootstrapMeta(session) : "",
   ].join("");
   if (bootstrap) {
@@ -198,6 +209,7 @@ export function serveGuiFile(
   session?: GuiSessionBootstrap,
   runtimeRole?: string,
   managementAuthRequired?: boolean,
+  rememberOverHttp = false,
 ): Response | null {
   if (!guiDist) return null;
   const filePath = resolveGuiFilePath(guiDist, pathname);
@@ -210,7 +222,7 @@ export function serveGuiFile(
       const nestedIndex = join(filePath, "index.html");
       const indexPath = isFile(nestedIndex) ? nestedIndex : join(guiDist, "index.html");
       if (isFile(indexPath)) {
-        return htmlResponse(indexPath, session, runtimeRole, managementAuthRequired);
+        return htmlResponse(indexPath, session, runtimeRole, managementAuthRequired, rememberOverHttp);
       }
     }
     return null;
@@ -218,7 +230,7 @@ export function serveGuiFile(
 
   const ext = extname(filePath);
   const contentType = MIME_TYPES[ext] || "application/octet-stream";
-  if (ext === ".html") return htmlResponse(filePath, session, runtimeRole, managementAuthRequired);
+  if (ext === ".html") return htmlResponse(filePath, session, runtimeRole, managementAuthRequired, rememberOverHttp);
 
   const root = resolve(guiDist);
   // "assets/" matches Vite's default assetsDir (gui/vite.config.ts). If that value is

@@ -1,3 +1,4 @@
+import { rememberOverHttpDeclared } from "./api-targets";
 import { getActiveLocale, type Locale } from "./i18n/shared";
 import { getCatalogOrFallback, getLoadedCatalog, loadLocaleCatalog } from "./i18n/loader";
 
@@ -108,7 +109,9 @@ export function promptForAdminToken(
     rememberLabel.append(remember, " ", messages["auth.rememberDevice"]);
     const rememberHint = document.createElement("p");
     rememberHint.className = "hint";
-    rememberHint.textContent = messages["auth.rememberDeviceHint"];
+    // On a plain-HTTP address the operator allowed, say what that costs instead of asking for HTTPS.
+    rememberHint.textContent = messages[canRemember && rememberOverHttpDeclared()
+      ? "auth.rememberDeviceHttpHint" : "auth.rememberDeviceHint"];
     tokenField.append(rememberLabel, rememberHint);
 
     const validationError = document.createElement("div");

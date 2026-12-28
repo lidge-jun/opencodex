@@ -2,6 +2,7 @@ import { aliasTemplateError } from "../providers/alias-template";
 import { validateAgyDelegationConfigCandidate } from "../agy-delegation/config";
 import { CLAUDE_CLASSIFIER_EFFORTS, isClaudeClassifierEffort } from "../claude/classifier-routing";
 import { redactSecretString } from "../lib/redact";
+import { parseDashboardRememberHttpOrigins } from "./dashboard-remember-http";
 import { parseDashboardTrustedProxy } from "./dashboard-trusted-proxy";
 import { readExistingSpendSalt, spendPoolAliasesError, validatePoolAliasOwners } from "../lib/spend-pool-alias-validation";
 import { isSubagentModelEntry, rawSubagentModelForce } from "./subagent-models";
@@ -718,6 +719,14 @@ function dashboardTrustedProxyConfigError(value: unknown): string | null {
   return typeof parsed === "string" ? `schema_invalid: dashboardTrustedProxy: ${parsed}` : null;
 }
 
+/** The persisted schema drops a malformed plain-HTTP Remember list; a live write gets the reason. */
+function dashboardRememberHttpOriginsConfigError(value: unknown): string | null {
+  const raw = rawConfigRecord(value);
+  if (!raw || !Object.hasOwn(raw, "dashboardRememberHttpOrigins") || raw.dashboardRememberHttpOrigins === undefined) return null;
+  const parsed = parseDashboardRememberHttpOrigins(raw.dashboardRememberHttpOrigins);
+  return typeof parsed === "string" ? `schema_invalid: dashboardRememberHttpOrigins: ${parsed}` : null;
+}
+
 /**
  * #7705: load drops a hand-edited template that does not validate; a live write that carries one
  * (a provider-wide save, `ocx config set`) gets the same reason the alias-template route gives.
@@ -949,6 +958,7 @@ export function validateConfigCandidate(value: unknown): { ok: true; config: Ocx
     ?? managementIngressConfigError(value)
     ?? providerAliasTemplateConfigError(value)
     ?? dashboardTrustedProxyConfigError(value)
+    ?? dashboardRememberHttpOriginsConfigError(value)
     ?? metricsExportConfigError(value)
     ?? openaiBatchConfigError(value)
     ?? agyDelegationConfigError(value)

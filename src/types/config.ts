@@ -1358,6 +1358,13 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
     trustHeaders?: Array<"x-forwarded-host" | "x-forwarded-proto">;
   };
   /**
+   * Opt-in, standalone with a non-loopback bind only: exact `http://<private IPv4>[:port]` origins
+   * at which the dashboard may remember devices without TLS. Absent, Remember stays direct HTTPS,
+   * loopback or `dashboardTrustedProxy`. Parsed by src/config/dashboard-remember-http.ts; enforced
+   * in src/server/persistent-gui-session.ts.
+   */
+  dashboardRememberHttpOrigins?: string[];
+  /**
    * OCX-11 fallback off: refuse model or provider fallback per scope, and record per-device local
    * fallback permission. Absent keeps every chain as it was. See src/routing/fallback-policy.ts.
    */

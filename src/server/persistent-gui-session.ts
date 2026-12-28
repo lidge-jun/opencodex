@@ -4,8 +4,9 @@ import { join } from "node:path";
 import { getConfigDir } from "../config/paths";
 import { withConfigMutationLockSync } from "../config/mutation-lock";
 import { atomicWriteFileNoFollowStreamed } from "../config/atomic-write";
+import { parseDashboardRememberHttpOrigins } from "../config/dashboard-remember-http";
 import type { OcxConfig } from "../types";
-import { dashboardProxyOrigin, isLoopbackHostname, isTrustedHubManagementRequest, managementRequestOrigin } from "./auth-cors";
+import { dashboardProxyOrigin, isApiAuthRequired, isLoopbackHostname, isTrustedHubManagementRequest, managementRequestOrigin } from "./auth-cors";
 import { mintSession, type GuiSessionRecord, type GuiSessionState } from "./gui-session";
 
 export const REMEMBERED_GUI_TTL_MS = 30 * 86400_000;
@@ -23,6 +24,24 @@ interface DeviceRecord {
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 const storePath = () => join(getConfigDir(), "dashboard-sessions.json");
 
+/**
+ * The operator listed this exact plain-HTTP origin. Standalone with remote auth only, like the
+ * trusted proxy above it: a loopback bind never needs it and a Hub has its own HTTPS listener.
+ */
+function rememberHttpOriginAllowed(origin: string, config: OcxConfig): boolean {
+  if (config.dashboardRememberHttpOrigins === undefined) return false;
+  if ((config.runtimeRole ?? "standalone") !== "standalone" || !isApiAuthRequired(config)) return false;
+  const origins = parseDashboardRememberHttpOrigins(config.dashboardRememberHttpOrigins);
+  return typeof origins !== "string" && origins.has(origin);
+}
+
+/** True when the page at this request's address may offer Remember although it is plain HTTP. */
+export function rememberOverHttpOffered(req: Request, config: OcxConfig): boolean {
+  if (config.dashboardRememberHttpOrigins === undefined) return false;
+  const origin = directOrigin(req, config);
+  return origin !== null && rememberHttpOriginAllowed(origin, config);
+}
+
 function directOrigin(req: Request, config: OcxConfig): string | null {
   const origin = managementRequestOrigin(req, config);
   if (!origin) return null;
@@ -33,7 +52,8 @@ function directOrigin(req: Request, config: OcxConfig): string | null {
   // is trusted.
   if (new URL(req.url).origin !== origin && !isTrustedHubManagementRequest(req)
     && dashboardProxyOrigin(req, config) !== origin) return null;
-  if (url.protocol !== "https:" && !(url.protocol === "http:" && isLoopbackHostname(url.hostname))) return null;
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && isLoopbackHostname(url.hostname))
+    && !rememberHttpOriginAllowed(origin, config)) return null;
   const browser = req.headers.get("Origin");
   if (browser !== null && browser !== origin) return null;
   const site = req.headers.get("Sec-Fetch-Site");

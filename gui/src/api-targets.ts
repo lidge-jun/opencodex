@@ -66,6 +66,15 @@ export function adminTokenPromptAllowed(): boolean {
   return runtimeRoleFromDocument() === "hub";
 }
 
+/**
+ * The operator listed this page's plain-HTTP origin in `dashboardRememberHttpOrigins`. A missing
+ * tag means it is not listed or the server predates the setting; Remember then stays disabled here.
+ */
+export function rememberOverHttpDeclared(): boolean {
+  return typeof document !== "undefined" && window.location.protocol === "http:"
+    && document.querySelector('meta[name="opencodex-remember-http"]')?.getAttribute("content") === "1";
+}
+
 export interface ApiTarget {
   id: ApiPlane;
   baseUrl: string;
