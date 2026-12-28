@@ -1,11 +1,12 @@
 /** Runtimes: how one is created, who looks after it, and that none is left behind. All on a fake clock. */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import * as store from "../../src/oauth/store";
+import * as ledger from "../../src/colab/ledger";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ColabStatus } from "../../src/colab/status";
 import { handleLogoutCommand } from "../../src/cli/logout-command";
-import { getColabStatePath, readColabState } from "../../src/colab/state";
+import { ColabSettingsError, getColabStatePath, readColabState } from "../../src/colab/state";
 import { changeLedger } from "../../src/colab/ledger";
 import { colabLedgerPath } from "../../src/lib/colab-ledger-path";
 import { getAccountSet, getCredential, saveAccountCredential } from "../../src/oauth/store";
@@ -991,6 +992,44 @@ describe("the end of the sign-in", () => {
     expect(getCredential("google-colab")).toBeNull();
   });
 
+  test("a confirmed stop survives a failed ledger write during a login conflict", async () => {
+    const id = await ocx.ready();
+    const account = getAccountSet("google-colab")!.activeAccountId;
+    const credential = getCredential("google-colab")!;
+    const path = colabLedgerPath();
+    const answer = ocx.google.intercept!;
+    let stopped = false;
+    const failure = spyOn(ledger, "dropLedgerRow").mockRejectedValueOnce(new ColabSettingsError("ledger_not_saved"));
+    ocx.google.intercept = async (url, init) => {
+      const response = await answer(url, init);
+      if (init.method === "DELETE") {
+        stopped = !colab.runtimes.has(id);
+        await saveAccountCredential("google-colab", account, { ...credential }, { rotateLoginId: true });
+      }
+      return response;
+    };
+    try {
+      const conflict = await ocx.call("POST", "/api/oauth/logout?provider=google-colab");
+      expect(stopped).toBe(true);
+      expect(deletions()).toHaveLength(1);
+      expect(readFileSync(path, "utf8")).toContain(id);
+      expect(conflict).toMatchObject({ status: 409, body: {
+        code: "login_changed", cleanup: { stopped: 1, unconfirmed: 0, ledgerComplete: false },
+      } });
+      expect(getCredential("google-colab")).not.toBeNull();
+    } finally {
+      failure.mockRestore();
+      ocx.google.intercept = answer;
+    }
+    expect((await status()).cleanupIncomplete).toBe(true);
+    await ocx.service.runtimes.lookOnce();
+    expect(deletions()).toHaveLength(1);
+    // The owner waits one minute before reconciling a row it no longer tracks.
+    await colab.clock.advance(MINUTE + SECOND);
+    await ocx.service.runtimes.lookOnce();
+    expect((await status()).cleanupIncomplete).toBeUndefined();
+  });
+
   test("a login conflict reports an unconfirmed stop even if the ledger update failed", async () => {
     const id = await ocx.ready();
     const path = colabLedgerPath();
@@ -1033,8 +1072,9 @@ describe("the end of the sign-in", () => {
     expect(await ocx.call("POST", "/api/oauth/logout?provider=google-colab")).toMatchObject({
       status: 200, body: { cleanupIncomplete: true },
     });
-    writeFileSync(path, saved);
     ocx.restart();
+    expect(await status()).toMatchObject({ cleanupIncomplete: true, runtimes: [] });
+    writeFileSync(path, saved);
     await ocx.google.signInAs("one");
     expect(await status()).toMatchObject({ cleanupIncomplete: true, runtimes: [{ id }] });
     colab.onRest = undefined;

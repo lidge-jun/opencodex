@@ -640,6 +640,36 @@ test("disconnect finishes an interrupted client move without losing user setting
   expect(records()).toEqual({});
 });
 
+test.each([true, false])("a move interrupted before publishing a shared entry is removable in either order (%s)", destinationFirst => {
+  const target = fileOf("qoder");
+  const original = '{"theme":"dark"}\n';
+  for (const id of ["qoder", "qoder-cn"] as const) {
+    write(id, original);
+    connectColabClient(id, options);
+  }
+  const moved = { ...options, execPath: "/next/bun", env: { QODERCN_CONFIG_DIR: dirname(target) } };
+  const save = atomic.atomicWriteFile;
+  let interrupted = false;
+  const stop = spyOn(atomic, "atomicWriteFile").mockImplementation((path, text, io, hooks) => {
+    // Neither the destination write nor the rollback of its reservation reached disk.
+    if (path === target) interrupted = true;
+    if (interrupted) throw new Error("interrupted");
+    save(path, text, io, hooks);
+  });
+  try {
+    expect(refusal(() => connectColabClient("qoder-cn", moved)).message).toContain("interrupted");
+  } finally { stop.mockRestore(); }
+  expect(interrupted).toBe(true);
+  expect(records()["qoder-cn"]).toHaveProperty("retiring");
+  const first = destinationFirst ? "qoder" : "qoder-cn";
+  const last = destinationFirst ? "qoder-cn" : "qoder";
+  expect(disconnectColabClient(first, moved).changed).toBe(true);
+  expect(read(first)).toBe(original);
+  expect(read(last)).toContain(COLAB_MCP_SERVER_NAME);
+  expect(disconnectColabClient(last, moved).changed).toBe(true);
+  expect([read("qoder"), read("qoder-cn"), records()]).toEqual([original, original, {}]);
+});
+
 test("moving into a shared file with different restrictions leaves both entries alone", () => {
   for (const id of ["qoder", "qoder-cn"] as const) {
     write(id, "{}");

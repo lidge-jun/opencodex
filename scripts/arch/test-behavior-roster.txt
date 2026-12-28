@@ -3699,6 +3699,7 @@
 1	a module that does not load by its path is found by name, and a later error says so
 1	a monthly value follows the credit balance on the next read, with no reset time
 1	a move confined to memory can be deleted without writing a snapshot
+2	a move interrupted before publishing a shared entry is removable in either order (%s)
 1	a move that would discard saved raw input leaves the source intact
 2	a multi-route link whose pidfile %s at start is blocked, warned once, and starts once the file is gone
 1	a multi-route pidfile without a start time is never signalled while its pid lives, and blocks the link
@@ -63308,6 +63309,7 @@
 1	a local request keeps the eager relay's queue
 # the end of the sign-in
 2	`a ledger unreadable only ${broken} credential removal still counts as incomplete cleanup`
+1	a confirmed stop survives a failed ledger write during a login conflict
 1	a create retry in another proxy stays stopped throughout logout
 1	a delayed create acknowledgement cannot restore a row another proxy removed at logout
 1	a late ledger row from a legacy writer during removal is named

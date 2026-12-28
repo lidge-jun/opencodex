@@ -8,9 +8,13 @@ código en las máquinas de Google en lugar de en tu ordenador: pruebas largas, 
 trabajo con datos o cualquier cosa que necesite una GPU o una TPU. Usa el plan de la cuenta de
 Google con la que inicias sesión, gratuito o de pago.
 
-Colab no es un proveedor de modelos. No añade modelos y solo lo usan los agentes de los clientes
-que conectes. El nombre `google-colab` está reservado para él, así que un proveedor tuyo necesita
-otro nombre.
+Colab no añade modelos. El nombre `google-colab` está reservado para esta integración.
+
+El acceso de los agentes se activa por defecto la primera vez que inicias sesión. Mientras esté
+activo, quien tenga acceso a la API de administración del proxy podrá iniciar tareas en la cuenta
+seleccionada incluso sin conectar un cliente. Al conectar un cliente se instalan las herramientas
+MCP. Desconectarlo no cambia el permiso. Para impedir nuevas tareas, desactiva el acceso de los
+agentes o ejecuta `ocx colab agents off`.
 
 ## Configuración
 
@@ -226,10 +230,11 @@ No repitas el comando. Podrías cerrar la sesión de otra cuenta. Para quitar va
 selecciona cada una en el panel.
 
 Si OpenCodex se cierra antes de que veas el aviso, consulta la tarjeta de Google Colab o ejecuta
-`ocx colab status`. El aviso vuelve a aparecer cuando queda una parada pendiente o si falta
-el registro de la cuenta del entorno o se ha sustituido. Los registros antiguos sin identificador
-también generan un aviso. Si no se pudo guardar la solicitud de parada, su aviso podría desaparecer
-al reiniciar. Vuelve a iniciar sesión para permitir otro intento de limpieza. Comprueba **Gestionar sesiones**
+`ocx colab status`. Si OpenCodex no puede leer el registro de entornos, verás el aviso aunque la
+lista esté vacía. También aparece si hay una parada pendiente, falta el registro de la cuenta,
+se ha sustituido o es antiguo y no tiene identificador. Una parada confirmada por Google se cuenta
+como tal aunque falle el guardado local. Volver a iniciar sesión permite reintentar la limpieza.
+Comprueba **Gestionar sesiones**
 en Colab con la cuenta original. Ni el inicio de sesión ni la caducidad del registro local confirman la parada.
 
 `ocx uninstall` también quita las herramientas de los clientes.

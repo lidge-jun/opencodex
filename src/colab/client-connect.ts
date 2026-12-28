@@ -238,8 +238,14 @@ function writtenTexts(records: EntryRecords, configPath: string): string[] {
   return Object.values(records).flatMap(locations).filter(record => samePath(record.configPath, configPath)).flatMap(entryTexts);
 }
 
-function sharedWithOther(records: EntryRecords, id: ColabClientId, path: string): boolean {
-  return Object.entries(records).some(([other, owner]) => other !== id && locations(owner).some(row => samePath(row.configPath, path)));
+function sharedWithOther(records: EntryRecords, id: ColabClientId, path: string, installed?: string): boolean {
+  return Object.entries(records).some(([other, owner]) => {
+    if (other === id) return false;
+    if (owner.retiring && samePath(owner.retiring.configPath, path)) return true;
+    // A move reserved the destination, but it only shares the launcher once
+    // published. Otherwise the last real owner must still remove its old entry.
+    return samePath(owner.configPath, path) && (!owner.retiring || installed === undefined || owner.entry === installed);
+  });
 }
 
 function readConfig(path: string): string | null {
@@ -494,10 +500,10 @@ function removeRecorded(session: Session, id: ColabClientId, owner: EntryRecord,
       const { retiring: _old, previous: _previous, ...published } = owner;
       remaining[id] = published;
     }
-    const shared = sharedWithOther(records, id, record.configPath);
     // JSON and TOML can spell the same key in different ways. A parse error
     // must leave the ownership record in place for a retry.
     const found = target.format.find(file.text, entryTexts(record), record.entry);
+    const shared = sharedWithOther(records, id, record.configPath, found.state === "ours" ? found.entry : undefined);
     if (found.state === "foreign" && (!moving || !shared)) throw foreignEntry(target);
     if (found.state === "ours" && !shared && file.text !== null) {
       const next = target.format.remove(file.text, record.added);

@@ -7,8 +7,12 @@ With Google Colab connected, coding agents such as Codex and Claude Code can run
 machines instead of your computer: long tests, builds, data work, or anything that needs a GPU or
 a TPU. It uses the plan of the Google account you sign in with, free or paid.
 
-Colab is not a model provider. It adds no models and is used only by agents in the clients you
-connect. The name `google-colab` is reserved for it, so a provider of your own needs another name.
+Colab adds no models. The name `google-colab` is reserved for this integration.
+
+Agent access is on by default at first sign-in. While it is on, anyone with access to the proxy's
+management API can start work on the selected account even without a connected coding client.
+Connecting a client installs its MCP tools. Disconnecting it leaves the access setting unchanged.
+To block new work, turn off **Let agents use Colab** or run `ocx colab agents off`.
 
 ## Set up
 
@@ -213,10 +217,10 @@ runtimes might still use compute units. Check **Manage sessions** in Colab. Do n
 command. It could sign out another account. To remove multiple accounts, select each in the dashboard.
 
 If OpenCodex closes before you see the warning, check the Google Colab card or run
-`ocx colab status`. The warning survives a restart or account switch while the runtime
-record has a pending stop or a missing or replaced account registration. Older records without
-a registration tag also show a warning. If the stop could not be saved, its warning may disappear
-after a restart. Signing in again allows a cleanup retry. Check **Manage sessions** in Colab
+`ocx colab status`. If OpenCodex cannot read the runtime record, the warning appears even when
+the list is empty. It also appears for a pending stop, a missing or replaced registration or a
+legacy record without a registration tag. A stop confirmed by Google still counts as stopped if
+saving the local change fails. Signing in again allows a cleanup retry. Check **Manage sessions** in Colab
 with the original account. An expired local record cannot confirm that a runtime stopped.
 
 `ocx uninstall` takes the tools out of the clients as well.

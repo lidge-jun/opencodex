@@ -264,12 +264,14 @@ export class ColabRuntimes {
     return this.#ledger() ?? this.#ownRows();
   }
 
-  /** Remove the row of a runtime that is gone. In a file that cannot be read it stays, and the look after that removes it. */
-  async #dropRow(row: LedgerRow): Promise<void> {
+  /** A confirmed stop and its local bookkeeping can have different outcomes. */
+  async #dropRow(row: LedgerRow, onLedgerFailure?: () => void): Promise<void> {
     try {
       await dropLedgerRow(row);
     } catch (error) {
-      if (!(error instanceof ColabSettingsError) || this.#ledger() !== null) throw error;
+      if (!(error instanceof ColabSettingsError)) throw error;
+      if (onLedgerFailure) onLedgerFailure();
+      else if (this.#ledger() !== null) throw error;
     }
   }
 
@@ -295,7 +297,8 @@ export class ColabRuntimes {
   /** Read each store once for all user-facing account views. Never expose which missing account owns a row. */
   statusSnapshot() {
     const { account: selected, saved } = colabRegistrations();
-    const rows = this.#rows();
+    const ledger = this.#ledger();
+    const rows = ledger ?? this.#ownRows();
     const views = (account: string | null = selected): RuntimeView[] =>
       rows.filter(row => account === null || row.account === account).map(row => {
         const own = this.#own.get(row.id);
@@ -304,7 +307,7 @@ export class ColabRuntimes {
         // Preserve cleanup status, but never show old sessions to a replacement registration.
         return { ...this.#view(row), state: own.state === "stopping" ? "stopping" : "unknown" };
       });
-    const cleanupIncomplete = rows.some(row => {
+    const cleanupIncomplete = ledger === null || rows.some(row => {
       const current = saved.get(row.account);
       // A failed ledger write may leave a refused stop unmarked. A legacy
       // row without a tag cannot prove it belongs to the current registration.
@@ -591,7 +594,8 @@ export class ColabRuntimes {
   }
 
   /** Ask Google to delete a runtime. Throws when that failed, and answers false while Google may still be creating it. */
-  async #delete(id: string, signal?: AbortSignal, activeAccount?: string): Promise<boolean> {
+  async #delete(id: string, signal?: AbortSignal, options: { activeAccount?: string; onLedgerFailure?: () => void } = {}): Promise<boolean> {
+    const { activeAccount, onLedgerFailure } = options;
     const own = this.#own.get(id);
     const row = this.#rows().find(candidate => candidate.id === id) ?? (own && this.#ownRow(own));
     if (row) {
@@ -617,7 +621,7 @@ export class ColabRuntimes {
         return false;
       }
       if (activeAccount !== undefined && own) this.#end(own, new ColabRequestError("runtime_not_found", "The Colab runtime was stopped."));
-      await this.#dropRow(row);
+      await this.#dropRow(row, onLedgerFailure);
     }
     if (this.#own.get(id) === own) this.#own.delete(id);
     this.#refused.delete(id);
@@ -682,7 +686,7 @@ export class ColabRuntimes {
     try {
       if (own?.releasing && await own.releasing) return;
       // The caller needs to know why a deletion failed. A denied agent stop must not arm #release.
-      if (await this.#delete(id, undefined, activeOnly ? row.account : undefined)) return;
+      if (await this.#delete(id, undefined, activeOnly ? { activeAccount: row.account } : undefined)) return;
       if (!own) await changeLedger(rows => {
         if (activeOnly && currentColabAccount() !== row.account) throw new ColabRequestError("runtime_not_found");
         return rows.map(other => sameRuntime(other, row) ? { ...other, stopWanted: true } : other);
@@ -725,9 +729,10 @@ export class ColabRuntimes {
         if (ledger === null) complete = false;
         return [...new Set([...ledger ?? [], ...this.#ownRows()].filter(row => row.account === account && !gone.has(row.id)).map(row => row.id))];
       };
+      const incomplete = () => { complete = false; };
       // Also collect late rows from older processes that did not check the removal reservation.
       for (let ids = unasked(); ids.length > 0 && this.#clock.now() < limit; ids = unasked()) {
-        await Promise.all(ids.map(async id => { gone.set(id, await this.#deleteUntil(id, limit, signal)); }));
+        await Promise.all(ids.map(async id => { gone.set(id, await this.#deleteUntil(id, limit, signal, incomplete)); }));
       }
       const pending = () => [...[...gone].flatMap(([id, confirmed]) => confirmed ? [] : id), ...unasked()];
       try {
@@ -745,11 +750,11 @@ export class ColabRuntimes {
     }
   }
 
-  async #deleteUntil(id: string, limit: number, signal: AbortSignal): Promise<boolean> {
+  async #deleteUntil(id: string, limit: number, signal: AbortSignal, onLedgerFailure?: () => void): Promise<boolean> {
     for (let code = "still_starting"; ;) {
       let again = true;
       try {
-        if (await this.#delete(id, signal)) return true;
+        if (await this.#delete(id, signal, { onLedgerFailure })) return true;
       } catch (error) {
         code = nameOf(error);
         again = code === "unavailable" || code === "unreachable" || code === "quota";
