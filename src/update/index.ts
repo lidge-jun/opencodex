@@ -1,17 +1,19 @@
 import { guardedRun, guardedSpawn, guardedSpawnSync } from "./mutation-guard.mjs";
 import { probeSpawn, probeSpawnSync } from "./mutation-guard.mjs";
 import { createSupervisionLatch, inspectDesktopSupervision } from "../service/desktop-supervision.mjs";
-import { manualUpdateFailureGuidance } from "./update-failure-guidance.mjs";
+import { manualUpdateFailureGuidance, updateAdmissionFailure } from "./update-failure-guidance.mjs";
 import { STOP_HISTORY_INCOMPLETE_EXIT_CODE } from "./stop-contract.mjs";
 import { proxyIdentityAt } from "../server/proxy-liveness";
 import { probeProxyEndpoint, probeProxyLiveness } from "./proxy-liveness-probe.mjs";
-import { verifyOrchestratedInstall } from "./orchestrated-tree.mjs";
+import { openManagedActivation, settleManagedActivation } from "./managed-activation.mjs";
+import { updateContention } from "./launcher-update-flow.mjs";
 import { decidePostStopUpdate, readStopSettlement, canRecoverServiceAfterStop, stopFailedWithProxyDown, stoppedProxyGuidance } from "./stop-decision.mjs";
-import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { getConfigDir, getConfigPath, loadConfig } from "../config";
 import { runConfigPreflight } from "./config-preflight";
+import { startAuthorizer } from "./npm-state-snapshot.mjs";
 import { readPid, readRuntimePort, getRuntimePortPath } from "../config/process-state";
 import { pendingTeardownOutstanding } from "../config/pending-teardown";
 import type { ServiceOwnership } from "../service/state";
@@ -486,7 +488,7 @@ export async function runUpdate(child?: Extract<OrchestratedChildArgs, { ok: tru
     session = createLegacyUpdateSession({ home: getConfigDir() });
     const started = session.start();
     if (!started.ok) {
-      console.error(`opencodex: ${started.error}`);
+      console.error(`opencodex: ${started.error}${updateContention(getConfigDir())}`);
       if (started.staleMarker) for (const line of staleUpdateMarkerHint(getConfigDir())) console.error(line);
       process.exitCode = 1;
       return;
@@ -545,6 +547,8 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
   const owner = ownerResult?.ok ? ownerResult.owner : undefined;
   const latest = child?.version ?? latestVersion(tag, installer, owner);
   if (latest && latest === current) {
+    if (installer !== "npm") settleManagedActivation({ home: getConfigDir(), packageDir: packageRoot(), currentVersion: current,
+      ...(installer === "bun" ? { manager: installer } : { manager: installer, owner: owner! }) });
     console.log(`Already on the latest ${tag} version (v${latest}).`);
     if (child) process.exitCode = 1;
     return;
@@ -599,6 +603,7 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
 
   const { serviceStatePaths } = await import("../service");
   let mutationStarted = false, completed = false, installerUncertain = false, installedRoot: string | undefined;
+  let managed: ReturnType<typeof openManagedActivation> | undefined;
   let updateExitCode: number | undefined;
   try {
   updateExitCode = await withUpdateOwnershipLease(serviceStatePaths(), async mutation => {
@@ -606,6 +611,7 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
   // Load it only after entering the lease; the policy itself stays a dependency-free import.
   const { inspectUpdateServiceHome } = await import("./service-home-authority");
   const homePolicy = createUpdateServiceHomePolicy(inspectUpdateServiceHome, message => console.warn(message), process.argv.includes("--update-package-only"), parseUpdateWorkerHome(process.argv));
+  const mayStart = startAuthorizer(homePolicy.authorizeMutation, getConfigDir);
   if (!homePolicy.authorizeMutation("package")) return 1;
   const configPath = getConfigPath(), configPreflight = runConfigPreflight(configPath);
   if (!configPreflight.ok) {
@@ -646,6 +652,17 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
     const admission = await session.enterMutation();
     if (!admission.ok) return 10;
     mutationStarted = true;
+  }
+  if (installer === "bun" || installer === "pnpm") {
+    try {
+      managed = openManagedActivation({
+        home: getConfigDir(), packageDir: packageRoot(), currentVersion: current, targetVersion: latest || tag,
+        ...(installer === "bun" ? { manager: installer } : { manager: installer, owner: owner! }),
+      });
+    } catch (error) {
+      for (const line of updateAdmissionFailure(error)) console.error(line);
+      return 1;
+    }
   }
   let trayWasInstalled = false;
   let trayWasRunning = false;
@@ -725,12 +742,14 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
     if (!postUpdateLauncherUsable || !existsSync(postUpdateLauncher)) return false;
     // An ordinary owner: a stray sibling marker would otherwise mark it before any probe.
     const env = mutation.controlEnvironment(withoutSiblingMarker(process.env));
+    env.OCX_UPDATE_RECOVERY_CHILD = "1";
+    env.OCX_UPDATE_RECOVERY_PARENT_PID = String(process.pid);
     delete env.OCX_SERVICE;
     // Not launched by a supervisor: none of its markers (src/lib/supervisor-markers.ts) may ride along.
     for (const name of ["OCX_DESKTOP_SUPERVISED", "OCX_SERVICE_MANAGED", "OCX_WINDOWS_WRAPPER_PROTOCOL"]) delete env[name];
     const runtimeEnv = withProcessRuntimeProvenance(env);
-    if (!homePolicy.authorizeMutation("runtime")) return "refused";
-    const child = guardedSpawn(homePolicy.authorizeMutation, "runtime", process.execPath, [postUpdateLauncher, "start", "--port", String(capturedListen.port)], {
+    if (!mayStart("runtime")) return "refused";
+    const child = guardedSpawn(mayStart, "runtime", process.execPath, [postUpdateLauncher, "start", "--port", String(capturedListen.port)], {
       detached: true, stdio: "ignore", windowsHide: true, env: runtimeEnv,
     });
     let failed = false;
@@ -762,8 +781,8 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
     console.log("🔁 Asking the service manager to restart the background service...");
     const before = readUpdateRuntimeTarget(getRuntimePortPath(), capturedListen.hostname);
     const staleRecordPid = before.kind === "target" ? before.target.pid : null;
-    if (!homePolicy.authorizeMutation("service")) return homePolicy.authorizeMutation("runtime") ? "failed" : "refused";
-    const restarted = restartServiceManagerJob({}, homePolicy.authorizeMutation);
+    if (!mayStart("service")) return homePolicy.authorizeMutation("service") || !homePolicy.authorizeMutation("runtime") ? "refused" : "failed";
+    const restarted = restartServiceManagerJob({}, mayStart);
     if (!restarted.ok && restarted.refused) return "refused";
     const unsettled = !restarted.ok && restarted.unsettled === true;
     let verdict: ReturnType<typeof supervisionVerdict> | { kind: "failed"; reason: string };
@@ -820,7 +839,7 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
         return { ok: false, reason: "runtime-ownership-changed" };
       }
       if (!postUpdateLauncherUsable || !existsSync(postUpdateLauncher)) return { ok: false, reason: "launcher-unavailable" };
-      if (!homePolicy.authorizeMutation("service")) return { ok: false, reason: "service-authority-refused" };
+      if (!mayStart("service")) return { ok: false, reason: "service-authority-refused" };
       if (typeof current !== "string" || current === "?" || current === "unknown" || current === "0.0.0") {
         return { ok: false, reason: "version-unverified" };
       }
@@ -831,7 +850,7 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
       const prevBake = process.env.OCX_BAKE_PORT;
       process.env.OCX_BAKE_PORT = String(capturedListen.port);
       try {
-        const service = guardedSpawnSync(homePolicy.authorizeMutation, "service", process.execPath, [postUpdateLauncher, ...serviceReinstallArgs()], {
+        const service = guardedSpawnSync(mayStart, "service", process.execPath, [postUpdateLauncher, ...serviceReinstallArgs()], {
           stdio: updateChildStdio(), windowsHide: true,
           env: mutation.controlEnvironment({ ...process.env, OCX_BAKE_PORT: String(capturedListen.port) }),
         });
@@ -895,8 +914,8 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
         }
         if (!homePolicy.authorizeMutation("runtime")) return;
         if (!homePolicy.serviceAllowed) { await startProxyDirectly(); return; }
-        if (!homePolicy.authorizeMutation("service")) { if (homePolicy.authorizeMutation("runtime")) await startProxyDirectly(); return; }
-        const service = guardedSpawnSync(homePolicy.authorizeMutation, "service", process.execPath, [postUpdateLauncher, ...serviceReinstallArgs()], {
+        if (!mayStart("service")) { if (!homePolicy.authorizeMutation("service") && homePolicy.authorizeMutation("runtime")) await startProxyDirectly(); return; }
+        const service = guardedSpawnSync(mayStart, "service", process.execPath, [postUpdateLauncher, ...serviceReinstallArgs()], {
           stdio: updateChildStdio(), windowsHide: true,
           env: mutation.controlEnvironment({ ...process.env, OCX_BAKE_PORT: String(capturedListen.port) }),
         });
@@ -1076,6 +1095,7 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
   // Every post-update action below receives the verified active launcher.
   if (installer === "pnpm") {
     let update: ReturnType<typeof runPnpmGlobalUpdate>;
+    managed!.beforeSpawn();
     installerUncertain = true;
     try {
       if (!homePolicy.authorizeMutation("package")) return 1;
@@ -1108,6 +1128,9 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
       session?.retainInstallerFence();
     }
     installerUncertain = !update.ok && update.processTreeExited === false;
+    // Until the active package was accepted, no launcher is known that may repair a service or start the proxy.
+    postUpdateLauncherUsable = false;
+    installedRoot = managed!.finishPnpm(update);
     if (update.ok) {
       postUpdateLauncher = join(update.path, "bin", "ocx.mjs");
       postUpdateLauncherUsable = true;
@@ -1120,6 +1143,7 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
     }
   } else {
     if (!homePolicy.authorizeMutation("package")) return 1;
+    managed?.beforeSpawn();
     installerUncertain = true;
     if (session && process.platform === "win32") {
       session.noteUntrackedInstaller();
@@ -1170,9 +1194,12 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
   }
   if (!r) throw new Error("update replacement returned no result");
   if (installerUncertain) { console.error("Installer termination was not confirmed; update recovery is deferred."); return 1; }
-  if (session && r.status === 0 && latest) {
-    const root = realpathSync.native(packageRoot());
-    if (verifyOrchestratedInstall(root, latest, "bun")) installedRoot = root;
+  if (installer === "bun") {
+    installedRoot = managed!.finishBun(r.status);
+    if (r.status === 0 && !installedRoot) {
+      console.error("Bun exited successfully but the installed package could not be verified.");
+      r = { ...r, status: 1 };
+    }
   }
   const postInstallPlan = planUpdateRuntimeHandling({
     ...(await resolvedRuntimeOwnership()),
@@ -1323,8 +1350,8 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
         const svcEnv = svcBaseEnv;
         if (!homePolicy.authorizeMutation("runtime")) return 1;
         if (!homePolicy.serviceAllowed) return [true, "vetoed"].includes(await startProxyDirectly()) && homePolicy.authorizeMutation("publish") ? undefined : 1;
-        if (!homePolicy.authorizeMutation("service")) return homePolicy.authorizeMutation("runtime") && [true, "vetoed"].includes(await startProxyDirectly()) && homePolicy.authorizeMutation("publish") ? undefined : 1;
-        const svc = guardedSpawnSync(homePolicy.authorizeMutation, "service", process.execPath, [postUpdateLauncher, ...serviceReinstallArgs()], {
+        if (!mayStart("service")) return !homePolicy.authorizeMutation("service") && homePolicy.authorizeMutation("runtime") && [true, "vetoed"].includes(await startProxyDirectly()) && homePolicy.authorizeMutation("publish") ? undefined : 1;
+        const svc = guardedSpawnSync(mayStart, "service", process.execPath, [postUpdateLauncher, ...serviceReinstallArgs()], {
           env: svcEnv,
           stdio: svcStdio === "pipe" ? ["ignore", "pipe", "pipe"] : ["ignore", "inherit", "inherit"],
           encoding: svcStdio === "pipe" ? "utf8" : undefined,
@@ -1446,9 +1473,11 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
   });
   completed = true;
   } finally {
-    if (session && mutationStarted) session.finish(installedRoot
-      ? { phase: "installed", activeRoot: installedRoot, ...(!completed || updateExitCode ? { recoveryFailed: true, error: "runtime-unhealthy" } : {}) }
-      : { phase: "failed", error: installerUncertain ? "installer-timeout" : "update-failed", ...(installerUncertain ? { terminationConfirmed: false } : {}) });
+    try { managed?.release(); } finally {
+      if (session && mutationStarted) session.finish(installedRoot
+        ? { phase: "installed", activeRoot: installedRoot, ...(!completed || updateExitCode ? { recoveryFailed: true, error: "runtime-unhealthy" } : {}) }
+        : { phase: "failed", error: installerUncertain ? "installer-timeout" : "update-failed", ...(installerUncertain ? { terminationConfirmed: false } : {}) });
+    }
   }
   if (updateExitCode) {
     if (child) process.exitCode = updateExitCode;

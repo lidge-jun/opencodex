@@ -60,15 +60,23 @@ test.skipIf(process.platform === "win32")("unconfirmed installer termination ret
   expect(result.log).toContain("Installer termination was not confirmed");
 }, 30_000);
 
-test.skipIf(process.platform === "win32").each(["package-fail", "stop-throw", "replacement-throw", "recovery-throw"])("%s keeps recovery owned and releases before exit", async scenario => {
+test.skipIf(process.platform === "win32").each(["package-fail", "package-unverified", "stop-throw", "replacement-throw", "recovery-throw"])("%s keeps recovery owned and releases before exit", async scenario => {
   const result = await run(scenario);
   expect(result.exit, result.log).not.toBe(0);
+  expect(result.log).not.toContain("✅ Updated");
   // Service recovery releases the lease before the manager-mediated start (#5760);
   // contenderBlocked flips to false at that boundary, and the still-delegated token
   // falls back to a normal acquire (canJoin).
   const recovery = result.trace.find(row => row.phase === "recovery");
   expect(recovery, result.log).toMatchObject({ contenderBlocked: false, delegated: true, canJoin: true });
   expect(result.trace.at(-1)).toMatchObject({ reacquired: true, parentToken: false });
+}, 30_000);
+
+test.skipIf(process.platform === "win32")("a pnpm package that could not be accepted never repairs the service through the previous launcher", async () => {
+  const result = await run("pnpm-unaccepted");
+  expect(result.exit, result.log).toBe(73);
+  expect(result.trace.map(row => row.phase), result.log).toEqual(["stop", "thrown", "after"]);
+  expect(result.log).toContain("runtime recovery requires manual review");
 }, 30_000);
 
 test.skipIf(process.platform === "win32").each(["foreign-owner", "unknown-runtime"])("%s refuses automatic recovery", async scenario => {

@@ -1,8 +1,10 @@
+import { getConfigDir } from "../config";
 import { readRuntimePort } from "../config/process-state";
 import { proxyIdentityAt } from "../server/proxy-liveness";
 import { createUpdateServiceHomePolicy, inspectUpdateServiceHome, updateServiceHomeRefusal, type UpdateServiceHomeInspector } from "./service-home-authority";
 import type { UpdateMutationAuthorizer } from "./mutation-guard.mjs";
 import { guardedRun, UpdateMutationRefusedError } from "./mutation-guard.mjs";
+import { interruptedRestoreRefusal } from "./npm-state-snapshot.mjs";
 import {
   freshServingPid, hasRestartableServiceManager, readParentPid, readServiceManagerPid, restartServiceManagerJob,
   supervisionVerdict, unsettledManagerWarning, unsupervisedRuntimeWarning,
@@ -55,6 +57,7 @@ export async function restartServiceManagerAfterUpdate(
   }
   const authorizeMutation = target.authorizeMutation ?? standalone!.authorizeMutation;
   if (!authorizeMutation("runtime")) return "refused";
+  if (interruptedRestoreRefusal(["restart"], getConfigDir())) { log("A state restore is unfinished; the background service was not restarted."); return "refused"; }
   log("Asking the service manager to restart the background service...");
   const readRecord = deps.readRecord ?? (() => readRuntimePort());
   const probe = deps.probeServing ?? (async (port: number, hostname: string, pid: number, deadlineAt: number) => (

@@ -32,6 +32,8 @@ import { hostname } from "node:os";
 import { dirname } from "node:path";
 import { atomicWriteFile, loadConfig, withConfigMutationLockSync } from "../config";
 import { getConfigDir, withConfigDirHardeningSettled } from "../config/paths";
+import { ConfigWritePublishedError } from "../config/persist-unlocked";
+import { fileBackedConfigPath } from "../config/rebase-provenance";
 import { claudeDesktopIntegrationEnabledNow } from "../codex/desired-state";
 import { siblingOfLivePort, siblingSkipMessage } from "../codex/sibling-start";
 import {
@@ -106,7 +108,7 @@ import {
   commitClientConnection,
   readClientConnectionState,
   isLinkConnection,
-  markClientConnectPending, clearClientConnectPending, pendingClientConnectMayOwnToken,
+  clientConfigAbsent, markClientConnectPending, clearClientConnectPending, pendingClientConnectMayOwnToken,
   assertNoClientDisconnectPending, assertClientConnectionUnchanged, sameClientConnectionOwner,
 } from "./state";
 import { catalogAdjustmentNotice, type CatalogAdjustment } from "./catalog-adjustment";
@@ -630,8 +632,13 @@ async function connectClientUnlocked(
       .filter((signal): signal is AbortSignal => signal != null);
     return rawFetch(input, { ...init, signal: AbortSignal.any(signals), redirect: "manual" });
   }, { preconnect: rawFetch.preconnect }) : rawFetch;
+  // Absent throughout is a fresh Child, seeded at the final commit. A config this attempt saw at any
+  // step, and that is gone now, was lost: defaults must not take its place.
+  let configSeen = !clientConfigAbsent();
   const assertActiveConnectingState = (fingerprint?: string) => {
     deps.signal?.throwIfAborted();
+    if (!clientConfigAbsent()) configSeen = true;
+    else if (configSeen) throw new Error("config.json disappeared during connect; restore it and retry");
     assertConnectingState(fingerprint);
   };
   let serverUrl = "";
@@ -649,6 +656,7 @@ async function connectClientUnlocked(
   let injectionCommitted = false;
   let restoreNativeIntent = false;
   let committed = false;
+  let commitStarted = false;
   let initialSelectionWritten = false;
   // Before any catalog, journal, client-state or credential write: `CODEX_HOME` is shared with the
   // live proxy a sibling instance runs beside, and connecting re-points it (`sibling-start.ts`).
@@ -795,6 +803,7 @@ async function connectClientUnlocked(
       ...(homeSettings?.kind === "fresh" ? overlayHomeCodexSettings(config, homeSettings.document.settings) : config),
       syncResumeHistory: false,
     };
+    if (fileBackedConfigPath(config) !== undefined) configSeen = true;
     const beforeCodexWrite = () => {
       assertActiveConnectingState(persisted.fingerprint);
       if (routeIntent && (!connectedRouteSelectedClients(routeIntent, options.selectedClients).includes("codex")
@@ -810,7 +819,9 @@ async function connectClientUnlocked(
         // Home intent owns a selected installed client, including a standalone OFF. Keep
         // compensation field-scoped: a failed enrollment restores the recorded standalone
         // value, keeps a later edit by the person, and keeps disjoint config changes.
-        persistNativeRouteIntent("codex", true, beforeCodexWrite, injectConfig, true);
+        persistNativeRouteIntent("codex", true, beforeCodexWrite, injectConfig, true, !configSeen);
+        // A config that appeared during that write counts as seen before the lock is released.
+        beforeCodexWrite();
       }), deps.lifecycleLockDeps);
     }
     const preflight = !selectedClients.includes("codex") || (routeIntent && !existsSync(getCodexHome()))
@@ -858,6 +869,7 @@ async function connectClientUnlocked(
       ? await provisionHubRelay(connection, cleanupCredential, issued.key, fetchImpl)
       : null;
     withClientLifecycleSync(() => withConfigMutationLockSync(() => {
+      // Also refuses a lost config, before the pending marker that lets disconnect remove the token goes.
       assertActiveConnectingState(persisted.fingerprint);
       if (linkMetadata && options.selectedClientsExplicit) {
         recordInitialRouteIntent(linkMetadata.linkId, routeIntent?.document, options.selectedClients);
@@ -865,8 +877,9 @@ async function connectClientUnlocked(
       }
       // No route apply has begun for this connection; the first one removes this proof.
       if (linkMetadata) writeRouteIntentUnappliedProof(linkMetadata.linkId, connection.connectedAt);
+      commitStarted = true;
       clearClientConnectPending(persisted.fingerprint);
-      commitClientConnection(connection);
+      commitClientConnection(connection, { seedMissing: !configSeen });
       committed = true;
       if (!linkMode) persistHubRelay(connection, relayCredential);
     }), deps.lifecycleLockDeps);
@@ -948,9 +961,28 @@ async function connectClientUnlocked(
           const fingerprint = pendingConnectFingerprint;
           try { restoreNativeIntentOriginals(() => assertConnectingState(fingerprint)); }
           catch {
+            // The restore also refuses when the config is unreadable, so the state alone cannot say whether the
+            // connection was published. Proof that it was not: the commit never started, the state reads as
+            // disconnected, or the commit was changing an existing config and did not report a published write.
+            let unpublished = !commitStarted;
+            try { unpublished ||= readClientConnectionState().kind === "disconnected" || (configSeen && !(error instanceof ConfigWritePublishedError)); }
+            catch { /* not proven */ }
+            // Unpublished and no record: no switch was displaced, so there is nothing for ocx disconnect to
+            // finish and the token goes below. Otherwise it stays, as a published connection needs it.
+            try { nativeRestoreFailed = !unpublished || readNativeIntentOriginals() !== null; }
+            catch { nativeRestoreFailed = true; }
+            // The final commit clears the marker before it can refuse. The kept token of an unpublished
+            // connection needs it back; beside a live connection it would block the runtime.
+            if (nativeRestoreFailed && unpublished) {
+              try {
+                const token = readServiceApiTokenState();
+                if (token.kind === "present" && token.fingerprint === fingerprint && !pendingClientConnectMayOwnToken()) markClientConnectPending(fingerprint);
+              } catch { rollbackFailures.push("the enrollment token's pending marker could not be restored"); }
+            }
+          }
+          if (nativeRestoreFailed) {
             // Like disconnect, keep the token (and the marker proving it is this attempt's) until the
             // standalone switches are back; ocx disconnect finishes this rollback.
-            nativeRestoreFailed = true;
             rollbackFailures.push(`Standalone native switches were not restored, so the enrollment token was kept. Repair the config or ${nativeIntentOriginalsPath()}, then run ocx disconnect to finish the rollback.`);
           }
         }

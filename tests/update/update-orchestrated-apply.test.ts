@@ -126,6 +126,16 @@ test("explicitly unconfirmed termination overrides previous-state proof for ever
   }
 });
 
+test("a failed state restore is never presented as a finished rollback or a healthy runtime", () => {
+  // Every other observation says that the previous version is installed and serves.
+  for (const rollbackPerformed of [true, false]) {
+    expect(classifyOrchestratedOutcome({ ...base, outcome: { phase: "failed", rollbackPerformed, stateRestoreFailed: true } }))
+      .toMatchObject({ exitCode: 12, result: { applied: false, healthy: false, rolledBack: false, restarted: false, error: "state-restore-failed" } });
+  }
+  expect(classifyOrchestratedOutcome({ ...base, outcome: { phase: "failed", rollbackPerformed: true, stateRestoreFailed: false } })).toMatchObject({ exitCode: 11, result: { rolledBack: true } });
+  expect(classifyOrchestratedOutcome({ ...base, outcome: { phase: "failed", stateRestoreFailed: "yes" } as unknown as OutcomeInput["outcome"] })).toMatchObject({ exitCode: 12, result: { error: "outcome-unverified" } });
+});
+
 test("exit classification requires confirmed termination and independently verified active state", () => {
   expect(classifyOrchestratedOutcome({ ...base, outcome: { phase: "refused", error: "plan-changed" } })).toMatchObject({ exitCode: 10, result: { applied: false, error: "plan-changed", rolledBack: false } });
   expect(classifyOrchestratedOutcome(base)).toMatchObject({ exitCode: 11, result: { applied: false, rolledBack: false } });

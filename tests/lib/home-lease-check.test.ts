@@ -8,8 +8,11 @@ import { mutatePersistedConfig, saveConfig } from "../../src/config";
 import { ConfigMutationLockError, withConfigMutationCheckSync, withConfigMutationLockSync } from "../../src/config/mutation-lock";
 import { selfHolderIdentity, startIdentityOf } from "../../src/lib/process-holder.mjs";
 import { resetSharedSpendLedgerForTest } from "../../src/lib/spend-reservation-ledger";
-import { acquireHomeLease, assertWriterEpoch, holdWriterEpoch, setCliHomeLeaseForTests } from "../../src/runtime/home-lease";
-import { readFence } from "../../src/runtime/writer-epoch";
+import {
+  acquireHomeLease, assertWriterEpoch, holdWriterEpoch, setCliHomeLeaseForTests, withHomePublicationAuthority, withHomeWriteAuthority,
+} from "../../src/runtime/home-lease";
+import { observeHolder, readHomeLeaseDescriptor } from "../../src/runtime/home-lease-descriptor";
+import { holdFence, readFence } from "../../src/runtime/writer-epoch";
 import { helperPath } from "../helpers/repo-root";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { INTERNAL_DEADLINE_MS, SPAWN_BUDGET_MS } from "../helpers/test-budget";
@@ -59,6 +62,12 @@ function spawnChild(mode: string, options: { hold?: boolean; port?: number; busy
   return {
     child,
     letGo: () => writeFileSync(release, ""),
+    ended: () => existsSync(`${release}.ended`),
+    holdingSync() {
+      const deadline = Date.now() + INTERNAL_DEADLINE_MS;
+      while (!existsSync(held) && Date.now() < deadline) Bun.sleepSync(10);
+      expect(existsSync(held)).toBe(true);
+    },
     async holding() {
       const deadline = Date.now() + INTERNAL_DEADLINE_MS;
       while (!existsSync(held)) {
@@ -90,9 +99,27 @@ function withoutWaiting<T>(action: () => T, onPause: (pauses: number) => void = 
 const setPort = (port: number) => mutatePersistedConfig(config => { config.port = port; return { changed: true, value: undefined }; });
 const storedPort = () => (JSON.parse(readFileSync(join(home, "config.json"), "utf8")) as { port: number }).port;
 const descriptorPath = () => join(home, "home-lease.json");
+const credentialPath = () => join(home, "auth.json");
 function setLeaseHolder(holder: Record<string, unknown>): void {
   const database = new Database(join(home, "home-lease.sqlite"));
   try { database.query("UPDATE home_lease SET holder = ?").run(JSON.stringify(holder)); } finally { database.close(); }
+}
+/** What a killed server leaves when nobody here can tell whether it still runs. */
+function leaveUnknownServer(engine: string): void {
+  setPort(4005);
+  const holder = { role: "server", engine, pid: process.pid, startId: null, bootId: null, ownerScope: null };
+  setLeaseHolder(holder);
+  writeFileSync(descriptorPath(), JSON.stringify({ ...holder, schema: 1, homeId: "crashed-home", version: "1", buildSha: null, writerEpoch: readFence(home), stateRead: {} }));
+  expect(observeHolder(readHomeLeaseDescriptor(home)!)).toBe("unknown");
+}
+/** Lock the home as another process would. An owner locks EXCLUSIVE and a check IMMEDIATE. */
+function lockHome(mode: "EXCLUSIVE" | "IMMEDIATE"): () => void {
+  const lock = new Database(join(home, "home-lease.sqlite"));
+  lock.exec(`BEGIN ${mode}`);
+  // Closing ends the transaction, and closing twice is harmless.
+  const release = () => lock.close();
+  releases.push(release);
+  return release;
 }
 
 describe("a check of a free home", () => {
@@ -148,6 +175,35 @@ describe("a check of a free home", () => {
     expect(setPort(4021).status).toBe("committed");
   });
 
+  for (const [mode, engine, journal] of [
+    ["cli-credential", "ts", "delete"], ["cli-write", "ts", "delete"], ["cli-credential", "rust", "delete"],
+    ["cli-credential", "ts", "wal"], ["cli-credential", "rust", "wal"],
+  ] as const) {
+    test(`makes a ${mode} wait although a crashed ${engine} server left its descriptor beside a ${journal} lock file`, async () => {
+      leaveUnknownServer(engine);
+      const lockFile = new Database(join(home, "home-lease.sqlite"));
+      try { lockFile.query(`PRAGMA journal_mode = ${journal}`).get(); } finally { lockFile.close(); }
+      const left = readFileSync(descriptorPath(), "utf8");
+      const busySignal = join(root, "busy");
+      let writer: ReturnType<typeof spawnChild> | undefined;
+      withConfigMutationCheckSync(() => {
+        writer = spawnChild(mode, { hold: false, port: 4011, busySignal });
+        const deadline = Date.now() + INTERNAL_DEADLINE_MS;
+        while (!existsSync(busySignal) && !existsSync(credentialPath()) && Date.now() < deadline) Bun.sleepSync(10);
+        expect(existsSync(credentialPath())).toBe(false);
+        expect(existsSync(busySignal)).toBe(true);
+        expect(storedPort()).toBe(4005);
+        expect(readFence(home)).toBe(1);
+        expect(readFileSync(descriptorPath(), "utf8")).toBe(left);
+      });
+      expect((await writer!.result()).status).toBe("written");
+      // The write claimed the free home instead of using the crashed server's epoch.
+      expect(readFence(home)).toBe(2);
+      expect(existsSync(descriptorPath())).toBe(false);
+      expect(mode === "cli-write" ? storedPort() === 4011 : existsSync(credentialPath())).toBe(true);
+    }, SPAWN_BUDGET_MS);
+  }
+
   test("joins the write that already holds the lock", () => {
     withConfigMutationLockSync(() => {
       expect(withConfigMutationCheckSync(() => storedPort())).toBe(4001);
@@ -155,6 +211,91 @@ describe("a check of a free home", () => {
     });
     expect(storedPort()).toBe(4022);
   });
+
+  test("is not taken for a server when the lock file cannot be read", () => {
+    leaveUnknownServer("ts");
+    const endCheck = lockHome("IMMEDIATE");
+    const query = Database.prototype.query;
+    let failures = 0;
+    const spy = spyOn(Database.prototype, "query").mockImplementation(function (this: Database, sql: string) {
+      if (sql === "SELECT 1 FROM sqlite_master") {
+        failures += 1;
+        throw Object.assign(new Error("disk I/O error"), { code: "SQLITE_IOERR_READ" });
+      }
+      return query.call(this, sql);
+    } as typeof query);
+    try {
+      const { waitedMs } = withoutWaiting(() => setPort(4023), pauses => { if (pauses === 3) endCheck(); });
+      expect(waitedMs).toBe(75);
+      expect(failures).toBe(3);
+    } finally { spy.mockRestore(); }
+    expect(readFence(home)).toBe(2);
+  });
+
+  test("holds back a credential save whose server exited after the save joined it", async () => {
+    leaveUnknownServer("ts");
+    const stopServer = lockHome("EXCLUSIVE");
+    const check = spawnChild("cli-check");
+    withHomeWriteAuthority(home, () => {
+      stopServer();
+      check.holdingSync();
+      check.letGo();
+      const other = new Database(join(home, "config-mutation.sqlite"));
+      try {
+        withHomePublicationAuthority(home, () => {
+          expect(check.ended()).toBe(true);
+          holdWriterEpoch()();
+          // No check can begin until the save is done.
+          expect(refusal(() => other.exec("PRAGMA busy_timeout = 0; BEGIN IMMEDIATE")).message).toContain("locked");
+        });
+        other.exec("BEGIN IMMEDIATE; ROLLBACK");
+      } finally { other.close(); }
+    });
+    expect((await check.result()).status).toBe("checked");
+    expect(readFence(home)).toBe(1);
+  }, SPAWN_BUDGET_MS);
+
+  for (const engine of ["ts", "rust"]) {
+    test(`is noticed when it follows a ${engine} server that exits while a write looks at its descriptor`, () => {
+      leaveUnknownServer(engine);
+      const stopServer = lockHome("EXCLUSIVE");
+      let endCheck: (() => void) | undefined;
+      const query = Database.prototype.query;
+      const spy = spyOn(Database.prototype, "query").mockImplementation(function (this: Database, sql: string) {
+        if (sql === "SELECT 1 FROM sqlite_master" && !endCheck) {
+          stopServer();
+          endCheck = lockHome("IMMEDIATE");
+          throw Object.assign(new Error("database is locked"), { code: "SQLITE_BUSY" });
+        }
+        return query.call(this, sql);
+      } as typeof query);
+      try {
+        const { waitedMs } = withoutWaiting(() => setPort(4024), pauses => { if (pauses === 3) endCheck?.(); });
+        expect(waitedMs).toBe(75);
+      } finally { spy.mockRestore(); }
+      expect(readFence(home)).toBe(2);
+    });
+  }
+
+  for (const journal of ["delete", "wal"]) {
+    test(`waits for a rename but not for a reader, and leaves the ${journal} database as it is`, () => {
+      leaveUnknownServer("ts");
+      const path = join(home, "config-mutation.sqlite");
+      const reader = new Database(path);
+      releases.push(() => reader.close());
+      reader.query(`PRAGMA journal_mode = ${journal}`).get();
+      reader.exec("BEGIN; SELECT * FROM home_writer_epoch");
+      const before = readFileSync(path).toString("base64");
+      const rename = holdFence(home, 0);
+      expect(rename.fence).toBe(1);
+      let open = true;
+      const check = () => withConfigMutationCheckSync(() => { expect(open).toBe(false); return storedPort(); });
+      const { value } = withoutWaiting(check, pauses => { if (pauses === 3) { rename.release(); open = false; } });
+      expect(value).toBe(4005);
+      expect(withoutWaiting(check).waitedMs).toBe(0);
+      expect(readFileSync(path).toString("base64")).toBe(before);
+    });
+  }
 });
 
 describe("a check of a home in use", () => {
@@ -166,6 +307,84 @@ describe("a check of a home in use", () => {
     expect(readFileSync(descriptorPath(), "utf8")).toBe(before);
     expect(readFence(home)).toBe(1);
   }, SPAWN_BUDGET_MS);
+
+  test("joins, like a credential write, a server that holds the lock but cannot be observed", async () => {
+    const server = spawnChild("server");
+    await server.holding();
+    const unknown = JSON.stringify({ ...JSON.parse(readFileSync(descriptorPath(), "utf8")), startId: null });
+    writeFileSync(descriptorPath(), unknown);
+    expect(observeHolder(readHomeLeaseDescriptor(home)!)).toBe("unknown");
+    const { value, waitedMs } = withoutWaiting(() => withConfigMutationCheckSync(() => storedPort()));
+    expect(value).toBe(4001);
+    expect(waitedMs).toBe(0);
+    expect((await spawnChild("cli-credential", { hold: false }).result()).status).toBe("written");
+    expect(existsSync(credentialPath())).toBe(true);
+    expect(readFileSync(descriptorPath(), "utf8")).toBe(unknown);
+    expect(readFence(home)).toBe(1);
+  }, SPAWN_BUDGET_MS);
+
+  for (const [name, transaction] of [["check", withConfigMutationCheckSync], ["write", withConfigMutationLockSync]] as const) {
+    test(`makes the ${name} of another command beside the server wait`, async () => {
+      leaveUnknownServer("ts");
+      lockHome("EXCLUSIVE");
+      const other = spawnChild("cli-check");
+      await other.holding();
+      other.letGo();
+      expect(transaction(() => other.ended())).toBe(true);
+      expect((await other.result()).status).toBe("checked");
+    }, SPAWN_BUDGET_MS);
+  }
+
+  test("does not make a server wait for a config transaction", () => {
+    const lease = acquireHomeLease({ role: "server" });
+    releases.push(() => lease.release());
+    const other = holdFence(home, 0);
+    try {
+      for (const transaction of [withConfigMutationCheckSync, withConfigMutationLockSync]) {
+        const start = performance.now();
+        expect(refusal(() => transaction(() => {})).message).toContain("already in progress");
+        expect(performance.now() - start).toBeLessThan(1_000);
+      }
+    } finally { other.release(); }
+  });
+
+  test("a server's config save and a command's credential save beside it do not wait for each other", async () => {
+    const lease = acquireHomeLease({ role: "server" });
+    releases.push(() => lease.release());
+    const busySignal = join(root, "busy");
+    let command: ReturnType<typeof spawnChild> | undefined;
+    withConfigMutationLockSync(() => {
+      command = spawnChild("cli-credential", { hold: false, busySignal });
+      const deadline = Date.now() + INTERNAL_DEADLINE_MS;
+      while (!existsSync(busySignal) && Date.now() < deadline) Bun.sleepSync(10);
+      expect(existsSync(busySignal)).toBe(true);
+      // The command now waits for this transaction. Saving the config takes the credential publication fence.
+      setPort(4060);
+    });
+    expect((await command!.result()).status).toBe("written");
+    expect(existsSync(credentialPath())).toBe(true);
+    expect(storedPort()).toBe(4060);
+  }, SPAWN_BUDGET_MS);
+
+  test("a credential save beside a server uses the config transaction its process has open", () => {
+    const probeConfigTransaction = () => {
+      const held = holdFence(home, 0);
+      held.release();
+      return held.fence;
+    };
+    leaveUnknownServer("ts");
+    lockHome("EXCLUSIVE");
+    withHomeWriteAuthority(home, () => {
+      withConfigMutationLockSync(() => withHomePublicationAuthority(home, () => holdWriterEpoch()()));
+      // The transaction above is closed, so the next save needs one of its own.
+      expect(refusal(() => holdWriterEpoch()).message).toContain("withHomePublicationAuthority");
+      withHomePublicationAuthority(home, () => {
+        expect(probeConfigTransaction()).toBe("busy");
+        withHomePublicationAuthority(home, () => holdWriterEpoch()());
+      });
+      expect(probeConfigTransaction()).toBe(1);
+    });
+  });
 
   test("is refused while another engine's server holds the home", async () => {
     const other = spawnChild("foreign-engine");

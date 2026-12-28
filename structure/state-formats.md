@@ -173,11 +173,16 @@ the last builds without a contract. A package without a contract is taken to kno
 those, and a home without a manifest is taken to hold them. That includes a connected client, because
 its home gets no manifest.
 
-A store added after that record does not stop a downgrade while it is at format 1. An older package
-never opens the file, and the manifest lists every store of the table, whether or not the home has the
-file. If an older build must not ignore a new store, its owner checks the file before a downgrade, as
-`src/link/child-replant.ts` does for linked Children when an update passes `--allow-downgrade`. A store
-that starts at format 2 makes the npm updater refuse such a package, but not the other installers.
+A store added after that record does not stop a downgrade while it is at format 1 only when the target
+does not know the store. A target that knows the store but reads only a later format is still refused.
+An older package never opens an unknown format-1 file, and the manifest lists every store of the table,
+whether or not the home has the file. If an older build must not ignore a new store, its owner checks
+the file before a downgrade, as `src/link/child-replant.ts` does for linked Children when an update
+passes `--allow-downgrade`. An authoritative or credential store that starts at format 2 makes the npm
+updater refuse such a package. An unknown derived store never blocks on this rule, and the other
+installers do not perform this npm check. This format-2 protection does not apply to a home without
+`state-manifest.json`, such as a connected client, because the updater then checks only the fixed
+pre-contract record. Check the real file wherever ignoring it would cause harm.
 
 A rollback to a build without the child registry also requires [verified child exit](home-lease.md#rollback)
 before that server starts. The updater's format check cannot detect a live SSH forward.
@@ -189,7 +194,9 @@ stores added later.
 
 The check covers npm installations. pnpm and Bun replace the active package themselves, without a
 stage to inspect, so `ocx update` does not check the contract there. The desktop app and standalone
-builds carry no contract. Restoring the previous npm version after a failed start is not checked either.
+builds carry no contract. After a failed npm start, the launcher restores the state first, then
+puts the previous package back and restarts it. A failed state restore keeps the new package installed,
+the previous one in its backup and the runtime stopped.
 
 ## Registry check
 

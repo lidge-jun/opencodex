@@ -1,5 +1,8 @@
 import { existsSync, lstatSync, unlinkSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { getConfigDir } from "../config/config-dir";
+import { registerLegacyBackup } from "../update/legacy-promotion.mjs";
 import { restoreNativeCodexAsync } from "../codex/inject";
 import { describeRetainedCodexProviderTable } from "../codex/inject/restore";
 import { stripGrokConfig } from "../grok/inject";
@@ -16,7 +19,7 @@ import { assertServiceAuthEnvironment } from "./auth-preflight";
 import { assertServiceEnvironmentMatchesInstall } from "./guards";
 import { resolveServiceListenPort } from "./definition";
 import { markServiceLog, reportServiceServing, servingRuntimePid } from "./health";
-import { platformOps, proxyStillLiveAfterStop, stopTrackedProxyForServiceCommand, installServiceSafely, installFreshWindowsSchedulerSafely, removeServiceInstallState, isServiceInstalled } from "./orchestration";
+import { platformOps, proxyStillLiveAfterStop, stopTrackedProxyForServiceCommand, installServiceSafely, installFreshWindowsSchedulerSafely, removeServiceInstallState, isServiceInstalled, isServiceViable } from "./orchestration";
 import { repairService } from "./repair";
 import type { ServiceRepairVerb } from "./repair";
 import { TASK, plistPath, readServiceBackend, releaseServiceOwner, resolveServiceOwnership, serviceStatePaths } from "./state";
@@ -307,6 +310,7 @@ export async function serviceCommand(...args: (string | undefined)[]): Promise<v
     // now reads.
     await reportServiceServing(verb === "restart" ? "restarted" : "repaired", { replacing, logMark }, repairError);
     if (repairError !== undefined) process.exitCode = 1;
+    else if (verb === "repair") adoptLegacyBackup();
     return;
   }
   // Non-install subcommands follow the backend recorded at install time (state v2).
@@ -378,6 +382,7 @@ export async function serviceCommand(...args: (string | undefined)[]): Promise<v
       // and the baked one cannot have diverged yet — unlike `start`, which reads the
       // installed artifact instead.
       await reportServiceServing("installed", { port: resolveServiceListenPort(), logMark });
+      adoptLegacyBackup();
       if (process.platform === "linux") console.log(linuxServiceBootHint());
       // Service users never reach the `ocx start` prompt: the proxy they run is the
       // supervised child, which always carries OCX_SERVICE=1. This command, though, is
@@ -579,4 +584,15 @@ export async function serviceCommand(...args: (string | undefined)[]): Promise<v
     return;
   }
   await execute();
+}
+
+
+// Only the service operation that verified its registration may retire the old wrapper's path.
+function adoptLegacyBackup(): void {
+  try {
+    if (process.exitCode || !isServiceViable()) return;
+    registerLegacyBackup({ home: getConfigDir(), packageDir: resolve(dirname(fileURLToPath(import.meta.url)), "../..") });
+  } catch {
+    console.warn("opencodex: the previous installation was retained for later recovery.");
+  }
 }

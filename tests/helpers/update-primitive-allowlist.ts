@@ -8,6 +8,10 @@ import { rollbackReview } from "./update-review-rollback";
 import { signedSupplyReview } from "./update-review-signed-supply";
 
 const basePrimitiveAllowlist: readonly (readonly [string, string])[] = [
+  ["src/update/state-snapshot.mjs:pruneSnapshots:rmSync", "retention cleanup removes only retired attempts and, under the update lease, attempts that never swapped"],
+  ["src/update/state-snapshot.mjs:pruneSnapshots:rmdirSync", "under the update lease, removes only an empty attempt directory; rmdir refuses any other"],
+  ["src/update/state-snapshot.mjs:createStateSnapshot:rmSync", "snapshot failure cleanup removes only the attempt directory it created, or the copies inside it"],
+  ["src/update/directory-identity.mjs:windowsIdentities:probeSpawnSync", "read-only: bounded FILE_ID_INFO query of two directories through the trusted system PowerShell"],
   ["bin/ocx.mjs:runPackageManagerSelfUpdate:probeHomeDowngrade(probeSpawnSync, resolveBun({ allowInstall: false, allowMissing: true })?.path, join(here, \"..\", \"src\", \"update\", \"home-downgrade-probe-entry.ts\"), String(current), latest, updateHomeProbeEnvironment(process.env, { codexHome: process.env.CODEX_HOME ?? \"\", opencodexHome: configDir() }))", "read-only: bounded Home downgrade guard probe before a plain update stops or installs anything"],
   ["src/update/home-downgrade-probe-entry.ts:<module>:import.meta.main", "direct probe entry detection only"],
   ["src/update/update-failure-guidance.mjs:knownPackageSpec:PACKAGE_SPEC.exec", "read-only: RegExp.exec on a constant pattern splits a package name from its version; it starts no process"],
@@ -92,11 +96,11 @@ const basePrimitiveAllowlist: readonly (readonly [string, string])[] = [
     "bounded probe or ordinary launcher; no update control"
   ],
   [
-    "bin/ocx.mjs:readServiceInstalledFromStatus:probeSpawnSync(process.execPath, [launcherPath, \"status\", \"--json\"], { encoding: \"utf8\", ...statusProbeOptions(launcherPath), timeout: UPDATED_STATUS_PROBE_MS, windowsHide: true, })",
+    "src/update/launcher-service-flow.mjs:readServiceInstalledFromStatus:probeSpawnSync(process.execPath, [launcherPath, \"status\", \"--json\"], { encoding: \"utf8\", ...statusProbeOptions(launcherPath), timeout: UPDATED_STATUS_PROBE_MS, windowsHide: true, })",
     "bounded probe or ordinary launcher; no update control"
   ],
   [
-    "bin/ocx.mjs:refreshBackgroundServiceOrStartDirect:probeSpawnSync(process.execPath, [postUpdateLauncher, \"status\", \"--json\"], { encoding: \"utf8\", ...statusProbeOptions(postUpdateLauncher), timeout: UPDATED_STATUS_PROBE_MS, windowsHide: true, })",
+    "src/update/launcher-service-flow.mjs:refreshBackgroundServiceOrStartDirect:probeSpawnSync(process.execPath, [postUpdateLauncher, \"status\", \"--json\"], { encoding: \"utf8\", ...statusProbeOptions(postUpdateLauncher), timeout: UPDATED_STATUS_PROBE_MS, windowsHide: true, })",
     "bounded probe or ordinary launcher; no update control"
   ],
   [

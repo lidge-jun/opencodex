@@ -22,7 +22,7 @@ export const CHILD_CONFIG_TOO_LARGE_HINT =
 
 /**
  * Why the Child's effective configuration could not be read (#8357): a failed `config show`
- * names its own last stderr line (bounded and redacted by `sshFailureHint`, e.g. an invalid
+ * names its own stderr reason (picked, bounded and redacted by `sshFailureHint`, e.g. an invalid
  * saved configuration), and a successful one that printed no usable JSON says so.
  */
 export function childConfigFailureHint(result: { code: number; stderr: string }): string {

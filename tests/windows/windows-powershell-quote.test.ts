@@ -153,6 +153,7 @@ const PLAIN_VALUES: Record<string, Record<string, readonly string[]>> = {
   "base64, or the packed alphabet, which has no quotation mark": {
     "src/service/windows-process-evidence.ts": ["paths.join(\"','\")"], "src/link/remote-windows.ts": ["packed"],
     "src/claude/intercept/picker-trust-windows.ts": ["encoded"], "src/claude/intercept/local-ca-windows.ts": ["encodedPath"],
+    "src/update/directory-identity.mjs": ["encoded.join(\",\")"],
   },
   "checked against a fixed pattern or a fixed choice right before": {
     "src/link/remote-windows.ts": ["path", "proofHeader", "cmd.lacksMarker", "lacks", "b", "minimum"],

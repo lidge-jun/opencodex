@@ -63,8 +63,11 @@ export type FenceReading = number | "busy" | "unavailable" | null;
  * Read the fence and keep a read lock on it until `release`. No higher epoch can be published meanwhile, so a
  * write published in between is ordered before the takeover. Hold it for one rename, not for a whole write:
  * config commits wait for it.
+ *
+ * With `checkWaitMs` it takes the one config transaction instead, waiting that long. That also keeps every check
+ * out, because a check holds that transaction while it runs. Nothing is written, so nothing is synced.
  */
-export function holdFence(home: string): { fence: FenceReading; release(): void } {
+export function holdFence(home: string, checkWaitMs?: number): { fence: FenceReading; database?: Database; release(): void } {
   const path = join(home, FENCE_DATABASE_FILENAME);
   let database: Database | undefined;
   const release = (): void => {
@@ -75,8 +78,8 @@ export function holdFence(home: string): { fence: FenceReading; release(): void 
     // Not `readonly`: Apple's SQLite then refuses this process a write lock on the same file as an I/O error
     // (SQLITE_IOERR_LOCK), which reads as a filesystem without locks instead of a busy database.
     database = new Database(path, { readwrite: true, create: false });
-    database.exec(`PRAGMA busy_timeout = ${FENCE_READ_WAIT_MS}; BEGIN`);
-    return { fence: readFenceInTransaction(database), release };
+    database.exec(`PRAGMA busy_timeout = ${checkWaitMs ?? FENCE_READ_WAIT_MS}; BEGIN${checkWaitMs === undefined ? "" : " IMMEDIATE"}`);
+    return { fence: readFenceInTransaction(database), database, release };
   } catch (error) {
     release();
     const legacy = (error as { code?: unknown })?.code === "SQLITE_NOTADB";
