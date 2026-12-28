@@ -1867,6 +1867,9 @@
 2	`a claim ${failure} fsync failure prevents redemption`
 2	`a combo hops past a member without video input to one that declares it (stream=${stream})`
 2	`a command that keeps the home for more than five seconds makes ${service ? "a service start" : "a start"} exit 1`
+2	`a config another writer creates during a link write to ${enabled} is kept and changed as usual`
+2	`a config that turns invalid inside the final commit leaves no trapped token (displaced switch: ${displaced})`
+2	`a config.json that disappears ${moment} is not replaced by defaults`
 2	`a contended late refusal keeps the caller on its operation (omit token ${omitToken})`
 2	`a credential verdict inferred from an untyped child still cools the provider (stream=${stream})`
 2	`a cyber-policy refusal read from a long message still stops the combo (stream=${stream})`
@@ -2672,6 +2675,7 @@
 2	a %s answer whose plant rollback failed gives purge guidance, not 'no Child files were modified'
 2	a %s child publishes through the channel a parent created under a non-default temp root
 2	a %s child refuses a destination reached through a directory link
+4	a %s config is refused and its bytes are kept
 4	a %s dashboard update %s
 3	a %s failure outside connect (syscall %s) provides no bind evidence
 2	a %s gather that must not start Codex shares no result with one that may
@@ -2761,6 +2765,7 @@
 1	a Home that admits the key but reports its own readiness failed still carries the link, and its ssh is never cut
 1	a Home tunnel refused by a stale remote forward keeps retrying and records why
 1	a Home tunnel restarted for the same link and listener announces a new generation and a steady one keeps it
+1	a Home write still refuses to recreate a missing config
 1	a Home-initiated link shares one preflight, reuses its verdict briefly and never waits long for it
 1	a Home-initiated reconnect is visible to the Child through the Home's signed relay answer
 1	a Home-only native write applies through the switch and keeps no Home entry
@@ -2786,6 +2791,7 @@
 1	a Pi takeover cannot grant takeover of another enabled integration
 1	a Pool 2 target is unknown while the same-id primary pool carries advisory evidence
 1	a Pool 2 usage probe cannot publish onto a primary account with the same id and credential generation
+1	a ProxyCommand teardown line does not hide the remote failure before it
 1	a Realtime standalone socket is judged on its query too, not the default
 1	a Remember refusal for a proxied or plaintext origin carries a stable code (#8338)
 1	a Request input is rewritten too
@@ -3021,12 +3027,17 @@
 1	a conditional rename refuses a destination that exists only in the stored config
 1	a config file from a later build is refused before the remote host changes, and again at the save
 1	a config hand-edited into invalid JSON does not throw on the boot path
+1	a config link to a valid file is followed and kept, as by every other config write
+1	a config lost inside the final commit keeps a marker for the kept token, so ocx disconnect finishes the rollback
 1	a config removed between loadConfig() and reconcile does not throw on the boot path
 1	a config restore that compensates emits no native release or catalog publication
+1	a config that turns invalid after an enable that displaced nothing leaves no token behind
 1	a config with no claudeCode block is untouched and stays auto
 1	a config without provenance keeps the legacy disk-only-key behavior
 1	a config-home directory alias preserves hydration and no-follow publication
 1	a config-only mode reset still works without a Codex home
+1	a config.json seen by an early guard and lost before the catalog arrives is not replaced by defaults
+1	a config.json that first appears during enrollment and is then lost is not replaced by defaults
 1	a configured admission key is never injected into an external gateway
 1	a configured catalog target that is not a readable regular file is indeterminate
 1	a configured localhost bind is unsupported and never advertises an unreachable Desktop command
@@ -3046,6 +3057,7 @@
 1	a confirmed untracked installer releases its fence only after finalization
 1	a conflicting file route keeps the stopping listener until repair and a second signal
 1	a conflicting live Batch policy cannot replace a valid file on an ordinary save
+1	a connect refused before admission leaves a config with a removed provider and its directory untouched
 1	a connect timeout on this machine's own address is dead when the address can be bound (#8318)
 1	a connect timeout stays unknown when the exclusive bind fails (#8318)
 1	a connected Child's status read with ?traffic=1 shows its link and the bytes its link transport carried
@@ -3082,6 +3094,7 @@
 1	a copied seed home keeps its ownership and restores like a seeded one
 1	a correlated response whose outcome is lost consumes its grant and cannot be replayed through the gateway
 1	a corrupt config coordinator is a sanitized persistence failure, not retryable contention
+1	a corrupt config.json still refuses enrollment and keeps its bytes
 1	a corrupt private key regenerates the authority instead of throwing
 1	a corrupt route receipt refuses the next sync before a link-created integration is recorded as standalone
 1	a corrupt secret is refused without overwrite or sensitive error details
@@ -3109,6 +3122,7 @@
 1	a custom-model deletion from a newer disk snapshot wins over a stale edit to that row
 1	a damaged count of dropped attempts does not stop the request history
 1	a damaged journal names its recovery step; a force revoke still goes through
+1	a dangling config symlink is refused instead of read as absent
 1	a dangling home symlink is refused rather than treated as absent
 1	a dangling home symlink remains uncertain
 1	a dangling login-item link or changing owner cannot prove absence
@@ -3231,6 +3245,7 @@
 1	a failed disconnected local ensure still reports failure
 1	a failed discovery with competing edits adopts no tentative selection
 1	a failed disk write returns a bounded message without leaking filesystem details
+1	a failed enrollment on a fresh Child rolls back without leaving a config.json
 1	a failed first report retains every start in the same batch and releases its lease
 1	a failed flush still deletes expired rows
 1	a failed frame-log harden appends nothing
@@ -3332,6 +3347,7 @@
 2	a foreign-owned recorded %s is not executed
 1	a forged health identity without the default home's attestation grants no ownership
 1	a forged permit shaped like the real one is refused
+1	a fresh Child without config.json enrolls, follows the Home off and on, and disconnects to defaults
 2	a fresh Worker closes after offline Windows apply, ACL release failure=%s
 1	a fresh home is free in plans and sync can acquire its guard
 1	a fresh identical candidate reports unchanged receipts and preserves artifacts
@@ -3391,6 +3407,8 @@
 1	a helper whose identity cannot be read is never handed the lock, and a scoped record never names a process by number
 1	a hidden profile default hands the family role to a remaining member
 1	a high public port keeps gateway status readable and blocks first-party apply before startup
+1	a hint scans long stderr in linear time and still drops every URL query
+1	a hint taken from before a teardown line stays bounded, redacted and terminal-safe
 1	a history transition update reaches its conditional UPDATE and records terminal state
 1	a hold recorded right after a clear in the same process survives it
 1	a hold whose cancellation throws is released, so the link can be reconnected
@@ -3543,6 +3561,7 @@
 1	a link that turned exclusive while its new route was probed is not edited
 1	a link whose first store write failed is stored again by cleanup only if it still passes the locked checks
 1	a link whose pin an older release recorded hashed still proves and stores a new route, over the hashed line
+1	a link write the defaults already satisfy leaves an absent config absent
 1	a link-only Child has zero local provider credentials without consulting Home
 1	a link_suspended answer with a malformed operation id prints no command built from it
 1	a linked credential directory never grants authority
@@ -3618,6 +3637,7 @@
 1	a looked-up tool in a trusted directory must itself resolve through trusted hops
 1	a loop startup failure clears its registered hook
 1	a loopback-listener port taken between probe and bind is probed again after the public listener rolled back
+1	a lost config with a displaced switch keeps the token and its marker until ocx disconnect can restore it
 3	a lost manifest after a cut-off restore is noticed when %d late rows reached the old plain file
 1	a lost manifest does not make a normal ledger look restored, even if old rows were appended again
 1	a lost sidecar under a Child-initiated marker makes the traffic row failed, not a Home-initiated idle link
@@ -4027,6 +4047,7 @@
 2	a published %s choice survives a failed discovery finalizer
 1	a published backup is recorded even when both temporary unlink attempts fail
 1	a published combo rename keeps an edit of a list that it rewrote when that edit reached the file before the recovery read it
+1	a published connection keeps its token when its commit reports an error and the config is unreadable for a moment
 2	a published junction cannot supply foreign bytes during an A-B-A retarget (released=%s)
 1	a published management write keeps an edit of the same list that reached the file before the recovery read it
 1	a published pool login keeps its account and credential when bookkeeping fails
@@ -4148,6 +4169,7 @@
 1	a refused first route falls through to the second without waiting for the clock
 1	a refused foreign or absent baseline cannot acquire service authority from a new matching observation
 1	a refused gateway cleanup restores the previous settings env
+1	a refused guard creates neither the config nor the originals record
 1	a refused helper gives back only its seed and preserves a pending parent booking
 3	a refused image_gen iteration stops and meters usage: %j
 1	a refused newer preflight publishes its verified generation and fences a delayed older answer
@@ -5020,6 +5042,7 @@
 1	an absent Desktop library is read-only and OFF is an idempotent no-op
 1	an absent certutil reports unsupported
 1	an absent claudeCode block reads as ON
+1	an absent config is never created by a link write, and only an enrollment may read it as the defaults
 1	an absent configured catalog target is indeterminate
 1	an absent customModels key is left absent
 1	an absent loaded job cannot excuse malformed registration or disabled login
@@ -5332,6 +5355,7 @@
 1	an observer that throws neither breaks the tap nor changes the classification
 1	an obsolete window cannot release a newer generation
 1	an occupied backup name never crashes loading or overwrites the occupant
+1	an occupied config path that is not a readable file is refused
 1	an occupied configured port cannot steal an ephemeral bind; migration publishes the bound port
 1	an occupied loopback candidate cannot pass inspection before both SSH bind receipts
 1	an occupied mutex authority path is uncertain and cannot acquire a lease
@@ -10971,6 +10995,7 @@
 1	the configuration an Aside change was checked against is the one written
 1	the configured admission key survives the dotenv strip
 1	the connect observer carries the PATH version from the rejected catalog into fresh-home recovery
+1	the connection commit seeds an absent config but not one it read and then lost
 1	the constrained containment probes run each builder's own command unchanged
 1	the constructed remote command preserves POSIX argument bytes
 1	the context-management alias still requires opt-in and a valid local route
@@ -20797,6 +20822,7 @@
 2	a %s catalog SSH timeout releases its watcher and records scoped recovery
 1	a Child preflight failure carries the Child's own reason (#8357)
 1	a Child whose config show exceeds the ordinary SSH output cap still passes preflight
+1	a failed Child connect reports the Child's error, not the ProxyCommand teardown after it
 2	a running Child proxy that is not the installed ocx refuses before any key or Child change (%s)
 1	a running build of an older release still refuses, naming both versions
 1	an output limit in Child preflight names the cap instead of failing generically

@@ -423,6 +423,58 @@ test("ssh failure hints keep one clean stderr line and redact secrets", () => {
   expect(sshRunnerErrorHint(new Error("unrelated"))).toBeUndefined();
 });
 
+test("a ProxyCommand teardown line does not hide the remote failure before it", () => {
+  const teardown = "goat2-pen pipe: context canceled";
+  expect(sshFailureHint(`Error: config_unavailable\n${teardown}`)).toBe("Error: config_unavailable");
+  expect(sshFailureHint(`noise\r\nError: config_unavailable\r\n\r\n${teardown}\r\nKilled by signal 1.\r\n`)).toBe("Error: config_unavailable");
+  expect(sshFailureHint(`Error: Unexpected argument(s): --clients pi\nUsage: ocx link issue\n${teardown}`))
+    .toBe("Error: Unexpected argument(s): --clients pi | Usage: ocx link issue");
+  // ocx-child and ssh name failures without a common prefix, and a login banner looks the same: keep both lines.
+  expect(sshFailureHint(`attach refused: another link owns this Child\n${teardown}`)).toBe(`attach refused: another link owns this Child | ${teardown}`);
+  // Nothing else to report: the teardown line itself, as before.
+  expect(sshFailureHint(teardown)).toBe(teardown);
+  expect(sshFailureHint("Error: request failed: context canceled")).toBe("Error: request failed: context canceled");
+  // A helper may put its own level in front of the phrase. That is still only a teardown.
+  for (const bare of ["Error: context canceled", "error: context canceled", "fatal: io: read/write on closed pipe"]) {
+    expect(sshFailureHint(`Error: config_unavailable\n${bare}`)).toBe("Error: config_unavailable");
+    expect(sshFailureHint(bare)).toBe(bare);
+  }
+  // ssh's own lost-connection lines are the cause, and an ordinary last line still wins over an older error.
+  for (const cause of ["client_loop: send disconnect: Broken pipe", "Connection to child closed by remote host.", "service ownership is unverified"]) {
+    expect(sshFailureHint(`Error: earlier\n${cause}\n`)).toBe(cause);
+  }
+});
+
+test("a hint taken from before a teardown line stays bounded, redacted and terminal-safe", () => {
+  const secret = `ocx_data_${"a".repeat(40)}`;
+  const teardown = "helper: use of closed network connection";
+  expect(sshFailureHint(`\u001b[31mError:\u001b[0m bad\u202e key ${secret} at https://team.example.test/x?token=abc\n${teardown}`))
+    .toBe("Error: bad key ocx_data_[redacted] at https://team.example.test/x");
+  expect(sshFailureHint(`issue refused ${secret}\n${teardown}`)).toBe(`issue refused ocx_data_[redacted] | ${teardown}`);
+  const astral = String.fromCodePoint(0x1f511);
+  for (const line of [`Error: ${"x".repeat(400)}`, "x".repeat(400), `Error: short\n${"x".repeat(400)}`, astral.repeat(400), `Error: ${astral.repeat(400)}\n${astral.repeat(400)}`]) {
+    const points = Array.from(sshFailureHint(`${line}\n${teardown}`) ?? "");
+    expect(points).toHaveLength(160);
+    expect(points).toContain("\u2026");
+    expect(points.every(point => { const code = point.codePointAt(0)!; return code < 0xd800 || code > 0xdfff; })).toBe(true);
+  }
+  // A long first line leaves room for ssh's own connection-loss cause, and a long helper prefix is still a teardown.
+  const lost = "client_loop: send disconnect: Broken pipe";
+  const long = sshFailureHint(`Error: ${"x".repeat(400)}\n${lost}\n${teardown}`) ?? "";
+  expect(long).toStartWith("Error: xxx");
+  expect(long).toEndWith(`\u2026 | ${lost}`);
+  expect(Array.from(long)).toHaveLength(160);
+  expect(sshFailureHint(`Error: config_unavailable\n${"helper ".repeat(40)}: context canceled`)).toBe("Error: config_unavailable");
+});
+
+test("a hint scans long stderr in linear time and still drops every URL query", () => {
+  // Eight times the runner's 64 KiB cap: a scan that restarts at every URL needs most of a minute here.
+  const started = performance.now();
+  expect(sshFailureHint(`Error: refused\n${"http://".repeat(75_000)}\nhelper: context canceled`)).toStartWith("Error: refused | http://");
+  expect(performance.now() - started).toBeLessThan(10_000);
+  expect(sshFailureHint("see https://a.test/x?k=1,https://b.test/y#z and http://c.test/w then https://d.test?q")).toBe("see https://a.test/x and http://c.test/w then https://d.test");
+});
+
 test("hint bounding caps astral text by code point and never leaves a lone surrogate", () => {
   const astral = String.fromCodePoint(0x1f511);
   // 200 astral characters are 400 UTF-16 units; a unit-based cut at 159 would split a pair.
