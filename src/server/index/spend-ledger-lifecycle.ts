@@ -38,6 +38,24 @@ export interface SpendLedgerServerLifecycle {
   releaseAfterFailedStart(): Promise<void>;
 }
 
+let handedOver: { release(): void } | null = null;
+
+/**
+ * Keep both locks held from a step that ran before the server in this process, until the server has its own
+ * references. The container image checks and saves its state volume this way (docker/prepare-state.ts). If no
+ * server starts, the locks are given back when the process exits.
+ */
+export function handOverServerOwnership(ownership: { release(): void }): void {
+  handedOver = ownership;
+  process.once("exit", releaseHandedOver);
+}
+
+function releaseHandedOver(): void {
+  const ownership = handedOver;
+  handedOver = null;
+  ownership?.release();
+}
+
 /**
  * The server's two locks, always in this order: the home lease, then the spend-ledger owner that
  * releases up to 2.100.38 take alone. A refused second lock gives the first one back.
@@ -50,6 +68,7 @@ function acquireServerOwnership(configDir: string): SpendLedgerOwnerLease {
     owner = acquireSpendLedgerOwner(configDir, { lockUnsupported: home.lockUnsupported });
     try { stopTracking = beginOwnedProcesses(configDir, home); }
     catch (error) { owner.release(); throw error; }
+    releaseHandedOver();
   } catch (error) {
     try { home.release(); } catch { /* the refusal is the error that matters; exit drops the lock */ }
     throw error;

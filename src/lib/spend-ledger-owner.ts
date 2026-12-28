@@ -54,6 +54,10 @@ const acquiredHooks: Array<(home: string) => void> = [];
 /** Run once after each new ownership generation is acquired. */
 export function onSpendLedgerOwnerAcquired(hook: (home: string) => void): void {
   acquiredHooks.push(hook);
+  // The container image takes the lock before it loads the server (docker/prepare-state.ts).
+  if (activeOwner) {
+    try { hook(activeOwner.home); } catch { /* as at acquisition */ }
+  }
 }
 const releasingHooks: Array<() => void> = [];
 let releasing = false;
