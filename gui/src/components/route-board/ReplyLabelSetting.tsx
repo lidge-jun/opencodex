@@ -2,32 +2,37 @@ import { useEffect, useState } from "react";
 import { hostDocumentHidden, onHostVisibilityChange } from "../../host-visibility";
 import { localeDisplayName, useI18n } from "../../i18n/shared";
 import { SettingsRow } from "../../pages/models-settings-panel";
-import { observeReplyLabels, updateReplyLabels, type LabelState } from "../../reply-label-settings";
+import { observeReplyLabels, replyLabelHub, updateReplyLabels, type LabelState } from "../../reply-label-settings";
 import { Switch } from "../../ui";
+import { useRenderTargetCapture } from "../../use-render-target-capture";
 
-export function ReplyLabelSetting({ apiBase }: { apiBase: string }) {
+export function ReplyLabelSetting({ apiBase, targetKey }: { apiBase: string; targetKey?: string }) {
   const { t, locale } = useI18n();
-  const [state, setState] = useState<LabelState | null>();
-  const [saving, setSaving] = useState(false);
+  const target = useRenderTargetCapture(apiBase, targetKey);
+  // Both belong to the hub they were read from. A different hub starts unknown and disabled.
+  const [read, setRead] = useState<{ target: typeof target; state: LabelState | null }>();
+  const [savingFor, setSavingFor] = useState<typeof target | null>(null);
+  const state = read?.target === target ? read.state : undefined;
+  const saving = savingFor === target;
   useEffect(() => {
-    const unsubscribe = observeReplyLabels((base, result) => {
-      if (base === apiBase) setState(result);
+    const unsubscribe = observeReplyLabels((hub, result) => {
+      if (hub === replyLabelHub(target)) setRead({ target, state: result });
     });
     const refresh = () => {
-      if (!hostDocumentHidden()) void updateReplyLabels(apiBase);
+      if (!hostDocumentHidden()) void updateReplyLabels(target);
     };
     refresh();
     const release = onHostVisibilityChange(refresh);
     return () => { unsubscribe(); release(); };
-  }, [apiBase]);
+  }, [target]);
 
   const save = (toggle: boolean) => {
     if (!state || saving) return;
-    setSaving(true);
-    void updateReplyLabels(apiBase, {
+    setSavingFor(target);
+    void updateReplyLabels(target, {
       locale,
       ...(toggle && { enabled: !state.enabled, expectedEnabled: state.enabled }),
-    }).finally(() => setSaving(false));
+    }).finally(() => setSavingFor(current => current === target ? null : current));
   };
 
   const status = saving ? t("common.saving")
@@ -40,7 +45,7 @@ export function ReplyLabelSetting({ apiBase }: { apiBase: string }) {
       <SettingsRow label={<strong>{t("replyLabels.title")}</strong>} muted={false} busy={saving || state === undefined}>
         <span role="status" className="text-caption muted">{status}</span>
         {state === null
-          ? <button type="button" className="btn btn-sm" onClick={() => void updateReplyLabels(apiBase)}>{t("common.retry")}</button>
+          ? <button type="button" className="btn btn-sm" onClick={() => void updateReplyLabels(target)}>{t("common.retry")}</button>
           : <Switch label={t("replyLabels.title")} on={state?.enabled ?? false}
               disabled={!state || saving} onClick={() => save(true)} />}
       </SettingsRow>

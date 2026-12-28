@@ -141,7 +141,7 @@ interface AliasView {
   defaults: { global: boolean; providers: Record<string, boolean> };
 }
 
-export default function Models({ apiBase, restartEpoch = 0, connected = false, catalogSyncedAt, reportRestart }: { apiBase: string; restartEpoch?: number; connected?: boolean; catalogSyncedAt?: string; reportRestart: (message: string, tone: NoticeTone) => void }) {
+export default function Models({ apiBase, targetKey, restartEpoch = 0, connected = false, catalogSyncedAt, reportRestart }: { apiBase: string; targetKey?: string; restartEpoch?: number; connected?: boolean; catalogSyncedAt?: string; reportRestart: (message: string, tone: NoticeTone) => void }) {
   // Codex app-server staleness (devlog/_fin/260815_gui_codex_restart). Named
   // appServerState, not catalogState: this file already binds that name to the
   // model-catalog resource state, which is an unrelated concept. (Spelling the
@@ -2039,7 +2039,7 @@ export default function Models({ apiBase, restartEpoch = 0, connected = false, c
             detailsLabel={t("errorBoundary.details")}
             reloadLabel={t("errorBoundary.reload")}
           >
-            <Combos apiBase={apiBase} active={tab === "combos"} onCountChange={setComboCount} />
+            <Combos apiBase={apiBase} targetKey={targetKey} active={tab === "combos"} onCountChange={setComboCount} />
           </ErrorBoundary>
         )}
       </div>

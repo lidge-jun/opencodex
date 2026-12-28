@@ -1,23 +1,32 @@
+import { useEffect, useRef } from "react";
 import { isReplyLabelLocale, type ReplyLabelLocale } from "../../src/combos/reply-label";
+import { isApiTargetCaptureCurrent, targetFetch, type ApiTargetCapture } from "./api";
+import { useI18n, type Locale } from "./i18n/shared";
 
 export type LabelState = { enabled: false; locale: ReplyLabelLocale | null } | { enabled: true; locale: ReplyLabelLocale };
 type Change = { locale: ReplyLabelLocale; enabled?: boolean; expectedEnabled?: boolean };
-type Listener = (base: string, state: LabelState | null) => void;
+type Listener = (hub: string, state: LabelState | null) => void;
 const listeners = new Set<Listener>();
 const pending = new Map<string, Promise<void>>();
+
+/** Another hub can take over the same API base, so the base alone never names one. */
+export const replyLabelHub = (target: ApiTargetCapture) => JSON.stringify([target.targetKey, target.apiBase]);
 
 export function observeReplyLabels(listener: Listener) {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
 }
 
-// The sidebar picker and the switch share one queue per target. An older
+// The sidebar picker and the switch share one queue per hub. An older
 // response cannot overwrite a more recent choice or update a different hub.
-export function updateReplyLabels(base: string, change?: Change): Promise<void> {
-  const task = (pending.get(base) ?? Promise.resolve()).then(async () => {
+// The target is captured when the user acts: once the dashboard moves to
+// another hub, whatever is still queued sends nothing and reports nothing.
+export function updateReplyLabels(target: ApiTargetCapture, change?: Change): Promise<void> {
+  const hub = replyLabelHub(target);
+  const task = (pending.get(hub) ?? Promise.resolve()).then(async () => {
     let state: LabelState | null = null;
     try {
-      const response = await fetch(base + "/api/combo-reply-labels", {
+      const response = await targetFetch(target, target.apiBase + "/api/combo-reply-labels", {
         cache: "no-store",
         signal: AbortSignal.timeout(10000),
         ...(change && {
@@ -33,11 +42,34 @@ export function updateReplyLabels(base: string, change?: Change): Promise<void> 
           && (isReplyLabelLocale(body.locale) || (!body.enabled && body.locale === null))) state = body;
       }
     } catch { /* Reconcile on the next explicit read. */ }
-    if (pending.get(base) === task) {
-      pending.delete(base);
-      for (const listener of listeners) listener(base, state);
+    if (pending.get(hub) === task) {
+      pending.delete(hub);
+      if (isApiTargetCaptureCurrent(target)) for (const listener of listeners) listener(hub, state);
     }
   });
-  pending.set(base, task);
+  pending.set(hub, task);
   return task;
+}
+
+/**
+ * The dashboard language picker. Only a successful, explicit selection may change the hub
+ * preference: initial English, asynchronous catalog loading and stale tabs must not write it.
+ */
+export function useReplyLabelLanguage(target: ApiTargetCapture, ready: boolean) {
+  const { locale, setLocale } = useI18n();
+  const choice = useRef<{ target: ApiTargetCapture; locale: Locale } | null>(null);
+  useEffect(() => {
+    const picked = choice.current;
+    if (picked?.locale !== locale) return;
+    choice.current = null;
+    void updateReplyLabels(picked.target, { locale });
+  }, [locale]);
+  return (next: Locale) => {
+    choice.current = null;
+    if (ready) {
+      if (next === locale) void updateReplyLabels(target, { locale });
+      else choice.current = { target, locale: next };
+    }
+    setLocale(next);
+  };
 }

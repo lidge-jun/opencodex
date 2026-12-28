@@ -163,6 +163,8 @@ function seedCombosCachedAt(cacheKey: string): number | null {
 
 type CombosProps = {
   apiBase: string;
+  /** Names the hub behind apiBase, which a relay can change without a new address. */
+  targetKey?: string;
   /**
    * False while this panel is mounted but hidden behind another Models tab. It gates
    * the NETWORK only — the rendered tree stays put so unsaved editor drafts survive a
@@ -178,7 +180,7 @@ export default function Combos(props: CombosProps) {
   return <CombosPage key={props.apiBase} {...props} />;
 }
 
-function CombosPage({ apiBase, active = true, onCountChange }: CombosProps) {
+function CombosPage({ apiBase, targetKey, active = true, onCountChange }: CombosProps) {
   const t = useT();
   const cacheKey = `ocx.combos.workspace.v4:${apiBase}`;
   const unknownStateKey = `ocx.combos.unknown.v1:${apiBase}`;
@@ -914,7 +916,7 @@ function CombosPage({ apiBase, active = true, onCountChange }: CombosProps) {
         <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
           {state.refreshing ? t("common.loading") : ""}
         </span>
-        {active && <ReplyLabelSetting key={apiBase} apiBase={apiBase} />}
+        {active && <ReplyLabelSetting apiBase={apiBase} targetKey={targetKey} />}
         <ComboWorkspace
           apiBase={apiBase}
           routingRevision={data?.routingRevision}

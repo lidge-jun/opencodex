@@ -1,5 +1,6 @@
 import { Suspense, useCallback, useEffect, useRef, useState, type ReactElement } from "react";
-import { updateReplyLabels } from "./reply-label-settings";
+import { useReplyLabelLanguage } from "./reply-label-settings";
+import { useRenderTargetCapture } from "./use-render-target-capture";
 import { useKeyedClientResource } from "./client-resource";
 import { retryableLazy } from "./lib/retryable-lazy";
 import Home from "./pages/Home";
@@ -161,7 +162,7 @@ export default function App() {
     };
   }, []);
   const [theme, setTheme] = useState<Theme>(readStoredTheme);
-  const { locale, setLocale } = useI18n();
+  const { locale } = useI18n();
   const t = useT();
   const [targets, setTargets] = useState<ApiTargets>(INITIAL_TARGETS);
   // Standalone starts settled: there is nothing to discover, so nothing to wait for.
@@ -243,24 +244,8 @@ export default function App() {
   const machineBase = apiBaseForPlane("machine", targets);
   const sharedBase = apiBaseForPlane("shared", targets);
   const sharedTarget = apiTargetIdentity(targets);
-  // Only a successful, explicit selection may change the hub preference.
-  // Initial English, async catalog loading and stale tabs must not write it.
-  const labelChoice = useRef<{ base: string; locale: Locale } | null>(null);
-  useEffect(() => {
-    if (labelChoice.current?.base !== sharedBase) labelChoice.current = null;
-    if (labelChoice.current?.locale === locale) {
-      labelChoice.current = null;
-      void updateReplyLabels(sharedBase, { locale });
-    }
-  }, [sharedBase, locale]);
-  const selectLanguage = (next: Locale) => {
-    labelChoice.current = null;
-    if (targetsSettled && !targetError && (!targets.connected || sharedSessionReady)) {
-      if (next === locale) void updateReplyLabels(sharedBase, { locale });
-      else labelChoice.current = { base: sharedBase, locale: next };
-    }
-    setLocale(next);
-  };
+  const selectLanguage = useReplyLabelLanguage(useRenderTargetCapture(sharedBase, sharedTarget.key),
+    targetsSettled && !targetError && (!targets.connected || sharedSessionReady));
 
   const remoteWorkspaceAvailable = useRemoteWorkspaceAvailability(sharedBase, sharedTarget.key, sharedSessionReady, page);
   // The sidebar row that owns this page, and the members its switcher may offer.
@@ -786,7 +771,7 @@ export default function App() {
                     authenticationPending={targets.connected && !sharedSessionReady} refreshEpoch={sharedSessionEpoch} />}
                   {page === "startup" && <Startup apiBase={sharedBase} machineApiBase={machineBase} connected={targets.connected} />}
                   {page === "providers" && <Providers apiBase={sharedBase} targetKey={sharedTarget.key} targetLabel={sharedTarget.label} />}
-                  {page === "models" && <Models key={sharedBase} apiBase={sharedBase} restartEpoch={codexRestartEpoch} connected={targets.connected} catalogSyncedAt={targets.catalogSyncedAt} reportRestart={report} />}
+                  {page === "models" && <Models key={sharedBase} apiBase={sharedBase} targetKey={sharedTarget.key} restartEpoch={codexRestartEpoch} connected={targets.connected} catalogSyncedAt={targets.catalogSyncedAt} reportRestart={report} />}
                   {page === "subagents" && <Subagents key={sharedBase} apiBase={sharedBase} />}
                   {page === "advisor" && <Advisor key={sharedBase} apiBase={sharedBase} />}
                   {page === "logs" && <Logs apiBase={sharedBase} />}
