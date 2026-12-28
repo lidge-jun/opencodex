@@ -1708,8 +1708,10 @@ export async function reserveLoginOnlyRemoval(provider: string, accountId: strin
 export async function removeAccount(
   provider: string, accountId: string, preventSwitch = false,
   expected?: Pick<ProviderAccount, "loginId" | "loginOnlyRegistrationId">,
+  beforeAutomaticSwitch?: () => void,
 ): Promise<boolean> {
   provider = oauthCredentialSlot(provider);
+  let promoting = false;
   const removed = await mutateAuthDocument((store, fields) => {
     const removedOpaque = fields.removeOpaqueAccount(provider, accountId);
     const set = store[provider];
@@ -1732,10 +1734,15 @@ export async function removeAccount(
     if (set.activeAccountId === accountId) {
       const next = set.accounts.find(account => account.paused !== true && account.needsReauth !== true)
         ?? set.accounts[0]!;
+      promoting = true;
       set.activeAccountId = next.id;
     }
     return true;
-  }, [provider, accountId, expected], { scrubLegacyBackup: removed => removed ? [provider] : [] });
+  }, [provider, accountId, expected], {
+    scrubLegacyBackup: removed => removed ? [provider] : [],
+    withConfigLock: !!beforeAutomaticSwitch,
+    assertBeforePersist: () => { if (promoting) beforeAutomaticSwitch?.(); },
+  });
   return removed;
 }
 

@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { listAccounts, saveAccountCredential } from "../../src/oauth/store";
 import { getColabPlan } from "../../src/colab/google-api";
+import { updateColabSettings } from "../../src/colab/state";
 import { settle, ColabHarness, MINUTE, type FakeColab } from "../helpers/google-colab-server";
 import { googleError, MARKER, tokenAnswer } from "../helpers/google-colab-fixture";
 
@@ -78,6 +79,35 @@ const reachable = (): void => {
 };
 
 describe("an answer", () => {
+  test("a paused session never submits its queued code", async () => {
+    const code = untilTold();
+    const first = await ocx.job("run", { session: "shared" });
+    const queued = await ocx.job("run", { session: "shared", runtime: first.runtime!.id, code: "never()" });
+    expect(queued.phase).toBe("waiting_for_session");
+    updateColabSettings({ agentAccess: false });
+    code.finish();
+    await settle();
+    expect(colab.started).toHaveLength(1);
+    updateColabSettings({ agentAccess: true });
+    expect(await ocx.follow(first.jobId)).toMatchObject({ status: "done" });
+    expect(await ocx.follow(queued.jobId)).toMatchObject({ status: "failed", failure: { code: "agent_access_off" } });
+  });
+
+  test("a pause during kernel negotiation blocks the first code frame", async () => {
+    const first = await ocx.job("run");
+    colab.kernel.onMessage = type => {
+      if (type === "history_request") updateColabSettings({ agentAccess: false });
+      return true;
+    };
+    const job = await ocx.call<{ jobId: string }>("POST", "/api/colab/run", {
+      runtime: first.runtime!.id, client: "client-a", code: "never()", waitMs: 0,
+    });
+    await settle();
+    expect(colab.started).toHaveLength(1);
+    updateColabSettings({ agentAccess: true });
+    expect(await ocx.follow(job.body.jobId)).toMatchObject({ status: "failed", failure: { code: "agent_access_off" } });
+  });
+
   test("revoking access during a wait also hides the finished output from a later cancel", async () => {
     const code = untilTold();
     const { jobId } = await ocx.job("run", { session: "private-session" });

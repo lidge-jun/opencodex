@@ -70,8 +70,10 @@ Puedes guardar varias cuentas de Google. Una está en uso y solo tú la cambias:
   La CLI indica qué entornos siguen en la cuenta que estaba activa al realizar el cambio.
   Con un proxy anterior, puede que solo confirme tu selección y devuelva `changed: null` en JSON.
 
-OpenCodex nunca cambia de cuenta por sí mismo, ni al llegar a un límite ni cuando caduca una
-sesión. Colab no permite usar varias cuentas para eludir sus límites.
+OpenCodex no cambia de cuenta al alcanzar un límite ni cuando caduca una sesión. Colab prohíbe
+usar varias cuentas para eludir sus límites. Si al cerrar sesión se selecciona automáticamente
+otra cuenta guardada, OpenCodex pausa el acceso de los agentes antes del cambio. Comprueba
+la cuenta seleccionada y vuelve a activar el acceso cuando quieras usarla.
 
 El trabajo nuevo usa la cuenta seleccionada. Los trabajos en curso pueden terminar en la cuenta
 anterior. Para cancelar uno, selecciona primero su cuenta. Una transferencia en curso puede continuar
@@ -133,6 +135,9 @@ Para pausar el acceso sin cerrar sesión, desactiva **Permitir que los agentes u
 `ocx colab agents off`. Los agentes aún pueden cancelar trabajos y detener entornos de la cuenta
 seleccionada. Mientras el acceso está desactivado, no reciben los resultados de los trabajos, pero
 pueden consultar el progreso de las transferencias que ya iniciaron.
+Mientras el acceso esté desactivado, OpenCodex bloquea las solicitudes de entornos y el código
+en cola que aún no haya enviado. Las tareas ya enviadas pueden continuar. Si hace falta,
+cancélalas o detén el entorno.
 El servidor MCP comprueba el permiso antes de leer archivos locales o preparar una descarga.
 Antes de crear o sustituir el archivo de destino, confirma que el acceso sigue activo y que la
 sesión de la cuenta original sigue abierta. Si estás cambiando de cuenta, OpenCodex espera hasta
@@ -164,9 +169,13 @@ Todo cuenta en tu plan de Colab. Un entorno de CPU es el que menos gasta. En un 
 GPU y TPU más potentes consumen unidades de computación más rápido. Un entorno gasta el plan
 mientras existe, también cuando no ejecuta código.
 
-Por eso OpenCodex devuelve un entorno tras 30 minutos sin trabajo, salvo que el agente haya pedido
-otro tiempo, y cuando OpenCodex se detiene. Puedes detener uno en cualquier momento en el panel o
-con `ocx colab stop`.
+OpenCodex pide a Google que libere el entorno tras 30 minutos de inactividad, salvo que el agente
+haya pedido otro intervalo. También lo solicita al cerrarse. Si Google no lo confirma, el entorno
+podría seguir gastando unidades. Revisa **Gestionar sesiones** en Colab.
+
+Para detener un solo entorno, selecciónalo en el panel o usa `ocx colab stop <runtime-id>`.
+En tu propia terminal, `ocx colab stop` sin identificador solicita detener **todos los entornos
+registrados de todas las cuentas guardadas**. Esto puede interrumpir las tareas en curso.
 
 En **Avanzado** puedes limitar la duración de cada entorno y el número de entornos simultáneos
 por cuenta. Solo se cuentan los entornos registrados en este directorio de OpenCodex. Los que
@@ -199,9 +208,9 @@ el mismo límite se aplica por separado a la nueva cuenta.
 
 ## Quitarlo
 
-Quita las herramientas de los clientes, cierra la sesión de la cuenta en uso y borra el archivo
-de cliente importado. Al cerrar sesión, OpenCodex pide a Google que detenga únicamente los entornos
-que OpenCodex creó en esa cuenta.
+Desconecta las herramientas y quita todas las cuentas de Colab guardadas antes de borrar el
+archivo de cliente importado. Al cerrar sesión, OpenCodex pide a Google que detenga únicamente
+los entornos que OpenCodex creó en esa cuenta.
 Guarda antes los resultados que necesites. Al cambiar entre cuentas guardadas, los resultados
 anteriores siguen disponibles. Si eliminas una cuenta, pierdes el acceso a sus resultados
 anteriores aunque vuelvas a añadirla.
@@ -214,11 +223,10 @@ Volver a iniciar sesión no reinicia el trabajo ya detenido.
 Mientras OpenCodex elimina una cuenta de Colab, es posible que los demás clientes que comparten
 la misma carpeta de OpenCodex tengan que esperar a que termine para iniciar un entorno nuevo.
 
-```bash
-ocx colab disconnect
-ocx logout google-colab
-ocx colab setup --remove
-```
+1. Ejecuta `ocx colab disconnect` para quitar las herramientas.
+2. Consulta `ocx colab accounts`. Si hay varias cuentas, quita cada una desde el panel.
+   Cuando quede una sola, `ocx logout google-colab` cierra su sesión.
+3. Comprueba que no queden cuentas y ejecuta `ocx colab setup --remove`.
 
 Si vuelves a iniciar sesión en la cuenta que estás quitando mientras OpenCodex detiene sus
 entornos, se conserva la nueva sesión y se informa de un conflicto. Comprueba la cuenta
@@ -233,9 +241,11 @@ Si OpenCodex se cierra antes de que veas el aviso, consulta la tarjeta de Google
 `ocx colab status`. Si OpenCodex no puede leer el registro de entornos, verás el aviso aunque la
 lista esté vacía. También aparece si hay una parada pendiente, falta el registro de la cuenta,
 se ha sustituido o es antiguo y no tiene identificador. Una parada confirmada por Google se cuenta
-como tal aunque falle el guardado local. Volver a iniciar sesión permite reintentar la limpieza.
-Comprueba **Gestionar sesiones**
-en Colab con la cuenta original. Ni el inicio de sesión ni la caducidad del registro local confirman la parada.
+como tal aunque falle el guardado local. Revisa **Gestionar sesiones** con la cuenta original.
+Después de siete días, OpenCodex puede dejar de reintentar una parada sin confirmar.
+Conserva el aviso y el identificador para que puedas solicitar la parada cuando vuelvas a iniciar sesión.
+Si no se puede leer `colab-client-entries.json`, repara el archivo antes de reintentar la
+desinstalación. Si lo borras, podrían quedar entradas en los clientes.
 
 `ocx uninstall` también quita las herramientas de los clientes.
 

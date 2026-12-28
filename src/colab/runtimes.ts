@@ -14,7 +14,7 @@ import { observeRecordedHolder, selfHolderIdentity } from "../lib/process-holder
 import { LoginChangedDuringRemovalError, OAuthFileLockError, OAuthMutationBusyError, withLoginOnlyAdmission } from "../oauth/store";
 import { GOOGLE_COLAB_PROVIDER_ID } from "../providers/login-only";
 import type { ColabClock } from "./clock";
-import { ColabRequestError, describeColabError } from "./errors";
+import { assertAgentAccess, ColabRequestError, describeColabError } from "./errors";
 import {
   ColabApiError, colabRegistrations, colabRuntimeExists, currentColabAccount, deleteColabRuntime, listColabRuntimeSpecs, pollColabOperation, requestColabRuntime, savedColabAccounts,
   type ColabApiErrorCode, type ColabHardware, type ColabRuntimeSpec,
@@ -43,8 +43,8 @@ const CREATE_SETTLED_MS = 20 * MINUTE_MS;
 const SIGN_OUT_LIMIT_MS = 15_000;
 /** Errors that come from the sign-in, so no request was sent. */
 const SIGN_IN_ERRORS: ReadonlySet<ColabApiErrorCode> = new Set(["not_signed_in", "sign_in_again", "sign_in_failed", "account_changed"]);
-/** Colab ends every runtime within about a day, so an older row that nobody could delete is of no use. */
-const FORGET_AFTER_MS = 7 * 24 * 60 * MINUTE_MS;
+/** A retry cutoff is not a confirmation from Google. */
+const RETIRE_AFTER_MS = 7 * 24 * 60 * MINUTE_MS;
 
 /** A pause that grows with the time waited so far, so that waiting costs few requests and adds a tenth at most. */
 const growingPause = (waited: number, shortest: number, longest: number): number => Math.min(Math.max(waited / 10, shortest), longest);
@@ -163,7 +163,8 @@ export function chooseHardware(specs: ColabRuntimeSpec[], wish: HardwareWish): C
  */
 function createVerdict(error: unknown, polling: boolean): "none" | "later" | "unsure" | "maybe" {
   // A stop observed just before submitting a create leaves only earlier, uncertain attempts to clean up.
-  if (!polling && error instanceof ColabRequestError && error.code === "runtime_not_found") return "none";
+  if (!polling && (error instanceof ColabSettingsError || error instanceof ColabRequestError
+    && (error.code === "runtime_not_found" || error.code === "agent_access_off"))) return "none";
   if (!(error instanceof ColabApiError)) return "maybe";
   // Without an HTTP status the operation itself ended with this error.
   const ended = polling && error.status !== undefined && error.httpStatus === undefined;
@@ -200,6 +201,8 @@ export class ColabRuntimes {
   readonly #ending: string[] = [];
   /** Runtimes Google did not delete: since when, when to try again, and the sign-in that was used. */
   readonly #refused = new Map<string, { since: number; next: number; signIn: string | undefined }>();
+  /** Google already confirmed the stop. Retry only the local row removal. */
+  readonly #pendingDrops = new Map<string, LedgerRow>();
   /** Files that cannot be read, each of which is in the log already. */
   readonly #unread = new Set<string>();
   /** The user's limits as they were last read. */
@@ -264,14 +267,23 @@ export class ColabRuntimes {
     return this.#ledger() ?? this.#ownRows();
   }
 
+  #alreadyStopped(row: LedgerRow): boolean {
+    const pending = this.#pendingDrops.get(row.id);
+    return pending !== undefined && sameRuntime(pending, row);
+  }
+
   /** A confirmed stop and its local bookkeeping can have different outcomes. */
   async #dropRow(row: LedgerRow, onLedgerFailure?: () => void): Promise<void> {
     try {
       await dropLedgerRow(row);
+      if (this.#alreadyStopped(row)) this.#pendingDrops.delete(row.id);
     } catch (error) {
       if (!(error instanceof ColabSettingsError)) throw error;
-      if (onLedgerFailure) onLedgerFailure();
-      else if (this.#ledger() !== null) throw error;
+      if (onLedgerFailure) {
+        this.#pendingDrops.set(row.id, row);
+        onLedgerFailure();
+        this.look();
+      } else if (this.#ledger() !== null) throw error;
     }
   }
 
@@ -300,7 +312,7 @@ export class ColabRuntimes {
     const ledger = this.#ledger();
     const rows = ledger ?? this.#ownRows();
     const views = (account: string | null = selected): RuntimeView[] =>
-      rows.filter(row => account === null || row.account === account).map(row => {
+      rows.filter(row => !row.retired && !this.#alreadyStopped(row) && (account === null || row.account === account)).map(row => {
         const own = this.#own.get(row.id);
         if (!own || !sameRuntime(row, this.#ownRow(own))) return this.#view(row);
         if (saved.get(own.account) === own.registrationId) return this.#view(row, own);
@@ -311,7 +323,8 @@ export class ColabRuntimes {
       const current = saved.get(row.account);
       // A failed ledger write may leave a refused stop unmarked. A legacy
       // row without a tag cannot prove it belongs to the current registration.
-      return row.stopWanted === true || this.#refused.has(row.id) || !current
+      return this.#alreadyStopped(row) || (!this.#own.has(row.id) && this.#leftBehind(row, this.#clock.now()))
+        || row.stopWanted === true || this.#refused.has(row.id) || !current
         || row.registrationTag !== registrationTag(current);
     });
     return { views, cleanupIncomplete };
@@ -336,7 +349,7 @@ export class ColabRuntimes {
     const { account, saved } = colabRegistrations();
     if (own && !this.#agentStops.has(id) && own.state !== "stopping" && saved.get(own.account) === own.registrationId
         && (begun || own.account === account)) return own;
-    if (!own && readLedger().some(row => row.id === id && (account === null || row.account === account))) {
+    if (!own && readLedger().some(row => row.id === id && !row.retired && !this.#alreadyStopped(row) && (account === null || row.account === account))) {
       throw new ColabRequestError("runtime_busy", "Another OpenCodex process looks after this runtime. Start one of your own.");
     }
     throw new ColabRequestError("runtime_not_found");
@@ -400,9 +413,9 @@ export class ColabRuntimes {
         const active = this.#startingAccount();
         if (active.account !== account || active.loginId !== loginId || active.registrationId !== registrationId) throw new ColabApiError("account_changed");
         // A damaged settings file on the first maintenance pass must not erase an admitted duration limit.
-        this.#limits = readColabState().limits;
+        this.#limits = assertAgentAccess().limits;
         const { maxRuntimes } = this.#limits;
-        if (maxRuntimes !== undefined && rows.filter(other => other.account === account).length >= maxRuntimes) {
+        if (maxRuntimes !== undefined && rows.filter(other => other.account === account && !other.retired && !this.#alreadyStopped(other)).length >= maxRuntimes) {
           throw new ColabRequestError("limit_reached", `The user allows at most ${maxRuntimes} Colab runtime${maxRuntimes === 1 ? "" : "s"} at a time for this account. Use or stop a running one.`);
         }
         return [...rows, row];
@@ -448,6 +461,7 @@ export class ColabRuntimes {
       if (saved.get(account) !== loginId) throw new ColabApiError("account_changed");
       const current = readLedger().find(entry => entry.id === id && entry.account === account);
       if (!current || !sameRuntime(current, row) || current.stopWanted) throw stoppedElsewhere();
+      assertAgentAccess();
     };
     let operation: string | null = null;
     /** Grows with every failure, also when Google accepted a request in between. */
@@ -610,6 +624,10 @@ export class ColabRuntimes {
         }
       };
       check();
+      if (this.#alreadyStopped(row)) {
+        await this.#dropRow(row, onLedgerFailure);
+        return true;
+      }
       const outcome = await deleteColabRuntime(id, row.account, signal, check);
       const settled = row.confirmed || this.#clock.now() - row.createdAt >= CREATE_SETTLED_MS;
       if (outcome === "absent" && !settled) {
@@ -824,17 +842,23 @@ export class ColabRuntimes {
   /** Runtimes of an account that is not saved cannot be reached until it signs in again. */
   #hasRuntimes(): boolean {
     const saved = savedColabAccounts();
-    return [...this.#own.values()].some(runtime => saved.has(runtime.account));
+    return this.#pendingDrops.size > 0 || [...this.#own.values()].some(runtime => saved.has(runtime.account));
   }
 
   /** Release what is idle, over a limit, or left behind. True while something is left to look after. */
   async lookOnce(): Promise<boolean> {
     const limits = this.#currentLimits();
+    for (const row of [...this.#pendingDrops.values()]) await this.#dropRow(row, () => {});
     const ledger = this.#ledger();
     const saved = savedColabAccounts();
     const now = this.#clock.now();
-    const known = ledger ?? this.#ownRows();
-    await Promise.all(known.filter(row => now - row.createdAt > FORGET_AFTER_MS && (!saved.has(row.account) || this.#refused.has(row.id))).map(row => this.#forget(row)));
+    const known: LedgerRow[] = [];
+    for (const row of ledger ?? this.#ownRows()) {
+      if (row.retired || this.#alreadyStopped(row)) continue;
+      if (now - row.createdAt > RETIRE_AFTER_MS && (!saved.has(row.account) || this.#refused.has(row.id))) {
+        await this.#retire(row);
+      } else known.push(row);
+    }
     const work: Promise<boolean>[] = [];
     for (const runtime of this.#own.values()) {
       const row = known.find(candidate => candidate.id === runtime.id);
@@ -852,12 +876,15 @@ export class ColabRuntimes {
     return (await Promise.all(work)).includes(false) || ledger === null || this.#hasRuntimes();
   }
 
-  /** Stop following a runtime that Google must have ended long ago. */
-  async #forget(row: LedgerRow): Promise<void> {
+  /** Stop automatic retries but preserve the owner's warning and explicit stop target. */
+  async #retire(row: LedgerRow): Promise<void> {
+    await changeLedger(rows => {
+      if (!rows.some(other => sameRuntime(other, row))) return null;
+      return rows.map(other => sameRuntime(other, row) ? { ...other, stopWanted: true, retired: true } : other);
+    });
     const own = this.#own.get(row.id);
     if (own && sameRuntime(this.#ownRow(own), row)) this.#leave(own, new ColabRequestError("runtime_not_found"));
     this.#refused.delete(row.id);
-    await this.#dropRow(row);
   }
 
   /**

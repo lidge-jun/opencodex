@@ -1,6 +1,6 @@
 /** Refusals of the Colab routes and jobs that do not come from Google, and one projection for all. */
 import { ColabApiError, type ColabApiErrorCode } from "./google-api";
-import { ColabSettingsError } from "./state";
+import { ColabSettingsError, readColabState } from "./state";
 
 /** Fixed text and HTTP status per code. A caller may replace the text by one that names limits or hardware. */
 const refusals = {
@@ -31,6 +31,13 @@ export class ColabRequestError extends Error {
     this.name = "ColabRequestError";
     this.httpStatus = refusals[code][0];
   }
+}
+
+/** Check at admission and again at the first irreversible send after a wait. */
+export function assertAgentAccess() {
+  const state = readColabState();
+  if (!state.agentAccess) throw new ColabRequestError("agent_access_off");
+  return state;
 }
 
 /** Never 401: a client of these routes would read that as its own key being refused. */

@@ -7,7 +7,7 @@ import { handleAccountAuthCommand } from "../../src/cli/account-auth";
 import { handleColabCommand } from "../../src/cli/colab";
 import type { ColabAccountDeps } from "../../src/cli/colab-accounts";
 import { handleLogoutCommand } from "../../src/cli/logout-command";
-import { importColabClient, removeColabClient } from "../../src/colab/state";
+import { importColabClient, removeColabClient, readColabState } from "../../src/colab/state";
 import { colabLedgerPath } from "../../src/lib/colab-ledger-path";
 import { OAUTH_PROVIDERS, removeOAuthAccount } from "../../src/oauth";
 import { getAccountSet, listAccounts, saveAccountCredential, setAccountAlias, setActiveAccount } from "../../src/oauth/store";
@@ -609,6 +609,7 @@ describe("signing out", () => {
     expect(refusal(removeColabClient)).toContain("ocx logout google-colab");
     expect(await capture(() => handleLogoutCommand([ID], person))).toMatchObject({ code: 0, out: "Logged out of google-colab.\nAnother saved account is in use now: lab" });
     expect(inUse()).toBe(2);
+    expect(readColabState().agentAccess).toBe(false);
     expect(refusal(() => importColabClient(clientFile({ client_secret: "ANOTHER-FAKE-SECRET-MARKER" })))).toContain("ocx logout google-colab");
     expect((await capture(() => handleLogoutCommand([ID], person))).out).toBe("Logged out of google-colab.");
     expect(removeColabClient()).toBe(true);

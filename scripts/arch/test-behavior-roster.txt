@@ -26786,6 +26786,7 @@
 1	is left alone where the user changed the entry since
 1	keeps its indentation and line breaks, and disappears again when it was made for the entry
 1	shared by two clients keeps the entry until both are disconnected
+1	uninstall keeps unreadable and incomplete ownership records for repair
 1	with a comment is refused with what to do, and no longer once the user has taken the entry out
 1	with the entry twice is left alone
 # a Python process that ends
@@ -28823,6 +28824,8 @@
 1	many pending same-name headings do not multiply the parse
 1	repeated Promise separators without a terminator are no declaration
 # an answer
+1	a pause during kernel negotiation blocks the first code frame
+1	a paused session never submits its queued code
 1	a progress bar does not push out the log around it
 1	an emergency cancellation stops the code without returning its output
 1	comes back with the output, and the caller need not wait for it
@@ -36370,6 +36373,7 @@
 1	cancelling the start gives the runtime back as soon as Google has made it
 1	hardware is chosen by name, and a refusal lists what the account can use
 1	is written down first, and a creation that takes long is asked for again with the same IDs
+1	malformed or duplicate retired rows cannot be overwritten
 1	one that Google never finishes is given up, and deleted should it appear after all
 2	that Google refuses %s fails with every possible reason, and nothing is left
 # credential domains
@@ -56605,6 +56609,7 @@
 1	a wait interrupted by logout keeps only the local stop receipt
 1	adding the same identity back cannot recover a released runtime's cached output
 1	an accepted removal blocks a later selection but permits cleanup and token refresh
+1	an automatic successor cannot be published if the pause fails
 1	gives back only its runtimes, with its own token, and leaves the account in use
 1	guarded logout and ambiguous logout leave the active account and its runtimes alone
 1	removal in another proxy fences cached transfers, including after the same account is added back
@@ -63432,11 +63437,14 @@
 # the end of the sign-in
 2	`a ledger unreadable only ${broken} credential removal still counts as incomplete cleanup`
 1	a confirmed stop survives a failed ledger write during a login conflict
+1	a confirmed stop with two failed ledger writes is hidden until local cleanup
 1	a create retry in another proxy stays stopped throughout logout
 1	a delayed create acknowledgement cannot restore a row another proxy removed at logout
 1	a late ledger row from a legacy writer during removal is named
 1	a legacy ledger cannot confirm the registration of a restored runtime
 1	a login conflict reports an unconfirmed stop even if the ledger update failed
+3	a pause before runtime submission preserves earlier uncertainty (%s)
+1	a pause during hardware lookup blocks reservation and submission
 1	a runtime whose account is not saved any more is left alone, and forgotten once Google must have ended it
 1	a second proxy cannot admit a runtime while logout releases the first one
 1	a start waiting for specs cannot use a replacement login after sign-out
@@ -63445,6 +63453,7 @@
 1	names what Google did not confirm, and cleans it up after the same account signs in again
 1	ocx logout gives back the runtimes of a proxy as well
 1	ocx logout lets the running proxy do it
+1	retiring an unresolved runtime keeps the warning and an explicit stop target
 1	with a damaged ledger gives back what this process knows, and says that there may be more
 # the exchange records a socket that died under the send (#4191)
 1	a connect deadline after send cannot become a socket-death replacement

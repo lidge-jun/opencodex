@@ -34,6 +34,8 @@ export interface LedgerRow {
   confirmed: boolean;
   /** Another process requested a stop. The owner must finish cleanup even after a failed sign-out deletion. */
   stopWanted?: true;
+  /** Automatic retries ended. Only explicit cleanup can release the record now. */
+  retired?: true;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -68,10 +70,18 @@ export function readLedger(): LedgerRow[] {
   } catch {
     throw new ColabSettingsError("ledger_damaged");
   }
-  if (!isRecord(stored) || stored.version !== LEDGER_VERSION || !Array.isArray(stored.runtimes) || !stored.runtimes.every(isRow)) {
+  if (!isRecord(stored) || stored.version !== LEDGER_VERSION || !Array.isArray(stored.runtimes)
+    || !stored.runtimes.every(row => isRow(row) && row.retired === undefined)) {
     throw new ColabSettingsError("ledger_damaged");
   }
-  return stored.runtimes;
+  if (stored.unconfirmed === undefined) return stored.runtimes;
+  const pending = stored.unconfirmed;
+  if (!Array.isArray(pending) || !pending.every(row => isRow(row) && row.retired === true && row.stopWanted === true)) {
+    throw new ColabSettingsError("ledger_damaged");
+  }
+  const rows: LedgerRow[] = [...stored.runtimes, ...pending];
+  if (new Set(rows.map(row => row.id)).size !== rows.length) throw new ColabSettingsError("ledger_damaged");
+  return rows;
 }
 
 function writeLedger(rows: LedgerRow[]): void {
@@ -81,7 +91,10 @@ function writeLedger(rows: LedgerRow[]): void {
     // Without a row there is nothing to clean up, and the next start need not load this feature.
     if (rows.length === 0) return rmSync(path, { force: true });
     if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 });
-    atomicWriteFile(path, `${JSON.stringify({ version: LEDGER_VERSION, runtimes: rows }, null, 2)}\n`);
+    const unconfirmed = rows.filter(row => row.retired);
+    const runtimes = rows.filter(row => !row.retired);
+    const record = { version: LEDGER_VERSION, runtimes, ...(unconfirmed.length ? { unconfirmed } : {}) };
+    atomicWriteFile(path, `${JSON.stringify(record, null, 2)}\n`);
   } catch {
     // The system's own text names full paths, which include the user's name.
     throw new ColabSettingsError("ledger_not_saved");

@@ -65,8 +65,10 @@ You can save several Google accounts. One is in use, and only you change that:
   that was active when the switch took effect. With an older proxy it may only confirm your selection
   and return `changed: null` in JSON.
 
-OpenCodex never switches by itself, not at a limit and not when a sign-in has expired. Colab does
-not allow several accounts to be used to get around its limits.
+OpenCodex does not switch accounts at a limit or when a sign-in expires. Colab prohibits using
+multiple accounts to get around its limits. If signing out automatically selects another saved
+account, OpenCodex pauses agent access before switching. Check the selected account and turn
+**Let agents use Colab** back on when you want to use it.
 
 New work uses the selected account. Jobs already running in another account can finish there.
 To cancel one, select its account first. A transfer already in progress can continue with its
@@ -125,6 +127,8 @@ account, use the dashboard or run the command in your own terminal on the proxy 
 If the CLI cannot verify the local proxy, use the dashboard.
 
 To pause access without signing out, turn off **Let agents use Colab** or run `ocx colab agents off`.
+While access is off, OpenCodex blocks runtime requests and queued code that it has yet to send.
+Work already submitted can continue. Cancel it or stop the runtime if necessary.
 Agents can still cancel jobs and stop runtimes in the selected account. OpenCodex withholds job
 output while access is off. Agents can check the progress of file transfers they already started.
 The MCP server checks access before reading local files or preparing a download. Before creating
@@ -156,9 +160,13 @@ Everything counts toward your Colab plan. A CPU runtime uses the least. On a pai
 GPUs and TPUs use compute units faster. A runtime uses the plan for as long as it exists, also when
 no code runs on it.
 
-OpenCodex therefore gives a runtime back after 30 minutes without work, unless the agent asked for
-another time, and when OpenCodex stops. You can stop one at any time in the dashboard or with
-`ocx colab stop`.
+OpenCodex asks Google to release a runtime after 30 idle minutes, unless the agent requested
+another interval. It also requests release at shutdown. If Google does not confirm, the runtime
+may still consume compute units. Check **Manage sessions** in Colab.
+
+To stop one runtime, select it in the dashboard or use `ocx colab stop <runtime-id>`.
+In your own terminal, `ocx colab stop` without an ID requests a stop for **all tracked runtimes
+across saved accounts**. This can end jobs still running on them.
 
 Under **Advanced**, you can limit how long a runtime lasts and how many can run at once per
 account. The count includes only runtimes tracked by this OpenCodex home. Runtimes started in
@@ -188,7 +196,7 @@ leaves the previous account's runtimes running and applies the limit separately 
 
 ## Remove it
 
-Disconnect the tools, sign out of the current account and remove the imported client file.
+Disconnect the tools and remove every saved Colab account before removing the imported client file.
 Signing out asks Google to stop only the runtimes OpenCodex tracks in that account.
 It does not stop notebooks you started yourself. If OpenCodex cannot read the runtime
 ledger, it blocks new starts. After a restart it may no longer list previously started
@@ -203,11 +211,10 @@ Check **Manage sessions** in Colab. Signing in again cannot restart work that al
 While OpenCodex removes a Colab account, other clients sharing the same OpenCodex home may
 need to wait for removal to finish before starting a new runtime.
 
-```bash
-ocx colab disconnect
-ocx logout google-colab
-ocx colab setup --remove
-```
+1. Run `ocx colab disconnect` to remove the tools.
+2. Check `ocx colab accounts`. With multiple accounts, remove each from the dashboard.
+   With one account left, `ocx logout google-colab` signs out that account.
+3. Confirm that no accounts remain, then run `ocx colab setup --remove`.
 
 If you sign in again to the account being removed while OpenCodex stops its runtimes, it keeps the
 new sign-in and reports a conflict. Check the selected account before signing out again.
@@ -220,10 +227,12 @@ If OpenCodex closes before you see the warning, check the Google Colab card or r
 `ocx colab status`. If OpenCodex cannot read the runtime record, the warning appears even when
 the list is empty. It also appears for a pending stop, a missing or replaced registration or a
 legacy record without a registration tag. A stop confirmed by Google still counts as stopped if
-saving the local change fails. Signing in again allows a cleanup retry. Check **Manage sessions** in Colab
-with the original account. An expired local record cannot confirm that a runtime stopped.
+saving the local change fails. Check **Manage sessions** in Colab with the original account.
+After seven days OpenCodex can stop automatic retries for an unresolved runtime. It keeps the
+warning and the runtime ID so you can request a stop explicitly after signing back in.
 
-`ocx uninstall` takes the tools out of the clients as well.
+`ocx uninstall` also removes the tools. If it cannot read `colab-client-entries.json` in your
+OpenCodex home, repair the file and retry. Deleting it can leave launchers behind.
 
 To take back the permission at Google, remove the app under
 [your Google account's connections](https://myaccount.google.com/connections). You can also delete

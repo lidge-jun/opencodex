@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { createLocalFile } from "../../src/colab/local-files";
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { getLoginStatus } from "../../src/oauth";
+import { getLoginStatus, signOutOfOAuthAccount } from "../../src/oauth";
+import * as state from "../../src/colab/state";
 import { colabPolicyRevision } from "../../src/colab/file-policy";
 import { setColabServiceForTests } from "../../src/colab/service";
 import { statusFields } from "../../src/colab/mcp-results";
@@ -558,6 +559,10 @@ describe("removing an account", () => {
     expect(ocx.ledger.runtimes).toMatchObject([{ id, confirmed: true, stopWanted: true }]);
     setColabServiceForTests(proxy);
     try {
+      // Automatic promotion pauses new work. After explicit resumption the
+      // previous registration must still reject its outstanding receipts.
+      expect((await read(2, downloadTicket)).status).toBe(403);
+      expect((await ocx.call("PUT", "/api/colab/settings", { agentAccess: true })).status).toBe(200);
       expect((await read(2, downloadTicket)).status).toBe(404);
       expect((await upload(2, uploadTicket)).status).toBe(404);
       await ocx.google.signInAs("one");
@@ -842,12 +847,30 @@ describe("removing an account", () => {
     expect(colab.runtimes.size).toBe(0);
   });
 
+  test("an automatic successor cannot be published if the pause fails", async () => {
+    const pause = spyOn(state, "pauseForColabPromotion").mockImplementationOnce(() => {
+      throw new state.ColabSettingsError("settings_not_saved");
+    });
+    try {
+      await expect(signOutOfOAuthAccount(ID)).rejects.toMatchObject({ code: "settings_not_saved" });
+      expect(inUse()).toBe(first);
+      expect(listAccounts(ID).map(row => row.id)).toEqual([first, second]);
+    } finally { pause.mockRestore(); }
+    expect((await signOutOfOAuthAccount(ID)).outcome).toBe("removed");
+    expect(inUse()).toBe(second);
+    expect(state.readColabState().agentAccess).toBe(false);
+  });
+
   test("signing out of the one in use names the saved one that takes over", async () => {
     const one = await ocx.ready();
     await setAccountAlias(ID, second, "lab");
     expect(await ocx.call("POST", `/api/oauth/logout?provider=${ID}`)).toEqual({ status: 200, body: { success: true, accountInUse: "lab" } });
     expect(colab.runtimes.has(one)).toBe(false);
     expect(inUse()).toBe(second);
+    expect((await status()).agentAccess).toBe(false);
+    expect((await ocx.call("POST", "/api/colab/runtimes", { waitMs: 0 })).status).toBe(403);
+    expect((await ocx.call("PUT", "/api/colab/settings", { agentAccess: true })).status).toBe(200);
+    expect((await status()).agentAccess).toBe(true);
     expect(await ocx.call("POST", `/api/oauth/logout?provider=${ID}`)).toEqual({ status: 200, body: { success: true } });
     expect(getCredential(ID)).toBeNull();
   });
@@ -867,6 +890,7 @@ describe("removing an account", () => {
     deleted();
     expect((await signedOut).status).toBe(200);
     expect(listAccounts(ID).map(account => account.id)).toEqual([second]);
+    expect((await status()).agentAccess).toBe(true);
   });
 });
 

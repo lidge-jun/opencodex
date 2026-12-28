@@ -31,6 +31,10 @@ The probe stays local and is independent of OAuth token renewal.
 Google Colab's settings and client configuration backups can contain secrets. A rollback leaves
 them untouched. It also keeps the current runtime ledger and the client entry records so cleanup
 uses the latest ownership information. The JSON path passed to setup is an external input.
+For Colab, `colab-runtimes.json` stores active rows in `runtimes`. The optional `unconfirmed`
+list holds retired stop requests for explicit follow-up. Missing means empty. A malformed list
+or an ID in both lists prevents rewriting the ledger. Client cleanup requires a readable
+`colab-client-entries.json` when present. Repair damaged ownership records before uninstalling.
 
 ## State manifest
 

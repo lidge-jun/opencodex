@@ -224,6 +224,12 @@ function writeColabState(state: ColabState): void {
   }
 }
 
+/** Called synchronously under the settings lock before the auth writer publishes a fallback account. */
+export function pauseForColabPromotion(): void {
+  const state = readColabState();
+  if (state.agentAccess) writeColabState({ ...state, agentAccess: false });
+}
+
 /** Read, change and write under the cross-process lock, so the CLI and a running proxy do not race. */
 function mutateColabState(change: (state: ColabState) => ColabState | null): boolean {
   try {

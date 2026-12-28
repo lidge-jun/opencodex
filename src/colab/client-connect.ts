@@ -8,7 +8,7 @@
  * uninstalls.
  */
 import { existsSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { resolveCodexHomeDir } from "../codex/home";
 import {
@@ -176,15 +176,22 @@ export function rememberColabClientsDecided(options?: McpClientOptions): void {
   if (!existsSync(recordsPath(configDir))) writeRecords(configDir, {});
 }
 
-/** An unreadable record owns nothing: then every entry is treated as the user's, never the reverse. */
+/** A partial record cannot prove what to remove or which file to restore. */
 function readEntry(value: unknown): OwnedEntry | undefined {
-  if (!isPlainObject(value) || typeof value.configPath !== "string" || typeof value.entry !== "string") return;
-  const added = isPlainObject(value.added) ? value.added : {};
+  if (!isPlainObject(value) || typeof value.configPath !== "string" || !isAbsolute(value.configPath)
+    || typeof value.entry !== "string" || !value.entry.trim()
+    || (value.previous !== undefined && (typeof value.previous !== "string" || !value.previous.trim()))
+    || !Array.isArray(value.roots) || !value.roots.every(root => typeof root === "string" && isAbsolute(root))
+    || !isPlainObject(value.added)) return;
+  const added = value.added;
+  if ([added.file, added.container].some(flag => flag !== undefined && flag !== true)
+    || [added.blankFile, added.emptyWhitespace].some(text => text !== undefined && (typeof text !== "string" || !/^\s*$/.test(text)))
+    || (added.separator !== undefined && typeof added.separator !== "string")) return;
   return {
     configPath: value.configPath,
     entry: value.entry,
     ...(typeof value.previous === "string" ? { previous: value.previous } : {}),
-    roots: Array.isArray(value.roots) ? value.roots.filter((root): root is string => typeof root === "string") : [],
+    roots: value.roots,
     added: {
       ...(added.file === true ? { file: true as const } : {}),
       ...(added.container === true ? { container: true as const } : {}),
@@ -196,18 +203,21 @@ function readEntry(value: unknown): OwnedEntry | undefined {
 }
 
 function readRecords(configDir: string): EntryRecords {
-  let stored: unknown;
-  try {
-    stored = JSON.parse(readFileSync(recordsPath(configDir), "utf8"));
-  } catch {
-    return {};
+  const invalid = () => new ColabClientError("config_unreadable", "Repair colab-client-entries.json before changing client connections or uninstalling OpenCodex.");
+  let raw: string;
+  try { raw = readFileSync(recordsPath(configDir), "utf8"); }
+  catch (error) {
+    if (isMissingPathError(error)) return {};
+    throw invalid();
   }
+  let stored: unknown;
+  try { stored = JSON.parse(raw); } catch { throw invalid(); }
   const records: EntryRecords = {};
-  if (!isPlainObject(stored)) return records;
+  if (!isPlainObject(stored)) throw invalid();
   for (const [id, value] of Object.entries(stored)) {
     if (!isColabClientId(id)) continue;
     const entry = readEntry(value);
-    if (!entry || !isPlainObject(value)) continue;
+    if (!entry || !isPlainObject(value)) throw invalid();
     if (value.retiring === undefined) records[id] = entry;
     else {
       const retiring = readEntry(value.retiring);

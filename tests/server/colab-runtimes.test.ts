@@ -6,7 +6,7 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ColabStatus } from "../../src/colab/status";
 import { handleLogoutCommand } from "../../src/cli/logout-command";
-import { ColabSettingsError, getColabStatePath, readColabState } from "../../src/colab/state";
+import { ColabSettingsError, getColabStatePath, readColabState, updateColabSettings } from "../../src/colab/state";
 import { changeLedger } from "../../src/colab/ledger";
 import { colabLedgerPath } from "../../src/lib/colab-ledger-path";
 import { getAccountSet, getCredential, saveAccountCredential } from "../../src/oauth/store";
@@ -16,7 +16,7 @@ import type { OcxConfig } from "../../src/types";
 import { currentColabAccount } from "../../src/colab/google-api";
 import { cleanUpColabRuntimes, colabService, setColabServiceForTests } from "../../src/colab/service";
 import { creationRefusal, settle, ColabHarness, MINUTE, type FakeColab } from "../helpers/google-colab-server";
-import { googleError, MARKER } from "../helpers/google-colab-fixture";
+import { googleError, MARKER, tokenAnswer } from "../helpers/google-colab-fixture";
 
 const SECOND = 1_000;
 let colab: FakeColab;
@@ -48,6 +48,22 @@ async function delayedCreation() {
 }
 
 describe("creating a runtime", () => {
+  test("malformed or duplicate retired rows cannot be overwritten", async () => {
+    const id = await ocx.ready();
+    const path = colabLedgerPath();
+    const saved = readFileSync(path, "utf8");
+    const data = JSON.parse(saved);
+    try {
+      for (const unconfirmed of [null, [false], [{ ...data.runtimes[0], stopWanted: true, retired: true }]]) {
+        const malformed = JSON.stringify({ ...data, unconfirmed });
+        writeFileSync(path, malformed);
+        await expect(changeLedger(() => [])).rejects.toMatchObject({ code: "ledger_damaged" });
+        expect(readFileSync(path, "utf8")).toBe(malformed);
+      }
+    } finally { writeFileSync(path, saved); }
+    expect((await ocx.call("DELETE", `/api/colab/runtimes/${id}`)).status).toBe(200);
+  });
+
   test("is written down first, and a creation that takes long is asked for again with the same IDs", async () => {
     let recorded: unknown;
     colab.onCreate = (_id, attempt) => {
@@ -534,9 +550,10 @@ describe("giving a runtime back", () => {
     expect(deletions()).toHaveLength(before + 1);
     await colab.clock.jump(6 * 24 * 60 * MINUTE);
     expect((await status()).runtimes).toEqual([expect.objectContaining({ id, state: "stopping" })]);
-    // Google ends every runtime within a day, so after a week nothing is left to delete.
+    // After a week the stop retires from automatic retries but remains unconfirmed.
     await colab.clock.jump(24 * 60 * MINUTE);
     expect([(await status()).runtimes, ocx.ledger.runtimes]).toEqual([[], []]);
+    expect((await status()).cleanupIncomplete).toBe(true);
     const all = deletions().length;
     await colab.clock.advance(60 * MINUTE);
     expect(deletions()).toHaveLength(all);
@@ -936,6 +953,48 @@ describe("the end of the sign-in", () => {
     expect(deletions()).toHaveLength(1);
   });
 
+  test("a pause during hardware lookup blocks reservation and submission", async () => {
+    const answer = ocx.google.intercept!;
+    ocx.google.intercept = async (url, init) => {
+      const response = await answer(url, init);
+      if (String(url).includes("runtimespecs")) updateColabSettings({ agentAccess: false });
+      return response;
+    };
+    try {
+      await expect(ocx.service.runtimes.start({}, 30)).rejects.toMatchObject({ code: "agent_access_off" });
+      expect([colab.creations, deletions(), ocx.ledger.runtimes]).toEqual([[], [], []]);
+    } finally { ocx.google.intercept = answer; }
+  });
+
+  test.each(["reserved", "refresh", "uncertain"])("a pause before runtime submission preserves earlier uncertainty (%s)", async stage => {
+    const admit = store.withLoginOnlyAdmission;
+    const gate = spyOn(store, "withLoginOnlyAdmission").mockImplementationOnce(async (provider, register) => {
+      await admit(provider, register);
+      if (stage === "reserved") updateColabSettings({ agentAccess: false });
+    });
+    if (stage === "refresh") {
+      colab.onCreate = (_id, attempt) => attempt === 1 ? googleError(401, {}) : undefined;
+      ocx.google.token = () => { updateColabSettings({ agentAccess: false }); return Promise.resolve(tokenAnswer("one")); };
+    }
+    if (stage === "uncertain") colab.onCreate = (id, attempt) => {
+      if (attempt !== 1) return;
+      colab.addRuntime(id);
+      throw new Error("lost acknowledgement");
+    };
+    try {
+      const start = await ocx.service.runtimes.start({}, 30);
+      await settle();
+      if (stage === "uncertain") {
+        updateColabSettings({ agentAccess: false });
+        await colab.clock.advance(9 * SECOND);
+      }
+      await expect(start.ready).rejects.toMatchObject({ code: "agent_access_off" });
+      expect(colab.creations).toHaveLength(stage === "reserved" ? 0 : 1);
+      expect(deletions()).toHaveLength(stage === "uncertain" ? 1 : 0);
+      expect(ocx.ledger.runtimes).toEqual([]);
+    } finally { gate.mockRestore(); }
+  });
+
   test("a start waiting for specs cannot use a replacement login after sign-out", async () => {
     const entered = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
@@ -992,14 +1051,15 @@ describe("the end of the sign-in", () => {
     expect(getCredential("google-colab")).toBeNull();
   });
 
-  test("a confirmed stop survives a failed ledger write during a login conflict", async () => {
+  async function confirmedStopAfterLogin(markerFails: boolean) {
     const id = await ocx.ready();
     const account = getAccountSet("google-colab")!.activeAccountId;
     const credential = getCredential("google-colab")!;
     const path = colabLedgerPath();
     const answer = ocx.google.intercept!;
     let stopped = false;
-    const failure = spyOn(ledger, "dropLedgerRow").mockRejectedValueOnce(new ColabSettingsError("ledger_not_saved"));
+    const marker = markerFails ? spyOn(ledger, "changeLedger").mockRejectedValueOnce(new ColabSettingsError("ledger_not_saved")) : undefined;
+    const failure = spyOn(ledger, "dropLedgerRow").mockRejectedValue(new ColabSettingsError("ledger_not_saved"));
     ocx.google.intercept = async (url, init) => {
       const response = await answer(url, init);
       if (init.method === "DELETE") {
@@ -1017,18 +1077,23 @@ describe("the end of the sign-in", () => {
         code: "login_changed", cleanup: { stopped: 1, unconfirmed: 0, ledgerComplete: false },
       } });
       expect(getCredential("google-colab")).not.toBeNull();
+      if (markerFails) expect(ocx.ledger.runtimes[0]).not.toHaveProperty("stopWanted");
+      await ocx.service.runtimes.lookOnce();
+      expect(await status()).toMatchObject({ cleanupIncomplete: true, runtimes: [] });
     } finally {
       failure.mockRestore();
+      marker?.mockRestore();
       ocx.google.intercept = answer;
     }
-    expect((await status()).cleanupIncomplete).toBe(true);
     await ocx.service.runtimes.lookOnce();
-    expect(deletions()).toHaveLength(1);
-    // The owner waits one minute before reconciling a row it no longer tracks.
-    await colab.clock.advance(MINUTE + SECOND);
-    await ocx.service.runtimes.lookOnce();
+    expect(ocx.ledger.runtimes).toEqual([]);
     expect((await status()).cleanupIncomplete).toBeUndefined();
-  });
+    await colab.clock.advance(MINUTE + SECOND);
+    expect(deletions()).toHaveLength(1);
+  }
+
+  test("a confirmed stop with two failed ledger writes is hidden until local cleanup", () => confirmedStopAfterLogin(true));
+  test("a confirmed stop survives a failed ledger write during a login conflict", () => confirmedStopAfterLogin(false));
 
   test("a login conflict reports an unconfirmed stop even if the ledger update failed", async () => {
     const id = await ocx.ready();
@@ -1056,6 +1121,8 @@ describe("the end of the sign-in", () => {
       writeFileSync(path, entry);
       ocx.google.intercept = answer;
     }
+    expect((await status()).cleanupIncomplete).toBe(true);
+    ocx.restart();
     expect((await status()).cleanupIncomplete).toBe(true);
     expect((await ocx.call("DELETE", `/api/colab/runtimes/${id}`)).status).toBe(200);
     expect((await status()).cleanupIncomplete).toBeUndefined();
@@ -1093,7 +1160,7 @@ describe("the end of the sign-in", () => {
     expect((await status()).cleanupIncomplete).toBeUndefined();
   });
 
-  test("a runtime whose account is not saved any more is left alone, and forgotten once Google must have ended it", async () => {
+  test("retiring an unresolved runtime keeps the warning and an explicit stop target", async () => {
     const id = await ocx.ready();
     colab.onRest = method => method === "DELETE" ? new Response(null, { status: 403 }) : undefined;
     expect((await ocx.call("POST", "/api/oauth/logout?provider=google-colab")).status).toBe(200);
@@ -1110,12 +1177,17 @@ describe("the end of the sign-in", () => {
     expect(JSON.stringify(other)).not.toContain(id);
     await colab.clock.advance(10 * MINUTE);
     expect(ocx.google.calls.filter(call => call.url.includes(id))).toEqual([]);
-    // Google would answer "no such runtime", and the row would be gone.
+    // Age ends automatic retries. It is not a receipt from Google.
     expect(ocx.ledger.runtimes).toHaveLength(1);
     await colab.clock.advance(8 * 24 * 60 * MINUTE);
     await ocx.ready();
     await colab.clock.advance(MINUTE);
     expect(ocx.ledger.runtimes.map(row => row.id)).not.toContain(id);
-    expect(await status()).not.toHaveProperty("cleanupIncomplete");
+    ocx.restart();
+    expect((await status()).cleanupIncomplete).toBe(true);
+    expect(ocx.google.calls.filter(call => call.url.includes(id))).toEqual([]);
+    await ocx.google.signInAs("one");
+    expect((await ocx.call("DELETE", `/api/colab/runtimes/${id}`)).status).toBe(200);
+    expect((await status()).cleanupIncomplete).toBeUndefined();
   });
 });

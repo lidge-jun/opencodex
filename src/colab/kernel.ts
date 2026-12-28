@@ -16,7 +16,7 @@ import { randomUUID } from "node:crypto";
 import { readBoundedResponseBody } from "../lib/bounded-body";
 import type { ColabClock } from "./clock";
 import { RuntimeUnreachableError, type ColabConnections, type RuntimeSocket } from "./connection";
-import { ColabRequestError } from "./errors";
+import { assertAgentAccess, ColabRequestError } from "./errors";
 import { ColabApiError } from "./google-api";
 import type { OutputCollector } from "./output";
 import type { OwnRuntime } from "./runtimes";
@@ -195,7 +195,10 @@ export class ColabKernels {
   /** Follow the code over one connection. */
   async #follow({ runtime, session, output, stop, onSent }: KernelRequest, run: CodeRun, signal: AbortSignal, onOpen: () => void): Promise<Ending> {
     signal.throwIfAborted();
-    if (!run.sent) run.kernel = await this.#openSession(runtime, session, signal);
+    if (!run.sent) {
+      assertAgentAccess();
+      run.kernel = await this.#openSession(runtime, session, signal);
+    }
     const seenFromOutside = run.sent ? await this.#stateOf(runtime, run.kernel, signal) : undefined;
     if (seenFromOutside === "dead") return "process";
     const ending = Promise.withResolvers<Ending>();
@@ -217,6 +220,8 @@ export class ColabKernels {
       socket?.send(this.#message(run, question, "history_request", { hist_access_type: "range", session: 0, start: -1, stop: null, raw: true, output: false }));
     };
     const sendCode = (): void => {
+      // The policy may have changed while waiting for kernel history.
+      try { assertAgentAccess(); } catch (error) { return ending.reject(error); }
       run.sent = true;
       onSent();
       socket?.send(this.#message(run, run.id, "execute_request", { code: run.code, silent: false, store_history: true, user_expressions: {}, allow_stdin: false, stop_on_error: false }));

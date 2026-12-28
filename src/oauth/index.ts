@@ -279,7 +279,10 @@ export async function removeOAuthAccount(provider: string, accountId: string, pr
     : undefined;
   if (reservation === null) return { removed: false };
   try {
-    const remove = () => removeAccount(provider, accountId, preventSwitch, reservation?.target);
+    // Only the transaction knows whether removal actually promotes a survivor.
+    const beforeSwitch = provider === GOOGLE_COLAB_PROVIDER_ID && !preventSwitch
+      ? (await import("../colab/state")).pauseForColabPromotion : undefined;
+    const remove = () => removeAccount(provider, accountId, preventSwitch, reservation?.target, beforeSwitch);
     const { value: removed, ...cleanup } = await OAUTH_PROVIDERS[provider]?.endSignIn?.(accountId, remove) ?? { value: await remove() };
     return { removed, ...cleanup };
   } finally {

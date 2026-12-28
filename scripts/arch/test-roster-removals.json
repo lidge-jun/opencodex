@@ -667,6 +667,11 @@
       "name": "a JSON file > with a comment is refused with what to do, and no longer once the user has taken the entry out",
       "reason": "An escaped server name can be absent from the raw text. Keep unreadable files and ownership records intact until the user repairs the syntax, then verify the missing entry.",
       "replacedBy": "a JSON file > an unreadable file keeps its ownership record until removal can be verified"
+    },
+    {
+      "name": "the end of the sign-in > a runtime whose account is not saved any more is left alone, and forgotten once Google must have ended it",
+      "reason": "The seven-day retry cutoff cannot prove a cloud stop. Preserve the active-list check and additionally require a warning after restart and an explicit stop.",
+      "replacedBy": "the end of the sign-in > retiring an unresolved runtime keeps the warning and an explicit stop target"
     }
   ]
 }

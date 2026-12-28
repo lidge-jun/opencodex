@@ -409,6 +409,25 @@ describe("a JSON file", () => {
     expect(connectColabClient("claude", options).changed).toBe(true);
   });
 
+  test("uninstall keeps unreadable and incomplete ownership records for repair", () => {
+    write("claude", "{}");
+    connectColabClient("claude", options);
+    const target = join(home, ".opencodex", "colab-client-entries.json");
+    const original = readFileSync(target, "utf8");
+    const file = read("claude");
+    const row = JSON.parse(original).claude;
+    for (const broken of ["{", "[]", '{"claude":null}', JSON.stringify({ claude: { ...row, roots: [true] } }),
+      JSON.stringify({ claude: { ...row, previous: 1 } }), JSON.stringify({ claude: { ...row, retiring: {} } })]) {
+      writeFileSync(target, broken);
+      expect(refusal(() => disconnectRecordedColabClients(options)).code).toBe("config_unreadable");
+      expect(readFileSync(target, "utf8")).toBe(broken);
+      expect(read("claude")).toBe(file);
+    }
+    writeFileSync(target, original);
+    disconnectRecordedColabClients(options);
+    expect(read("claude")).toBe("{}");
+  });
+
   test("an unreadable file keeps its ownership record until removal can be verified", () => {
     write("claude", "{}\n");
     write("codex", "");

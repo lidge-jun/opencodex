@@ -5,7 +5,7 @@
  * The routes that start or use a runtime serve the agent tools of `ocx colab mcp`. That process
  * holds no Google credential. Every error here carries fixed text and a code.
  */
-import { ColabRequestError, describeColabError } from "../../colab/errors";
+import { assertAgentAccess, ColabRequestError, describeColabError } from "../../colab/errors";
 import { colabPolicyRevision } from "../../colab/file-policy";
 import { FILE_PART_MAX_BYTES, remotePath } from "../../colab/files";
 import { ColabApiError, currentColabAccount } from "../../colab/google-api";
@@ -109,11 +109,6 @@ function queryInteger(url: URL, name: string, min: number, max: number): number 
   const text = url.searchParams.get(name) ?? "";
   const value = /^\d{1,15}$/.test(text) ? Number(text) : NaN;
   return value >= min && value <= max ? value : invalid(`${name} must be a whole number from ${min} to ${max}.`);
-}
-
-/** Signing in is the consent for agents, until the user turns their access off. */
-function assertAgentAccess(): void {
-  if (!readColabState().agentAccess) throw new ColabRequestError("agent_access_off");
 }
 
 // --- Answers -----------------------------------------------------------------------------------
