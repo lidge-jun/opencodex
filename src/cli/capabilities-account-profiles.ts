@@ -127,12 +127,12 @@ export const ACCOUNT_PROFILE_CAPABILITIES: readonly Capability[] = [
   {
     command: ["account","grok-reset-coupons"],
     summary: "Inspect Grok reset coupons. Redeem coupons in the OCX dashboard.",
-    routes: [{"method":"GET","path":"/api/grok/reset-coupons"},{"method":"POST","path":"/api/grok/reset-coupons/consume"}],
-    flags: [{"name":"--consume","value":"boolean","summary":"Legacy spend request; the CLI cannot authorize redemption."},{"name":"--yes","value":"boolean","summary":"Legacy confirmation for --consume; not a dashboard session."},{"name":"--token-id","value":"string","summary":"Coupon selected for a legacy --consume request."},{"name":"--operation-id","value":"string","summary":"UUIDv4 retry identity for a legacy --consume request."},{"name":"--json","value":"boolean","summary":"Emit the coupon inventory as JSON."}],
-    mutates: true,
+    routes: [{ method: "GET", path: "/api/grok/reset-coupons" }],
+    flags: [{ name: "--json", value: "boolean", summary: "Emit the coupon inventory as JSON." }],
+    mutates: false,
     json: "payload",
-    details: ["An admin token can inspect remaining coupons and their validity windows. To redeem, open the account’s ticket badge under Providers > xAI Grok > Accounts in the dashboard. Redemption requires a dashboard session; --consume --yes is accepted for compatibility only."],
-    usage: "ocx account grok-reset-coupons [account-id] [--json]",
+    details: ["Omit the account ID to inspect the selected xAI account. To redeem, open the account’s ticket badge under Providers > xAI Grok > Accounts in the dashboard."],
+    usage: "ocx account grok-reset-coupons [<account-id>] [--json]",
   },
   {
     command: ["account","pause"],

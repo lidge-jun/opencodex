@@ -294,26 +294,21 @@ State-changing: yes. JSON mode: `envelope`.
 
 ### `ocx account grok-reset-coupons`
 
-Usage: `ocx account grok-reset-coupons [account-id] [--json]`
+Usage: `ocx account grok-reset-coupons [<account-id>] [--json]`
 
 Inspect Grok reset coupons. Redeem coupons in the OCX dashboard.
 
-State-changing: yes. JSON mode: `payload`.
+State-changing: no. JSON mode: `payload`.
 
 | Method | Route |
 |---|---|
 | GET | `/api/grok/reset-coupons` |
-| POST | `/api/grok/reset-coupons/consume` |
 
 | Flag | Value | Meaning |
 |---|---|---|
-| `--consume` | boolean | Legacy spend request; the CLI cannot authorize redemption. |
-| `--yes` | boolean | Legacy confirmation for --consume; not a dashboard session. |
-| `--token-id` | string | Coupon selected for a legacy --consume request. |
-| `--operation-id` | string | UUIDv4 retry identity for a legacy --consume request. |
 | `--json` | boolean | Emit the coupon inventory as JSON. |
 
-- An admin token can inspect remaining coupons and their validity windows. To redeem, open the account’s ticket badge under Providers > xAI Grok > Accounts in the dashboard. Redemption requires a dashboard session; --consume --yes is accepted for compatibility only.
+- Omit the account ID to inspect the selected xAI account. To redeem, open the account’s ticket badge under Providers > xAI Grok > Accounts in the dashboard.
 
 ### `ocx account pause`
 
@@ -770,26 +765,18 @@ Usage: `ocx account reset-credits <account-id|main> [--confirm-account] [--json]
 
 Inspect Codex reset credits. Redeem credits in the OCX dashboard.
 
-State-changing: yes. JSON mode: `payload`.
+State-changing: no. JSON mode: `payload`.
 
 | Method | Route |
 |---|---|
 | GET | `/api/codex-auth/reset-credits` |
-| POST | `/api/codex-auth/reset-credits/consume` |
-| POST | `/api/codex-auth/reset-credits/consume-selected` |
-| POST | `/api/codex-auth/reset-credits/consume-confirmed` |
 
 | Flag | Value | Meaning |
 |---|---|---|
 | `--confirm-account` | boolean | Inspect the inventory and require a receipt for its current account. |
-| `--consume` | boolean | Legacy spend request; the CLI cannot authorize redemption. |
-| `--yes` | boolean | Legacy confirmation for --consume; not a dashboard session. |
-| `--account-receipt` | string | Account receipt for a legacy --consume request. |
-| `--credit-id` | string | Credit selected for a legacy --consume request; requires --operation-id. |
-| `--operation-id` | string | UUIDv4 retry identity; required with --credit-id and only valid with --consume. |
 | `--json` | boolean | Emit reset-credit state or receipt. |
 
-- Inspection, including --confirm-account, works with an admin token. To redeem, open Reset Credits for the account in the dashboard. All consume modes require a dashboard session; --consume --yes is accepted for compatibility only.
+- Inspection, including --confirm-account, works with an admin token. To redeem, open Reset Credits for the account in the dashboard.
 
 ### `ocx account main doctor`
 

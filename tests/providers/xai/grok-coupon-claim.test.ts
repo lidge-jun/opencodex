@@ -137,12 +137,13 @@ test("a CLI consume confirmation cannot substitute for a dashboard session", asy
   const stderr = spyOn(console, "error").mockImplementation(() => {});
   const stdout = spyOn(console, "log").mockImplementation(() => {});
   spies.push(stderr, stdout);
-  expect(await handleAccountAuthCommand("grok-reset-coupons", ["--consume", "--yes", "--operation-id", OP], deps)).toBe(1);
-  expect(stderr).toHaveBeenCalledWith(expect.stringContaining("Providers > xAI Grok > Accounts in the OCX dashboard"));
+  expect(await handleAccountAuthCommand("grok-reset-coupons", ["--consume", "--yes", "--operation-id", OP], deps)).toBe(2);
+  expect(responses).toEqual([]);
+  expect(stderr).toHaveBeenCalledWith(expect.stringContaining("Redeem coupons in the OCX dashboard"));
   expect(stdout).not.toHaveBeenCalled();
   expect(await handleAccountAuthCommand("grok-reset-coupons", ["fixture-account", "--json"], deps)).toBe(0);
   expect(JSON.parse(stdout.mock.calls[0]![0])).toMatchObject({ remaining: 1, tokens: [TOKEN] });
-  expect(responses).toEqual([403, 200]);
+  expect(responses).toEqual([200]);
   expect(redeem).not.toHaveBeenCalled();
 });
 
