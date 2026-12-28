@@ -3793,6 +3793,8 @@ export const zhTW: Record<TKey, string> = {
   "integrations.tab.githubCopilot": "GitHub Copilot CLI",
   "api.clientConfig.clientGithubCopilot": "GitHub Copilot CLI",
   "integrations.semantics.githubCopilot": "在 GitHub Copilot CLI 的 providers.json 中新增 opencodex 供應商（COPILOT_HOME 或 COPILOT_PROVIDERS_CONFIG 可變更位置）。路由模型會以 opencodex/<provider>/<model> 出現在 CLI 的模型選擇器中。需要回環存取。保留其他供應商；復原會還原快照。",
+  "integrations.tab.geminiCli": "Gemini CLI",
+  "integrations.semantics.geminiCli": "透過 ~/.gemini/.env 中的兩行設定，以及同一資料夾 settings.json 中的 API 金鑰登入方式，將 Gemini CLI 連接到 opencodex（GEMINI_CLI_HOME 可變更兩者的位置）。請以 gemini -m <provider>/<model> 啟動。含有自己的 .env 檔案的資料夾，或 Gemini CLI 不信任的資料夾，不會使用此連線。需要回送存取。其他設定與註解會保留。",
   "integrations.tab.cline": "Cline CLI",
   "integrations.tab.kilo": "Kilo",
   "integrations.tab.droid": "Factory Droid",

@@ -28,6 +28,7 @@ export const FILE_INTEGRATION_CLIENTS = [
   "t3code",
   "github-copilot-app",
   "github-copilot",
+  "gemini-cli",
 ] as const;
 
 export type FileIntegrationClientId = (typeof FILE_INTEGRATION_CLIENTS)[number];
@@ -90,6 +91,8 @@ export interface IntegrationStatus {
   reason?: IntegrationReason;
   conflictPaths?: string[];
   candidateFailurePath?: string;
+  /** A conflict that turning the integration off resolves: it takes out what is ours and leaves the user's changes. */
+  canDisconnect?: boolean;
   /**
    * The store this client reads instead of `configPath`, when one exists.
    *
@@ -134,9 +137,12 @@ export interface DroidReasoningStatus {
   defaults: Record<string, string>;
 }
 
-/** A candidate issue can block adding Kilo while removal still targets its recorded file. */
+/**
+ * A state that blocks connecting while disconnecting still works: a candidate issue beside Kilo's recorded file, or any
+ * conflict the server reports with canDisconnect.
+ */
 export function canDisableKiloWithCandidateIssue(status: IntegrationStatus): boolean {
-  return status.clientId === "kilo" && !!status.lastOpId
+  return status.canDisconnect === true || status.clientId === "kilo" && !!status.lastOpId
     && (status.reason === "candidate-conflict"
       || ((status.safetyState ?? status.state) === "unsafe" && !!status.candidateFailurePath
         && status.candidateFailurePath !== status.configPath));
@@ -329,6 +335,9 @@ const PLAN_SCHEMA_PATHS = new Set([
   // GitHub Copilot keeps its provider and model rows in two arrays; model rows
   // share the `models.*` template above.
   "providers.[name=opencodex]",
+  "env.GOOGLE_GEMINI_BASE_URL",
+  "env.GEMINI_API_KEY",
+  "settings.security.auth.selectedType",
   "llm-pi-ai.providers.opencodex",
   "custom_provider.opencodex",
   "providers.[id=opencodex]",

@@ -2690,6 +2690,8 @@ export const vi: Record<TKey, string> = {
   "integrations.tab.githubCopilot": "GitHub Copilot CLI",
   "api.clientConfig.clientGithubCopilot": "GitHub Copilot CLI",
   "integrations.semantics.githubCopilot": "Thêm một nhà cung cấp opencodex vào providers.json của GitHub Copilot CLI (COPILOT_HOME hoặc COPILOT_PROVIDERS_CONFIG thay đổi vị trí). Các mô hình được định tuyến xuất hiện dưới dạng opencodex/<provider>/<model> trong bộ chọn mô hình của CLI. Yêu cầu truy cập loopback. Giữ nguyên các nhà cung cấp khác; Hoàn tác khôi phục bản chụp.",
+  "integrations.tab.geminiCli": "Gemini CLI",
+  "integrations.semantics.geminiCli": "Kết nối Gemini CLI với opencodex bằng hai dòng trong ~/.gemini/.env và chế độ đăng nhập bằng khóa API trong settings.json cùng thư mục (GEMINI_CLI_HOME đổi vị trí cả hai). Khởi động bằng gemini -m <provider>/<model>. Thư mục có tệp .env riêng, hoặc thư mục mà Gemini CLI không tin cậy, sẽ không dùng kết nối này. Cần truy cập loopback. Các cài đặt và chú thích khác được giữ nguyên.",
   "integrations.tab.cline": "Cline CLI",
   "integrations.tab.kilo": "Kilo",
   "integrations.tab.droid": "Factory Droid",

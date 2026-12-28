@@ -378,6 +378,16 @@
     ]
   },
   {
+    "path": "clients/gemini-cli.md",
+    "tier": 5,
+    "title": "Gemini CLI Client Integration",
+    "scope": "Gemini CLI's .env and settings.json as one target, single-setting ownership and apply refusals.",
+    "documents": [
+      "src/clients/",
+      "src/integrations/"
+    ]
+  },
+  {
     "path": "clients/github-copilot.md",
     "tier": 5,
     "title": "GitHub Copilot CLI Client Integration",

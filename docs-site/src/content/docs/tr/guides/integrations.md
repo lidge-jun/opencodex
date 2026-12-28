@@ -29,6 +29,7 @@ Windows'ta mutlak yol gerektiren geçersiz kılmalar bir sürücü harfi (`C:\Us
 | Kilo | `~/.config/kilo` altında ilk bulunan `kilo.jsonc`, `kilo.json`, `opencode.jsonc`, `opencode.json` veya `config.json` (`XDG_CONFIG_HOME` bu dizini taşır; hiçbiri yoksa `kilo.jsonc` oluşturulur) | JSONC | yeni oturumlarda | `OPENCODEX_KILO_API_KEY` |
 | Command Code | `~/.commandcode/providers.json` (Windows’ta varsayılan ana dizin kullanılırken: `HOME ?? USERPROFILE` değerini yalnızca boş veya sırf boşluklardan oluşmayan mutlak bir Windows yoluysa kullanır, aksi halde `homedir()` kullanılır; ayrıca verilen ana dizin korunur; sonuna `.commandcode\providers.json` eklenir) | JSON | Command Code'un sonraki başlatılmasında | yok — anahtarsız geri döngü (`apiKey: false`); masaüstü uygulaması kendi oturum açmasını gerektirir ve opencodex `auth.json` dosyasına hiçbir zaman yazmaz |
 | Factory Droid | `~/.factory/settings.json` (`%USERPROFILE%\.factory\settings.json` Windows'ta) | JSON | dosya değişince hemen | anahtarsız geri döngü |
+| [Gemini CLI](/guides/integrations/#gemini-cli) | `~/.gemini/.env` + `settings.json` (`GEMINI_CLI_HOME`) | dotenv + JSON | sonraki başlatmada | loopback yer tutucusu veya zaten var olan anahtar |
 
 Desteklenen akıl yürütme düzeylerine sahip GJC modelleri, GJC'nin düzey seçimi sunabilmesi için `reasoning: true`, `thinking.levels` ve `compat.supportsReasoningEffort` alanlarını dışa aktarır. Yerel Codex modelleri, katalogda belirtilmese bile standart düzeylerini alır. Bilinen düzeyi olmayan modellerde bu alanlar bulunmaz. `none` düzey göndermez ve `ultra` gönderimde `max` düzeyine dönüşür; bu yüzden seçeneklerde yer almazlar. Model seçeneklerini güncellemek için entegrasyonu yenileyin.
 
@@ -163,7 +164,7 @@ sahip olduğunuz durum her zaman kurtarılabilir:
 Devre dışı bırakma, yalnızca opencodex'in kendisine ait olarak kaydettiği
 girdileri kaldırır. Dosyanız biz yazdıktan sonra değiştiyse, ne olacağı kendi
 girdilerimizin hâlâ bozulmamış olup olmadığına ve dosyanın biçimine bağlıdır.
-Katı JSON yapılandırmalarında (OpenCode, Pi), bloğumuzun **yanında** yapılan bir
+Katı JSON yapılandırmalarında (örneğin Pi), bloğumuzun **yanında** yapılan bir
 düzenleme — bir MCP sunucusu eklemek, kendinize ait bir sağlayıcı tanımlamak —
 **Güncelleme gerekli (Update needed)** olarak görünür: yenileme, girdilerinizin
 etrafında birleştirir ve onları korur; yalnızca biçimlendirme
@@ -172,13 +173,15 @@ normalleştirilebilir. İstisna, JSON'un birebir yeniden yazamayacağı şeylerd
 büyük bir tam sayı ya da sıfıra çökecek kadar küçük bir sayı), `-0`, aynı
 nesnede iki kez yazılmış bir anahtar veya 1000 seviyeden derin iç içe geçme —
 bu durumda anahtar kilitlenir, böylece
-hiçbir şey sessizce değiştirilmez veya düşürülmez. **OMP**, **DSH**, **Hermes** ve **Kimi Code** de yanındaki
+hiçbir şey sessizce değiştirilmez veya düşürülmez. **OpenCode**, **OpenClaw**, **OMP**, **DSH**, **Hermes**, **Kimi Code** ve **Gemini CLI** de yanındaki
 düzenlemelerden etkilenmez, ama başka bir nedenle: writer'ları yalnızca kendi
 yönetilen aralıklarını bayt bayt yamalar, dosyanın geri kalanı hiçbir
-zaman yeniden yazılmaz. Yorum taşıyabilen diğer biçimlerde (OpenClaw,
-gjc, MiniMax Code, Raycast — bütün belge olarak yazılan YAML ve JSON5) veya
+zaman yeniden yazılmaz. Yorum taşıyabilen diğer biçimlerde (gjc,
+MiniMax Code, Raycast — bütün belge olarak yazılan YAML) veya
 kendi girdilerimiz düzenlenmişse, anahtar kilitlenir ve hangi düzenlemelerin
 size ait olduğunu tahmin etmek yerine devre dışı bırakmayı reddeder.
+
+Gemini CLI istisnadır. Bağlıyken üç ayardan birini değiştirseniz bile anahtarı kapatabilirsiniz: değiştirdiğiniz ayar kalır, yalnızca opencodex'in diğer girdileri kaldırılır. `gemini -m <provider>/<model>` ile başlatın. Kendi `.env` dosyası olan bir projede veya Gemini CLI'nin güvenmediği bir klasörde bu bağlantı kullanılmaz. Kurulum ve sınırlar için [İngilizce Gemini CLI bölümüne](/guides/integrations/#gemini-cli) bakın.
 
 Hermes istisnası: yönetilen bloğa yalnızca `session_affinity_header: session-id` eklenmişse **Apply** ile benimsenebilir; diğer yönetilen alan değişiklikleri çakışma olarak kalır. Uygulanana kadar arka plandaki model listesi güncellemeleri de bekletilir. Ayar provider içindeki tüm modeller için geçerlidir ve bu özelliği destekleyen bir Hermes sürümü gerektirir; önbellek isabet oranı garanti edilmez. [İngilizce yükseltme açıklamasına](/guides/integrations/#hermes-session-affinity) bakın.
 
@@ -230,9 +233,9 @@ sayfasında değiştirilir.
 ## Dürüstçe ne beklenmeli?
 
 **Biçimlendirme genellikle korunmaz.** Uygulama işlemi bir yapılandırmayı
-ayrıştırır ve geri yazar, bu nedenle JSON ve JSON5 yeniden
-biçimlendirilebilir ve JSON5 içindeki yorumlar kaybolur. OMP, DSH, Hermes ve Kimi Code
-istisnadır: OMP ve Hermes YAML yazıcıları yalnızca `providers.opencodex` bölümünü yamalar.
+ayrıştırır ve geri yazar, bu nedenle JSON yeniden
+biçimlendirilebilir. OpenCode, OpenClaw, OMP, DSH, Hermes, Kimi Code ve Gemini CLI
+istisnadır. OpenCode, OpenClaw ve Gemini CLI için yalnızca opencodex'in yönettiği girdiler değişir, yorumlar ve anahtar sırası korunur. OMP ve Hermes YAML yazıcıları yalnızca `providers.opencodex` bölümünü yamalar.
 DSH yazıcısı, Desktop profili varsa `$DSH_HOME/profiles/desktop/cordis.patch.yml` içindeki
 `[id=llm-pi-ai].config.providers.opencodex` satırını, profil yoksa
 `$DSH_HOME/settings.yaml` içindeki `llm-pi-ai.providers.opencodex` bölümünü yamalar;

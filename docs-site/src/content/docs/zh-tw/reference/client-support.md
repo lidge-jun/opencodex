@@ -48,6 +48,7 @@ opencodex 是一個本機閘道，連接你的 AI 程式開發工具與模型。
 | T3 Code | — | JSON | 是 | Anthropic Messages | test-covered ([測試](https://github.com/lidge-jun/opencodex/blob/dev/tests/clients/t3code-client.test.ts)) | — | 僅限本機監聽。透過設定檔旁的鎖定檔協調寫入。套用前先執行該用戶端專屬的檢查，可能拒絕。 |
 | GitHub Copilot Desktop App | — | JSON | 是 | Responses | test-covered ([測試](https://github.com/lidge-jun/opencodex/blob/dev/tests/clients/desktop-copilot-client.test.ts)) | — | 僅限本機監聽。透過設定檔旁的鎖定檔協調寫入。套用前先執行該用戶端專屬的檢查，可能拒絕。 [指南](/zh-tw/guides/github-copilot-app/) |
 | GitHub Copilot CLI | — | JSON | 是 | OpenAI 相容（端點由用戶端選擇） | test-covered ([測試](https://github.com/lidge-jun/opencodex/blob/dev/tests/clients/copilot-cli-client.test.ts)) | — | 僅限本機監聽。透過設定檔旁的鎖定檔協調寫入。套用前先執行該用戶端專屬的檢查，可能拒絕。 |
+| Gemini CLI | — | DOTENV | 是 | Gemini-compatible (GenAI) | test-covered ([測試](https://github.com/lidge-jun/opencodex/blob/dev/tests/clients/gemini-cli-client.test.ts)) | — | 僅限本機監聽。透過設定檔旁的鎖定檔協調寫入。 |
 
 ## 閘道用戶端
 

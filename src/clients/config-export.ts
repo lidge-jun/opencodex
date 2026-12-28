@@ -25,6 +25,8 @@ import { absoluteClientPath, ClientPathError, isAbsoluteClientPath, piAgentDir }
 export { ClientPathError, piAgentDir } from "./client-path";
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
+import { buildGeminiCliClientConfig, buildGeminiCliContribution, geminiCliEnvPath, summarizeGeminiCli } from "./config-export/gemini-cli";
+export { geminiCliEnvPath } from "./config-export/gemini-cli";
 import { FORMAT_MEDIA_TYPE, serializeDocument, type ConfigFormat } from "../integrations/serialize";
 import { fileIO } from "../integrations/config-io";
 import { canonicalizeReasoningEfforts } from "../reasoning-effort";
@@ -1249,6 +1251,8 @@ export const EXPORT_CLIENTS: Record<ExportClientId, ExportClientSpec> = {
     buildContribution: buildOpencodeContribution,
     // carries the dedicated header in provider options
     loopbackOnly: false,
+    // OpenCode reads comments and trailing commas in opencode.json too.
+    jsonc: true,
   },
   pi: {
     id: "pi",
@@ -1555,6 +1559,18 @@ export const EXPORT_CLIENTS: Record<ExportClientId, ExportClientSpec> = {
     summarize: summarizeGithubCopilot,
     validateApply: githubCopilotApplyRefusal,
     buildContribution: buildGithubCopilotContribution,
+    loopbackOnly: true,
+  },
+  "gemini-cli": {
+    id: "gemini-cli",
+    filename: "gemini-cli.env",
+    destination: env => geminiCliEnvPath(env),
+    apiKeyEnv: "",
+    exportHint: "Merge both lines into Gemini CLI's .env and set security.auth.selectedType to \"gemini-api-key\" in settings.json beside it. Then run gemini -m <provider>/<model>. Loopback needs no key.",
+    build: buildGeminiCliClientConfig,
+    format: "dotenv",
+    summarize: summarizeGeminiCli,
+    buildContribution: buildGeminiCliContribution,
     loopbackOnly: true,
   },
 };

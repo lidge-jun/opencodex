@@ -2759,6 +2759,8 @@ export const en = {
   "integrations.tab.githubCopilot": "GitHub Copilot CLI",
   "api.clientConfig.clientGithubCopilot": "GitHub Copilot CLI",
   "integrations.semantics.githubCopilot": "Adds an opencodex provider to the GitHub Copilot CLI providers.json (COPILOT_HOME or COPILOT_PROVIDERS_CONFIG relocates it). Routed models appear in the CLI model picker as opencodex/<provider>/<model>. Requires loopback access. Other providers are preserved; Undo restores the snapshot.",
+  "integrations.tab.geminiCli": "Gemini CLI",
+  "integrations.semantics.geminiCli": "Points Gemini CLI at opencodex with two lines in ~/.gemini/.env and the API-key sign-in mode in settings.json beside it (GEMINI_CLI_HOME relocates both). Start it with gemini -m <provider>/<model>. A folder with its own .env file, or one Gemini CLI does not trust, does not use the connection. Requires loopback access. Your other settings and comments are kept.",
   "integrations.tab.cline": "Cline CLI",
   "integrations.tab.kilo": "Kilo",
   "integrations.tab.droid": "Factory Droid",

@@ -2029,6 +2029,8 @@ export const de: Record<TKey, string> = {
   "integrations.tab.githubCopilot": "GitHub Copilot CLI",
   "api.clientConfig.clientGithubCopilot": "GitHub Copilot CLI",
   "integrations.semantics.githubCopilot": "Fügt einen opencodex-Anbieter zur providers.json der GitHub Copilot CLI hinzu (COPILOT_HOME oder COPILOT_PROVIDERS_CONFIG verschiebt sie). Geroutete Modelle erscheinen als opencodex/<provider>/<model> in der Modellauswahl der CLI. Erfordert Loopback-Zugriff. Andere Anbieter bleiben erhalten; Rückgängig stellt den Snapshot wieder her.",
+  "integrations.tab.geminiCli": "Gemini CLI",
+  "integrations.semantics.geminiCli": "Verbindet Gemini CLI mit opencodex: zwei Zeilen in ~/.gemini/.env und der Anmeldemodus mit API-Schlüssel in der settings.json daneben (GEMINI_CLI_HOME verlegt beide). Starten Sie es mit gemini -m <provider>/<model>. Ein Ordner mit eigener .env-Datei oder einer, dem Gemini CLI nicht vertraut, nutzt die Verbindung nicht. Loopback-Zugriff ist erforderlich. Andere Einstellungen und Kommentare bleiben erhalten.",
   "integrations.tab.cline": "Cline CLI",
   "integrations.tab.kilo": "Kilo",
   "integrations.tab.droid": "Factory Droid",

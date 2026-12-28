@@ -2715,6 +2715,8 @@ export const ru: Record<TKey, string> = {
   "integrations.tab.githubCopilot": "GitHub Copilot CLI",
   "api.clientConfig.clientGithubCopilot": "GitHub Copilot CLI",
   "integrations.semantics.githubCopilot": "Добавляет провайдер opencodex в providers.json CLI GitHub Copilot (COPILOT_HOME или COPILOT_PROVIDERS_CONFIG меняет расположение). Маршрутизируемые модели появляются как opencodex/<provider>/<model> в выборе моделей CLI. Требуется доступ через loopback. Остальные провайдеры сохраняются; отмена восстанавливает снимок.",
+  "integrations.tab.geminiCli": "Gemini CLI",
+  "integrations.semantics.geminiCli": "Подключает Gemini CLI к opencodex: две строки в ~/.gemini/.env и режим входа по API-ключу в settings.json рядом (GEMINI_CLI_HOME меняет расположение обоих файлов). Запускайте командой gemini -m <provider>/<model>. Папка с собственным файлом .env или папка, которой Gemini CLI не доверяет, не использует подключение. Требуется доступ через loopback. Остальные настройки и комментарии сохраняются.",
   "integrations.tab.cline": "Cline CLI",
   "integrations.tab.kilo": "Kilo",
   "integrations.tab.droid": "Factory Droid",

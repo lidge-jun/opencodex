@@ -248,7 +248,7 @@ afterEach(async () => {
 
 async function mountClient(
   active = true,
-  client: "hermes" | "dsh" | "kilo" | "droid" | "qoder" = "hermes",
+  client: "hermes" | "dsh" | "kilo" | "droid" | "qoder" | "gemini-cli" = "hermes",
 ): Promise<void> {
   const [{ createRoot }, { LanguageProvider }, { default: FileIntegrationPage }] = await Promise.all([
     import("react-dom/client"),
@@ -290,7 +290,7 @@ test("mounted Qoder retains Advisor installation guidance", async () => {
  * replays the first response and the new `stateResponse` has no effect. Rotating
  * the base is what makes a state sweep in a single test possible at all.
  */
-async function remountClient(client: "hermes" | "dsh" | "kilo" | "droid" = "hermes"): Promise<void> {
+async function remountClient(client: "hermes" | "dsh" | "kilo" | "droid" | "gemini-cli" = "hermes"): Promise<void> {
   if (root) {
     const current = root;
     await act(async () => { current.unmount(); });
@@ -636,6 +636,18 @@ test("an owned Kilo candidate conflict still offers Disable", async () => {
   expect(requests.find(request => request.method === "PUT")?.body).toEqual({
     enabled: false, operation: "disable", planFingerprint: previewPlan("disable").fingerprint,
   });
+});
+
+test("a Gemini CLI conflict the server can disconnect keeps its switch, any other one locks it", async () => {
+  const conflict = { clientId: "gemini-cli", state: "conflict", reason: "foreign-edit", lastOpId: "owned-operation" };
+  stateResponse = () => json(status({ ...conflict, canDisconnect: true }));
+  await mountClient(true, "gemini-cli");
+  expect(toggleSwitch().disabled).toBe(false);
+  expect(toggleSwitch().getAttribute("aria-checked")).toBe("true");
+
+  stateResponse = () => json(status(conflict));
+  await remountClient("gemini-cli");
+  expect(toggleSwitch().disabled).toBe(true);
 });
 
 test("Kilo can disable past an unsafe later candidate, but not an unsafe selected file", async () => {
