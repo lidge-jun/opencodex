@@ -13,6 +13,7 @@ mod utf8_stream;
 pub mod commit_gate;
 pub mod execution_budget;
 pub mod frame_buffer;
+pub mod runtime_capabilities;
 pub mod sse_decoder;
 pub mod terminal_boundary;
 pub mod turn_state;
