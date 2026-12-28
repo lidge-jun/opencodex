@@ -140,7 +140,10 @@ A refused grant has its own memory for this, described above.
 If a refresh returns a token that names another workspace, the new grant is saved and
 the token is not. The account and its aliases in the same workspace keep their account id, lose their
 access token and need a new login. Accounts of other workspaces that hold the same grant are not affected.
-If that cannot be saved, it applies in this process, and the next write saves it.
+A writer fence refusal after rotation ends the caller's wait, including when the old bearer
+has time left. The flight retains the grant lock and retries publication after repair. A changed
+home or writer epoch ends that attempt without queuing the grant in a replacement home.
+Other save failures leave the mismatch pending in this process for the next write.
 
 An older version reads such an account as one with an expired token. Its background work skips the account because
 of the terminal verdict, but an explicit quota refresh there sends the held grant. Do not share a home between this

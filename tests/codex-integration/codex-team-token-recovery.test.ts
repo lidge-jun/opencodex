@@ -1,4 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,7 +17,7 @@ import { callerMatchesObservedMain } from "../../src/codex/request-owned-main-pi
 import { recordCodexUpstreamOutcome } from "../../src/codex/routing";
 import * as configModule from "../../src/config";
 import { probeProcessLease } from "../../src/local-credentials/observation-lease";
-import { HomeLeaseError } from "../../src/runtime/home-lease";
+import { acquireHomeLease, HomeLeaseError } from "../../src/runtime/home-lease";
 import { recoverPoolBearer401 } from "../../src/server/responses/core-auth";
 import { fakeChatGptJwt, withWorkspaceClaim } from "../helpers/fake-chatgpt-jwt";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
@@ -230,6 +231,65 @@ describe("a change that cannot be saved", () => {
     expect(sent).toEqual(["grant-1", "grant-2"]);
     writeFileSync(storePath(), JSON.stringify({ ...readStore(), alias }));
     expect(readCodexAccountRecord("alias")?.credential).toMatchObject({ refreshToken: "grant-3", accessToken: mismatch ? "" : last });
+  });
+
+  test("a rotated workspace mismatch waits for fence repair and keeps private alias fields", async () => {
+    const lease = acquireHomeLease({ role: "server" });
+    const exec = Database.prototype.exec;
+    let unavailable = false;
+    const fault = spyOn(Database.prototype, "exec").mockImplementation(function (this: Database, sql: string, ...args: never[]) {
+      if (unavailable && sql.endsWith("; BEGIN")) throw Object.assign(new Error("open failed"), { code: "SQLITE_CANTOPEN" });
+      return exec.call(this, sql, ...args);
+    });
+    try {
+      seed("a", { expiresIn: 4 * MINUTE, grant: "fenced-workspace-grant" });
+      const alias = { ...record("a"), generation: 7, extension: "alias-only" };
+      writeFileSync(storePath(), JSON.stringify({ ...readStore(), alias }));
+      const sent = tokenEndpoint(() => {
+        unavailable = true;
+        return Response.json({
+          access_token: withWorkspaceClaim("new", "workspace-other"), refresh_token: "successor", expires_in: 3600,
+        });
+      });
+      const refusal = await failure(getValidCodexToken("a"));
+      expect(refusal).toMatchObject({ cause: { code: "HOME_LEASE_UNAVAILABLE" } });
+      expect(record("a").generation).toBe(1);
+      const opaque = { generation: 7, credential: { future: true } };
+      writeFileSync(storePath(), JSON.stringify({ ...readStore(), alias: opaque }));
+      unavailable = false;
+      await waitUntil(() => record("a").generation === 2);
+      expect(record("alias")).toEqual(opaque);
+      writeFileSync(storePath(), JSON.stringify({ ...readStore(), alias }));
+      expect(await failure(getValidCodexToken("alias"))).toMatchObject({ code: "workspace_mismatch" });
+      seed("b", { grant: "other-grant" });
+      expect(record("alias")).toMatchObject({
+        generation: 8, extension: "alias-only", credential: { refreshToken: "successor", accessToken: "" },
+      });
+      expect(sent).toEqual(["fenced-workspace-grant"]);
+    } finally { unavailable = false; fault.mockRestore(); lease.release(); }
+  });
+
+  test("a superseded workspace mismatch cannot enter the next home's recovery queue", async () => {
+    seed("a", { access: withWorkspaceClaim("old", "workspace-a"), expiresIn: 4 * MINUTE, grant: "home-grant" });
+    const other = mkdtempSync(join(home, "other-home-"));
+    const original = record("a");
+    // Matching generation, grant and workspace make the home fence decisive.
+    writeFileSync(join(other, "codex-accounts.json"), JSON.stringify({ a: original }));
+    const sent = tokenEndpoint(() => {
+      process.env.OPENCODEX_HOME = other;
+      return Response.json({
+        access_token: withWorkspaceClaim("new", "workspace-other"), refresh_token: "successor", expires_in: 3600,
+      });
+    });
+    try {
+      const error = await failure(getValidCodexToken("a"));
+      expect(sent).toEqual(["home-grant"]);
+      expect(readCodexAccountRecord("a")).toEqual(original);
+      expect(error).toMatchObject({ code: "HOME_LEASE_STALE_EPOCH" });
+      seed("b", { access: "bearer-b", grant: "other-grant" });
+      expect(JSON.parse(readFileSync(join(other, "codex-accounts.json"), "utf8")).a).toEqual(original);
+    } finally { process.env.OPENCODEX_HOME = home; }
+    expect(record("a")).toEqual(original);
   });
 
   test("it waits for its own config home", async () => {

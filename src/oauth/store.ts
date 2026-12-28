@@ -1734,6 +1734,7 @@ export async function mergeAccountCredential(
     expectedGeneration?: string;
     afterPrePersistRead?: () => void | Promise<void>;
     assertOwnership?: (store: AuthStore) => void;
+    assertBeforePersist?: () => void;
     /** Set when the row had no reauthentication mark as the refresh started. */
     keepReauthMarkedAfterDispatch?: boolean;
     refreshedToken?: boolean;
@@ -1776,7 +1777,7 @@ export async function mergeAccountCredential(
     }
     return { superseded: false, saved };
   }, [provider, accountId, safe, opts.expectedGeneration], opts.refreshedToken
-    ? { waitMs: REFRESHED_TOKEN_COMMIT_WAIT_MS, lock: { waitTimeoutMs: REFRESHED_TOKEN_COMMIT_WAIT_MS, ...opts.storeLock } }
+    ? { assertBeforePersist: opts.assertBeforePersist, waitMs: REFRESHED_TOKEN_COMMIT_WAIT_MS, lock: { waitTimeoutMs: REFRESHED_TOKEN_COMMIT_WAIT_MS, ...opts.storeLock } }
     : { lock: opts.storeLock });
 }
 // A late refresh failure must not change an operator-paused account's health. Check under

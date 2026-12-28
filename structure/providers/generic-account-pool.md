@@ -109,6 +109,16 @@ Antigravity sibling discovery passes its root/cache authority through `src/oauth
 generic refresh dispatch. `src/oauth/refresh-intent.ts` owns refresh intent and file-lock operations; `src/oauth/store.ts` preserves their public exports. `src/oauth/refresh-lock.ts` owns locked refresh execution, re-exported by the OAuth runtime. After the account lock is acquired and newer credentials are adopted,
 stale discovery stops before the token request without marking the account for reauthentication.
 A rotation already dispatched still persists its result under the existing credential CAS.
+
+For generic, xAI and Anthropic refreshes, `src/oauth/refresh-commit.ts` keeps the account lock
+and the bounded refresh slot when the [home fence](../home-lease.md#taking-over-and-the-writer-epoch)
+refuses a rotated credential. Callers see the refusal. The owner renews its lock and retries only
+the store mutation with backoff outside the store queue. A queue refusal or a timeout acquiring
+`auth.store.lock` during this retry leaves the successor pending. It rechecks the home, epoch, account
+login, credential generation, lock ownership and any Anthropic attempt before publication.
+A replacement wins. The pending credential exists only in memory, so process exit before repair
+can require a new login.
+
 An independent consumer sharing a discovery-cancelled flight releases its waiter permit before
 one new resolution attempt. Callers carrying discovery authority keep the cancellation; unknown
 stale outcomes, including post-dispatch uncertainty, never receive this automatic retry.

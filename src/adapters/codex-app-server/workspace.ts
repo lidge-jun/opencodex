@@ -6,11 +6,11 @@
  * leader actually exits or reap settles, and active clients stay registered until `close()`
  * finishes reaping so a concurrent `runOptionalShutdownHooks()` always awaits full teardown.
  */
-import { execFileSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { getConfigDir } from "../../config/paths";
+import { createOwnedProcessShutdownRegistry } from "../../runtime/owned-processes";
 import {
   didRunOptionalShutdownHooks,
   registerAsyncOptionalShutdownHook,
@@ -36,26 +36,12 @@ interface ClosableClient {
 }
 
 const SHUTDOWN_HOOK_KEY = "codex-app-server-processes";
-const trackedPids = new Set<number>();
+const processRegistry = createOwnedProcessShutdownRegistry(undefined, { clearAfterKill: true });
 const activeClients = new Set<ClosableClient>();
 let exitListenerInstalled = false;
 
-function killPidSync(pid: number): void {
-  try {
-    if (process.platform === "win32") {
-      const taskkill = `${process.env.SystemRoot ?? "C:\\Windows"}\\System32\\taskkill.exe`;
-      execFileSync(taskkill, ["/PID", String(pid), "/T", "/F"], { windowsHide: true, timeout: 1_000, stdio: "ignore" });
-    } else {
-      process.kill(-pid, "SIGKILL");
-    }
-  } catch {
-    /* best effort at process exit */
-  }
-}
-
 function killAllTrackedPidsSync(): void {
-  for (const pid of trackedPids) killPidSync(pid);
-  trackedPids.clear();
+  processRegistry.killAll();
 }
 
 export function isShutdownInProgress(): boolean {
@@ -75,14 +61,14 @@ export function registerCodexAppServerClient(client: ClosableClient, pid: number
     killAllTrackedPidsSync,
   );
   activeClients.add(client);
-  if (pid !== undefined) trackedPids.add(pid);
+  if (pid !== undefined) processRegistry.track(pid);
   return () => {
     activeClients.delete(client);
   };
 }
 
 export function releaseTrackedCodexPid(pid: number | undefined): void {
-  if (pid !== undefined) trackedPids.delete(pid);
+  if (pid !== undefined) processRegistry.release(pid);
 }
 
 function isInside(child: string, parent: string): boolean {

@@ -145,6 +145,8 @@ export const STATE_STORE_FORMATS: readonly StateStoreFormat[] = Object.freeze([
   // Spend, usage and quota.
   authoritative("spend-ledger", "spend-ledger.jsonl", "src/lib/spend-reservation-ledger.ts"),
   credential("spend-ledger-salt", "spend-ledger.salt", "src/lib/spend-reservation-ledger.ts"),
+  coordination("owned-processes-unlocked", "owned-processes-*.json", "src/runtime/owned-processes.ts"),
+  coordination("owned-processes", "owned-processes.json", "src/runtime/owned-processes.ts"),
   // The one-writer lock of the home. Its database also holds the writer epoch, which must never go back.
   coordination("home-lease", "home-lease.sqlite", "src/runtime/home-lease.ts"),
   coordination("home-lease-descriptor", "home-lease.json", "src/runtime/home-lease-descriptor.ts"),
@@ -254,7 +256,9 @@ export const STATE_STORE_FORMATS: readonly StateStoreFormat[] = Object.freeze([
   authoritative("claude-command-shim-receipt", "claude-shim/receipt.json", "src/claude/command-shim.ts"),
   coordination("claude-intercept-ca-lock", "claude-intercept/ca-publication.sqlite", "src/claude/intercept/local-ca.ts"),
   derived("claude-cli-picker-models", "claude-intercept/cli-picker-models.json", "src/claude/intercept/cli-picker.ts"),
-  coordination("claude-remote-tunnels", "claude-intercept/remote-tunnels.json", "src/claude/remote-tunnel.ts"),
+  // Published pre-contract builds report this store. Keep its format readable across updates,
+  // but no PID from this retired file is evidence for signalling a child.
+  coordination("claude-remote-tunnels", "claude-intercept/remote-tunnels.json", "src/runtime/owned-processes.ts"),
   authoritative("claude-picker-authority", "claude-picker/authority.json", "src/claude/intercept/picker-ca-persistence.ts"),
   authoritative("claude-picker-authority-init", "claude-picker/authority-init.json", "src/claude/intercept/picker-ca-persistence.ts"),
   authoritative("claude-picker-ca-owner", "claude-picker/ca-owner.json", "src/claude/intercept/picker-ca.ts"),

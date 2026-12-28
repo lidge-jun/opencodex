@@ -1153,6 +1153,7 @@
 2	Windows %s terminal EOF with native CloseHandle failure retains owner and reports cleanup
 1	Windows (#9230): a different creation time is released; equal or unreadable is not
 1	Windows ACL hardening applies to restore records and leaves client files inherited
+1	Windows ARM64 reads live same-user holder and child ticks without enabling service stop
 1	Windows CMD invocation keeps its interpreter options and launch environment
 1	Windows CONNECT chooser separates browser claude.ai from CLI api.anthropic.com
 1	Windows Node apply launches with an absent runtime
@@ -1564,6 +1565,8 @@
 2	`${protocol} upstream failure delivers 502 and releases ${input === "buffered" ? "a buffered" : "an"} unfinished upload`
 12	`${protocol}: ${scenario} invokes real admission and real native parser/handler`
 2	`${provider} orders full and partial observations per window and generation`
+3	`${provider} refuses an unreadable writer fence before the OAuth exchange`
+3	`${provider} retains a rotated OAuth successor across a writer fence refusal`
 3	`${rejection} refusal has no fabricated history ID`
 6	`${removal} revocation ignores an unrelated malformed journal (${malformed})`
 2	`${resumed ? "resumed" : "enrolled"} remembered session can still log out`
@@ -2043,6 +2046,8 @@
 4	`disk-only destination refuses unresolved move (legacy ${legacy}, source rejected ${rejectSource})`
 5	`disposed budget ignores late ${operation} without resurrecting either accounting scope`
 3	`distributed pause rejects stale or unowned ${change}`
+2	`doctor finds a surviving private tunnel with a ${descriptor} lease descriptor`
+2	`doctor keeps a down forward unverified with ${evidence} in the child registry`
 9	`does not memoize a ${variant} replacement`
 2	`echo flag survives guard, tap and rewrite=${rewrite}`
 2	`empty choice error retains ordinary SSE framing: ${error}`
@@ -3516,6 +3521,7 @@
 1	a live snapshot token without the process capability grants no policy authority
 1	a live task allowance change refreshes both spent and unspent cached state
 1	a live tunnel whose argv cannot be read is not taken as gone
+1	a live unrelated PID with a mismatched startId survives recovery
 1	a live worker PID remains active after the legacy stale window
 1	a loaded launchd job without a process still blocks the update restart
 1	a loaded move receipt protects the completed source outside the load window
@@ -3533,6 +3539,7 @@
 1	a lock directory inside the real OpenCodex home is refused under test before anything is created
 1	a lock is cleared when its owner is gone or its PID names another process
 1	a lock that records its owner's identity is not evicted by age while that owner lives
+1	a lock-unsupported home records a real managed child privately and leaves other owners untouched
 1	a locked coordinator returns the exact typed busy outcome
 1	a log created, rotated or replaced after the mark is read from its start
 1	a login registration for another app cannot credit the observed supervisor
@@ -3786,6 +3793,7 @@
 1	a peer that releases during the final wait is still acquired before the deadline
 1	a peer's clear also drops this process's in-memory hold, so a later refusal is not extended by it
 1	a peer's pending holds from before a clear never come back, however late it flushes
+1	a pending OAuth save stops on a higher writer epoch
 1	a pending crash publication withholds zero and explicit restart changes epoch
 1	a pending exclusive reservation physically excludes another listener
 1	a pending hold is restored on rebind even when the file cannot be read
@@ -3891,6 +3899,7 @@
 1	a private file without permissions is repaired by its owner
 1	a private object starts no process, and a link is left to PowerShell
 1	a probe that cannot answer fails closed, and the spend-ledger owner reports it as unavailable
+1	a probe that exited before registration keeps its output and permits the next launch
 1	a probe that failed while lifecycle work ran counts once, at the time it settled
 1	a probe that hangs never delays noticing a disconnect, and stop() aborts it instead of waiting
 1	a probe that succeeded while lifecycle work ran is neither timed out nor failed, and its tunnel starts afterwards
@@ -4061,6 +4070,7 @@
 3	a refused image_gen iteration stops and meters usage: %j
 1	a refused or reparse prefix-local Node is not treated as absent for PATH fallback
 1	a refused port change leaves the port of the open socket
+1	a refused proxy cannot reap live children and a post-SIGKILL restart reaps every managed child
 1	a refused rename elsewhere, and any other error on Windows, is not retried
 1	a refused replay owner never reaches the link observer, while the owner does
 1	a refused reporter cannot abandon a seed that already started
@@ -4072,6 +4082,7 @@
 1	a refused second stop after wrapper cleanup says the proxy is unsupervised and starts nothing
 1	a refused service restart reports the service's own reason, not its log path
 1	a refused signal stop can reschedule a canceled recycle after disconnect recovery
+1	a refused spend lock cannot sweep and a corrupt registry prevents managed launches
 1	a refused stop keeps the proxy serving and never reports a completed restart
 1	a refused task budget removes only the runtime worker notice
 1	a refused tracked stop leaves the wrappers that supervise the proxy in place
@@ -4145,6 +4156,7 @@
 1	a replacement listener receives no client proof, bearer or message without server identity proof
 1	a replacement lock after original handle close cannot retain the old authority
 1	a replacement lock survives while the original offline apply Worker closes
+1	a replacement login wins over the pending OAuth save
 1	a replacement or metadata change during verification cannot skip hardening
 1	a replacement pidfile that reuses the original pid with another start time keeps the link blocked while it lives
 1	a replacement process mints a fresh authority and records the outgoing public root
@@ -4194,6 +4206,7 @@
 1	a resumed removal that skips a recorded cleanup still runs as an open revoke, so a failed commit leaves the owner unresolved and suspended
 1	a resumed retirement settles its entry before clearing the receipt, so a failed settle is resumed again
 2	a resumed revoke is refused beside a config file from a later build before anything stops, receipt held by %s
+1	a retained OAuth successor survives an auth store lock timeout after fence repair
 8	a retained child deadline refuses %s without publishing or losing cleanup ownership
 1	a retained command delays a later overlapping step
 1	a retained stop defers periodic sync while Home requests keep their original result
@@ -4860,6 +4873,7 @@
 1	an ACL on the plugin directory blocks plugin loading
 1	an API-key compact request carries every configured header
 2	an Anthropic %s probe that only retires the monthly fallback cannot authorize retained bars
+1	an Anthropic intent replacement cannot be cleared or committed through by a pending save
 1	an Anthropic refresh with an unknown outcome still asks for a login
 1	an Anthropic worker answer with only a stale Advisor call needs no continuation
 1	an Antigravity Terms of Service ban pauses the sending account through normalization
@@ -5065,6 +5079,7 @@
 1	an existing snapshot is kept even after the config legitimately changes
 1	an existingCall join reaches the upstream as the caller in Pool mode
 1	an exit that never arrives settles within the bound and says so
+1	an exit while a second listener owns the lease cannot overwrite a replacement registry
 1	an exit whose stderr cannot be read still reaches the reducer
 4	an exited recorded owner goes through the journal and PID fences after %s
 1	an expired lease with a queued waiter is counted out without admitting the waiter
@@ -5365,6 +5380,7 @@
 1	an unreadable ledger during omitted-account lookup keeps the caller on its operation
 1	an unreadable ledger refuses new spends and preserves its bytes
 1	an unreadable listener on a managed port vetoes shared writes end to end
+1	an unreadable live child identity still kills the handle and suspends launches
 1	an unreadable login registration does not prove supervision failed
 1	an unreadable or malformed device store fails closed without issuing a cookie or overwriting it
 1	an unreadable pidfile that becomes readable is watched like any earlier tunnel until its process is gone
@@ -6586,13 +6602,17 @@
 1	distinct Team/Business workspace members sharing chatgptAccountId remain eligible during rotation
 1	distributed image 401 cools the failed key without replaying the paid POST
 1	doctor classifies and explicitly backs up a stable zero-byte coordinator
+1	doctor confirms a remote forward is stopped when no legacy record remains
+1	doctor considers unreadable private registries but ignores lookalike filenames
 1	doctor detects adjacent large file identities
 1	doctor distinguishes unversioned, rowless, and authoritative coordinators
 1	doctor distinguishes zero, pending, retryable, and integrity restore states
 1	doctor inspection is immutable and refuses sidecars, unsafe modes, and symlinks
+1	doctor marks a remote forward without an owned tunnel as unverified
 1	doctor mentions a file that cannot be written and ignores the read-only attribute
 1	doctor names the refusal and its recovery step instead of a restart command
 1	doctor recognizes the native ID retained on an alias row
+1	doctor reports a legacy Claude tunnel as unverified without authorizing a signal
 1	doctor skips an unavailable default intercept port and probes only a valid override
 1	does not bind a cookie to token claims without independent web identity
 1	does not create a database or adopt an incompatible or foreign provider store
@@ -7841,6 +7861,7 @@
 1	loopback hub reads only the explicitly authenticated key and strips account attribution
 1	loopback inspection failure is joined and never treated as a lost candidate
 1	loopback metered consent is explicit on/off, survives partial edits and rejects malformed input before transport
+1	losing the account guard during a delayed interim save stops the remaining refresh
 1	lost enrollment reply retains transaction; repeating the exact command reconciles rather than replaces credentials
 1	lstat to open replacement and every descriptor identity field fail closed
 1	macOS ACL inspection distinguishes plain metadata from access entries
@@ -8238,6 +8259,7 @@
 1	native WebSocket preserves incomplete framing with global opt-in enabled
 1	native Windows own evidence has a registry host and unknown start
 1	native Windows owner observation binds argv to the same identity and refuses unavailable proof
+1	native Windows reads stable creation identities for the holder and its live child
 1	native admission refuses history, unknown flags, rich inputs and duplicate semantics
 1	native aliases retain upstream multi-agent pins in default mode
 1	native and reference typecheck honor root scope and declarations without running a check script or emitting files
@@ -8365,6 +8387,7 @@
 4	no limit headers for: %s
 1	no lineage signal: a new chat never starts a history
 1	no live-config writer calls saveConfig directly
+1	no lock or disabled recovery leaves legacy SSH records and processes untouched
 1	no production module outside the inventory calls a history mutator inline
 1	no refusal is reported when the owner is absent or live, the observation fails, or only its time ran out
 1	no resend without send budget, for a failure after connect, or after a client abort (original error kept)
@@ -9692,8 +9715,10 @@
 1	replacement admission failure is reported separately from no eligible account
 1	replacement clears uncertainty provenance, without reviving credit authority
 1	replacement defers a pending certificate still published by a live owner
+1	replacement during registration kills the new handle and blocks further launches
 1	replacement registration after client cleanup is preserved before normal scheduler stop
 1	replacing a provider credential rechecks its quota before any paid fallback
+1	replacing a registry between observation and signal protects its live target
 1	replacing an alias with a non-alias removes only its matching generated label
 1	replacing an environment-backed secret fences the old response
 1	replay boundary: ordinary buffered native Chat error retains its existing failure status
@@ -26588,8 +26613,10 @@
 1	a partially saved round keeps its lease until the opaque alias is accounted for
 2	a pending workspace mismatch survives opaque holder %s during partial publication
 1	a refused grant is not forgotten while the store is missing
+1	a rotated workspace mismatch waits for fence repair and keeps private alias fields
 2	a second exchange supersedes the first while the alias remains opaque (mismatch: %s)
 2	a successful exchange fences aliases that became opaque in flight (mismatch: %s)
+1	a superseded workspace mismatch cannot enter the next home's recovery queue
 1	a token for another workspace ends the old token, and the next write saves its grant
 1	another process does not take over a claim whose round is not saved
 1	grant cleanup cannot discard the refusal of an opaque holder beside a readable account
@@ -57357,6 +57384,9 @@
 1	preserves OpenCode Go session affinity across key rotation
 1	re-applies xAI cache affinity without OAuth CLI headers after key rotation
 # rotated Codex credential under config lock contention
+1	Codex rechecks the writer fence between grant lock admission and exchange
+2	`a refused forced refresh settles only after repair or takeover (takeover=${takeover})`
+2	`refresh admission surfaces ${code} without waiting for contention`
 1	a busy publication fence is retried without blocking the event loop
 1	a cancelled caller stops waiting while the commit lands
 1	a conflict after every caller has left is handled and frees the grant
@@ -57364,9 +57394,11 @@
 1	a lock held by another process does not cost the rotated token
 1	a lock held for 20 seconds is waited out inside the normal budget
 1	a login that lands during the wait is not overwritten
+1	a refused post-exchange fence keeps the successor and never resends the spent grant
 1	a rotated refresh token is stored once the busy lock is released
 1	accounts refreshing behind one held lock all keep their successors
 1	callers time out, the spent token is never resent, and the commit still lands
+1	refresh admission still waits for actual writer-fence contention
 1	the request and save budgets fit into the life of the grant lock
 # rotated-JWT plan reconciliation across propagated aliases (#2892 gap 3)
 1	a plan-changing rotated JWT reconciles the alias, not just the refresh owner
@@ -66178,12 +66210,15 @@
 1	permissions: dir 0700, file 0600
 1	the real home is refused under test
 # writer epoch
+1	NOTADB still permits auth saves and spend replacement under the lease
+4	`lease claim refuses a successor above the maximum epoch from ${source}`
 1	a damaged config mutation database does not stop a server from starting
 1	a damaged or hand-edited descriptor does not stop the real holder
 1	a new home records its first epoch, so a lost lock file does not repeat it
 1	a published successor refuses config and spend writes before anything changes
 1	a reset credit reservation is refused when the home was taken over just before its transaction
 1	a rotated Codex token waiting to be saved ends when the home was taken over
+1	a rotated token retry refuses a nonbusy fence open failure and can save after repair
 1	a server that slept through a takeover cannot write when it wakes
 1	a start that cannot publish its epoch fails and gives the lock back
 1	a takeover during spend journal compaction keeps the new owner's journal
@@ -66193,7 +66228,9 @@
 1	a takeover while codex-accounts.json is being written stops it before the file is replaced
 1	a write-ahead log does not let a takeover pass a held check
 1	an epoch committed to a write-ahead log is seen although the database file did not change
+1	auth rename refuses a fence read error after the initial authority check
 1	no takeover can publish its epoch between the last check and the rename
+1	spend replacement refuses a nonbusy fence open failure immediately before rename
 # writing the provider store the client reads
 1	a block applied before the client moved keeps the operation on that file
 1	a catalog refresh updates the store rather than reporting nothing to do
