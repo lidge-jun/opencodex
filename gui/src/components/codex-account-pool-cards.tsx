@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { GuardedResume } from "./v2-accounts/guarded-resume";
+import { useState, type ReactNode } from "react";
 import { formatAccountPauseTooltip } from "../account-pause-display";
 import { useT, useI18n } from "../i18n/shared";
 import { useCopyFeedback } from "./use-copy-feedback";
@@ -38,6 +39,9 @@ export function CodexAccountPoolCards({
   onOpenReset,
   onSwitch,
   onTogglePause,
+  quotaSettings,
+  onGuardedResume,
+  resumeNotice,
   pauseUpdatingId,
   pauseBusy,
   onPriorityChange,
@@ -64,6 +68,9 @@ export function CodexAccountPoolCards({
   threshold: number;
   onOpenReset: (account: CodexAccountEntry) => void;
   onSwitch: (account: CodexAccountEntry) => void;
+  onGuardedResume?: (account: CodexAccountEntry) => Promise<void>;
+  resumeNotice?: { id: string; message: string; ok: boolean } | null;
+  quotaSettings?: (entry: CodexAccountEntry) => ReactNode;
   onTogglePause: (account: CodexAccountEntry) => void;
   pauseUpdatingId: string | null;
   pauseBusy: boolean;
@@ -163,6 +170,9 @@ export function CodexAccountPoolCards({
                   {t("codexAuth.reauthenticate")}
                 </button>
               )}
+              {a.paused && onGuardedResume && (
+                <GuardedResume name={label} disabled={pauseBusy} resume={() => onGuardedResume(a)} />
+              )}
               <button
                 type="button"
                 className="acc-icon-btn codex-auth-action-btn"
@@ -227,6 +237,7 @@ export function CodexAccountPoolCards({
                     />
                   </AccountSetting>
                 )}
+                {moreOpen.has(a.id) && quotaSettings?.(a)}
                 <AccountSetting label={<span className="mono">{t("prov.accountId")}: {displayAccountId(a.id)}</span>}>
                   <button type="button" className="btn btn-ghost btn-sm" onClick={() => idCopy.copy(a.id, a.id)}>
                     {idCopy.outcomeFor(a.id) === "copied" ? t("startup.copied") : t("codexAuth.copyId")}
@@ -247,6 +258,8 @@ export function CodexAccountPoolCards({
               </AccountMore>
             }
           >
+            {resumeNotice?.id === a.id && <InlineBanner className="mt-2" role={resumeNotice.ok ? "status" : "alert"}
+              tone={resumeNotice.ok ? "ok" : "warn"}>{resumeNotice.message}</InlineBanner>}
             {(healthSummary || inCooldown || showReauth) && (
               <div className="acc-row__notes">
                 {healthSummary && (

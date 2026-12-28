@@ -92,7 +92,6 @@ const ACCOUNT_USAGE = `Usage:
   ocx account main <doctor|list|register|add|reauth|switch|recover> ...
 
 Reset credits and coupons: inspect here; redeem in the OCX dashboard.
-The legacy --consume --yes flags cannot authorize redemption.
 
 List and switch provider accounts and API-key pools (masked output only).
 'main' selects the Codex App login for the openai account pool; 'auto' clears the

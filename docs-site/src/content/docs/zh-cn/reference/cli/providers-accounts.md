@@ -318,7 +318,7 @@ security find-generic-password -w openrouter | ocx account add-key openrouter --
 
 ### `ocx account reset-credits <id|main> [--confirm-account] [--json]`
 
-查看 Codex 重置额度。 管理员令牌可用于查询。为兼容旧版本而保留的 `--consume --yes` 选项不能用于兑换。
+查看 Codex 重置额度。 管理员令牌可用于查询。
 
 ```bash
 ocx account reset-credits main --confirm-account --json
@@ -328,7 +328,7 @@ ocx account reset-credits main --confirm-account --json
 
 ### `ocx account grok-reset-coupons [<account-id>] [--json]`
 
-查看 Grok 重置券。 管理员令牌可用于查询。为兼容旧版本而保留的 `--consume --yes` 选项不能用于兑换。
+查看 Grok 重置券。 管理员令牌可用于查询。
 
 ```bash
 ocx account grok-reset-coupons

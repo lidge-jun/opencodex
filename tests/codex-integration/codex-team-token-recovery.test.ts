@@ -2,7 +2,7 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { getValidCodexToken, markCodexAccountValidated, saveCodexAccountCredential } from "../../src/codex/account-store";
+import { getValidCodexToken, markCodexAccountValidated, readCodexAccountRecord } from "../../src/codex/account-store";
 import { isAccountNeedsReauth } from "../../src/codex/account-runtime-state";
 import { fetchFreshPoolAccountQuota } from "../../src/codex/auth-api/pool-quota-probe";
 import { clearMainAccountInfoCache, observeMainQuotaCredential, observeMainQuotaIdentity } from "../../src/codex/main-account-cache";
@@ -15,6 +15,8 @@ import {
 import { callerMatchesObservedMain } from "../../src/codex/request-owned-main-pin";
 import { recordCodexUpstreamOutcome } from "../../src/codex/routing";
 import * as configModule from "../../src/config";
+import { probeProcessLease } from "../../src/local-credentials/observation-lease";
+import { HomeLeaseError } from "../../src/runtime/home-lease";
 import { recoverPoolBearer401 } from "../../src/server/responses/core-auth";
 import { fakeChatGptJwt, withWorkspaceClaim } from "../helpers/fake-chatgpt-jwt";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
@@ -35,12 +37,12 @@ const unwritable = async <T>(work: () => T | Promise<T>): Promise<T> => {
 };
 
 /** A recovery whose claim and refreshed credential are saved, and whose result is not. */
-const recoverUnsaved = async () => {
+const recoverUnsaved = async (error: Error = Object.assign(new Error("no"), { code: "EACCES" })) => {
   const errors = spyOn(console, "error").mockImplementation(() => {});
   const { atomicWriteFile } = configModule;
   const write = spyOn(configModule, "atomicWriteFile").mockImplementation((...args) => {
     const claimId = record("a").sameBearer401State?.activeClaim?.claimId;
-    if (claimId && !String(args[1]).includes(claimId + '",\n        "ownerPid')) throw Object.assign(new Error("no"), { code: "EACCES" });
+    if (claimId && !String(args[1]).includes(claimId + '",\n        "ownerPid')) throw error;
     return atomicWriteFile(...args);
   });
   try { return await recover(); } finally { write.mockRestore(); errors.mockRestore(); }
@@ -200,6 +202,16 @@ describe("a change that cannot be saved", () => {
     expect(await peer()).toMatchObject({ sent: 1, result: { kind: "rejected", quarantine: true } });
     expect(await peer()).toMatchObject({ sent: 0, result: { kind: "rejected", quarantine: true } });
   });
+});
+
+test.each([true, false])("a claim's lease outlives a failed save only while this process can still save (home taken over: %s)", async takenOver => {
+  seed("a");
+  tokenEndpoint(call => sameBearer(call));
+  await recoverUnsaved(takenOver ? new HomeLeaseError("HOME_LEASE_STALE_EPOCH", "taken over") : undefined);
+  const { claimId } = record("a").sameBearer401State!.activeClaim!;
+  expect(probeProcessLease(home, claimId, "codex-401-claims") === "held").toBe(!takenOver);
+  // What this process knows still applies here.
+  expect(readCodexAccountRecord("a")!.sameBearer401State).toMatchObject({ count: 1 });
 });
 
 describe("usage reads and the rounds of a token", () => {

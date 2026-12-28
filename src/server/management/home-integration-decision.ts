@@ -8,6 +8,7 @@
  * and when its route-intent.json cannot be read it records nothing either: `ocx sync` cannot read
  * that file, so it cannot undo the write.
  */
+import { isConfigWriteRefusal } from "../../config/write-refusal";
 import { readConfigDiagnostics } from "../../config";
 import { isRouteClientId, type RouteClientIntent } from "../../link/route-intent";
 import { captureRefusal, homeHasLinks } from "../../routing/home-route-capture";
@@ -35,6 +36,7 @@ function unlinkedUnreadableState(): boolean {
 }
 
 function refusal(ctx: ManagementContext, clientId: string | undefined, error: unknown): Response {
+  if (isConfigWriteRefusal(error)) throw error;
   const client = clientId === undefined ? {} : { clientId };
   if (error instanceof HomeAsideIntentDerivationError) {
     return jsonResponse({ error: ASIDE_UNRESOLVED, code: "route_intent_aside_unresolved", ...client }, 409, ctx.req, ctx.config);

@@ -5,6 +5,7 @@ import { chmodIfDrifted, getConfigDir } from "./paths";
 import { hardenSecretDir, windowsSecretAclApplies } from "../lib/windows-secret-acl";
 import { recordOwnedConfigPath } from "../lib/config-ownership";
 import { assertNotRealHomeUnderTest } from "../lib/test-home-guard";
+import { assertWriterEpoch, HomeLeaseError, withHomeWriteAuthority } from "../runtime/home-lease";
 import {
   bumpConfigGenerationAtPath,
   bumpCurrentConfigGeneration,
@@ -98,6 +99,7 @@ export function prepareConfigMutationDatabasePathForWrite(): string {
   if (configMutationLockDepth > 0) {
     throw new NestedConfigMutationError();
   }
+  assertWriterEpoch();
   return configMutationDatabasePath();
 }
 
@@ -111,6 +113,10 @@ let configMutationDatabase: Database | null = null;
  * SQLite locks without stale-owner deletion or lease recovery races.
  *
  * Reentrancy is limited to the current synchronous call stack; never return a Promise from `fn`.
+ *
+ * The transaction runs under the home's write authority (src/runtime/home-lease.ts): a server's own
+ * lease, or for a CLI command the lease taken here or the running server's. Its writer epoch is checked
+ * before `fn` and again before COMMIT.
  */
 export function withConfigMutationLockSync<T>(fn: () => T, dir?: string): T {
   if (configMutationLockDepth > 0) {
@@ -122,6 +128,16 @@ export function withConfigMutationLockSync<T>(fn: () => T, dir?: string): T {
     }
   }
   const path = configMutationDatabasePath(dir);
+  const home = dir ?? getConfigDir();
+  try {
+    return withHomeWriteAuthority(home, () => runConfigMutation(path, home, fn));
+  } catch (cause) {
+    if (cause instanceof HomeLeaseError) throw new ConfigMutationLockError(cause.message, { cause });
+    throw cause;
+  }
+}
+
+function runConfigMutation<T>(path: string, home: string, fn: () => T): T {
   let database: Database | undefined;
   let transactionOpen = false;
   try {
@@ -150,7 +166,9 @@ export function withConfigMutationLockSync<T>(fn: () => T, dir?: string): T {
   configMutationLockDepth = 1;
   configMutationDatabase = database;
   try {
+    assertWriterEpoch(home, database);
     const value = fn();
+    assertWriterEpoch(home, database);
     database.exec("COMMIT");
     transactionOpen = false;
     return value;
@@ -267,6 +285,7 @@ export const bumpConfigGeneration: BumpConfigGeneration = expected => {
 
 export function configGenerationFailureReason(error: unknown): "busy" | "database" {
   const cause = error instanceof ConfigMutationLockError ? error.cause : error;
+  if (cause instanceof HomeLeaseError) return cause.code === "HOME_LEASE_BUSY" ? "busy" : "database";
   const code = cause && typeof cause === "object" && "code" in cause
     ? String((cause as { code?: unknown }).code)
     : "";

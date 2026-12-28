@@ -321,6 +321,14 @@ anlamı ve yönlendirme sınırı için [Sağlayıcılar genel bakış havuz
 kapasitesi](/tr/guides/providers/#sağlayıcılar-genel-bakış-havuz-kapasitesi)
 bölümüne bakın.
 
+## Hesaplar ve limitler · Çoklu kimlik doğrulama
+
+- Hesabın **Daha fazla işlem göster** menüsünden **Kalan dahil kotayı kullan** seçeneğini açarak geçiş eşiğinden sonra da hesabı kullanabilirsiniz. Ücretli kredi ayarları değişmez. Codex Desktop’ın yerleşik oturum açma yuvasında ana kota kilidi de atlanır. Hesap değiştirseniz bile ayar geçerlidir.
+- **Gelişmiş ayarlar** altında **Oturum açılan hesabın kotasını koru** yeni oturumlarda diğer hesaplara öncelik verir. Yedek istekler ve belirli bir hesaba yönlendirilen istekler yine bu kotayı kullanabilir. Mevcut oturum bağları korunur.
+- Sonraki istek için bağları ve eşleşen sabitlemeyi kaldırmak üzere **Mevcut bağlantıları kaldır** işlemini ayrıca onaylayın. Önizleme değişebilir. Gönderim anındaki masaüstü hesabı, bağlı hesaplar ve sabitleme esas alınır. Ayarı kapatmak bunları geri getirmez.
+- Duraklatılan Codex havuzu hesapları ve desteklenen Anthropic OAuth hesapları için **Sağlıklıysa devam et** kullanılabilir. Güncel kullanım doğrulanamazsa hesabın neden duraklatılmış kaldığı gösterilir. Elle **Devam Ettir** seçeneği de vardır.
+- Kayıtlı hesabın **Daha fazla işlem göster** menüsünde **Kota geçmişi** veya havuzun altında **Havuz pencereleri** seçeneğini açın. Önbellekteki veriler açılışta yüklenir ve kota harcanmaz. Beş saatlik pencereleri karşılaştırmak etkinleştirme planlamaz.
+
 ## Yıldız vermek ajanın değil sizin kararınızdır
 
 Kenar çubuğunun yıldız düğmesi — ve etkileşimli bir terminalde `ocx start`'ın

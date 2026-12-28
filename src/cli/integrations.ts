@@ -390,7 +390,7 @@ export async function handleClientIntegrationCommand(
     }
 
     if (action === "restore") {
-      const opId = takeOption(args, "--op") ?? takeOption(args, "--op-id");
+      const opId = takeOption(args, "--op");
       const confirmDrift = takeFlag(args, "--confirm-drift");
       const client = takeOption(args, "--client");
       validateAsideProfile(profile, client, CLIENT_USAGE);

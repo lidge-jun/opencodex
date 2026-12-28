@@ -4,6 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { repoPath } from "../helpers/repo-root";
+import { copyUpdateRuntime } from "../helpers/update-runtime-tree";
 import { inspectUpdateMarker, inspectUpdateSyncMutex } from "../../src/update/sync-update-mutex.mjs";
 
 /**
@@ -61,7 +62,7 @@ test.skipIf(process.platform === "win32")("orchestrated pnpm update of a global 
   const log = join(root, "pnpm.log");
   for (const dir of [home, bin, real, dirname(exposed)]) mkdirSync(dir, { recursive: true });
   try {
-    cpSync(repoPath("src"), join(real, "src"), { recursive: true }); cpSync(repoPath("bin"), join(real, "bin"), { recursive: true });
+    copyUpdateRuntime(real);
     const manifest = JSON.parse(readFileSync(repoPath("package.json"), "utf8")); manifest.version = "2.0.0";
     writeFileSync(join(real, "package.json"), JSON.stringify(manifest));
     // pnpm puts dependencies beside the package in its links group, never inside it, which is the shape the

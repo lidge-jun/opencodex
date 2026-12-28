@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { handleAccessCommand } from "../../src/cli/access";
+import { handleEffortCommand } from "../../src/cli/effort";
 import { handleAgentCommand } from "../../src/cli/agent";
 import { handleComboCommand } from "../../src/cli/combo";
 import { handleConfigCommand } from "../../src/cli/config-command";
@@ -617,7 +618,7 @@ describe("headless GUI parity CLI", () => {
       ["/api/native-main-profiles", "ocx account main"],
       ["/api/debug", "ocx debug/observe"],
       ["/api/diagnostics", "ocx system"],
-      ["/api/effort", "ocx agent"],
+      ["/api/effort", "ocx effort"],
       ["/api/grok", "ocx grok"],
       ["/api/injection", "ocx agent"],
       ["/api/keys", "ocx access"],
@@ -1116,11 +1117,15 @@ describe("headless GUI parity CLI", () => {
 
   test("agent effort and roster use the same live mutation routes as GUI", async () => {
     const runtime = fakeRuntime();
-    expect(await handleAgentCommand(["effort", "set", "--main", "high", "--subagent", "medium", "--json"], runtime.deps)).toBe(0);
+    expect(await handleEffortCommand(["set", "--main", "high", "--subagent", "medium", "--json"], { ...runtime.deps, findLiveProxy: async () => null })).toBe(0);
     expect(await handleAgentCommand(["subagents", "set", "a/model,b/model", "--json"], runtime.deps)).toBe(0);
-    expect(runtime.requests.map(row => [row.path, row.body])).toEqual([
-      ["/api/effort-caps", { effortCap: "high", subagentEffortCap: "medium" }],
-      ["/api/subagent-models", { models: ["a/model", "b/model"] }],
+    expect(runtime.requests[0]).toEqual({ method: "PUT", path: "/api/effort-caps", body: { effortCap: "high", subagentEffortCap: "medium" } });
+    // The two status reads run concurrently.
+    expect(runtime.requests.slice(1, 3).map(row => [row.method, row.path]).sort()).toEqual([
+      ["GET", "/api/effort-caps"], ["GET", "/api/injection-model"],
+    ]);
+    expect(runtime.requests.slice(3)).toEqual([
+      { method: "PUT", path: "/api/subagent-models", body: { models: ["a/model", "b/model"] } },
     ]);
   });
 

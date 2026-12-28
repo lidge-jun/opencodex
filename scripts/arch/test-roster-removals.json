@@ -1,6 +1,93 @@
 {
   "removals": [
     {
+      "name": "account reset-credits --credit-id > a missing receipt or confirmed route on an old server never falls back to a spend",
+      "reason": "CLI-10 removes CLI credit redemption. Inspection stays read-only even with a receipt.",
+      "replacedBy": "account reset-credits --credit-id > an old server missing the receipt fails confirmed inspection after one GET"
+    },
+    {
+      "name": "account reset-credits --credit-id > an older server's 404 on consume-selected fails without a generic consume",
+      "reason": "CLI-10 removes CLI credit redemption. Inspection stays read-only even with a receipt."
+    },
+    {
+      "name": "account reset-credits --credit-id > inspection can require a receipt and both confirmed spend modes use its dedicated route",
+      "reason": "CLI-10 removes CLI credit redemption. Inspection stays read-only even with a receipt.",
+      "replacedBy": "account reset-credits --credit-id > confirmed inspection requires a receipt and never authorizes a spend"
+    },
+    {
+      "name": "account reset-credits --credit-id > omitting the flag keeps the legacy route and payload with no creditId key",
+      "reason": "CLI-10 removes CLI credit redemption. Inspection stays read-only even with a receipt."
+    },
+    {
+      "name": "account reset-credits --credit-id > the credit id goes to consume-selected as creditId, beside operationId",
+      "reason": "CLI-10 removes CLI credit redemption. Inspection stays read-only even with a receipt.",
+      "replacedBy": "account reset-credits --credit-id > a complete selected credit request fails before dispatch"
+    },
+    {
+      "name": "conversation digest and preimage use the existing owner, including alias spelling",
+      "reason": "CLI-10 removes the conversationId spelling. The canonical filter still sends conversationId.",
+      "replacedBy": "conversation digest and preimage use the existing owner, including inline and split values"
+    },
+    {
+      "name": "declared agent and routing workflows > $key drives the declared owner with explicit clear semantics",
+      "reason": "CLI-10 moves cap writes to the canonical effort command.",
+      "replacedBy": "declared agent and routing workflows > effort set writes the main cap and clears the subagent cap in one request"
+    },
+    {
+      "name": "ocx account CLI (issue #180 matrix) > account reset-credits --operation-id > R7-a: the id reaches the consume body verbatim",
+      "reason": "CLI-10 removes CLI credit redemption. Inspection stays read-only even with a receipt.",
+      "replacedBy": "ocx account CLI (issue #180 matrix) > account reset-credits --operation-id > reset credit spending is refused with or without a retry identity"
+    },
+    {
+      "name": "ocx account CLI (issue #180 matrix) > account reset-credits --operation-id > R7-b: omitting the flag omits the key, not sends undefined",
+      "reason": "CLI-10 removes CLI credit redemption. Inspection stays read-only even with a receipt."
+    },
+    {
+      "name": "ocx account grok-reset-coupons > `#6897 an unrecognized 200 code ${JSON.stringify(body)} fails closed with the recovery id`",
+      "reason": "CLI-10 removes coupon redemption and operation recovery from the CLI. The dashboard owns spending.",
+      "count": 2
+    },
+    {
+      "name": "ocx account grok-reset-coupons > `${code} keeps the client-minted operation id without another POST`",
+      "reason": "CLI-10 removes coupon redemption and operation recovery from the CLI. The dashboard owns spending.",
+      "count": 4
+    },
+    {
+      "name": "ocx account grok-reset-coupons > `an unconfirmed 200 ${JSON.stringify(body)} keeps the recovery id`",
+      "reason": "CLI-10 removes coupon redemption and operation recovery from the CLI. The dashboard owns spending.",
+      "count": 7
+    },
+    {
+      "name": "ocx account grok-reset-coupons > a changed operation preserves its client-minted recovery id without another POST",
+      "reason": "CLI-10 removes coupon redemption and operation recovery from the CLI. The dashboard owns spending."
+    },
+    {
+      "name": "ocx account grok-reset-coupons > a ledger refusal without an operation id stays a plain error",
+      "reason": "CLI-10 removes coupon redemption and operation recovery from the CLI. The dashboard owns spending."
+    },
+    {
+      "name": "ocx account grok-reset-coupons > a lost response retains its client-minted operation id without another POST",
+      "reason": "CLI-10 removes coupon redemption and operation recovery from the CLI. The dashboard owns spending."
+    },
+    {
+      "name": "ocx account grok-reset-coupons > a replayed refusal is reported as a failure, not a redemption",
+      "reason": "CLI-10 removes coupon redemption and operation recovery from the CLI. The dashboard owns spending."
+    },
+    {
+      "name": "ocx account grok-reset-coupons > an uncertain response prints the same operation id instead of encouraging a new spend",
+      "reason": "CLI-10 removes coupon redemption and operation recovery from the CLI. The dashboard owns spending."
+    },
+    {
+      "name": "ocx account grok-reset-coupons > consume mints a stable operation id before sending",
+      "reason": "CLI-10 removes coupon redemption and operation recovery from the CLI. The dashboard owns spending.",
+      "replacedBy": "ocx account grok-reset-coupons > complete coupon spend requests are rejected before choosing an account or sending"
+    },
+    {
+      "name": "ocx logs --conversation > both spellings build the same conversationId query",
+      "reason": "CLI-10 removes the conversationId spelling. The canonical filter still sends conversationId.",
+      "replacedBy": "ocx logs --conversation > the conversation flag builds the conversationId query"
+    },
+    {
       "name": "codex-app-server dynamic tools > only delivered batches use park capacity and simultaneous delivery overflow interrupts the last turn",
       "reason": "PR #10388 reserves capacity before surfacing a call so delivery cannot orphan a client-visible batch.",
       "replacedBy": "codex-app-server dynamic tools > concurrent deliveries reserve the last slot before either client can see a call"

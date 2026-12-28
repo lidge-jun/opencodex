@@ -2,6 +2,7 @@ import { publishCredentialSync } from "../local-credentials/generation";
 import { generationAlreadyReconciled, generationWriterIsStale } from "../lib/generation-fence";
 import { notifyAuthStoreLoaded } from "../lib/decision-quota-sink";
 import { isPassiveRead } from "../lib/passive-read";
+import { holdWriterEpoch, withHomeWriteAuthority } from "../runtime/home-lease";
 import {
   accountPauseDetailsSchema,
   accountPauseEvidenceSchema,
@@ -241,7 +242,16 @@ function persist(store: AuthStore): void {
     try { chmodSync(dir, 0o700); } catch { /* best-effort on existing dir */ }
   }
   hardenConfigDir();
-  publishCredentialSync(() => atomicWriteFile(getAuthStorePath(), JSON.stringify(store, null, 2) + "\n"));
+  let releaseEpoch: (() => void) | undefined;
+  try {
+    withHomeWriteAuthority(dir, () => publishCredentialSync(() => atomicWriteFile(getAuthStorePath(), JSON.stringify(store, null, 2) + "\n", undefined, {
+      beforeRename: () => { releaseEpoch = holdWriterEpoch(dir); },
+      afterRename: () => { releaseEpoch?.(); },
+    })));
+  } finally {
+    // Also after a failed rename. Releasing twice is harmless.
+    releaseEpoch?.();
+  }
   notifyAuthStoreLoaded(store);
 }
 

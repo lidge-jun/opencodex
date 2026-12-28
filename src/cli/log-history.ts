@@ -101,7 +101,7 @@ export async function handleLogHistoryCommand(
   const provider = takeOption(args, "--provider");
   const model = takeOption(args, "--model");
   const requestedModel = takeOption(args, "--requested-model");
-  const conversationId = takeOption(args, "--conversation") ?? takeOption(args, "--conversationId");
+  const conversationId = takeOption(args, "--conversation");
   const surface = takeOption(args, "--surface");
   const protocol = takeOption(args, "--protocol");
   const apiKeyId = takeOption(args, "--api-key-id");

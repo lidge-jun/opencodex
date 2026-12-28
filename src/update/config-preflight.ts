@@ -44,5 +44,7 @@ export function runConfigPreflight(configPath: string, open: typeof openSync = o
 function runtimeAcceptsConfig(raw: string): boolean {
   // Imported text takes the same passive path as disk diagnostics, without a backup.
   // Discard configuration-derived warnings, including provider and model names.
-  return configDiagnosticsFromRaw(raw, { warn: () => {} }).source === "file";
+  const reading = configDiagnosticsFromRaw(raw, { warn: () => {} });
+  // A file from a later build is what an update is for.
+  return reading.source === "file" || reading.newerVersion !== undefined;
 }

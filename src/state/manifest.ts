@@ -18,16 +18,18 @@ import { join } from "node:path";
 import { atomicWriteFile, isMissingPathError, type AtomicWriteHooks } from "../config/atomic-write";
 import { getConfigDir } from "../config/paths";
 import { assertSpendLedgerOwnerHeld } from "../lib/spend-ledger-owner";
+import { heldHomeId } from "../runtime/home-lease";
 import { STATE_STORE_FORMATS, type StateStoreFormat } from "./formats";
+import { isHomeId, STATE_MANIFEST_FILENAME } from "./home-id";
 
-export const STATE_MANIFEST_FILENAME = "state-manifest.json";
+export { STATE_MANIFEST_FILENAME };
 export const STATE_MANIFEST_SCHEMA = 1;
 
 export type StateManifestStore = Pick<StateStoreFormat, "format" | "minReader" | "kind" | "rollback">;
 
 export interface StateManifest {
   schema: typeof STATE_MANIFEST_SCHEMA;
-  /** Random identity of this home. It is created with the manifest and kept across rewrites. */
+  /** Random identity of this home, shared with the home lease and kept across rewrites. */
   homeId: string;
   writtenBy: { version: string; engine: string };
   /** Rows of stores this build does not know stay exactly as they were read. */
@@ -58,8 +60,6 @@ export interface StateManifestWriteOptions {
   allowExportDowngrade?: boolean;
   hooks?: Omit<AtomicWriteHooks, "syncBeforeRename">;
 }
-
-const HOME_ID = /^[A-Za-z0-9_-]{8,128}$/;
 
 export function stateManifestPath(configDir = getConfigDir()): string {
   return join(configDir, STATE_MANIFEST_FILENAME);
@@ -92,7 +92,7 @@ export function readStateManifest(
   try { raw = JSON.parse(text); } catch { return { kind: "corrupt", readable: {} }; }
   if (!isRecord(raw)) return { kind: "corrupt", readable: {} };
   if (isFormatNumber(raw.schema) && raw.schema > STATE_MANIFEST_SCHEMA) return { kind: "unsupported", schema: raw.schema };
-  const homeId = typeof raw.homeId === "string" && HOME_ID.test(raw.homeId) ? raw.homeId : undefined;
+  const homeId = isHomeId(raw.homeId) ? raw.homeId : undefined;
   const recorded = isRecord(raw.stores) ? raw.stores : undefined;
   const writer = isRecord(raw.writtenBy) && typeof raw.writtenBy.version === "string" && typeof raw.writtenBy.engine === "string";
   // Only rows this build is responsible for are checked. The shape of an unknown row is not its business.
@@ -124,7 +124,7 @@ export function writeStateManifest(options: StateManifestWriteOptions): StateMan
   const manifest: StateManifest = {
     ...previous,
     schema: STATE_MANIFEST_SCHEMA,
-    homeId: previous.homeId ?? randomUUID(),
+    homeId: previous.homeId ?? heldHomeId(configDir) ?? randomUUID(),
     writtenBy: { version, engine: "ts" },
     stores: Object.fromEntries([...known, ...unknown]),
   };

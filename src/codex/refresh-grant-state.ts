@@ -22,6 +22,7 @@ import {
 } from "../local-credentials/observation-lease";
 import { recordOwnedConfigPath } from "../lib/config-ownership";
 import { holderPidMayBeAlive, startIdentityOf } from "../lib/process-holder.mjs";
+import { isWriterSuperseded } from "../runtime/home-lease";
 import type { CodexAccountCredentialRecord, SameBearer401State } from "../types/accounts";
 import { fallbackCodexAccountLogLabel } from "./account-label";
 import type { ForcedRefreshOutcome } from "./account-store";
@@ -119,7 +120,11 @@ function saveSoon(key: string, change: RecordChange, what: string, settled?: () 
     if (known) forgetChange(id, entry);
   }, error => accountStore().isContention(error), () => {});
   settleBeforeShutdown(saved);
-  return saved.catch(error => { console.error(`[codex-auth] ${what} could not be saved (${systemErrorCode(error)}); this process applies it`); });
+  return saved.catch(error => {
+    console.error(`[codex-auth] ${what} could not be saved (${systemErrorCode(error)}); this process applies it`);
+    // Another process owns the home now, so nothing will ever be saved from here. It must not wait for this one.
+    if (isWriterSuperseded(error)) entry.settled?.();
+  });
 }
 
 export function refreshGrantFingerprintForToken(refreshToken: string): string {

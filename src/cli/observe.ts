@@ -113,9 +113,7 @@ async function logs(argv: string[], deps: ObserveStreamDeps): Promise<number> {
   const provider = takeOption(args, "--provider");
   const model = takeOption(args, "--model");
   const status = takeOption(args, "--status");
-  // Both spellings, because the server accepts both (`request-log.ts:1032`) and an operator
-  // should not have to remember which one this surface wanted.
-  const conversationId = takeOption(args, "--conversation") ?? takeOption(args, "--conversationId");
+  const conversationId = takeOption(args, "--conversation");
   // Server-side, so `--limit` caps the rows that MATCHED rather than the rows scanned; a
   // client-side filter after a 200-row cap would silently hide older matches.
   const account = takeOption(args, "--account");

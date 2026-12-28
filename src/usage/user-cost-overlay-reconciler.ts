@@ -21,6 +21,7 @@
 import { statSync } from "node:fs";
 
 import { getConfigPath, readConfigDiagnostics } from "../config";
+import { rebaseAdoptedProvider } from "../config/live-reconcile";
 import type { OcxConfig, OcxProviderConfig } from "../types";
 import { refreshConfigDerivedRegistries } from "../config/derived-registries";
 import {
@@ -86,6 +87,7 @@ function adoptDiskModelCosts(live: OcxConfig, disk: OcxConfig): void {
     } else {
       liveProvider.modelCosts = structuredClone(diskProvider.modelCosts);
     }
+    rebaseAdoptedProvider(live, name, "modelCosts");
   }
 }
 

@@ -111,18 +111,7 @@ export function configReasoningPinsConfigError(value: unknown): string | null {
   return null;
 }
 
-/** Validate a provider destination without coupling DTO callers to config persistence. */
-export function providerBaseUrlConfigError(baseUrl: string): string | null {
-  try {
-    const parsed = new URL(baseUrl.trim());
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "baseUrl must be an http(s) URL";
-    if (parsed.username || parsed.password) return "baseUrl must not include embedded credentials";
-    if (parsed.search || parsed.hash) return "baseUrl must not include query strings or fragments";
-  } catch {
-    return "baseUrl must be a valid URL";
-  }
-  return null;
-}
+export { providerBaseUrlConfigError } from "./provider-base-url";
 
 /** Validate user-configured provider headers while keeping auth headers on owned fields. */
 export function providerHeadersConfigError(headers: unknown): string | null {
@@ -529,6 +518,10 @@ export function contextTierRecordConfigError(value: unknown, allowClear = false)
   return null;
 }
 
+/** Every field one `modelCapabilities` row accepts. */
+export const MODEL_CAPABILITY_AXES = ["inputModalities", "contextTier", "video", "deepseekImageFiles", "mistralMaxImages", "maxImagesPerRequest", "toolCalling", "responsesCustomTools", "responsesOutputEncryptedContent", "responsesWebSearchContentTypes", "supportsReasoning", "supportsThinkingToggle", "supportsReasoningEffort", "defaultThinkingEnabled"] as const;
+export const MODEL_CAPABILITY_VIDEO_KEYS = ["processing"] as const;
+
 /** Strict writes; only PATCH may carry deletion tombstones. Model IDs are exact. */
 export function modelCapabilitiesConfigError(value: unknown, allowTombstones = false): string | null {
   if (value === undefined || (allowTombstones && value === null)) return null;
@@ -541,7 +534,7 @@ export function modelCapabilitiesConfigError(value: unknown, allowTombstones = f
     if (allowTombstones && row === null) continue;
     if (!capabilityRecord(row)) return "modelCapabilities rows must be plain objects";
     for (const [axis, declaration] of Object.entries(row)) {
-      if (!["inputModalities", "contextTier", "video", "deepseekImageFiles", "mistralMaxImages", "maxImagesPerRequest", "toolCalling", "responsesCustomTools", "responsesOutputEncryptedContent", "responsesWebSearchContentTypes", "supportsReasoning", "supportsThinkingToggle", "supportsReasoningEffort", "defaultThinkingEnabled"].includes(axis)) return "modelCapabilities contains an unknown axis";
+      if (!(MODEL_CAPABILITY_AXES as readonly string[]).includes(axis)) return "modelCapabilities contains an unknown axis";
       if (allowTombstones && declaration === null) continue;
       if (axis === "inputModalities") {
         if (!Array.isArray(declaration) || declaration.length === 0
@@ -557,7 +550,7 @@ export function modelCapabilitiesConfigError(value: unknown, allowTombstones = f
       } else if (["deepseekImageFiles", "toolCalling", "responsesCustomTools", "responsesOutputEncryptedContent", "responsesWebSearchContentTypes", "supportsReasoning", "supportsThinkingToggle", "supportsReasoningEffort", "defaultThinkingEnabled"].includes(axis)) {
         if (typeof declaration !== "boolean") return `modelCapabilities ${axis} must be a boolean`;
       } else {
-        if (!capabilityRecord(declaration) || Object.keys(declaration).some(key => key !== "processing")) {
+        if (!capabilityRecord(declaration) || Object.keys(declaration).some(key => !(MODEL_CAPABILITY_VIDEO_KEYS as readonly string[]).includes(key))) {
           return "modelCapabilities video must be a plain object containing only processing";
         }
         if (Object.hasOwn(declaration, "processing") && declaration.processing !== "static" && declaration.processing !== "agentic"
@@ -634,6 +627,7 @@ export function sanitizeModelCapabilitiesForLoad(value: unknown): Record<string,
 }
 
 const PROBE_AXES = ["inputModalities", "reasoningEfforts"] as const;
+export const MODEL_CAPABILITY_PROBE_KEYS = ["probedAt", ...PROBE_AXES] as const;
 export type ModelCapabilityProbeAxis = typeof PROBE_AXES[number];
 const PROBED_AT_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/;
 
@@ -651,7 +645,7 @@ export function modelCapabilityProbesConfigError(value: unknown): string | null 
       return "modelCapabilityProbes keys must be exact non-reserved model ids";
     }
     if (!capabilityRecord(row)) return "modelCapabilityProbes rows must be plain objects";
-    if (Object.keys(row).some(key => key !== "probedAt" && !(PROBE_AXES as readonly string[]).includes(key))) {
+    if (Object.keys(row).some(key => !(MODEL_CAPABILITY_PROBE_KEYS as readonly string[]).includes(key))) {
       return "modelCapabilityProbes contains an unknown field";
     }
     if (typeof row.probedAt !== "string" || !PROBED_AT_PATTERN.test(row.probedAt) || Number.isNaN(Date.parse(row.probedAt))) {

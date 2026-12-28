@@ -28,7 +28,7 @@ These answer in the CLI head and never reach the proxy, so they work with nothin
 | [lifecycle](01_surface_lifecycle.md) | 25 |
 | [providers-models](01_surface_providers-models.md) | 62 |
 | [accounts](01_surface_accounts.md) | 50 |
-| [agents-routing](01_surface_agents-routing.md) | 82 |
+| [agents-routing](01_surface_agents-routing.md) | 80 |
 | [integrations](01_surface_integrations.md) | 50 |
 | [observe-system](01_surface_observe-system.md) | 103 |
 | [access-remote](01_surface_access-remote.md) | 57 |
@@ -385,7 +385,7 @@ Original invocation order. These headings preserve links to the previous single-
 
 ### `ocx account grok-reset-coupons`
 
-[State-changing task](01_surface_accounts.md#ocx-account-grok-reset-coupons)
+[Read-oriented task](01_surface_accounts.md#ocx-account-grok-reset-coupons)
 
 ### `ocx account pause`
 
@@ -725,7 +725,7 @@ Original invocation order. These headings preserve links to the previous single-
 
 ### `ocx account reset-credits`
 
-[State-changing task](01_surface_accounts.md#ocx-account-reset-credits)
+[Read-oriented task](01_surface_accounts.md#ocx-account-reset-credits)
 
 ### `ocx account main doctor`
 
@@ -874,14 +874,6 @@ Original invocation order. These headings preserve links to the previous single-
 ### `ocx agent status`
 
 [Read-oriented task](01_surface_agents-routing.md#ocx-agent-status)
-
-### `ocx agent effort`
-
-[Read-oriented task](01_surface_agents-routing.md#ocx-agent-effort)
-
-### `ocx agent effort set`
-
-[State-changing task](01_surface_agents-routing.md#ocx-agent-effort-set)
 
 ### `ocx agent subagents`
 
@@ -1849,6 +1841,6 @@ Original invocation order. These headings preserve links to the previous single-
 
 ## Counts
 
-- declared capabilities: 450
-- of those, state-changing: 276
+- declared capabilities: 448
+- of those, state-changing: 273
 - head-resolved invocations: 2

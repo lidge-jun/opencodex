@@ -1,3 +1,5 @@
+import { ProviderCapabilityError } from "../../providers/registry";
+import { providerCapabilityRefusal } from "../provider-capability-refusal";
 import {
   refreshNativeMainCompactContext,
   refreshPoolCompactContext,
@@ -391,6 +393,7 @@ async function handleResponsesCompactInTurn(
       } }, route, config, "responses"),
     });
   } catch (err) {
+    if (err instanceof ProviderCapabilityError) return providerCapabilityRefusal(err);
     if (err instanceof AdmissionModelDeniedError) return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(err, logCtx));
     if (err instanceof ModelDeniedError) return modelDeniedResponse(projectModelDeniedLog(err, logCtx, clientFacingModelText(clientModelLabel)));
     if (err instanceof NoEligiblePolicyCandidateError) {

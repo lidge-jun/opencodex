@@ -1,3 +1,4 @@
+import { isConfigWriteRefusal } from "../../config/write-refusal";
 import { lstatSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { Database, constants as sqliteConstants } from "bun:sqlite";
@@ -422,6 +423,7 @@ function performMutation(
   const withLock = deps.withLock ?? withCodexLogGuardLock;
   const writeDesired = deps.writeDesiredMode ?? writeCodexLogGuardMode;
   let locked: CodexLogGuardLockOutcome<LockedMutationResult>;
+  let refusal: Error | undefined;
   // Repair passes a resolver instead of a value: its target mode must be read
   // INSIDE L. Reading it before acquiring the lock let a Disable complete in
   // the gap, after which the stale Repair reinstalled protection and reported
@@ -443,8 +445,12 @@ function performMutation(
       // interleave a different mode between the DB commit and config commit.
       try {
         writeDesired(effectiveMode);
-      } catch {
+      } catch (error) {
         restoreOwnedTriggers(databasePath, mutation.previousTriggers);
+        if (isConfigWriteRefusal(error)) {
+          refusal = error;
+          return { ok: false, error: "config_write_failed" as const };
+        }
         return { ok: false, error: "config_write_failed" as const };
       }
       return { ok: true };
@@ -460,6 +466,8 @@ function performMutation(
         : locked.reason === "unsafe-path" ? "unsafe_path" : "database_error",
     };
   }
+  // The triggers are back as they were, and the caller has to read why.
+  if (refusal) throw refusal;
   if (!locked.value.ok) return locked.value;
 
   // Report the mode that was actually applied under the lock, not the one the

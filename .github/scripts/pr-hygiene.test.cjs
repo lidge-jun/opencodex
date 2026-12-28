@@ -549,6 +549,14 @@ describe("trusted parity check for a change to the Rust workflow", () => {
     assert.deepEqual(codes([edit(workflow), edit(engine), rename("example.json", vector)]), []);
   });
 
+  it("refuses known-differences.json with an engine change, because file names do not show whether it only shrinks", () => {
+    const list = "native/ocx-e2e/known-differences.json";
+    for (const change of [edit(list), rename(list, "old.json"), rename("new.json", list), { filename: list, status: "added" }]) {
+      assert.deepEqual(codes([edit(workflow), edit(engine), change]), ["mixed_parity_oracles"]);
+      assert.deepEqual(codes([edit(workflow), change]), []);
+    }
+  });
+
   it("requires a complete file list even when the visible part omits the workflow", () => {
     assert.deepEqual(codes([edit(engine)], true), ["incomplete_file_list"]);
   });

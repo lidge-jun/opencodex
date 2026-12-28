@@ -8,11 +8,6 @@ import { OAUTH_PROVIDERS } from "../../src/oauth";
 import { fetchDshAccountQuota } from "../../src/providers/quota/dsh-account";
 import { AUTHORITATIVE_EMPTY_QUOTA, TERMINAL_QUOTA_FAILURE } from "../../src/providers/quota/report-cache";
 import { SENSITIVE_KEY_PATTERN, redactSecretString } from "../../src/lib/redact";
-import {
-  DSH_ACCOUNT_MODELS,
-  DSH_ACCOUNT_DEFAULT_MODEL,
-  DSH_ACCOUNT_MODEL_CONTEXT_WINDOWS,
-} from "../../src/providers/dsh-account-models";
 import { saveConfig } from "../../src/config";
 import { saveCredential, getAccountSet } from "../../src/oauth/store";
 import { startServer } from "../../src/server";
@@ -72,8 +67,8 @@ describe("dsh-account provider registry entry", () => {
   });
 
   test("defines authoritative static models from DSH upstream", () => {
-    expect(entry?.models).toEqual([...DSH_ACCOUNT_MODELS]);
-    expect(entry?.defaultModel).toBe(DSH_ACCOUNT_DEFAULT_MODEL);
+    expect(entry?.models).toEqual(["deepseek-flash", "deepseek-v4-pro"]);
+    expect(entry?.defaultModel).toBe("deepseek-flash");
     expect(entry?.liveModels).toBeFalsy();
     expect(entry?.modelContextWindows?.["deepseek-flash"]).toBe(1_000_000);
     expect(entry?.modelContextWindows?.["deepseek-v4-pro"]).toBe(1_000_000);

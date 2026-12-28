@@ -31,7 +31,7 @@ import {
   type TunnelChildProcess,
 } from "../../src/claude/remote-tunnel";
 import { handleClaudeRemoteCommand } from "../../src/cli/claude-remote";
-import { loadConfig, saveConfig } from "../../src/config";
+import { getConfigPath, loadConfig, saveConfig } from "../../src/config";
 import { flushConfigDirHardeningAndReaps } from "../../src/config/paths";
 import { handleManagementAPI } from "../../src/server/management-api";
 import type { OcxConfig } from "../../src/types";
@@ -467,6 +467,42 @@ test("an unavailable default intercept port stops remote add before provisioning
   live.claudeCode!.intercept = { port: 10200 };
   expect((await add())?.status).toBe(503);
   expect(starts).toBe(2);
+});
+
+test("a config file from a later build is refused before the remote host changes, and again at the save", async () => {
+  const live = loadConfig();
+  const url = new URL("http://127.0.0.1:10100/api/claude-remote");
+  const older = readFileSync(getConfigPath(), "utf8");
+  const newer = JSON.stringify({ ...JSON.parse(older), openaiProviderTierVersion: 3 });
+  const synced: unknown[] = [];
+  setClaudeRemoteTunnelSupervisor({ syncHosts: (...values: unknown[]) => { synced.push(values); } } as never);
+  let provisioned = 0;
+  let message = "";
+  const add = async (duringProvision: () => void) => {
+    const response = await handleManagementAPI(
+      new Request(url, { method: "POST", headers: { Host: url.host, "Content-Type": "application/json" }, body: JSON.stringify({ host: "gpu-box", remotePort: 10200 }) }),
+      url, live, {
+        ensureClaudeRemoteProxy: async () => 12001,
+        provisionRemoteHost: async ({ host }) => { provisioned++; duringProvision(); return { ok: true, host, caPath: "ca", settingsPath: "settings" } as never; },
+      }, "admin-token", undefined, { trustedLoopback: true },
+    );
+    const answer = (await response!.json()) as { code?: string; provisioned?: boolean; error?: string };
+    message = answer.error ?? "";
+    return [response?.status, answer.code, answer.provisioned];
+  };
+  writeFileSync(getConfigPath(), newer);
+  expect(await add(() => {})).toEqual([409, "CONFIG_NEWER_VERSION", undefined]);
+  expect(provisioned).toBe(0);
+  writeFileSync(getConfigPath(), older);
+  // Too late to undo the remote host, so the answer says that it was set up.
+  expect(await add(() => writeFileSync(getConfigPath(), newer))).toEqual([409, "CONFIG_NEWER_VERSION", true]);
+  // The host may already have had a tunnel, and that one was left alone.
+  expect(message).toContain("no new tunnel was started");
+  expect(message).not.toContain("has no tunnel");
+  expect(provisioned).toBe(1);
+  expect(readFileSync(getConfigPath(), "utf8")).toBe(newer);
+  expect(synced).toEqual([]);
+  expect(live.claudeCode?.remoteHosts).toBeUndefined();
 });
 
 test("management API /api/claude-remote and CLI add/list/status/remove enforce auth and manage lifecycle", async () => {

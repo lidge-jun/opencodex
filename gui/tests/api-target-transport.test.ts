@@ -3,6 +3,7 @@ import { Window } from "happy-dom";
 import {
   captureApiTarget,
   configureApiTargets,
+  resetApiAuthFetchForTests,
   targetFetch,
   TARGET_CHANGED_EVENT,
   TARGET_PREFLIGHT_LEGACY_EVENT,
@@ -41,6 +42,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetApiAuthFetchForTests();
   globalThis.fetch = originalFetch;
   win.close();
   for (const [key, value] of Object.entries(previous)) {

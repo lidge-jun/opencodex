@@ -764,7 +764,7 @@ security find-generic-password -w openrouter | ocx account add-key openrouter --
 
 ### `ocx account reset-credits <id|main> [--confirm-account] [--json]`
 
-Consulta los créditos de reinicio de Codex. Puedes consultar el inventario con un token de administrador. Las opciones antiguas `--consume --yes` no autorizan el canje.
+Consulta los créditos de reinicio de Codex. Puedes consultar el inventario con un token de administrador.
 
 ```bash
 ocx account reset-credits main --confirm-account --json
@@ -776,7 +776,7 @@ Después de un reinicio confirmado, actualiza el uso para comprobar la disponibi
 
 ### `ocx account grok-reset-coupons [<account-id>] [--json]`
 
-Consulta los cupones de reinicio de Grok. Puedes consultar el inventario con un token de administrador. Las opciones antiguas `--consume --yes` no autorizan el canje.
+Consulta los cupones de reinicio de Grok. Puedes consultar el inventario con un token de administrador.
 
 ```bash
 ocx account grok-reset-coupons

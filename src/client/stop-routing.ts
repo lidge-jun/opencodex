@@ -5,6 +5,7 @@ import { readBoundedCodexConfig } from "../codex/inject/bounded-config-reader";
 import { journalOwner, JOURNAL_PATH } from "../codex/journal";
 import { CODEX_CONFIG_PATH } from "../codex/paths";
 import { siblingOfLivePort, siblingSkipMessage } from "../codex/sibling-start";
+import { allowReadOnlyViewOfNewerConfig } from "../config/newer-version";
 import type { OcxClientConnectionConfig } from "../types";
 import { stripGrokConfig } from "../grok/inject";
 import { isDesktopSupervised } from "../lib/system-restart-contract";
@@ -28,6 +29,15 @@ function preserveSupervisedRouting(): boolean {
 
 /** Await file writers before releasing the socket, retaining it when safe cleanup is refused. */
 export async function restoreLinkClientRoutingBeforeExit(
+  expected: OcxClientConnectionConfig, options: LinkRoutingRestoreOptions,
+): Promise<LinkRoutingRestoreResult> {
+  // A later build may have replaced config.json while this client ran. It must still be able to stop.
+  const endNewerConfigView = allowReadOnlyViewOfNewerConfig();
+  try { return await restoreBeforeExit(expected, options); }
+  finally { endNewerConfigView(); }
+}
+
+async function restoreBeforeExit(
   expected: OcxClientConnectionConfig, options: LinkRoutingRestoreOptions,
 ): Promise<LinkRoutingRestoreResult> {
   expected = structuredClone(expected);
