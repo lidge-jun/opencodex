@@ -847,6 +847,7 @@
 11	MiMo empty-input recovery leaves $label unchanged
 1	MiMo empty-input recovery requires the exact wire tool name
 2	MiMo parameter wrapper recovers JavaScript containing an operator: %s
+1	Microsoft 365 roster extensions follow validated model IDs and stay private through logout
 1	Mistral pacing does not make an opaque executor trusted for passive limits
 1	Models mounts RoutingProfiles as a tab, and App no longer owns a Routing row
 1	Mythos: a model ID that merely contains mythos is treated as Mythos (fails closed)
@@ -884,16 +885,25 @@
 1	OAuth automatic commit fails fast under a separate-process config lock, then retries
 1	OAuth betas survive, hidden summaries still allow updates, and old models stay summarized
 1	OAuth cheap rows carry probe mode and enriched rows clear stale failure flags
+1	OAuth corrupt bytes survive ordinary reads, refresh, settings, import and deletion without backup
 1	OAuth disk adoption keeps the running hub topology until restart
+1	OAuth duplicate IDs retain their own extensions until the ID is removed
+1	OAuth explicit deletion can remove an opaque account by ID without losing unrelated siblings
 1	OAuth final projection rejects a replaced configured provider object
 1	OAuth final projection rejects quota from a replaced stored identity
+1	OAuth legacy extras follow the account through migration and rekey without seeding a second slot
+1	OAuth login cannot reset an unsupported root or proceed without backup ownership capacity
+1	OAuth nested metadata keeps extensions private across refresh and logout
+1	OAuth opaque-only input stays unavailable to catalog reads and survives unrelated writes
 1	OAuth policy ABA while waiting for the auth writer never commits the old pause
 1	OAuth preflight releases Messages headers at the first text, before a late signature
 2	OAuth provider override pins manual dispatch after adapter init for %i
+1	OAuth publication refuses corruption that arrived while the mutation was awaiting work
 1	OAuth reconciliation adopts a guarded Claude edit that predates its disk snapshot
 1	OAuth reconciliation adopts a modelCosts edit and refreshes the overlay registry
 1	OAuth reconciliation keeps a pending live Claude subtree authoritative
 1	OAuth reconciliation preserves a cleared account threshold and adopts a disk sibling
+1	OAuth refresh, selection, settings and logout keep private extensions and opaque siblings
 2	OAuth replay preserves unsafe activity through heartbeat eviction (stream=%s)
 1	OAuth scoped rows follow the passive active credential and never repair malformed storage
 1	OAuth threshold, transient neutrality, stored reason, skip and manual resume
@@ -3694,6 +3704,9 @@
 1	a new shared selection aborts obsolete model work and refuses its late publication
 1	a new steer cannot rescue an expired submission when timers are delayed
 2	a newer 429 %s fences the catalog candidate
+1	a newer OAuth format is unavailable even to explicit login and buffer observation
+1	a newer client's opaque active selection survives unrelated writes until an explicit switch
+1	a newer pool format blocks refresh, deletion and login recovery even when truncated
 1	a newer refusal replaces the earned backoff and is read on the next sweep
 1	a newer roster omitting the requested model does not suppress valid model-denial recovery
 1	a newer runtime restores Persistent on a retained native Astra row after an earlier clamp
@@ -3847,6 +3860,7 @@
 1	a plugin directory writable by group or others is refused
 1	a plugin path that cannot be read is reported, not treated as empty
 1	a policy preserves required MCP ownership across translator-budget fallback
+1	a policy revision survives reload when the previous selection was unreadable
 1	a policy skips an empty translated required catalog and retains its native tools
 1	a policy skips incompatible Chat and preserves the mandatory selector for Responses
 1	a polled env A to B to A transition revokes cached and in-flight observations only for that account
@@ -3856,6 +3870,7 @@
 2	a pool account's model refusal does not replace the hard-lock refusal for %s main login
 1	a pool account's quota refusal is still returned while main is locked
 1	a pool edit takes effect beside an unknown field in the same block, which stays in the file
+1	a pool login cannot inherit extensions from a retired ID or a different upstream account
 1	a pool whose every account refuses on spent quota answers the usage limit and its reset (#6991 parity)
 1	a positive fractional inference never publishes zero capacity after rounding
 1	a positive generation cannot carry a null direction
@@ -3965,6 +3980,7 @@
 1	a read-only negotiated session rejects writes before touching its approved root
 1	a readable journal bound to another live home is still refused as foreign
 1	a readable parent that is not Desktop is positive none and clears a latch
+1	a readable pool sibling cannot acknowledge a pending verdict for an opaque account
 1	a reader decoding each R02 terminal fragment independently corrupts UTF-8
 1	a reading younger than 60 s refuses without a WHAM read
 1	a ready Child's /readyz names its current tunnel connection, and a pending or unknown one omits it
@@ -4360,6 +4376,7 @@
 1	a setup that resumes after its deadline cannot leave registrations behind
 1	a shadow-intercepted policy route retries a compatible candidate on the real endpoint
 1	a shadowed alias never advertises a different provider's route
+1	a shared acceptance retries only the opaque alias after partial publication
 1	a shared unpublished inode is never scrubbed
 1	a shell-exported Anthropic key survives the dotenv strip
 1	a short connectTimeoutMs does NOT cut a slow search (total deadline is search.timeoutMs)
@@ -4704,6 +4721,7 @@
 1	account label validation stays linear on adversarial domain labels
 3	account list refuses malformed %s rows in one JSON result
 1	account list rejects incomplete provider discovery before claiming an empty roster
+1	account metadata extensions remain bound to the original pause and credential revision
 1	account refresh strips terminal controls from custom window labels
 1	account refresh strips terminal controls from unknown budget labels
 1	account refresh validates pending accounts only for ordinary dashboard sessions
@@ -6291,6 +6309,7 @@
 1	corrupt or unknown state refuses update without replacing existing bytes
 1	corrupt origin classification makes export purge report incomplete instead of clean success
 1	corrupt origin provenance cannot retain mandatory local export bytes and reports incomplete classification
+1	corrupt pool store refuses refresh, validation, removal and ordinary saves without backup
 1	corrupt settings.json is reported, never overwritten
 1	corrupt sidecar fails closed without spawning
 1	count preflight accounts for the active turn removed by the same settings change
@@ -6434,8 +6453,10 @@
 2	delayed response repair sheds duplicate raw input (active child %s)
 3	delegated sync refuses %s lease in plain and JSON mode
 2	deleted reset target remains retryable across publication failure and restart (restart before delete: %p)
+1	deleting a different opaque account keeps the selected row and advances its revision
 1	deleting a recovered destination retries an unreadable sole source
 1	deleting a saved split child releases its source claim exactly once
+1	deleting accounts preserves the relative order of readable and opaque survivors
 1	deleting an unsaved split child never edits its saved parent
 1	deleting first-login defaults while the browser runs does not recreate the config
 1	deleting one recovered destination leaves all unrelated saved turns above the live cap
@@ -6882,6 +6903,7 @@
 1	explicit off full cap waits and returns account_capacity without moving
 1	explicit output metadata takes precedence and survives Fast expansion
 1	explicit pause reset retry survives loss of process-local pending state
+1	explicit pool login preserves corrupt bytes and needs a successful backup
 1	explicit proactive off keeps the healthy active account despite model evidence
 1	explicit profile model naming keeps its legacy scoped path
 1	explicit provisioning selection survives ticks/defaults, and Home inherit revision clears only that client
@@ -7223,6 +7245,7 @@
 1	google-antigravity requires a resolved baseUrl once override is enabled
 1	gpt-6.3-astra carries the 128K output ceiling into native and API admission
 1	gpt-6.3-astra retains its native windows, modalities, ladder and distinct public API limits
+1	grant-only rotation retains each holder's private bearer metadata without copying claim extensions
 1	grok config.toml writer scanner ignores comments but catches code writes
 1	group-only supervision keeps the fence even after a successful install
 1	guard replacement retires a colliding echo flag and preserves callback-before-output
@@ -8602,6 +8625,7 @@
 1	only dispatched attempts participate in credit completeness
 1	only drive-absolute images are evidence: relative, UNC, device and rooted forms prove nothing
 1	only edits routed to the xAI bridge use its request limit
+1	only explicit OAuth login can salvage corrupt bytes and uninstall removes the private copy
 1	only explicit service absence receives unloaded registration credit
 1	only family buckets become decision windows; per-model and Argon rows stay display-only
 1	only inline keys are persisted; every value the resolver reads elsewhere stays in memory
@@ -8858,6 +8882,7 @@
 2	pause while queued for pacing never sends the cached bearer (enabled=%s)
 2	paused Antigravity account API publishes only current model quota (replaced=%s)
 1	paused and drained accounts are ineligible
+1	pausing a readable fallback publishes the next choice and fences stale selections
 1	pausing an already-sent successful turn does not cancel its result
 1	pausing an enabled duplicate preserves an enabled same-reference selection
 1	pausing an inactive pool account retires the cached pooled report
@@ -8989,11 +9014,15 @@
 1	pool binds multiple turns and separates sessions while preserving the native session
 1	pool default, explicit opt-out, preview and actual count ingress agree without credentials or network
 1	pool exhaustion never falls back to an observed paused main caller
+1	pool failure evidence retries with disk extensions and is acknowledged only on success
 1	pool history records fresh windows only and preserves identity across token refresh
+1	pool legacy token extensions survive CAS and cannot leak into another account
 2	pool login fills a missing Team balance (%s)
 1	pool login keeps WHAM observation and succeeds when workspace balance lookup fails
+1	pool login refuses an opaque target and unsupported parsed roots without recovery
 2	pool reads honor Retry-After %s even when forced
 5	pool reauth remains bound to its own flow when %s
+1	pool refresh, active switch, validation and logout keep extensions scoped to each alias
 2	pool rows require an enabled provider and registered account (disabled=%s)
 1	pool-off proactive and reactive recovery ignore stored per-account thresholds
 1	pool-on fill-first 429 successors use candidate thresholds without escaping route
@@ -9647,6 +9676,7 @@
 1	remove: the alias is the pin and stays; removing the last extra route restores the one-route record
 1	removed fallback route account returns 429 using cooling ordinary-pool accounts
 1	removed file-less Aside profiles retire their ownership before selecting userIds
+3	removing %s from a mixed OAuth bundle fences prior selection proposals
 1	removing a port override does not report an active intercept as stopped
 1	removing a port override keeps live routing until the operator disables interception
 1	removing a retained signing key refuses normalization without rewriting the history
@@ -9658,6 +9688,7 @@
 1	removing only the oldest thinking preserves the remaining valid run
 1	removing the Auto overlay cannot restore a withdrawn default
 1	removing the last custom model deletes the key rather than leaving []
+1	removing the readable fallback keeps the opaque choice and promotes a usable survivor
 1	rename exact id and name only, projects secret-free receipt
 1	renamed CommandCode gathered effort tables reach DSH and ZCode exports
 1	renaming routed or custom models marks both profile and toggle Desktop gateways stale and guards preview labels (#9327)
@@ -26578,9 +26609,17 @@
 1	persistent is removed before Codex 0.177.0, and other new levels stay from 0.138.0
 1	the message names at most three models
 # a change that cannot be saved
+1	a mismatch that cannot acquire the mutation lock retains the pre-exchange alias generations
+1	a partially saved round keeps its lease until the opaque alias is accounted for
+2	a pending workspace mismatch survives opaque holder %s during partial publication
 1	a refused grant is not forgotten while the store is missing
+1	a rotated workspace mismatch waits for fence repair and keeps private alias fields
+2	a second exchange supersedes the first while the alias remains opaque (mismatch: %s)
+2	a successful exchange fences aliases that became opaque in flight (mismatch: %s)
+1	a superseded workspace mismatch cannot enter the next home's recovery queue
 1	a token for another workspace ends the old token, and the next write saves its grant
 1	another process does not take over a claim whose round is not saved
+1	grant cleanup cannot discard the refusal of an opaque holder beside a readable account
 1	it is not dropped, however many there are
 1	it waits for its own config home
 # a change while a large NanoGPT body is compressed (%s)
