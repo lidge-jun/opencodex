@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { recordAdapterReasoning, recordAttemptRequestedEffort } from "../../src/server/request-log";
 import { normalizeLogConversationId } from "../../src/usage/log-conversation-id";
 import { finalReplyLabel, fixedSelection, publicId } from "../../src/server/responses/reply-label-evidence";
 import { strip, cleanReplyLabels } from "../../src/server/responses/reply-label-history";
@@ -258,4 +259,21 @@ test("only a selection whose routed model is already named skips decoration", ()
   }
   for (const kind of ["combo", "policy", "future-kind"]) expect(fixedSelection(context(alt, kind, alt), alt)).toBe(false);
   expect(fixedSelection({ requestedModel: alt, provider: "p", model: alt, activeAttempt: { model: alt } } as any, alt)).toBe(false);
+});
+
+test("an omitted effort describes only the send that dropped it", () => {
+  const attempt: any = {}, log: any = { requestedEffort: "low", activeAttempt: attempt };
+  recordAdapterReasoning(log, { reasoningOmitted: true } as any);
+  // A combo restores the caller's effort on the same attempt after its child settles.
+  recordAttemptRequestedEffort(log);
+  expect(attempt).toEqual({ requestedEffort: "low", reasoningOmitted: true });
+  recordAdapterReasoning(log, {} as any);
+  expect(attempt).toEqual({ requestedEffort: "low" });
+  // Normalization removed the effort for every send of this target, unless one inherits another.
+  log.reasoningOmitted = true;
+  recordAdapterReasoning(log, {} as any);
+  expect(attempt.reasoningOmitted).toBe(true);
+  recordAdapterReasoning(log, { reasoningLog: { effectiveEffort: "high", wireField: "configuration_update", wireValue: "high" } } as any);
+  recordAttemptRequestedEffort(log);
+  expect(attempt.reasoningOmitted).toBeUndefined();
 });

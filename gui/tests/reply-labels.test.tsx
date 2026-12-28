@@ -198,3 +198,26 @@ test("an idle setting drops the previous hub's state and stays disabled until th
   expect(container.textContent).toContain("On · 日本語");
   expect(control().disabled).toBe(false);
 });
+
+test("a late choice from an earlier visit does not swallow the read that enables the setting", async () => {
+  const answer = Promise.withResolvers<Response>();
+  let reads = 0;
+  globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+    expect(init?.method).toBeUndefined();
+    reads++;
+    return answer.promise;
+  }) as typeof fetch;
+  relayTo("a");
+  const earlier = captureApiTarget("shared", RELAY);
+  relayTo("b");
+  relayTo("a");
+  await render(<ReplyLabelSetting apiBase={RELAY} targetKey={hubs.a} />);
+  await act(async () => {
+    const late = updateReplyLabels(earlier, { locale: "ja" });
+    answer.resolve(Response.json({ enabled: true, locale: "zh" }));
+    await late;
+  });
+  expect(reads).toBe(1);
+  expect(container.textContent).toContain("On · 中文");
+  expect(container.querySelector<HTMLButtonElement>("[role=switch]")!.disabled).toBe(false);
+});

@@ -261,7 +261,7 @@ export interface PersistedUsageAttempt extends InferenceProviderFields {
   effectiveEffort?: string;
   reasoningWireField?: string;
   reasoningWireValue?: string | number | boolean;
-  /** An effort was requested, and this send carried no reasoning control. Absent otherwise. */
+  /** An effort was requested and removed before this send. Absent otherwise. */
   reasoningOmitted?: boolean;
   /** Adapter-produced tier fact for this physical attempt; absent on pre-B0 rows. */
   tierOutcome?: AttemptTierOutcome;

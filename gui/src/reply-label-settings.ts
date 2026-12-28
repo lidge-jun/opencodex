@@ -22,6 +22,8 @@ export function observeReplyLabels(listener: Listener) {
 // The target is captured when the user acts: once the dashboard moves to
 // another hub, whatever is still queued sends nothing and reports nothing.
 export function updateReplyLabels(target: ApiTargetCapture, change?: Change): Promise<void> {
+  // A refused request must not take the place of a current one in the queue.
+  if (!isApiTargetCaptureCurrent(target)) return Promise.resolve();
   const hub = replyLabelHub(target);
   const task = (pending.get(hub) ?? Promise.resolve()).then(async () => {
     let state: LabelState | null = null;

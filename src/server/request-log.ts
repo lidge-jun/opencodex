@@ -232,7 +232,7 @@ export interface RequestLogContext extends DaybreakProgramFields, UpstreamErrorD
   effectiveEffort?: string;
   reasoningWireField?: string;
   reasoningWireValue?: string | number | boolean;
-  /** An effort was requested, and no reasoning control reaches this target. Copied to the attempt. */
+  /** Normalization removed the requested effort for this target. Copied to every attempt it sends. */
   reasoningOmitted?: boolean;
   callerServiceTier?: string;
   requestedServiceTier?: string;
@@ -941,7 +941,6 @@ export function recordAttemptRequestedEffort(logCtx: RequestLogContext): void {
   if (!attempt || sealedCredentialRefusals.has(attempt)) return;
   delete attempt.requestedEffort;
   if (logCtx.reasoningOmitted) attempt.reasoningOmitted = true;
-  else delete attempt.reasoningOmitted;
   try {
     if (typeof logCtx.requestedEffort === "string" && logCtx.requestedEffort) {
       attempt.requestedEffort = redactSecretString(logCtx.requestedEffort).slice(0, 64);
@@ -965,8 +964,10 @@ export function recordAdapterReasoning(
     delete attempt.effectiveEffort;
     delete attempt.reasoningWireField;
     delete attempt.reasoningWireValue;
+    // What the adapter dropped is true of this request only.
+    if (request.reasoningOmitted) attempt.reasoningOmitted = true;
+    else delete attempt.reasoningOmitted;
   }
-  if (request.reasoningOmitted) logCtx.reasoningOmitted = true;
   recordAttemptRequestedEffort(logCtx);
 
   // Diagnostics must never make an otherwise valid upstream request fail. Config files

@@ -487,7 +487,10 @@ export async function applyFinalRouteRequestNormalization(args: {
     const asked = logCtx.requestedEffort ?? logCtx.activeAttempt?.requestedEffort;
     if (asked !== undefined && parsed.options.reasoning === undefined
       && parsed.options.thinkingEnabled === undefined && raw?.reasoning?.effort === undefined) logCtx.reasoningOmitted = true;
-    else delete logCtx.reasoningOmitted;
+    else {
+      delete logCtx.reasoningOmitted;
+      delete logCtx.activeAttempt?.reasoningOmitted;
+    }
   }
   recordAttemptRequestedEffort(logCtx);
   logCtx.modelSupportsServiceTier = SERVICE_TIER_ADAPTERS.has(route.provider.adapter)
