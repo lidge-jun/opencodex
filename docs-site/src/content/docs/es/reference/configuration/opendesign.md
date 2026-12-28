@@ -21,7 +21,7 @@ en ese informe. El contrato es código público: el propio demonio de Open Desig
 en [`apps/daemon/src/integrations/vela.ts`](https://github.com/nexu-io/open-design/blob/84b2d940fc30b01360c2adf65c799c6c674f4d32/apps/daemon/src/integrations/vela.ts),
 [`vela-console-origin.ts`](https://github.com/nexu-io/open-design/blob/84b2d940fc30b01360c2adf65c799c6c674f4d32/apps/daemon/src/integrations/vela-console-origin.ts)
 (URL `amr-link` del plano de modelos), [`vela-billing.ts`](https://github.com/nexu-io/open-design/blob/84b2d940fc30b01360c2adf65c799c6c674f4d32/apps/daemon/src/integrations/vela-billing.ts)
-(`billing/preflight`) y [`vela-wallet.ts`](https://github.com/nexu-io/open-design/blob/84b2d940fc30b01360c2adf65c799c6c674f4d32/apps/daemon/src/integrations/vela-wallet.ts),
+(comprobación previa de facturación, mediante la ruta `funding-check`) y [`vela-wallet.ts`](https://github.com/nexu-io/open-design/blob/84b2d940fc30b01360c2adf65c799c6c674f4d32/apps/daemon/src/integrations/vela-wallet.ts),
 y el contrato de ejecución está descrito en
 [`docs/testing/amr-runtime-contract.md`](https://github.com/nexu-io/open-design/blob/84b2d940fc30b01360c2adf65c799c6c674f4d32/docs/testing/amr-runtime-contract.md).
 La CLI de Vela que ejecuta el flujo de dispositivo se publica en npm como

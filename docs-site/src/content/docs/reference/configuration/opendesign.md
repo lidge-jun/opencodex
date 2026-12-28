@@ -19,7 +19,7 @@ quota window in that report. The contract is public source: Open Design's own da
 routes in [`apps/daemon/src/integrations/vela.ts`](https://github.com/nexu-io/open-design/blob/84b2d940fc30b01360c2adf65c799c6c674f4d32/apps/daemon/src/integrations/vela.ts),
 [`vela-console-origin.ts`](https://github.com/nexu-io/open-design/blob/84b2d940fc30b01360c2adf65c799c6c674f4d32/apps/daemon/src/integrations/vela-console-origin.ts)
 (model-plane `amr-link` URL), [`vela-billing.ts`](https://github.com/nexu-io/open-design/blob/84b2d940fc30b01360c2adf65c799c6c674f4d32/apps/daemon/src/integrations/vela-billing.ts)
-(`billing/preflight`) and [`vela-wallet.ts`](https://github.com/nexu-io/open-design/blob/84b2d940fc30b01360c2adf65c799c6c674f4d32/apps/daemon/src/integrations/vela-wallet.ts),
+(billing preflight, via the `funding-check` route) and [`vela-wallet.ts`](https://github.com/nexu-io/open-design/blob/84b2d940fc30b01360c2adf65c799c6c674f4d32/apps/daemon/src/integrations/vela-wallet.ts),
 and the runtime contract is written up in
 [`docs/testing/amr-runtime-contract.md`](https://github.com/nexu-io/open-design/blob/84b2d940fc30b01360c2adf65c799c6c674f4d32/docs/testing/amr-runtime-contract.md).
 The Vela CLI that runs the device flow is published on npm as
