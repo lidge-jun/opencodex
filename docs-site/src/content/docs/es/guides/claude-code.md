@@ -623,7 +623,8 @@ Persistent en una ruta que lo admite: `gpt-6.3-astra` nativo, o un modelo enruta
   la ruta base no admite Persistent; ese id se enruta tal como está.
 - **Persistent en el nivel Fast:** elija la fila `· Fast · Persistent`, o añada los dos sufijos en este
   orden: `ocx-claude-native--gpt-6.3-astra--fast--persistent`. La fila se lista para los modelos nativos
-  que también tienen una fila `· Fast`; para un modelo enrutado, escriba los dos sufijos. Con `fastRows: false`, el sufijo combinado no se decodifica.
+  que también tienen una fila `· Fast`; para un modelo enrutado, escriba los dos sufijos.
+  Igual que con `--fast` solo, una ruta sin nivel Fast ignora esa parte y ejecuta solo Persistent. Con `fastRows: false`, el sufijo combinado no se decodifica.
 - **Subagentes generados:** configure `claudeCode.subagentEffort` como `persistent`.
 
 En ambos casos la solicitud se envía con el esfuerzo Persistent de Codex y sustituye el valor de

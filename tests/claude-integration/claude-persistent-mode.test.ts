@@ -162,7 +162,7 @@ describe("Persistent discovery rows", () => {
     expect(allowedPayload.data.map(row => row.id)).toContain("ocx-claude-native--gpt-6.3-astra--persistent");
   });
 
-  test("listing drops only the combined row whose exact id a model-map entry reserves", async () => {
+  test("listing drops only the row whose id does not select what it names", async () => {
     const list = async (cfg: OcxConfig) => {
       const url = new URL("http://localhost/v1/models?ids=cli");
       const response = await renderAnthropicModelListing({
@@ -178,6 +178,13 @@ describe("Persistent discovery rows", () => {
     expect(await list(config)).toEqual([plain, both]);
     expect(await list({ ...config, claudeCode: { modelMap: { [both]: "mock/plain" } } } as OcxConfig)).toEqual([plain]);
     expect(await list({ ...config, claudeCode: { modelMap: { [plain]: "mock/plain" } } } as OcxConfig)).toEqual([both]);
+    // A real model owns the intermediate Fast id and can run Persistent itself: the decoder accepts
+    // it, but the pick would reach that model rather than the native Fast tier.
+    const real = "gpt-6.3-astra--fast";
+    const owned = { ...config, providers: { ...config.providers,
+      openai: { ...canonical, models: [real], modelReasoningEfforts: { [real]: ["high", "persistent"] } } } } as OcxConfig;
+    expect(decodeClaudePersistentSelector(both, owned)).toBe("ocx-claude-native--gpt-6.3-astra--fast");
+    expect(await list(owned)).toEqual([plain]);
   });
 
   test("list a Persistent sibling only for readable natives that support it", () => {

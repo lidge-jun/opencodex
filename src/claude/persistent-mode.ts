@@ -92,6 +92,17 @@ export function decodeClaudePersistentSelector(
   return routeSupportsPersistent(fastRow?.baseId ?? resolveInboundModel(base, cc), config) ? base : null;
 }
 
+/**
+ * True when picking `<baseId>--persistent` really selects Persistent on that listed row. A Fast base
+ * must also parse as a synthetic Fast row: a real model can own the `--fast` id, and ingress then
+ * routes to that model instead of the Fast tier the row names.
+ */
+export function persistentRowSelectable(baseId: string, config: OcxConfig): boolean {
+  if (decodeClaudePersistentSelector(persistentSelectorId(baseId), config) !== baseId) return false;
+  return !baseId.endsWith("--fast")
+    || parseFastOnlyRowId(config, () => decodeClaudeFastSelector(baseId, config.claudeCode)) !== null;
+}
+
 /** Append the Persistent texts to an Anthropic `system` so a token count matches the real turn. */
 export function applyPersistentModeToSystem(body: Rec, route: string, config: OcxConfig, nowMs: number): boolean {
   const destination = previewDestination(route, config);

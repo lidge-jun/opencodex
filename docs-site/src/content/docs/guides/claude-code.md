@@ -1191,7 +1191,8 @@ entry lists `persistent`.
   route cannot run Persistent; such an id routes as written.
 - **Persistent on the Fast tier:** pick the `· Fast · Persistent` row, or add both suffixes in this
   order: `ocx-claude-native--gpt-6.3-astra--fast--persistent`. The row is listed for native models that
-  also have a `· Fast` row; for a routed opt-in model, type both suffixes. With `fastRows: false`, the
+  also have a `· Fast` row; for a routed opt-in model, type both suffixes. As with `--fast` alone, a
+  route without a Fast tier ignores that part and runs Persistent only. With `fastRows: false`, the
   combined suffix is not decoded.
 - **Generated subagents:** set `claudeCode.subagentEffort` to `persistent`.
 
