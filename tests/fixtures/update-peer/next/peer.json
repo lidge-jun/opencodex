@@ -1,0 +1,16 @@
+{
+  "optional": ["synthetic-future-optional"],
+  "required": ["synthetic-future-required"],
+  "formats": {
+    "config": 3,
+    "codex-reset-credit-journal": 2,
+    "api-key-budgets": 2,
+    "thought-signature-replay": 5,
+    "responses-state": 3,
+    "responses-state-delta": 2,
+    "api-key-cooldowns": 2,
+    "codex-coordinator": 2,
+    "codex-affinity": 2
+  },
+  "unknown": { "futureField": { "label": "peer-π", "values": [true, null, 0, "001", false] } }
+}

@@ -27,6 +27,7 @@
 80	"scanner rejects raw reference/alias: "+text
 5	"static imports/exports require explicit admission: " + probe
 3	"unsupported presets keep permanent validation for " + state
+3	"update matrix detects removal of " + target
 15	"wrapper lint rejects known import/root pattern: " + target + ": " + probe
 1	#2792 snapshots a static asset before server framing can outlive the file
 1	#4532: appending a newer image does not re-encode history (position pinned to image identity)
@@ -4610,6 +4611,7 @@
 1	a worker whose PID now names another process no longer fences, even when it cannot be signalled
 1	a wrapped 400 cache miss recovers without projecting the intermediate refusal
 1	a wrapped 503 reaches the final row as an upstream overload instead of a generic 502
+1	a write during worker shutdown fails the byte comparison even after typed refusal
 1	a write error and a closing socket settle at once
 1	a writer holding a live permit performs the real transition
 1	a writer-free invalidation drops the measurement times with the policy reading
@@ -10668,6 +10670,7 @@
 1	the command fails on an unrecorded deletion, passes on a recorded one, and sees through a move
 1	the command reads the diff of the merge commit, renames included, and rejects a missing base
 1	the commit edits the fresh store: another record and this record's optional fields changed meanwhile survive
+1	the compatibility command binds fourteen receipts to HEAD and reports both unfinished scopes
 1	the composed tap observes the grant and keeps exactly today's classifier lines
 1	the composed tap runs a capture tap after the observer and keeps its decision
 1	the config lock remains held after legacy publication until Home intent is recorded
@@ -11026,6 +11029,7 @@
 1	the update preflight accepts a file only a later build can read
 1	the upstream budget refuses excess h2 streams without dialing and recovers
 1	the version check names an old Node, and a registry failure stays one
+1	the version matrix rejects missing, duplicate, unowned, skipped and unimplemented rows
 1	the visited set and shared four-send limit bound an entirely refusing pool
 1	the wait belongs to the first send only; a later transient-5xx leg never waits
 1	the wait ends at its limit and keeps the original failure
@@ -11188,6 +11192,7 @@
 1	unavailable explicit B remains a configurable slot and GET reports refusal without falling back to A
 1	unavailable lexical alias restore fences a pending heal
 1	unavailable management authority rejects log cursors before parsing
+1	unavailable peer inputs and unverified release bytes fail every dependent row
 1	unavailable persisted config produces nonzero without restart or output success
 1	unavailable profile import remains identityless and cannot overwrite an unrelated slot
 1	unavailable selected B never returns a legacy-discovery fallback
@@ -11348,6 +11353,7 @@
 1	untrusted upstream certificate yields an empty 502
 1	unverified matching account metadata cannot stand in for the old bearer proof
 1	update --desktop reaches the headless updater with and without --json
+1	update compatibility always runs read-only on dev pull requests and retains exact-run receipts
 2	update dispatch preserves updater exit %s without executing the updater
 1	update inventory descends into nested module directories
 1	update reclaim checks authority after option getters and after availability awaits
