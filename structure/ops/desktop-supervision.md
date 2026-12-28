@@ -111,9 +111,10 @@ command.
 
 Both `ocx stop` children Desktop runs — this guarded takeover and the exit/restart drain — receive
 their deadline as `OCX_STOP_DEADLINE_MS` (decimal milliseconds from the child's start), computed in
-`desktop/src-tauri/src/runtime_stop.rs` immediately before the spawn: the takeover passes the
-remaining startup deadline minus five seconds, kept for the silence probe and the claim that still
-run under it, and the drain passes its own deadline minus three seconds for spawning and parsing.
+`desktop/src-tauri/src/runtime_stop.rs` in the poll that spawns, after any wait for the spawn guard: the
+takeover passes the remaining startup deadline minus five seconds, kept for the silence probe and the
+claim that still run under it, and the drain passes its own deadline minus three seconds for spawning
+and parsing.
 A value that would not be positive is not set. It is an environment variable and not the CLI's
 `--deadline-ms` flag because an older bundled CLI rejects an unknown flag and ignores an unknown
 variable, so mixed versions keep today's behavior. The drain's `runtime_stop::DEADLINE` is 75
