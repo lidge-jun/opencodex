@@ -22,6 +22,7 @@ import { hermesProfileListResponse, hermesRequestScope, scopeHermesProfileReques
 import { HermesProfileError } from "../../integrations/hermes-profiles";
 import type { IntegrationIO } from "../../integrations/config-io";
 import { createClineIO } from "../../integrations/cline-io";
+import { clientFileIO } from "../../integrations/client-file-io";
 import { matchesOperationResult } from "../../integrations/journal";
 import { settleIntegrationCoordinated } from "../../integrations/settle";
 import {
@@ -934,8 +935,10 @@ export async function handleIntegrationRoutes(ctx: ManagementContext): Promise<R
             if (operation.clientId === "omo" && requestedClient === "omo") {
               return currentOmo !== undefined && matchesOperationResult(operation, currentOmo);
             }
-            const current = operation.clientId === "cline" ? (() => {
-              const io = createClineIO(integrationMutationTestHooks?.io ?? store.io(), operation.configPath, store);
+            const current = operation.clientId === "cline" || operation.clientId === "gemini-cli" ? (() => {
+              const base = integrationMutationTestHooks?.io ?? store.io();
+              const io = operation.clientId === "cline" ? createClineIO(base, operation.configPath, store)
+                : clientFileIO(operation.clientId, base, operation.configPath);
               const read = io.readText(operation.configPath);
               return read.kind === "text" ? read.text : read.kind === "missing" ? null : undefined;
             })() : currentConfigText(operation.configPath);

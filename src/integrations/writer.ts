@@ -12,7 +12,7 @@
 import { accessSync, constants, existsSync, rmdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { createClineIO, ClineTransactionError, listClineMarkers } from "./cline-io";
-import { createGithubCopilotAppIO } from "./github-copilot-app-io";
+import { clientFileIO } from "./client-file-io";
 import { serializeClineDocument, preserveClineSelection } from "./cline-document";
 import { basename, dirname } from "node:path";
 import { EXPORT_CLIENTS, type ExportModel, type ManagedContribution } from "../clients/config-export";
@@ -31,6 +31,7 @@ import {
 } from "./ownership";
 import {
   protectedContributionFingerprint,
+  fragmentFingerprintsOf,
   refreshablePathsOf,
   semanticProtectedContributionFingerprint,
 } from "./ownership-policy";
@@ -47,7 +48,7 @@ import {
 import { declaredIntegrationTarget, type IntegrationTarget } from "./target";
 import { buildIntegrationContribution, exportContextOf, qoderLegacyCatalogConflict } from "./state";
 import type { IntegrationState } from "./state";
-import { serializeDocument, UnserializableValueError } from "./serialize";
+import { serializeDocument, UnserializableValueError, type TargetFormat } from "./serialize";
 import { ClientPathError } from "../clients/config-export";
 import { hermesRefreshRefusal } from "./hermes-refresh";
 import { supportsAliasModelNames } from "../clients/config-export/model-names";
@@ -61,7 +62,7 @@ import {
   sourcePrunableYamlContainers,
   yamlFragmentUnsupportedStyle,
 } from "./omp-yaml-source";
-import { patchTomlTablesSource } from "./toml-source";
+import { missingLineEndFingerprint, patchSource } from "./source-patch";
 
 /**
  * "comments or formatting" used to be the only refusal this path could report.
@@ -179,7 +180,7 @@ function commit(args: CommitArgs): WriteOutcome {
       io.beginTransaction(args);
       transactionStarted = true;
     }
-    if (args.nextText === null) io.removeFile(configPath);
+    if (args.nextText === null) io.removeFile(configPath, args.before);
     else {
       io.mkdirp(dirname(configPath));
       io.writeText(configPath, args.nextText, args.before);
@@ -255,7 +256,7 @@ function finish(args: CommitArgs): void {
 function compensate(args: CommitArgs, cause: unknown, what: string): WriteRefused {
   const { io, clientId, configPath } = args;
   try {
-    if (args.before === null) io.removeFile(configPath);
+    if (args.before === null) io.removeFile(configPath, args.nextText);
     else io.writeText(configPath, args.before, args.nextText);
     if (args.priorRecord) io.putRecord(args.priorRecord);
     else io.dropRecord(clientId);
@@ -281,9 +282,13 @@ function snapshotAbsPath(store: IntegrationStateStore, entry: JournalEntry): str
   return snapshot.kind === "stored" ? snapshot.path : undefined;
 }
 
-function tomlRefusalReason(configPath: string, outcome: string): string {
-  return `${configPath} keeps opencodex's tables in a layout opencodex cannot edit without rewriting the whole file, so ${outcome}. `
-    + "Move them back to their own [providers.opencodex] and [models.\"opencodex/…\"] tables, or remove them, and try again.";
+function sourceRefusalReason(format: TargetFormat, configPath: string, outcome: string): string {
+  if (format === "toml") {
+    return `${configPath} keeps opencodex's tables in a layout opencodex cannot edit without rewriting the whole file, so ${outcome}. `
+      + "Move them back to their own [providers.opencodex] and [models.\"opencodex/…\"] tables, or remove them, and try again.";
+  }
+  return `${configPath} has a comment inside an opencodex entry, or an entry of the same name twice, so ${outcome}. `
+    + "Move the comment out of the entry or remove the second entry, and try again.";
 }
 
 function sourcePreservingFragmentValue(
@@ -305,6 +310,8 @@ function sourcePreservingFragmentValue(
  * and Cline transaction recovery both write. Translating the planner's refusal into WriteRefused
  * here keeps the planner free of any dependency on this module's result type.
  */
+type Observed = Extract<ReturnType<typeof observeIntegration>, { failed: undefined }>;
+
 function preflight(input: IntegrationWriteInput, operation: "apply" | "disable") {
   const observed = observeIntegration(input, { maintenance: true, recover: true }, operation);
   if (!observed.failed) return observed;
@@ -333,7 +340,7 @@ function applyOrRefreshIntegration(
 ): WriteOutcome {
   const pre = preflight(input, "apply");
   if (pre.failed) return pre.failed;
-  const { store, io, clientId, spec, target, configPath, detectDir, before, parsed, contribution, record, classified } = pre;
+  const { store, io, clientId, exportSpec, target, configPath, detectDir, before, parsed, contribution, record, classified } = pre;
   const off = clientWriteRefusal();
   if (off) return refuse(clientId, "write_failed", classified.state, off);
 
@@ -389,7 +396,9 @@ function applyOrRefreshIntegration(
       return refuse(clientId, "conflict", "conflict",
         classified.reason === "foreign-edit"
           ? `${configPath} changed after opencodex wrote it`
-          : `${configPath} already contains an opencodex block we did not write`);
+          : clientId === "gemini-cli"
+            ? `Gemini CLI already has an endpoint of its own in ${configPath}, or another sign-in mode in settings.json beside it`
+            : `${configPath} already contains an opencodex block we did not write`);
     }
     /*
      * The caller asked for the overwrite explicitly, so the merge below runs
@@ -508,10 +517,14 @@ function applyOrRefreshIntegration(
             yamlRefusalReason(before, target.sourcePreservingYaml.path, configPath, "it was left alone"));
         }
         text = patched;
-      } else if (target.sourcePreservingToml && before !== null) {
-        const patched = patchTomlTablesSource(before, base === parsed ? [] : record!.fragmentPaths, contribution.fragments, nextDocument);
-        if (patched === null) return refuse(clientId, "unsafe", "unsafe", tomlRefusalReason(configPath, "it was left alone"));
-        text = patched;
+      } else if (target.sourcePreserving) {
+        const patched = patchSource({
+          format: target.format, jsonc: exportSpec.jsonc ?? false, before,
+          remove: base === parsed ? [] : record!.fragmentPaths, upsert: contribution.fragments, expected: nextDocument,
+        });
+        // Our entries are in it, so the text is never the one of a file that can go.
+        if (!patched || patched.text === null) return refuse(clientId, "unsafe", "unsafe", sourceRefusalReason(target.format, configPath, "it was left alone"));
+        text = patched.text;
       } else {
         text = clientId === "cline" ? serializeClineDocument(nextDocument) : serializeDocument(nextDocument, target.format);
       }
@@ -568,9 +581,7 @@ function applyOrRefreshIntegration(
   };
   const refreshablePaths = refreshablePathsOf(contribution);
   const sourceMissingTrailingNewlineFingerprint = classified.state === "absent"
-    ? (target.sourcePreservingToml && before !== null && before.length > 0 && !before.endsWith("\n")
-      ? fingerprint(before)
-      : undefined)
+    ? (target.sourcePreserving ? missingLineEndFingerprint(target.format, before) : undefined)
     : record?.sourceMissingTrailingNewlineFingerprint;
   return commit({
     io, store, clientId, configPath, before, nextText: text, state: "current",
@@ -588,7 +599,7 @@ function applyOrRefreshIntegration(
         ),
         refreshablePaths,
       } : {}),
-      fragmentPaths: fragmentPathsOf(contribution), createdContainers: created,
+      fragmentPaths: fragmentPathsOf(contribution), ...fragmentFingerprintsOf(contribution), createdContainers: created,
       ...(sourceMissingTrailingNewlineFingerprint !== undefined
         ? { sourceMissingTrailingNewlineFingerprint } : {}),
       appliedAt: at, opId,
@@ -624,38 +635,11 @@ export function refreshIntegration(input: IntegrationWriteInput): WriteOutcome {
   return applyOrRefreshIntegration(input, false);
 }
 
-export function disableIntegration(input: IntegrationWriteInput): WriteOutcome {
-  const pre = preflight(input, "disable");
-  if (pre.failed) return pre.failed;
-  const { store, io, clientId, spec, target, configPath, before, parsed, record, classified, contribution } = pre;
-
-  if (classified.state === "absent") {
-    return { ok: true, changed: false, state: "absent", clientId, message: "not applied" };
-  }
-  if (classified.state === "conflict") {
-    return refuse(clientId, "conflict", "conflict",
-      classified.reason === "foreign-edit"
-        ? `${configPath} changed after opencodex wrote it; disabling would discard that edit`
-        : qoderLegacyCatalogConflict(parsed, record, contribution)
-          ? `${configPath} lists an opencodex model in modelConfigs.customModels that opencodex did not write; remove or rename that row, then disable again`
-          : `${configPath} contains an opencodex block we did not write`);
-  }
-  /*
-   * `unsafe` reaches here the same way it reaches apply, and the code below
-   * dereferences `record` on the assumption that anything past this point is
-   * `current` or `stale`. A blocked container has no record, so disable threw
-   * a TypeError and the route answered 500 — the GUI locks the switch, but the
-   * CLI and direct API callers do not.
-   */
-  if (classified.state === "unsafe") {
-    return refuse(clientId, "unsafe", "unsafe",
-      classified.reason === "blocked-container"
-        ? `${configPath} holds a value where opencodex would have to read a section, so nothing can be removed safely`
-        : classified.reason === "ambiguous-selector"
-          ? `${configPath} has more than one entry matching a managed selector`
-          : `${configPath} cannot be changed safely`);
-  }
-
+/** The client file without our entries, or why nothing can be removed. */
+function withoutOwnedEntries(pre: Observed): { text: string | null } | WriteOutcome {
+  const { clientId, exportSpec, target, configPath, before, parsed, record, retiresOwnership } = pre;
+  // Every setting is the user's now. Only the ownership goes.
+  if (retiresOwnership) return { text: before };
   /*
    * current | stale only. What makes the removal safe is the BLOCK
    * fingerprint, not the file fingerprint: the classifier verified the values
@@ -688,7 +672,6 @@ export function disableIntegration(input: IntegrationWriteInput): WriteOutcome {
   if (!removed) {
     return { ok: true, changed: false, state: "absent", clientId, message: "nothing to remove" };
   }
-  let text: string;
   try {
     if (target.sourcePreservingYaml && before !== null) {
       const patched = patchYamlFragmentSource(before, target.sourcePreservingYaml.path, {
@@ -699,23 +682,59 @@ export function disableIntegration(input: IntegrationWriteInput): WriteOutcome {
         return refuse(clientId, "unsafe", "unsafe",
           yamlRefusalReason(before, target.sourcePreservingYaml.path, configPath, "nothing was removed"));
       }
-      text = patched;
-    } else if (target.sourcePreservingToml && before !== null) {
-      const patched = patchTomlTablesSource(before, record!.fragmentPaths, [], doc, {
-        restoreAbsentTrailingNewlineFingerprint: record!.sourceMissingTrailingNewlineFingerprint,
-      });
-      if (patched === null) return refuse(clientId, "unsafe", "unsafe", tomlRefusalReason(configPath, "nothing was removed"));
-      text = patched;
-    } else {
-      // The Copilot projection contains only our rows, including when adopted.
-      text = clientId === "github-copilot-app" ? "{}\n"
-        : clientId === "cline" ? serializeClineDocument(doc) : serializeDocument(doc, target.format);
+      return { text: patched };
     }
+    if (target.sourcePreserving) {
+      return patchSource({
+        format: target.format, jsonc: exportSpec.jsonc ?? false, before, remove: record!.fragmentPaths, upsert: [], expected: doc,
+        ...(record!.sourceMissingTrailingNewlineFingerprint === undefined ? {} : { missingLineEnd: record!.sourceMissingTrailingNewlineFingerprint }),
+      }) ?? refuse(clientId, "unsafe", "unsafe", sourceRefusalReason(target.format, configPath, "nothing was removed"));
+    }
+    // The Copilot projection contains only our rows, including when adopted.
+    return { text: clientId === "github-copilot-app" ? "{}\n"
+      : clientId === "cline" ? serializeClineDocument(doc) : serializeDocument(doc, target.format) };
   } catch (error) {
     if (!(error instanceof UnserializableValueError)) throw error;
     return refuse(clientId, "unsafe", "unsafe",
       `${configPath} contains something opencodex cannot rewrite safely (${error.message}), so nothing was removed`);
   }
+}
+
+export function disableIntegration(input: IntegrationWriteInput): WriteOutcome {
+  const pre = preflight(input, "disable");
+  if (pre.failed) return pre.failed;
+  const { store, io, clientId, configPath, before, parsed, record, classified, contribution } = pre;
+
+  if (classified.state === "absent") {
+    return { ok: true, changed: false, state: "absent", clientId, message: "not applied" };
+  }
+  if (classified.state === "conflict") {
+    return refuse(clientId, "conflict", "conflict",
+      classified.reason === "foreign-edit"
+        ? `${configPath} changed after opencodex wrote it; disabling would discard that edit`
+        : qoderLegacyCatalogConflict(parsed, record, contribution)
+          ? `${configPath} lists an opencodex model in modelConfigs.customModels that opencodex did not write; remove or rename that row, then disable again`
+          : `${configPath} contains an opencodex block we did not write`);
+  }
+  /*
+   * `unsafe` reaches here the same way it reaches apply, and the code below
+   * dereferences `record` on the assumption that anything past this point is
+   * `current` or `stale`. A blocked container has no record, so disable threw
+   * a TypeError and the route answered 500 — the GUI locks the switch, but the
+   * CLI and direct API callers do not.
+   */
+  if (classified.state === "unsafe") {
+    return refuse(clientId, "unsafe", "unsafe",
+      classified.reason === "blocked-container"
+        ? `${configPath} holds a value where opencodex would have to read a section, so nothing can be removed safely`
+        : classified.reason === "ambiguous-selector"
+          ? `${configPath} has more than one entry matching a managed selector`
+          : `${configPath} cannot be changed safely`);
+  }
+
+  const next = withoutOwnedEntries(pre);
+  if ("ok" in next) return next;
+  const { text } = next;
 
   const recheck = io.readText(configPath);
   const rechecked = recheck.kind === "text" ? recheck.text : recheck.kind === "missing" ? null : undefined;
@@ -730,11 +749,13 @@ export function disableIntegration(input: IntegrationWriteInput): WriteOutcome {
   const at = new Date(io.now()).toISOString();
   const entry: JournalEntry = {
     opId, clientId, kind: "disable", at, configPath, snapshot,
-    resultFingerprint: fingerprint(text), resultAbsent: false, priorRecord: record,
+    resultFingerprint: text === null ? "" : fingerprint(text), resultAbsent: text === null,
+    // An undo gives back what was still ours, and never a setting the user had changed.
+    priorRecord: record,
   };
   return commit({
     io, store, clientId, configPath, before, nextText: text, state: "absent",
-    record: null, priorRecord: record, entry,
+    record: null, priorRecord: pre.storedRecord, entry,
     snapshotPath: snapshotAbsPath(store, entry),
   });
 }
@@ -798,7 +819,7 @@ export function restoreIntegration(input: IntegrationRestoreInput): WriteOutcome
       return { ...refuse(clientId, "unsafe", "unsafe", error.message, error.snapshotPath), residual: true };
     }
   }
-  if (clientId === "github-copilot-app") io = createGithubCopilotAppIO(io, configPath);
+  io = clientFileIO(clientId, io, configPath, input.env);
   const snapshot = store.readSnapshot(entry);
   if (snapshot.kind === "expired") {
     return refuse(clientId, "snapshot_expired", "absent", "that backup has expired");
@@ -843,8 +864,9 @@ export function restoreIntegration(input: IntegrationRestoreInput): WriteOutcome
   const restoredRecord = entry.priorRecord;
   let restoredDocument = (clientId === "droid" || clientId === "github-copilot-app") && restoredText !== null
     ? parseConfig(restoredText, "json") : undefined;
-  if (clientId === "commandcode" && restoredText !== null) {
-    const parsed = parseConfig(restoredText, "json");
+  // Which entries these two want depends on what the file holds.
+  if ((clientId === "commandcode" || clientId === "gemini-cli") && restoredText !== null) {
+    const parsed = parseConfig(restoredText, rowTarget.format);
     // Restoring raw snapshot bytes must remain possible even when they are not parseable.
     restoredDocument = parsed === PARSE_FAILED ? undefined : parsed;
   }
@@ -1176,7 +1198,7 @@ function settleInterruptedChanges(
       } else {
         const wasUndone = settlePendingOperation({
           operation: content.operation, store,
-          io: clientId === "github-copilot-app" ? createGithubCopilotAppIO(frozen.io, path) : frozen.io,
+          io: clientFileIO(clientId, frozen.io, path, frozen.env),
           format: target.format, jsonc: EXPORT_CLIENTS[clientId].jsonc,
         });
         if (wasUndone) undone?.(content.operation.entry);

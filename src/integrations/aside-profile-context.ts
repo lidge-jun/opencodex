@@ -251,8 +251,8 @@ function resolveScope(ctx: AsideProfileContext, profile: AsideProfile): AsidePro
   }, ctx.profiles);
   const io: IntegrationIO = {
     ...guarded,
-    writeText: (path, text) => { assertBoundary(); guarded.writeText(path, text); },
-    removeFile: path => { assertBoundary(); guarded.removeFile(path); },
+    writeText: (path, text, expected) => { assertBoundary(); guarded.writeText(path, text, expected); },
+    removeFile: (path, expected) => { assertBoundary(); guarded.removeFile(path, expected); },
     mkdirp: path => { assertBoundary(); guarded.mkdirp(path); },
   };
   const scope = { profile, store, io, assertBoundary };

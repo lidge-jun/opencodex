@@ -16,6 +16,7 @@ import { assertDroidSettingsUnambiguous } from "./droid-settings";
 import { readPath } from "./merge";
 import type { OwnershipRecord } from "./ownership";
 import type { IntegrationIO } from "./config-io";
+import type { TargetFormat } from "./serialize";
 import { dirname, join } from "node:path";
 import { ClientPathError } from "../clients/client-path";
 import {
@@ -79,6 +80,7 @@ import {
   type ExportClientId,
   type DroidModelEntry,
   type ExportContext,
+  geminiCliEnvPath,
 } from "../clients/config-export";
 
 /**
@@ -149,8 +151,10 @@ export interface IntegrationClientSpec {
   };
   /** Patch only this block-map YAML leaf; never re-render the shared file. */
   sourcePreservingYaml?: { path: readonly string[] };
-  /** Replace only the owned TOML tables; never re-render the shared file (#9152). */
-  sourcePreservingToml?: true;
+  /** Change only the owned entries in the text of the file; never re-render it (source-patch.ts, #9152). */
+  sourcePreserving?: true;
+  /** What the config file holds, where that is not the format of the export. */
+  targetFormat?: TargetFormat;
   /** Undo never creates this client's home: a restore into a missing one is refused. */
   restoreRequiresHome?: true;
   /**
@@ -307,6 +311,7 @@ export const INTEGRATION_CLIENTS: Record<IntegrationClientId, IntegrationClientS
     // file lives and wrong for a writer that a test must be able to redirect.
     configPath: (env = process.env, home = homedir()) => opencodeGlobalConfigPath(env, home),
     detectDir: (env = process.env, home = homedir()) => join(xdgConfigHome(env, home), "opencode"),
+    sourcePreserving: true,
   },
   pi: {
     id: "pi",
@@ -339,6 +344,7 @@ export const INTEGRATION_CLIENTS: Record<IntegrationClientId, IntegrationClientS
     id: "openclaw",
     configPath: (env = process.env, home = homedir()) => openclawConfigPath(env, home),
     detectDir: (env = process.env, home = homedir()) => openclawHomeDir(env, home),
+    sourcePreserving: true,
   },
   kimi: {
     id: "kimi",
@@ -347,7 +353,7 @@ export const INTEGRATION_CLIENTS: Record<IntegrationClientId, IntegrationClientS
     // Kimi reads credentials only from config.toml — it never consults the
     // environment — so there is no way to point it at a remote bind without
     // serializing the user's key.
-    sourcePreservingToml: true,
+    sourcePreserving: true,
   },
   gajae: {
     id: "gajae",
@@ -547,6 +553,15 @@ export const INTEGRATION_CLIENTS: Record<IntegrationClientId, IntegrationClientS
      * relocates only the file, so detection stays on the directory.
      */
     detectDir: (env = process.env, home = homedir()) => githubCopilotHomeDir(env, home),
+  },
+  "gemini-cli": {
+    id: "gemini-cli",
+    // The file with the endpoint. The sign-in mode is in settings.json beside it (gemini-cli-io.ts).
+    configPath: (env = process.env, home = homedir()) => geminiCliEnvPath(env, home),
+    // Gemini CLI creates "tmp" on its first run. Antigravity keeps its own files in ~/.gemini, so that says nothing.
+    detectDir: (env = process.env, home = homedir()) => join(dirname(geminiCliEnvPath(env, home)), "tmp"),
+    sourcePreserving: true,
+    targetFormat: "dotenv+json",
   },
 };
 

@@ -9,13 +9,12 @@
  * Design of record: devlog/_fin/260802_client_toggle_api/021 §3.
  */
 import { createClineIO, listClineMarkers } from "./cline-io";
-import { createGithubCopilotAppIO } from "./github-copilot-app-io";
+import { clientFileIO } from "./client-file-io";
 import { parseClineDocument } from "./cline-document";
 import { ClientPathError, EXPORT_CLIENTS, opencodeProxyBaseUrl, droidDefaultsFromOwnedRows, type ExportContext, type ExportModel, type ManagedContribution } from "../clients/config-export";
 import { qoderLegacyCatalogCollision } from "../clients/config-export/qoder";
 import { resolveModelNames, type ExportModelNames } from "../clients/config-export/model-names";
 import { namedExportContext } from "../clients/config-export/alias-selectors";
-import type { ConfigFormat } from "../clients/config-export";
 import { shouldInjectApiAuthHeader } from "../codex/loopback-target";
 import type { OcxConfig } from "../types";
 import { PARSE_FAILED, loadTarget, parseConfig, type IntegrationIO } from "./config-io";
@@ -50,6 +49,7 @@ import {
   type IntegrationClientId,
 } from "./registry";
 import { resolveIntegrationTarget, type IneffectiveWriteReason, type IntegrationTarget } from "./target";
+import type { TargetFormat } from "./serialize";
 import { inspectKiloCandidates } from "./kilo-candidates";
 import { createIntegrationStateStore, type IntegrationStateStore } from "./store";
 import { unifiedIntegrationState, type IntegrationSafetyState, type UnifiedIntegrationState } from "./unified-state";
@@ -89,6 +89,8 @@ export interface IntegrationStatus {
   appliedAt?: string;
   lastOpId?: string;
   reason?: StateReason;
+  /** A conflict that disconnect can still resolve, because it takes out what is ours and leaves the user's changes. */
+  canDisconnect?: true;
   /** Other Kilo global candidates defining provider.opencodex. */
   conflictPaths?: string[];
   /** Kilo candidate that could not be inspected; may differ from the owned target. */
@@ -359,7 +361,7 @@ export function classifyIntegration(input: {
    * format is read here, and reading the wrong one would decide a sibling edit
    * the wrong way.
    */
-  format?: ConfigFormat;
+  format?: TargetFormat;
   /**
    * Whether the file being classified is patched in place, which makes a
    * sibling edit harmless. Like `format`, it belongs to the target; omitted, the
@@ -472,7 +474,7 @@ export function classifyIntegration(input: {
     return { state: "conflict", reason: "foreign-edit" };
   }
   if (!(input.sourcePreserving ?? (INTEGRATION_CLIENTS[clientId].sourcePreservingYaml !== undefined
-      || INTEGRATION_CLIENTS[clientId].sourcePreservingToml === true))
+      || INTEGRATION_CLIENTS[clientId].sourcePreserving === true))
     && fingerprint(input.fileText ?? "") !== input.record.fileFingerprint
     && !droidNormalizedFileMatchesRecord(input.parsed, input.record)) {
     /*
@@ -579,6 +581,7 @@ export function buildIntegrationContribution(
   const mode = resolveModelNames(input.clientId, input.modelNames,
     record?.configPath === effective.configPath ? record.modelNames : undefined);
   context.models = namedExportContext(input.clientId, { ...context, modelNames: mode }).models;
+  if (record?.configPath === effective.configPath) context.ownedPaths = record.fragmentPaths;
   if (input.clientId === "droid" && input.droidReasoningDefaults === undefined && record?.configPath === effective.configPath) {
     const inherited = recordedDroidContributionMatches(parsed, record)
       ? droidDefaultsFromOwnedRows(context, parsed, record.fragmentPaths)
@@ -726,10 +729,8 @@ function readLegacyIntegrationState(input: IntegrationStateInput): LegacyIntegra
   }
 
   const configPath = effective.configPath;
-  if (input.clientId === "github-copilot-app") {
-    io = createGithubCopilotAppIO(io, configPath);
-    installed = io.statKind(configPath) === "file";
-  }
+  io = clientFileIO(input.clientId, io, configPath, input.env);
+  if (input.clientId === "github-copilot-app") installed = io.statKind(configPath) === "file";
   if (effective.pathError) return {
     clientId: input.clientId, state: "unsafe", installed, configPath,
     reason: "unresolvable-path",
@@ -791,7 +792,7 @@ function readLegacyIntegrationState(input: IntegrationStateInput): LegacyIntegra
     configPath,
     clientId: input.clientId,
     format: effective.format,
-    sourcePreserving: effective.sourcePreservingYaml !== null || effective.sourcePreservingToml,
+    sourcePreserving: effective.sourcePreservingYaml !== null || effective.sourcePreserving,
   });
   if (input.clientId === "droid" && record && (state === "current" || state === "stale")) {
     try { assertDroidRecordedSettingsUnambiguous(spec.detectDir(input.env, input.home), parsed, record); }
@@ -808,6 +809,8 @@ function readLegacyIntegrationState(input: IntegrationStateInput): LegacyIntegra
     installed,
     configPath,
     ...(reason ? { reason } : {}),
+    // The settings the user did not change can still be taken out (ownership-policy.ts).
+    ...(state === "conflict" && record?.configPath === configPath && record.fragmentFingerprints ? { canDisconnect: true as const } : {}),
     /*
      * Only when the client reads a DIFFERENT file than the one this status is
      * about. A store we are writing needs no notice; the path already names it.
