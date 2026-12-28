@@ -549,7 +549,11 @@ export async function atomicWriteFileAsync<T extends string | Uint8Array = strin
   path: string,
   content: T,
   io?: AtomicWriteAsyncIO<T>,
-  options?: AtomicWriteAsyncTestSeam & { scopedTemp?: boolean },
+  options?: AtomicWriteAsyncTestSeam & {
+    scopedTemp?: boolean;
+    /** Runs right before every rename attempt. Throwing abandons the write and removes the temporary file. */
+    validateBeforeRename?: (targetPath: string) => void;
+  },
 ): Promise<void> {
   let ownsTemp = false;
   let cleanupHarden = false;
@@ -565,7 +569,7 @@ export async function atomicWriteFileAsync<T extends string | Uint8Array = strin
     },
     // The read-only catalog repair (#8358) is wired only into the sync writer; no async
     // caller writes the Codex catalog today. Route one through publishWithReadOnlyRepair too.
-    rename: renameAtomicFileAsync,
+    rename: (source, destination) => renameAtomicFileAsync(source, destination, "config", { validateBeforeRename: options?.validateBeforeRename }),
     truncate: target => truncateSync(target, 0),
     unlink: unlinkSync,
   };
@@ -584,6 +588,7 @@ export async function atomicWriteFileAsync<T extends string | Uint8Array = strin
     await options?.afterTempWrite?.(tmp);
     await effective.harden(tmp);
     hardened = true;
+    if (io) options?.validateBeforeRename?.(target);
     await effective.rename(tmp, target);
     forgetEphemeralSecretPath(tmp);
   } catch (cause) {

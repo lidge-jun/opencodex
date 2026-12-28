@@ -266,7 +266,7 @@ distinguishes absent, zero-byte, unversioned, rowless, valid, unsupported, chang
 unreadable states and prints the exact path. Explicit recovery is available only after the proxy is
 stopped and only for a proven zero-byte state. The command revalidates the same private
 regular-file identity under a non-blocking SQLite write lock and moves it to a same-directory
-backup; it never deletes or auto-adopts legacy routed residue.
+backup; it never deletes or auto-adopts legacy routed residue. A [newer format](state-formats.md#stores-in-a-newer-format) is refused before any writable open.
 
 > Decision record: [ADR-0009](decisions/ADR-0009-codex-home.md)
 
