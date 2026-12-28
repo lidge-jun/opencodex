@@ -21,7 +21,7 @@ import {
 export type LocalCredentialSnapshot = { count: number; generation: string };
 const RECONCILE_RETRIES = 20;
 const RECONCILE_RETRY_MS = 100;
-const START_CHECK_MS = 100;
+const START_CHECKS_MS = [100, 1_000];
 const FENCED_READ_ATTEMPTS = 40;
 const FENCED_READ_RETRY_MS = 50;
 const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -169,6 +169,8 @@ export function credentialWatchEventAction(
   const folded = foldWatchName(name);
   // May be the dropped-events signal (missedChange), which names a watched folder.
   const signal = process.platform === "darwin" && event === "change";
+  // First, because an entry inside can have the folder's own name too; the comparison covers it.
+  if (signal && folded === foldWatchName(basename(parent))) return missedChange(parent, entry) ? "reconcile" : "ignore";
   const target = foldedLookup(entry.names, n => n, folded);
   if (target !== undefined) {
     // The signal for a folder also reaches its parent's watcher, where the folder can be a target.
@@ -180,9 +182,6 @@ export function credentialWatchEventAction(
   // (C:\config.json.ocx.home, C:\ocx~1) goes through the identity check below.
   if (match === undefined) {
     if (CREDENTIAL_TMP_NAME.test(name)) return "reconcile";
-    if (signal && folded === foldWatchName(basename(parent))) {
-      return missedChange(parent, entry) ? "reconcile" : "ignore";
-    }
     return SHORT_NAME_ALIAS.test(name) ? shortNameAction(parent, entry, event, name) : "ignore";
   }
   const ancestor = match[1];
@@ -380,14 +379,14 @@ export function startLocalCredentialObservation(): { stop(): void; reconcile(): 
   let watchers: FSWatcher[] = [];
   let owner: string | undefined;
   let releaseLease = () => {};
-  let startCheck: ReturnType<typeof setTimeout> | undefined;
+  let startChecks: ReturnType<typeof setTimeout>[] = [];
   let failed = false;
   let unregister = () => {};
   const fail = () => {
     if (failed) return;
     failed = true;
     if (retry) clearTimeout(retry);
-    if (startCheck) clearTimeout(startCheck);
+    for (const check of startChecks) clearTimeout(check);
     unregister();
     releaseLease();
     for (const watcher of watchers) watcher.close();
@@ -430,13 +429,13 @@ export function startLocalCredentialObservation(): { stop(): void; reconcile(): 
     watchers = next;
     for (const watcher of previous) watcher.close();
     if (process.platform !== "darwin") return;
-    // macOS starts the event stream a little after watch() returns, and a write in between is never
-    // reported (a few ms, also on a quiet machine). So look once more when the stream surely runs.
-    if (startCheck) clearTimeout(startCheck);
-    startCheck = setTimeout(() => {
+    // macOS starts the event stream after watch() returns, and a write in between is never reported.
+    // That takes a few ms, or over 200 ms on a loaded machine, so look twice.
+    for (const check of startChecks) clearTimeout(check);
+    startChecks = START_CHECKS_MS.map(ms => setTimeout(() => {
       if ([...watched].some(([parent, entry]) => missedChange(parent, entry))) reconcile();
-    }, START_CHECK_MS);
-    (startCheck as { unref?: () => void }).unref?.();
+    }, ms));
+    for (const check of startChecks) (check as { unref?: () => void }).unref?.();
   };
   const observe = (keys: readonly string[]) => {
     const before = scanLocalCredentials(keys);

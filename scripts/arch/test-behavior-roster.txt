@@ -4748,6 +4748,7 @@
 1	a worker whose PID now names another process no longer fences, even when it cannot be signalled
 1	a wrapped 400 cache miss recovers without projecting the intermediate refusal
 1	a wrapped 503 reaches the final row as an upstream overload instead of a generic 502
+1	a write before a slow event stream runs is found by the second look
 1	a write before the event stream runs is found without any event
 1	a write during worker shutdown fails the byte comparison even after typed refusal
 1	a write error and a closing socket settle at once
@@ -11271,6 +11272,7 @@
 1	the sidecar fallback is judged on the model the operator configured
 1	the sidecar fallback refuses the backend it would have spent
 1	the signal alone, or with unrelated writes, leaves the generation unchanged
+1	the signal is recognised when the folder's own name also has another meaning
 1	the size limit does not bring back old parts after a restore that was cut off
 1	the ssh sentinel stops both Bun spawn APIs and passes every other command through
 4	the startup repair leaves the previous package aside after a restore that %s

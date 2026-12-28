@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { afterEach, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
-import { linkSync, mkdirSync, readFileSync, renameSync, rmdirSync, unlinkSync, writeFileSync, type FSWatcher } from "node:fs";
+import { linkSync, lstatSync, mkdirSync, readFileSync, renameSync, rmdirSync, unlinkSync, writeFileSync, type FSWatcher } from "node:fs";
 import { basename, join } from "node:path";
 import { CREDENTIAL_FENCE_FILENAME } from "../../src/local-credentials/publication-fence";
 import { withLocalCredentialFixture } from "../helpers/local-credentials";
@@ -19,7 +19,7 @@ const restore: Array<() => void> = [];
 afterEach(() => { for (const undo of restore.splice(0)) undo(); live.clear(); });
 
 const later = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
-/** Longer than the one look that follows each install, and than coarse file times. */
+/** Longer than the first look that follows each install, and than coarse file times. */
 const START_CHECK_OVER_MS = 200;
 
 function send(dir: string, name: string): void {
@@ -134,6 +134,23 @@ droppedEventsTest("a named event on a target file always advances the generation
   expect(await sequence(f)).toBe(1);
 });
 
+droppedEventsTest("the signal is recognised when the folder's own name also has another meaning", true, async f => {
+  // One folder contains an ancestor with the same name; the other is named like write residue.
+  for (const [folder, child] of [["same", "same"], ["config.json.ocx.home", "deeper"]] as const) {
+    const parent = join(f.home, folder);
+    mkdirSync(join(parent, child), { recursive: true });
+    const { dev, ino } = lstatSync(join(parent, child), { bigint: true });
+    const entry = {
+      names: new Set(["auth.json"]), ancestors: new Map([[child, { dev, ino }]]), stamps: new Map([["auth.json", { state: "absent" }]]),
+    };
+    const signal = () => f.inventory.credentialWatchEventAction(parent, entry, "change", folder);
+    expect(signal()).toBe("ignore");
+    writeFileSync(join(parent, "auth.json"), "{}");
+    expect(signal()).toBe("reconcile");
+    expect(signal()).toBe("ignore");
+  }
+});
+
 droppedEventsTest("other platforms still advance on every event of a target folder", true, async f => {
   send(f.codex, VAULT);
   expect(await sequence(f)).toBe(1);
@@ -143,6 +160,14 @@ droppedEventsTest("a write before the event stream runs is found without any eve
   f.put(join(f.home, "config.json"), { model: "fixture" });
   expect(await f.inventory.collectLocalCredentials()).toBeUndefined();
   await later(START_CHECK_OVER_MS);
+  expect(await sequence(f)).toBe(1);
+});
+
+droppedEventsTest("a write before a slow event stream runs is found by the second look", true, async f => {
+  f.put(join(f.home, "config.json"), { model: "fixture" });
+  await later(START_CHECK_OVER_MS);
+  expect(await f.inventory.collectLocalCredentials()).toBeUndefined();
+  await later(1_000);
   expect(await sequence(f)).toBe(1);
 });
 
