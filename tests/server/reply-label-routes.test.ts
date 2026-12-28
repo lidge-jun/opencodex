@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -75,4 +75,19 @@ test("localized preference survives reload, preserves other changes and rejects 
   expect((await call(enable)).status).toBe(409);
   expect(readFileSync(file(), "utf8")).toBe("{");
   expect(live.routedReplyLabels?.enabled).toBe(false);
+});
+
+
+test("published label preferences become live even if bookkeeping fails", async () => {
+  const registries = await import("../../src/config/derived-registries");
+  const fail = spyOn(registries, "refreshConfigDerivedRegistries").mockImplementation(() => {
+    throw new Error("synthetic bookkeeping failure");
+  });
+  try {
+    await call(enable).catch(() => undefined);
+  } finally {
+    fail.mockRestore();
+  }
+  expect(loadConfig().routedReplyLabels).toEqual({ enabled: true, locale: "zh" });
+  expect(await (await call()).json()).toEqual({ enabled: true, locale: "zh" });
 });

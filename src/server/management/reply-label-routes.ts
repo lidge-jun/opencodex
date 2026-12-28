@@ -1,5 +1,7 @@
 import { isReplyLabelLocale, type ReplyLabelSettings } from "../../combos/reply-label";
 import { mutatePersistedConfig } from "../../config";
+import { readConfigFileSnapshot } from "../../config/diagnostics";
+import { ConfigWritePublishedError } from "../../config/persist-unlocked";
 import { jsonResponse } from "../auth-cors";
 import { managementBodyTooLargeResponse, readManagementJsonBody } from "./body";
 import { hasHumanDashboardSession } from "./consent-session";
@@ -43,19 +45,31 @@ async function writeSettings(ctx: ManagementContext): Promise<Response> {
 
   // A language choice alone can never opt in, including when it races a
   // toggle from another browser. Only this field is patched under the config lock.
-  const outcome = mutatePersistedConfig<{ settings?: ReplyLabelSettings; conflict: boolean }>(persisted => {
-    const current = persisted.routedReplyLabels;
-    const conflict = !languageOnly && (current?.enabled ?? false) !== expectedEnabled;
-    if (conflict || (languageOnly && (!current?.enabled || current.locale === locale))) {
-      return { changed: false, value: { settings: current, conflict } };
+  try {
+    const outcome = mutatePersistedConfig<{ settings?: ReplyLabelSettings; conflict: boolean }>(persisted => {
+      const current = persisted.routedReplyLabels;
+      const conflict = !languageOnly && (current?.enabled ?? false) !== expectedEnabled;
+      if (conflict || (languageOnly && (!current?.enabled || current.locale === locale))) {
+        return { changed: false, value: { settings: current, conflict } };
+      }
+      const settings = { enabled: languageOnly || enabled === true, locale };
+      persisted.routedReplyLabels = settings;
+      return { changed: true, value: { settings, conflict: false } };
+    });
+    if (outcome.status === "unavailable") return jsonResponse({ error: "config unavailable" }, 409, req, config);
+    const { settings, conflict } = outcome.value;
+    if (settings) config.routedReplyLabels = settings;
+    else delete config.routedReplyLabels;
+    return view(ctx, conflict ? 409 : 200);
+  } catch (error) {
+    if (error instanceof ConfigWritePublishedError) {
+      const { diagnostics } = readConfigFileSnapshot({ passive: true });
+      if (diagnostics.source === "file") {
+        const saved = diagnostics.config.routedReplyLabels;
+        if (saved) config.routedReplyLabels = saved;
+        else delete config.routedReplyLabels;
+      }
     }
-    const settings = { enabled: languageOnly || enabled === true, locale };
-    persisted.routedReplyLabels = settings;
-    return { changed: true, value: { settings, conflict: false } };
-  });
-  if (outcome.status === "unavailable") return jsonResponse({ error: "config unavailable" }, 409, req, config);
-  const { settings, conflict } = outcome.value;
-  if (settings) config.routedReplyLabels = settings;
-  else delete config.routedReplyLabels;
-  return view(ctx, conflict ? 409 : 200);
+    throw error;
+  }
 }
