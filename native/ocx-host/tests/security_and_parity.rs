@@ -157,18 +157,26 @@ async fn p1_sec_1_and_4_api_preauth_csrf_host_origin_and_content_type() {
     assert_eq!(st, StatusCode::NOT_FOUND);
 
     // P1-SEC-4: Non-loopback Host header rejected with 403.
-    let send_custom = |host: String,
-                       origin: Option<&'static str>,
-                       ct: &'static str,
-                       path: &'static str,
-                       method: Method| async move {
+    // Buffer each tiny request as one write. Otherwise an early rejection can
+    // reset a split write before a Windows client reads the response.
+    let custom_client = || async move {
         let stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
-        let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
+        let (sender, conn) = hyper::client::conn::http1::Builder::new()
+            .writev(false)
+            .handshake(TokioIo::new(stream))
             .await
             .unwrap();
         common::spawn_fixture(async move {
             let _ = conn.await;
         });
+        sender
+    };
+    let send_custom = |host: String,
+                       origin: Option<&'static str>,
+                       ct: &'static str,
+                       path: &'static str,
+                       method: Method| async move {
+        let mut sender = custom_client().await;
         let mut b = Request::builder()
             .method(method)
             .uri(path)
@@ -219,13 +227,7 @@ async fn p1_sec_1_and_4_api_preauth_csrf_host_origin_and_content_type() {
     );
     // Multi-Origin header bypass must be rejected with 403.
     {
-        let stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
-        let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
-            .await
-            .unwrap();
-        common::spawn_fixture(async move {
-            let _ = conn.await;
-        });
+        let mut sender = custom_client().await;
         let req = Request::builder()
             .method(Method::POST)
             .uri("/v1/responses")
