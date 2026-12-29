@@ -673,7 +673,7 @@
   "src/server/responses/request-send-budget.ts::createResponsesSendBudget": {"lines":251,"branches":23},
   "src/server/responses/request-spend.ts::createRequestSpendTracker": {"lines":492,"branches":0},
   "src/server/responses/request-spend.ts::createRequestSpendTracker/tracker/charge": {"lines":69,"branches":66},
-  "src/server/responses/request-transport.ts::prepareResponsesTransport": {"lines":1529,"branches":178},
+  "src/server/responses/request-transport.ts::prepareResponsesTransport": {"lines":1522,"branches":171},
   "src/server/responses/request-transport.ts::prepareResponsesTransport/applyFailoverSnapshot": {"lines":61,"branches":60},
   "src/server/responses/request-transport.ts::prepareResponsesTransport/commitResolvedOAuthSelection": {"lines":71,"branches":54},
   "src/server/responses/request-transport.ts::prepareResponsesTransport/oauthDispatch": {"lines":232,"branches":12},

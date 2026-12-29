@@ -89,6 +89,19 @@ function usableResolvedApiKey(apiKey: string | undefined): string | undefined {
   return typeof resolved === "string" && resolved.trim().length > 0 ? resolved : undefined;
 }
 
+/**
+ * SECURITY: Open Design's OAuth store holds the control-plane quota key only, so model requests
+ * always authenticate on the key plane with the configured inference key.
+ */
+function openDesignKeyPlaneRest(providerName: string, rest: OcxProviderConfig): OcxProviderConfig {
+  return providerName === "opendesign" && rest.authMode === "oauth" ? { ...rest, authMode: "key" } : rest;
+}
+
+/** A provider whose OAuth row is control-plane-only resolves to key auth, like an explicit override. */
+function keyPlaneAuthRequired(providerName: string, explicitKeyOverride: boolean): boolean {
+  return providerName === "opendesign" || explicitKeyOverride;
+}
+
 /** Bind the environment values used by Vertex to the routed request for send-time checks. */
 function snapshotVertexEnvironment(provider: OcxProviderConfig): OcxProviderConfig {
   if (provider.adapter !== "google" || provider.googleMode !== "vertex") return provider;
@@ -131,10 +144,7 @@ export function routedProviderConfig(providerName: string, provider: OcxProvider
     const headers = withoutRegistryStaticHeaderCopies(registryEntry, provider);
     const { headers: _savedHeaders, ...rest } = provider;
     return withAnthropicModelOutputCaps(snapshotVertexEnvironment({
-      ...rest,
-      // Open Design's OAuth login holds the control-plane quota key only; model requests
-      // must use the configured inference key and never fall back to the OAuth plane.
-      ...(providerName === "opendesign" && provider.authMode === "oauth" ? { authMode: "key" as const } : {}),
+      ...openDesignKeyPlaneRest(providerName, rest),
       ...(headers ? { headers } : {}),
       ...(inputModalities ? { inputModalities } : {}),
       apiKey: usableResolvedApiKey(provider.apiKey),
@@ -161,12 +171,7 @@ export function routedProviderConfig(providerName: string, provider: OcxProvider
     && staticModelCatalog
     && (provider.authMode === undefined || provider.authMode === "local");
   const explicitKeyOverride = providerUsesKeyAuthOverride(registryEntry, provider);
-  // Open Design's OAuth store holds the control-plane billing key only; model routing
-  // always authenticates on the key plane with the configured inference key.
-  const controlPlaneOnlyOAuth = providerName === "opendesign";
-  const canonicalAuthMode = controlPlaneOnlyOAuth
-    ? "key"
-    : explicitKeyOverride
+  const canonicalAuthMode = keyPlaneAuthRequired(providerName, explicitKeyOverride)
     ? "key"
     : repairLegacyMimoFreeAuth
       ? "key"

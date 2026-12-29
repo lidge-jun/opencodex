@@ -162,6 +162,36 @@ type ImageDispatchPin = { current(): boolean; matches(target: string, headers: H
 const imageRefusals = new WeakMap<Response, AnthropicImageRecoveryPin | null>();
 registerProviderResponseProvenance(imageRefusals);
 
+type TransportRoute = PreparedResponsesRequest["route"];
+
+const OAUTH_401_REPLAY_PROVIDERS: ReadonlySet<string> = new Set([
+  "xai",
+  "grok-legacy-oauth",
+  "github-copilot",
+  "kiro",
+  "google-antigravity",
+  "cursor",
+  "orcarouter-oauth",
+  "devin",
+  "workbuddy-ai",
+  "dsh-account",
+]);
+
+/**
+ * SECURITY: Open Design's OAuth row holds only its control-plane billing key; its inference key is
+ * pasted into provider config, so its requests never swap in an OAuth access token.
+ */
+function usesOAuth401Replay(route: TransportRoute): boolean {
+  return route.provider.authMode === "oauth" && route.providerName !== "opendesign"
+    && OAUTH_401_REPLAY_PROVIDERS.has(route.providerName);
+}
+
+/** Open Design's OAuth credential is control-plane only; it takes no part in OAuth account selection. */
+function initialOAuthSelection(route: TransportRoute) {
+  return route.provider.authMode === "oauth" && route.providerName !== "opendesign"
+    ? captureOAuthAccountSelection(route.providerName) : null;
+}
+
 /** Owns live credential selection and adapter bindings for one request. */
 export async function prepareResponsesTransport(
   requestContext: Pick<ResponsesRequestContext, "config" | "logCtx" | "options" | "req">,
@@ -233,18 +263,7 @@ export async function prepareResponsesTransport(
 
   // OAuth providers: swap in a fresh access token (auto-refreshed) as the Bearer key, so the
   // existing openai-chat / anthropic adapters authenticate with no change.
-  const isOAuth401ReplayProvider = route.providerName !== "opendesign" && route.provider.authMode === "oauth" && (
-    route.providerName === "xai"
-    || route.providerName === "grok-legacy-oauth"
-    || route.providerName === "github-copilot"
-    || route.providerName === "kiro"
-    || route.providerName === "google-antigravity"
-    || route.providerName === "cursor"
-    || route.providerName === "orcarouter-oauth"
-    || route.providerName === "devin"
-    || route.providerName === "workbuddy-ai"
-    || route.providerName === "dsh-account"
-  );
+  const isOAuth401ReplayProvider = usesOAuth401Replay(route);
   let sentOAuthSnapshot: OAuthAccessSnapshot | undefined;
   // One inference-401 replay belongs to this request, even when Auto changes exchange wire.
   let oauth401ReplayAttempted = false;
@@ -256,8 +275,7 @@ export async function prepareResponsesTransport(
   // the request actually used, so a concurrent rotation cannot cool an innocent replacement.
   let genericFailoverAccountId: string | null = null;
   let genericFailovers = 0;
-  let oauthSelection = route.provider.authMode === "oauth" && route.providerName !== "opendesign"
-    ? captureOAuthAccountSelection(route.providerName) : null;
+  let oauthSelection = initialOAuthSelection(route);
   const anthropicManualSelectionGeneration = anthropicRouting?.captureAnthropicManualSelectionGeneration();
   let servingOAuthSnapshot: OAuthAccessSnapshot | undefined;
   let hostedAdvisorSpendGuard: ((request: OcxParsedRequest, provider: OcxProviderConfig, finalRefusal?: HostedAdvisorSpendRefusal) => void) | undefined;

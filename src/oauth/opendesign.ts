@@ -1,39 +1,21 @@
 /**
- * Open Design Cloud device-authorization login.
- *
- * Open Design splits its service into two planes, and this module is the control plane's
- * front door:
- *
- * - Model plane (`https://amr-link.open-design.ai/v1`, OpenAI-compatible) authenticates with
- *   an inference key pasted into provider config. It CANNOT read quota.
- * - Control plane (`https://amr-api.open-design.ai`) authenticates with a control key
- *   (`vela_ctrl_…`) that only device authorization issues. Quota lives here.
- *
- * The stored credential is therefore "oauth-shaped" but static: the control key has no
- * refresh token and no scheduled expiry, so `access` and `refresh` carry the same value and
- * `expires` is the safe-integer sentinel the store treats as never-due (the Muse shape,
- * `src/oauth/meta-muse-device.ts`). Provider-config inference keys never reach this module
- * and the control key never reaches the model plane.
- *
- * Protocol source: Open Design's public daemon source (nexu-io/open-design, Apache-2.0, commit
- * 84b2d94, apps/daemon/src/integrations/vela.ts, vela-console-origin.ts and
- * vela-workspace-context.ts) and the npm-published @powerformer/vela-cli device flow, observed
- * 2026-11-27. There is no separately published API reference, so every response is parsed
- * defensively and no upstream text reaches an error message: status codes only, the same
- * discipline as `meta-muse-device.ts`.
- *
- * Provenance of the numbers below: POST /api/v1/cli/device-authorizations with no body
- * returns { deviceAuthorizationId, userCode, verificationUrl, expiresAt, intervalMs }.
- * Polling POST /api/v1/cli/device-authorizations/{id} resolves { status: 'pending'|'approved',
- * controlKey } once approved. Field names follow the daemon's `VelaRegistrationInvite` and
- * `VelaLoginStatus.userCode` shapes; the poll contract follows vela-workspace-context's
- * directory read (Bearer + x-vela-workspace-id headers, 401/403 = authorization, everything
- * else degrades).
+ * Open Design Cloud device-authorization login (control plane `amr-api.open-design.ai` only).
+ * Protocol: nexu-io/open-design@84b2d94 daemon `integrations/vela*.ts` and @powerformer/vela-cli.
+ * No published API reference exists, so responses parse defensively and errors carry status only.
+ */
+/**
+ * SECURITY: two planes, never crossed. Model requests (`amr-link.open-design.ai/v1`) use the
+ * inference key pasted into provider config; quota reads use the `vela_ctrl_…` control key
+ * from device authorization. The credential is static (the `meta-muse-device.ts` shape):
+ * `access` and `refresh` hold the control key, `expires` is the never-due sentinel.
+ */
+/**
+ * POST /api/v1/cli/device-authorizations returns { deviceAuthorizationId, userCode,
+ * verificationUrl, intervalMs, expiresIn }; polling /{id} resolves { status, controlKey }.
  */
 import type { OAuthController, OAuthCredentials } from "./types";
 
 export const OPENDESIGN_CONTROL_API_URL = "https://amr-api.open-design.ai";
-export const OPENDESIGN_LINK_URL = "https://amr-link.open-design.ai/v1";
 
 const DEVICE_AUTHORIZATION_PATH = "/api/v1/cli/device-authorizations";
 const REQUEST_TIMEOUT_MS = 20_000;
@@ -52,7 +34,7 @@ const USER_CODE_SHAPE = /^\d{6}$/;
 /** C0/C1 controls plus bidi and zero-width formatting marks that can disguise a URL. */
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/;
 
-export type OpenDesignDeviceErrorKind =
+type OpenDesignDeviceErrorKind =
   | "device-authorization"
   | "device-token"
   | "device-denied"
@@ -60,7 +42,7 @@ export type OpenDesignDeviceErrorKind =
   | "device-invalid"
   | "cancelled";
 
-export class OpenDesignDeviceLoginError extends Error {
+class OpenDesignDeviceLoginError extends Error {
   readonly kind: OpenDesignDeviceErrorKind;
   readonly status?: number;
   constructor(kind: OpenDesignDeviceErrorKind, message: string, extra: { status?: number } = {}) {
@@ -78,7 +60,7 @@ export interface OpenDesignDeviceDeps {
   now?: () => number;
 }
 
-export interface OpenDesignDeviceAuthorization {
+interface OpenDesignDeviceAuthorization {
   deviceAuthorizationId: string;
   userCode: string;
   verificationUrl: string;
@@ -182,7 +164,7 @@ function deviceUrl(...path: (string | number)[]): string {
 }
 
 /** Step 1: ask the control plane for a user code. */
-export async function requestOpenDesignDeviceAuthorization(
+async function requestOpenDesignDeviceAuthorization(
   deps: OpenDesignDeviceDeps = {},
   signal?: AbortSignal,
 ): Promise<OpenDesignDeviceAuthorization> {
@@ -230,13 +212,10 @@ export async function requestOpenDesignDeviceAuthorization(
 }
 
 /**
- * Step 2: poll until approval.
- *
- * The daemon treats 401/403 as terminal authorization failures on every control-plane read
- * (vela-billing.ts `isVelaWorkspaceAuthorizationError`), so a poll that answers one of those
- * stops rather than retrying: the grant is either denied or the account lost access.
+ * Step 2: poll until approval. A 401/403 stops instead of retrying: the daemon treats them as
+ * terminal authorization failures on every control-plane read (vela-billing.ts).
  */
-export async function pollOpenDesignDeviceAuthorization(
+async function pollOpenDesignDeviceAuthorization(
   authorization: OpenDesignDeviceAuthorization,
   deps: OpenDesignDeviceDeps = {},
   signal?: AbortSignal,
@@ -325,7 +304,7 @@ export async function loginOpenDesign(ctrl: OAuthController = {}, deps: OpenDesi
  * keys a slot on `accountId ?? email`, so the user id (not a workspace id — workspace ids 403)
  * is what keeps one human to one account row.
  */
-export async function readOpenDesignAccountIdentity(
+async function readOpenDesignAccountIdentity(
   controlKey: string,
   deps: OpenDesignDeviceDeps = {},
   signal?: AbortSignal,
@@ -339,7 +318,7 @@ export async function readOpenDesignAccountIdentity(
   return {};
 }
 
-export interface OpenDesignWorkspaceSummary {
+interface OpenDesignWorkspaceSummary {
   workspaceId: string;
   workspaceName: string;
   workspaceMemberId: string;

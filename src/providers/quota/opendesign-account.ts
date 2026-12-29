@@ -1,32 +1,8 @@
 /**
- * Open Design Cloud account quota probe.
- *
- * One control key, many workspaces: `GET /api/v1/workspaces` lists the account's workspaces,
- * and each workspace's `GET /api/v1/workspaces/{id}/billing/preflight` carries its own
- * coding-plan windows. The quota row for the account is the aggregate; each workspace's
- * windows ride as `customWindows` keyed by label, mirroring how DeepSeek's wallet windows
- * ride a single report.
- *
- * Error semantics follow Open Design's own daemon (nexu-io/open-design, Apache-2.0,
- * apps/daemon/src/integrations/vela-billing.ts), split by plane:
- * - 401/403 on the workspace DIRECTORY is an authorization failure →
- *   `TERMINAL_QUOTA_FAILURE` (credential expired, key switch / re-login).
- * - A 401 during a workspace preflight is likewise credential-level (never
- *   workspace-scoped) → `TERMINAL_QUOTA_FAILURE`, propagated even after earlier
- *   workspaces succeeded.
- * - A 403 `workspace_forbidden` during preflight is workspace-scoped (revoked or
- *   deleted workspace while the key stays valid) → that workspace is skipped.
- * - Any other failure (5xx, transport, malformed payload) is "no evidence" → null, which
- *   preserves the last-good row for the cache's retention window.
- *
- * The endpoints are defined in Open Design's public daemon source (nexu-io/open-design,
- * Apache-2.0, commit 84b2d94: apps/daemon/src/integrations/vela-billing.ts and vela-wallet.ts)
- * and the npm-published @powerformer/vela-cli. They have no separately published API
- * reference, so every report carries `reverseEngineered: true`.
- *
- * `resetMode` is `anchored_recurring`: `resetsAt` is a fixed schedule anchor, never
- * now-plus-duration. The probe passes it through untouched and never synthesizes a reset
- * from the observation time.
+ * Open Design Cloud account quota probe: one control key, many workspaces; each workspace's billing
+ * preflight contributes `customWindows` to one account report. Protocol: nexu-io/open-design@84b2d94
+ * daemon (`vela-billing.ts`, `vela-wallet.ts`); no published reference, so reports keep
+ * `reverseEngineered: true`. `resetMode` stays `anchored_recurring`: resetsAt passes through untouched.
  */
 import type { ProviderQuota, ProviderQuotaWindow } from "../quota-types";
 import { TERMINAL_QUOTA_FAILURE, type ProviderQuotaProbeResult } from "./report-cache";
@@ -93,13 +69,10 @@ type WorkspacePreflightResult =
   | { kind: "no-evidence" };
 
 /**
- * Read one workspace's billing preflight. A 401 here is credential-level — the control
- * key expired or was revoked after workspace discovery succeeded — and propagates as a
- * terminal credential failure. A 403 here is workspace-scoped: Open Design answers
- * `workspace_forbidden` for revoked or deleted workspaces while the control key stays
- * valid (observed 2026-11-27: the profile user id as a workspace id 403s exactly this
- * way) — so the workspace is skipped, not the account. Every other failure (5xx,
- * transport, malformed payload) is also "no evidence" for this workspace.
+ * One workspace's billing preflight. A 401 here is credential-level (the control key expired or
+ * was revoked) and propagates as terminal; a 403 `workspace_forbidden` is workspace-scoped — seen
+ * when a profile user id is used as a workspace id — and skips only that workspace. Anything else
+ * (5xx, transport, malformed) is "no evidence" for this workspace.
  */
 async function fetchWorkspacePreflight(
   controlKey: string,
@@ -160,22 +133,10 @@ async function fetchWorkspacePreflight(
 }
 
 /**
- * Fetch the account's quota: every workspace, every coding-plan window, one report.
- *
- * ONE report, not one per workspace, is a contract, not a shortcut: the provider-level quota
- * cache is keyed one row per provider (`byProvider` in src/providers/quota.ts and
- * `quotaCache.set(report.provider, …)` in src/providers/quota-routing-cache.ts), so a second
- * report for `opendesign` would overwrite the first and the routing reader would rank on whichever
- * workspace happened to land last. Workspaces therefore ride as `customWindows` labeled
- * `5-hour · <workspaceId>` / `weekly · <workspaceId>`, which keeps every workspace's own numbers
- * visible while the account stays one row. (#9182 open question 1.)
- *
- * A 401/403 on the workspace DIRECTORY is the credential failing, which is terminal
- * (`TERMINAL_QUOTA_FAILURE`: key expired, switch accounts). A 401 during any workspace
- * preflight is likewise credential-level and terminal, even when earlier workspaces
- * already returned windows. A 403 on one workspace's preflight is workspace-scoped and
- * only skips that workspace. Anything else is null (no evidence), which preserves the
- * last-good row for the cache's retention window.
+ * Fetch the account's quota: every workspace, every coding-plan window, ONE report.
+ * The provider quota cache holds one row per provider (`byProvider`, `quotaCache.set`), so a
+ * second `opendesign` report would overwrite the first and routing would rank on whichever
+ * workspace landed last; windows therefore ride as `customWindows` labeled per workspace.
  */
 export async function fetchOpenDesignAccountQuota(
   provider: string,
