@@ -64,7 +64,7 @@ import { assertNotRealHomeUnderTest } from "../lib/test-home-guard";
 import { forgetEphemeralSecretPath, hardenSecretDir, hardenSecretPath, hardenSecretDirAsync, hardenSecretPathAsync } from "../lib/windows-secret-acl";
 import { refusedWindowsEntry, verifyWindowsEntriesAcl, verifyWindowsEntriesAclAsync, windowsOwnerAclTimedOut, type WindowsAclEntry } from "../lib/windows-owner-acl";
 import { retryWindowsFileOperation } from "../lib/windows-atomic-replace";
-import { inspectWindowsInstallationFiles, type WindowsInstallationFileRequest } from "./windows-installation-files";
+import { inspectWindowsInstallationFiles, type WindowsInstallationFileRequest, type WindowsInstallationFilesResult } from "./windows-installation-files";
 import {
   CODEX_CLI_JOB_STORE_DIR, CODEX_CLI_JOB_STORE_FILE, CODEX_CLI_JOB_STORE_LOCK,
   CODEX_CLI_JOB_STORE_MAX_BYTES, CodexCliJobStoreBusyError,
@@ -787,7 +787,9 @@ function pinnedFileSecurity(ctx: Ctx, file: bigint, size: number): Buffer {
  * against replacement but allow updates to siblings, just as the ledger does.
  * Only the fixed shim record is read, with neither write nor delete sharing. */
 export async function withWindowsAutostartRecord<T>(
-  config: string, run: (record: Buffer, binding: string) => Promise<T>,
+  config: string, run: (record: Buffer, binding: string,
+    files: Extract<WindowsInstallationFilesResult, { kind: "observed" }>["files"]) => Promise<T>,
+  launchers?: readonly WindowsInstallationFileRequest[],
 ): Promise<T | undefined> {
   const ctx = openRecoveryContext(config);
   let entered = false;
@@ -820,11 +822,27 @@ export async function withWindowsAutostartRecord<T>(
     entries.push({ path, directory: false, policy: "write-private" });
     await verifyAcl(entries);
     const record = observe();
-    entered = true;
-    const result = await run(record.bytes, record.binding);
-    await verifyAcl(entries);
-    if (observe().binding !== record.binding) throw unsafe();
-    return result;
+    // Both final observations must happen while all handles are still held.
+    // The launcher reader closes its pins as soon as its callback returns.
+    const execute = async (files: Parameters<typeof run>[2]) => {
+      if (entered) throw new Error("desktop_selection_reentry");
+      entered = true;
+      const result = await run(record.bytes, record.binding, files);
+      await verifyAcl(entries);
+      if (observe().binding !== record.binding) throw unsafe();
+      return result;
+    };
+    if (!launchers) return await execute([]);
+    let value: T | undefined, failure: { cause: unknown } | undefined;
+    const read = await inspectWindowsInstallationFiles(launchers, async files => {
+      try { value = await execute(files); return true; }
+      catch (cause) { failure = { cause }; return false; }
+    });
+    // After entering run, a refused final observation may follow a completed
+    // installer. Never retry that operation or return its unverified success.
+    if (failure) throw failure.cause;
+    if (entered && read.kind !== "observed") throw new Error("desktop_selection_changed");
+    return value;
   } catch (error) {
     if (entered) throw error;
     return undefined;

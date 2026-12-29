@@ -74,15 +74,13 @@ async function applyUpdate(planId: string, deps: CodexCliApplyDeps): Promise<Cod
   // ownership. Only the original publication can authorize one reverse move set.
   const restorePublication = async () => {
     if (!preserveStage || !owner?.rollback || uncertain || cleanupPending || ownerRegistrationPending || owner.child) return false;
-    const restore = owner.rollback;
-    owner.rollback = undefined;
     try {
-      if (!await restore()) return false;
+      if (!await owner.rollback()) return false;
       preserveStage = false;
       return true;
     } catch { return false; }
   };
-  let recoveryAllowed = false;
+  let recoveryAllowed = false, recoveryTerminal = false;
   let installedVersion: string | null = null, targetVersion: string | null = null, exitCode: number | null = null;
   let verificationPid: number | null = null, output: CodexCliApplyResult | undefined;
   const finish = (outcome: CodexCliApplyResult["outcome"], reason: string): CodexCliApplyResult => output = {
@@ -180,7 +178,7 @@ async function applyUpdate(planId: string, deps: CodexCliApplyDeps): Promise<Cod
     owner = anchor.owner = { retention, authority, staging: win32.join(authority.lock, "stage"), toolchain: null };
     retained.add(owner);
     ownerRegistrationPending = false;
-    let recovering = false, recoveryTerminal = false;
+    let recovering = false;
     owner.recover = async () => {
       if (!recoveryAllowed || recovering || !owner || (!recoveryTerminal
         && (!uncertain || !owner.child || !owner.child.process || !owner.child.observe().terminal))) return false;
@@ -328,7 +326,8 @@ async function applyUpdate(planId: string, deps: CodexCliApplyDeps): Promise<Cod
         return finish("not_applied", "original_install_unchanged");
       }
       const authority = owner.authority;
-      owner.rollback = async () => {
+      const publication = owner;
+      publication.rollback = async () => {
         await authority.verify();
         const current = await observeWindowsInstall(evidence.prefix);
         if (!sameWindowsPreservedEntries(original, current)
@@ -336,6 +335,9 @@ async function applyUpdate(planId: string, deps: CodexCliApplyDeps): Promise<Cod
         const sessions = (deps.scanProcesses ?? scanCodexSessionProcesses)(deps.processIo ?? {});
         if (sessions.kind !== "observed" || sessions.processes.length
           || !windowsCodexCliSelectionMatches(first, inspection())) return false;
+        // A transient read-only refusal is retryable. Consume the capability
+        // before releasing the image or attempting the first reverse move.
+        publication.rollback = undefined;
         authority.releaseVersionImage();
         if (!swap.rollback()) return false;
         await authority.verify();
@@ -372,12 +374,7 @@ async function applyUpdate(planId: string, deps: CodexCliApplyDeps): Promise<Cod
         const version = await run({ executable: evidence.node, args: [win32.join(evidence.prefix, layout.mainRoot, "bin/codex.js"), "--version"],
           cwd: owner.staging, env, policy: "version" });
         verificationPid = version.terminal ? null : owner.child?.pid ?? null;
-        if (!version.terminal) {
-          if (preserveStage && deps.inspectionDeps?.windowsDesktop) {
-            releaseSelection = retainDesktopSelection(deps.inspectionDeps);
-          }
-          return finish("ambiguous", "version_process_state_unknown");
-        }
+        if (!version.terminal) return finish("ambiguous", "version_process_state_unknown");
         if (cleanupPending) return finish("ambiguous", "child_cleanup_unverified");
         if (!version.failed && version.exitCode !== 0) explain("version", "version_exit_" + version.exitCode);
         if (version.failed || version.overflow || version.exitCode !== 0 || version.stdout.trim() !== `codex-cli ${targetVersion}`) {
@@ -421,6 +418,12 @@ async function applyUpdate(planId: string, deps: CodexCliApplyDeps): Promise<Cod
   } finally {
     if (preserveStage && await restorePublication() && output) {
       Object.assign(output, { outcome: "not_applied", reason: "original_install_unchanged", installedVersion, leaseRetained: false });
+    }
+    if (preserveStage && owner?.rollback && !cleanupPending && !ownerRegistrationPending) {
+      // The child can already be terminal if the first reversal preflight
+      // could not observe the process table or read the pinned installation.
+      recoveryTerminal = !uncertain && !owner.child;
+      if (deps.inspectionDeps?.windowsDesktop) releaseSelection = retainDesktopSelection(deps.inspectionDeps);
     }
     recoveryAllowed = true;
     // Readback (including the version child's descendants) is inside exclusion.

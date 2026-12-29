@@ -4,7 +4,6 @@ import { getConfigDir } from "../config/paths";
 import { CODEX_CLI_VERSION_MANAGER_ROOT_ENV_SLOTS } from "../update/codex-cli-update-launch-policy.mjs";
 import type { CodexCliInstallProvenanceDeps } from "./cli-install-provenance";
 import { WINDOWS_NPM_LAUNCHERS } from "./cli-update-windows-layout";
-import { inspectWindowsInstallationFiles } from "./windows-installation-files";
 import { windowsShimContent } from "./shim-wrapper-write";
 
 /**
@@ -79,42 +78,31 @@ export async function withWindowsDesktopSelection<T>(
   // A deferred version check must be able to return its ambiguous result while
   // the original worker keeps the record, six launchers and selection pinned.
   const early = Promise.withResolvers<T>();
-  const completion: Promise<T | undefined> = withWindowsAutostartRecord(config, async (record, binding) => {
+  const completion: Promise<T | undefined> = withWindowsAutostartRecord<T | undefined>(config, async (record, binding, files) => {
     if (!desktopShimRecordMatches(record, prefix)) return;
-    let started = false, result: T | undefined, failure: { cause: unknown } | undefined;
-    const read = await inspectWindowsInstallationFiles(requests.map(r => ({ ...r, requireCanonicalPath: true })), async files => {
-      for (const [i, wrapper] of wrappers.entries()) {
-        const backup = files[i + 3]!, original = WINDOWS_NPM_LAUNCHERS[i]!;
-        if (backup.digest !== original.digest || backup.identity.size !== original.size
-          || !Buffer.from(files[i]!.bytes).equals(Buffer.from(windowsShimContent(wrapper, backupName(wrapper), runtime)))) return false;
-      }
-      const selection = Object.freeze({
-        config, launcher: backupName(win32.join(prefix, "codex.cmd")), node: win32.join(nodeDir, "node.exe"),
-        binding: createHash("sha256").update(binding).update(JSON.stringify(files.map(f => [f.path, f.identity, f.digest]))).digest("hex"),
-      });
-      if (started) throw new Error("desktop_selection_reentry");
-      started = true;
-      let release: PromiseWithResolvers<void> | undefined;
-      held.set(selection, () => {
-        if (release) throw new Error("desktop_selection_already_retained");
-        const pin = release = Promise.withResolvers<void>();
-        return async () => { pin.resolve(); await completion; };
-      });
-      try {
-        result = await run({
-          configDir: config, arch: "x64", selectionAttested: true, windowsDesktop: selection,
-          env: { PATH: nodeDir, PATHEXT: ".EXE;.CMD" }, windowsStandaloneBinDir: null,
-        });
-        if (release) { early.resolve(result); await release.promise; }
-      } catch (cause) { failure = { cause }; return false; }
-      finally { held.delete(selection); }
-      return true;
+    for (const [i, wrapper] of wrappers.entries()) {
+      const backup = files[i + 3]!, original = WINDOWS_NPM_LAUNCHERS[i]!;
+      if (backup.digest !== original.digest || backup.identity.size !== original.size
+        || !Buffer.from(files[i]!.bytes).equals(Buffer.from(windowsShimContent(wrapper, backupName(wrapper), runtime)))) return;
+    }
+    const selection = Object.freeze({
+      config, launcher: backupName(win32.join(prefix, "codex.cmd")), node: win32.join(nodeDir, "node.exe"),
+      binding: createHash("sha256").update(binding).update(JSON.stringify(files.map(f => [f.path, f.identity, f.digest]))).digest("hex"),
     });
-    // A refused final observation may follow a completed installer. Never run a
-    // second selection or report a successful job after a lost pin.
-    if (failure) throw failure.cause;
-    if (started && read.kind !== "observed") throw new Error("desktop_selection_changed");
-    return result;
-  });
+    let release: PromiseWithResolvers<void> | undefined;
+    held.set(selection, () => {
+      if (release) throw new Error("desktop_selection_already_retained");
+      const pin = release = Promise.withResolvers<void>();
+      return async () => { pin.resolve(); await completion; };
+    });
+    try {
+      const result = await run({
+        configDir: config, arch: "x64", selectionAttested: true, windowsDesktop: selection,
+        env: { PATH: nodeDir, PATHEXT: ".EXE;.CMD" }, windowsStandaloneBinDir: null,
+      });
+      if (release) { early.resolve(result); await release.promise; }
+      return result;
+    } finally { held.delete(selection); }
+  }, requests.map(r => ({ ...r, requireCanonicalPath: true })));
   return Promise.race([completion, early.promise]);
 }

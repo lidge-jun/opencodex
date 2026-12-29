@@ -9,6 +9,7 @@ import { verifyWindowsCodexCliLayout } from "../../src/codex/cli-update-windows-
 import { mkdirSync, readFileSync, writeFileSync, existsSync, symlinkSync, unlinkSync, linkSync } from "node:fs";
 import { basename, join } from "node:path";
 import { CODEX_CLI_VERSION_MANAGER_ROOT_ENV_SLOTS } from "../../src/update/codex-cli-update-launch-policy.mjs";
+import * as acl from "../../src/lib/windows-owner-acl";
 import * as folders from "../../src/codex/windows-local-appdata";
 import { windowsShimContent } from "../../src/codex/shim-wrapper-write";
 import { withWindowsDesktopSelection } from "../../src/codex/cli-update-windows-desktop";
@@ -35,7 +36,23 @@ native("Desktop keeps all selection pins until a late version child is recovered
   // selection WeakMap and the plan's private provenance on both sides of apply.
   const paths = spyOn(folders, "windowsDesktopNpmRoots").mockReturnValue({ prefix: f.prefix, nodeDir: env.PATH });
   const gate = new SharedArrayBuffer(8), fence = createCodexCliUpdateFence();
-  let installs = 0, probes = 0, waits = 0, terminal = false;
+  let installs = 0, probes = 0, waits = 0, terminal = false, deferredScans = 0;
+  let finalPins: boolean[] = [];
+  // The temp fixture already maps its ancestry. Preserve that implementation.
+  const aclCheck = spyOn(acl, "verifyWindowsEntriesAclAsync");
+  const verify = aclCheck.getMockImplementation();
+  if (!verify) throw new Error("missing_temp_ancestry_verifier");
+  aclCheck.mockImplementation(async (entries, timeout) => {
+    if (terminal && entries.some(entry => entry.path.endsWith("codex-shim.json"))) {
+      // Pause the last ACL check before it returns to the record owner.
+      await Promise.resolve();
+      finalPins = [join(configDir, "codex-shim.json"), ...["codex", "codex.cmd", "codex.ps1"].flatMap(name =>
+        [join(f.prefix, name), join(f.prefix, name.replace(/^codex/, "codex.opencodex-real"))])].map(path => {
+        try { fs.closeSync(fs.openSync(path, "r+")); return false; } catch { return true; }
+      });
+    }
+    return verify(entries, timeout);
+  });
   try {
     for (const name of prior.keys()) delete process.env[name];
     process.env.OPENCODEX_HOME = configDir;
@@ -55,6 +72,7 @@ native("Desktop keeps all selection pins until a late version child is recovered
     liveFixtureRoots.add(f.root);
     const pending = await withWindowsDesktopSelection(inspectionDeps => applyCodexCliUpdate(plan!.planId!, {
       ...f.deps, inspectionDeps,
+      scanProcesses: () => terminal && ++deferredScans === 1 ? { kind: "unavailable" } : f.deps.scanProcesses(),
       commitWindow: createWorkerCommitWindow({ gate, fence, owner: allocateCodexCliUpdateGateOwner(gate) }),
       install: async command => {
         installs++;
@@ -85,9 +103,16 @@ native("Desktop keeps all selection pins until a late version child is recovered
     let recovered = 0;
     for (let attempt = 0; !recovered && attempt < 100; attempt++) {
       recovered = await recoverWindowsCodexCliInstallations();
+      if (deferredScans === 1) {
+        expect(recovered).toBe(0);
+        expect(Atomics.load(new Int32Array(gate), 0)).not.toBe(0);
+        expect(JSON.parse(readFileSync(join(f.prefix, mainRoot, "package.json"), "utf8")).version).toBe("1.1.0");
+      }
       if (!recovered) await Bun.sleep(50);
     }
     if (recovered) liveFixtureRoots.delete(f.root);
+    expect(deferredScans).toBe(2);
+    expect(finalPins).toEqual(names.map(() => true));
     expect([recovered, await recoverWindowsCodexCliInstallations(), installs, probes, waits]).toEqual([1, 0, 1, 1, 2]);
     expect(Atomics.load(new Int32Array(gate), 0)).toBe(0);
     expect(existsSync(join(f.prefix, ".ocx-codex-cli-apply.lock"))).toBe(false);
@@ -97,6 +122,7 @@ native("Desktop keeps all selection pins until a late version child is recovered
       expect(JSON.parse(readFileSync(join(f.prefix, path, "package.json"), "utf8")).version).toBe("1.0.0");
     }
   } finally {
+    aclCheck.mockImplementation(verify);
     paths.mockRestore();
     for (const [name, value] of prior) {
       if (value === undefined) delete process.env[name]; else process.env[name] = value;
