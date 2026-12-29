@@ -63,3 +63,16 @@ test.each([[PLAIN, RUNTIME], [WITH_FALLBACK, FALLBACK]] as const)("the current w
   const flow = (text: string) => text.slice(text.indexOf('if exist "%OCX_API_TOKEN_FILE%" ('));
   expect(flow(script)).toBe(flow(released(name)));
 });
+
+test("the package wrapper with the startup selector is ours, for v2.100.38 as well", () => {
+  const entry = { bun: PKG + "node_modules\\bun\\bin\\bun.exe", bunRuntimeSource: "bundled", cli: PKG + "src\\cli\\index.ts" } as const;
+  const root = PKG.slice(0, -1);
+  const script = buildWindowsServiceScript(entry, 10100, [], { selector: { home: homes.opencodexHome, root, installedBun: entry.bun, nodePath: "C:\\nodejs\\node.exe" } });
+  expect(script).toContain("call :ocx_selector");
+  expect(inspect(script)[0]).toBe("present");
+  // That release looks for one launch line in the loop, one CLI and one Bun, and reads the last port.
+  const lines = script.split("\r\n");
+  expect(lines.filter(line => /^\s*"%OCX_BUN%"/i.test(line))).toEqual(['"%OCX_BUN%" "%OCX_CLI%" start --port 10100 >>"%OCX_SERVICE_LOG%" 2>&1']);
+  for (const name of ["OCX_BUN", "OCX_CLI", "CODEX_HOME", "OPENCODEX_HOME"]) expect(lines.filter(line => new RegExp("^\\s*@?set\\s+\"?" + name + "=", "i").test(line))).toHaveLength(1);
+  expect([...script.matchAll(/start --port (\d{1,5})(?:\s|"|&|<|$)/gm)].map(match => match[1])).toEqual(["10100"]);
+});

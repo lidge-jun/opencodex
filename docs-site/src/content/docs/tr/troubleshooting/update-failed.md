@@ -63,6 +63,63 @@ OpenCodex ayarlarınızın geri yüklenmesinin tamamlanmadığını bildiriyorsa
    Kurulumdan sonra yöneten servis veya masaüstü uygulamasıyla başlatın; bağımsız
    çalıştırıyorsanız `ocx start` kullanın. Önizleme kanalındaysanız `latest` yerine `preview` yazın.
 
+<a id="if-ocx-is-missing-after-an-interrupted-update"></a>
+
+## Yarıda kesilen bir güncellemeden sonra ocx yoksa
+
+Bir npm güncellemesi önce kurulu sürümü kenara, ardından yeni sürümü onun yerine taşır. Bilgisayar bu iki adım
+arasında kapanırsa `ocx` komutu ortadan kalkar.
+
+Güvenliyse arka plan hizmeti bunu bir sonraki başlangıcında onarır. Eski bir sürümle kurulan hizmet bunu bir sonraki
+`ocx service install` veya `ocx service repair` ile öğrenir. İsteğe bağlı yerel Windows hizmeti
+(`ocx service install --native`) bunu onarmaz.
+
+Diğer tüm durumlarda, güncellemenin paketi değiştirmeden önce yazdırdığı komutu çalıştırın. Varsayılan OpenCodex
+klasörüyle komut şudur:
+
+```bash
+node ~/.opencodex/update/selector.mjs repair
+```
+
+Windows'ta PowerShell içinde:
+
+```powershell
+node "$HOME\.opencodex\update\selector.mjs" repair
+```
+
+Güvenliyse komut önceki sürümü geri koyar. Değilse hiçbir paketi değiştirmez ve nedenini söyler, örneğin OpenCodex hâlâ
+çalışıyor olabilir. Bu durumda arka plan hizmeti de aynı nedenle durmuş kalır. İleti tamamlanmamış bir geri yüklemeden
+söz ediyorsa [Güncelleme ayarlarınızı geri yükleyemediyse](#if-an-update-could-not-put-your-settings-back) bölümüyle devam edin.
+
+Node `selector.mjs` dosyasını bulamadığını bildirirse güncelleyici bu dosyayı kuramayacak kadar eskidir ya da dosyayı
+yazamamıştır. `ocx` olmadığı hâlde komut `There is no interrupted update to repair` derse geri alabileceği bir güncellemenin
+kaydı yoktur. Her iki durumda da aşağıdaki adımları izleyin. Bunlar için ne bu dosya ne de `ocx` gerekir:
+
+1. Artık hiçbir şeyin OpenCodex çalıştırmadığından emin olun. Hizmeti durdurmayı ve işlemleri listelemeyi
+   [sonraki bölümün](#if-an-update-could-not-put-your-settings-back) 1. adımı anlatır.
+2. OpenCodex klasörünüzdeki `backups` klasörünü açın ve her `update-<id>` klasöründeki `update-snapshot-fence.json`
+   dosyasına bakın. Yalnızca bütün klasörler sonuçlanmışsa devam edin. Bunun için dosyada `"schema":1` yazmalı, `attemptId`
+   klasörün `<id>` değeri olmalı ve `state` değeri `complete`, `creating` veya `incomplete` olmalıdır. Ne bu dosyayı ne de
+   `update-snapshot-manifest.json` dosyasını içeren bir klasör de sonuçlanmış sayılır. Diğer her durumda, bir dosyayı
+   okuyamıyorsanız da, henüz hiçbir şey kurmayın ve sonraki bölümü izleyin. Bu klasörlerden elle dosya kopyalamayın.
+3. Paketi, daha önce kurduğunuz npm ile yeniden kurun. nvm gibi bir sürüm yöneticisi kullanıyorsanız önce o Node
+   sürümüne geçin. `npm prefix -g` npm'in kurulum yaptığı klasörü gösterir. Paket başka bir klasördeyse arka plan
+   hizmeti onu bulamayabilir.
+
+   ```bash
+   npm install -g --allow-scripts=bun @bitkyc08/opencodex@latest
+   ```
+
+   Preview kanalını kullanıyorsanız `latest` yerine `preview` yazın. Aksi hâlde daha eski bir sürüm kurulur.
+
+4. Windows'ta 1. adımda zamanlanmış görevi devre dışı bıraktıysanız önce onu etkinleştirin:
+
+   ```bat
+   schtasks /change /tn opencodex-proxy /enable
+   ```
+
+   Ardından OpenCodex'i hizmetiyle, masaüstü uygulamasıyla veya `ocx start` ile başlatın.
+
 <a id="if-an-update-could-not-put-your-settings-back"></a>
 
 ## Güncelleme ayarlarınızı geri yükleyemediyse

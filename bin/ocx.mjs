@@ -76,6 +76,7 @@ import { handoffWindowsTrayForUpdate, planWindowsTrayUpdate, windowsTrayStopConf
 import { launcherUsableAfterNpmUpdate, transactionalNpmUpdate as transactionalNpmUpdateSync, transactionalNpmUpdateAsync } from "../src/update/transactional-install.mjs";
 import { openManagedActivation, settleManagedActivation } from "../src/update/managed-activation.mjs";
 import { openLauncherActivation, restorePending, runLauncherUpdateStartup, updateContention } from "../src/update/launcher-update-flow.mjs";
+import { selectorRepairHint } from "../src/update/selector-install.mjs";
 import { settleFailedStart } from "../src/update/update-rollback.mjs";
 import { createNpmStateSnapshotIfAllowed, interruptedRestoreRefusal, markStateSnapshotSwapped, npmRollbackFailure, startAuthorizer } from "../src/update/npm-state-snapshot.mjs";
 import { serviceRefusalStateFile, waitBeforeRefusedServiceExit } from "../src/service/start-refusal-pacing.mjs";
@@ -944,6 +945,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
         const packageDir = resolve(here, "..");
         const transactionalNpmUpdate = session ? transactionalNpmUpdateAsync : transactionalNpmUpdateSync;
         if (!homePolicy.authorizeMutation("package")) throw new Error("Automatic package update refused.");
+        console.log(selectorRepairHint({ home: configDir() }));
         const tx = await transactionalNpmUpdate({
           packageDir,
           pkgName: PKG,

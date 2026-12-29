@@ -12,6 +12,7 @@ import { shellQuote, buildServiceShellCommand, buildServiceLauncherShellCommand,
 import type { ServiceInstallCleanupOps } from "./orchestration";
 import { SERVICE_MANAGED_ENV, TASK, cliEntry, filterTransientServicePath, stableLauncherEntry, logPath, serviceStatePath, currentCodexSqliteHomeAbsolute, currentCodexHome, currentOpenCodexHome, serviceStatePaths, writeServiceInstallState } from "./state";
 import { writeServiceDefinitionFile } from "./windows-ops";
+import { publishServiceSelector, serviceSelector, withStartupSelector, type ServiceSelector } from "./startup-selector";
 
 /** The `--port <n>` baked into the installed systemd user unit. Linux only. */
 export function systemdListenPort(deps: { readUnit?: () => string } = {}): number | null {
@@ -76,7 +77,7 @@ export function systemdInstallationAbsent(platform: NodeJS.Platform = process.pl
 
 export function buildUnit(
   proxyEnv: { name: string; value: string }[] = resolvedProxyEnv(),
-  deps: { launcher?: string | null; runtime?: DurableBunRuntime } = {},
+  deps: { launcher?: string | null; runtime?: DurableBunRuntime; selector?: ServiceSelector | null } = {},
 ): string {
   const runtime = deps.runtime ?? durableBunRuntime();
   const { bun, bunRuntimeSource, cli } = cliEntry(runtime);
@@ -115,7 +116,8 @@ export function buildUnit(
     opencodexHome,
     ...proxyEnv.map(({ name, value }) => systemdEnvironmentAssignment(name, value)),
   ].filter((line): line is string => Boolean(line)).join("\n");
-  const command = `${pinnedServiceHomeShellAssignments(codexHomeValue, opencodexHomeValue)} ${launcher ? buildServiceLauncherShellCommand(launcher) : buildServiceShellCommand(bun, cli)} >> ${shellQuote(log)} 2>&1`;
+  const launch = `${pinnedServiceHomeShellAssignments(codexHomeValue, opencodexHomeValue)} ${launcher ? buildServiceLauncherShellCommand(launcher) : buildServiceShellCommand(bun, cli)} >> ${shellQuote(log)} 2>&1`;
+  const command = withStartupSelector(launch, deps.selector === undefined ? serviceSelector({ bun, cli }) : deps.selector, { log, ...(launcher ? { launcher } : {}) });
   return `[Unit]
 Description=OpenCodex Proxy Server
 After=network-online.target
@@ -182,6 +184,7 @@ export function installSystemd(): void {
   recordOwnedConfigPath(getConfigDir(), serviceStatePath());
   if (!existsSync(getConfigDir())) mkdirSync(getConfigDir(), { recursive: true });
   writeServiceApiTokenFile();
+  publishServiceSelector(serviceSelector(cliEntry()));
   // Resolve ONCE and reuse: the unit and the install state must agree about what is
   // launched, or the staleness check would validate a path the unit does not run.
   const launcher = stableLauncherEntry();
