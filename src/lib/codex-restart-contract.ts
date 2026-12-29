@@ -13,12 +13,11 @@
  * Design and audit history: `devlog/_fin/260815_gui_codex_restart/`.
  */
 
-export const CODEX_RESTART_METHOD = "POST";
 export const CODEX_RESTART_PATH = "/api/system/codex-restart";
 export const CODEX_APP_SERVER_STATE_PATH = "/api/system/codex-app-server";
 
 /** Mirrors CodexAppServerCatalogState so the GUI never imports runtime code. */
-export type CodexAppServerState = "fresh" | "stale" | "not_running" | "unknown";
+type CodexAppServerState = "fresh" | "stale" | "not_running" | "unknown";
 
 export type CodexRestartCode =
   | "stopped"
@@ -161,4 +160,3 @@ export function isCodexAppServerStateResponse(
     && Number.isSafeInteger(view.runningCount)
     && view.runningCount >= 0;
 }
-

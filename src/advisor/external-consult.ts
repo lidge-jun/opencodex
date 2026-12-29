@@ -39,25 +39,12 @@ const DEFAULT_MIN_WAIT_MS = 10_000;
 const MAX_STORE_ENTRIES = 32;
 const COMPLETED_TTL_MS = 30 * 60_000;
 
-export interface ExternalAdvisorConsultRequest {
-  consultationId?: string;
-  question?: string;
-  context?: string;
-  workerModel?: string;
-  /** Stable accounting label only; never used to locate a transcript. */
-  budgetId?: string;
-  taskId?: string;
-  sessionId?: string;
-  transcriptPath?: string;
-  waitMs?: number;
-}
-
-export interface ExternalAdvisorConsultResponse {
+interface ExternalAdvisorConsultResponse {
   status: number;
   body: Record<string, unknown>;
 }
 
-export interface ExternalConsultDeps {
+interface ExternalConsultDeps {
   consultFn?: typeof consultAdvisor;
   budget?: AdvisorTaskBudget;
   now?: () => number;

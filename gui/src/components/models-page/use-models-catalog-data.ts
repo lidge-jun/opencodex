@@ -39,6 +39,166 @@ import {
 } from "./models-catalog-api";
 import type { useModelsCatalogState } from "./use-models-catalog-state";
 
+type CatalogDataOptions = {
+  apiBase: string;
+  cacheKey: string;
+  t: TFn;
+  publishFeedback: (ok: boolean, message: string) => void;
+  setOk: (ok: boolean) => void;
+  setStatus: (status: string) => void;
+};
+
+function useV2Settings({ apiBase, t, publishFeedback, setOk, setStatus }: Omit<CatalogDataOptions, "cacheKey">) {
+  const [v2, setV2] = useState<V2Status | null>(null);
+  const [v2Loading, setV2Loading] = useState(true);
+  const [v2Busy, setV2Busy] = useState(false);
+  const [v2Note, setV2Note] = useState("");
+  const v2BusyRef = useRef(false);
+  const v2ReadSeqRef = useRef(0);
+  const v2WriteSeqRef = useRef(0);
+  const [v2HelpOpen, setV2HelpOpen] = useState(false);
+  const [pendingSurface, setPendingSurface] = useState<"default" | "v2" | null>(null);
+  const [plaintextConsent, setPlaintextConsent] = useState<string | null>(null);
+
+  const loadV2 = useCallback(async () => {
+    if (v2BusyRef.current) return;
+    const readSeq = ++v2ReadSeqRef.current;
+    const writeSeq = v2WriteSeqRef.current;
+    const fresh = () => readSeq === v2ReadSeqRef.current && writeSeq === v2WriteSeqRef.current;
+    const bounded = createBoundedFetch(15_000);
+    try {
+      const r = await fetch(`${apiBase}/api/v2`, { signal: bounded.signal });
+      if (!fresh()) return;
+      if (!(r.headers.get("content-type") ?? "").includes("application/json")) { setV2(null); return; }
+      const data = await readJsonIfOk<V2Status>(r);
+      if (!fresh()) return;
+      setV2(data && typeof data.enabled === "boolean" ? normalizeV2Status(data) : null);
+    } catch {
+      if (fresh()) setV2(null);
+    } finally {
+      bounded.clear();
+      setV2Loading(false);
+    }
+  }, [apiBase]);
+
+  const v2ThreadsChildren = v2?.maxConcurrentThreadsPerSession != null
+    ? threadLimitToChildCount(v2.maxConcurrentThreadsPerSession, v2.enabled)
+    : null;
+
+  const runV2Setting = async (body: Record<string, unknown>) => {
+    if (!v2 || v2BusyRef.current) return null;
+    setV2Busy(true);
+    v2BusyRef.current = true;
+    v2WriteSeqRef.current++;
+    setV2Note("");
+    setStatus("");
+    try {
+      const result = await putV2SettingRequest(apiBase, body, t);
+      if (!result.ok) { setOk(false); setStatus(result.message); return null; }
+      setOk(true);
+      setStatus(t("models.v2Applied"));
+      setV2Note((result.data.warnings ?? []).join(" "));
+      return result.data;
+    } finally {
+      setV2Busy(false);
+      v2BusyRef.current = false;
+    }
+  };
+
+  const runV2Threads = async (value: number): Promise<boolean> => {
+    if (!v2 || v2BusyRef.current) return false;
+    const threadLimit = childCountToThreadLimit(value, v2.enabled);
+    if (!Number.isSafeInteger(value) || value < 1 || !Number.isSafeInteger(threadLimit)) {
+      publishFeedback(false, t("models.v2ThreadsInvalid"));
+      return false;
+    }
+    if (v2ThreadsChildren === value) return true;
+    setV2Busy(true);
+    v2BusyRef.current = true;
+    v2WriteSeqRef.current++;
+    setV2Note("");
+    setStatus("");
+    try {
+      const result = await putV2SettingRequest(apiBase, { maxConcurrentThreadsPerSession: threadLimit }, t);
+      if (!result.ok) { setOk(false); setStatus(result.message); return false; }
+      setV2(normalizeV2Status(result.data));
+      setOk(true);
+      setStatus(t("models.v2ThreadsApplied"));
+      return true;
+    } finally {
+      setV2Busy(false);
+      v2BusyRef.current = false;
+    }
+  };
+
+  return {
+    v2, setV2, v2Loading, v2Busy, v2Note, v2BusyRef, loadV2,
+    v2HelpOpen, setV2HelpOpen, pendingSurface, setPendingSurface, plaintextConsent, setPlaintextConsent,
+    v2ThreadsChildren, runV2Setting, runV2Threads,
+  };
+}
+
+function useModelDiscovery(apiBase: string, load: () => Promise<boolean>) {
+  const [modelDiscovery, setModelDiscovery] = useState<ModelDiscoveryView | null>(null);
+
+  const refreshModelDiscovery = useCallback(async () => {
+    setModelDiscovery(await fetchModelDiscovery(apiBase));
+  }, [apiBase]);
+
+  const saveModelDiscovery = useCallback(async (policy: "on" | "off" | "admit", provider?: string) => {
+    await saveModelDiscoveryPolicy(apiBase, policy, provider);
+    await Promise.all([refreshModelDiscovery(), load()]);
+  }, [apiBase, load, refreshModelDiscovery]);
+
+  return { modelDiscovery, refreshModelDiscovery, saveModelDiscovery };
+}
+
+async function saveCatalogDisplayName(
+  apiBase: string,
+  t: TFn,
+  setModels: (update: (current: ModelRow[]) => ModelRow[]) => void,
+  load: (force: boolean, signal: AbortSignal) => Promise<boolean>,
+  displayName: string | null | undefined,
+  st: ReturnType<typeof useModelsCatalogState>,
+): Promise<{ ok: true; confirmed: boolean } | { ok: false }> {
+  const model = st.displayNameModel;
+  if (!model || st.displayNameSavingRef.current) return { ok: false };
+  const bounded = createBoundedFetch(60_000);
+  st.displayNameRequestRef.current = bounded;
+  st.displayNameSavingRef.current = true;
+  st.setDisplayNameSaving(true);
+  st.setDisplayNameRequestError(null);
+  try {
+    const outcome = await executeDisplayNameSave({
+      apiBase,
+      model,
+      displayName,
+      recovery: st.displayNameRecovery,
+      bounded,
+      t,
+      onReceiptApplied: fields => {
+        setModels(current => current.map(row => row.namespaced === model.namespaced ? { ...row, ...fields } : row));
+        st.setDisplayNameModel({ ...model, ...fields });
+        st.setDisplayNameCurrentPending(fields.displayName === undefined);
+      },
+      reloadCatalog: signal => load(true, signal),
+    });
+    if (st.displayNameRequestRef.current !== bounded) return { ok: false };
+    if (outcome.ok) return { ok: true, confirmed: outcome.confirmed };
+    if (outcome.unknownOutcome && !outcome.confirmed) st.setDisplayNameCurrentPending(true);
+    st.setDisplayNameRecovery(outcome.nextRecovery);
+    st.setDisplayNameRequestError(outcome.errorMessage);
+    return { ok: false };
+  } finally {
+    bounded.clear();
+    if (st.displayNameRequestRef.current === bounded) {
+      st.displayNameRequestRef.current = null;
+      st.displayNameSavingRef.current = false;
+      st.setDisplayNameSaving(false);
+    }
+  }
+}
+
 export function useModelsCatalogData({
   apiBase,
   cacheKey,
@@ -46,14 +206,7 @@ export function useModelsCatalogData({
   publishFeedback,
   setOk,
   setStatus,
-}: {
-  apiBase: string;
-  cacheKey: string;
-  t: TFn;
-  publishFeedback: (ok: boolean, message: string) => void;
-  setOk: (ok: boolean) => void;
-  setStatus: (status: string) => void;
-}) {
+}: CatalogDataOptions) {
   const cached = useMemo(() => readSessionListCache<CachedModelsPage>(cacheKey), [cacheKey]);
   const [models, setModels] = useState<ModelRow[]>(() => cached?.models ?? []);
   const [providers, setProviders] = useState<ConfiguredProviderSummary[]>(() => cached?.providers ?? []);
@@ -74,19 +227,9 @@ export function useModelsCatalogData({
   const refreshPickerRef = useRef<() => void>(() => {});
   const [selectedProvider, setSelectedProvider] = useState<string | null>(null);
 
-  const [v2, setV2] = useState<V2Status | null>(null);
   const [presets, setPresets] = useState<Record<string, ModelPresetView>>({});
-  const [modelDiscovery, setModelDiscovery] = useState<ModelDiscoveryView | null>(null);
   const [presetBusy, setPresetBusy] = useState<string | null>(null);
-  const [v2Loading, setV2Loading] = useState(true);
-  const [v2Busy, setV2Busy] = useState(false);
-  const [v2Note, setV2Note] = useState("");
-  const v2BusyRef = useRef(false);
-  const v2ReadSeqRef = useRef(0);
-  const v2WriteSeqRef = useRef(0);
-  const [v2HelpOpen, setV2HelpOpen] = useState(false);
-  const [pendingSurface, setPendingSurface] = useState<"default" | "v2" | null>(null);
-  const [plaintextConsent, setPlaintextConsent] = useState<string | null>(null);
+  const v2Settings = useV2Settings({ apiBase, t, publishFeedback, setOk, setStatus });
 
   const fetchCatalog = useCallback(async (signal: AbortSignal): Promise<CachedModelsPage> => {
     const generation = loadGenerationRef.current;
@@ -156,27 +299,6 @@ export function useModelsCatalogData({
     visibility.enqueue(scope, provider, targets, enabled);
   }, [visibility]);
 
-  const loadV2 = useCallback(async () => {
-    if (v2BusyRef.current) return;
-    const readSeq = ++v2ReadSeqRef.current;
-    const writeSeq = v2WriteSeqRef.current;
-    const fresh = () => readSeq === v2ReadSeqRef.current && writeSeq === v2WriteSeqRef.current;
-    const bounded = createBoundedFetch(15_000);
-    try {
-      const r = await fetch(`${apiBase}/api/v2`, { signal: bounded.signal });
-      if (!fresh()) return;
-      if (!(r.headers.get("content-type") ?? "").includes("application/json")) { setV2(null); return; }
-      const data = await readJsonIfOk<V2Status>(r);
-      if (!fresh()) return;
-      setV2(data && typeof data.enabled === "boolean" ? normalizeV2Status(data) : null);
-    } catch {
-      if (fresh()) setV2(null);
-    } finally {
-      bounded.clear();
-      setV2Loading(false);
-    }
-  }, [apiBase]);
-
   const groups = useMemo(() => buildProviderModelGroups(models, providers), [models, providers]);
 
   const allCapped = useMemo(() => {
@@ -241,68 +363,11 @@ export function useModelsCatalogData({
     void putCap({ provider, enabled: true, value });
   };
 
-  const v2ThreadsChildren = v2?.maxConcurrentThreadsPerSession != null
-    ? threadLimitToChildCount(v2.maxConcurrentThreadsPerSession, v2.enabled)
-    : null;
-
-  const runV2Setting = async (body: Record<string, unknown>) => {
-    if (!v2 || v2BusyRef.current) return null;
-    setV2Busy(true);
-    v2BusyRef.current = true;
-    v2WriteSeqRef.current++;
-    setV2Note("");
-    setStatus("");
-    try {
-      const result = await putV2SettingRequest(apiBase, body, t);
-      if (!result.ok) { setOk(false); setStatus(result.message); return null; }
-      setOk(true);
-      setStatus(t("models.v2Applied"));
-      setV2Note((result.data.warnings ?? []).join(" "));
-      return result.data;
-    } finally {
-      setV2Busy(false);
-      v2BusyRef.current = false;
-    }
-  };
-
-  const runV2Threads = async (value: number): Promise<boolean> => {
-    if (!v2 || v2BusyRef.current) return false;
-    const threadLimit = childCountToThreadLimit(value, v2.enabled);
-    if (!Number.isSafeInteger(value) || value < 1 || !Number.isSafeInteger(threadLimit)) {
-      publishFeedback(false, t("models.v2ThreadsInvalid"));
-      return false;
-    }
-    if (v2ThreadsChildren === value) return true;
-    setV2Busy(true);
-    v2BusyRef.current = true;
-    v2WriteSeqRef.current++;
-    setV2Note("");
-    setStatus("");
-    try {
-      const result = await putV2SettingRequest(apiBase, { maxConcurrentThreadsPerSession: threadLimit }, t);
-      if (!result.ok) { setOk(false); setStatus(result.message); return false; }
-      setV2(normalizeV2Status(result.data));
-      setOk(true);
-      setStatus(t("models.v2ThreadsApplied"));
-      return true;
-    } finally {
-      setV2Busy(false);
-      v2BusyRef.current = false;
-    }
-  };
-
   const refreshPresets = useCallback(async () => {
     setPresets(await fetchModelPresets(apiBase));
   }, [apiBase]);
 
-  const refreshModelDiscovery = useCallback(async () => {
-    setModelDiscovery(await fetchModelDiscovery(apiBase));
-  }, [apiBase]);
-
-  const saveModelDiscovery = useCallback(async (policy: "on" | "off" | "admit", provider?: string) => {
-    await saveModelDiscoveryPolicy(apiBase, policy, provider);
-    await Promise.all([refreshModelDiscovery(), load()]);
-  }, [apiBase, load, refreshModelDiscovery]);
+  const { modelDiscovery, refreshModelDiscovery, saveModelDiscovery } = useModelDiscovery(apiBase, load);
 
   const runPresetApply = async (provider: string, mode: "preset" | "all") => {
     if (catalogMutationRef.current) return;
@@ -332,47 +397,10 @@ export function useModelsCatalogData({
     if (result.ok) await load(true);
   };
 
-  const runDisplayNameSave = async (
+  const runDisplayNameSave = (
     displayName: string | null | undefined,
     st: ReturnType<typeof useModelsCatalogState>,
-  ): Promise<{ ok: true; confirmed: boolean } | { ok: false }> => {
-    const model = st.displayNameModel;
-    if (!model || st.displayNameSavingRef.current) return { ok: false };
-    const bounded = createBoundedFetch(60_000);
-    st.displayNameRequestRef.current = bounded;
-    st.displayNameSavingRef.current = true;
-    st.setDisplayNameSaving(true);
-    st.setDisplayNameRequestError(null);
-    try {
-      const outcome = await executeDisplayNameSave({
-        apiBase,
-        model,
-        displayName,
-        recovery: st.displayNameRecovery,
-        bounded,
-        t,
-        onReceiptApplied: fields => {
-          setModels(current => current.map(row => row.namespaced === model.namespaced ? { ...row, ...fields } : row));
-          st.setDisplayNameModel({ ...model, ...fields });
-          st.setDisplayNameCurrentPending(fields.displayName === undefined);
-        },
-        reloadCatalog: signal => load(true, signal),
-      });
-      if (st.displayNameRequestRef.current !== bounded) return { ok: false };
-      if (outcome.ok) return { ok: true, confirmed: outcome.confirmed };
-      if (outcome.unknownOutcome && !outcome.confirmed) st.setDisplayNameCurrentPending(true);
-      st.setDisplayNameRecovery(outcome.nextRecovery);
-      st.setDisplayNameRequestError(outcome.errorMessage);
-      return { ok: false };
-    } finally {
-      bounded.clear();
-      if (st.displayNameRequestRef.current === bounded) {
-        st.displayNameRequestRef.current = null;
-        st.displayNameSavingRef.current = false;
-        st.setDisplayNameSaving(false);
-      }
-    }
-  };
+  ) => saveCatalogDisplayName(apiBase, t, setModels, load, displayName, st);
 
   const setRefreshPicker = useCallback((fn: () => void) => {
     refreshPickerRef.current = fn;
@@ -391,11 +419,10 @@ export function useModelsCatalogData({
     contextCaps, contextCapValues, contextCapValue, integrationFailures,
     comboCount, setComboCount, routingCount, setRoutingCount, compatibilityCount, setCompatibilityCount,
     busy, selectedProvider, setSelectedProvider,
-    v2, setV2, presets, modelDiscovery, presetBusy, v2Loading, v2Busy, v2Note, v2BusyRef,
-    v2HelpOpen, setV2HelpOpen, pendingSurface, setPendingSurface, plaintextConsent, setPlaintextConsent,
-    v2ThreadsChildren, visibility, modelVisible, applyVisibility, load, loadV2,
+    ...v2Settings, presets, modelDiscovery, presetBusy,
+    visibility, modelVisible, applyVisibility, load,
     allCapped, putCap, toggleProviderCap, setGlobalCap, onSelectProviderCap, applyProviderCustomCap,
-    runV2Setting, runV2Threads, refreshPresets, refreshModelDiscovery, saveModelDiscovery,
+    refreshPresets, refreshModelDiscovery, saveModelDiscovery,
     runPresetApply, deleteCustomModel, runDisplayNameSave, setRefreshPicker, readCatalogForSurface,
   };
 }

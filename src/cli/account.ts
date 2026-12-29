@@ -22,7 +22,7 @@ import { accountClassificationConfig, apiError, apiJson, cachedStatusQuota, clas
   from "./account-api";
 
 export { classifyAccount } from "./account-api";
-export type { AccountDeps, AccountRow, AccountType, ClassifyResult } from "./account-api";
+export type { AccountDeps } from "./account-api";
 type TargetProvenance = "live-oauth-list" | "config" | "codex";
 
 const MAIN_ALIAS = "main";

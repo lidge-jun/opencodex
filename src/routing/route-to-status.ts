@@ -8,7 +8,7 @@ export function routeIntentUpgradeReason(version: string | null | undefined): st
   return `Child ocx ${version} predates route intent; upgrade the Child to 2.100.3 or newer`;
 }
 
-export interface RouteToClientStatus {
+interface RouteToClientStatus {
   client: RouteClientId;
   /**
    * `unresolved`: only Aside, on a device that follows the Children's Aside default while the Home's

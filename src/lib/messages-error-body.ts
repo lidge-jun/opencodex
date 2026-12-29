@@ -50,13 +50,6 @@ export function messagesRolePresentation(role: unknown): { overflow: boolean; co
   }
 }
 
-export function isMessagesErrorEnvelope(value: unknown): value is Rec {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
-  const body = value as Rec;
-  const error = body.error;
-  return body.type === "error" || (error !== null && typeof error === "object" && !Array.isArray(error)
-    && (typeof (error as Rec).type === "string" || typeof (error as Rec).message === "string"));
-}
 /** Match the SDK's diagnostic selection on the parsed body or non-JSON response text. */
 function messagesErrorDiagnostic(value: unknown, fallback: string | undefined): string | undefined {
   const message = value !== null && typeof value === "object" && Object.hasOwn(value, "message")

@@ -45,8 +45,8 @@ import { apiKeyStatus } from "../server/api-key-budgets/policy";
 import { loadServiceTokenFromFile, serviceApiTokenFilePath } from "./service-secrets";
 import type { OcxConfig } from "../types";
 
-export type LocalInferenceConfig = Pick<OcxConfig, "hostname" | "unauthenticatedLoopbackListener">;
-export type LocalManagementConfig = Pick<OcxConfig, "hostname" | "runtimeRole" | "hub">;
+type LocalInferenceConfig = Pick<OcxConfig, "hostname" | "unauthenticatedLoopbackListener">;
+type LocalManagementConfig = Pick<OcxConfig, "hostname" | "runtimeRole" | "hub">;
 
 export interface LocalInferenceDestination {
   /** Origin a local client wire dials, e.g. `http://127.0.0.1:10104`. */

@@ -186,7 +186,7 @@ export const ADVISOR_QUESTION_ONLY_INSTRUCTION =
  */
 export const ADVISOR_WORKER_NOTICE_MARKER = "## Advisor";
 export const ADVISOR_RUNTIME_NOTICE_START = "<!-- ocx-advisor-worker-notice:v1 -->";
-export const ADVISOR_RUNTIME_NOTICE_END = "<!-- /ocx-advisor-worker-notice:v1 -->";
+const ADVISOR_RUNTIME_NOTICE_END = "<!-- /ocx-advisor-worker-notice:v1 -->";
 
 const ADVISOR_NOTICE_FOOTER =
   "Skip it for simple lookups, single-file mechanical edits, and turns whose answer you already\n"
@@ -230,8 +230,6 @@ export function buildAdvisorWorkerNotice(toolName = "advisor", urgentRepair = fa
     ADVISOR_RUNTIME_NOTICE_END,
   ].join("\n");
 }
-
-export const ADVISOR_WORKER_NOTICE = buildAdvisorWorkerNotice("advisor");
 
 const EXTERNAL_ADVISOR_TOOL_SUFFIXES = ["__consult_advisor", ":consult_advisor", "/consult_advisor", ".consult_advisor"];
 

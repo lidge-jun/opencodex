@@ -38,7 +38,7 @@ export interface V2CliDeps {
   log?: Pick<Console, "log" | "error">;
 }
 
-export type CodexFeaturesInvocationDeps =
+type CodexFeaturesInvocationDeps =
   & ResolveDeps
   & Pick<ResolveCodexRuntimeDeps, "existsSync" | "execFileSync" | "configDir" | "readFileSync"
     | "readBundleIdentifier" | "macBundleTrustReason" | "executable" | "realpath">
@@ -82,11 +82,6 @@ export function codexFeaturesInvocation(
     realpath: deps.realpath,
     macBundleTrustReason: deps.macBundleTrustReason,
   });
-}
-
-export async function codexFeaturesInvocationAsync(action: "enable" | "disable", feature = "multi_agent_v2",
-  platform: NodeJS.Platform = process.platform, deps: CodexFeaturesInvocationDeps = {}): Promise<SpawnInvocation> {
-  return withCodexCliSelectionParentWriteAsync(() => codexFeaturesInvocation(action, feature, platform, deps), { configDir: deps.configDir });
 }
 
 /**
@@ -151,7 +146,7 @@ function hasV1ModelPin(config: OcxConfig): boolean {
 
 const V2_ON_V1_MODEL_PIN = "v2 on: incompatible with a v1 model-mode entry. Codex's global multi_agent_v2 overrides that model's v1 catalog pin. Run 'ocx v2 model-mode <model> default' for each v1 entry first.";
 
-export function multiAgentModeByModelLines(config: OcxConfig, globalV2Enabled: boolean): string[] {
+function multiAgentModeByModelLines(config: OcxConfig, globalV2Enabled: boolean): string[] {
   const entries = [...resolveMultiAgentModeByModel(config)];
   if (entries.length === 0) return ["multi_agent_mode_by_model: (none: every model follows multi_agent_mode)"];
   return ["multi_agent_mode_by_model:", ...entries.map(([model, mode]) => `  ${model}: ${mode}`),

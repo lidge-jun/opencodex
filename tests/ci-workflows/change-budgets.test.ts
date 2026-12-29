@@ -203,3 +203,203 @@ test("a file-size cap can retire only with its file", () => {
     checkBaselines(root, ["--base", "HEAD"]);
   } finally { removeTreeWithRetry(root); }
 });
+
+describe("v2 file-size baseline live cap retirement", () => {
+  type Surface = "prod" | "scripts" | "tests" | "rust" | "css" | "other";
+  const baseline = "tests/fixtures/file-size-baseline.json";
+  const surfaceCaps: Record<Surface, number> = {
+    prod: 500,
+    scripts: 600,
+    tests: 800,
+    rust: 1000,
+    css: 800,
+    other: 2000,
+  };
+  const distinctCaps: Record<Surface, number> = {
+    prod: 500,
+    scripts: 600,
+    tests: 800,
+    rust: 1000,
+    css: 900,
+    other: 2000,
+  };
+  const surfaceSamples: ReadonlyArray<readonly [string, Surface]> = [
+    ["src/example.ts", "prod"],
+    ["gui/src/App.tsx", "prod"],
+    ["scripts/tool.ts", "scripts"],
+    [".github/scripts/gate.cjs", "scripts"],
+    ["tests/a/foo.test.ts", "tests"],
+    ["gui/tests/bar.test.tsx", "tests"],
+    ["native/ocx-child/src/lib.rs", "rust"],
+    ["src/nested/mod.rs", "rust"],
+    ["gui/src/styles.css", "css"],
+    ["docs-site/guide.md", "other"],
+    ["src/styles.css", "other"],
+    ["scripts/run.sh", "other"],
+  ];
+
+  test("permits retiring live files above their surface cap across all six surfaces", () => {
+    for (const caps of [surfaceCaps, distinctCaps]) {
+      const { root, write, commit } = fixture();
+      try {
+        const files: Record<string, number> = {};
+        for (const [path, expectedSurface] of surfaceSamples) {
+          write(path, "one\n");
+          files[path] = caps[expectedSurface] + 1;
+        }
+        write(baseline, JSON.stringify({ version: 2, caps, exempt: [], files }));
+        commit("v2-initial");
+        write(baseline, JSON.stringify({ version: 2, caps, exempt: [], files: {} }));
+        checkBaselines(root, ["--base", "HEAD"]);
+      } finally { removeTreeWithRetry(root); }
+    }
+  });
+
+  test("rejects retiring live files at or below their surface cap, forged cap downgrades, and legacy v1 high caps", () => {
+    const { root, write, commit } = fixture();
+    try {
+      const atCapFiles: Record<string, number> = {};
+      for (const [path, surface] of surfaceSamples) {
+        write(path, "one\n");
+        atCapFiles[path] = distinctCaps[surface];
+      }
+      write("src/below.ts", "one\n");
+      atCapFiles["src/below.ts"] = distinctCaps.prod - 50;
+      write(baseline, JSON.stringify({ version: 2, caps: distinctCaps, exempt: [], files: atCapFiles }));
+      commit("v2-at-or-below");
+
+      for (const path of Object.keys(atCapFiles)) {
+        const nextFiles = { ...atCapFiles };
+        delete nextFiles[path];
+        write(baseline, JSON.stringify({ version: 2, caps: distinctCaps, exempt: [], files: nextFiles }));
+        expect(() => checkBaselines(root, ["--base", "HEAD"])).toThrow("Removed live file-size cap: " + path);
+      }
+
+      const forgedFiles = { ...atCapFiles };
+      delete forgedFiles["src/below.ts"];
+      write(baseline, JSON.stringify({
+        version: 2,
+        caps: { ...distinctCaps, prod: 400 },
+        exempt: [],
+        files: forgedFiles,
+      }));
+      expect(() => checkBaselines(root, ["--base", "HEAD"])).toThrow("Removed live file-size cap: src/below.ts");
+
+      write(baseline, JSON.stringify({
+        version: 2,
+        caps: { ...distinctCaps, prod: 400 },
+        exempt: [],
+        files: atCapFiles,
+      }));
+      checkBaselines(root, ["--base", "HEAD"]);
+      commit("v2-step1-lower-caps");
+      write(baseline, JSON.stringify({
+        version: 2,
+        caps: { ...distinctCaps, prod: 400 },
+        exempt: [],
+        files: forgedFiles,
+      }));
+      expect(() => checkBaselines(root, ["--base", "HEAD"])).toThrow("Removed live file-size cap: src/below.ts");
+    } finally { removeTreeWithRetry(root); }
+
+    const legacy = fixture();
+    try {
+      legacy.write(source, "one\n");
+      legacy.write(baseline, JSON.stringify({ files: { [source]: 900 }, exempt: [] }));
+      legacy.commit("v1-high-cap");
+      legacy.write(baseline, JSON.stringify({ files: {}, exempt: [] }));
+      expect(() => checkBaselines(legacy.root, ["--base", "HEAD"])).toThrow("Removed live file-size cap: " + source);
+    } finally { removeTreeWithRetry(legacy.root); }
+  });
+
+  test("rejects deleting caps, dropping a surface cap, invalid surface caps, or raising a surface cap", () => {
+    const { root, write, commit } = fixture();
+    try {
+      write(source, "one\n");
+      const files = { [source]: 700 };
+      write(baseline, JSON.stringify({ version: 2, caps: { ...surfaceCaps }, exempt: [], files }));
+      commit("v2-caps");
+
+      write(baseline, JSON.stringify({ version: 2, exempt: [], files }));
+      expect(() => checkBaselines(root, ["--base", "HEAD"])).toThrow("caps is missing");
+
+      write(baseline, JSON.stringify({ version: 2, exempt: [], files: {} }));
+      expect(() => checkBaselines(root, ["--base", "HEAD"])).toThrow("Removed live file-size cap: " + source);
+
+      const { prod: _dropped, ...partialCaps } = surfaceCaps;
+      write(baseline, JSON.stringify({ version: 2, caps: partialCaps, exempt: [], files }));
+      expect(() => checkBaselines(root, ["--base", "HEAD"])).toThrow("v2 file-size caps");
+
+      write(baseline, JSON.stringify({ version: 2, caps: { ...surfaceCaps, prod: 499.5 }, exempt: [], files }));
+      expect(() => checkBaselines(root, ["--base", "HEAD"])).toThrow("v2 file-size caps");
+
+      write(baseline, JSON.stringify({ version: 2, caps: { ...surfaceCaps, prod: 501 }, exempt: [], files }));
+      expect(() => checkBaselines(root, ["--base", "HEAD"])).toThrow("caps.prod");
+    } finally { removeTreeWithRetry(root); }
+
+    const initial = fixture();
+    try {
+      initial.write(source, "one\n");
+      initial.commit("empty");
+      const { prod: _missingProd, ...partialCaps } = surfaceCaps;
+      for (const badCaps of [partialCaps, { ...surfaceCaps, prod: -1 }, { ...surfaceCaps, prod: 499.5 }]) {
+        initial.write(baseline, JSON.stringify({ version: 2, caps: badCaps, exempt: [], files: { [source]: 700 } }));
+        expect(() => checkBaselines(initial.root, ["--base", "HEAD", "--allow-new-baseline"])).toThrow(
+          "Incomplete or invalid v2 file-size caps",
+        );
+      }
+      initial.write(baseline, JSON.stringify({ version: 2, exempt: [], files: { [source]: 700 } }));
+      expect(() => checkBaselines(initial.root, ["--base", "HEAD", "--allow-new-baseline"])).toThrow(
+        "Incomplete or invalid v2 file-size caps",
+      );
+    } finally { removeTreeWithRetry(initial.root); }
+
+    for (const [priorProd, afterProd] of [[-1, -2], [499.5, 499.2]] as const) {
+      const invalidPrior = fixture();
+      try {
+        invalidPrior.write(source, "one\n");
+        invalidPrior.write(baseline, JSON.stringify({
+          version: 2,
+          caps: { ...surfaceCaps, prod: priorProd },
+          exempt: [],
+          files: { [source]: 700 },
+        }));
+        invalidPrior.commit("invalid-prior");
+        invalidPrior.write(baseline, JSON.stringify({
+          version: 2,
+          caps: { ...surfaceCaps, prod: afterProd },
+          exempt: [],
+          files: { [source]: 700 },
+        }));
+        expect(() => checkBaselines(invalidPrior.root, ["--base", "HEAD"])).toThrow(
+          "Incomplete or invalid v2 file-size caps",
+        );
+      } finally { removeTreeWithRetry(invalidPrior.root); }
+    }
+  });
+
+  test("rejects retiring a live file in v2 when it is exempt, unless the file is removed", () => {
+    const { root, git, write, commit } = fixture();
+    try {
+      write(source, "one\n");
+      write(baseline, JSON.stringify({
+        version: 2,
+        caps: { ...surfaceCaps },
+        exempt: [source],
+        files: { [source]: 700 },
+      }));
+      commit("v2-exempt");
+
+      write(baseline, JSON.stringify({
+        version: 2,
+        caps: { ...surfaceCaps },
+        exempt: [source],
+        files: {},
+      }));
+      expect(() => checkBaselines(root, ["--base", "HEAD"])).toThrow("Removed live file-size cap: " + source);
+
+      git("rm", "-q", source);
+      checkBaselines(root, ["--base", "HEAD"]);
+    } finally { removeTreeWithRetry(root); }
+  });
+});

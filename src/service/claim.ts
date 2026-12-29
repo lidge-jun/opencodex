@@ -20,7 +20,7 @@ const CLAIM_USAGE = [
   "    --expect-revision <n> --expect-compatibility-token <hex> [--json]",
 ].join("\n");
 
-export interface ClaimArgs {
+interface ClaimArgs {
   owner: ServiceOwner;
   installId: string;
   expectedSubject: ServiceOwnershipSubject;
@@ -28,7 +28,7 @@ export interface ClaimArgs {
   json: boolean;
 }
 
-export type ClaimParseResult = { ok: true; args: ClaimArgs } | { ok: false };
+type ClaimParseResult = { ok: true; args: ClaimArgs } | { ok: false };
 
 function readFlag(args: string[], index: number): string {
   return args[index + 1] ?? "";
@@ -93,7 +93,7 @@ export function parseClaimArgs(args: string[]): ClaimParseResult {
   return { ok: true, args: { owner, installId, expectedSubject, compatibilityToken: token, json } };
 }
 
-export interface ServiceClaimDeps {
+interface ServiceClaimDeps {
   recordOwner?: typeof recordServiceOwner;
   /** The managing-CLI revalidation the record runs inside its lock. */
   observeManagers?: () => Readonly<Record<ManagingCliRole, ManagingCliObservation>>;

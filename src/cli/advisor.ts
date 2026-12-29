@@ -312,5 +312,3 @@ export async function handleAdvisorCommand(argv: string[], deps: RuntimeApiDeps 
     else throw new CliUsageError(`unknown advisor command ${sub}`, USAGE);
   });
 }
-
-export const ADVISOR_USAGE = USAGE;

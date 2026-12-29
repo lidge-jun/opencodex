@@ -1,6 +1,6 @@
-export const RESPONSE_SERVICE_TIERS = ["auto", "default", "flex", "scale", "priority", "fast", "standard", "ultrafast"] as const;
+const RESPONSE_SERVICE_TIERS = ["auto", "default", "flex", "scale", "priority", "fast", "standard", "ultrafast"] as const;
 
-export type ResponseServiceTier = typeof RESPONSE_SERVICE_TIERS[number];
+type ResponseServiceTier = typeof RESPONSE_SERVICE_TIERS[number];
 
 const TIERS: ReadonlySet<string> = new Set(RESPONSE_SERVICE_TIERS);
 

@@ -156,7 +156,7 @@ function usePopoverPlacement(open: boolean, anchorRef: RefObject<HTMLElement | n
   }, [open, anchorRef, popoverRef]);
 }
 
-function QuotaSummaryItem({ row, t, locale, now, parentClock }: { row: QuotaSummaryRow; t: TFn; locale: Locale; now?: number; parentClock?: number }) {
+function useQuotaItemClock(row: QuotaSummaryRow, now?: number, parentClock?: number) {
   const hasMuseCountdown = !row.passive && row.provider === "meta-muse" && row.headline.resetAt !== undefined;
   const resetAtCandidates = [
     ...(row.passive?.windows.flatMap(item => item.resetAt !== undefined ? [item.resetAt] : []) ?? []),
@@ -173,6 +173,11 @@ function QuotaSummaryItem({ row, t, locale, now, parentClock }: { row: QuotaSumm
   });
   const effectiveNow = now ?? Math.max(clock, parentClock ?? 0);
   const currentTime = Math.max(effectiveNow, row.passive ? row.updatedAt ?? 0 : 0);
+  return { clock, currentTime };
+}
+
+function QuotaSummaryItem({ row, t, locale, now, parentClock }: { row: QuotaSummaryRow; t: TFn; locale: Locale; now?: number; parentClock?: number }) {
+  const { clock, currentTime } = useQuotaItemClock(row, now, parentClock);
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   /** Touch has no hover: the first tap opens the detail here, the second one navigates. */

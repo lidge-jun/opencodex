@@ -24,7 +24,7 @@ export function isNullBodyStatus(status: number): boolean {
 }
 
 /** What a transport must do with the coding a response declares. */
-export type ContentCoding =
+type ContentCoding =
   | { kind: "identity" }
   | { kind: "decodable"; format: "gzip" | "deflate" }
   | { kind: "unsupported"; coding: string };

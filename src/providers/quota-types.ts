@@ -117,7 +117,7 @@ export interface AccountQuotaFields {
 }
 
 /** Closed reasons a balance is unknown. */
-export const QUOTA_UNKNOWN_REASONS = ["no_balance_source", "passive_not_observed", "read_failed", "not_read", "not_reported"] as const;
+const QUOTA_UNKNOWN_REASONS = ["no_balance_source", "passive_not_observed", "read_failed", "not_read", "not_reported"] as const;
 export type QuotaUnknownReason = typeof QUOTA_UNKNOWN_REASONS[number];
 export function parseQuotaUnknownReason(value: unknown): QuotaUnknownReason | undefined {
   return QUOTA_UNKNOWN_REASONS.find(reason => reason === value);
@@ -125,7 +125,7 @@ export function parseQuotaUnknownReason(value: unknown): QuotaUnknownReason | un
 
 
 /** Closed account-probe diagnoses; never upstream text, URLs, credentials or routing policy. */
-export const QUOTA_FAILURE_CODES = [
+const QUOTA_FAILURE_CODES = [
   "account_unavailable", "access_denied", "rate_limited", "upstream_error", "redirect_blocked",
   "destination_blocked", "dns_failed", "timeout", "transport_error", "response_unusable",
 ] as const;

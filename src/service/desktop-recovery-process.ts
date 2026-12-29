@@ -9,7 +9,7 @@ import { resolveTrustedWindowsPowerShellExe } from "../lib/windows-elevation";
 export interface RecoveryImage { app: string; cli: string; image: string; trusted: boolean; unsupported?: boolean; macRequirement?: string }
 export interface RecoveryProcess { pid: number; born: string; image: string; app: string }
 export interface RecoveryConnection { serverPort: number; clientPort: number }
-export type RecoveryExecute = (command: string, args: string[], env?: Record<string, string>, captureStderr?: boolean) => string;
+type RecoveryExecute = (command: string, args: string[], env?: Record<string, string>, captureStderr?: boolean) => string;
 
 function executeRecovery(command: string, args: string[], env: Record<string, string> | undefined, captureStderr: boolean | undefined, timeout: number): string {
   const result = spawnSync(command, args, {
@@ -143,7 +143,7 @@ export function recoveryImages(execute: RecoveryExecute = run): RecoveryImage[] 
 }
 
 /** The OS/path observations a candidate needs; only the derivations, never the decisions. */
-export interface RecoveryImageIo {
+interface RecoveryImageIo {
   sibling?: (execPath: string, platform: NodeJS.Platform) => string | null;
   identify?: (path: string) => string;
 }

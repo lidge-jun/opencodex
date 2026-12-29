@@ -9,6 +9,7 @@ import {
   type ConversationStateStructure,
   type ExecServerMessage,
   type InteractionQuery,
+  type InteractionUpdate,
   type KvServerMessage,
   type McpToolDefinition,
 } from "./gen/agent_pb";
@@ -124,6 +125,31 @@ function handleInteractionQuery(
   }
 }
 
+function handleCheckpointUpdate(host: CursorStreamHost, checkpoint: ConversationStateStructure): void {
+  captureCursorCheckpointFromMessage(host, checkpoint);
+  if (host.checkpointGraceExtended && host.pendingFinalizeRun && host.capturedCheckpointBytes) {
+    const run = host.pendingFinalizeRun;
+    host.clearPendingFinalize();
+    host.pendingFinalize = setTimeout(run, 0);
+    host.pendingFinalizeRun = run;
+  }
+}
+
+function toolStateBeforeMapping(
+  update: InteractionUpdate["message"] | undefined,
+  state: CursorProtobufEventState,
+) {
+  const completesOpenClientTool = update?.case === "toolCallCompleted" && state.openToolCalls.has(update.value.callId);
+  const awaitedNativeArgsBeforeMapping = update?.case === "toolCallCompleted"
+    && state.openToolCalls.get(update.value.callId)?.awaitingNativeArgs === true;
+  const incomingToolArgs = update?.case === "toolCallStarted" || update?.case === "partialToolCall" || update?.case === "toolCallCompleted"
+    ? mcpArgsFromToolCall(update.value.toolCall)
+    : undefined;
+  const incomingToolName = incomingToolArgs?.toolName || incomingToolArgs?.name
+    || (update?.case === "toolCallCompleted" ? state.openToolCalls.get(update.value.callId)?.name : undefined);
+  return { completesOpenClientTool, awaitedNativeArgsBeforeMapping, incomingToolName };
+}
+
 /** Dispatch one decoded `AgentServerMessage` for an active (non-parked) Cursor turn. */
 export async function dispatchCursorServerMessage(
   host: CursorStreamHost,
@@ -134,13 +160,7 @@ export async function dispatchCursorServerMessage(
   if (!host.stream && !host.http1Connection) return;
   debugProviderDiagnostic("cursor", "frame", describeCursorServerFrame(message));
   if (message.message.case === "conversationCheckpointUpdate") {
-    captureCursorCheckpointFromMessage(host, message.message.value);
-    if (host.checkpointGraceExtended && host.pendingFinalizeRun && host.capturedCheckpointBytes) {
-      const run = host.pendingFinalizeRun;
-      host.clearPendingFinalize();
-      host.pendingFinalize = setTimeout(run, 0);
-      host.pendingFinalizeRun = run;
-    }
+    handleCheckpointUpdate(host, message.message.value);
   }
   if (message.message.case === "kvServerMessage") {
     respondCursorNativeKv(host, message.message.value);
@@ -161,15 +181,7 @@ export async function dispatchCursorServerMessage(
   }
   if (update?.case === "turnEnded") host.closeAfterTurnEnded();
 
-  const completesOpenClientTool = update?.case === "toolCallCompleted" && state.openToolCalls.has(update.value.callId);
-  const awaitedNativeArgsBeforeMapping = update?.case === "toolCallCompleted"
-    && state.openToolCalls.get(update.value.callId)?.awaitingNativeArgs === true;
-  const incomingToolArgs = update?.case === "toolCallStarted" || update?.case === "partialToolCall" || update?.case === "toolCallCompleted"
-    ? mcpArgsFromToolCall(update.value.toolCall)
-    : undefined;
-  const incomingToolName = incomingToolArgs?.toolName || incomingToolArgs?.name
-    || (update?.case === "toolCallCompleted" ? state.openToolCalls.get(update.value.callId)?.name : undefined);
-
+  const { completesOpenClientTool, awaitedNativeArgsBeforeMapping, incomingToolName } = toolStateBeforeMapping(update, state);
   const mapped = mapCursorProtobufServerMessage(message, state);
   if (mapped.some(event => event.type === "text")) {
     host.sawAssistantText = true;

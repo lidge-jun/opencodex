@@ -28,25 +28,19 @@ import { readServiceInstallState, type ServiceInstallState } from "./state";
 
 export const DESKTOP_SERVICE_RUNTIME_CONTRACT = "service.desktop-runtime/1";
 /** Keeps this installation's runtime for the service (also the Desktop CLI handoff opt-out). */
-export const DESKTOP_RUNTIME_OPT_OUT_ENV = "OCX_NO_DESKTOP_HANDOFF";
-export const DESKTOP_RUNTIME_PROBE_TIMEOUT_MS = 5_000;
+const DESKTOP_RUNTIME_OPT_OUT_ENV = "OCX_NO_DESKTOP_HANDOFF";
+const DESKTOP_RUNTIME_PROBE_TIMEOUT_MS = 5_000;
 const INSTALL_KEY = "Software\\opencodex\\OpenCodex";
 
-export type DesktopRuntimeBackend = "scheduler" | "native";
+type DesktopRuntimeBackend = "scheduler" | "native";
 
 /** A Desktop selection carries a package fallback only for a confirmed standard user. */
-export interface DesktopServiceRuntime extends DurableBunRuntime {
+interface DesktopServiceRuntime extends DurableBunRuntime {
   source: "standalone";
   desktop: { dir: string; version: string };
 }
 
-export function isDesktopServiceRuntime(runtime: DurableBunRuntime): runtime is DesktopServiceRuntime {
-  const candidate = runtime as Partial<DesktopServiceRuntime>;
-  return runtime.source === "standalone" && !!candidate.desktop
-    && (!!candidate.fallback || runtime[machineDesktopRuntimePath] === runtime.path);
-}
-
-export interface InstallDirReading {
+interface InstallDirReading {
   root: "HKCU" | "HKLM";
   value: string | null;
   error?: string;
@@ -115,7 +109,7 @@ export function parseInstallDirReadings(stdout: string): InstallDirReading[] {
 }
 
 /** The installer's InstallDir from HKLM and HKCU (64-bit view); [] when PowerShell could not run. */
-export function readDesktopInstallDirs(includeCurrentUser = true): InstallDirReading[] {
+function readDesktopInstallDirs(includeCurrentUser = true): InstallDirReading[] {
   const encoded = Buffer.from(registryScript(includeCurrentUser), "utf16le").toString("base64");
   const result = spawnSync(resolveTrustedWindowsPowerShellExe(), [
     "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded,
@@ -297,4 +291,3 @@ export function selectServiceRuntime(backend: DesktopRuntimeBackend, deps: Deskt
   }
   return durable;
 }
-
