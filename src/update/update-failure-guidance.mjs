@@ -99,7 +99,7 @@ export function updateAdmissionFailure(error) {
  * @param {{ phase?: string; rolledBack?: boolean; code?: string; snapshotDir?: string; pkgName: string; version?: string; tag?: string; platform?: NodeJS.Platform }} failure
  * @returns {{ previousVersionKept: boolean; lines: string[] }}
  */
-export function npmUpdateFailureGuidance({ phase, rolledBack, code, snapshotDir, pkgName, version, tag, platform = process.platform }) {
+export function npmUpdateFailureGuidance({ phase, rolledBack, live, code, snapshotDir, pkgName, version, tag, platform = process.platform }) {
   // No install command here: a manual install of the refused version would skip the check.
   if (phase === "compatibility") {
     return {
@@ -135,13 +135,13 @@ export function npmUpdateFailureGuidance({ phase, rolledBack, code, snapshotDir,
   const manual = manualUpdateFailureGuidance({
     bin: "npm", args: ["install", "-g", "--allow-scripts=bun", pkgName + "@" + (version || tag || "latest")], platform,
   });
-  const kept = UNTOUCHED_PHASES.has(phase ?? "") || rolledBack === true;
+  const kept = live === "untouched" || UNTOUCHED_PHASES.has(phase ?? "") || rolledBack === true;
   if (!kept) {
     return {
       previousVersionKept: false,
       lines: [
         "The previous version was moved aside and could not be put back automatically.",
-        "Next: run the \"restore\" command recorded in .ocx-recovery.json next to the package, or follow the manual reinstall steps below.",
+        "Next: run the \"restore\" command recorded in .ocx-recovery.json next to the package (or move the kept folder named in the error above back into place if that file is missing), or follow the manual reinstall steps below.",
         ...manual,
       ],
     };

@@ -17,10 +17,18 @@ and, afterwards, a folder next to the package that cannot be deleted because `bu
 
 ## What state you are in
 
-The updater stops the proxy, installs the new version into a separate staging folder, checks it,
-and only then swaps it in. When the install step fails, the swap never happens: the previous version
-stays installed and runnable, and the updater restarts the previous background service (or the
-previous proxy) before it exits, when ownership and service-home checks authorize recovery.
+On an npm installation, the updater downloads the new version into a separate staging folder and checks
+it while the proxy keeps running. It compares the download with the checksum that the registry publishes
+and starts the new version once with `--version`. If any of this fails, the proxy is not stopped, and open
+requests continue. Only a version that passed is swapped in, after the proxy has stopped.
+
+If the registry's version or the installed package changes in the meantime, the updater discards the
+download and prepares again, at most twice. If the change shows up only after the stop, it first starts the
+installed version again.
+
+Bun and pnpm installations stop the proxy before they install. For every installation, when a step after
+the stop fails, the previous version stays installed or is put back where possible. The updater restarts the previous background
+service (or the previous proxy) before it exits, when ownership and service-home checks authorize recovery.
 
 If the terminal says that your settings from before the update were not put back, do not retry or
 reinstall yet. Follow
@@ -82,10 +90,11 @@ step can use up to ten seconds in the same way. An ordinary `ocx stop` keeps two
 
 ### If npm staging times out
 
-On Windows, the npm-backed `ocx update` staging install has a three-minute budget. A timeout reports
-`ETIMEDOUT` with that budget. On Windows, the updater terminates the installer's entire
-process tree and confirms its exit before removing the stage and recovering the previous
-service. It does not continue extracting into a deleted stage after recovery starts.
+On Windows, the npm-backed `ocx update` staging install has a six-minute budget (the post-verify
+`bun` rebuild has a two-minute budget, and fallback tarball downloads keep a three-minute budget).
+A timeout reports `ETIMEDOUT`. On Windows, the updater terminates the installer's entire process
+tree and confirms its exit before removing the stage. The proxy keeps running, because the download
+comes before the stop.
 
 If installer exit cannot be confirmed, the update fails and keeps the staging folder and
 its ownership marker. Confirm that no installer or OpenCodex process runs from that folder
@@ -119,6 +128,72 @@ Skip these steps while OpenCodex reports an unfinished restore of your settings.
 
    Restart through the owning service or desktop app after installation completes; use `ocx start`
    when unmanaged. Replace `latest` with `preview` if you follow the preview channel.
+
+## If ocx is missing after an interrupted update
+
+An npm update moves the installed version aside and then moves the new one into place. If the computer stops
+between these two steps, the `ocx` command is gone.
+
+If it is safe, the background service repairs this at its next start. A service from an older version learns it with the next
+`ocx service install` or `ocx service repair`. The optional native Windows service (`ocx service install --native`)
+does not repair it.
+
+In all other cases, run the command that the update printed before it replaced the package. With the default
+OpenCodex home it is:
+
+```bash
+node ~/.opencodex/update/selector.mjs repair
+```
+
+In PowerShell on Windows:
+
+```powershell
+node "$HOME\.opencodex\update\selector.mjs" repair
+```
+
+If it is safe, the command puts the previous version back. If it refuses before moving anything, it leaves packages
+unchanged and says why — for example because OpenCodex may still be running — and the background service stays stopped
+for the same reason. A repair can also fail mid-way (for example during directory sync, verification or updating the
+update record), leaving a partially completed repair where nothing *further* was changed; inspect the reported state
+before trying again. If the message names an unfinished restore, continue with
+[If an update could not put your settings back](#if-an-update-could-not-put-your-settings-back).
+
+If Node reports that it cannot find `selector.mjs`, the updater was too old to install it or could not write it. If the
+command says `There is no interrupted update to repair` although `ocx` is missing, it has no record of an update that it
+could undo. In both cases use these steps, which need neither that file nor `ocx`:
+
+1. Make sure that nothing runs OpenCodex any more and that no update worker or package installer is still active. Check
+   for a detached `__gui-update-worker` (which can keep running after the dashboard closes), `ocx update`, or an active
+   `npm`, `pnpm` or `bun` installer (on Windows, also `powershell.exe` running `npm-install-job.ps1`), and wait for any
+   active updater or installer to finish before reinstalling. Step 1 of
+   [the next section](#if-an-update-could-not-put-your-settings-back) shows how to stop the service and list the processes.
+2. Check the `backups` folder in your OpenCodex home. If you can verify that `backups` does not exist at all (your
+   OpenCodex home is readable and has no `backups` entry, not even a broken link), there is no unfinished restore and
+   you may go on to step 3. If `backups` cannot be opened or read, is a broken link, or you cannot verify whether it
+   exists, do not install anything yet — follow [the next section](#if-an-update-could-not-put-your-settings-back)
+   instead. Otherwise, open `backups` and look at `update-snapshot-fence.json` in each `update-<id>` folder. Go on only
+   if every folder is settled (or there are no `update-<id>` folders). That means the file says `"schema":1`, its
+   `attemptId` is the `<id>` of the folder, and `state` is `complete`, `creating` or `incomplete`. A folder with neither
+   this file nor `update-snapshot-manifest.json` is settled as well. In every other case — also if you cannot read a
+   file — do not install anything yet. Follow [the next section](#if-an-update-could-not-put-your-settings-back) to
+   inspect every `update-<id>` folder before installing or starting. Do not copy files out of these folders by hand.
+3. Install the package again with the npm that installed it before. If you use a version manager such as nvm, switch to
+   that Node version first. `npm prefix -g` shows the folder that npm installs into. In another folder the background
+   service may not find the package.
+
+   ```bash
+   npm install -g --allow-scripts=bun @bitkyc08/opencodex@latest
+   ```
+
+   Replace `latest` with `preview` if you follow the preview channel. Otherwise you get an older version.
+
+4. If you disabled the scheduled task on Windows in step 1, enable it first:
+
+   ```bat
+   schtasks /change /tn opencodex-proxy /enable
+   ```
+
+   Then start OpenCodex through its service, the desktop app or `ocx start`.
 
 ## If an update could not put your settings back
 
@@ -173,13 +248,13 @@ These steps need no working `ocx` command:
    Linux:
 
    ```bash
-   ps axww -o pid,user,command | grep -Ei 'ocx|opencodex|src/cli(/index)?\.ts' | grep -wE 'start|opencodex-desktop'
+   ps axww -o pid,user,command | grep -Ei 'ocx|opencodex|src/cli(/index)?\.ts|__gui-update-worker' | grep -wE 'start|opencodex-desktop|__gui-update-worker|update|npm|pnpm|bun'
    ```
 
    On Windows, in PowerShell opened as administrator, because other terminals may not show every command line:
 
    ```powershell
-   Get-CimInstance Win32_Process | Where-Object CommandLine -match 'ocx|opencodex|src[\\/]cli([\\/]index)?\.ts' |
+   Get-CimInstance Win32_Process | Where-Object CommandLine -match 'ocx|opencodex|src[\\/]cli([\\/]index)?\.ts|__gui-update-worker|npm-install-job\.ps1' |
      Select-Object ProcessId, @{n='User';e={$o = Invoke-CimMethod -InputObject $_ -MethodName GetOwner; $o.Domain + '\' + $o.User}}, CommandLine |
      Format-List
    ```
@@ -188,6 +263,11 @@ These steps need no working `ocx` command:
    use OpenCodex, and one that you started for this home as another user, for example with `sudo`. Leave everything else
    alone, also a process without a user name. To end a process, use `kill -9 <pid>`, or `sudo kill -9 <pid>` if you
    started it with `sudo`. On Windows, use `taskkill /f /pid <pid>` in the same PowerShell.
+
+   **Wait for active update workers and installers to finish.** If the list shows an active update worker — such as a
+   detached `__gui-update-worker` started by the dashboard or an `ocx update` process — or a package installer (`npm`,
+   `pnpm`, `bun`, or on Windows `powershell.exe` running `npm-install-job.ps1`), do not kill it. Wait for it to finish,
+   then list the processes again before continuing or reinstalling.
 
    **End the desktop app**, if the list contains `opencodex-desktop`. It would start its proxy again. Then close the tray
    with `Exit Tray`, and close clients that you start through `ocx`, such as `ocx codex` or Codex with the OpenCodex
@@ -208,32 +288,49 @@ These steps need no working `ocx` command:
    process whose command line runs `ocx`, `opencodex`, `src/cli/index.ts` or `src/cli.ts` with the argument `start`.
 
    List the processes once more. If a proxy comes back with a new `pid`, something still starts it, so begin step 1
-   again. **Do not go on to step 2 while a proxy that you have to end is listed.**
-2. Copy your whole OpenCodex home, which contains the snapshot folder, to a safe place. Keep this copy until OpenCodex
+   again. **Do not go on to step 2 while an active update worker, an installer, or a proxy that you have to end is listed.**
+2. Copy your whole OpenCodex home, which contains the `backups` folder, to a safe place. Keep this copy until OpenCodex
    runs well again.
-3. Look into the snapshot folder. **Do not copy or move any of its files into place by hand.** The restore merges your
-   current keys, compares file formats and checks which home a file belongs to, and a copy by hand does none of that.
+3. Open `backups` in your OpenCodex home and inspect **every** `update-<id>` folder — not just the one named in an error
+   message. **Do not copy or move any snapshot files into place by hand.** The restore merges your current keys, compares
+   file formats and checks which home a file belongs to, and a copy by hand does none of that.
 
-   - **It holds neither `update-snapshot-receipt.json` nor a `live/` folder.** The restore was refused or stopped before
-     it changed anything. Your files are still the ones of the newer version. Leave them as they are, and go on with
-     step 4.
-   - **In every other case**, also if you cannot look into the folder, stop here. Keep everything stopped, keep all
-     folders as they are, and [ask for help](https://github.com/lidge-jun/opencodex/issues/new/choose). Say which files are in the snapshot folder and what `error`
-     in `update-snapshot-fence.json` says. Do not attach any of the files.
+   Check each `update-<id>` folder against these rules:
+
+   - **Already settled.** `update-snapshot-fence.json` says `"schema":1`, its `attemptId` is the `<id>` of the folder,
+     and `state` is `complete`, `creating` or `incomplete` — or the folder holds neither `update-snapshot-fence.json` nor
+     `update-snapshot-manifest.json`. Leave settled folders as they are.
+   - **Unsettled, and stopped before changing any file.** `update-snapshot-fence.json` says `"schema":1`, its
+     `attemptId` is the `<id>` of the folder, and `state` is `failed` or `in-progress`, **and** the folder holds neither
+     `update-snapshot-receipt.json` nor a `live/` folder. The restore was refused or stopped before it changed anything,
+     so your files are still the ones of the newer version. Leave your files as they are.
+   - **In every other case** — if `backups` cannot be opened or read (or is a broken link), if you cannot open an
+     `update-<id>` folder or read its `update-snapshot-fence.json`, if an unsettled folder holds
+     `update-snapshot-receipt.json` or a `live/` folder, or if `update-snapshot-fence.json` is missing, unreadable or
+     invalid — stop here. Keep everything stopped, keep all folders as they are, and
+     [ask for help](https://github.com/lidge-jun/opencodex/issues/new/choose). Say which `update-<id>` folders are in
+     `backups`, which files are in each unsettled folder, and what `error` in `update-snapshot-fence.json` says (if
+     readable). Do not attach any of the files.
+
+   Go on to step 4 **only when every `update-<id>` folder in `backups` falls into one of the first two cases** (either
+   already settled, or unsettled with neither `update-snapshot-receipt.json` nor `live/`). If every folder is already
+   settled and no unsettled folder remains, you can return to reinstalling or starting OpenCodex normally.
 4. Install the newer version again with npm, because the installed package may be incomplete. To find its number, open
-   `update/journal.json` in your OpenCodex home. If `snapshot` in it names your snapshot folder `update-<id>`, the number
-   is `version` under `to`. Older updaters did not write that file. In that case look at
+   `update/journal.json` in your OpenCodex home. If `snapshot` in it names your unsettled snapshot folder `update-<id>`,
+   the number is `version` under `to`. Older updaters did not write that file. In that case look at
    the `.ocx-backup-<timestamp>` folders ([where they are](#leftover-folders)). Use only the one whose `.ocx-swap.json`
-   names your snapshot folder `update-<id>` under `snapshot`, because another OpenCodex home can have one as well. The
-   number is `installed` in that file. If nothing names your snapshot, ask for help instead of guessing:
+   names your unsettled snapshot folder `update-<id>` under `snapshot`, because another OpenCodex home can have one as
+   well. The number is `installed` in that file. If nothing names your unsettled snapshot — or if multiple unsettled
+   folders leave which version to install uncertain — ask for help instead of guessing:
 
    ```bash
    npm install -g --allow-scripts=bun @bitkyc08/opencodex@<version>
    ```
 
-5. Only now move the snapshot folder out of `backups`. This tells OpenCodex that the files are settled. If you
-   move it before the install, an `ocx` command can replace an incomplete newer version with the previous one, which
-   may not be able to read your files.
+5. Only now move every unsettled `update-<id>` folder you checked in step 3 out of `backups`. This tells OpenCodex that
+   the files are settled (if any unsettled `update-<id>` folder stays in `backups`, OpenCodex continues to refuse to
+   start). If you move one before the install, an `ocx` command can replace an incomplete newer version with the previous
+   one, which may not be able to read your files.
 6. Start OpenCodex through its service, the desktop app or `ocx start`, and also the proxies of your other
    homes. If you disabled the scheduled task on Windows, enable it first:
 

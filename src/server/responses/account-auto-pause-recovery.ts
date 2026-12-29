@@ -20,13 +20,11 @@ export function createAutoPauseRefreshErrorMapper(
 }
 
 const moves = new WeakMap<object, number>();
-/** One same-provider credential move, funded by the existing recovery owner. */
 export async function recoverAutoPausedAccount<T>(options: {
   requestKey: object;
   remaining?: number;
   reserve: ResponsesSendBudget["reserveCredentialHop"];
   refresh: () => Promise<boolean>;
-  /** Map a known refresh refusal; unknown errors still propagate after unused-hop cleanup. */
   mapRefreshError?: (error: unknown) => T | undefined;
   refetch: () => Promise<T>;
   setPermit: (permit: ResponsesSendBudget["pendingHopPermit"]) => void;

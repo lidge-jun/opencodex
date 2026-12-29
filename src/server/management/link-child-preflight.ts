@@ -1,17 +1,7 @@
 import { SSH_MAX_OUTPUT_BYTES, boundHint, sshFailureHint } from "../../link/ssh-runner";
 
-/**
- * Home enrollment reads one Child command before it may restart that Child: `ocx config show
- * --json`, for the effective `port`, `runtimeRole` and (ephemeral) `ephemeralChild` fields.
- *
- * There is no smaller command that answers on every Child this Home supports. Full `ocx` has
- * `config get <dot.path>` since 2.66.0, but resolving only fields that happen to be persisted
- * cannot tell an absent `runtimeRole` (standalone by default) from an unreadable one, and it
- * fails outright for an absent key. The lightweight `ocx-child` binary answers only `config show
- * --json`. A Child is therefore allowed the runner's maximum capture here: a saved configuration
- * of ordinary size stays well under it, and the 64 KiB default rejected a large-but-valid one
- * before preflight could read the two fields it needs (#8356).
- */
+// Home enrollment reads one Child command before it may restart that Child: `ocx config show
+// --json`, for the effective `port`, `runtimeRole` and (ephemeral) `ephemeralChild` fields.
 export const CHILD_PREFLIGHT_MAX_OUTPUT_BYTES = SSH_MAX_OUTPUT_BYTES;
 
 export const CHILD_CONFIG_TOO_LARGE_MESSAGE = "The Child configuration is too large for the Remote Link preflight.";
@@ -20,39 +10,20 @@ export const CHILD_CONFIG_TOO_LARGE_MESSAGE = "The Child configuration is too la
 export const CHILD_CONFIG_TOO_LARGE_HINT =
   `ocx config show --json on the Child exceeded ${CHILD_PREFLIGHT_MAX_OUTPUT_BYTES} bytes; trim the Child's saved configuration and retry`;
 
-/**
- * Why the Child's effective configuration could not be read (#8357): a failed `config show`
- * names its own stderr reason (picked, bounded and redacted by `sshFailureHint`, e.g. an invalid
- * saved configuration), and a successful one that printed no usable JSON says so.
- */
 export function childConfigFailureHint(result: { code: number; stderr: string }): string {
   if (result.code !== 0) return sshFailureHint(result.stderr) ?? `ocx config show --json exited ${result.code} on the Child`;
   return "ocx config show --json on the Child did not print a configuration with a valid port";
 }
 
-
-/**
- * Why a full Child cannot be enrolled as it stands, and the Child command that fixes it. Each of
- * these used to share one phase name ("Child restart preflight"), which left the Home operator to
- * reproduce the probe over SSH. Kept under the 160 code point hint cap.
- */
+/** Why a full Child cannot be enrolled as it stands, and the Child command that fixes it. */
 export function childRoleRefusalHint(runtimeRole: unknown): string {
   return runtimeRole === "client"
     ? "Still linked (runtimeRole client). Home: ocx link operations --json. Child: ocx connect status --json, then ocx disconnect --expect-link <id> and ocx restart."
     : `The Child is a Hub (config runtimeRole ${runtimeRole === "hub" ? "hub" : "unknown"}). On the Child run: ocx hub disable, then retry.`;
 }
 
-/**
- * A release version with optional prerelease and build parts, bounded like the installed
- * `ocx --version` line enrollment parses: the only shape a reported version is repeated in.
- */
 const RELEASE_VERSION = /^\d{1,9}\.\d{1,9}\.\d{1,9}(?:-[0-9A-Za-z.-]{1,64})?(?:\+[0-9A-Za-z.-]{1,64})?$/;
 
-/**
- * The version a Child's running proxy reports on /healthz, or null when it reports none or one
- * that is not a release version. The body is Child response data: anything else is ignored, so
- * an older runtime without the field, or a malformed one, keeps the enrollment it had (#9359).
- */
 export function childHealthVersion(health: unknown): string | null {
   if (!health || typeof health !== "object" || Array.isArray(health)) return null;
   const version = (health as Record<string, unknown>).version;
@@ -103,16 +74,7 @@ export function childHealthRefusalHint(health: unknown, port: number): string {
 /** `ocx config validate --json` prints one small object; this bounds a misbehaving Child. */
 export const CHILD_CONFIG_VALIDATE_MAX_OUTPUT_BYTES = 16 * 1024;
 
-/**
- * The validation reason a full `ocx` Child gives for its own saved configuration, or undefined.
- *
- * `config show` on an invalid configuration prints only a generic warning whose path can push
- * the pointer past the 160-code-point hint cap, so it never names the defect (#8357). `config
- * validate --json` answers `{ "ok": false, "error": "schema_invalid: <field>: <rule>" }`, naming
- * fields and expected types, never configured values. Only that `error` string is read from
- * stdout, and `boundHint` still redacts and caps it. A Child without the command (`ocx-child`,
- * an older `ocx`) prints nothing usable and the caller keeps the `config show` reason.
- */
+/** The validation reason a full `ocx` Child gives for its own saved configuration, or undefined. */
 export function childConfigValidationHint(result: { code: number; stdout: string }): string | undefined {
   if (result.code === 0) return undefined;
   let parsed: unknown;

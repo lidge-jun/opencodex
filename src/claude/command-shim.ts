@@ -121,7 +121,6 @@ export function manageClaudeShim(args: readonly string[]): number {
           const data = `#!/bin/sh\n${CLAUDE_SHIM_MARKER}\n`
             + `if [ ! -f ${quote(launcher)} ] || [ ! -x ${quote(launcher)} ]; then\n`
             + `  printf '%s\\n' ${quote(launcherUnavailable)} >&2\n  exit 127\nfi\n`
-            // Open both channels, then unlink them before writing the credential-bearing plan.
             + `handoff=$(/usr/bin/mktemp -d "\${TMPDIR:-/tmp}/ocx-claude-exec.XXXXXXXX") || exit 1
 {
   /bin/rm -f -- "$handoff/plan" "$handoff/command" && /bin/rmdir -- "$handoff" || exit 1

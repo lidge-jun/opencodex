@@ -288,7 +288,6 @@ export const combos: Record<keyof typeof source, string> = {
   "comboSuggest.tier.metered": "trả theo lượt dùng",
   "comboSuggest.draft.id": "ID combo",
   "comboSuggest.draft.orderHint": "Thử từ trên xuống: gói đăng ký trước, rồi credit Vertex, key trả theo lượt dùng và relay ở cuối. Sắp xếp lại hoặc xóa trước khi lưu.",
-  "comboSuggest.draft.left": "còn {percent}%",
   "comboSuggest.draft.strategy": "Chiến lược: failover. Đổi trong hàng sau khi lưu.",
   "comboSuggest.allowPaid": "Cho phép đích trả phí (bắt buộc để lưu). Các đích này có thể tính phí tín dụng hoặc phí sử dụng.",
   "comboSuggest.enablePaid": "Chạy {command} để cho phép đích trả phí. Đề xuất sẽ áp dụng thay đổi khi làm mới danh sách tổ hợp lần tiếp theo.",

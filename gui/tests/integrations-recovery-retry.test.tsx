@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, type ReactElement } from "react";
 import type { Root } from "react-dom/client";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
@@ -11,13 +12,10 @@ import { clearClientResourceStoresForTests } from "../src/client-resource";
  * decide something the user was not asked about.
  */
 
-const globals = [
-  "document", "window", "navigator", "localStorage", "sessionStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT",
-] as const;
 const PREFIX = "/api/client-integrations";
 let apiBase = "";
 let mounts = 0;
-let previousGlobals: Record<(typeof globals)[number], PropertyDescriptor | undefined>;
+let dom: DomHarness;
 let testWindow: Window;
 let container: HTMLElement;
 let root: Root | null = null;
@@ -43,12 +41,10 @@ function plan(operation: string, clientId: string, profileId?: number) {
 }
 
 beforeEach(() => {
-  previousGlobals = Object.fromEntries(
-    globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]),
-  ) as typeof previousGlobals;
   clearClientResourceStoresForTests();
-  testWindow = new Window({ url: "http://localhost/#integrations" });
-  Object.defineProperty(testWindow.navigator, "language", { configurable: true, value: "en-US" });
+  dom = installDom({ url: "http://localhost/#integrations", navigatorLanguage: "en-US", windowGlobals: ["sessionStorage"], saveGlobals: ["fetch"], createHost: true });
+  testWindow = dom.window;
+  container = dom.host;
   apiBase = `http://ocx-recovery-${mounts += 1}.invalid`;
   sent = [];
   signals = [];
@@ -78,30 +74,21 @@ beforeEach(() => {
     if (url.pathname.startsWith(`${PREFIX}/`)) return json(state);
     return json({}, 404);
   }) as typeof fetch;
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    sessionStorage: { configurable: true, value: testWindow.sessionStorage },
-    fetch: { configurable: true, value: mockFetch },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, writable: true, value: true },
-  });
+  dom.setFetch(mockFetch as typeof fetch);
   Object.defineProperty(testWindow, "fetch", { configurable: true, value: mockFetch });
-  container = testWindow.document.createElement("div") as unknown as HTMLElement;
-  testWindow.document.body.appendChild(container as never);
 });
 
 afterEach(async () => {
-  const mounted = root;
-  if (mounted) await act(async () => { mounted.unmount(); });
-  root = null;
-  clearClientResourceStoresForTests();
-  testWindow.close();
-  for (const key of globals) {
-    const descriptor = previousGlobals[key];
-    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-    else Reflect.deleteProperty(globalThis, key);
+  try {
+    const mounted = root;
+    await dom.unmount(mounted);
+  } finally {
+    try {
+      root = null;
+      clearClientResourceStoresForTests();
+    } finally {
+      await dom.teardown();
+    }
   }
 });
 

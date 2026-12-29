@@ -313,7 +313,6 @@ for (const refused of [false, true]) test(`Combo OAuth hop settles its exact pre
       body: JSON.stringify({ model: "combo/replay", input: "hello", stream: false, store: false }),
     }), cfg, log, { sendBudget: budget });
     await response.text();
-    // Pre-admission pacing refusal preserves the original upstream 429 while refunding the hop.
     expect(response.status).toBe(refused ? 429 : 200);
     expect(bodies).toHaveLength(refused ? 1 : 2);
     expect(budget.used).toBe(bodies.length);

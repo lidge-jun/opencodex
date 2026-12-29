@@ -46,7 +46,6 @@ function allowedWireAlias(config: OcxConfig, req: Request, alias: string, scope?
 
 type CatalogRow = { selector: string; route: RouteResult };
 
-/** Read the same accepted provider roster as the other catalogs; do not start discovery here. */
 export function geminiNativeDiscoveredRoutes(config: OcxConfig, req: Request, selector?: string): CatalogRow[] {
   const provider = config.providers[PROVIDER];
   if (!resolveProtocolSettings(config).rollout.geminiNativeAntigravity

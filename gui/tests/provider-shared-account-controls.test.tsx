@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, useLayoutEffect, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { useProviderAccountPools, type OAuthAccount } from "../src/hooks/useProviderAccountPools";
@@ -13,8 +14,7 @@ import type { WorkspaceItem } from "../src/provider-workspace/catalog";
 // #8087 owner condition: Kimi (Responses) account controls act on the shared Kimi account, say
 // so, and destructive actions name the Kimi Chat row in their confirmation.
 
-const globals = ["document", "window", "navigator", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<(typeof globals)[number], PropertyDescriptor | undefined>;
+let dom: DomHarness;
 let roots: Root[] = [];
 let pools: ReturnType<typeof useProviderAccountPools>;
 let win: Window;
@@ -60,36 +60,26 @@ async function mount(node: React.ReactNode): Promise<HTMLElement> {
 }
 
 beforeEach(async () => {
-  previous = Object.fromEntries(globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)])) as typeof previous;
-  win = new Window({ url: "http://localhost" });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
+  dom = installDom({ url: "http://localhost", navigatorLanguage: "en-US", omit: ["localStorage"], saveGlobals: ["fetch"] });
+  win = dom.window;
   puts = [];
   notices = [];
   refetchedSets = [];
   invalidated = [];
   loginInfoUpdates = [];
   settled = [];
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document }, window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator }, IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-    fetch: { configurable: true, value: async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (init?.method && init.method !== "GET") puts.push({ method: init.method, url: String(input), body: init.body ? JSON.parse(String(init.body)) : undefined });
-      if (String(input).includes("/api/oauth/logout")) return Response.json({ success: true });
-      if (String(input).includes("/api/oauth/status")) return Response.json({ loggedIn: true, activeAccountId: "a", accounts: [row("a", true)] });
-      return Response.json({ activeAccountId: "a", accounts: [row("a", true), row("b", false)] });
-    } },
-  });
+  dom.setFetch((async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (init?.method && init.method !== "GET") puts.push({ method: init.method, url: String(input), body: init.body ? JSON.parse(String(init.body)) : undefined });
+        if (String(input).includes("/api/oauth/logout")) return Response.json({ success: true });
+        if (String(input).includes("/api/oauth/status")) return Response.json({ loggedIn: true, activeAccountId: "a", accounts: [row("a", true)] });
+        return Response.json({ activeAccountId: "a", accounts: [row("a", true), row("b", false)] });
+      }) as typeof fetch);
   roots = [];
 });
 
 afterEach(async () => {
-  for (const root of roots) await act(async () => { root.unmount(); });
+  await dom.teardown(roots);
   roots = [];
-  for (const key of globals) {
-    const descriptor = previous[key];
-    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-    else delete (globalThis as Record<string, unknown>)[key];
-  }
 });
 
 test("pausing a shared Kimi account from Kimi (Responses) confirms that the Kimi Chat row stops using it", async () => {

@@ -12,12 +12,6 @@ import { loadExportModels, previewExportModels, resetExportSnapshotForTests } fr
 import type { OcxConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
-/**
- * A coordinated write plans from its input, awaits the writer lock and a revalidation, and only
- * then serializes the document. Everything else it resolves is frozen before that await, and the
- * configuration was the one thing still held by reference: an edit landing in the window meant the
- * plan that authorized the write and the document it produced described different configurations.
- */
 let home: string;
 let store: IntegrationStateStore;
 let priorOcxHome: string | undefined;
@@ -88,18 +82,9 @@ test("the configuration a coordinated write checked is the one it writes", async
   // normalized on the way into a client document, while the edited one would arrive verbatim.
   expect(written).toContain(":10100/v1");
   expect(written).not.toContain(LATER_HOST);
-  // And the edit itself is untouched: freezing the input is not an excuse to write it back.
   expect(config.hostname).toBe(LATER_HOST);
 });
 
-/**
- * The same rule one layer up, where the window is wider.
- *
- * An Aside change checks its confirmation, then awaits the preference write, and only then builds
- * each profile's write input. The preference write edits the live configuration itself, so reading
- * that object again afterwards guaranteed the document came from a configuration the check never
- * saw, and anything else editing it during the await arrived the same way.
- */
 test("the configuration an Aside change was checked against is the one written", async () => {
   mkdirSync(join(home, ".aside", "u", "0"), { recursive: true });
   writeFileSync(join(home, ".aside", "accounts.json"), JSON.stringify({
@@ -142,17 +127,9 @@ test("the configuration an Aside change was checked against is the one written",
   const written = readFileSync(profilePath, "utf8");
   expect(written).toContain(":10100/v1");
   expect(written).not.toContain(LATER_HOST);
-  // The preference write is a real effect on the live configuration and stays one.
   expect(config.hostname).toBe(LATER_HOST);
 });
 
-/**
- * The roster is the other half of the same input.
- *
- * A caller passes model objects it still owns, and the plan that authorizes the write is computed
- * from them before the lock. Spreading the input carried those objects by reference, so an edit
- * made after the check was serialized into the document the check had vouched for.
- */
 test("the roster a coordinated write checked is the one it writes", async () => {
   const configPath = installHermes();
   const config = {
@@ -182,13 +159,6 @@ test("the roster a coordinated write checked is the one it writes", async () => 
   expect(written).not.toContain("edited-after-the-check");
 });
 
-/**
- * What happens when the input cannot be held still at all.
- *
- * An accessor is not read here, so there is no copy to check a plan against and no way to promise
- * the document matches it. The write is refused before anything is touched, which is bounded and
- * honest; returning the caller's object and calling it frozen would have been neither.
- */
 test("an input that cannot be copied refuses the write instead of reading it twice", async () => {
   const configPath = installHermes();
   let reads = 0;
@@ -218,16 +188,6 @@ test("an input that cannot be copied refuses the write instead of reading it twi
   expect(existsSync(configPath)).toBe(false);
 });
 
-/**
- * What a committed Aside change does to the retained roster, stated rather than assumed.
- *
- * The change writes the operator's Aside preference into the configuration, so the configuration a
- * roster was admitted under is no longer the one in hand and the roster is retired. The next bound
- * confirmation is answered with "no roster is cached yet" until an ordinary load runs, which is
- * what the Integrations collection read does. This is not new behaviour introduced by binding the
- * roster to the configuration object: persisting the preference rewrites the configuration file,
- * and a roster has always been retired when that file moves.
- */
 test("a committed Aside change retires the roster, and an ordinary load brings it back", async () => {
   mkdirSync(join(home, ".aside", "u", "0"), { recursive: true });
   writeFileSync(join(home, ".aside", "accounts.json"), JSON.stringify({
@@ -286,15 +246,6 @@ function asideFixtureConfig(hostname: string): OcxConfig {
   } as unknown as OcxConfig;
 }
 
-/**
- * The check has to be about the input that will be written, not about whatever the live
- * configuration says at the moment it runs.
- *
- * A configuration can be edited to something else and back again while an action is in flight. A
- * check that rebuilt its own view from the live object would then plan the configuration the
- * operator confirmed, agree with the confirmation, and let the write proceed from the copy the
- * action actually holds, which is the other one.
- */
 test("the Aside check plans the prepared input, not the configuration that is live when it runs", async () => {
   const profilePath = seedAsideProfile();
   const before = readFileSync(profilePath, "utf8");
@@ -334,13 +285,6 @@ test("the Aside check plans the prepared input, not the configuration that is li
   expect(readFileSync(profilePath, "utf8")).toBe(before);
 });
 
-/**
- * The roster is resolved and copied once, before the check.
- *
- * It used to be resolved lazily at each profile write, which happens after the preference write. A
- * caller still holding those model objects could edit them in that window, and the document
- * carried the edit while the plan vouched for what it read earlier.
- */
 test("a roster edited during the preference write is not the roster written", async () => {
   const profilePath = seedAsideProfile();
   const config = asideFixtureConfig(CHECKED_HOST);
@@ -369,12 +313,6 @@ test("a roster edited during the preference write is not the roster written", as
   expect(written).not.toContain("edited-during-the-preference-write");
 });
 
-/**
- * A confirmation describes one profile.
- *
- * HTTP refuses a bound change that names none, and this refuses it too. Guessing which prepared
- * input such a confirmation meant would be inventing the thing the check exists to verify.
- */
 test("a confirmed change that names no profile is refused rather than guessed", async () => {
   const profilePath = seedAsideProfile();
   const before = readFileSync(profilePath, "utf8");

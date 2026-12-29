@@ -1,10 +1,3 @@
-/**
- * The install/repair preflight over the data-plane credential, plus the retry command it
- * names. Split out of `guards.ts` so the guard module stops importing `diagnostics`.
- *
- * Direction of the remaining edge is deliberate: this module asks `guards` for
- * `assertNotAdminToken` and `diagnostics` for the install verdict, and neither imports it back.
- */
 import { loadConfig } from "../config";
 import { isLoopbackHostname } from "../codex/loopback-target";
 import { readServiceApiTokenState, serviceApiTokenFilePath } from "../lib/service-secrets";

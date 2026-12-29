@@ -5,15 +5,31 @@ import { atomicWriteFile } from "../../config/atomic-write";
 import { ConfigWriteContentChanged, ConfigWriteLockRefusal, assertConfigWriteDestination, configDigest, publishConfigWriteTarget, recordPublishedCodexProfile, recordPublishedConfigDigest, removeConfigWriteEntry, watchConfigWriteTargets, withConfigWriteLockHeld, type LockHandle } from "../config-write-lock";
 import { CODEX_CONFIG_PATH, CODEX_PROFILE_PATH } from "../paths";
 import { getCodexHome } from "../paths";
-import { codexHomeIsAbsent } from "../codex-home-owner";
-import { JOURNAL_PATH, removeJournal } from "../journal-file";
+import { assertCodexHomeOwner, codexHomeIsAbsent } from "../codex-home-owner";
+import { JOURNAL_PATH, journalIsMissing, removeJournal } from "../journal-file";
 import { readBoundedCodexConfig } from "./bounded-config-reader";
+import { closeUnderConfigLock, interruptedCodexRestore, noteCodexRestorePublication } from "../restore-record";
+import { codexChangeRecorded, codexConfigProgress, dropSettledCodexChange, interruptedCodexChange, noteCodexChangeDone, settleCodexChange, settledCodexChange, stuckCodexEvidence, UNSETTLED_CODEX_CHANGE, type CodexChangeState } from "../change-record";
 import { externalCodexModelProvider } from "./config-toml";
 import { isGeneratedCodexProfileFile } from "./profile-ownership";
 
 export function beginCodexWriteSection(held: LockHandle): void {
   assertConfigWriteDestination(CODEX_CONFIG_PATH, held);
   watchConfigWriteTargets(held, [CODEX_CONFIG_PATH, CODEX_PROFILE_PATH, JOURNAL_PATH]);
+}
+export function settleInterruptedCodexChange(guarded: <T>(write: () => T) => T = write => write()): CodexChangeState | "busy" {
+  if (!codexChangeRecorded()) return "none";
+  const locked = withConfigWriteLockHeld(CODEX_CONFIG_PATH, undefined, held => {
+    assertCodexHomeOwner(getCodexHome());
+    beginCodexWriteSection(held);
+    return guarded(() => settleCodexChange(held));
+  });
+  if (!locked.ok && locked.error !== "locked") throw new ConfigWriteLockRefusal(locked);
+  return locked.ok ? locked.value : "busy";
+}
+/** After a connection or a restore that went through. `finished` is the record the restore found: its journal can stay behind. */
+export function closeSettledCodexChange(finished: string | null = null): void {
+  if (codexChangeRecorded()) closeUnderConfigLock(held => dropSettledCodexChange(held, finished), () => { if (finished !== null) noteCodexChangeDone(finished); });
 }
 export function publishCodexArtifact<T>(path: string, held: LockHandle | undefined, run: (destination: string, hooks: AtomicWriteHooks) => T): T {
   if (!held) throw new Error("Codex artifact publication requires a held configuration lock");
@@ -40,21 +56,35 @@ export function removeCodexProfileEntry(held: LockHandle, expected: string | nul
   });
   return removed ? "removed" : kept;
 }
-/** Courtesy cleanup re-reads provider ownership inside the same config section. */
-export function cleanExternalProviderJournal(beforeClientWrite?: () => void): void {
-  if (codexHomeIsAbsent(getCodexHome())) return;
-  const locked = withConfigWriteLockHeld(CODEX_CONFIG_PATH, undefined, held => {
+export function removeJournalUnderOtherProvider(held: LockHandle): string | null {
+  settleCodexChange(held);
+  const stuck = stuckCodexEvidence(true);
+  if (stuck) return stuck;
+  if (journalIsMissing()) {
+    // Empty or only zeros: there is nothing in it to keep.
+    if (existsSync(JOURNAL_PATH)) publishCodexArtifact(JOURNAL_PATH, held, (_path, hooks) => removeJournal(hooks));
+    return null;
+  }
+  if (settledCodexChange() !== null) return interruptedCodexChange(true)?.reason ?? UNSETTLED_CODEX_CHANGE;
+  const restore = interruptedCodexRestore();
+  if (restore && !restore.configDone) return restore.reason;
+  publishCodexArtifact(JOURNAL_PATH, held, (_path, hooks) => removeJournal(hooks));
+  return null;
+}
+/** Courtesy cleanup re-reads provider ownership inside the same config section. Returns why the journal stays, or null. */
+export function cleanExternalProviderJournal(beforeClientWrite?: () => void, heldLock?: LockHandle): string | null {
+  if (codexHomeIsAbsent(getCodexHome())) return null;
+  const locked = withConfigWriteLockHeld(CODEX_CONFIG_PATH, heldLock, held => {
     beginCodexWriteSection(held);
     const cleanup = () => {
       beforeClientWrite?.();
-      if (existsSync(CODEX_CONFIG_PATH) && externalCodexModelProvider(readFileSync(CODEX_CONFIG_PATH, "utf8"))) {
-        publishCodexArtifact(JOURNAL_PATH, held, (_path, hooks) => removeJournal(hooks));
-      }
+      return existsSync(CODEX_CONFIG_PATH) && externalCodexModelProvider(readFileSync(CODEX_CONFIG_PATH, "utf8"))
+        ? removeJournalUnderOtherProvider(held) : null;
     };
-    if (beforeClientWrite) withConfigMutationLockSync(cleanup);
-    else cleanup();
+    return beforeClientWrite ? withConfigMutationLockSync(cleanup) : cleanup();
   });
   if (!locked.ok) throw new ConfigWriteLockRefusal(locked);
+  return locked.value;
 }
 /** Where OpenCodex publishes config.toml, or removes the profile; the test seam below names the site. */
 export type CodexConfigPublishSite = "inject" | "journal" | "remove" | "retain" | "compensate" | "profile";
@@ -67,7 +97,6 @@ function readConfigOrNull(path: string): string | null {
   try { return readFileSync(path, "utf-8"); }
   catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; }
 }
-/** Whether a file holds exactly this text. Bytes that are no text read like U+FFFD, so the bytes are compared. */
 function holdsText(path: string, text: string | null): boolean {
   try {
     const bytes = readFileSync(path);
@@ -75,10 +104,6 @@ function holdsText(path: string, text: string | null): boolean {
   }
   catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return text === null; throw error; }
 }
-/**
- * For publishCodexArtifact: write "next", or remove the file for null, only while it still holds "expected". What a
- * write in place can still lose is described below. "published" runs once the file is replaced or gone.
- */
 export function replaceIfUnchanged(
   expected: string | null, next: string | null, { site, published }: { site?: CodexConfigPublishSite; published?: () => void } = {},
 ): (destination: string, hooks: AtomicWriteHooks) => void {
@@ -96,6 +121,8 @@ export function replaceIfUnchanged(
   };
 }
 /**
+ * "published" runs as soon as the file is replaced, because the checks after that can still throw.
+ *
  * Publish config.toml only while it still holds `expected`, the bytes the caller decided from.
  *
  * The lock excludes other OpenCodex writers and its inode witness refuses an atomic rename, which
@@ -107,17 +134,28 @@ export function replaceIfUnchanged(
  * rename is the next system call) keeps the inode and is replaced. Closing that needs a
  * replace-if-unchanged primitive the filesystem does not offer, so the window is narrowed, not closed.
  */
-export function publishCodexConfigIfUnchanged(held: LockHandle, site: CodexConfigPublishSite, expected: string | null, next: string): void {
+export function publishCodexConfigIfUnchanged(held: LockHandle, site: CodexConfigPublishSite, expected: string | null, next: string, published?: () => void): void {
+  const progress = codexConfigProgress(held, next);
+  let withdraw: (() => void) | undefined;
+  try {
   publishCodexArtifact(CODEX_CONFIG_PATH, held, (path, hooks) => atomicWriteFile(path, next, undefined, {
     ...hooks,
+    afterTempWrite: tempPath => { progress?.written(tempPath); if (site !== "compensate") withdraw = noteCodexRestorePublication(held, site === "journal"); },
     validateBeforeRename: target => {
       beforeCodexConfigPublishForTests?.(site);
       if (readConfigOrNull(target) !== expected) throw new ConfigWriteContentChanged();
       hooks.validateBeforeRename?.(target);
     },
     afterRename: target => {
+      published?.();
       recordPublishedConfigDigest(held, configDigest(next));
       hooks.afterRename?.(target);
+      progress?.landed();
     },
   }));
+  } catch (error) {
+    // The comparison runs before the rename, so nothing was replaced.
+    if (error instanceof ConfigWriteContentChanged) withdraw?.();
+    throw error;
+  }
 }

@@ -338,6 +338,7 @@ pub struct HostState {
     attestation_pending: Mutex<Option<String>>,
     attestation_secret: OnceLock<String>,
     combo_cooldowns: ComboCooldowns,
+    combo_write_fence: Option<String>,
     proxy_declaration: ProxyDeclaration,
 }
 
@@ -376,6 +377,14 @@ impl HostState {
                 None
             }
         };
+        // Without a fence the dashboard treats the list like one from an older server.
+        let combo_write_fence = match crate::security::generate_uuid_v4() {
+            Ok(fence) => Some(fence),
+            Err(err) => {
+                diagnostics::emit(format!("combo write fence unavailable: {err}"));
+                None
+            }
+        };
         let proxy_declaration =
             ProxyDeclaration::from_config(config.dashboard_trusted_proxy.as_ref());
         let usage_writer = Arc::new(UsageLogWriter::spawn(home_dir.clone()));
@@ -395,6 +404,7 @@ impl HostState {
             attestation_pending: Mutex::new(attestation_pending),
             attestation_secret: OnceLock::new(),
             combo_cooldowns: ComboCooldowns::default(),
+            combo_write_fence,
             proxy_declaration,
         })
     }
@@ -405,6 +415,12 @@ impl HostState {
 
     pub fn attestation_secret(&self) -> Option<&str> {
         self.attestation_secret.get().map(String::as_str)
+    }
+
+    /// The `writeFence` of `GET /api/combos`. A restarted host has a new one, like the
+    /// TypeScript proxy (`src/server/management/combo-write-fence.ts`).
+    pub fn combo_write_fence(&self) -> Option<&str> {
+        self.combo_write_fence.as_deref()
     }
 
     /// Take exclusive ownership of the home directory for as long as this host serves.

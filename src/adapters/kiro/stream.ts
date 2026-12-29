@@ -41,10 +41,9 @@ import {
 } from "./structured-output";
 import { estimateKiroTokens, kiroUpstreamContextWindow } from "./usage";
 
-// Stream parsing (shared by parseStream + parseResponse)
-// CodeWhisperer GenerateAssistantResponse ALWAYS returns an AWS eventstream body (there is no
-// non-streaming wire mode), so the streaming bridge and non-streaming Responses path decode the
-// same way — parseResponse just collects what parseStream yields.
+// Stream parsing (shared by parseStream + parseResponse) CodeWhisperer GenerateAssistantResponse ALWAYS
+// returns an AWS eventstream body (there is no non-streaming wire mode), so the streaming bridge and
+// non-streaming Responses path decode the same way — parseResponse just collects what parseStream yields.
 interface KiroAttemptParseResult {
   terminal?: AdapterEvent;
   needsFallback?: boolean;
@@ -60,12 +59,7 @@ interface KiroAttemptResult extends KiroAttemptParseResult {
   releaseRetained(): void;
 }
 
-/**
- * The token usage Kiro reported for the one physical response an attempt parsed, if it reported
- * any. A response without a tokenUsage frame (an empty body, a credit meter alone) still gets a
- * local estimate for the client and the request log, but an estimate is not a reading and must
- * not settle the send that produced it.
- */
+/** The token usage Kiro reported for the one physical response an attempt parsed, if it reported any. */
 function attemptReading(result: KiroAttemptParseResult): OcxUsage | undefined {
   const terminal = result.terminal;
   const usage = terminal && "usage" in terminal && terminal.usage ? terminal.usage : result.usage;
@@ -243,13 +237,7 @@ function retryableKiroIncomplete(
   };
 }
 
-/**
- * Kiro's safety-filter stops. For Claude models CONTENT_FILTERED is the model's own safety
- * classifier, a deterministic verdict on this exact context, so every completion mode maps it to
- * the non-retryable `content_filter` incomplete: Claude outbound renders `stop_reason: "refusal"`
- * and Responses a terminal `response.failed` (`src/bridge/terminal-refusal.ts`). Kiro's refusal
- * category and explanation are model-side copy, never request content, so they ride the message.
- */
+/** Kiro's safety-filter stops. */
 function isKiroContentFilterStop(
   stopReason: string | undefined,
 ): stopReason is "CONTENT_FILTERED" | "GUARDRAIL_INTERVENED" {
@@ -274,11 +262,7 @@ function kiroContentFilterIncomplete(
   );
 }
 
-/**
- * Catch-path retryability for #519: only transport/socket failures with no emitted output
- * are replay-safe. Malformed event payloads (`invalid Kiro …`) and any post-output failure
- * stay terminal — same spirit as cursor's emittedOutput gate.
- */
+/** Catch-path retryability for #519: only transport/socket failures with no emitted output are replay-safe. */
 export function isRetryableKiroStreamCatchError(err: unknown, emittedOutput: boolean): boolean {
   if (emittedOutput) return false;
   const message = err instanceof Error ? err.message : String(err);
@@ -292,10 +276,8 @@ export function isRetryableKiroStreamCatchError(err: unknown, emittedOutput: boo
 /** Native clean-stop reason eligible for bounded private-completion validation. */
 const KIRO_END_TURN_STOP_REASON = "END_TURN";
 
-/**
- * Run one attempt through `parseKiroAttemptEvents` while holding commentary until completion is
- * validated, and hand the held events back to the caller so a bounded retry can release or drop them.
- */
+// Run one attempt through `parseKiroAttemptEvents` while holding commentary until completion is
+// validated, and hand the held events back to the caller so a bounded retry can release or drop them.
 async function* parseKiroAttempt(
   response: Response,
   budget: TranslatorBudget,
@@ -321,10 +303,8 @@ async function* parseKiroAttempt(
       } finally { retention.releaseEvent(event); }
     }
   };
-  // Shared box: the inner parser stages its calibration observation here on the completion path,
-  // and this wrapper decides whether the attempt was terminal enough to commit it. A box rather
-  // than a return field because the completion path has a dozen terminal returns and threading a
-  // field through every one of them is exactly the kind of edit that misses one.
+  // Shared box: the inner parser stages its calibration observation here on the completion path, and this
+  // wrapper decides whether the attempt was terminal enough to commit it.
   const attemptCalibration: { value?: { conversationId: string; estimated: number; charged: number } } = {};
   const attempt = parseKiroAttemptEvents(
     response,
@@ -343,18 +323,12 @@ async function* parseKiroAttempt(
     priorAttempt,
     structuredOutput,
   );
-  // Held text that no terminal claimed is prose. On an ordinary turn that is still real progress
-  // and is released before a failure; for a structured-output caller it is exactly the wrong-format
-  // answer the contract exists to withhold, so only its non-text events are released. A real tool
-  // call has already flushed its leading commentary by the time anything reaches these drains.
+  // Held text that no terminal claimed is prose.
   const dropHeldProse = structuredOutput !== undefined;
   let handedOff = false;
   try {
     const result = yield* attempt;
-    // A staged observation only counts when this attempt is the LAST one for the user turn. An
-    // attempt that asks for the bounded fallback streams again against a rebuilt payload, so
-    // committing here would move the factor twice for one turn and score the second observation
-    // against a payload the first had already inflated.
+    // A staged observation only counts when this attempt is the LAST one for the user turn.
     const staged = attemptCalibration.value;
     attemptCalibration.value = undefined;
     if (staged && !result.needsFallback) {
@@ -373,11 +347,8 @@ async function* parseKiroAttempt(
   }
 }
 
-/**
- * Parse one Kiro attempt's event stream into adapter events and a terminal decision: text, reasoning,
- * real tool calls, the private terminal tool, usage and the stop reason. In `required` mode it may
- * return `needsFallback` instead of a terminal, which asks the caller for the one bounded retry.
- */
+// Parse one Kiro attempt's event stream into adapter events and a terminal decision: text, reasoning,
+// real tool calls, the private terminal tool, usage and the stop reason.
 async function* parseKiroAttemptEvents(
   response: Response,
   budget: TranslatorBudget,
@@ -447,14 +418,9 @@ async function* parseKiroAttemptEvents(
       try { yield event; } finally { retention.releaseEvent(event); }
     }
   };
-  // A valid private completion answer supersedes the progress prose staged during the SAME
-  // inference: Kiro emits answer-like text and then calls the completion tool, so releasing both
-  // makes the bridge close the commentary message and open a second one with near-identical text
-  // (#2819 follow-up). Consume the collection instead — drop the redundant text, keep every
-  // non-text event, and release retention either way.
-  //
-  // The preceding attempt uses the same rule when bounded validation succeeds. Failures retain
-  // the ordinary leftover flush so a failed turn's only progress is still delivered.
+  // A valid private completion answer supersedes the progress prose staged during the SAME inference:
+  // Kiro emits answer-like text and then calls the completion tool, so releasing both makes the bridge
+  // close the commentary message and open a second one with near-identical text.
   const consumeSupersededByCompletion = async function* (
     events: AdapterEvent[],
   ): AsyncGenerator<AdapterEvent> {
@@ -523,11 +489,7 @@ async function* parseKiroAttemptEvents(
     };
   };
 
-  /**
-   * The terminal for a protocol violation. A malformed private-tool answer on the bounded retry is
-   * a retryable incomplete for ordinary turns and a non-retryable failure for structured output;
-   * everything else is a non-retryable 502.
-   */
+  /** The terminal for a protocol violation. */
   const protocolTerminal = (message: string, malformedCompletion = false): AdapterEvent => {
     if (mode === "text_fallback" && malformedCompletion) {
       // The bounded retry was the structured contract's second ask; a malformed answer on it ends
@@ -553,18 +515,13 @@ async function* parseKiroAttemptEvents(
     };
   };
 
-  // A real tool call and the private final-answer call can share one turn, in either order. The
-  // turn then continues through the real tools, so the final answer is dropped: it is held until
-  // the stream ends and is never relayed, which makes the drop invisible to the client. A second
-  // completion call, a completion call in `disabled` mode and a malformed completion stay errors.
+  // A real tool call and the private final-answer call can share one turn, in either order.
   const noteDroppedCompletion = (): void => {
     console.warn("[kiro] dropped the private final-answer call; the turn also carried a real tool call");
   };
 
-  /**
-   * Mark a tool call as the turn's private terminal tool or an ordinary client tool, and return a
-   * terminal when the call names a reserved tool this turn did not advertise or completion is disabled.
-   */
+  // Mark a tool call as the turn's private terminal tool or an ordinary client tool, and return a
+  // terminal when the call names a reserved tool this turn did not advertise or completion is disabled.
   const classifyTool = (
     tool: { id: string; name: string; chunks: string[]; completion: boolean },
   ): AdapterEvent | undefined => {
@@ -598,9 +555,8 @@ async function* parseKiroAttemptEvents(
   };
 
   // In `required` mode Kiro's stop reason only arrives on the terminal metadata event, so staged
-  // commentary is held until either a real tool call proves the turn continues (flush as
-  // commentary) or bounded validation settles the held text. A heartbeat
-  // stands in for each held event so the bridge's stall watchdog stays armed.
+  // commentary is held until either a real tool call proves the turn continues (flush as commentary) or
+  // bounded validation settles the held text.
   const defer = (event: AdapterEvent): AdapterEvent[] => {
     if (sawRealTool) return [...deferred.splice(0), event];
     if (event.type !== "text_delta" && deferred.length === 0) return [event];
@@ -609,11 +565,9 @@ async function* parseKiroAttemptEvents(
     return [{ type: "heartbeat" }];
   };
 
-  /**
-   * Account for one content event and route it by completion mode: emitted directly when completion
-   * is disabled, held until validation in `required` mode, and retained for the bounded retry's
-   * decision in `text_fallback` mode.
-   */
+  // Account for one content event and route it by completion mode: emitted directly when completion is
+  // disabled, held until validation in `required` mode, and retained for the bounded retry's decision in
+  // `text_fallback` mode.
   const stage = (event: AdapterEvent): AdapterEvent[] => {
     if (event.type === "text_delta") {
       const nextAssistantTextBytes = appendedUtf8Bytes(assistantText, assistantTextBytes, event.text);
@@ -683,10 +637,8 @@ async function* parseKiroAttemptEvents(
     return answer;
   };
 
-  /**
-   * Close the open tool call: record a private terminal answer (or schedule its bounded retry), or
-   * emit a real client tool call. Returns a terminal when the call cannot be accepted.
-   */
+  // Close the open tool call: record a private terminal answer (or schedule its bounded retry), or emit a
+  // real client tool call.
   const flushOpen = (): { events: AdapterEvent[]; terminal?: AdapterEvent } => {
     if (!open) return { events: [] };
     const tool = open;
@@ -924,22 +876,7 @@ async function* parseKiroAttemptEvents(
         ...(contextWindowState.value ? { upstreamContextWindow: contextWindowState.value } : {}),
       });
     }
-    // Upstream just told us what this payload cost. The ratio between that and our pre-request
-    // estimate is this conversation's own measured error, and it is the only feedback the
-    // estimator ever receives.
-    //
-    // Staged, not recorded. An attempt that sets `needsFallback` is not over: the adapter rebuilds
-    // the payload and streams a second time for the SAME user turn. Learning here would apply the
-    // fresh factor to that rebuild and then learn again from it, so one turn would move the factor
-    // twice and the second observation would score a payload the first had already inflated. Only
-    // the outer parser knows whether an attempt is terminal, so it commits.
-    //
-    // Subtract the output first. `contextUsageTotalFloor` is the absolute context size AFTER the
-    // response (`OcxUsage.contextTotalTokens`, types/request.ts), while `contextInputEstimate`
-    // covers the request payload alone. Dividing one by the other would charge generated tokens to
-    // prompt-tokenization error, so a short prompt answered at length would learn a large factor
-    // and inflate every later request in that conversation — the premature compaction this work
-    // exists to prevent.
+    // Upstream just told us what this payload cost.
     const chargedTotal = contextUsageTotalFloor();
     if (chargedTotal !== undefined && contextInputEstimate !== undefined) {
       const chargedInput = chargedTotal - finalUsage.outputTokens;
@@ -947,9 +884,8 @@ async function* parseKiroAttemptEvents(
         attemptCalibration.value = { conversationId: returnedConversationId, estimated: contextInputEstimate, charged: chargedInput };
       }
     }
-    // Native stop metadata proves that this inference ended, but it does not prove that ordinary
-    // text is a final answer. Kiro has emitted END_TURN for progress prose, so tool-enabled turns
-    // still require the private completion call to distinguish commentary from completion (#531).
+    // Native stop metadata proves that this inference ended, but it does not prove that ordinary text is
+    // a final answer.
     const normalizedStopReason = stopReason?.trim().toUpperCase();
     const nativeCompletionStop = (normalizedStopReason === KIRO_END_TURN_STOP_REASON
       || normalizedStopReason === "STOP_SEQUENCE")
@@ -980,9 +916,7 @@ async function* parseKiroAttemptEvents(
 
     if (mode === "text_fallback") {
       // A validated final answer and a real tool call keep their precedence; only a turn that would
-      // otherwise end on its text is read as refused. Neither attempt produced an accepted answer, so
-      // the first attempt's held progress is released rather than superseded (retry text normally
-      // replaces it), and the filtered retry text follows as the commentary it was staged as.
+      // otherwise end on its text is read as refused.
       if (completionAnswer === undefined && !sawRealTool && isKiroContentFilterStop(normalizedStopReason)) {
         // A structured-output caller never receives prose: text from either attempt is dropped and
         // only their non-text events and the filter terminal remain.
@@ -1076,10 +1010,9 @@ async function* parseKiroAttemptEvents(
       };
     }
 
-    // Ahead of the empty-stream fallback below: a tool-less (`disabled`) turn Kiro refuses carries
-    // no content at all, and reading it as a replay-safe empty stream made clients resend a refusal
-    // that repeats deterministically. Partial text before the filter is not a finished answer either.
-    // A validated final answer and a real tool call keep their precedence, as on the retry path.
+    // Ahead of the empty-stream fallback below: a tool-less (`disabled`) turn Kiro refuses carries no
+    // content at all, and reading it as a replay-safe empty stream made clients resend a refusal that
+    // repeats deterministically.
     if (completionAnswer === undefined && !sawRealTool && isKiroContentFilterStop(normalizedStopReason)) {
       return {
         assistantText,
@@ -1140,13 +1073,7 @@ async function* parseKiroAttemptEvents(
       };
     }
 
-    // An explicit non-completion stop reason has already terminated this inference. Converting it into
-    // another model request would hide truncation behind a second paid call, and for context
-    // exhaustion it would resubmit a request that cannot fit. Only a MISSING stop reason falls
-    // through to the bounded compatibility fallback below.
-    //
-    // END_TURN and STOP_SEQUENCE with text take the bounded validation path above; reaching here
-    // with either means the turn produced no replayable text.
+    // An explicit non-completion stop reason has already terminated this inference.
     if (mode === "required" && normalizedStopReason !== undefined) {
       const providerStateField = finalProviderState ? { providerState: finalProviderState } : {};
       const incomplete = (reason: string, retryable: boolean) => ({
@@ -1164,10 +1091,9 @@ async function* parseKiroAttemptEvents(
       });
 
       if (normalizedStopReason === "MODEL_CONTEXT_WINDOW_EXCEEDED") {
-        // Reuse the existing context-length contract (kiro-errors.ts) instead of inventing an
-        // incomplete reason: an unrecognized incomplete becomes a retryable 529 in Claude
-        // outbound, and `max_output_tokens` would make responses/state.ts cache this partial
-        // for continuation replay. Both invite a retry that cannot succeed.
+        // Reuse the existing context-length contract (kiro-errors.ts) instead of inventing an incomplete
+        // reason: an unrecognized incomplete becomes a retryable 529 in Claude outbound, and
+        // `max_output_tokens` would make responses/state.ts cache this partial for continuation replay.
         return {
           assistantText,
           sawReasoning,
@@ -1234,12 +1160,11 @@ async function* parseKiroAttemptEvents(
         },
       };
     }
-    // Mid-stream socket closes after response.created / heartbeats only must stay retryable:
-    // nothing was relayed to the client, so a string-body replay is safe (see #519 / cursor's
-    // emittedOutput gate). Once any assistant text, reasoning, tool, or deferred content exists
-    // — including content flushed by a prior attempt before a bounded fallback — fail closed;
-    // the client may already have partial output. Protocol parse throws stay non-retryable even
-    // with zero output.
+    // Mid-stream socket closes after response.created / heartbeats only must stay retryable: nothing was
+    // relayed to the client, so a string-body replay is safe (see #519 / cursor's emittedOutput gate).
+    // Once any assistant text, reasoning, tool, or deferred content exists — including content flushed by
+    // a prior attempt before a bounded fallback — fail closed; the client may already have partial
+    // output.
     const emittedOutput = priorEmittedOutput
       || sawText
       || sawReasoning
@@ -1320,11 +1245,7 @@ export async function* parseKiroStream(
     }
 
     // The retry below is a second physical send inside this parse, and the terminal will sum both
-    // readings. Report the first response's reading now so it settles the send that produced it;
-    // a retry that reports nothing then stays unresolved instead of absorbing this reading.
-    // A first response with no reading of its own is marked unmetered only once the retry has
-    // left: a retry refused before dispatch keeps it the request's one routed send, which settles
-    // with the request's aggregate usage like any other single send.
+    // readings.
     const firstReading = attemptReading(firstResult);
     let firstReadingReported = false;
     const reportFirstReading = (): void => {

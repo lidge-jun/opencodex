@@ -1,11 +1,3 @@
-/**
- * Bounded in-memory registry for live translated Claude Messages delivery progress (#9692).
- *
- * Only a reference to the live request context and its request id/start are retained; snapshots
- * read the existing bounded counters and timestamps on demand. The registry never copies message
- * text, headers or credentials and is bounded by entry count and age. A request leaves the
- * registry when its final row is written, on handler failure, or when it exceeds the maximum age.
- */
 import { sanitizeLogMetadataString } from "../lib/redact";
 import { normalizeClientDelivery } from "../usage/client-delivery";
 import {
@@ -31,7 +23,6 @@ function prune(now: number): void {
   }
 }
 
-/** Track one translated Claude request while it is in flight. */
 export function registerClientDeliveryLive(
   requestId: string,
   startedAt: number,
@@ -52,7 +43,6 @@ export function registerClientDeliveryLive(
   active.set(requestId, { requestId, startedAt, logCtx });
 }
 
-/** Stop tracking a request once its final row is committed or its handler failed. */
 export function endClientDeliveryLive(requestId: string | undefined): void {
   if (requestId) active.delete(requestId);
 }

@@ -12,7 +12,6 @@ export function normalizeOAuthPlan(value: unknown): string | undefined {
  * (Anthropic UUID, then accountId, then case-insensitive email); undefined when none overlap.
  */
 function sameAccount(a: OAuthCredentials, b: OAuthCredentials): boolean | undefined {
-  // One Claude account in two organizations is two subscriptions; neither inherits the other's tier.
   const orgA = boundOrganization(a);
   const orgB = boundOrganization(b);
   if (orgA !== undefined && orgB !== undefined && orgA !== orgB) return false;

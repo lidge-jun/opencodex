@@ -1,11 +1,4 @@
 /**
- * JSONC parse used by OpenCode's launcher and Kilo's managed writer.
- *
- * Comments and trailing commas are stripped by escape-aware passes that are
- * identity on valid strict JSON, so no strict-parse probe is ever needed.
- */
-
-/**
  * Strip `//` and block comments outside string literals. Escape-aware so a quote inside
  * an escaped sequence cannot flip string state and expose config text to the stripper.
  */
@@ -53,11 +46,6 @@ function stripJsonComments(text: string): string {
     if (ch === "/" && next === "*") { inBlock = true; i++; continue; }
     out += ch;
   }
-  /*
-   * An unterminated block comment means the remainder of the document was
-   * comment text. Returning it stripped would let a trailing `/*` delete an
-   * arbitrary malformed tail, so the caller sees a parse failure instead.
-   */
   if (inBlock) throw new SyntaxError("Unterminated block comment");
   return out;
 }
@@ -94,24 +82,14 @@ function stripTrailingCommas(text: string): string {
   return out;
 }
 
-/**
- * Return JSON that `JSON.parse` will accept. Comments and trailing commas are
- * stripped unconditionally: never probed with a strict `JSON.parse` first,
- * because materializing a deeply nested document before the rewrite guard's
- * depth ceiling would bypass that guard's resource contract. The passes are
- * identity on valid strict JSON. One leading byte-order mark is removed first;
- * `//`, `/*`, and a comma before `}` or `]`
- * can only appear inside strings there, which the strippers never touch.
- */
+// Comments and trailing commas are stripped unconditionally: never probed with a strict `JSON.parse`
+// first, because materializing a deeply nested document before the rewrite guard's depth ceiling
+// would bypass that guard's resource contract.
 export function canonicalizeJsonc(text: string): string {
   const source = text.startsWith("\uFEFF") ? text.slice(1) : text;
   return stripTrailingCommas(stripJsonComments(source));
 }
 
-/**
- * JSON with optional comments and trailing commas. Same stripping rules as
- * `canonicalizeJsonc`; throws on text that is still not JSON afterwards.
- */
 export function parseJsonc(text: string): unknown {
   return JSON.parse(canonicalizeJsonc(text));
 }

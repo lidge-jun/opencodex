@@ -39,7 +39,6 @@ const config = {
   },
 } as unknown as OcxConfig;
 
-/** Build an Anthropic SSE response from raw frames. */
 function anthropicSse(body: string): Response {
   return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
 }
@@ -62,13 +61,10 @@ const continuationTurn = [
   'event: message_stop\ndata: {"type":"message_stop"}\n\n',
 ].join("");
 
-/** Build an OpenAI Chat Completions SSE response from raw frames. */
 function chatSse(body: string): Response {
   return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
 }
 
-// A clean end-of-turn with only assistant text and no tool call — the suspicious
-// no-tool completion the guard is meant to re-ask (mirrors firstTurn for openai-chat).
 const chatFirstTurn = [
   'data: {"choices":[{"delta":{"content":"我接下来会修改相关文件。"}}]}\n\n',
   'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',
@@ -209,8 +205,6 @@ describe("server terminal guard integration", () => {
     }
   }
 
-  // #8877: both legs re-send the whole conversation. The client sizes its context window from the
-  // terminal usage, so it gets the final leg's; the request log still meters both legs (10 + 20).
   for (const stream of [true, false]) {
     test(`${stream ? "streamed" : "buffered"} Responses terminal reports the final leg's usage; the log meters both`, async () => {
       takeInheritedSpendHome();
@@ -339,10 +333,6 @@ describe("server terminal guard integration", () => {
     expect(log.usage).toMatchObject({ inputTokens: 30, outputTokens: 5 });
   });
 
-  // A re-ask that fails upstream fails the turn, and the failed terminal carries the usage the
-  // request metered (the announcing leg's 10 + 2; the overloaded leg reported none). The Chat wire
-  // ends that turn in an {error} frame, so an include_usage client reads it from the usage chunk
-  // before the error, through the bridge converter and the direct Chat encoder alike.
   const failedContinuation = [
     'event: message_start\ndata: {"type":"message_start","message":{"usage":{"input_tokens":20,"output_tokens":1}}}\n\n',
     'event: error\ndata: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}\n\n',
@@ -368,12 +358,6 @@ describe("server terminal guard integration", () => {
     expect(log.usage).toMatchObject({ inputTokens: 10, outputTokens: 2 });
   });
 
-  /**
-   * Account A announces work, its re-ask is rate-limited, and account B answers the re-ask. The
-   * first leg reports usage unless `firstUsageless`; `credits` adds that credit reading and an
-   * equal USD charge to every usage the parser reports. `unsentReask` refuses the re-ask while
-   * its request is being built, before anything is sent.
-   */
   async function oauthRotation(opts: { reported: boolean; firstUsageless?: boolean; credits?: number; inconclusive?: boolean; parsedRefusal?: boolean; unsentReask?: boolean }) {
     const previousHome = process.env.OPENCODEX_HOME;
     const home = mkdtempSync(join(tmpdir(), "ocx-terminal-guard-oauth-usage-"));
@@ -471,8 +455,6 @@ describe("server terminal guard integration", () => {
       { provider: formatAnthropicProviderForLog("anthropic", replacementAccount), sends: 1, status: 200,
         input: reported ? 20 : undefined, output: reported ? 3 : undefined },
     ]);
-    // #8902: account A's first send settles its own 12 tokens, the usage-less 429 stays
-    // unresolved, and account B's send settles only what it reported.
     expect(ledger).toEqual([{ send: 1, tokens: 12 }, { send: 2, tokens: "lost" }, { send: 3, tokens: reported ? 23 : "lost" }]);
   });
 
@@ -589,11 +571,9 @@ describe("server terminal guard integration", () => {
 
     const text = await response.text();
     expect(response.status).toBe(200);
-    // initial turn + 429 continuation + replayed continuation
     expect(sends).toBe(3);
     expect(text).toContain("response.completed");
     expect(text).toContain("exec_command");
-    // The 429 continuation (send 2) and its same-key replay (send 3) must be byte-identical.
     expect(requestBodies).toHaveLength(3);
     expect(requestBodies[1]).toBe(requestBodies[2]);
   });
@@ -845,8 +825,6 @@ describe("server terminal guard integration", () => {
       }), budgetConfig, { model: "", provider: "" });
 
       await response.text();
-      // initial turn + continuation retry (same key) + failover continuation (second key) = 4.
-      // A per-iteration budget would replay on the second key too (5+ sends).
       expect(sends).toBe(4);
     } finally {
       // Released before restoring or removing the home so its lease files can be deleted.
@@ -904,7 +882,6 @@ describe("server terminal guard integration", () => {
     }), budgetConfig, { model: "", provider: "" });
 
     const text = await response.text();
-    // main 429 -> same-key replay -> continuation 429 (no budget left) = exactly 3 sends.
     expect(sends).toBe(3);
     expect(text).toContain("Provider continuation error 429");
   });
@@ -1237,7 +1214,6 @@ describe("server terminal guard integration", () => {
 
     const text = await response.text();
     expect(response.status).toBe(200);
-    // Guard is opt-in for openai-chat: no continuation, so exactly one upstream call.
     expect(sends).toBe(1);
     expect(text).toContain("response.completed");
   });
@@ -1292,7 +1268,6 @@ describe("server terminal guard integration", () => {
 
     const text = await response.text();
     expect(response.status).toBe(200);
-    // Opted-in openai-chat provider: one bounded continuation, so two upstream calls.
     expect(sends).toBe(2);
     expect(text).toContain("response.completed");
     expect(text).toContain("exec_command");

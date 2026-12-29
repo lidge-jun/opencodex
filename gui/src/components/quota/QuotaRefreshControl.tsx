@@ -5,7 +5,7 @@ import { formatResetClockTime } from "../../quota/unified-model";
 import { useQuotaPollingCadence } from "../../quota/use-quota-clock";
 import "./unified-quota.css";
 
-export interface QuotaRefreshControlProps {
+interface QuotaRefreshControlProps {
   /** Async forced refresh callback; status updates only after the returned promise settles. */
   onRefresh?: () => Promise<boolean>;
   /** Last successful observation/update timestamp (epoch ms). */
@@ -26,11 +26,6 @@ export interface QuotaRefreshControlProps {
   className?: string;
 }
 
-/**
- * Unified manual refresh trigger + live-cadence readout honoring `QuotaLiveRefreshSetting`.
- * Keeps its `role="status"` live region permanently mounted so assistive technologies reliably
- * announce transitions from idle to settled.
- */
 export function QuotaRefreshControl({
   onRefresh,
   updatedAt,

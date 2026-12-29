@@ -138,7 +138,6 @@ describe("passive WHAM Reserve revocation producer", () => {
 
       delayed.resolve(ordinaryResponse());
       const info = await pending;
-      // Only Reserve revocation is fenced; the existing ordinary producer still completes.
       expect(info.quota).toMatchObject({ shortPercent: 10, shortWindowSeconds: 18_000 });
       expect(isMainReserveAuthorizationLive(authorization, token)).toBe(true);
       expect(passiveCalls).toBe(1);

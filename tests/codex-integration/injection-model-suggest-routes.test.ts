@@ -42,7 +42,6 @@ beforeEach(() => {
   process.env.OPENCODEX_HOME = join(root, "ocx");
   process.env.HOME = join(root, "home");
   process.env.USERPROFILE = join(root, "home");
-  // Keep real catalog/handler behavior, but never discover an installed Codex in this fixture.
   const runtime = { command: join(root, "fixture-codex"), version: "0.145.0", source: "fallback" as const };
   resetFixtureDiscovery();
   setCodexRuntimeResolveCacheForTests({ runtime, failures: [] }, { discoverAlternatives: false });

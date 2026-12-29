@@ -75,8 +75,6 @@ const createCursorAdapter = (...args: Parameters<typeof createCursorAdapterProdu
   withTestTranslatorBudget(createCursorAdapterProduction(...args));
 const provider: OcxProviderConfig = { adapter: "cursor", baseUrl: "https://api2.cursor.sh" };
 
-// #2317 is why Auto stopped seeing this text: it copied the envelope into chat. The mid-stream strip
-// and next-turn remint that guard composer-2.5 must therefore guard Auto as well.
 test("cursor/auto strips a mid-message envelope and rotates the conversation", async () => {
   clearCursorThreadContinuityForTests();
   clearCursorEnvelopeEchoRemintForTests();

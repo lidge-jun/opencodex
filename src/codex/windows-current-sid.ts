@@ -36,9 +36,7 @@ const MAX_SID_STRING_CODE_UNITS = 256;
 const SID_PATTERN = /^S-1-(?:\d+-)+\d+$/i;
 
 export interface WindowsTokenSidApi {
-  /** OpenProcessToken(GetCurrentProcess(), access, &token). Non-zero BOOL is success. */
   openProcessToken(desiredAccess: number, token: BigUint64Array): number;
-  /** GetTokenInformation(token, class, buffer, buffer.length, &returnLength). */
   getTokenInformation(
     token: bigint,
     informationClass: number,

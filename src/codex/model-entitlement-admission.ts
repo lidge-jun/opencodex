@@ -26,16 +26,6 @@ function excludeNativeMain(
   };
 }
 
-/**
- * Resolve background/data-plane entitlements inside the native-main fences.
- *
- * Pool discovery remains available when startup recovery or a profile drain
- * owns the physical credential. When main is admitted, the process-local lease
- * covers only the credential snapshot: getValidMainAccountToken holds the
- * cross-process exclusive claim just for the auth.json refresh write, and the
- * lease is released before the upstream entitlement request so a profile drain
- * never waits on a network fetch.
- */
 export async function resolveAdmittedCodexModelEntitlements(
   config: Pick<OcxConfig, "codexAccounts">,
   options: CodexModelEntitlementResolveOptions = {},

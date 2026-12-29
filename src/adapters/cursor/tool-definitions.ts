@@ -8,20 +8,7 @@ export { OCX_RESPONSES_TOOL_PROVIDER, CODEX_EXEC_COMMAND_TOOL, CODEX_SHELL_COMMA
 export { CURSOR_EXEC_COMMAND_INPUT_SCHEMA, CURSOR_FREEFORM_INPUT_SCHEMA, CURSOR_EDIT_FILE_INPUT_SCHEMA, CURSOR_MULTI_EDIT_INPUT_SCHEMA, CODEX_SHELL_BRIDGE_ARG_NORMALIZE_SCHEMA, cursorToolInputSchema, cursorToolArgNormalizeSchema, shellBridgeRequiredCommandKeys, defaultShellBridgeArgNormalizeSchema, cursorShellBridgeDropError, nonEmptyShellBridgeCommandFromArgs, cursorShellBridgeArgsValid } from "./tool-schemas";
 export { CURSOR_SHELL_ALIAS_SYSTEM_NOTE, CURSOR_GENERIC_TOOL_USE_USER_HINT, isGenericToolUseCountDemoPrompt, requestedCursorToolUseCount, shouldAppendCursorGenericToolUseHint, appendCursorGenericToolUseHint, shouldUseNativeExecOnlyForGenericToolUse, cursorToolsForActivePrompt, buildCursorToolGuidanceSystemNote } from "./tool-guidance";
 
-/**
- * Synthetic structured edit tools for the Cursor route (#1017).
- *
- * Codex exposes `apply_patch` as a freeform custom tool whose body must be the exact Codex patch
- * grammar (`*** Begin Patch` envelope, `@@` hunks, `-`/`+` prefixes). Cursor-trained models are
- * trained on exact-match edit tools instead and emit malformed patch text on every attempt, which
- * the Codex client then rejects locally ("invalid hunk"). When the request advertises the freeform
- * `apply_patch` tool, also advertise Cursor-native-shaped `edit_file` / `multi_edit` tools; the
- * adapter converts their exact-match replacements into a valid apply_patch payload (see
- * protobuf-events.translateStructuredEditCall).
- *
- * Never widened when the caller pinned an explicit tool choice: a forced `apply_patch` selection
- * must not gain sibling tools the client did not ask for.
- */
+/** Synthetic structured edit tools for the Cursor route. */
 export function cursorStructuredEditTools(
   tools: readonly Pick<OcxTool, "namespace" | "name" | "freeform">[] | undefined,
   toolChoice?: OcxRequestOptions["toolChoice"],

@@ -6,7 +6,8 @@ import {
   pinCursorBlobIdsForCheckpoint,
   releaseCursorBlobRequestScope,
   type CursorBlobRequestScopeToken,
-} from "./native-exec";
+} from "./blob-store";
+import { normalizeCursorIdentityScope, pruneTtlMap, touchLruMapEntry } from "./bounded-map";
 
 export const CURSOR_CHECKPOINT_TTL_MS = 15 * 60_000;
 export const CURSOR_CHECKPOINT_MAX_ENTRIES = 64;
@@ -24,10 +25,7 @@ export type CursorCheckpointInvalidationReason =
   | "force_fresh"
   | "upstream_invalid_argument"
   | "lineage_mismatch"
-  /**
-   * The checkpoint's own roots leave no room for the uncovered suffix inside Cursor's root envelope.
-   * Resuming would send history the model cannot see; a full replay prunes coherently instead.
-   */
+  /** The checkpoint's own roots leave no room for the uncovered suffix inside Cursor's root envelope. */
   | "envelope_exhausted";
 
 export interface CursorCheckpointSnapshot {
@@ -115,9 +113,7 @@ function schedulePrune(at = now()): void {
 }
 
 function prune(at = now()): void {
-  for (const [ref, snapshot] of store.snapshots) {
-    if (at - snapshot.lastAccessAt > CURSOR_CHECKPOINT_TTL_MS) deleteSnapshot(ref);
-  }
+  pruneTtlMap(store.snapshots, at, CURSOR_CHECKPOINT_TTL_MS, snapshot => snapshot.lastAccessAt, ref => deleteSnapshot(ref));
   while (store.snapshots.size > CURSOR_CHECKPOINT_MAX_ENTRIES || store.totalBytes > CURSOR_CHECKPOINT_MAX_TOTAL_BYTES) {
     const oldest = store.snapshots.keys().next().value;
     if (oldest === undefined) break;
@@ -185,21 +181,7 @@ export function cursorCheckpointRefHash(ref: string): string {
   return createHash("sha256").update("ocx:cursor:ckpt-ref:").update(ref).digest("hex").slice(0, 16);
 }
 
-/**
- * Counts only — never content. Diagnostics about a checkpoint have so far reported its size in
- * bytes, which says nothing about what is in it, and that gap is exactly what left #4245's native
- * half undecidable: `capturedAfterClientTool` proves a snapshot ARRIVED after the tool call, and
- * only `pendingToolCalls` says whether the snapshot actually knows about one.
- *
- * `pendingToolCalls` is documented upstream as raw JSON tool-call parts awaiting execution, so a
- * non-zero count on a suspended turn is the coverage evidence. The strings themselves are request
- * content and are never read here.
- *
- * If you extend this, keep it counts-only. `ConversationStateStructure` also carries
- * `readPaths`, `previousWorkspaceUris`, and the `fileStates`/`fileStatesV2` keys — all of which
- * are user paths or workspace identity, and all of which would turn a diagnostic into a privacy
- * leak the moment someone returns them as values instead of lengths.
- */
+/** Counts only — never content. */
 export function cursorCheckpointShape(checkpointBytes: Uint8Array | undefined): {
   turns: number;
   turnsOld: number;
@@ -236,11 +218,12 @@ export function commitCursorCheckpoint(input: {
   if (input.checkpointBytes.byteLength > CURSOR_CHECKPOINT_MAX_TOTAL_BYTES) return undefined;
   prune();
   const createdAt = now();
+  const normalizedScope = normalizeCursorIdentityScope(input.identityScope);
   const ref = createHash("sha256")
     .update("ocx:cursor:ckpt:")
     .update(input.conversationId)
     .update("|")
-    .update(input.identityScope?.trim() || "local")
+    .update(normalizedScope)
     .update("|")
     .update(input.modelId)
     .update("|")
@@ -252,7 +235,7 @@ export function commitCursorCheckpoint(input: {
   const snapshot: CursorCheckpointSnapshot = {
     ref,
     conversationId: input.conversationId,
-    identityScope: input.identityScope?.trim() || "local",
+    identityScope: normalizedScope,
     modelId: input.modelId,
     checkpointBytes: input.checkpointBytes.slice(),
     createdAt,
@@ -291,7 +274,7 @@ export function getCursorCheckpointForPrefix(input: {
   prune();
   const refs = store.prefixIndex.get(input.prefixDigest);
   if (!refs) return undefined;
-  const identityScope = input.identityScope?.trim() || "local";
+  const identityScope = normalizeCursorIdentityScope(input.identityScope);
   let foundRef: string | undefined;
   for (const ref of refs) {
     const snapshot = store.snapshots.get(ref);
@@ -329,8 +312,7 @@ export function getCursorCheckpoint(ref: string | undefined): CursorCheckpointSn
     return undefined;
   }
   snapshot.lastAccessAt = at;
-  store.snapshots.delete(ref);
-  store.snapshots.set(ref, snapshot);
+  touchLruMapEntry(store.snapshots, ref, snapshot);
   return snapshot;
 }
 

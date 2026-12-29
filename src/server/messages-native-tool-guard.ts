@@ -34,7 +34,6 @@ export function nativeMessagesInlineToolNames(body: Rec): ReadonlySet<string> {
   return active;
 }
 
-/** Inspect only native message content; opaque extension fields do not carry client calls. */
 export function nativeMessagesClientToolName(value: unknown, declared: ReadonlySet<string> = NO_DECLARED_TOOLS): string | undefined {
   if (!isRec(value)) return undefined;
   const content = Array.isArray(value.content) ? value.content : [];

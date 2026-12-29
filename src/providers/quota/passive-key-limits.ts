@@ -142,12 +142,7 @@ export class PassiveKeyLimitCache {
     return JSON.stringify([homeHash, ownerHash, identity.provider, identity.model]);
   }
 
-  /**
-   * Reserve immediately before the physical send. Record once on an eligible response;
-   * cancel in finally on failures, cancellation, or an ineligible response. Eviction
-   * or clear invalidates the reservation even if the same identity is later recreated.
-   * Reservations live with the caller, not in an unbounded cache-side collection.
-   */
+  /** Reserve immediately before the physical send. */
   reserve(identity: PassiveKeyIdentity, sequence: number): PassiveKeyLimitReservation | undefined {
     const key = this.key(identity);
     if (!key || !Number.isSafeInteger(sequence) || sequence < 0) return undefined;

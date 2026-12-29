@@ -97,7 +97,6 @@ describe("/api/codex-agent-roles", () => {
     for (let index = 0; index < 30; index++) recordRoleModelChange("home", historyRow("a", `a-${index}`, "m", index + 1), dir);
     for (let index = 0; index < 30; index++) recordRoleModelChange("home", historyRow("b", `b-${index}`, "m", index + 1), dir);
     expect(listRoleModelChanges("home", ROLE_HISTORY_LIMIT, dir).map(change => change.batch)).toEqual(Array(30).fill("b"));
-    // A file written before the batch cap can hold one batch larger than the whole response.
     for (let index = 0; index < 120; index++) recordRoleModelChange("home", historyRow("reused", `r-${index}`, "m", index + 1), dir);
     const history = listRoleModelChanges("home", ROLE_HISTORY_LIMIT, dir);
     expect(history.length).toBeLessThanOrEqual(ROLE_HISTORY_LIMIT);
@@ -114,12 +113,10 @@ describe("/api/codex-agent-roles", () => {
     expect((await put("explorer", "xai/grok-4.5")).status).toBe(200);
   });
 
-  /** The batch the server recorded for the newest write. */
   async function newestBatch(): Promise<string> {
     return ((await call("/api/codex-agent-roles")).body.history as Array<{ batch: string }>)[0]!.batch;
   }
 
-  // explorer pinned gpt-5.5 with no effort; librarian inherited its model and held effort high.
   async function seedRestorable(dir: string, batch: string, explorerAfter: string, librarianAfter: string, start = 1): Promise<void> {
     const { recordRoleModelChange } = await import("../../src/codex/role-model-history");
     const home = join(root, "codex");
@@ -149,7 +146,6 @@ describe("/api/codex-agent-roles", () => {
     // Older batches fill most of the byte budget, and the batch to restore holds two wide rows.
     for (let index = 0; index < 10; index++) recordRoleModelChange(join(root, "codex"), historyRow(`old-${index}`, "explorer", "o".repeat(10_000)), dir);
     await seedRestorable(dir, "wide", "s".repeat(60_000), "t".repeat(60_000));
-    // The first restored row records a wide current model, so its append takes the file past the budget.
     const current = "c".repeat(50_000);
     writeFileSync(join(root, "codex", "agents", "explorer.toml"), ROLE.replace('model = "gpt-5.5"', `model = "${current}"`));
     const path = join(dir, "codex-agent-roles.jsonl");
@@ -420,7 +416,6 @@ describe("/api/codex-agent-roles", () => {
     inheritingRole();
     const omoPath = join(root, "home", ".omo", "omo.jsonc");
     writeFileSync(omoPath, '{ "[codex]": {} }\n');
-    // LazyCodex has no ultra level, and there is no stale reasoning to remove: the file is not rewritten.
     expect((await roleCall("librarian", { effort: "ultra" })).body).toMatchObject({ toml: { status: "written" }, omoJsonc: { status: "unchanged" } });
     expect(readFileSync(omoPath, "utf8")).toBe('{ "[codex]": {} }\n');
     expect((await roleCall("librarian", { effort: "none" })).body.omoJsonc).toEqual({ status: "written" });

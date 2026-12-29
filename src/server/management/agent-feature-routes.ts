@@ -1,10 +1,4 @@
 import { assertPersistedConfigNotNewer } from "../../config/persisted-mutation";
-/**
- * Codex feature routes served by the agent-settings handler.
- *
- * `/api/v2` and the default-mode request-user-input flag. Other agent
- * settings stay in agent-settings-routes.ts.
- */
 import { assertClientWritesAllowed, ClientWritersDisabledError, clientWriteRefusal } from "../../features/kill-switches";
 import { dirname } from "node:path";
 import { beginCodexCliSelectionParentWriteAsync, withCodexCliSelectionParentWriteAsync,
@@ -35,11 +29,6 @@ import type { ManagementContext } from "./context";
 
 const CODEX_FEATURE_ROUTE_PATHS = new Set(["/api/v2", "/api/codex-auth/features/default-mode-request-user-input"]);
 
-/**
- * Synchronous match for the routes below. The caller awaits the handler only on a match, so an
- * unrelated agent-settings route still reaches its request-body read in the same turn as before
- * this split.
- */
 export function isCodexFeatureRoute(pathname: string, method: string): boolean {
   return CODEX_FEATURE_ROUTE_PATHS.has(pathname) && (method === "GET" || method === "PUT");
 }
@@ -62,8 +51,6 @@ if (url.pathname === "/api/v2" && req.method === "GET") {
     enabled,
     agentsMaxThreadsConflict: enabled && hasAgentsMaxThreads(),
     maxConcurrentThreadsPerSession: getLogicalMaxThreads(),
-    // Resolved, not raw: a hand-edited unsupported value survives config parsing, and the
-    // advisory below already reports the resolved surface. Two answers would disagree.
     multiAgentMode: resolveMultiAgentMode(config),
     multiAgentSurfaceAdvisory: multiAgentSurfaceAdvisory(config),
     keepNativeChatGptOnV1: config.keepNativeChatGptOnV1 === true,
@@ -232,16 +219,8 @@ if (url.pathname === "/api/v2" && req.method === "PUT") {
   }
   const warnings: string[] = [];
   let requestedFlag: boolean | undefined;
-  /*
-   * One held section for every config.toml write this PUT makes — the
-   * feature transition plus each scalar edit. Individually-locked writers
-   * would let a foreign write land between them and leave a half-applied
-   * combination on disk; the lock is released before the post-write readers
-   * and catalog converge below.
-   */
   const needsCodexConfigWrites = initialPlan.requestedFlag !== undefined || wantsThreads
     || wantsAgentsEnabled || wantsMaxDepth || wantsSubagentInstructions || wantsModeHintText;
-  // Checked before the first write, so a refusal leaves both configs as they were. null removes a key, which stays allowed.
   const refuseClientWrites = (flag: boolean | undefined): Response | null => {
     const off = flag !== undefined || wantsThreads || (wantsAgentsEnabled && body.agentsEnabled !== null)
       || (wantsMaxDepth && body.agentsMaxDepth !== null) || (wantsSubagentInstructions && body.subagentDeveloperInstructions !== null)
@@ -457,6 +436,8 @@ if (url.pathname === "/api/codex-auth/features/default-mode-request-user-input" 
     let destinationChanged = false;
     try {
       assertClientWritesAllowed();
+      const unsettled = (await import("../../codex/change-record")).settleCodexChangeBeforeEdit(configLock.handle);
+      if (unsettled) throw new Error(unsettled);
       selectionWrite.commit(() => runConfigWriteChild(configPath, configLock.handle, (env, validate) => toggle!(body.enabled as boolean, env, validate)));
     } catch (error) {
       if (error instanceof CodexCliSelectionMutationBusyError) throw error;

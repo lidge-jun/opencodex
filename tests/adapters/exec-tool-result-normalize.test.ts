@@ -13,9 +13,6 @@ import {
   normalizeEmptyExecToolResultText,
 } from "../../src/adapters/exec-tool-result-normalize";
 
-// Live host strings (Codex 0.153.2, probed 2026-09-07) and the rule each one names. The pre-call
-// sentence and these rows are one contract in one module; a model must never be told one thing
-// before the call and another after.
 describe("code-mode host failure annotation", () => {
   test.each(CODE_MODE_HOST_FAILURE_GUIDANCE.map(row => [row.marker, row.guidance] as const))(
     "annotates an exec result carrying %p regardless of case",
@@ -112,7 +109,6 @@ describe("code-mode host failure annotation", () => {
     expect(CODE_MODE_HOST_CONTRACT_SENTENCE).toContain("`*** End Patch`");
     expect(CODE_MODE_HOST_CONTRACT_SENTENCE).toContain("no `import`");
     expect(CODE_MODE_HOST_CONTRACT_SENTENCE).toContain("write_stdin");
-    // Never shows the decorated marker as a copyable literal (same rule as the nudge tests).
     expect(CODE_MODE_HOST_CONTRACT_SENTENCE).not.toContain("*** Begin Patch ***");
   });
 });
@@ -274,16 +270,12 @@ describe("empty exec output wrapper detection", () => {
     expect(performance.now() - start).toBeLessThan(1_000);
   });
 
-  // The bare regex tolerates one trailing newline, but the real path trims first — "Wall time 5s"
-  // then lacks the newline its section requires and "Script completed" alone is not a wrapper.
-  // Pinning the divergence keeps the example rows above from being read as callable behaviour.
   test("real path trims before matching, so a lone trailing newline is not empty", () => {
     for (const text of ["Wall time 5s\n", "Script completed\n"]) {
       expect(EMPTY_EXEC_OUTPUT_REGEX.test(text)).toBe(true);
       expect(normalizeEmptyExecToolResultText(text, { toolName: "exec" })).toBeUndefined();
       expect(isEmptyExecToolResult(text, { toolName: "exec" })).toBe(false);
     }
-    // A wrapper whose structure survives the trim still normalizes through the same path.
     expect(normalizeEmptyExecToolResultText(
       "Script completed\nWall time 0.1 seconds\nOutput:\n",
       { toolName: "exec" },

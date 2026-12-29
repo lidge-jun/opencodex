@@ -42,13 +42,9 @@ export function resolveAdvisorModelForRoute(
 }
 
 /**
- * The same choice for a worker that only reported its model, such as an MCP client. The report can do no more than
- * pick between the two models the user has configured, so it needs no proof. Its provider is unknown or the client's
- * own, so the model ids alone are compared. Unlike a routed worker, somebody asked for this consultation: without a
- * different fallback the primary answers, and `sameModel` says that the advice is no independent opinion.
- *
- * One model has many names, so both sides are taken for everything their name can mean. In doubt they match: that only
- * asks the other configured model or adds the warning, while a missed match is an unmarked self-consultation.
+ * For a worker that only reported its model, so its provider is unknown and only the model ids are compared. In doubt
+ * two names match: that asks the other configured model or sets `sameModel`, while a missed match is an unmarked
+ * self-consultation. Somebody asked for this advice, so without a different fallback the primary still answers.
  */
 export function resolveAdvisorModelForReportedWorker(
   reported: string,

@@ -229,22 +229,24 @@ function CompactionRecoveryControls({ apiBase, models, providers, readOnly }: Pr
     setStatus(current => current === "saved" || current === "saveFailed" ? "ready" : current);
   };
 
-  return <section className="panel" aria-labelledby="compaction-recovery-title" aria-busy={busy}>
+  return <section className="panel compaction-recovery-panel" aria-labelledby="compaction-recovery-title" aria-busy={busy}>
     <div className="font-semibold" id="compaction-recovery-title">{t("compactionRecovery.title")}</div>
     <p className="muted setting-hint">{t("compactionRecovery.description")}</p>
-    <Switch on={draft.enabled} disabled={disabled} label={t("compactionRecovery.enabled")} showLabel
-      onClick={() => { update({ enabled: !draft.enabled }); }} />
-    <div className="dash-delegation-controls compaction-routing-controls">
-      <div className="compaction-field">
-        <label className="field-label" htmlFor="compaction-recovery-model">{t("compactionRecovery.model")}</label>
-        <Select id="compaction-recovery-model" value={draft.model} options={options} disabled={disabled || comboModels === null}
-          label={t("compactionRecovery.model")} onChange={model => { update({ model }); }} />
+    <div className="compaction-recovery-body">
+      <Switch on={draft.enabled} disabled={disabled} label={t("compactionRecovery.enabled")} showLabel
+        onClick={() => { update({ enabled: !draft.enabled }); }} />
+      <div className="compaction-recovery-controls">
+        <div className="compaction-field">
+          <label className="field-label" htmlFor="compaction-recovery-model">{t("compactionRecovery.model")}</label>
+          <Select id="compaction-recovery-model" value={draft.model} options={options} disabled={disabled || comboModels === null}
+            label={t("compactionRecovery.model")} onChange={model => { update({ model }); }} />
+        </div>
+        <Switch on={draft.allowDevinInvalidArgument === true} disabled={disabled || !draft.enabled}
+          label={t("compactionRecovery.allowDevinInvalidArgument")} showLabel
+          onClick={() => { update({ allowDevinInvalidArgument: !draft.allowDevinInvalidArgument }); }} />
+        <button type="button" className="btn btn-primary btn-sm compaction-recovery-save" disabled={disabled || busy || status === "verificationFailed" || (!changed && !retryable) || missingTarget}
+          onClick={() => { void request(draft); }}>{status === "saving" ? t("common.saving") : t("common.save")}</button>
       </div>
-      <Switch on={draft.allowDevinInvalidArgument === true} disabled={disabled || !draft.enabled}
-        label={t("compactionRecovery.allowDevinInvalidArgument")} showLabel
-        onClick={() => { update({ allowDevinInvalidArgument: !draft.allowDevinInvalidArgument }); }} />
-      <button type="button" className="btn btn-primary btn-sm" disabled={disabled || busy || status === "verificationFailed" || (!changed && !retryable) || missingTarget}
-        onClick={() => { void request(draft); }}>{status === "saving" ? t("common.saving") : t("common.save")}</button>
     </div>
     {(unconfirmed?.maySend || showsDataNotice(saved) || showsDataNotice(draft)) && <p className="muted setting-hint">{t("compactionRecovery.dataNotice")}</p>}
     {(status === "loadFailed" || status === "verificationFailed" || retryable) && <div className="notice notice-err" role="alert">

@@ -10,7 +10,6 @@ function ownedSuffix(bytes: Uint8Array, space: boolean, newline: Newline): Uint8
   const text = new TextDecoder().decode(bytes);
   const lines = [...text.matchAll(/([^\r\n]*)(\r\n|\r|\n|$)/g)].filter(match => match[0] !== "");
   const data = lines.map(line => sseFieldValue(line[1]!, "data")).filter(value => value !== null).join("\n");
-  // An empty named error still dispatches the SDK's generic APIError; add no parseable data.
   if (data === "") return encoder.encode(lines.filter(line => sseFieldValue(line[1]!, "data") !== null).map(line => line[0]).join(""));
   const payload = messagesSseErrorPayload(data);
   let replaced = false;

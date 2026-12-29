@@ -13,11 +13,6 @@ const OBSERVED_KEYS: Record<ConnectionObserved, TKey> = {
   unknown: "connections.state.unknown",
 };
 
-/**
- * Per-home first-party status (catch-up 010, G-002): the default Claude home the switch acts on
- * and every home registered in `claudeCode.extraConfigDirs`, read from the shared Connections
- * projection. Renders nothing until that read succeeds; the switch does not depend on it.
- */
 export default function ClaudeHomesStatus({ apiBase }: { apiBase: string }) {
   const t = useT();
   const load = useCallback((signal: AbortSignal) => loadConnections(apiBase, signal), [apiBase]);

@@ -41,7 +41,6 @@ import {
 
 type SidecarRequestContext = Pick<ResponsesRequestContext, "options" | "config" | "req">;
 
-/** The config vision planning reads: a combo request plans with its request-start sidecar settings. */
 export function responsesVisionConfig({ config, options }: Pick<SidecarRequestContext, "config" | "options">): OcxConfig {
   const admitted = options.comboVisionSidecar;
   return admitted ? { ...config, visionSidecar: admitted.settings } : config;
@@ -152,7 +151,6 @@ export async function canDescribeComboImages(
   }
 }
 
-/** One responsibility of the Responses request pipeline; state owners are explicit. */
 export async function prepareResponsesSidecarAuth(
   requestContext: SidecarRequestContext,
   requestState: Pick<

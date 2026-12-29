@@ -312,10 +312,8 @@ describe("managed native Messages over Anthropic OAuth", () => {
     expect(wire.headers.get("anthropic-beta")).toBe(`${ANTHROPIC_OAUTH_BETA},${ALLOWED_BETA}`);
     expect((wire.body.system as { text: string }[])[0]!.text).toBe(CLAUDE_CODE_SYSTEM_INSTRUCTION);
     expect((wire.body.tools as { name: string }[])[0]!.name).toBe("custom_lookup");
-    // First-party Anthropic receives the signature it minted.
     expect(JSON.stringify(wire.body)).toContain(SIGNATURE);
 
-    // The answer names the caller's tool, not the wire name.
     expect(text).toContain("\"name\":\"lookup\"");
     expect(text).not.toContain("custom_lookup");
 
@@ -446,7 +444,6 @@ describe("managed native Messages over Anthropic OAuth", () => {
 
   test("the account is the one the selection holds, not merely the first stored", async () => {
     const ids = await seed(2);
-    // One usable account remains, so no rotation quorum: the lane serves the selected one.
     await markAccountNeedsReauth("anthropic", ids[0]!, true);
     await setActiveAccount("anthropic", ids[1]!);
     forgetAnthropicFailoverQuorum();
@@ -910,7 +907,6 @@ test("a pool whose every account refuses on spent quota answers the usage limit 
   });
   expect(text.length).toBeGreaterThan(0); expect(text).not.toContain(new Date(resetSeconds * 1000).toISOString().replace(".000Z", "Z"));
   expect(Number(response.headers.get("retry-after"))).toBeGreaterThan(7_000);
-  // Claude Code arms its automatic continue only when the claim names the spent window.
   expect(Object.fromEntries([...response.headers].filter(([name]) => name.startsWith("anthropic-ratelimit-")))).toEqual({
     "anthropic-ratelimit-unified-status": "rejected",
     "anthropic-ratelimit-unified-reset": String(resetSeconds),

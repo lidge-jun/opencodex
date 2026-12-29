@@ -697,8 +697,7 @@ export async function runExternalAdvisorConsult(
     );
   }
 
-  const explicitWorkerModel = typeof rawBody.workerModel === "string" ? rawBody.workerModel.trim() : "";
-  const reportedWorkerModel = loadedSession.detectedWorkerModel ?? explicitWorkerModel;
+  const reportedWorkerModel = loadedSession.detectedWorkerModel ?? (typeof rawBody.workerModel === "string" ? rawBody.workerModel.trim() : "");
   const workerModel = sanitizeLogMetadataString(reportedWorkerModel || "external-client", MAX_WORKER_MODEL_CHARS) ?? "external-client";
   const { model: advisorModel, sameModel } = resolveAdvisorModelForReportedWorker(reportedWorkerModel, config, settings);
   const safeAdvisorModel = sanitizeLogMetadataString(advisorModel, 200) ?? "unknown";

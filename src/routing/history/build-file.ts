@@ -1,10 +1,4 @@
-/**
- * The private build file of a worker rebuild (#6990).
- *
- * The worker writes the whole index into `<index>.rebuild-<pid>-<n>` next to
- * the published file; the serving thread swaps it in only once it is complete,
- * so no reader ever sees a partial index.
- */
+/** The private build file of a worker rebuild. */
 
 import { Database } from "bun:sqlite";
 import { readdirSync, rmSync } from "node:fs";
@@ -45,11 +39,7 @@ function processIsAlive(pid: number): boolean {
   }
 }
 
-/**
- * Remove build files a crashed process left beside the index. A build of this
- * process, or of another live process, is left alone; this process removes
- * its own builds once their worker has exited.
- */
+/** Remove build files a crashed process left beside the index. */
 export function removeAbandonedBuilds(indexPath: string): number {
   const prefix = `${basename(indexPath)}.rebuild-`;
   let names: string[];
@@ -72,9 +62,8 @@ export function removeAbandonedBuilds(indexPath: string): number {
 }
 
 /**
- * Build a complete index of the ledger snapshot `revision` describes into
- * `buildPath`, leave it in WAL mode and close it. Returns the rows ingested.
- * A private build needs no crash durability: an interrupted one is discarded.
+ * Build a complete index of the ledger snapshot `revision` describes into `buildPath`, leave it in
+ * WAL mode and close it.
  */
 export function buildIndexFile(
   buildPath: string,
@@ -116,11 +105,7 @@ export function buildIndexFile(
   }
 }
 
-/**
- * Index the ledger from `fromOffset` up to the snapshot `revision` into the published file, from
- * the worker. Readers keep using the file meanwhile. An interrupted append leaves the recorded
- * offset where it was, and the repeated rows are ignored when it runs again.
- */
+/** Index the ledger from `fromOffset` up to the snapshot `revision` into the published file, from the worker. */
 export function appendToIndexFile(
   indexPath: string,
   fromOffset: number,

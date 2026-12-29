@@ -3,10 +3,6 @@ import { useT, type TKey } from "../../i18n/shared";
 import type { UnifiedIntegrationState } from "../../../../src/integrations/unified-state";
 import type { IntegrationState } from "./integration-api";
 
-/**
- * `unknown` remains a loading/read-failure visual only. Settled integration
- * responses use the shared six-state server contract below.
- */
 export type VisualIntegrationState = "not-installed" | "unknown" | IntegrationState | UnifiedIntegrationState;
 
 const LABEL_KEYS: Record<VisualIntegrationState, TKey> = {
@@ -51,10 +47,6 @@ export default function IntegrationStateBadge({
   state: VisualIntegrationState;
   installed: boolean;
   id?: string;
-  /**
-   * Turns the pill into a button. Only a caller that has a safe action for this exact
-   * state passes it (the overview offers a one-click re-apply for "Update needed").
-   */
   onActivate?: () => void;
   /** Tooltip naming what the click does; the visible text stays the state itself. */
   activateLabel?: string;

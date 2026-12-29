@@ -1,6 +1,7 @@
 // Holds INV-WRITER-01 from structure/overview.md; keep the id here if this file is split or renamed.
 /** One writer per OPENCODEX_HOME (U-20a): contention, recovery, epochs and CLI writes, with real processes. */
 import { Database } from "bun:sqlite";
+import { commitWhenUnlocked } from "../../src/codex/rotated-credential-commit";
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -12,15 +13,16 @@ import { setPersistedConfigMutationBeforeCommitForTests } from "../../src/config
 import { CONFIG_UNINSTALL_MANIFEST, removeOwnedConfigState } from "../../src/lib/config-ownership";
 import { selfHolderIdentity, startIdentityOf } from "../../src/lib/process-holder.mjs";
 import { saveCredential } from "../../src/oauth/store";
+import { listCredentialRecords } from "../../src/oauth/credential-protocol/wal";
 import { writeStateManifest } from "../../src/state/manifest";
-import { CodexCredentialRefreshLockTimeoutError, getCodexAccountCredential, readCodexAccountRecord, saveCodexAccountCredential, saveCodexAccountCredentialIfGeneration } from "../../src/codex/account-store";
-import { commitWhenUnlocked } from "../../src/codex/rotated-credential-commit";
+import { CodexCredentialGenerationConflictError, CodexCredentialRefreshLockTimeoutError, getCodexAccountCredential, getValidCodexToken, readCodexAccountRecord, saveCodexAccountCredential, saveCodexAccountCredentialIfGeneration } from "../../src/codex/account-store";
 import { openResetCreditOperation } from "../../src/codex/reset-credit-operation-ledger";
 import { mintSpendLedgerStorage, SpendLedgerOwnerError, spendLedgerOwnerSnapshot } from "../../src/lib/spend-ledger-owner";
 import { createOwnedFileSpendJournal, resetSharedSpendLedgerForTest, setSpendJournalFaultForTests, sharedSpendLedger } from "../../src/lib/spend-reservation-ledger";
 import { acquireHomeLease, assertWriterEpoch, HomeLeaseError, homeLeaseSnapshot, holdWriterEpoch, isWriterSuperseded, setCliHomeLeaseForTests } from "../../src/runtime/home-lease";
 import { claimNextEpoch, fenceSignature, readFence } from "../../src/runtime/writer-epoch";
 import { acquireSpendLedgerServerLifecycle } from "../../src/server/index/spend-ledger-lifecycle";
+import { bindStoredCodexPoolRoutingForTests } from "../helpers/codex-pool-routing";
 import { helperPath } from "../helpers/repo-root";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { INTERNAL_DEADLINE_MS, SPAWN_BUDGET_MS } from "../helpers/test-budget";
@@ -295,7 +297,6 @@ describe("recovery", () => {
       exec.mockRestore();
       warn.mockRestore();
     }
-    // The fence can be read again, and this server still owns the home.
     expect(assertWriterEpoch()).toBe(4);
   }, SPAWN_BUDGET_MS);
 
@@ -488,7 +489,6 @@ describe("writer epoch", () => {
     expect(lease.writerEpoch).toBe(1);
     lease.release();
     expect(readFence(fresh)).toBe(1);
-    // Codex writes accept a ready generation and refuse a database that has none.
     expect(observeConfigGenerationAtPath(join(fresh, "config-mutation.sqlite"))).toEqual({ kind: "ready", generation: { value: 0 } });
     rmSync(join(fresh, "home-lease.sqlite"));
     const next = acquireHomeLease({ role: "server" });
@@ -643,21 +643,20 @@ describe("writer epoch", () => {
     expect(refusal(() => holdWriterEpoch()).code).toBe("HOME_LEASE_STALE_EPOCH");
   });
 
-  test("a rotated Codex token waiting to be saved ends when the home was taken over", async () => {
-    const credential = (refreshToken: string) => ({ accessToken: "access", refreshToken, expiresAt: Date.now() + 3_600_000, chatgptAccountId: "account" });
-    saveCodexAccountCredential("pool-1", credential("first"));
-    const { generation } = readCodexAccountRecord("pool-1")!;
+  test("a rotated Codex token stays in its record when the home was taken over", async () => {
+    saveCodexAccountCredential("pool-1", { accessToken: "access", refreshToken: "first", expiresAt: 1, chatgptAccountId: "account" });
+    bindStoredCodexPoolRoutingForTests();
     serverLease();
-    raiseFence(2);
-    // The production retry: contention is retried without end, so anything permanent must not look like it.
-    const failure = await commitWhenUnlocked(
-      () => saveCodexAccountCredentialIfGeneration("pool-1", generation, credential("second")),
-      error => error instanceof CodexCredentialRefreshLockTimeoutError,
-      () => {},
-    ).then(() => null, (error: Error) => error);
-    expect(failure).toBeInstanceOf(ConfigMutationLockError);
-    expect(isWriterSuperseded(failure)).toBe(true);
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => {
+      raiseFence(2);
+      return Response.json({ access_token: "new-access", refresh_token: "second", expires_in: 3600 });
+    }) as unknown as typeof fetch;
+    // Contention is retried without end, so a permanent refusal must not look like it.
+    try { await expect(getValidCodexToken("pool-1")).rejects.toBeInstanceOf(CodexCredentialGenerationConflictError); }
+    finally { globalThis.fetch = originalFetch; }
     expect(getCodexAccountCredential("pool-1")?.refreshToken).toBe("first");
+    expect(listCredentialRecords()).toMatchObject([{ kind: "record", record: { state: "rotated", next: { refresh: "second" } } }]);
   });
 
   test("a takeover while codex-accounts.json is being written stops it before the file is replaced", () => {

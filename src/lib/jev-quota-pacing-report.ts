@@ -1,4 +1,3 @@
-/** Closed, credential-free fields shared by tier serialization and usage log normalization. */
 export const JEV_PACING_REASONS = [
   "sustainable", "no_sustainable_accelerated_tier", "no_permitted_tier", "unknown_account",
   "account_unusable", "no_current_window", "stale_window", "missing_window", "window_without_reset", "insufficient_history",

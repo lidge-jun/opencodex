@@ -1,11 +1,3 @@
-/**
- * Weekly quota steering for caller-forward Claude subscriptions.
- * Policy comes from the loaded config. Quota observations are process-local and scoped to
- * the exact upstream and caller credential. A managed route uses its own billing identity.
- *
- * Pattern adopted from Hermes-agent (MIT, NousResearch): reserve quota for interactive
- * use and record the request, destination and reason for a downgrade.
- */
 import { SUBSCRIPTION_RESERVE_HARD, SUBSCRIPTION_RESERVE_SOFT } from "../config/schema/subscription-reserve";
 import { previewRouteModel, type RouteResult } from "../router";
 import type { OcxConfig } from "../types";

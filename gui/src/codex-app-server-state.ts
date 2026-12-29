@@ -9,13 +9,6 @@ export interface AppServerStateOutcome {
 
 const UNKNOWN: AppServerStateOutcome = { state: null, runningCount: 0 };
 
-/**
- * GET /api/system/codex-app-server.
- *
- * Fetched once on mount and on explicit refresh, never on a timer: enumeration
- * shells out to ps, procfs, or PowerShell CIM, and a polling banner would be the
- * kind of hidden work the models workspace already avoids for its own catalog.
- */
 export async function fetchCodexAppServerState(
   apiBase: string,
   options: { fetchFn?: typeof fetch; signal?: AbortSignal } = {},

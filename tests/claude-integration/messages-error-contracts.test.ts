@@ -114,7 +114,6 @@ const deferred = [
   },
 
 ];
-// Native streaming and guard are now covered by the 895a85989 SSE differential contract.
 for (const entry of deferred) test(`deferred baseline bytes: ${entry.path} ${entry.start}`, () => {
   const source = readFileSync(repoPath(entry.path), "utf8");
   const section = entry.start ? source.slice(source.indexOf(entry.start), source.indexOf(entry.end, source.indexOf(entry.start))) : source;
@@ -141,7 +140,6 @@ for (const [size, cap, type, code] of [[1000, 250, "request_too_large", "transla
 
 type SourceUses = { path: string; constructors: boolean[]; writers: number };
 let sourceUses: Promise<SourceUses[]> | undefined;
-/** Scan every source once with bounded reads; retain only oracle facts, not all source text. */
 function readSourceUses(): Promise<SourceUses[]> {
   return sourceUses ??= (async () => {
     const paths = [...new Bun.Glob("src/**/*.ts").scanSync(repoRoot())];

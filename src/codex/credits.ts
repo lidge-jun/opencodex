@@ -65,7 +65,6 @@ export function codexCreditsFor(accountId: string, identity: string | null): Cod
   return observation.credits ? structuredClone(observation.credits) : undefined;
 }
 
-/** Whether this identity has answered at least one usage read since the process started. */
 export function hasCodexCreditsObservation(accountId: string, identity: string | null): boolean {
   const observation = observations.get(accountId);
   return observation !== undefined && identity !== null && observation.identity === identity;

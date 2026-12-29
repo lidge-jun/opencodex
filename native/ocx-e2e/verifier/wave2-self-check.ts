@@ -40,7 +40,7 @@ const R10_VALID_CHALLENGE = "r10ChallengeAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 const UNAUTHORIZED_BODY = { error: "opencodex admin token required" } as const;
 
 
-const validateR10Invariants = (probe: DashboardProbe) => validateDashboard(probe, scenario("R10"));
+const validateR10Invariants = (probe: DashboardProbe, engine: "ts" | "rust" = "ts") => validateDashboard(probe, scenario("R10"), engine);
 const r09ComboUnavailableMessage = (seconds: number) => retryMessage(seconds, scenario("R09").checks.turns[3]!.retry!);
 
 function turn(overrides: Partial<TurnTrace>): TurnTrace {
@@ -158,6 +158,7 @@ const TURN_SUMMARY = {
   inputTokens: 4, outputTokens: 3, totalTokens: 7, sends: 1, settledSends: 1, unresolvedSends: 0,
 };
 const EMPTY_SUMMARY = Object.fromEntries(Object.keys(TURN_SUMMARY).map((k) => [k, 0]));
+const FENCES = ["86eb5eb9-0c1d-4e2f-8a3b-4c5d6e7f8091", "f5dede37-1a2b-4c3d-9e4f-5a6b7c8d9e0f"] as const;
 
 function goodProbe(): DashboardProbe {
   const port = 4242;
@@ -171,9 +172,11 @@ function goodProbe(): DashboardProbe {
     const range = path.includes("range=") ? path.split("range=")[1]! : null;
     const json = path === "/api/config"
       ? { port, providers: { p3: { hasApiKey: true, hasHeaders: false } } }
-      : range
-        ? { range, surface: "all", since: expectedUsageSince(range, now), generatedAt: now, summary: { ...TURN_SUMMARY } }
-        : {};
+      : path === "/api/combos"
+        ? { writeFence: FENCES[0], combos: [] }
+        : range
+          ? { range, surface: "all", since: expectedUsageSince(range, now), generatedAt: now, summary: { ...TURN_SUMMARY } }
+          : {};
     add("GET", path, true, 200, json);
     add("GET", path, false, 401, UNAUTHORIZED_BODY);
   }
@@ -301,6 +304,38 @@ function assertR10Invariants(): void {
   const usagePath = "/api/usage?range=today";
   assert.equal(bodyOf(goodProbe(), "GET " + usagePath + " (admin)").since, "<<run:N4-usage-window>>");
   assert.equal(bodyOf(change(usagePath, (body) => { body.since = 1; }), "GET " + usagePath + " (admin)").since, 1);
+
+  // Two valid fences are equal in the comparison. A missing or invalid one is never replaced, whichever engine sent it.
+  const withFence = (fence: unknown) => change("/api/combos", (body) => { if (fence === undefined) delete body.writeFence; else body.writeFence = fence; });
+  const fenceError = "/api/combos: writeFence must be a random UUID";
+  const r10Trace = (engine: "ts" | "rust", fence: unknown): ScenarioTrace => ({ ...r09Trace(engine, turn({})), scenario: "R10", dashboard: withFence(fence) });
+  const compared = (first: unknown, engine: "ts" | "rust", second: unknown) => compareTraces(r10Trace("ts", first), r10Trace(engine, second));
+  const fencePlace = "/dashboard/reads/GET ~1api~1combos (admin)/body/writeFence";
+  const fenceDifferences = (first: unknown, engine: "ts" | "rust", second: unknown) =>
+    compared(first, engine, second).differences.filter(({ pointer }) => pointer === fencePlace);
+  const fenceProblems = (first: unknown, engine: "ts" | "rust", second: unknown) =>
+    compared(first, engine, second).problems.filter((problem) => problem.includes(fenceError)).length;
+  assert.equal(bodyOf(withFence(FENCES[1]), "GET /api/combos (admin)").writeFence, "<<run:N3-combo-write-fence:0>>");
+  for (const engine of ["ts", "rust"] as const) {
+    assert.deepEqual(validateR10Invariants(withFence(FENCES[1]), engine), []);
+    assert.deepEqual(fenceDifferences(FENCES[0], engine, FENCES[1]), []);
+    assert.equal(fenceProblems(FENCES[0], engine, FENCES[1]), 0);
+    for (const invalid of ["", "generated-1", FENCES[1].replaceAll("-", ""), FENCES[1].toUpperCase(), FENCES[1] + " ", "00000000-0000-0000-0000-000000000000", 1, null]) {
+      const label = engine + " with the fence " + JSON.stringify(invalid);
+      assert.equal(bodyOf(withFence(invalid), "GET /api/combos (admin)").writeFence, invalid, label);
+      assert.ok(validateR10Invariants(withFence(invalid), engine).some((error) => error.includes(fenceError)), label);
+      // Only the second run has it, only the first one has it, and both have the same one, which is no difference.
+      assert.deepEqual([fenceDifferences(FENCES[0], engine, invalid).length, fenceProblems(FENCES[0], engine, invalid)], [1, 1], label);
+      assert.deepEqual([fenceDifferences(invalid, engine, FENCES[1]).length, fenceProblems(invalid, engine, FENCES[1])], [1, 1], label + " after an invalid one of ts");
+      assert.deepEqual([fenceDifferences(invalid, engine, invalid).length, fenceProblems(invalid, engine, invalid)], [0, 2], label + " after the same one of ts");
+    }
+    // A fence that only one run has is a difference. One that TypeScript leaves out is also a problem of its own.
+    assert.deepEqual(fenceDifferences(FENCES[0], engine, undefined).map(({ rust }) => rust.type), ["absent"], engine + " without a fence");
+    assert.deepEqual(fenceDifferences(undefined, engine, FENCES[1]).map(({ ts }) => ts.type), ["absent"], "ts without a fence, then " + engine);
+    assert.equal(fenceProblems(undefined, engine, FENCES[1]), 1, "ts without a fence, then " + engine);
+    assert.equal(fenceProblems(undefined, engine, undefined), engine === "ts" ? 2 : 1, "ts and " + engine + " without a fence");
+  }
+  assert.ok(validateR10Invariants(withFence(undefined), "ts").some((error) => error.includes(fenceError)));
 }
 
 export function assertWave2Checks(): void {

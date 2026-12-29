@@ -38,7 +38,10 @@ nothing when another image used the volume last, or when the previous image read
 restores only the stores that image cannot read and never a login. It first checks with
 `previousVersionReadsState`, which only reads, because `restoreState` marks a refused attempt as failed and then
 no image could start, not even the new one. The manifest is written last, as the order of the snapshot entries
-has it. Until then it names the later formats, so a repeated restore finds every store that is left. While a
+has it. Until then it names the later formats, so a repeated restore finds every store that is left. Before it restores anything, the command runs the
+[login drain](../providers/credential-refresh.md#going-back-to-an-older-version), because the previous image may not
+know the records of interrupted refreshes. If a login cannot be protected, it refuses and restores nothing. Only an
+unfinished restore is finished first, because no image starts until then. While a
 restore of another snapshot is unfinished, or may be, it refuses as well, because an earlier image may start
 without that check. A restore by name never changes the default snapshot, so finishing that one does not change
 where the rollback goes. The version inside `config.json` counts as well as the manifest, because a start can

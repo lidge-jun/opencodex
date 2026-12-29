@@ -156,7 +156,6 @@ describe("Kiro strict validation stays bounded", () => {
       expect(parseKiroStructuredToolInput(spec, `{"value":${nested(depth, "")}}`)).toEqual(tooDeep);
     }
     expect(parseKiroStructuredToolInput(spec, `{"value":${nested(20, "")}}`)).toEqual({ json: nested(20, "") });
-    // Alternating properties and items share the same counter, which used to restart at each.
     const chain = { $defs: { n: { type: "object", properties: { k: { type: "array", items: { $ref: "#/$defs/n" } } } } }, $ref: "#/$defs/n" };
     const chainSpec = kiroStructuredOutputSpec(request(chain))!;
     const deep = `${'{"k":['.repeat(150)}${"]}".repeat(150)}`;
@@ -177,7 +176,6 @@ describe("Kiro strict references", () => {
   });
 
   test("an annotation's content is never validated through a reference", () => {
-    // The pre-fix walker resolved #/default and enforced `format` nowhere, relaying any string.
     expect(() => kiroStructuredOutputSpec(request({ type: "object", default: { format: "email" }, properties: { a: { $ref: "#/default" } } })))
       .toThrow(`${REFUSED} "$ref" cannot be enforced`);
   });

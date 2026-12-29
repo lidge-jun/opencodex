@@ -1,13 +1,11 @@
 /**
- * Unified quota projection adapter for `Mistral Vibe (ACP)` (`vibe-acp`).
- *
- * Feeds `src/providers/quota-unified/unified-projection.ts` (`ocx.unified-quotas/1`) without
- * modifying `src/providers/quota.ts`. Surfaces isolated Vibe profiles with D18 display labels
- * (CLI-reported identity -> optional label -> profile slug), live 429 allowance exhaustion
- * cooldown windows, and `needs_login` auth state.
+ * Unified quota projection adapter for `Mistral Vibe (ACP)` (`vibe-acp`). Surfaces isolated Vibe
+ * profiles with D18 display labels (CLI-reported identity -> optional label -> profile slug), live
+ * 429 allowance exhaustion cooldown windows, and `needs_login` auth state.
  */
 import { readVibeAcpSettings } from "./settings";
 import { getConfigDir } from "../../config/paths";
+import { remainingPercentFromFraction, usedPercentFromFraction } from "../../providers/quota-unified/types";
 import type { UnifiedAccountQuota, UnifiedQuotaWindow } from "../../providers/quota-unified/unified-projection";
 import {
   getVibeProfileCooldownUntil,
@@ -73,8 +71,9 @@ export function projectVibeAcpUnifiedQuota(options: {
       && Number.isFinite(state.remainingFraction)
       && (state.resetAtMs === undefined || state.resetAtMs > now)
     ) {
-      const remainingPercent = Math.max(0, Math.min(100, Math.round(state.remainingFraction * 10000) / 100));
-      const usedPercent = Math.max(0, Math.min(100, Math.round((100 - remainingPercent) * 100) / 100));
+      const clampedFraction = Math.max(0, Math.min(1, state.remainingFraction));
+      const usedPercent = usedPercentFromFraction(clampedFraction);
+      const remainingPercent = remainingPercentFromFraction(clampedFraction) ?? 0;
       windows.push({
         id: `vibe-acp:${name}:allowance`,
         kind: "custom",

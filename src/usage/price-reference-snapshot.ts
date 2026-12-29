@@ -2,13 +2,7 @@ import type { Cost4 } from "./expected-prices";
 import type { MatchedPrice } from "./cost";
 import { COST4_RATE_KEYS, isValidCost4Rate } from "./user-cost-validation";
 
-/**
- * Frozen ingestion-time outcome of an explicit `providers.<name>.modelPriceReferences` rule.
- *
- * Stored on persisted usage rows and attempts so historical totals keep their original
- * API-equivalent estimate and pricing source even when references or referenced catalog
- * prices change later, and so rows written under an invalid reference stay unpriced.
- */
+/** Frozen ingestion-time outcome of an explicit `providers.<name>.modelPriceReferences` rule. */
 export type PersistedPriceReferenceSnapshot =
   | {
     kind: "resolved";

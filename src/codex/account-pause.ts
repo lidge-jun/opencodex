@@ -5,7 +5,6 @@ import { deleteConfigTopLevelKey } from "../config/rebase-provenance";
 import { MAIN_CODEX_ACCOUNT_ID } from "./account-id";
 import { invalidateRetainedNativeMainLogin } from "./native-main-credentials";
 
-/** Whether an account is administratively excluded from future pool selection. */
 export function isCodexAccountPaused(config: OcxConfig, accountId: string): boolean {
   return config.pausedCodexAccountIds?.includes(accountId) ?? false;
 }

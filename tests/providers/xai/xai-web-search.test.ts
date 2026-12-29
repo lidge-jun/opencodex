@@ -238,11 +238,8 @@ describe("loop dispatch: xai arm fails closed without a sidecar (review blocker)
       } satisfies WebSearchLoopDeps);
       // Drain the SSE so the loop completes.
       await new Response(response.body).text();
-      // No network fetch may have carried the forward headers (executors were never invoked).
       expect(capturedForwardFetches).toEqual([]);
-      // The pool recorder belongs to the OpenAI executor path only.
       expect(poolRecorded).toBe(0);
-      // The second pass received the graceful error tool result.
       expect(sawToolResult).toContain("without a resolved Grok OAuth provider");
     } finally {
       globalThis.fetch = realFetch;

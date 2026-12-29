@@ -1,9 +1,11 @@
+import { refreshRecordState } from "../helpers/credential-records";
+import { refreshAccessToken } from "../helpers/refresh-stored-account";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { OAuthLoginRequiredError, OAUTH_PROVIDERS, refreshAnthropicAccountWithLock } from "../../src/oauth";
-import { credentialGeneration, getAccountCredential, getAccountSet, readOAuthRefreshIntent, saveCredential } from "../../src/oauth/store";
+import { OAuthLoginRequiredError, OAUTH_PROVIDERS, } from "../../src/oauth";
+import { getAccountCredential, getAccountSet, saveCredential } from "../../src/oauth/store";
 import { socks5Fetch } from "../../src/lib/socks5-fetch";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
@@ -59,11 +61,11 @@ async function twoRefreshes(first: (init: RequestInit) => Promise<Response>) {
     if (tokenRequests === 1) return first(init!);
     return Response.json({ access_token: "fresh", refresh_token: "rt-fresh", expires_in: 3600 });
   }) as typeof fetch;
-  const refresh = () => refreshAnthropicAccountWithLock("anthropic", id, OAUTH_PROVIDERS.anthropic!, credential);
+  const refresh = () => refreshAccessToken("anthropic", id, OAUTH_PROVIDERS.anthropic!, credential);
   const firstError = await refresh().then(() => undefined, error => error as Record<string, unknown>);
-  const pendingAfterFirst = readOAuthRefreshIntent("anthropic", id);
+  const recordAfterFirst = refreshRecordState("anthropic", credential.refresh);
   const second = await refresh().then(token => ({ token }), error => ({ error }));
-  return { id, credential, firstError, pendingAfterFirst, second, tokenRequests: () => tokenRequests };
+  return { id, credential, firstError, recordAfterFirst, second, tokenRequests: () => tokenRequests };
 }
 
 describe("a refused first connection stays retryable (#8577)", () => {
@@ -72,7 +74,7 @@ describe("a refused first connection stays retryable (#8577)", () => {
     // Real Bun transport; the destination is loopback too, so nothing can reach Anthropic.
     const run = await twoRefreshes(init => originalFetch(TOKEN_URL, { ...init, proxy } as RequestInit));
     expect(run.firstError).toMatchObject({ name: "AnthropicTokenError", requestNotSent: true });
-    expect(run.pendingAfterFirst).toBeUndefined();
+    expect(run.recordAfterFirst).toBe("absent");
     expect(run.second).toEqual({ token: "fresh" });
     expect(run.tokenRequests()).toBe(2);
     expect(getAccountSet("anthropic")!.accounts[0]!.needsReauth).toBeUndefined();
@@ -82,7 +84,7 @@ describe("a refused first connection stays retryable (#8577)", () => {
     const proxy = `socks5://127.0.0.1:${await closedLoopbackPort()}`;
     const run = await twoRefreshes(init => socks5Fetch(TOKEN_URL, init, proxy));
     expect(run.firstError).toMatchObject({ name: "AnthropicTokenError", requestNotSent: true });
-    expect(run.pendingAfterFirst).toBeUndefined();
+    expect(run.recordAfterFirst).toBe("absent");
     expect(run.second).toEqual({ token: "fresh" });
   });
 
@@ -94,7 +96,7 @@ describe("a refused first connection stays retryable (#8577)", () => {
   ];
   for (const [name, first] of ambiguous) test(`${name} keeps the replay guard`, async () => {
     const run = await twoRefreshes(first);
-    expect(run.pendingAfterFirst).toMatchObject({ generation: credentialGeneration(run.credential) });
+    expect(run.recordAfterFirst).toBe("dispatched");
     expect((run.second as { error?: unknown }).error).toBeInstanceOf(OAuthLoginRequiredError);
     expect(run.tokenRequests()).toBe(1);
   });

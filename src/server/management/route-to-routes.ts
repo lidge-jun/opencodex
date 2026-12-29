@@ -58,7 +58,6 @@ async function view(ctx: ManagementContext, selected?: string): Promise<RouteToS
     if (home.clients.some(row => row.intent === "unresolved")) warnings.push(HOME_ASIDE_UNRESOLVED_MESSAGE);
     rows.push(home);
   }
-  // Read once: a Child without its own Aside entry inherits the same unresolved default.
   let inherited: ReturnType<typeof readHomeRouteIntentStateAsideTolerant> | undefined;
   for (const link of links) {
     if (selection !== "all" && selection !== link.id) continue;
@@ -211,8 +210,6 @@ export async function handleRouteToRoutes(ctx: ManagementContext, deps: RouteToR
       if (selected === undefined) for (const link of devices(ctx)) { if (!ephemeral(link)) homeRouteIntentWatch.notify(link.id); }
       else if (selected !== "home") homeRouteIntentWatch.notify(selected);
     });
-    // A default is also the Home's desired state. A device write waits for that Child's tick.
-    // A Home inherit for a native client sets its switch to the default Children inherit.
     let decided: RouteClientOutcome | undefined;
     if (selected === undefined || selected === "home") {
       decided = (await applyHome(ctx, write.overwriteConflict, deps, write.client, commit, write.client,
@@ -241,7 +238,6 @@ export async function handleRouteToRoutes(ctx: ManagementContext, deps: RouteToR
           : `The Home did not apply ${write.client} (${decided.outcome})${detail}`,
         code: "route_apply_unresolved", desiredCommitted: saved }, 409);
       }
-      // A default or a non-native devices.home override is route policy saved before the apply.
       return reply({ ...status, error: `${desiredCommitted ? "Route policy was saved, but the" : "The"} Home did not apply ${write.client} (${decided.outcome})${detail}`,
         code: "route_apply_unresolved", desiredCommitted }, 409);
     }

@@ -261,7 +261,6 @@ describe("translated Claude lane carries typed web tools to Anthropic", () => {
     const tools = wire.tools as Record<string, unknown>[];
     expect(tools.map(t => t.name)).toEqual(["Read", "web_search", "web_fetch"]);
     expect(tools[1]).toMatchObject(WEB_SEARCH);
-    // The caller's own breakpoint is dropped; the adapter's tools breakpoint lands on the last tool.
     expect(tools[2]).toMatchObject({ type: "web_fetch_20250910", name: "web_fetch", max_uses: 2 });
     expect(tools[2]!.cache_control).toEqual({ type: "ephemeral", ttl: "1h" });
   });
@@ -403,7 +402,6 @@ describe("server-side web_fetch reaches the Claude client", () => {
         expect(blocks.map(b => b.type)).toEqual(["server_tool_use", "web_fetch_tool_result", "text"]);
         expect(blocks[0]).toMatchObject({ name: "web_fetch", input: { url: "https://bun.sh/blog" } });
         expect(blocks[1]).toEqual({ type: "web_fetch_tool_result", tool_use_id: blocks[0]!.id, content: result });
-        // A fetch is not a search.
         expect(usage.server_tool_use).toBeUndefined();
       }
     });
@@ -424,7 +422,6 @@ describe("anthropic adapter: typed web tools beside function tools", () => {
   });
 });
 
-/** The client's content blocks rebuilt from its SSE, as Claude Code stores them for the next turn. */
 function clientContent(clientSse: string): Record<string, unknown>[] {
   const blocks: Record<string, unknown>[] = [];
   const inputs: string[] = [];
@@ -479,8 +476,6 @@ describe("a server-tool exchange the client replays reaches Anthropic in place",
     const second = [{ ...use, id: "srvtoolu_2" }, { ...result, tool_use_id: "srvtoolu_2" }];
     const third = [{ ...use, id: "srvtoolu_3" }, { ...result, tool_use_id: "srvtoolu_3" }];
     const read = (id: string) => ({ type: "tool_use", id, name: "Read", input: {} });
-    // Shape of the maintainer's counterexample on #7236: an earlier string-content turn with the same text,
-    // then repeated text anchors around identical searches, identical calls and signed thinking.
     const { wire } = await claudeTurn("https://api.anthropic.com", OK_TURN, "anth", [
       { role: "user", content: "Hi" }, { role: "assistant", content: "Bun shipped." },
       { role: "user", content: "What did Bun release?" },
@@ -493,7 +488,6 @@ describe("a server-tool exchange the client replays reaches Anthropic in place",
     const ids = (wire.messages as { content: unknown }[])
       .map(m => Array.isArray(m.content) ? m.content.map(b => { const r = b as Record<string, unknown>; return String(r.id ?? r.tool_use_id ?? r.type); }) : []);
     expect(ids[1]).toEqual(["text"]);
-    // Only srvtoolu_3, anchored on the unique call toolu_a, replays; the text-anchored runs are ambiguous.
     expect(ids[3]).toEqual(["thinking", "text", "text", "thinking", "srvtoolu_3", "srvtoolu_3", "toolu_a", "toolu_b"]);
   });
 

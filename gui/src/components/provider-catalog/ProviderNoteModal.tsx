@@ -1,17 +1,3 @@
-/**
- * Full-text popup for a catalog row's provider note.
- *
- * The catalog clamps a note to two lines, because a few of them are paragraphs: the
- * `opencode-free` note is ~1100 characters and `meta-muse` is longer still, and at the
- * modal width either one fills the entire 360px scroll viewport, so the row it belongs
- * to becomes the only row a user can see.
- *
- * Native `<dialog>` + `showModal()`, deliberately the same shape as
- * `OAuthTosWarningModal`: it gives focus trapping and a backdrop for free, and — the
- * part a hand-rolled overlay does not get — it restores focus to the control that
- * opened it when it closes. It is rendered as a sibling of the add-provider overlay
- * rather than inside it, so there is no dialog nested in a dialog's DOM.
- */
 import { useCallback, useEffect, useId, useRef } from "react";
 import { useT } from "../../i18n/shared";
 import { IconX } from "../../icons";

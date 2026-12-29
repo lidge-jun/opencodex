@@ -13,8 +13,36 @@ const GENERATED_PREFIXES = [
 const BEHAVIOR_PREFIXES = ["src/", "gui/src/"];
 const TEST_PREFIXES = ["tests/"];
 const TEST_FILE_PATTERN = /(?:^|\/)(?:__tests__\/.*|[^/]+\.(?:test|spec)\.[^.]+)$/;
-const SUPPRESSION_PATTERN = /(?:@ts-ignore|@ts-nocheck|eslint-disable|biome-ignore|prettier-ignore)/;
-const FOCUSED_TEST_PATTERN = /\b(?:describe|it|test)\.(?:only|skip)\s*\(/;
+const SUPPRESSION_PATTERN = /@ts-(?:ignore|nocheck|expect-error\b(?![^\p{L}\p{N}]*[\p{L}\p{N}]))|(?:eslint|oxlint)-disable|(?:biome|prettier)-ignore/u;
+const FOCUSED_TEST_PATTERN = /\b(?:describe|it|test)(?:\s*\.\s*(?:concurrent|serial))?\s*\.\s*(?:only|skip|todo)\b(?=\s*(?:\(|\.|$))/;
+const REDUCTION_LABELS = ["refactor-only", "debloat"];
+
+function lineCounts(file) {
+  if (Number.isSafeInteger(file.additions) && Number.isSafeInteger(file.deletions)) return file;
+  const lines = (file.patch ?? "").split("\n");
+  return {
+    additions: lines.filter(line => line.startsWith("+") && !line.startsWith("+++ ")).length,
+    deletions: lines.filter(line => line.startsWith("-") && !line.startsWith("--- ")).length,
+  };
+}
+
+// Only production deletions can offset production additions.
+function isReduction(files, labels) {
+  const production = path => path && isBehaviorPath(path) && !isTestPath(path) && !/\.mdx?$/i.test(path);
+  let added = 0;
+  let deleted = 0;
+  let removedFile = false;
+  for (const file of files) {
+    if (![file.filename, file.previous_filename].some(production)) continue;
+    const { additions, deletions } = lineCounts(file);
+    if (!additions && !deletions && file.status !== "removed") return false;
+    added += additions;
+    deleted += deletions;
+    removedFile ||= file.status === "removed";
+  }
+  if (added === 0) return deleted > 0 || removedFile;
+  return deleted > added && REDUCTION_LABELS.some(label => labels.has(label));
+}
 
 function addedLines(patch) {
   if (typeof patch !== "string") return [];
@@ -194,6 +222,7 @@ function assessHygiene({ files = [], labels = [] }) {
   if (
     behaviorChanged &&
     !testsChanged &&
+    !isReduction(files, labelSet) &&
     !labelSet.has("test-exception-approved")
   ) {
     failures.push({ code: "missing_regression_test" });
@@ -279,7 +308,7 @@ const HYGIENE_FAILURE_HINTS = {
   new_suppression:
     "A new TypeScript, lint, formatter, or similar suppression was added. Fix the underlying issue or obtain `suppression-approved`.",
   focused_or_skipped_test:
-    "A focused or skipped test was added. Restore the complete suite or obtain `test-exception-approved`.",
+    "A focused, skipped or pending test was added. Restore the complete suite or obtain `test-exception-approved`.",
   empty_catch:
     "An empty catch block was added. Handle, report, or deliberately propagate the error.",
   unsponsored_surface:
@@ -301,6 +330,7 @@ const HYGIENE_GATE_LABELS = [
   "generated-change-approved",
   "dependency-change-approved",
   "attribution-approved",
+  ...REDUCTION_LABELS,
 ];
 
 /**
@@ -316,6 +346,7 @@ const HEAD_BOUND_APPROVAL_LABELS = [
   "generated-change-approved",
   "dependency-change-approved",
   "attribution-approved",
+  ...REDUCTION_LABELS,
 ];
 
 /** Issue events after which the head can point at an earlier commit again. */
@@ -485,6 +516,7 @@ module.exports = {
   isBehaviorPath,
   isGeneratedPath,
   isTestPath,
+  lineCounts,
   needsHeadRewriteCount,
   parseApprovalRecord,
   reconcileHeadBoundApprovals,

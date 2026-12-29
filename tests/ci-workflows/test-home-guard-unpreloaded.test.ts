@@ -109,7 +109,6 @@ const ATTEMPTS = String.raw`
   const store = await import(repo + "src/oauth/store.ts");
   const codexStore = await import(repo + "src/codex/account-store.ts");
   const kimi = await import(repo + "src/oauth/kimi.ts");
-  const nous = await import(repo + "src/oauth/nous.ts");
   out.configDir = config.getConfigDir();
   const cred = { access: "fixture-access", refresh: "fixture-refresh", expires: Date.now() + 3_600_000, email: "fixture@example.test" };
   const chain = (error: unknown): string => {
@@ -131,20 +130,26 @@ const ATTEMPTS = String.raw`
   await attempt("setActiveAccount", () => store.setActiveAccount("kimi", "fixture-account"));
   await attempt("removeAccount", () => store.removeAccount("kimi", "fixture-account"));
   await attempt("mergeAccountCredential", () => store.mergeAccountCredential("kimi", "fixture-account", cred));
-  await attempt("writeOAuthRefreshIntent", () => store.writeOAuthRefreshIntent("kimi", "fixture-account", "generation"));
+  const wal = await import(repo + "src/oauth/credential-protocol/wal.ts");
+  const retired = await import(repo + "src/oauth/credential-protocol/retired.ts");
+  const lease = await import(repo + "src/oauth/credential-protocol/lease.ts");
+  const grant = "a".repeat(64);
+  await attempt("credentialRecord", () => wal.createCredentialRecord({ v: 1, state: "dispatched", attempt: "a", engine: "ts", epoch: 0,
+    issuer: "https://fixture.invalid", baseGrant: grant, startedAt: 1, targets: [], origin: "cli", next: null }));
+  await attempt("retiredGrant", () => retired.retireCredentialGrant(grant, null));
+  await attempt("credentialLease", async () => (await lease.acquireCredentialLease(grant)).release());
   await attempt("refreshIntentLock", async () => (await store.createOAuthRefreshIntentLock("kimi", "fixture-account").acquire()).release());
   await attempt("saveCodexAccountCredential", () => codexStore.saveCodexAccountCredential("fixture-codex", { accessToken: "a", refreshToken: "r", accountId: "acct", expiresAt: Date.now() + 3_600_000 } as never));
   await attempt("codexAuthJsonMirror", () => config.atomicWriteFile("__CODEX_AUTH__", "{}\n"));
   await attempt("saveConfig", () => config.saveConfig({ providers: {}, defaultProvider: "openai", port: 10100 } as never));
   await attempt("kimiDeviceId", () => kimi.refreshKimiToken("fixture-refresh"));
-  await attempt("nousRefreshIntent", () => nous.refreshNousToken("fixture-refresh"));
   console.log("REPORT " + JSON.stringify(out));
 `;
 
 const WRITE_PATHS = [
   "saveCredential", "upsertCredentialByIdentity", "saveAccountCredential", "setActiveAccount", "removeAccount",
-  "mergeAccountCredential", "writeOAuthRefreshIntent", "refreshIntentLock", "saveCodexAccountCredential",
-  "codexAuthJsonMirror", "saveConfig", "kimiDeviceId", "nousRefreshIntent",
+  "mergeAccountCredential", "credentialRecord", "retiredGrant", "credentialLease", "refreshIntentLock", "saveCodexAccountCredential",
+  "codexAuthJsonMirror", "saveConfig", "kimiDeviceId",
 ];
 
 /**
@@ -224,9 +229,7 @@ describe("bun test without the preload (#7407)", () => {
     expect(Object.keys(auth)).toContain("anthropic");
     // The writers that now assert first still persist before their network call fails.
     expect(readFileSync(join(home, ".opencodex", "kimi-device-id"), "utf8").trim()).not.toBe("");
-    const intents = readdirSync(join(home, ".opencodex", ".nous-refresh-intent")).filter(name => name.endsWith(".json"));
-    expect(intents.length).toBe(1);
-    expect(JSON.parse(readFileSync(join(home, ".opencodex", ".nous-refresh-intent", intents[0]!), "utf8")).status).toBeString();
+    expect(readdirSync(join(home, ".opencodex", "credential-wal"))).toEqual(["a".repeat(64) + ".json"]);
   }, CHILD_MS + 5_000);
 
   // Only "0" opts out; any other value is normalised to "1" before a helper can inherit it.

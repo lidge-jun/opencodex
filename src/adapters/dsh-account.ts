@@ -81,7 +81,6 @@ export function createDshAccountAdapter(
         }
       }
 
-      // Set authoritative DeepSeek Harness Account headers strictly at the end
       headers["x-dsh-auth-token"] = token;
       headers["anthropic-version"] = "2023-06-01";
       if (!headers["Content-Type"]) headers["Content-Type"] = "application/json";

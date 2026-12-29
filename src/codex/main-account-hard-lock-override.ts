@@ -1,17 +1,5 @@
 import { validResetAtToMs } from "./quota-types";
 
-/**
- * Window-scoped unlock of the main-account hard lock ("use until 100% for this window").
- *
- * An unlock lives in process memory only. It ends at the window's reset, when the observed main
- * identity changes, when a different reset is observed for its window, or when OpenCodex restarts,
- * whichever comes first; protection then resumes. Nothing is persisted, so nothing can revive an
- * ended unlock.
- *
- * This is a leaf module: quota ingestion and the main identity cache call into it directly, so the
- * transitions it records are active from process start without any registration.
- */
-
 export type MainHardLockWindowKind = "short" | "long";
 export type MainHardLockWindowPeriod = "short" | "weekly" | "monthly";
 
@@ -24,7 +12,6 @@ export interface MainHardLockOverrideEntry {
   expiresAt: number;
 }
 
-/** One reset observed for a window, straight from an ingestion source. */
 export interface MainHardLockResetEvidence {
   /** Absent when the source window declares no duration (unclassified). */
   kind?: MainHardLockWindowKind;
@@ -108,14 +95,8 @@ export function observeMainHardLockOverrideIdentity(identityKey: string | undefi
   for (const stored of live()) if (stored.entry.identityKey !== identityKey) terminate(stored, "identity");
 }
 
-/**
- * Record what one fenced main policy observation says about each window's reset, before any merge
- * can retain an older tuple. A known (or pinned) unlock ends on any different reset for its window;
- * an unlock created with an unknown reset pins the first reset of its own window instance, and ends
- * on a later instance or a passed reset. A reset from a window without a declared duration cannot be
- * attributed: it ends every unknown-reset unlock and every known one bound to a different reset, and
- * never pins.
- */
+// A reset from a window without a declared duration cannot be attributed: it ends every
+// unknown-reset unlock and every known one bound to a different reset, and never pins.
 export function observeMainHardLockOverrideReading(
   identityKey: string, evidence: readonly MainHardLockResetEvidence[], now: number,
 ): void {
@@ -197,7 +178,6 @@ export interface MainHardLockUnlockWindowInput {
   period: MainHardLockWindowPeriod;
   /** Unix seconds or ms; absent when the reading carries no reset. */
   resetAt?: number;
-  /** Whether the reading has this window at all. */
   observed: boolean;
 }
 

@@ -40,13 +40,7 @@ export function classifyStepChildError({ code, message }: StepProtocolErrorPaylo
   return new StepSessionError(SESSION_FAILURE);
 }
 
-/**
- * Failure text for this route.
- *
- * Every other failure on a CLI-backed provider becomes an event on the client stream rather than a
- * thrown error, so a refusal is what the operator actually reads. Keeping the mapping in one module
- * means the wording and the status a client can retry on are decided in one place.
- */
+/** Failure text for this route. */
 
 export function refusal(
   message: string,

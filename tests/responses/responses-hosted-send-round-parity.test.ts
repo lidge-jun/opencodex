@@ -1,13 +1,3 @@
-/**
- * A hosted web-search turn under transientRetryOn5xx: { attempts: 1 } makes the same model sends
- * whether the caller names the provider directly or reaches it as a Combo target.
- *
- * Round 1 asks for web_search, the bridge runs one (stubbed) Exa search, and round 2 answers.
- * Hosted bridge rounds are not transient retries, so neither path counts round 2 against the
- * configured attempts. The child-owned prepaid booking must not change that for Combo targets:
- * before it existed, the Combo path and the direct path already agreed at two sends, and a regression
- * to one send on either path would cut the hosted turn short.
- */
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -49,7 +39,6 @@ afterEach(() => {
   }
 });
 
-/** Round 1 calls web_search; every later round answers. */
 function chatRound(round: number): Response {
   const chunks = round === 1
     ? [

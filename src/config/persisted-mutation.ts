@@ -16,10 +16,6 @@ export type PersistedConfigMutationOutcome<T> =
   /** `lost`: this call read a usable file and it was gone by a later read, so it is not a first use. */
   | { status: "unavailable"; reason: "missing" | "invalid" | "conflict"; lost?: true };
 
-/**
- * Throw the refusal the user has to read when a later build wrote the file. Also for a request that
- * changes something outside the file first, such as a remote host, and could not save the result.
- */
 export function assertPersistedConfigNotNewer(): void {
   assertConfigNotNewer(readRawConfigJson());
 }
@@ -54,14 +50,9 @@ function unavailableAfterRead(snapshot: ConfigFileSnapshot): PersistedConfigMuta
   return { status: "unavailable", reason, ...(reason === "missing" ? { lost: true as const } : {}) };
 }
 
-/**
- * Patch a schema-valid on-disk config under the shared mutation lock. Cooperating writers are
- * serialized; the callback is rerun on the newest snapshot so observed direct byte changes rebase
- * and credential predicates are re-evaluated immediately before the atomic commit. A writer that
- * ignores the coordinator can still change bytes after the final check because the filesystem has
- * no portable conditional rename. Missing or malformed config always fails closed and is never
- * recreated from a prior snapshot.
- */
+// Patch a schema-valid on-disk config under the shared mutation lock. Cooperating writers are
+// serialized; the callback is rerun on the newest snapshot so observed direct byte changes rebase
+// and credential predicates are re-evaluated immediately before the atomic commit.
 export function mutatePersistedConfig<T>(
   mutate: (config: OcxConfig) => PersistedConfigMutation<T>,
 ): PersistedConfigMutationOutcome<T> {

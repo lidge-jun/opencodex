@@ -107,7 +107,6 @@ test("add proves the route against a private snapshot of the one pinned line, th
   expect(h.probes[0]!.knownHostsText).toBe("pen-alpha ssh-ed25519 " + KEY + "\n");
   expect(routesOf(h)).toEqual(["alpha-lan", "pen-alpha"]);
   expect(h.events).toEqual(["store", "reload"]);
-  // The pin is never written.
   expect(readFileSync(h.knownHostsPath, "utf8")).toBe(before);
   expect(h.store.links[0]!.hostKeyFingerprint).toBe(FP);
   expect(h.store.links[0]!.alias).toBe("pen-alpha");

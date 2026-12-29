@@ -1,22 +1,3 @@
-/**
- * Combo target pinning for an in-flight tool loop (#7298).
- *
- * A combo picks a target per request. A tool loop is several requests that together form one
- * assistant turn: the model emits a call, the client runs it, and the next request carries the
- * result back. Re-picking between those requests hands the second half of a turn to a model that
- * did not produce the first half. That is wasteful at best (a cold prompt cache, a different
- * plan) and a hard failure at worst: DeepSeek's thinking mode refuses a tool continuation whose
- * call carries no reasoning it can read, and a GPT turn never leaves one.
- *
- * So a continuation whose input ends in a tool output keeps the target that completed the lane's
- * previous turn, as long as that target is still selectable right now: enabled, still in the
- * combo, out of cooldown and passing every per-request eligibility filter the caller supplies.
- * When it is not, normal selection (and normal failover) runs, and the strict serializers make
- * the foreign history acceptable instead: see `backfillBareToolCallTurnReasoning` and the Chat
- * adapter's reasoning placeholder.
- *
- * A new user message is never pinned; re-deciding per user turn is what a combo is for.
- */
 import { createHash } from "node:crypto";
 import { getCombo, pickComboTarget, targetKey, type ComboPick } from "../../combos";
 import { comboTargetUnavailableCause } from "../../combos/resolve";
@@ -43,7 +24,6 @@ export function comboToolLoopRouteIdentity(route: RouteResult): string {
   ])).digest("hex");
 }
 
-/** Whether `selector` still resolves to the route a pinned continuation recorded. A selector that no longer resolves does not. */
 export function pinnedRouteStillResolves(config: OcxConfig, selector: string, routeIdentity: string | undefined): boolean {
   const slash = selector.indexOf("/");
   if (slash <= 0) return false;
@@ -57,7 +37,6 @@ export function pinnedRouteStillResolves(config: OcxConfig, selector: string, ro
   }
 }
 
-/** Whether the live config still lists `target` in Combo `comboId`. A pinned continuation needs both to remain. */
 export function comboStillHasTarget(config: OcxConfig, comboId: string, target: Pick<NormalizedComboTarget, "provider" | "model">): boolean {
   return getCombo(config, comboId)?.targets.some(candidate => targetKey(candidate) === targetKey(target)) === true;
 }
@@ -116,7 +95,6 @@ export function toolLoopPinnedPick(args: {
     return "quota-exhausted";
   }
   const pick = pickComboTarget(args.config, args.comboId, {
-    // This is a continuation of a previously selected target, outside the new-turn order.
     exclude: combo?.quotaOnlyFallback ? combo.targets.map(targetKey).filter(key => key !== previousKey) : undefined,
     eligible: target => targetKey(target) === previousKey && args.eligible(target),
     exhaustionRecoveryEligible: args.exhaustionRecoveryEligible,

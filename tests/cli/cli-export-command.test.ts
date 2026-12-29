@@ -1,11 +1,3 @@
-/**
- * `ocx export` CLI surface (devlog 260731_client_config_export/020 accept criteria).
- *
- * The serializers themselves are covered by tests/config/client-config-export.test.ts; this file
- * covers only what the CLI boundary owns: stdout purity under --json, the human framing,
- * --out overwrite refusal, argument validation, the proxy-down path, and the standing
- * no-secret rule.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -279,7 +271,6 @@ describe("ocx export human output (accept criterion 2)", () => {
     expect(result.stdout).toContain(join("opencode", "opencode.json"));
     expect(result.stdout).toContain("Merge this generated configuration into that file; do not replace it.");
     expect(result.stdout).toContain("export OPENCODEX_OPENCODE_API_KEY=");
-    // Three visible models; only `custom/no-context` lacks an authoritative window.
     expect(result.stdout).toContain("3 models; 1 omit context limits");
   });
 
@@ -303,7 +294,6 @@ describe("ocx export --out (accept criterion 3)", () => {
 
     expect(result.code).toBe(0);
     expect(JSON.parse(readFileSync(target, "utf8"))).toEqual(JSON.parse(result.stdout));
-    // The write note is a diagnostic; it must not pollute the --json byte stream.
     expect(result.stderr).toContain(`Wrote ${target}`);
   });
 
@@ -378,7 +368,6 @@ describe("ocx export argument validation (accept criterion 4)", () => {
     expect(toml.code).toBe(0);
     const tomlText = readFileSync(tomlTarget, "utf8");
     expect(Bun.TOML.parse(tomlText)).toHaveProperty("providers.opencodex");
-    // Exactly one trailing newline, for every format.
     expect(tomlText.endsWith("\n")).toBe(true);
     expect(tomlText.endsWith("\n\n")).toBe(false);
   });
@@ -483,7 +472,6 @@ describe("ocx export never serializes a key (accept criterion 6)", () => {
       const result = await run(args, { baseUrl: proxy.baseUrl, config: withKey });
       expect(result.code).toBe(0);
       expect(result.stdout).not.toContain("ocx_");
-      // The env REFERENCE is present; the value it stands for never is.
       expect(result.stdout).toContain(envRef);
     }
   });
@@ -675,8 +663,6 @@ describe("ocx export with an unresolvable client destination", () => {
   test("exports and writes --out once, reporting the destination as unknown", async () => {
     const proxy = fakeProxy();
     const oldDataDir = process.env.ZCODE_DATA_DIR;
-    // A relative override is a ClientPathError, the same class the ZCode bootstrap
-    // resolver raises for malformed or relative dataBaseDir settings (#6932).
     process.env.ZCODE_DATA_DIR = "relative-zcode-root";
     try {
       const target = join(tempDir(), "zcode-config.json");

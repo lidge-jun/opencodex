@@ -39,7 +39,6 @@ describe("Antigravity 403 body boundary", () => {
     // The marker prefix must stay what the normalizer actually writes for a 403.
     expect(denied("The caller does not have permission").startsWith(ANTIGRAVITY_ACCESS_DENIED_PREFIX)).toBe(true);
     expect(await isAntigravityAccessDeniedRefusal(new Response(denied("The caller does not have permission"), { status: 403 }))).toBe(true);
-    // verify-account has its own durable quarantine path; this one must not pre-empt it.
     expect(await isAntigravityAccessDeniedRefusal(new Response(denied("Please verify your account to continue."), { status: 403 }))).toBe(false);
     expect(await isAntigravityAccessDeniedRefusal(new Response(`${ANTIGRAVITY_VALIDATION_REQUIRED_PREFIX}: x`, { status: 403 }))).toBe(false);
     expect(await isAntigravityAccessDeniedRefusal(new Response(denied("The caller does not have permission"), { status: 401 }))).toBe(false);
@@ -58,7 +57,6 @@ describe("Antigravity 403 body boundary", () => {
     expect(await isAntigravityAccessDeniedRefusal(new Response(denied("nope"), { status: 403 }), aborted.signal)).toBe(false);
     // Sidecar dispatch sees the raw Google envelope and normalizes it itself.
     expect(await isAntigravityRawValidationRefusal(new Response(JSON.stringify({ error: { code: 403, status: "PERMISSION_DENIED", message: "nope" } }), { status: 403 }))).toBe(true);
-    // The sidecar leaves a verify-account demand to the quarantine path too.
     expect(await isAntigravityRawValidationRefusal(new Response(JSON.stringify({ error: { code: 403, status: "PERMISSION_DENIED", message: "Please verify your account to continue." } }), { status: 403 }))).toBe(false);
     expect(await isAntigravityRawValidationRefusal(new Response(JSON.stringify({ error: { code: 500, status: "INTERNAL", message: "nope" } }), { status: 500 }))).toBe(false);
   });
@@ -197,9 +195,6 @@ describe("vertex retry fetch", () => {
     });
   }
 
-  // #5044. A refused recovery used to leave nothing behind: one physical send, no recovery
-  // kind, and a real upstream response — byte-identical in the log to a request where no
-  // retry was ever eligible. Those two need opposite follow-ups.
   test.each([429, 503] as const)("a retry the budget refuses is attributed, not silent (%s)", async status => {
     const parent = createRequestExecutionBudget();
     parent.used = 3;
@@ -226,7 +221,6 @@ describe("vertex retry fetch", () => {
       // a substitute for it.
       expect(response).toBe(first);
       expect(withheld).toEqual(["retry-send-budget"]);
-      // And it did not become a send: `sendCount` must keep meaning "requests actually made".
       expect(ordinals).toEqual([1]);
       expect(fixture.calls).toHaveLength(1);
       expect(parent.used).toBe(4);

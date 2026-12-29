@@ -30,7 +30,6 @@ export function boundedValidationIssues(value: unknown): ValidationIssue[] | und
   return issues;
 }
 
-/** Extract only schema field identities, collapsing message locations without retaining values. */
 export function upstreamValidationIssues(payload: unknown): ValidationIssue[] | undefined {
   if (!isRecord(payload) || !Array.isArray(payload.detail)) return undefined;
   return boundedValidationIssues(payload.detail.slice(0, 64).map(item => {

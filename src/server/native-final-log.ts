@@ -1,12 +1,3 @@
-/**
- * Final request-log ownership for a native ingress that converts an inner Chat response.
- *
- * The inner Chat path keeps its own observation, attempt and usage accounting and its own
- * callback ordering. Its final-log requests are intercepted: the first one is recorded as the
- * physical attempt's settlement and nothing is written. The native handler, which alone knows
- * whether its conversion succeeded or the client went away, commits exactly once through the
- * ordinary writer. Later inner requests stay inert, so a delayed callback cannot add a row.
- */
 import type { ResponsesTerminalStatus } from "../bridge";
 import {
   addRequestLog,
@@ -34,7 +25,6 @@ export interface NativeFinalLog {
    * false when the bounded fallback elapsed first. Never waits on an upstream cancellation.
    */
   waitForInner(): Promise<boolean>;
-  /** Write the single row. Returns false when a row was already committed. */
   commit(outcome: NativeFinalOutcome): boolean;
 }
 
@@ -52,8 +42,6 @@ export function createNativeFinalLog(
   interceptFinalRequestLog(logCtx, status => {
     if (innerStatus !== undefined) return;
     innerStatus = status;
-    // Resolved on a later microtask, so observations the inner producer makes later in the same
-    // synchronous pass (a relay's completed-response hook, for example) land before the commit.
     wake?.();
   });
   return {

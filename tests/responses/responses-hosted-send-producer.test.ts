@@ -32,7 +32,6 @@ async function bounded<T>(promise: Promise<T>): Promise<T> {
   return Promise.race([promise, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("synthetic producer did not finish")), 2000); })])
     .finally(() => clearTimeout(timer));
 }
-/** Exercise adapter-owned physical admission and consume the synthetic response. */
 async function dispatch(incoming: IncomingMeta) {
   const send = createAdapterPhysicalSend({ sendBudget: incoming.sendBudget, executor: incoming.providerFetch,
     abortSignal: incoming.abortSignal, onPhysicalSend: incoming.onPhysicalSend });

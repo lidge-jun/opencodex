@@ -1,17 +1,4 @@
-/**
- * Cost estimation core (devlog/_plan/260720_toks_speed_price_columns/010).
- *
- * All prices are display-time ESTIMATES (~$), never billing reproductions:
- * - cache detail comes from provider usage as-reported (no session heuristics);
- * - matching is exact native provider/model ID via the jawcode alias table
- *   (no fuzzy, no case-fold, no resolvedModel/requestedModel fallback);
- * - user-configured provider overlay wins, then jawcode nonzero price, then the expected-price overlay
- *   (verified / verified-derived only), then other compiled rates and the online catalogs
- *   (models.dev, OpenRouter). A provider may supply a compiled price reference before online
- *   lookup, or opt in to a reported charge when no rate matches;
- * - a provider's opt-in `priceMultiplier` scales every non-user price, never a user price;
- * - combo sums per-attempt costs and fails closed when any attempt is unpriced.
- */
+/** Cost estimation core. */
 import {
   findVendorCostByModelId,
   getModelMetadata,
@@ -50,7 +37,7 @@ import {
   type ExpectedPriceStatus,
 } from "./expected-prices";
 
-/** Published long-context pricing band (#908). */
+/** Published long-context pricing band. */
 export type ContextTierName = "long";
 
 export interface PriceResolutionOptions {
@@ -65,10 +52,8 @@ export interface PriceResolutionOptions {
 type AttemptCostInput = Pick<PersistedUsageAttempt, "ordinal" | "provider" | "model" | "usage" | "usageStatus" | "tierOutcome" | "cacheProvenance" | "merged" | "priceReferenceSnapshot"> & PriceResolutionOptions;
 
 /**
- * Service-tier provenance. `effectiveServiceTier()` collapses these with `??`,
- * but provider-specific long-context rules need to know WHICH source supplied Fast.
- * Current API rows stack Fast and long rates; legacy exclusive rows and unknown
- * vendor combinations still require response-confirmed provenance.
+ * Service-tier provenance. `effectiveServiceTier()` collapses these with `??`, but provider-specific
+ * long-context rules need to know WHICH source supplied Fast.
  */
 export interface ServiceTierContext {
   responseServiceTier?: string;
@@ -126,18 +111,13 @@ export interface AttemptCostEstimate {
   estimated: boolean;
   /** Applied provider priority-tier multiplier (undefined or 1 = standard). */
   priorityMultiplier?: number;
-  /** Set when the published long-context rate was applied (#908). */
   contextTier?: ContextTierName;
   /** User absolute rates selected for this attempt, separate from catalog tiers. */
   customThresholdApplied?: true;
   /** The numeric estimate is a known floor because the exact Priority price is unavailable. */
   priorityLowerBound?: boolean;
-  /** Set when the Ultrafast schedule priced this attempt (#9138). */
   serviceTierPricing?: ServiceTierPricing;
-  /**
-   * How this attempt was billed. Present only when provider credits priced it: `cost` is then
-   * `providerCredits x creditPriceUsd` and its four token fields carry no allocation.
-   */
+  /** How this attempt was billed. */
   billing?: CreditBilling;
 }
 
@@ -151,7 +131,6 @@ export interface CostEstimate {
   reportedCost?: true;
   /** Applied provider priority-tier multiplier (undefined or 1 = standard). */
   priorityMultiplier?: number;
-  /** Set when any priced attempt used the published long-context rate (#908). */
   contextTier?: ContextTierName;
   /** At least one request/attempt selected the user threshold rates. */
   customThresholdApplied?: true;
@@ -159,11 +138,7 @@ export interface CostEstimate {
   priorityLowerBound?: boolean;
   /** Ultrafast pricing applied to the request or, for a combo, to at least one attempt. */
   serviceTierPricing?: ServiceTierPricing;
-  /**
-   * Billing basis for the aggregate. `provider-credits` means every priced attempt shared one
-   * credit price and the credits are summed; `mixed` means the attempts were not all billed the
-   * same way, so the total is real but the split is only available per attempt.
-   */
+  /** Billing basis for the aggregate. */
   billing?: CreditBilling;
 }
 
@@ -185,15 +160,9 @@ function hasNonZeroCost(cost: Cost4): boolean {
 }
 
 /**
- * Normalize inclusive OcxUsage (types.ts: inputTokens INCLUDES cache read/write)
- * into jawcode CostTokens (input = uncached prompt only) without double-charging.
- *
- * Canonical-first with a single legacy retry: the canonical contract says
- * `cachedInputTokens` is read-only tokens, but legacy claude-route rows stored
- * read+write combined there (devlog 070). The two shapes are indistinguishable
- * by fields alone, so we apply the canonical reading first and only when it
- * produces an impossible R+W>I do we retry the legacy recovery
- * (cached - creation). If both readings are contradictory, fail closed (null).
+ * Normalize inclusive OcxUsage (types.ts: inputTokens INCLUDES cache read/write) into jawcode
+ * CostTokens (input = uncached prompt only) without double-charging. If both readings are
+ * contradictory, fail closed (null).
  */
 export function normalizeCostTokens(usage: OcxUsage): CostTokens | null {
   const input = usage.inputTokens;
@@ -222,12 +191,7 @@ export function normalizeCostTokens(usage: OcxUsage): CostTokens | null {
   return null;
 }
 
-/**
- * Price of a 1-hour cache write relative to the 5-minute rate that Cost4.cacheWrite records.
- * Anthropic bills 5m writes at 1.25x and 1h writes at 2x base input, so 2 / 1.25. Scaling the
- * 5m rate (rather than input) keeps every tier multiplier already applied to the Cost4 and keeps
- * a free-write row (cacheWrite 0) free.
- */
+/** Price of a 1-hour cache write relative to the 5-minute rate that Cost4.cacheWrite records. */
 export const CACHE_WRITE_1H_OVER_5M = 2 / 1.25;
 
 /** jawcode unit convention: USD per 1M tokens (jawcode stats/db.ts calculateCatalogCost). */
@@ -281,7 +245,6 @@ function resolveExplicitUserPriceReference(
 /**
  * Capture an ingestion-time snapshot whenever an explicit `modelPriceReferences` rule governs
  * `(provider, modelId)` (and no higher-priority manual `modelCosts` override applies).
- * Returns `undefined` for ordinary models without a configured reference.
  */
 export function capturePriceReferenceSnapshot(
   provider: string,
@@ -353,20 +316,14 @@ export function resolveMatchedPrice(
     }
     provider = namespace;
   }
-  // Memoize by (provider, model): usage summaries iterate hundreds of thousands of
-  // rows that share a handful of provider/model keys, so resolving each time would
-  // dominate /api/usage latency (WP6 audit). The compiled overlays are static;
-  // user overlays get a NEW array identity + version bump on every config refresh,
-  // so memoized rows never go stale.
+  // Memoize by (provider, model): usage summaries iterate hundreds of thousands of rows that share a
+  // handful of provider/model keys, so resolving each time would dominate /api/usage latency.
   if (
     overlays === EXPECTED_PRICE_OVERLAYS
     && userOverlays === activeUserCostOverlays()
     && userReferences === activeUserPriceReferences()
   ) {
     // userCostOverlayVersion() also covers the online catalog and provider pricing registrations.
-    // The decorated price is memoized (stable identity for callers that compare it); the
-    // configured name is part of the key because the multiplier and subscription label follow it,
-    // not the collapsed namespace. The version covers both sets.
     const cacheKey = `${userCostOverlayVersion()} ${options.allowModelLevelFallback !== false} ${options.allowUserPriceReferences !== false} ${configuredName} ${provider} ${modelId}`;
     const cached = priceMemo.get(cacheKey);
     // A memoized miss expires when the catalog can retry, including after source failures.
@@ -384,12 +341,7 @@ function scaleCost4(cost4: Cost4, k: number): Cost4 {
   return { input: cost4.input * k, output: cost4.output * k, cacheRead: cost4.cacheRead * k, cacheWrite: cost4.cacheWrite * k };
 }
 
-/**
- * Relay multiplier and subscription label, applied to non-user prices only. The multiplier is
- * keyed by configured provider name: a literal configured name wins, and an account-qualified
- * label (`anthropic-p2e22d0`) takes its namespace's multiplier, as that provider's model row does.
- * The subscription set also holds exact account identities.
- */
+/** Relay multiplier and subscription label, applied to non-user prices only. */
 function decoratePrice(price: MatchedPrice | null, configuredName: string, namespace: string): MatchedPrice | null {
   if (!price || price.source === "user") return price;
   const multipliers = activePriceMultipliers();
@@ -406,10 +358,8 @@ function decoratePrice(price: MatchedPrice | null, configuredName: string, names
 
 const priceMemo = new Map<string, { price: MatchedPrice | null; retryAt: number }>();
 
-/**
- * Resolution wrapper: exact provider/model lookup first, then the Antigravity
- * base-model fallback for collapsed wire ids.
- */
+// Resolution wrapper: exact provider/model lookup first, then the Antigravity base-model fallback for
+// collapsed wire ids.
 function resolveMatchedPriceInner(
   provider: string,
   modelId: string,
@@ -429,12 +379,9 @@ function resolveMatchedPriceInner(
   return null;
 }
 
-/**
- * Exact provider/model price lookup: user-configured `modelCosts` first, then explicit
- * `modelPriceReferences`, then an exact official correction, the jawcode provider bundle,
- * the expected-price overlay, then the model-level vendor fallback. All-zero catalog rows
- * fall through; user zeros win; invalid explicit references stay unpriced.
- */
+// Exact provider/model price lookup: user-configured `modelCosts` first, then explicit
+// `modelPriceReferences`, then an exact official correction, the jawcode provider bundle, the
+// expected-price overlay, then the model-level vendor fallback.
 function resolveMatchedPriceExact(
   provider: string,
   modelId: string,
@@ -582,22 +529,8 @@ function resolveModelLevelPrice(provider: string, modelId: string): MatchedPrice
   };
 }
 
-/**
- * Aggregators spell a model as `<vendor>/<model>` — CommandCode serves
- * `deepseek/deepseek-v4-flash`, and OpenRouter-shaped presets do the same. The cost
- * catalog stores the bare id, so the exact lookup above misses a price that is present and
- * every request through such a provider reports no cost at all (#3136).
- *
- * Retrying on the tail is only safe while the prefix AGREES with the vendor the matched row
- * belongs to. `findVendorCostByModelId` returns whichever vendor `COST_VENDOR_PRIORITY`
- * reaches first, so an unchecked strip would happily price `openai/claude-opus-4-6` from
- * Anthropic's row — a number that looks authoritative and is wrong. Requiring agreement
- * keeps the failure closed for a genuinely mismatched id.
- *
- * Comparison is normalized because the same vendor is spelled differently across catalogs:
- * `x-ai/grok-4.6` resolves to vendor `xai`. Dashes and case are the only variance seen;
- * anything beyond that stays a miss.
- */
+// Aggregators spell a model as `<vendor>/<model>` — CommandCode serves `deepseek/deepseek-v4-flash`, and
+// OpenRouter-shaped presets do the same.
 function vendorPrefixedCost(modelId: string): ReturnType<typeof findVendorCostByModelId> {
   const slash = modelId.indexOf("/");
   if (slash <= 0 || slash === modelId.length - 1) return undefined;
@@ -612,11 +545,7 @@ function vendorPrefixedCost(modelId: string): ReturnType<typeof findVendorCostBy
   return normalize(found.provider) === normalize(claimedVendor) ? found : undefined;
 }
 
-/**
- * Only measured usage is priced. An `unreported` or `unsupported` row can still carry tokens — a
- * combo whose first leg failed without usage keeps the second leg's — and pricing them reports an
- * understated cost as if it were complete.
- */
+/** Only measured usage is priced. */
 export function isMeasuredStatus(usageStatus: UsageStatus): boolean {
   return usageStatus === "reported" || usageStatus === "estimated";
 }
@@ -625,11 +554,7 @@ function isEstimated(usage: OcxUsage, usageStatus: UsageStatus, priceStatus: Exp
   return usage.estimated === true || usageStatus === "estimated" || priceStatus === "verified-derived";
 }
 
-/**
- * Resolve the effective service tier from persisted log fields.
- * Priority: responseServiceTier (server-confirmed) > requestedServiceTier
- * (client-sent, pre-rewrite) > configuredServiceTier (config.fastMode injection).
- */
+/** Resolve the effective service tier from persisted log fields. */
 export function effectiveServiceTier(entry: {
   responseServiceTier?: string;
   requestedServiceTier?: string;
@@ -638,19 +563,10 @@ export function effectiveServiceTier(entry: {
   return entry.responseServiceTier ?? entry.requestedServiceTier ?? entry.configuredServiceTier;
 }
 
-/**
- * Accepts either the collapsed tier scalar or the full provenance record.
- * A bare string carries no provenance, so it cannot confirm Fast: callers that
- * need long-context exclusivity to be correct must pass the record.
- */
+/** Accepts either the collapsed tier scalar or the full provenance record. */
 export type ServiceTierInput = string | ServiceTierContext;
 
-/**
- * Narrow a persisted log entry to just its tier provenance. Prefer this over
- * `effectiveServiceTier()` at estimator call sites: the collapsed scalar cannot
- * distinguish a response-confirmed Fast request from a merely requested one,
- * and long-context exclusivity depends on that distinction.
- */
+/** Narrow a persisted log entry to just its tier provenance. */
 export function serviceTierContext(entry: ServiceTierContext & { timestamp?: number }): ServiceTierContext {
   const pricedAt = typeof entry.timestamp === "number" && Number.isFinite(entry.timestamp) ? { pricedAt: entry.timestamp } : {};
   if (entry.tierOutcome) {
@@ -700,18 +616,7 @@ function isConfirmedFast(tier?: ServiceTierInput): boolean {
   return typeof tier === "object" && canonicalFastTierMarker(tier.responseServiceTier) === "priority";
 }
 
-/**
- * Select user prompt-length rates, or apply the published context rule in automatic mode.
- * Returns [effectiveCost4, catalogTier, priorityLowerBound, customThresholdApplied].
- *
- * `rawInputTokens` MUST be `usage.inputTokens` (total prompt size), never the
- * normalized billable input — normalization subtracts cache read/write, so a
- * cache-heavy long prompt would fall below the boundary and under-bill.
- *
- * A provider's declaration decides how a response-confirmed priority tier relates to this band.
- * API rows can stack the bands. xAI publishes neither a combined rate nor an exclusion,
- * so its long-context rate remains the known lower bound instead of inventing a stacked multiplier.
- */
+/** Select user prompt-length rates, or apply the published context rule in automatic mode. */
 function applyPromptLengthPricing(
   cost4: Cost4,
   provider: string,
@@ -748,12 +653,7 @@ function applyPromptLengthPricing(
   }, "long", confirmedFast && rule.confirmedPriorityRelation === "lower-bound"];
 }
 
-/**
- * Apply a declared provider/model priority-tier multiplier to a Cost4 when applicable.
- * Returns [effectiveCost4, multiplier]. Multiplier is 1 (no-op) when:
- * - serviceTier is not "priority"
- * - no exact provider/model rule exists
- */
+/** Apply a declared provider/model priority-tier multiplier to a Cost4 when applicable. */
 function applyPriorityMultiplier(
   cost4: Cost4,
   price: MatchedPrice,
@@ -784,36 +684,17 @@ function applyPriorityMultiplier(
   }, multiplier];
 }
 
-/**
- * OpenRouter confirms the actual endpoint tier and documents priority as higher cost, but this
- * branch does not bundle its provider-specific priority endpoint prices. A confirmed canonical
- * priority result can therefore use the standard price only as a provable lower bound. Do not
- * extend this to flex (cheaper) or to other providers without the same pricing contract.
- *
- * An ASSUMED priority attempt needs the same marker for a different reason. There the provider
- * never echoed a tier at all, so the standard price is not merely a lower bound on a known
- * premium — it is a floor under an outcome we did not observe. Returning it unmarked reports a
- * definite standard cost for a request that may well have been billed as priority, which is the
- * one thing a cost estimate must never do.
- */
-/**
- * How Ultrafast pricing was established. `confirmed`: an authoritative response echoed Ultrafast.
- * `transmitted`: the adapter serialized Ultrafast on the wire and no authoritative echo or
- * explicit refusal contradicts it, so the price is an estimate.
- */
+// OpenRouter confirms the actual endpoint tier and documents priority as higher cost, but this branch
+// does not bundle its provider-specific priority endpoint prices.
+/** How Ultrafast pricing was established. */
 export interface ServiceTierPricing {
   tier: "ultrafast";
   multiplier: number;
   basis: "confirmed" | "transmitted";
 }
 
-/**
- * Ultrafast evidence, strongest first: an authoritative response tier decides; an explicit
- * refusal rules Ultrafast out; otherwise the serialized wire value counts. A tier the caller only
- * requested proves nothing about what was sent, so it never selects the Ultrafast price. Evidence
- * comes only from a tier-outcome record: a scalar tier copied from a parent row may describe a
- * different attempt, and every Ultrafast-capable release records outcomes.
- */
+// Ultrafast evidence, strongest first: an authoritative response tier decides; an explicit refusal rules
+// Ultrafast out; otherwise the serialized wire value counts.
 function ultrafastBasis(tier: ServiceTierInput | undefined, outcome: AttemptTierOutcome | undefined): ServiceTierPricing["basis"] | undefined {
   const evidence = outcome ?? (typeof tier === "object" ? tier.tierOutcome : undefined);
   if (evidence) {
@@ -830,10 +711,6 @@ function ultrafastBasis(tier: ServiceTierInput | undefined, outcome: AttemptTier
   return undefined;
 }
 
-/**
- * Apply the dated Ultrafast multiplier. A long-context band stacks only where the provider
- * declares Fast stacking; otherwise the Standard long-context price is reported as a floor.
- */
 function applyUltrafastMultiplier(
   cost4: Cost4,
   provider: string,
@@ -859,11 +736,7 @@ function applyUltrafastMultiplier(
   };
 }
 
-/**
- * True when the dated Ultrafast rate prices this attempt. Ultrafast replaces the Priority premium
- * rather than stacking on it: a fastWire mapping can record canonical `priority` while the wire
- * carried `ultrafast`, and that request is billed once, at the Ultrafast rate.
- */
+/** True when the dated Ultrafast rate prices this attempt. */
 function ultrafastPrices(
   provider: string,
   modelId: string,
@@ -884,16 +757,11 @@ function isOpenRouterPriorityLowerBound(
     && (outcome.confirmation === "confirmed" || outcome.confirmation === "assumed");
 }
 
-/**
- * Per-attempt cost estimate: tokens normalized, price resolved (user overlay →
- * catalogs), priority/long-context tiers applied. Null when usage or price is
- * missing so combos can fail closed.
- */
-/**
- * Credit price for a logged provider label, with the same precedence as token prices: an exact
- * configured provider name first, then a config-owned account identity, then the base label of an
- * account-suffixed row (`kiro-<account>`).
- */
+// Per-attempt cost estimate: tokens normalized, price resolved (user overlay → catalogs),
+// priority/long-context tiers applied. Null when usage or price is missing so combos can fail closed.
+// Credit price for a logged provider label, with the same precedence as token prices: an exact configured
+// provider name first, then a config-owned account identity, then the base label of an account-suffixed
+// row (`kiro-<account>`).
 function creditPriceFor(provider: string, creditPrices: ReadonlyMap<string, number>): number | undefined {
   if (creditPrices.size === 0) return undefined;
   if (activeConfiguredProviders().has(provider)) return creditPrices.get(provider);
@@ -908,18 +776,9 @@ function creditPriceFor(provider: string, creditPrices: ReadonlyMap<string, numb
   return creditPrices.get(provider) ?? creditPrices.get(namespace);
 }
 
-/**
- * Billed cost from provider credits, when the provider has a configured credit price.
- *
- * Three outcomes, because "not credit-priced" and "credit-priced but unrepresentable" are not the
- * same answer:
- * - `absent`: this row is not credit-priced, so the caller keeps its token estimate;
- * - `billed`: the charge, with the credits and price that produced it;
- * - `unrepresentable`: the row IS credit-priced but the numbers cannot be multiplied and
- *   serialized honestly. The caller must fail closed rather than fall back to a token estimate,
- *   which would report a different, invented amount for a row the operator asked to bill from
- *   credits.
- */
+// Billed cost from provider credits, when the provider has a configured credit price. The caller must
+// fail closed rather than fall back to a token estimate, which would report a different, invented amount
+// for a row the operator asked to bill from credits.
 type CreditCostResult =
   | { kind: "absent" }
   | { kind: "billed"; cost: CostBreakdown; billing: CreditBilling }
@@ -973,21 +832,15 @@ function reportedCostEstimate(
   };
 }
 
-/**
- * True when this row WOULD have a credit price but its credits or price cannot produce a
- * representable charge. Exported so the management DTO can name that failure instead of reporting
- * the generic unmatched-price reason, which would imply a token estimate exists.
- */
+/** True when this row WOULD have a credit price but its credits or price cannot produce a representable charge. */
 export function creditChargeUnrepresentable(input: CostInput): boolean {
   return hasMeasuredUsage(input)
     && creditCost(input.provider, input.usage, activeCreditPrices()).kind === "unrepresentable"
     && !!resolveMatchedPrice(input.provider, input.model, undefined, undefined, input);
 }
 
-/**
- * One attempt's cost and the basis it used. Null means fail closed: either the credit charge is
- * unrepresentable, or the caller already decided the row is unpriced.
- */
+// One attempt's cost and the basis it used. Null means fail closed: either the credit charge is
+// unrepresentable, or the caller already decided the row is unpriced.
 function resolveAttemptCost(
   provider: string,
   usage: OcxUsage,
@@ -1067,10 +920,7 @@ export function estimateAttemptCost(
   );
   const billed = resolveAttemptCost(attempt.provider, attempt.usage, creditPrices, tokens, ultrafast.cost4);
   if (!billed) return null;
-  // A credit charge is `providerCredits x creditPriceUsd`. The token rates were still resolved to
-  // decide whether this row falls back to them, but they did not produce the amount, so the
-  // `priorityLowerBound` they imply is a statement about a price nobody was charged. A lower bound
-  // is only honest for the rate that actually priced the row.
+  // A credit charge is `providerCredits x creditPriceUsd`.
   const priorityLowerBound = billed.billing === undefined
     && (contextPriorityLowerBound || ultrafast.lowerBound === true || isOpenRouterPriorityLowerBound(price.provider, attempt.tierOutcome));
   const serviceTierPricing = billed.billing === undefined ? ultrafast.pricing : undefined;
@@ -1092,31 +942,21 @@ export function estimateAttemptCost(
   };
 }
 
-/**
- * Aggregate billing basis for a combo.
- *
- * `provider-credits` is claimed only when EVERY attempt was credit-billed at the same price, so
- * summing their credits is a real total and the credit count is meaningful. One attempt at another
- * price, or one token-priced attempt, makes the aggregate honest only as a sum: the components are
- * visible per attempt, and the parent says `mixed` instead of presenting either split as the whole.
- */
+/** Aggregate billing basis for a combo. */
 function comboBilling(estimates: readonly AttemptCostEstimate[], total: number): CreditBilling | undefined {
   const creditAttempts = estimates.filter(est => est.billing?.source === "provider-credits");
   if (creditAttempts.length === 0) return undefined;
   const creditBilling = (est: AttemptCostEstimate) => est.billing as Extract<CreditBilling, { source: "provider-credits" }>;
   // `mixed` is a claim about HOW the attempts were billed, so it is only ever set for an actual
-  // difference in basis. A same-price combo whose summed credit count happens to be large is not
-  // mixed — the per-attempt charges were each bounded before they were computed, and the summed
-  // total is re-checked here, so summing their credits is a real number too.
+  // difference in basis.
   if (creditAttempts.length !== estimates.length) return { source: "mixed" };
   const price = creditBilling(creditAttempts[0]!).creditPriceUsd;
   if (!creditAttempts.every(est => creditBilling(est).creditPriceUsd === price)) return { source: "mixed" };
   const providerCredits = creditAttempts.reduce((sum, est) => sum + creditBilling(est).providerCredits, 0);
   if (!Number.isFinite(providerCredits) || !Number.isFinite(providerCredits * price)) {
-    // Unreachable while each attempt is bounded (and an overflowing sum would have failed the
-    // combo total above), but the honest answer is still "no single split": claiming a credit
-    // count would be an amount, and dropping the marker would let the four zero components be
-    // read as a token allocation.
+    // Unreachable while each attempt is bounded (and an overflowing sum would have failed the combo total
+    // above), but the honest answer is still "no single split": claiming a credit count would be an
+    // amount, and dropping the marker would let the four zero components be read as a token allocation.
     return { source: "mixed" };
   }
   // The displayed split has to agree with the total it sits beside. Summed floats can differ in
@@ -1125,11 +965,7 @@ function comboBilling(estimates: readonly AttemptCostEstimate[], total: number):
   return { source: "provider-credits", providerCredits, creditPriceUsd: price };
 }
 
-/**
- * A token-only Combo requires every attempt to be a floor. A credit or reported USD charge
- * can be added to a floor. Every token-priced attempt must be a known floor or use
- * non-estimated pricing and usage with observed cache detail, and at least one must be a floor.
- */
+/** A token-only Combo requires every attempt to be a floor. */
 function comboIsLowerBound(
   attempts: readonly AttemptCostInput[],
   estimates: readonly AttemptCostEstimate[],

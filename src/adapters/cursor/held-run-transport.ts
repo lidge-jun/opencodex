@@ -1,41 +1,30 @@
-/**
- * Park, resume and close a held Cursor run (#8986) on the live transport. Each turn reads the stream
- * through its own pipeline (stream-pipeline.ts), so parking detaches the finished turn's pipeline and
- * resuming attaches a fresh one for the continuing request: no listener, timer or settler of the
- * earlier turn can reach the later one.
- */
-import { create, toBinary } from "@bufbuild/protobuf";
-import { encodeConnectFrame } from "./framing";
-import { attachCursorStreamPipeline, type CursorStreamBinding } from "./stream-pipeline";
-import { execBytes } from "./native-exec-common";
-import { handleCursorNativeKv } from "./native-exec";
-import { createCursorProtobufEventState } from "./protobuf-events";
-import { ConversationStateStructureSchema, ExecServerMessageSchema, type McpResult } from "./gen/agent_pb";
+/** Park, resume and close a held Cursor run on the live transport. */
+import { create } from "@bufbuild/protobuf";
 import { createTranslatorBudget } from "../../lib/translator-budget";
+import { encodeConnectFrame } from "./framing";
+import { ExecServerMessageSchema } from "./gen/agent_pb";
+import { forgetHeldCursorRun, HeldCursorRunGoneError, parkHeldCursorRun } from "./held-run";
 import {
-  forgetHeldCursorRun,
-  HeldCursorRunGoneError,
-  parkHeldCursorRun,
-  type HeldCursorExec,
-} from "./held-run";
-import type { CursorRunRequest, CursorServerMessage } from "./types";
-import type { LiveCursorTransport } from "./live-transport";
+  captureCursorCheckpointFromMessage,
+  observeCursorMcpPayload,
+  resetCursorTurnHostCounters,
+  respondCursorNativeKv,
+} from "./live-transport-dispatch";
+import { execBytes } from "./native-exec-common";
+import { createCursorProtobufEventState } from "./protobuf-events";
+import { attachCursorStreamPipeline } from "./stream-pipeline";
+import type { CursorStreamBinding, CursorStreamHost, CursorTurnHandlers, HeldCursorResume } from "./transport";
+import type { CursorRunRequest } from "./types";
 
-export interface HeldCursorResume {
-  results: Array<{ exec: HeldCursorExec; result: McpResult }>;
-}
+export type { HeldCursorResume };
 
-function streamGone(host: LiveCursorTransport): boolean {
+function streamGone(host: CursorStreamHost): boolean {
   const { stream, session } = host;
   return !stream || !session || stream.destroyed || stream.closed || session.destroyed || session.closed;
 }
 
-/**
- * Park the drained client-tool turn instead of cancelling it. Returns false (the caller cancels as
- * before) unless this run was armed, every pending exec is a bridged client call, and the HTTP/2 stream
- * is still open. HTTP/1.1 never parks: its connection's callbacks are fixed when it is built.
- */
-export function parkCursorRunForReuse(host: LiveCursorTransport): boolean {
+/** Park the drained client-tool turn instead of cancelling it. */
+export function parkCursorRunForReuse(host: CursorStreamHost): boolean {
   const key = host.heldRunKey;
   const modelId = host.heldModelId;
   const policy = host.heldPolicy;
@@ -49,7 +38,6 @@ export function parkCursorRunForReuse(host: LiveCursorTransport): boolean {
   host.pipeline = undefined;
   if (host.heartbeat) clearInterval(host.heartbeat);
   host.heartbeat = undefined;
-  // The request's translator budget is disposed when its response body ends; nothing may charge it now.
   host.releaseMcpObservation?.();
   host.releaseMcpObservation = undefined;
   const parkedBudget = createTranslatorBudget();
@@ -69,19 +57,15 @@ export function parkCursorRunForReuse(host: LiveCursorTransport): boolean {
     onMessage: async message => {
       const kind = message.message.case;
       if (kind === "kvServerMessage") {
-        host.writeConnectFrame(encodeConnectFrame(handleCursorNativeKv(message.message.value, host.blobRequestScope)));
+        respondCursorNativeKv(host, message.message.value);
         return;
       }
       if (kind === "conversationCheckpointUpdate") {
-        try {
-          host.capturedCheckpointBytes = toBinary(ConversationStateStructureSchema, message.message.value);
-        } catch {
-          host.capturedCheckpointBytes = undefined;
-        }
+        captureCursorCheckpointFromMessage(host, message.message.value);
         return;
       }
       if (kind === "interactionUpdate" && message.message.value.message?.case === "heartbeat") return;
-      // Anything else means the run moved on without us; replay is the fallback.
+      // Anything else while parked means the run moved on without us; evict and fall back to replay.
       evict();
     },
   });
@@ -91,7 +75,7 @@ export function parkCursorRunForReuse(host: LiveCursorTransport): boolean {
 }
 
 /** Close a parked run: forget it, detach its reader and tear the stream down as a cancelled run. */
-export async function closeHeldCursorRun(host: LiveCursorTransport): Promise<void> {
+export async function closeHeldCursorRun(host: CursorStreamHost): Promise<void> {
   if (!host.parked) return;
   host.parked = false;
   forgetHeldCursorRun(host);
@@ -103,56 +87,34 @@ export async function closeHeldCursorRun(host: LiveCursorTransport): Promise<voi
   await host.startShellCleanup().catch(() => undefined);
 }
 
-/**
- * Continue a parked run for the request that answers its pending execs: a fresh event state and pipeline
- * for this request, one counted send, then one `mcpResult` per exec on the same stream. A stream that
- * is gone before the first byte throws HeldCursorRunGoneError, which the retry wrapper replays.
- */
+/** Continue a parked run for the request that answers its pending execs. */
 export function resumeHeldCursorRun(
-  host: LiveCursorTransport,
+  host: CursorStreamHost,
   request: CursorRunRequest,
   signal: AbortSignal | undefined,
   resume: HeldCursorResume,
-  handlers: {
-    push: (message: CursorServerMessage) => void;
-    fail: (error: Error) => void;
-    finish: () => void;
-    parkComplete: () => void;
-  },
+  handlers: CursorTurnHandlers,
 ): ReturnType<typeof createCursorProtobufEventState> {
   host.pipeline?.detach();
   host.pipeline = undefined;
   host.parked = false;
   host.expectedClose = false;
-  host.emittedTerminal = false;
-  host.sawAssistantText = false;
-  host.checkpointGraceExtended = false;
-  host.framesReceived = 0;
-  host.turnStartedAt = Date.now();
-  host.firstFrameAt = undefined;
-  host.firstFrameLogged = false;
-  host.capturedCheckpointBytes = undefined;
+  resetCursorTurnHostCounters(host);
   host.translatorBudget = host.input.translatorBudget;
   host.parkedBudget?.dispose();
   host.parkedBudget = undefined;
-  const mcpToolDefs = host.execContext.mcpToolDefs;
-  if (mcpToolDefs) {
-    host.releaseMcpObservation = host.translatorBudget.observeExternallyCapped(
-      "mcp_payload",
-      new TextEncoder().encode(JSON.stringify(mcpToolDefs)).byteLength,
-    );
-  }
+  observeCursorMcpPayload(host, host.execContext.mcpToolDefs);
+
   const state = host.prepareTurnState(request).buildState();
   host.resumeCommitted = false;
-  // A resume is a send (D3), charged even when the stream turns out to be gone and the request replays.
   host.input.onRunDispatch?.();
-  // Local send admission passed; failures after this point (gone stream, write, later dial) are upstream.
   host.traceSession?.markUpstreamOpened();
   if (streamGone(host)) throw new HeldCursorRunGoneError();
   const binding: CursorStreamBinding = { state, signal, ...handlers };
   host.currentBinding = binding;
   host.pipeline = attachCursorStreamPipeline(host, { useHttp1: false, baseUrl: "", requestId: "", session: host.session, stream: host.stream }, binding);
   if (host.pipeline.aborted) return state;
+
   for (const { exec, result } of resume.results) {
     if (streamGone(host)) {
       if (!host.resumeCommitted) throw new HeldCursorRunGoneError();
@@ -168,7 +130,6 @@ export function resumeHeldCursorRun(
     try {
       host.writeConnectFrame(frame);
     } catch (error) {
-      // A write that throws synchronously accepted nothing: before the first result the request replays.
       if (!host.resumeCommitted) throw new HeldCursorRunGoneError();
       throw error;
     }

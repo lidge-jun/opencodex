@@ -1,13 +1,3 @@
-/**
- * Client-facing repair for GitHub Copilot's `vscode-chat` Responses stream.
- *
- * Copilot can rotate opaque response/item ids between lifecycle events, expose
- * provider-private reasoning ciphertext, and attach per-delta obfuscation
- * padding while the authoritative complete tool input arrives on `.done`.
- * Stock Responses clients cannot reconcile that dialect. This stateful block
- * rewrite emits one coherent Responses SSE stream while the inspection branch
- * keeps the raw upstream snapshot for provider replay.
- */
 import {
   TranslatorBudgetExceededError,
   type TranslatorBudget,
@@ -174,10 +164,6 @@ export function createGithubCopilotResponsesBlockRewrite(
       return existing;
     }
     if (itemTrackingTainted || items.size >= MAX_TRACKED_ITEMS) {
-      // Keep relaying client-visible events after the count cap, but stop
-      // retaining new output-index mappings. The current event still receives
-      // the provider id, while earlier retained mappings remain available for
-      // stable ids. Byte-budget failures stay hard failures.
       itemTrackingTainted = true;
       return { id: candidateId, type: itemType, encryptedReasoning };
     }

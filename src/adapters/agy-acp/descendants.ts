@@ -1,8 +1,4 @@
-/**
- * Linux only. A helper can start a new session and escape agy's process group.
- * Observe while the leader is still ours. Once bound, a pidfd survives reparenting.
- * This cannot discover an orphan that already left the tree before observation.
- */
+/** Linux only. A helper can start a new session and escape agy's process group. */
 import { readFileSync, readdirSync } from "node:fs";
 import type { ParentPidfd, openVerifiedPidfd } from "../../service/health-sentinel-linux";
 import { AgyAcpTreeCleanupError } from "./process";

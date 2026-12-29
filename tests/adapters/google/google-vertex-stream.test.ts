@@ -73,7 +73,6 @@ describe("vertex parseStream fail-closed truncation", () => {
     expect(done).toBeDefined();
     const usage = (done as Extract<AdapterEvent, { type: "done" }>).usage;
     expect(usage?.inputTokens).toBe(5);
-    // candidates 2 + thoughts 1: output includes thinking.
     expect(usage?.outputTokens).toBe(3);
     expect(usage?.reasoningOutputTokens).toBe(1);
     expect(usage?.cachedInputTokens).toBe(3);
@@ -107,7 +106,6 @@ describe("vertex parseStream fail-closed truncation", () => {
     const last = events[events.length - 1];
     expect(last.type).toBe("error");
     expect(events.some(e => e.type === "done")).toBe(false);
-    // #6876: nothing actionable was emitted, so the opt-in empty-completion guard may replay it.
     expect(last).toMatchObject({ type: "error", replaySafeBeforeOutput: true, usage: { inputTokens: 5, outputTokens: 0 } });
   });
 

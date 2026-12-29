@@ -9,9 +9,8 @@ import { OPENCODE_PROVIDER_ID } from "./constants";
 import { normalizeExportModels, singleFragment } from "./model-metadata";
 
 /**
- * T3 Code's data directory: `T3CODE_HOME` when set, otherwise `~/.t3`
- * (t3code `apps/server/src/os-jank.ts` `resolveBaseDir`). The desktop app and
- * the `t3` server share it. A relative override is refused because opencodex
+ * T3 Code's data directory: `T3CODE_HOME` when set, otherwise `~/.t3` (t3code
+ * `apps/server/src/os-jank.ts` `resolveBaseDir`). A relative override is refused because opencodex
  * and T3 Code would anchor it to different working directories or Windows drives.
  */
 export function t3codeHomeDir(env: OpencodeLaunchEnv = process.env, home: string = homedir(), platform: NodeJS.Platform = process.platform): string {
@@ -76,24 +75,10 @@ export interface T3CodeGeneratedConfig {
 }
 
 /**
- * One `claudeAgent` provider instance that runs the user's own `claude` binary against
- * the proxy's Messages surface.
- *
- * The environment matches a proxy-mode `ocx claude` launch on a loopback bind:
- * the root origin (Claude Code appends `/v1/messages`) and the non-secret marker as
- * `ANTHROPIC_AUTH_TOKEN`. `ANTHROPIC_API_KEY` is explicitly empty so a stored Anthropic
- * key cannot outrank the marker, which is T3 Code's documented router recipe.
- * `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST` stops a `settings.json` env block in the
- * user's Claude config from re-pointing this instance away from the proxy.
- *
- * Every variable is `sensitive: false` on purpose: T3 Code moves sensitive values into
- * its secret store and blanks them in settings.json, which would turn our own block into
- * a foreign edit. None of these values is a credential.
- *
- * Models are `customModels` entries keyed by the proxy selector T3 Code sends verbatim
- * as the Claude model id. The Codex driver needs no block: it lists models through
- * `codex app-server`, which already reads the routed catalog opencodex writes into
- * `CODEX_HOME`.
+ * One `claudeAgent` provider instance that runs the user's own `claude` binary against the proxy's
+ * Messages surface. The environment matches a proxy-mode `ocx claude` launch on a loopback bind: the
+ * root origin (Claude Code appends `/v1/messages`) and the non-secret marker as
+ * `ANTHROPIC_AUTH_TOKEN`. None of these values is a credential.
  */
 function t3codeDocument(ctx: ExportContext): T3CodeGeneratedConfig {
   const origin = new URL(ctx.baseUrl).origin;
@@ -134,10 +119,8 @@ const T3CODE_EFFORT_LABELS: Readonly<Record<string, string>> = {
   low: "Low", medium: "Medium", high: "High", xhigh: "Extra High", max: "Max",
 };
 
-/**
- * T3 Code rejects any option a custom model does not declare, so a model exported without
- * this cannot be started with an effort at all. A model with no usable effort declares nothing.
- */
+// T3 Code rejects any option a custom model does not declare, so a model exported without this cannot be
+// started with an effort at all.
 function t3codeCapabilities(model: ExportModel): T3CodeModelCapabilities | undefined {
   if (model.supportsReasoningEffort === false) return undefined;
   const options = (model.reasoningEfforts ?? []).flatMap(id => {

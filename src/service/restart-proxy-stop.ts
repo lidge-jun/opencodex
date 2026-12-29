@@ -39,10 +39,6 @@ export interface RestartProxyStopDeps {
 /** Errors thrown after this restart's own Part A had already changed the service (#9270). */
 const stopsAfterServiceChange = new WeakSet<object>();
 
-/**
- * Whether `error` came from a restart stop whose Part A had already ended part of this home's
- * scheduler task or wrappers, so the proxy it names may no longer be supervised.
- */
 export function restartStopChangedService(error: unknown): boolean {
   return typeof error === "object" && error !== null && stopsAfterServiceChange.has(error);
 }

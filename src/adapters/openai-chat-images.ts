@@ -8,11 +8,7 @@ import {
   type NormalizeTarget,
 } from "./anthropic-image-normalize";
 
-/**
- * Best-effort base64 image budget for translated Chat requests. This leaves room for
- * other request fields but is not a guarantee that the complete body fits an upstream
- * limit. Remote URLs are never fetched by request construction.
- */
+/** Best-effort base64 image budget for translated Chat requests. */
 export const OPENAI_CHAT_IMAGE_BASE64_BUDGET = 3_670_016; // 3.5MiB
 
 /** Longest edge an undersized image may be stretched to while reaching the minimum edge. */
@@ -46,7 +42,6 @@ function markNormalizedOccurrence(key: string): void {
   normalizedOccurrences.add(key);
 }
 
-/** Test hook: clear per-occurrence Chat normalization state between test cases. */
 export function resetOpenAIChatImageStateForTests(): void {
   normalizedOccurrences.clear();
 }
@@ -76,10 +71,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-/**
- * Walk every well-formed `image_url` part in a Chat Completions message array, ignoring
- * malformed shapes rather than throwing on them. Returning false from `visit` stops the walk.
- */
+// Walk every well-formed `image_url` part in a Chat Completions message array, ignoring malformed shapes
+// rather than throwing on them.
 function forEachImagePart(
   messages: unknown,
   visit: (imageUrl: Record<string, unknown>, url: string) => boolean | void,
@@ -96,10 +89,7 @@ function forEachImagePart(
   }
 }
 
-/**
- * Whether this turn carries inline image bytes worth normalizing. The adapter uses this
- * to stay synchronous for text-only turns, which is every turn on most providers.
- */
+/** Whether this turn carries inline image bytes worth normalizing. */
 export function hasShrinkableOpenAIChatImages(messages: unknown): boolean {
   let total = 0;
   let found = false;
@@ -116,9 +106,8 @@ export function hasShrinkableOpenAIChatImages(messages: unknown): boolean {
 }
 
 /**
- * Target size for an image whose short edge is below `minEdge`, or null when it already
- * fits or cannot be handled safely. Aspect ratio is kept; the long edge is clamped to
- * OPENAI_CHAT_UPSCALE_MAX_EDGE, which only distorts extreme strips.
+ * Target size for an image whose short edge is below `minEdge`, or null when it already fits or
+ * cannot be handled safely.
  */
 export function upscaledImageSize(width: number, height: number, minEdge: number): { width: number; height: number } | null {
   if (!(width > 0 && height > 0) || Math.min(width, height) >= minEdge) return null;
@@ -142,11 +131,7 @@ export function hasUndersizedOpenAIChatImages(messages: unknown, minEdge: number
   return found;
 }
 
-/**
- * Upscale inline images below `minEdge` in already-built Chat Completions messages, in place.
- * Runs after budget normalization, because that step can itself floor a wide screenshot
- * under the minimum. An image that cannot be decoded keeps its original URL.
- */
+/** Upscale inline images below `minEdge` in already-built Chat Completions messages, in place. */
 export async function upscaleUndersizedOpenAIChatImages(
   messages: unknown,
   minEdge: number,
@@ -180,11 +165,7 @@ export async function upscaleUndersizedOpenAIChatImages(
   throwIfAborted();
 }
 
-/**
- * Image work the openai-chat adapter must finish before it builds the request, or null when
- * there is none. Budget normalization runs first because it can floor a wide screenshot below
- * the upstream minimum. A failure keeps the original images unless the request was cancelled.
- */
+/** Image work the openai-chat adapter must finish before it builds the request, or null when there is none. */
 export function prepareOpenAIChatImages(
   messages: unknown,
   minImageEdge: number | undefined,
@@ -200,15 +181,7 @@ export function prepareOpenAIChatImages(
   });
 }
 
-/**
- * Normalize image_url parts in already-built Chat Completions messages, in place.
- *
- * The drop callback deliberately keeps the original URL. The shared normalizer calls
- * drop for corrupt or decode-bomb inputs, and this wire has no downstream guard that
- * would re-attach a dropped image, so dropping here would silently lose a user's
- * screenshot. Terminal-size overflow uses overflowAction "none" for the same reason:
- * an image floored at 320px stays attached rather than being removed.
- */
+/** Normalize image_url parts in already-built Chat Completions messages, in place. */
 export async function normalizeOpenAIChatImages(
   messages: unknown,
   options: NormalizeOpenAIChatImagesOptions = {},
@@ -269,10 +242,7 @@ export async function normalizeOpenAIChatImages(
     recordedEmittedPosition(item.base64, item.mediaType) !== undefined
     && hasNormalizedOccurrence(item.occurrenceKey);
 
-  // Preserve the leading prefix of never-normalized occurrences that already fit under the
-  // budget (#9670). Earlier turns under 3.5 MiB shipped those images raw; re-encoding image 0
-  // when a later screenshot crosses the budget busts upstream prompt prefix caches. Keying by
-  // occurrence stops a later duplicate image from retroactively evicting an earlier raw copy.
+  // Preserve the leading prefix of never-normalized occurrences that already fit under the budget.
   let prefixCount = 0;
   let prefixBytes = 0;
   while (prefixCount < tracked.length) {

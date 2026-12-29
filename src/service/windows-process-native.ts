@@ -46,15 +46,10 @@ const FILETIME_DOTNET_EPOCH = 504_911_232_000_000_000n;
 const FILETIME_UNIX_EPOCH = 116_444_736_000_000_000n;
 const TERMINATE_EXIT_CODE = 1;
 
-/** Result of one checked terminate. Only "terminated" means this call ended the process. */
 export type WindowsTerminateStatus = "terminated" | "gone" | "reused" | "denied" | "unavailable" | "owner-unverified";
 
 export interface WindowsTerminateResult {
   status: WindowsTerminateStatus;
-  /**
-   * True when the primitive itself observed the process exit after terminating it.
-   * The native primitive leaves exit confirmation to the bind-time watch.
-   */
   exited?: boolean;
 }
 
@@ -111,7 +106,6 @@ export function readSameUserWindowsStart(pid: number, io: {
   finally { io.close(handle); }
 }
 
-/** Decode SERVICE_STATUS_PROCESS: the PID only while the service reports RUNNING. */
 export function decodeServiceStatusProcess(buffer: Uint8Array): number | null {
   if (buffer.byteLength < SERVICE_STATUS_PROCESS_BYTES) return null;
   const view = new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength);
@@ -218,8 +212,6 @@ function loadNativeApi(): NativeApis | null {
     if (wait === WAIT_TIMEOUT) return false;
     return null;
   };
-  // GetLastError is read immediately after the failed call. If the runtime ever clobbers
-  // it, the answer degrades to "unavailable", which the checked stop reports as unknown.
   const openFailure = (): "gone" | "denied" | "unavailable" => {
     const error = Number(k.GetLastError()) >>> 0;
     if (error === ERROR_INVALID_PARAMETER) return "gone";

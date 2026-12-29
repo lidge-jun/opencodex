@@ -20,14 +20,7 @@ function scopedFamily(row: Record<string, unknown>): "fable" | "opus" | "sonnet"
   return (["fable", "opus", "sonnet"] as const).find(family => label.includes(family));
 }
 
-/**
- * A family window's usage restated on the shared weekly scale.
- *
- * A scoped percent is relative to the family's own allowance: Fable at 60% of an allowance
- * that is 50% of the week has 20 weekly points left, not 40. Ranking that compares a family
- * request across accounts must use this figure alongside the shared weekly percent; a window
- * without a valid allowance keeps its own percent. 100 maps to 100, so exhaustion is unchanged.
- */
+/** A family window's usage restated on the shared weekly scale. */
 export function familyWeeklyEquivalentPercent(window: { percent?: number; weeklyAllowancePercent?: number }): number | undefined {
   const percent = window.percent;
   if (typeof percent !== "number" || !Number.isFinite(percent)) return undefined;
@@ -37,11 +30,8 @@ export function familyWeeklyEquivalentPercent(window: { percent?: number; weekly
   return percent >= 100 ? percent : 100 - allowance * (100 - used) / 100;
 }
 
-/**
- * `weekly_scoped_shares[]` names, by raw `limits` index, the share of the weekly limit a scoped
- * row may consume (Fable: "up to 50% of your weekly limit"). Only a recognized scoped row,
- * routed or display-only, receives it; a malformed, out-of-range or conflicting share is ignored.
- */
+// `weekly_scoped_shares[]` names, by raw `limits` index, the share of the weekly limit a scoped row may
+// consume (Fable: "up to 50% of your weekly limit").
 function applyWeeklyShares(body: Record<string, unknown>, scopedRows: Map<number, AnthropicUsageBucket>): void {
   if (!Array.isArray(body.weekly_scoped_shares)) return;
   const conflicted = new Set<AnthropicUsageBucket>();
@@ -89,16 +79,8 @@ export function anthropicExtraUsageMonthlyPercent(
 }
 
 /**
- * Recognized rows supersede legacy duplicates even when skipped or malformed; duplicates
- * and malformed shared measurements make family enumeration incomplete. An inactive
- * session row is skipped so no fiveHourPercent is published and the legacy five_hour
- * field cannot resurrect it. Shared weekly rows apply regardless of the binding flag,
- * though an unknown flag also makes enumeration incomplete. A null legacy five_hour
- * requires an explicitly active session. An inactive session skipped despite a non-null legacy
- * five_hour is returned as `inactiveSession`, solely so cooldown recovery keeps judging it by
- * its real percent; a null five_hour never offered that evidence. Scoped rows retain
- * active-only behavior for routing; an inactive scoped row is returned separately as
- * display-only evidence. Unknown kinds/families cannot clear refusals.
+ * Recognized rows supersede legacy duplicates even when skipped or malformed; duplicates and
+ * malformed shared measurements make family enumeration incomplete.
  */
 export function anthropicUsageBuckets(body: Record<string, unknown>): {
   buckets: AnthropicUsageBucket[]; displayBuckets: AnthropicUsageBucket[]; familyEnumeration: boolean; hasPlanWindow: boolean;

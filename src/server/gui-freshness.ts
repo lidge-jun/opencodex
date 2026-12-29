@@ -1,19 +1,8 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-/**
- * Whether the served dashboard bundle predates the sources it was built from.
- *
- * The dashboard is a build artifact: `AGENTS.md` records that `gui/` is served from `gui/dist`,
- * so a checkout that moves forward without `bun run build:gui` keeps serving the previous bundle.
- * Nothing fails when that happens. The proxy answers, the page loads, and every feature added since
- * the last build is simply absent — which reads as the feature being broken rather than unbuilt.
- * A five-day-old bundle hid the entire menu-bar and widget section of the Usage page this way.
- *
- * This reports; it never rebuilds. A proxy that compiled a frontend while starting would trade a
- * silent staleness for a slow, surprising start, and the rebuild belongs to whoever moved the
- * checkout.
- */
+// The proxy answers, the page loads, and every feature added since the last build is simply absent —
+// which reads as the feature being broken rather than unbuilt.
 export interface GuiBundleFreshness {
   /** Absolute path of the served bundle, or null when no bundle was found. */
   bundlePath: string | null;

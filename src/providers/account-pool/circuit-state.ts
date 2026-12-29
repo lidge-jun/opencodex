@@ -4,13 +4,7 @@ import { deriveAccountCircuitStateWithBrain, isOcxWasmBrainEnabled } from "../..
 
 export type PoolCircuitState = "closed" | "open" | "half-open";
 
-/**
- * Derive circuit-breaker state for a single account or API key entry.
- *
- * - `open`: live hard cooldown active (`cooldownUntilMs > now`).
- * - `half-open`: live soft-avoid / degraded recovery hold (`softAvoidUntilMs > now`).
- * - `closed`: no active cooldown hold.
- */
+/** Derive circuit-breaker state for a single account or API key entry. */
 export function deriveAccountCircuitState(input: {
   cooldownUntilMs?: number | null;
   softAvoidUntilMs?: number | null;

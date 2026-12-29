@@ -88,12 +88,6 @@ import { assertSpendLedgerOwnerHeld, assertStorageOwned, bindSpendLedgerOwnerHom
 onSpendLedgerOwnerReleased(() => { sharedLedger = undefined; });
 
 export const SPEND_LEDGER_JOURNAL_FILENAME = "spend-ledger.jsonl";
-/**
- * Per-install alias salt, beside the journal. Losing it is exactly as bad as losing the
- * journal -- both reset accounting, both live in the same 0700 directory -- so it is not a
- * new weakness, and keeping it out of the journal stops a copied or attached journal from
- * being reversible by dictionary attack on guessable pool and identity ids.
- */
 export const SPEND_LEDGER_SALT_FILENAME = "spend-ledger.salt";
 
 export interface SpendScopeLimit {
@@ -118,21 +112,9 @@ export interface SpendReservationPolicy {
    * an exhausted scope would hand it a fresh allowance on next use.
    */
   readonly retentionMs: number;
-  /**
-   * Hard ceiling on tracked scopes. Retention alone bounds nothing: a caller minting a fresh
-   * root id per request fills the map long before the window elapses. At the ceiling the
-   * ledger evicts the oldest scope that is safe to forget -- idle, under its limit, past
-   * retention -- and if there is none it REFUSES the new scope. Refusing is the only answer
-   * left: the alternative is evicting an exhausted scope, which hands it a fresh allowance.
-   */
   readonly maxTrackedScopes?: number;
   /** Hard ceiling on remembered send ids, with the same evict-or-refuse rule. */
   readonly maxTrackedSends?: number;
-  /**
-   * Journal records after which the file is compacted into a single checkpoint. Without
-   * this the file grows forever even while the in-memory maps stay bounded, and replay
-   * resurrects every entry cleanup removed.
-   */
   readonly compactAfterRecords?: number;
 }
 
@@ -140,11 +122,6 @@ const DEFAULT_MAX_TRACKED_SCOPES = 4_096;
 const DEFAULT_MAX_TRACKED_SENDS = 16_384;
 const DEFAULT_COMPACT_AFTER_RECORDS = 8_192;
 
-/**
- * Unconfigured default: every limit undefined, so token accounting runs in observe-only
- * mode and the count caps remain the only enforcement. Real numbers belong behind
- * explicit operator configuration.
- */
 export const DEFAULT_SPEND_RESERVATION_POLICY: SpendReservationPolicy = {
   root: {},
   identity: {},
@@ -175,23 +152,7 @@ export interface SpendReservationRequest {
   /** Enforceable output ceiling -- max_output_tokens or the model's documented cap. */
   readonly outputCeilingTokens: number;
   readonly at?: number;
-  /**
-   * This send has ALREADY left for upstream and is being recorded rather than admitted.
-   *
-   * Some transports report their physical sends after the fact -- the passthrough ladder
-   * reports through `onSendsConsumed`, and an adapter's inner retries are counted when they
-   * finish. For those, a ceiling cannot refuse anything: the tokens are spent. Refusing to
-   * BOOK them is the worse answer, and it is not hypothetical -- it is a fixpoint. The send
-   * that would cross the ceiling gets dropped from the total, the total stays just under the
-   * limit forever, the scope never reads as exhausted, and the ceiling never fires again for
-   * any request. So a recorded send skips the limit check and takes the scope over its
-   * ceiling, which is what makes the NEXT request refusable.
-   *
-   * It skips the durability refusal for the same reason: a journal that could not be written
-   * is a reason to report degradation, never a reason to forget spend that really happened.
-   * Identity, capacity and journal-integrity denials still apply -- those say the ledger
-   * cannot account for the send at all, which no flag here can change.
-   */
+  /** For those, a ceiling cannot refuse anything: the tokens are spent. */
   readonly alreadySent?: boolean;
 }
 
@@ -217,7 +178,6 @@ export type SpendDenial =
   | { readonly reason: "reserve-not-durable"; readonly sendId: string }
   /** Replay rejected records mid-file, so no scope total can be proven complete. */
   | { readonly reason: "journal-corrupt"; readonly corruptRecords: number }
-  /** Tracking is full and nothing may be forgotten safely. */
   | { readonly reason: "tracking-capacity-exhausted"; readonly scope?: SpendScope };
 
 export type SpendReservationDecision =
@@ -267,7 +227,6 @@ export interface SpendSeed { readonly sendId: string }
 export type SpendSeedDecision = { reserved: true; seed: SpendSeed } | { reserved: false; denial: SpendDenial };
 
 export interface SpendReservationLedger {
-  /** Tracker owners isolate cleanup barriers; omitted owners retain the installation barrier. */
   reserveSeed(request: SpendReservationRequest, owner?: object): SpendSeedDecision;
   reserveReportedFromSeed(seed: SpendSeed, request: { sendId: string; inputTokens: number; outputCeilingTokens: number }): boolean;
   forgetResolved(sendIds: readonly string[], owner?: object): boolean;
@@ -279,7 +238,6 @@ export interface SpendReservationLedger {
   reserve(request: SpendReservationRequest): SpendReservationDecision;
   /** Pre-dispatch guard, including transports which report their sends after dispatch. */
   checkPoolContinuity(): SpendDenial | undefined;
-  /** Whether any positive pool balance is still unbound and therefore charged to each candidate pool. */
   hasUnboundPositivePoolHistory(): boolean;
   /**
    * The send left for upstream. Until this is called the reservation may be abandoned for
@@ -294,11 +252,6 @@ export interface SpendReservationLedger {
    * dispatched: from there only settle or markLost is honest.
    */
   abandon(sendId: string): boolean;
-  /**
-   * Settle with real usage. Returns false when the send is unknown or already resolved --
-   * double settlement is as wrong as none, so a repeat call changes nothing.
-   * Seeded terminal debt applies immediately; failed writes queue before durable forgetting.
-   */
   settle(sendId: string, usage: SpendUsage): boolean;
   /**
    * Usage never arrived. The reservation moves to unresolved spend -- it may have been
@@ -313,21 +266,9 @@ export interface SpendReservationLedger {
    * automatically on every reservation, so nothing depends on a caller remembering this.
    */
   prune(now?: number): void;
-  /** Whether this send id is already known, and therefore refused. */
   knows(sendId: string): boolean;
-  /**
-   * Replace the live policy.
-   *
-   * Every figure already accounted survives: raising, lowering or clearing a ceiling changes
-   * what is REFUSED from here on and never what was spent. Rebuilding the ledger instead
-   * would replay the journal into a second set of maps while the first still holds this
-   * process's open reservations, and the two would then disagree about what is in flight.
-   */
+  /** Replace the live policy. */
   reconfigure(next: SpendReservationPolicy): void;
-  /**
-   * The policy in force. A live read, not a copy: a caller that formats a refusal has to name
-   * the ceiling this ledger would enforce on the NEXT request, not the one it was built with.
-   */
   readonly policy: SpendReservationPolicy;
   /** Journal writes that failed; a nonzero count means durability is degraded. */
   readonly persistFailures: number;
@@ -349,17 +290,7 @@ export function createSpendReservationLedger(options: {
   readonly journal?: SpendJournal;
   readonly policy?: SpendReservationPolicy;
   readonly now?: () => number;
-  /**
-   * Per-install alias salt. Production passes the file-backed value from
-   * `loadOrCreateSpendLedgerSalt`; an empty default is for in-memory journals, which have
-   * no file anyone could correlate.
-   */
   readonly salt?: string;
-  /**
-   * Shared production ledgers prove their exact ownership before reading or changing
-   * accounting. Identity, not just the directory name: a handle kept across a release and a
-   * reacquire describes a journal another writer may have changed in between.
-   */
   readonly assertOwnedAccounting?: () => void;
 } = {}): SpendReservationLedger {
   // Mutable because the ceilings are operator configuration, and configuration is reloadable.
@@ -470,10 +401,6 @@ export function createSpendReservationLedger(options: {
     return refs;
   };
 
-  /**
-   * Returns whether the record reached storage. With no journal there is nothing to fail,
-   * and the caller's durability question is vacuously satisfied.
-   */
   const append = (record: JournalRecord): boolean => {
     if (!journal) return true;
     try {
@@ -626,18 +553,9 @@ export function createSpendReservationLedger(options: {
         case "checkpoint": applyCheckpoint(record); break;
       }
     }
-    // A reservation that survived replay has no owner left. The process that made it is gone,
-    // so nothing in this one can ever settle it, and leaving it live means the send stays
-    // pending forever against a scope that can never resolve it. Deleting the entry is not the
-    // alternative either: that would hand the same send id a second reservation.
-    //
-    // Both live states resolve to UNRESOLVED, including an undispatched one. The tempting
-    // distinction -- open never reached the wire, so give its tokens back -- assumes the
-    // journal is complete up to the crash, and the torn-tail handling above says it is not: a
-    // send can dispatch and die before its dispatch record lands. Abandoning that reservation
-    // returns tokens for a send that may have been billed, and worse, it RESETS a ceiling that
-    // had already fired. An exhausted scope staying exhausted across a restart is the whole
-    // reason this store is on disk.
+    // A reservation that survived replay has no owner left. The process that made it is gone, so
+    // nothing in this one can ever settle it, and leaving it live means the send stays pending
+    // forever against a scope that can never resolve it.
     const reconciledAt = now();
     const enforcedReplay = spendCeilingsConfigured(policy);
     for (const [send, reservation] of reservations) {
@@ -652,17 +570,8 @@ export function createSpendReservationLedger(options: {
     }
   }
 
-  /**
-   * Bounded cleanup. It runs before every admission, so nothing depends on a caller
-   * remembering `prune()` -- the first draft exported one and no production path called it.
-   * Every removal writes a tombstone: without one, replay rebuilds precisely what cleanup
-   * removed and the file keeps growing while the maps look bounded.
-   *
-   * `force` is the at-capacity pass. It ignores the retention window but never the safety
-   * rule: an ACTIVE or EXHAUSTED scope is not a candidate at any pressure, because dropping
-   * one hands it a fresh allowance under the same id. When that leaves nothing to remove,
-   * the caller refuses admission rather than making room by forgetting a spent scope.
-   */
+  // When that leaves nothing to remove, the caller refuses admission rather than making room by
+  // forgetting a spent scope.
   const evictScopes = (at: number, force: boolean): number => {
     const cutoff = at - policy.retentionMs;
     const activeKeys = new Set<string>();
@@ -765,11 +674,6 @@ export function createSpendReservationLedger(options: {
     return removed;
   };
 
-  /**
-   * Replace the journal with a single checkpoint once it has grown past its record budget.
-   * Bounded maps are not enough on their own: the file behind them is what replay reads, and
-   * an uncompacted file grows forever on unique root and send ids.
-   */
   const checkpointRecord = (at: number): Extract<JournalRecord, { kind: "checkpoint" }> => ({
       v: 1,
       kind: "checkpoint",
@@ -796,7 +700,6 @@ export function createSpendReservationLedger(options: {
 
   const compact = (at: number): void => {
     const rewrite = journal?.rewrite;
-    // Restore shipped compaction semantics; corruption refusal persists until clean replay.
     if (!journal || !rewrite || pendingRecords.length > 0 || recordsOnDisk < compactAfterRecords()) return;
     try {
       rewrite.call(journal, [JSON.stringify(checkpointRecord(at))]);
@@ -1096,8 +999,6 @@ export function createSpendReservationLedger(options: {
     },
 
     snapshot(scope: SpendScope, scopeId: string): ScopeSpendSnapshot | undefined {
-      // Reading accounting from a handle whose ownership has ended is as wrong as writing it:
-      // the figures describe a journal this process no longer owns.
       assertOwnedAccounting?.();
       const alias = scope === "pool" ? poolAliasFor(scopeId) : aliasFor(scope, scopeId);
       const state = stateFor(scope, alias);
@@ -1163,7 +1064,6 @@ let sharedLedger: SpendReservationLedger | undefined;
  */
 let sharedPolicy: SpendReservationPolicy = DEFAULT_SPEND_RESERVATION_POLICY;
 
-/** Whether any scope carries a ceiling -- that is, whether anything at all can be refused. */
 export function spendCeilingsConfigured(policy: SpendReservationPolicy = sharedPolicy): boolean {
   return policy.root.maxTokens !== undefined
     || policy.identity.maxTokens !== undefined
@@ -1180,15 +1080,7 @@ const spendScopeLimitFromConfig = (scope: OcxSpendScopeConfig | undefined): Spen
     ? { maxTokens: Math.trunc(scope.maxTokens) }
     : {};
 
-/**
- * The ledger policy an operator's `spend` section asks for.
- *
- * An absent section, an empty one, and one whose every ceiling is absent all produce the
- * unconfigured default: observe-only accounting that refuses nothing. That equivalence is the
- * load-bearing part. This ledger is on and journaling by default, so shipping a default
- * ceiling would start refusing real traffic on the first upgrade that ran this code, against
- * a number nobody chose. There is deliberately no default figure here at all.
- */
+/** The ledger policy an operator's `spend` section asks for. */
 export function spendPolicyFromConfig(spend: OcxSpendConfig | undefined, poolAliases?: unknown, canonicalProviderIds?: readonly string[]): SpendReservationPolicy {
   const retentionDays = spend?.retentionDays;
   return {
@@ -1203,14 +1095,7 @@ export function spendPolicyFromConfig(spend: OcxSpendConfig | undefined, poolAli
   };
 }
 
-/**
- * Apply an operator policy to the process-wide ledger.
- *
- * Startup calls this with the loaded config, and a reload may call it again: the ledger keeps
- * every figure it has already accounted, so changing a ceiling changes what is refused from
- * here on and never what was spent. It does not CREATE the ledger -- an install that
- * configures no ceiling must not open a journal merely because the server started.
- */
+/** Apply an operator policy to the process-wide ledger. */
 export function configureSharedSpendLedger(policy: SpendReservationPolicy): void {
   // Recording a policy value touches no journal, so it needs no ownership. Changing a ledger
   // that already exists does, because that ledger is a live view of an owned directory.
@@ -1277,13 +1162,6 @@ export function spendLedgerDiagnosticsSnapshot(): {
   };
 }
 
-/**
- * Test seam for discarding the singleton outright.
- *
- * Production discards it too, but only with the ownership it belongs to, which is what
- * `onSpendLedgerOwnerReleased` does. Neither path resets a spent budget: the journal is the
- * durable record and the next construction replays it.
- */
 export function resetSharedSpendLedgerForTest(): void {
   sharedLedger = undefined;
   sharedPolicy = DEFAULT_SPEND_RESERVATION_POLICY;

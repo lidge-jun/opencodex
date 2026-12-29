@@ -1,21 +1,3 @@
-/**
- * Operator view of the in-memory workflow-budget ledger, plus a targeted clear.
- *
- * Loaded on demand from src/server/management-api.ts, which is the FOURTH entry in the protected
- * set of tests/core-lab-boundary.test.ts — added precisely because eagerly importing handlers
- * there put ~70 modules on every dashboard request. A static import here would make this
- * subsystem the next instance of that bug.
- *
- * Authentication is inherited: every /api route passes through requireManagementAuth before the
- * chain runs, so these handlers add no auth code of their own. The GET spends no user identity.
- * The POST clears one root's windowed count ceilings; it does not spend identity, and the
- * underlying ledger leaves in-flight concurrency and the token spend record untouched.
- *
- * `/api/workflow-budget/settings` reads and writes the per-install count ceilings. A write
- * mutates the live config object, which the request path reads per decision, so it applies to
- * the next admission without a restart and never resets what a root has already used.
- */
-
 import { jsonResponse } from "../auth-cors";
 import type { OcxConfig } from "../../types";
 import type { ManagementContext } from "./context";
@@ -73,7 +55,6 @@ async function putWorkflowBudgetSettings(ctx: ManagementContext): Promise<Respon
       config,
     );
   }
-  // Resolve the saver before changing the live object: no await may interleave mutation/save.
   const persist = ctx.deps.saveConfigPreservingClaudeCode
     ?? (await import("../../config")).saveConfigPreservingClaudeCode;
   const restore = captureConfigTopLevelRollback(config, ["workflowBudget"]);
@@ -89,11 +70,6 @@ async function putWorkflowBudgetSettings(ctx: ManagementContext): Promise<Respon
   return jsonResponse(workflowBudgetSettings(config), 200, req, config);
 }
 
-/**
- * A root id is an opaque caller-thread token, not a path. Without a length cap a client
- * could POST a multi-megabyte string that we would then store as a map key and echo back
- * in events; 200 is well above any thread id we have seen and small enough to put in a URL.
- */
 function parseRootId(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   const trimmed = raw.trim();

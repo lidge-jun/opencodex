@@ -1,12 +1,3 @@
-/**
- * Ownership predicates for `~/.codex/config.toml`: does opencodex own the routing
- * currently written there?
- *
- * These live in their own leaf module rather than in `inject.ts` because
- * `journal.ts` needs them and `inject.ts` already imports `journal.ts`. Keeping
- * them here breaks that cycle. `inject.ts` imports them back and re-exports the
- * two public predicates, so external callers see no change.
- */
 import { parseTomlString } from "./paths";
 import { rootAssignmentKey, rootSourceLines, sourceText, type SourceLine } from "./toml-source-lines";
 
@@ -160,15 +151,7 @@ export function providerTableString(content: string, provider: string, key: stri
   return null;
 }
 
-/**
- * Drop a root `openai_base_url` whose VALUE is the one a recorded injection wrote.
- *
- * #1798: the marker-adjacency rule below is formatting evidence, and the Codex app
- * reserializes the file -- values kept, comments dropped. This rule is value evidence
- * instead, so it still recognizes our URL after that rewrite. It is deliberately an
- * EXACT value match against what we recorded writing: a user gateway we never wrote
- * cannot match, so restore can never delete a URL that was not ours.
- */
+/** Drop a root `openai_base_url` whose VALUE is the one a recorded injection wrote. */
 export function stripJournaledOpenaiBaseUrl(
   content: string,
   injectedUrl: string | null,

@@ -227,7 +227,6 @@ describe("dsh-account 401 server/router lifecycle", () => {
     process.env.OPENCODEX_HOME = tmpHome;
     process.env.DSH_HOME = tmpDsh;
 
-    // Create a mock ~/.dsh/.credentials.yaml with initial token
     writeFileSync(join(tmpDsh, ".credentials.yaml"), `records:
   deepseek-account-platform/default:
     kind: grant
@@ -249,7 +248,6 @@ describe("dsh-account 401 server/router lifecycle", () => {
   }, SERVER_BUDGET_MS);
 
   test("upstream 401 marks account needsReauth, blocks subsequent requests without fallback to deepseek API-key, and leaves credentials file untouched", async () => {
-    // 1. Configure both dsh-account and deepseek (API-key)
     saveConfig(currentServerFixtureConfig({
       port: 0,
       hostname: "127.0.0.1",
@@ -325,7 +323,6 @@ describe("dsh-account 401 server/router lifecycle", () => {
         }),
       });
 
-      // The request should fail with 401
       expect(resp1.status).toBe(401);
       expect(dshWireCalls).toBe(1);
       expect(deepseekApiCalls).toBe(0);

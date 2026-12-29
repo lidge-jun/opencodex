@@ -1,7 +1,3 @@
-/**
- * Google response fidelity: usage composition, fail-closed finishes on every Google mode, finish
- * reasons and prompt blocks (devlog/_plan/261115_google_protocol_cpa_parity/050).
- */
 import { describe, expect, test } from "bun:test";
 import { createGoogleAdapter as createGoogleAdapterProduction } from "../../../src/adapters/google";
 import { googleStopReason, isGoogleTruncatedTurn } from "../../../src/adapters/google-truncation";

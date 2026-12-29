@@ -98,8 +98,6 @@ export function handleHubUsageWindows(req: Request, config: OcxConfig, policy: R
   const [providerName, providerConfig] = matchingProviders[0]!;
   if (providerConfig.disabled === true) return reply({ windows: [] });
 
-  // Count registered candidates before reading any cache. An empty cache for a
-  // second account is no evidence that the key owns just one account.
   const ambiguousAccount = () => error("usage_windows_account_scope_required", "Usage windows require a single upstream account", 403);
   const windows = new Map<string, UsageWindow>();
   if (providerName === OPENAI_CODEX_PROVIDER_ID && isCanonicalOpenAiForwardProvider(providerConfig)) {

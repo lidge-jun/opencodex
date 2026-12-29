@@ -288,7 +288,6 @@ export const combos: Record<keyof typeof source, string> = {
   "comboSuggest.tier.metered": "paiement à l’usage",
   "comboSuggest.draft.id": "Identifiant de la combinaison",
   "comboSuggest.draft.orderHint": "Testés de haut en bas : les abonnements d’abord, puis le crédit Vertex, les clés à l’usage et les relais en dernier. Réordonnez ou retirez des éléments avant d’enregistrer.",
-  "comboSuggest.draft.left": "{percent} % restants",
   "comboSuggest.draft.strategy": "Stratégie : basculement. Modifiez-la dans la ligne après l’enregistrement.",
   "comboSuggest.allowPaid": "Autoriser les cibles payantes (requis pour enregistrer). Ces cibles peuvent facturer des crédits ou des frais d’utilisation.",
   "comboSuggest.enablePaid": "Exécutez {command} pour autoriser les cibles payantes. Les suggestions appliquent ce changement à la prochaine actualisation des combinaisons.",

@@ -396,11 +396,7 @@ describe("the request path books every physical send on the durable ledger", () 
 
     const after = createSpendReservationLedger({ journal });
     const root = after.snapshot("root", "root-e");
-    // Nothing stays reserved: a reservation with no owner would hold its tokens forever.
     expect(root?.reserved).toBe(0);
-    // Both keep their tokens as unresolved, including the one still open. A send can dispatch
-    // and die before its dispatch record lands, so "open" does not prove nothing was sent --
-    // and handing those tokens back would reset a ceiling that had already fired.
     expect(root?.unresolved).toBe(1000);
     expect(root?.settled).toBe(0);
 
@@ -450,8 +446,6 @@ describe("the request path books every physical send on the durable ledger", () 
     if (refused.allowed) throw new Error("unreachable");
     expect(refused.reason).toBe("spend-exhausted");
 
-    // With no ceiling configured, the same unwritable journal is a degradation to report and
-    // never an outage to cause.
     const observing = createRequestExecutionBudget(
       undefined,
       "lr-observe",
@@ -562,7 +556,6 @@ describe("explicit native-continuation spend identity", () => {
     reporter(1); reporter.close!();
     f.tracker.settle({ inputTokens: 7, outputTokens: 3 });
     const settled = f.journal.lines.map(line => JSON.parse(line)).filter(row => row.kind === "settle");
-    // The continuation is no auxiliary helper: the routed model's terminal usage is its own.
     expect(settled.map(row => row.send)).toContain(reserve.send);
   });
 

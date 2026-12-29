@@ -162,13 +162,6 @@ describe("xAI Grok CLI tool schema normalization", () => {
   });
 
   test("hoists branch properties past a root additionalProperties:false, and keeps the restriction", async () => {
-    // A root `additionalProperties: false` cannot see into `oneOf` branches, so the source schema
-    // below forbids the very `mode` its branches require: verified with ajv, it validates NOTHING
-    // — not `{}`, not `{mode:"view"}`. Flattening hoists `mode` beside the restriction, which is a
-    // widening in the strict reading but only from the empty set, and the emitted schema still
-    // carries `additionalProperties: false`, so `{other: 1}` and `{mode: "other"}` stay refused.
-    // Same call as the duplicate-branch case: an unsatisfiable schema is a source bug no author
-    // intends, and omitting the tool serves nobody.
     const request = await xaiAdapter().buildRequest(parsedRequest({
       name: "Bash",
       description: "Execute a shell command",

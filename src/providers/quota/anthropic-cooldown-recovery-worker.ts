@@ -5,22 +5,7 @@ import { anthropicRoutingFor } from "../../oauth/anthropic-routing";
 import { registerStateSweepAfterTick, STATE_SWEEP_INTERVAL_MS } from "../../lib/state-store-sweeper";
 import { fetchAnthropicAccountQuota } from "./anthropic-account-quota";
 
-/**
- * Background recovery for Anthropic quota cooldowns.
- *
- * A 429 cools the account until the deadline upstream named, and a fresh usage read that shows
- * every rejected window open lifts it early (#6989). Until now that read only happened when
- * something else asked for quota: the dashboard, `ocx account refresh`, or a reset admitted
- * through this proxy. A Claude Code user whose window was reset elsewhere (a reset grant spent
- * in the Claude app, a plan upgrade) kept receiving "temporarily rate-limited" from a pool
- * whose accounts upstream had already reopened, until the old deadline or a manual
- * clear-cooldown.
- *
- * This worker issues that read itself, on the shared state sweep, for every account whose
- * cooldown is claimable. The read goes through `fetchAnthropicAccountQuota`, so the claim,
- * generation fence and settlement are the same ones a dashboard read uses; the worker adds only
- * the trigger and its pacing.
- */
+/** Background recovery for Anthropic quota cooldowns. */
 
 /** First retry after a read that kept the cooldown. Doubles per retained read up to the cap. */
 export const ANTHROPIC_COOLDOWN_RECOVERY_PROBE_MIN_MS = STATE_SWEEP_INTERVAL_MS;
@@ -56,7 +41,7 @@ export function dueAnthropicCooldownRecoveryProbes(config: OcxConfig, now = Date
       if (row.paused === true || row.needsReauth === true) continue;
       const key = attemptKey(instance, row.id);
       const claim = routing.captureAnthropicCooldownRecovery(row.id, now);
-      // An aggregate refusal is read too: its first read names the window to watch (#9032).
+      // An aggregate refusal is read too: its first read names the window to watch.
       if (!claim) continue;
       live.add(key);
       // A deadline the sweeper reaches first needs no upstream read.
@@ -83,11 +68,7 @@ function settleAttempt(probe: DueProbe, now: number): void {
   attempts.set(probe.key, { generation: probe.generation, nextAt: now + delayMs, delayMs });
 }
 
-/**
- * One pass over every due cooled account. Single-flight: a sweep that fires while a pass is
- * still reading joins it. Reads are sequential; a pool rarely has more than a few cooled accounts
- * and this must never stampede the usage endpoint.
- */
+/** One pass over every due cooled account. */
 export async function runAnthropicCooldownRecoveryProbes(config: OcxConfig, now = Date.now()): Promise<void> {
   if (inFlight) return inFlight;
   inFlight = (async () => {

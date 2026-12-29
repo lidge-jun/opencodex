@@ -1,10 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { buildCatalogEntries } from "../../src/codex/catalog";
 
-// Behavior-preservation ORACLE for the future codex-catalog.ts split (devlog 260701).
-// buildCatalogEntries is the pure core (no fs/network). This snapshots its full serialized
-// output for a fixed input set so a later build/discovery/persistence split can prove it did
-// not change the injected catalog. If this snapshot changes, the split changed behavior.
 
 function template(): Record<string, unknown> {
   return {
@@ -64,14 +60,12 @@ describe("codex-catalog golden (pure buildCatalogEntries oracle)", () => {
     expect(routed).toBeDefined();
     expect(routed!.base_instructions).not.toContain("based on GPT-5");
 
-    // Featured ordering: featured slugs get the lowest priorities (0,1).
     expect((bySlug["gpt-5.5"] as { priority: number }).priority).toBe(0);
     expect((bySlug["kiro/claude-opus-4.6"] as { priority: number }).priority).toBe(1);
 
     // ws opt-out: supports_websockets stripped when wsEnabled=false.
     for (const p of projection) expect(p.supports_websockets).toBeNull();
 
-    // Full structural snapshot (the oracle): exact slug set + priority + ws projection.
     expect(projection.map(p => `${p.slug}@${p.priority}`).sort()).toEqual([
       "codex-auto-review@43",
       "gpt-5.5@0",

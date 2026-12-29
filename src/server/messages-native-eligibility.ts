@@ -1,10 +1,3 @@
-/**
- * Whether a settled Messages route may take the managed native Messages lane (PF-08).
- *
- * PURE: reads the route, the body's structure and config, and nothing else. The Messages ingress,
- * `count_tokens` and the protocol planner (`src/protocols/plan-snapshot.ts`) all ask here;
- * previews and counts remain conservative when runtime availability is unknown.
- */
 import { anthropicBodyElidesBlockedSkill } from "../claude/inbound";
 import { isClaudeWebSearchToolName } from "../claude/outbound";
 import type { ProtocolReasonCode } from "../protocols/contract";
@@ -43,7 +36,6 @@ export interface NativeMessagesSelector {
   effortRow?: boolean;
   /** A synthetic fast row was requested. */
   fastRow?: boolean;
-  /** The model id the bridge would parse (the translated body's `model`), for the effort pin. */
   routeSelector?: string;
   /** The Claude settings this ingress reads (intercept bindings applied); defaults to config's. */
   claudeCode?: OcxConfig["claudeCode"];
@@ -54,9 +46,7 @@ export interface NativeMessagesSelector {
    * and judges OAuth from config alone.
    */
   oauthFailoverQuorum?: boolean;
-  /** The client's User-Agent, read only by the forced `tool_choice` rule; a preview has none. */
   clientUserAgent?: string | null;
-  /** Runtime sidecar plan availability; absent for config-only callers. */
   webSearchBackendAvailable?: boolean;
 }
 
@@ -65,12 +55,6 @@ function isRec(value: unknown): value is Rec {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-/**
- * Whether the bridge could hand this request to the web-search sidecar: a `web_search*` server
- * tool the tool choice does not exclude, with the sidecar not disabled in the Claude replay config
- * (`buildClaudeReplayConfig` merges `claudeCode.webSearchSidecar` over the global block). Whether
- * a backend credential exists is supplied separately by the sending ingress.
- */
 function webSearchSidecarMayEngage(body: Readonly<Rec>, config: OcxConfig): boolean {
   const sidecar = { ...config.webSearchSidecar, ...config.claudeCode?.webSearchSidecar };
   if (sidecar.enabled === false) return false;
@@ -85,11 +69,6 @@ function webSearchSidecarMayEngage(body: Readonly<Rec>, config: OcxConfig): bool
   return true;
 }
 
-/**
- * Operator policy the translated path applies and the native lane would skip: a pinned
- * reasoning effort for the route, a blocked-skill bundle the translator would elide, or the
- * web-search sidecar. Any of them keeps the request on the bridge.
- */
 function bridgeOnlyPolicyApplies(
   route: RouteResult,
   body: Readonly<Rec>,
@@ -104,13 +83,6 @@ function bridgeOnlyPolicyApplies(
   return selector.webSearchBackendAvailable !== false && webSearchSidecarMayEngage(body, config);
 }
 
-/**
- * The credential rule. A proxy-managed key is native since PF-08. An Anthropic OAuth account
- * is native only with `managedMessagesNativeOAuth` on (itself effective only with
- * `managedMessagesNative`), only for a configured Anthropic OAuth instance, and only
- * to `api.anthropic.com`. Pool selection and recovery are resolved at native dispatch. `forward`
- * belongs to the caller.
- */
 function credentialDeclineReason(
   route: RouteResult,
   config: OcxConfig,
@@ -125,21 +97,6 @@ function credentialDeclineReason(
   return undefined;
 }
 
-/**
- * The first rule that keeps a Messages request off the managed native lane, or `undefined` when
- * the route is eligible.
- *
- * - the `protocols.rollout.managedMessagesNative` switch is off;
- * - the final adapter is not `anthropic`;
- * - the credential is neither a proxy-managed key nor an eligible Anthropic OAuth account
- *   (`credentialDeclineReason`); a pooled OAuth account set is `oauth-account-pool`;
- * - a combo or policy route owns multi-candidate execution in the Responses pipeline;
- * - a synthetic effort or fast row needs the adapter that owns its wire rewrite;
- * - an image would reach a model the operator declared unable to read it;
- * - operator policy only the bridge applies would engage (pinned effort, blocked-skill elision,
- *   the web-search sidecar);
- * - the model rejects the forced `tool_choice` and policy refuses it, which the bridge does.
- */
 export function nativeMessagesDeclineReason(
   route: RouteResult,
   body: Readonly<Record<string, unknown>>,

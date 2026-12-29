@@ -57,7 +57,6 @@ function isDeclaredProxyPeer(peerAddress: string, declaredProxy: unknown): boole
   return typeof settings !== "string" && peer !== null && settings.addresses.has(peer);
 }
 
-/** Run one request, or one WebSocket frame, inside its fixed peer snapshot. */
 export function runWithRequestPeer<T>(snapshot: RequestPeerSnapshot | undefined, run: () => T): T {
   return snapshot ? scope.run(snapshot, run) : scope.exit(run);
 }

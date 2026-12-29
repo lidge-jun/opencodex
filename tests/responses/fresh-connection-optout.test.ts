@@ -354,8 +354,6 @@ describe("the OAuth dispatch boundary", () => {
         const headers = new Headers(send.init?.headers);
         expect(headers.get("Connection")).toBe("close");
         expect((send.init as { keepalive?: boolean } | undefined)?.keepalive).toBe(false);
-        // And the provider's own implementation still ran: only the xAI wrapper pins this header,
-        // so wrapping the selected fetch did not replace it with the generic executor.
         expect(headers.get("x-grok-req-id")).toBeTruthy();
       }
     } finally {

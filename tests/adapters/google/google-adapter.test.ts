@@ -157,9 +157,6 @@ describe("google adapter — Chat Completions video input", () => {
   });
 
   test("a YouTube URL reaches Gemini as a video, carrying the agentic processing mode", async () => {
-    // #3271: the mode was dropped twice on the way in — z.object() strips an
-    // undeclared key, and the adapter then flattened the URL to a text marker,
-    // so agentic video understanding could not be requested at all.
     const responsesBody = chatCompletionsToResponsesBody({
       model: "google-antigravity/gemini-3.7-flash",
       messages: [{
@@ -212,7 +209,6 @@ describe("google adapter — Chat Completions video input", () => {
         file_data: { file_uri: "https://generativelanguage.googleapis.com/v1beta/files/abc123" },
       }],
     });
-    // A caller who did not ask for a mode must not gain an unknown upstream field.
     expect(JSON.stringify(contents)).not.toContain("media_processing");
   });
 
@@ -245,10 +241,6 @@ describe("google adapter — Chat Completions video input", () => {
   });
 
   test("the mode is sent as GenerateContent spells it, not the caller's spelling", async () => {
-    // The caller sends `processing: "agentic"` (the Interactions API spelling, and
-    // what #3271 asked for). GenerateContent reads `media_processing` with an
-    // upper-case enum; forwarding the caller's spelling verbatim would have looked
-    // like a pass-through while agentic mode never engaged.
     const responsesBody = chatCompletionsToResponsesBody({
       model: "google-antigravity/gemini-3.7-flash",
       messages: [{

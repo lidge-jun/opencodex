@@ -406,7 +406,6 @@ describe("injectCodexConfig v1-surface reconcile", () => {
     const out = JSON.parse(child.stdout);
     expect(out.result).toMatchObject({ success: true, status: "skipped", skippedReason: "desired_disabled" });
     expect(out.result.configChanged).not.toBe(true);
-    // The gate ran before the reconcile: no transition ran and nothing was written.
     expect(out.toggles).toBe(0);
     const config = readFileSync(configPath, "utf8");
     expect(config).toContain("multi_agent_v2 = true");
@@ -449,7 +448,6 @@ describe("injectCodexConfig v1-surface reconcile", () => {
     const out = JSON.parse(child.stdout);
     expect(out).toMatchObject({ threw: true });
     expect(out.result?.configChanged).not.toBe(true);
-    // Byte-exact restoration: the flag flip was rolled back with everything else.
     expect(readFileSync(configPath, "utf8")).toBe(original);
     expect(existsSync(join(codexHome, "opencodex.config.toml"))).toBe(false);
     expect(existsSync(join(codexHome, "opencodex-journal.json"))).toBe(false);

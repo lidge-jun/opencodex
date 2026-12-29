@@ -34,7 +34,6 @@ describe("linkLogField (persisted shape)", () => {
       { transport: "http", continuation: "miss", continuationReason: "because" }, { transport: "http", continuation: "full", threadRef: "raw-thread-id" }]) {
       expect(linkLogField(bad)).toEqual({});
     }
-    // Unknown keys are dropped, never persisted.
     expect(linkLogField({ transport: "http", continuation: "full", continuationReason: "client", extra: 1 })).toEqual({ link: { transport: "http", continuation: "full", continuationReason: "client" } });
   });
 
@@ -164,7 +163,6 @@ describe("through a real Home", () => {
       const row = h.nextRow();
       expect(await relayHttp(h.port, request())).toBe(200);
       const entry = await row;
-      // The delivery asked once for this turn's context, and the turn is paced.
       expect(paces.mock.results.map(result => result.value)).toEqual([true]);
       if (featureOn) expect(entry.link).toMatchObject({ transport: "http" });
       else expect(entry).not.toHaveProperty("link");

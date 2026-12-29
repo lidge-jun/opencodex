@@ -220,10 +220,6 @@ export async function codexCliUpdateRecoveryBlocksAdmissionAsync(configDir = get
 type RecoveryInspectionStep = { kind: "read"; token: string; suffix?: string }
   | { kind: "publish"; record: RecoveryRecord };
 type RecoveryInspectionSteps = Generator<RecoveryInspectionStep, boolean, RecoveryRecord | undefined>;
-/**
- * Another process may remove a finished record while this one looks. Its deciding file goes last, so once a read
- * fails the whole record is gone, or it is gone a moment later. Then it counts as if it had not been listed.
- */
 const REMOVAL_CHECKS = 3, REMOVAL_PAUSE_MS = 10;
 const recordRemoved = (names: () => string[], token: string): boolean => !names().some(name => name.startsWith(token));
 /** "removed" when the proof is gone because the whole record is: another process has finished and removed it meanwhile. */

@@ -91,7 +91,6 @@ describe("Volcengine Ark AFP & Coding Plan backend quota probe (issue #9534 + cc
     expect(signed.authorization).toBe(
       "HMAC-SHA256 Credential=AKLT_DEMO/20261213/cn-beijing/ark/request, SignedHeaders=content-type;host;x-content-sha256;x-date, Signature=525aeb34562c1dcab23cd2688ab790cd8a3ca9cde8be93dacda39cc803a7b3f0",
     );
-    // Unreadable non-numeric Used must NOT silently become 0%
     expect(parseVolcengineAfpQuota({ Result: { AFPFiveHour: { Quota: 50, Used: "N/A" } } })).toBeUndefined();
     expect(parseVolcengineAfpQuota({ Result: { AFPFiveHour: { Quota: 50, Used: -5 } } })).toBeUndefined();
   });
@@ -230,7 +229,6 @@ describe("Volcengine Ark AFP & Coding Plan backend quota probe (issue #9534 + cc
     process.env.VOLCENGINE_SECRET_ACCESS_KEY = "";
     expect(await reader!("volcengine-agent-plan", provider)).toBeNull();
 
-    // Pay-as-you-go Ark has no quota reader
     expect(keyQuotaReaderForProvider("volcengine", {
       adapter: "openai-chat",
       baseUrl: "https://ark.cn-beijing.volces.com/api/v3",

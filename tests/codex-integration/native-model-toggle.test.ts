@@ -79,7 +79,6 @@ describe("native GPT model toggles (bare slugs in disabledModels)", () => {
     const filtered = visibleNativeSlugs({ disabledModels: ["gpt-5.6-sol", "cursor/gpt-5.4"] });
     expect(all).toContain("gpt-5.6-sol");
     expect(filtered).not.toContain("gpt-5.6-sol");
-    // Routed blocklist entries never affect the native list.
     expect(filtered.length).toBe(all.length - 1);
   });
 
@@ -98,7 +97,6 @@ describe("native GPT model toggles (bare slugs in disabledModels)", () => {
     expect(confirmed.map(r => r.slug)).toEqual(NATIVE_OPENAI_MODELS);
     expect(confirmed.find(r => r.slug === "gpt-5.6-sol")?.disabled).toBe(true);
     expect(confirmed.find(r => r.slug === "gpt-5.5")?.disabled).toBe(false);
-    // Known context metadata rides along for the dashboard.
     expect(confirmed.find(r => r.slug === "gpt-5.6-sol")?.contextWindow).toBe(272_000);
 
     expect(nativeModelRows({ disabledModels: [] }).map(row => row.slug))
@@ -113,7 +111,6 @@ describe("native GPT model toggles (bare slugs in disabledModels)", () => {
     expect(ACCOUNT_GATED_NATIVE_OPENAI_MODELS.has("gpt-6-astra")).toBe(false);
     expect(nativeModelRows({ disabledModels: [] }).map(row => row.slug)).toContain("gpt-6-astra");
     expect(visibleNativeSlugs({ disabledModels: [] })).toContain("gpt-6-astra");
-    // The user visibility lever still owns hiding it; only entitlement gating was removed.
     expect(visibleNativeSlugs({ disabledModels: ["gpt-6-astra"] })).not.toContain("gpt-6-astra");
   });
 
@@ -135,7 +132,6 @@ describe("native GPT model toggles (bare slugs in disabledModels)", () => {
     // catalog row, so it still waits for a confirming roster. If this flips, the ungating leaked.
     expect(ACCOUNT_GATED_NATIVE_OPENAI_MODELS.has("gpt-daybreak-blue-latest")).toBe(true);
     expect(slugs).not.toContain("gpt-daybreak-blue-latest");
-    // The user's visibility lever is untouched by any of this.
     expect(visibleNativeSlugs({ disabledModels: flagship })).not.toContain("gpt-5.6-sol");
   });
 
@@ -145,7 +141,6 @@ describe("native GPT model toggles (bare slugs in disabledModels)", () => {
     expect(nativeOpenAiContextWindow("gpt-6-astra")).toBe(272_000);
     expect(nativeOpenAiContextWindow("gpt-6-astra", optIn)).toBe(872_000);
     expect(nativeOpenAiContextWindow("gpt-5.6-sol", optIn)).toBe(872_000);
-    // A legacy 922k cap also clamps cleanly to 872k.
     expect(nativeOpenAiContextWindow("gpt-5.6-sol", { cap: 922_000 })).toBe(872_000);
 
     expect(nativeOpenAiContextTier("gpt-6-astra", optIn))
@@ -166,15 +161,12 @@ describe("native GPT model toggles (bare slugs in disabledModels)", () => {
   });
 
   test("a per-model window sets the native row and never exceeds the measured ceiling", () => {
-    // The lever the dashboard's context button writes. It reaches the same accessors the cap
-    // does, so /api/models and the on-disk catalog cannot disagree about the same slug.
     const overlay = { providers: { openai: { modelContextWindows: { "gpt-5.6-sol": 500_000 } } } } as never;
     const rows = nativeModelRows(overlay);
     expect(rows.find(r => r.slug === "gpt-5.6-sol")?.contextWindow).toBe(500_000);
     // The input ceiling follows the narrowed window — advertising 922k input under a 500k
     // window would be the same over-advertising this unit exists to fix.
     expect(rows.find(r => r.slug === "gpt-5.6-sol")?.maxInputTokens).toBe(500_000);
-    // A sibling slug is untouched: this lever is per-model.
     expect(rows.find(r => r.slug === "gpt-5.6-terra")?.contextWindow).toBe(272_000);
 
     // Above the native ceiling the overlay is inert. A user value must never widen what the
@@ -209,9 +201,6 @@ describe("native GPT model toggles (bare slugs in disabledModels)", () => {
   });
 
   test("the on-disk catalog entry lands at the same width as the dashboard row", () => {
-    // Regression: applyNativeOpenAiContextOverride used to re-read the static table and apply
-    // only the cap, so a saved per-model window showed up in /api/models and was written back
-    // at 922,000 in the Codex catalog.
     const limits = { providers: { openai: {
       modelContextWindows: { "gpt-5.6-sol": 500_000 },
       modelAutoCompactTokenLimits: { "gpt-5.6-sol": 120_000 },
@@ -259,14 +248,10 @@ describe("native GPT model toggles (bare slugs in disabledModels)", () => {
       const budget = Math.floor(row.contextWindow! * CODEX_EFFECTIVE_PERCENT);
       expect(budget).toBeLessThanOrEqual(MEASURED_CEILING);
     }
-    // And the window is a cap held under the ceiling, not back-solved to sit right on it:
-    // 970,000 would pass the check above (921,500) while leaving no room at all.
     expect(rows.find(row => row.slug === "gpt-5.6-sol")?.contextWindow).toBe(272_000);
   });
 
   test("the native /api/models rows carry the input ceiling, not just the window", async () => {
-    // 1,050,000 is the window; 922,000 is the largest input the upstream accepts. A row that
-    // reports only the window tells the dashboard the whole thing is usable as input.
     const rows = nativeModelRows({});
     const sol = rows.find(row => row.slug === "gpt-5.6-sol");
     expect(sol?.contextWindow).toBe(272_000);
@@ -294,8 +279,6 @@ describe("native GPT model toggles (bare slugs in disabledModels)", () => {
     const over = nativeModelRows({ providerContextCaps: { openai: 2_000_000 } });
     expect(over.find(r => r.slug === "gpt-5.6-sol")?.contextWindow).toBe(872_000);
     expect(raised.find(r => r.slug === "gpt-5.5")?.contextWindow).toBe(272_000);
-    // gpt-5.4 was the only native with a 1M override. Retirement deleted that
-    // membership and the override; nothing else inherits a 1M window.
     expect(raised.find(r => r.slug === "gpt-5.4")).toBeUndefined();
     expect(raised.every(r => (r.contextWindow ?? 0) <= 872_000)).toBe(true);
   });
@@ -307,7 +290,6 @@ describe("native GPT model toggles (bare slugs in disabledModels)", () => {
     });
     expect(rows.find(r => r.slug === "gpt-5.6-sol")?.contextWindow).toBe(272_000);
     expect(rows.find(r => r.slug === "gpt-5.6-luna")?.contextWindow).toBe(272_000);
-    // gpt-5.5 (272k native) is unchanged by the same cap.
     expect(rows.find(r => r.slug === "gpt-5.5")?.contextWindow).toBe(272_000);
     // A cap for another provider leaves natives untouched.
     const other = nativeModelRows({ providerContextCaps: { "openai-apikey": 128_000 } });
@@ -346,23 +328,14 @@ describe("native GPT model toggles (bare slugs in disabledModels)", () => {
     }))).toEqual(new Set());
   });
 
-  // #4646 asked for disabled native slugs to be omitted outright. They are retained as
-  // `visibility: "hide"` on purpose, and this pins the whole shape of that contract in one
-  // place, because it is what the operator-facing note in
-  // docs-site/.../codex-app-models.md and structure/catalog.md now describe: the row is gone
-  // from the availability list, still present in the catalog so a later re-enable restores real
-  // upstream metadata, and omitted outright only once a native-alias combo exists.
   test("without a native alias a disabled native is hidden-but-retained; the alias is what omits it", () => {
     const disabled = { disabledModels: ["gpt-5.6-terra"] };
-    // Not vacuous: terra is a candidate native on both the live-catalog and fallback paths
-    // (NATIVE_OPENAI_MODELS and DOCUMENTED_NATIVE_OPENAI_ADDITIONS both carry it).
     expect(visibleNativeSlugs({ disabledModels: [] })).toContain("gpt-5.6-terra");
     expect(visibleNativeSlugs(disabled)).not.toContain("gpt-5.6-terra");
     expect(desktopAllowlistSuppressedNativeSlugs(disabled)).toEqual(new Set());
 
     const entries = [{ slug: "gpt-5.6-terra", visibility: "list" }, { slug: "gpt-5.6-sol", visibility: "list" }];
     applyNativeVisibility(entries, new Set(disabled.disabledModels));
-    // Retained rather than dropped: the row survives with its upstream metadata.
     expect(entries.find(entry => entry.slug === "gpt-5.6-terra")?.visibility).toBe("hide");
     expect(entries.find(entry => entry.slug === "gpt-5.6-sol")?.visibility).toBe("list");
 
@@ -718,8 +691,6 @@ describe("native GPT model toggles (bare slugs in disabledModels)", () => {
   });
 
   test("visibility hide survives the upstream-upgrade branch for synthesized 5.6 entries", () => {
-    // Fallback-quality luna (display_name === slug) gets upgraded to the snapshot entry AND
-    // must still come out hidden when disabled — the flip runs as the last pass.
     const synthesizedLuna = {
       ...nativeTemplate(),
       slug: "gpt-5.6-luna",
@@ -734,14 +705,12 @@ describe("native GPT model toggles (bare slugs in disabledModels)", () => {
   });
 
   test("backfilled missing natives are synthesized hidden while disabled", () => {
-    // Catalog has ONE native (the template source); every other supported slug is backfilled.
     const merged = mergeCatalogEntriesForSync(
       [nativeTemplate()], [], new Map(), [], false, new Set(), nativeTemplate() as never, new Set(["gpt-5.6-terra"]),
     );
     const terra = merged.find(e => e.slug === "gpt-5.6-terra");
     expect(terra).toBeDefined();
     expect(terra?.visibility).toBe("hide");
-    // A non-disabled backfilled sibling stays picker-visible.
     expect(merged.find(e => e.slug === "gpt-5.6-sol")?.visibility).toBe("list");
   });
 
@@ -811,7 +780,6 @@ describe("native GPT model toggles (bare slugs in disabledModels)", () => {
         new Request("http://localhost/api/subagent-models"), new URL("http://localhost/api/subagent-models"), config,
       );
       const sub = await subRes!.json() as { available: string[] };
-      // Bare disabled slugs flow through the existing namespaced-string filter automatically.
       expect(sub.available).not.toContain("gpt-5.6-sol");
       expect(sub.available).toContain("gpt-5.6-terra");
     } finally {
@@ -882,19 +850,7 @@ describe("native GPT model toggles (bare slugs in disabledModels)", () => {
 import { ManagementRequest as Request } from "../helpers/management-auth";
 
 describe("#2574 a stale on-disk row is what a subagent reads", () => {
-  /**
-   * Reproduced against a live install: the resolver returns 922,000 for gpt-5.6-sol while
-   * ~/.codex/opencodex-catalog.json still held 272,000 from an earlier sync. With
-   * effective_context_window_percent = 95 that renders as 258,400 — the exact number reported.
-   *
-   * The subagent roster reads the persisted catalog rather than re-deriving from config, so a
-   * row that predates the current limits is served verbatim. The override is correct; what is
-   * missing is any assertion that the WRITTEN row matches what the resolver would produce.
-   */
   test("a raised cap opts the family into the wider window, and the row follows", () => {
-    // The 1M opt-in is expressed as a raised providerContextCaps.openai, not a per-model
-    // window. With the default cap the family stays at 272k; raising it past the opt-in
-    // threshold is what makes 922k the correct width.
     const optedIn = nativeContextLimits({ providerContextCaps: { openai: 1_050_000 } } as never);
     expect(nativeOpenAiContextWindow("gpt-5.6-sol", optedIn)).toBe(NATIVE_GPT56_OPT_IN_CONTEXT_WINDOW);
 
@@ -909,14 +865,10 @@ describe("#2574 a stale on-disk row is what a subagent reads", () => {
     applyNativeOpenAiContextOverride(stale as never, optedIn);
     expect(stale.context_window).toBe(NATIVE_GPT56_OPT_IN_CONTEXT_WINDOW);
 
-    // 272,000 x 95% = 258,400 — the number reported in the issue, and what a client renders
-    // from the stale row.
     expect(Math.floor(NATIVE_GPT56_CONTEXT_WINDOW * 0.95)).toBe(258_400);
   });
 
   test("the written row agrees with the resolver for the whole 5.6 family", () => {
-    // This is the invariant whose absence let a stale row survive unnoticed: whatever a
-    // subagent reads from disk must equal what the request path would compute.
     const limits = nativeContextLimits({ providerContextCaps: { openai: 1_050_000 } } as never);
     for (const slug of ["gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"]) {
       const row: Record<string, unknown> = { slug, context_window: NATIVE_GPT56_CONTEXT_WINDOW };
@@ -926,7 +878,6 @@ describe("#2574 a stale on-disk row is what a subagent reads", () => {
   });
 
   test("a provider cap still narrows the family below the opt-in window", () => {
-    // The lift must not become unconditional: an operator cap is still authoritative.
     const capped = nativeContextLimits({ providerContextCaps: { openai: 300_000 } } as never);
     const row: Record<string, unknown> = { slug: "gpt-5.6-sol", context_window: NATIVE_GPT56_CONTEXT_WINDOW };
     applyNativeOpenAiContextOverride(row as never, capped);

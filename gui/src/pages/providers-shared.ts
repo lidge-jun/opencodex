@@ -45,13 +45,6 @@ export interface OAuthStatus {
   activeAccountId?: string | null;
 }
 
-export interface ProviderQuotaReport {
-  provider: string;
-  quota: import("../codex-quota-utils").AccountQuota;
-  source: string;
-  updatedAt: number;
-}
-
 export interface OAuthAccount {
   id: string;
   alias?: string;
@@ -72,10 +65,6 @@ const OAUTH_LABELS: Record<string, string> = {
   cursor: "Cursor",
   // Brand only: the experimental/use-at-your-own-risk notice is localized in the login warning.
   zed: "Zed Hosted AI",
-  // Accounts rows title through this map, not `formatProviderDisplayName`.
-  // Without an entry the row reads its raw id. `devin-cli` needs no entry:
-  // it is a deprecated alias that startup migration rewrites to `devin`, so a
-  // stored row can never reach this map under the old id.
   devin: "Devin",
   "dsh-account": "DeepSeek Account (DSH)",
   "workbuddy-ai": "WorkBuddy AI",

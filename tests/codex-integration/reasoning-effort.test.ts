@@ -224,8 +224,6 @@ describe("provider-specific reasoning effort mapping", () => {
     });
     const body = JSON.parse(req.body as string) as { reasoning_effort?: string; messages: Record<string, unknown>[] };
 
-    // V4 Pro GA (DeepSeek-V4-Pro-0813): the vendor thinking-mode table is now
-    // identical to Flash, so xhigh resolves to high on Pro too.
     expect(body.reasoning_effort).toBe("high");
     expect(body.messages[1].reasoning_content).toBe("I need to inspect files before answering.");
     expect(body.messages[1]).toMatchObject({
@@ -790,7 +788,6 @@ describe("Qwen reasoning wire contracts", () => {
           adapter: "openai-chat",
           baseUrl: "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
           apiKey: "k",
-          // Exact generated preset shape from before Qwen3.8 documented its native effort field.
           thinkingBudgetModels: ["qwen3.8-max", "qwen3.7-max", "qwen3.7-plus", "qwen3.6-flash"],
           reasoningEffortMap: { xhigh: "max" },
         },
@@ -820,7 +817,6 @@ describe("Qwen reasoning wire contracts", () => {
     expect(maxBody.reasoning_effort).toBe("xhigh");
     expect(maxBody).not.toHaveProperty("thinking_budget");
 
-    // A client with the old, already-cached high rung degrades to the nearest lower real tier.
     expect(buildBody(route.provider, route.modelId, { reasoning: "high" }).reasoning_effort).toBe("medium");
   });
 
@@ -892,16 +888,12 @@ describe("ultra reasoning effort (upstream codex-rs parity)", () => {
   });
 
   test("defensive direct-call boundary: ultra never reaches the wire even when advertised", () => {
-    // The Responses parser normalizes ultra->max at ingest; this covers direct callers, mirroring
-    // upstream core/src/client.rs reasoning_effort_for_request (Ultra => Max).
     expect(mapReasoningEffort({ ...base, reasoningEfforts: ["low", "medium", "high", "xhigh", "max", "ultra"] }, "m", "ultra")).toBe("max");
     expect(mapReasoningEffort(base, "m", "ultra")).toBe("max");
   });
 
   test("a max wire alias applies to converted ultra; a raw ultra alias never bypasses the boundary", () => {
     expect(mapReasoningEffort({ ...base, reasoningEfforts: ["low", "medium", "high", "xhigh", "max", "ultra"], reasoningEffortMap: { max: "think-hard" } }, "m", "ultra")).toBe("think-hard");
-    // Upstream never lets "ultra" influence the provider wire; the alias table is consulted with
-    // the converted "max" value, so an ultra-keyed alias is inert.
     expect(mapReasoningEffort({ ...base, reasoningEffortMap: { ultra: "ultra-native" } }, "m", "ultra")).toBe("max");
   });
 
@@ -937,7 +929,6 @@ describe("stale reasoning-ladder self-heal", () => {
       modelReasoningEffortMap: { "glm-5.2": { low: "high", medium: "high", high: "high", xhigh: "max", max: "max" } },
     };
     expect(configuredReasoningEfforts(prov, "glm-5.2")).toEqual(["low", "medium", "high", "xhigh", "max"]);
-    // A healed max request rides the wire map to "max", not a clamp down to xhigh.
     expect(mapReasoningEffort(prov, "glm-5.2", "max")).toBe("max");
   });
 
@@ -993,13 +984,11 @@ describe("stale reasoning-ladder self-heal", () => {
       },
     };
 
-    // High/xhigh/max/ultra map to undefined (omitted on wire)
     expect(mapReasoningEffort(ollamaProv, "qwen3.8-uncensored:27b-q4", "high")).toBeUndefined();
     expect(mapReasoningEffort(ollamaProv, "qwen3.8-uncensored:27b-q4", "xhigh")).toBeUndefined();
     expect(mapReasoningEffort(ollamaProv, "qwen3.8-uncensored:27b-q4", "max")).toBeUndefined();
     expect(mapReasoningEffort(ollamaProv, "qwen3.8-uncensored:27b-q4", "ultra")).toBeUndefined();
 
-    // Low and medium map to explicit wire values
     expect(mapReasoningEffort(ollamaProv, "qwen3.8-uncensored:27b-q4", "low")).toBe("low");
     expect(mapReasoningEffort(ollamaProv, "qwen3.8-uncensored:27b-q4", "medium")).toBe("medium");
 
@@ -1014,7 +1003,6 @@ describe("stale reasoning-ladder self-heal", () => {
     };
     expect(mapReasoningEffort(fallbackProv, "qwen3.8-uncensored:27b-q4", "xhigh")).toBeUndefined();
 
-    // Verify in openai-chat adapter buildRequest: field is completely omitted when mapped to __omit__
     const adapter = createOpenAIChatAdapter(ollamaProv);
     const reqMax = adapter.buildRequest({
       modelId: "qwen3.8-uncensored:27b-q4",

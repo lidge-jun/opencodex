@@ -38,7 +38,7 @@ for (const lane of ["Node", "Bun"]) for (const phase of ["shim", "tray"]) {
       const homePolicy = createUpdateServiceHomePolicy(() => home, () => refusals++);
       const code = lane === "Node"
         ? section(node, "function repairCodexShimIfNeeded(", "\nfunction trayInstallState()")
-          + section(node, "  const postInstallPlan =", "\n  if (trayBeforeUpdate.restoreOnFailure && postUpdateLauncherUsable")
+          + section(node, "  const postInstallPlan =", "\n  if (trayOwed && postUpdateLauncherUsable")
         : section(bun, "  if (r.status === 0) {", "  } else {\n    if (stopAttempted && trayWasRunning") + "}";
       const result = await execute(code, {
         homePolicy, planUpdateRuntimeHandling, readOwnership: () => ({ ownership: null }), serviceWasInstalled: false,

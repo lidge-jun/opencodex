@@ -7,10 +7,11 @@ import { repoPath } from "../helpers/repo-root";
 
 const script = repoPath("scripts", "ci", "bun-install-frozen.sh");
 const UBUNTU_INSTALL_JOBS = ["static", "test", "test-changed", "gates"];
-// Trusted runs of these jobs take the lidge self-hosted Ubuntu pool. Docker, the keyring and the global npm
-// install need a disposable machine, so everything else stays hosted.
-const LIDGE_JOBS = new Set(["static", "test", "test-changed", "gates", "docs-site-build"]);
-const LIDGE_RUNS_ON = "${{ vars.LIDGE_RUNNERS == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository || contains(fromJSON('[\"OWNER\",\"MEMBER\",\"COLLABORATOR\"]'), github.event.pull_request.author_association)) && fromJSON('[\"self-hosted\",\"linux\",\"x64\",\"lidge\"]') || 'ubuntu-latest' }}";
+// Trusted non-Dependabot runs of fast Stage 1 jobs take the lidge self-hosted Ubuntu pool.
+// Full Linux `test` shards stay on ubuntu-latest so they never starve the 2-slot pool, and Docker,
+// keyring and npm-global need disposable hosted machines.
+const LIDGE_JOBS = new Set(["static", "test-changed", "gates", "docs-site-build"]);
+const LIDGE_RUNS_ON = "${{ vars.LIDGE_RUNNERS == 'on' && (github.event_name != 'pull_request' || (!startsWith(github.actor, 'dependabot') && !startsWith(github.event.pull_request.user.login, 'dependabot') && !startsWith(github.actor, 'renovate') && !startsWith(github.event.pull_request.user.login, 'renovate') && (github.event.pull_request.head.repo.full_name == github.repository || contains(fromJSON('[\"OWNER\",\"MEMBER\",\"COLLABORATOR\"]'), github.event.pull_request.author_association)))) && fromJSON('[\"self-hosted\",\"linux\",\"x64\",\"lidge\"]') || 'ubuntu-latest' }}";
 const isUbuntu = (runsOn: string | null) => runsOn === "ubuntu-latest" || runsOn === LIDGE_RUNS_ON;
 
 /** Map each job id in ci.yml to its runs-on value and the commands it runs, after YAML anchors are resolved. */

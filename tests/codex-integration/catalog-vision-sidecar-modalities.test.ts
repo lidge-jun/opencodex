@@ -49,10 +49,6 @@ describe("vision-sidecar catalog modalities", () => {
   });
 
   test("modelInputModalities-declared text-only models advertise image without a noVisionModels entry", () => {
-    // Regression: isModelTextOnly (the RUNTIME sidecar gate) treats a text-only
-    // modelInputModalities declaration exactly like a noVisionModels entry, but the catalog hint
-    // pass only checked noVisionModels — so sidecar-covered models stayed advertised text-only
-    // and the Codex app blocked image paste before the sidecar could run.
     const prov: OcxProviderConfig = {
       adapter: "openai-chat",
       baseUrl: "https://api.example/v1",
@@ -83,9 +79,6 @@ describe("vision-sidecar catalog modalities", () => {
   });
 
   test("discovery-derived text-only rows are NOT advertised image (the runtime would not convert them)", () => {
-    // Only the two config sources the runtime predicate reads (noVisionModels,
-    // modelInputModalities) may widen the catalog; a listing that merely reports
-    // ["text"] without either must stay text-only.
     const hinted = applyProviderConfigHints("opencode-go", base, {
       id: "listing-text-model", provider: "opencode-go", inputModalities: ["text"],
     });
@@ -123,11 +116,6 @@ describe("vision-sidecar custom-model override (#349/#344)", () => {
   afterEach(() => clearModelCache("opencode-go"));
 
   test("a noVisionModels custom row still advertises image input through gatherRoutedModels", async () => {
-    // Regression: customModels used to bypass applyProviderConfigHints, so a noVisionModels-tagged
-    // custom override was re-advertised text-only and the Codex app blocked images before the
-    // vision sidecar could run. The image augmentation must come from the REGISTRY-enriched clone,
-    // so we deliberately do NOT set noVisionModels on the persisted provider — opencode-go's
-    // registry entry classifies glm-5.2 as text-only, and enrichment must supply it.
     const originalFetch = globalThis.fetch;
     globalThis.fetch = (() => { throw new Error("fetch should not be called"); }) as typeof fetch;
     try {
@@ -207,8 +195,6 @@ describe("vision-sidecar custom-model override (#349/#344)", () => {
         ],
       });
       const custom = models.find(m => m.provider === "opencode-go" && m.id === "glm-5.2");
-      // image is appended to the user's declared modalities (not replaced), context is preserved,
-      // and no registry reasoning fields were injected onto the custom override.
       expect(custom?.inputModalities).toEqual(["text", "video", "image"]);
       expect(custom?.contextWindow).toBe(2_000_000);
       expect(custom?.reasoningEfforts).toBeUndefined();
@@ -283,11 +269,6 @@ describe("vision-sidecar custom-model override (#349/#344)", () => {
 });
 
 describe("vision-capable provider models feed combo modalities", () => {
-  // Regression: xAI declared no modelInputModalities, so xai/grok-4.5 reached
-  // deriveComboCatalogModel with inputModalities undefined. The combo aggregator
-  // defaults an undefined member to ["text"], so every combo containing an xAI
-  // target was advertised to Codex as text-only and the app refused image
-  // attachments client-side before any request was made.
   test("xAI grok chat models declare image input in the registry", () => {
     const xai = PROVIDER_REGISTRY.find(entry => entry.id === "xai");
     for (const model of [
@@ -328,8 +309,6 @@ describe("vision-capable provider models feed combo modalities", () => {
   });
 
   test("a member with unknown modalities still narrows the combo to text", () => {
-    // Intersection semantics are intentional: a member we cannot prove is
-    // vision-capable must not let the combo advertise image input.
     const derived = deriveComboCatalogModel(
       "mixed",
       {
@@ -348,17 +327,12 @@ describe("vision-capable provider models feed combo modalities", () => {
   });
 
   test("a partial user modality map does not hide registry vision defaults", () => {
-    // Regression: enrichProviderFromRegistry filled modelInputModalities all-or-nothing, so a
-    // single customized model suppressed the registry's knowledge about every other model and
-    // left vision-capable ids advertising no image support (collapsing combos to text-only).
-    // Routing already merged these maps per key; catalog enrichment must match.
     const prov = {
       adapter: "openai-chat",
       baseUrl: "https://api.x.ai/v1",
       modelInputModalities: { "grok-4.3": ["text"] },
     } as OcxProviderConfig;
     enrichProviderFromRegistry("xai", prov);
-    // The user's explicit narrowing still wins.
     expect(prov.modelInputModalities?.["grok-4.3"]).toEqual(["text"]);
     // Registry defaults fill in beneath it instead of being skipped wholesale.
     expect(prov.modelInputModalities?.["grok-4.5"]).toEqual(["text", "image"]);

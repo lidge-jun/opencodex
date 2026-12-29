@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { consultAdvisor, ADVISOR_INTERNAL_HEADER, advisorDestinationOrigin } from "../../src/advisor/consult";
 import { internalCallCapability } from "../../src/lib/local-internal-call-capability";
-import type { OcxParsedRequest } from "../../src/types";
+import { runExternalAdvisorConsult } from "../../src/advisor/external-consult";
+import { aliasForRoute } from "../../src/claude/alias";
+import { desktop3pAlias } from "../../src/claude/desktop-3p";
+import { resolveAdvisorModelForReportedWorker } from "../../src/server/advisor-destination";
+import type { OcxConfig, OcxParsedRequest } from "../../src/types";
 import { parseRequest } from "../../src/responses/parser";
 import { ADVISOR_ADMISSION_SCOPE_HEADER, decodeAdvisorAdmissionScope } from "../../src/server/advisor-admission-scope";
 
@@ -175,7 +179,6 @@ describe("consultAdvisor", () => {
     expect(result.usage?.inputTokens).toBe(120);
     expect(result.usage?.outputTokens).toBe(40);
     expect(seenUrl).toBe("http://advisor.test/v1/chat/completions");
-    // The fence header carries this process's server-owned capability, never a literal.
     expect(seenHeaders[ADVISOR_INTERNAL_HEADER]).toBe(internalCallCapability());
     expect(seenHeaders[ADVISOR_INTERNAL_HEADER]).not.toBe("1");
     expect(decodeAdvisorAdmissionScope(seenHeaders[ADVISOR_ADMISSION_SCOPE_HEADER] ?? null)).toEqual(scope);
@@ -351,5 +354,47 @@ describe("consultAdvisor", () => {
     const result = await consultAdvisor(baseInput, {}, "max", 50, undefined, "http://advisor.test");
     expect(result.ok).toBe(true);
     expect(result.advice).toBe("Frame 1 Frame 2 Frame 3");
+  });
+});
+
+describe("a worker that only reports its model", () => {
+  const custom = { adapter: "openai-chat", baseUrl: "https://example.test/v1", models: ["claude-opus-5-5"], modelAliases: { "claude-opus-5-5": "quick" } };
+  const config = {
+    port: 10100,
+    providers: { anthropic: { adapter: "anthropic", baseUrl: "https://api.anthropic.com" }, custom },
+    combos: { mine: { alias: "claude-opus-5-5", strategy: "failover", targets: [{ provider: "custom", model: "claude-opus-5-5" }] } },
+    claudeCode: { modelMap: { "claude-haiku-5-5": "custom/claude-opus-5-5" } },
+  } as unknown as OcxConfig;
+  const primary = "anthropic/claude-opus-5-5";
+
+  test("is answered by the fallback when it is the Advisor itself, and otherwise told that the advice is its own", async () => {
+    for (const [workerModel, fallbackModel, asked, sameModelAsWorker] of [
+      ["claude-opus-5-5", "gpt-6-astra", "gpt-6-astra", undefined],
+      ["claude-sonnet-5-5", "gpt-6-astra", primary, undefined],
+      ["", "gpt-6-astra", primary, undefined],
+      ["claude-opus-5-5", "", primary, true],
+    ] as const) {
+      const advisor = { enabled: true, effort: "xhigh", policy: "manual", contextSharingConsent: "v1", model: primary, fallbackModel };
+      const { status, body } = await runExternalAdvisorConsult({ ...config, advisor } as OcxConfig, { question: "Is this right?", workerModel, waitMs: 1_000 }, {
+        consultFn: async ({ advisorModel }) => ({ ok: true, advice: `From ${advisorModel}.`, advisorModel, durationMs: 1 }),
+      });
+      expect(status).toBe(200);
+      expect(body).toMatchObject({ advice: `From ${asked}.`, advisorModel: asked });
+      expect(body.sameModelAsWorker).toBe(sameModelAsWorker);
+      expect(String(body.content).includes("no independent second opinion")).toBe(sameModelAsWorker === true);
+    }
+  });
+
+  test("counts as its model under every name a client can use, and a combo as no model", () => {
+    const ask = (reported: string, model: string) => resolveAdvisorModelForReportedWorker(reported, config, { model, fallbackModel: "gpt-6-astra" }).model;
+    const generated = [aliasForRoute("custom", "claude-opus-5-5")!, desktop3pAlias("custom", "claude-opus-5-5")];
+    for (const name of ["claude-opus-5-5", " Claude-Opus-5-5[1m] ", "claude-opus-5-5--fast", "bedrock/claude-opus-5-5", "custom/quick", "claude-haiku-5-5", ...generated]) {
+      expect([name, ask(name, "custom/quick")]).toEqual([name, "gpt-6-astra"]);
+      expect([name, ask(name, "custom/different")]).toEqual([name, "custom/different"]);
+      expect([name, ask(name, "combo/mine")]).toEqual([name, "combo/mine"]);
+    }
+    expect(ask("combo/mine", "custom/quick")).toBe("custom/quick");
+    // As a selector the bare name is the combo with that alias.
+    expect(ask("custom/quick", "claude-opus-5-5")).toBe("claude-opus-5-5");
   });
 });

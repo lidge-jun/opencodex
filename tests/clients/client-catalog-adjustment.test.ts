@@ -379,7 +379,6 @@ test("a connected client is told once per change and gets the full catalog after
     expect(upgraded.result.catalogAdjustment).toBeUndefined();
     expect(readFileSync(file, "utf8")).toBe(two);
     expect(run("sync", two).told).toHaveLength(1);
-    // Codex can no longer be asked: the new level goes, and the ones OpenCodex knows stay.
     expect(run("sync", two, null).result.error).toBeUndefined();
     const unknown = JSON.parse(readFileSync(file, "utf8")).models as Row[];
     expect(unknown.map(model => [model.slug, levels(model)])).toEqual([["vendor/a", ["low"]], ["vendor/new", ["low", "max"]]]);

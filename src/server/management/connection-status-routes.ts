@@ -1,10 +1,3 @@
-/**
- * `GET /api/connections` — the read-only Connections view (catch-up 010, G-001).
- *
- * Lazy-loaded by namespace from management-api.ts, like the other optional surfaces, so the
- * projections' imports stay off every other dashboard request. Nothing here writes: every
- * projection is a read of the files the switches act on.
- */
 import { readConfigDiagnostics } from "../../config/diagnostics";
 import type { OcxConfig } from "../../types";
 import { jsonResponse } from "../auth-cors";

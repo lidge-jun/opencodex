@@ -84,7 +84,6 @@ export async function newerClaudeCredentialForInstance(
   } };
 }
 
-/** Check the latest roster while adoption owns the auth-store writer lock. */
 export function claudeAdoptionSlotCurrent(
   store: AuthStore, instance: AnthropicInstanceId, accountId: string, adoption: ClaudeCredentialAdoption,
 ): boolean {
@@ -119,12 +118,6 @@ export async function claudeCredentialGenerationCurrent(diskGeneration: string, 
   return disk !== null && disk.expires > now() + REFRESH_SKEW_MS && credentialGeneration(disk) === diskGeneration;
 }
 
-/**
- * Capture primitives before network awaits; check them again inside the serialized writer.
- * `diskVerified` marks a write that depends on the CLI credential and carries the caller's
- * {@link claudeCredentialGenerationCurrent} result: undefined for a write that does not depend on
- * it, and false fails closed. Store-side generation and selection checks stay in the predicate.
- */
 export function captureAnthropicCredentialOwner(set: ProviderAccountSet, accountId: string) {
   return captureAnthropicCredentialOwnerForInstance("anthropic", set, accountId);
 }

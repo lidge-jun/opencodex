@@ -9,16 +9,7 @@ import {
 } from "./main-device-reauth";
 import { NativeMainReauthUnavailableError } from "./main-account";
 
-/**
- * Dedicated native-main device reauth route (#3898).
- *
- * `/api/codex-auth/login` stays pool-only and keeps rejecting __main__;
- * this namespace is the only device-reauth surface for the native main slot.
- * DTOs carry flowId/status/verificationUrl/deviceCode and safe failure codes
- * — never tokens, emails, or raw account ids. The route is registered in
- * management-api ahead of the generic /api/codex-auth/* dispatch, so the
- * existing management origin/auth/session controls wrap it unchanged.
- */
+/** Dedicated native-main device reauth route. */
 
 const ROUTE = "/api/codex-auth/main/reauth-device";
 

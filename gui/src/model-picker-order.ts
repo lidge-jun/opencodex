@@ -1,6 +1,6 @@
 import { rankPickerUsage } from "../../src/codex/catalog/picker-order-policy";
 export type ModelPickerOrderMode = "default" | "alphabetical" | "provider" | "most-used" | "custom";
-export type SavedModelPickerOrderMode = Exclude<ModelPickerOrderMode, "default" | "custom">;
+type SavedModelPickerOrderMode = Exclude<ModelPickerOrderMode, "default" | "custom">;
 export interface ModelPickerUsage {
   provider: string;
   model: string;

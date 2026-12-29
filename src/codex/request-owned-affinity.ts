@@ -26,7 +26,6 @@ export function requestOwnedAffinityKey(headers: Headers): string | undefined {
     .digest("base64url");
 }
 
-/** Report a bind only when the selection-time entry names the selected account. */
 export function honestAffinityDecision(
   decision: CodexAffinityDecision | undefined,
   affinityKey: string | undefined,
@@ -48,7 +47,6 @@ export function conversationStateAccountId(ctx: { kind: "main" | "pool" | "main-
   return ctx.kind === "main" ? (ctx.affinityKey || ctx.conversationStateKey ? MAIN_CODEX_ACCOUNT_ID : undefined) : ctx.accountId ?? undefined;
 }
 
-/** Describe the account actually serving a caller-owned fallback. */
 export function callerOwnedFallbackAffinityDecision(
   decision: CodexAffinityDecision | undefined, affinityKey: string | undefined, quotaScope: CodexQuotaScope | undefined,
   modelId: string | undefined, requestOwnedKeyWithheld: boolean, reason: "cooldown" | "unusable",
@@ -82,7 +80,6 @@ export function captureRequestOwnedAffinityBindings(key: string | undefined, sco
   return snapshot;
 }
 
-/** Whether a context carries a caller-owned routing key. */
 export function isKeyedRequestOwnedMain(ctx: CodexAuthContext): ctx is Extract<CodexAuthContext, { kind: "main" }> & { affinityKey: string } {
   return ctx.kind === "main" && !!ctx.affinityKey && isRequestOwnedAffinityKey(ctx.affinityKey);
 }

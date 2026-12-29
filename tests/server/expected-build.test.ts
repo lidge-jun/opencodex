@@ -33,7 +33,6 @@ test("a management write prepared for another build is refused before it changes
     expect(await refused.json()).toMatchObject({ code: "server_build_changed" });
     expect(await read()).toEqual(before);
 
-    // The build itself, and a caller that names none, are served as before.
     expect((await write({ [EXPECTED_BUILD_HEADER]: runtimeBuildKey(runtimeCapabilities) }, other)).status).toBe(200);
     expect(await read()).toBe(other);
     expect((await write({}, other)).status).toBe(200);

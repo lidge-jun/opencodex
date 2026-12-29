@@ -21,12 +21,6 @@ import { catalogConvergenceFactory } from "../helpers/catalog-convergence";
 import { defaultIntegrationWriterLockSeams } from "../../src/integrations/writer-lock";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
-/**
- * Issue #7674: Hermes keeps one home per profile (the default home, then
- * <root>/profiles/<name>/ with its own config.yaml), and Connect only ever wrote
- * the default one. Every case drives the real route, writer and store against
- * a temp home; the route never sees process.env.
- */
 const routeEnv = {} as NodeJS.ProcessEnv;
 let base = "";
 let home = "";
@@ -124,7 +118,6 @@ describe("Hermes profile selection (#7674)", () => {
       model: { default: string };
       providers: Record<string, { models?: Record<string, unknown> }>;
     };
-    // The profile's own model and providers survive; only our provider entry is added.
     expect(parsed.model.default).toBe("openrouter/some-model");
     expect(parsed.providers.other).toBeDefined();
     expect(Object.keys(parsed.providers[OPENCODE_PROVIDER_ID]?.models ?? {})).toContain("a/m1");
@@ -219,7 +212,6 @@ describe("Hermes profile selection (#7674)", () => {
     }
     expect(readFileSync(coderConfig(), "utf8")).toBe(CODER_TEXT);
     expect(existsSync(join(storeRoot, "hermes-profiles"))).toBe(false);
-    // Profile selectors on other clients are still refused.
     expect((await api("/api/client-integrations/pi?profile=coder", json("PUT", { enabled: true }))).status).toBe(400);
   });
 
@@ -344,7 +336,6 @@ describe("Hermes profile scope boundaries (#7674 audit)", () => {
     expect(response.status).toBe(409);
     expect(await response.json()).toMatchObject({ code: "hermes_profile_unsafe" });
     expect(readFileSync(join(moved, "config.yaml"), "utf8")).toBe(CODER_TEXT);
-    // The writer lock is never created through the link either.
     expect(lockWrites).toEqual([]);
     expect(readFileSync(join(elsewhere, "config.yaml"), "utf8")).toBe(CODER_TEXT);
     expect(profileStore("coder").readRecords()).toEqual({});

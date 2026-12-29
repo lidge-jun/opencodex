@@ -1,8 +1,3 @@
-/**
- * OpenAI video understanding (#9564): a Files API video reference, the hosted video_read tool and its
- * call history reach a native Responses destination verbatim, while every translated wire refuses them
- * with unsupported_input_modality instead of answering about a video the model never saw.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -104,7 +99,6 @@ const typedTurn = [{ type: "message", role: "user", content: [reference, { type:
 const untypedTurn = [{ role: "user", content: [reference, { type: "input_text", text: "What happens?" }] }, ...history];
 
 describe("native Responses destination", () => {
-  // store: false is how Codex sends every turn; the replayed call ids must survive the unstored id strip.
   test.each([["typed", typedTurn, {}], ["unstored untyped with call history", untypedTurn, { store: false }]] as const)(
     "forwards the %s video turn and the video_read declaration verbatim", async (_label, input, extra) => {
       const response = await handleResponses(request("native", [...input], {
@@ -121,7 +115,6 @@ describe("native Responses destination", () => {
     });
 
   test("an operator can deny the hosted video_read declaration for a provider", async () => {
-    // The deny list is a closed vocabulary validated on save; video_read must be a value an operator can persist.
     saveConfig(config("native", ["video_read"]));
     const loaded = loadConfig();
     expect(loaded.providers.native?.unsupportedHostedTools).toEqual(["video_read"]);
@@ -134,7 +127,6 @@ describe("native Responses destination", () => {
   });
 
   test("a video_read-only catalog still refuses a function call the caller never declared", async () => {
-    // Like a search-only catalog, a hosted-only declaration is the caller's whole client tool surface.
     upstreamStream = streamOf({ type: "function_call", id: "fc_fixture", call_id: "call_invented", name: "invented_tool", arguments: "{}", status: "completed" });
     const response = await handleResponses(request("native", [...typedTurn], {
       tools: [{ type: "video_read", execution: "server" }],

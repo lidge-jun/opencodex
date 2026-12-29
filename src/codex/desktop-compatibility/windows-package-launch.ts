@@ -40,7 +40,6 @@ export const windowsCompatibilityAsyncExec: DesktopAsyncExec = (file, args, opti
   child.once("close", () => { closed = true; finish(); });
 });
 
-/** Runtime launch owns asynchronous process discovery and the full package proof. */
 export async function launchWindowsCodexCompatibilityAsync(pacUrl: string, build: VerifiedDesktopPackage | null,
   io: { execAsync?: DesktopAsyncExec; platform?: string; signal?: AbortSignal } = {}): Promise<CompatibilityLaunchResult> {
   validatedCompatibilityPacUrl(pacUrl);

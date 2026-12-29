@@ -187,7 +187,7 @@ and native WinSW definitions remove those entries from their rendered PATH while
 environment values. WinSW uses the same pure filter in `src/lib/transient-service-path.ts`
 without importing the service state module. Launchd
 repair compares the full plist after normalizing its previous PATH: a PATH cleanup or any other
-definition change reloads the live job through the guarded eviction and bootstrap path.
+definition change reloads the live job through the guarded eviction and bootstrap path. An npm installation calls the [startup selector](update-startup-selector.md) in front of the launch line, which every comparison still finds.
 
 Launcher mode omits the package-local Bun provenance pair because an upgrade may delete that
 versioned tree. Only a pre-Bun, proof-bound `OPENCODEX_BUN_PATH` with durable source `override` is
@@ -464,10 +464,10 @@ home aliases without trusting a redirected persist subtree. Unreadable paths fai
 Other Scoop apps, version-directory entries (`NO_JUNCTION`), custom home-root Scoop installs,
 arbitrary descendants and cwd inside the resolved Node installation are not admitted.
 
-The Windows npm staging runner (`src/update/npm-install.mjs`) keeps a 180-second install budget and a separate 10-second join budget. Before cleanup or verification, it requires proof that the full installer tree exited, including when npm returns status zero.
-After that barrier and stage verification, the transaction's synchronous replacement callback rechecks home authority, owner, supervision and dead liveness before the live swap. A denied callback returns `authorize`, removes only the owned exited stage and leaves the old package usable; failure guidance classifies this as an untouched install. The same callback runs after synchronous npm staging. Pinned restart preparation separately checks current service permission inside its wrapper callback after the fresh home gate, so confirmed absence grants foreground cleanup without a global service stop.
+npm downloads and checks a new version before the proxy stops ([order of an npm update](npm-update-order.md)). The Windows installer supervisor (`src/update/npm-install.mjs`) keeps a 180-second default install budget (`WINDOWS_NPM_INSTALL_TIMEOUT_MS`), a separate 10-second join budget, and a watchdog that scales with any caller-supplied timeout (`timeoutMs + 10 s + 30 s`); `src/update/npm-prepare.mjs` passes 360 seconds for the Windows `install` step (180 seconds for fallback `fetch` and non-Windows `install`, 120 seconds for post-verify `rebuild`, 20 seconds for `resolve`). Before cleanup or verification, it requires proof that the full installer tree exited, including when npm returns status zero.
+After that barrier and stage verification, the transaction's synchronous replacement callback rechecks home authority, owner, supervision and dead liveness before the live swap. A denied callback returns `authorize`, removes only the owned exited stage and leaves the old package usable; failure guidance classifies this as an untouched install. Pinned restart preparation separately checks current service permission inside its wrapper callback after the fresh home gate, so confirmed absence grants foreground cleanup without a global service stop.
 On Windows, `src/update/npm-install-job.ps1` creates the root atomically inside a private kill-on-close Job Object using `STARTUPINFOEX` and `PROC_THREAD_ATTRIBUTE_JOB_LIST`. It stays suspended until local exit-proof handling is armed. `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` admits only stdin and npm's stderr, excluding the Job and supervisor result pipe; attribute lists and value buffers are freed. Windows 10+ Job List support is required: attribute setup or extended creation failure returns `EINSTALLJOIN` with a clear prerequisite and native error, without starting an unsupervised installer or retrying a legacy creation path. Timeout terminates the job, checks zero active members and waits for the root handle. The updater and recovery stay outside this job; a watchdog bounds supervisor startup/protocol failure.
-Missing exit proof retains the complete stage and marker. npm output drains before a successful join returns; failed supervision stops forwarding it. Windows timeout diagnostics retain `ETIMEDOUT` and the budget; stage failures retain owner-aware recovery through the untouched launcher. POSIX keeps the legacy synchronous install and status-only transaction; complete-tree timeout cleanup remains open there because process groups do not contain detached descendants.
+Missing exit proof retains the complete stage and marker. npm output drains before a successful join returns; failed supervision stops forwarding it. Windows timeout diagnostics retain `ETIMEDOUT` and the budget; npm stage failures end before the proxy stops. On POSIX the process group has to be gone as well, but it does not contain detached descendants, so complete-tree timeout cleanup remains open there.
 The npm transaction creates each staging directory exclusively and may clean that fresh path while the creating process still owns it. On POSIX it also creates the stage's `lib` directory, because npm's strict script policy plans the global tree before creating the prefix layout (#5760).
 A later update only reports staging leftovers. It does not recursively delete them from a marker: the marker is not an authorization secret, and a neighbouring writer could replace a previously checked pathname with a link before traversal.
 
@@ -491,14 +491,14 @@ otherwise be dropped and staging would use npm's default root, which the pre-fli
 checked (`tests/update/update-npm-cache-preflight.test.ts`,
 `tests/update/update-transactional.test.ts`).
 
-The probe ceilings are module-load constants in `src/server/proxy-liveness.ts`: 750 ms for the
-shared default and 1500 ms (three attempts) for `SERVICE_STOP_LIVENESS` and
-`START_OWNERSHIP_LIVENESS`. `OCX_PROBE_TIMEOUT_MS` (whole milliseconds, 1 to 30000) only raises
-them for hosts whose loopback connects are slowed by a security layer; each ceiling keeps its floor,
-so an override can never shorten the budgets that prevent a duplicate proxy, and a value above the
-30 s ceiling is ignored so the single-shot stop deadline (`timeoutMs * attempts + 250` in
-`src/service/orchestration.ts`) stays bounded. `tests/server/probe-timeout-env.test.ts` reads the
-constants in child processes. Windows startup, and WSL startup with mirrored networking, also have a bounded loopback bind proof under the [runtime ownership contract](../runtime.md#lifecycle).
+`src/server/proxy-liveness.ts` sets a 750 ms default and 1500 ms per attempt (three attempts) for
+`SERVICE_STOP_LIVENESS` and `START_OWNERSHIP_LIVENESS` at module load. `OCX_PROBE_TIMEOUT_MS` can only
+raise these ceilings. Only whole milliseconds from 1 to 30000 count, keeping the stop deadline
+(`timeoutMs * attempts + 250` in `src/service/orchestration.ts`) bounded. `tests/server/probe-timeout-env.test.ts`
+checks this in child processes. After restart, orchestrated updates use `SERVICE_STOP_LIVENESS` with separate
+3.5 s deadlines for ownership and version within the Node launcher's 8 s. Only transport failures retry.
+Installer admission skips the version read. On Windows, proof and supervision share a 7 s deadline.
+Windows and mirrored WSL startup also have a bounded loopback bind proof under the [runtime ownership contract](../runtime.md#lifecycle).
 
 In Bun installs (`src/update/index.ts`), `runConfigPreflight` opens `config.json` and checks the same descriptor's bytes using passive diagnostics before stopping the proxy. Imported-text diagnostics suppress configuration-derived sanitizer warnings for this check; normal diagnostics and loading retain their warnings. The check writes no recovery backups. An unreadable entry (including a dangling symlink), descriptor close failure, or configuration requiring diagnostics fallback or salvage aborts with code 1 before tray handoff or `ocx stop`. Recovery guidance distinguishes unreadable paths from readable invalid files and explains that validation does not edit the file. Reparable configs and readable symlinks to regular files pass; a genuinely missing config is allowed. The check does not prevent later edits. npm/pnpm flows (`bin/ocx.mjs`) keep their existing stop sequence.
 The npm and Bun updaters confirm the stop with the plain-ESM tri-state probe `src/update/proxy-liveness-probe.mjs`, decided by

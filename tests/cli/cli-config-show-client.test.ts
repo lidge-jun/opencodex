@@ -1,17 +1,3 @@
-/**
- * `ocx config show` on a client says so, and stops burying the fact (#4236).
- *
- * `runtimeRole: "client"` and the `client` block were already in the output and were already
- * missed: an agent read a client's config, saw `providers: {}` and no grok, and concluded the hub
- * could not serve grok. Two things made that easy. Nothing labelled the situation, and
- * `client.priorCatalog` — the base64 snapshot connect took before overwriting the local catalog,
- * up to 64 MB of it — sat in the middle of the document.
- *
- * So the synthetic `_remoteHub` note is asserted to be the FIRST key (it has to be read before
- * the empty `providers` map), `priorCatalog` is asserted to be a size marker, and `config export`
- * is asserted to be untouched and still `config validate`-clean — because a synthetic annotation
- * that leaked into a round trip would be a worse bug than the one it fixes.
- */
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -141,7 +127,6 @@ describe("remoteHubConfigNote", () => {
       const note = remoteHubConfigNote(CLIENT_CONFIG, () => connection({ token }));
       expect({ token, connected: note?.connected }).toEqual({ token, connected: false });
       expect(note?.note).toContain(`hub data-plane token is ${token}`);
-      // Still the hub's origin, and still a pointer at the command that can say more.
       expect(note?.origin).toBe("https://hub.example.test:8443");
       expect(note?.note).toContain("ocx connect status");
     }
@@ -190,7 +175,6 @@ describe("ocx config show on a client", () => {
       });
       expect(parsed.client.priorCatalog).toBe(`<omitted: ${PRIOR_CATALOG.length} bytes>`);
       expect(result.stdout).not.toContain(PRIOR_CATALOG.slice(0, 256));
-      // Everything else is still there; this is an annotation, not a filter.
       expect(parsed.runtimeRole).toBe("client");
       expect(parsed.client.apiKeyId).toBe("client-one");
     } finally {

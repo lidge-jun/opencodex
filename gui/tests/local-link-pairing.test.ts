@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import { installDom } from "./helpers/dom-harness";
 import { act, createElement } from "react";
 import { configureApiTargets, fetchApiSessionValidation, installApiAuthFetch, installApiSessionFromHtml, resetApiAuthFetchForTests } from "../src/api";
 import type { ApiTargets } from "../src/api-targets";
@@ -12,18 +12,13 @@ function sessionHtml(token: string, serverOrigin = origin): string {
 
 // TRANSPORT_REGRESSIONS_BEGIN
 for (const relay of [false, true]) test(`pairing omits stale shared authentication and preserves the machine boundary (relay: ${relay})`, async () => {
-  const keys = ["window", "document", "sessionStorage"] as const;
-  const previous = Object.fromEntries(keys.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
-  const win = new Window({ url: origin });
   const sent: Headers[] = [];
   const rawFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
     sent.push(new Headers(init?.headers));
     return new Response(null, { status: 204 });
   }) as typeof fetch;
-  Object.defineProperties(globalThis, {
-    window: { configurable: true, value: win }, document: { configurable: true, value: win.document },
-    sessionStorage: { configurable: true, value: win.sessionStorage },
-  });
+  const dom = installDom({ url: origin, coreGlobals: ["window", "document"], windowGlobals: ["sessionStorage"], reactActEnvironment: false });
+  const win = dom.window;
   Object.defineProperty(win, "fetch", { configurable: true, value: rawFetch, writable: true });
   const targets: ApiTargets = { connected: relay,
     machine: { id: "machine", baseUrl: "", serverOrigin: origin, bootstrapPath: "/opencodex-session", transport: "same-origin" },
@@ -51,24 +46,17 @@ for (const relay of [false, true]) test(`pairing omits stale shared authenticati
     await win.fetch(`${targets.shared.baseUrl}/api/link/status`);
     expect(sent[3]!.get("x-opencodex-api-key")).toBe("ocx_session_paired");
   } finally {
-    resetApiAuthFetchForTests(); win.close();
-    for (const key of keys) {
-      const descriptor = previous[key];
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else Reflect.deleteProperty(globalThis, key);
-    }
+    resetApiAuthFetchForTests(); dom.restore();
   }
 });
 // TRANSPORT_REGRESSIONS_END
 
 test("desktop pairing replaces only the machine session and subsequent desktop mutations use it", async () => {
-  const keys = ["window", "document", "sessionStorage"] as const;
-  const previous = Object.fromEntries(keys.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
-  const win = new Window({ url: origin }), sent: { path: string; headers: Headers }[] = [];
+  const dom = installDom({ url: origin, coreGlobals: ["window", "document"], windowGlobals: ["sessionStorage"], reactActEnvironment: false });
+  const win = dom.window, sent: { path: string; headers: Headers }[] = [];
   const targets: ApiTargets = { connected: false,
     machine: { id: "machine", baseUrl: "", serverOrigin: origin, bootstrapPath: "/opencodex-session", transport: "same-origin" },
     shared: { id: "shared", baseUrl: "", serverOrigin: origin, bootstrapPath: "/opencodex-session", transport: "same-origin" } };
-  for (const key of keys) Object.defineProperty(globalThis, key, { configurable: true, value: Reflect.get(win, key === "window" ? "self" : key) });
   Object.defineProperty(win, "fetch", { configurable: true, writable: true, value: async (input: RequestInfo | URL, init?: RequestInit) => {
     sent.push({ path: String(input), headers: new Headers(init?.headers) });
     return String(input).endsWith("/opencodex-session") ? new Response(sessionHtml("ocx_session_paired")) : new Response(null, { status: 204 });
@@ -88,23 +76,16 @@ test("desktop pairing replaces only the machine session and subsequent desktop m
     expect(sent.at(-1)!.headers.get("x-opencodex-api-key")).toBe("ocx_session_shared");
     expect(sent[0]!.headers.has("x-opencodex-api-key")).toBe(false);
   } finally {
-    resetApiAuthFetchForTests(); win.close();
-    for (const key of keys) { const descriptor = previous[key]; if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); }
+    resetApiAuthFetchForTests(); dom.restore();
   }
 });
 
 test("local pairing form names the local origin, makes no automatic exchange, and waits for explicit submission", async () => {
-  const keys = ["window", "document", "navigator", "sessionStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-  const previous = Object.fromEntries(keys.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
-  const win = new Window({ url: origin });
+  const dom = installDom({ url: origin, omit: ["localStorage"], windowGlobals: ["sessionStorage"], createHost: true });
+  const win = dom.window;
   let requests = 0;
-  Object.defineProperties(globalThis, {
-    window: { configurable: true, value: win }, document: { configurable: true, value: win.document },
-    navigator: { configurable: true, value: win.navigator }, sessionStorage: { configurable: true, value: win.sessionStorage },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
   Object.defineProperty(win, "fetch", { configurable: true, value: async () => { requests++; return new Response(null, { status: 403 }); } });
-  const container = document.createElement("div"); document.body.append(container);
+  const container = dom.host;
   const { LanguageProvider } = await import("../src/i18n/provider");
   const { ConnectPairingForm } = await import("../src/connect-pairing");
   const { createRoot } = await import("react-dom/client");
@@ -125,23 +106,16 @@ test("local pairing form names the local origin, makes no automatic exchange, an
     expect(requests).toBe(1);
     expect(container.querySelector('[role="alert"]')).not.toBeNull();
   } finally {
-    await act(async () => root.unmount()); container.remove(); win.close();
-    for (const key of keys) {
-      const descriptor = previous[key];
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else Reflect.deleteProperty(globalThis, key);
-    }
+    await dom.teardown(root);
   }
 });
 
 test.each([401, 403])("a stalled refusal-body cleanup still surfaces the pairing exchange refusal immediately (status: %s)", async status => {
-  const keys = ["window", "document", "sessionStorage"] as const;
-  const previous = Object.fromEntries(keys.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
-  const win = new Window({ url: origin }), sent: { path: string; headers: Headers }[] = [];
+  const dom = installDom({ url: origin, coreGlobals: ["window", "document"], windowGlobals: ["sessionStorage"], reactActEnvironment: false });
+  const win = dom.window, sent: { path: string; headers: Headers }[] = [];
   const targets: ApiTargets = { connected: false,
     machine: { id: "machine", baseUrl: "", serverOrigin: origin, bootstrapPath: "/opencodex-session", transport: "same-origin" },
     shared: { id: "shared", baseUrl: "", serverOrigin: origin, bootstrapPath: "/opencodex-session", transport: "same-origin" } };
-  for (const key of keys) Object.defineProperty(globalThis, key, { configurable: true, value: Reflect.get(win, key === "window" ? "self" : key) });
   Object.defineProperty(win, "fetch", { configurable: true, writable: true, value: async (input: RequestInfo | URL, init?: RequestInit) => {
     sent.push({ path: String(input), headers: new Headers(init?.headers) });
     return new Response(null, { status: 204 });
@@ -163,8 +137,7 @@ test.each([401, 403])("a stalled refusal-body cleanup still surfaces the pairing
     expect(sent.at(-1)!.headers.get("x-opencodex-api-key")).toBe("ocx_session_automatic");
   } finally {
     releaseStall?.(); setPairingDeadlineForTests(10_000);
-    resetApiAuthFetchForTests(); win.close();
-    for (const key of keys) { const descriptor = previous[key]; if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); }
+    resetApiAuthFetchForTests(); dom.restore();
   }
 });
 

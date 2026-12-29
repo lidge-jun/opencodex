@@ -1,9 +1,3 @@
-/**
- * OCX-11 at the combo site (src/server/responses/core-combo.ts): with provider or model fallback
- * off, a failed target answers fallback_refused and the next target is never contacted; with the
- * policy absent or on, the ladder hops exactly as before. Also the proactive case, where the first
- * failover target is already cooling down.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { clearComboSelectionState, clearComboTargetCooldowns, coolComboTarget } from "../../src/combos";
 import { clearKeyCooldowns } from "../../src/providers/key-failover";
@@ -153,7 +147,6 @@ describe("combo fallback off", () => {
     expect(response.status).toBe(429);
     expect(((await response.json()) as { error: { fallback: { trigger: string } } }).error.fallback.trigger).toBe("cooldown");
     expect(hosts).toEqual([]);
-    // Allowed, the same state starts on the backup as before.
     expect((await run(config(undefined))).status).toBe(200);
     expect(hosts).toEqual(["backup.example"]);
   });

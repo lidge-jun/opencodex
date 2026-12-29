@@ -8,9 +8,6 @@ import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 
-// Codex Persistent arrives as "persistent" or as its Responses wire value "disabled". Native Chat
-// ingress must never forward either spelling to a route that did not opt in, and an opted-in route
-// keeps the caller's Persistent choice over an operator pin. Only the upstream fetch is replaced.
 describe("native Chat ingress Persistent effort", () => {
   const originalFetch = globalThis.fetch;
   let savedHome: string | undefined;

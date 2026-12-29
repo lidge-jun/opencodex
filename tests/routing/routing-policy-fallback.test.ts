@@ -811,9 +811,6 @@ describe("policy candidate fallback", () => {
   });
 
   test("a local input-admission refusal hops instead of ending the chain (#1524)", async () => {
-    // #1524: a candidate whose context window cannot fit the request used to TERMINATE the
-    // fallback chain. It is a local preflight verdict about ONE candidate, not about the
-    // request, so the next candidate -- which may have a larger window -- must still be tried.
     const trace = policyTrace();
     const logCtx = { requestedModel: "policy/daily", routeDecision: trace, attempts: [] } as unknown as RequestLogContext;
     const seenModels: string[] = [];

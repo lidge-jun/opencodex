@@ -6,12 +6,6 @@ import {
   noteAttemptSend,
 } from "../../src/server/request-log";
 
-/**
- * The token-estimate context-window cap (codex-router PR #140) in the request log:
- * the ESTIMATE field is bounded by the routed model's context window, while the combined
- * inputTokens field keeps its max(reported, estimate) behavior. Provider-reported positive
- * counts are never reduced by the cap.
- */
 describe("request log token-estimate context-window cap (codex-router PR #140)", () => {
   const DEEPSEEK_WINDOW = 128_000; // KIRO_MODEL_CONTEXT_WINDOWS["deepseek-3.2"]
   const CURSOR_CLAUDE_WINDOW = 200_000; // inferCursorContextWindow("claude-4.6-opus-high")
@@ -95,7 +89,6 @@ describe("request log token-estimate context-window cap (codex-router PR #140)",
     const attempt = beginRequestAttempt(1, "kiro", "deepseek-3.2", "kiro");
     noteAttemptSend(attempt, 200_000);
     finishRequestAttempt(attempt, 200, 10);
-    // No usage at all: the fallback inputTokens IS the capped estimate — never above the window.
     expect(attempt.usage?.inputTokens).toBe(DEEPSEEK_WINDOW);
     expect(attempt.usage?.estimated).toBe(true);
     expect(attempt.usageStatus).toBe("estimated");

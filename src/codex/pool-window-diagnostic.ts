@@ -9,7 +9,6 @@
 export const POOL_WINDOW_DIAGNOSTIC_MAX_EVIDENCE_AGE_MS = 30 * 60_000;
 export const POOL_FIVE_HOUR_WINDOW_SECONDS = 5 * 60 * 60;
 export const POOL_FIVE_HOUR_WINDOW_MS = 300 * 60_000;
-/** Reset-time jitter for one stable window; a sliding reset moves with observation time instead. */
 const RESET_STABILITY_TOLERANCE_MS = 2 * 60_000;
 const HYPOTHETICAL_NOTE = "Hypothetical spacing only; provider activation semantics are unverified and nothing is scheduled or executed.";
 
@@ -53,7 +52,6 @@ export interface PoolWindowDiagnosticSample {
   source: "wham" | "response-header";
   credentialGeneration: number;
   windows: readonly PoolWindowDiagnosticWindow[];
-  /** Set only when a complete WHAM read proved there is no short window. */
   shortWindowAbsent?: true;
 }
 
@@ -74,7 +72,6 @@ export interface PoolWindowObservedEvidence {
   usedPercent: number;
   resetAtMs?: number;
   windowSeconds?: number;
-  /** resetAtMs minus the exact five-hour duration, only for a future observed window. */
   windowStartedAtMs?: number;
   weeklyUsedPercent?: number;
   weeklyResetAtMs?: number;

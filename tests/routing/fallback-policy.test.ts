@@ -1,8 +1,3 @@
-/**
- * OCX-11 fallback policy resolver (src/routing/fallback-policy.ts): precedence across scopes,
- * hop classification, malformed-leaf degrade, device identity, the refusal contract and the
- * privacy of recorded events.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
   clearFallbackEventsForTests,
@@ -78,7 +73,6 @@ describe("config degrade", () => {
     expect(parsed.model).toBeUndefined();
     expect(parsed.provider).toBe(false);
     expect(parsed.routes?.ok).toEqual({ provider: false });
-    // The bad key survives the read but the resolver never matches it.
     expect(resolveFallbackPolicy(cfg(parsed as OcxFallbackConfig), { kind: "model", routes: ["bad key"] }).scope).toBe("default");
     expect(fallbackPolicyError({ fallback: raw })).toContain("fallback");
     expect(fallbackPolicyError({ fallback: { model: false, devices: { [LINK]: { localFallback: true } } } })).toBeUndefined();
@@ -113,7 +107,6 @@ describe("device identity", () => {
     expect(fallbackDeviceIds(config, { kind: "configured", keyId: "key_hub" })).toEqual(["key_hub"]);
     expect(fallbackDeviceIds(config, { kind: "loopback" })).toEqual([]);
     expect(fallbackDeviceIds(config, undefined)).toEqual([]);
-    // No device overrides: the resolver is never asked and no identity is attached.
     expect(fallbackDeviceIds(cfg({ model: false }), { kind: "configured", keyId: "key_link" })).toEqual([]);
     await lifecycle.stop();
     resetFallbackLinkCacheForTests();
@@ -168,7 +161,6 @@ describe("guard and refusal contract", () => {
     expect(recentFallbackEvents()).toHaveLength(0);
     const allowed = guardFallbackHop(config, { site: "combo", route: "combo/x", from: { provider: "a", model: "m" }, to: { provider: "b", model: "m" }, trigger: "upstream_5xx" });
     expect(allowed.ok).toBe(true);
-    // Decided but not yet admitted (a send budget or a local skip can still stop it): no event.
     expect(recentFallbackEvents()).toHaveLength(0);
     if (allowed.ok) { allowed.commit(); allowed.commit(); }
     const events = recentFallbackEvents();

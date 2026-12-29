@@ -167,7 +167,6 @@ function spillTempNames(home: string): string[] {
   return existsSync(dir) ? readdirSync(dir).filter(name => name.endsWith(".tmp")) : [];
 }
 
-/** Real bytes the spill directory occupies, temps included. */
 function bytesOnDisk(home: string): number {
   const dir = responseSpillDirectory(home);
   if (!existsSync(dir)) return 0;
@@ -870,13 +869,9 @@ describe("Responses previous_response_id state", () => {
     setResponseStateByteCapForTests(1_024);
     setSpilledResponseByteCapForTests(20_000);
     for (let i = 0; i < 6; i += 1) rememberLarge(`resp_spill_budget_${i}`, "x".repeat(8_000));
-    // Without a disk cap all six stay on disk: the RAM cap only moves bytes out of
-    // memory, it never bounds where they land.
     expect(getSpilledResponseBytesForTests()).toBeLessThanOrEqual(20_000);
     expect(spillFileNames(home).length).toBeLessThan(6);
-    // The oldest entry is the one that must be gone, not merely "some" entry.
     expect(spillFileNames(home).some(name => name.startsWith("resp_spill_budget_0."))).toBe(false);
-    // Eviction is oldest-first and must not clear the set it was asked to bound.
     expect(spillFileNames(home).length).toBeGreaterThanOrEqual(1);
     expect((expandPreviousResponseInput({
       previous_response_id: "resp_spill_budget_5", input: "next",
@@ -995,9 +990,6 @@ describe("Responses previous_response_id state", () => {
       // covers what is actually on the volume.
       expect(getAccountedResponseSpillBytesForTests())
         .toBeGreaterThanOrEqual(existingBytes * 3);
-      // And the bytes ACTUALLY on disk stay inside the configured cap. This is the
-      // assertion the admission check has to earn: without it, the seeded spill plus the
-      // temp plus the destination copy exceed a cap sized for two envelopes.
       expect(bytesOnDisk(home)).toBeLessThanOrEqual(spillCap);
     } finally {
       release();
@@ -1009,8 +1001,6 @@ describe("Responses previous_response_id state", () => {
     // cap toward zero until nothing could spill at all.
     expect(getAccountedResponseSpillBytesForTests()).toBe(getSpilledResponseBytesForTests());
     expect(spillTempNames(home)).toHaveLength(0);
-    // And the newest continuation is still replayable: the cap must not have turned the
-    // fail-closed path into the ordinary one.
     expect(JSON.stringify(expandPreviousResponseInput({ previous_response_id: "resp_cap_inflight", input: "next" })))
       .toContain("xxxxxxxx");
   });
@@ -1037,14 +1027,10 @@ describe("Responses previous_response_id state", () => {
     rememberLarge("resp_cap_refused", "r".repeat(8_000));
     await flushPendingResponseSpillsForTests();
 
-    // No second file, and no temp left behind: the refusal happened before publication.
     expect(spillFileNames(home)).toHaveLength(1);
     expect(spillTempNames(home)).toHaveLength(0);
     expect(bytesOnDisk(home)).toBeLessThanOrEqual(Math.floor(seededBytes * 1.5));
-    // Fail-closed, and it says so: the refused continuation is a spill failure, not a
-    // silent drop, so replay reports it and the client resends.
     expect(responseStateMetrics()).toMatchObject({ spillWriteFailures: 1 });
-    // The seeded continuation is untouched — a refusal must not cost an unrelated replay.
     expect(JSON.stringify(expandPreviousResponseInput({ previous_response_id: "resp_cap_seed", input: "next" })))
       .toContain("ssssssss");
   });
@@ -2108,12 +2094,9 @@ describe("Responses previous_response_id state", () => {
     // alone cannot see. Payloads are ~16.2 KB, so 60_000 fits about three.
     setSpilledResponseByteCapForTests(60_000);
     for (let i = 0; i < 8; i += 1) rememberLarge("resp_deferred_gen", "x".repeat(8_000));
-    // Counting only the live entry would report ~16 KB here and evict nothing while
-    // eight files sat on disk.
     expect(getSpilledResponseBytesForTests()).toBeLessThanOrEqual(60_000);
     const onDisk = spillFileNames(home);
     expect(onDisk.length).toBeLessThanOrEqual(4);
-    // The live continuation survives: deferred generations are released first.
     expect((expandPreviousResponseInput({
       previous_response_id: "resp_deferred_gen", input: "next",
     }) as { input: unknown[] }).input).toHaveLength(3);
@@ -2155,7 +2138,6 @@ describe("Responses previous_response_id state", () => {
 
       expect(getSpilledResponseBytesForTests()).toBeLessThanOrEqual(20_000);
       expect(existsSync(join(responseSpillDirectory(home), files[0]!))).toBe(false);
-      // The newest entry survives the reclaim and still replays.
       expect(existsSync(join(responseSpillDirectory(home), files[3]!))).toBe(true);
       expect((expanded as { input: unknown[] }).input).toHaveLength(3);
 
@@ -2732,7 +2714,6 @@ describe("Responses previous_response_id state", () => {
       const bulk = "z".repeat(2_000);
       const body = { model: "cursor/grok-4.5", input: bulk, store: false };
       const json = buildResponseJSON([{ type: "text_delta", text: "ok" }, { type: "done" }], "cursor/grok-4.5");
-      // Same id stored repeatedly: without replacement dedup this would trip the cap.
       for (let i = 0; i < 4; i++) {
         rememberResponseState(body, json, { cursor: { conversationId: `conv_r${i}` } }, { force: true });
       }
@@ -2791,7 +2772,6 @@ describe("Responses previous_response_id state", () => {
 
         expect(previousResponseProviderState(oldJson.id as string)).toBeUndefined();
         expect(previousResponseProviderState(newJson.id as string)?.cursor?.conversationId).toBe("conv_new");
-        // Direct accounting proof: only the fresh entry's bytes remain (~3KB < 6KB old entry).
         expect(getStoredResponseBytesForTests()).toBeLessThan(6_000);
         expect(getStoredResponseBytesForTests()).toBeGreaterThan(0);
       } finally {
@@ -2811,7 +2791,6 @@ describe("Responses previous_response_id state", () => {
     rememberResponseState(firstBody, first, "cursor_conv_9");
     await flushResponseState();
 
-    // Simulate restart: wipe memory, keep the snapshot file.
     clearResponseStateMemoryForTests();
 
     const expanded = expandPreviousResponseInput({
@@ -3043,8 +3022,6 @@ describe("Responses previous_response_id state", () => {
   });
 
   test("a dry run reports exactly what a reclaim then removes", () => {
-    // Report and reclaim must share one predicate. If they drift, doctor tells an operator
-    // to reclaim files it will then refuse to touch (or vice versa).
     const old = new Date(Date.now() - 60 * 60 * 1_000);
     const deadPid = findDeadPid();
     const stale = join(home, `responses-state.json.ocx.${deadPid}.1.tmp`);
@@ -3056,8 +3033,6 @@ describe("Responses previous_response_id state", () => {
     const io = { isProcessAlive: (pid: number) => pid === 5252, bootTime: () => 0 };
     const report = recoverStaleResponseStateTemps(home, { ...io, dryRun: true });
 
-    // matched counts every name-matching entry, including the live and young ones; only
-    // eligible survives every gate. Reporting matched would overstate by 2 here.
     expect(report).toMatchObject({ matched: 3, eligible: 1, removed: 0, failed: 0 });
     expect(report.eligibleBytes).toBe("private state".length);
     for (const path of [stale, live, young]) expect(existsSync(path)).toBe(true);
@@ -3287,7 +3262,6 @@ describe("Responses previous_response_id state", () => {
     rememberResponseState({ model: "gpt-5.5", input: "small turn" }, small);
     await flushResponseState();
 
-    // In-memory: both expand, with the oversized entry represented by a stub.
     expect((expandPreviousResponseInput({
       model: "gpt-5.5", previous_response_id: first.id, input: "n",
     }) as { input: unknown[] }).input).toHaveLength(3);
@@ -3574,7 +3548,6 @@ describe("Responses previous_response_id state", () => {
       // Simulated restart: memory wiped, snapshot on disk, `loaded` reset to false.
       clearResponseStateMemoryForTests();
 
-      // A probe must NOT trigger the lazy disk load — the store still reads empty.
       expect(responseStateMetrics()).toEqual({
         count: 0,
         residentCount: 0,
@@ -3666,11 +3639,9 @@ describe("Responses state admission boundary (oversized direct-spill)", () => {
 
     expect(responseAdmissionCountersForTests().directSpills).toBe(directBefore + 1);
     const snapshot = responseContinuationRetainedStoreSnapshot();
-    // Both small entries stay RESIDENT (evictable); the big entry is a stub (pinned).
     expect(snapshot.evictableBytes).toBeGreaterThan(0);
     expect(snapshot.pinnedBytes).toBeGreaterThan(0);
     expect(snapshot.bytes).toBeLessThan(4 * 1024);
-    // All three chains still replay — availability is preserved through the spill.
     expect((expandChained("resp_small_1") as { input: unknown[] }).input.length).toBeGreaterThan(1);
     expect((expandChained("resp_small_2") as { input: unknown[] }).input.length).toBeGreaterThan(1);
     expect((expandChained("resp_big") as { input: unknown[] }).input.length).toBeGreaterThan(1);
@@ -3681,7 +3652,6 @@ describe("Responses state admission boundary (oversized direct-spill)", () => {
     const directBefore = responseAdmissionCountersForTests().directSpills;
     rememberResponseState({ model: "m", input: "mid" }, completedResponse("resp_fit", "y".repeat(7 * 1024)));
     expect(responseAdmissionCountersForTests().directSpills).toBe(directBefore);
-    // Resident, not a stub: resident bytes are the evictable class.
     expect(responseContinuationRetainedStoreSnapshot().evictableBytes).toBeGreaterThan(0);
     expect((expandChained("resp_fit") as { input: unknown[] }).input.length).toBeGreaterThan(1);
   });
@@ -3726,10 +3696,8 @@ describe("Responses state admission boundary (oversized direct-spill)", () => {
   test("externally oversized snapshot file is refused before parse", () => {
     const refusalsBefore = responseAdmissionCountersForTests().snapshotOversizedRefusals;
     writeFileSync(join(home, "responses-state.json"), `{"version":2,"states":[${" ".repeat(33 * 1024 * 1024)}]}`);
-    // First store access triggers the lazy load.
     rememberResponseState({ model: "m", input: "x" }, completedResponse("resp_after", "ok"));
     expect(responseAdmissionCountersForTests().snapshotOversizedRefusals).toBe(refusalsBefore + 1);
-    // The store still works: the new entry is present and replays.
     expect((expandChained("resp_after") as { input: unknown[] }).input.length).toBeGreaterThan(1);
   });
 
@@ -3740,8 +3708,6 @@ describe("Responses state admission boundary (oversized direct-spill)", () => {
     });
     setResponseSpillPayloadCapForTests(512);
     expect(readResponseSpill("resp_ceiling", ref)).toEqual({ ok: false, reason: "too_large" });
-    // No-read proof: with the file GONE, a read-first implementation would say
-    // "missing"; the ceiling check fires first.
     deleteResponseSpill(ref);
     expect(readResponseSpill("resp_ceiling", ref)).toEqual({ ok: false, reason: "too_large" });
   });
@@ -3768,7 +3734,6 @@ describe("Responses state admission boundary (oversized direct-spill)", () => {
     const gen1 = readdirSync(dir);
     expect(gen1.length).toBe(1);
     rememberResponseState({ model: "m", input: "v2" }, completedResponse("resp_ss", "b".repeat(6 * 1024)));
-    // New generation written; old one deferred, not deleted at swap time.
     expect(readdirSync(dir).length).toBe(2);
     await flushResponseState();
     const gen3 = readdirSync(dir);
@@ -3903,8 +3868,6 @@ describe("Responses state admission boundary (oversized direct-spill)", () => {
     const bytesBefore = getStoredResponseBytesForTests();
     rememberResponseState({ model: "m", input: "new" }, completedResponse("resp_swap", "n".repeat(16 * 1024)));
     const bytesAfter = getStoredResponseBytesForTests();
-    // Only the bounded stub replaced the resident: the delta is the stub/resident
-    // metadata difference, nowhere near the 16 KiB candidate.
     expect(bytesAfter).toBeLessThan(bytesBefore + 512);
     // The replacement still replays the NEW (spilled) content.
     const expanded = expandChained("resp_swap") as { input: unknown[] };
