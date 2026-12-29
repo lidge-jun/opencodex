@@ -2,7 +2,7 @@ import { chmodSync, copyFileSync, existsSync, linkSync, readFileSync, rmSync } f
 import { getConfigPath } from "../config";
 import { hardenSecretPath } from "../lib/windows-secret-acl";
 
-export interface AlibabaBackupIO {
+interface AlibabaBackupIO {
   exists: (path: string) => boolean;
   read: (path: string) => Buffer;
   copy: (source: string, destination: string) => void;

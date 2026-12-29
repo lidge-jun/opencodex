@@ -15,7 +15,7 @@ export const ANTIGRAVITY_MODEL_DENIAL_TTL_MS = 24 * 60 * 60 * 1000;
 
 /** Logical ordering survives observations completed in the same millisecond. */
 let observationOrder = 0;
-export interface AntigravityModelObservation { readonly configDir: string; readonly order: number }
+interface AntigravityModelObservation { readonly configDir: string; readonly order: number }
 export function captureAntigravityModelObservation(): AntigravityModelObservation {
   return { configDir: getConfigDir(), order: ++observationOrder };
 }

@@ -244,7 +244,7 @@ export function valueAtPath(root: unknown, path: FieldPath): unknown {
   return path.reduce((at: unknown, key) => Array.isArray(at) ? entryWithId(at, String(key)) : ownValue(at, String(key)), root);
 }
 
-export interface RestoreUnknownFieldsOptions {
+interface RestoreUnknownFieldsOptions {
   /** This build's own reading of `raw`, or null when it has none. Called only when needed. */
   loaded: () => unknown;
   /** Top-level keys the writer deleted explicitly. */

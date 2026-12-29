@@ -22,7 +22,7 @@ import type { SidecarAuthState } from "../sidecar/auth";
 import { listOpenAiForwardSidecarCandidates } from "../providers/openai-sidecar";
 import type { VisionCandidateModel, VisionSidecarBackend } from "./eligibility";
 
-export interface VisionBackendDescriptor {
+interface VisionBackendDescriptor {
   backend: VisionSidecarBackend;
   /** Liveness signal for this backend. */
   isActive(auth: SidecarAuthState, config: OcxConfig): boolean;
@@ -77,12 +77,6 @@ export const VISION_BACKENDS: readonly VisionBackendDescriptor[] = [
   },
 ];
 
-export function visionBackendDescriptor(backend: VisionSidecarBackend): VisionBackendDescriptor {
-  const descriptor = VISION_BACKENDS.find(entry => entry.backend === backend);
-  if (!descriptor) throw new Error(`unknown vision backend "${backend}"`);
-  return descriptor;
-}
-
 /**
  * The active backend set for option generation. Falls back to the two
  * UNIVERSAL sides when neither is active (fresh install: picker stays
@@ -94,4 +88,3 @@ export function activeVisionBackends(auth: SidecarAuthState, config: OcxConfig):
     ? active
     : ["openai", "anthropic", ...active.filter(backend => backend === "routed")];
 }
-

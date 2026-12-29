@@ -5,7 +5,7 @@ import { credentialGeneration, markAccountNeedsReauthIfGeneration } from "../../
 import type { OAuthCredentials } from "../../oauth/types";
 
 /** The stored account whose token is probed; a rejection retires exactly this credential generation. */
-export interface DshQuotaProbeOwner {
+interface DshQuotaProbeOwner {
   accountId: string;
   credential: OAuthCredentials;
 }

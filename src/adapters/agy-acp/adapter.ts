@@ -177,6 +177,31 @@ async function runAgyVersion(
   return signal?.aborted ? undefined : version;
 }
 
+function turnRuntimeOptions(rt: AgyRuntime) {
+  return {
+    provider: rt.provider, profilesDir: rt.deps.pool?.profiles,
+    clientVersion: rt.deps.clientVersion ?? process.env.OPENCODEX_VERSION ?? "0.0.0",
+    turnTimeoutMs: rt.turnTimeoutMs, fitImages: rt.fitImages, observeLinux: rt.observeLinux,
+    spawnChild: rt.spawnChild, reap: rt.reap, cleanup: rt.cleanup,
+  };
+}
+
+function verifiedAgyVersion(
+  incoming: IncomingMeta,
+  refreshed: AgyVersionProbe,
+  binary: string,
+  executable: AgyExecutable,
+): string | undefined {
+  if (incoming.abortSignal?.aborted || !refreshed.ok || readAgyExecutable(binary)?.identity !== executable.identity) return;
+  return refreshed.version;
+}
+
+function reportRefreshFailure(incoming: IncomingMeta, refreshed: AgyVersionProbe, emit: (event: AdapterEvent) => void) {
+  if (incoming.abortSignal?.aborted) return;
+  if (!refreshed.ok) emitAgyVersionFailure(refreshed, emit);
+  else emit(agyFailure("agy_acp_unavailable", "the Antigravity CLI changed during startup"));
+}
+
 /** One attempt at the turn on one account. */
 async function runAgyOnAccount(
   rt: AgyRuntime,
@@ -251,22 +276,17 @@ async function runAgyOnAccount(
         kept.liveTail = undefined;
       }
       const refreshed = await rt.probeVersion(executable.path, incoming.abortSignal);
-      if (incoming.abortSignal?.aborted || !refreshed.ok || readAgyExecutable(binary)?.identity !== executable.identity) {
+      const nextVersion = verifiedAgyVersion(incoming, refreshed, binary, executable);
+      if (nextVersion === undefined) {
         await rt.cleanup(workspace);
-        if (!incoming.abortSignal?.aborted) {
-          if (!refreshed.ok) emitAgyVersionFailure(refreshed, emit);
-          else emit(agyFailure("agy_acp_unavailable", "the Antigravity CLI changed during startup"));
-        }
+        reportRefreshFailure(incoming, refreshed, emit);
         return;
       }
-      version = refreshed.version;
+      version = nextVersion;
     }
     const resumeFrom = kept && promptDelta ? { ...kept, delta: promptDelta } : kept;
     await driveAgyTurn({
-      provider: rt.provider, profilesDir: rt.deps.pool?.profiles,
-      clientVersion: rt.deps.clientVersion ?? process.env.OPENCODEX_VERSION ?? "0.0.0",
-      turnTimeoutMs: rt.turnTimeoutMs, fitImages: rt.fitImages, observeLinux: rt.observeLinux,
-      spawnChild: rt.spawnChild, reap: rt.reap, cleanup: rt.cleanup,
+      ...turnRuntimeOptions(rt),
       account, toolOwner: turn.toolOwner, sameLogin: turn.sameLogin, recovery, sent, version,
       binary: executable.path, executableIdentity: executable.identity, tools, workspace, parsed, prompt,
       imageWorkBudget, incoming, emit, requested, thoughtWanted, resumeFrom, toolsKey,

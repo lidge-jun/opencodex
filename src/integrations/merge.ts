@@ -109,7 +109,7 @@ export function parseSegment(raw: string): PathSegment {
 }
 
 /** The `field=value` list a selector segment spells, for messages and seeding. */
-export function selectorPairs(criteria: readonly SelectorCriterion[]): string {
+function selectorPairs(criteria: readonly SelectorCriterion[]): string {
   return criteria.map(criterion => `${criterion.field}=${criterion.value}`).join(", ");
 }
 

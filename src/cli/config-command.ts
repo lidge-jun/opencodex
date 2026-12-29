@@ -87,7 +87,7 @@ export function remoteHubConfigNote(
   return { connected, origin: config.client.serverUrl, note };
 }
 
-export type RemoteHubConnectionObservation = {
+type RemoteHubConnectionObservation = {
   state: "disconnected" | "connected" | "invalid" | "mismatched";
   reason?: string;
   token: "owned" | "missing" | "changed" | "unsafe";
@@ -563,5 +563,3 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
   });
   return status || outcome;
 }
-
-export const CONFIG_USAGE = USAGE;

@@ -7,10 +7,10 @@ import { WINSW_SERVICE_ID } from "../lib/winsw";
 import { runPassiveRead } from "../lib/passive-read";
 
 /** The service manager holding the registration; `none` when nothing is registered. */
-export type ServiceStatusBackend = "launchd" | "systemd" | "schtasks" | "winsw" | "none";
+type ServiceStatusBackend = "launchd" | "systemd" | "schtasks" | "winsw" | "none";
 
 /** `ocx service status --json`. */
-export interface ServiceStatusJson {
+interface ServiceStatusJson {
   schemaVersion: 1;
   platform: NodeJS.Platform;
   supported: boolean;
@@ -38,7 +38,7 @@ export interface ServiceStatusJsonDeps {
   desktopLogin?: () => string | null;
 }
 
-export function serviceStatusBackend(diag: ServiceDiagnostic): ServiceStatusBackend {
+function serviceStatusBackend(diag: ServiceDiagnostic): ServiceStatusBackend {
   if (!diag.supported || !diag.installed) return "none";
   switch (diag.backend) {
     case "launchd": return "launchd";

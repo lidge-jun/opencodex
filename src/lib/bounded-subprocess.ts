@@ -4,7 +4,7 @@ export interface KillableSubprocess {
   unref?(): unknown;
 }
 
-export interface BoundedSubprocessExit {
+interface BoundedSubprocessExit {
   exitCode: number | null;
   timedOut: boolean;
 }

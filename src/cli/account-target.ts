@@ -11,10 +11,10 @@ import { apiError, apiJson, fetchRows, type AccountDeps } from "./account-api";
 import { reportAccountSelectorError } from "./account-usage";
 
 /** `ocx account use <provider> auto`: clear the manual selection instead of making one. */
-export const AUTO_ACCOUNT_ARGUMENT = "auto";
+const AUTO_ACCOUNT_ARGUMENT = "auto";
 const MAIN_ALIAS = "main";
 
-export type CodexAccountTarget =
+type CodexAccountTarget =
   | { id: string }
   | { error: string; kind: "not_found" | "ambiguous" | "reserved" | "unavailable" }
   | { networkDown: true; transportError?: string };
@@ -71,7 +71,7 @@ export function resolveCodexAccountTargetFromRows(
   return { error: `Account not found: no Codex account has the id or alias "${requested}"`, kind: "not_found" };
 }
 
-export type CodexUseTarget =
+type CodexUseTarget =
   | { accountId: string | null }
   | Extract<CodexAccountTarget, { error: string }>
   | { networkDown: true; transportError?: string };

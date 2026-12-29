@@ -4,8 +4,8 @@ import { systemdUserBusEnvironment } from "../service/systemd";
 import { assertLiveServiceManagerAllowed } from "../service/guards";
 import { LABEL, TASK } from "../service/state";
 
-export type UpdateRestartSupervision = "inactive" | "active" | "unknown";
-export interface UpdateRestartSupervisorReply { status: number | null; stdout: string; stderr: string }
+type UpdateRestartSupervision = "inactive" | "active" | "unknown";
+interface UpdateRestartSupervisorReply { status: number | null; stdout: string; stderr: string }
 export interface UpdateRestartSupervisionDeps {
   platform?: NodeJS.Platform;
   now?: () => number;

@@ -9,7 +9,7 @@ import { terminalSafeText } from "../lib/terminal-safe-text";
 import { remainingPercentFromFraction } from "../providers/quota-unified/types";
 
 /** What the Child reports about its Codex app-servers (wp8); known fields only, each optional. */
-export interface LinkChildCodexView {
+interface LinkChildCodexView {
   appServers?: "fresh" | "stale" | "not_running" | "unknown"; staleCount?: number; catalogMatchesHome?: boolean | null;
   catalogSyncedAt?: number | null; reportedAt?: number | null;
 }
@@ -30,13 +30,13 @@ export type LinkChildOpsView = Omit<LinkChildOpsStatus, "update" | "codex" | "ac
 };
 
 /** `child.acpQuota` as this CLI reads it: an enum value a later Home may add reads "unknown". */
-export type LinkChildQuotaView = Omit<ChildAcpQuotaStatus, "status" | "source" | "groups"> & {
+type LinkChildQuotaView = Omit<ChildAcpQuotaStatus, "status" | "source" | "groups"> & {
   status: ChildAcpQuotaStatus["status"] | "unknown"; source: ChildAcpQuotaStatus["source"] | "unknown";
   groups: Array<Omit<ChildAcpQuotaGroup, "family" | "buckets"> & { family: ChildAcpQuotaGroup["family"] | "unknown";
     buckets: Array<Omit<ChildAcpQuotaBucket, "window"> & { window: ChildAcpQuotaBucket["window"] | "unknown" }> }>;
 };
 
-export interface LinkHoldsView { holds: Array<{ since: number; reasons: string[]; pendingResults: number; runningTurns: number; runningUnknown: number }>; unknown: string | null }
+interface LinkHoldsView { holds: Array<{ since: number; reasons: string[]; pendingResults: number; runningTurns: number; runningUnknown: number }>; unknown: string | null }
 
 const INSTALL_KINDS: ReadonlySet<string> = new Set<InstallKind>(["npm", "pnpm", "bun", "source", "mise", "desktop-app", "goat", "standalone", "ocx-child", "unknown"]);
 const ROUTES: ReadonlySet<string> = new Set<UpdateRoute>(["orchestrated", "desktop-request", "owner-action", "replant", "none"]);

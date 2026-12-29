@@ -13,7 +13,7 @@ import { createInterface } from "node:readline/promises";
  * Enter never does something the screen did not already say it would.
  */
 
-export interface InteractiveConfirmOptions {
+interface InteractiveConfirmOptions {
   /** Question text rendered before the choices. May contain ANSI styling. */
   question: string;
   /** Which choice starts highlighted, and therefore what a bare Enter returns. */

@@ -12,24 +12,24 @@ import { generationAlreadyReconciled } from "../lib/generation-fence";
 /** Tokens read from or written to an upstream cache that make a binding worth keeping across turns. */
 export const CACHE_AFFINITY_WORTH_TOKENS = 1024;
 /** How long an ordinary (5-minute-retention) cache stays warm after the turn that built it. */
-export const CACHE_AFFINITY_COLD_MS = 5 * 60_000;
+const CACHE_AFFINITY_COLD_MS = 5 * 60_000;
 /** How long a long-retention (1-hour) cache write stays warm. */
-export const CACHE_AFFINITY_COLD_LONG_MS = 60 * 60_000;
+const CACHE_AFFINITY_COLD_LONG_MS = 60 * 60_000;
 /** Hard expiry for a binding, however warm: past this the conversation is placed fresh. */
-export const CACHE_AFFINITY_TTL_MS = 24 * 60 * 60_000;
+const CACHE_AFFINITY_TTL_MS = 24 * 60 * 60_000;
 const CAPACITY = 512;
 /** Per-entry byte cap over the retained strings, mirroring combo session recall. */
 const ENTRY_BYTES_MAX = 1024;
 /** Aggregate byte cap across every retained binding. */
 const TOTAL_BYTES_MAX = 64 * 1024;
 
-export type CacheAffinityReason =
+type CacheAffinityReason =
   | "cache" // kept: measured cache worth keeping and still warm (auto)
   | "session" // kept: session mode prefers the bound credential while eligible
   | "turn" // kept: turn mode, detected continuation of the in-progress turn
   | "continuation"; // kept: detected continuation of the in-progress turn (auto)
 
-export interface CacheAffinityHit {
+interface CacheAffinityHit {
   entryId: string;
   reason: CacheAffinityReason;
 }
@@ -61,7 +61,7 @@ function deleteBinding(lane: string): void {
   bindingsBytes -= bindingBytes(lane, binding);
 }
 
-export function cacheAffinityMode(provider: Pick<OcxProviderConfig, "cacheAffinity">): CacheAffinityMode {
+function cacheAffinityMode(provider: Pick<OcxProviderConfig, "cacheAffinity">): CacheAffinityMode {
   return provider.cacheAffinity ?? "auto";
 }
 
@@ -71,7 +71,7 @@ export function cacheAffinityApplies(provider: OcxProviderConfig): boolean {
   return (provider.apiKeyPool?.length ?? 0) >= 2;
 }
 
-export interface ConsultProviderCacheAffinityInput {
+interface ConsultProviderCacheAffinityInput {
   lane: string | undefined;
   providerName: string;
   provider: OcxProviderConfig;
@@ -115,7 +115,7 @@ export function consultProviderCacheAffinity(input: ConsultProviderCacheAffinity
   return worth >= CACHE_AFFINITY_WORTH_TOKENS ? { entryId: binding.entryId, reason: "cache" } : null;
 }
 
-export interface RecordProviderCacheAffinityInput {
+interface RecordProviderCacheAffinityInput {
   lane: string | undefined;
   providerName: string;
   entryId: string | undefined;

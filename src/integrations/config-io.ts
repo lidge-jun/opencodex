@@ -289,7 +289,7 @@ export interface SettledPartialWrite {
   document: unknown;
 }
 
-export type TargetState =
+type TargetState =
   | { ok: true; before: string | null }
   | { ok: false; why: "not-regular-file" | "read-failed" };
 

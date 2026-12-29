@@ -113,14 +113,6 @@ export type FabricHarnessProducerKind =
   | "activity_until_total"
   | "flood_stdout";
 
-/** @deprecated Test-only harness producer; use FabricHarnessProducerKind via runFabricSyntheticPatchTaskHarness. */
-export type SyntheticPatchProducer = (ctx: {
-  taskClassId: string;
-  taskClassVersion: string;
-  scratchRoot: string;
-  reportActivity: () => void;
-}) => SyntheticPatchV1 | Promise<SyntheticPatchV1>;
-
 /** Typed error for fabric task producer, verifier, and sandbox failures. */
 export class FabricTaskError extends Error {
   override readonly name = "FabricTaskError";

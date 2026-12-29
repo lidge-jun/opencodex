@@ -14,7 +14,7 @@ import { z } from "zod";
 import type { RuntimeApiDeps } from "../cli/runtime-api";
 import { formatAdvisorAdvice, formatAdvisorUnavailable } from "./context";
 
-export const MCP_CONSULT_WAIT_MS = 45_000;
+const MCP_CONSULT_WAIT_MS = 45_000;
 const MIN_MCP_CONSULT_WAIT_MS = 5_000;
 // Stay safely below Bun's HTTP listener idleTimeout (255s).
 const MAX_MCP_CONSULT_WAIT_MS = 240_000;
@@ -43,13 +43,13 @@ export const CONSULT_ADVISOR_TOOL_ANNOTATIONS = {
   openWorldHint: true,
 } as const;
 
-export interface AdvisorMcpOptions extends RuntimeApiDeps {
+interface AdvisorMcpOptions extends RuntimeApiDeps {
   waitMs?: number;
   progressIntervalMs?: number;
   prepareRuntime?: () => Promise<void>;
 }
 
-export interface ConsultAdvisorToolInput {
+interface ConsultAdvisorToolInput {
   question?: string;
   context?: string;
   workerModel?: string;
@@ -59,7 +59,7 @@ export interface ConsultAdvisorToolInput {
   afterElapsedMs?: number;
 }
 
-export interface McpToolTextResult {
+interface McpToolTextResult {
   [key: string]: unknown;
   isError?: boolean;
   content: Array<{ type: "text"; text: string }>;

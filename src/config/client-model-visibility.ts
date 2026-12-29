@@ -3,7 +3,7 @@ import { COMBO_NAMESPACE } from "../combos/types";
 import { hasRoutedSlug, routedSlug } from "../providers/slug-codec";
 import type { OcxClientModelVisibility } from "../types";
 
-export type ClientModelVisibility = OcxClientModelVisibility;
+type ClientModelVisibility = OcxClientModelVisibility;
 
 export const CLIENT_VISIBILITY_MODES = ["include", "exclude"] as const;
 /** Bounded so a hand-edited config cannot grow the per-write set without limit. */
@@ -21,7 +21,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 /** Valid client-visibility route token (`provider/model`, `combo/<id>`, or `native/<slug>`). */
-export function isClientVisibilityRoute(route: unknown): route is string {
+function isClientVisibilityRoute(route: unknown): route is string {
   return typeof route === "string"
     && route.includes("/")
     && !/\s/.test(route)
@@ -96,7 +96,7 @@ export function sameClientModelVisibility(
   return left.mode === right.mode && left.routes.join("\n") === right.routes.join("\n");
 }
 
-export function readClientModelVisibility(
+function readClientModelVisibility(
   raw: unknown,
   path = "modelVisibility",
 ): ClientModelVisibility | undefined {
@@ -120,7 +120,7 @@ export function readCliModelVisibility(
   return readClientModelVisibility(claudeCode?.cliModelVisibility, "cliModelVisibility");
 }
 
-export interface ClientVisibilityCatalogModel {
+interface ClientVisibilityCatalogModel {
   provider: string;
   id: string;
   alias?: string;

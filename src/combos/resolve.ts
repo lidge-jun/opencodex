@@ -90,12 +90,12 @@ export function comboTargetLogLabel(config: OcxConfig, comboId: string, target: 
   return `target ${index + 1} (${errorDestinationText(providerErrorDestinationLabel(target.provider))})`;
 }
 
-export type ComboExclusionReasons = string & { readonly [exclusionBrand]: true };
+type ComboExclusionReasons = string & { readonly [exclusionBrand]: true };
 
 /** One target's coarse failure class in a `combo_unavailable` answer (#7965). */
-export type ComboTargetUnavailableCause = "quota" | "permission" | "transient" | "unsupported" | "unavailable";
+type ComboTargetUnavailableCause = "quota" | "permission" | "transient" | "unsupported" | "unavailable";
 /** The combo-level class: the one class every classified target shares, `mixed` when they differ, `unknown` when none was classified. */
-export type ComboUnavailableCause = ComboTargetUnavailableCause | "mixed" | "unknown";
+type ComboUnavailableCause = ComboTargetUnavailableCause | "mixed" | "unknown";
 
 /**
  * Machine-readable fields on the public `combo_unavailable` error (#7965). Counts and closed classes

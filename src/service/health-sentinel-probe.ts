@@ -6,7 +6,7 @@ import type { HealthProbeOutcome } from "./health-sentinel-policy";
 
 export type HealthProbeTarget = { hostname: string; port: number };
 
-export type HealthProbeIo = {
+type HealthProbeIo = {
   now?: () => number;
   fetch?: (url: string, timeoutMs: number) => Promise<Response>;
 };
