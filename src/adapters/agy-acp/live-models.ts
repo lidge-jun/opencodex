@@ -155,7 +155,11 @@ function handleCatalogFrame(ctx: CatalogProbeCtx, raw: unknown): void {
       error: (frame.error.code === ACP_AUTH_REQUIRED || frame.error.signInRequired) ? "Sign in first with `agy acp --login`." : "Antigravity ACP refused model discovery.",
     });
   }
-  const result = frame.result as { protocolVersion?: unknown; configOptions?: unknown; sessionId?: unknown; agentCapabilities?: { sessionCapabilities?: { delete?: unknown } } } | null;
+  handleCatalogResult(ctx, frame.result);
+}
+
+function handleCatalogResult(ctx: CatalogProbeCtx, raw: unknown): void {
+  const result = raw as { protocolVersion?: unknown; configOptions?: unknown; sessionId?: unknown; agentCapabilities?: { sessionCapabilities?: { delete?: unknown } } } | null;
   if (ctx.expected === 1) {
     if (result?.protocolVersion !== 1) return finishCatalog(ctx, INVALID_CATALOG_RESULT);
     if (result.agentCapabilities?.sessionCapabilities?.delete === false) ctx.deleteSupported = false;

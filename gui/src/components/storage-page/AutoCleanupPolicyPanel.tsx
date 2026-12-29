@@ -3,27 +3,23 @@ import type { Locale, TFn } from "../../i18n/shared";
 import { Notice, Select } from "../../ui";
 import { formatBytes } from "../../format-bytes";
 import { formatTimestamp } from "../../intl-formatters";
-import { NumberStepper } from "../NumberStepper";
-import { clampNumberDraft } from "../../clamp-draft";
 import { readSessionListCache, writeSessionListCache } from "../../session-list-cache";
 import {
   draftsFromPolicyResponse,
   type CachedCleanupPolicy,
   type CleanupPolicy,
 } from "./storage-cleanup-types";
+import { CleanupPolicyTrigger, CleanupPolicyTarget } from "./CleanupPolicyFields";
 import { buildCleanupPolicyBody, executeCleanupPolicyRun } from "./cleanup-policy-runner";
 
-export function AutoCleanupPolicyPanel({
-  apiBase,
-  locale,
-  t,
-  onDone,
-}: {
+type PolicyPanelProps = {
   apiBase: string;
   locale: Locale;
   t: TFn;
   onDone: () => void;
-}) {
+};
+
+function useCleanupPolicy({ apiBase, locale, t, onDone }: PolicyPanelProps) {
   const cacheKey = `ocx.storage.cleanup-policy.v1:${apiBase}`;
   const cached = readSessionListCache<CachedCleanupPolicy>(cacheKey);
   const hasCacheRef = useRef(Boolean(cached));
@@ -172,6 +168,22 @@ export function AutoCleanupPolicyPanel({
     }
   };
 
+  return {
+    policy, loading, saving, running, error, status, runNow, savePolicy,
+    thresholdGb, setThresholdGb, targetMode, setTargetMode, percent, setPercent, reduceGb, setReduceGb,
+    markDirty, setEditing,
+  };
+}
+
+export function AutoCleanupPolicyPanel(props: PolicyPanelProps) {
+  const { locale, t } = props;
+  const {
+    policy, loading, saving, running, error, status, runNow, savePolicy,
+    thresholdGb, setThresholdGb, targetMode, setTargetMode, percent, setPercent, reduceGb, setReduceGb,
+    markDirty, setEditing,
+  } = useCleanupPolicy(props);
+  const fieldProps = { t, saving, running, markDirty, setEditing, savePolicy };
+
   if (loading && !policy) {
     return (
       <section className="storage-cleanup-pane">
@@ -210,187 +222,16 @@ export function AutoCleanupPolicyPanel({
       </div>
 
       <div className="storage-policy-fields">
-        <div className="field storage-policy-trigger">
-          <label className="field-label" htmlFor="storage-policy-threshold">
-            {t("storage.policy.trigger")}
-          </label>
-          <div className="storage-policy-trigger-row">
-            <span className="storage-policy-trigger-hint">{t("storage.policy.threshold")}</span>
-            <span
-              className="codex-auto-switch-input-wrap"
-              onBlur={(event) => {
-                if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
-                setEditing(false);
-                void savePolicy();
-              }}
-            >
-              <input
-                id="storage-policy-threshold"
-                className="input mono codex-auto-switch-input"
-                type="number"
-                min={0}
-                step={0.1}
-                inputMode="decimal"
-                value={thresholdGb}
-                disabled={saving || running}
-                aria-label={t("storage.policy.threshold")}
-                onFocus={() => setEditing(true)}
-                onChange={e => {
-                  markDirty();
-                  setThresholdGb(e.target.value);
-                }}
-                onKeyDown={(event) => {
-                  if (event.nativeEvent.isComposing || saving || running) return;
-                  if (event.key === "Enter") {
-                    event.preventDefault();
-                    void savePolicy();
-                  }
-                }}
-              />
-              <span className="codex-auto-switch-unit" aria-hidden="true">GiB</span>
-              <NumberStepper
-                disabled={saving || running}
-                incrementLabel={t("storage.policy.thresholdInc")}
-                decrementLabel={t("storage.policy.thresholdDec")}
-                onIncrement={() => {
-                  markDirty();
-                  setThresholdGb(clampNumberDraft(thresholdGb, 0.1, 0, 10_000, 0.1));
-                }}
-                onDecrement={() => {
-                  markDirty();
-                  setThresholdGb(clampNumberDraft(thresholdGb, -0.1, 0, 10_000, 0.1));
-                }}
-              />
-            </span>
-          </div>
-        </div>
-
-        <fieldset className="field storage-policy-target">
-          <legend className="field-label">{t("storage.policy.target")}</legend>
-          <label className="storage-policy-target-row">
-            <input
-              type="radio"
-              name="storage-policy-target"
-              checked={targetMode === "percent"}
-              disabled={saving || running}
-              onChange={() => {
-                markDirty();
-                setTargetMode("percent");
-              }}
-            />
-            <span className="storage-policy-target-label">{t("storage.policy.targetPercent")}</span>
-            {targetMode === "percent" && (
-              <span
-                className="codex-auto-switch-input-wrap"
-                onBlur={(event) => {
-                  if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
-                  setEditing(false);
-                  void savePolicy();
-                }}
-              >
-                <input
-                  id="storage-policy-percent"
-                  className="input mono codex-auto-switch-input"
-                  type="number"
-                  min={1}
-                  max={100}
-                  step={1}
-                  inputMode="numeric"
-                  value={percent}
-                  disabled={saving || running}
-                  aria-label={t("storage.policy.targetPercent")}
-                  onFocus={() => setEditing(true)}
-                  onChange={e => {
-                    markDirty();
-                    setPercent(e.target.value);
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.nativeEvent.isComposing || saving || running) return;
-                    if (event.key === "Enter") {
-                      event.preventDefault();
-                      void savePolicy();
-                    }
-                  }}
-                />
-                <span className="codex-auto-switch-unit" aria-hidden="true">%</span>
-                <NumberStepper
-                  disabled={saving || running}
-                  incrementLabel={t("storage.policy.percentInc")}
-                  decrementLabel={t("storage.policy.percentDec")}
-                  onIncrement={() => {
-                    markDirty();
-                    setPercent(clampNumberDraft(percent, 1, 1, 100));
-                  }}
-                  onDecrement={() => {
-                    markDirty();
-                    setPercent(clampNumberDraft(percent, -1, 1, 100));
-                  }}
-                />
-              </span>
-            )}
-          </label>
-          <label className="storage-policy-target-row">
-            <input
-              type="radio"
-              name="storage-policy-target"
-              checked={targetMode === "reduce"}
-              disabled={saving || running}
-              onChange={() => {
-                markDirty();
-                setTargetMode("reduce");
-              }}
-            />
-            <span className="storage-policy-target-label">{t("storage.policy.targetReduce")}</span>
-            {targetMode === "reduce" && (
-              <span
-                className="codex-auto-switch-input-wrap"
-                onBlur={(event) => {
-                  if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
-                  setEditing(false);
-                  void savePolicy();
-                }}
-              >
-                <input
-                  id="storage-policy-reduce"
-                  className="input mono codex-auto-switch-input"
-                  type="number"
-                  min={0}
-                  step={0.1}
-                  inputMode="decimal"
-                  value={reduceGb}
-                  disabled={saving || running}
-                  aria-label={t("storage.policy.targetReduce")}
-                  onFocus={() => setEditing(true)}
-                  onChange={e => {
-                    markDirty();
-                    setReduceGb(e.target.value);
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.nativeEvent.isComposing || saving || running) return;
-                    if (event.key === "Enter") {
-                      event.preventDefault();
-                      void savePolicy();
-                    }
-                  }}
-                />
-                <span className="codex-auto-switch-unit" aria-hidden="true">GiB</span>
-                <NumberStepper
-                  disabled={saving || running}
-                  incrementLabel={t("storage.policy.reduceInc")}
-                  decrementLabel={t("storage.policy.reduceDec")}
-                  onIncrement={() => {
-                    markDirty();
-                    setReduceGb(clampNumberDraft(reduceGb, 0.1, 0, 10_000, 0.1));
-                  }}
-                  onDecrement={() => {
-                    markDirty();
-                    setReduceGb(clampNumberDraft(reduceGb, -0.1, 0, 10_000, 0.1));
-                  }}
-                />
-              </span>
-            )}
-          </label>
-        </fieldset>
+        <CleanupPolicyTrigger {...fieldProps} thresholdGb={thresholdGb} setThresholdGb={setThresholdGb} />
+        <CleanupPolicyTarget
+          {...fieldProps}
+          targetMode={targetMode}
+          setTargetMode={setTargetMode}
+          percent={percent}
+          setPercent={setPercent}
+          reduceGb={reduceGb}
+          setReduceGb={setReduceGb}
+        />
 
         <div className="storage-policy-selects">
           <label className="field" htmlFor="storage-policy-schedule">
