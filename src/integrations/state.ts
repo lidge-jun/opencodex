@@ -388,11 +388,7 @@ export function classifyIntegration(input: {
       ...input.contribution.fragments.map(fragment => fragment.path),
       ...(input.record?.fragmentPaths ?? []),
     ];
-    for (const path of paths) {
-      if (Array.isArray(path) && path.every(key => typeof key === "string")) {
-        readPath(input.parsed, path);
-      }
-    }
+    for (const path of paths) if (Array.isArray(path)) readPath(input.parsed, path);
   } catch (error) {
     if (error instanceof AmbiguousSelectorError) {
       return { state: "unsafe", reason: "ambiguous-selector" };
