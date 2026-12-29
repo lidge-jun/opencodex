@@ -20,6 +20,14 @@ import {
   type RequestLogContext,
   type RequestLogEntry,
 } from "../../src/server/request-log";
+import {
+  clearNoAccountAffinityReasonsForTests as clearAffinityNotesForTests,
+  noteAffinityMove as noteAffinityMoveOwner,
+  noteCodexSelectionAffinity as noteCodexSelectionAffinityOwner,
+  noteNoAccountAffinityReason as noteNoAccountAffinityReasonOwner,
+  recordNoAccountAffinityFailure as recordNoAccountAffinityFailureOwner,
+  takeNoAccountAffinityReason as takeNoAccountAffinityReasonOwner,
+} from "../../src/server/request-log-affinity";
 import { requestLogDto } from "../../src/server/management/shared";
 import { createRequestExecutionBudget } from "../../src/lib/request-execution-budget";
 import { readUsageEntries, resetUsageReadCacheForTests } from "../../src/usage/log";
@@ -224,5 +232,16 @@ describe("Pool selections report their affinity decision on the request log (#77
     const requestOwned: RequestLogContext = { provider: "openai", model: "gpt-5.6-sol" };
     noteCodexSelectionAffinity(requestOwned, { kind: "main", accountId: null });
     expect(requestOwned.affinity).toBeUndefined();
+  });
+});
+
+describe("affinity notes stay on the request-log import", () => {
+  test("the facade and the owner are the same functions", () => {
+    expect(noteAffinityMove).toBe(noteAffinityMoveOwner);
+    expect(noteCodexSelectionAffinity).toBe(noteCodexSelectionAffinityOwner);
+    expect(noteNoAccountAffinityReason).toBe(noteNoAccountAffinityReasonOwner);
+    expect(takeNoAccountAffinityReason).toBe(takeNoAccountAffinityReasonOwner);
+    expect(clearNoAccountAffinityReasonsForTests).toBe(clearAffinityNotesForTests);
+    expect(recordNoAccountAffinityFailure).toBe(recordNoAccountAffinityFailureOwner);
   });
 });
