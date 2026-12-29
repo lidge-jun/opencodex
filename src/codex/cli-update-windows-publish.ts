@@ -1,7 +1,7 @@
 import { lstatSync, renameSync } from "node:fs";
 import { win32 } from "node:path";
 import { WINDOWS_NPM_LAUNCHERS, type WindowsCodexArchiveLayout } from "./cli-update-windows-layout";
-import { windowsCodexOwnedPath, type WindowsInstallSnapshot } from "./cli-update-windows-observation";
+import { onlyWindowsImageChangeTime, sameWindowsInstall, windowsCodexOwnedPath, type WindowsInstallSnapshot } from "./cli-update-windows-observation";
 
 /** npm retires existing global launchers even with --no-bin-links. It must only see an empty
  * private prefix while Desktop owns the launchers. The three exact npm originals are the
@@ -37,7 +37,32 @@ function move(from: string, to: string, identity: string) {
   if (directory(from) !== identity || directory(to) !== null) throw new Error("installation_changed");
   renameSync(from, to);
 }
-export type DesktopSwapResult = "installed" | "unmodified" | "recovery-required";
+export type DesktopSwapResult = { rollback(): boolean } | "unmodified" | "recovery-required";
+
+/** Only the two package roots moved. A new file, namespace change or other writer
+ * in either tree rules out deleting that tree during automatic restoration. */
+export function publishedPackagesMatch(staged: WindowsInstallSnapshot, current: WindowsInstallSnapshot,
+  nativePath: string, pinned?: (before: string, after: string) => boolean) {
+  const packages = (input: WindowsInstallSnapshot): WindowsInstallSnapshot => ({
+    files: input.files.filter(f => f.relativePath.startsWith("node_modules/") && windowsCodexOwnedPath(f.relativePath)),
+    directories: input.directories.filter(entry => windowsCodexOwnedPath(entry.split(":")[0]!)),
+    absent: [],
+  });
+  const a = packages(staged), b = packages(current);
+  if (sameWindowsInstall(a, b)) return true;
+  const before = a.files.find(f => f.relativePath === nativePath)?.identity;
+  const after = b.files.find(f => f.relativePath === nativePath)?.identity;
+  return !!(before && after && pinned && onlyWindowsImageChangeTime(a, b, { before, after }) && pinned(before, after));
+}
+
+function undoMoves(moves: readonly DirectoryMove[]): boolean {
+  for (let i = moves.length - 1; i >= 0; i--) {
+    const step = moves[i]!;
+    move(step.to, step.from, step.identity);
+    if (directory(step.from) !== step.identity) return false;
+  }
+  return true;
+}
 
 /** Called synchronously under the prefix/selection locks after the last process scan.
  * Paths come only from the two fixed package names. npm never receives the real prefix.
@@ -47,7 +72,10 @@ export function installDesktopPackages(prefix: string, staging: string, layout: 
   original: WindowsInstallSnapshot, staged: WindowsInstallSnapshot): DesktopSwapResult {
   const moves: DirectoryMove[] = [];
   const active = win32.join(staging, "payload");
+  let attempted = false;
   try {
+    const payload = directory(active);
+    if (!payload) return "unmodified";
     const packages = ["node_modules/@openai/codex-win32-x64", "node_modules/@openai/codex"];
     if (packages[0] !== layout.backingRoot || packages[1] !== layout.mainRoot) return "unmodified";
     const scope = "node_modules/@openai";
@@ -65,19 +93,31 @@ export function installDesktopPackages(prefix: string, staging: string, layout: 
       if (old) plan.push({ from: to, to: saved, identity: old });
       plan.push({ from, to, identity });
     }
+    // Keep the move ledger alive until the caller finishes validating the new CLI.
+    const rollback = () => {
+      if (attempted) return false;
+      attempted = true;
+      try {
+        if (directory(active) !== payload) return false;
+        for (const [root, inventory] of [[active, staged], [prefix, original]] as const) {
+          for (const rel of ["node_modules", scope]) {
+            if (directory(win32.join(root, rel)) !== observed(inventory, rel)) return false;
+          }
+        }
+        // Every destination must still contain the exact directory we placed.
+        if (!moves.every(step => directory(step.to) === step.identity)) return false;
+        if (packages.some(rel => directory(win32.join(active, rel)) !== null)) return false;
+        return undoMoves(moves);
+      } catch { return false; }
+    };
     for (const entry of plan) {
       move(entry.from, entry.to, entry.identity);
       moves.push(entry);
       if (directory(entry.to) !== entry.identity) throw new Error("installation_changed");
     }
-    return "installed";
+    return { rollback };
   } catch {
-    try {
-      for (const item of moves.reverse()) {
-        move(item.to, item.from, item.identity);
-        if (directory(item.from) !== item.identity) return "recovery-required";
-      }
-      return "unmodified";
-    } catch { return "recovery-required"; }
+    try { return undoMoves(moves) ? "unmodified" : "recovery-required"; }
+    catch { return "recovery-required"; }
   }
 }

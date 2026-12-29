@@ -1,5 +1,6 @@
 4	"Antigravity preflights malformed " + label + " settings before edits with an existing record = %s"
 2	"Antigravity validates the exact " + label + " restore path before any restore"
+2	"Desktop keeps the original npm shims and releases the gate after " + (wrongVersion ? "reverting a failed version check" : "verifying a successful publication")
 2	"a check that fails before the " + step + " process is created leaves no lock and no open record"
 2	"a cleanup check that fails " + failures + " times " + (failures < 3 ? "is repeated and leaves no lock" : "leaves the lock and says so")
 3	"a plan with " + name + " says so, with the way to update by hand only where that is safe"

@@ -10,7 +10,7 @@ import { openWindowsCliApplyAuthority, WindowsCliToolchainCleanupError, type Win
 import { windowsOwnerAclTimedOut, withWindowsOwnerAclTimeouts } from "../lib/windows-owner-acl";
 import { flushWindowsSecretAclReapsBeforeRemoval } from "../lib/windows-secret-acl";
 import { verifyWindowsCodexCliLayout, matchesWindowsCodexCliLayout } from "./cli-update-windows-layout";
-import { desktopLayoutFiles, installDesktopPackages } from "./cli-update-windows-publish";
+import { desktopLayoutFiles, installDesktopPackages, publishedPackagesMatch } from "./cli-update-windows-publish";
 import { observeWindowsInstall, sameWindowsInstall, onlyWindowsImageChangeTime, sameWindowsPreservedEntries, windowsCodexOwnedPath,
   type WindowsInstallSnapshot } from "./cli-update-windows-observation";
 import { scanCodexSessionProcesses } from "./app-server-processes";
@@ -21,7 +21,7 @@ import { npmNodeUnsupported, windowsNpmExecutionArgs } from "./windows-npm-execu
 type Authority = Awaited<ReturnType<typeof openWindowsCliApplyAuthority>>;
 type Toolchain = NonNullable<Awaited<ReturnType<typeof holdWindowsCodexCliPlanToolchain>>>;
 interface Owner { retention?: { release(): void }; authority: Authority; staging: string; toolchain: Toolchain | null; child?: WindowsCliChild;
-  recover?: () => Promise<boolean> }
+  rollback?: () => Promise<boolean>; recover?: () => Promise<boolean> }
 // Strong owners survive an uncertain native wait and the HTTP/CLI caller returning.
 // Never collect these as ordinary cleanup, infer terminal from a PID, or start a retry.
 const retained = new Set<Owner>();
@@ -67,6 +67,19 @@ async function applyUpdate(planId: string, deps: CodexCliApplyDeps): Promise<Cod
   let ownerRegistrationPending = false;
   let installationWindowHeld = false;
   let preserveStage = false;
+  let pinned: ReturnType<Authority["pinVersionImage"]> | undefined;
+  // A non-terminal child, an unverified cleanup or a partial reversal keeps
+  // ownership. Only the original publication can authorize one reverse move set.
+  const restorePublication = async () => {
+    if (!preserveStage || !owner?.rollback || uncertain || cleanupPending || ownerRegistrationPending || owner.child) return false;
+    const restore = owner.rollback;
+    owner.rollback = undefined;
+    try {
+      if (!await restore()) return false;
+      preserveStage = false;
+      return true;
+    } catch { return false; }
+  };
   let recoveryAllowed = false;
   let installedVersion: string | null = null, targetVersion: string | null = null, exitCode: number | null = null;
   let verificationPid: number | null = null, output: CodexCliApplyResult | undefined;
@@ -167,7 +180,7 @@ async function applyUpdate(planId: string, deps: CodexCliApplyDeps): Promise<Cod
     ownerRegistrationPending = false;
     let recovering = false, recoveryTerminal = false;
     owner.recover = async () => {
-      if (preserveStage || !recoveryAllowed || recovering || !owner || (!recoveryTerminal
+      if (!recoveryAllowed || recovering || !owner || (!recoveryTerminal
         && (!uncertain || !owner.child || !owner.child.process || !owner.child.observe().terminal))) return false;
       recovering = true;
       try {
@@ -178,6 +191,7 @@ async function applyUpdate(planId: string, deps: CodexCliApplyDeps): Promise<Cod
         }
         // Readback is required before reopening the shared installation, even
         // though this recovery never upgrades the earlier ambiguous job result.
+        if (preserveStage && !await restorePublication()) return false;
         await owner.authority.verify();
         await observeWindowsInstall(evidence.prefix); await inspect();
         if (installationWindowHeld) { deps.commitWindow!.exit(); installationWindowHeld = false; }
@@ -309,6 +323,26 @@ async function applyUpdate(planId: string, deps: CodexCliApplyDeps): Promise<Cod
         preserveStage = false;
         return finish("not_applied", "original_install_unchanged");
       }
+      const authority = owner.authority;
+      owner.rollback = async () => {
+        await authority.verify();
+        const current = await observeWindowsInstall(evidence.prefix);
+        if (!sameWindowsPreservedEntries(original, current)
+          || !publishedPackagesMatch(payload, current, layout.nativePath, pinned)) return false;
+        const sessions = (deps.scanProcesses ?? scanCodexSessionProcesses)(deps.processIo ?? {});
+        if (sessions.kind !== "observed" || sessions.processes.length
+          || !windowsCodexCliSelectionMatches(first, inspection())) return false;
+        authority.releaseVersionImage();
+        if (!swap.rollback()) return false;
+        await authority.verify();
+        const previous = await inspect();
+        if (previous.installContentDigest !== first.installContentDigest || previous.packageVersion !== first.packageVersion
+          || !sameWindowsInstall(original, await observeWindowsInstall(evidence.prefix))) return false;
+        authority.verifyIdentitySync();
+        if (!windowsCodexCliSelectionMatches(first, inspection())) return false;
+        installedVersion = previous.packageVersion;
+        return true;
+      };
     }
     const observed = await observeWindowsInstall(evidence.prefix);
     const after = await inspect(), afterEvidence = windowsCodexCliPlanEvidence(after);
@@ -327,7 +361,7 @@ async function applyUpdate(planId: string, deps: CodexCliApplyDeps): Promise<Cod
       // A freshly installed PE may receive a Windows metadata stamp on first execution.
       // Pin it across both probes. Never relax plan/recovery identity, retry npm, or
       // accept anything short of a second fully stable readback after that one change.
-      const pinned = owner.authority.pinVersionImage();
+      pinned = owner.authority.pinVersionImage();
       let previous = after, snapshot = observed;
       let transition: ReturnType<typeof windowsImageTransition>;
       for (;;) {
@@ -346,6 +380,7 @@ async function applyUpdate(planId: string, deps: CodexCliApplyDeps): Promise<Cod
         if (final.installContentDigest === previous.installContentDigest && sameWindowsInstall(snapshot, current)
           && (!transition || pinned(transition.before, transition.after))) {
           preserveStage = false;
+          owner.rollback = undefined;
           return finish("applied", "verified_target");
         }
         const change = windowsImageTransition(previous, final);
@@ -375,6 +410,9 @@ async function applyUpdate(planId: string, deps: CodexCliApplyDeps): Promise<Cod
     return finish(installerStarted || uncertain || ownerRegistrationPending ? "ambiguous" : "refused",
       installerStarted || uncertain || ownerRegistrationPending ? "installer_or_readback_error" : "preparation_failed");
   } finally {
+    if (preserveStage && await restorePublication() && output) {
+      Object.assign(output, { outcome: "not_applied", reason: "original_install_unchanged", installedVersion, leaseRetained: false });
+    }
     recoveryAllowed = true;
     // Readback (including the version child's descendants) is inside exclusion.
     // Unknown lifetime retains the exact window instead of reopening parent paths.

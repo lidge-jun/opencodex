@@ -2,6 +2,8 @@ import { createCodexCliTestRoot } from "../helpers/codex-cli-fixture-root";
 import { windowsTempAncestryPreload } from "../helpers/windows-temp-ancestry";
 import { expect, spyOn } from "bun:test";
 import * as fs from "node:fs";
+import * as proof from "../../src/codex/cli-windows-plan-provenance";
+import { createWorkerCommitWindow, createCodexCliUpdateFence, allocateCodexCliUpdateGateOwner } from "../../src/codex/cli-update-selection-gate";
 import { installDesktopPackages } from "../../src/codex/cli-update-windows-publish";
 import { verifyWindowsCodexCliLayout } from "../../src/codex/cli-update-windows-layout";
 import { mkdirSync, readFileSync, writeFileSync, existsSync, symlinkSync, unlinkSync, linkSync } from "node:fs";
@@ -17,7 +19,66 @@ import { startWindowsCliChild, type WindowsCliChild } from "../../src/codex/wind
 import { windowsInstallNamespaceSupported } from "../../src/codex/cli-update-windows-observation";
 import { artifacts, createWindowsApplyFixtures, native, WINDOWS_APPLY_BUDGET_MS, WINDOWS_APPLY_CHILD_BUDGET_MS, mainRoot, backingRoot, write } from "../helpers/codex-cli-windows-apply-fixture";
 
-const { roots, fixture, approved } = createWindowsApplyFixtures();
+const { roots, liveFixtureRoots, fixture, approved } = createWindowsApplyFixtures();
+
+for (const wrongVersion of [true, false]) {
+  native("Desktop keeps the original npm shims and releases the gate after " +
+    (wrongVersion ? "reverting a failed version check" : "verifying a successful publication"), async () => {
+    const f = await fixture(undefined, root => liveFixtureRoots.add(root));
+    const names = ["codex", "codex.cmd", "codex.ps1"];
+    const wrappers = names.map(name => readFileSync(join(f.prefix, name)));
+    names.forEach((name, i) => write(join(f.prefix, name.replace(/^codex/, "codex.opencodex-real")), wrappers[i]!));
+    // The disposable prefix has real npm shims. Mark just this fixture for the Desktop staging path.
+    const evidence = proof.windowsCodexCliPlanEvidence;
+    const selected = spyOn(proof, "windowsCodexCliPlanEvidence").mockImplementation(report => {
+      const captured = evidence(report);
+      return captured && { ...captured, desktopBinding: "fixture" };
+    });
+    const gate = new SharedArrayBuffer(8), fence = createCodexCliUpdateFence();
+    let installs = 0, probes = 0;
+    try {
+      const id = await approved(f);
+      const result = await applyCodexCliUpdate(id, { ...f.deps,
+        commitWindow: createWorkerCommitWindow({ gate, fence, owner: allocateCodexCliUpdateGateOwner(gate) }),
+        install: async invocation => {
+          installs++;
+          const stage = invocation.args[invocation.args.indexOf("--prefix") + 1]!;
+          if (stage !== join(f.prefix, ".ocx-codex-cli-apply.lock", "stage", "payload")) throw new Error("wrong prefix");
+          for (const [path, bytes] of Object.entries(f.target.mainFiles)) write(join(stage, mainRoot, path), bytes);
+          for (const [path, bytes] of Object.entries(f.target.backingFiles)) write(join(stage, backingRoot, path), bytes);
+          names.forEach((name, i) => write(join(stage, name), wrappers[i]!));
+          return { terminal: true, exitCode: 0 };
+        },
+        startWindowsChild: command => {
+          const child = startWindowsCliChild(command);
+          if (command.policy !== "version") return child;
+          probes++;
+          const wait = child.wait.bind(child);
+          child.wait = async () => {
+            const r = await wait();
+            return wrongVersion ? { ...r, stdout: "codex-cli 0.1.0" } : r;
+          };
+          return child;
+        },
+      });
+      if (!result.leaseRetained) liveFixtureRoots.delete(f.root);
+      expect(installs).toBe(1);
+      expect(probes).toBe(1);
+      const version = wrongVersion ? "1.0.0" : "1.1.0";
+      expect(result, JSON.stringify(result)).toMatchObject({ outcome: wrongVersion ? "not_applied" : "applied",
+        installedVersion: version, leaseRetained: false, cleanupErrors: [] });
+      expect(Atomics.load(new Int32Array(gate), 0)).toBe(0);
+      expect(existsSync(join(f.prefix, ".ocx-codex-cli-apply.lock"))).toBe(false);
+      for (const path of [mainRoot, backingRoot]) {
+        expect(JSON.parse(readFileSync(join(f.prefix, path, "package.json"), "utf8")).version).toBe(version);
+      }
+      names.forEach((name, i) => {
+        expect(readFileSync(join(f.prefix, name))).toEqual(wrappers[i]!);
+        expect(readFileSync(join(f.prefix, name.replace(/^codex/, "codex.opencodex-real")))).toEqual(wrappers[i]!);
+      });
+    } finally { selected.mockRestore(); }
+  }, WINDOWS_APPLY_BUDGET_MS);
+}
 
 native("Desktop publication keeps prior packages on a partial reversal and leaves launchers alone", async () => {
   const archive = artifacts("1.1.0");
@@ -54,9 +115,15 @@ native("Desktop publication keeps prior packages on a partial reversal and leave
       expect(readFileSync(join(stage, "previous-0", "version"), "utf8")).toBe("old");
       expect(count).toBe(4);
     } else {
-      expect(result).toBe(mode === "publish" ? "installed" : "unmodified");
+      if (mode === "publish") expect(typeof result).toBe("object");
+      else expect(result).toBe("unmodified");
       expect(readFileSync(join(prefix, backingRoot, "version"), "utf8")).toBe(mode === "publish" ? "new" : "old");
       expect(count).toBe(mode === "publish" ? 4 : mode === "rollback" ? 5 : 0);
+      if (typeof result === "object") {
+        expect(result.rollback()).toBe(true);
+        expect(result.rollback()).toBe(false);
+        expect(readFileSync(join(prefix, backingRoot, "version"), "utf8")).toBe("old");
+      }
     }
   }
 }, WINDOWS_APPLY_BUDGET_MS);

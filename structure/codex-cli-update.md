@@ -100,7 +100,7 @@ entrypoint, npm CLI, native and full Node digest streams stay unread, with a nul
 PATH-only candidates, unverified wrappers, global/vendor fallback,
 app/Store/MSIX bundles and version-manager ownership remain unverified and unmanaged.
 With no launcher snapshot, only the packaged x64 dashboard can ask `src/codex/cli-update-windows-desktop.ts` to bind the default local Windows npm and Node folders, pinned autostart record, current sidecar's exact three shims and three standard npm originals. A byte or path mismatch stops selection. Only the duration of that held callback admits the binding.
-`src/codex/cli-update-windows-publish.ts` publishes the two verified package trees from private staging after repeating the selection and process checks. npm cannot retire the live shims. A failed move reverses only the recorded identities in reverse order. Incomplete restoration or unverified publication keeps the previous directories, owner and exclusion for recovery.
+`src/codex/cli-update-windows-publish.ts` publishes the two verified package trees from private staging after repeating the selection and process checks. npm cannot retire the live shims. A failed move or a definite failed version check reverses only the recorded moves, once, while the staging and prefix locks remain held. The worker checks for intervening sessions and changed directories or package contents before reversal. It reopens selection only after the original installation and command selection match. Ambiguous lifetimes and incomplete reversals keep the owner and recovery evidence.
 
 `src/codex/cli-windows-standalone-provenance.ts` recognizes OpenAI's standalone installer
 before that predicate runs, when no candidate is configured or `CODEX_CLI_PATH` names that

@@ -968,15 +968,17 @@ export interface WindowsJobStoreIo {
 /** The first Windows image load can advance the native file's ChangeTime. A second
  * observation is allowed only while this original file and its ancestors stay pinned.
  * Keep even the extra pins in the existing owner through uncertain child lifetime. */
-function pinVersionImage(ctx: Ctx, scope: bigint, scopePath: string) {
+function pinVersionImage(ctx: Ctx, scope: bigint, scopePath: string, handles: bigint[]) {
   let parent = scope, path = scopePath;
   for (const component of ["codex-win32-x64", "vendor", "x86_64-pc-windows-msvc", "bin"]) {
     parent = relOpen(ctx, parent, component, true, ACCESS_READ, SHARE_DIR);
+    handles.push(parent);
     inspect(ctx, parent, true);
     path = join(path, component);
   }
   // READ_CONTROL permits a handle-bound comparison of owner, group and DACL.
   const file = relOpen(ctx, parent, "codex.exe", false, ACCESS_READ | 0x20000, SHARE_LEAF);
+  handles.push(file);
   const imagePath = join(path, "codex.exe");
   function sample() {
     assertCanonicalPath(ctx, file, imagePath);
@@ -1036,6 +1038,7 @@ export async function openWindowsCliApplyAuthority(prefix: string, acquire: bool
       policy: index >= prefixDepth - 2 ? "write-private" : "trusted-ancestry" }));
     // Without a handle, a removal has begun and did not finish. The next one opens the folder again.
     let stage: { path: string; handle: bigint | null; identity: StoreInspection } | undefined;
+    let imageHandles: bigint[] | undefined;
     const verifyIdentitySync = () => {
       for (const entry of chain) if (!sameIdentity(entry.inspection, inspect(ctx, entry.handle, true))) throw unsafe();
       if (held && (!sameIdentity(held.dirIdentity, inspect(ctx, held.dir, true))
@@ -1061,9 +1064,22 @@ export async function openWindowsCliApplyAuthority(prefix: string, acquire: bool
       get resourcesReleased() { return resourcesReleased; },
       verifyIdentitySync() { if (closed) throw unsafe(); verifyIdentitySync(); },
       pinVersionImage() {
+        if (closed || !held || !stage || imageHandles) throw unsafe();
+        verifyIdentitySync();
+        imageHandles = [];
+        return pinVersionImage(ctx, parent, path, imageHandles);
+      },
+      // A stopped verifier may give up its image pins for a checked reversal. The
+      // prefix, npm toolchain, launcher, stage and ownership pins remain in force.
+      releaseVersionImage() {
         if (closed || !held || !stage) throw unsafe();
         verifyIdentitySync();
-        return pinVersionImage(ctx, parent, path);
+        if (imageHandles) {
+          for (let i = imageHandles.length - 1; i >= 0; i--) {
+            if (!pins.release(imageHandles[i]!, kernel)) throw unsafe();
+          }
+          imageHandles = undefined;
+        }
       },
       async createStaging(): Promise<string> {
         if (closed || !held || stage) throw unsafe();
