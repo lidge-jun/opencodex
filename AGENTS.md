@@ -419,31 +419,46 @@ than nudged.
   recorded in [`CREDITS.md`](./CREDITS.md); `missing_coauthor_credit` in
   `.github/scripts/pr-carry-attribution.cjs` is why the list should not grow.
 
-## CI policy (maintainer decision — do not change)
+## CI policy (owner-approved 3-stage policy — do not change)
 
-- Pull requests run the **fast Ubuntu subset by default**: `static`, `gates` and `test changed`. `static`
-  has the checks that need seconds. `test changed` runs the tests closest to the diff, up to about 600
-  recorded test-seconds, and its job summary says how many it deferred (`scripts/ci/affected-tests.ts`). A
-  CI, harness, toolchain or dependency change runs the two full Ubuntu shards instead of `test changed`.
-- Heavier checks on a pull request are **opt-in, by label**. Set the labels when you create the pull
-  request. Changing one of them later cancels the run in progress and starts it again, if that run had read
-  the labels already. Other labels do not touch a run. A requested job that did not run fails the `ci` check.
+- **Stage 1 (default PR):** Pull requests run the **fast Ubuntu subset by default**: `static` (concurrent
+  Track A typechecks + Track B scanners via `scripts/ci/run-static-checks.ts`, plus the JS semantics corpus
+  and nine repo-wide `tests/` guards), `gates` (release checks, full GUI build, storage-policy/api-usage
+  families, and Stage 1 affected GUI tests via `scripts/ci/affected-gui-tests.ts`), and `test changed`
+  (`scripts/ci/affected-tests.ts`, up to about 600 recorded test-seconds). A CI, harness, toolchain or
+  dependency change selects the four full hosted Ubuntu shards instead of `test changed`.
+- **Stage 2 (opt-in expanded PR / train verification, by label):** Set labels when creating the pull
+  request. Changing any CI label cancels an in-progress run that already read labels and starts it again.
+  Other labels do not touch a run. A requested job that did not run fails the `ci` check.
 
-  | Label | Adds |
+  | Label | Adds / Behavior |
   | --- | --- |
-  | `ci:full` | the two full Ubuntu shards, for any changed path |
+  | `ci:train` | Stage 2 batched train lane: four hosted Ubuntu shards, full GUI test suite, and automatic Windows shards (8) when Windows-sensitive |
+  | `ci:full` | the four hosted Ubuntu shards + full GUI test suite, for any changed path |
   | `ci:windows` | the Windows release set, eight shards |
   | `ci:macos` | the four macOS shards |
+  | `ci:no-reuse` | disables PR-scoped incremental slice reuse and forces 100% fresh execution |
 
-  Use `ci:full` when a change reaches shared contracts in ways the selection cannot see, such as a
-  subprocess or a file that a script reads as data. Use a platform label for one risky change. The account
-  has five macOS slots, so do not add `ci:macos` by habit.
-- Merged pull requests are verified in batches by a manual `dev` dispatch (`MAINTAINERS.md`, "Batched
-  merges"). Only a successful complete `lane=all` run is release evidence, for its exact dev commit. A pull
-  request run, with or without labels, and a narrower manual lane are not.
+  Use `ci:train` on batched integration/train PRs, `ci:full` when a change reaches shared contracts the
+  import graph cannot see, and a platform label for one risky change. The account has five macOS slots, so
+  do not add `ci:macos` by habit.
+- **PR-scoped incremental slice reuse (`scripts/ci/slice-reuse.mjs`):** On same-repository PRs (never any
+  fork, including collaborator forks; never `dependabot*`, `renovate*`, or `github-actions[bot]`; never
+  `dev` pushes or manual dispatches), `changes` hashes each slice's inputs (including lockfile/workflow/
+  harness foundation) and skips unchanged green jobs or individual test shards in 0 seconds when a
+  direct-execution green witness exists on the same PR. `ci` and `rust-crates` fail closed by re-verifying
+  every reused witness live against GitHub Actions API and the run-scoped manifest artifact; `changes` fails
+  open (runs fresh) on any API or parse ambiguity. Separately for runner placement, untrusted contributor
+  forks and Dependabot/Renovate PRs stay 100% on GitHub-hosted runners, while non-bot fork PRs with
+  `OWNER`/`MEMBER`/`COLLABORATOR` association may use `lidge` when `LIDGE_RUNNERS=on` (and still never reuse
+  slices).
+- **Stage 3 (release evidence):** Merged pull requests are verified in batches by a manual `dev` dispatch
+  (`MAINTAINERS.md`, "Batched merges"). Only a successful complete `lane=all` run on `dev` (100% fresh
+  execution, **zero** slice reuse) is release evidence, for its exact dev commit. A pull request run, with
+  or without labels, and a narrower manual lane are not.
 - The Windows part of `lane=all` runs the tests that can differ on Windows plus core paths
-  (`scripts/ci/windows-test-set.ts`). `windows-full.yml` runs the complete suite there. It blocks nothing;
-  file and fix what it finds.
+  (`scripts/ci/windows-test-set.ts`). `windows-full.yml` runs the complete suite there (no reuse). It blocks
+  nothing; file and fix what it finds.
 - To check single test files on a hosted Windows runner before `ci:windows`, run
   `gh workflow run windows-files.yml --ref <branch> -f files="tests/windows/x.test.ts"`. It is a diagnosis
   and replaces no required check.
@@ -451,7 +466,7 @@ than nudged.
   order. A pass is reported as flaky in the job summary. Fix a flaky test instead of relying on the repeat.
   A crash or a timeout is never repeated.
 - A manual `lane=all` dispatch is a **batch check on `dev`**, never a per-PR gate.
-  One run is 35 jobs (12 Windows, 9 macOS, 14 Linux) and several runner-hours, and the
+  One run is 37 jobs (12 Windows, 9 macOS, 16 Linux) and several runner-hours, and the
   account has only five macOS slots (a macOS job can queue), so per-PR dispatches starve
   every other check. On 2026-10-27, parallel agent lanes dispatched 48 of them in twelve hours (about 13,000
   runner-minutes). The queue passed 200 runs, and ordinary PR checks waited hours to start.
@@ -463,8 +478,9 @@ than nudged.
     own superseded dispatches with `gh run cancel`.
   - Every description edit or label change starts a `PR gates` run. Batch those edits, and keep the
     number of agents working pull requests in parallel small. Merging or closing a pull request cancels its unfinished CI runs.
-- **Never** add a `dev` push trigger, or macOS/Windows jobs that run on a pull request
-  without a label, to any workflow. PRs that change this policy will be closed.
+- **Never** add a `dev` push trigger, or macOS/Windows jobs that run on Stage 1 PRs without a label, or
+  slice reuse on `workflow_dispatch`/`release.yml`/`service-lifecycle.yml`/`windows-full.yml`. PRs that
+  weaken this policy will be closed.
 
 ## Branch policy
 
