@@ -548,6 +548,8 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { spawnSync } from \"node:child_process\";",
     "import { spawnSync } from \"node:child_process\";",
     "import { basename, dirname, isAbsolute, join, relative, resolve, sep, toNamespacedPath } from \"node:path\";",
+    // Text only: whether the output of icacls names a path.
+    "import { icaclsNamesPath } from \"../lib/icacls-output.mjs\";",
     "import { trustedWindowsSystemDirectory } from \"../service/desktop-supervision.mjs\";",
     "import { parseUpdateContract } from \"./state-compatibility.mjs\";",
     "import { PRE_CONTRACT_READS } from \"./pre-contract-stores.mjs\";",
@@ -558,6 +560,8 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { chmodSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from \"node:fs\";",
     "import { spawnSync } from \"node:child_process\";",
     "import { basename, dirname, isAbsolute, join, resolve, sep, toNamespacedPath } from \"node:path\";",
+    // Text only: whether the output of icacls names a path.
+    "import { icaclsNamesPath } from \"../lib/icacls-output.mjs\";",
     "import { trustedWindowsSystemDirectory } from \"../service/desktop-supervision.mjs\";",
     "import { PRE_CONTRACT_HOME } from \"./pre-contract-stores.mjs\";",
     "import { RESTORABLE_STATE_STORES, SNAPSHOT_FENCE_FILENAME, SNAPSHOT_RECEIPT_FILENAME } from \"./state-snapshot-registry.mjs\";",
