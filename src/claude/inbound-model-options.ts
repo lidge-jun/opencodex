@@ -57,13 +57,19 @@ export function resolveInboundModel(model: string, cc?: OcxClaudeCodeConfig): st
 
 // Only then is the marker treated as synthetic and the bare base decoded: a Desktop 3P alias is a
 // HASH registered WITHOUT the marker, so an exact lookup can never resolve a synthetic one.
-export function decodeClaudeFastSelector(raw: string, cc?: OcxClaudeCodeConfig): string {
+export function decodeClaudeFastSelector(
+  raw: string,
+  cc: OcxClaudeCodeConfig | undefined,
+  isRealModel: (id: string) => boolean,
+): string {
   const model = stripOneMillionMarker(raw);
   const exact = resolveInboundModel(model, cc);
   if (!model.endsWith("--fast")) return exact;
   const fullMapping = cc?.modelMap?.[model];
   if (resolveAlias(model) || isKnownDesktop3pModelId(model)
     || (typeof fullMapping === "string" && fullMapping.length > 0)) return exact;
+  // A real `x--fast` model is not the Fast row of `x`, so a model-map entry on `x` must not reroute it.
+  if (exact === model && isRealModel(model)) return exact;
   const bare = model.slice(0, -"--fast".length);
   // A classifier fallback is not an exact match for a registered Desktop base.
   // Preserve established non-Desktop fallback behavior while decoding that base first.

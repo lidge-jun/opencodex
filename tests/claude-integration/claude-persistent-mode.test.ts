@@ -99,6 +99,10 @@ describe("Claude --persistent selector", () => {
     }) as OcxConfig;
     expect(decodeClaudePersistentSelector("mock/opted--fast--persistent", real(["high"]))).toBeNull();
     expect(decodeClaudePersistentSelector("mock/opted--fast--persistent", real(["high", "persistent"]))).toBe("mock/opted--fast");
+    // A model-map entry on the shorter id does not take the real model with it.
+    const mapped = (cfg: OcxConfig) => ({ ...cfg, claudeCode: { modelMap: { "mock/opted": "mock/plain" } } }) as OcxConfig;
+    expect(decodeClaudePersistentSelector("mock/opted--fast--persistent", mapped(real(["high", "persistent"])))).toBe("mock/opted--fast");
+    expect(decodeClaudePersistentSelector("mock/opted--fast--persistent", mapped(config))).toBeNull();
   });
 
   test("an exact model-map entry keeps its own selector", () => {

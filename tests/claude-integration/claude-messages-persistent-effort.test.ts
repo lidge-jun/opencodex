@@ -133,6 +133,42 @@ test("a bare --persistent selector reaches the provider that lists the base mode
   }
 });
 
+test("a real model whose id ends in --fast is not rerouted by a model-map entry on the shorter id", async () => {
+  const { server: upstream, captured } = mockChatUpstreamCapturing();
+  const base = mockConfig(`${upstream.url.toString().replace(/\/$/, "")}/v1`);
+  saveConfig({
+    ...base,
+    providers: { mock: {
+      ...base.providers.mock!,
+      models: ["opted", "opted--fast", "plain"],
+      modelReasoningEfforts: { "opted--fast": ["high", "persistent"], plain: ["high"] },
+    } },
+    claudeCode: { modelMap: { "mock/opted": "mock/plain" } },
+  } as OcxConfig);
+  const server = startServer(0);
+  try {
+    for (const model of ["mock/opted--fast", "mock/opted--fast--persistent"]) {
+      const response = await postMessages(server.url.toString(), {
+        model,
+        max_tokens: 1024,
+        stream: true,
+        thinking: { type: "adaptive" },
+        output_config: { effort: "high" },
+        messages: [{ role: "user", content: "hi" }],
+      });
+      const text = await response.text();
+      expect(response.status, text).toBe(200);
+    }
+    expect(captured.map(body => ({ model: body.model, effort: body.reasoning_effort }))).toEqual([
+      { model: "opted--fast", effort: "high" },
+      { model: "opted--fast", effort: "disabled" },
+    ]);
+  } finally {
+    await server.stop(true);
+    upstream.stop(true);
+  }
+});
+
 function serveResponsesCapture() {
   const bodies: Array<Record<string, any>> = [];
   const upstream = serveUpstream({

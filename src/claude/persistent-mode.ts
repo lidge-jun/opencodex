@@ -25,7 +25,7 @@ export function persistentSelectorId(baseId: string): string {
  * terminal-suffix grammars must not claim (`knownEffortRowIds`: provider model lists, routed and
  * provider- or alias-namespaced forms, model aliases, combos and routing policies).
  */
-function namesKnownModel(route: string, config: OcxConfig): boolean {
+export function namesKnownModel(route: string, config: OcxConfig): boolean {
   return UPSTREAM_NATIVE_ENTRIES.has(route) || isKnownId(knownEffortRowIds(config), route);
 }
 
@@ -75,7 +75,7 @@ export function decodeClaudePersistentSelector(
   const base = model.slice(0, -PERSISTENT_SELECTOR_SUFFIX.length);
   if (!base) return null;
   // Ingress resolves the Fast row's bare model once more, so a model-map entry on it decides the route.
-  const fastRow = parseFastOnlyRowId(config, () => decodeClaudeFastSelector(base, cc));
+  const fastRow = parseFastOnlyRowId(config, () => decodeClaudeFastSelector(base, cc, id => namesKnownModel(id, config)));
   return routeSupportsPersistent(resolveInboundModel(fastRow?.baseId ?? base, cc), config) ? base : null;
 }
 
@@ -87,7 +87,7 @@ export function decodeClaudePersistentSelector(
 export function persistentRowSelectable(baseId: string, config: OcxConfig): boolean {
   if (decodeClaudePersistentSelector(persistentSelectorId(baseId), config) !== baseId) return false;
   if (!baseId.endsWith("--fast")) return true;
-  const fastRow = parseFastOnlyRowId(config, () => decodeClaudeFastSelector(baseId, config.claudeCode));
+  const fastRow = parseFastOnlyRowId(config, () => decodeClaudeFastSelector(baseId, config.claudeCode, id => namesKnownModel(id, config)));
   return fastRow !== null && resolveInboundModel(fastRow.baseId, config.claudeCode) === fastRow.baseId;
 }
 

@@ -61,7 +61,7 @@ import { decodeClaudeFastSelector, rawMessagesJsonSchemaFormat } from "../claude
 import { decideReserve, isSubscriptionBackground, nativeSubscriptionObservationKey, observeWeeklyHeaders, SUBSCRIPTION_PRIORITY_HEADER } from "../claude/subscription-reserve";
 import { recordDesktopRequest } from "../claude/desktop-health";
 import { stripOneMillionMarker } from "../claude/context-windows";
-import { applyPersistentModeToSystem, decodeClaudePersistentSelector } from "../claude/persistent-mode";
+import { applyPersistentModeToSystem, decodeClaudePersistentSelector, namesKnownModel } from "../claude/persistent-mode";
 import { PERSISTENT_REASONING_EFFORT } from "../reasoning-effort";
 import { captureAdmissionPolicy } from "./capture-admission-policy";
 import type { CapturedAdmissionPolicy } from "../types/admission-policy";
@@ -418,7 +418,7 @@ async function handleClaudeMessagesWithBudget(
       ({ fastRow, effortRow } = parseSyntheticRowId(
         requestedModel,
         config,
-        () => decodeClaudeFastSelector(requestedModel, cc),
+        () => decodeClaudeFastSelector(requestedModel, cc, id => namesKnownModel(id, config)),
       ));
       if (effortRow) {
         anthropicBody.model = effortRow.baseId;
@@ -1499,7 +1499,7 @@ async function handleClaudeCountTokensInner(
     // token estimate and sends no tier, so only the IDENTITY is corrected - without this the
     // synthetic id reaches native passthrough as a model Anthropic has never heard of.
     const countFastRow = parseFastOnlyRowId(
-      config, () => decodeClaudeFastSelector(model, cc),
+      config, () => decodeClaudeFastSelector(model, cc, id => namesKnownModel(id, config)),
     );
     if (countFastRow) {
       model = countFastRow.baseId;
