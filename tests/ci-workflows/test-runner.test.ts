@@ -251,7 +251,7 @@ describe("test runner captured output", () => {
       // Only the synchronous spawn is mocked; no other test or later subprocess uses it.
       spawn.mockRestore();
       expect(await pending).toEqual({ exitCode: 1, output: "partial output\n\n" });
-      expect(emitted).toEqual(["partial output\n"]);
+      expect(emitted).toEqual(["partial output\n", "[test] captured output is incomplete; collected output is shown above.\n"]);
       expect(cancelled).toBe(true);
     } finally {
       spawn.mockRestore();
@@ -799,7 +799,7 @@ describe("bun test argv", () => {
   });
 
   const downgradeLanes = ["", "-npm", "-pnpm", "-bun"].map(suffix => `update-plain-downgrade${suffix}.test.ts`);
-  const rollbackLanes = ["", "-state", "-commands", "-download", "-handoff"].map(suffix => `update-rollback-launcher${suffix}.test.ts`);
+  const rollbackLanes = ["", "-prepare"].map(suffix => `update-rollback-launcher${suffix}.test.ts`);
   test("the hosted manifest carries explicit serial deadlines in seconds", () => {
     const rows = serialFullSuiteBatchManifest().split("\n");
     expect(rows.map(row => row.split("\t")[0])).toEqual([...SERIAL_FULL_SUITE_FILES]);

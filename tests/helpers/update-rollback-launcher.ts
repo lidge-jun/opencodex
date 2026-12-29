@@ -1,6 +1,6 @@
 /**
- * The published launcher's whole npm update, with a stub npm and a disposable home. The proxies are
- * real processes: only what npm would download and the host's service registration are replaced.
+ * Shared real-proxy fixture for tests/update/update-rollback-launcher*.test.ts.
+ * Those tests are split across two files so each file finishes well within a macOS CI batch.
  */
 import { afterEach, beforeEach, expect } from "bun:test";
 import { spawnSync } from "node:child_process";
@@ -8,11 +8,13 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileS
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { createIsolatedTestEnvironment } from "../../scripts/test";
-import { repoPath } from "./repo-root";
 import { npmStubCases, npmStubInstallCase } from "./npm-registry-stub";
+import { repoPath } from "./repo-root";
 import { copyRuntimeDependencies, copyUpdateRuntime } from "./update-runtime-tree";
 
 export const PKG = "@bitkyc08/opencodex";
+/** The check before the stop starts the new version with --version, so only a real start may fail. */
+export const CRASH = 'if (process.argv.includes("--version")) { console.log("opencodex v2.0.0"); process.exit(0); } ';
 
 const freePort = () => new Promise<number>((resolve, reject) => {
   const server = createServer();
@@ -24,7 +26,7 @@ const freePort = () => new Promise<number>((resolve, reject) => {
 });
 
 /** A runnable package tree of this checkout under another version. */
-function writePackage(dir: string, version: string, homeKind: string): void {
+export function writePackage(dir: string, version: string, homeKind: string): void {
   mkdirSync(dir, { recursive: true });
   copyUpdateRuntime(dir);
   copyRuntimeDependencies(dir);
@@ -40,34 +42,37 @@ function writePackage(dir: string, version: string, homeKind: string): void {
   patch("src/update/backup-confirmation.ts", "CONFIRMATION_INTERVAL_MS = 5_000", "CONFIRMATION_INTERVAL_MS = 500");
 }
 
-/** The check before the stop starts the new version with --version, so only a real start may fail. */
-export const CRASH = 'if (process.argv.includes("--version")) { console.log("opencodex v2.0.0"); process.exit(0); } ';
+export const versionOf = (dir: string) => JSON.parse(readFileSync(join(dir, "package.json"), "utf8")).version;
+export const until = async (condition: () => boolean | Promise<boolean>, ms = 30_000) => {
+  for (const deadline = Date.now() + ms; Date.now() < deadline; await Bun.sleep(100)) if (await condition()) return true;
+  return false;
+};
+export const stopsIn = (output: string) => output.split("Stopping the running proxy before updating").length - 1;
 
-export interface ProxyFixture {
-  isolated: ReturnType<typeof createIsolatedTestEnvironment>;
-  scopeDir: string;
-  live: string;
-  staged: string;
-  port: number;
-  node: string;
+export interface RollbackLauncherProxyHarness {
+  readonly isolated: ReturnType<typeof createIsolatedTestEnvironment>;
+  readonly scopeDir: string;
+  readonly live: string;
+  readonly staged: string;
+  readonly port: number;
+  readonly node: string;
+  backups(): string[];
+  health(): Promise<{ version?: string } | null>;
+  launch(...args: string[]): { status: number | null; output: string };
+  snapshots(): string[];
+  journalPhase(): string;
+  kept(): string[];
+  serve(version: string): Promise<number>;
 }
 
-/** Register one complete disposable home and cleanup pair in the calling suite.
- * Keep the mutable state scoped to that suite, even in a process with several files. */
-export function useRollbackProxy(provide: (current: ProxyFixture) => void) {
-  let isolated: ReturnType<typeof createIsolatedTestEnvironment>;
-  let scopeDir: string, live: string, staged: string, port: number, node: string;
-
+/** Register inside `describe.skipIf(process.platform === "win32")("with real proxies", ...)`. */
+export function useRollbackLauncherProxy(): RollbackLauncherProxyHarness {
+  let isolated!: ReturnType<typeof createIsolatedTestEnvironment>;
+  let scopeDir = "", live = "", staged = "", port = 0, node = "";
   const hostControl = () => join(isolated.root, "host-control.log");
-  const versionOf = (dir: string) => JSON.parse(readFileSync(join(dir, "package.json"), "utf8")).version;
-  const backups = () => readdirSync(scopeDir).filter(name => name.startsWith(".ocx-backup-"));
   const health = async () => {
     try { return await (await fetch(`http://127.0.0.1:${port}/healthz`, { signal: AbortSignal.timeout(1000) })).json() as { version?: string }; }
     catch { return null; }
-  };
-  const until = async (condition: () => boolean | Promise<boolean>, ms = 30_000) => {
-    for (const deadline = Date.now() + ms; Date.now() < deadline; await Bun.sleep(100)) if (await condition()) return true;
-    return false;
   };
   const launch = (...args: string[]) => {
     const run = spawnSync(node, [join(live, "bin", "ocx.mjs"), ...args], {
@@ -75,6 +80,11 @@ export function useRollbackProxy(provide: (current: ProxyFixture) => void) {
       env: { ...isolated.env, PATH: `${join(isolated.root, "fake-bin")}:${isolated.env.PATH ?? ""}`, OCX_NO_DESKTOP_HANDOFF: "1", OPENCODEX_BUN_PATH: process.execPath },
     });
     return { status: run.status, output: run.stdout + run.stderr };
+  };
+  const serve = async (version: string) => {
+    launch("ensure");
+    expect(await until(async () => (await health())?.version === version)).toBe(true);
+    return JSON.parse(readFileSync(join(isolated.env.OPENCODEX_HOME!, "runtime-port.json"), "utf8")).pid as number;
   };
 
   beforeEach(async () => {
@@ -104,30 +114,40 @@ esac
     for (const name of ["systemctl", "launchctl", "sudo"]) {
       writeFileSync(join(root, "fake-bin", name), "#!/bin/sh\necho \"" + name + " $*\" >> '" + hostControl() + "'\nexit 1\n", { mode: 0o755 });
     }
-    provide({ isolated, scopeDir, live, staged, port, node });
   });
 
   afterEach(async () => {
     launch("stop");
-    await until(async () => await health() === null, 10_000);
+    const stopped = await until(async () => await health() === null, 10_000);
+    if (!stopped) {
+      try {
+        const pid = JSON.parse(readFileSync(join(isolated.env.OPENCODEX_HOME!, "runtime-port.json"), "utf8")).pid;
+        if (typeof pid === "number" && Number.isInteger(pid) && pid > 0) process.kill(pid, "SIGKILL");
+      } catch { /* best effort */ }
+      await until(async () => await health() === null, 2_000);
+    }
     const asked = existsSync(hostControl()) ? readFileSync(hostControl(), "utf8").split("\n") : [];
     isolated.cleanup();
+    expect(stopped, "proxy still live after stop").toBe(true);
     expect(asked.filter(line => /^sudo|\b(start|stop|restart|kill|kickstart|bootstrap|bootout|enable|disable|daemon-reload)\b/.test(line))).toEqual([]);
   });
 
-  const snapshots = () => {
-    const dir = join(isolated.env.OPENCODEX_HOME!, "backups");
-    return existsSync(dir) ? readdirSync(dir).filter(name => name.startsWith("update-")) : [];
+  return {
+    get isolated() { return isolated; },
+    get scopeDir() { return scopeDir; },
+    get live() { return live; },
+    get staged() { return staged; },
+    get port() { return port; },
+    get node() { return node; },
+    backups: () => readdirSync(scopeDir).filter(name => name.startsWith(".ocx-backup-")),
+    health,
+    launch,
+    snapshots: () => {
+      const dir = join(isolated.env.OPENCODEX_HOME!, "backups");
+      return existsSync(dir) ? readdirSync(dir).filter(name => name.startsWith("update-")) : [];
+    },
+    journalPhase: () => JSON.parse(readFileSync(join(isolated.env.OPENCODEX_HOME!, "update", "journal.json"), "utf8")).phase,
+    kept: () => readdirSync(scopeDir).filter(name => name.startsWith(".ocx-failed-") || name.startsWith(".ocx-lkg-")),
+    serve,
   };
-
-  const journalPhase = () => JSON.parse(readFileSync(join(isolated.env.OPENCODEX_HOME!, "update", "journal.json"), "utf8")).phase;
-  const kept = () => readdirSync(scopeDir).filter(name => name.startsWith(".ocx-failed-") || name.startsWith(".ocx-lkg-"));
-
-  const serve = async (version: string) => {
-    launch("ensure");
-    expect(await until(async () => (await health())?.version === version)).toBe(true);
-    return JSON.parse(readFileSync(join(isolated.env.OPENCODEX_HOME!, "runtime-port.json"), "utf8")).pid as number;
-  };
-  const stopsIn = (output: string) => output.split("Stopping the running proxy before updating").length - 1;
-  return { writePackage, versionOf, backups, health, until, launch, snapshots, journalPhase, kept, serve, stopsIn };
 }
