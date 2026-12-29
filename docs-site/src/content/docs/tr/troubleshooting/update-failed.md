@@ -169,10 +169,12 @@ Bu adımlar için çalışan bir `ocx` komutu gerekmez:
    - **Diğer her durumda**, klasörün içine bakamıyorsanız da, burada durun. Her şeyi durdurulmuş tutun, tüm klasörleri
      olduğu gibi bırakın ve [yardım isteyin](https://github.com/lidge-jun/opencodex/issues/new/choose). Anlık görüntü klasöründe hangi dosyaların bulunduğunu ve
      `update-snapshot-fence.json` içindeki `error` değerini yazın. Dosyaların hiçbirini eklemeyin.
-4. Yeni sürümü npm ile yeniden kurun, çünkü kurulu paket eksik olabilir. Numarasını bulmak için `.ocx-backup-<timestamp>`
-   klasörlerine bakın ([yerleri](#kalan-klasörler)). Yalnızca `.ocx-swap.json` dosyasındaki `snapshot` değeri sizin
+4. Yeni sürümü npm ile yeniden kurun, çünkü kurulu paket eksik olabilir. Numarasını bulmak için OpenCodex
+   ana dizininizdeki `update/journal.json` dosyasını açın. İçindeki `snapshot` değeri `update-<id>` anlık görüntü
+   klasörünüzü gösteriyorsa numara `to` altındaki `version` değeridir. Eski güncelleyiciler bu dosyayı yazmazdı. Bu
+   durumda `.ocx-backup-<timestamp>` klasörlerine bakın ([yerleri](#kalan-klasörler)). Yalnızca `.ocx-swap.json` dosyasındaki `snapshot` değeri sizin
    `update-<id>` anlık görüntü klasörünüzü gösteren klasörü kullanın, çünkü başka bir OpenCodex ana dizininin de böyle bir
-   klasörü olabilir. Numara bu dosyadaki `installed` değeridir. Hiçbir klasör anlık görüntünüzü göstermiyorsa tahmin etmek
+   klasörü olabilir. Numara bu dosyadaki `installed` değeridir. Anlık görüntünüzü gösteren bir şey yoksa tahmin etmek
    yerine yardım isteyin:
 
    ```bash
@@ -205,6 +207,9 @@ Bunlar npm'in genel klasöründe paketin yanında bulunur; Windows'ta genellikle
 | `.opencodex-<random>` | Doğrudan `npm install -g` sırasında paketi değiştiren npm | İçinden OpenCodex işlemi çalışmadığında silin. |
 | `.ocx-staging-<timestamp>` | OpenCodex güncelleyicisinin hazırlık kurulumu | İşaretli ve yarım saatten eski klasör bildirilir ama silinmez. İçinden OpenCodex işlemi çalışmadığında elle silin. `.ocx-update-owner.json` işareti yoksa kökeni doğrulanmamıştır: yarım kalan güncelleme de aynı öneki kullanan başka bir şey de oluşturmuş olabilir. Silmeden önce OpenCodex'e ait olduğunu doğrulayın. |
 | `.ocx-backup-<timestamp>` | Güncelleyicinin önceki sürüm kopyası | Bırakın; yeni sürüm sağlıklı başlayınca otomatik silinir, başlamazsa geri yüklenir. Ayarlarınız geri yüklenemediyse siz [dosyaları düzeltene](#if-an-update-could-not-put-your-settings-back) kadar kalır. |
+| `.ocx-lkg-<version>` | Güncelleyicinin son çalışan sürüm kopyası | Bırakın. Bir sonraki başarılı güncelleme bunun yerine yenisini koyar |
+| `.ocx-failed-<id>` | Başlamadığı için geri alınan yeni sürüm | Silebilirsiniz. Bir sonraki başarılı güncelleme bunu kaldırır |
+| `.ocx-removing-<id>` | Silinmekte olan eski sürüm | Bırakın. Kalırsa bir sonraki başarılı güncelleme bunu kaldırır |
 
 Her deneme yeni klasör kullandığı için bu tablodaki adlar sonraki güncellemeyi doğrudan
 engellemez. OpenCodex ana dizinindeki `backups/update-<id>` klasöründe tamamlanmamış bir geri yükleme ise engeller;

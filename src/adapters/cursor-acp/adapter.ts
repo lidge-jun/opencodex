@@ -567,9 +567,12 @@ export function createCursorAcpAdapter(provider: OcxProviderConfig, deps: Cursor
         release: () => {
           if (!released) {
             detach();
-            try { stdin.end(); } catch { /* ignore */ }
+            const endInput = (): void => { try { stdin.end(); } catch { /* ignore */ } };
+            // Windows confirms a tree only while its leader lives, so there EOF waits for the kill.
+            if (process.platform !== "win32") endInput();
             try { stdout.destroy(); } catch { /* ignore */ }
             released = reap(child);
+            if (process.platform === "win32") void released.then(endInput, endInput);
           }
           return released;
         },

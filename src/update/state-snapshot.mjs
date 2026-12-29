@@ -262,6 +262,22 @@ function nextSequence(backupsDir) {
 
 const sequenceOf = marker => Number.isSafeInteger(marker?.sequence) ? marker.sequence : 0;
 
+function readSnapshotRecord(dir, filename) {
+  const file = readExisting(join(dir, filename));
+  return file ? JSON.parse(file.bytes) : null;
+}
+
+/**
+ * Remove one attempt. Whatever a kill leaves of it reads as an attempt that was never finished, which blocks no
+ * start and which the next update removes. The receipt goes first, because it contradicts such a fence.
+ */
+function discardSnapshot(dir) {
+  rmSync(join(dir, SNAPSHOT_RECEIPT_FILENAME), { force: true });
+  writeReplaceDurable(join(dir, SNAPSHOT_FENCE_FILENAME), canonicalJson({ schema: 1, attemptId: basename(dir).slice("update-".length), state: "incomplete" }));
+  for (const name of ["files", "live", SNAPSHOT_MANIFEST_FILENAME, SNAPSHOT_COMPLETE_FILENAME]) rmSync(join(dir, name), { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true });
+}
+
 /**
  * Remove attempts that nothing needs any more. Retired is final and the order of the attempts is fixed when
  * they are created, so every caller keeps the same one, the latest retired attempt, whenever it runs. An
@@ -269,33 +285,71 @@ const sequenceOf = marker => Number.isSafeInteger(marker?.sequence) ? marker.seq
  * that is creating `currentAttempt` removes it, because that one holds the update lease from the snapshot to the
  * end of the swap, so the updater that left it is gone and its new version never ran. Every other attempt
  * may still be needed for a recovery and stays.
+ * Journal attempts are protected even before their swap. Only a durable successor, a commit or another
+ * rollback, supersedes the snapshot of a rejected version.
  */
-function pruneSnapshots(backupsDir, currentAttempt) {
-  const creating = currentAttempt !== undefined;
+function pruneSnapshots(backupsDir, currentAttempt, operation) {
+  const creating = operation === "creating";
+  const supersedeRollback = operation === "rolled_back" || operation === "committed";
   let entries;
   try { entries = readdirSync(backupsDir, { withFileTypes: true }); } catch { return; }
   const retired = [];
-  const abandoned = [];
+  const removable = [];
   for (const entry of entries) {
     if (!entry.isDirectory() || !/^update-/.test(entry.name) || creating && entry.name === `update-${currentAttempt}`) continue;
-    const dir = join(backupsDir, entry.name);
+    const dir = join(backupsDir, entry.name), own = entry.name === `update-${currentAttempt}`;
     try {
-      const fence = JSON.parse(readFileSync(join(dir, SNAPSHOT_FENCE_FILENAME), "utf8"));
-      const unfinished = fence?.state === "creating" || fence?.state === "incomplete";
-      const marker = unfinished ? undefined : JSON.parse(readFileSync(join(dir, SNAPSHOT_COMPLETE_FILENAME), "utf8"));
-      if (fence?.schema !== 1 || !unfinished && (fence.state !== "complete" || marker?.schema !== STATE_SNAPSHOT_SCHEMA)) continue;
-      if (marker?.retired === true) retired.push({ dir, sequence: sequenceOf(marker) });
-      else if (creating && marker?.swapped !== true) abandoned.push({ dir });
-    } catch {
-      // Unreadable or recovery-needed attempts are retained, but an updater killed before its first write
-      // leaves an empty directory. rmdir refuses anything that is not empty.
-      if (creating) try { rmdirSync(dir); } catch { /* it holds something, so it stays */ }
-    }
+      const fence = readSnapshotRecord(dir, SNAPSHOT_FENCE_FILENAME);
+      if (!fence) {
+        // An updater killed before its first write leaves an empty directory. rmdir refuses anything that is not empty.
+        if (creating) rmdirSync(dir);
+        continue;
+      }
+      if (fence.schema !== 1 || entry.name !== `update-${fence.attemptId}` || !SAFE_ID.test(fence.attemptId)) continue;
+      const unfinished = fence.state === "creating" || fence.state === "incomplete";
+      if (fence.activationOutcome !== undefined || (!unfinished && fence.state !== "complete")) continue;
+      if (unfinished && ensureRegular(join(dir, SNAPSHOT_RECEIPT_FILENAME))) continue;
+      if (unfinished) {
+        // Never usable, whatever else it holds.
+        if (creating) removable.push({ dir });
+        continue;
+      }
+      const file = readExisting(join(dir, SNAPSHOT_COMPLETE_FILENAME));
+      if (!file) continue;
+      const marker = JSON.parse(file.bytes);
+      if (marker?.schema !== STATE_SNAPSHOT_SCHEMA || marker.attemptId !== fence.attemptId) continue;
+      if (marker.activationOutcome === "rolled_back") {
+        if (supersedeRollback && !own) removable.push({ dir });
+        continue;
+      }
+      if (marker.activationOutcome !== undefined && !["committed", "cancelled"].includes(marker.activationOutcome)) continue;
+      if (marker.retired === true) (creating && marker.activationOutcome === "cancelled" ? removable : retired).push({ dir, sequence: sequenceOf(marker) });
+      else if (creating && marker.swapped !== true) removable.push({ dir });
+    } catch { /* unreadable or recovery-needed attempts are retained */ }
   }
   retired.sort((a, b) => b.sequence - a.sequence || b.dir.localeCompare(a.dir));
-  for (const old of [...abandoned, ...retired.slice(1)]) {
-    try { rmSync(old.dir, { recursive: true, force: true }); } catch { /* the next update tries again */ }
+  for (const old of [...removable, ...retired.slice(1)]) {
+    try { discardSnapshot(old.dir); } catch { /* the next update tries again */ }
   }
+}
+
+function snapshotCandidates(rootPaths) {
+  const candidates = new Map();
+  addCandidate(candidates, "opencodex-home", "config.json", "config");
+  addCandidate(candidates, "opencodex-home", "state-manifest.json", "state-manifest");
+  for (const store of RESTORABLE_STATE_STORES) {
+    const rootPath = rootPaths[store.root];
+    if (!rootPath) continue;
+    for (const rel of expandPattern(rootPath, store.filename)) addCandidate(candidates, store.root, rel, store.id);
+  }
+  if (candidates.size > MAX_FILES) fail("too many state snapshot files");
+  return candidates;
+}
+
+/** Refuse what a snapshot would refuse, such as a linked file, while the proxy still runs. The snapshot checks again. */
+export function checkSnapshotSources({ home, roots }) {
+  const rootPaths = resolveRoots({ home, roots });
+  for (const { root, rel } of snapshotCandidates(rootPaths).values()) ensureRegular(safeJoin(rootPaths[root], rel));
 }
 
 /** Create a new, complete state snapshot. */
@@ -309,7 +363,7 @@ export function createStateSnapshot(options) {
     readerVersion,
     now = () => new Date().toISOString(),
   } = options ?? {};
-  if (!SAFE_ID.test(attemptId)) fail("invalid update attempt id");
+  if (typeof attemptId !== "string" || !SAFE_ID.test(attemptId)) fail("invalid update attempt id");
   const rootPaths = resolveRoots({ home, roots });
   const aclDeadline = process.platform === "win32" ? Date.now() + 30_000 : undefined;
   const backupsDir = join(rootPaths["opencodex-home"], SNAPSHOT_RELATIVE_PREFIX);
@@ -326,22 +380,14 @@ export function createStateSnapshot(options) {
     throw error;
   }
 
-  const candidates = new Map();
-  addCandidate(candidates, "opencodex-home", "config.json", "config");
-  addCandidate(candidates, "opencodex-home", "state-manifest.json", "state-manifest");
-  for (const store of RESTORABLE_STATE_STORES) {
-    const rootPath = rootPaths[store.root];
-    if (!rootPath) continue;
-    for (const rel of expandPattern(rootPath, store.filename)) addCandidate(candidates, store.root, rel, store.id);
-  }
-  if (candidates.size > MAX_FILES) fail("too many state snapshot files");
+  const candidates = snapshotCandidates(rootPaths);
 
   const entries = [];
   try {
     // Before the first copy, so that an attempt killed halfway is recognized and removed later.
     writeExclusiveDurable(join(attemptDir, SNAPSHOT_FENCE_FILENAME), canonicalJson({ schema: 1, attemptId, state: "creating" }), 0o600);
     const sequence = nextSequence(backupsDir);
-    pruneSnapshots(backupsDir, attemptId);
+    pruneSnapshots(backupsDir, attemptId, "creating");
     const reader = readReaderEvidence({ readerContract, readerContractPath, readerVersion });
     for (const candidate of candidates.values()) {
       const sourceRoot = rootPaths[candidate.root];
@@ -385,6 +431,7 @@ export function createStateSnapshot(options) {
       schema: STATE_SNAPSHOT_SCHEMA,
       attemptId,
       manifestSha256: sha256(manifestBytes),
+      ...(options.activationPending ? { activationOutcome: "pending" } : {}),
       entryCount: entries.length,
       sequence,
     };
@@ -415,7 +462,13 @@ export function snapshotPath(home, relativePath) {
 
 function recordInMarker(snapshot, change) {
   const path = join(snapshot.path, SNAPSHOT_COMPLETE_FILENAME);
-  writeReplaceDurable(path, canonicalJson({ ...JSON.parse(readFileSync(path, "utf8")), ...change }), 0o600);
+  const marker = readSnapshotRecord(snapshot.path, SNAPSHOT_COMPLETE_FILENAME);
+  if (!marker) fail("snapshot completion marker is missing");
+  if (Object.entries(change).every(([key, value]) => marker[key] === value)) return true;
+  if (change.activationOutcome && marker.activationOutcome !== undefined
+    && marker.activationOutcome !== "pending" && marker.activationOutcome !== change.activationOutcome) fail("snapshot already settled");
+  writeReplaceDurable(path, canonicalJson({ ...marker, ...change }), 0o600);
+  return true;
 }
 
 /** Record that the new version goes live now. From here on the attempt may be needed for a recovery. */
@@ -423,16 +476,13 @@ export function markStateSnapshotSwapped(snapshot) {
   if (snapshot?.path) recordInMarker(snapshot, { swapped: true });
 }
 
-export function retireStateSnapshot(snapshot) {
-  if (!snapshot?.path) return;
-  recordInMarker(snapshot, { retired: true });
-  pruneSnapshots(dirname(snapshot.path));
-}
-
 export function readSnapshotManifest(snapshotDir) {
   const manifestPath = join(snapshotDir, SNAPSHOT_MANIFEST_FILENAME);
   const completePath = join(snapshotDir, SNAPSHOT_COMPLETE_FILENAME);
   const fencePath = join(snapshotDir, SNAPSHOT_FENCE_FILENAME);
+  for (const file of [manifestPath, completePath, fencePath]) {
+    if (!ensureRegular(file)) fail("snapshot metadata is missing", "ENOENT");
+  }
   const manifestBytes = readFileSync(manifestPath);
   const complete = JSON.parse(readFileSync(completePath, "utf8"));
   const fence = JSON.parse(readFileSync(fencePath, "utf8"));
@@ -476,3 +526,54 @@ export function readSnapshotManifest(snapshotDir) {
 export const snapshotInternalFilenames = Object.freeze([
   SNAPSHOT_MANIFEST_FILENAME, SNAPSHOT_COMPLETE_FILENAME, SNAPSHOT_FENCE_FILENAME, SNAPSHOT_RECEIPT_FILENAME,
 ]);
+
+/**
+ * Called with the activation lock held after the terminal journal write has been verified. `packagesUnmoved` says that
+ * the journal rules out a package rename. Unless the snapshot was marked for one, its copies of user state then go now.
+ */
+export function settleActivationSnapshot({ home, attempt, outcome, packagesUnmoved = false }) {
+  if (typeof attempt !== "string" || !SAFE_ID.test(attempt)) fail("invalid update attempt id");
+  if (!["committed", "rolled_back", "recovery_required", "cancelled"].includes(outcome)) fail("invalid snapshot outcome");
+  const root = resolveRoots({ home })["opencodex-home"];
+  const path = snapshotPath(root, `backups/update-${attempt}`);
+  const fencePath = safeJoin(path, SNAPSHOT_FENCE_FILENAME);
+  const fence = readSnapshotRecord(path, SNAPSHOT_FENCE_FILENAME);
+  // The journal may have stopped before creation or while only the diagnostic fence existed.
+  if (!fence && (outcome === "cancelled" || outcome === "recovery_required")) return;
+  if (fence?.schema !== 1 || fence.attemptId !== attempt) fail("invalid activation snapshot fence");
+  if (["creating", "incomplete"].includes(fence.state)) {
+    if (outcome === "cancelled") {
+      if (packagesUnmoved && !ensureRegular(join(path, SNAPSHOT_RECEIPT_FILENAME))) discardSnapshot(path);
+      return;
+    }
+    if (outcome !== "recovery_required") fail("activation snapshot is unfinished");
+    writeReplaceDurable(fencePath, canonicalJson({ ...fence, activationOutcome: outcome }));
+    return;
+  }
+  const manifest = readSnapshotManifest(path);
+  if (resolve(manifest.home) !== root) fail("snapshot belongs to another OpenCodex home");
+  if (outcome !== "recovery_required" && fence.state !== "complete") fail("snapshot restore is interrupted");
+  if (outcome === "cancelled" && packagesUnmoved && readSnapshotRecord(path, SNAPSHOT_COMPLETE_FILENAME).swapped !== true
+    && !ensureRegular(join(path, SNAPSHOT_RECEIPT_FILENAME))) {
+    discardSnapshot(path);
+    return;
+  }
+  const retired = outcome === "committed" || outcome === "cancelled";
+  recordInMarker({ path }, { activationOutcome: outcome, retired });
+  if (outcome !== "recovery_required") pruneSnapshots(dirname(path), attempt, outcome);
+}
+
+/** The `step` of a cancelled record whose first package rename cannot have happened. */
+export const UNMOVED = "before-first-rename";
+const FINAL_OUTCOME = Object.freeze({ closed: "rolled_back", committed: "committed", cancelled: "cancelled", recovery_required: "recovery_required" });
+
+/**
+ * Carry out what a final journal record decided about its snapshot. Whoever replaces the record does this first, also
+ * for another installation, because nothing could settle the snapshot afterwards. An npm update goes without a snapshot
+ * only when it has no permission over the home. Then its record names none, and all others stay as they are.
+ */
+export function settleRecordedSnapshot({ home, record }) {
+  const outcome = FINAL_OUTCOME[record.phase];
+  if (!outcome || !record.snapshot || !existsSync(record.snapshot)) return;
+  settleActivationSnapshot({ home, attempt: record.attempt, outcome, packagesUnmoved: record.phase === "cancelled" && record.step === UNMOVED });
+}

@@ -475,7 +475,7 @@ test("launcher source anchors preserve exceptions before handoff and handoff bef
   const hook = source.indexOf("const desktopPlan =");
   expect(hook).toBeGreaterThan(source.indexOf("const codexCliUpdateInspection ="));
   expect(hook).toBeLessThan(source.indexOf('process.argv[2] === "update" && installMethod === "mise"'));
-  expect(hook).toBeLessThan(source.indexOf("const probe = bootRestoreProbe("));
+  expect(hook).toBeLessThan(source.indexOf('process.argv[2] !== "update" && recoversUpdates'));
   expect(hook).toBeLessThan(source.indexOf("const bunRuntime = resolveBun("));
   expect(source).toContain("const { launchProof, launchContext, inheritedEnv } = createNodeLaunchContext();");
   expect(source.match(/randomBytes\(32\)/g)).toHaveLength(1);

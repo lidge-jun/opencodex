@@ -43,3 +43,10 @@ export function guardedTrayIo(tray) {
     guardedStartWindowsTray: auth => guardedRun(auth, "own-tray", tray.startWindowsTray, []),
   };
 }
+
+/** Load the service flow inside the same injected I/O scope as the full Node updater. */
+export function launcherServiceBody(source) {
+  const from = source.indexOf("const UPDATE_RECOVERY_READY_MS =");
+  if (from < 0 || !source.includes("export function createLauncherServiceFlow(")) throw new Error("launcher service flow boundary missing");
+  return source.slice(from).replace(/^export /gm, "");
+}

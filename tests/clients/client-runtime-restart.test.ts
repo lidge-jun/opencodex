@@ -711,7 +711,7 @@ describe("supervisor markers never reach a process their supervisor did not laun
     ["src/adapters/cursor/native-exec-shell.ts", "backgroundShellRuntime.spawn(args.command, { cwd, shell: true, env: withoutSupervisorMarkers(process.env) });"],
     ["src/adapters/cursor/native-exec-desktop.ts", "env: withoutSupervisorMarkers(config.env ? { ...process.env, ...config.env } : process.env),"],
     ["src/update/job-pinned-start.ts", `for (const name of ${JSON.stringify(SUPERVISOR_MARKER_ENVS).replaceAll(",", ", ")}) delete env[name];`],
-    ["bin/ocx.mjs", `for (const name of ${JSON.stringify(SUPERVISOR_MARKER_ENVS).replaceAll(",", ", ")}) delete env[name];`],
+    ["src/update/launcher-service-flow.mjs", `for (const name of ${JSON.stringify(SUPERVISOR_MARKER_ENVS).replaceAll(",", ", ")}) delete env[name];`],
   ] as const)("%s strips the markers where it launches", (path, line) => {
     expect(readFileSync(repoPath(path), "utf8")).toContain(line);
   });

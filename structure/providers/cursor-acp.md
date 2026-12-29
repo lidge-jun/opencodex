@@ -60,5 +60,7 @@ continue resolving and routing without breakage.
   subdirectories only when a fresh process stages client tools), reap detached POSIX process groups
   (`-pid`) and Windows process trees (`taskkill /PID <pid> /T /F`), and register async teardown plus
   synchronous fallback in `src/lib/optional-shutdown-hooks.ts`.
+  On Windows the release of a kept session ends the input after the tree kill, because `taskkill` needs a live leader.
+  A `cursor-agent.cmd` starts as described under [Windows batch launchers](../home-lease.md#windows-batch-launchers).
 
 Tests: `tests/adapters/cursor-acp-protocol.test.ts`, `tests/adapters/cursor-acp-adapter.test.ts`.
