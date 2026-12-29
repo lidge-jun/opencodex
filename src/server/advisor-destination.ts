@@ -48,21 +48,25 @@ export function resolveAdvisorModelForReportedWorker(
   config: OcxConfig,
   settings: { model: string; fallbackModel?: string },
 ): { model: string; sameModel: boolean } {
+  /** Claude Code marks a long context window in the name. */
+  const normalized = (id: string): string => id.trim().replace(/\[1m\]$/i, "").toLowerCase();
+  const bareId = (ref: string): string => normalized(ref.slice(ref.indexOf("/") + 1));
   /** Undefined for a combo or policy, which has no single model. */
-  const modelIdOf = (ref: string): string | undefined => {
-    let id = ref.trim();
+  const resolvedId = (ref: string): string | undefined => {
     try {
-      const destination = previewRouteModel(config, id);
+      const destination = previewRouteModel(config, ref.trim());
       if (destination.combo || destination.routeKind === "combo" || destination.routeKind === "policy") return undefined;
-      id = destination.modelId;
+      return normalized(destination.modelId);
     } catch {
-      id = id.slice(id.indexOf("/") + 1);
+      return bareId(ref);
     }
-    // Claude Code marks a long context window in the name.
-    return id.trim().replace(/\[1m\]$/i, "").toLowerCase();
   };
-  const worker = modelIdOf(reported);
-  const isWorker = (ref: string): boolean => worker !== undefined && worker !== "" && modelIdOf(ref) === worker;
+  // A client may name an alias of this proxy, or a model it reaches without the proxy, where that alias means nothing.
+  const worker = reported.trim() === "" ? [] : [bareId(reported), resolvedId(reported)];
+  const isWorker = (ref: string): boolean => {
+    const id = resolvedId(ref);
+    return id !== undefined && id !== "" && worker.includes(id);
+  };
   const model = resolveEffectiveAdvisorModel(settings, { modelId: reported }, isWorker);
   return { model: model ?? settings.model, sameModel: model === null };
 }

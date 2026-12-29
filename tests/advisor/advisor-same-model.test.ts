@@ -290,6 +290,19 @@ describe("a worker that only reports its model, through MCP or the CLI", () => {
     expect(resolveAdvisorModelForReportedWorker("combo/mine", cfg, { model: "combo/mine", fallbackModel: "gpt-6-astra" })).toEqual({ model: "combo/mine", sameModel: false });
   });
 
+  test("a name that is an alias here counts as itself and as its destination", () => {
+    const cfg = config({});
+    const provider = (alias: string, models: string[]) => ({ adapter: "openai-chat", baseUrl: "https://example.test/v1", models, modelAliases: { "claude-opus-5-5": alias } });
+    cfg.providers = { fast: provider("quick", ["claude-opus-5-5"]), odd: provider("claude-sonnet-5-5", ["claude-opus-5-5"]), custom: provider("", ["external-client", "claude-sonnet-5-5"]) } as unknown as OcxConfig["providers"];
+    const settings = { model: "fast/claude-opus-5-5", fallbackModel: "gpt-6-astra" };
+    expect(resolveAdvisorModelForReportedWorker("fast/quick", cfg, settings)).toEqual({ model: "gpt-6-astra", sameModel: false });
+    // Whether the client reaches Sonnet itself or Opus through this proxy is unknown, so neither counts as independent.
+    expect(resolveAdvisorModelForReportedWorker("odd/claude-sonnet-5-5", cfg, { ...settings, fallbackModel: "custom/claude-sonnet-5-5" }))
+      .toEqual({ model: settings.model, sameModel: true });
+    // A missing name is no name, whatever the logs call it.
+    expect(resolveAdvisorModelForReportedWorker("", cfg, { ...settings, model: "custom/external-client" })).toEqual({ model: "custom/external-client", sameModel: false });
+  });
+
   test("the answer that is still under way names the model that was asked", async () => {
     const cfg = config({ model: "anthropic/claude-opus-5-5", fallbackModel: "gpt-6-astra" });
     const { status, body } = await runExternalAdvisorConsult(cfg, { question: "Slow?", waitMs: 0, workerModel: "claude-opus-5-5" }, { consultFn: () => new Promise(() => {}) });

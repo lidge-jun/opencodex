@@ -698,10 +698,9 @@ export async function runExternalAdvisorConsult(
   }
 
   const explicitWorkerModel = typeof rawBody.workerModel === "string" ? rawBody.workerModel.trim() : "";
-  const rawWorkerModel = loadedSession.detectedWorkerModel
-    ?? (explicitWorkerModel || "external-client");
-  const workerModel = sanitizeLogMetadataString(rawWorkerModel, MAX_WORKER_MODEL_CHARS) ?? "external-client";
-  const { model: advisorModel, sameModel } = resolveAdvisorModelForReportedWorker(rawWorkerModel, config, settings);
+  const reportedWorkerModel = loadedSession.detectedWorkerModel ?? explicitWorkerModel;
+  const workerModel = sanitizeLogMetadataString(reportedWorkerModel || "external-client", MAX_WORKER_MODEL_CHARS) ?? "external-client";
+  const { model: advisorModel, sameModel } = resolveAdvisorModelForReportedWorker(reportedWorkerModel, config, settings);
   const safeAdvisorModel = sanitizeLogMetadataString(advisorModel, 200) ?? "unknown";
 
   const transcriptDigest = new Bun.CryptoHasher("sha256")
@@ -717,6 +716,7 @@ export async function runExternalAdvisorConsult(
   const fingerprint = new Bun.CryptoHasher("sha256")
     .update(JSON.stringify([
       advisorModel,
+      sameModel,
       settings.effort,
       settings.contextMode,
       workerModel,
