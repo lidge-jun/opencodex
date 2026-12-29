@@ -17,12 +17,11 @@ const restricted = { restrictToLocalInteractive: true };
 /** The policy of a provider whose operator saved the opt-out. */
 const agyAcpPolicyRefusal = (signals: AgyAcpPolicySignals) => policyRefusal(signals, restricted);
 
-const restrictedProvider = { restrictToLocalInteractive: true };
 function restrictedRefusal(signals: Parameters<typeof agyAcpPolicyRefusal>[0]) {
-  return agyAcpPolicyRefusal(signals, restrictedProvider);
+  return agyAcpPolicyRefusal(signals, restricted);
 }
 function restrictedPreflight(input: Omit<Parameters<typeof agyAcpPreflightResponse>[0], "provider">) {
-  return agyAcpPreflightResponse({ ...input, provider: restrictedProvider });
+  return agyAcpPreflightResponse({ ...input, provider: restricted });
 }
 
 describe("request peer scope", () => {
@@ -134,13 +133,14 @@ describe("use policy with the operator opt-out", () => {
     }
     const memory = restrictedRefusal({ headers: new Headers({ "x-openai-subagent": "memory_consolidation" }), body: {}, local: true });
     expect(memory?.message).not.toContain("/compact");
-    const delegated = restrictedRefusal({ headers: new Headers({ "x-codex-turn-metadata": meta }), body: {}, comboAttempt: true, local: true });
-    expect(delegated?.message).not.toContain("/compact");
+    const delegated = agyAcpPolicyRefusal({ headers: new Headers({ "x-codex-turn-metadata": meta }), body: {}, comboAttempt: true, local: true }, {});
+    expect(delegated?.message).toContain("Run /compact");
+    expect(delegated?.message).not.toContain("OCX_AGY_ACP_DELEGATION");
   });
 
   test("a refused combo candidate can hop before any ACP send", () => {
     const response = runWithRequestPeer({ local: true }, () => restrictedPreflight({
-      adapterName: "agy-acp", provider: restricted, requestHeaders: new Headers(), forwardHeaders: new Headers(), body: {},
+      adapterName: "agy-acp", requestHeaders: new Headers(), forwardHeaders: new Headers(), body: {},
       comboAttempt: true, internalDecisionCall: false, subagentFallback: false, logCtx: {} as RequestLogContext,
     }))!;
     expect(response.status).toBe(403);

@@ -25,7 +25,7 @@ import { handleResponses, handleResponsesCompact } from "../../src/server/respon
 import { finalizeAccountLease, finalizeOwnedTranslatorBudget } from "../../src/server/responses/core-lifetime";
 import { TRANSLATOR_MAX_TURN_BYTES, createTranslatorBudget, translatorLiveBudgetCountForTests } from "../../src/lib/translator-budget";
 import { wrapSessionInspectorResponse } from "../../src/session-inspector/request-log-hook";
-import { isNonReplayableResponse, isReplayRefusalResponse, retainReplayRefusal } from "../../src/lib/upstream-retry";
+import { isAutomaticReplayBlocked, isNonReplayableResponse, isReplayRefusalResponse, retainReplayRefusal } from "../../src/lib/upstream-retry";
 import { agyAcpPreflightResponse } from "../../src/server/responses/agy-acp-preflight";
 import { runWithRequestPeer } from "../../src/lib/request-peer-scope";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
@@ -299,6 +299,13 @@ describe("compaction routing with AGY-safe GPT fallback", () => {
     expect(await wrapped.text()).toContain("previous_response_not_found");
     expect(isNonReplayableResponse(wrapped)).toBe(true);
     expect(isReplayRefusalResponse(wrapped)).toBe(true);
+  });
+
+  test("preserves an upstream no-retry directive when replacing a Luna HTTP failure", () => {
+    const source = new Response(null, { status: 503, headers: { "x-should-retry": "false" } });
+    const wrapped = wrapAutoCompactionGpt6LunaErrorResponse({ autoGptFallback: true }, source);
+    expect(wrapped.headers.get("x-should-retry")).toBe("false");
+    expect(isAutomaticReplayBlocked(wrapped)).toBe(true);
   });
 
   test("releases the Luna SSE rewrite budget on EOF, cancellation and error", async () => {

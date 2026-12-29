@@ -123,6 +123,7 @@ describe("JEV decision model config", () => {
       adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex", models: ["gpt-5"], authMode: "forward",
     };
     cfg.codexAccountNamespaces = { work: "account-a" };
+    expect(configSchema.safeParse(cfg).success).toBe(true);
     expect(decisionModelRouteError(cfg, "auto", "work/gpt-5")).toBeNull();
     expect(decisionModelProviderPatchError(cfg, "agy", cfg.providers.agy!)).toBeNull();
     expect(decisionModelProviderPatchError(cfg, "openai", cfg.providers.agy!)).toContain("agy-acp");

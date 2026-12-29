@@ -447,6 +447,7 @@ describe("Phase 3-A: Direct subagent execution via official AGY ACP task delegat
 
       // Opt-out must stop before transport, even with the legacy adapter opt-in.
       const disabledCfg = makeConfig(allowed, { agyDelegation: { enabled: false, allowedWorkspaces: [allowed] } });
+      disabledCfg.providers["antigravity-acp"]!.restrictToLocalInteractive = false;
       const optOutRes = await handleResponsesLocal(
         new Request("http://localhost/v1/responses", {
           method: "POST",

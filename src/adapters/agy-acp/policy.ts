@@ -123,7 +123,10 @@ export function agyAcpRestricted(provider: Pick<OcxProviderConfig, "restrictToLo
 export function agyAcpPolicyRefusal(
   signals: AgyAcpPolicySignals, provider: Pick<OcxProviderConfig, "restrictToLocalInteractive"> | undefined,
 ): AgyAcpPolicyRefusal | undefined {
-  return isAutoCompactionTurn(signals) || agyAcpRestricted(provider) ? localInteractiveAcpRefusal(signals) : undefined;
+  if (isAutoCompactionTurn(signals)) {
+    return { status: 403, errorType: "permission_error", code: AGY_ACP_INTERACTIVE_ONLY, message: AUTO_COMPACTION_MESSAGE };
+  }
+  return agyAcpRestricted(provider) ? localInteractiveAcpRefusal(signals) : undefined;
 }
 
 /** Shared turn classification. Each provider owns any exception to these restrictions. */

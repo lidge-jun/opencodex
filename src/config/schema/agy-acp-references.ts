@@ -8,6 +8,7 @@
  */
 import { AGY_ACP_DEFAULT_MODEL, AGY_ACP_SEED_MODELS } from "../../providers/registry/agy-acp-models";
 import { aliasTemplateError, expandAliasTemplate } from "../../providers/alias-template";
+import { codexAccountNamespaceForModel } from "../../codex/account-namespace-match";
 import { isBareOpenAiFamilyModel } from "../../codex/control-plane-models";
 import { OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers-destination";
 import { effectiveModelAliases } from "../../providers/default-aliases";
@@ -30,6 +31,7 @@ export interface ConfigLike {
   defaultModelAliases?: unknown;
   combos?: unknown;
   customModels?: unknown;
+  codexAccountNamespaces?: unknown;
   subagentModelFallback?: unknown;
   subagentModelFallbackByModel?: unknown;
   memoryModels?: unknown;
@@ -109,6 +111,10 @@ export function selectorCandidateProviders(config: ConfigLike, selector: string)
     return out;
   }
   const slash = raw.indexOf("/");
+  if (codexAccountNamespaceForModel(config.codexAccountNamespaces, raw)) {
+    // Account namespaces cannot redirect outside the canonical OpenAI provider.
+    return isBareOpenAiFamilyModel(raw.slice(slash + 1)) ? new Set([OPENAI_CODEX_PROVIDER_ID]) : out;
+  }
   if (slash > 0) {
     const prefix = raw.slice(0, slash);
     const lower = prefix.toLowerCase();
