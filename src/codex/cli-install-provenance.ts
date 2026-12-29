@@ -143,6 +143,8 @@ export function codexCliMutationSelectionMatches(evidence: CodexCliMutationEvide
 }
 
 export interface CodexCliInstallProvenanceDeps {
+  /** Set only in a held Windows Desktop selection. No path or assertion from HTTP. */
+  readonly windowsDesktop?: import("./cli-update-windows-desktop").WindowsDesktopSelection;
   readonly env?: NodeJS.ProcessEnv;
   readonly platform?: NodeJS.Platform;
   readonly configDir?: string;
@@ -1101,7 +1103,9 @@ export async function inspectCodexCliInstall(
   deps: CodexCliInstallProvenanceDeps = {},
 ): Promise<CodexCliInstallReport> {
   const platform = deps.platform ?? process.platform;
-  const candidate = observeCodexRuntimeCandidateReadOnly(deps);
+  const candidate: ReadOnlyCodexRuntimeCandidate | null = platform === "win32" && deps.windowsDesktop
+    ? { command: deps.windowsDesktop.launcher, version: null, evidence: "persisted" }
+    : observeCodexRuntimeCandidateReadOnly(deps);
   if (isWindowsPlatform(platform)) {
     const standalone = await inspectWindowsStandaloneCandidate(candidate, deps);
     if (standalone) return standalone;

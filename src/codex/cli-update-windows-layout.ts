@@ -24,7 +24,7 @@ const PACKAGE = "@openai/codex-win32-x64";
 // Exact cmd-shim@8.0.0 (ISC) output for the supported node shebang/global-prefix linkage.
 // Independent captured outputs live in tests/fixtures/codex-windows-npm-shims.json.
 // This is a readback contract, not a shim writer or a claim about every npm version.
-const SHIMS: readonly WindowsCodexExpectedFile[] = [
+export const WINDOWS_NPM_LAUNCHERS: readonly WindowsCodexExpectedFile[] = [
   { relativePath: "codex", size: 421, digest: "e4cfdce20603991a0cc30e79b7080277f934100a317f9c8b2779c0a2f8213ab2" },
   { relativePath: "codex.cmd", size: 341, digest: "0ea5e45d176e31ed39d5b9aad97b58afd6b41f40023508ae5362e151335db803" },
   { relativePath: "codex.ps1", size: 869, digest: "1f82c9b7d42cb3293d459d7304e67f9da76297d1cc33230a3f786c297ee0cc6a" },
@@ -77,7 +77,7 @@ export async function verifyWindowsCodexCliLayout(set: CodexCliArtifactSet, main
     throw new Error("artifact_backing_unverified");
   }
   validateNative(backing);
-  const files: WindowsCodexExpectedFile[] = SHIMS.map(file => ({ ...file }));
+  const files: WindowsCodexExpectedFile[] = WINDOWS_NPM_LAUNCHERS.map(file => ({ ...file }));
   for (const [root, archive] of [[MAIN, main], [BACKING, backing]] as const) {
     for (const [relative, proof] of archive) {
       // npm aliases are installed as explicit sibling packages. No embedded package may shadow that lookup.

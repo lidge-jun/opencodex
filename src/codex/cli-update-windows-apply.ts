@@ -5,12 +5,13 @@ import type { CodexCliApplyDeps, CodexCliApplyResult, CodexCliApplyCleanupError 
 import { createCodexCliUpdatePlan, createNpmConfigIsolation } from "./cli-update-plan";
 import type { CodexCliUpdateCommitWindow } from "./cli-update-selection-gate";
 import { inspectCodexCliInstall, observeCodexCliSelectedCommand } from "./cli-install-provenance";
-import { holdWindowsCodexCliPlanToolchain, windowsCodexCliPlanEvidence, windowsCodexCliSelectionMatches } from "./cli-windows-plan-provenance";
+import { holdWindowsCodexCliPlanToolchain, windowsCodexCliPlanEvidence, windowsCodexCliSelectionMatches, windowsImageTransition } from "./cli-windows-plan-provenance";
 import { openWindowsCliApplyAuthority, WindowsCliToolchainCleanupError, type WindowsApplyAcquisition } from "./cli-update-job-store-windows";
 import { windowsOwnerAclTimedOut, withWindowsOwnerAclTimeouts } from "../lib/windows-owner-acl";
 import { flushWindowsSecretAclReapsBeforeRemoval } from "../lib/windows-secret-acl";
 import { verifyWindowsCodexCliLayout, matchesWindowsCodexCliLayout } from "./cli-update-windows-layout";
-import { observeWindowsInstall, sameWindowsInstall, sameWindowsPreservedEntries, windowsCodexOwnedPath,
+import { desktopLayoutFiles, installDesktopPackages } from "./cli-update-windows-publish";
+import { observeWindowsInstall, sameWindowsInstall, onlyWindowsImageChangeTime, sameWindowsPreservedEntries, windowsCodexOwnedPath,
   type WindowsInstallSnapshot } from "./cli-update-windows-observation";
 import { scanCodexSessionProcesses } from "./app-server-processes";
 import { startWindowsCliChild, cleanupUnstartedWindowsChild, type WindowsCliChild,
@@ -65,6 +66,7 @@ async function applyUpdate(planId: string, deps: CodexCliApplyDeps): Promise<Cod
   let owner: Owner | undefined, uncertain = false, cleanupPending = false, installerStarted = false;
   let ownerRegistrationPending = false;
   let installationWindowHeld = false;
+  let preserveStage = false;
   let recoveryAllowed = false;
   let installedVersion: string | null = null, targetVersion: string | null = null, exitCode: number | null = null;
   let verificationPid: number | null = null, output: CodexCliApplyResult | undefined;
@@ -72,8 +74,8 @@ async function applyUpdate(planId: string, deps: CodexCliApplyDeps): Promise<Cod
     // While something is retained, its state decides what the user reads. Otherwise a timeout is the better answer.
     outcome, reason: UNSPECIFIC_REASONS.has(reason) && !uncertain && !cleanupPending && !ownerRegistrationPending
       && windowsOwnerAclTimedOut() ? "permission_check_timeout" : reason,
-    planId, installedVersion, targetVersion, installerExitCode: exitCode,
-    leaseRetained: uncertain || cleanupPending || ownerRegistrationPending, verificationPid, cleanupErrors: cleanupPending ? ["child_cleanup_failed"] : [],
+    planId, installedVersion: preserveStage ? null : installedVersion, targetVersion, installerExitCode: exitCode,
+    leaseRetained: preserveStage || uncertain || cleanupPending || ownerRegistrationPending, verificationPid, cleanupErrors: cleanupPending ? ["child_cleanup_failed"] : [],
   };
   const inspection = () => {
     const input = { ...deps.inspectionDeps, platform: "win32" as const, observeInstallContent: true };
@@ -165,7 +167,7 @@ async function applyUpdate(planId: string, deps: CodexCliApplyDeps): Promise<Cod
     ownerRegistrationPending = false;
     let recovering = false, recoveryTerminal = false;
     owner.recover = async () => {
-      if (!recoveryAllowed || recovering || !owner || (!recoveryTerminal
+      if (preserveStage || !recoveryAllowed || recovering || !owner || (!recoveryTerminal
         && (!uncertain || !owner.child || !owner.child.process || !owner.child.observe().terminal))) return false;
       recovering = true;
       try {
@@ -227,7 +229,11 @@ async function applyUpdate(planId: string, deps: CodexCliApplyDeps): Promise<Cod
     if (!fresh.applicable) return finish("refused", fresh.refusal ?? "plan_refused");
     if (fresh.planId !== planId) return finish("refused", "plan_changed");
     if (cancelled()) return finish("refused", "cancelled");
-    const args = ["install", "-g", "--prefix", evidence.prefix, "--offline", "--ignore-scripts", "--omit=optional",
+    // npm also retires unrelated pre-existing command shims when bin linking is off.
+    // Desktop's real npm launchers and all three wrappers stay held. Only npm's
+    // private payload is writable by the installer.
+    const installPrefix = evidence.desktopBinding ? win32.join(owner.staging, "payload") : evidence.prefix;
+    const args = ["install", "-g", "--prefix", installPrefix, "--offline", "--ignore-scripts", "--omit=optional",
       "--no-audit", "--no-fund", "--package-lock=false", "--update-notifier=false",
       `${artifacts.main.installName}@file:${archives[0]}`, `${artifacts.backing.installName}@file:${archives[1]}`];
     const invocation: WindowsCliChildInvocation = { executable: evidence.node,
@@ -268,6 +274,42 @@ async function applyUpdate(planId: string, deps: CodexCliApplyDeps): Promise<Cod
     if (uncertain) return finish("ambiguous", "installer_state_unknown");
     if (cleanupPending) return finish("ambiguous", "child_cleanup_unverified");
     await owner.authority.verify();
+    if (evidence.desktopBinding && installed.exitCode === 0) {
+      const payload = await observeWindowsInstall(installPrefix, owner.authority.inspectPayload);
+      if (!expectedDirectories(layout.files, payload)
+        || !matchesWindowsCodexCliLayout(layout, payload.files.filter(file => windowsCodexOwnedPath(file.relativePath)))) {
+        return finish("ambiguous", "installation_readback_unverified");
+      }
+      // The installer has only changed staging so far. Repeat the original selection,
+      // installation and live-session fences at the actual desktop publication boundary.
+      await owner.authority.verify();
+      const ready = await inspect();
+      if (JSON.stringify(windowsCodexCliPlanEvidence(ready)) !== JSON.stringify(evidence)
+        || ready.installContentDigest !== before.installContentDigest
+        || !sameWindowsInstall(original, await observeWindowsInstall(evidence.prefix))) {
+        return finish("ambiguous", "installation_readback_unverified");
+      }
+      const live = (deps.scanProcesses ?? scanCodexSessionProcesses)(deps.processIo ?? {});
+      owner.authority.verifyIdentitySync();
+      if (!windowsCodexCliSelectionMatches(ready, inspection())) {
+        installedVersion = null;
+        return finish("ambiguous", "installation_readback_unverified");
+      }
+      if (live.kind !== "observed") return finish("not_applied", "blocked_process_state_unknown");
+      if (live.processes.length) return finish("not_applied", "blocked_active_session");
+      // Until full verification, retain the old directories together with their owner
+      // record and block competing applies. A partial reversal is never retried here.
+      preserveStage = true;
+      const swap = installDesktopPackages(evidence.prefix, owner.staging, layout, original, payload);
+      if (swap === "recovery-required") return finish("ambiguous", "installation_readback_unverified");
+      if (swap === "unmodified") {
+        if (!sameWindowsInstall(original, await observeWindowsInstall(evidence.prefix))) {
+          return finish("ambiguous", "installation_readback_unverified");
+        }
+        preserveStage = false;
+        return finish("not_applied", "original_install_unchanged");
+      }
+    }
     const observed = await observeWindowsInstall(evidence.prefix);
     const after = await inspect(), afterEvidence = windowsCodexCliPlanEvidence(after);
     installedVersion = after.packageVersion;
@@ -279,22 +321,40 @@ async function applyUpdate(planId: string, deps: CodexCliApplyDeps): Promise<Cod
     if (after.packageVersion === targetVersion && sameWindowsPreservedEntries(original, observed)
       && expectedDirectories(layout.files, observed)
       && afterEvidence.backingRoot === win32.join(evidence.prefix, layout.backingRoot)
-      && matchesWindowsCodexCliLayout(layout, observed.files.filter(file => windowsCodexOwnedPath(file.relativePath)))) {
-      const version = await run({ executable: evidence.node, args: [win32.join(evidence.prefix, layout.mainRoot, "bin/codex.js"), "--version"],
-        cwd: owner.staging, env, policy: "version" });
-      verificationPid = version.terminal ? null : owner.child?.pid ?? null;
-      if (!version.terminal) return finish("ambiguous", "version_process_state_unknown");
-      if (cleanupPending) return finish("ambiguous", "child_cleanup_unverified");
-      if (!version.failed && version.exitCode !== 0) explain("version", "version_exit_" + version.exitCode);
-      if (version.failed || version.overflow || version.exitCode !== 0 || version.stdout.trim() !== `codex-cli ${targetVersion}`) {
-        return finish("ambiguous", "version_readback_unverified");
+      && matchesWindowsCodexCliLayout(layout, evidence.desktopBinding
+        ? desktopLayoutFiles(original, observed)
+        : observed.files.filter(file => windowsCodexOwnedPath(file.relativePath)))) {
+      // A freshly installed PE may receive a Windows metadata stamp on first execution.
+      // Pin it across both probes. Never relax plan/recovery identity, retry npm, or
+      // accept anything short of a second fully stable readback after that one change.
+      const pinned = owner.authority.pinVersionImage();
+      let previous = after, snapshot = observed;
+      let transition: ReturnType<typeof windowsImageTransition>;
+      for (;;) {
+        const version = await run({ executable: evidence.node, args: [win32.join(evidence.prefix, layout.mainRoot, "bin/codex.js"), "--version"],
+          cwd: owner.staging, env, policy: "version" });
+        verificationPid = version.terminal ? null : owner.child?.pid ?? null;
+        if (!version.terminal) return finish("ambiguous", "version_process_state_unknown");
+        if (cleanupPending) return finish("ambiguous", "child_cleanup_unverified");
+        if (!version.failed && version.exitCode !== 0) explain("version", "version_exit_" + version.exitCode);
+        if (version.failed || version.overflow || version.exitCode !== 0 || version.stdout.trim() !== `codex-cli ${targetVersion}`) {
+          return finish("ambiguous", "version_readback_unverified");
+        }
+        const final = await inspect(); await owner.authority.verify();
+        if (!windowsCodexCliSelectionMatches(previous, inspection())) return finish("ambiguous", "version_readback_unverified");
+        const current = await observeWindowsInstall(evidence.prefix);
+        if (final.installContentDigest === previous.installContentDigest && sameWindowsInstall(snapshot, current)
+          && (!transition || pinned(transition.before, transition.after))) {
+          preserveStage = false;
+          return finish("applied", "verified_target");
+        }
+        const change = windowsImageTransition(previous, final);
+        if (transition || !change || !onlyWindowsImageChangeTime(snapshot, current, change)
+          || !pinned(change.before, change.after)) return finish("ambiguous", "version_readback_unverified");
+        transition = change;
+        previous = final;
+        snapshot = current;
       }
-      const final = await inspect(); await owner.authority.verify();
-      if (!windowsCodexCliSelectionMatches(after, inspection()) || final.installContentDigest !== after.installContentDigest
-        || !sameWindowsInstall(observed, await observeWindowsInstall(evidence.prefix))) {
-        return finish("ambiguous", "version_readback_unverified");
-      }
-      return finish("applied", "verified_target");
     }
     if (after.packageVersion === first.packageVersion && after.installContentDigest === first.installContentDigest
       && sameWindowsInstall(original, observed)) return finish("not_applied", "original_install_unchanged");
@@ -318,8 +378,8 @@ async function applyUpdate(planId: string, deps: CodexCliApplyDeps): Promise<Cod
     recoveryAllowed = true;
     // Readback (including the version child's descendants) is inside exclusion.
     // Unknown lifetime retains the exact window instead of reopening parent paths.
-    if (installationWindowHeld && !uncertain && !cleanupPending) deps.commitWindow!.exit();
-    if (owner && !uncertain && !cleanupPending) {
+    if (installationWindowHeld && !preserveStage && !uncertain && !cleanupPending) deps.commitWindow!.exit();
+    if (owner && !preserveStage && !uncertain && !cleanupPending) {
       const errors: CodexCliApplyCleanupError[] = [];
       let resourcesReleased = true;
       try {

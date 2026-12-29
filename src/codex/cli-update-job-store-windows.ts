@@ -64,6 +64,7 @@ import { assertNotRealHomeUnderTest } from "../lib/test-home-guard";
 import { forgetEphemeralSecretPath, hardenSecretDir, hardenSecretPath, hardenSecretDirAsync, hardenSecretPathAsync } from "../lib/windows-secret-acl";
 import { refusedWindowsEntry, verifyWindowsEntriesAcl, verifyWindowsEntriesAclAsync, windowsOwnerAclTimedOut, type WindowsAclEntry } from "../lib/windows-owner-acl";
 import { retryWindowsFileOperation } from "../lib/windows-atomic-replace";
+import { inspectWindowsInstallationFiles, type WindowsInstallationFileRequest } from "./windows-installation-files";
 import {
   CODEX_CLI_JOB_STORE_DIR, CODEX_CLI_JOB_STORE_FILE, CODEX_CLI_JOB_STORE_LOCK,
   CODEX_CLI_JOB_STORE_MAX_BYTES, CodexCliJobStoreBusyError,
@@ -85,6 +86,7 @@ const KERNEL_SYMBOLS = {
 } as const satisfies Symbols;
 const NT_SYMBOLS = {
   NtCreateFile: { args: ["ptr", "u32", "ptr", "ptr", "ptr", "u32", "u32", "u32", "u32", "ptr", "u32"], returns: "i32" },
+  NtQuerySecurityObject: { args: ["u64", "u32", "ptr", "u32", "ptr"], returns: "i32" },
 } as const satisfies Symbols;
 
 const REPARSE = 0x400;
@@ -507,6 +509,32 @@ async function prepareStore(
   return { config, dir, file, lock, jobdir };
 }
 
+/** Windows can refuse ReplaceIfExists while a status reader has the old jobs.json
+ * open, even with share-delete. Allow parallel readers. Queue only the rename behind
+ * earlier read handles, and later readers behind that rename. Other stores do not wait.
+ * This orders local handles. It never grants access or replaces the on-disk mutex. */
+const filesInUse = new Map<string, { readers: Set<Promise<void>>; writer?: Promise<void> }>();
+export async function withWindowsJobFileAccess<T>(path: string, mode: "read" | "publish", run: () => T | Promise<T>): Promise<T> {
+  const key = path.toLowerCase();
+  const file = filesInUse.get(key) ?? { readers: new Set<Promise<void>>(), writer: undefined };
+  const priorWriter = file.writer;
+  const activeReads = mode === "publish" ? [...file.readers] : [];
+  const done = Promise.withResolvers<void>();
+  if (mode === "publish") file.writer = done.promise;
+  else file.readers.add(done.promise);
+  filesInUse.set(key, file);
+  try {
+    if (priorWriter) await priorWriter;
+    if (activeReads.length) await Promise.all(activeReads);
+    return await run();
+  } finally {
+    file.readers.delete(done.promise);
+    if (file.writer === done.promise) delete file.writer;
+    if (!file.writer && !file.readers.size) filesInUse.delete(key);
+    done.resolve();
+  }
+}
+
 /** Read the ledger body through a held leaf pin; null when the file is absent. */
 async function readStoreBody(ctx: Ctx, prepared: Prepared): Promise<string | null> {
   let leaf: bigint;
@@ -553,8 +581,11 @@ async function writeStoreBody(ctx: Ctx, prepared: Prepared, body: string): Promi
     tempIdentity = stat;
     await hardenSecretPathAsync(toNamespacedPath(temp), { required: true, timeoutMemoKey: prepared.file });
     await verifyAcl([{ path: temp, directory: false, policy: "private" }]);
-    renamePinned(ctx, leaf, prepared.file);
-    publishedName = true;
+    const pinned = leaf;
+    await withWindowsJobFileAccess(prepared.file, "publish", () => {
+      renamePinned(ctx, pinned, prepared.file);
+      publishedName = true;
+    });
     // The held handle now names jobs.json. A fresh name-open proves the published
     // path resolves to the identical object while the original handle is still held.
     let published: bigint | undefined;
@@ -741,6 +772,50 @@ async function runRecoveryStoreStepsAsync<T>(steps: RecoveryStoreSteps<T>): Prom
   }
   return step.value;
 }
+/** The recovery journal is a sibling of the autostart record. Pin the directory
+ * against replacement but allow updates to siblings, just as the ledger does.
+ * Only the fixed shim record is read, with neither write nor delete sharing. */
+export async function withWindowsAutostartRecord<T>(
+  config: string, run: (record: Buffer, binding: string) => Promise<T>,
+): Promise<T | undefined> {
+  const ctx = openRecoveryContext(config);
+  let entered = false;
+  try {
+    const chain = pinChain(ctx, config, ACCESS_READ);
+    const parent = chain.at(-1);
+    if (!parent) throw unsafe();
+    const name = "codex-shim.json", path = join(config, name);
+    const file = relOpen(ctx, parent.handle, name, false, ACCESS_READ, SHARE_LEAF);
+    const observe = () => {
+      for (const entry of chain) {
+        if (!sameIdentity(entry.inspection, inspect(ctx, entry.handle, true))) throw unsafe();
+        assertCanonicalPath(ctx, entry.handle, entry.path);
+      }
+      assertCanonicalPath(ctx, file, path);
+      const identity = inspect(ctx, file, false);
+      if (identity.links !== 1 || !identity.size || identity.size > 16 * 1024) throw unsafe();
+      const bytes = readAll(ctx, file, identity.size), basic = info(ctx, file, 0, 40);
+      const binding = createHash("sha256").update(JSON.stringify(identity))
+        .update(basic.subarray(0, 8)).update(basic.subarray(16, 36)).update(bytes).digest("hex");
+      return { bytes, binding };
+    };
+    const entries: WindowsAclEntry[] = chain.map((entry, index) => ({
+      path: entry.path, directory: true, policy: index >= chain.length - 2 ? "write-private" : "trusted-ancestry",
+    }));
+    entries.push({ path, directory: false, policy: "write-private" });
+    await verifyAcl(entries);
+    const record = observe();
+    entered = true;
+    const result = await run(record.bytes, record.binding);
+    await verifyAcl(entries);
+    if (observe().binding !== record.binding) throw unsafe();
+    return result;
+  } catch (error) {
+    if (entered) throw error;
+    return undefined;
+  } finally { ctx.pins.closeAll(ctx.kernel); ctx.nt.close(); ctx.kernel.close(); }
+}
+
 function openRecoveryContext(config: string): Ctx {
   if (process.platform !== "win32" || process.arch !== "x64") throw unsafe();
   assertNotRealHomeUnderTest(config);
@@ -890,6 +965,42 @@ export interface WindowsJobStoreIo {
   writeStore(body: string): Promise<void>;
 }
 
+/** The first Windows image load can advance the native file's ChangeTime. A second
+ * observation is allowed only while this original file and its ancestors stay pinned.
+ * Keep even the extra pins in the existing owner through uncertain child lifetime. */
+function pinVersionImage(ctx: Ctx, scope: bigint, scopePath: string) {
+  let parent = scope, path = scopePath;
+  for (const component of ["codex-win32-x64", "vendor", "x86_64-pc-windows-msvc", "bin"]) {
+    parent = relOpen(ctx, parent, component, true, ACCESS_READ, SHARE_DIR);
+    inspect(ctx, parent, true);
+    path = join(path, component);
+  }
+  // READ_CONTROL permits a handle-bound comparison of owner, group and DACL.
+  const file = relOpen(ctx, parent, "codex.exe", false, ACCESS_READ | 0x20000, SHARE_LEAF);
+  const imagePath = join(path, "codex.exe");
+  function sample() {
+    assertCanonicalPath(ctx, file, imagePath);
+    const identity = inspect(ctx, file, false);
+    if (identity.links !== 1) throw unsafe();
+    const basic = info(ctx, file, 0, 40);
+    const stream = info(ctx, file, 7, 4096); // FileStreamInfo. Require only the unnamed data stream.
+    if (stream.readUInt32LE(0) !== 0 || stream.readUInt32LE(4) !== 14
+      || stream.toString("utf16le", 24, 38) !== "::$DATA" || stream.readBigInt64LE(8) !== BigInt(identity.size)) throw unsafe();
+    const descriptor = Buffer.alloc(65536), count = Buffer.alloc(4);
+    if (ctx.nt.symbols.NtQuerySecurityObject!(file, 7, ctx.ffi.ptr(descriptor), descriptor.length, ctx.ffi.ptr(count)) !== 0
+      || !count.readUInt32LE() || count.readUInt32LE() > descriptor.length) throw unsafe();
+    const stable = createHash("sha256").update(descriptor.subarray(0, count.readUInt32LE()))
+      .update(basic.subarray(0, 8)).update(basic.subarray(32, 36)).digest("hex");
+    return { stable, identity: JSON.stringify({ volumeSerial: identity.volumeSerial, fileId: identity.fileId,
+      size: identity.size, lastWriteTime: basic.readBigInt64LE(16).toString(), changeTime: basic.readBigInt64LE(24).toString() }) };
+  }
+  const first = sample();
+  return (before: string, after: string): boolean => {
+    const current = sample();
+    return first.identity === before && current.identity === after && first.stable === current.stable;
+  };
+}
+
 /** Separate installation authority. It does not use the job ledger or repair existing ACLs.
  * Directory pins allow npm's writes but deny replacement of the prefix/ancestry.
  * The serving account and kernel-equivalent principals remain inside the trust boundary.
@@ -949,6 +1060,11 @@ export async function openWindowsCliApplyAuthority(prefix: string, acquire: bool
       /** Disposal proof is independent of the ACL diagnostic returned by release(). */
       get resourcesReleased() { return resourcesReleased; },
       verifyIdentitySync() { if (closed) throw unsafe(); verifyIdentitySync(); },
+      pinVersionImage() {
+        if (closed || !held || !stage) throw unsafe();
+        verifyIdentitySync();
+        return pinVersionImage(ctx, parent, path);
+      },
       async createStaging(): Promise<string> {
         if (closed || !held || stage) throw unsafe();
         await verify();
@@ -960,6 +1076,15 @@ export async function openWindowsCliApplyAuthority(prefix: string, acquire: bool
         await verifyAcl([{ path, directory: true, policy: "private" }]);
         if (closed) throw unsafe();
         return path;
+      },
+      async inspectPayload(files: readonly WindowsInstallationFileRequest[]) {
+        if (closed || !held || !stage || stage.handle === null) throw unsafe();
+        const root = join(stage.path, "payload") + "\\";
+        if (!files.every(file => file.path.startsWith(root))) throw unsafe();
+        verifyIdentitySync();
+        const result = await inspectWindowsInstallationFiles(files, undefined, { path: stage.path, handle: stage.handle });
+        verifyIdentitySync();
+        return result;
       },
       async removeStaging(): Promise<void> {
         if (closed || !held || !stage) throw unsafe();
@@ -1105,7 +1230,7 @@ export async function readWindowsJobStore(configDir?: string): Promise<string | 
   try {
     const prepared = await prepareStore(ctx, absolute, { createJobDir: false, createConfigRoot: false });
     if (prepared === null) return null;
-    return await readStoreBody(ctx, prepared);
+    return await withWindowsJobFileAccess(prepared.file, "read", () => readStoreBody(ctx, prepared));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw error;

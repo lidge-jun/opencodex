@@ -624,6 +624,7 @@
 1	Desktop on, CLI on, Desktop off retains env; CLI off removes it
 1	Desktop picker injection without options keeps its surfaces and row shape
 1	Desktop present initially vetoes an inactive installed service before any stop
+1	Desktop publication keeps prior packages on a partial reversal and leaves launchers alone
 1	Desktop purpose cannot be forged onto ordinary pairing, remote roles, wrong ports or forwarded ingress
 1	Desktop remover refuses forged and expired lifecycle leases
 1	Desktop resolution keeps a future engine in JSON and human output
@@ -2819,6 +2820,7 @@
 2	a Windows %s timeout can clear the shared-client startup fence
 1	a Windows .cmd target reaches spawn inside its ComSpec /d /s /c wrapper
 1	a Windows ACL hardening failure appends nothing
+1	a Windows CLI job publication waits for status handles and precedes newer polls
 1	a Windows Child's update refusal gives local-update guidance; other refusals and platforms are unchanged (#9172)
 1	a Windows Home refuses an identity file with a fixed hint, whatever the file
 1	a Windows census the reader cannot trust falls through to the Desktop copy (#8359)
@@ -5682,6 +5684,7 @@
 1	an unsafe config lock beside an interrupted connection is a refusal of the restore, not a crash
 1	an unsafe coordinator path returns the exact typed unsafe-path outcome
 1	an unsent Pool can still explain an exhausted Combo when nothing dispatched
+1	an unsuccessful Windows job file operation releases its readers and publishers
 1	an unsuccessful own read is failed and a paced retry is skipped
 1	an unsupported count reduction keeps a protected loaded session and the original settings
 1	an unsupported persisted continuation resends the retained create and seeds the next delta
@@ -19181,6 +19184,10 @@
 1	duplicate start guidance names the verified Desktop target
 1	restart fallback permits an unrelated Desktop pid appearing after the request
 1	target-bound unknown with desktopSeen retains restart supervision through inconclusive fallback
+# Desktop Windows autostart selection
+1	a copied selector cannot become a live desktop authority
+1	readback preserves actual wrappers and requires every original npm shim and package byte
+1	requires the three original paths and distinct backups from the same npm prefix
 # Desktop copy coherence across client lifecycle
 2	%s cannot discard another operation's backup
 3	%s preserves recovery evidence
@@ -26415,6 +26422,7 @@
 1	job-store fixture allocation stays inside the OS temp directory
 1	private-store admission and status fence one production Worker completion
 1	private-store completion preserves an unknown live Worker without replaying its engine
+1	the held Desktop record protects the leaf while permitting recovery and a locked payload read
 # Windows Installer execution
 1	a spawn failure is a failure, never an install
 1	an installer past its deadline is uncertain and is not killed
@@ -26751,9 +26759,11 @@
 1	rejects a path whose ASCII structure differs
 1	rejects another account's path that is merely the same shape
 # Windows shared npm prefix observation (#10093)
+1	Windows readback grants the larger native budget only to the two npm backing locations
 1	admits a shared npm prefix when @bitkyc08/opencodex has >5,000 files alongside @openai/codex
 1	admits an unrelated sibling directory with no package.json without recursing
 1	detects sibling package boundary identity changes in preserved-entries comparison
+1	only a single forward ChangeTime step of the exact installed native image permits rechecking its version
 1	plan refusal and job normalization surface installation_readback_limit distinctly
 1	still enforces the 4,096-entry and member-size limits on Codex-owned trees and bounded prefix top-level
 1	still refuses symlinks and hardlinks on scope dirs, sibling package roots, sibling manifests, and Codex entries
@@ -42861,6 +42871,7 @@
 1	empty directory records receive the same Windows path validation
 8	linkage %s refuses
 8	native %s refuses
+1	only the Windows x64 backing executable can exceed the ordinary archive member limit
 2	other requested architecture %s is not admitted
 1	the full verified stream binds native hash and retains at most 4 KiB, with no second file read
 1	three exact npm shim expectations match independently captured cmd-shim 8 output

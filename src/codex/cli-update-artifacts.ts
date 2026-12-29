@@ -94,6 +94,16 @@ export function codexCliArtifactSetDigest(set: CodexCliArtifactSet): string {
 export const MAX_CODEX_ARCHIVE_BYTES = 256 * 1024 * 1024;
 export const MAX_CODEX_UNPACKED_BYTES = 512 * 1024 * 1024;
 export const MAX_CODEX_MEMBER_BYTES = 384 * 1024 * 1024;
+// The 0.180.0 Windows x64 executable is 412,357,936 bytes. Its body still streams
+// into the digest and counts against the same 512 MiB total as every other file.
+const MAX_WINDOWS_X64_CLI_BYTES = 416 * 1024 * 1024;
+const WINDOWS_X64_BACKING = "@openai/codex-win32-x64";
+const windowsBinary = `node_modules/${WINDOWS_X64_BACKING}/${WINDOWS_CODEX_NATIVE_MEMBER}`;
+export function installedWindowsMemberLimit(relative: string): number {
+  // npm can nest the dependency. Explicit apply writes it as a sibling.
+  return relative === windowsBinary || relative === `node_modules/@openai/codex/${windowsBinary}`
+    ? MAX_WINDOWS_X64_CLI_BYTES : MAX_CODEX_MEMBER_BYTES;
+}
 export interface CodexArchiveFile { readonly size: number; readonly mode: number; readonly digest: string; readonly bytes: Buffer | null;
   /** Optional bounded prefix from the same integrity-verified member stream, never a second path read. */
   readonly nativePrefix?: Buffer }
@@ -188,10 +198,14 @@ export async function verifyCodexCliArchive(source: Buffer | string, target: Cod
         const prefix = field(345, 155);
         const name = (prefix ? prefix + "/" : "") + field(0, 100);
         const type = field(156, 1), size = octal(124, 12), mode = octal(100, 8);
+        const native = options.windowsX64 && name === `package/${WINDOWS_CODEX_NATIVE_MEMBER}`;
+        const limit = native && target.installName === WINDOWS_X64_BACKING ? MAX_WINDOWS_X64_CLI_BYTES : MAX_CODEX_MEMBER_BYTES;
         if (++count > 4096 || !name.startsWith("package/") || /[\\\x00-\x1f]/.test(name)
           || name.replace(/\/$/, "").split("/").some(part => !part || part === ".." || part === ".") || names.has(name)
           || !["", "0", "5"].includes(type) || (type === "5" && size !== 0)
-          || (type !== "5" && name.endsWith("/")) || size > MAX_CODEX_MEMBER_BYTES) throw new Error("artifact_tar_invalid");
+          || (type !== "5" && name.endsWith("/")) || size > limit) {
+          throw new Error("artifact_tar_invalid");
+        }
         names.add(name);
         windowsName?.(name, type === "5");
         if (type === "5") continue;
@@ -199,7 +213,7 @@ export async function verifyCodexCliArchive(source: Buffer | string, target: Cod
         const keep = relative === "package.json" || relative === "bin/codex.js";
         if (keep && size > (relative === "package.json" ? 256 * 1024 : 1024 * 1024)) throw new Error("artifact_metadata_limit");
         current = { name: relative, size, mode, remaining: size, keep, chunks: [],
-          ...(options.windowsX64 && relative === WINDOWS_CODEX_NATIVE_MEMBER
+          ...(native
             ? { prefix: Buffer.alloc(Math.min(size, WINDOWS_CODEX_HEADER_BYTES)) } : {}),
           hash: createHash("sha256").update("codex-cli-observed-file-v1\0") };
         if (!size) {

@@ -53,6 +53,11 @@ test("standalone compilation preserves workers, dispatches Advisor stdio, and le
       "codex/cli-update-worker", "routing/history/rebuild-worker", "usage/ledger-compaction-worker", "lib/windows-native-principal-worker"]) {
       put(`src/${worker}.ts`, `postMessage(${JSON.stringify(worker)});\n`);
     }
+    put("src/codex/cli-update-worker.ts", `
+      import { spawnWorker } from "../lib/worker-embed";
+      const identity = spawnWorker(() => new URL("./unavailable.ts", import.meta.url).href, "windows-native-principal-worker");
+      identity.onmessage = event => { postMessage(event.data); identity.terminate(); };
+    `);
     copyFileSync(repoPath("src", "lib", "worker-embed.ts"), join(root, "src", "lib", "worker-embed.ts"));
     for (const path of [
       "src/cli/standalone-entry.ts", "src/cli/launcher-context.ts",
@@ -140,7 +145,11 @@ test("standalone compilation preserves workers, dispatches Advisor stdio, and le
       } else {
         const guard = setTimeout(() => process.exit(2), 5000);
         const worker = spawnWorker("missing://source-must-not-be-used", "policy-worker");
-        worker.onmessage = event => { console.log(event.data, JSON.stringify(EMBEDDED_COMPATIBILITY_MANIFEST)); clearTimeout(guard); worker.terminate(); };
+        worker.onmessage = event => {
+          console.log(event.data, JSON.stringify(EMBEDDED_COMPATIBILITY_MANIFEST)); worker.terminate();
+          const update = spawnWorker("missing://no-cli-source", "cli-update-worker");
+          update.onmessage = result => { console.log(result.data); clearTimeout(guard); update.terminate(); };
+        };
       }
     `);
     const built = build("success");
@@ -151,7 +160,9 @@ test("standalone compilation preserves workers, dispatches Advisor stdio, and le
     const result = Bun.spawnSync([binary], { cwd: root, timeout: 10000 });
     expect(result.exitCode).toBe(0);
     // The production build must inline the validated compatibility manifest (#9950).
-    expect(result.stdout.toString().trim()).toBe('storage/policy-worker {"marker":"embedded-at-build"}');
+    expect(result.stdout.toString().trim().split(/\r?\n/)).toEqual([
+      'storage/policy-worker {"marker":"embedded-at-build"}', "lib/windows-native-principal-worker",
+    ]);
 
     const proof = "a".repeat(43);
     const proofArg = `--ocx-internal-launch-proof=${proof}`;

@@ -1,18 +1,65 @@
 import { createCodexCliTestRoot } from "../helpers/codex-cli-fixture-root";
 import { windowsTempAncestryPreload } from "../helpers/windows-temp-ancestry";
-import { expect } from "bun:test";
+import { expect, spyOn } from "bun:test";
+import * as fs from "node:fs";
+import { installDesktopPackages } from "../../src/codex/cli-update-windows-publish";
+import { verifyWindowsCodexCliLayout } from "../../src/codex/cli-update-windows-layout";
 import { mkdirSync, readFileSync, writeFileSync, existsSync, symlinkSync, unlinkSync, linkSync } from "node:fs";
 import { join } from "node:path";
 import { applyCodexCliUpdate } from "../../src/codex/cli-update-apply";
+import { inspectCodexCliInstall } from "../../src/codex/cli-install-provenance";
+import { windowsImageTransition } from "../../src/codex/cli-windows-plan-provenance";
 import { createCodexCliUpdatePlan } from "../../src/codex/cli-update-plan";
 import { repoPath, repoRoot } from "../helpers/repo-root";
 import { spawnTestChild } from "../helpers/spawn-test-child";
 import { SPAWN_BUDGET_MS } from "../helpers/test-budget";
 import { startWindowsCliChild, type WindowsCliChild } from "../../src/codex/windows-cli-child";
 import { windowsInstallNamespaceSupported } from "../../src/codex/cli-update-windows-observation";
-import { createWindowsApplyFixtures, native, WINDOWS_APPLY_BUDGET_MS, WINDOWS_APPLY_CHILD_BUDGET_MS, mainRoot, backingRoot, write } from "../helpers/codex-cli-windows-apply-fixture";
+import { artifacts, createWindowsApplyFixtures, native, WINDOWS_APPLY_BUDGET_MS, WINDOWS_APPLY_CHILD_BUDGET_MS, mainRoot, backingRoot, write } from "../helpers/codex-cli-windows-apply-fixture";
 
 const { roots, fixture, approved } = createWindowsApplyFixtures();
+
+native("Desktop publication keeps prior packages on a partial reversal and leaves launchers alone", async () => {
+  const archive = artifacts("1.1.0");
+  const layout = await verifyWindowsCodexCliLayout(archive.set, archive.main, archive.backing);
+  for (const mode of ["publish", "rollback", "blocked-rollback", "unknown-owner"]) {
+    const root = createCodexCliTestRoot("ocx-win-payload-");
+    roots.push(root);
+    const stage = join(root, "stage"), prefix = join(root, "prefix");
+    const sample = (dir: string, version: string) => {
+      for (const path of [mainRoot, backingRoot]) write(join(dir, path, "version"), version);
+      const directories = ["node_modules", "node_modules/@openai", mainRoot, backingRoot].map(path => {
+        const stats = fs.lstatSync(join(dir, path), { bigint: true });
+        return path + ":" + stats.dev + ":" + stats.ino;
+      });
+      return { files: [], directories, absent: [] };
+    };
+    const original = sample(prefix, "old"), staged = sample(join(stage, "payload"), "new");
+    write(join(prefix, "codex.cmd"), "wrapper");
+    if (mode === "unknown-owner") original.directories[1] += "changed";
+    const rename = fs.renameSync;
+    let count = 0;
+    const fault = spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      ++count;
+      if ((count === 3 && mode !== "publish") || (count === 4 && mode === "blocked-rollback")) throw new Error("busy");
+      rename(from, to);
+    });
+    let result;
+    try { result = installDesktopPackages(prefix, stage, layout, original, staged); }
+    finally { fault.mockRestore(); }
+    expect(readFileSync(join(prefix, "codex.cmd"), "utf8")).toBe("wrapper");
+    expect(readFileSync(join(prefix, mainRoot, "version"), "utf8")).toBe(mode === "publish" ? "new" : "old");
+    if (mode === "blocked-rollback") {
+      expect(result).toBe("recovery-required");
+      expect(readFileSync(join(stage, "previous-0", "version"), "utf8")).toBe("old");
+      expect(count).toBe(4);
+    } else {
+      expect(result).toBe(mode === "publish" ? "installed" : "unmodified");
+      expect(readFileSync(join(prefix, backingRoot, "version"), "utf8")).toBe(mode === "publish" ? "new" : "old");
+      expect(count).toBe(mode === "publish" ? 4 : mode === "rollback" ? 5 : 0);
+    }
+  }
+}, WINDOWS_APPLY_BUDGET_MS);
 
 native("Windows shared prefix preserves unrelated package and shims while executing x64 backing", async () => {
   // Use the existing Windows compiler, with no package install or downloaded binary.
@@ -44,16 +91,31 @@ native("Windows shared prefix preserves unrelated package and shims while execut
     "node_modules/unrelated/index.js": '#!/usr/bin/env node\nconsole.log("unrelated");\n',
     "unrelated": "unrelated bare shim\n", "unrelated.cmd": "unrelated cmd shim\n", "unrelated.ps1": "unrelated powershell shim\n" };
   for (const [path, bytes] of Object.entries(unrelated)) write(join(f.prefix, path), bytes);
-  const children: WindowsCliChild[] = [];
-  const id = await approved(f), result = await applyCodexCliUpdate(id, { ...f.deps, startWindowsChild: invocation => {
-    const child = startWindowsCliChild(invocation); children.push(child); return child;
-  } });
+  const children: WindowsCliChild[] = [], runs: string[] = [];
+  const observed: Awaited<ReturnType<typeof inspectCodexCliInstall>>[] = [];
+  const id = await approved(f), result = await applyCodexCliUpdate(id, { ...f.deps,
+    inspect: async input => {
+      const report = await inspectCodexCliInstall(input);
+      if (report.packageVersion === "1.1.0") observed.push(report);
+      return report;
+    },
+    startWindowsChild: invocation => {
+      const child = startWindowsCliChild(invocation);
+      children.push(child); runs.push(invocation.policy);
+      return child;
+    },
+  });
   expect(result, JSON.stringify(result)).toMatchObject({ outcome: "applied", reason: "verified_target", installerExitCode: 0,
     installedVersion: "1.1.0", leaseRetained: false, cleanupErrors: [], verificationPid: null });
   const backing = JSON.parse(readFileSync(trace, "utf8"));
   expect(backing).toMatchObject({ inJob: true, x64: true }); expect(backing.pid).toBeGreaterThan(0);
   expect(Number.isNaN(Date.parse(backing.startUtc))).toBe(false);
-  expect(children).toHaveLength(2);
+  const firstRead = windowsImageTransition(observed[0]!, observed[1]!);
+  expect(firstRead).toBeDefined();
+  const stamped = firstRead!.before !== firstRead!.after;
+  expect(runs).toEqual(stamped ? ["installer", "version", "version"] : ["installer", "version"]);
+  expect(observed).toHaveLength(stamped ? 3 : 2);
+  expect(observed.at(-1)!.installContentDigest).toBe(observed.at(-2)!.installContentDigest);
   for (const child of children) {
     expect(child.observe()).toMatchObject({ terminal: true, unknown: false });
     expect((await child.wait()).cleanupComplete).toBe(true); expect(child.native.handles.size).toBe(0);

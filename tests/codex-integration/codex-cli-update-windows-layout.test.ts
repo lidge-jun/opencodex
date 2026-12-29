@@ -5,7 +5,9 @@ import { gunzipSync, gzipSync } from "node:zlib";
 import { fixturePath } from "../helpers/repo-root";
 import { fixtureArtifact, fixtureArtifactSet, fixtureTar } from "../helpers/codex-cli-apply-artifact";
 import { verifiedCodexCliContent, verifyCodexCliArchive, type CodexCliArtifactSet } from "../../src/codex/cli-update-artifacts";
-import { matchesWindowsCodexCliLayout, verifyWindowsCodexCliLayout } from "../../src/codex/cli-update-windows-layout";
+import { WINDOWS_NPM_LAUNCHERS, matchesWindowsCodexCliLayout, verifyWindowsCodexCliLayout } from "../../src/codex/cli-update-windows-layout";
+import { desktopShimRecordMatches, heldDesktopSelection } from "../../src/codex/cli-update-windows-desktop";
+import { desktopLayoutFiles } from "../../src/codex/cli-update-windows-publish";
 
 const MAIN = "node_modules/@openai/codex", BACKING = "node_modules/@openai/codex-win32-x64";
 const NATIVE = "vendor/x86_64-pc-windows-msvc/bin/codex.exe", PACKAGE = "@openai/codex-win32-x64";
@@ -58,6 +60,52 @@ function rewriteTar(bytes: Buffer, change: (header: Buffer, name: string) => voi
   return gzipSync(tar);
 }
 
+describe("Desktop Windows autostart selection", () => {
+  const prefix = "C:\\Users\\fixture\\AppData\\Roaming\\npm";
+  const wrappers = WINDOWS_NPM_LAUNCHERS.map(({ relativePath }) => {
+    const originalPath = prefix + "\\" + relativePath;
+    return { originalPath, wrapperPath: originalPath, backupPath: originalPath.replace(/\\codex/, "\\codex.opencodex-real") };
+  });
+  const record = { ...wrappers[0]!, platform: "win32", wrappers };
+  const accepts = (value: unknown) => desktopShimRecordMatches(Buffer.from(JSON.stringify(value)), prefix);
+  test("requires the three original paths and distinct backups from the same npm prefix", () => {
+    expect(accepts(record)).toBe(true);
+    for (const other of [
+      { wrappers: wrappers.slice(1) }, { wrappers: [wrappers[1], wrappers[1], wrappers[2]] },
+      { mode: "preserved" }, { schema: 2 }, { realPath: "other" }, { preserveOnly: true },
+      { platform: "darwin" }, { prefix, backupPath: wrappers[1]!.backupPath },
+      { wrappers: wrappers.map(w => ({ ...w, backupPath: w.originalPath })) },
+      { wrappers: wrappers.map(w => ({ ...w, preserveOnly: true })) },
+      { wrappers: wrappers.map(w => ({ ...w, originalPath: w.originalPath + ".old" })) },
+      { wrappers: wrappers.map(w => ({ ...w, wrapperPath: w.wrapperPath.toLowerCase() })) },
+    ]) expect(accepts({ ...record, ...other })).toBe(false);
+    expect(desktopShimRecordMatches(Buffer.from([0xff]), prefix)).toBe(false);
+  });
+
+  test("a copied selector cannot become a live desktop authority", () => {
+    const target = { config: "C:\\fixture", node: "C:\\node\\node.exe", binding: "a".repeat(64), launcher: wrappers[1]!.backupPath };
+    expect(heldDesktopSelection({ windowsDesktop: target, configDir: target.config, arch: "x64",
+      env: { PATH: "C:\\node", PATHEXT: ".EXE;.CMD" } })).toBeUndefined();
+  });
+
+  test("readback preserves actual wrappers and requires every original npm shim and package byte", async () => {
+    const layout = await verify(fixture());
+    const originals = WINDOWS_NPM_LAUNCHERS.map(f => ({ ...f, identity: "original",
+      relativePath: f.relativePath.replace(/^codex/, "codex.opencodex-real") }));
+    const wrapped = layout.files.map(f => f.relativePath.startsWith("codex")
+      ? { ...f, digest: "wrapper", identity: "pinned" } : { ...f, identity: "package" });
+    const initial = { files: [...wrapped, ...originals], directories: [], absent: [] };
+    const matches = (files: typeof initial.files) => matchesWindowsCodexCliLayout(layout,
+      desktopLayoutFiles(initial, { ...initial, files }));
+    expect(matches(initial.files)).toBe(true);
+    for (const file of initial.files) {
+      expect(matches(initial.files.filter(f => f !== file))).toBe(false);
+      expect(matches(initial.files.map(f => f === file ? { ...f, digest: "changed" } : f))).toBe(false);
+    }
+    expect(matches(initial.files.map(f => f.identity === "pinned" ? { ...f, identity: "new" } : f))).toBe(false);
+  });
+});
+
 describe("independent Windows x64 artifact layout", () => {
   test.each([true, false])("verified %s alias backing yields only relative whole-file expectations", async alias => {
     const f = fixture(alias), layout = await verify(f);
@@ -71,6 +119,24 @@ describe("independent Windows x64 artifact layout", () => {
     expect(layout.files.every(file => Object.isFrozen(file) && !file.relativePath.includes(":"))).toBe(true);
     expect(matchesWindowsCodexCliLayout(layout, [...layout.files].reverse())).toBe(true);
   });
+  test("only the Windows x64 backing executable can exceed the ordinary archive member limit", async () => {
+    // Declare a large body without allocating it. A valid header reaches the truncated-body check.
+    const probe = (size: number, member = NATIVE, installName = PACKAGE, windowsX64 = true) => {
+      const tar = rewriteTar(fixtureTar({ [member]: "x" }), header => {
+        header.write(size.toString(8).padStart(11, "0") + "\0", 124, 12);
+      });
+      return verifyCodexCliArchive(tar, fixtureArtifact(tar, "0.180.0-win32-x64", installName), { windowsX64 });
+    };
+    const published = 412_357_936; // @openai/codex@0.180.0-win32-x64
+    await expect(probe(published)).rejects.toThrow("artifact_tar_truncated");
+    await expect(probe(416 * 1024 * 1024)).rejects.toThrow("artifact_tar_truncated");
+    await expect(probe(416 * 1024 * 1024 + 1)).rejects.toThrow("artifact_tar_invalid");
+    await expect(probe(published, NATIVE, "@openai/codex")).rejects.toThrow("artifact_tar_invalid");
+    await expect(probe(published, NATIVE, PACKAGE, false)).rejects.toThrow("artifact_tar_invalid");
+    await expect(probe(published, NATIVE.replace("bin/", "other/"))).rejects.toThrow("artifact_tar_invalid");
+    await expect(probe(384 * 1024 * 1024 + 1, "codex.exe")).rejects.toThrow("artifact_tar_invalid");
+  });
+
   test("three exact npm shim expectations match independently captured cmd-shim 8 output", async () => {
     // Offline byte-contract regression only. The fixture records the separately verified
     // registry artifact, raw source hashes and actual exported-function generation receipt.

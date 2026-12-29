@@ -9,6 +9,7 @@ import {
   checkWindowsInstallNamespace,
   observeWindowsInstall,
   sameWindowsPreservedEntries,
+  onlyWindowsImageChangeTime,
   windowsInstallNamespaceSupported,
 } from "../../src/codex/cli-update-windows-observation";
 
@@ -100,6 +101,57 @@ function baseSharedPrefix(prefix: string, opencodexFileCount = 5500): Map<string
 
 describe("Windows shared npm prefix observation (#10093)", () => {
   const prefix = "C:\\Users\\alice\\AppData\\Roaming\\npm";
+
+  test("only a single forward ChangeTime step of the exact installed native image permits rechecking its version", () => {
+    const relativePath = "node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe";
+    const identity = { volumeSerial: "1", fileId: "24", size: 128, lastWriteTime: "40", changeTime: "55" };
+    const image = { relativePath, identity: JSON.stringify(identity), size: 128, digest: "image" };
+    const entry = { ...image, relativePath: "codex.cmd", digest: "shim" };
+    const before = { files: [image, entry], directories: ["dir:1:3"], absent: [] };
+    const next = { ...identity, changeTime: "56" };
+    const after = { ...before, files: [{ ...image, identity: JSON.stringify(next) }, entry] };
+    const transition = { before: image.identity, after: JSON.stringify(next) };
+    expect(onlyWindowsImageChangeTime(before, after, transition)).toBe(true);
+    expect(onlyWindowsImageChangeTime(before, before, transition)).toBe(false);
+    expect(onlyWindowsImageChangeTime(after, before, { before: transition.after, after: transition.before })).toBe(false);
+    for (const change of [{ fileId: "25" }, { volumeSerial: "2" }, { lastWriteTime: "41" }, { size: 129 },
+      { changeTime: "invalid" }, { extra: true }]) {
+      const altered = JSON.stringify({ ...next, ...change });
+      expect(onlyWindowsImageChangeTime(before, { ...after, files: [{ ...image, identity: altered }, entry] },
+        { ...transition, after: altered })).toBe(false);
+    }
+    for (const delta of [
+      { files: [{ ...after.files[0]!, digest: "replaced" }, entry] },
+      { files: [{ ...after.files[0]!, relativePath: "codex.exe" }, entry] },
+      { files: [after.files[0]!, { ...entry, identity: transition.after }] },
+      { files: [after.files[0]!] }, { directories: ["dir:1:4"] }, { absent: ["codex"] },
+    ]) expect(onlyWindowsImageChangeTime(before, { ...after, ...delta }, transition)).toBe(false);
+    expect(onlyWindowsImageChangeTime(before, after, { ...transition, before: "another image" })).toBe(false);
+  });
+
+  test("Windows readback grants the larger native budget only to the two npm backing locations", () => {
+    const exe = "node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe";
+    const check = (relative: string, size: number, extra = 0) => {
+      const parts = relative.split("/");
+      const dirs = new Map<string, readonly string[]>();
+      for (let i = 0; i < parts.length; i++) {
+        dirs.set(win32.join(prefix, ...parts.slice(0, i)), i === 0 ? [parts[i]!, "extra.bin"] : [parts[i]!]);
+      }
+      const sizes = new Map([[win32.join(prefix, relative), BigInt(size)], [win32.join(prefix, "extra.bin"), BigInt(extra)]]);
+      const restore = withVirtualPrefix(prefix, dirs, { sizes });
+      try { return checkWindowsInstallNamespace(prefix); } finally { restore(); }
+    };
+    const mib = 1024 * 1024;
+    for (const path of [exe, "node_modules/@openai/codex/" + exe]) {
+      expect(check(path, 412_357_936)).toBe("supported");
+      expect(check(path, 416 * mib, 96 * mib)).toBe("supported");
+      expect(check(path, 416 * mib + 1)).toBe("installation_readback_limit");
+      expect(check(path, 416 * mib, 96 * mib + 1)).toBe("installation_readback_limit");
+    }
+    expect(check("codex.exe", 384 * mib + 1)).toBe("installation_readback_limit");
+    expect(check(exe.replace("/bin/", "/other/"), 384 * mib + 1)).toBe("installation_readback_limit");
+    expect(check("extra/" + exe, 384 * mib + 1)).toBe("installation_readback_limit");
+  });
 
   test("admits a shared npm prefix when @bitkyc08/opencodex has >5,000 files alongside @openai/codex", () => {
     const dirs = baseSharedPrefix(prefix, 5500);

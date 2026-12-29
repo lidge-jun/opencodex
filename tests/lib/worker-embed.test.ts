@@ -38,10 +38,9 @@ afterEach(() => {
 
 describe("spawnWorker", () => {
   test("spawns from the embedded bundle via Blob URL when one is registered", async () => {
-    // The devUrl must be ignored when a bundle is registered; "missing:" is
-    // not a loadable URL, so reaching the message proves the Blob path ran.
+    // A nested worker might not be able to resolve the source URL at all.
     WORKER_BUNDLES["test-echo"] = `postMessage("embedded-ok");`;
-    const worker = spawnWorker("missing://no-such-url", "test-echo");
+    const worker = spawnWorker(() => { throw new Error("dev URL resolved in a Blob"); }, "test-echo");
     try {
       await expect(nextMessage(worker)).resolves.toBe("embedded-ok");
     } finally {

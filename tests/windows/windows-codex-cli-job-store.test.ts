@@ -18,7 +18,8 @@ import { homedir, tmpdir } from "node:os";
 import { createCodexCliTestRoot } from "../helpers/codex-cli-fixture-root";
 import { helperPath } from "../helpers/repo-root";
 import { toNamespacedPath } from "node:path";
-import { readWindowsJobStore, withWindowsJobStoreLock } from "../../src/codex/cli-update-job-store-windows";
+import { openWindowsCliApplyAuthority, withWindowsAutostartRecord, withWindowsCliRecoveryStore,
+  readWindowsJobStore, withWindowsJobFileAccess, withWindowsJobStoreLock } from "../../src/codex/cli-update-job-store-windows";
 import { trustWindowsTempFixtureAncestry } from "../helpers/windows-temp-ancestry";
 import { admitCodexCliUpdateJob, finishCodexCliUpdateJob, readCodexCliUpdateJob, runCodexCliUpdateJob } from "../../src/codex/cli-update-job";
 import { codexCliUpdateUnjoinedWorkerCount, runCodexCliUpdateApplyInWorker } from "../../src/codex/cli-update-job-worker";
@@ -60,6 +61,32 @@ function aclRun(user: string, tokenOwner: string, elevated: boolean, entries: re
 const allow = (mask: number, sid: string, flags = 0) => `0|${flags}|${mask}|${sid}|False`;
 const deny = (mask: number, sid: string) => `1|0|${mask}|${sid}|False`;
 const opaqueAce = (objectType = 5) => `${objectType}|X`;
+
+test("a Windows CLI job publication waits for status handles and precedes newer polls", async () => {
+  const released = Promise.withResolvers<void>(), order: string[] = [];
+  const path = "C:/fixture/jobs.json";
+  const read = withWindowsJobFileAccess(path, "read", async () => {
+    order.push("open"); await released.promise; order.push("closed");
+  });
+  await withWindowsJobFileAccess(path, "read", () => order.push("parallel"));
+  const write = withWindowsJobFileAccess(path.toUpperCase(), "publish", () => order.push("published"));
+  const next = withWindowsJobFileAccess(path, "read", () => order.push("fresh"));
+  await withWindowsJobFileAccess("D:/second/jobs.json", "publish", () => order.push("independent"));
+  expect(order).toEqual(["open", "parallel", "independent"]);
+  released.resolve();
+  await Promise.all([read, write, next]);
+  expect(order).toEqual(["open", "parallel", "independent", "closed", "published", "fresh"]);
+});
+
+test("an unsuccessful Windows job file operation releases its readers and publishers", async () => {
+  const path = "C:/fixture/other/jobs.json";
+  const failure = () => { throw new Error("fixture"); };
+  for (const mode of ["read", "publish"] as const) {
+    await expect(withWindowsJobFileAccess(path, mode, failure)).rejects.toThrow("fixture");
+    expect(await withWindowsJobFileAccess(path, "publish", () => 1)).toBe(1);
+    expect(await withWindowsJobFileAccess(path, "read", () => 2)).toBe(2);
+  }
+});
 
 describe("windows owner ACL mixed policies", () => {
   const userRun = (entries: readonly { owner: string; flags?: number; aces: readonly string[] }[],
@@ -291,6 +318,40 @@ describe("Windows CLI update job store backend", () => {
       await run(input);
     } finally { releaseBase?.(); }
   }
+  test.skipIf(!winOnly)("the held Desktop record protects the leaf while permitting recovery and a locked payload read",
+    () => withOwnedFixture("ocx-win-desktop-", async ({ outer, configDir }) => {
+      const prefix = join(outer, "npm"), state = join(configDir, "codex-shim.json");
+      mkdirSync(configDir);
+      mkdirSync(join(prefix, "node_modules", "@openai"), { recursive: true });
+      writeFileSync(state, "{}");
+      let calls = 0;
+      const ok = await withWindowsAutostartRecord(configDir, async record => {
+        calls++;
+        expect(record.toString()).toBe("{}");
+        expect(() => writeFileSync(state, "replace")).toThrow();
+        expect(withWindowsCliRecoveryStore(configDir, true, io => io.names())).toHaveLength(0);
+        const auth = await openWindowsCliApplyAuthority(prefix, true);
+        try {
+          const stage = await auth.createStaging(), root = join(stage, "payload");
+          mkdirSync(root);
+          const file = join(root, "codex.cmd");
+          writeFileSync(file, "launcher");
+          const read = await auth.inspectPayload([{ path: file, maxBytes: 16 }]);
+          expect(read.kind).toBe("observed");
+          if (read.kind === "observed") expect(Buffer.from(read.files[0]!.bytes).toString()).toBe("launcher");
+          expect((await auth.inspectPayload([{ path: root + "\\..\\old", maxBytes: 16 }])).kind).toBe("refused");
+          await expect(auth.inspectPayload([{ path: state, maxBytes: 16 }])).rejects.toThrow();
+          await auth.verify();
+        } finally {
+          try { await auth.removeStaging(); } finally { expect(await auth.release()).toBe(true); }
+        }
+        return true;
+      });
+      expect([ok, calls]).toEqual([true, 1]);
+      writeFileSync(state, "x".repeat(16 * 1024 + 1));
+      expect(await withWindowsAutostartRecord(configDir, async () => ++calls)).toBeUndefined();
+      expect(calls).toBe(1);
+    }), 180_000);
   test("job-store fixture allocation stays inside the OS temp directory", async () => {
     let requested = "";
     const allocation = spyOn(fs, "mkdtempSync").mockImplementation(prefix => {
