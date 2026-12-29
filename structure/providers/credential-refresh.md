@@ -196,7 +196,8 @@ A stored login can lose its proof while its token is on its way. The account in 
 check of an `unverified` token, in recovery and in the drain. The generation of the native login covers its account as well as its tokens. The identity of a login that replaced the recorded one proves nothing. A row that was logged out
 is not recreated, and a login with a token of its own is not overwritten. If only a login that is not proven to be the
 same account still has the old token and no login has the new one, the record stays, because it is the only copy. It also
-stays, `unverified` or not, while the entry of its account cannot be read. A record that cannot be read, or that a
+stays, `unverified` or not, while the entry of its account cannot be read. Only a complete answer that kept the refresh token is
+dropped once its access token expired, as described above. A record that cannot be read, or that a
 newer version wrote, blocks its token and is kept. A native login in another `CODEX_HOME` waits for a process that uses it.
 
 ## Going back to an older version
