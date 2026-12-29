@@ -5,12 +5,6 @@ import { formatEstimatedUsdValue as formatUsdEstimate } from "../../intl-formatt
 import { IconInfo } from "../../icons";
 import { formatOptionalPct, formatOptionalTokens, tokenTotalOrUnknown, coverageOrUnknown, hasThroughput, throughputTitle, type UsageDay, type UsageSummaryTotals } from "./usage-model";
 
-/*
- * The four figures people open Usage for, as one hairline-divided stat group with a sparkline
- * each (React Bits Pro dashboard-1), and the secondary counts on one quiet line below it.
- * Every sparkline is drawn from the same `days` the activity chart uses, so they always agree.
- */
-
 function Sparkline({ values }: { values: number[] }) {
   if (values.length < 2 || values.every(value => value <= 0)) return null;
   const max = Math.max(...values);
@@ -29,7 +23,7 @@ function Sparkline({ values }: { values: number[] }) {
 }
 
 /** A hint people can reach by keyboard as well as by pointer: the button carries the sentence. */
-export function UsageHint({ text }: { text: string }) {
+function UsageHint({ text }: { text: string }) {
   return (
     <button type="button" aria-label={text} title={text}
       className="ui-v2 inline-grid size-5 shrink-0 cursor-help place-items-center rounded-full text-fg-subtle transition-colors hover:bg-surface-2 hover:text-fg-muted focus-visible:outline-2 focus-visible:outline-highlight [&_svg]:size-3.5">

@@ -1,10 +1,3 @@
-/**
- * Approval dialog for the sub-agent surface.
- *
- * Two triggers, one component: the operator selecting base or v2, and the one-time advisory
- * an install that predates the v1 default raises after an update. They say different things
- * and offer the same two answers, so keeping them apart would only let the wording drift.
- */
 import { useCallback, useId, useRef } from "react";
 import { useT } from "../i18n/shared";
 import { IconAlert } from "../icons";

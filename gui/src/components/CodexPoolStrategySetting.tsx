@@ -13,9 +13,6 @@ import {
 import AccountPoolStrategyControls from "./AccountPoolStrategyControls";
 import type { CodexAccountLoadObserver } from "../hooks/useCodexAccountPool";
 
-/**
- * Extract normalized strategy, sticky limit, and optional autoSwitchThreshold from an active-response payload.
- */
 function strategyFieldsFromActive(value: unknown): {
   strategy: AccountPoolStrategy;
   stickyLimit: number;
@@ -32,11 +29,6 @@ function strategyFieldsFromActive(value: unknown): {
   };
 }
 
-/**
- * Codex account-pool rotation strategy controls.
- * Prefers the shared /active read from the account-pool controller (no blocked wait).
- * Falls back to its own GET only when no shared observer is wired.
- */
 export default function CodexPoolStrategySetting({
   apiBase,
   subscribeLoadObserver,
@@ -128,10 +120,6 @@ export default function CodexPoolStrategySetting({
     });
   }, [load]);
 
-  // Shared /active observer (preferred): same payload the pool already fetched.
-  // Ignore stale polls that started before a PUT bumped revision; mid-save reads
-  // arm one post-save /active refresh instead of being dropped forever.
-  // Replay readLastActive on subscribe so late mounts hydrate without waiting a poll.
   useEffect(() => {
     if (!subscribeLoadObserver) return;
     const observer: CodexAccountLoadObserver = {

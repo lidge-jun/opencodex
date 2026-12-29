@@ -8,13 +8,6 @@ import { cn } from "@/lib/utils";
 import type { UsageRangeError, UsageTimeWindow } from "../../usage-time-range";
 import type { Range } from "./usage-model";
 
-/*
- * The report's controls on one toolbar row: where the traffic came from, which window, and the
- * rarely needed custom interval as a disclosure at the end of the same row. The applied
- * interval is always printed under the row, so collapsing the form never hides which window
- * the totals cover.
- */
-
 const SEGMENT_BUTTON = "h-[calc(var(--ocx-control-h)-4px)] gap-1.5 px-2.5 text-[13px]";
 
 export function UsageFilters({

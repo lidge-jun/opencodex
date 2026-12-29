@@ -1,6 +1,6 @@
 import type { ApiTargets } from "./api-targets";
 
-export interface TargetDiscoveryDeps {
+interface TargetDiscoveryDeps {
   initialBase: string;
   discover: (initialBase: string, signal: AbortSignal) => Promise<ApiTargets>;
   configure: (targets: ApiTargets) => void;
@@ -13,10 +13,6 @@ export interface TargetDiscoveryDeps {
   isClientStateChanged: (error: unknown) => boolean;
 }
 
-/**
- * One in-flight discovery at a time. Event bursts coalesce into one follow-up read,
- * and a same-target refresh never schedules itself recursively.
- */
 export function createTargetDiscovery(deps: TargetDiscoveryDeps): { refresh: () => Promise<void>; dispose: () => void } {
   let inFlight: Promise<void> | null = null;
   let pending = false;

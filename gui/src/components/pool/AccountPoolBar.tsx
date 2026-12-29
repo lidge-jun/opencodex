@@ -15,7 +15,7 @@ import PoolSettingsDisclosure from "../PoolSettingsDisclosure";
 import CircuitBreakerPill from "./CircuitBreakerPill";
 import "./unified-pool.css";
 
-export interface AccountPoolBarProps {
+interface AccountPoolBarProps {
   apiBase: string;
   targetKey?: string;
   provider: string;

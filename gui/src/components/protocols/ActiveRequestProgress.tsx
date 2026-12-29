@@ -16,7 +16,7 @@ import {
 } from "../../client-delivery-live-format";
 import { ClientDeliveryPanel } from "./ClientDeliveryPanel";
 
-export const LIVE_REQUEST_POLL_MS = 1000;
+const LIVE_REQUEST_POLL_MS = 1000;
 export const LIVE_REQUEST_TIMEOUT_MS = 5000;
 
 function factsOf(snapshot: ClientDeliveryLiveSnapshot): ClientDeliveryFacts | undefined {
@@ -142,10 +142,6 @@ interface LiveRequestPollHandlers {
   onUnavailable: () => void;
 }
 
-/**
- * Poll one live request until its final row appears. The returned cleanup owns every
- * allocation (in-flight fetch, its timeout and the next poll timer).
- */
 function startLiveRequestPolling(apiBase: string, requestId: string, handlers: LiveRequestPollHandlers): () => void {
   let cancelled = false;
   let stopped = false;
@@ -197,11 +193,6 @@ function startLiveRequestPolling(apiBase: string, requestId: string, handlers: L
   };
 }
 
-
-/**
- * Live request detail (#9692): polls the existing authenticated `/api/logs` read surface for this
- * request id while it is active, then shows the final row's retained counters after completion.
- */
 export function ActiveRequestDetailDialog({
   apiBase, snapshot, t, onClose,
 }: {

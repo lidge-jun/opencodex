@@ -1,6 +1,6 @@
 import type { KeyboardEvent } from "react";
 
-export type UsageTab = "report" | "companion";
+type UsageTab = "report" | "companion";
 
 export function readUsageTab(): UsageTab {
   return window.location.hash.replace(/^#\/?/, "") === "usage/companion" ? "companion" : "report";

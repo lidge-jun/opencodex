@@ -2,6 +2,7 @@ import { useCallback, useId, useState } from "react";
 import type { ApiTargetCapture } from "../../api";
 import type { CodexAccountEntry } from "../../hooks/useCodexAccountPool";
 import { useI18n, useT, type TKey } from "../../i18n/shared";
+import { cachedDateFormatter } from "../../intl-formatters";
 import { IconChevron } from "../../icons";
 import { displayAccountId } from "../../lib/privacy";
 import { record, useQuotaRead } from "./quota-request";
@@ -101,7 +102,7 @@ function Readings({ capture, account, accounts }: Props) {
     {t(error)} <button type="button" className="btn btn-ghost btn-sm" onClick={reload}>{t("common.retry")}</button>
   </div>;
   if (!value) return <div role="status">{t("common.loading")}</div>;
-  const format = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
+  const format = cachedDateFormatter(locale, { dateStyle: "medium", timeStyle: "short" });
   const usage = ({ used, reset }: ReturnType<typeof windowUsage>) => (
     <span>{t("accountsV2.usedPercent", { value: used.toLocaleString(locale) })}
       {reset !== undefined && <> · {t("hardLockBanner.reset", { time: format.format(reset) })}</>}</span>

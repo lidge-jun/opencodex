@@ -92,11 +92,6 @@ function ProviderModelInventory({ item, apiBase, availableModels, selectedModels
   // Offered only where discovery actually returned per-token prices; a provider that publishes
   // none would otherwise get a switch that can only empty its own inventory.
   const pricingKnown = modelPricingKnown(visible);
-  // Absent pricingStatus is never free — the classifier omits it exactly when the provider's
-  // rates were missing, partial, or unusable.
-  // Lapses with the switch: `pricingKnown` hides the control when discovery stops returning
-  // prices, and a stale `freeOnly` would otherwise keep filtering an inventory in which nothing
-  // can classify as free.
   const freeOnlyActive = freeOnlyInForce(freeOnly, visible);
   const priced = filterFreeModelRows(visible, freeOnlyActive);
   const normalizedQuery = query.trim().toLowerCase();
@@ -211,14 +206,6 @@ function ProviderModelInventory({ item, apiBase, availableModels, selectedModels
 
   const removeModel = async (row: ModelRow, button: HTMLButtonElement) => {
     if (actionsBlocked || flight.current || modelVisibility?.isRunning() || !actionFor(row) || !row.customId) return;
-    /*
-     * The single flight is claimed BEFORE consent is awaited. The gate used to be the
-     * synchronous `window.confirm()`, which nothing could interleave with; an in-page dialog
-     * yields, so without this a second row's button could open its own dialog while this one
-     * is still open and two removals would run against one revision. A browser's modal
-     * dialog makes the page inert, but that is the platform's courtesy, not this
-     * component's invariant.
-     */
     flight.current = true;
     setConsenting(true);
     const consented = await confirmAction({

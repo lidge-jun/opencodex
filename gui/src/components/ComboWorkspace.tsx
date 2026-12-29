@@ -17,7 +17,6 @@ import { OverviewPanel } from "./combo-workspace-overview-panel";
 import type { ComboWorkspaceProps } from "./combo-workspace-types";
 import { quotaComboDraft } from "./combo-workspace-utils";
 
-export type { ModelOption, ProviderOption, ComboWorkspaceProps } from "./combo-workspace-types";
 
 export default function ComboWorkspace({
   apiBase,

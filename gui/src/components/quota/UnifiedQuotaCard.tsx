@@ -19,7 +19,7 @@ import { ResetTicketBadge, type ResetTicketBadgeProps } from "./ResetTicketBadge
 import "./unified-quota.css";
 
 /** Typed provider-specific extension slots rendered inside `UnifiedQuotaCard`. */
-export interface UnifiedQuotaExtensionSlots {
+interface UnifiedQuotaExtensionSlots {
   /** Custom slot rendered beside Antigravity model-family groups. */
   antigravity?: ReactNode;
   /** Custom slot for Claude reset-grant / extra-usage controls. */
@@ -36,7 +36,7 @@ export interface UnifiedQuotaExtensionSlots {
   footer?: ReactNode;
 }
 
-export interface UnifiedQuotaCardProps {
+interface UnifiedQuotaCardProps {
   provider: UnifiedProviderQuotaView;
   /** Show skeleton placeholder while initial quota read is pending. */
   loading?: boolean;
@@ -77,11 +77,6 @@ function resetCandidates(provider: UnifiedProviderQuotaView): number[] {
   return candidates;
 }
 
-/**
- * Shared provider quota card with typed extension slots for vendor-specific capabilities
- * (Antigravity 2 model-family groups, Claude extra-usage/reset-grant, Codex 5h/7d,
- * OpenAI prepaid balance, Grok credits, Muse MSP).
- */
 export function UnifiedQuotaCard({
   provider,
   loading = false,

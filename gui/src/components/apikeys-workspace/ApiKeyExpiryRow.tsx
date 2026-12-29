@@ -1,9 +1,6 @@
-/**
- * The expiry row of the key details: when the key stops being admitted, and an inline editor.
- * A chosen date means the key works through that whole local day.
- */
 import { useId, useState } from "react";
 import { useT } from "../../i18n/shared";
+import { formatMediumDateTime } from "../../intl-formatters";
 import type { ApiKeyEntry, ApiKeyPolicyPatch, ApiKeyPolicySaveFailure, ApiKeyPolicySaveResult } from "../../pages/api-keys-utils";
 import ApiKeyPolicySaveError from "./ApiKeyPolicySaveError";
 
@@ -89,9 +86,7 @@ export default function ApiKeyExpiryRow({
           </div>
         ) : (
           <span className="akp-expiry-value">
-            {expiresAt && !Number.isNaN(expiresAt.getTime())
-              ? expiresAt.toLocaleString(localeTag, { dateStyle: "medium", timeStyle: "short" })
-              : t("apiKeyPolicy.expiry.none")}
+            {(expiresAt ? formatMediumDateTime(expiresAt, localeTag) : null) ?? t("apiKeyPolicy.expiry.none")}
             {onUpdatePolicy && (
               <button type="button" className="btn btn-ghost btn-sm" onClick={startEdit}>
                 {entry.expiresAt ? t("apiKeyPolicy.expiry.change") : t("apiKeyPolicy.expiry.set")}

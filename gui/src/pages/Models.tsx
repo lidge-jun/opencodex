@@ -142,11 +142,6 @@ interface AliasView {
 }
 
 export default function Models({ apiBase, restartEpoch = 0, connected = false, catalogSyncedAt, reportRestart }: { apiBase: string; restartEpoch?: number; connected?: boolean; catalogSyncedAt?: string; reportRestart: (message: string, tone: NoticeTone) => void }) {
-  // Codex app-server staleness (devlog/_fin/260815_gui_codex_restart). Named
-  // appServerState, not catalogState: this file already binds that name to the
-  // model-catalog resource state, which is an unrelated concept. (Spelling the
-  // catalog route here would register a phantom endpoint with the CLI parity
-  // sweep, which reads GUI sources for api paths.)
   const [appServerState, setAppServerState] = useState<AppServerStateOutcome["state"]>(null);
   const reloadHeadRef = useRef<HTMLButtonElement>(null), reloadBannerRef = useRef<HTMLButtonElement>(null);
   // A restart request outlives a navigation away from this page, so its completion
@@ -203,15 +198,6 @@ export default function Models({ apiBase, restartEpoch = 0, connected = false, c
     void reloadAppServerState();
     return cancelAppServerRead;
   }, [apiBase, cancelAppServerRead, reloadAppServerState, restartEpoch]);
-  /*
-   * Tab state. The hash is the source of truth, so refresh, bookmark, and
-   * Back/Forward keep the choice — same contract as `#logs` / `#logs/debug`.
-   *
-   * Panels mount lazily and then STAY mounted, hidden, so a half-typed combo draft
-   * survives a tab hop. The mounted set accumulates in the handler rather than an
-   * effect: an effect would cost a second render pass on every switch for a value both
-   * callers already know.
-   */
   const [tab, setTab] = useState<ModelsTab>(readModelsTab);
   const [mounted, setMounted] = useState<ReadonlySet<ModelsTab>>(() => new Set([readModelsTab()]));
 
@@ -269,10 +255,6 @@ export default function Models({ apiBase, restartEpoch = 0, connected = false, c
   const [status, setStatus] = useState("");
   const [integrationFailures, setIntegrationFailures] = useState<ClientCatalogRefreshFailure[]>([]);
   const [ok, setOk] = useState(false);
-  // Feedback generation: a repeated identical message (same success string, same validation
-  // error) must still re-arm the toast timer. Clearing `status` alone is not enough — a
-  // second identical value bails out of React's state diff, so the old timer would dismiss
-  // the new toast early. Every publish bumps the generation.
   const [feedbackGen, setFeedbackGen] = useState(0);
   const publishFeedback = useCallback((nextOk: boolean, message: string) => {
     setOk(nextOk);
@@ -527,10 +509,6 @@ export default function Models({ apiBase, restartEpoch = 0, connected = false, c
       if (!catalogMutationRef.current && generation === loadGenerationRef.current) applyCatalog(next);
       return next;
     },
-    // Gated on the catalog tab: a 10-second poll that keeps running while the user
-    // reads Combos or Routing is exactly the hidden work this workspace avoids.
-    // Live model discovery is slow; the catalog gets a raised deadline so a slow
-    // response is never misread as a hung one.
     { isEmpty: () => false, pollMs: 10_000, initialData: cached ?? undefined, enabled: catalogDataActive, deadlineMs: 60_000 },
   );
   const catalogState = catalogResource.state;
@@ -709,11 +687,6 @@ export default function Models({ apiBase, restartEpoch = 0, connected = false, c
     [models, providers],
   );
 
-  /*
-   * The catalog count is only honest once a seed or a real response has landed. With
-   * the catalog gated, a cold load straight to `#models/combos` never fetches it, and
-   * rendering "0/0" would present unknown as fact.
-   */
   const catalogCountReady = models.length > 0 || catalogState.data !== undefined;
 
   const openContextSettings = (group: ProviderModelGroup<ModelRow>) => {
@@ -762,18 +735,6 @@ export default function Models({ apiBase, restartEpoch = 0, connected = false, c
       return;
     }
 
-    // A field is sent only when the user touched it AND its value actually differs from what
-    // the modal opened with. Both halves matter, and each one alone is wrong.
-    //
-    // Sending only the selected model — what this did before — silently dropped any model
-    // edited before switching the picker. No error, no warning, the value just did not save.
-    //
-    // Sending everything that differs from the LIVE state is wrong the other way: the 10s poll
-    // can refresh a field mid-modal, and a stale draft would then look dirty and revert a
-    // change the user never made. Comparing against the opening snapshot instead means a value
-    // typed and then restored sends nothing at all.
-    // Only validate the default when the user touched it. A malformed value inherited from a
-    // hand-edited config would otherwise block a save that never intended to touch it.
     if (contextDefaultTouched && providerWindow === undefined) {
       setContextError(t("models.contextInvalid"));
       return;
@@ -825,19 +786,11 @@ export default function Models({ apiBase, restartEpoch = 0, connected = false, c
       setContextSaving(false);
     }
 
-    // Past the write boundary: the values ARE saved. A refresh that fails afterwards is a
-    // display problem, and reporting it through `contextError` would set an error on a modal
-    // that is already closed — invisible to the user, and it contradicts the success they just
-    // saw. Let the ordinary load error surface handle it.
     setContextModalProvider(null);
     publishFeedback(true, t("models.contextSaved"));
     await load(true);
   };
 
-  // One-shot default collapse. It stays an effect on `groups` so CACHED groups collapse
-  // immediately on first paint, even when revalidation is slow or fails; moving it into
-  // the load() success path would render cached providers expanded and leave them
-  // expanded whenever the refresh errors.
   useEffect(() => {
     if (!needsDefaultCollapseRef.current) return;
     if (groups.length === 0) return;
@@ -859,11 +812,6 @@ export default function Models({ apiBase, restartEpoch = 0, connected = false, c
     )).length;
   }, [disabled, models, selectedModels, visibility.overrides]);
 
-  /*
-   * Quiet per-tab counts. A count is omitted, never zeroed, while it is unknown: the
-   * panels report theirs up once mounted, and a tab that has never been opened has
-   * nothing truthful to say.
-   */
   const tabMeta = useMemo(() => ({
     catalog: catalogCountReady
       ? t("models.active", { active: effectiveVisibleCount, total: models.length })
@@ -962,14 +910,6 @@ export default function Models({ apiBase, restartEpoch = 0, connected = false, c
 
   const allCapped = useMemo(
     () => {
-      // Cap aggregate counts routed providers only; the single native group has no cap
-      // switch. Zero-row routed providers are included: they can still hold a per-provider
-      // cap (e.g. a custom model added later), and excluding them would let "set all"
-      // silently overwrite that cap when the global value changes. Saved caps of providers
-      // that are no longer in `groups` (e.g. disabled after receiving a custom cap) are
-      // also counted: the management API rewrites every key in providerContextCaps when
-      // setAll is true, so any saved cap that differs from the current value must keep the
-      // aggregate off.
       const routed = groups.filter(group => !group.native);
       return routed.length > 0
         && routed.every(group => contextCaps[group.provider] === contextCapValue)
@@ -1010,13 +950,6 @@ export default function Models({ apiBase, restartEpoch = 0, connected = false, c
 
   const setAll = () => { void putCap({ setAll: !allCapped }); };
 
-  /**
-   * Both v2 surface writes adopt the response directly instead of calling
-   * `loadV2()`. `loadV2` returns early while `v2BusyRef` is still held by the
-   * in-flight write, so the refetch was a no-op and the control kept its old
-   * value until the next 10s poll. That is visible here: "Keep ChatGPT on v1"
-   * only renders while the mode is v2, so a stale mode also delayed the row.
-   */
   const putV2Setting = async (body: Record<string, unknown>) => {
     if (!v2 || v2BusyRef.current) return;
     setV2Busy(true);
@@ -1070,11 +1003,6 @@ export default function Models({ apiBase, restartEpoch = 0, connected = false, c
     setPendingSurface(mode);
   };
 
-
-  /**
-   * #2465: load the per-provider preset preview. Rules are evaluated server-side against the
-   * CURRENT catalog, so the count shown is the count an apply would produce.
-   */
   const loadPresets = async () => {
     try {
       const bounded = createBoundedFetch(15_000);
@@ -1246,15 +1174,6 @@ export default function Models({ apiBase, restartEpoch = 0, connected = false, c
 
   const catalog = catalogState.data ?? cached;
 
-  /*
-   * Catalog loading and cold failure belong to the CATALOG PANEL, not the page.
-   *
-   * These used to be component-level early returns, which is correct for a page that is
-   * only a catalog and wrong for a page that owns three tabs: a slow or failed catalog
-   * would unmount the whole workspace, tab strip included, taking every sibling panel
-   * and any unsaved combo draft with it — and on a cold failure the user could not even
-   * reach Combos or Routing. Rendered below inside the catalog panel instead.
-   */
   const catalogColdFailure = catalogState.kind === "failed-cold"
     ? (catalogState.error instanceof Error ? catalogState.error.message : t("models.loadFail"))
     : null;
@@ -1276,22 +1195,7 @@ export default function Models({ apiBase, restartEpoch = 0, connected = false, c
       disabled.has(model.namespaced),
     );
     const freeOnlyOn = freeOnly[provider] === true;
-    // The control is offered only where the provider actually published per-token prices.
-    // A provider whose rows are all unclassified — Ollama, a static catalog, anything with no
-    // pricing in /models — would otherwise get a switch whose only possible effect is to empty
-    // the list, which reads as a bug rather than as "this provider does not say".
     const pricingKnown = modelPricingKnown(rows);
-    // Free-only narrows BEFORE the header counts, search, the enabled-first sort, and the PAGE
-    // slice below. Filtering after the slice would leave free models stranded behind Show more
-    // on a 200-row OpenRouter list, which is the exact case the issue reports.
-    //
-    // `scoped` is the set every count and bulk action reads. Search is deliberately NOT part of
-    // it: the search box has always been a transient find-as-you-type that leaves the counts
-    // alone, while Free only is a narrowing the user holds on, so a header still reading the
-    // whole provider would claim more models than the list under it shows.
-    // Gated on `pricingKnown` through `freeOnlyInForce`: the switch below is hidden when the
-    // provider stops publishing prices, so a narrowing left on from an earlier render must lapse
-    // with it rather than empty the list behind a control that is no longer there.
     const freeOnlyActive = freeOnlyInForce(freeOnlyOn, rows);
     const scoped = filterFreeModelRows(rows, freeOnlyActive);
     const activeCount = scoped.filter(isVisible).length;
@@ -1308,20 +1212,10 @@ export default function Models({ apiBase, restartEpoch = 0, connected = false, c
     const discoveryFailure = liveModels && discovery?.status === "failed" ? discovery : undefined;
     const q = (search[provider] ?? "").trim().toLowerCase();
     const filtered = q ? scoped.filter(m => m.id.toLowerCase().includes(q)) : scoped;
-    // Display-only: enabled models float to the top of each provider group so they
-    // stay findable in long lists. The sort is stable, so the server order is kept
-    // inside each partition, and this does not affect the picker order above
-    // (visibility toggles still only filter).
     const sorted = filtered.toSorted((a, b) => Number(!isVisible(a)) - Number(!isVisible(b)));
     const shown = limit[provider] ?? PAGE;
     const visible = sorted.slice(0, shown);
     const remaining = filtered.length - visible.length;
-     // An empty provider has nothing to send: keep both bulk buttons inert so we never PUT an
-     // empty target list (the management API rejects it with 400).
-     // Bulk follows the same scoped set as the counts it sits beside: with Free only on, an
-     // "All on" that enabled the 197 paid rows the header is not counting would be the exact
-     // surprise the header fix exists to prevent. Pending stays keyed to the whole provider,
-     // because initial discovery is a provider state that no display filter can clear.
      const hasRows = scoped.length > 0;
      const selectionPending = rows.some(model => model.initialSelectionPending);
      const allOn = !hasRows || scoped.every(isVisible);
@@ -1468,10 +1362,6 @@ export default function Models({ apiBase, restartEpoch = 0, connected = false, c
                   on every card (040_cap_cluster_and_occupied_slot.md). */}
               <>
                   <Select
-                    // A saved cap outside CAP_OPTIONS is still a real selectable option
-                    // (inserted below), so select it instead of falling back to "Custom";
-                    // otherwise the trigger hides the persisted 128k value behind the
-                    // custom-editor label.
                    value={providerCapCustomOpen[provider] ? CUSTOM_OPTION : String(capDisplayValue)}
                     options={[
                       ...(!capOptionSet.has(capDisplayValue) && !providerCapCustomOpen[provider]
@@ -1894,11 +1784,6 @@ export default function Models({ apiBase, restartEpoch = 0, connected = false, c
   // Fixed-position apply feedback, shown by both tabs that toggle models (catalog and Overall).
   const actionToast = <ModelsActionToast ok={ok} status={status} />;
 
-  /*
-   * The catalog tab body: everything this page rendered before it grew tabs. It keeps
-   * `.models-workspace-shell`, so the wider-column rule and every workspace style below
-   * it apply unchanged.
-   */
   const catalogPanel = (
     <div className="models-workspace-shell">
       {actionToast}

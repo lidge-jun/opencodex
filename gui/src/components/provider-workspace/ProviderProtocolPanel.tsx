@@ -1,13 +1,3 @@
-/**
- * The upstream wire one provider receives, and who decided it — a section of provider
- * settings, read from `GET /api/protocols?provider=<name>`.
- *
- * This is the format opencodex speaks TO the provider. It opens or closes no client API
- * (Responses, Chat Completions, Messages); those are the API page's cards, so nothing here is
- * a switch. The settings form owns edits. For a locked vLLM preset, explain a saved
- * Responses adapter that the catalog overrides. An older server (404 or no `provider`
- * block) hides the panel.
- */
 import { useEffect, useState } from "react";
 import { upstreamWireForAdapter } from "../../../../src/protocols/contract";
 import type { ProtocolAdapterSource, ProtocolProviderSummaryV1 } from "../../../../src/protocols/dto";

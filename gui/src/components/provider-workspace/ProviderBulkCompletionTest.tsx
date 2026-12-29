@@ -1,7 +1,3 @@
-/**
- * Runs the bounded completion probe across every model of one provider, one request at a time,
- * and offers to hide the models that failed. Nothing is disabled without a second consent.
- */
 import { useEffect, useRef, useState } from "react";
 import { confirmAction } from "../../action-dialogs";
 import { readJsonOrThrow } from "../../fetch-json";

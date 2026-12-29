@@ -2,13 +2,6 @@ import { useT } from "../../i18n/shared";
 import { utf8Length } from "./custom-layer-state";
 import type { CustomLayerDto } from "../../pages/codex-set-prompt";
 
-/**
- * One custom layer row: switch, edit, delete, and keyboard-reachable reorder.
- *
- * All three actions, unlike built-in rows which never get delete (ask item 6).
- * Reorder has up/down buttons rather than a drag handle alone - a drag-only
- * affordance is not reachable.
- */
 export default function CustomLayerRow({
   layer,
   index,

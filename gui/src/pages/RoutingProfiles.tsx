@@ -150,7 +150,6 @@ function fmtExclusion(code: string, t: ReturnType<typeof useT>): string {
   }
 }
 
-
 function parseProfiles(raw: unknown): RoutingProfileDto[] {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("invalid-profiles-response");
   const profiles = (raw as { profiles?: unknown }).profiles;
@@ -229,10 +228,6 @@ export default function RoutingProfiles({
   onCountChange,
 }: {
   apiBase: string;
-  /**
-   * False while this panel is mounted but hidden behind another Models tab. Defaults
-   * true so a direct render (tests) behaves like a visible panel.
-   */
   active?: boolean;
   /** Reports the profile count up to the tab strip. */
   onCountChange?: (count: number) => void;
@@ -263,24 +258,8 @@ export default function RoutingProfiles({
   const loadGenerationRef = useRef(0);
   /** Owned by `load` so every entry point — mount, Retry, save, delete — is cancellable. */
   const loadAbortRef = useRef<AbortController | null>(null);
-  /*
-   * Cancelling in-flight work is not enough on its own. A save or delete can resolve
-   * AFTER the panel is hidden or unmounted and then call `load()`, which would open a
-   * fresh controller and four requests that the deactivation effect has already run
-   * past — and whose generation is current, so its writes would land in a panel nobody
-   * is looking at. `load` checks this before it starts anything.
-   */
   const loadEnabledRef = useRef(true);
 
-  /*
-   * Stop loading and cancel whatever is running.
-   *
-   * A stable callback rather than inline cleanup: reading the refs at cleanup time is
-   * the point — whatever load is in flight NOW is what must be cancelled, and the
-   * generation has to move past the value that load captured. Inline, that reads as a
-   * stale-ref mistake to both the linter and the next reader. Naming it says the
-   * latest-value read is deliberate, and it works for deactivation and unmount alike.
-   */
   const cancelActiveLoad = useCallback(() => {
     loadEnabledRef.current = false;
     loadAbortRef.current?.abort();
@@ -315,14 +294,6 @@ export default function RoutingProfiles({
 
   const load = useCallback(async (preferredId?: string) => {
     if (!loadEnabledRef.current) return;
-    /*
-     * `load` owns the controller, not the effect that happens to call it.
-     *
-     * There are four entry points — the mount effect, Retry, post-save, and
-     * post-delete — so an effect-local controller would cancel only the first and let
-     * a Retry or a mutation reload keep running after the tab hides. Generation
-     * invalidation stops the state write but not the network work.
-     */
     loadAbortRef.current?.abort();
     const controller = new AbortController();
     loadAbortRef.current = controller;
@@ -407,10 +378,6 @@ export default function RoutingProfiles({
     };
   }, [active, cancelActiveLoad, load]);
 
-  /*
-   * Report the count up to the tab strip from an effect keyed on the list length, not
-   * during render.
-   */
   useEffect(() => {
     onCountChange?.(profiles.length);
   }, [onCountChange, profiles.length]);
