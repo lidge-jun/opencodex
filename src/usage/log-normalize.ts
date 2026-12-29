@@ -239,7 +239,6 @@ export interface PersistedUsageAttempt extends InferenceProviderFields {
   effectiveEffort?: string;
   reasoningWireField?: string;
   reasoningWireValue?: string | number | boolean;
-  /** An effort was requested and removed before this send. Absent otherwise. */
   reasoningOmitted?: boolean;
   /** Adapter-produced tier fact for this physical attempt; absent on pre-B0 rows. */
   tierOutcome?: AttemptTierOutcome;
@@ -915,7 +914,6 @@ function capMetadataString(s: string): string {
   return s.length > MAX_METADATA_STRING_LEN ? s.slice(0, MAX_METADATA_STRING_LEN) : s;
 }
 
-/** A non-empty string field, bounded like other metadata. Absent otherwise. */
 function cappedStringField<K extends string>(key: K, value: unknown): Partial<Record<K, string>> {
   return typeof value === "string" && value ? { [key]: capMetadataString(value) } as Partial<Record<K, string>> : {};
 }

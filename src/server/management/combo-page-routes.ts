@@ -2,10 +2,6 @@ import type { ManagementContext } from "./context";
 
 const comboPagePaths = new Set(["/api/combo-reply-labels", "/api/combo-suggestions", "/api/combo-suggestions/save"]);
 
-/**
- * Only the Combos page reads its suggestion and reply label settings, so their routes load on demand.
- * Undefined means the path belongs to neither. The caller then continues synchronously with its own routes.
- */
 export function handleComboPageRoutes(ctx: ManagementContext): Promise<Response | null> | undefined {
   return comboPagePaths.has(ctx.url.pathname) ? loadComboPageRoutes(ctx) : undefined;
 }

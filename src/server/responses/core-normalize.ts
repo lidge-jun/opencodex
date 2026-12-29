@@ -163,11 +163,6 @@ export function applyReasoningDisplayPolicy(
   parsed.options.hideRawReasoning = provider.hideRawReasoning === true;
 }
 
-/**
- * A combo or the final normalization can remove the effort for a target without that control. The
- * attempt still names what was asked for, so record that nothing is left to send, then snapshot
- * the requested effort onto the attempt.
- */
 function recordFinalReasoningIntent(parsed: OcxParsedRequest, logCtx: RequestLogContext): void {
   const raw = parsed._rawBody as { reasoning?: { effort?: unknown } | null } | undefined;
   const asked = logCtx.requestedEffort ?? logCtx.activeAttempt?.requestedEffort;

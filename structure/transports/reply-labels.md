@@ -87,6 +87,48 @@ these events are forwarded unchanged apart from consistent sequence numbers.
 messages in local Responses and compact requests, including after disabling or changing languages.
 Identical assistant-authored endings match the same grammar.
 
-`tests/server/reply-label-ingress.test.ts` covers attribution, history cleaning, the dashboard setting
-routes, and HTTP ingress with fallback and replay. `tests/responses/reply-label-output.test.ts` and
-`tests/responses/reply-label-closing.test.ts` cover wire consistency and closing events.
+`tests/server/served-by-header.test.ts` covers attribution, history cleaning, and HTTP ingress with
+fallback and replay. `tests/routing/combo-write-fence.test.ts` covers the dashboard setting routes, and
+`tests/responses/responses-new-reasoning-level.test.ts` covers effort text and omitted efforts.
+`tests/responses/reply-label-output.test.ts` and `tests/responses/reply-label-closing.test.ts` cover
+wire consistency and closing events.
+
+## Behavioral invariants
+
+- Language. Codex requests have no dashboard session, so the hub stores one explicitly selected
+  language. A language-only write never opts in, even when it races a toggle from another browser.
+  A saved preference also advances the live-save baseline, so an unrelated later save cannot replay it
+  over a newer value on disk. A refused or stale write never replaces the current one, and a stale
+  toggle's authoritative answer is never replayed. Only a successful explicit choice changes the hub.
+  The sidebar handler lives in `App`, because the picker can close before the catalog loads. An API
+  base alone never names a hub.
+- Routes. `combo-page-routes.ts` matches its paths synchronously, so other Combos routes continue
+  without an added await. Native passthrough writes its final log once, for whichever of terminal,
+  cancel or send failure comes first.
+- Attribution. The router's kind qualifies a reply, and its selected target never names the answer.
+  A picker prefix or an encoded slash is removed only when the synthetic row confirms the normalized
+  base, and a real combo whose name ends in `--fast` keeps that name. An automatic selector is never
+  shown as a physical model. Selector, provider, account and other private names never reach the label.
+  A selector echoed as the served model is discarded only when the response header confirms the final
+  send. A contradictory header vetoes the label, and the header alone never names the winner.
+- Effort. Normalization records an omission on the request context for the whole target. A send that
+  carries reasoning clears only its own attempt's marker, so a later rebuilt send without a reasoning
+  control, such as an account-change recovery, is reported as omitted again.
+- Replay. Only a previously labeled final assistant message changes, parsed by OCX itself. Prompts,
+  nested tool values and commentary never match. Image redaction runs on every request, while labels
+  are removed only from original Responses requests and compact requests. A label is recognized
+  only as the complete grammar of one language catalog, including the effort value.
+- Streams. A payload cannot hide a conflicting SSE event name such as `error`, and an event with
+  empty data keeps the original bytes. Comment keepalives and data-less pings keep the label.
+  Heartbeats cannot hold the final item past the deadline, and only this response's terminal starts
+  the short close deadline. A finished progress message does not use up the reply's deadline. A
+  fragmented event grows its buffer geometrically. If an optional rewrite fails, the original frames
+  are still delivered. Codex can ask OCX to omit some fields from deltas, and the final copies carry
+  them anyway.
+- Closing and notices. A lane counts only when both ends bind it and every occurrence agrees. Names
+  that OCX itself writes as `response.model` say nothing about the answer. Only quota windows and a
+  repeat of the HTTP model header are output-free. Output, tool data or an identity change inside a
+  notice is never neutral, and display counts as visible only for an explicit `show`. A string such as
+  `"false"` is never the neutral value, an empty classifier pair is unused, and per-input results refer
+  to other items. Before the closing frames, a decision that names no item counts against any reply,
+  and active, non-record or string-valued category flags on the inherited item do too.

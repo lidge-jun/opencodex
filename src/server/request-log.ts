@@ -221,7 +221,6 @@ export interface RequestLogContext extends DaybreakProgramFields, UpstreamErrorD
   effectiveEffort?: string;
   reasoningWireField?: string;
   reasoningWireValue?: string | number | boolean;
-  /** Normalization removed the requested effort for this target. Copied to every attempt it sends. */
   reasoningOmitted?: boolean;
   callerServiceTier?: string;
   requestedServiceTier?: string;
@@ -900,7 +899,6 @@ export function recordAttemptRequestedEffort(logCtx: RequestLogContext): void {
   const attempt = logCtx.activeAttempt;
   if (!attempt || sealedCredentialRefusals.has(attempt)) return;
   delete attempt.requestedEffort;
-  // A send that carried reasoning omitted nothing, whatever normalization found for the target.
   if (logCtx.reasoningOmitted && attempt.reasoningWireField === undefined) attempt.reasoningOmitted = true;
   try {
     if (typeof logCtx.requestedEffort === "string" && logCtx.requestedEffort) {
@@ -919,7 +917,6 @@ export function recordAdapterReasoning(
   if (logCtx.activeAttempt && sealedCredentialRefusals.has(logCtx.activeAttempt)) return;
   clearSentReasoning(logCtx);
   const attempt = logCtx.activeAttempt;
-  // What the adapter dropped is true of this request only.
   if (attempt) clearSentReasoning(attempt, request.reasoningOmitted === true);
   recordAttemptRequestedEffort(logCtx);
 

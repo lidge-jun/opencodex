@@ -8,7 +8,6 @@ export type Earlier = { text: string; item_id: unknown; output_index: unknown };
 type Closing = {
   tail: Frame[]; adverse: Set<string>; delta: Row | undefined;
   identity: StreamIdentity; omit: Set<string>; lastSequence: number;
-  /** Streamed and closed parts before the last one, by content index. */
   earlier: Map<unknown, Earlier>;
 };
 type Scan = { closed: Row; terminal: Row; hidden: HiddenTail; notices: Frame[]; foreign: Set<Row>; echoedModel: boolean };
@@ -19,9 +18,6 @@ function encode(f: Frame) {
 }
 const rises = (n: number, after: number) => Number.isSafeInteger(n) && n > after && n < Number.MAX_SAFE_INTEGER;
 
-// A closing event for another response, or one carrying a decision against
-// the reply, counts the same as a notice that carries it. The terminal
-// echoes the whole request, so only its own fields are read here.
 function conflicts(e: Row, identity: StreamIdentity) {
   return (e.response_id !== undefined && e.response_id !== identity.id)
     || (e.replayUnsafe !== undefined && e.replayUnsafe !== false)
@@ -42,9 +38,6 @@ export function consistentText(tail: Frame[], delta: Row | undefined, closed: Ro
   });
 }
 
-// A delta for the next part releases the closures held for the previous one.
-// They need exactly one text and one part closure with the streamed position and
-// text, and at most the next part's empty opening. Returns their last sequence.
 export function closesPart(tail: Frame[], delta: Row, next: Row, identity: StreamIdentity, lastSequence: number) {
   let sequence = lastSequence, text = 0, part = 0, opened = 0;
   const at = (e: Row, index: unknown) =>
@@ -55,7 +48,6 @@ export function closesPart(tail: Frame[], delta: Row, next: Row, identity: Strea
       if (!rises(e.sequence_number, sequence)) return;
       sequence = e.sequence_number;
     }
-    // Control events that would change the final decision stay with the last part.
     if (outputFree(e, identity)) {
       if (needsBinding(e) || e.type === "codex.response.metadata") return;
       continue;
@@ -90,7 +82,6 @@ function scanTail(tail: Frame[], identity: StreamIdentity, omit: Set<string>, la
   let sequence = lastSequence, echoedModel = false;
   const hidden = new HiddenTail(omit);
   const notices: Frame[] = [];
-  // Events that are not part of the reply are forwarded without changes.
   const foreign = new Set<Row>();
   for (const f of tail) {
     const { e } = f;
@@ -122,8 +113,6 @@ function scanTail(tail: Frame[], identity: StreamIdentity, omit: Set<string>, la
   return { closed, terminal, hidden, notices, foreign, echoedModel };
 }
 
-// Each earlier part must have streamed and closed the finished text at this
-// item's position. A multipart message that streamed no text has no such evidence.
 function earlierMatch(earlier: Map<unknown, Earlier>, item: Row, index: unknown) {
   return earlier.size === item.content.length - 1 && !item.content.slice(0, -1).some((p: Row, i: number) => {
     const s = earlier.get(i);
@@ -131,10 +120,6 @@ function earlierMatch(earlier: Map<unknown, Earlier>, item: Row, index: unknown)
   });
 }
 
-// The ChatGPT backend ends a streamed reply with an explicitly empty output
-// array. The items were already delivered, so there is no copy to compare.
-// The deltas, both text closures and the finished item must still agree.
-// Without a copy, exactly one text closure and one part closure must back the delta.
 function emptyOutput(tail: Frame[], delta: Row | undefined, item: Row, r: Row, source: Row, hidden: HiddenTail) {
   const closures = (type: string) => tail.filter(({ e }) => e.type === type).length === 1;
   return Array.isArray(r.output) && !r.output.length && !hidden.items.length
@@ -144,12 +129,8 @@ function emptyOutput(tail: Frame[], delta: Row | undefined, item: Row, r: Row, s
 }
 
 function terminalConfirms(r: Row, copy: Row | undefined, streamed: boolean, index: unknown) {
-  // The terminal confirms the reply with its own copy or with the backend's
-  // explicitly empty output. A missing or null output confirms nothing.
   if (!(copy || streamed)) return false;
-  // A decision on the terminal's copy counts like one on the finished item.
   if (copy && adverseTargets(copy, 0).length) return false;
-  // A stated output position must be a valid index where the terminal keeps its copy.
   return !copy || index === undefined || (Number.isSafeInteger(index) && (index as number) >= 0 && r.output[index as number] === copy);
 }
 
@@ -178,7 +159,6 @@ function judge({ tail, adverse, delta, identity, earlier }: Closing, scan: Scan)
   const whole = wholeText(item);
   if (!topMatches(r, whole)) return;
   if (!earlierMatch(earlier, item, closed.output_index)) return;
-  // A decision against this reply counts wherever it arrived in the stream.
   if (adverse.has("") || adverse.has(item.id)) return;
   if (notices.some(({ e, raw }) => reviewNotice(e, identity, item.id, raw.length) !== "neutral")) return;
   const streamed = !copy && emptyOutput(tail, delta, item, r, source, hidden);
@@ -197,7 +177,6 @@ function judge({ tail, adverse, delta, identity, earlier }: Closing, scan: Scan)
 function rewrite({ tail, delta, omit }: Closing, { closed, foreign }: Scan, { item, source, r, whole, part }: Judged, suffix: string) {
   const out: Buffer[] = [];
   const renumber = !!delta && !omit.has("delta.sequence_number");
-  // Preserve sequence order and make streaming, completed and history text agree.
   if (delta) {
     const d = {
       type: "response.output_text.delta",

@@ -144,7 +144,6 @@ export interface AdapterRequest {
           wireField: "reasoning_effort" | "reasoning.effort" | "thinking.type" | "configuration_update";
           wireValue: string;
         };
-    /** The adapter dropped a requested effort and the body carries no other reasoning control. */
     reasoningOmitted?: true;
     /** Exact tier outcome seeded after this adapter serialized the outbound request. */
     tierLog?: AdapterTierMetadata;

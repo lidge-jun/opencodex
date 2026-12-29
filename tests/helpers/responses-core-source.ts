@@ -90,7 +90,6 @@ export const RESPONSES_CORE_MODULES = [
   "request-prepare-routing.ts",
   "request-prepare-subagent.ts",
   "request-prepare-auth.ts",
-  // Reached from request-prepare-routing.ts and compact-ingress.ts: both strip the same reserved assistant ending.
   "reply-label-history.ts",
   "reply-label-evidence.ts",
   // Reached from request-prepare.ts: leaving the Antigravity direct lane on a reroute (#9218).

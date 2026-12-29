@@ -164,7 +164,6 @@ function seedCombosCachedAt(cacheKey: string): number | null {
 
 type CombosProps = {
   apiBase: string;
-  /** Names the hub behind apiBase, which a relay can change without a new address. */
   targetKey?: string;
   active?: boolean;
   /** Reports the combo count up to the tab strip. */

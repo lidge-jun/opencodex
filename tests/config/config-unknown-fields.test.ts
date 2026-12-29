@@ -72,6 +72,11 @@ function disk(): Json {
   return JSON.parse(readFileSync(getConfigPath(), "utf8")) as Json;
 }
 
+function quietly(run: () => void): void {
+  const quiet = spyOn(console, "warn").mockImplementation(() => {});
+  try { run(); } finally { quiet.mockRestore(); }
+}
+
 /** A valid document that uses every closed object the config has. */
 function everyBlock(): Json {
   return {
@@ -252,8 +257,7 @@ describe("round trip", () => {
   });
 
   for (const [name, save] of Object.entries(writers)) test(`${name}: every unknown field survives an unrelated edit`, () => {
-    const warn = spyOn(console, "warn").mockImplementation(() => {});
-    try {
+    quietly(() => {
       const document = everyBlock();
       plant(configFieldShape(), document, "$", new Set());
       document.futureTopLevel = structuredClone(FUTURE);
@@ -277,12 +281,11 @@ describe("round trip", () => {
       const bytes = readFileSync(getConfigPath(), "utf8");
       save(23999);
       expect(readFileSync(getConfigPath(), "utf8")).toBe(bytes);
-    } finally { warn.mockRestore(); }
+    });
   });
 
   test("a block reads as it did before, and one unknown field never costs more than its block", () => {
-    const warn = spyOn(console, "warn").mockImplementation(() => {});
-    try {
+    quietly(() => {
       const document = everyBlock();
       const known = structuredClone(document);
       plant(configFieldShape(), document, "$", new Set());
@@ -303,12 +306,11 @@ describe("round trip", () => {
       expect(Object.keys(config.codexAccounts[0].egress)).toEqual(["unreadable"]);
       expect(readConfigDiagnostics()).toMatchObject({ source: "file", error: null });
       expect(validateConfigCandidate({ ...getDefaultConfig(), metricsExport: { enabled: true, typo: 1 } }).ok).toBe(false);
-    } finally { warn.mockRestore(); }
+    });
   });
 
   test("a connected client keeps its link and its unknown fields", () => {
-    const warn = spyOn(console, "warn").mockImplementation(() => {});
-    try {
+    quietly(() => {
       const client = {
         serverUrl: "http://127.0.0.1:23458", managementUrl: "http://127.0.0.1:23458", managementTransport: "direct", transport: "link",
         link: { tunnelPort: 23458, linkId: "lnk_0123456789abcdef", futureField: FUTURE },
@@ -328,7 +330,7 @@ describe("round trip", () => {
       deleteConfigTopLevelKey(cleared, "runtimeRole");
       saveConfig(cleared);
       expect(disk().client).toBeUndefined();
-    } finally { warn.mockRestore(); }
+    });
   });
 
   test("an edit of the block itself keeps its unknown fields", () => {
@@ -460,8 +462,7 @@ describe("round trip", () => {
     });
 
     test("inside a list row is taken back out as well", () => {
-      const quiet = spyOn(console, "warn").mockImplementation(() => {});
-      try {
+      quietly(() => {
         const row = { id: "key-1", name: "ci", key: "ocx_datakey", createdAt: AT, pendingRotation: { id: "rot", key: "ocx_next", createdAt: AT, expiresAt: AT, futureField: 1 } };
         write({ ...getDefaultConfig(), apiKeys: [row] });
         const live = loadConfig();
@@ -472,12 +473,11 @@ describe("round trip", () => {
         live.connectTimeoutMs = 1234;
         saveConfigPreservingClaudeCode(live);
         expect(disk()).toMatchObject({ connectTimeoutMs: 1234, apiKeys: [row] });
-      } finally { quiet.mockRestore(); }
+      });
     });
 
     test("is told apart from a value that merely differs from the file", () => {
-      const quiet = spyOn(console, "warn").mockImplementation(() => {});
-      try {
+      quietly(() => {
         // The user turns on a setting the file already holds, in a form this build does not read.
         const document = everyBlock();
         document.autoSpeed = { enabled: true, futureField: 1 };
@@ -509,12 +509,11 @@ describe("round trip", () => {
           saveConfigPreservingClaudeCode(running);
           expect(disk()).toMatchObject({ connectTimeoutMs: timeout, ...outside });
         }
-      } finally { quiet.mockRestore(); }
+      });
     });
 
     test("is told apart from a value the server adopted from the file by itself", async () => {
-      const quiet = spyOn(console, "warn").mockImplementation(() => {});
-      try {
+      quietly(() => {
         const document = { ...everyBlock(), desktopCompatibility: { startOnProxyStart: true } } as Json;
         write(document);
         const live = loadConfig();
@@ -543,7 +542,7 @@ describe("round trip", () => {
         live.connectTimeoutMs = 1235;
         saveConfigPreservingClaudeCode(live);
         expect(disk()).not.toHaveProperty("desktopCompatibility");
-      } finally { quiet.mockRestore(); }
+      });
     });
 
     test("a running server follows the same rules for every block that becomes unreadable under it", async () => {
@@ -649,8 +648,7 @@ describe("round trip", () => {
     }, 60_000);
 
     test("a value the server adopted on the way is what a later save compares with", () => {
-      const quiet = spyOn(console, "warn").mockImplementation(() => {});
-      try {
+      quietly(() => {
         const document = everyBlock();
         document.providers.custom.requestPacing = { enabled: true, minIntervalMs: 9 };
         write(document);
@@ -679,12 +677,11 @@ describe("round trip", () => {
         live.connectTimeoutMs = 1235;
         saveConfigPreservingClaudeCode(live);
         expect(disk().workflowBudget).toEqual({ ...workflowBudget, futureField: 1 });
-      } finally { quiet.mockRestore(); }
+      });
     });
 
     test("covers a client key without an id, whose deletion is refused instead of reported", () => {
-      const quiet = spyOn(console, "warn").mockImplementation(() => {});
-      try {
+      quietly(() => {
         const budget = { id: "b1", metric: "tokens", limit: 100, period: "day" };
         const row = { name: "ci", key: "ocx_datakey", createdAt: AT, budgets: [budget] };
         write({ ...getDefaultConfig(), apiKeys: [row] });
@@ -700,12 +697,11 @@ describe("round trip", () => {
         live.connectTimeoutMs = 1234;
         saveConfigPreservingClaudeCode(live);
         expect(disk().apiKeys[0].budgets[0].futureField).toBe(1);
-      } finally { quiet.mockRestore(); }
+      });
     });
 
     test("covers a client key whose whole row became unreadable", () => {
-      const quiet = spyOn(console, "warn").mockImplementation(() => {});
-      try {
+      quietly(() => {
         const budget = { id: "b1", metric: "tokens", limit: 100, period: "day" };
         const row = (extra: Json = {}): Json => ({ id: "key-1", name: "ci", key: "ocx_datakey", createdAt: AT, budgets: [{ ...budget, ...extra }] });
         const other = { id: "key-2", name: "b", key: "ocx_other", createdAt: AT };
@@ -732,7 +728,7 @@ describe("round trip", () => {
         emptied.apiKeys = [];
         saveConfigPreservingClaudeCode(emptied);
         expect(disk().apiKeys).toEqual([]);
-      } finally { quiet.mockRestore(); }
+      });
     });
 
     test("covers a combo a running server deletes after its strategy changed in the file", () => {
@@ -751,8 +747,7 @@ describe("round trip", () => {
     });
 
     test("never stops state the server writes by itself, which replaces the old one", () => {
-      const quiet = spyOn(console, "warn").mockImplementation(() => {});
-      try {
+      quietly(() => {
         const document = { ...everyBlock(), codexQuotaActivationHolds: { acct: { weekly: 5, futureField: 1 } } } as Json;
         document.providers.custom.initialModelSelection.futureField = 1;
         document.codexAccountPauseState.acct.details.futureField = 1;
@@ -793,7 +788,7 @@ describe("round trip", () => {
         });
         expect(loadConfig()).toMatchObject({ codexAccountPauseState: { acct: paused }, codexQuotaActivationHolds: { acct: { weekly: 6 } } });
         expect(loadConfig().providers.custom!.initialModelSelection!.status).toBe("all-off");
-      } finally { quiet.mockRestore(); }
+      });
     });
   });
 
@@ -1071,8 +1066,7 @@ describe("lists", () => {
   });
 
   test("removing the last entry this build can read keeps the ones it cannot", () => {
-    const warn = spyOn(console, "warn").mockImplementation(() => {});
-    try {
+    quietly(() => {
       const key = (id: string, extra: Json = {}): Json => ({ id, name: id, key: `ocx_${id}`, createdAt: AT, ...extra });
       const limited = key("K", { budgets: [{ id: "b1", metric: "tokens", limit: 100, period: "day", futureField: 1 }] });
       for (const live of [false, true]) {
@@ -1089,12 +1083,11 @@ describe("lists", () => {
       deleteConfigTopLevelKey(config, "apiKeys");
       saveConfig(config);
       expect(disk()).not.toHaveProperty("apiKeys");
-    } finally { warn.mockRestore(); }
+    });
   });
 
   test("a list this build cannot read at all is not half replaced", () => {
-    const warn = spyOn(console, "warn").mockImplementation(() => {});
-    try {
+    quietly(() => {
       write({ ...getDefaultConfig(), pool: { credentialGroups: [group("a", "unqualified", { futureField: "A" }), group("b", "p:2", { futureField: "B" })] } });
       const config = loadConfig();
       expect(config.pool?.credentialGroups).toBeUndefined();
@@ -1102,7 +1095,7 @@ describe("lists", () => {
       const before = disk();
       expect(() => saveConfig(config)).toThrow(ConfigUnreadableBlockError);
       expect(disk()).toEqual(before);
-    } finally { warn.mockRestore(); }
+    });
   });
 
   test("only an entry without a unique id refuses an edit, and the file is unchanged", () => {

@@ -7,8 +7,6 @@ function nonstream(buf: Buffer, find: Find) {
     item = snapshot(r) ?? undefined,
     part = prose(item);
   if (!item || !part) return;
-  // Only the selected message is read for decisions. The response echoes the
-  // request, whose tool schemas may name the same fields.
   if (adverseTargets(item, 0).length) return;
   const whole = wholeText(item);
   if (!topMatches(r, whole)) return;
@@ -40,7 +38,6 @@ export function jsonBody(find: Find): Stage {
       try {
         out = nonstream(original, find);
       } catch {
-        // Invalid JSON or missing evidence must never truncate the answer.
         out = original;
       }
       c.enqueue(out ?? original);

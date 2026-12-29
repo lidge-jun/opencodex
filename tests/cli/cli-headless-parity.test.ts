@@ -624,7 +624,6 @@ describe("headless GUI parity CLI", () => {
       ["/api/config", "ocx config"],
       ["/api/advisor", "ocx advisor"],
       ["/api/companion", "ocx companion"],
-      ["/api/machine", "ocx connect/disconnect/sync"],
       // The prompt composer is a GUI-first surface: it reads Codex's own layer
       // inventory and writes one config key. There is no headless equivalent
       // today, and claiming one would be worse than saying so here.

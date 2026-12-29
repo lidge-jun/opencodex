@@ -22,7 +22,6 @@ export function replyIdentity(h: Headers, input: unknown): Identity | undefined 
     || h.has("x-openai-subagent") || h.has("x-codex-parent-thread-id")) return;
   const m = requestTurnMetadata(input, h);
   if (m?.request_kind !== "turn" || m.subagent_kind != null || m.parent_thread_id != null
-    // Desktop keeps the second source on ordinary user-created conversations.
     || (m.thread_source != null && m.thread_source !== "user" && m.thread_source !== "cloud_threads.create") || (m.model != null && m.model !== b?.model)
     || !uuid(m.thread_id) || !uuid(m.turn_id) || m.thread_id === m.turn_id
     || h.get("thread-id") !== m.thread_id
@@ -30,8 +29,6 @@ export function replyIdentity(h: Headers, input: unknown): Identity | undefined 
   return { thread: m.thread_id, turn: m.turn_id, selector: b!.model };
 }
 
-// OCX itself parses JSON. Only change a previously tagged final assistant
-// message. Never match a suffix in a prompt, a nested tool value or commentary.
 function cleanReplyLabels(input: unknown, headers: Headers) {
   const b = input as Row | null;
   if (!uuid(headers.get("thread-id"))) return false;
@@ -63,9 +60,6 @@ function cleanReplyLabels(input: unknown, headers: Headers) {
   return changed;
 }
 
-// Both the initial Responses request and explicit compaction replay client history. Keep the
-// existing image redaction unconditional. Only an original Responses request (no `origin`, or a
-// Responses inbound without a concrete combo or fallback selection) has labels removed.
 export function cleanClientHistory(
   body: unknown, headers: Headers, config: OcxConfig,
   admission?: DataPlaneAdmission, origin?: { inboundWire: string; concreteSelection: unknown },

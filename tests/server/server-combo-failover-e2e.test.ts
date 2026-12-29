@@ -253,6 +253,35 @@ function comboConfig(
   };
 }
 
+function codexPoolCombo(models: string[], id: string, email: string, logLabel: string, chatgptAccountId: string): OcxConfig {
+  const config = comboConfig({
+    openai: { adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex", authMode: "forward", codexAccountMode: "pool" },
+  }, models.map(model => ({ provider: "openai", model })));
+  config.codexAccounts = [{ id, email, isMain: false, logLabel }];
+  config.activeCodexAccountId = id;
+  saveCodexAccountCredential(id, { accessToken: id + "-access", refreshToken: id + "-refresh", expiresAt: Date.now() + 60 * 60_000, chatgptAccountId });
+  return config;
+}
+
+function recordKiroConversations(fallbackId: string): Array<string | undefined> {
+  const seen: Array<string | undefined> = [];
+  customRunTurn = async (parsed, _incoming, emit) => {
+    const conversationId = parsed._providerContinuation?.kiro?.conversationId;
+    seen.push(conversationId);
+    emit({ type: "text_delta", text: "continued" });
+    emit({ type: "done", providerState: { kiro: { conversationId: conversationId ?? fallbackId } } });
+  };
+  return seen;
+}
+
+function responsesRequest(model: string, raw: Record<string, unknown>, headers: Record<string, string>): Request {
+  return new Request("http://localhost/v1/responses", {
+    method: "POST",
+    headers: { "content-type": "application/json", ...headers },
+    body: JSON.stringify({ model, input: "hello", stream: false, ...raw }),
+  });
+}
+
 async function post(
   config: OcxConfig,
   raw: Record<string, unknown> = {},
@@ -260,11 +289,7 @@ async function post(
   headers: Record<string, string> = {},
 ): Promise<Response> {
   takeSpendHome();
-  return trackTurn(await handleResponses(new Request("http://localhost/v1/responses", {
-    method: "POST",
-    headers: { "content-type": "application/json", ...headers },
-    body: JSON.stringify({ model: "combo/free", input: "hello", stream: false, ...raw }),
-  }), config, { model: "", provider: "" }, options));
+  return trackTurn(await handleResponses(responsesRequest("combo/free", raw, headers), config, { model: "", provider: "" }, options));
 }
 
 let loggedRequestSequence = 0;
@@ -275,21 +300,7 @@ async function postLogged(
   options: HandleOptions = {},
   headers: Record<string, string> = {},
 ): Promise<Response> {
-  const logCtx: RequestLogContext = { model: "", provider: "" };
-  const start = Date.now();
-  takeSpendHome();
-  const response = await handleResponses(new Request("http://localhost/v1/responses", {
-    method: "POST",
-    headers: { "content-type": "application/json", ...headers },
-    body: JSON.stringify({ model: "combo/free", input: "hello", stream: false, ...raw }),
-  }), config, logCtx, options);
-  loggedRequestSequence += 1;
-  return trackTurn(responseWithDeferredRequestLog(
-    response,
-    `combo-test-${loggedRequestSequence}`,
-    start,
-    logCtx,
-  ));
+  return postModelLogged(config, "combo/free", raw, options, headers, "combo-test");
 }
 
 async function postModelLogged(
@@ -298,22 +309,14 @@ async function postModelLogged(
   raw: Record<string, unknown> = {},
   options: HandleOptions = {},
   headers: Record<string, string> = {},
+  logPrefix = "direct-test",
 ): Promise<Response> {
   const logCtx: RequestLogContext = { model: "", provider: "" };
   const start = Date.now();
   takeSpendHome();
-  const response = await handleResponses(new Request("http://localhost/v1/responses", {
-    method: "POST",
-    headers: { "content-type": "application/json", ...headers },
-    body: JSON.stringify({ model, input: "hello", stream: false, ...raw }),
-  }), config, logCtx, options);
+  const response = await handleResponses(responsesRequest(model, raw, headers), config, logCtx, options);
   loggedRequestSequence += 1;
-  return trackTurn(responseWithDeferredRequestLog(
-    response,
-    `direct-test-${loggedRequestSequence}`,
-    start,
-    logCtx,
-  ));
+  return trackTurn(responseWithDeferredRequestLog(response, `${logPrefix}-${loggedRequestSequence}`, start, logCtx));
 }
 
 async function latestAttemptReceipts(config: OcxConfig) {
@@ -796,15 +799,15 @@ describe("server combo failover 030 activation matrix", () => {
     expect(hits).toEqual(["a:false", "b:false", "a:true", "b:true"]);
   });
 
-  test("zero-output terminal SSE failure hops before committing the child stream", async () => {
+  async function expectZeroOutputHop(failure: () => Response, backup: string) {
     const hits: string[] = [];
     const a = serve(() => {
       hits.push("a");
-      return chatErrorStream("service busy, please try again later");
+      return failure();
     });
     const b = serve(() => {
       hits.push("b");
-      return chatStream("stream backup");
+      return chatStream(backup);
     });
     const config = comboConfig({
       a: provider("openai-chat", baseUrl(a), "key-a"),
@@ -813,7 +816,7 @@ describe("server combo failover 030 activation matrix", () => {
 
     const response = await postLogged(config, { stream: true });
     expect(response.status).toBe(200);
-    expect(JSON.stringify(await collectSse(response))).toContain("stream backup");
+    expect(JSON.stringify(await collectSse(response))).toContain(backup);
     expect(hits).toEqual(["a", "b"]);
 
     const { log, usage } = await latestAttemptReceipts(config);
@@ -829,42 +832,12 @@ describe("server combo failover 030 activation matrix", () => {
       });
       expect(receipt.attempts[0]).not.toHaveProperty("firstOutputMs");
     }
-  });
+  }
 
-  test("zero-output adapter EOF hops to the next combo target", async () => {
-    const hits: string[] = [];
-    const a = serve(() => {
-      hits.push("a");
-      return chatTruncatedZeroOutputStream();
-    });
-    const b = serve(() => {
-      hits.push("b");
-      return chatStream("stream backup after adapter eof");
-    });
-    const config = comboConfig({
-      a: provider("openai-chat", baseUrl(a), "key-a"),
-      b: provider("openai-chat", baseUrl(b), "key-b"),
-    });
-
-    const response = await postLogged(config, { stream: true });
-    expect(response.status).toBe(200);
-    expect(JSON.stringify(await collectSse(response))).toContain("stream backup after adapter eof");
-    expect(hits).toEqual(["a", "b"]);
-
-    const { log, usage } = await latestAttemptReceipts(config);
-    for (const receipt of [log, usage]) {
-      expect(receipt).toMatchObject({
-        provider: "combo",
-        model: "combo/free",
-        resolvedModel: "m2",
-        attempts: [
-          { ordinal: 1, provider: "a", model: "m1", status: 502 },
-          { ordinal: 2, provider: "b", model: "m2", status: 200 },
-        ],
-      });
-      expect(receipt.attempts[0]).not.toHaveProperty("firstOutputMs");
-    }
-  });
+  test("zero-output terminal SSE failure hops before committing the child stream", () =>
+    expectZeroOutputHop(() => chatErrorStream("service busy, please try again later"), "stream backup"));
+  test("zero-output adapter EOF hops to the next combo target", () =>
+    expectZeroOutputHop(chatTruncatedZeroOutputStream, "stream backup after adapter eof"));
 
   for (const scenario of [
     {
@@ -1468,28 +1441,8 @@ describe("server combo failover 030 activation matrix", () => {
 
   test("seals a Codex pool child to its safe account label and final wire adapter", async () => {
     const rawAccountId = "raw-pool-account-id";
-    const config = comboConfig({
-      openai: {
-        adapter: "openai-responses",
-        baseUrl: "https://chatgpt.com/backend-api/codex",
-        authMode: "forward",
-        codexAccountMode: "pool",
-      },
-    }, [{ provider: "openai", model: "gpt-5.6-luna" }]);
-    config.codexAccounts = [{
-      id: rawAccountId,
-      email: "pool@example.test",
-      isMain: false,
-      logLabel: "pabc123",
-    }];
-    config.activeCodexAccountId = rawAccountId;
+    const config = codexPoolCombo(["gpt-5.6-luna"], rawAccountId, "pool@example.test", "pabc123", "acct-pool-safe");
     config.autoSwitchThreshold = 0;
-    saveCodexAccountCredential(rawAccountId, {
-      accessToken: "pool-access-token",
-      refreshToken: "pool-refresh-token",
-      expiresAt: Date.now() + 60 * 60_000,
-      chatgptAccountId: "acct-pool-safe",
-    });
     customTransientResponse = async () => Response.json(responsesSuccess("pool success", "gpt-5.6-luna"));
 
     const response = await postLogged(config);
@@ -1515,29 +1468,9 @@ describe("server combo failover 030 activation matrix", () => {
 
   test("records one account-health failure for one zero-output native terminal", async () => {
     const rawAccountId = "combo-terminal-account";
-    const config = comboConfig({
-      openai: {
-        adapter: "openai-responses",
-        baseUrl: "https://chatgpt.com/backend-api/codex",
-        authMode: "forward",
-        codexAccountMode: "pool",
-      },
-    }, [{ provider: "openai", model: "gpt-5.6-luna" }]);
-    config.codexAccounts = [{
-      id: rawAccountId,
-      email: "combo-terminal@example.test",
-      isMain: false,
-      logLabel: "pterm001",
-    }];
-    config.activeCodexAccountId = rawAccountId;
+    const config = codexPoolCombo(["gpt-5.6-luna"], rawAccountId, "combo-terminal@example.test", "pterm001", "acct-combo-terminal");
     config.upstreamFailoverThreshold = 3;
     config.streamMode = "legacy-tee";
-    saveCodexAccountCredential(rawAccountId, {
-      accessToken: "combo-terminal-access",
-      refreshToken: "combo-terminal-refresh",
-      expiresAt: Date.now() + 60 * 60_000,
-      chatgptAccountId: "acct-combo-terminal",
-    });
     customTransientResponse = async () => new Response([
       "event: response.created",
       'data: {"type":"response.created","response":{"id":"resp_failed","status":"in_progress"}}',
@@ -1558,31 +1491,8 @@ describe("server combo failover 030 activation matrix", () => {
 
   test("a stale explicit Spark combo target cannot publish quota before ordinary fallback", async () => {
     const rawAccountId = "combo-reset-account";
-    const config = comboConfig({
-      openai: {
-        adapter: "openai-responses",
-        baseUrl: "https://chatgpt.com/backend-api/codex",
-        authMode: "forward",
-        codexAccountMode: "pool",
-      },
-    }, [
-      { provider: "openai", model: "gpt-5.3-codex-spark" },
-      { provider: "openai", model: "gpt-5.6-luna" },
-    ]);
-    config.codexAccounts = [{
-      id: rawAccountId,
-      email: "combo-reset@example.test",
-      isMain: false,
-      logLabel: "preset01",
-    }];
-    config.activeCodexAccountId = rawAccountId;
+    const config = codexPoolCombo(["gpt-5.3-codex-spark", "gpt-5.6-luna"], rawAccountId, "combo-reset@example.test", "preset01", "acct-combo-reset");
     config.autoSwitchThreshold = 0;
-    saveCodexAccountCredential(rawAccountId, {
-      accessToken: "combo-reset-access",
-      refreshToken: "combo-reset-refresh",
-      expiresAt: Date.now() + 60 * 60_000,
-      chatgptAccountId: "acct-combo-reset",
-    });
     expect(codexQuotaScopeForModel("gpt-5.3-codex-spark")).toBe("shared");
     let calls = 0;
     customTransientResponse = async () => {
@@ -1622,31 +1532,8 @@ describe("server combo failover 030 activation matrix", () => {
 
   test("a retired Spark response still enforces account-wide Retry-After during combo failover", async () => {
     const rawAccountId = "combo-retry-after-account";
-    const config = comboConfig({
-      openai: {
-        adapter: "openai-responses",
-        baseUrl: "https://chatgpt.com/backend-api/codex",
-        authMode: "forward",
-        codexAccountMode: "pool",
-      },
-    }, [
-      { provider: "openai", model: "gpt-5.3-codex-spark" },
-      { provider: "openai", model: "gpt-5.6-luna" },
-    ]);
-    config.codexAccounts = [{
-      id: rawAccountId,
-      email: "combo-retry-after@example.test",
-      isMain: false,
-      logLabel: "pretry01",
-    }];
-    config.activeCodexAccountId = rawAccountId;
+    const config = codexPoolCombo(["gpt-5.3-codex-spark", "gpt-5.6-luna"], rawAccountId, "combo-retry-after@example.test", "pretry01", "acct-combo-retry-after");
     config.autoSwitchThreshold = 0;
-    saveCodexAccountCredential(rawAccountId, {
-      accessToken: "combo-retry-after-access",
-      refreshToken: "combo-retry-after-refresh",
-      expiresAt: Date.now() + 60 * 60_000,
-      chatgptAccountId: "acct-combo-retry-after",
-    });
     let calls = 0;
     customTransientResponse = async () => {
       calls += 1;
@@ -1676,30 +1563,8 @@ describe("server combo failover 030 activation matrix", () => {
 
   test("a retired Spark reset leaves the same account usable on a later ordinary request", async () => {
     const rawAccountId = "retired-reset-account";
-    const config = comboConfig({
-      openai: {
-        adapter: "openai-responses",
-        baseUrl: "https://chatgpt.com/backend-api/codex",
-        authMode: "forward",
-        codexAccountMode: "pool",
-      },
-    }, [
-      { provider: "openai", model: "gpt-5.3-codex-spark" },
-    ]);
-    config.codexAccounts = [{
-      id: rawAccountId,
-      email: "pool@example.test",
-      isMain: false,
-      logLabel: "pspark1",
-    }];
-    config.activeCodexAccountId = rawAccountId;
+    const config = codexPoolCombo(["gpt-5.3-codex-spark"], rawAccountId, "pool@example.test", "pspark1", "acct-pool-spark");
     config.autoSwitchThreshold = 0;
-    saveCodexAccountCredential(rawAccountId, {
-      accessToken: "pool-access-token",
-      refreshToken: "pool-refresh-token",
-      expiresAt: Date.now() + 60 * 60_000,
-      chatgptAccountId: "acct-pool-spark",
-    });
 
     const resetAt = Math.floor((Date.now() + 4 * 24 * 60 * 60_000) / 1000);
     let upstreamCalls = 0;
@@ -2190,57 +2055,36 @@ describe("server combo failover 030 activation matrix", () => {
     expect([aHits, bHits, cHits]).toEqual([1, 1, 1]);
   });
 
-  test("single-target combo with waitForCooldownMs waits and retries on failure", async () => {
+  async function postSingleTarget(failures: number, extra: Partial<NonNullable<OcxConfig["combos"]>[string]>) {
     let hits = 0;
     const upstream = serve(() => {
       hits += 1;
-      return hits === 1
-        ? Response.json({ error: { message: "service unavailable" } }, { status: 503 })
-        : chatSuccess("single target recovered", "m1");
+      return hits > failures
+        ? chatSuccess("single target recovered", "m1")
+        : Response.json({ error: { message: "service unavailable" } }, { status: 503 });
     });
-    const providers = {
-      a: provider("openai-chat", baseUrl(upstream), "key-a"),
-    };
-    const cooldown = { cooldownMs: 50, waitForCooldownMs: 500 };
-    const response = await post(comboConfig(providers, [
-      { provider: "a", model: "m1" },
-    ], cooldown));
+    const providers = { a: provider("openai-chat", baseUrl(upstream), "key-a") };
+    const response = await post(comboConfig(providers, [{ provider: "a", model: "m1" }], extra));
+    return { response, hits: () => hits };
+  }
+
+  test("single-target combo with waitForCooldownMs waits and retries on failure", async () => {
+    const { response, hits } = await postSingleTarget(1, { cooldownMs: 50, waitForCooldownMs: 500 });
     expect(response.status).toBe(200);
     expect(await response.text()).toContain("single target recovered");
-    expect(hits).toBe(2);
+    expect(hits()).toBe(2);
   });
 
   test("single-target combo with waitForCooldownMs stops after one retry when upstream fails continuously", async () => {
-    let hits = 0;
-    const upstream = serve(() => {
-      hits += 1;
-      return Response.json({ error: { message: "service unavailable" } }, { status: 503 });
-    });
-    const providers = {
-      a: provider("openai-chat", baseUrl(upstream), "key-a"),
-    };
-    const cooldown = { cooldownMs: 50, waitForCooldownMs: 500 };
-    const response = await post(comboConfig(providers, [
-      { provider: "a", model: "m1" },
-    ], cooldown));
+    const { response, hits } = await postSingleTarget(Infinity, { cooldownMs: 50, waitForCooldownMs: 500 });
     expect(response.status).toBe(503);
-    expect(hits).toBe(2);
+    expect(hits()).toBe(2);
   });
 
   test("single-target combo with unset waitForCooldownMs fails immediately on 503", async () => {
-    let hits = 0;
-    const upstream = serve(() => {
-      hits += 1;
-      return Response.json({ error: { message: "service unavailable" } }, { status: 503 });
-    });
-    const providers = {
-      a: provider("openai-chat", baseUrl(upstream), "key-a"),
-    };
-    const response = await post(comboConfig(providers, [
-      { provider: "a", model: "m1" },
-    ], { cooldownMs: 50 }));
+    const { response, hits } = await postSingleTarget(Infinity, { cooldownMs: 50 });
     expect(response.status).toBe(503);
-    expect(hits).toBe(1);
+    expect(hits()).toBe(1);
   });
 
   test("a past Retry-After date remains immediate through response consumption", async () => {
@@ -2291,7 +2135,7 @@ describe("server combo failover 030 activation matrix", () => {
     expect(isComboTargetInCooldown("free", target, t0 + 10 * 60_000)).toBe(false);
   });
 
-  test("disabled image input rejects the request before any combo target is called", async () => {
+  async function postWithImagesDisabled(raw: Record<string, unknown>) {
     let hits = 0;
     const a = serve(() => {
       hits += 1;
@@ -2300,12 +2144,16 @@ describe("server combo failover 030 activation matrix", () => {
     const config = comboConfig({ a: provider("openai-chat", baseUrl(a), "key-a") }, undefined, {
       imageInput: "disabled",
     });
-    const response = await post(config, {
+    return { response: await post(config, raw), hits: () => hits };
+  }
+
+  test("disabled image input rejects the request before any combo target is called", async () => {
+    const { response, hits } = await postWithImagesDisabled({
       input: [{ role: "user", content: [{ type: "input_image", image_url: "data:image/png;base64,aGVsbG8=" }] }],
     });
     expect(response.status).toBe(400);
     expect(await response.text()).toContain("does not accept image input");
-    expect(hits).toBe(0);
+    expect(hits()).toBe(0);
   });
 
   test("disabled image input ignores tool schemas that only mention input_image", async () => {
@@ -2340,21 +2188,13 @@ describe("server combo failover 030 activation matrix", () => {
   });
 
   test("disabled image input rejects unavailable previous_response_id before dispatch", async () => {
-    let hits = 0;
-    const a = serve(() => {
-      hits += 1;
-      return chatSuccess("unexpected", "m1");
-    });
-    const config = comboConfig({ a: provider("openai-chat", baseUrl(a), "key-a") }, undefined, {
-      imageInput: "disabled",
-    });
-    const response = await post(config, {
+    const { response, hits } = await postWithImagesDisabled({
       previous_response_id: "resp_missing_local_state",
       input: [{ role: "user", content: "continue" }],
     });
     expect(response.status).toBe(400);
     expect(await response.text()).toContain("Continuation state is unavailable");
-    expect(hits).toBe(0);
+    expect(hits()).toBe(0);
   });
 
   test("disabled image input expands text-only previous_response_id exactly once before child dispatch", async () => {
@@ -2786,16 +2626,7 @@ describe("server combo failover 030 activation matrix", () => {
   });
 
   test("same Kiro combo target and credential retain the provider conversation id", async () => {
-    const seen: Array<string | undefined> = [];
-    customRunTurn = async (parsed, _incoming, emit) => {
-      const conversationId = parsed._providerContinuation?.kiro?.conversationId;
-      seen.push(conversationId);
-      emit({ type: "text_delta", text: "continued" });
-      emit({
-        type: "done",
-        providerState: { kiro: { conversationId: conversationId ?? "kiro-owned-conversation" } },
-      });
-    };
+    const seen = recordKiroConversations("kiro-owned-conversation");
     const config = comboConfig({
       a: provider("test-kiro", "https://kiro-a.test/v1", "key-a"),
     });
@@ -2888,16 +2719,7 @@ describe("server combo failover 030 activation matrix", () => {
   });
 
   test("same provider with a different credential does not inherit provider continuation state", async () => {
-    const seen: Array<string | undefined> = [];
-    customRunTurn = async (parsed, _incoming, emit) => {
-      const conversationId = parsed._providerContinuation?.kiro?.conversationId;
-      seen.push(conversationId);
-      emit({ type: "text_delta", text: "continued" });
-      emit({
-        type: "done",
-        providerState: { kiro: { conversationId: conversationId ?? "credential-one-conversation" } },
-      });
-    };
+    const seen = recordKiroConversations("credential-one-conversation");
     const config = comboConfig({
       a: provider("test-kiro", "https://kiro-a.test/v1", "credential-one"),
     });
@@ -2919,16 +2741,7 @@ describe("server combo failover 030 activation matrix", () => {
   test.each(["provider", "destination", "adapter", "model"] as const)(
     "continuation owner rejects an exact %s mismatch",
     async mismatch => {
-      const seen: Array<string | undefined> = [];
-      customRunTurn = async (parsed, _incoming, emit) => {
-        const conversationId = parsed._providerContinuation?.kiro?.conversationId;
-        seen.push(conversationId);
-        emit({ type: "text_delta", text: "continued" });
-        emit({
-          type: "done",
-          providerState: { kiro: { conversationId: conversationId ?? "owned-conversation" } },
-        });
-      };
+      const seen = recordKiroConversations("owned-conversation");
       const config = comboConfig({
         a: provider("test-kiro", "https://kiro-a.test/v1", "credential-one"),
       });
@@ -3751,98 +3564,45 @@ describe("cursor conversation continuity across store:false chains", () => {
     expect(previousResponseProviderState(secondJson.id)?.cursor?.conversationId).toBe(seen[1]);
   });
 
-  test("external store:false full-history turns reuse the client thread identity", async () => {
+  async function expectCursorThreadReuse(
+    headers: Record<string, string>, model: string, first: string, history: unknown[], extra: Record<string, unknown> = {},
+  ) {
     const seen: string[] = [];
     customCursorTransportFactory = fakeCursorTransportFactory(seen);
     const config = cursorConfig();
     takeSpendHome();
     const postThreadTurn = async (input: unknown) => trackTurn(await handleResponses(new Request("http://localhost/v1/responses", {
       method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-codex-parent-thread-id": "desktop-thread-external",
-      },
-      body: JSON.stringify({
-        model: "cursortest/grok-4.5",
-        input,
-        stream: false,
-        store: false,
-        prompt_cache_key: "shared-cache-key",
-      }),
+      headers: { "content-type": "application/json", ...headers },
+      body: JSON.stringify({ model, input, stream: false, store: false, ...extra }),
     }), config, { model: "", provider: "" }, {}));
 
-    expect((await postThreadTurn("start")).status).toBe(200);
-    expect((await postThreadTurn([
+    expect((await postThreadTurn(first)).status).toBe(200);
+    expect((await postThreadTurn(history)).status).toBe(200);
+    expect(seen).toHaveLength(2);
+    expect(seen[1]).toBe(seen[0]);
+  }
+
+  test("external store:false full-history turns reuse the client thread identity", () => expectCursorThreadReuse(
+    { "x-codex-parent-thread-id": "desktop-thread-external" }, "cursortest/grok-4.5", "start", [
       { role: "user", content: "start" },
       { role: "assistant", content: "working" },
       { type: "function_call_output", call_id: "call_x", output: "tool result" },
-    ])).status).toBe(200);
+    ], { prompt_cache_key: "shared-cache-key" }));
 
-    expect(seen).toHaveLength(2);
-    expect(seen[1]).toBe(seen[0]);
-  });
-
-  test("Desktop session and thread headers retain Cursor ownership without a parent-thread header", async () => {
-    const seen: string[] = [];
-    customCursorTransportFactory = fakeCursorTransportFactory(seen);
-    const config = cursorConfig();
-    takeSpendHome();
-    const postDesktopTurn = async (input: unknown) => trackTurn(await handleResponses(new Request("http://localhost/v1/responses", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "session-id": "desktop-session-owner",
-        "thread-id": "desktop-thread-owner",
-      },
-      body: JSON.stringify({
-        model: "cursortest/grok-4.5",
-        input,
-        stream: false,
-        store: false,
-      }),
-    }), config, { model: "", provider: "" }, {}));
-
-    expect((await postDesktopTurn("start")).status).toBe(200);
-    expect((await postDesktopTurn([
+  test("Desktop session and thread headers retain Cursor ownership without a parent-thread header", () => expectCursorThreadReuse(
+    { "session-id": "desktop-session-owner", "thread-id": "desktop-thread-owner" }, "cursortest/grok-4.5", "start", [
       { role: "user", content: "start" },
       { role: "assistant", content: "working" },
       { role: "user", content: "continue" },
-    ])).status).toBe(200);
+    ]));
 
-    expect(seen).toHaveLength(2);
-    expect(seen[1]).toBe(seen[0]);
-  });
-
-  test("native composer reuses conversationId across store:false turns via parent thread id", async () => {
-    const seen: string[] = [];
-    customCursorTransportFactory = fakeCursorTransportFactory(seen);
-    const config = cursorConfig();
-    takeSpendHome();
-    const postThreadTurn = async (input: unknown) => trackTurn(await handleResponses(new Request("http://localhost/v1/responses", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-codex-parent-thread-id": "desktop-thread-native",
-      },
-      body: JSON.stringify({
-        model: "cursortest/composer-2.5",
-        input,
-        stream: false,
-        store: false,
-        prompt_cache_key: "shared-cache-key",
-      }),
-    }), config, { model: "", provider: "" }, {}));
-
-    expect((await postThreadTurn("hello")).status).toBe(200);
-    expect((await postThreadTurn([
+  test("native composer reuses conversationId across store:false turns via parent thread id", () => expectCursorThreadReuse(
+    { "x-codex-parent-thread-id": "desktop-thread-native" }, "cursortest/composer-2.5", "hello", [
       { role: "user", content: "hello" },
       { role: "assistant", content: "cursor ok" },
       { role: "user", content: "continue" },
-    ])).status).toBe(200);
-
-    expect(seen).toHaveLength(2);
-    expect(seen[1]).toBe(seen[0]);
-  });
+    ], { prompt_cache_key: "shared-cache-key" }));
 });
 
 describe("combo compact failover", () => {

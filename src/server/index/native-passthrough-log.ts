@@ -1,6 +1,5 @@
 import { addFinalRequestLog, type RequestLogContext, type RequestLogEntry } from "../request-log";
 
-/** Native passthrough can end by terminal frame, cancel or send failure. Only the first one writes the log. */
 export function onceFinalRequestLog(
   requestId: string,
   start: number,

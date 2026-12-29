@@ -9,7 +9,6 @@ import { useRenderTargetCapture } from "../../use-render-target-capture";
 export function ReplyLabelSetting({ apiBase, targetKey }: { apiBase: string; targetKey?: string }) {
   const { t, locale } = useI18n();
   const target = useRenderTargetCapture(apiBase, targetKey);
-  // Both belong to the hub they were read from. A different hub starts unknown and disabled.
   const [read, setRead] = useState<{ target: typeof target; state: LabelState | null }>();
   const [savingFor, setSavingFor] = useState<typeof target | null>(null);
   const state = read?.target === target ? read.state : undefined;

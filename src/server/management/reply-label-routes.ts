@@ -44,8 +44,6 @@ async function writeSettings(ctx: ManagementContext): Promise<Response> {
   if (!languageOnly && (Object.keys(body).length !== 3 || typeof enabled !== "boolean"
     || typeof expectedEnabled !== "boolean" || enabled === expectedEnabled)) return invalid();
 
-  // A language choice alone can never opt in, including when it races a
-  // toggle from another browser. Only this field is patched under the config lock.
   try {
     const outcome = mutatePersistedConfig<{ settings?: ReplyLabelSettings; conflict: boolean }>(persisted => {
       const current = persisted.routedReplyLabels;
@@ -59,8 +57,6 @@ async function writeSettings(ctx: ManagementContext): Promise<Response> {
     });
     if (outcome.status === "unavailable") return jsonResponse({ error: "config unavailable" }, 409, req, config);
     const { settings, conflict } = outcome.value;
-    // Advance the live-save baseline too, so a later unrelated save does not
-    // replay this value over a newer preference on disk.
     adoptPersistedConfigField(config, "routedReplyLabels", settings);
     return view(ctx, conflict ? 409 : 200);
   } catch (error) {

@@ -1,5 +1,3 @@
-// The dashboard is per browser. Codex requests have no dashboard session,
-// so the hub keeps one explicitly selected language for future replies.
 export const replyLabelLocales = ["en", "de", "fr", "ko", "zh", "zh-TW", "ru", "ja", "tr", "vi", "pt", "es"] as const;
 export type ReplyLabelLocale = typeof replyLabelLocales[number];
 export type ReplyLabelSettings = { enabled: boolean; locale: ReplyLabelLocale };
@@ -56,8 +54,6 @@ export function replyLabel(locale: ReplyLabelLocale, source: ReplyLabelSource, m
   return divider + prefix + " · " + model + " · " + effort(attempt, copy) + "\x60";
 }
 
-// Replays may include old replies from before a language change. Match the
-// entire terminal grammar from a *single* catalog, including the effort value.
 export function stripReplyLabel(text: string, validModel: (model: string) => boolean): string {
   if (!text.endsWith("\x60")) return text;
   const start = text.lastIndexOf(divider);

@@ -14,7 +14,6 @@ type ReplyLabelHooks = {
 };
 const inactive: ReplyLabelHooks = { decorate: response => response };
 
-/** Called only for the top-level authenticated HTTP Responses ingress, after its log surface is known. */
 export function captureReplyLabel(
   request: Request, requestId: string, config: OcxConfig, admission: DataPlaneAdmission, route: RequestLogContext,
 ): ReplyLabelHooks {
@@ -24,7 +23,6 @@ export function captureReplyLabel(
   let entry: RequestLogEntry | undefined;
   return {
     onRequestBodyParsed(body: unknown) {
-      // A fallback or combo may invoke the hook again with a concrete target.
       if (inspected) return;
       inspected = true;
       identity = replyIdentity(request.headers, body);
@@ -35,7 +33,6 @@ export function captureReplyLabel(
     },
     decorate(response: Response) {
       const owner = identity;
-      // A fixed selection must not wait for closing frames that cannot change.
       if (!owner || request.signal.aborted || fixedSelection(route, owner.selector)) return response;
       const header = response.headers.get("openai-model");
       return decorateReply(response, () => {

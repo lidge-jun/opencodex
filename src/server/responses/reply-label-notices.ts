@@ -1,6 +1,3 @@
-// response.metadata notices can arrive around the end of a reply. They are
-// forwarded unchanged. This only decides whether one is neutral enough for a
-// label to follow. No field here can supply a model, effort or text.
 import type { StreamIdentity } from "./reply-label-closing";
 
 type Row = Record<string, any>;
@@ -13,7 +10,6 @@ const tokens = (v: unknown) => Array.isArray(v) && v.length <= 64
   && v.every(x => typeof x === "string" && /^[A-Za-z0-9._-]{1,128}$/.test(x));
 const simple = (v: unknown) => typeof v === "string" && v.length <= 8192;
 
-// Output, tool data or an identity change inside a notice is never neutral.
 const reserved = new Set([
   "response", "streamid", "turnid", "threadid", "outputindex", "contentindex", "sequence", "sequencenumber",
   "headers", "replayunsafe", "error", "lasterror", "incompletedetails", "item", "items", "output", "outputtext",
@@ -25,10 +21,8 @@ const reserved = new Set([
 
 type Scope = { left: number; itemId: string; responseId?: string };
 type Section = "root" | "classifier";
-/** `against` is an explicit decision about this reply. `unknown` is anything unreviewed. */
 type Verdict = "neutral" | "against" | "unknown";
 
-// Display is a versioned Codex contract. Only an explicit "show" is visible.
 function visible(v: unknown) {
   if (v == null) return true;
   if (!record(v) || v.version !== 1 || v.mode !== "show"
@@ -39,7 +33,6 @@ function visible(v: unknown) {
     && (a.subject === "prompt" || a.subject === "answer") && Object.keys(a).length === 2);
 }
 
-// Category names are not interpreted. Every flag must be strictly false.
 function inactive(flags: unknown, scope: Scope): Verdict {
   if (!record(flags)) return "unknown";
   for (const [name, flag] of Object.entries(flags)) {
@@ -50,7 +43,6 @@ function inactive(flags: unknown, scope: Scope): Verdict {
 }
 
 const blank = (v: unknown) => record(v) && !Object.keys(v).length;
-// Strings such as "false" never count as the neutral value.
 function fieldVerdict(name: string, v: unknown, scope: Scope): Verdict | undefined {
   switch (name) {
     case "itemid":
@@ -70,7 +62,6 @@ function fieldVerdict(name: string, v: unknown, scope: Scope): Verdict | undefin
 
 function sidebandEntry(value: Row, key: string, v: unknown, scope: Scope, depth: number, section?: Section): Verdict {
   if (!/^[a-zA-Z0-9_.-]{1,96}$/.test(key)) return "unknown";
-  // Classifier records carry one slot per section. An empty pair is unused.
   if (section === "root" && (key === "tool_call" || key === "tool_response"))
     return !blank(value.tool_call) || !blank(value.tool_response) || !record(value.prompt) || !record(value.generation)
       ? "unknown" : "neutral";
@@ -103,7 +94,6 @@ function sideband(value: unknown, scope: Scope, depth = 0, section?: Section): V
   return "neutral";
 }
 
-// Optional per-input results refer to other items and never to this reply.
 function inputResults(v: unknown, scope: Scope) {
   return v == null || (Array.isArray(v) && v.every(x => --scope.left >= 0 && record(x) && Object.keys(x).length === 3
     && simple(x.inputItemId) && Array.isArray(x.labels) && record(x.scores)
@@ -157,7 +147,6 @@ function metadataField(key: string, v: unknown, e: Row, itemId: string, scope: S
   }
 }
 
-/** Judge one notice for the finished reply `itemId` in a completed, bound stream. */
 export function reviewNotice(e: Row, identity: StreamIdentity, itemId: string, bytes: number): Verdict {
   if (bytes > 65536 || !Object.keys(e).every(k => envelope.has(k)) || !identity.matches(e) || !identity.bound()
     || (e.replayUnsafe !== undefined && e.replayUnsafe !== false)
@@ -173,9 +162,6 @@ export function reviewNotice(e: Row, identity: StreamIdentity, itemId: string, b
   return "neutral";
 }
 
-// A notice can arrive before the closing frames, in a shape nobody reviewed.
-// Collect whom an adverse decision names. "" means it names no item, so it
-// counts against any reply. Unfamiliar neutral fields are not a decision.
 export function adverseTargets(event: unknown, bytes: number): string[] {
   const found = new Set<string>();
   let left = 4096;

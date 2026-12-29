@@ -6,8 +6,6 @@ import { cap, decoder, type Find, type Row, skipItem } from "./reply-label-messa
 import { adverseTargets } from "./reply-label-notices";
 import { pump, type Sink, type Stage } from "./reply-label-pump";
 const maxFrames = 32;
-// The backend can finish its last item well before the response terminal.
-// Once the terminal arrives the stream normally closes at once.
 const upstreamClosureWaitMs = 8_000;
 const afterTerminalWaitMs = 750;
 
@@ -18,14 +16,11 @@ function decode(raw: Buffer) {
   if (data === "[DONE]") return { type: ":done" };
   const e = JSON.parse(data);
   if (typeof e?.type !== "string" || e.type.startsWith(":")) throw Error();
-  // A payload cannot mask a conflicting SSE event name such as "error".
   if (source.split(/\r?\n/).some(line => line.startsWith("event:") && !["", "message", e.type].includes(line.slice(6).trim())))
     throw Error();
   return e;
 }
 
-// Only closing frames wait. Live deltas go straight through. An EOF without a
-// successful terminal, abort, malformed event or inconsistent ID keeps original bytes.
 class FrameStage implements Stage {
   private readonly adverse = new Set<string>();
   private tail: Frame[] = [];
@@ -93,15 +88,11 @@ class FrameStage implements Stage {
 
   private checkBoundary(e: Row, kind: string) {
     const delta = this.delta;
-    // Every delta of the message names the same item and output position.
     if (kind === "response.output_text.delta" && delta
       && (e.item_id !== delta.item_id || e.output_index !== delta.output_index)) {
       this.passthrough = true;
       return;
     }
-    // A delta for another part finishes the previous one. Its closures are about
-    // to be released, so they must already show that the part closed cleanly,
-    // and the new delta must follow them.
     if (kind === "response.output_text.delta" && delta && delta.content_index !== e.content_index) {
       const closedAt = this.earlier.has(delta.content_index) ? undefined
         : closesPart(this.tail, delta, e, this.identity, this.lastSequence);
@@ -110,8 +101,6 @@ class FrameStage implements Stage {
       this.earlierSize += delta.text.length;
     } else if (this.tail.some(f => f.e.type !== ":comment")
       && (kind === "response.output_text.delta" || (kind === "response.output_item.added" && e.item?.type === "message")))
-      // Anything else that would release held closures unchecked: more text after a
-      // part closed, or another message before this one finished.
       this.passthrough = true;
   }
 
@@ -136,7 +125,6 @@ class FrameStage implements Stage {
     this.delta =
       kind === "response.output_text.delta"
         ? { item_id: e.item_id, output_index: e.output_index, content_index: e.content_index,
-            // Every delta names the same item and position.
             coordinates: typeof e.item_id === "string" && !!e.item_id && e.content_index === 0
               && Number.isSafeInteger(e.output_index) && e.output_index >= 0 && (!delta
                 || (delta.coordinates && e.item_id === delta.item_id && e.output_index === delta.output_index)),
@@ -150,9 +138,6 @@ class FrameStage implements Stage {
   }
 
   private armDeadline(c: Sink) {
-    // Do not hold the final item indefinitely if a proxy keeps sending
-    // heartbeats or never closes an otherwise successful response. Only
-    // the terminal of this response switches to the short deadline.
     this.cancelTimeout();
     this.timeout = setTimeout(() => {
       this.passthrough = true;
@@ -198,7 +183,6 @@ class FrameStage implements Stage {
       c.enqueue(raw);
       return;
     }
-    // A finished progress message must not use up the reply's closing deadline.
     if (kind === "response.output_item.done" && e.item?.type === "message" && e.item.phase === "commentary" && this.tail.length)
       return this.finishProgress(c, e, raw);
     if (kind === "response.output_text.delta" || (kind === "response.output_item.added" && e.item?.type === "message"))
@@ -214,8 +198,6 @@ class FrameStage implements Stage {
       c.enqueue(chunk);
       return;
     }
-    // Keep raw bytes until a delimiter arrives. Grow geometrically for a
-    // fragmented event so one-byte reads never re-copy the entire prefix.
     const buf = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.length);
     let i = 0;
     while (i < buf.length && !this.passthrough) {
@@ -258,7 +240,6 @@ class FrameStage implements Stage {
         amended = amend({ tail: this.tail, adverse: this.adverse, delta: this.delta, identity: this.identity,
           omit: this.omit, lastSequence: this.lastSequence, earlier: this.earlier }, this.find);
       } catch {
-        // The original frames remain available even if an optional rewrite fails.
         return this.emit(c);
       }
       if (amended) return c.enqueue(amended);

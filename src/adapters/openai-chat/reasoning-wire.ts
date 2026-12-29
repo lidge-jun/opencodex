@@ -15,7 +15,6 @@ function isThinkingToggleType(value: string | undefined): value is "enabled" | "
   return value === "enabled" || value === "disabled" || value === "adaptive";
 }
 
-/** The exact reasoning record, or a marker that a requested effort left no reasoning control in the body. */
 export function chatReasoningRequestFields(
   reasoningLog: AdapterRequest["reasoningLog"],
   requested: unknown,

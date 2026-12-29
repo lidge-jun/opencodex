@@ -56,5 +56,4 @@ export function topMatches(r: Row, text: string) {
 export function patchTop(r: Row, text: string, suffix: string) {
   if (r.output_text === text) r.output_text += suffix;
 }
-// The top-level text aggregates every part of the message.
 export const wholeText = (item: Row): string => item.content.map((p: Row) => p.text).join("");

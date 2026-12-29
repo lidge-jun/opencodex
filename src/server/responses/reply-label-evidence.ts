@@ -1,5 +1,3 @@
-// Use the router's *kind* to qualify a reply. Its selected target is the initial
-// choice and can be wrong after fallback. Never use it as the answer model.
 import { replyLabel, type ReplyLabelLocale, type ReplyLabelSource as Source } from "../../combos/reply-label";
 import { outboundCredentials } from "../../lib/outbound-credential-registry";
 import type { PersistedUsageAttempt } from "../../usage/log-normalize";
@@ -13,7 +11,6 @@ export function selector(v: unknown): v is string {
   );
 }
 
-// The model picker may prepend a provider or encode an inner slash as "-".
 function alreadyNamed(input: string, model: string) {
   const slash = input.indexOf("/");
   const encoded = model.replaceAll("/", "-");
@@ -24,18 +21,11 @@ function alreadyNamed(input: string, model: string) {
 
 const direct = ["explicit-account", "explicit-provider", "default-provider", "native"];
 
-// OCX can normalize a synthetic picker row before resolving a policy or
-// direct route. Only use the normalized base when the row confirms it.
-// A real combo with a "--fast" suffix retains its exact configured name.
 function chosen(input: string, requestedModel?: string) {
   const base = input.replace(/--(?:fast|minimal|low|medium|high|xhigh|max|ultra)$/, "");
   return requestedModel === base ? base : input;
 }
 
-/**
- * Routing settled on the model that this selection already names, so no reply can earn a label.
- * Anything unresolved, delegated, aliased or rewritten returns false and is judged at the end.
- */
 export function fixedSelection(r: RequestLogContext, input: string): boolean {
   const d = r.routeDecision, wire = r.wireModel ?? r.activeAttempt?.model;
   return d?.version === 1 && direct.includes(d.routeKind) && r.provider !== "combo"
@@ -56,19 +46,14 @@ function sourceFor(r: RequestLogEntry, input: string, actual: string): Source | 
       (!same && !(rewritten && d.requestedModel === r.requestedModel))
     )
       return;
-    // An alias with the same spelling on a non-JEV strategy is still an
-    // ordinary combo. No user-defined combo name is echoed into a transcript.
     return isJevAuto(choice) && d.selected?.tieBreak === "jev" ? "JEV Auto" : "combo";
   }
   if (d.routeKind === "policy") {
-    // OCX uses policy/<id> in the trace even for a public profile alias.
     if (!same && !(selector(d.profile?.id) && d.requestedModel === "policy/" + d.profile.id)) return;
     return "route";
   }
   if (!direct.includes(d.routeKind)) return;
   if (r.provider === "combo" || alreadyNamed(choice, actual)) return;
-  // A redirect, model alias, or a rewritten model on the direct path. Require
-  // independent route evidence, not merely a different model in a response.
   if (!same && !rewritten && !(r.wireModel === actual && alreadyNamed(d.requestedModel, actual))) return;
   if (
     r.model !== actual &&
@@ -79,15 +64,11 @@ function sourceFor(r: RequestLogEntry, input: string, actual: string): Source | 
   return "route";
 }
 
-// A provider may choose its own model behind an automatic selector. Never
-// print the virtual target as a physical model, even with a successful send.
 function delegated(model: unknown) {
   return selector(model) && /(?:^|\/)(?:auto|automatic|default|router|fallback|jev-auto)$/i.test(model);
 }
 const title = (s: string) => s[0]!.toUpperCase() + s.slice(1);
 
-// Never copy a selector, provider or account name into the label. Arbitrary
-// physical models use the final model id, with private namespaces removed.
 export function publicId(id: unknown): string | undefined {
   if (
     typeof id !== "string" ||
@@ -127,7 +108,6 @@ function display(id: unknown): string | undefined {
   return model;
 }
 
-// Never treat identifiers from private dimensions as model display text.
 function distinctModel(r: RequestLogEntry, actual: string) {
   const id = publicId(actual);
   if (!id) return;
@@ -153,9 +133,6 @@ function successfulModel(r: RequestLogEntry, last: PersistedUsageAttempt, header
   const wire = r.wireModel ?? last.model,
     served = r.servedModel;
   if (!selector(wire)) return;
-  // A response can echo the synthetic combo selector as the
-  // served and resolved model. Only discard a proven selector echo when
-  // the response header independently confirms the final physical attempt.
   if (
     r.provider === "combo" &&
     r.routeDecision?.routeKind === "combo" &&
@@ -167,8 +144,6 @@ function successfulModel(r: RequestLogEntry, last: PersistedUsageAttempt, header
     header === last.model
   )
     return last.model;
-  // Treat a contradictory header as a veto, even if OCX filtered the body
-  // model out of the ledger. Never infer the winner from the header alone.
   if (header != null && header !== (served ?? wire)) return;
   if (delegated(wire)) {
     if (
@@ -190,8 +165,6 @@ function successfulModel(r: RequestLogEntry, last: PersistedUsageAttempt, header
   )
     return;
   if (wire !== last.model) {
-    // Require confirmation of the translated wire target. In particular an
-    // earlier failed choice cannot substitute for the final successful send.
     if (
       served !== wire ||
       r.resolvedModel !== wire ||
@@ -203,14 +176,11 @@ function successfulModel(r: RequestLogEntry, last: PersistedUsageAttempt, header
 }
 
 
-// The final log entry is captured in the same request closure, before
-// publication. No disk scan, latest-row query, or correlation by timestamp.
 export function finalReplyLabel(
   r: RequestLogEntry, requestId: string, headers: Headers, selector: string,
   servedHeader: string | null, locale: ReplyLabelLocale,
 ): string | undefined {
   if (r.requestId !== requestId || r.inboundProtocol !== "responses" || r.status !== 200
-    // A forked thread is logged under the session it inherited.
     || !r.conversationId || r.conversationId !== nativeLogConversationIdFromHeaders(headers)
     || r.surface || r.link || r.errorCode || r.localTerminalReason || r.failureStage || r.failureCause
     || r.terminalSource === "synthetic" || r.attemptNormalizationDropped

@@ -1,7 +1,6 @@
 import * as z from "zod/v4";
 import { replyLabelLocales } from "../../combos/reply-label";
 
-/** Settings owned by the dashboard's Combos page. A malformed value is dropped, never the config. */
 export const comboPageConfigShape = {
   routedReplyLabels: z.strictObject({
     enabled: z.boolean(),

@@ -1,5 +1,3 @@
-// Bind the closing frames of one Responses stream and recognize the control
-// events that OCX or the backend may interleave with them.
 type Row = Record<string, any>;
 
 function only(value: unknown, ...fields: string[]): value is Row {
@@ -7,7 +5,6 @@ function only(value: unknown, ...fields: string[]): value is Row {
     && Object.keys(value).every(key => fields.includes(key));
 }
 
-/** A lane counts only if both endpoints bind it and every occurrence agrees. */
 export class StreamIdentity {
   id?: string;
   private lane?: string;
@@ -16,7 +13,6 @@ export class StreamIdentity {
   private created = false;
   private completed = false;
   private initialModel?: unknown;
-  /** `echoes` are names OCX itself writes as `response.model`. They say nothing about the answer. */
   constructor(readonly served: string | null, private readonly echoes: readonly string[] = []) {}
   track(event: Row) {
     const lane = event.stream_id;
@@ -55,7 +51,6 @@ function decimal(value: string, max: number) {
 }
 const flagHeaders = ["x-reasoning-included", "x-codex-credits-has-credits", "x-codex-credits-unlimited",
   "x-codex-safety-buffering-enabled"];
-// Only quota windows and a repeat of the HTTP model header are output-free.
 function projectedHeaders(headers: unknown, served: string | null) {
   if (!headers || typeof headers !== "object" || Array.isArray(headers)) return false;
   return Object.entries(headers).every(([name, value]) => {
@@ -78,7 +73,6 @@ function quotaWindow(v: unknown) {
     && [v.window_minutes, v.reset_at].every(x => x === undefined || (Number.isSafeInteger(x) && x >= 0)));
 }
 
-/** Known events without output. A changed model identity or an extra field is not one of them. */
 export function outputFree(e: Row, identity: StreamIdentity) {
   switch (e.type) {
     case "keepalive":
@@ -87,7 +81,6 @@ export function outputFree(e: Row, identity: StreamIdentity) {
       return only(e, "type", "sequence_number", "replayUnsafe", "stream_id") && identity.matches(e)
         && (e.replayUnsafe === undefined || e.replayUnsafe === false);
     case "response.metadata":
-      // A bare notice. Anything with content is reviewed separately.
       return only(e, "type", "sequence_number", "response_id", "metadata", "replayUnsafe", "stream_id") && identity.matches(e)
         && (e.replayUnsafe === undefined || e.replayUnsafe === false)
         && (e.response_id === undefined || (!!identity.id && e.response_id === identity.id))
@@ -110,13 +103,11 @@ export function outputFree(e: Row, identity: StreamIdentity) {
   }
 }
 
-/** Lane-bound events and projected quota or model headers need a fully bound response. */
 export function needsBinding(e: Row) {
   return e.stream_id !== undefined
     || (e.type === "codex.response.metadata" && Object.keys(e.headers).some(name => !flagHeaders.includes(name)));
 }
 
-/** Codex can ask OCX to omit these fields. The final copies always carry them. */
 export function excludedFields(header: string | null): Set<string> {
   if (!header || header.length > 128) return new Set();
   const fields = header.split(",").map(s => s.trim());
@@ -136,7 +127,6 @@ function sameHidden(item: unknown, expected: Row) {
     && (!Object.hasOwn(expected, "encrypted_content") || item.encrypted_content === expected.encrypted_content);
 }
 
-/** Signed reasoning may follow the reply as complete added/done pairs at the next indexes. */
 export class HiddenTail {
   readonly items: Row[] = [];
   private pending?: Row;
@@ -157,7 +147,6 @@ export class HiddenTail {
   settled() {
     return !this.pending;
   }
-  /** The terminal copy must list the reply and exactly these items after it. */
   matches(output: Row[], index: number, copy: Row) {
     return output[index] === copy && output.length === index + 1 + this.items.length
       && this.items.every((entry, j) => sameHidden(output[index + 1 + j], entry)

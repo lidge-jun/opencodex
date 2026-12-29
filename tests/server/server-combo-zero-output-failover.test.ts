@@ -164,6 +164,32 @@ function comboConfig(
   };
 }
 
+type RunTurnEmit = Parameters<NonNullable<ProviderAdapter["runTurn"]>>[2];
+
+async function runTurnFailover(primary: (emit: RunTurnEmit) => void, backup: string, request: Record<string, unknown>) {
+  const hits: string[] = [];
+  customRunTurn = async (parsed, _incoming, emit) => {
+    hits.push(parsed.modelId);
+    if (parsed.modelId === "m1") return primary(emit);
+    emit({ type: "text_delta", text: backup });
+    emit({ type: "done" });
+  };
+  const config = comboConfig({
+    a: provider("test-run-turn", "https://a.test/v1", "key-a"),
+    b: provider("test-run-turn", "https://b.test/v1", "key-b"),
+  });
+  const parent: RequestLogContext = { model: "", provider: "" };
+  const response = await handleResponses(new Request("http://localhost/v1/responses", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "combo/free", ...request }),
+  }), config, parent);
+  const body = await response.text();
+  expect(response.status).toBe(200);
+  expect(hits).toEqual(["m1", "m2"]);
+  return body;
+}
+
 describe("combo zero-output bare Responses error failover", () => {
   test("zero-output bare Responses SSE error hops before committing the child stream", async () => {
     const hits: string[] = [];
@@ -645,72 +671,30 @@ describe("combo zero-output bare Responses error failover", () => {
 
   for (const stream of [false, true]) {
     test(`${stream ? "streaming" : "non-streaming"} zero-output max_output_tokens terminal fails over to backup target`, async () => {
-      const hits: string[] = [];
-      customRunTurn = async (parsed, _incoming, emit) => {
-        hits.push(parsed.modelId);
-        if (parsed.modelId === "m1") {
-          emit({ type: "heartbeat" });
-          emit({
-            type: "incomplete",
-            reason: "max_output_tokens",
-            usage: { inputTokens: 10, outputTokens: 0, totalTokens: 10 },
-          });
-          return;
-        }
-        emit({ type: "text_delta", text: "zero-output failover backup" });
-        emit({ type: "done" });
-      };
-      const config = comboConfig({
-        a: provider("test-run-turn", "https://a.test/v1", "key-a"),
-        b: provider("test-run-turn", "https://b.test/v1", "key-b"),
-      });
-
-      const parent: RequestLogContext = { model: "", provider: "" };
-      const response = await handleResponses(new Request("http://localhost/v1/responses", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ model: "combo/free", input: "hello", stream }),
-      }), config, parent);
-      const body = await response.text();
-      expect(response.status).toBe(200);
+      const body = await runTurnFailover(emit => {
+        emit({ type: "heartbeat" });
+        emit({
+          type: "incomplete",
+          reason: "max_output_tokens",
+          usage: { inputTokens: 10, outputTokens: 0, totalTokens: 10 },
+        });
+      }, "zero-output failover backup", { input: "hello", stream });
       expect(body).toContain("zero-output failover backup");
-      expect(hits).toEqual(["m1", "m2"]);
       expect(isComboTargetInCooldown("free", { provider: "a", model: "m1" })).toBe(false);
     });
   }
 
   for (const stream of [false, true]) {
     test(`${stream ? "streaming" : "non-streaming"} zero-output done length terminal fails over to backup target`, async () => {
-      const hits: string[] = [];
-      customRunTurn = async (parsed, _incoming, emit) => {
-        hits.push(parsed.modelId);
-        if (parsed.modelId === "m1") {
-          emit({ type: "heartbeat" });
-          emit({
-            type: "done",
-            stopReason: "max_tokens",
-            usage: { inputTokens: 15, outputTokens: 0, totalTokens: 15 },
-          });
-          return;
-        }
-        emit({ type: "text_delta", text: "done-limit backup" });
-        emit({ type: "done" });
-      };
-      const config = comboConfig({
-        a: provider("test-run-turn", "https://a.test/v1", "key-a"),
-        b: provider("test-run-turn", "https://b.test/v1", "key-b"),
-      });
-
-      const parent: RequestLogContext = { model: "", provider: "" };
-      const response = await handleResponses(new Request("http://localhost/v1/responses", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ model: "combo/free", input: "hello", stream }),
-      }), config, parent);
-      const body = await response.text();
-      expect(response.status).toBe(200);
+      const body = await runTurnFailover(emit => {
+        emit({ type: "heartbeat" });
+        emit({
+          type: "done",
+          stopReason: "max_tokens",
+          usage: { inputTokens: 15, outputTokens: 0, totalTokens: 15 },
+        });
+      }, "done-limit backup", { input: "hello", stream });
       expect(body).toContain("done-limit backup");
-      expect(hits).toEqual(["m1", "m2"]);
     });
   }
 
@@ -748,234 +732,105 @@ describe("combo zero-output bare Responses error failover", () => {
   }
 
   test("remote compaction zero-output max_output_tokens terminal fails over to backup target", async () => {
-    const hits: string[] = [];
-    customRunTurn = async (parsed, _incoming, emit) => {
-      hits.push(parsed.modelId);
-      if (parsed.modelId === "m1") {
-        emit({ type: "heartbeat" });
-        emit({
-          type: "incomplete",
-          reason: "max_output_tokens",
-          usage: { inputTokens: 100, outputTokens: 0, totalTokens: 100 },
-        });
-        return;
-      }
-      emit({ type: "text_delta", text: "compacted summary output" });
-      emit({ type: "done" });
-    };
-    const config = comboConfig({
-      a: provider("test-run-turn", "https://a.test/v1", "key-a"),
-      b: provider("test-run-turn", "https://b.test/v1", "key-b"),
+    const body = await runTurnFailover(emit => {
+      emit({ type: "heartbeat" });
+      emit({
+        type: "incomplete",
+        reason: "max_output_tokens",
+        usage: { inputTokens: 100, outputTokens: 0, totalTokens: 100 },
+      });
+    }, "compacted summary output", {
+      input: [
+        { type: "message", role: "user", content: "previous context" },
+        { type: "compaction_trigger" },
+      ],
+      stream: true,
     });
-
-    const parent: RequestLogContext = { model: "", provider: "" };
-    const response = await handleResponses(new Request("http://localhost/v1/responses", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        model: "combo/free",
-        input: [
-          { type: "message", role: "user", content: "previous context" },
-          { type: "compaction_trigger" },
-        ],
-        stream: true,
-      }),
-    }), config, parent);
-    const body = await response.text();
-    expect(response.status).toBe(200);
     expect(body).toContain('"type":"compaction"');
-    expect(hits).toEqual(["m1", "m2"]);
   });
 
   for (const stream of [false, true]) {
     test(`${stream ? "streaming" : "non-streaming"} reasoning followed by max_output_tokens terminal fails over to backup target`, async () => {
-      const hits: string[] = [];
-      customRunTurn = async (parsed, _incoming, emit) => {
-        hits.push(parsed.modelId);
-        if (parsed.modelId === "m1") {
-          emit({ type: "heartbeat" });
-          emit({ type: "thinking_delta", thinking: "deep reflection on problem..." });
-          emit({
-            type: "incomplete",
-            reason: "max_output_tokens",
-            usage: { inputTokens: 50, outputTokens: 200, totalTokens: 250 },
-          });
-          return;
-        }
-        emit({ type: "text_delta", text: "backup target answer" });
-        emit({ type: "done" });
-      };
-      const config = comboConfig({
-        a: provider("test-run-turn", "https://a.test/v1", "key-a"),
-        b: provider("test-run-turn", "https://b.test/v1", "key-b"),
-      });
-
-      const parent: RequestLogContext = { model: "", provider: "" };
-      const response = await handleResponses(new Request("http://localhost/v1/responses", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ model: "combo/free", input: "hello", stream }),
-      }), config, parent);
-      const body = await response.text();
-      expect(response.status).toBe(200);
+      const body = await runTurnFailover(emit => {
+        emit({ type: "heartbeat" });
+        emit({ type: "thinking_delta", thinking: "deep reflection on problem..." });
+        emit({
+          type: "incomplete",
+          reason: "max_output_tokens",
+          usage: { inputTokens: 50, outputTokens: 200, totalTokens: 250 },
+        });
+      }, "backup target answer", { input: "hello", stream });
       expect(body).toContain("backup target answer");
-      expect(hits).toEqual(["m1", "m2"]);
     });
   }
 
   test("remote compaction with reasoning deltas before max_output_tokens terminal fails over to backup target", async () => {
-    const hits: string[] = [];
-    customRunTurn = async (parsed, _incoming, emit) => {
-      hits.push(parsed.modelId);
-      if (parsed.modelId === "m1") {
-        emit({ type: "heartbeat" });
-        emit({ type: "thinking_delta", thinking: "thinking during compaction..." });
-        emit({
-          type: "incomplete",
-          reason: "max_output_tokens",
-          usage: { inputTokens: 100, outputTokens: 500, totalTokens: 600 },
-        });
-        return;
-      }
-      emit({ type: "text_delta", text: "compacted summary output from backup" });
-      emit({ type: "done" });
-    };
-    const config = comboConfig({
-      a: provider("test-run-turn", "https://a.test/v1", "key-a"),
-      b: provider("test-run-turn", "https://b.test/v1", "key-b"),
+    const body = await runTurnFailover(emit => {
+      emit({ type: "heartbeat" });
+      emit({ type: "thinking_delta", thinking: "thinking during compaction..." });
+      emit({
+        type: "incomplete",
+        reason: "max_output_tokens",
+        usage: { inputTokens: 100, outputTokens: 500, totalTokens: 600 },
+      });
+    }, "compacted summary output from backup", {
+      input: [
+        { type: "message", role: "user", content: "previous context" },
+        { type: "compaction_trigger" },
+      ],
+      stream: true,
     });
-
-    const parent: RequestLogContext = { model: "", provider: "" };
-    const response = await handleResponses(new Request("http://localhost/v1/responses", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        model: "combo/free",
-        input: [
-          { type: "message", role: "user", content: "previous context" },
-          { type: "compaction_trigger" },
-        ],
-        stream: true,
-      }),
-    }), config, parent);
-    const body = await response.text();
-    expect(response.status).toBe(200);
     expect(body).toContain('"type":"compaction"');
-    expect(hits).toEqual(["m1", "m2"]);
   });
 
   test("streaming long reasoning sequence (>1024 deltas) followed by max_tokens terminal fails over to backup target", async () => {
-    const hits: string[] = [];
-    customRunTurn = async (parsed, _incoming, emit) => {
-      hits.push(parsed.modelId);
-      if (parsed.modelId === "m1") {
-        emit({ type: "heartbeat" });
-        for (let i = 0; i < 2_000; i++) {
-          emit({ type: "thinking_delta", thinking: `step ${i} ` });
-        }
-        emit({
-          type: "done",
-          stopReason: "max_tokens",
-          usage: { inputTokens: 100, outputTokens: 2000, totalTokens: 2100 },
-        });
-        return;
+    const body = await runTurnFailover(emit => {
+      emit({ type: "heartbeat" });
+      for (let i = 0; i < 2_000; i++) {
+        emit({ type: "thinking_delta", thinking: `step ${i} ` });
       }
-      emit({ type: "text_delta", text: "long-reasoning backup answer" });
-      emit({ type: "done" });
-    };
-    const config = comboConfig({
-      a: provider("test-run-turn", "https://a.test/v1", "key-a"),
-      b: provider("test-run-turn", "https://b.test/v1", "key-b"),
-    });
-
-    const parent: RequestLogContext = { model: "", provider: "" };
-    const response = await handleResponses(new Request("http://localhost/v1/responses", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ model: "combo/free", input: "hello", stream: true }),
-    }), config, parent);
-    const body = await response.text();
-    expect(response.status).toBe(200);
+      emit({
+        type: "done",
+        stopReason: "max_tokens",
+        usage: { inputTokens: 100, outputTokens: 2000, totalTokens: 2100 },
+      });
+    }, "long-reasoning backup answer", { input: "hello", stream: true });
     expect(body).toContain("long-reasoning backup answer");
-    expect(hits).toEqual(["m1", "m2"]);
   });
 
   test("remote compaction with text deltas before max_tokens terminal fails over to backup target", async () => {
-    const hits: string[] = [];
-    customRunTurn = async (parsed, _incoming, emit) => {
-      hits.push(parsed.modelId);
-      if (parsed.modelId === "m1") {
-        emit({ type: "heartbeat" });
-        emit({ type: "thinking_delta", thinking: "analyzing conversation..." });
-        emit({ type: "text_delta", text: "Partial summary of progress so far..." });
-        emit({
-          type: "done",
-          stopReason: "max_tokens",
-          usage: { inputTokens: 500, outputTokens: 4096, totalTokens: 4596 },
-        });
-        return;
-      }
-      emit({ type: "text_delta", text: "complete compacted summary from backup" });
-      emit({ type: "done" });
-    };
-    const config = comboConfig({
-      a: provider("test-run-turn", "https://a.test/v1", "key-a"),
-      b: provider("test-run-turn", "https://b.test/v1", "key-b"),
+    const body = await runTurnFailover(emit => {
+      emit({ type: "heartbeat" });
+      emit({ type: "thinking_delta", thinking: "analyzing conversation..." });
+      emit({ type: "text_delta", text: "Partial summary of progress so far..." });
+      emit({
+        type: "done",
+        stopReason: "max_tokens",
+        usage: { inputTokens: 500, outputTokens: 4096, totalTokens: 4596 },
+      });
+    }, "complete compacted summary from backup", {
+      input: [
+        { type: "message", role: "user", content: "long conversation" },
+        { type: "compaction_trigger" },
+      ],
+      stream: true,
     });
-
-    const parent: RequestLogContext = { model: "", provider: "" };
-    const response = await handleResponses(new Request("http://localhost/v1/responses", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        model: "combo/free",
-        input: [
-          { type: "message", role: "user", content: "long conversation" },
-          { type: "compaction_trigger" },
-        ],
-        stream: true,
-      }),
-    }), config, parent);
-    const body = await response.text();
-    expect(response.status).toBe(200);
     expect(body).toContain('"type":"compaction"');
     expect(body).not.toContain("Incomplete response returned");
-    expect(hits).toEqual(["m1", "m2"]);
   });
 
   for (const stream of [false, true]) {
     test(`${stream ? "streaming" : "non-streaming"} empty text_delta before max_output_tokens terminal fails over`, async () => {
-      const hits: string[] = [];
-      customRunTurn = async (parsed, _incoming, emit) => {
-        hits.push(parsed.modelId);
-        if (parsed.modelId === "m1") {
-          emit({ type: "heartbeat" });
-          emit({ type: "text_delta", text: "" });
-          emit({
-            type: "incomplete",
-            reason: "max_output_tokens",
-            usage: { inputTokens: 40, outputTokens: 0, totalTokens: 40 },
-          });
-          return;
-        }
-        emit({ type: "text_delta", text: "empty-delta backup answer" });
-        emit({ type: "done" });
-      };
-      const config = comboConfig({
-        a: provider("test-run-turn", "https://a.test/v1", "key-a"),
-        b: provider("test-run-turn", "https://b.test/v1", "key-b"),
-      });
-
-      const parent: RequestLogContext = { model: "", provider: "" };
-      const response = await handleResponses(new Request("http://localhost/v1/responses", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ model: "combo/free", input: "hello", stream }),
-      }), config, parent);
-      const body = await response.text();
-      expect(response.status).toBe(200);
+      const body = await runTurnFailover(emit => {
+        emit({ type: "heartbeat" });
+        emit({ type: "text_delta", text: "" });
+        emit({
+          type: "incomplete",
+          reason: "max_output_tokens",
+          usage: { inputTokens: 40, outputTokens: 0, totalTokens: 40 },
+        });
+      }, "empty-delta backup answer", { input: "hello", stream });
       expect(body).toContain("empty-delta backup answer");
-      expect(hits).toEqual(["m1", "m2"]);
     });
   }
 
