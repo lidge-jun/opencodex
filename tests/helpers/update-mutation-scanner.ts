@@ -95,17 +95,17 @@ function stateCallAllowed(node: ts.CallExpression, file: string): boolean {
   const line = node.getSourceFile().getLineAndCharacterOfPosition(node.getStart()).line + 1;
   const allowedLines = {
     "src/update/state-snapshot.mjs": {
-      chmodSync: [95, 107], closeSync: [76, 98, 108], existsSync: [384, 588], fsyncSync: [72, 96, 107],
-      lstatSync: [41, 54, 58, 189, 381], mkdirSync: [385, 413], openSync: [71, 91, 106],
-      readFileSync: [172, 173, 258, 267, 497, 498, 499], readdirSync: [157, 266, 305],
-      renameSync: [100, 109], rmSync: [285, 287, 288, 390, 462], rmdirSync: [315], statSync: [226],
-      writeFileSync: [94, 107], spawnSync: [205, 212, 219],
+      chmodSync: [96, 108], closeSync: [77, 99, 109], existsSync: [385, 589], fsyncSync: [73, 97, 108],
+      lstatSync: [42, 55, 59, 190, 382], mkdirSync: [386, 414], openSync: [72, 92, 107],
+      readFileSync: [173, 174, 259, 268, 498, 499, 500], readdirSync: [158, 267, 306],
+      renameSync: [101, 110], rmSync: [286, 288, 289, 391, 463], rmdirSync: [316], statSync: [227],
+      writeFileSync: [95, 108], spawnSync: [206, 213, 220],
     },
     "src/update/state-restore.mjs": {
-      chmodSync: [174], closeSync: [102, 177], existsSync: [541], fsyncSync: [100, 176],
-      lstatSync: [80, 84, 122, 188, 1181], readdirSync: [1182, 1197], mkdirSync: [168], openSync: [100, 171], readFileSync: [194],
-      renameSync: [178], statSync: [159], unlinkSync: [1131], writeFileSync: [175],
-      spawnSync: [138, 145, 152],
+      chmodSync: [175], closeSync: [103, 178], existsSync: [542], fsyncSync: [101, 177],
+      lstatSync: [81, 85, 123, 189, 1182], readdirSync: [1183, 1198], mkdirSync: [169], openSync: [101, 172], readFileSync: [195],
+      renameSync: [179], statSync: [160], unlinkSync: [1132], writeFileSync: [176],
+      spawnSync: [139, 146, 153],
     },
   }[file]?.[name] ?? [];
   if (!allowedLines.includes(line)) return false;

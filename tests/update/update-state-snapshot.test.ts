@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve, toNamespacedPath } from "node:path";
 import { pathToFileURL } from "node:url";
 import { trustedWindowsSystemDirectory } from "../../src/service/desktop-supervision.mjs";
+import { icaclsNamesPath } from "../../src/lib/icacls-output.mjs";
 import { codexFastPathReason } from "../../src/cli/codex-launcher";
 import { commandNames } from "../../src/cli/registry";
 import { parseCliHead } from "../../src/cli/root";
@@ -912,7 +913,7 @@ describe("U-06 Node state snapshots", () => {
         const namespaced = toNamespacedPath(resolve(target));
         const res = spawnSync(join(system32, "icacls.exe"), [namespaced, "/findsid", `*${sid}`], { encoding: "utf8", windowsHide: true });
         expect(res.status, res.stderr).toBe(0);
-        return String(res.stdout ?? "").includes(namespaced);
+        return icaclsNamesPath(String(res.stdout ?? ""), namespaced);
       };
       const assertPrivateAcl = (target: string) => {
         expect(hasSid(target, ownerSid!)).toBe(true);
@@ -943,6 +944,21 @@ describe("U-06 Node state snapshots", () => {
       rmSync(toNamespacedPath(longBase), { recursive: true, force: true });
     }
     expect(existsSync(toNamespacedPath(longBase))).toBe(false);
+  }, 30_000);
+
+  test.skipIf(process.platform !== "win32")("works in a home directory whose name icacls does not print in UTF-8", () => {
+    home = join(root, "\uD64D\uAE38\uB3D9 \u00FC", "\uC624\uD508");
+    seed();
+    const snapshot = createStateSnapshot({ home, roots: {}, readerContract: contract, attemptId: "attempt-name-0001" });
+    write(join(home, "state-manifest.json"), manifestWith({ config: { format: 3, minReader: 3, kind: "authoritative", rollback: "keep" } }));
+    expect(restoreState({ home, roots: {}, snapshotDir: snapshot.path })).toMatchObject({ ok: true, attemptId: "attempt-name-0001" });
+    // A grant to everybody is still noticed there, also on a path that ends in such a name.
+    const icacls = (...args: string[]) => String(spawnSync(join(trustedWindowsSystemDirectory(), "icacls.exe"), [home, ...args], { encoding: "utf8", windowsHide: true }).stdout);
+    expect(icaclsNamesPath(icacls("/findsid", "*S-1-1-0"), home)).toBe(false);
+    icacls("/grant", "*S-1-1-0:(R)");
+    expect(icaclsNamesPath(icacls("/findsid", "*S-1-1-0"), home)).toBe(true);
+    icacls("/remove:g", "*S-1-1-0");
+    expect(icaclsNamesPath(icacls("/findsid", "*S-1-1-0"), home)).toBe(false);
   }, 30_000);
 
   test.skipIf(process.platform !== "win32")("preserves non-secret icacls exit and error diagnostics for snapshot and restore failures", () => {

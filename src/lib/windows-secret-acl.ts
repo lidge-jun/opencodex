@@ -44,6 +44,7 @@ import {
   waitForSubprocessExit,
   type SubprocessDeadlineScheduler,
 } from "./bounded-subprocess";
+import { icaclsNamesPath } from "./icacls-output.mjs";
 import { resolveTrustedWindowsIcaclsExe } from "./windows-elevation";
 import { verifyWindowsEntriesAcl, verifyWindowsEntriesAclAsync, verifyWindowsPrivateEntries, verifyWindowsPrivateEntriesAsync } from "./windows-owner-acl";
 import {
@@ -1132,7 +1133,7 @@ function runIcacls(targetPath: string, directory: boolean, deadline: number, ext
       // icacls /findsid echoes the target path in its "SID Found" line only when the SID
       // still holds an ACE; the summary lines carry only counts. Matching the path echo —
       // not the (localized) prose — keeps the check locale-independent.
-      if (found.stdout.includes(targetPath)) {
+      if (icaclsNamesPath(found.stdout, targetPath)) {
         throw icaclsError("/remove:g", removal, removalMeta);
       }
     }
@@ -1187,7 +1188,7 @@ async function runIcaclsAsync(targetPath: string, directory: boolean, deadline: 
     for (const sid of BROAD_SIDS) {
       const { result: found, meta: foundMeta } = await run("/findsid", [targetPath, "/findsid", sid]);
       if (!found.success) throw icaclsError("/findsid", found, foundMeta);
-      if (found.stdout.includes(targetPath)) {
+      if (icaclsNamesPath(found.stdout, targetPath)) {
         throw icaclsError("/remove:g", removal, removalMeta);
       }
     }
@@ -1366,7 +1367,7 @@ function describeAclStateAfterTimeout(targetPath: string, deadline: number): str
       if (remaining <= 0) return "ACL state unverified (budget exhausted)";
       const found = icaclsRunner([targetPath, "/findsid", sid], remaining);
       if (!found.success) return "ACL state unverified (probe failed)";
-      if (found.stdout.includes(targetPath)) return "broad ACL grants still present";
+      if (icaclsNamesPath(found.stdout, targetPath)) return "broad ACL grants still present";
     }
     return "no broad ACL grants detected (hardening still incomplete)";
   } catch {
@@ -1381,7 +1382,7 @@ async function describeAclStateAfterTimeoutAsync(targetPath: string, deadline: n
       if (remaining <= 0) return "ACL state unverified (budget exhausted)";
       const found = await awaitAsyncIcaclsRunner([targetPath, "/findsid", sid], remaining);
       if (!found.success) return "ACL state unverified (probe failed)";
-      if (found.stdout.includes(targetPath)) return "broad ACL grants still present";
+      if (icaclsNamesPath(found.stdout, targetPath)) return "broad ACL grants still present";
     }
     return "no broad ACL grants detected (hardening still incomplete)";
   } catch {
