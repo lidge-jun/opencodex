@@ -30,7 +30,7 @@ These answer in the CLI head and never reach the proxy, so they work with nothin
 | [accounts](01_surface_accounts.md) | 80 |
 | [agents-routing](01_surface_agents-routing.md) | 80 |
 | [integrations](01_surface_integrations.md) | 56 |
-| [observe-system](01_surface_observe-system.md) | 103 |
+| [observe-system](01_surface_observe-system.md) | 104 |
 | [access-remote](01_surface_access-remote.md) | 57 |
 | [lab](01_surface_lab.md) | 21 |
 
@@ -1989,6 +1989,6 @@ Original invocation order. These headings preserve links to the previous single-
 
 ## Counts
 
-- declared capabilities: 484
-- of those, state-changing: 299
+- declared capabilities: 485
+- of those, state-changing: 300
 - head-resolved invocations: 2

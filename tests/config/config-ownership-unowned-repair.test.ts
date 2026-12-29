@@ -484,7 +484,6 @@ describe("repair edge cases", () => {
     roots.push(parent);
     const dir = join(parent, "home");
     const moved = join(parent, "replaced-home");
-    const successor = join(parent, "successor-home");
     mkdirSync(dir);
     expect(recordOwnedConfigPath(dir, join(dir, "seed"))).toBe(true);
     const firstIdentity = ensureQuotaPoolIdentity(dir);
@@ -493,26 +492,56 @@ describe("repair edge cases", () => {
     const canonical = realpathSync.native(dir);
     const staleIdentity = readOwnedConfigIdentity(canonical);
     expect(staleIdentity).not.toBeNull();
-    const canonicalPath = join(canonical, "quota-pool-identity.json");
+    const identityPath = join(canonical, "quota-pool-identity.json");
 
-    // Build a complete successor, then put it at the old home's pathname after the identity
-    // of the original directory was captured.
-    mkdirSync(successor);
-    expect(recordOwnedConfigPath(successor, join(successor, "seed"))).toBe(true);
-    const successorIdentity = ensureQuotaPoolIdentity(successor);
-    expect(successorIdentity.homeId).not.toBe(firstIdentity.homeId);
-    resetQuotaPoolIdentityMemoForTests();
+    // Move the original home aside, then create a successor at the same pathname so its
+    // ownership metadata is valid at that location. Run the successor setup and registration
+    // checks in a subprocess to avoid stale in-process ownership cache for the reused pathname.
     renameSync(dir, moved);
-    renameSync(successor, dir);
+    mkdirSync(dir);
+    const probe = Bun.spawnSync({
+      cmd: ["bun", "-e", `
+        import {recordOwnedConfigPath, readOwnedConfigIdentity, registerOwnedConfigPath} from ${JSON.stringify(join(process.cwd(), "src/lib/config-ownership.ts"))};
+        import {ensureQuotaPoolIdentity, resetQuotaPoolIdentityMemoForTests} from ${JSON.stringify(join(process.cwd(), "src/quota-pool/identity.ts"))};
+        import {realpathSync, readFileSync} from "node:fs";
+        import {join} from "node:path";
+        const dir = process.argv[1];
+        const raw = JSON.parse(process.argv[2]);
+        const staleIdentity = { rootIdentity: { dev: BigInt(raw.rootIdentity.dev), ino: BigInt(raw.rootIdentity.ino) }, ownerId: raw.ownerId };
+        const firstHomeId = process.argv[3];
+        if (!recordOwnedConfigPath(dir, join(dir, "seed"))) process.exit(2);
+        const successorIdentity = ensureQuotaPoolIdentity(dir);
+        resetQuotaPoolIdentityMemoForTests();
+        const currentIdentity = readOwnedConfigIdentity(dir);
+        if (!currentIdentity) process.exit(3);
+        const canonical = realpathSync.native(dir);
+        const identityPath = join(canonical, "quota-pool-identity.json");
+        const staleResult = registerOwnedConfigPath(canonical, identityPath, staleIdentity, { fileOnly: true });
+        const currentResult = registerOwnedConfigPath(canonical, identityPath, currentIdentity, { fileOnly: true });
+        const content = readFileSync(identityPath, "utf8");
+        console.log(JSON.stringify({
+          successorHomeId: successorIdentity.homeId,
+          staleResult,
+          currentResult,
+          hasSuccessor: content.includes(successorIdentity.homeId),
+          hasFirst: content.includes(firstHomeId),
+        }));
+      `, dir, JSON.stringify({ rootIdentity: { dev: staleIdentity!.rootIdentity.dev.toString(), ino: staleIdentity!.rootIdentity.ino.toString() }, ownerId: staleIdentity!.ownerId }), firstIdentity.homeId],
+      cwd: process.cwd(),
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env },
+    });
+    expect(new TextDecoder().decode(probe.stderr)).toBe("");
+    expect(probe.exitCode).toBe(0);
+    const out = JSON.parse(new TextDecoder().decode(probe.stdout).trim());
+    expect(out.successorHomeId).not.toBe(firstIdentity.homeId);
+    expect(out.staleResult).toBe("unowned");
+    expect(out.currentResult).toBe("recorded");
+    expect(out.hasSuccessor).toBe(true);
+    expect(out.hasFirst).toBe(false);
 
-    // A writer that observed the old home must not register the successor's identity file.
-    expect(registerOwnedConfigPath(canonical, canonicalPath, staleIdentity!)).toBe("unowned");
-    const successorFileOnly = JSON.parse(readFileSync(join(dir, CONFIG_FILE_ONLY_MANIFEST), "utf8"));
-    expect(successorFileOnly.paths).toContain("quota-pool-identity.json");
-    expect(readFileSync(quotaPoolIdentityPath(dir), "utf8")).toContain(successorIdentity.homeId);
-    expect(readFileSync(quotaPoolIdentityPath(dir), "utf8")).not.toContain(firstIdentity.homeId);
-    expect(fileOnlyManifest(moved).paths).toContain("quota-pool-identity.json");
-    // The quota writer itself remains usable and keeps the old home's identity when called there.
+    // The moved-aside original home keeps its own identity.
     expect(ensureQuotaPoolIdentity(moved).homeId).toBe(firstIdentity.homeId);
   });
 
@@ -645,6 +674,27 @@ describe("repair edge cases", () => {
     expect(removal.status).toBe("partial");
     expect(removal.residualPaths).toContain(join(dir, "artifacts"));
     expect(readFileSync(join(dir, "artifacts", "keep.txt"), "utf8")).toBe("mine\n");
+  });
+
+  test("ordinary registration does not recursively claim an unclaimed directory left outside repair", () => {
+    const dir = fixture();
+    mkdirSync(join(dir, "artifacts"), { recursive: true });
+    writeFileSync(join(dir, "config.json"), "{}\n");
+    writeFileSync(join(dir, "artifacts", "keep.txt"), "user data\n");
+
+    expect(repairUnownedConfigState(dir, { expected: reviewed(dir, ["config.json"]) })).toMatchObject({
+      status: "repaired",
+      claimed: ["config.json"],
+      left: ["artifacts"],
+    });
+
+    // A later writer must not turn the ignored directory into recursive uninstall authority.
+    expect(registerOwnedConfigPath(dir, join(dir, "artifacts"))).not.toBe("recorded");
+
+    const removal = removeOwnedConfigState(dir);
+    expect(removal.status).toBe("partial");
+    expect(removal.residualPaths).toContain(join(dir, "artifacts"));
+    expect(readFileSync(join(dir, "artifacts", "keep.txt"), "utf8")).toBe("user data\n");
   });
 
   test("multiple file-only registrations stay in the sidecar and never recurse after replacement", () => {

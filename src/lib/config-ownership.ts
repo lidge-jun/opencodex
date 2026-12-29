@@ -80,6 +80,8 @@ type FileOnlyManifest = {
   ownerId: string;
   root: string;
   paths: string[];
+  /** Top-level names intentionally left unclaimed by repair. */
+  ignored?: string[];
 };
 
 /**
@@ -265,7 +267,12 @@ function isFileOnlyManifest(value: unknown): value is FileOnlyManifest {
     && typeof manifest.root === "string"
     && Array.isArray(manifest.paths)
     && manifest.paths.length <= MANIFEST_MAX_PATHS
-    && manifest.paths.every(path => typeof path === "string");
+    && manifest.paths.every(path => typeof path === "string")
+    && (manifest.ignored === undefined || (
+      Array.isArray(manifest.ignored)
+      && manifest.ignored.length <= MANIFEST_MAX_PATHS
+      && manifest.ignored.every(path => typeof path === "string")
+    ));
 }
 
 function fileOnlyManifestPath(configDir: string): string {
@@ -881,7 +888,14 @@ export function repairUnownedConfigState(
   // File-only repair entries live in the sidecar. The v1 manifest deliberately omits them:
   // an older build must never treat a reviewed regular file as permission to recurse.
   const manifest: ConfigUninstallManifest = { ...owner, paths: [] };
-  const fileOnlyManifest: FileOnlyManifest = { version: 1, ownerId: owner.ownerId, root: owner.root, paths: [...files].sort() };
+  const ignoredTop = [...new Set(left.map(name => name.split("/")[0] ?? name).filter(Boolean))].sort();
+  const fileOnlyManifest: FileOnlyManifest = {
+    version: 1,
+    ownerId: owner.ownerId,
+    root: owner.root,
+    paths: [...files].sort(),
+    ignored: ignoredTop,
+  };
   try {
     // Revalidate after the owner marker exists. It is excluded by name, so a new unknown
     // entry still refuses. A failure here leaves the recoverable owner-only marker.
@@ -1205,7 +1219,37 @@ export function registerOwnedConfigPath(
         throw new ConfigOwnershipLockError("file-only ownership metadata is invalid or belongs to another home");
       }
       const listedAsFileOnly = existingFileOnlyState.present && (existingFileOnlyState.paths ?? []).includes(rel);
-          const nextPaths = options.fileOnly || listedAsFileOnly
+      // A repaired home records reviewed regular files in a sidecar and may intentionally leave
+      // existing directories/symlinks unclaimed. Never turn that into recursive uninstall authority.
+      if (existingFileOnlyState.present && !listedAsFileOnly && !current.manifest.paths.includes(rel)) {
+        const sidecar = readFileOnlyManifest(configDir, current.owner);
+        const top = rel.split("/")[0] ?? rel;
+        const ignored = sidecar?.ignored;
+        const explicitlyIgnored = Array.isArray(ignored) && ignored.includes(top);
+        const legacyRepaired = sidecar != null && ignored === undefined && current.manifest.paths.length === 0;
+        if (explicitlyIgnored || legacyRepaired) {
+          let isDirOrSymlink = false;
+          try {
+            const st = lstatSync(targetPath);
+            isDirOrSymlink = st.isDirectory() || st.isSymbolicLink();
+          } catch {
+            // Missing path.
+          }
+          // Never claim an existing ignored/legacy directory or symlink recursively.
+          if (isDirOrSymlink) {
+            return null;
+          }
+          // For explicitly-ignored names (left unclaimed by repair), refuse recursive registration.
+          // The name was excluded from repair review and must not gain uninstall authority over a
+          // directory tree. File-only registration is safe because uninstall never recurses for it.
+          if (explicitlyIgnored && !options.fileOnly) {
+            return null;
+          }
+          // Legacy repaired sidecar (no ignored field): only block existing dirs/symlinks above;
+          // allow normal registrations for regular files/absent paths to avoid breaking homes.
+        }
+      }
+      const nextPaths = options.fileOnly || listedAsFileOnly
         ? current.manifest.paths.filter(path => path !== rel)
         : current.manifest.paths.includes(rel)
           ? current.manifest.paths
@@ -1226,13 +1270,15 @@ export function registerOwnedConfigPath(
         if (sidecarState.present && sidecarState.paths === null) {
           throw new ConfigOwnershipLockError("file-only ownership metadata is invalid or belongs to another home");
         }
-        const existing = sidecarState.present ? sidecarState.paths ?? [] : [];
+        const existingSidecar = sidecarState.present ? readFileOnlyManifest(configDir, current.owner) : null;
+        const existing = existingSidecar?.paths ?? [];
         if (!existing.includes(rel)) {
           const fileOnly: FileOnlyManifest = {
             version: 1,
             ownerId: current.owner.ownerId,
             root: current.owner.root,
             paths: [...existing, rel].sort(),
+            ...(existingSidecar?.ignored !== undefined ? { ignored: existingSidecar.ignored } : {}),
           };
           const path = fileOnlyManifestPath(configDir);
           const temp = `${path}.${process.pid}.${randomUUID()}.tmp`;

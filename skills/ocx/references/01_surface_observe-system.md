@@ -1758,7 +1758,7 @@ Drives no management route.
 | `--expect-snapshot` | string | Bind --yes to the full-directory snapshot returned by a prior preview. |
 
 - Lists only known OpenCodex regular files, binds confirmation to the full directory snapshot, then records exactly those names.
-- Additions, removals, and type changes invalidate the preview; existing unknown or ignored entries stay untouched; content-only changes are out of scope.
+- Additions, removals, and type changes invalidate the preview; existing unknown or ignored entries stay untouched; content-only changes are outside this guarantee.
 - Never claims unknown, changed, directory, or symlink entries, never replaces existing ownership metadata, and never runs automatically.
 - Old OpenCodex 2.100.30-and-earlier homes can be unowned because their first command put a lock there before ownership could be claimed.
 - A person must confirm; agent-driven runs are refused.
