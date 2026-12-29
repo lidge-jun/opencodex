@@ -353,6 +353,13 @@ async function openOrcaTab(card: HTMLElement) {
   return container.querySelector<HTMLElement>("#integrations-panel-orca")!;
 }
 
+function expectSharedOrcaSettings(card: HTMLElement) {
+  expect(card.textContent).toContain("Shares Codex settings");
+  expect(card.querySelector('[role="alert"], [role="switch"]')).toBeNull();
+  expect(card.textContent).not.toContain("Retry");
+  expect(card.textContent).not.toContain("Launch Orca");
+}
+
 test("Orca waits for an older server's 404 before reporting shared Codex settings", async () => {
   const read = Promise.withResolvers<Response>();
   orcaRoute = () => read.promise;
@@ -361,8 +368,12 @@ test("Orca waits for an older server's 404 before reporting shared Codex setting
   expect(card.textContent).not.toContain("Shares Codex settings");
   expect(switchIn(card)).toBeNull();
   await act(async () => read.resolve(json({}, 404)));
-  expect(card.textContent).toContain("Shares Codex settings");
-  expect(card.querySelector('[role="alert"], [role="switch"]')).toBeNull();
+  expectSharedOrcaSettings(card);
+});
+
+test("Orca shares Codex settings when the server explicitly reports an unsupported launcher", async () => {
+  orcaRoute = () => json({ supported: false });
+  expectSharedOrcaSettings(await mountOrca());
 });
 
 test("Orca retries failed reads in both views without launching or writing cached settings", async () => {
