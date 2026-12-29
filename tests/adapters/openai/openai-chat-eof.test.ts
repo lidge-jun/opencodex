@@ -460,3 +460,70 @@ describe("openai-chat unnamed tool calls fail closed (#1514)", () => {
     expect(events.filter(e => e.type === "tool_call_end")).toHaveLength(1);
   });
 });
+
+describe("openai-chat SSE comment keepalives", () => {
+  test("SSE comment lines emit heartbeat events without affecting stream output", async () => {
+    const response = new Response([
+      ": keepalive\n\n",
+      ": still prefilling\r\n\r\n",
+      'data: {"choices":[{"delta":{"content":"hello"},"finish_reason":"stop"}]}\n\n',
+      "data: [DONE]\n\n",
+    ].join(""));
+
+    const rawEvents: AdapterEvent[] = [];
+    for await (const event of createOpenAIChatAdapter(provider).parseStream(response)) {
+      rawEvents.push(event);
+    }
+
+    expect(rawEvents.filter(e => e.type === "heartbeat")).toHaveLength(2);
+    expect(rawEvents.filter(e => e.type !== "heartbeat")).toEqual([
+      { type: "text_delta", text: "hello" },
+      { type: "done", usage: undefined },
+    ]);
+  });
+
+  test("comment-only EOF without terminal signal still fails closed", async () => {
+    const response = new Response(": keepalive\n\n: keepalive\n\n");
+    const rawEvents: AdapterEvent[] = [];
+    for await (const event of createOpenAIChatAdapter(provider).parseStream(response)) {
+      rawEvents.push(event);
+    }
+
+    expect(rawEvents.filter(e => e.type === "heartbeat")).toHaveLength(2);
+    expect(rawEvents.at(-1)?.type).toBe("error");
+    expect(rawEvents.some(e => e.type === "done")).toBe(false);
+  });
+
+  test("SSE comment keepalives keep the bridge stall watchdog alive across long prefill", async () => {
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        // 4 x 350ms = 1.4s total prefill (> 1s stallTimeoutSec), with keepalive comments
+        // arriving well inside each 1s window.
+        for (let i = 0; i < 4; i++) {
+          await new Promise(resolve => setTimeout(resolve, 350));
+          controller.enqueue(encoder.encode(": keepalive\n\n"));
+        }
+        controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n'));
+        controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+        controller.close();
+      },
+    });
+
+    const adapter = createOpenAIChatAdapter(provider);
+    const sse = bridgeToResponsesSSE(
+      adapter.parseStream(new Response(stream)),
+      "openai-chat/test-model",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      100,
+      { stallTimeoutSec: 1 },
+    );
+    const text = await new Response(sse).text();
+
+    expect(text).toContain("event: response.completed");
+    expect(text).not.toContain("upstream_stall_timeout");
+  });
+});

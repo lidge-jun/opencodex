@@ -372,6 +372,8 @@ export function createOpenAIChatAdapter(provider: OcxProviderConfig): ProviderAd
       };
 
       const handleDataLine = function* (line: string): Generator<AdapterEvent, "continue" | "terminate"> {
+        // SSE comments (`: keepalive`) prove upstream liveness during long prefill (parity with Anthropic/Google).
+        if (line.startsWith(":")) { yield { type: "heartbeat" }; return "continue"; }
         const rawPayload = sseFieldValue(line, "data");
         if (rawPayload === null) return "continue";
         const payload = rawPayload.trim();
