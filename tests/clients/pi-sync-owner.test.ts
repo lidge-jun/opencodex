@@ -5,9 +5,12 @@ import { join } from "node:path";
 import { buildClientConfig } from "../../src/clients/config-export";
 import type { ExportModel, PiGeneratedConfig } from "../../src/clients/config-export/contracts";
 import { PI_SYNC_ROUTE, refreshPiThroughServer } from "../../src/cli/pi-sync";
-import { catalogRefreshClientIds } from "../../src/integrations/catalog-refresh";
+import { setCatalogAutoRefreshClientFanout } from "../../src/codex/catalog-auto-refresh";
+import { loadConfig, saveConfig } from "../../src/config";
+import { catalogRefreshClientIds, refreshOwnedCatalogIntegrations } from "../../src/integrations/catalog-refresh";
 import { createIntegrationStateStore, type IntegrationStateStore } from "../../src/integrations/store";
 import { handleManagementAPI } from "../../src/server/management-api";
+import { syncEnabledClientIntegrations } from "../../src/server/management/config-routes";
 import { PI_SYNC_PATH, setIntegrationMutationFlightTestHooks, setIntegrationPathTestHooks } from "../../src/server/management/integration-routes";
 import { loadExportModels, resetExportSnapshotForTests } from "../../src/server/management/model-rows";
 import type { OcxConfig } from "../../src/types";
@@ -120,6 +123,7 @@ describe("POST /api/client-integrations/pi/sync", () => {
   });
 
   afterEach(() => {
+    setCatalogAutoRefreshClientFanout(null);
     setIntegrationPathTestHooks(null);
     setIntegrationMutationFlightTestHooks(null);
     isolation.restore();
@@ -164,6 +168,64 @@ describe("POST /api/client-integrations/pi/sync", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ ok: true, clientId: "pi", results: [{ client: "pi", ok: true, changed: true }] });
     expect(writtenIds().sort()).toEqual(["fixture/one", "fixture/two"]);
+  });
+
+  test("a saved model limit reaches a connected Pi although the Codex catalog did not change", async () => {
+    saveConfig(config);
+    await loadExportModels(config, []);
+    const enabled = await api("/api/client-integrations/pi", "PUT", JSON.stringify({ enabled: true }));
+    if (enabled.status !== 200) throw new Error(await enabled.text());
+    let deliveries = 0;
+    const delivered = new Promise<void>(resolve => {
+      setCatalogAutoRefreshClientFanout(async isCurrent => {
+        deliveries++;
+        try {
+          return await syncEnabledClientIntegrations(10100, loadConfig(), {
+            refreshOwnedCatalogIntegrations: (input, _clients, options) =>
+              refreshOwnedCatalogIntegrations({ ...input, home, env, store }, ["pi"], options),
+          }, { unattended: { isCurrent } });
+        } finally { resolve(); }
+      });
+    });
+    // Two saves in a row, the way the dashboard sends them: Pi's file is written once, with the last value.
+    for (const contextWindow of [100_000, 150_000]) {
+      const saved = await api("/api/model-settings", "PUT", JSON.stringify({ provider: "fixture", modelId: "one", contextWindow }));
+      if (saved.status !== 200) throw new Error(await saved.text());
+    }
+    await delivered;
+    await Bun.sleep(0);
+    const written = (JSON.parse(readFileSync(piFile(), "utf8")) as PiGeneratedConfig).providers.opencodex!.models;
+    expect(written.find(model => model.id === "fixture/one")?.contextWindow).toBe(150_000);
+    expect(deliveries).toBe(1);
+  });
+
+  test.each([
+    ["a requested refresh waits for a background one", { refreshOnly: true }, {}],
+    ["a background refresh waits for a requested one", {}, { refreshOnly: true }],
+    ["two background refreshes run one after the other", { refreshOnly: true }, { refreshOnly: true }],
+  ])("%s", async (_name, firstOptions, secondOptions) => {
+    const steps: string[] = [];
+    await loadExportModels(config, []);
+    const enabled = await api("/api/client-integrations/pi", "PUT", JSON.stringify({ enabled: true }));
+    if (enabled.status !== 200) throw new Error(await enabled.text());
+    const firstMayEnd = Promise.withResolvers<void>();
+    const refresh = (name: string, options: { refreshOnly?: boolean }) => refreshOwnedCatalogIntegrations({
+      models: async () => {
+        steps.push(`${name} starts`);
+        if (name === "first") await firstMayEnd.promise;
+        steps.push(`${name} ends`);
+        return loadExportModels(config, []);
+      },
+      config, port: 10100, home, env, store,
+    }, ["pi"], options);
+    const both = Promise.all([refresh("first", firstOptions), refresh("second", secondOptions)]);
+    // Without the ordering the second one starts within these turns.
+    for (let turn = 0; turn < 50; turn++) await Bun.sleep(0);
+    expect(steps).toEqual(["first starts"]);
+    firstMayEnd.resolve();
+    const outcomes = await both;
+    expect(steps).toEqual(["first starts", "first ends", "second starts", "second ends"]);
+    expect(outcomes.flat().map(outcome => outcome.ok)).toEqual([true, true]);
   });
 });
 

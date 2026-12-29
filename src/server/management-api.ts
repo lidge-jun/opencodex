@@ -135,7 +135,7 @@ async function routeManagementRequest(
         partialWrite: convergenceInvoked,
         cause: { kind: invalidRequest ? "invalid-request" : "unknown" },
       };
-    }
+    } finally { (await import("../codex/catalog-auto-refresh")).requestClientRefreshAfterSave(); }
   }
 
   async function syncClaudeAgentDefsBestEffort(): Promise<void> {

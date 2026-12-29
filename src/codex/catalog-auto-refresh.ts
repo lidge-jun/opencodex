@@ -56,6 +56,39 @@ export type CatalogChangedClientFanout =
 let clientFanout: CatalogChangedClientFanout | null = null;
 export function setCatalogAutoRefreshClientFanout(fanout: CatalogChangedClientFanout | null): void {
   clientFanout = fanout;
+  if (savedChangeTimer) clearTimeout(savedChangeTimer);
+  savedChangeTimer = null;
+}
+/** One dashboard action can save several times; the clients are written once, after the last one. */
+const SAVED_CHANGE_DELAY_MS = 500;
+let savedChangeTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Bring connected clients up to date. Never rejects. */
+async function deliverToClients(current: () => boolean): Promise<void> {
+  const fanout = clientFanout;
+  if (!fanout) return;
+  try {
+    const failed = (await fanout(current)).filter(result => !result.ok).length;
+    // Outcomes can contain private paths and reasons; only the failure count leaves this hook.
+    if (current() && failed > 0) console.warn(`[catalog-auto-refresh] ${failed} client integration(s) were not refreshed; ocx sync retries them`);
+  } catch {
+    if (current()) console.warn("[catalog-auto-refresh] client integrations were not refreshed; ocx sync retries them");
+  }
+}
+
+/**
+ * Refresh connected clients after a saved change: the save already updated the Codex catalog, so the
+ * next tick sees no change and skips them. Not bound to the timer above, which a user can turn off.
+ */
+export function requestClientRefreshAfterSave(): void {
+  const fanout = clientFanout;
+  if (fanout === null) return;
+  if (savedChangeTimer) clearTimeout(savedChangeTimer);
+  savedChangeTimer = setTimeout(() => {
+    savedChangeTimer = null;
+    void deliverToClients(() => clientFanout === fanout);
+  }, SAVED_CHANGE_DELAY_MS);
+  savedChangeTimer.unref?.();
 }
 export type CatalogChangedLinkFanout = () => void;
 let linkFanout: CatalogChangedLinkFanout | null = null;
@@ -309,17 +342,7 @@ async function tick(): Promise<void> {
         ? "[catalog-auto-refresh] served model set changed; running Codex sessions keep the old list until restarted (ocx sync --restart-codex)"
         : "[catalog-auto-refresh] served model set changed");
     }
-    const fanout = clientFanout;
-    if (outcome.changed && fanout) {
-      const current = () => entryGeneration === generation;
-      try {
-        const failed = (await fanout(current)).filter(result => !result.ok).length;
-        // Outcomes can contain private paths and reasons; only the failure count leaves this hook.
-        if (current() && failed > 0) console.warn(`[catalog-auto-refresh] ${failed} client integration(s) were not refreshed; ocx sync retries them`);
-      } catch {
-        if (current()) console.warn("[catalog-auto-refresh] client integrations were not refreshed; ocx sync retries them");
-      }
-    }
+    if (outcome.changed) await deliverToClients(() => entryGeneration === generation);
   } catch {
     // A failed refresh is not an error worth surfacing: the next tick tries again.
   } finally {

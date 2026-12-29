@@ -780,6 +780,10 @@ Codex app-servers are running, the proxy logs a restart hint and records `reload
 in its auto-refresh status. Run `ocx sync --restart-codex` when ready to restart those sessions.
 Automatic refresh never restarts them.
 
+Saving a model or provider change in the dashboard or through the management API also updates the clients you
+connected, about half a second later. This does not depend on `catalogAutoRefresh`. Cline and Gentle Shell are
+left out.
+
 Only a background refresh that updates the local Codex catalog also updates client integrations. With
 the Codex integration turned off, the default refresh of a standalone instance or a hub leaves client
 settings as they are. To update them, run `ocx system sync` while the proxy is running. It updates

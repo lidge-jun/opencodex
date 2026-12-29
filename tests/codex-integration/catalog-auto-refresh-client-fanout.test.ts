@@ -89,6 +89,34 @@ test("failed results and rejection log only counts and a retry hint", async () =
   expect(JSON.stringify(warnings)).not.toContain("private");
 });
 
+test("a delivery that a save requested is dropped with its server and never reaches the next one", async () => {
+  const deliveries: string[] = [];
+  scheduler.setCatalogAutoRefreshClientFanout(async () => { deliveries.push("stopped server"); return []; });
+  scheduler.requestClientRefreshAfterSave();
+  scheduler.setCatalogAutoRefreshClientFanout(null);
+  scheduler.requestClientRefreshAfterSave();
+  await new Promise<void>(resolve => {
+    scheduler.setCatalogAutoRefreshClientFanout(async () => { deliveries.push("next server"); resolve(); return []; });
+    scheduler.requestClientRefreshAfterSave();
+  });
+  expect(deliveries).toEqual(["next server"]);
+});
+
+test("a save reaches the clients with the background refresh turned off and its timer restarted", async () => {
+  writeFileSync(getConfigPath(), JSON.stringify({ ...loadConfig(), catalogAutoRefresh: { enabled: false } }));
+  leases.push(acquireServerBackgroundLifecycle(() => {}, loadConfig()));
+  spies.push(spyOn(runtime, "readRuntimePort").mockReturnValue({ pid: process.pid, port: 12345 }));
+  const port = await new Promise(resolve => {
+    spies.push(spyOn(routes, "syncEnabledClientIntegrations").mockImplementation(async (servingPort, _config, _deps, options) => {
+      resolve(options?.unattended?.isCurrent() && servingPort); return [];
+    }));
+    scheduler.requestClientRefreshAfterSave();
+    scheduler.stopCatalogAutoRefresh();
+    scheduler.startCatalogAutoRefresh();
+  });
+  expect(port).toBe(12345);
+});
+
 test("stop during converge prevents delivery", async () => {
   let enter!: () => void;
   let release!: (value: CatalogOnlyOutcome) => void;
