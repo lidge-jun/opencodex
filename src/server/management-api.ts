@@ -257,6 +257,13 @@ async function handleTelemetryRoutesOnDemand(ctx: ManagementContext): Promise<Re
   return handleTelemetryRoutes(ctx);
 }
 
+/** Lazy: the update controller's request-path check. */
+async function handleSystemSelfCheckRouteOnDemand(ctx: ManagementContext): Promise<Response | null> {
+  if (!pathInManagementNamespace(ctx.url.pathname, "/api/system/self-check", false)) return null;
+  const { handleSystemSelfCheckRoute } = await import("./management/system-self-check");
+  return handleSystemSelfCheckRoute(ctx);
+}
+
 /** Lazy: feature kill switches. */
 async function handleFeatureSafetyRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
   if (!pathInManagementNamespace(ctx.url.pathname, "/api/feature-safety")) return null;
@@ -508,6 +515,7 @@ async function routeManagementRequest(
     ??     (await routes.handleOauthAccountRoutes(ctx))
     ??     (await routes.handleDecisionRoutes(ctx))
     ??     (await routes.handleComboRoutes(ctx))
+    ??     (await handleSystemSelfCheckRouteOnDemand(ctx))
     ??     (await routes.handleSystemRoutes(ctx))
     ??     (await handleLabRoutesOnDemand(ctx))
       ?? (await handleTelemetryRoutesOnDemand(ctx))

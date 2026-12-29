@@ -20,6 +20,8 @@ import { pathToFileURL } from "node:url";
 import { Database, constants as sqliteConstants } from "bun:sqlite";
 import { sameFileIdentity, type FileIdentity as NodeIdentity } from "../lib/file-identity";
 
+import { assertStoreFormatSupported } from "../state/format-guard";
+import { readSqliteWithoutWriting } from "../state/sqlite-version-probe";
 import { resolveCodexHomeDir } from "./home";
 import {
   CodexUserIdentityRefusal,
@@ -237,6 +239,35 @@ export function inspectCodexCoordinator(): CodexCoordinatorDiagnostic {
   }
   if (resolved.kind === "absent") return resolved;
   return inspectCodexCoordinatorPath(resolved.path);
+}
+
+/**
+ * Throws when this build could not use the coordinator: a later format, or a file whose place, owner or
+ * content cannot be established. A missing one passes. Unlike the inspection above it also reads a database
+ * that is in use, because the newest version can exist only in the WAL. The database and its WAL are not
+ * changed. SQLite may only rebuild a missing index (-shm) beside a WAL, which carries no data.
+ * A running server asks this, so a database or WAL above "maxBytes" is refused instead of read.
+ */
+export function assertCodexCoordinatorSupported(maxBytes: number): void {
+  if (!existsSync(resolveCodexHomeDir())) return;
+  const resolved = coordinatorPathWithoutCreation();
+  if (resolved.kind === "absent") return;
+  const before = inspectTarget(resolved.path, { allowSqliteSidecars: true });
+  if (before.kind === "absent") return;
+  if (before.kind === "unsafe") throw new CodexUserIdentityRefusal(before.reason);
+  const target = before.identity;
+  // The owner treats an empty file like a missing one.
+  if (Number(target.size) === 0) return;
+  if (Number(target.size) > maxBytes || (lstatSync(resolved.path + "-wal", { throwIfNoEntry: false })?.size ?? 0) > maxBytes) {
+    throw new CodexUserIdentityRefusal("The coordinator is too large to inspect.");
+  }
+  const found = readSqliteWithoutWriting(resolved.path, database => classifyOpenedDatabase(database, resolved.path, target));
+  const after = inspectTarget(resolved.path, { allowSqliteSidecars: true });
+  if (after.kind !== "file" || !sameFileIdentity(target, after.identity)) {
+    throw new CodexUserIdentityRefusal("The coordinator file was replaced while it was read.");
+  }
+  if (found.kind === "unsupported") assertStoreFormatSupported("codex-coordinator", found.version);
+  if (found.kind !== "ready") throw new CodexUserIdentityRefusal("The coordinator holds no usable transition state.");
 }
 
 /** Inspect one already-resolved coordinator path without creating SQLite state. */

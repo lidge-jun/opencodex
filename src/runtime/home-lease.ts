@@ -701,6 +701,11 @@ export function heldHomeId(configDir = getConfigDir()): string | null {
   return activeLeases.get(homeAt(configDir).key)?.homeId ?? null;
 }
 
+/** The same for a folder whose real path is already known, without asking the file system. */
+export function heldHomeIdOf(realDirectory: string): string | null {
+  return activeLeases.get(process.platform === "win32" ? realDirectory.toLowerCase() : realDirectory)?.homeId ?? null;
+}
+
 /** For diagnostics and for a later engine switch, which must refuse a home whose lock cannot be trusted. */
 export function homeLeaseSnapshot(configDir = getConfigDir()): {
   readonly state: "held" | "unheld" | "unsupported" | "lost";

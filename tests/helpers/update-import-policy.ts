@@ -2,6 +2,7 @@
 // security boundary or completeness proof. Runtime mutation guards enforce authority.
 import { orchestratedChildReview } from "./update-review-orchestrated-child";
 import { orchestratedEntryReview } from "./update-review-orchestrated-entry";
+import { probationReview } from "./update-review-probation";
 import { rollbackReview } from "./update-review-rollback";
 import { selectorReview } from "./update-review-selector";
 import { signedSupplyReview } from "./update-review-signed-supply";
@@ -9,6 +10,9 @@ import { mergeStaticImports } from "./update-review-table";
 
 const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
   "bin/ocx.mjs": [
+    // The boot probation: what was true before, the watching controller, and how the proxy ended.
+    'import { checkNewVersion } from "../src/update/boot-probation-result.mjs";',
+    'import { observeBeforeUpdate, proxyExitRecorder, watchFromLauncher, watchUpdate } from "../src/update/boot-probation-start.mjs";',
     'import { bunProbeFlags, probeOptions, statusProbeOptions } from "../src/update/bun-probe-policy.mjs";',
     // Pre-mutation mutex admission and session/argument verification.
     'import { acquireSyncGuard, inspectUpdateSyncMutex, staleUpdateMarkerHint } from "../src/update/sync-update-mutex.mjs";',
@@ -103,6 +107,9 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { dirname, join, relative, resolve } from \"node:path\";",
   ],
   "src/update/launcher-update-flow.mjs": [
+    'import { removeForgottenNotes, removeOlderCopies } from "./boot-probation-launch.mjs";',
+    'import { readNotes } from "./boot-probation-probe.mjs";',
+    'import { judgeableBuild, startsAgain } from "./boot-probation-start.mjs";',
     "import { launcherModules } from \"./launcher-modules.mjs\";",
     "import { randomUUID } from \"node:crypto\";",
     "import { lstatSync, readdirSync } from \"node:fs\";",
@@ -576,12 +583,16 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { pnpmGlobalCommandArgs } from \"./pnpm-global-install.mjs\";"
   ],
   "src/update/worker-launch.ts": [
+    "import { detachedCommand, systemdPlacement, type WorkerLaunchContext } from \"./systemd-scope.mjs\";",
+    "export { isTrustedSystemdRunFile, resetSystemdRunProbeForTests, resolveSystemdRun, resolveSystemdRunAsync, SYSTEMD_SCOPE_ARGS, } from \"./systemd-scope.mjs\";"
+  ],
+  "src/update/systemd-scope.mjs": [
     "import { probeSpawn, probeSpawnSync } from \"./mutation-guard.mjs\";",
-    "import { accessSync, constants, realpathSync, statSync } from \"node:fs\";",
+    "import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from \"node:fs\";",
     "import { dirname, isAbsolute } from \"node:path\";"
   ]
 };
-export const updateStaticImports = mergeStaticImports(baseStaticImports, orchestratedEntryReview.staticImports, orchestratedChildReview.staticImports, signedSupplyReview.staticImports, rollbackReview.staticImports, selectorReview.staticImports);
+export const updateStaticImports = mergeStaticImports(baseStaticImports, orchestratedEntryReview.staticImports, orchestratedChildReview.staticImports, signedSupplyReview.staticImports, rollbackReview.staticImports, probationReview.staticImports, selectorReview.staticImports);
 const baseDeferredImports: readonly string[] = [
   // Read-only identity verification before the child enters mutation.
   'src/update/index.ts:runUpdate:session = createOrchestratedChildSession({ home: getConfigDir(), resultPath: child.resultPath, resultCapability: child.resultCapability, expect, notAfter: child.notAfter, verifyIdentity: async () => (await import("./orchestrated-entry")).verifyOrchestratedChildIdentity(expect, child.version) })',
@@ -607,7 +618,7 @@ const baseDeferredImports: readonly string[] = [
   "src/update/job-update-tray.ts:defaultWorkerTrayHandoff:{ getWindowsTrayStatus, guardedStartWindowsTray, guardedStopWindowsTray } = await import(\"./guarded-tray-ops\")",
   "src/update/job.ts:restartAfterUpdate:{ serviceReinstallArgs } = await import(\"../service\")"
 ];
-export const updateDeferredImports: readonly string[] = [...baseDeferredImports, ...rollbackReview.deferredImports, ...orchestratedEntryReview.deferredImports, ...orchestratedChildReview.deferredImports, ...signedSupplyReview.deferredImports];
+export const updateDeferredImports: readonly string[] = [...baseDeferredImports, ...rollbackReview.deferredImports, ...orchestratedEntryReview.deferredImports, ...orchestratedChildReview.deferredImports, ...signedSupplyReview.deferredImports, ...probationReview.deferredImports];
 // Existing trusted wrapper internals: each complete expression is reviewed.
 // Import permission does not grant a wrapper arbitrary loader/global access.
 export const updateBoundaryRootSites = new Map([

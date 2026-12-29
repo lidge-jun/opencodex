@@ -115,6 +115,23 @@ export function deltaJournalPathsToRemove(snapshotPath: string): Set<string> {
 }
 
 /**
+ * Whether every record can be read. A line without its end is what a crash leaves, and replay ignores it.
+ * Throws when a record is in a newer format.
+ */
+export function assertDeltaRecordsSupported(text: string): boolean {
+  const id = "responses-state-delta", lines = text.split("\n");
+  let readable = true;
+  lines.forEach((line, index) => {
+    if (!line) return;
+    assertLeadingJsonSupported(id, line, "v");
+    const record = parseJsonStore(id, line) as { v?: unknown } | null | undefined;
+    assertStoreFormatSupported(id, record?.v);
+    if ((record === null || typeof record !== "object") && index < lines.length - 1) readable = false;
+  });
+  return readable;
+}
+
+/**
  * Throws `StateStoreForwardFormatError` when any record of a journal a save would remove is in a newer
  * format. A newer build can add such records to a journal this build started, and replay skips what it
  * does not know.
@@ -126,15 +143,9 @@ export function assertDeltaJournalSupported(snapshotPath: string): void {
 }
 
 function assertJournalFileSupported(journalPath: string): void {
-  const id = "responses-state-delta";
   try {
     checkOncePerFileState(journalPath, size => {
-      const text = size > DELTA_JOURNAL_FILE_MAX_BYTES ? readLeadingText(journalPath) : readFileSync(journalPath, "utf8");
-      for (const line of text.split("\n")) {
-        if (!line) continue;
-        assertLeadingJsonSupported(id, line, "v");
-        assertStoreFormatSupported(id, (parseJsonStore(id, line) as { v?: unknown } | null | undefined)?.v);
-      }
+      assertDeltaRecordsSupported(size > DELTA_JOURNAL_FILE_MAX_BYTES ? readLeadingText(journalPath) : readFileSync(journalPath, "utf8"));
     });
   } catch (error) {
     if (error instanceof StateStoreForwardFormatError) throw error;

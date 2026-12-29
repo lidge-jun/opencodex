@@ -27,6 +27,7 @@
   "loadedByPath": [
     { "path": "src/lab/conformance/fixtures/live-v1-cases.json", "loadedBy": "src/lab/live/manifest.ts" },
     { "path": "src/lab/conformance/fixtures/protocol-v1-cases.json", "loadedBy": "src/lab/conformance/manifest.ts" },
+    { "path": "src/update/boot-probation.mjs", "loadedBy": "src/update/boot-probation-launch.mjs" },
     { "path": "src/update/home-downgrade-probe-entry.ts", "loadedBy": "bin/ocx.mjs" },
     { "path": "src/update/service-home-package-only-protocol.json", "loadedBy": "src/update/service-home-probe.mjs" },
     { "path": "src/update/service-home-probe-entry.ts", "loadedBy": "bin/ocx.mjs" },

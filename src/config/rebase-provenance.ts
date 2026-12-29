@@ -6,10 +6,41 @@ const fileBackedConfigs = new WeakMap<OcxConfig, string>();
 // save that records the path as file-backed clears it.
 const fallbackConfigPaths = new Set<string>();
 
+/**
+ * What one loaded config object came from. "default" is a home without a config file, "fallback" is the
+ * defaults in place of a file that could not be used. It belongs to the object, so another load of the
+ * same path, before or after, cannot change it.
+ */
+export type ConfigSource = "file" | "default" | "fallback";
+const configSources = new WeakMap<OcxConfig, ConfigSource>();
+
+export function recordConfigSource(config: OcxConfig, source: ConfigSource): OcxConfig {
+  configSources.set(config, source);
+  return config;
+}
+
+export function configSource(config: OcxConfig): ConfigSource | undefined {
+  return configSources.get(config);
+}
+
+/** A startup migration can replace the loaded object. What the server keeps still came from that load. */
+export function inheritConfigSource(config: OcxConfig, loaded: OcxConfig): OcxConfig {
+  const source = configSource(loaded);
+  return source === undefined ? config : recordConfigSource(config, source);
+}
+
 export function recordFileBackedConfig(config: OcxConfig, path: string): OcxConfig {
   fileBackedConfigs.set(config, path);
   fallbackConfigPaths.delete(path);
   return config;
+}
+
+/**
+ * The whole object was read from the file. A live config that only adopts some saved fields, as the account
+ * selection does, is file-backed for its next save but still came from where it came from.
+ */
+export function recordLoadedConfig(config: OcxConfig, path: string): OcxConfig {
+  return recordConfigSource(recordFileBackedConfig(config, path), "file");
 }
 
 export function recordConfigLoadFallback(path: string): void {

@@ -9,8 +9,8 @@ function record(value: unknown): Record<string, unknown> | undefined {
 }
 
 /** File reads alone repair overrides admitted before OpenCode's native-wire upgrade. */
-export function sanitizeOpenCodeOverridesForLoad(parsed: unknown): void {
-  sanitizeOpenCodeZenOverridesForLoad(parsed);
+export function sanitizeOpenCodeOverridesForLoad(parsed: unknown, warn: (message: string) => void = console.warn): void {
+  sanitizeOpenCodeZenOverridesForLoad(parsed, warn);
   const providers = record(record(parsed)?.providers);
   const provider = providers && Object.hasOwn(providers, "opencode-go")
     ? record(providers["opencode-go"]) : undefined;
@@ -46,9 +46,9 @@ export function sanitizeOpenCodeOverridesForLoad(parsed: unknown): void {
   }
   if (overridesChanged) {
     if (Object.keys(overrides).length === 0) delete provider.modelAdapters;
-    console.warn("OpenCode Go native models now use their required APIs; obsolete Chat/Responses overrides were ignored while loading config.json.");
+    warn("OpenCode Go native models now use their required APIs; obsolete Chat/Responses overrides were ignored while loading config.json.");
   }
   if (preferencesChanged) {
-    console.warn("OpenCode Go native models now use their required APIs; legacy Responses-only hosted-tool preferences were ignored while loading config.json.");
+    warn("OpenCode Go native models now use their required APIs; legacy Responses-only hosted-tool preferences were ignored while loading config.json.");
   }
 }

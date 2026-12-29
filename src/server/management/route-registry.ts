@@ -53,6 +53,8 @@ export type ExemptionReason =
   | "dead"
   /** Desktop shell internal display-state POST; the CLI has no app updater state to publish. */
   | "desktop-internal"
+  /** Asked by the detached update controller while it judges a new version. Nobody runs it by hand. */
+  | "update-controller"
   /** Dashboard-only discovery for an interaction the CLI does not expose. */
   | "gui-only"
   /**
@@ -530,6 +532,8 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   { method: "GET", path: "/api/system/memory", module: "server/management/system-routes", mutates: false },
   { method: "GET", path: "/api/system/windows-replace-retries", module: "server/management/system-routes", mutates: false },
   { method: "POST", path: "/api/system/restart", module: "server/management/system-routes", mutates: true },
+  // server/management/system-self-check
+  { method: "POST", path: "/api/system/self-check", module: "server/management/system-self-check", mutates: false, exempt: { reason: "update-controller", why: "src/update/boot-probation.mjs sends it to judge a new version after an update. It runs one request against a provider inside this process and changes nothing." } },
   // server/management/telemetry-routes
   { method: "GET", path: "/api/telemetry", module: "server/management/telemetry-routes", mutates: false },
   { method: "PUT", path: "/api/telemetry", module: "server/management/telemetry-routes", mutates: true, exempt: { reason: "session-only", why: "User-consent boundary in AGENTS_INSTALL.md: changing telemetry consent over HTTP requires a human dashboard session; CLI callers use ocx telemetry enable/disable." } },

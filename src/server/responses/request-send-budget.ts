@@ -1,5 +1,5 @@
 import { runOutsideTurnReplay, turnReplayRefusal } from "../../lib/turn-replay-gate";
-import { createInferenceSendBudget } from "../inference/context";
+import { createInferenceSendBudget, isInProcessSendBudget } from "../inference/context";
 import { responsesSpendTarget } from "./request-spend-target";
 import type { ResponsesRequestContext } from "./core-options";
 import { turnReplayStateOf, claimDispatchSpendProof, createPhysicalSendReporter, createRequestExecutionBudget, isRequestExecutionBudget, hasWorkflowSendObserver, reportDispatchSends, requestHasCapturedSpendCeiling } from "../../lib/request-execution-budget";
@@ -224,14 +224,15 @@ export function createResponsesSendBudget(
   // Passthrough reports sends after they leave. Invalid or conflicting identity evidence
   // still refuses here as well as in reserve(), including requests with no workflow root.
   // Positive unbound balances alone are instead overlaid on each candidate pool below.
-  const continuityRefusal = poolContinuityRefusalReason();
+  const outsideLedger = isInProcessSendBudget(sendBudget);
+  const continuityRefusal = outsideLedger ? undefined : poolContinuityRefusalReason();
   if (continuityRefusal) {
     return workflowRefusalResponse(continuityRefusal, logCtx, undefined, workflowRootId);
   }
   const prepaid = isRequestExecutionBudget(sendBudget)
     ? claimDispatchSpendProof(sendBudget, options.compactionRecoveryPermit ?? options.comboDispatchPermit) : undefined;
   const admissionPolicy = isRequestExecutionBudget(sendBudget) ? sendBudget.spendAdmissionPolicy : undefined;
-  const spentCeiling = workflowSpendCeilingReached(workflowRootId, undefined, logCtx.spendPoolId ?? logCtx.provider, prepaid, admissionPolicy);
+  const spentCeiling = outsideLedger ? undefined : workflowSpendCeilingReached(workflowRootId, undefined, logCtx.spendPoolId ?? logCtx.provider, prepaid, admissionPolicy);
   if (spentCeiling) {
     return workflowRefusalResponse(
       "workflow-spend-exhausted",

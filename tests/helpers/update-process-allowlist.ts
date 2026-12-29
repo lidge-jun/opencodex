@@ -3,6 +3,7 @@
 // Exact existing terminal/probe lifecycle sites. No arbitrary process API is admitted.
 import { orchestratedChildReview } from "./update-review-orchestrated-child";
 import { orchestratedEntryReview } from "./update-review-orchestrated-entry";
+import { probationReview } from "./update-review-probation";
 import { rollbackReview } from "./update-review-rollback";
 import { selectorReview } from "./update-review-selector";
 import { signedSupplyReview } from "./update-review-signed-supply";
@@ -41,4 +42,4 @@ const baseProcessAllowlist: readonly (readonly [string, string, number])[] = [
   ["src/update/notify.ts:maybeShowUpdatePrompt:process.exit(0)","ordinary launcher/help/probe or terminal prompt outcome; update success remains guarded",1],
   ["src/update/service-home-probe-entry.ts:<module>:process.exit(1)","terminal failure only; cannot publish successful update",1],
 ];
-export const updateProcessAllowlist: readonly (readonly [string, string, number])[] = [...baseProcessAllowlist, ...orchestratedEntryReview.process, ...orchestratedChildReview.process, ...signedSupplyReview.process, ...rollbackReview.process, ...selectorReview.process];
+export const updateProcessAllowlist: readonly (readonly [string, string, number])[] = [...baseProcessAllowlist, ...orchestratedEntryReview.process, ...orchestratedChildReview.process, ...signedSupplyReview.process, ...rollbackReview.process, ...probationReview.process, ...selectorReview.process];

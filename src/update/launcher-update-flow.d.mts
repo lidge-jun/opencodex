@@ -3,5 +3,5 @@ export declare function confirmServingActivation(options: {
   packageDir: string;
   version: string;
   attempt: string;
-}): boolean;
+}): "committed" | "unproven" | "superseded";
 export declare function updateContention(home: string): string;

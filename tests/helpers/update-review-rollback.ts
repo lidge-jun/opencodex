@@ -20,7 +20,12 @@ export const rollbackReview: UpdateReviewTable = {
       'import { readRuntimePort } from "../config/process-state";',
       'import { proxyIdentityAt } from "../server/proxy-liveness";',
       'import { currentVersion, detectInstall } from "./index";',
-      'import { activationHome, readActivationJournal } from "./activation-journal.mjs";',
+      'import { isShutdownDraining } from "../server/lifecycle";',
+      'import { acquireActivationLock, activationHome, readActivationJournal, transitionActivationJournal, type ActivationRecord } from "./activation-journal.mjs";',
+      // The boot probation in place of an answer on the port. In this process it only reads and journals.
+      'import { createJournalAdapter, runBootProbation } from "./boot-probation.mjs";',
+      'import { completeFacts, isWatched, JUDGED_PHASES, OPEN_PHASES, probationRequest, watchActivation } from "./boot-probation-start.mjs";',
+      'import { inspectUpdateSyncMutex } from "./sync-update-mutex.mjs";',
       'import { confirmServingActivation } from "./launcher-update-flow.mjs";',
       'import { registerLegacyBackup } from "./legacy-promotion.mjs";',
       'import { installedPackageVersion, listUpdateBackups, readSwapState } from "./transactional-install.mjs";',

@@ -468,7 +468,16 @@ describe("records of the updater", () => {
     fx.writeJournal({ phase: "swapped" });
     expect((await run()).outcome).toBe("starting-new-version");
     expect(known().phase).toBe("probation");
-    expect(confirmServingActivation({ home: fx.home, packageDir: fx.live, version: "2.0.0", attempt: fx.attempt })).toBe(true);
+    const confirm = () => confirmServingActivation({ home: fx.home, packageDir: fx.live, version: "2.0.0", attempt: fx.attempt });
+    // That it serves proves nothing yet. The boot probation has to say so.
+    expect(confirm()).toBe("unproven");
+    expect(known().phase).toBe("probation");
+    const lock = acquireActivationLock({ home: fx.home });
+    try {
+      transitionActivationJournal({ home: fx.home, scopeRoot: fx.scope, lock, expectedAttempt: fx.attempt, expectedRevision: known().revision,
+        patch: { probation: { verdict: { result: "confirmed", reasons: [], warnings: [], checks: [], at: new Date().toISOString() } } } });
+    } finally { lock.release(); }
+    expect(confirm()).toBe("committed");
     expect(known().phase).toBe("committed");
     expect(await run()).toMatchObject({ code: 0, outcome: "nothing-to-do" });
   });

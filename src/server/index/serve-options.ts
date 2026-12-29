@@ -189,7 +189,9 @@ import { issueHubRelayCredential, revokeHubRelayCredential } from "../hub-relay-
 import { dispatchPassiveManagementRead } from "./passive-management-read";
 import {
   LOCAL_ATTESTATION_CHALLENGE_HEADER,
+  LOCAL_ATTESTATION_ADMIN_TOKEN_HEADER,
   LOCAL_ATTESTATION_PROOF_HEADER,
+  createLocalAdminTokenProof,
   createLocalAttestationProof,
 } from "../../lib/local-management-attestation";
 import { SYSTEM_RESTART_CAPABILITY_VERSION } from "../../lib/system-restart-contract";
@@ -644,6 +646,8 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         if (challenge) {
           const proof = createLocalAttestationProof(localAttestationSecret, challenge, process.pid, healthPort);
           if (proof) response.headers.set(LOCAL_ATTESTATION_PROOF_HEADER, proof);
+          const tokenProof = managementAuth.available ? createLocalAdminTokenProof(localAttestationSecret, challenge, process.pid, healthPort, managementAuth.token) : null;
+          if (tokenProof) response.headers.set(LOCAL_ATTESTATION_ADMIN_TOKEN_HEADER, tokenProof);
         }
         return response;
       }

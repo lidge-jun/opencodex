@@ -32,6 +32,22 @@ export function createInferenceSendBudget(
   return budget;
 }
 
+const inProcess = new WeakSet<TransientSendBudget>();
+
+/**
+ * The budget of a request whose provider lives in this process (the update self-check). Nothing is sent and
+ * nothing is spent, so the user's spend ledger neither records it nor refuses it. For no other request.
+ */
+export function createInProcessSendBudget(): RequestExecutionBudget {
+  const budget = createRequestExecutionBudget(CODEX_TEXT_GUARDED_BUDGET_POLICY);
+  inProcess.add(budget);
+  return budget;
+}
+
+export function isInProcessSendBudget(budget: TransientSendBudget): boolean {
+  return inProcess.has(budget);
+}
+
 /**
  * Fund each account's normal transient ladder once, before the first physical send. The account
  * count is clamped here as well as at the caller, so no caller can raise the ceiling past

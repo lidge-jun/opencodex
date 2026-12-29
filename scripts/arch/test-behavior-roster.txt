@@ -3966,6 +3966,7 @@
 1	a pool edit takes effect beside an unknown field in the same block, which stays in the file
 1	a pool login cannot inherit extensions from a retired ID or a different upstream account
 3	a pool login keeps an account that was added to the file before its recovery read it (%s, %i failures)
+1	a pool that has used up its limit does not refuse the self-check
 1	a pool whose every account refuses on spent quota answers the usage limit and its reset (#6991 parity)
 1	a positive fractional inference never publishes zero capacity after rounding
 1	a positive generation cannot carry a null direction
@@ -4288,6 +4289,7 @@
 1	a request after the startup inspection is not erased by another reset
 1	a request cancelled during the post-decision recheck keeps its usage and sends nothing
 1	a request carrying the header is tagged grok; one without is not
+1	a request has to name the home, the installation and the attempt exactly
 1	a request refused beside a config file from a later build names the cause, never the server's text
 1	a request-scoped Responses config uses the managed Ultra Fast policy at dispatch
 1	a required publisher key ACL timeout names ETIMEDOUT in its message
@@ -11171,6 +11173,7 @@
 1	the next-apply projection matches the writer when every selected model disappears
 1	the ninth route is refused, and an explicit position is honoured
 1	the non-loopback outcome inspects AFTER the write (audit r8)
+4	the npm driver reports a boot probation that ends %s
 1	the npm launcher's Node process claims the home before the sync lock
 1	the number of requests waiting on a reconnect is capped
 1	the oMLX preset is a local Responses destination with phase inference seeded
@@ -11382,6 +11385,7 @@
 1	the update preflight accepts a file only a later build can read
 1	the updater refuses a healthy replacement with an incompatible required capability
 1	the upstream budget refuses excess h2 streams without dialing and recovers
+1	the user's spend limit and a damaged ledger do not refuse the self-check, and get no row of it
 1	the version check names an old Node, and a registry failure stays one
 1	the version matrix rejects missing, duplicate, unowned, skipped and unimplemented rows
 1	the visited set and shared four-send limit bound an entirely refusing pool
@@ -23976,6 +23980,10 @@
 1	rejects a stale expected PID before scheduling restart
 1	rejects an invalid expected PID before scheduling restart
 1	returns 202 with drain timeout and does not tear down injection
+# POST /api/system/self-check
+1	answers 404 to GET, and refuses credentials limited to another action
+1	rejects a request without management authentication
+1	streams one request to its last chunk with no send outside this process
 # POST /api/workflow-budget/clear
 1	a missing or blank root is 400 invalid_root
 1	a tracked root returns cleared: true and the before-snapshot, and a following GET shows sends at 0
@@ -27244,6 +27252,14 @@
 1	extra fields of the same schema are accepted
 1	stops the update when it is not JSON, whatever the home holds
 12	stops the update: %s
+# a controller leaves without a verdict
+1	when another live process owns the attempt, and takes over from a dead one
+1	when it is told to stop during the last sample or while the verdict is written
+1	when it is told to stop, or was given nothing to judge against
+1	when somebody takes the attempt, closes it or starts another
+1	when the installation is not the one it was started for
+1	when the journal cannot be written, without acting on the failure
+1	when the owner has its PID in another PID space, where nothing about it can be known
 # a conversation that changes effort keeps its prefix
 1	top-level effort stays at the first turn's value and each change is an effort-only system message
 # a crash at any step
@@ -30757,6 +30773,10 @@
 1	an auxiliary refund does not rebase a later parent target
 1	helper starts leave routed target history and final recovery intact
 1	the first helper occupies the last slot before either dispatch starts
+# awake time
+1	a sleep is seen whether the monotonic clock stops or runs on, and does not count as time
+1	a wall clock set back is not a sleep
+1	work of any length is awake time, and a sleep shorter than the work is still seen
 # backfillBareToolCallTurnReasoning (#7298)
 1	a bare tool-call turn gets one placeholder reasoning item at its head
 1	a shorthand assistant message without `type` stays inside its tool-call turn
@@ -31028,6 +31048,46 @@
 # blocked-skill elision
 1	a bundle or a blocked Skill result the translator would stub declines the native lane
 1	nothing to elide, or no blocked skills, stays native
+# boot probation controller
+1	a confirmation is decided by the check under the lock, and nothing runs between it and the write
+1	a crash in the middle of a stop is recorded as the end of that stop
+1	a failure waits for the updater to end before anything may be done
+1	a long graceful stop fails nothing, whatever the proxy refuses meanwhile
+1	a note that cannot be read now and then does not turn one crash into three
+1	a proxy that a launcher spawned and that hangs before it can be seen fails like any other start
+1	a proxy that still answers while it stops fails nothing
+1	a proxy that the old updater brought up in the meantime is watched again
+2	a recovery while the %s is waited for ends the failure, also when it does not last
+1	a request path that never works fails after the start limit, with the lease held
+1	a runtime record that cannot be read for a while gives neither verdict its time
+1	a short sleep while a sample is taken neither completes the window nor runs out a limit
+1	a shutdown counts when the process ended right after it said so
+1	a shutdown is kept in the record for the next start and for another controller
+1	a sleep in the middle restarts the window on either kind of clock
+1	a sleep while a verdict waits for the lock, or before the callback, restarts the watch
+1	a start with the PID of the old version or of a leftover record is confirmed where nobody knows identities
+1	a stop before the first look ends the wait for the start, but the stop of the old version does not
+2	a stop between the last sample and the verdict, %s, ends no attempt
+3	a stop during %s is a stop, also when a stranger has the PID at the next look
+1	a stop during probation counts nothing, and the next start gets a full window
+1	a stop recorded while an error is being counted is not counted in its place
+1	a stop recorded while the third error is being counted under the lease is a stop
+1	a stop while the failure is being written keeps the callback from running
+2	a stop while the failure waits for the %s is a stop
+1	a stop while the updater held the journal is no version that never started
+1	a stranger that got the PID of a killed proxy fails nothing where identities cannot be read
+1	an update with no provider or network and a readiness that failed before is confirmed with a warning
+1	an updater or a lease that never lets go blocks the failure without acting on it
+1	an updater that still holds the journal is waited for, and the two minutes begin after it
+1	another writer between read and write does not lose either change
+1	defaults in place of a config that the version before never vouched for give no verdict
+1	recorded errors are counted once each, and the third fails the attempt
+1	takes the attempt after the updater and confirms it after 120 healthy seconds
+1	the journal keeps all eight checks, with a verdict or without
+1	the second of two equal stops is a stop as well
+1	three earlier errors do not make a failure of a stop, or of the start after it
+1	what is recorded or installed right after the verdict keeps the callback from running
+1	without a stand-in it holds the lease every updater takes, and gives it back
 # both shadow intercept sites preserve user turns (#6921)
 2	`${target} target intercepts missing and malformed WS metadata despite a user handshake`
 2	`${target} target preserves a WS spawned-child frame`
@@ -36110,6 +36170,29 @@
 1	a hosted-search-only request keeps its search
 1	an unset field leaves the serialized mixed request unchanged
 1	hosted search mixed with a function tool is stripped
+# config and state facts
+1	a budget file its owner would refuse is unproven, and an empty database is not
+1	a budget file under a second name is unproven, as its owner takes no link
+1	a file broken while the proxy runs does not make its loaded config a fallback
+1	a home that a released version wrote is readable as it is
+1	a home that never had a config serves defaults without a fallback
+1	a look that gets no answer proves nothing, and no second one starts beside it
+1	a manifest without all its rows, or rebuilt from a damaged one by this process, proves nothing
+1	a saved account selection does not make the served defaults a loaded file
+1	a store can be newer than a damaged manifest, also when the version is only in its WAL
+1	a store in a later format is unreadable, and one its owner rebuilds is not
+1	a store that cannot be inspected is unproven, not unreadable
+1	an earlier broken file does not mark the defaults of a home whose config is gone
+1	an unsafe file beside a budget database that does not exist yet proves nothing
+1	defaults in place of an unreadable file stay a fallback after the file is repaired
+1	far more journal records than their owner keeps are unproven
+1	looking at the config repeats none of the loader's warnings
+1	no look leaves a file open in the server
+1	the Codex coordinator counts in a later format, and is unproven when its file cannot be trusted
+1	the file on disk is judged as the loader would, whatever is being served
+1	the route itself asks the disk nothing, since a stalled one would stop the whole server
+1	the server goes on while a large store is read, and all who ask share one look
+1	the version inside a retained store counts, also when the manifest does not know of it
 # config degrade
 1	a malformed leaf reads as absent and diagnostics name the section
 1	a whole-config write rejects a malformed fallback section instead of dropping its refusals
@@ -42195,6 +42278,28 @@
 1	success memo is isolated by thread, credential, destination, and model
 1	three ordinary search rounds still reach their final answer without recovery
 1	unrelated refusal text and unsigned history never gain a resend
+# how a proxy ended
+1	a counted crash is not counted again when its note could not be read for a moment
+1	a crash at the end of a stop is not counted by the start that follows at once
+1	a crash that comes after another start counts, but leaves the exit of that one alone
+1	a lock that cannot be released does not reach the launcher
+1	a start that gave way to a serving proxy does not hide the end of that one, in either order
+1	a version that keeps crashing leaves notes only for the starts that the journal lists
+1	belongs to the update under which the proxy started
+1	counts at the next start as well when it was only kept beside the journal
+1	goes into the journal of an open update, and the next start clears it without losing an error
+1	is not recorded for a package without an open update, nor when the journal is in use
+1	is recorded for a proxy that started before anybody could judge the update
+1	only proof of a crash is an error
+1	proxies that share the start of an updater keep their own ends, in every order
+1	the launcher knows when somebody asked it to end
+1	the next start removes what earlier attempts left, and keeps its own
+1	the notes of overlapping proxies give the same result in every order, however often the journal is busy
+1	the proxy that was really spawned is in the journal until the next start
+1	the spawned proxy is noted beside a journal that the updater holds
+1	the startup selector of a service counts starts, and neither count changes the other
+1	waits a moment for the journal, but not for long
+1	what the journal has already is kept when the notes cannot be read
 # hub client management relay
 1	a machine GUI session alone cannot use the stored hub credential
 2	blocks client stop without forwarding (prefixed: %s)
@@ -50359,6 +50464,14 @@
 1	a live process's lock older than an hour is reclaimed; a fresh one is respected
 1	a lock left by a process that is gone is reclaimed
 1	an overlapping fill whose download would fail skips, and cannot undo the one that succeeds
+# one look at a running proxy
+1	a real proxy passes every condition with what it answers
+1	a record without a living process is not a running proxy
+1	a token file from before proves nothing when the proxy uses the token of its service
+1	a token the proxy does not know, left in this environment, is not a refusal by the new version
+1	another listener on the same port of another address does not hide the proxy
+1	only an address of this machine is asked, by every name it has
+1	the token never reaches a listener that took the port after the proof
 # one owner of the volume
 1	a volume that another server uses is refused, and a failed preparation gives it back
 1	state that another image wrote while this one waited for the lock is checked again
@@ -60428,6 +60541,11 @@
 1	replacing a selective memo with blanket releases its retained fingerprint bytes
 1	uses durable scope dimensions, ignores volatile generations and refuses incomplete scopes
 1	veto evidence cannot prolong a blanket memo from a successful recovery
+# self-check pipeline
+1	a pipeline that never answers is reported at the deadline and aborted
+1	a stream that stops before its terminal, or that no provider produced, fails
+1	a stuck run keeps later callers from starting more
+1	the request is marked so that no store of request bodies keeps it
 # self-unloading manager refusal (#4023)
 1	Windows classification is untouched by the new branch
 1	a darwin proxy running AS the launchd job reports a self-unload risk
@@ -62216,11 +62334,29 @@
 1	stop() of a superseded instance does not clear the active singleton
 1	threshold warn fires once per rate-limit window and never below threshold
 1	threshold warn uses external and ArrayBuffers when RSS is below threshold (#509)
+# starting a controller
+1	a launcher may exit at once, so it looks for systemd-run within the call, and the proxy does not
+1	a link to anything but a small regular file is refused at once
+1	a manifest counts as absent before only when the version before could not write one
+1	a start by the launcher starts one as well, but not beside one that lives
+1	files of the home that are links count like the files they lead to
+1	nothing is started for an attempt that is over or that nobody can judge
+1	the proxy fills in what an updater without this module did not write
+1	the updater starts the one of the version before, and says that a start is under way
 # starting a handoff
 1	a lock transfer that did not take is reported as a failure, not a handoff
 1	a spawn that produced no pid is a failure, and the plan is cleaned up
 1	spawns the hidden command with a plan and hands the lock to the helper
 1	worker commit gate refuses self-ancestry handoff before restart lock acquisition
+# starting the controller
+1	a link in the way of the copy is refused
+1	a runtime or a home inside the package is refused, and so is a copy that cannot be made
+1	inside a systemd service it gets its own scope, or is not started at all
+1	it works outside the package, detached, without the lease of its parent
+1	the copies of earlier attempts are removed by whoever holds the journal, and nothing else
+1	the copy holds everything the controller imports, and nothing of it is a link
+1	the copy runs on Node alone, takes the journal over and leaves it open when it is stopped
+1	the search for systemd-run may take its time, and a synchronous one starts the controller within the call
 # startup
 1	a digest file that cannot be used is reported in one line
 1	a package without digests says nothing and only records its version
@@ -63358,6 +63494,10 @@
 1	isSystemd rejects an empty runtime dir when discovery and the user-bus probe fail
 # systemd install cleanup status hardening
 1	only treats literal not-found as confirmed unit absence
+# systemd placement
+1	a path that names no unit proves nothing while systemd runs
+1	the cgroup decides, also for a unit that unsets the variable
+1	without a usable cgroup only the variable says anything
 # systemd probe: the bus is unreachable (#2114)
 1	a non-bus failure is untouched — it stays unknown
 1	a unit naming THIS home is still ours, read off disk
@@ -63640,6 +63780,25 @@
 2	direct AI Studio sends %s as %s in the URL path
 1	the collapsed picker row still carries a context window after the rename
 1	the rename is confined to the wire, leaving the user-facing id intact
+# the 120 second window
+1	15 awake minutes without a verdict end it
+1	a machine that sleeps does not run out the time of a proxy that was just failing
+1	a new listener in the same process starts the window again
+1	a new process that proves itself may have the PID of one that ended, where nobody knows identities
+1	a proxy that is shutting down counts for nothing until another process answers
+1	a recorded stop ends the process it names, also when its PID already has a new owner
+1	a start gets 120 seconds, a working proxy that breaks gets 30
+1	a stopped proxy that goes on answering confirms nothing, and the next start does
+1	after a recorded error, a process with that PID that never works fails like any other start
+1	an exit counts only with the launcher's word for it
+1	confirms only after 120 unbroken seconds of one process
+1	crashes of processes that nobody saw count like the others
+1	only a start that is under way can be missing
+1	silence counts only from a process known to be the proxy, or while a start is under way
+1	the third error decides also when it is recorded while its PID is still seen
+1	the third failed start fails the attempt, and a process that works now is still heard
+1	time in which the runtime record could not be read counts for nothing
+1	two equal exits are two when the record was cleared in between or has another time
 # the 26.924 placeholder is not an external gateway
 1	a base-url-less provider table resolves to no external owner
 1	a provider table with a base_url is still an external owner
@@ -63971,6 +64130,13 @@
 # the completion contract survives a hostile tool catalog intact
 1	a maximal admitted catalog (largest nudge) does not truncate the contract
 1	an omission-forcing catalog (notice plus nudge) does not truncate the contract
+# the conditions of a sound new version
+15	%s is unhealthy
+1	a home that never had a config passes, and one that was broken before is not blamed on the update
+1	all of them together are healthy
+1	readiness only warns, whether it failed before or not
+1	the old process is not the new version, and a reused PID is
+1	what cannot be established neither confirms nor fails
 # the config digest is over bytes, not over meaning
 1	a whitespace-only rewrite moves the digest
 1	an unreadable config cannot carry a digest
@@ -64127,6 +64293,11 @@
 # the exporter stays bounded
 1	no series carries a user, model, account or request identifier
 1	the failure cause labels a counter and no histogram
+# the facts from before an update
+1	come from the running proxy and from the files of the home
+1	never stop an update
+1	reach the journal, and the commit of the new package joins them before it is swapped in
+1	tell a config that is missing, damaged, or refused by the version before from one it used
 # the failure cause is derived once and reported everywhere
 1	a request that delivered its answer contributes to no cause series
 1	every cause the recorder can derive has a dashboard label
@@ -64167,6 +64338,11 @@
 1	an outer owner that already intercepts the row keeps it
 1	text enqueued after the core saw the upstream terminal is still in the one row
 1	the deferred write is the ordinary one, so a client-closed failure still reads as a cancel
+# the first look of an update command
+1	does not call something broken that nobody can prove, and does not wait long for it
+1	gives a proxy that just started half a minute, and names what stays wrong
+1	is a success at once when conditions 1 to 7 hold
+1	leaves a connected client and a version without the self-check to the answer on the port
 # the five states, each triggered directly
 1	absent: a clean config with no entry of ours
 1	absent: no file at all
@@ -64571,14 +64747,19 @@
 2	without a service, a proven proxy adopts the backup of %s
 # the previous version outlives an unproven update > a proxy started from the new tree
 1	a busy activation lock delays confirmation and leaves the backup whole
+1	a commit that began without a verdict is not judged, and stays open
 1	a confirmation that cannot be recorded says so and names the backup
+1	a failed verdict stands for the proxy it judged, and the next proxy is judged again
 1	a registered legacy predecessor survives health confirmation and cannot replace a terminal journal
 1	a removal that fails keeps the backup whole, and one that stops halfway cannot be restored
+1	an attempt that nobody can judge keeps the previous version and says so
 1	an install that npm does not own, or one without backups, starts no checks
+1	commits the activation on a confirmed verdict, and never on answers from the port
 1	commits the activation only after consecutive healthy answers
 1	does not judge a package that was replaced under it, nor a backup made after it started
 4	keeps the backup when %s
 1	removes the backup only after consecutive healthy answers
+1	starts one watch at a time, waits for a running updater, and gives up after a second one
 # the previous version outlives an unproven update > rolling back a version that did not start
 4	keeps both trees when %s
 1	leaves a version that was installed by hand between the two renames, without a restore command
@@ -65095,6 +65276,11 @@
 1	is refused when the user's state cannot be located
 1	is refused when this run did not create it
 1	is started with the path that was checked
+# the verdict that a remote update waits for
+1	counts as failed only when it stands
+1	is missing when the watch ended without one, time is up, or another update came
+1	is not waited for when nobody can judge the version
+1	is the one in the journal, or the commit that follows it
 # the version in the store decides
 2	"a refused database without descriptors set aside is closed at " + ending
 1	a budget store upgraded unnoticed keeps its WAL although no file descriptor is free at exit
@@ -67787,13 +67973,16 @@
 1	the same code from an upstream is a real failure and ends the pin
 # with real proxies
 1	a home that only a project .env names is checked as well
+1	a new version that answers but cannot carry a request is judged by the version before, and is not committed
 1	a new version that crashes on startup is replaced by the previous one, which serves again
 1	a new version that serves keeps the backup until it proved healthy, then removes it
+2	a remote update waits for the verdict on a version that %s
 1	a rollback whose state cannot be restored keeps the new package and starts nothing
 1	a staged version that cannot run its service check never replaces the live one
 2	an update changes nothing and leaves the proxy running if a state restore was cut off %s
 1	four updates of a stopped proxy leave only the snapshot of the last one
 1	the launcher starts nothing while a state restore is unfinished
+1	without a Node outside the package, the new proxy judges itself by the same rules
 # with real proxies > commands other than start
 1	a third version installed by hand cancels the swap and is left alone
 1	missing dependencies bring the previous version back only while the swap is open

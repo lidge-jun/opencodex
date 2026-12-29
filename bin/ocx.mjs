@@ -91,6 +91,8 @@ import {
   launchContextCarriesEnvNames,
 } from "../src/update/codex-cli-update-launch-policy.mjs";
 import { createLauncherServiceFlow, UPDATED_STATUS_PROBE_MS } from "../src/update/launcher-service-flow.mjs";
+import { checkNewVersion } from "../src/update/boot-probation-result.mjs";
+import { observeBeforeUpdate, proxyExitRecorder, watchFromLauncher, watchUpdate } from "../src/update/boot-probation-start.mjs";
 
 const PKG = "@bitkyc08/opencodex";
 const dashboardStopToken = takeDashboardStopToken(process.argv, process.platform);
@@ -650,6 +652,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
       if (manager === "npm") {
         activationJournal = openLauncherActivation({
           home: configDir(), packageDir, currentVersion: current, targetVersion: latest || undefined,
+          before: homePolicy.packageOnly ? undefined : await observeBeforeUpdate(configDir()),
           snapshotRequired: !homePolicy.packageOnly && !["unknown", "foreign"].includes(homePolicy.initial.kind),
           authorize: () => homePolicy.authorizeMutation("package") && currentPackageRuntimeLiveness() === "dead"
             && !serviceWasInstalled && ownershipIdentity(readOwnership()) === ownershipIdentity(initialOwnership),
@@ -1157,7 +1160,11 @@ async function runPackageManagerSelfUpdate(manager, child) {
         if (trayBeforeUpdate.restoreOnFailure && postUpdateLauncherUsable && homePolicy.authorizeMutation("own-tray")) runTrayLifecycle(postUpdateLauncher, "start", homePolicy.authorizeMutation);
       }
     }
-    if (postInstallPlan.mayRestoreService || (postInstallPlan.mayStopRuntime && stopAttempted)) activationJournal?.probation();
+    if (activationJournal && (postInstallPlan.mayRestoreService || (postInstallPlan.mayStopRuntime && stopAttempted))) {
+      activationJournal.probation();
+      void watchUpdate(configDir(), activationJournal);
+    }
+    let restarted = false;
     // The stop above unloaded any managed service; refresh via the freshly-installed
     // launcher so the new files write the baked paths and the service restarts.
     if (postInstallPlan.mayRestoreService) {
@@ -1167,6 +1174,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
       finally { releaseUpdateLease(); }
       if (failedStart) await rollBackFailedNpmStart();
       if (refreshed === "unsupervised" || refreshed === "unsettled" || refreshed === "refused") process.exit(1);
+      restarted = true;
     } else if (postInstallPlan.mayStopRuntime) {
       if (!homePolicy.authorizeMutation("runtime")) process.exit(1);
       authorityLauncher = postUpdateLauncher;
@@ -1176,12 +1184,19 @@ async function runPackageManagerSelfUpdate(manager, child) {
         finally { releaseUpdateLease(); }
         if (failedStart) await rollBackFailedNpmStart();
         if (started !== true && started !== "vetoed") process.exit(1);
+        restarted = started === true;
       } else console.log(`Restart the proxy:  ${launcherStartHint(postUpdateLauncher, bakePort)}`);
     }
+    // Files alone prove nothing, and neither does an answer on the port. Success needs one sound look at the new
+    // version. The boot probation judges it further, and the proxy commits the attempt on its verdict.
+    const look = activationJournal && restarted ? await checkNewVersion({ home: configDir(), record: activationJournal.record }) : null;
     if (!homePolicy.authorizeMutation("publish")) process.exit(1);
-    // Files alone prove nothing, and an answer on the port may come from another proxy. The new proxy confirms
-    // the attempt itself, with its own PID and version (backup-confirmation.ts).
-    if (activationJournal) console.log("The previous version is kept until the updated proxy has served.");
+    if (look?.result === "unhealthy") {
+      console.error("opencodex: the updated proxy does not work (" + look.reasons.join(", ") + "). The previous version is kept, and the new one is still being checked. See 'ocx status'.");
+      guardedExit(homePolicy.authorizeMutation, "publish", 1);
+    }
+    if (look?.result === "unjudgeable") console.warn("opencodex: not everything about the updated proxy could be checked (" + look.reasons.join(", ") + ").");
+    if (activationJournal) console.log("The previous version is kept until the updated proxy has worked for two minutes.");
     guardedExit(homePolicy.authorizeMutation, "publish", 0);
   }
   if (trayBeforeUpdate.restoreOnFailure && postUpdateLauncherUsable && homePolicy.authorizeMutation("own-tray")) runTrayLifecycle(postUpdateLauncher, "start", homePolicy.authorizeMutation);
@@ -1354,7 +1369,8 @@ function updaterIsRunning() {
 /** False when this command must not run. The reason is on stderr. */
 function recoverBeforeLaunch(restoreOnly = false) {
   let startup;
-  try { startup = runLauncherUpdateStartup({ home: configDir(), packageDir: resolve(here, ".."), updaterIsRunning, restoreOnly }); }
+  try { startup = runLauncherUpdateStartup({ home: configDir(), packageDir: resolve(here, ".."), updaterIsRunning, restoreOnly,
+    watch: record => void watchFromLauncher({ home: configDir(), record }) }); }
   catch (error) { fail("Update recovery failed: " + error.message); }
   if (startup.action !== "fenced") return true;
   console.error(`opencodex: startup refused while update recovery is fenced (${startup.reason}).`);
@@ -1689,6 +1705,8 @@ const child = probeSpawn(bun, [cliPath, `${NODE_LAUNCH_PROOF_PREFIX}${launchProo
   },
 });
 forwarding.attach(child);
+const recordProxyExit = child.pid && process.argv[2] === "start" && recoversUpdates
+  ? proxyExitRecorder({ home: configDir(), packageDir: resolve(here, ".."), pid: child.pid }) : undefined;
 let delegateError = false;
 if (child.pid) {
   try { addSyncDelegate(child.pid); }
@@ -1707,6 +1725,7 @@ child.on("error", err => {
 
 child.on("exit", (code, signal) => {
   forwarding.clear();
+  recordProxyExit?.(code, signal, forwarding.requested);
   releaseSyncLease();
   if (delegateError) process.exit(1);
   // Mirror the child's terminating signal/exit code so this launcher's status matches.

@@ -6,6 +6,7 @@ import {
   guiUpdateWorkerCommand, isTrustedSystemdRunFile, resolveSystemdRun, resetSystemdRunProbeForTests,
   resolveSystemdRunAsync, SYSTEMD_SCOPE_ARGS, dashboardRestartRefusal,
 } from "../../src/update/worker-launch";
+import { systemdPlacement } from "../../src/update/systemd-scope.mjs";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 // #5750: a worker spawned by the systemd user service must leave the service cgroup before the
@@ -283,5 +284,36 @@ describe("dashboard restart supervisor check", () => {
     expect(dashboardRestartRefusal({ ...base, readCgroup: () => `0::/user.slice/user-1000.slice/${manager}/app.slice/run-r1.scope\n` })).toBeNull();
     expect(dashboardRestartRefusal({ ...base, env: {}, systemdRun: undefined, readCgroup: () => { throw new Error("no proc"); } })).toBeNull();
     expect(dashboardRestartRefusal({ ...base, platform: "darwin", systemdRun: undefined, readCgroup: unread })).toBeNull();
+  });
+});
+
+describe("systemd placement", () => {
+  const manager = ["user", "1000.service"].join("@");
+  const at = (cgroup: string | null, env: NodeJS.ProcessEnv = {}, systemd = true) => {
+    const { inService, observed } = systemdPlacement({ env, systemdRuns: () => systemd, readCgroup: () => {
+      if (cgroup === null) throw new Error("EACCES");
+      return cgroup;
+    } });
+    return { inService, observed };
+  };
+
+  test("the cgroup decides, also for a unit that unsets the variable", () => {
+    expect(at(`0::/user.slice/user-1000.slice/${manager}/app.slice/opencodex-proxy.service`)).toEqual({ inService: true, observed: true });
+    expect(at(`0::/user.slice/${manager}/app.slice/vte-spawn-1.scope`, { INVOCATION_ID: "a" })).toEqual({ inService: false, observed: true });
+  });
+
+  test("a path that names no unit proves nothing while systemd runs", () => {
+    // A service in its own cgroup namespace sees "/", and so does a container without systemd.
+    for (const cgroup of ["0::/", "0::/docker/0123abcd"]) {
+      expect(at(cgroup)).toEqual({ inService: false, observed: false });
+      expect(at(cgroup, {}, false)).toEqual({ inService: false, observed: true });
+    }
+  });
+
+  test("without a usable cgroup only the variable says anything", () => {
+    for (const cgroup of [null, "", "not a cgroup file"]) {
+      expect(at(cgroup)).toEqual({ inService: false, observed: false });
+      expect(at(cgroup, { INVOCATION_ID: "a" })).toEqual({ inService: true, observed: true });
+    }
   });
 });

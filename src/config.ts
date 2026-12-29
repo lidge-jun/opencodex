@@ -13,7 +13,8 @@ import { refreshConfigDerivedRegistries } from "./config/derived-registries";
 import {
   clearPendingConfigDeletions,
   pendingConfigDeletionKeys,
-  recordFileBackedConfig,
+  recordConfigSource,
+  recordLoadedConfig,
   projectConfigRebaseProvenance,
 } from "./config/rebase-provenance";
 import { getConfigDir, getConfigPath, hardenConfigDir } from "./config/paths";
@@ -166,28 +167,16 @@ import { withConfigMutationLockSync, bumpGenerationForCooperatingConfigWrite } f
 import { getDefaultConfig } from "./config/proxy-env";
 import { assertConfigSavable, ConfigNewerVersionError, newerConfigVersion } from "./config/newer-version";
 import { newerConfigView } from "./config/newer-config-view";
-import { ignoreUnknownConfigFields } from "./config/unknown-config-fields";
+import { repairConfigForLoad } from "./config/load-rules";
 import { configSchema } from "./config/schema/config-schema";
 import { adoptPersistedTelemetry } from "./config/live-reconcile";
 import { carryPersistedTelemetry } from "./config/telemetry-carry";
-import { sanitizeOpenCodeOverridesForLoad } from "./config/opencode-wire-upgrade";
-import { projectRemovedOpenCodeFreeSnapshot } from "./config/removed-opencode-free-backup";
 import {
   hardenExistingSecret,
   normalizeApiKeyIds,
   normalizeClaudeSubagentEffort,
   normalizeNativeSubagentSync,
-  sanitizeAliasesForLoad,
-  sanitizeModelPinsForLoad,
-  sanitizeModelDisplayNamesForLoad,
-  sanitizeAutoReviewForLoad,
-  sanitizeRetryOn429ForLoad,
-  sanitizeAnthropicSidecarInstanceForLoad,
   sanitizeAgyAcpForLoad,
-  sanitizeModelCostsForLoad,
-  sanitizeCreditPriceForLoad,
-  sanitizeBatchAccessForLoad,
-  sanitizeCapabilityDeclarationsForLoad,
   warnInheritedFastWireConflicts,
   warnDegradedTopLevelOptIns,
   warnDegradedHostname,
@@ -232,27 +221,14 @@ function loadConfigUnobserved(): OcxConfig {
   hardenExistingSecret(configPath);
   hardenExistingSecret(join(dir, "auth.json"));
   if (!existsSync(configPath)) {
-    return withRefreshedCostOverlays(getDefaultConfig());
+    return recordConfigSource(withRefreshedCostOverlays(getDefaultConfig()), "default");
   }
   try {
     const bytes = readFileSync(configPath);
     const parsed = JSON.parse(bytes.toString("utf-8").replace(/^\uFEFF/, ""));
     const newer = newerConfigVersion(parsed);
     if (newer) return newerConfigView(parsed, newer, configPath);
-    ignoreUnknownConfigFields(parsed);
-    projectRemovedOpenCodeFreeSnapshot(parsed, { path: configPath, bytes });
-    sanitizeOpenCodeOverridesForLoad(parsed);
-    sanitizeAliasesForLoad(parsed);
-    sanitizeModelPinsForLoad(parsed);
-    sanitizeModelDisplayNamesForLoad(parsed);
-    sanitizeAutoReviewForLoad(parsed);
-    sanitizeRetryOn429ForLoad(parsed);
-    sanitizeAnthropicSidecarInstanceForLoad(parsed);
-    sanitizeAgyAcpForLoad(parsed);
-    sanitizeModelCostsForLoad(parsed);
-    sanitizeCreditPriceForLoad(parsed);
-    sanitizeBatchAccessForLoad(parsed);
-    sanitizeCapabilityDeclarationsForLoad(parsed);
+    repairConfigForLoad(parsed, { file: { path: configPath, bytes } });
     const result = configSchema.safeParse(parsed);
     if (result.success) {
       const config = normalizeApiKeyIds(result.data as OcxConfig);
@@ -276,14 +252,14 @@ function loadConfigUnobserved(): OcxConfig {
       warnDegradedCatalogAutoRefresh(parsed);
       warnDegradedCodexPool(parsed);
       warnDegradedCredentialGroups(parsed);
-      return recordFileBackedConfig(withRefreshedCostOverlays(normalizeClaudeSubagentEffort(normalizeNativeSubagentSync(config, parsed), parsed)), configPath);
+      return recordLoadedConfig(withRefreshedCostOverlays(normalizeClaudeSubagentEffort(normalizeNativeSubagentSync(config, parsed), parsed)), configPath);
     }
     // Only object-shaped configs are repairable. Spreading another JSON value
     // into defaults can manufacture a valid config and bypass the invalid-file
     // backup.
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       warnAndBackupInvalidConfig(configPath, result.error);
-      return getDefaultConfig();
+      return recordConfigSource(getDefaultConfig(), "fallback");
     }
     // Schema validation failed — merge defaults into the raw object instead of
     // discarding it entirely, so pool accounts and providers survive a missing
@@ -314,7 +290,7 @@ function loadConfigUnobserved(): OcxConfig {
       warnDegradedCatalogAutoRefresh(parsed);
       warnDegradedCodexPool(parsed);
       warnDegradedCredentialGroups(parsed);
-      return recordFileBackedConfig(withRefreshedCostOverlays(normalizeClaudeSubagentEffort(normalizeNativeSubagentSync(config, parsed), parsed)), configPath);
+      return recordLoadedConfig(withRefreshedCostOverlays(normalizeClaudeSubagentEffort(normalizeNativeSubagentSync(config, parsed), parsed)), configPath);
     }
     // Still failing, but if every complaint is about one or more named entries
     // in an independent section, drop exactly those and keep the rest. Falling
@@ -345,17 +321,17 @@ function loadConfigUnobserved(): OcxConfig {
         warnDegradedCatalogAutoRefresh(parsed);
         warnDegradedCodexPool(parsed);
         warnDegradedCredentialGroups(parsed);
-        return recordFileBackedConfig(withRefreshedCostOverlays(normalizeClaudeSubagentEffort(normalizeNativeSubagentSync(config, parsed), parsed)), configPath);
+        return recordLoadedConfig(withRefreshedCostOverlays(normalizeClaudeSubagentEffort(normalizeNativeSubagentSync(config, parsed), parsed)), configPath);
       }
     }
     // Merge couldn't fix it — truly broken config
     warnAndBackupInvalidConfig(configPath, result.error);
-    return getDefaultConfig();
+    return recordConfigSource(getDefaultConfig(), "fallback");
   } catch (error) {
     // A file from a later build is healthy. Defaults in its place would be saved over it.
     if (error instanceof ConfigNewerVersionError) throw error;
     warnAndBackupInvalidConfig(configPath, error);
-    return getDefaultConfig();
+    return recordConfigSource(getDefaultConfig(), "fallback");
   }
 }
 

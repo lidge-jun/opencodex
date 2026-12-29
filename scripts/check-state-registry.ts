@@ -37,6 +37,7 @@ const NON_STORE_GROUPS: Record<string, readonly string[]> = {
   "record beside an installed program while an update replaces it": [
     ".ocx-recovery.json", ".ocx-swap.json", ".ocx-update-owner.json", "transaction.json",
   ],
+  "note for the controller in the folder of one update attempt, removed with the next update": ["proxy-*.note.json"],
   "file on a remote machine outside its OpenCodex home": ["no-proxy-receipt.json"],
   "file at a path the user chooses, or its placeholder in help text": ["bundle.json", "profile.json", "requests.jsonl"],
   "suggested filename of a client config export": [

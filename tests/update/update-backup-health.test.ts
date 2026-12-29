@@ -8,12 +8,13 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { CONFIRMATION_STREAK, createBackupConfirmation, type BackupConfirmationDeps } from "../../src/update/backup-confirmation";
-import { acquireActivationLock, readActivationJournal } from "../../src/update/activation-journal.mjs";
+import { acquireActivationLock, readActivationJournal, transitionActivationJournal } from "../../src/update/activation-journal.mjs";
 import { openLauncherActivation, runLauncherUpdateStartup } from "../../src/update/launcher-update-flow.mjs";
 import { registerLegacyBackup } from "../../src/update/legacy-promotion.mjs";
 import { bootRestoreProbe, closeSwap, transactionalNpmUpdate } from "../../src/update/transactional-install.mjs";
 import { settleFailedStart } from "../../src/update/update-rollback.mjs";
 import { legacyNpmUpdate, noSwap } from "../helpers/journaled-npm-update";
+import { ownerScope } from "../../src/lib/process-holder.mjs";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { repoPath } from "../helpers/repo-root";
 import { copyUpdateRuntime } from "../helpers/update-runtime-tree";
@@ -60,6 +61,12 @@ describe("the previous version outlives an unproven update", () => {
   const update = (version: string) => legacyNpmUpdate(packageDir, version, writeTree);
 
   const journal = () => readActivationJournal({ home, scopeRoot: scopeDir });
+  const patchJournal = (patch: Record<string, unknown>) => {
+    const lock = acquireActivationLock({ home }), { attempt, revision } = journal().value;
+    try { transitionActivationJournal({ home, scopeRoot: scopeDir, lock, expectedAttempt: attempt, expectedRevision: revision, patch }); } finally { lock.release(); }
+  };
+  /** A boot probation that comes to this result at once. What it really looks at is in boot-probation-controller.test.ts. */
+  const judge = (result = "confirmed") => async () => { patchJournal({ probation: { verdict: { result, at: String(performance.now()) } } }); return true; };
   const legacy = () => {
     const backup = join(scopeDir, ".ocx-backup-2026-12-27T00-00-00-000Z", "opencodex");
     writeTree(backup, "2.100.38");
@@ -69,7 +76,7 @@ describe("the previous version outlives an unproven update", () => {
 
   const oldUpdate = (over: Partial<BackupConfirmationDeps> = {}) => createBackupConfirmation({ installer: () => "npm", home, packageDir,
     version: () => "2.100.39", pid: 1, runtime: () => ({ port: 1 }), identity: async () => ({ pid: 1, version: "2.100.39" }),
-    serviceInstalled: async () => false, warn: () => {}, ...over });
+    serviceInstalled: async () => false, updating: () => false, watch: judge(), warn: () => {}, ...over });
   const answer = async (check: (() => Promise<string>) | null, times = CONFIRMATION_STREAK) => {
     let outcome = "none";
     for (let i = 0; check && i < times; i++) outcome = await check();
@@ -84,6 +91,7 @@ describe("the previous version outlives an unproven update", () => {
     expect(versionOf(backup)).toBe("2.100.38");
     expect(existsSync(join(home, "update", "journal.json"))).toBe(false);
     expect(registerLegacyBackup({ home, packageDir }).promoted).toBe(true);
+    expect(await answer(check, 1)).toBe("pending");
     expect(await answer(check, 1)).toBe("confirmed");
     expect(journal().value).toMatchObject({ phase: "committed", serviceDefinitionRegistered: true });
   });
@@ -93,7 +101,11 @@ describe("the previous version outlives an unproven update", () => {
     writeTree(backup, version);
     expect(await answer(oldUpdate(), CONFIRMATION_STREAK - 1)).toBe("pending");
     expect(versionOf(backup)).toBe(version);
-    expect(await answer(oldUpdate())).toBe("confirmed");
+    const check = oldUpdate();
+    // Healthy answers make it the kept version. Only the verdict commits the update.
+    expect(await answer(check)).toBe("pending");
+    expect(journal().value.phase).toBe("probation");
+    expect(await answer(check, 1)).toBe("confirmed");
     expect(journal().value).toMatchObject({ phase: "committed", serviceDefinitionRegistered: false, from: { version } });
     expect(versionOf(join(scopeDir, ".ocx-lkg-" + version))).toBe(version);
     await waitUntil(() => backupsIn(scopeDir).length === 0);
@@ -323,10 +335,10 @@ describe("the previous version outlives an unproven update", () => {
     expect(versionOf(packageDir)).toBe("2.0.0");
     for (const version of ["3.0.0", "4.0.0", "5.0.0"]) { Bun.sleepSync(2); update(version); }
     const check = createBackupConfirmation({ installer: () => "npm", home, packageDir, version: () => "5.0.0", pid: 1, runtime: () => ({ port: 1 }),
-      identity: async () => ({ pid: 1, version: "5.0.0" }), serviceInstalled: async () => false, warn: () => {} });
+      identity: async () => ({ pid: 1, version: "5.0.0" }), serviceInstalled: async () => false, updating: () => false, watch: judge(), warn: () => {} });
     writeFileSync(join(scopeDir, ".ocx-recovery.json"), "{}");
     // The newest backup is the predecessor. The unread one is neither adopted nor removed.
-    expect(await answer(check)).toBe("confirmed");
+    expect(await answer(check, CONFIRMATION_STREAK + 1)).toBe("confirmed");
     expect(journal().value.from.version).toBe("4.0.0");
     expect(versionOf(backup)).toBe("1.0.0");
     // The marker holds the restore command for what is still there.
@@ -412,7 +424,7 @@ describe("the previous version outlives an unproven update", () => {
       installer: () => "npm", home, packageDir, version: () => "2.0.0", pid,
       runtime: () => ({ port: 10100, hostname: "127.0.0.1" }),
       identity: async () => ({ pid, version: "2.0.0" }), serviceInstalled: async () => false,
-      warn: () => {}, ...over,
+      updating: () => false, watch: judge(), warn: () => {}, ...over,
     });
     const settle = async (check: (() => Promise<string>) | null, times = CONFIRMATION_STREAK) => {
       let outcome = "none";
@@ -431,19 +443,86 @@ describe("the previous version outlives an unproven update", () => {
       } finally { activation.release(); }
     };
 
-    test("commits the activation only after consecutive healthy answers", async () => {
+    test("commits the activation on a confirmed verdict, and never on answers from the port", async () => {
       const backup = activate();
       const marker = join(scopeDir, ".ocx-recovery.json");
       writeFileSync(marker, "{}");
-      const answers = [true, true, false, true, true, true];
-      const check = confirmation({ identity: async () => answers.shift() ? { pid, version: "2.0.0" } : null });
-      expect(await settle(check, 5)).toBe("pending");
+      let started = 0;
+      const check = confirmation({ watch: async () => { started += 1; patchJournal({ owner: { pid: process.pid, startId: null, ownerScope: ownerScope() } }); return true; } });
+      expect(await settle(check, 40)).toBe("pending");
+      expect(started).toBe(1);
+      await judge("failed")();
+      expect(await settle(check, 3)).toBe("pending");
       expect(journal().value.phase).toBe("probation");
+      await judge()();
       expect(await settle(check, 1)).toBe("confirmed");
       expect(journal().value.phase).toBe("committed");
       expect(versionOf(backup)).toBe("1.0.0");
       expect(existsSync(marker)).toBe(true);
       expect(confirmation()).toBeNull();
+    });
+
+    test("starts one watch at a time, waits for a running updater, and gives up after a second one", async () => {
+      activate();
+      let started = 0, updating = true;
+      const check = confirmation({ updating: () => updating, watch: async () => { started += 1; return true; } });
+      expect(await settle(check, 5)).toBe("pending");
+      expect(started).toBe(0);
+      updating = false;
+      expect(await settle(check, 4)).toBe("pending");
+      expect(started).toBe(1);
+      expect(await settle(check, 4)).toBe("pending");
+      expect(started).toBe(2);
+      expect(await settle(check, 1)).toBe("unsettled");
+      // One that ended without a verdict leaves its reasons. The next start judges again.
+      const ended = confirmation({ watch: async () => { patchJournal({ probation: { lastWatch: { outcome: "inconclusive", at: "first" } } }); return true; } });
+      expect(await settle(ended, 2)).toBe("unsettled");
+      // They stay until the next controller has the journal, which can take longer than the time between two checks.
+      let asked = 0;
+      const late = confirmation({ watch: async () => { asked += 1; return true; } });
+      expect(await settle(late, 3)).toBe("pending");
+      expect(asked).toBe(1);
+      await judge()();
+      expect(journal().value.phase).toBe("probation");
+      patchJournal({ probation: { lastWatch: { outcome: "suspended", at: "second" } } });
+      expect(await settle(late, 1)).toBe("unsettled");
+      expect(await settle(confirmation(), 2)).toBe("confirmed");
+    });
+
+    test("a failed verdict stands for the proxy it judged, and the next proxy is judged again", async () => {
+      activate();
+      let started = 0;
+      const watch = async () => { started += 1; await judge("failed")(); return true; };
+      const check = confirmation({ watch });
+      expect(await settle(check, 1)).toBe("pending");
+      expect(await settle(check, 1)).toBe("unsettled");
+      expect(started).toBe(1);
+      // A service can start Bun without the launcher, so nobody but the proxy asks for another look.
+      const held = { pid: process.pid, startId: null, ownerScope: ownerScope() };
+      patchJournal({ owner: held });
+      const next = confirmation({ watch: async () => { started += 1; return await judge()(); } });
+      expect(await settle(next, 5)).toBe("pending");
+      expect(started).toBe(1);
+      patchJournal({ owner: undefined });
+      expect(await settle(next, 2)).toBe("confirmed");
+      expect(started).toBe(2);
+    });
+
+    test("a commit that began without a verdict is not judged, and stays open", async () => {
+      activate();
+      patchJournal({ phase: "installed_pending_verification" });
+      let started = 0;
+      expect(await settle(confirmation({ watch: async () => { started += 1; return true; } }), 1)).toBe("unsettled");
+      expect(started).toBe(0);
+      expect(journal().value.phase).toBe("installed_pending_verification");
+    });
+
+    test("an attempt that nobody can judge keeps the previous version and says so", async () => {
+      const backup = activate(), warnings: string[] = [];
+      expect(await settle(confirmation({ watch: async () => false, warn: line => { warnings.push(line); } }), 1)).toBe("unsettled");
+      expect(warnings).toEqual([expect.stringContaining(basename(backup))]);
+      expect(journal().value.phase).toBe("probation");
+      expect(versionOf(backup)).toBe("1.0.0");
     });
 
     test("a registered legacy predecessor survives health confirmation and cannot replace a terminal journal", async () => {
@@ -457,7 +536,7 @@ describe("the previous version outlives an unproven update", () => {
       expect(registration.status, registration.stderr).toBe(0);
       const record = journal().value;
       const check = confirmation({ version: () => "2.100.39", identity: async () => ({ pid, version: "2.100.39" }) });
-      expect(await settle(check)).toBe("confirmed");
+      expect(await settle(check, 2)).toBe("confirmed");
       expect(versionOf(record.from.root)).toBe("2.100.38");
       // The commit removes the emptied folder in the background.
       await waitUntil(() => backupsIn(scopeDir).length === 0);
@@ -475,10 +554,11 @@ describe("the previous version outlives an unproven update", () => {
       ["nothing answers", { identity: async () => { throw new Error("refused"); } }],
       ["this process published no endpoint", { runtime: () => null }],
     ] as [string, Partial<BackupConfirmationDeps>][])("keeps the backup when %s", async (_name, over) => {
-      const backup = activate();
-      expect(await settle(confirmation(over), 6)).toBe("pending");
-      expect(journal().value.phase).toBe("probation");
-      expect(versionOf(backup)).toBe("1.0.0");
+      // Without a journal, the answers decide whether an older updater's backup is adopted.
+      const backup = legacy();
+      expect(await settle(confirmation({ version: () => "2.100.39", ...over }), 6)).toBe("pending");
+      expect(journal().status).toBe("absent");
+      expect(versionOf(backup)).toBe("2.100.38");
     });
 
     test("does not judge a package that was replaced under it, nor a backup made after it started", async () => {
@@ -497,6 +577,7 @@ describe("the previous version outlives an unproven update", () => {
     test("a busy activation lock delays confirmation and leaves the backup whole", async () => {
       const backup = activate();
       const check = confirmation();
+      await judge()();
       const lock = acquireActivationLock({ home });
       try {
         expect(await settle(check)).toBe("pending");
@@ -522,14 +603,15 @@ describe("the previous version outlives an unproven update", () => {
       // Keep the installed directory identity while corrupting a required dependency.
       const dependency = join(packageDir, "node_modules", "zod", "package.json"), intact = readFileSync(dependency);
       rmSync(dependency);
-      expect(await settle(check)).toBe("unsettled");
+      expect(await settle(check, 2)).toBe("unsettled");
       expect(warnings).toHaveLength(1);
       expect(warnings[0]).toContain(basename(backup));
       expect(warnings[0]).not.toContain(scopeDir);
       expect(versionOf(backup)).toBe("1.0.0");
       expect(journal().value.phase).toBe("installed_pending_verification");
       writeFileSync(dependency, intact);
-      expect(await settle(confirmation())).toBe("confirmed");
+      // The verdict still stands, so the next proxy only finishes the commit.
+      expect(await settle(confirmation({ watch: async () => { throw new Error("nothing left to judge"); } }), 1)).toBe("confirmed");
     });
 
     test("an install that npm does not own, or one without backups, starts no checks", () => {

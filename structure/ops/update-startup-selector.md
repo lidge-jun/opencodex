@@ -44,7 +44,8 @@ recognized. `ocx service repair` adds the call, because the rendered definition 
   readable `claim.json` is kept and ignored. A claim that can be read and is wrong keeps the lock taken. That means 75
   when the installation folder is empty, and while the proof of a prepared rollback or an unfinished state restore stands.
   Any other installed version starts.
-- **Owner.** An update of the launcher belongs to whoever holds the lock, and its record names nobody. A rollback that
+- **Owner.** An update of the launcher belongs to whoever holds the lock, and its record names nobody until the controller of the
+  [boot probation](update-boot-probation.md) watches it. A rollback that
   the selector took over names its owner in the record as well. Only an owner proven gone is replaced: its PID is unused,
   or now belongs to a process with another creation identity, in the same PID space. While another process holds the lock
   the selector steps aside. A living owner in the record gets the start recorded. While a state

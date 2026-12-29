@@ -11,7 +11,7 @@
 import { constants as sqliteConstants, Database } from "bun:sqlite";
 import { chmodSync, existsSync } from "node:fs";
 import { recordOwnedConfigPath } from "../../lib/config-ownership";
-import { assertPrivateSqliteSidecars, preparePrivateSqliteDatabase, SQLITE_SIDECAR_SUFFIXES } from "../../lib/private-sqlite-path";
+import { assertPrivateSqliteEntryOrMissing, assertPrivateSqliteSidecars, preparePrivateSqliteDatabase, SQLITE_SIDECAR_SUFFIXES } from "../../lib/private-sqlite-path";
 import { assertNotRealHomeUnderTest } from "../../lib/test-home-guard";
 import { hardenSecretPath } from "../../lib/windows-secret-acl";
 import { assertStoreFormatSupported, StateStoreForwardFormatError } from "../../state/format-guard";
@@ -129,6 +129,25 @@ function assertSchemaSupported(db: Database): void {
   if (recorded !== undefined && recorded !== null) assertStoreFormatSupported("api-key-budgets", Number(recorded));
 }
 
+/** Throws when another program made the database. One without any table passes. */
+function assertOwnTables(db: Database): void {
+  const tables = db.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table'").all()
+    .map(row => row.name);
+  if (tables.length > 0 && !tables.includes("usage_days")) throw new ApiKeyBudgetStoreForeignError();
+}
+
+/** Whether open() would take the file at a path, which stays untouched. A missing file passes. */
+export function assertApiKeyBudgetFileSupported(path: string): void {
+  // open() takes no link, no second name of a file and no file of another user.
+  assertPrivateSqliteSidecars(path);
+  if (!assertPrivateSqliteEntryOrMissing(path)) return;
+  reserveReaderDescriptors();
+  readSqliteWithoutWriting(path, db => {
+    assertSchemaSupported(db);
+    assertOwnTables(db);
+  });
+}
+
 /**
  * Stores this process has open. Bun closes every database when the process exits, and a close can
  * checkpoint the WAL of a newer build, so what is still open by then gets its guarded close first.
@@ -161,9 +180,7 @@ export class ApiKeyBudgetStore {
       db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
       // Again on this connection: a newer build may have written the store since the read above.
       assertSchemaSupported(db);
-      const tables = db.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table'").all()
-        .map(row => row.name);
-      if (tables.length > 0 && !tables.includes("usage_days")) throw new ApiKeyBudgetStoreForeignError();
+      assertOwnTables(db);
       // Keep the WAL sidecars across closes, as the usage index does: a journal created and removed
       // per request would churn the config directory, which on Windows re-runs its ACL hardening.
       db.fileControl(sqliteConstants.SQLITE_FCNTL_PERSIST_WAL, 1);

@@ -140,6 +140,16 @@
     ]
   },
   {
+    "path": "ops/update-boot-probation.md",
+    "tier": 6,
+    "title": "Update Boot Probation",
+    "scope": "How a new version is confirmed or failed after the package swap: conditions, exits that do not count, the one-connection probe, ownership and placement.",
+    "documents": [
+      "src/update/",
+      "src/server/management/"
+    ]
+  },
+  {
     "path": "ops/plugins.md",
     "tier": 6,
     "title": "Local Plugins",

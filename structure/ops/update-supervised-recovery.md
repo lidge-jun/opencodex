@@ -126,9 +126,9 @@ One previous npm version remains after a commit. The journal lists in `previousT
 `.ocx-failed-*` folder that earlier attempts left. A commit removes them after the new predecessor and the live package
 were verified. A rollback removes only older rejected versions, so one stays for inspection. A folder whose inode differs
 from the journal is left alone. The serving proxy deletes in the background, after it gave the folder a
-`.ocx-removing-<id>` name under the lock. The updater never commits. An answer on the port may come from another proxy, so
-the new proxy confirms the attempt itself, with its own PID and version. An update that nothing starts stays `swapped`,
-and the first proxy that serves commits it. If another update comes before that, the version that served last stays in
+`.ocx-removing-<id>` name under the lock. The updater never commits. The
+[boot probation](update-boot-probation.md) judges the new version, and the new proxy commits on its verdict. An update
+that nothing starts stays `swapped`, and the first proxy that starts has it judged. If another update comes before that, the version that served last stays in
 `previousTrees` until a later one has served. File identity compares the inode and the later modification time of the
 folder and its `package.json`, with version and completeness. The device number can change with a new mount.
 
@@ -224,9 +224,9 @@ the previous package is still needed.
   may not write the package folder cannot settle the swap; it warns that the owner has to delete the
   backup.
 - **Confirmation.** `src/update/backup-confirmation.ts` runs in every npm-installed proxy, connected
-  clients included. It binds the attempt found at startup. After three consecutive `/healthz` answers with
-  its own PID and version, five seconds apart, it commits that attempt, provided the package on disk still has
-  its version. A busy activation lock delays the commit. It removes no backup without a journal.
+  clients included. It binds the attempt found at startup, and commits it once the journal holds a `confirmed`
+  verdict of the [boot probation](update-boot-probation.md) and the package on disk still has its version. When no
+  updater and no controller works on the attempt, it starts a controller. A busy activation lock delays the commit. It removes no backup without a journal.
 - **Bound.** An older updater left at most two backups. The first confirmed journaled update removes those it can read.
 - **State formats.** The staged version must be able to read the data of the active home. The check is
   in `src/update/state-compatibility.mjs` and follows the

@@ -4,6 +4,9 @@ import { lstatSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { DEFAULT_LOCK_LEASE_MS, acquireActivationLock, activationHome, beginActivationJournal, createUpdateRecord, inspectActivationLock, readActivationJournal, transitionActivationJournal } from "./activation-journal.mjs";
+import { removeForgottenNotes, removeOlderCopies } from "./boot-probation-launch.mjs";
+import { readNotes } from "./boot-probation-probe.mjs";
+import { judgeableBuild, startsAgain } from "./boot-probation-start.mjs";
 import { launcherModules } from "./launcher-modules.mjs";
 import { chooseLkgName, clearRestorable, durableMove, externalInstallDecision, failedPath, lkgName, markRestorable, observedInstallIdentity, rollbackTwoAction, syncDirectories, syncFiles } from "./lkg.mjs";
 import { bootRestoreProbe, listUpdateBackups, readSwapState, renameWithRetry, verifyInstallTree, writeRecoveryMarker } from "./transactional-install.mjs";
@@ -232,7 +235,9 @@ function resume({ home, packageDir, lock, record, io, roots, serving = false, re
   function probation() {
     requireLive(record.to);
     const start = { id: randomUUID(), at: Date.now(), slot: "new" };
-    change("probation", { startAttempts: [...(record.startAttempts ?? []), start] });
+    change("probation", startsAgain(record, start, readNotes(home, record.attempt)));
+    removeForgottenNotes(home, record);
+    removeOlderCopies(home, record.attempt);
   }
   function reconcile(authorize, updating) {
     if (terminal.has(record.phase)) {
@@ -316,7 +321,8 @@ function resume({ home, packageDir, lock, record, io, roots, serving = false, re
         staged = observedInstallIdentity(stagedPackage);
         requireLive(from);
         if (!staged.identity || !staged.version || (record.to.version && staged.version !== record.to.version)) throw new Error("Invalid staged package");
-        change("activating", { to: { ...staged, root: packageDir }, stagedPackage });
+        const buildSha = judgeableBuild(stagedPackage, staged.version);
+        change("activating", { to: { ...staged, root: packageDir }, stagedPackage, ...(buildSha ? { probation: { ...record.probation, buildSha } } : {}) });
         // Everything slow or durable happens before the first rename. No launcher exists between the two.
         syncFiles([join(stagedPackage, "package.json"), ...launcherModules(stagedPackage).files], io);
         beforeActivate(snapshot);
@@ -372,8 +378,11 @@ function resume({ home, packageDir, lock, record, io, roots, serving = false, re
   };
 }
 
-/** The outer update session already owns the update mutex and has checked the prior installer's witness. */
-export function openLauncherActivation({ home, packageDir, currentVersion, targetVersion, snapshotRequired, authorize = () => false, io }) {
+/**
+ * The outer update session already owns the update mutex and has checked the prior installer's witness. "before" holds
+ * what observeBeforeUpdate (boot-probation-start.mjs) saw.
+ */
+export function openLauncherActivation({ home, packageDir, currentVersion, targetVersion, snapshotRequired, before = {}, authorize = () => false, io }) {
   home = activationHome(home);
   const scopeRoot = dirname(packageDir);
   const lock = acquireActivationLock({ home, fs: io });
@@ -398,7 +407,7 @@ export function openLauncherActivation({ home, packageDir, currentVersion, targe
     if (!original.identity || original.version !== currentVersion) throw new Error("Package changed before activation");
     const from = { ...original, root: join(scopeRoot, chooseLkgName(scopeRoot, currentVersion, attempt)) };
     const record = beginActivationJournal({ ...scope, foreign, integrity: () => verifyInstallTree(packageDir, currentVersion).ok,
-      record: createUpdateRecord({ attempt, manager: "npm", phase: "pre_snapshot", from, to: { root: packageDir, version: targetVersion },
+      record: createUpdateRecord({ attempt, manager: "npm", phase: "pre_snapshot", from, to: { root: packageDir, version: targetVersion }, ...before,
         ...(previousTrees.length ? { previousTrees } : {}), startAttempts: [],
         ...(snapshotRequired ? { snapshotPolicy: "required", snapshot: snapshotPath(home, `backups/update-${attempt}`) }
           : { snapshotPolicy: "not-required" }) }) });
@@ -410,6 +419,10 @@ function currentRoots(roots = {}) {
   return { "codex-home": roots["codex-home"] ?? effectiveCodexHome(), "user-home": roots["user-home"] ?? homedir() };
 }
 
+/**
+ * For the proxy of the new version. "unproven" says that the attempt has no confirmed verdict any more: another
+ * controller took it over since the caller read it.
+ */
 export function confirmServingActivation({ home, packageDir, version, attempt }) {
   home = activationHome(home);
   const lock = acquireActivationLock({ home });
@@ -417,9 +430,10 @@ export function confirmServingActivation({ home, packageDir, version, attempt })
     const current = readActivationJournal({ home, scopeRoot: dirname(packageDir) });
     const record = current.value;
     if (current.status !== "known" || record.attempt !== attempt || record.to.root !== packageDir || record.to.version !== version
-      || !["swapped", "probation", "installed_pending_verification"].includes(record.phase)) return false;
+      || !["swapped", "probation", "installed_pending_verification"].includes(record.phase)) return "superseded";
+    if (record.probation?.verdict?.result !== "confirmed") return "unproven";
     resume({ home, packageDir, lock, record, serving: true }).commit();
-    return true;
+    return "committed";
   } finally { lock.release(); }
 }
 
@@ -507,7 +521,7 @@ export function restorePending(home) {
 export function runLauncherUpdateStartup({ home, packageDir, roots, argv = process.argv, restoreOnly = false,
   updaterIsRunning = () => inspectUpdateSyncMutex(home), recoveryOwner = parentOwnsUpdateMutex,
   restore = restoreState, inspectRestore = inspectStateRestore, findInterrupted = interruptedSnapshot,
-  bootProbe = bootRestoreProbe, warn = console.warn } = {}) {
+  bootProbe = bootRestoreProbe, watch = () => {}, warn = console.warn } = {}) {
   const starting = !restoreOnly && (argv[2] === "start" || argv[2] === "service" && ["install", "repair", "start"].includes(argv[3]));
   const stopping = argv[2] === "stop" || argv[2] === "service" && argv[3] === "stop";
   // Printing text needs neither the state nor a settled update.
@@ -602,7 +616,10 @@ export function runLauncherUpdateStartup({ home, packageDir, roots, argv = proce
       return startup;
     }
     active.reconcile(() => canRecover(home), false);
-    if (["swapped", "probation"].includes(active.record.phase)) active.probation();
+    if (["swapped", "probation"].includes(active.record.phase)) {
+      active.probation();
+      watch(active.record);
+    }
     return startup;
   } catch (error) {
     warn("opencodex: update recovery could not complete: " + error.message);

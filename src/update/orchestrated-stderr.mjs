@@ -16,6 +16,7 @@ const REASONS = {
   "downgrade-refused": "the requested version is older than the installed version.",
   "plan-changed": "the installation or runtime changed since the plan; plan again.",
   "deadline-passed": "the --not-after deadline has passed.",
+  "probation-unverified": "the new version is installed and answers, but its two minutes of checks ended without a result.",
   "update-in-flight": "another update is in progress.",
   "sync-in-progress": "a sync is in progress; retry when it finishes.",
   "install-dir-not-writable": "this user cannot write the OpenCodex install folder; update it as that folder's owner (or from an elevated terminal), or reinstall it in a folder this user owns.",

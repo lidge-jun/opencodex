@@ -29,6 +29,7 @@ import {
   websocketsEnabled,
 } from "../config";
 import { flushConfigDirHardeningAndReaps } from "../config/paths";
+import { inheritConfigSource } from "../config/rebase-provenance";
 import { trackBackgroundWork } from "../lib/background-work";
 import { migrateStartupHelperModels, migrateStartupSubagentModels } from "./subagent-models-startup";
 import { migrateStartupReserveCapability } from "./reserve-capability-startup";
@@ -236,7 +237,7 @@ function startServerWithSpendLedgerOwner(port: number | undefined, deps: StartSe
   // Reconcile disk-backed presets first: it replaces provider rows and must not undo
   // an in-memory wire upgrade when that upgrade's persistence is temporarily unavailable.
   reconcileOAuthProviders(startupConfig);
-  const config = migrate ? migrateStartupZaiResponses(migrateStartupXaiResponses(startupConfig)) : startupConfig;
+  const config = inheritConfigSource(migrate ? migrateStartupZaiResponses(migrateStartupXaiResponses(startupConfig)) : startupConfig, loadedConfig);
   warnPlaintextV2AgentMessagesStartup(config);
   warnAgentTaskRecoveryStartup(config);
   setLiveStateStoreConfig(config);

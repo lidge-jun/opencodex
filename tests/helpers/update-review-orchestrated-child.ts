@@ -11,6 +11,8 @@ export const orchestratedChildReview: UpdateReviewTable = {
     "src/update/orchestrated-node-driver.mjs": [
       // Read-only canonical path comparison; the result channel lives in orchestrated-session.mjs.
       'import { realpathSync } from "node:fs";',
+      // Read-only: waits for the verdict on the version that the child installed.
+      'import { awaitVerdict } from "./boot-probation-result.mjs";',
       // Read-only admission and identity checks.
       'import { decideOrchestratedApply } from "./orchestrated-admission.mjs";',
       'import { createOrchestratedResultChannel, encodeOrchestratedExpect } from "./orchestrated-session.mjs";',
