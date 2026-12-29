@@ -59,9 +59,9 @@ summary or enterprise values keep their text (unquoted numbers are already round
 Any input outside those bounds, including subnormal numbers, omits the pair and leaves the
 numeric fields alone; numeric-only payloads stay valid. When present, the numeric fields are
 the nearest numbers to the exact text, and normalization rejects a balance whose pair is
-malformed, unbounded or encodes different numbers. The header quota bar rounds the
-unavailable share from the exact pair when present, so a share just below one half percent
-stays distinct from an exact tie; the pair never reaches routing or account eligibility. The shared provider quota panel shows the remaining credits, usage, group balances and
+malformed, unbounded or encodes different numbers. The header and account meters use the exact
+pair when present, checking the 99.5% exhaustion cutoff before flooring the unavailable
+share for the [remaining label](../unified-quota.md#remaining-quota). Routing and account eligibility ignore this balance. The shared provider quota panel shows the remaining credits, usage, group balances and
 optional expiry; the existing refresh and stale-state controls apply to it.
 
 ## Verification

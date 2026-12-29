@@ -120,7 +120,7 @@ test("passive key and model readings remain separate from Mistral budgets and go
   ]);
   const chips = () => [...view.host.querySelectorAll('a[href="#providers?provider=mistral&tab=accounts"]')];
   expect(chips()).toHaveLength(3);
-  expect(chips()[0]?.textContent).toContain("API budget: 10%");
+  expect(chips()[0]?.textContent).toContain("API budget: 90% left");
   expect(chips()[1]?.textContent).toContain("model-a");
   expect(chips()[1]?.textContent).toContain("4 / 10");
   expect(chips()[2]?.textContent).toContain("model-b");
@@ -181,7 +181,7 @@ test("unmeasured readings neither renumber other keys nor mask subsequent counts
     { ...row, windows: [resetOnly] },
     { ...row, windows: [resetOnly, { ...resetOnly, remaining: 0, limit: 5 }] },
   ]);
-  expect(view.openai()?.textContent).toContain("20%");
+  expect(view.openai()?.textContent).toContain("80% left");
   const chips = [...view.host.querySelectorAll('a[href="#providers?provider=openai-apikey&tab=accounts"]')];
   expect(chips).toHaveLength(1);
   expect(chips[0]?.textContent).toContain("Observed key 2 · example");
@@ -216,7 +216,7 @@ test("malformed passive readings do not render or invent counts", async () => {
     ] },
   ]);
   expect(view.host.querySelectorAll('a[href="#providers?provider=mistral&tab=accounts"]')).toHaveLength(0);
-  expect(view.openai()?.textContent).toContain("20%");
+  expect(view.openai()?.textContent).toContain("80% left");
   expect(view.host.textContent).not.toContain("Unknown / Unknown");
   expect(view.host.textContent).not.toContain("-1");
 });
@@ -231,9 +231,9 @@ test("Mistral header shows both named budgets and the critical Vibe severity", a
   }]);
   const chip = view.host.querySelector('a[href="#providers?provider=mistral&tab=accounts"]');
   expect(chip?.textContent).toContain("API budget");
-  expect(chip?.textContent).toContain("10%");
+  expect(chip?.textContent).toContain("90% left");
   expect(chip?.textContent).toContain("Vibe budget");
-  expect(chip?.textContent).toContain("95%");
+  expect(chip?.textContent).toContain("5% left");
   expect(chip?.closest("li")?.className).toContain("critical");
   expect(chip?.querySelector(".quota-summary-pct--normal")?.textContent).toContain("API budget");
   expect(chip?.querySelector(".quota-summary-pct--critical")?.textContent).toContain("Vibe budget");
@@ -247,35 +247,35 @@ test("Mistral header retains unknown budgets alongside measured budgets", async 
   }]);
   const chip = view.host.querySelector('a[href="#providers?provider=custom-mistral&tab=accounts"]');
   expect(chip?.textContent).toContain("API budget: -");
-  expect(chip?.textContent).toContain("Vibe budget: 20%");
+  expect(chip?.textContent).toContain("Vibe budget: 80% left");
 });
 
 test("the observed Muse row expires at reset without a successful poll and stays absent after a failed poll", async () => {
   const view = await mount("meta-muse:rate-limit-observation");
-  expect(view.muse()?.textContent).toContain("100%");
+  expect(view.muse()?.textContent).toContain("0% left");
   expect(view.muse()?.textContent).toContain("00:00:05");
   await advance(4_999);
   expect(view.muse()?.textContent).toContain("00:00:01");
   expect(view.polls()).toBe(1);
   await advance(1);
   expect(view.muse()).toBeNull();
-  expect(view.openai()?.textContent).toContain("20%");
+  expect(view.openai()?.textContent).toContain("80% left");
   expect(view.polls()).toBe(1);
   await advance(55_000);
   expect(view.polls()).toBe(2);
   expect(view.host.querySelector(".quota-summary-updated--stale")).not.toBeNull();
   expect(view.muse()).toBeNull();
-  expect(view.openai()?.textContent).toContain("20%");
+  expect(view.openai()?.textContent).toContain("80% left");
 });
 
 test("a native Muse report stays visible after its reset and a failed poll", async () => {
   const view = await mount("meta-muse:usage-frame", 42);
   await advance(5_000);
   expect(view.polls()).toBe(1);
-  expect(view.muse()?.textContent).toContain("42%");
+  expect(view.muse()?.textContent).toContain("58% left");
   expect(view.muse()?.textContent).toContain("00:00:00");
   await advance(55_000);
   expect(view.polls()).toBe(2);
   expect(view.host.querySelector(".quota-summary-updated--stale")).not.toBeNull();
-  expect(view.muse()?.textContent).toContain("42%");
+  expect(view.muse()?.textContent).toContain("58% left");
 });

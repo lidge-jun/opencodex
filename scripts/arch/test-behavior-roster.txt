@@ -31252,6 +31252,7 @@
 1	the wire parser rejects malformed amounts and never trusts a wire link
 1	without a balance source the state is unavailable, with a reason, a billing link and no amount
 # barWidth
+1	remaining fill starts full and has no minimum width
 1	zero stays invisible; tiny usage clamps to the 4% visibility floor
 # bare credential shapes with no label to key off
 1	a Devin session token is masked wherever it appears
@@ -68075,7 +68076,9 @@
 # warn and exhaustion tones
 1	99.5 is the exhaustion boundary
 1	bar tone: warn or exhausted flips to bar-warn; threshold 0 still flips at exhaustion
+1	critical and exhausted tiers follow raw consumption
 1	threshold 0 disables warn entirely
+1	warnings start at 30 percent left regardless of account settings
 # warnIfStaleCodexAppServersAfterStartupWrite (#1046)
 1	a defaulted read is memoized, and invalidation is what clears it
 1	a discovery failure is swallowed so startup still comes up

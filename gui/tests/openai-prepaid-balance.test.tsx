@@ -152,7 +152,7 @@ describe("provider workspace", () => {
     quotas = failure;
     await mount("openai-apikey", 1);
     expect(balance()).toBe("");
-    expect(host.textContent).toContain("41% used");
+    expect(host.textContent).toContain("59% left");
   });
 });
 

@@ -70,7 +70,7 @@ describe("parsing", () => {
 });
 
 describe("the block", () => {
-  test("shows what is left per window, the age on the Home's clock, and an exhausted window as reached", async () => {
+  test("shows what is left per window, the age on the Home's clock, and an exhausted window at zero", async () => {
     const host = await mount(<RemoteLinkChildQuota quota={view()} />);
     const section = host.querySelector(".remote-link-child-quota")!;
     expect(section.getAttribute("aria-label")).toBe("Antigravity quota on this Child");
@@ -78,7 +78,7 @@ describe("the block", () => {
     expect(section.textContent).toContain("Received: 2m ago");
     expect(section.textContent).not.toContain("Outdated");
     expect([...section.querySelectorAll("[role=progressbar]")].map(bar => [bar.getAttribute("aria-label"), bar.getAttribute("aria-valuetext")]))
-      .toEqual([["5-hour limit", "80% left"], ["Weekly limit", "Limit reached"], ["cap", "45% left"]]);
+      .toEqual([["5-hour limit", "80% left"], ["Weekly limit", "0% left"], ["cap", "45% left"]]);
     expect(section.textContent).toContain("Spending cap · for information only");
   });
 
