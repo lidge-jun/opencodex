@@ -49,7 +49,8 @@ suffix consistently to the delta stream and snapshots. Tool iterations, JSON con
 subagents and native WebSocket delivery have no suffix. Copies and saved history include the text.
 
 A terminal response can carry an explicitly empty `output`. The streamed text, the text closures and the
-finished item must then agree with each other. The model names of the created and terminal responses and the
+finished item must then agree with each other. In a multipart message every earlier part must also have
+streamed and closed with its finished text. The model names of the created and terminal responses and the
 response header must agree too. After a routing profile falls back, OCX writes the caller's selector or a
 placeholder as the response model, and those two names are ignored in that comparison.
 `src/server/responses/reply-label-closing.ts` binds the response, lane and model identity and recognizes

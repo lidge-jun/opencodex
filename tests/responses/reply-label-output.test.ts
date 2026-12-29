@@ -256,13 +256,15 @@ test("a multipart reply is compared with its whole text in JSON and SSE", async 
   const conflict = { ...whole, output_text: "second" };
   expect(JSON.parse(await json(conflict))).toEqual(conflict);
 
-  const stream = (top: string) => {
+  const stream = (top: string, first = "first ", closed = "first ") => {
     const item = parts();
     const at = (content_index: number) => ({ content_index, item_id: item.id, output_index: 0 });
     return encode([
       { type: "response.created", response: { id: "resp", status: "in_progress", output: [] } },
       { type: "response.output_item.added", output_index: 0, item: { ...item, content: [], status: "in_progress" } },
-      { type: "response.output_text.delta", ...at(0), delta: "first " },
+      { type: "response.output_text.delta", ...at(0), delta: first },
+      { type: "response.output_text.done", ...at(0), text: closed },
+      { type: "response.content_part.done", ...at(0), part: { type: "output_text", text: closed } },
       { type: "response.output_text.delta", ...at(1), delta: "second" },
       { type: "response.output_text.done", ...at(1), text: "second" },
       { type: "response.content_part.done", ...at(1), part: { ...item.content[1] } },
@@ -276,6 +278,9 @@ test("a multipart reply is compared with its whole text in JSON and SSE", async 
   expect(events.at(-1).response.output[0].content.map((p: any) => p.text)).toEqual(["first ", "second" + suffix]);
   expect(events.at(-2).item.content[1].text).toBe("second" + suffix);
   expect(await sse(stream("second"))).toBe(stream("second"));
+  // Every earlier part must have streamed and closed with the finished text.
+  for (const raw of [stream("first second", "WRONG "), stream("first second", "first ", "WRONG "),
+    stream("first second", "WRONG ", "WRONG ")]) expect(await sse(raw)).toBe(raw);
 });
 
 test("a conflicting identity or decision on a core closing event keeps the original bytes", async () => {

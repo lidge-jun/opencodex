@@ -113,8 +113,10 @@ function consistentText(tail: Frame[], delta: Row | undefined, closed: Row, sour
 type Closing = {
   tail: Frame[]; adverse: Set<string>; delta: Row | undefined;
   identity: StreamIdentity; omit: Set<string>; lastSequence: number;
+  /** Streamed text of the parts before the last one, by content index. */
+  earlier: Map<unknown, string>;
 };
-function amend({ tail, adverse, delta, identity, omit, lastSequence }: Closing, find: Find) {
+function amend({ tail, adverse, delta, identity, omit, lastSequence, earlier }: Closing, find: Find) {
   let closed: Row | undefined, terminal: Row | undefined;
   let sequence = lastSequence, bindingNeeded = false, echoedModel = false;
   const hidden = new HiddenTail(omit);
@@ -179,6 +181,9 @@ function amend({ tail, adverse, delta, identity, omit, lastSequence }: Closing, 
   if (!source || copy === null) return;
   const whole = wholeText(item);
   if (!topMatches(r, whole)) return;
+  // Once anything streamed, each earlier part must have streamed the finished text.
+  if ((delta || earlier.size) && (earlier.size !== item.content.length - 1
+    || item.content.slice(0, -1).some((p: Row, i: number) => earlier.get(i) !== p.text))) return;
   // A decision against this reply counts wherever it arrived in the stream.
   if (adverse.has("") || adverse.has(item.id)) return;
   if (notices.some(({ e, raw }) => reviewNotice(e, identity, item.id, raw.length) !== "neutral")) return;
@@ -261,6 +266,8 @@ function frames(find: Find, identity: StreamIdentity, omit: Set<string>): Stage 
     terminal = false,
     messages = 0;
   let currentItem: string | undefined, lastSequence = -1;
+  const earlier = new Map<unknown, string>();
+  let earlierSize = 0;
   let timeout: ReturnType<typeof setTimeout> | undefined;
   function cancelTimeout() {
     if (timeout) clearTimeout(timeout);
@@ -306,11 +313,21 @@ function frames(find: Find, identity: StreamIdentity, omit: Set<string>): Stage 
       (terminal && !kind.startsWith(":")) ||
       (kind === "response.completed" && identity.id && e.response?.id !== identity.id) ||
       (kind === "response.output_text.delta" && (typeof e.delta !== "string"
-        || (delta?.text?.length ?? 0) + e.delta.length > cap)) ||
+        || earlierSize + (delta?.text?.length ?? 0) + e.delta.length > cap)) ||
       held + raw.length > cap ||
-      tail.length >= maxFrames || adverse.size >= maxFrames
+      tail.length >= maxFrames || adverse.size >= maxFrames || earlier.size >= maxFrames
     )
       passthrough = true;
+    // A delta for another part finishes the previous one. Its text closures are
+    // about to be released, so they must already agree with what streamed.
+    if (!passthrough && kind === "response.output_text.delta" && delta && delta.content_index !== e.content_index) {
+      if (earlier.has(delta.content_index) || tail.some(({ e: held }) =>
+        (held.type === "response.output_text.done" && (held.content_index !== delta!.content_index || held.text !== delta!.text))
+        || (held.type === "response.content_part.done"
+          && (held.content_index !== delta!.content_index || held.part?.text !== delta!.text)))) passthrough = true;
+      earlier.set(delta.content_index, delta.text);
+      earlierSize += delta.text.length;
+    }
     if (passthrough) {
       emit(c);
       c.enqueue(raw);
@@ -329,6 +346,8 @@ function frames(find: Find, identity: StreamIdentity, omit: Set<string>): Stage 
       c.enqueue(raw);
       currentItem = undefined;
       delta = undefined;
+      earlier.clear();
+      earlierSize = 0;
       return;
     }
     if (
@@ -344,6 +363,10 @@ function frames(find: Find, identity: StreamIdentity, omit: Set<string>): Stage 
                   || (delta.coordinates && e.item_id === delta.item_id && e.output_index === delta.output_index)),
               text: (delta && delta.content_index === e.content_index ? delta.text : "") + e.delta }
           : undefined;
+      if (!delta) {
+        earlier.clear();
+        earlierSize = 0;
+      }
       emit(c);
     }
     if (kind === "response.completed") terminal = true;
@@ -423,7 +446,7 @@ function frames(find: Find, identity: StreamIdentity, omit: Set<string>): Stage 
       if (terminal && !passthrough) {
         let amended;
         try {
-          amended = amend({ tail, adverse, delta, identity, omit, lastSequence }, find);
+          amended = amend({ tail, adverse, delta, identity, omit, lastSequence, earlier }, find);
         } catch {
           // The original frames remain available even if an optional rewrite fails.
           return emit(c);
