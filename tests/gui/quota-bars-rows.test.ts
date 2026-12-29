@@ -1,14 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import {
-  barWidth,
   buildQuotaRows,
   formatResetFuture,
   isCustomQuotaWindowIncomplete,
-  isQuotaExhausted,
-  isQuotaWarn,
   maxQuotaUtilisation,
-  quotaBarTone,
 } from "../../gui/src/components/QuotaBars";
+import { classifyQuotaTier, isQuotaPercentExhausted, remainingPercentFromUsed } from "../../gui/src/quota/unified-model";
 import { quotaAutoRefreshAvailability, type AccountQuota } from "../../gui/src/codex-quota-utils";
 import { formatRemainingTime } from "../../gui/src/intl-formatters";
 import type { TFn } from "../../gui/src/i18n";
@@ -251,34 +248,30 @@ describe("isCustomQuotaWindowIncomplete", () => {
 });
 
 describe("barWidth", () => {
-  test("zero stays invisible; tiny usage clamps to the 4% visibility floor", () => {
-    expect(barWidth(0)).toBe(0);
-    expect(barWidth(-5)).toBe(0);
-    expect(barWidth(1)).toBe(4);
-    expect(barWidth(3.4)).toBe(4);
-    expect(barWidth(50)).toBe(50);
-    expect(barWidth(120)).toBe(100);
+  test("remaining fill starts full and has no minimum width", () => {
+    expect([0, -5, 1, 3.4, 50, 98, 99.49, 99.5, 120].map(remainingPercentFromUsed))
+      .toEqual([100, 100, 99, 97, 50, 2, 1, 0, 0]);
   });
 });
 
 describe("warn and exhaustion tones", () => {
   test("99.5 is the exhaustion boundary", () => {
-    expect(isQuotaExhausted(99.4)).toBe(false);
-    expect(isQuotaExhausted(99.5)).toBe(true);
-    expect(isQuotaExhausted(100)).toBe(true);
+    expect(isQuotaPercentExhausted(99.4)).toBe(false);
+    expect(isQuotaPercentExhausted(99.5)).toBe(true);
+    expect(isQuotaPercentExhausted(100)).toBe(true);
   });
 
-  test("threshold 0 disables warn entirely", () => {
-    expect(isQuotaWarn(100, 0)).toBe(false);
-    expect(isQuotaWarn(80, 80)).toBe(true);
-    expect(isQuotaWarn(79.9, 80)).toBe(false);
+  test("warnings start at 30 percent left regardless of account settings", () => {
+    expect(classifyQuotaTier(69.99)).toBe("normal");
+    expect(classifyQuotaTier(70)).toBe("warn");
+    expect(classifyQuotaTier(89.99)).toBe("warn");
   });
 
-  test("bar tone: warn or exhausted flips to bar-warn; threshold 0 still flips at exhaustion", () => {
-    expect(quotaBarTone(50, 80)).toBe("bar-green");
-    expect(quotaBarTone(85, 80)).toBe("bar-warn");
-    expect(quotaBarTone(99.5, 0)).toBe("bar-warn");
-    expect(quotaBarTone(99.4, 0)).toBe("bar-green");
+  test("critical and exhausted tiers follow raw consumption", () => {
+    expect(classifyQuotaTier(90)).toBe("critical");
+    expect(classifyQuotaTier(99.49)).toBe("critical");
+    expect(classifyQuotaTier(99.5)).toBe("exhausted");
+    expect(classifyQuotaTier(undefined)).toBe("unknown");
   });
 });
 

@@ -308,8 +308,6 @@ export function CodexAccountPoolMainCard({
           <QuotaBars
             quota={main?.quota ?? null}
             plan={main?.plan}
-            threshold={mainSwitchEntry.autoSwitchThresholdOverride ?? threshold}
-            displayMode="remaining"
             t={t}
             pending={main != null && main.quota == null && (loading || !showCredits)}
             afterWeekly={showCredits && !loading ? <CodexCreditsRow credits={main?.credits} t={t} locale={locale} /> : undefined}
@@ -477,7 +475,7 @@ export function CodexAccountPoolLoadStates({
             <span className="acc-skel h-4 w-16 rounded-full" />
           </div>
           <div className="acc-row__meters">
-            <QuotaBars quota={null} threshold={0} t={t} pending />
+            <QuotaBars quota={null} t={t} pending />
           </div>
         </div>
         <span className="sr-only">{t("pws.accountsLoading")}</span>

@@ -8,7 +8,6 @@ import {
   normalizeResetEpochMs,
   peakWindowUsedPercent,
   type UnifiedProviderQuotaView,
-  type UnifiedQuotaDisplayMode,
 } from "../../quota/unified-model";
 import { useQuotaClock } from "../../quota/use-quota-clock";
 import { OpenAiPrepaidBalance } from "./OpenAiPrepaidBalance";
@@ -40,10 +39,6 @@ interface UnifiedQuotaCardProps {
   provider: UnifiedProviderQuotaView;
   /** Show skeleton placeholder while initial quota read is pending. */
   loading?: boolean;
-  /** Display used or remaining share across all bars in this card. */
-  displayMode?: UnifiedQuotaDisplayMode;
-  /** Optional warn threshold override (defaults to 70% / 90% 3-tier cutoffs). */
-  warnThreshold?: number;
   /** Optional forced-refresh callback wired to `QuotaRefreshControl`. */
   onRefresh?: () => Promise<boolean>;
   /** Optional reset-ticket badge props (Anthropic grants / Grok coupons / Codex tickets). */
@@ -57,9 +52,9 @@ interface UnifiedQuotaCardProps {
   className?: string;
 }
 
-function resolveCardStatus(provider: UnifiedProviderQuotaView, warnThreshold?: number): QuotaStatusPillVariant {
+function resolveCardStatus(provider: UnifiedProviderQuotaView): QuotaStatusPillVariant {
   const peak = peakWindowUsedPercent(provider.windows);
-  if (peak !== undefined) return classifyQuotaTier(peak, { warnThreshold });
+  if (peak !== undefined) return classifyQuotaTier(peak);
   if (provider.observed) return "observed";
   return "unknown";
 }
@@ -80,8 +75,6 @@ function resetCandidates(provider: UnifiedProviderQuotaView): number[] {
 export function UnifiedQuotaCard({
   provider,
   loading = false,
-  displayMode = "used",
-  warnThreshold,
   onRefresh,
   ticketBadge,
   planBadge,
@@ -99,7 +92,7 @@ export function UnifiedQuotaCard({
     overrideNow,
   });
 
-  const status = resolveCardStatus(provider, warnThreshold);
+  const status = resolveCardStatus(provider);
   const ext = provider.extensions;
   const antigravityGroups = ext?.antigravityGroups;
   // Grouped projections omit exact-model diagnostics. Keep those available without
@@ -150,13 +143,7 @@ export function UnifiedQuotaCard({
               <div key={group.id} className="uq-ext-group" data-antigravity-group={group.id}>
                 <span className="uq-ext-group-title">{group.label}</span>
                 {group.windows.map(win => (
-                  <QuotaBarRow
-                    key={win.id}
-                    window={win}
-                    now={now}
-                    displayMode={displayMode}
-                    warnThreshold={warnThreshold}
-                  />
+                  <QuotaBarRow key={win.id} window={win} now={now} />
                 ))}
               </div>
             ))}
@@ -166,7 +153,7 @@ export function UnifiedQuotaCard({
               <summary>{t("pws.tab.models")}</summary>
               <div className="uq-rows">
                 {ungrouped.map(win => (
-                  <QuotaBarRow key={win.id} window={win} now={now} displayMode={displayMode} warnThreshold={warnThreshold} />
+                  <QuotaBarRow key={win.id} window={win} now={now} />
                 ))}
               </div>
             </details>
@@ -180,8 +167,6 @@ export function UnifiedQuotaCard({
               key={win.id}
               window={win}
               now={now}
-              displayMode={displayMode}
-              warnThreshold={warnThreshold}
               preciseCountdown={hasMuseCountdown && win.resetAt !== undefined}
             />
           ))}

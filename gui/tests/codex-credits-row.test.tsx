@@ -48,7 +48,7 @@ test("message ranges live in the tooltip, including one-sided observations", () 
 const creditsNode = <CodexCreditsRow credits={{ balance: "62500" }} t={t} locale="en" />;
 const quota = { fiveHourPercent: 10, weeklyPercent: 20, monthlyPercent: 30, customWindows: [{ label: "Custom", percent: 40 }], updatedAt: 1 };
 function quotaHtml(overrides: Partial<Parameters<typeof QuotaBars>[0]> = {}) {
-  return render(<QuotaBars quota={quota} t={t} threshold={80} afterWeekly={creditsNode} {...overrides} />);
+  return render(<QuotaBars quota={quota} t={t} afterWeekly={creditsNode} {...overrides} />);
 }
 test("compact order is Week → Credits → Monthly/custom in a single slot", () => {
   const html = quotaHtml();
