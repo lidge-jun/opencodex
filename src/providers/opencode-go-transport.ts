@@ -14,7 +14,7 @@ function hasHeaderCaseInsensitive(
 }
 
 /** Derive a provider- and wire-scoped opaque value without exposing Codex task or subagent ids. */
-export function deriveOpenCodeGoSessionId(sessionLane: string, wireProtocol: string): string {
+function deriveOpenCodeGoSessionId(sessionLane: string, wireProtocol: string): string {
   const digest = createHash("sha256")
     .update("opencodex/opencode-go/session/v2\0")
     .update(wireProtocol)

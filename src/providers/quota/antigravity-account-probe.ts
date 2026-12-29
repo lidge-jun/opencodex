@@ -6,7 +6,7 @@ import type { ProviderQuota } from "../quota-types";
 import { fetchAntigravityQuotaSummaryOnce, type AntigravitySummaryOnceResult } from "./antigravity";
 
 /** Per-account probe verdicts. */
-export const ACCOUNT_PROBE_STATUSES = [
+const ACCOUNT_PROBE_STATUSES = [
   "ok",
   "paused",
   "token_expired",
@@ -16,9 +16,9 @@ export const ACCOUNT_PROBE_STATUSES = [
   "permission_denied",
   "error",
 ] as const;
-export type AccountProbeStatus = typeof ACCOUNT_PROBE_STATUSES[number];
+type AccountProbeStatus = typeof ACCOUNT_PROBE_STATUSES[number];
 
-export interface AccountProbeResult {
+interface AccountProbeResult {
   accountId: string;
   maskedLabel?: string;
   active: boolean;

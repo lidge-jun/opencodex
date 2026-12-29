@@ -4,13 +4,13 @@ import type { OcxConfig } from "../types";
 import { PROVIDER_REGISTRY } from "./registry";
 
 /** Where an inferred capability came from. */
-export interface CapabilityInferenceBasis {
+interface CapabilityInferenceBasis {
   source: "registry" | "vendor" | "provider" | "aggregator";
   provider: string;
   modelId: string;
 }
 
-export interface InferredCapability<T> {
+interface InferredCapability<T> {
   value: T;
   basis: CapabilityInferenceBasis;
 }
@@ -137,8 +137,4 @@ export function createModelCapabilityInference(config?: OcxConfig): (modelId: st
     }
     return result;
   };
-}
-
-export function resetModelCapabilityInferenceForTests(): void {
-  staticTiers.clear();
 }

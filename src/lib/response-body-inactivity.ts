@@ -1,5 +1,5 @@
 /** A response-body guard owns one reader, never the request-wide abort controller. */
-export interface ResponseBodyInactivityGuard {
+interface ResponseBodyInactivityGuard {
   response: Response;
   dispose: () => void;
 }

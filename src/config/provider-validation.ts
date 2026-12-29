@@ -262,7 +262,7 @@ export function modelDisplayNamesConfigError(
 }
 
 /** Characters that make a Codex catalog selector ambiguous or unrepresentable. */
-export const AUTO_REVIEW_MODEL_CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\s]/;
+const AUTO_REVIEW_MODEL_CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\s]/;
 
 export function autoReviewModelTargetConfigError(
   value: unknown,
@@ -603,7 +603,7 @@ export function sanitizeModelCapabilitiesForLoad(value: unknown): Record<string,
 
 const PROBE_AXES = ["inputModalities", "reasoningEfforts"] as const;
 export const MODEL_CAPABILITY_PROBE_KEYS = ["probedAt", ...PROBE_AXES] as const;
-export type ModelCapabilityProbeAxis = typeof PROBE_AXES[number];
+type ModelCapabilityProbeAxis = typeof PROBE_AXES[number];
 const PROBED_AT_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/;
 
 /**

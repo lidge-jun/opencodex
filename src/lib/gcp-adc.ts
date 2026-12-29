@@ -33,7 +33,7 @@ import {
   type GenerationContext,
 } from "./state-store-sweeper";
 
-export type FetchImpl = typeof fetch;
+type FetchImpl = typeof fetch;
 
 const OAUTH_TOKEN_URL = "https://oauth2.googleapis.com/token";
 const METADATA_TOKEN_URL = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token";
@@ -60,7 +60,7 @@ export function gcpCredentialMarkerAccount(value: string | undefined): string | 
   return account;
 }
 
-export type VertexConfiguredCredentialKind = "marker" | "ambient" | "reference" | "api-key";
+type VertexConfiguredCredentialKind = "marker" | "ambient" | "reference" | "api-key";
 
 /**
  * Classify a Vertex row's configured `apiKey` text without resolving it, so no caller has to read a

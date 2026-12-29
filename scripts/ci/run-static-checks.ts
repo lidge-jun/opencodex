@@ -29,6 +29,7 @@ export interface StaticPlanOptions {
   eventName: string;
   ciScope: boolean;
   guiChanged: boolean;
+  baseRef?: string;
 }
 
 export interface StaticCheckResult {
@@ -43,11 +44,37 @@ export type StaticCommandRunner = (spec: StaticCheckSpec) => Promise<StaticCheck
 
 export function planStaticChecks(options: StaticPlanOptions): StaticCheckSpec[] {
   const { eventName, ciScope, guiChanged } = options;
-  const runScoped = eventName !== "pull_request" || ciScope;
+  const isPullRequest = eventName === "pull_request";
+  const baseRef = (options.baseRef ?? "").trim() || "HEAD^1";
+  const runScoped = !isPullRequest || ciScope;
   const checks: StaticCheckSpec[] = [
     { id: "privacy", label: "Privacy scan", track: "scan", cmd: ["bun", "run", "privacy:scan"] },
     { id: "structure", label: "Structure doc-map, ownership, and invariant bindings", track: "scan", cmd: ["bun", "run", "structure:check"] },
+    { id: "file-size", label: "File-size ratchet", track: "scan", cmd: ["bun", "scripts/file-size-ratchet.ts"] },
   ];
+
+  const functionBudgetsCmd = isPullRequest
+    ? ["bun", "run", "check:function-budgets", "--base", baseRef]
+    : ["bun", "run", "check:function-budgets"];
+
+  if (isPullRequest) {
+    checks.push(
+      { id: "baseline-tamper", label: "Guard baselines and allowlists against tampering", track: "scan", cmd: ["bun", "run", "check:baseline-tamper", "--base", baseRef] },
+      { id: "comments", label: "Check comment discipline", track: "scan", cmd: ["bun", "run", "check:comments", "--base", baseRef] },
+    );
+  }
+
+  if (isPullRequest || runScoped) {
+    checks.push(
+      { id: "lint-root", label: "Root lint (oxlint)", track: "scan", cmd: ["bun", "run", "check:lint"] },
+      { id: "function-budgets", label: "Check function size and branch budgets", track: "scan", cmd: functionBudgetsCmd },
+      { id: "ratchets", label: "Check repository bloat ratchets", track: "scan", cmd: ["bun", "run", "check:ratchets"] },
+      { id: "source-oracles", label: "Check test source-oracle allowlist", track: "scan", cmd: ["bun", "run", "check:source-oracles"] },
+      { id: "test-quality", label: "Check test quality and anti-flake guards", track: "scan", cmd: ["bun", "run", "check:test-quality"] },
+      { id: "vague-modules", label: "Check vague modules and wrapper re-exports", track: "scan", cmd: ["bun", "run", "check:vague-modules"] },
+      { id: "unused-exports", label: "Check unused exports ratchet", track: "scan", cmd: ["bun", "run", "check:unused-exports"] },
+    );
+  }
 
   if (runScoped) {
     // Track A: read-only typecheck passes (heavy compilers first so they overlap with fast scans).
@@ -72,9 +99,9 @@ export function planStaticChecks(options: StaticPlanOptions): StaticCheckSpec[] 
       },
     );
 
-    // Track B: read-only scanners and invariant checks.
-    const rosterCmd = eventName === "pull_request"
-      ? ["bun", "run", "check:test-roster", "--base", "HEAD^1"]
+    // Track B: scoped repository scanners and invariant checks.
+    const rosterCmd = isPullRequest
+      ? ["bun", "run", "check:test-roster", "--base", baseRef]
       : ["bun", "run", "check:test-roster"];
     checks.push(
       { id: "i18n", label: "Check i18n", track: "scan", cmd: ["bun", "run", "check:i18n"] },
@@ -167,7 +194,7 @@ export async function runStaticChecks(
 
   const scanWorkers = options.concurrency !== undefined
     ? Math.max(1, options.concurrency - 1)
-    : availableParallelism() >= 8 ? 2 : 1;
+    : availableParallelism() >= 4 ? 2 : 1;
 
   await Promise.all([
     runQueue(trackA, 1),
@@ -201,11 +228,13 @@ function parseCliArgs(argv: readonly string[]): {
   eventName: string;
   ciScope: boolean;
   guiChanged: boolean;
+  baseRef?: string;
   concurrency?: number;
 } {
   let eventName = process.env.EVENT_NAME ?? "pull_request";
   let ciScopeRaw = process.env.CI_SCOPE ?? "true";
   let guiRaw = process.env.GUI_CHANGED ?? "false";
+  let baseRef = process.env.BASE_REF;
   let concurrencyRaw = process.env.STATIC_CONCURRENCY;
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -222,6 +251,7 @@ function parseCliArgs(argv: readonly string[]): {
     if (arg === "--event" || arg.startsWith("--event=")) eventName = take("--event");
     else if (arg === "--ci-scope" || arg.startsWith("--ci-scope=")) ciScopeRaw = take("--ci-scope");
     else if (arg === "--gui" || arg.startsWith("--gui=")) guiRaw = take("--gui");
+    else if (arg === "--base" || arg.startsWith("--base=")) baseRef = take("--base");
     else if (arg === "--concurrency" || arg.startsWith("--concurrency=")) concurrencyRaw = take("--concurrency");
     else {
       console.error(`::error::unknown argument: ${arg}`);
@@ -242,6 +272,7 @@ function parseCliArgs(argv: readonly string[]): {
     eventName,
     ciScope: parseBooleanArg("ci-scope", ciScopeRaw),
     guiChanged: parseBooleanArg("gui", guiRaw),
+    baseRef: baseRef?.trim() || undefined,
     concurrency,
   };
 }

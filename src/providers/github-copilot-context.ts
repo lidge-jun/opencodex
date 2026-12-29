@@ -1,7 +1,7 @@
 import { modelRecordValue } from "../reasoning-effort";
 import type { OcxProviderConfig } from "../types";
 
-export function configuredGithubCopilotContextTier(provider: OcxProviderConfig, modelId: string): "default" | "long_context" | undefined {
+function configuredGithubCopilotContextTier(provider: OcxProviderConfig, modelId: string): "default" | "long_context" | undefined {
   const tier = modelRecordValue(provider.modelContextTiers, modelId);
   return tier === "default" || tier === "long_context" ? tier : undefined;
 }

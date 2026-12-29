@@ -53,7 +53,7 @@ function persistProjection(deps: ModelRenameStartupDeps, recordIntent: (before: 
   }
 }
 
-export interface ModelRenameStartupDeps {
+interface ModelRenameStartupDeps {
   project: typeof projectModelRenames;
   /** Injected writer for tests and callers that own their own persistence. */
   save?: (config: OcxConfig) => void;

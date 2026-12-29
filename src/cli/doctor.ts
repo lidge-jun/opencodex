@@ -103,7 +103,7 @@ import {
 } from "../server/local-management-read-client";
 
 /** The live proxy’s native-main admission report, or why it could not be read. */
-export type NativeMainAdmissionBlockReason =
+type NativeMainAdmissionBlockReason =
   | "foreign-ownership"
   | "ownership-unknown"
   | "recovery-pending"
@@ -112,7 +112,7 @@ export type NativeMainAdmissionBlockReason =
   | "owner-unavailable"
   | "stage-cleanup-required";
 
-export type NativeMainAdmissionReport =
+type NativeMainAdmissionReport =
   | { status: "ready" }
   | { status: "blocked"; reason: NativeMainAdmissionBlockReason }
   | { status: "unavailable"; reason: string };
@@ -205,7 +205,7 @@ export { resolveCodexHomeDir } from "../codex/home";
  * Doctor's own exit code still belongs to the uniform contract in wp3b (devlog 025);
  * this type only fixes what the operator is told.
  */
-export type OAuthDoctorCheck = { level: "OK" | "WARN" | "FAIL"; message: string };
+type OAuthDoctorCheck = { level: "OK" | "WARN" | "FAIL"; message: string };
 
 function pathIsWritable(path: string): boolean {
   try {
@@ -401,7 +401,7 @@ export async function collectOAuthDoctorChecks(
 export const WHAM_USAGE_URL = "https://chatgpt.com/backend-api/wham/usage";
 const PROBE_TIMEOUT_MS = 8000;
 
-export type PathRow = { label: string; path: string; exists: boolean };
+type PathRow = { label: string; path: string; exists: boolean };
 
 export function collectPaths(): PathRow[] {
   const codexHome = resolveCodexHomeDirImpl();
@@ -414,7 +414,7 @@ export function collectPaths(): PathRow[] {
   ];
 }
 
-export type FsTypeInfo = { fstype: string; mount: string; isDrvfs: boolean; isMntDrive: boolean };
+type FsTypeInfo = { fstype: string; mount: string; isDrvfs: boolean; isMntDrive: boolean };
 
 /**
  * Parse `/proc/mounts`-shaped content and return the longest mount-point prefix
@@ -445,7 +445,7 @@ export function detectFsType(path: string, mountsContent: string | null): FsType
   };
 }
 
-export type WslDualInstallDiagnostic = {
+type WslDualInstallDiagnostic = {
   wsl: boolean;
   automountRoot: string;
   effectiveCodexHome: string;
@@ -509,8 +509,8 @@ export function collectWslDualInstall(deps: WslDualInstallDeps = {}): WslDualIns
   };
 }
 
-export type ProxyEnvRow = { key: string; present: boolean };
-export type EnvMap = Record<string, string | undefined>;
+type ProxyEnvRow = { key: string; present: boolean };
+type EnvMap = Record<string, string | undefined>;
 
 function ownEnvValue(env: EnvMap, name: string): string | undefined {
   return Object.hasOwn(env, name) ? env[name] : undefined;
@@ -525,7 +525,7 @@ export function collectProxyEnv(env: EnvMap = process.env): ProxyEnvRow[] {
   }));
 }
 
-export type ConfiguredProxyDiagnostic = {
+type ConfiguredProxyDiagnostic = {
   key: "config.proxy";
   present: boolean;
   configured: boolean;
@@ -533,14 +533,14 @@ export type ConfiguredProxyDiagnostic = {
   detail: string;
 };
 
-export function envReferenceName(value: string): string | null {
+function envReferenceName(value: string): string | null {
   const braced = value.match(/^\$\{(\w+)\}$/);
   if (braced) return braced[1]!;
   const bare = value.match(/^\$(\w+)$/);
   return bare ? bare[1]! : null;
 }
 
-export type ProviderApiKeyDiagnostic = {
+type ProviderApiKeyDiagnostic = {
   provider: string;
   envName: string;
   detail: string;
@@ -569,14 +569,14 @@ export function collectProviderApiKeyDiagnostics(
   return rows;
 }
 
-export type CodexEnvKeyReadinessDiagnostic = {
+type CodexEnvKeyReadinessDiagnostic = {
   envName: string;
   shimState: "missing" | "unhealthy" | "inactive";
   detail: string;
   action: string;
 };
 
-export type CodexDesktopEnvKeyNotice = {
+type CodexDesktopEnvKeyNotice = {
   envName: string;
   detail: string;
   action: string;
@@ -705,7 +705,7 @@ export function parseProcessEnvBlock(content: string): EnvMap {
   return env;
 }
 
-export type RunningProxyEnvDiagnostic =
+type RunningProxyEnvDiagnostic =
   | { status: "not_running"; rows: ProxyEnvRow[] }
   | { status: "ok"; pid: number; rows: ProxyEnvRow[] }
   | { status: "unavailable"; pid: number; reason: string; rows: ProxyEnvRow[] };
@@ -762,7 +762,7 @@ export function collectRunningProxyEnv(deps: RunningProxyEnvDeps = {}): RunningP
   };
 }
 
-export type WhamProbeResult = {
+type WhamProbeResult = {
   ok: boolean;
   status: number | null;
   durationMs: number;
@@ -772,7 +772,7 @@ export type WhamProbeResult = {
 
 type NativeMainDoctorClaim = <T>(operation: () => Promise<T>) => Promise<T>;
 
-export interface WhamProbeDeps {
+interface WhamProbeDeps {
   withNativeMainClaim?: NativeMainDoctorClaim;
   probeNativeMainRecoveryState?: typeof probeNativeProfileRecoveryState;
 }
@@ -868,7 +868,7 @@ export type ServiceMemoryData = {
   watchdog: { warnThresholdBytes: number; lastWarnAt: number | null; observedBytes?: number; observedMetric?: MemoryMetric } | null;
 };
 
-export type ServiceMemoryReport =
+type ServiceMemoryReport =
   | { status: "ok"; data: ServiceMemoryData }
   | { status: "unauthorized" }
   | { status: "unreachable"; error: string };
@@ -1243,9 +1243,9 @@ const EXPOSED_MODELS_TIMEOUT_MS = 8000;
  * be a fabricated failure on exactly the installs least able to check it (proxy down, catalog
  * never synced), so an unreadable set is its own verdict.
  */
-export type DefaultModelExposureStatus = "not_configured" | "exposed" | "not_exposed" | "undeterminable";
+type DefaultModelExposureStatus = "not_configured" | "exposed" | "not_exposed" | "undeterminable";
 
-export interface DefaultModelExposure {
+interface DefaultModelExposure {
   status: DefaultModelExposureStatus;
   /** The configured pin, or null when Codex's config.toml has no root `model`. */
   model: string | null;
@@ -1261,7 +1261,7 @@ type ExposedModelsFetch = (input: string | URL | Request, init?: RequestInit) =>
 const EXPOSED_MODELS_MAX_ROWS = 10_000;
 const EXPOSED_MODEL_ID_MAX_LENGTH = 1_024;
 
-export interface DefaultModelExposureDeps {
+interface DefaultModelExposureDeps {
   readConfiguredModelFn?: () => string | null;
   /** The live proxy doctor already resolved, or null/absent when none is running. */
   live?: LiveProxy | null;

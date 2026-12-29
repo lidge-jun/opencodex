@@ -413,9 +413,8 @@ function takeSessionFromPool(st: PoolInternalState, params: AcpTakeSessionParams
   };
 }
 
-/** Create a bounded parked/live ACP session pool with shutdown-hook integration and strict prefix validation. */
-export function createAcpSessionPool(hooks: AcpParkedSessionHooks = {}): AcpSessionPool {
-  const st: PoolInternalState = {
+function createPoolState(hooks: AcpParkedSessionHooks): PoolInternalState {
+  return {
     keptByOwner: new Map(),
     observedLifetimes: new WeakSet(),
     hooks,
@@ -430,7 +429,11 @@ export function createAcpSessionPool(hooks: AcpParkedSessionHooks = {}): AcpSess
       onRelease: hooks.onParkedRelease,
     }),
   };
+}
 
+/** Create a bounded parked/live ACP session pool with shutdown-hook integration and strict prefix validation. */
+export function createAcpSessionPool(hooks: AcpParkedSessionHooks = {}): AcpSessionPool {
+  const st = createPoolState(hooks);
   return {
     keep: params => keepSessionInPool(st, params),
     take: params => takeSessionFromPool(st, params),

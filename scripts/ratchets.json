@@ -1,19 +1,19 @@
 {
   "version": 1,
   "ratchets": {
-    "test-files-total": 4594,
-    "test-lines-total": 1541168,
-    "test-files-over-800": 382,
-    "test-files-over-1000": 237,
-    "prod-files-over-500-sloc": 344,
-    "prod-comment-lines-total": 133585,
-    "repo-comment-lines-total": 208229,
-    "prod-comment-blocks-over-4-lines": 8485,
-    "bare-issue-ref-comments": 4630,
-    "wave-archaeology-and-permission-slip-comments": 593,
-    "ascii-divider-comments": 359,
+    "test-files-total": 3103,
+    "test-lines-total": 1176143,
+    "test-files-over-800": 323,
+    "test-files-over-1000": 206,
+    "prod-files-over-500-sloc": 307,
+    "prod-comment-lines-total": 98119,
+    "repo-comment-lines-total": 147598,
+    "prod-comment-blocks-over-4-lines": 5387,
+    "bare-issue-ref-comments": 2850,
+    "wave-archaeology-and-permission-slip-comments": 235,
+    "ascii-divider-comments": 152,
     "prod-as-any": 1,
-    "suppression-without-reason": 5,
-    "arch-exceptions-total": 52
+    "suppression-without-reason": 4,
+    "arch-exceptions-total": 13
   }
 }

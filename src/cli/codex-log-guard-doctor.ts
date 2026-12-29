@@ -76,7 +76,7 @@ export function formatCodexLogGuardDoctor(report: DoctorReport): string[] {
   return lines;
 }
 
-export interface CodexLogGuardDoctorDeps {
+interface CodexLogGuardDoctorDeps {
   inspect?: () => DoctorReport;
   log?: (line: string) => void;
 }

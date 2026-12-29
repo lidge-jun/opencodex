@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { checkBaselines } from "../../scripts/check-baseline-tamper";
 import {
   CSS_LINE_CAP,
   DATA_SNAPSHOT_PATHS,
@@ -8,6 +11,7 @@ import {
   PROD_SLOC_CAP,
   RUST_THRESHOLD,
   SCRIPTS_SLOC_CAP,
+  SURFACE_CAPS,
   TESTS_LINE_CAP,
   THRESHOLD,
   countLines,
@@ -23,7 +27,10 @@ import {
   updateBaseline,
   type Baseline,
   type FileSize,
+  type Surface,
 } from "../../scripts/file-size-ratchet";
+import { initFixtureRepo } from "../helpers/git-fixture";
+import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { repoPath, repoRoot } from "../helpers/repo-root";
 
 const emptyBaseline = (): Baseline => ({ exempt: [], files: {} });
@@ -235,6 +242,77 @@ describe("file-size ratchet: v2 surfaces and SLOC", () => {
       "",
     ].join("\n");
     expect(countSloc(tsxCode, "gui/src/Card.tsx")).toBe(7);
+  });
+
+  test("checkBaselines v2 retirement matches SURFACE_CAPS and surfaceFor across all six surfaces", () => {
+    const baselineRel = "tests/fixtures/file-size-baseline.json";
+    const distinctCaps: Record<Surface, number> = {
+      prod: 500,
+      scripts: 600,
+      tests: 800,
+      rust: 1000,
+      css: 900,
+      other: 2000,
+    };
+    const loweredCaps: Record<Surface, number> = {
+      prod: 100,
+      scripts: 100,
+      tests: 100,
+      rust: 100,
+      css: 100,
+      other: 100,
+    };
+    const samples: ReadonlyArray<readonly [string, Surface]> = [
+      ["src/example.ts", "prod"],
+      ["gui/src/App.tsx", "prod"],
+      ["scripts/tool.ts", "scripts"],
+      [".github/scripts/gate.cjs", "scripts"],
+      ["tests/a/foo.test.ts", "tests"],
+      ["gui/tests/bar.test.tsx", "tests"],
+      ["native/ocx-child/src/lib.rs", "rust"],
+      ["src/nested/mod.rs", "rust"],
+      ["gui/src/styles.css", "css"],
+      ["docs-site/guide.md", "other"],
+      ["src/styles.css", "other"],
+      ["scripts/run.sh", "other"],
+    ];
+
+    for (const caps of [{ ...SURFACE_CAPS }, distinctCaps, loweredCaps]) {
+      const root = mkdtempSync(join(tmpdir(), "ocx-ratchet-tamper-"));
+      try {
+        const git = initFixtureRepo(root);
+        const write = (rel: string, data: string) => {
+          mkdirSync(dirname(join(root, rel)), { recursive: true });
+          writeFileSync(join(root, rel), data);
+        };
+        const aboveFiles: Record<string, number> = {};
+        const atFiles: Record<string, number> = {};
+        for (const [path, expectedSurface] of samples) {
+          expect(surfaceFor(path), path).toBe(expectedSurface);
+          write(path, "one\n");
+          const effectiveCap = Math.max(SURFACE_CAPS[expectedSurface], caps[expectedSurface]);
+          aboveFiles[path] = effectiveCap + 1;
+          atFiles[path] = effectiveCap;
+        }
+        write(baselineRel, JSON.stringify({ version: 2, caps, exempt: [], files: aboveFiles }));
+        git("add", ".");
+        git("commit", "-qm", "above");
+        write(baselineRel, JSON.stringify({ version: 2, caps, exempt: [], files: {} }));
+        checkBaselines(root, ["--base", "HEAD"]);
+
+        write(baselineRel, JSON.stringify({ version: 2, caps, exempt: [], files: atFiles }));
+        git("add", ".");
+        git("commit", "-qm", "at");
+        for (const [path] of samples) {
+          const nextFiles = { ...atFiles };
+          delete nextFiles[path];
+          write(baselineRel, JSON.stringify({ version: 2, caps, exempt: [], files: nextFiles }));
+          expect(() => checkBaselines(root, ["--base", "HEAD"])).toThrow("Removed live file-size cap: " + path);
+        }
+      } finally {
+        removeTreeWithRetry(root);
+      }
+    }
   });
 });
 

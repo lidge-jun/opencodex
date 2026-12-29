@@ -188,9 +188,6 @@ export function reconcileJevQuotaActivation(config: OcxConfig): void {
   }
 }
 
-/** Whether the snapshot-backed sink is currently registered by this owner. */
-export function jevQuotaActivationActive(): boolean { return active !== undefined; }
-
 let stopCurrent: (() => void) | undefined;
 
 /**

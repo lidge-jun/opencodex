@@ -8,15 +8,15 @@ import type { OcxConfig } from "../types";
 import type { OcxFallbackConfig, OcxFallbackKind, OcxFallbackSwitches } from "../types/fallback";
 import { FALLBACK_DEVICE_ID, FALLBACK_SELECTOR } from "../config/schema/fallback-policy";
 
-export type FallbackScope = "device" | "route" | "provider" | "global" | "default";
-export type FallbackSite = "combo" | "subagent" | "hard-lock" | "routing-profile";
-export type FallbackTrigger =
+type FallbackScope = "device" | "route" | "provider" | "global" | "default";
+type FallbackSite = "combo" | "subagent" | "hard-lock" | "routing-profile";
+type FallbackTrigger =
   | "rate_limited" | "quota_exhausted" | "auth_refused" | "upstream_5xx" | "upstream_error"
   | "cooldown" | "unavailable" | "hard_lock";
 
 export interface FallbackTarget { provider: string; model: string }
 
-export interface FallbackDecision {
+interface FallbackDecision {
   allowed: boolean;
   scope: FallbackScope;
   scopeKey?: string;
@@ -56,7 +56,7 @@ function entry(map: Record<string, unknown> | undefined, key: string, pattern: R
   return switches(map[key]);
 }
 
-export function selector(target: FallbackTarget): string {
+function selector(target: FallbackTarget): string {
   return target.provider + "/" + target.model;
 }
 
@@ -96,7 +96,7 @@ export function resolveFallbackPolicy(
  * lifecycle registers how a data key id maps to its Remote Link id, so this request-path module
  * never imports link state. With nothing registered a key id is its own device id (a Hub client).
  */
-export type FallbackLinkResolver = (keyId: string) => string | undefined;
+type FallbackLinkResolver = (keyId: string) => string | undefined;
 let linkResolver: FallbackLinkResolver | undefined;
 
 /** Register the key-to-link resolver; returns a disposer that clears it if still current. */
@@ -175,7 +175,7 @@ export interface FallbackHop {
   now?: number;
 }
 
-export type FallbackGuardResult =
+type FallbackGuardResult =
   | {
     ok: true;
     kind: OcxFallbackKind | null;
@@ -263,11 +263,6 @@ export function fallbackRefusedResponse(event: FallbackEvent, hop: Pick<Fallback
       },
     },
   }, { status, headers });
-}
-
-/** Whether a response is this module's refusal. */
-export function isFallbackRefusal(response: Response): boolean {
-  return response.headers.get("x-opencodex-fallback") === "refused";
 }
 
 /** Carries a refusal out of a site that cannot return a Response itself. */

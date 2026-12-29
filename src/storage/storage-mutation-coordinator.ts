@@ -2,9 +2,9 @@ import { resolve } from "node:path";
 import { resolveCodexHomeDir } from "../codex/home";
 import { createAdmissionGate, type AdmissionLease, type AdmissionMetrics } from "../lib/admission";
 
-export type StorageMutationKind = "cleanup" | "restore" | "policy";
+type StorageMutationKind = "cleanup" | "restore" | "policy";
 
-export type StorageMutationBusyError = "storage_mutation_busy";
+type StorageMutationBusyError = "storage_mutation_busy";
 
 export interface StorageMutationCoordinatorTestHooks {
   /** Block after acquiring the slot, before mutation work (race tests). */
@@ -117,22 +117,6 @@ async function applyCoordinatorBlock(kind: StorageMutationKind): Promise<void> {
   const blockMs = testHooks?.blockMs;
   if (typeof blockMs === "number" && Number.isFinite(blockMs) && blockMs > 0) {
     await Bun.sleep(Math.floor(blockMs));
-  }
-}
-
-export async function runPolicyStorageMutation<T>(
-  codexHome: string | undefined,
-  work: () => T | Promise<T>,
-): Promise<T | { ok: false; error: StorageMutationBusyError }> {
-  const gate = tryBeginStorageMutation("policy", codexHome);
-  if (!gate.acquired) {
-    return { ok: false, error: "storage_mutation_busy" };
-  }
-  try {
-    await applyCoordinatorBlock("policy");
-    return await work();
-  } finally {
-    gate.lease.release();
   }
 }
 

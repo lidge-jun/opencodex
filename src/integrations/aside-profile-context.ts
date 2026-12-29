@@ -33,7 +33,7 @@ export class AsideProfileError extends Error {
   }
 }
 
-export type AsideProfilePolicy = NonNullable<OcxConfig["asideProfileSync"]>;
+type AsideProfilePolicy = NonNullable<OcxConfig["asideProfileSync"]>;
 export type AsideProfileWriteOutcome = WriteOutcome & { profileId: number };
 export interface AsideProfileScope {
   profile: AsideProfile;
@@ -133,7 +133,7 @@ export function asideRootStore(input: AsideProfilesInput): IntegrationStateStore
   return guardedStore(raw, raw.root);
 }
 
-export interface AsideProfileStore { profileId: number; store: IntegrationStateStore }
+interface AsideProfileStore { profileId: number; store: IntegrationStateStore }
 
 /** Enumerate persisted owners, not desired/current profiles: uninstall must retain orphaned proof. */
 export function listAsideProfileStores(rootStore: IntegrationStateStore): AsideProfileStore[] {
