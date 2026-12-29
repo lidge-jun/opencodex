@@ -1,10 +1,5 @@
-/**
- * Shared Agent Client Protocol (ACP v1) JSON-RPC 2.0 framing, incremental NDJSON decoding,
- * config-option selection, prompt projection, usage normalization, and stop-reason mapping.
- *
- * Pure module: never spawns a process, touches the network, or reads credentials. Designed as the
- * common wire foundation for `grok-acp`, `vibe-acp`, and future `agy-acp` unification.
- */
+// Shared Agent Client Protocol (ACP v1) JSON-RPC 2.0 framing, incremental NDJSON decoding, config-option
+// selection, prompt projection, usage normalization, and stop-reason mapping.
 import { randomBytes } from "node:crypto";
 import { StringDecoder } from "node:string_decoder";
 import { parseDataUrl } from "../image";
@@ -191,12 +186,7 @@ export function mintAcpToolCallId(): string {
   return `call_${randomBytes(16).toString("hex")}`;
 }
 
-/**
- * Classify a parsed JSON-RPC 2.0 frame by shape:
- * - `method` + no `id` -> notification
- * - `method` + valid `id` -> agent-initiated request
- * - valid `id` + (`result` XOR `error`) -> response
- */
+/** Classify a parsed JSON-RPC 2.0 frame by shape. */
 export function classifyAcpFrame(value: unknown): ClassifiedAcpFrame {
   if (!value || typeof value !== "object" || Array.isArray(value)) return { kind: "invalid" };
   const frame = value as JsonRpcFrame;
@@ -246,14 +236,7 @@ export interface NdjsonLineDecoderOptions {
   utf8Decoder?: StringDecoder;
 }
 
-/**
- * Bounded incremental newline-delimited JSON-RPC decoder for ACP stdout streams.
- *
- * Enforces per-line and per-turn UTF-8 byte caps, decodes multi-byte UTF-8 safely across chunk
- * boundaries via a persistent `StringDecoder`, strips a leading UTF-8 BOM on the first line,
- * optionally tolerates non-JSON startup banners before the first valid frame, and exposes
- * `tail()` + `utf8Decoder()` for zero-drop parked/live session handoffs.
- */
+/** Bounded incremental newline-delimited JSON-RPC decoder for ACP stdout streams. */
 export class NdjsonLineDecoder {
   private buffer: string;
   private totalBytes = 0;

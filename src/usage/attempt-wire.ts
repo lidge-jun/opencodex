@@ -1,19 +1,7 @@
-/**
- * What one physical upstream send of an attempt did on the wire (#9434): which transport served
- * it, how long it waited for a local pacing slot, how long the upstream took to answer the send,
- * and how many bytes left in which representation. Numbers and closed words only: never a URL,
- * host, header, model text or any part of a body. Every field is optional because each one is
- * measured at a different point and a missing measurement must read as unavailable, not zero.
- */
 export const ATTEMPT_WIRE_TRANSPORTS = ["https", "wss"] as const;
 export type AttemptWireTransport = typeof ATTEMPT_WIRE_TRANSPORTS[number];
 
-/**
- * Why a send that took the Codex WebSocket path was served over HTTPS/SSE instead. Every reason ends
- * the socket without a turn running on it; only "frame-too-large" after an incremental cache miss
- * follows a delta frame the upstream refused, so a fallback does not mean no frame ever left.
- * "recent-disconnects" is chosen before any socket: earlier turns lost theirs (upstreamWebsocketCooldown).
- */
+/** Why a send that took the Codex WebSocket path was served over HTTPS/SSE instead. */
 export const ATTEMPT_WS_FALLBACKS = [
   "upgrade-timeout",
   "upgrade-refused",

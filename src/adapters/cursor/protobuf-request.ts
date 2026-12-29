@@ -75,11 +75,7 @@ export {
   cursorToolResultPart,
   activePromptText,
 } from "./protobuf-history";
-/**
- * The model-visible text of one finalized tool definition. The schema travels as
- * packed protobuf bytes, so it is decoded back to JSON to be counted the way the
- * model reads it.
- */
+/** The model-visible text of one finalized tool definition. */
 function modelVisibleToolText(definition: McpToolDefinition): string {
   let inputSchema: unknown;
   try {
@@ -103,18 +99,8 @@ export interface PreparedCursorRunRequest {
   wireTools?: readonly CursorWireToolMeta[];
 }
 
-/**
- * Build the wire payload once, and optionally derive a token estimate from the very
- * same roots, action text, and tool definitions that produced it.
- * Repeats structured final-output instructions in active user-message actions.
- *
- * Cursor only reports absolute context size in checkpoint frames, which live in a
- * process-local map — so after a restart a turn with no checkpoint reports
- * inputTokens=0 and Codex sees an almost-empty context (#373). The estimate fills
- * that gap. Deriving it here, rather than from the original request, is what keeps
- * it honest: history the pruner dropped and tools the filter removed are already
- * gone by this point.
- */
+// Build the wire payload once, and optionally derive a token estimate from the very same roots, action
+// text, and tool definitions that produced it.
 function buildPreparedCursorRunRequest(
   request: CursorRunRequest,
   requestScope: CursorBlobRequestScopeToken,
@@ -130,12 +116,7 @@ function buildPreparedCursorRunRequest(
     : rawText;
   const lastRawIsToolResult = request.rawMessages?.at(-1)?.role === "toolResult";
   const selectedImages = request.selectedImages ?? [];
-  // Native models resume the remembered Cursor conversation. External wire
-  // models continue as userMessageAction so history-blob tool results stay
-  // visible without a ResumeAction. Some native composer ids are also routed
-  // through the external continuation path (cursorNeedsExternalToolContinuation)
-  // because a bare resumeAction makes them continue exploring with native tools
-  // instead of answering (observed on composer-2.5; see discovery.ts).
+  // Native models resume the remembered Cursor conversation.
   const externalToolContinuation = lastRawIsToolResult && cursorNeedsExternalToolContinuation(request.modelId);
   // Image-only active turns (including soft-omitted images) stay userMessageAction.
   const actionCase = (
@@ -230,55 +211,17 @@ function buildPreparedCursorRunRequest(
           count: conversationState.rootPromptMessagesJson.length,
           byteLength: carriedBytes,
         };
-        // A checkpoint can be so large that nothing useful is left for the suffix. Pruning to fit then
-        // emits the covered prefix and silently drops the uncovered messages — the exact failure this unit
-        // exists to remove — while throwing would hand the caller a non-retryable 400. Abandon the
-        // checkpoint instead: full replay rebuilds a self-contained prompt and prunes it coherently
-        // (devlog 260829 070, audit r8).
-        //
-        // The decision is made on the RESULT of pruning, not on a byte threshold. A threshold has to
-        // predict what pruning will do, and the first attempt mispredicted it: comparing carried bytes
-        // against the raw limit left a band of a few hundred bytes below it where the checkpoint was kept,
-        // the suffix budget collapsed, and the newest tool result vanished. Adding `systemBytes` moved the
-        // band without closing it. Asking pruning what survived cannot drift from what pruning does.
+        // A checkpoint can be so large that nothing useful is left for the suffix.
         const suffixRoots = rootPromptMessages(suffixRequest, requestScope, codeMode, fullHistoryCalls, suffixStart, carriedRoots);
         const suffixSystemCount = systemPromptBlobs(suffixRequest).length;
         // A tool continuation whose own result did not survive is worthless: that result is the whole
-        // reason the turn exists. "Kept SOMETHING" is not enough either — inside the band this fix first
-        // missed, pruning kept the assistant narration and dropped the result, which is worse than keeping
-        // nothing because the model then sees a call it never got an answer to. The test is therefore on
-        // the LAST replayed message specifically, identified by its index rather than its content.
+        // reason the turn exists.
         const suffixMessages = suffixRequest.rawMessages ?? [];
         const lastSuffixIndex = suffixMessages.length - 1;
-        // Only models whose results are replayed as root text can answer this question. A native resume
-        // model gets its result through server-side turn state, so `rootPromptMessages` never emits a
-        // toolResult root for it (`echoToolResultInRoot` is false) — asking whether that root survived
-        // returns "no" every single time, and an unguarded check therefore threw away the checkpoint of
-        // every native continuation, including the default `cursor/auto`. The checkpoint is the only place
-        // pendingToolCalls, readPaths and previousWorkspaceUris live, and full replay does not rebuild
-        // them, so that was this unit's own defect relocated to the native path (audit r8 round 3).
+        // Only models whose results are replayed as root text can answer this question.
         const resultReplayedAsRoot = cursorNeedsExternalToolContinuation(request.modelId);
         // Kept, and kept with its output: a root reduced to the truncation marker alone answers the call
-        // with nothing, which is the same failure as dropping it. `outputElided` is set at the one place
-        // that can produce it, so this needs no threshold to guess at.
-        //
-        // Every trailing result is checked, not just the last one. Parallel tool calls land as a run of
-        // results, and under byte pressure the older ones were the ones getting emptied: measured a prompt
-        // carrying three calls and one answer, which is the shape this comment calls worse than keeping
-        // nothing. `historyOutputElided` already knew; only the last index was being read (audit r8
-        // round 3).
-        // The run is read from PRUNING's own report, not re-derived from `suffixMessages`. The two spaces
-        // disagree: root space skips an assistant message that emitted no root — a bare tool call with no
-        // narration, or whitespace-only text — so two sequentially-executed results sit adjacent as roots
-        // while a raw-message scan still sees a trailing run of one. Pruning's count bound acts on the root
-        // run, so a raw-space scan could not see the result it dropped: measured at 190 carried roots with
-        // bare-call pairs, the older answer vanished from the wire entirely while this check reported
-        // "kept" and the checkpoint was retained — an unanswered call, which the comment above rightly
-        // calls worse than keeping nothing (audit r10).
-        //
-        // `activeMessageIndexes` is that run as pruning saw it, recorded before pruning could shrink it.
-        // Falling back to the raw-space scan when it is empty keeps the full-replay and native shapes,
-        // which never populate it, behaving exactly as before.
+        // with nothing, which is the same failure as dropping it.
         let trailingStart = suffixMessages.length;
         while (trailingStart > 0 && suffixMessages[trailingStart - 1]?.role === "toolResult") trailingStart -= 1;
         const trailingIndexes = suffixRoots.activeMessageIndexes.length > 0
@@ -292,11 +235,8 @@ function buildPreparedCursorRunRequest(
           || keptEnough;
         if (
           carriedRoots.count + suffixSystemCount >= CURSOR_EXTERNAL_ROOT_BLOB_LIMIT
-          // Both survival disjuncts are about a REPLAYED root going missing, so both are meaningless for a
-          // model whose results never become roots. Gating only the second one still discarded every native
-          // checkpoint whose assistant turn was a bare tool call: no text root, no result root, zero history
-          // roots, condition true (audit r8 round 4). The count-full disjunct above stays ungated — it is a
-          // real envelope fact, independent of who echoes results.
+          // Both survival disjuncts are about a REPLAYED root going missing, so both are meaningless for
+          // a model whose results never become roots.
           || (resultReplayedAsRoot && suffixRoots.ids.length <= suffixSystemCount)
           || !suffixKeptItsResult
         ) {
@@ -304,14 +244,6 @@ function buildPreparedCursorRunRequest(
           continuationMode = "full-replay";
           checkpointInvalidationReason = "envelope_exhausted";
           // NOT propagated to the checkpoint store, and deliberately so after measuring the attempt.
-          // `src/adapters/cursor.ts` drops a dead checkpoint by reading
-          // `request.checkpointInvalidationReason`, but `live-transport.ts` prepares a SPREAD COPY of that
-          // request, so writing the field here lands on the copy and the caller never sees it — measured
-          // inert, `outer.checkpointInvalidationReason` stayed undefined. Reaching the store needs the
-          // reason threaded back through `PreparedCursorRunRequest`, which is a signature change on the
-          // shared prepare path and belongs to its own phase. The cost of not doing it is bounded: the
-          // checkpoint is re-decoded and re-abandoned each turn until TTL, which is wasted work rather
-          // than wrong output (audit r8 rounds 3 and 4).
         } else {
         const suffixTurns = conversationTurns(suffixRequest, requestScope, codeMode, suffixRoots.historyMessageStart, fullHistoryCalls, suffixStart);
         const suffixHistoryIds = suffixRoots.ids.slice(suffixSystemCount);
@@ -361,21 +293,9 @@ function buildPreparedCursorRunRequest(
   // Hoisted out of the mcp_tools spread below so the estimate can read the same
   // filtered definitions the wire carries. Both helpers are pure.
   const mcpToolDefs = buildCursorToolDefinitions(visibleTools, request.toolChoice);
-  // The envelope is measured HERE, on the final root set, and nowhere else.
-  //
-  // `rootPromptMessages` cannot do it: it sees only a checkpoint suffix, so 192 checkpoint roots
-  // plus a two-root suffix passed its per-call check and emitted 194 roots; and its empty-history
-  // early return skips the pruning branch entirely, which let 193 system prompts through. Both are
-  // downstream of this point, which is the first place the wire content is fully known (#1527).
-  //
-  // The same measurement feeds the diagnostic below, so telemetry cannot disagree with the guard.
-  //
-  // Roots carried inside a decoded checkpoint need not be in the local store — Cursor minted some
-  // of them, and a resumed conversation legitimately references ids this process never wrote. So an
-  // unmeasurable root is counted, not fatal: the COUNT limit still binds it (that is the 194-root
-  // case), and `unmeasuredRoots` records that the byte total is a floor rather than a total. An
-  // earlier fail-closed version broke three passing checkpoint tests, which is the evidence that
-  // failing closed here would reject working continuation.
+  // The envelope is measured HERE, on the final root set, and nowhere else. An earlier fail-closed
+  // version broke three passing checkpoint tests, which is the evidence that failing closed here would
+  // reject working continuation.
   const measuredRootCount = conversationState.rootPromptMessagesJson.length;
   let measuredRootBytes = 0;
   let unmeasuredRoots = 0;
@@ -455,28 +375,15 @@ function buildPreparedCursorRunRequest(
     ...(requestedModelParameters.length > 0 || request.maxMode === true ? {
       requestedModel: create(RequestedModelSchema, {
         modelId: request.modelId,
-        // Max Mode must be raised on BOTH RequestedModel and ModelDetails; missing either
-        // can invalid_argument upstream (devlog 260826 070).
+        // Max Mode must be raised on BOTH RequestedModel and ModelDetails; missing either can
+        // invalid_argument upstream.
         maxMode: request.maxMode === true,
         parameters: requestedModelParameters.map(parameter =>
           create(RequestedModel_ModelParameterbytesSchema, parameter)),
       }),
     } : {}),
     // Mirror the client (Responses) tool definitions into the top-level AgentRunRequest.mcp_tools
-    // channel. Advertising them ONLY via native-exec `requestContextArgs` (RequestContext.tools) is
-    // insufficient: cursor models report those tools as unavailable and fall back to native tools.
-    // Populating mcp_tools registers them into the model's callable catalog (verified live: the
-    // model actually calls the injected tool on gpt-5.6-luna and claude-4.5-sonnet). Phase 42 tried
-    // this but assigned the field with the wrong shape and crashed Cursor's binary parser ("illegal
-    // tag"); the correct `McpTools` wrapper is wire-compatible (verified — no parse crash on either
-    // model family). See devlog/260711_cursor_browser_bridge/004.
-    //
-    // Use the SAME `cursorToolsForActivePrompt`-filtered visible set that RequestContext.tools and
-    // the event-state `clientToolNames` use (live-transport.ts). Advertising the raw `request.tools`
-    // here would let mcp_tools expose a tool that the event state does not recognize for a generic
-    // tool-count prompt, so a call to it would be rejected as an unknown Responses tool.
-    // An explicitly empty McpTools wrapper (bare API callers) suppresses Cursor's default
-    // native catalog; an absent field lets identified Codex sessions keep it (devlog 260826 040).
+    // channel.
     ...(mcpToolDefs.length > 0 || request.suppressDefaultCursorToolCatalog === true
       ? { mcpTools: create(McpToolsSchema, { mcpTools: mcpToolDefs }) }
       : {}),
@@ -495,8 +402,8 @@ function buildPreparedCursorRunRequest(
     return { bytes, blobRequestScope: requestScope, ...(wireTools ? { wireTools } : {}) };
   }
 
-  // Same instances that produced `bytes`, so the estimate cannot count history or
-  // tools the payload dropped — the defect that blocked PR #376.
+  // Same instances that produced `bytes`, so the estimate cannot count history or tools the payload
+  // dropped — the defect that blocked PR #376.
   let rootTexts: string[] = [];
   try {
     rootTexts = isCursorExternalWireModel(request.modelId)

@@ -29,10 +29,8 @@ export function runForegroundShell(
   signal?: AbortSignal,
   redirectHint?: string,
 ): Promise<ForegroundShellResult> {
-  // A POSIX process group is not a descendant owner: a child can leave it with
-  // setsid(), including after closing its inherited pipes. Windows needs a job
-  // object for the same lifetime guarantee. Neither backend exists here, so reject
-  // BEFORE spawn rather than reporting group disappearance as complete cleanup.
+  // A POSIX process group is not a descendant owner: a child can leave it with setsid(), including after
+  // closing its inherited pipes. Windows needs a job object for the same lifetime guarantee.
   const cancelled = owner.isClosed || signal?.aborted;
   return Promise.resolve({
     stdout: "",

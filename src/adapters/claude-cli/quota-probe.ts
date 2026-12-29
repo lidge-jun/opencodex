@@ -1,14 +1,9 @@
 /**
- * Official 0-turn quota probing and `rate_limit_event` observation for `Claude Code (SDK)`.
- *
- * Responsibilities:
- * - Parse Claude Code `rate_limit_event` frames (5h/7d windows, model-scoped windows, extra usage
- *   credits, reset epochs, rejection status) into the unified `ProviderQuota` shape.
- * - Parse 0-turn `claude auth status` / `get_usage` / status JSON or text output into normalized
- *   quota + `needs_login | not_eligible | quota_exhausted | ok | unavailable` + account identity
- *   (`email`, `organizationName`, `subscriptionTier`, `accountUuid`).
- * - Execute 0-turn per-profile quota & identity probes without ever sending a model turn or falling
- *   back from a named profile to the host's default macOS Keychain entry.
+ * Official 0-turn quota probing and `rate_limit_event` observation for `Claude Code (SDK)`. Parse
+ * Claude Code `rate_limit_event` frames (5h/7d windows, model-scoped windows, extra usage credits,
+ * reset epochs, rejection status) into the unified `ProviderQuota` shape. Execute 0-turn per-profile
+ * quota & identity probes without ever sending a model turn or falling back from a named profile to
+ * the host's default macOS Keychain entry.
  */
 import { execFile as nodeExecFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -274,13 +269,7 @@ function parseWindowsIntoQuota(
   return quota;
 }
 
-/**
- * Parse a Claude Code `rate_limit_event` frame into unified `ProviderQuota` fields + rejection state.
- * Only `status === "rejected"` marks the turn/account rejected — `status: "allowed"` with
- * `overageStatus: "rejected"` simply means paid overage is off on a healthy account.
- * Model-scoped buckets (`seven_day_opus`, `seven_day_sonnet`, etc.) populate `customWindows`
- * and `scope: "model"` without ever setting account-wide `weeklyPercent = 100`.
- */
+/** Parse a Claude Code `rate_limit_event` frame into unified `ProviderQuota` fields + rejection state. */
 export function parseClaudeRateLimitEvent(
   message: Record<string, unknown>,
   now = Date.now(),
@@ -534,10 +523,6 @@ function isQuotaExhausted(quota: ProviderQuota | undefined, now: number): { exha
 /**
  * Record an in-band `rate_limit_event` observation for a specific profile synchronously into its
  * per-profile quota snapshot (merging with any existing windows and preserving active refusals).
- *
- * Writes to the default `claude-usage-admission.json` ONLY when `canonicalIdentityKey` is a real
- * 64-hex hashed account key (never a synthetic `"profile:default"` string that would clobber the
- * signed-in identity record) and `statePath` is consistent with the caller's isolation scope.
  */
 export function recordClaudeProfileRateLimitObservation(
   profileName: string,
@@ -626,9 +611,8 @@ function discardedProbe(profile: ClaudeCliAccountProfile, checkedAt: number, det
 }
 
 /**
- * Official 0-turn quota & identity probe for one `Claude Code (SDK)` profile.
- * Never sends a model prompt/turn, and never falls back to default macOS Keychain for named profiles.
- * Saves nothing when the profile was replaced or signed in to another account in the meantime.
+ * Official 0-turn quota & identity probe for one `Claude Code (SDK)` profile. Never sends a model
+ * prompt/turn, and never falls back to default macOS Keychain for named profiles.
  */
 export async function probeClaudeProfileQuota(
   profile: ClaudeCliAccountProfile,

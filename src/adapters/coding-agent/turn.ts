@@ -71,14 +71,7 @@ const INHERITED_ENV_KEYS = [
   "COMSPEC", "PATHEXT", "SYSTEMDRIVE", "USERNAME", "TZ",
 ] as const;
 
-/**
- * Base scoped child-process environment (§六/§十四).
- *
- * Never mutates `process.env` (no cross-provider pollution under concurrency) and never inherits a
- * parent vendor variable, so a stray region switch in the host shell cannot flip a provider's
- * region: the profile is the sole authority. Family builders layer the credential + region vars on
- * top of this.
- */
+/** Base scoped child-process environment (§六/§十四). Family builders layer the credential + region vars on top of this. */
 export function baseScopedEnv(): Record<string, string> {
   const env: Record<string, string> = {};
   for (const key of INHERITED_ENV_KEYS) {
@@ -89,10 +82,9 @@ export function baseScopedEnv(): Record<string, string> {
 }
 
 /**
- * Redact the profile's credential and common secret shapes before surfacing diagnostics.
- *
- * `tokenEnv` is absent for a credentialless profile (the CLI owns its sign-in), which only drops
- * the `NAME=value` rule; the generic secret shapes are redacted either way.
+ * Redact the profile's credential and common secret shapes before surfacing diagnostics. `tokenEnv`
+ * is absent for a credentialless profile (the CLI owns its sign-in), which only drops the
+ * `NAME=value` rule; the generic secret shapes are redacted either way.
  */
 export function redactSecrets(text: string, tokenEnv: string | undefined, credential?: string): string {
   let redacted = text;
@@ -109,12 +101,7 @@ export function redactSecrets(text: string, tokenEnv: string | undefined, creden
 /** How long a turn waits for the rest of the output after its CLI has exited. A helper outside of the CLI's group can hold it open. */
 export const EXIT_DRAIN_MS = 1_000;
 
-/**
- * End what is left in the process group of a CLI that has just exited. As long as a helper is in the group, the
- * system gives the leader's pid to no other process. A process that has it now means that the group ended and its
- * id was used again, so nothing there belongs to this turn. A signal to a group cannot be tied to its owner, so
- * this is a check and no proof: a new owner of the id that has itself ended and left a helper would not be seen.
- */
+/** End what is left in the process group of a CLI that has just exited. */
 export function killOrphanedGroup(leaderPid: number): void {
   try {
     process.kill(leaderPid, 0);
@@ -151,11 +138,7 @@ export interface CodingAgentTurnInput {
   buildArgs: (profile: CodingAgentProviderProfile, parsed: OcxParsedRequest, provider: OcxProviderConfig) => string[];
   /** Family-specific scoped env builder (credential + region switch on top of baseScopedEnv). */
   buildEnv: (profile: CodingAgentProviderProfile, apiKey: string) => Record<string, string>;
-  /**
-   * Opt-in isolated MCP catalog. The turn writes a catalog and MCP config to a private temp dir,
-   * advertises only the selected names, and returns structured CLI tool intent to the client.
-   * The MCP handler never executes the client tool.
-   */
+  /** Opt-in isolated MCP catalog. */
   toolBridge?: CodingAgentToolBridgeInput;
   /** Vendor semantics and recovery permission stay with the adapter. */
   classifyFailure?: (failure: CodingAgentFailure) => Extract<AdapterEvent, { type: "error" }>;
@@ -174,8 +157,7 @@ export interface CodingAgentToolBridgeInput {
   tools: ReadonlyArray<{ name: string; description: string; inputSchema: Record<string, unknown> }>;
   /** CLI-emitted tool name (`mcp__<server>__<tool>`) to the request's wire tool name. */
   emittedNameMap: Map<string, string>;
-  /** A CLI may emit an exact selected wire name instead of its MCP transport name.
-   * These aliases are output-only: they never enter the CLI's --allowedTools list. */
+  /** A CLI may emit an exact selected wire name instead of its MCP transport name. */
   acceptWireToolNames?: boolean;
   /** Tool_use blocks accepted in one assistant message. */
   maxTurnToolCalls: number;
@@ -188,11 +170,7 @@ export interface CodingAgentToolBridgeInput {
   /** Family-specific CLI flag spelling and compiled MCP helper entrypoint. */
   allowedToolsFlag?: string;
   standaloneEntrypoint?: string;
-  /**
-   * The request's `tool_choice` requires a tool call (`required`, or a named selection).
-   * The nested CLI has no documented force-tool flag, so this is enforced locally: a
-   * terminal text result on a required turn fails closed instead of silently succeeding.
-   */
+  /** The request's `tool_choice` requires a tool call (`required`, or a named selection). */
   requireToolCall?: boolean;
 }
 
@@ -201,14 +179,11 @@ export function codeBuddyMcpInvocation(serverModulePath: string, catalogPath: st
 }
 
 /**
- * Run one headless coding-agent CLI turn as an OpenCodex `runTurn` (§七/§三十).
- *
- * Single transport for every official coding-agent CLI provider: fail closed on a non-canonical
- * destination, pre-flight the credential and binary, spawn with a scoped env and tools disabled, feed
- * the replayed conversation over stream-json, map the vendor's Anthropic-aligned frames to
- * AdapterEvents, and always reap the process. Codex retains tool ownership: the CLI runs with its own
- * tools disabled, so this turn yields text/reasoning (the control-protocol tool bridge is a
- * documented fast-follow).
+ * Run one headless coding-agent CLI turn as an OpenCodex `runTurn` (§七/§三十). Single transport for
+ * every official coding-agent CLI provider: fail closed on a non-canonical destination, pre-flight
+ * the credential and binary, spawn with a scoped env and tools disabled, feed the replayed
+ * conversation over stream-json, map the vendor's Anthropic-aligned frames to AdapterEvents, and
+ * always reap the process.
  */
 export async function runCodingAgentTurn(input: CodingAgentTurnInput): Promise<void> {
   const { profiles, provider, parsed, incoming, emit, buildArgs, buildEnv, deps } = input;
@@ -522,11 +497,8 @@ export async function runCodingAgentTurn(input: CodingAgentTurnInput): Promise<v
   let streamProtocolCode: string | undefined;
   let turnError: string | undefined;
   let failClosed = false;
-  // A successful result frame that arrived after every captured tool call completed but
-  // before an authoritative tool-turn stop. The bridge contract still ends the leg with
-  // synthesized done(tool_use) at that stop, so result-derived done(stop) is deferred and its
-  // usage (authoritative vendor accounting) is folded into the synthesis. Set inside the
-  // stream loop; read by the synthesis and the stream-end error selection below.
+  // A successful result frame that arrived after every captured tool call completed but before an
+  // authoritative tool-turn stop.
   let deferredResultDone: Extract<AdapterEvent, { type: "done" }> | undefined;
   const state: StreamParseState = {
     sawPartialText: false,
@@ -554,10 +526,9 @@ export async function runCodingAgentTurn(input: CodingAgentTurnInput): Promise<v
     const stdin = child.stdin;
     if (stdin) {
       stdin.on("error", () => { /* EPIPE if the CLI exits early; surfaced via close/stderr */ });
-      // The projected history scales with the model context window on the routed provider row
-      // (catalog and config metadata merged): a 1M-token model keeps 3M characters of replay
-      // where the flat cap cut it near 50k-130k tokens of content. Absent metadata keeps the
-      // flat cap.
+      // The projected history scales with the model context window on the routed provider row (catalog
+      // and config metadata merged): a 1M-token model keeps 3M characters of replay where the flat cap
+      // cut it near 50k-130k tokens of content.
       const explicitWindow = modelRecordValue(provider.modelContextWindows, parsed.modelId);
       const suffixed1m = explicitWindow === undefined && /\[1m\]$/i.test(parsed.modelId) ? 1_000_000 : undefined;
       const baseModelId = modelIdWithoutBracketSuffix(parsed.modelId);
@@ -719,12 +690,8 @@ export async function runCodingAgentTurn(input: CodingAgentTurnInput): Promise<v
             && (state.toolBlockStarts ?? 0) > 0
             && (state.completedToolCalls ?? 0) !== (state.toolBlockStarts ?? 0)
           ) {
-            // A terminal result that arrives while a captured tool call is still open must not
-            // become a successful completion the client can accept. The message_stop check after
-            // the event loop cannot cover this path: the CLI normally parks on the
-            // never-answering capture server, but a stream that delivers the result frame
-            // without (or before) message_stop emits done here, and started-but-unfinished
-            // calls slipped through as successful turns.
+            // A terminal result that arrives while a captured tool call is still open must not become a
+            // successful completion the client can accept.
             emitOnce({
               type: "error",
               message: "Coding-agent CLI ended with an incomplete tool call.",
@@ -745,11 +712,7 @@ export async function runCodingAgentTurn(input: CodingAgentTurnInput): Promise<v
             && (state.completedToolCalls ?? 0) === (state.toolBlockStarts ?? 0)
           ) {
             // Every captured call completed and the CLI settled with a successful result before
-            // message_stop (instead of parking on the never-answering capture server). Emitting
-            // this done(stop) now would end the turn as a text completion and skip the
-            // synthesized done(tool_use) the client contract expects. Defer it: an authoritative
-            // tool-turn stop synthesizes the terminal event with this frame's usage, and a stream
-            // that ends without a stop fails closed with protocol_error below.
+            // message_stop (instead of parking on the never-answering capture server).
             deferredResultDone = event;
             continue;
           }
@@ -788,11 +751,6 @@ export async function runCodingAgentTurn(input: CodingAgentTurnInput): Promise<v
             break;
           }
           // Both partial and complete tool calls require the validated handshake.
-          // The capture-only MCP handler never answers, so the CLI parks after the tool-turn stop.
-          // The completed tool_use blocks are this turn's structured output: end the leg here
-          // and terminate the tree; the client executes, and the next request continues.
-          // Pre-result usage snapshots keep this terminated leg accountable: no result frame
-          // ever arrives for a turn parked on the never-answering capture server.
           const terminalUsage = deferredResultDone?.usage ?? state.partialUsage;
           emitOnce({
             type: "done",

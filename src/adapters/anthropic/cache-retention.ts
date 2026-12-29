@@ -3,16 +3,7 @@ import type { OcxProviderConfig } from "../../types";
 
 export type AnthropicCacheRetention = "none" | "short" | "long";
 
-/**
- * The retention an omitted `cacheRetention` resolves to for one destination.
- *
- * First-party Anthropic (API key or OAuth pool) defaults to the 1-hour TTL: agentic turns often
- * pause longer than five minutes, a 5-minute entry then expires and the next turn rewrites the
- * whole prefix, and the 1h write (2x base input vs 1.25x) pays for itself on a single reuse.
- * Anthropic-compatible endpoints (gateways, vendor /anthropic surfaces) keep the 5-minute
- * default: none of them documents ttl "1h", and an unknown TTL is either rejected or billed on
- * terms we cannot see. An explicit cacheRetention "long" still sends 1h anywhere.
- */
+/** The retention an omitted `cacheRetention` resolves to for one destination. */
 export function defaultAnthropicCacheRetention(provider: Pick<OcxProviderConfig, "baseUrl" | "authMode">): "short" | "long" {
   return credentialDomainFor(provider)?.firstPartyAnthropic ? "long" : "short";
 }
@@ -30,8 +21,7 @@ const isRec = (value: unknown): value is Rec => typeof value === "object" && val
 
 /**
  * The 1-hour share of a reported cache write, from Anthropic's `usage.cache_creation` split
- * (`ephemeral_1h_input_tokens`). Undefined when the split is absent or malformed, which prices
- * the whole write at the 5-minute tier as before; clamped to the reported write total.
+ * (`ephemeral_1h_input_tokens`).
  */
 export function anthropicCacheWrite1hTokens(usage: Rec, write: number): number | undefined {
   const split = usage.cache_creation;
@@ -69,15 +59,7 @@ export function collectAnthropicCacheTtls(body: unknown): unknown[] {
   return ttls;
 }
 
-/**
- * Native Messages passthrough: give the caller's TTL-less breakpoints the 1-hour default.
- *
- * Applies only when the resolved retention is "long". A caller that pinned any breakpoint to a
- * TTL other than 1h ("5m") chose its own scheme and the body is returned untouched; upgrading
- * only its unset breakpoints could also put a 1h entry after a 5m one, which Anthropic rejects.
- * With no explicit non-1h TTL every breakpoint ends up 1h, so ordering stays valid. The body is
- * copied on write: the caller's object graph is never mutated.
- */
+/** Native Messages passthrough: give the caller's TTL-less breakpoints the 1-hour default. */
 export function applyAnthropicNativeCacheTtlDefault(body: Rec, retention: AnthropicCacheRetention): Rec {
   if (retention !== "long") return body;
   const ttls = collectAnthropicCacheTtls(body);

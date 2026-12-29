@@ -1,10 +1,4 @@
-/**
- * Registry of ACP turns that wait for client tool results.
- *
- * Entries are found by tool call id. Other requests of the same client thread, such as title or
- * summary calls, carry none of the ids and leave the entry alone. The store owns the child until a
- * client request has taken it over, so an abort or a shutdown at any point still releases it.
- */
+/** Registry of ACP turns that wait for client tool results. */
 import { didRunOptionalShutdownHooks } from "../../lib/optional-shutdown-hooks";
 import type { OcxMessage, OcxParsedRequest, OcxToolResultMessage } from "../../types";
 import type { AcpAccountSwitchGuard } from "./account-switch";

@@ -57,9 +57,7 @@ function toAnthropicContentPart(p: OcxContentPart): unknown {
       : { type: "image", source: { type: "url", url: p.imageUrl } };
   }
   if (p.type === "video") return { type: "text", text: "[video]" };
-  // The block the caller sent, rebuilt. A Messages-to-Messages route used to reduce it to its
-  // title before any adapter ran, so the model was told a document existed rather than given
-  // one, and the answer came back looking the same (#5212).
+  // The block the caller sent, rebuilt.
   if (p.type === "document") {
     return {
       type: "document",
@@ -79,8 +77,7 @@ function toAnthropicContentPart(p: OcxContentPart): unknown {
 export const DEFAULT_MAX_TOKENS = 8192;
 /** Safe ceiling for `max_tokens` (thinking + visible output) across current Claude 4.x models. */
 export const REASONING_MAX_TOKENS_CEILING = 32_000;
-/** Adaptive-thinking ceiling: max effort budget (32k) + OUTPUT_HEADROOM (8k).
- *  Must exceed REASONING_MAX_TOKENS_CEILING so effort=max actually preserves visible-output room. */
+/** Adaptive-thinking ceiling: max effort budget (32k) + OUTPUT_HEADROOM (8k). */
 export const ADAPTIVE_THINKING_CEILING = 40_192;
 /** Anthropic's documented minimum `thinking.budget_tokens`. */
 export const MIN_THINKING_BUDGET = 1024;
@@ -101,17 +98,6 @@ export function resolveCacheControl(
   if (r === "none") return undefined;
   return r === "long" ? { type: "ephemeral", ttl: "1h" } : { type: "ephemeral" };
 }
-// ---------------------------------------------------------------------------
-// Prompt-caching breakpoint placement (ported from jawcode)
-//
-// Strategy: place cache_control breakpoints on up to 4 locations in order
-// of stability (most stable first), so Anthropic's cumulative prefix cuts
-// maximise cache hits across turns:
-//   1. tools (last block)          — changes rarely
-//   2. system (last block)         — changes rarely
-//   3. penultimate user message    — stable across the current turn
-//   4. last user message           — the new turn's content
-// ---------------------------------------------------------------------------
 
 function applyCacheControlToLast<T extends Record<string, unknown>>(blocks: T[], cc: CacheControl): void {
   if (blocks.length === 0) return;
@@ -139,10 +125,7 @@ function applyCacheControlToLeadText(blocks: Array<Record<string, unknown>>, cc:
   }
 }
 
-/**
- * Prepend caller instructions without inserting text into a tool-result turn. Assistant-leading
- * histories get a separate initial user turn, leaving existing call/result pairs adjacent.
- */
+/** Prepend caller instructions without inserting text into a tool-result turn. */
 export function prependTextToFirstUserMessage(messages: unknown[], texts: string[]): void {
   const blocks = texts.map(text => ({ type: "text", text }));
   const first = messages[0] as Record<string, unknown> | undefined;
@@ -164,11 +147,7 @@ export function prependTextToFirstUserMessage(messages: unknown[], texts: string
 type PromptCachingOptions = {
   maxExplicitBreakpoints?: number;
   skipLastUser?: boolean;
-  /**
-   * The caller's system prompt travels as the head of the first user turn (OAuth). Cache that
-   * prefix instead of the single identity block in the top-level system array, so independent
-   * requests that share the caller prompt can reuse it.
-   */
+  /** The caller's system prompt travels as the head of the first user turn (OAuth). */
   relocatedSystemPrefix?: boolean;
   /** The last system block is the caller's uncached per-turn tail; mark the block before it. */
   uncachedSystemTail?: boolean;
@@ -186,7 +165,6 @@ export function applyPromptCaching(
 
   const messages = body.messages as Array<Record<string, unknown>> | undefined;
 
-  // Skip if external breakpoints are already present on messages.
   if (messages) {
     for (const msg of messages) {
       if (Array.isArray(msg.content)) {
@@ -251,12 +229,7 @@ export function applyPromptCaching(
   }
 }
 
-/**
- * The fast-mode wire this request should carry, if any. Only a settled `set` decision on a
- * declared `anthropic-speed` wire emits it, and only with the value that wire maps canonical
- * Fast to; everything else (drop, forwarded caller tiers, a declaration for another wire)
- * sends no `speed`, which is the API's standard speed.
- */
+/** The fast-mode wire this request should carry, if any. */
 export function anthropicFastSpeed(
   parsed: OcxParsedRequest,
   provider: OcxProviderConfig,
@@ -275,10 +248,6 @@ export function observeAnthropicSpeed(usage: unknown, tierMetadata: AdapterTierM
   const speed = (usage as { speed?: unknown }).speed;
   if (speed !== undefined) tierMetadata.observeResponseServiceTier(speed);
 }
-
-// ---------------------------------------------------------------------------
-// Breakpoint cap enforcement — strip excess beyond the 4-breakpoint limit
-// ---------------------------------------------------------------------------
 
 function countBreakpoints(body: Record<string, unknown>): number {
   let total = 0;
@@ -324,10 +293,6 @@ export function enforceCacheControlLimit(body: Record<string, unknown>, limit = 
   if (excess > 0) stripBlocks(body.tools as Array<Record<string, unknown>> | undefined);
 }
 
-// ---------------------------------------------------------------------------
-// TTL ordering — Anthropic requires 1-hour breakpoints before 5-minute ones
-// ---------------------------------------------------------------------------
-
 export function normalizeTtlOrdering(body: Record<string, unknown>): void {
   const allBlocks: Array<Record<string, unknown>> = [];
   const collect = (blocks: Array<Record<string, unknown>> | undefined) => {
@@ -358,9 +323,8 @@ export function normalizeTtlOrdering(body: Record<string, unknown>): void {
 export { isLikelyRealAnthropicThinkingSignature };
 
 /**
- * Bridge error fidelity (web-search/images loops): extract a display-safe summary from an
- * Anthropic JSON error envelope so `Provider error <status>` carries the upstream reason.
- * JSON-only extraction — HTML/non-JSON bodies yield "" so raw markup is never echoed.
+ * Bridge error fidelity (web-search/images loops): extract a display-safe summary from an Anthropic
+ * JSON error envelope so `Provider error <status>` carries the upstream reason.
  */
 export function formatAnthropicErrorBody(status: number, _headers: Headers, payloadText: string): string {
   let parsed: unknown;
@@ -380,15 +344,7 @@ export function isAnthropicContentFilterStopReason(
   return stopReason === "refusal" || stopReason === "content_filter";
 }
 
-/**
- * Anthropic `refusal` / `content_filter` is a permanent sampling decision, not a disconnect
- * (#4312). Codex does not read `incomplete_details.retryable`: it retries every
- * `response.incomplete`. The explicit `retryable: false` verdict here is the marker the bridge
- * uses to deliver the turn to a Responses client as a terminal `response.failed` instead
- * (`src/bridge/terminal-refusal.ts`); a `done` with that stopReason carries no verdict and
- * stays a plain incomplete. Usage is preserved: a filtered turn still consumed tokens.
- * `max_tokens` stays a `done` so the client can continue from a legitimate truncation.
- */
+/** Anthropic `refusal` / `content_filter` is a permanent sampling decision, not a disconnect. */
 export function anthropicContentFilterIncomplete(
   stopReason: string,
   usage: OcxUsage | undefined,
@@ -479,32 +435,17 @@ function synthesizeToolUseId(): string {
   return `toolu_${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`;
 }
 
-/**
- * A tool_use id that a client can actually echo back. `??` only catches a missing
- * field, so an Anthropic-compatible relay that sends `""` or `"   "` produced a
- * call whose id round-trips as blank — the next turn then cannot pair the result
- * with its call. Treat blank as absent and synthesize (#765).
- */
+/** A tool_use id that a client can actually echo back. */
 export function usableToolUseId(id: unknown): string {
   return typeof id === "string" && id.trim() ? id : synthesizeToolUseId();
 }
 
-/**
- * Bound repair for a malformed tool-arguments string under the compatibility profile (#658):
- * a gateway such as AgentRouter can concatenate JSON objects (`{}{"value":42}`). Find the
- * last parseable JSON object by scanning suffixes from each object-open brace and prefixes
- * ending at each object-close brace. Both scans walk backwards from the end trying at most
- * `maxCandidates` positions, so no offset index is ever materialized: a brace-dense hostile
- * input costs at most 2 × maxCandidates bounded JSON.parse attempts and no extra storage.
- * Inputs above MAX_REPAIRABLE_TOOL_ARGUMENT_BYTES are not repaired at all.
- */
+// Bound repair for a malformed tool-arguments string under the compatibility profile: a gateway such as
+// AgentRouter can concatenate JSON objects (`{}{"value":42}`).
 const MAX_REPAIRABLE_TOOL_ARGUMENT_BYTES = 1024 * 1024;
 
-/**
- * Whether `input` encodes to more than `max` UTF-8 bytes, with an early exit so the check
- * itself never allocates a copy of a hostile string. `string.length` counts UTF-16 code
- * units, which undercounts astral text by 2x against a byte budget.
- */
+// Whether `input` encodes to more than `max` UTF-8 bytes, with an early exit so the check itself never
+// allocates a copy of a hostile string.
 function utf8BytesExceed(input: string, max: number): boolean {
   let bytes = 0;
   for (let i = 0; i < input.length; i++) {
@@ -563,22 +504,14 @@ export function toolUseArguments(input: unknown, lenient = false): string {
         const repaired = lastValidJsonObject(trimmed, 32);
         if (repaired !== undefined) return repaired;
       }
-      // A tool call's arguments must be a JSON object. Re-encoding an unparseable string as a
-      // JSON *string* is the double-encoding #765 reports: the caller then receives
-      // `"get weather"` where an object was required and the tool call is unusable either way.
-      // An empty object at least fails in the tool's own argument validation.
+      // A tool call's arguments must be a JSON object.
       return "{}";
     }
   }
   return JSON.stringify(input ?? {});
 }
 
-/**
- * Whether arguments assembled from a stream's `input_json_delta` fragments are usable.
- * A tool block that sent no fragments at all is fine — that is a no-argument call. Anything
- * else has to parse, because unlike the non-stream path the fragments have already been
- * forwarded to the client and cannot be repaired after the fact.
- */
+/** Whether arguments assembled from a stream's `input_json_delta` fragments are usable. */
 export function streamedToolArgumentsParse(assembled: string): boolean {
   const trimmed = assembled.trim();
   if (!trimmed) return true;
@@ -607,10 +540,7 @@ function anthropicKeyUsesBearer(provider: OcxProviderConfig): boolean {
 /** The `anthropic-version` every Messages request from this proxy pins. */
 export const ANTHROPIC_API_VERSION = "2023-06-01";
 
-/**
- * The fixed headers of every Messages request this proxy builds, before credentials. Shared by
- * the adapter and the managed native lane so both pin the same version and client identity.
- */
+/** The fixed headers of every Messages request this proxy builds, before credentials. */
 export function anthropicBaseRequestHeaders(stream: boolean | undefined): Record<string, string> {
   return {
     "Content-Type": "application/json",
@@ -695,10 +625,7 @@ export function defaultReasoningEffort(provider: OcxProviderConfig, modelId: str
   const value = modelRecordValue(provider.modelDefaultReasoningEfforts, modelId);
   if (typeof value !== "string") return undefined;
   const trimmed = value.trim();
-  // `__omit__` means "send no reasoning field", not "an effort literally named
-  // __omit__". Without this the sentinel reached the wire as
-  // `output_config.effort: "__omit__"` on adaptive models, and enabled budget
-  // thinking on the rest — the opposite of what it asks for (#2432).
+  // `__omit__` means "send no reasoning field", not "an effort literally named __omit__".
   if (!trimmed || isReasoningEffortOmitted(trimmed)) return undefined;
   return trimmed;
 }
@@ -718,8 +645,7 @@ export function usageFromAnthropic(usage: unknown): OcxUsage | undefined {
   // can pass through aggregation into a human-readable usage report.
   if (input === undefined || output === undefined || read === undefined || write === undefined) return undefined;
   const hasCache = usage.cache_read_input_tokens !== undefined || usage.cache_creation_input_tokens !== undefined;
-  // Anthropic reports input_tokens EXCLUSIVE of cache read/write; normalize to the
-  // canonical inclusive convention (types.ts OcxUsage / devlog 070).
+  // Anthropic reports input_tokens exclusive of cache read/write; normalize to OcxUsage's inclusive convention.
   const inputTokens = input + read + write;
   if (!Number.isFinite(inputTokens)) return undefined;
   // Thinking is a reported subset of output, not extra billable output or an
@@ -824,10 +750,9 @@ function orphanToolResultContent(msg: OcxToolResultMessage): string | unknown[] 
 }
 
 /**
- * AgentRouter answers 400 `content-blocked` when the first user message is not in English
- * (#2074), while the same request in English returns 200. The gateway is inspecting the opening
- * user content, so an Anthropic `system` string cannot reach it — the framing has to sit in the
- * first user turn.
+ * AgentRouter answers 400 `content-blocked` when the first user message is not in English, while the
+ * same request in English returns 200. The gateway is inspecting the opening user content, so an
+ * Anthropic `system` string cannot reach it — the framing has to sit in the first user turn.
  */
 export function messagesToAnthropicFormat(
   parsed: OcxParsedRequest,
@@ -946,10 +871,8 @@ export function messagesToAnthropicFormat(
             const tc = part as OcxToolCall;
             for (const b of replayed(`call:${tc.id}`)) appendPreface(b);
             const flatName = namespacedToolName(tc.namespace, tc.name);
-            // Normalized here, and identically for the matching tool_result above, so a history
-            // replayed from another provider path keeps its call/result pairing (#1767).
-            // No raw fallback: restoring an empty/unusable id puts a value on the wire Anthropic
-            // rejects. An unrepresentable call becomes text instead, and its result follows it there.
+            // Normalized here, and identically for the matching tool_result above, so a history replayed
+            // from another provider path keeps its call/result pairing.
             const wireCallId = callIds.allocate(tc.id);
             if (wireCallId === undefined) {
               appendPreface({ type: "text", text: unrepresentableToolCallText(tc, toolNames.toWire(flatName)) });
@@ -985,9 +908,7 @@ export function messagesToAnthropicFormat(
           const orphanBlocks: unknown[] = [];
           const seen = new Set<string>();
           // Codex records developer messages of a running turn (a PostToolUse hook note, a context
-          // notice) between a call and that call's own result. Hold them and release them in order
-          // after the last awaited result, as the openai-chat and ollama-native adapters do. A user
-          // or assistant message still ends the search, so a result behind it stays an orphan.
+          // notice) between a call and that call's own result.
           const awaited = new Set(toolUseIds);
           let end = i + 1;
           for (let k = end; k < parsed.context.messages.length; k++) {
@@ -1067,10 +988,8 @@ export function toolsToAnthropicFormat(parsed: OcxParsedRequest, toolNames: { to
     name: toolNames.toWire(namespacedToolName(t.namespace, t.name)),
     description: t.description,
     input_schema: normalizeInputSchema(t.parameters),
-    // Anthropic is the target that DEFINES both of these, and both were dropped while the
-    // OpenAI Chat adapter already forwarded strict (#5210). Only an explicit `true` is
-    // emitted: the Messages inbound records an absent strict as `false`, so a false here
-    // cannot be distinguished from silence and must not become an opt-out on the wire.
+    // Anthropic is the target that DEFINES both of these, and both were dropped while the OpenAI Chat
+    // adapter already forwarded strict.
     ...(t.strict === true ? { strict: true } : {}),
     ...(t.allowedCallers !== undefined ? { allowed_callers: [...t.allowedCallers] } : {}),
   }));
@@ -1079,9 +998,7 @@ export function toolsToAnthropicFormat(parsed: OcxParsedRequest, toolNames: { to
 
 /**
  * Appends the Claude client's typed server tools this destination receives
- * (`planAnthropicServerTools`) so Anthropic runs them server-side. A same-named function tool
- * wins: the web-search sidecar's `web_search` and the proxy Advisor's `advisor` keep priority,
- * and Anthropic rejects duplicate tool names.
+ * (`planAnthropicServerTools`) so Anthropic runs them server-side.
  */
 export function withAnthropicServerTools(tools: unknown[] | undefined, parsed: OcxParsedRequest, declared: readonly Record<string, unknown>[]): unknown[] | undefined {
   const serverTools = declared.filter(t => !parsed.context.tools?.some(f => f.name === t.name));

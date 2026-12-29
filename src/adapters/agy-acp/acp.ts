@@ -1,16 +1,7 @@
 /**
- * Agent Client Protocol (v1) framing for the official Antigravity CLI (`agy acp`).
- *
- * `agy acp` speaks newline-delimited JSON-RPC 2.0 on stdin/stdout. One ACP session answers one
- * turn: initialize -> session/new -> session/set_config_option (model, then thought level) ->
- * session/prompt, with session/update notifications streaming in between. This module is pure: it
- * never spawns a process, never touches the network and never sees a credential (the CLI owns its
- * own sign-in), so the framing and the terminal table are testable against captured lines.
- *
- * Framing descends from the retired Devin CLI ACP module (f97612c956^:src/adapters/devin-cli/acp.ts)
- * with three deliberate departures: frames are dispatched by shape rather than by numeric id (both
- * directions may reuse an id), stop reasons map through a complete terminal table instead of passing
- * through, and nothing child-authored ever reaches an error message.
+ * Agent Client Protocol (v1) framing for the official Antigravity CLI (`agy acp`). This module is
+ * pure: it never spawns a process, never touches the network and never sees a credential (the CLI
+ * owns its own sign-in), so the framing and the terminal table are testable against captured lines.
  */
 import { parseDataUrl } from "../image";
 import { parseAgyVersion, versionAtLeast } from "./binary";
@@ -21,11 +12,7 @@ import type { AdapterEvent, OcxParsedRequest, OcxToolCall, OcxToolResultMessage,
 export const MAX_ACP_LINE_BYTES = 8 * 1024 * 1024;
 /** Hard ceiling on total stdout bytes consumed for one turn. */
 export const MAX_ACP_TOTAL_BYTES = 64 * 1024 * 1024;
-/**
- * Hard ceiling on UTF-8 bytes across all text blocks handed to one ACP prompt.
- * Stays below Antigravity CLI's ~211 KB `<USER_REQUEST>` tail-truncation threshold so multi-byte
- * CJK history and client-tool prefixes never slice off the latest user request or tool output.
- */
+/** Hard ceiling on UTF-8 bytes across all text blocks handed to one ACP prompt. */
 export const MAX_ACP_PROMPT_BYTES = 180_000;
 /** Character-unit alias matching {@link MAX_ACP_PROMPT_BYTES} for single-byte ASCII callers. */
 export const MAX_ACP_PROMPT_CHARS = MAX_ACP_PROMPT_BYTES;
@@ -54,12 +41,9 @@ export function initializeFrame(id: JsonRpcId, clientVersion: string): Frame {
 export type AcpSystemPromptMode = "session" | "antigravity_meta";
 
 /**
- * Built-in `agy` tools disabled whenever client tools are staged via the `opencodex` MCP server, and on every
- * routed-provider session with or without client tools (the adapter always passes
- * `restrictLocalBuiltins`). Explicit `agy-task` delegation builds its own frames and keeps the CLI's tools.
- * Prevents the model from invoking `agy`'s local file/command/subagent tools against its empty
- * private workspace (which triggers refused `session/request_permission` asks, #9683), while
- * keeping `search_web` available when the client does not supply its own web search tool.
+ * Built-in `agy` tools disabled whenever client tools are staged via the `opencodex` MCP server, and
+ * on every routed-provider session with or without client tools (the adapter always passes
+ * `restrictLocalBuiltins`).
  */
 export const AGY_CLIENT_TOOL_DISABLED_BUILTINS = [
   "read_file",
@@ -153,11 +137,7 @@ export function sessionCancelFrame(sessionId: string): Frame {
   return { jsonrpc: "2.0", method: "session/cancel", params: { sessionId } };
 }
 
-/**
- * The only answer to session/request_permission: cancelled. A headless proxy turn has nobody to
- * approve a tool, and the CLI's own permission engine (request-review) is the boundary this provider
- * relies on, so every ask is refused. No option is ever selected, allow-shaped or otherwise.
- */
+/** The only answer to session/request_permission: cancelled. */
 export function permissionCancelledFrame(id: JsonRpcId): Frame {
   return { jsonrpc: "2.0", id, result: { outcome: { outcome: "cancelled" } } };
 }
@@ -214,11 +194,8 @@ export function acpSystemText(parsed: OcxParsedRequest): string {
   return parsed.context.systemPrompt?.filter(line => line.trim().length > 0).join("\n") ?? "";
 }
 
-/**
- * A tool result as the model reads it. Content parts arrive when the output carried media: text and the image
- * markers acpPromptBlocks left in place are kept verbatim, every other part becomes its text marker. Encoding
- * the parts as JSON instead escaped line breaks, quotes and Windows path separators, and inlined base64 payloads.
- */
+// A tool result as the model reads it. Encoding the parts as JSON instead escaped line breaks, quotes and
+// Windows path separators, and inlined base64 payloads.
 function toolResultText(content: OcxToolResultMessage["content"] | undefined): string {
   if (content === undefined) return "";
   if (typeof content === "string") return content;
@@ -238,10 +215,7 @@ function toolResultText(content: OcxToolResultMessage["content"] | undefined): s
   }).join("\n");
 }
 
-/**
- * Opens a replay that had to drop or shorten older history, so the model can tell a budget cut from a lost
- * message. Fixed text keeps the budget arithmetic exact and carries nothing from the conversation.
- */
+/** Opens a replay that had to drop or shorten older history, so the model can tell a budget cut from a lost message. */
 export const ACP_TRUNCATION_NOTICE =
   "[truncated] Earlier conversation history was omitted or shortened to fit the replay budget. Continue from the latest turn below.\n";
 
@@ -317,10 +291,8 @@ interface AssistantCallParts {
   calls: readonly AssistantCallSection[];
 }
 
-/**
- * Clip an assistant block carrying tool calls while keeping every `[call ... id=...]` header
- * intact so paired `[result id=...]` blocks never lose their matching call header in the middle cut.
- */
+// Clip an assistant block carrying tool calls while keeping every `[call ... id=...]` header intact so
+// paired `[result id=...]` blocks never lose their matching call header in the middle cut.
 function clipAssistantCallBlock(
   parts: AssistantCallParts,
   limitBytes: number,
@@ -388,13 +360,7 @@ function tryClipBoundaryBlock(
   }
 }
 
-/**
- * Flatten the conversation into the single text block one ACP prompt carries. ACP has no
- * multi-message history on session/prompt. System text is included only when the CLI did not
- * advertise session-level system prompt support (then it travels on session/new instead, never both).
- * `onStats` receives bounded facts for every successful translation; `onClipped` receives them only
- * when the budget forced clipping. Neither carries prompt text or content hashes.
- */
+/** Flatten the conversation into the single text block one ACP prompt carries. */
 export interface AcpPromptStats {
   ingressBytes: number; promptBytes: number; budgetBytes: number; blocksTotal: number; blocksKept: number;
   blocksDropped: number; blocksClipped: number; latestUserPreserved: boolean;
@@ -750,9 +716,7 @@ export function parseAcpInlineImage(imageUrl: string): { base64: string; mediaTy
   return image;
 }
 
-/** Preserve the transcript positions of images, including MCP tool results.
- * Compact text with the existing history policy before substituting image bytes.
- */
+/** Preserve the transcript positions of images, including MCP tool results. */
 export function acpPromptBlocks(parsed: OcxParsedRequest, includeSystem: boolean, prefix?: string, onClipped?: (stats: AcpPromptStats) => void, onStats?: (stats: AcpPromptStats) => void): AcpPromptBlock[] {
   const images: AcpPromptBlock[] = [];
   let imageParts = 0;
@@ -825,12 +789,7 @@ function chunkText(content: unknown): string {
   return "";
 }
 
-/**
- * Translate one session/update (other than config_option_update, which the driver owns) into
- * adapter events. The CLI's own tool calls are not client tools: the agent runs them inside its
- * session under its own permission engine, so they become heartbeats (proof of life) and never
- * tool_call_start, which would ask Codex to run something the agent already decided.
- */
+/** Translate one session/update (other than config_option_update, which the driver owns) into adapter events. */
 export function acpUpdateToEvents(update: Record<string, unknown>): AdapterEvent[] {
   const kind = update.sessionUpdate;
   if (kind === "agent_message_chunk") {
@@ -904,10 +863,7 @@ export type AcpTerminal =
   | { kind: "aborted" }
   | { kind: "error"; code: AcpFailureCode };
 
-/**
- * Only end_turn and max_tokens complete an answer. A refusal ends the turn without retry.
- * A turn limit, an unrequested cancellation and anything unrecognised are errors.
- */
+/** Only end_turn and max_tokens complete an answer. */
 export function acpTerminal(stopReason: unknown, callerAborted: boolean): AcpTerminal {
   switch (stopReason) {
     case "end_turn": return { kind: "done" };

@@ -11,11 +11,7 @@ export type UsageClient = (typeof USAGE_CLIENTS)[number];
 
 const KNOWN_CLIENTS: ReadonlySet<string> = new Set(USAGE_CLIENTS);
 const MAX_HEADER_LENGTH = 1024;
-/**
- * T3 Code sets Codex's originator to "T3 Code", and so do GOAT releases before "goat2". Those are told
- * apart by GOAT's `initialize` clientInfo name, which Codex appends to its User-Agent as a final
- * `(GOAT; <version>)` suffix. GOAT releases that send "goat2" are recognized by it directly.
- */
+/** T3 Code sets Codex's originator to "T3 Code", and so do GOAT releases before "goat2". */
 const GOAT_CLIENT_INFO_SUFFIX_RE = / \(GOAT; [A-Za-z0-9][A-Za-z0-9._+-]*\)$/;
 
 /** Preserve absence on legacy rows; a present invalid value is explicitly unknown. */
@@ -24,10 +20,7 @@ export function normalizeRecordedClient(value: unknown): UsageClient | undefined
   return typeof value === "string" && KNOWN_CLIENTS.has(value) ? value as UsageClient : "unknown";
 }
 
-/**
- * Classify only signatures established by existing client fixtures or upstream sources.
- * These headers can be supplied by callers and must never authorize an action.
- */
+/** Classify only signatures established by existing client fixtures or upstream sources. */
 export function classifyUsageClient(headers: Headers): UsageClient {
   const originator = headers.get("originator") ?? "";
   const userAgent = headers.get("user-agent") ?? "";
@@ -86,10 +79,8 @@ function isProductName(token: string): boolean {
 }
 
 /**
- * A bounded product name for a client the closed roster does not recognize, so the usage report
- * can say "curl" or "multica-agent-sdk" instead of "unknown". Only the first product token of the
- * originator or User-Agent is kept, lowercased and without its version; anything that does not
- * fit the pattern is dropped rather than truncated.
+ * A bounded product name for a client the closed roster does not recognize, so the usage report can
+ * say "curl" or "multica-agent-sdk" instead of "unknown".
  */
 export function usageClientName(headers: Headers): string | undefined {
   const originator = (headers.get("originator") ?? "").trim();

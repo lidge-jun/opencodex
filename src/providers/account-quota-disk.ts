@@ -1,15 +1,4 @@
-/**
- * Last-known per-account provider quota, kept across restarts.
- *
- * The in-memory cache is process-local, so a restart forgets every measurement and the
- * pool opens the next turn with no idea which account has room — exactly the state
- * pre-dispatch selection exists to avoid. Codex solved this for its own pool with a small
- * disk snapshot (`codex/quota.ts`), and this is the same shape for provider accounts.
- *
- * What is written is percentages and reset timestamps. No token, no email, no account
- * label — the account id is the store's own opaque id, which is already what keys the
- * in-memory cache.
- */
+/** Last-known per-account provider quota, kept across restarts. */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteFile, getConfigDir } from "../config";
@@ -20,14 +9,7 @@ import { ACCOUNT_QUOTA_TTL_MS } from "./quota-wire";
 
 const FILENAME = "provider-account-quota-cache.json";
 
-/**
- * Older than this and the snapshot is discarded on load.
- *
- * Six hours matches the Codex cache. A stale bar is still better than none for ORDERING —
- * it decides which account to try first, and a wrong guess costs one 429 that rotation
- * already handles — but a day-old reading of a monthly window has drifted far enough that
- * it should not outrank a fresh probe.
- */
+/** Older than this and the snapshot is discarded on load. */
 const DISK_MAX_AGE_MS = 6 * 60 * 60_000;
 const PERSIST_DEBOUNCE_MS = 250;
 /** Match the reset ledger's maximum deferral under sustained quota observations. */
@@ -49,7 +31,6 @@ let persistStartedAt: number | null = null;
 /** Bumped by cancellation so a fired callback still waiting for ACL admission writes nothing. */
 let persistGeneration = 0;
 let persistWrite: Promise<void> = Promise.resolve();
-/** Test seam: wait for a fired persistence callback's admitted write (as settleQuotaPersistenceForTests). */
 export function settleAccountQuotaPersistForTests(): Promise<void> { return persistWrite; }
 
 /** Read the snapshot. Missing, corrupt or stale files supply no quota rows. */
@@ -120,10 +101,8 @@ export function schedulePersistAccountQuotas(
   persistTimer = setTimeout(() => {
     persistTimer = null;
     persistStartedAt = null;
-    // Writes under the config root wait out an overlapping optional config-root ACL flight,
-    // whose inheritance can drop the fresh file's explicit grant (#7815). Rows are read inside
-    // the admitted callback so a late admission still writes the newest snapshot; a timeout
-    // skips this best-effort write.
+    // Writes under the config root wait out an overlapping optional config-root ACL flight, whose
+    // inheritance can drop the fresh file's explicit grant.
     const dir = getConfigDir();
     const generation = persistGeneration;
     persistWrite = withConfigDirHardeningSettled(dir, () => {

@@ -1,12 +1,3 @@
-/**
- * Held Cursor runs (#8986): keep a Grok 4.6/4.7 run open across a client tool round trip and answer
- * the pending exec with a real `mcpResult` on the same stream, instead of ending the run and opening a
- * new one whose continuation reads to the model like a new user turn.
- *
- * Off by default (`OPENCODEX_CURSOR_HELD_RUN=1` enables it). A held run is matched to the next request
- * only when that request carries a text result for every pending call of the same account,
- * conversation and model; anything else closes the held run and replays history as before.
- */
 import { createHash } from "node:crypto";
 import { create } from "@bufbuild/protobuf";
 import { parseCursorVariantId } from "./catalog";
@@ -154,12 +145,7 @@ function heldRunPolicy(input: CursorTransportFactoryInput, request: CursorRunReq
   }
 }
 
-/**
- * The transport factory for one request. With held runs off, for an ineligible model or a pinned
- * HTTP/1.1 provider it is the factory unchanged. Otherwise every new transport is armed to park, and
- * the first attempt continues the parked run this request answers; a parked run it does not answer
- * exactly is closed and the request replays history as before.
- */
+/** The transport factory for one request. */
 export function cursorHeldRunTransportFactory(
   makeTransport: (input: CursorTransportFactoryInput) => CursorTransport,
   request: CursorRunRequest,

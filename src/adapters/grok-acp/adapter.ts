@@ -1,17 +1,9 @@
 /**
- * 1st-class multi-profile `Grok Build (ACP)` adapter (`grok-acp`).
- *
- * Built on `src/adapters/acp-core/`:
- * - Shared ACP v1 NDJSON framing with streaming UTF-8 decoding, bounded stdout ceilings,
- *   prompt/usage projection, and complete stop-reason mapping.
- * - Bounded POSIX PGID / Windows process-tree reaping + synchronous exit-time process registry.
- * - Named private `GROK_HOME` multi-profile isolation (`grok-acp/profiles.ts`) with egress-bound
- *   session keys.
- * - Supervised parked/live session reuse via `createAcpSessionPool` (capped parked buffer,
- *   immediate close/error supervision, 4-invariant prefix validation, fail-closed model proof)
- *   and capture-only client-tool hook surface (`AcpCaptureHooks`).
- * - Clean error classification (`needs_login`, `not_eligible`, `quota_exhausted`, `unavailable`,
- *   `protocol`).
+ * 1st-class multi-profile `Grok Build (ACP)` adapter (`grok-acp`). Bounded POSIX PGID / Windows
+ * process-tree reaping + synchronous exit-time process registry. Supervised parked/live session reuse
+ * via `createAcpSessionPool` (capped parked buffer, immediate close/error supervision, 4-invariant
+ * prefix validation, fail-closed model proof) and capture-only client-tool hook surface
+ * (`AcpCaptureHooks`).
  */
 import { getConfigDir } from "../../config/paths";
 import { debugProviderDiagnostic } from "../../lib/debug";
@@ -226,10 +218,7 @@ export interface GrokAcpDeps {
   captureHooks?: AcpCaptureHooks;
 }
 
-/**
- * CLIs whose group has had its last signal. After that it is only asked whether it still exists. Shared by all adapters,
- * like the pool of kept CLIs.
- */
+/** CLIs whose group has had its last signal. */
 const swept = new WeakSet<AcpChildProcess>();
 
 export function createGrokAcpAdapter(provider: OcxProviderConfig, deps: GrokAcpDeps = {}): ProviderAdapter {

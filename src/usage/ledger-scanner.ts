@@ -11,10 +11,8 @@ import {
 export const USAGE_LEDGER_READ_CHUNK_BYTES = 1024 * 1024;
 /** First window tried when reading one indexed row; most rows fit many times over. */
 export const USAGE_LEDGER_ROW_READ_WINDOW_BYTES = 64 * 1024;
-// Normalized writer rows carry a <=16 KiB route trace and <=500-character captured
-// upstream error, so 1 MiB leaves wide headroom even for an extreme multi-attempt row.
-// Hand-edited rows can still exceed it; those are reported separately instead of making
-// one unterminated line an unbounded allocation.
+// Normalized writer rows carry a <=16 KiB route trace and <=500-character captured upstream error, so 1
+// MiB leaves wide headroom even for an extreme multi-attempt row.
 export const USAGE_LEDGER_MAX_LINE_BYTES = USAGE_LEDGER_MAX_ROW_BYTES;
 export const USAGE_LEDGER_BOUNDARY_DIGEST_BYTES = 64 * 1024;
 const MAX_SCAN_SLICE_MS = 8;
@@ -28,8 +26,7 @@ export interface ScanUsageLedgerOptions {
   onEntry: (entry: PersistedUsageEntry, rowStartBytes: number) => void;
   /**
    * Receives the absolute byte offset each skipped row starts at: a malformed, schema-invalid or
-   * oversized row, or the unterminated suffix. Lets a caller that reads only part of the ledger
-   * tell whether that part lost a row, which the whole-scan counts cannot say.
+   * oversized row, or the unterminated suffix.
    */
   onSkippedRow?: (rowStartBytes: number) => void;
   /** Absolute LF boundary returned by a previous scan. Defaults to byte zero. */
@@ -50,11 +47,7 @@ export interface UsageLedgerScanResult {
   invalidRows: number;
   /** Rows skipped after exceeding USAGE_LEDGER_MAX_LINE_BYTES. */
   oversizedRows: number;
-  /**
-   * Which of the counts above, if any, includes the unterminated suffix after the last LF. That
-   * suffix is provisional: a later scan from `processedThroughBytes` reads it again once the writer
-   * finishes the line, so a caller accumulating appends must replace this part, never add it.
-   */
+  /** Which of the counts above, if any, includes the unterminated suffix after the last LF. */
   tornSuffix: "none" | "invalid" | "oversized";
   bytesRead: number;
   /** Absolute byte offset immediately after the last handled LF. */
@@ -249,14 +242,7 @@ export function usageLedgerBoundaryMatchesSync(
   }
 }
 
-/**
- * Cooperatively scans a full ledger or validated append suffix with bounded memory.
- *
- * The opened EOF is the snapshot boundary: bytes appended after the initial fstat are
- * deliberately left for the next scan. Rows are framed as raw bytes before UTF-8 decoding,
- * so a multi-byte character may safely cross any read boundary. Only LF-terminated rows are
- * published; a torn final write is skipped rather than accepted prematurely.
- */
+/** Cooperatively scans a full ledger or validated append suffix with bounded memory. */
 export async function scanUsageLedgerCooperatively(
   options: ScanUsageLedgerOptions,
 ): Promise<UsageLedgerScanResult> {
@@ -423,11 +409,7 @@ export async function scanUsageLedgerCooperatively(
         }
         lineLength = 0;
         cursor = newline + 1;
-        // Bytes do not bound normalization/aggregation time on a busy host. Let
-        // network callbacks, timers and cancellation run even within the final chunk.
-        // Only elapsed time triggers this yield: a row count here would yield several
-        // times per chunk of cheap rows and slow a cold scan (the chunk boundary below
-        // keeps the row limit). setTimeout, unlike setImmediate, lets due timers run.
+        // Bytes do not bound normalization/aggregation time on a busy host.
         if (performance.now() - lastYieldAt >= MAX_SCAN_SLICE_MS) {
           await new Promise<void>(resolve => setTimeout(resolve, 0));
           throwIfAborted(options.signal);
@@ -467,10 +449,8 @@ export async function scanUsageLedgerCooperatively(
     }
     if (pathRevision.size < scanEnd) throw rebuildRequired("shrink");
 
-    // A pure append changes size/mtime/ctime but leaves the captured prefix intact and
-    // is safe to ignore until the next scan. Re-read only that prefix when a mutation
-    // was observed, so a same-inode rewrite (including rewrite + growth) cannot publish
-    // a mixture of old and new rows after a cooperative yield.
+    // A pure append changes size/mtime/ctime but leaves the captured prefix intact and is safe to ignore
+    // until the next scan.
     const mutationObserved = usageLogRevisionKey(endingRevision) !== usageLogRevisionKey(openedRevision)
       || usageLogRevisionKey(pathRevision) !== usageLogRevisionKey(openedRevision);
     if (mutationObserved) {
@@ -516,11 +496,7 @@ export async function scanUsageLedgerCooperatively(
 export interface ReadUsageLedgerRowsOptions {
   /** Ascending, distinct row-start offsets reported by an earlier scan of the same file. */
   offsets: readonly number[];
-  /**
-   * Folds rows as they are decoded instead of retaining them in `entries`. Callback work shares
-   * the cooperative time slice. Results are provisional until this read resolves: discard them
-   * if identity or content validation fails, as with the full-ledger scanner's callback.
-   */
+  /** Folds rows as they are decoded instead of retaining them in `entries`. */
   onEntry?: (entry: PersistedUsageEntry, rowStartBytes: number) => void;
   /** Identity those offsets were captured under; a replaced file invalidates all of them. */
   expectedIdentityKey: string;
@@ -530,10 +506,7 @@ export interface ReadUsageLedgerRowsOptions {
   expectedProcessedThroughBytes?: number;
   /** Trailing digest at that boundary, verified when the revision moved. */
   expectedProcessedThroughDigest?: string;
-  /**
-   * Physical file size when the snapshot was published. A torn suffix makes this larger than
-   * the processed boundary, so growth is measured against it rather than the boundary.
-   */
+  /** Physical file size when the snapshot was published. */
   expectedFileSize?: number;
   signal?: AbortSignal;
 }
@@ -545,18 +518,7 @@ export interface UsageLedgerRowRead {
   unreadableOffsets: number[];
 }
 
-/**
- * Re-reads only the rows a derived index selected, addressed by their recorded byte offsets.
- *
- * This is the read half of the offset index: the caller already knows which rows match, so a
- * filtered query pays to decode and normalize its candidates instead of the whole ledger. Every
- * bound still belongs to this scanner -- the 1 MiB row ceiling, the opened-file identity, and the
- * refusal to publish a torn final row -- because an offset reader with its own limits would be a
- * second storage policy.
- *
- * A row that no longer parses at its recorded offset means the index and the ledger disagree;
- * the caller is expected to drop the index and rebuild rather than serve a partial answer.
- */
+/** Re-reads only the rows a derived index selected, addressed by their recorded byte offsets. */
 export async function readUsageLedgerRowsAtOffsets(
   options: ReadUsageLedgerRowsOptions,
 ): Promise<UsageLedgerRowRead> {
@@ -610,10 +572,8 @@ export async function readUsageLedgerRowsAtOffsets(
       if (boundary === undefined || options.expectedProcessedThroughDigest === undefined) {
         throw rebuildRequired("content_changed");
       }
-      // Growth is measured against the snapshot's physical size, not the processed boundary: a
-      // torn suffix leaves the file larger than the boundary without being new content. A file
-      // that did not grow cannot be an append, so a moved revision is an in-place rewrite and
-      // the trailing digest cannot see one earlier than its 64 KiB window.
+      // Growth is measured against the snapshot's physical size, not the processed boundary: a torn
+      // suffix leaves the file larger than the boundary without being new content.
       if (physical === undefined || size <= physical) throw rebuildRequired("content_changed");
       const digest = digestRangeSync(
         ledger,

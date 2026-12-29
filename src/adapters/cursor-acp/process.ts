@@ -1,10 +1,9 @@
 /**
- * Process and private-workspace lifetime for `cursor-agent acp` turns and probes.
- *
- * Each session runs in a private directory outside the OpenCodex home (`0o700` on POSIX, private
- * NTFS ACL on Windows). POSIX signals the detached process group (`-pid`) and confirms both leader
- * exit and group disappearance (`ESRCH`); Windows terminates the tree via `System32\taskkill.exe
- * /PID <pid> /T /F` and confirms leader closure.
+ * Process and private-workspace lifetime for `cursor-agent acp` turns and probes. Each session runs
+ * in a private directory outside the OpenCodex home (`0o700` on POSIX, private NTFS ACL on Windows).
+ * POSIX signals the detached process group (`-pid`) and confirms both leader exit and group
+ * disappearance (`ESRCH`); Windows terminates the tree via `System32\taskkill.exe /PID <pid> /T /F`
+ * and confirms leader closure.
  */
 import { spawnOwnedAcp } from "../../runtime/owned-processes";
 import { execFile, type ChildProcess } from "node:child_process";

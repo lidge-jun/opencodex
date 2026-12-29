@@ -97,11 +97,8 @@ function safeCursorTransportError(err: unknown, sizeContext?: CursorSizeContext)
   if (err instanceof CursorMissingCredentialError) {
     return "Cursor live transport is enabled, but no Cursor access token is configured. Set provider.apiKey or OPENCODEX_CURSOR_TEST_TOKEN.";
   }
-  // A locally raised envelope rejection is already safe, specific, and actionable: it was composed
-  // here from our own measurements and contains no upstream text. Passing it through
-  // `safeCursorErrorMessage` would collapse it to the bare label "Cursor invalid request" (it
-  // matches the "invalid"/"exceeds" keyword branch) and discard the counts that tell the operator
-  // which limit was hit and by how much.
+  // A locally raised envelope rejection is already safe, specific, and actionable: it was composed here
+  // from our own measurements and contains no upstream text.
   if (isCursorRootEnvelopeError(err)) {
     return err instanceof Error ? `Cursor invalid request: ${err.message}` : "Cursor invalid request";
   }
@@ -110,11 +107,8 @@ function safeCursorTransportError(err: unknown, sizeContext?: CursorSizeContext)
   return "Cursor upstream error: transport failed before completion.";
 }
 
-/**
- * Size prior for bare resource_exhausted classification (devlog 260): a rough input
- * estimate over the outgoing text vs the model's context window. Only used to keep
- * SMALL requests on the 429 class — unknown/large stays on the overflow mapping.
- */
+// Size prior for bare resource_exhausted classification: a rough input estimate over the outgoing text vs
+// the model's context window.
 function cursorRequestSizeContext(request: {
   modelId: string;
   _cursorIdentityScope?: string;
@@ -140,10 +134,7 @@ export function createCursorAdapter(provider: OcxProviderConfig, deps: CursorAda
     reportsPhysicalSends: true,
 
     // Cursor emits Fast as a model variant, so the generic "no field emitted" fallback in
-    // adapters/registry.ts would report every Fast turn as downgraded. This recomputes the
-    // variant from the same pure inputs the builder uses: tierLogForRunTurn runs BEFORE
-    // runTurn, and createCursorRequest mints conversation ids, so rebuilding it here would
-    // describe a request that was never sent.
+    // adapters/registry.ts would report every Fast turn as downgraded.
     tierLogForRunTurn(parsed) {
       const fast = cursorRequestEmitsFastVariant(parsed);
       return createAdapterTierMetadata(
@@ -175,8 +166,7 @@ export function createCursorAdapter(provider: OcxProviderConfig, deps: CursorAda
         emit({ type: "error", message: "Cursor turn was aborted before start." });
         return;
       }
-      // Captured after createCursorRequest so the catch block can apply the bare-RE
-      // size prior (devlog 260) even though `request` is scoped inside the try.
+      // Captured after createCursorRequest so the catch block can apply the bare-RE size prior.
       let requestSizeContext: CursorSizeContext | undefined;
       let traceTurn: ActiveCursorClientToolTraceTurn | undefined;
       try {
@@ -246,10 +236,9 @@ export function createCursorAdapter(provider: OcxProviderConfig, deps: CursorAda
         let emittedClientTool = false;
         let sawIncompleteToolCall = false;
         let sawMidstreamEnvelopeEcho = false;
-        // Ordering proof for tool-suspended checkpoints: true only when the newest captured
-        // checkpoint bytes arrived AFTER the turn emitted a client tool call, i.e. upstream
-        // serialized its suspended-on-tool-call state. Only that snapshot can safely resume
-        // with the covered-prefix + trailing-toolResult path (devlog 260826 050).
+        // Ordering proof for tool-suspended checkpoints: true only when the newest captured checkpoint
+        // bytes arrived AFTER the turn emitted a client tool call, i.e. upstream serialized its
+        // suspended-on-tool-call state.
         let capturedAfterClientTool = false;
 
         const commitCapturedCheckpoint = (activeRequest: ReturnType<typeof createCursorRequest>): void => {
@@ -264,8 +253,8 @@ export function createCursorAdapter(provider: OcxProviderConfig, deps: CursorAda
             || !lastTransport?.captured
             || lastTransport.captured.byteLength === 0
           ) {
-            // Refusal diagnostics (devlog 260826 050/080): name the exact guard so a live
-            // missing_ref chain can be attributed without instrumented rebuilds.
+            // Refusal diagnostics: name the exact guard so a live missing_ref chain can be attributed
+            // without instrumented rebuilds.
             debugProviderDiagnostic("cursor", "checkpoint-commit-refused", {
               replayUnsafe,
               emittedClientTool,
@@ -274,8 +263,8 @@ export function createCursorAdapter(provider: OcxProviderConfig, deps: CursorAda
               storeCheckpoints: activeRequest.contextUsageStoreCheckpoints !== false,
               capturedBytes: lastTransport?.captured?.byteLength ?? 0,
               // Byte length says nothing about coverage. `pendingToolCalls` does: it is what
-              // distinguishes a snapshot that knows about the suspended call from one that merely
-              // arrived after it (#4245). Counts only; the decode is skipped unless debug is on.
+              // distinguishes a snapshot that knows about the suspended call from one that merely arrived
+              // after it.
               capturedShape: isDebugEnabled() ? cursorCheckpointShape(lastTransport?.captured) : undefined,
             });
             return;
@@ -317,24 +306,14 @@ export function createCursorAdapter(provider: OcxProviderConfig, deps: CursorAda
         };
 
         const runOnce = async (activeRequest: ReturnType<typeof createCursorRequest>) => {
-          // Envelope echo quarantine (devlog 260826 gap-10): external full-replay continuations
-          // whose trailing input is a tool result sometimes ECHO the replayed "[Tool Result]"
-          // envelope as assistant text (kimi-k3 ~30-40% of multi-round probes). Hold the first
-          // text deltas until they provably diverge from the markers; a completed marker turns
-          // the turn into a retryable semantic failure BEFORE any client-visible delta escapes.
-          // Armed for ANY external turn whose replayed history contains a tool result — echo
-          // priming was observed live on user-action rounds too (the envelope lives in the
-          // flattened history regardless of which role ends the input).
+          // Envelope echo quarantine: external full-replay continuations whose trailing input is a tool
+          // result sometimes ECHO the replayed "[Tool Result]" envelope as assistant text (kimi-k3
+          // ~30-40% of multi-round probes).
           const replaysToolResult = (_parsed.context.messages ?? []).some(message => message.role === "toolResult");
           const armEchoSniffer = isCursorExternalWireModel(activeRequest.modelId) && replaysToolResult;
           const echoSniffer = armEchoSniffer ? new CursorEnvelopeEchoSniffer() : undefined;
-          // Mid-stream observer (devlog 260828 F1/F2): diagnostic-only; armed with the
-          // prefix sniffer because both fire on flattened tool-result replay priming.
-          // The composer-2.5 builds and Auto are native-wire but also replay the tool result as root
-          // text (cursorReplaysToolResultInRoot), so the client-visible strip and the next-turn
-          // remint follow that predicate; Auto's #2317 envelope echo is why it is armed there. The
-          // prefix retry above stays external-only: its corrective continuation text is encoded for
-          // external wire models alone.
+          // Mid-stream observer: diagnostic-only; armed with the prefix sniffer because both fire on
+          // flattened tool-result replay priming.
           const armMidstreamEcho = cursorReplaysToolResultInRoot(activeRequest.modelId) && replaysToolResult;
           const midstreamObserver = armMidstreamEcho ? new CursorMidstreamEchoObserver() : undefined;
           const midstreamFilter = armMidstreamEcho ? new ToolEnvelopeEchoFilter() : undefined;
@@ -377,10 +356,9 @@ export function createCursorAdapter(provider: OcxProviderConfig, deps: CursorAda
             guardHeld = [];
             guardHeldBytes = 0;
           };
-          // A single frame can carry a multi-megabyte payload (the transport accepts up to the
-          // 16 MiB Cursor message bound), so the serialized size is projected — object overhead
-          // plus raw payload length — BEFORE any encoded copy exists. Escapes only inflate the
-          // exact figure, making the raw length a safe lower bound for the overflow decision.
+          // A single frame can carry a multi-megabyte payload (the transport accepts up to the 16 MiB
+          // Cursor message bound), so the serialized size is projected — object overhead plus raw payload
+          // length — BEFORE any encoded copy exists.
           const GUARD_EVENT_OVERHEAD_BYTES = 64;
           const projectedGuardEventBytes = (event: AdapterEvent): number =>
             GUARD_EVENT_OVERHEAD_BYTES
@@ -410,10 +388,7 @@ export function createCursorAdapter(provider: OcxProviderConfig, deps: CursorAda
             releaseGuardHeld();
             return false;
           };
-          // Bound each feed before a sniffer copies or encodes it. Their normal 40 B / 512 B
-          // hold thresholds are checked after classification, so one large frame previously
-          // let a late match inspect an arbitrary tail. Only these leading UTF-16 prefixes
-          // now participate in corrective retry; later text remains ordinary output.
+          // Bound each feed before a sniffer copies or encodes it.
           const ECHO_SNIFF_FEED_MAX_CHARS = 512;
           const ROUTING_SNIFF_FEED_MAX_CHARS = 2048;
           const boundedSniffText = (text: string, maxChars: number): string =>
@@ -541,9 +516,8 @@ export function createCursorAdapter(provider: OcxProviderConfig, deps: CursorAda
                 }
               }
             },
-            // Cursor's retry ladder re-sends the WHOLE turn, so each attempt is a physical send
-            // the enclosing request pays for. A meta without a budget -- every adapter unit test,
-            // and any caller predating this -- keeps the adapter's own three attempts (#4546).
+            // Cursor's retry ladder re-sends the WHOLE turn, so each attempt is a physical send the
+            // enclosing request pays for.
             { sendBudget: incoming.sendBudget, beforePhysicalSend: incoming.beforePhysicalSend,
               onPhysicalSend: send => incoming.onPhysicalSend?.({ ...send, ordinal: ++physicalSends }) },
           );
@@ -589,9 +563,8 @@ export function createCursorAdapter(provider: OcxProviderConfig, deps: CursorAda
                 : err instanceof CursorRoutingCommentaryError
                   ? CURSOR_ROUTING_COMMENTARY_RETRY_TEXT
                   : undefined;
-            // One-shot corrective retry for guarded external output (devlog 260826 gap-10/11).
-            // The quarantine guarantees no client-visible delta escaped, so a fresh-conversation
-            // retry is safe. A second rejection propagates as an error rather than looping.
+            // One-shot corrective retry for guarded external output. The quarantine guarantees no
+            // client-visible delta escaped, so a fresh-conversation retry is safe.
             if (
               outputGuardRetryText
               && !emittedOutput
@@ -690,13 +663,8 @@ export function createCursorAdapter(provider: OcxProviderConfig, deps: CursorAda
         } else if (!sawIncompleteToolCall && completedNormally && incompleteToolRemintScopeKey) {
           clearCursorIncompleteToolRemint(incompleteToolRemintScopeKey);
         }
-        // Strip a split mid-stream marker before it reaches the client, then rotate the next
-        // conversation because the upstream checkpoint may still contain the echoed envelope.
-        //
-        // Its own budget, not the incomplete-tool one: echoing is cheap and repeatable while an
-        // incomplete client-tool stream is rare and structural, so a shared counter would let a
-        // persistently echoing model spend the allowance the other recovery needs. Skipped when
-        // the incomplete-tool arm already reminted this turn — one rotation is enough.
+        // Strip a split mid-stream marker before it reaches the client, then rotate the next conversation
+        // because the upstream checkpoint may still contain the echoed envelope.
         const envelopeEchoRemintScopeKey =
           _parsed._cursorIsolateConversation !== true
           && request.contextUsageStoreCheckpoints !== false

@@ -16,7 +16,6 @@ export interface UsageLedgerStatus {
   waitingFiles: number;
   /** Bytes of late rows that readers do not see until a run that was cut off has been finished. */
   waitingRowBytes: number;
-  /** Set when those rows only come back by hand. */
   strandedRows?: string;
   problem?: { since: string; reason: string };
 }

@@ -1,9 +1,4 @@
-/**
- * OCX-11 fallback state: the `ocx.fallback/1` read model and the one scoped write.
- *
- * Off the request path: the management route, `ocx fallback` and `ocx status --json` use it.
- * The request path only resolves (`src/routing/fallback-policy.ts`).
- */
+/** OCX-11 fallback state: the `ocx.fallback/1` read model and the one scoped write. */
 import type { OcxConfig } from "../types";
 import type { OcxFallbackConfig, OcxFallbackDeviceConfig, OcxFallbackSwitches } from "../types/fallback";
 import { FALLBACK_DEVICE_ID, FALLBACK_SELECTOR } from "../config/schema/fallback-policy";

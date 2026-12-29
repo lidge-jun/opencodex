@@ -36,15 +36,7 @@ export function normalizeToolId(id: string): string {
 
 /**
  * Kiro `runtimeservice` rejects a toolSpecification.name that is not `^[a-zA-Z0-9_-]{1,64}$`
- * ("ValidationException: Invalid tool use format."). MCP wire names routinely break this: codex_apps
- * tools carry spaces (e.g. `...__workspace agents_create_agent`) and the namespaced form often
- * exceeds 64 chars. Normalize deterministically so the SAME input always maps to the SAME output —
- * the toolSpecification, the replayed assistant toolUse, and the response-side restore all derive
- * from the same wire name, so they stay in agreement without sharing state.
- *
- * Non-conforming chars become `_`. When the result would exceed 64 chars (or anything had to be
- * rewritten and the tail would otherwise collide), the name is shortened to a 55-char prefix plus an
- * 8-hex-char hash of the ORIGINAL wire name, keeping it unique and reversible via the per-request map.
+ * ("ValidationException: Invalid tool use format.").
  */
 export function kiroToolName(wireName: string, used?: Set<string>): string {
   const cleaned = wireName.replace(/[^a-zA-Z0-9_-]/g, "_");
@@ -54,11 +46,8 @@ export function kiroToolName(wireName: string, used?: Set<string>): string {
     used?.add(cleaned);
     return cleaned;
   }
-  // Lossy (chars rewritten), too long, empty, or colliding: build `<=55-char prefix>_<8-hex>` where
-  // the hash covers the original wire name. A numeric salt is mixed in until the result is unclaimed,
-  // so two distinct wire names can never collapse to the same Kiro name within one request (the 8-hex
-  // suffix alone is only 32 bits, and a hashed name could otherwise equal a conforming one — the
-  // `used` check closes both gaps). Empty input falls back to a stable "tool" prefix.
+  // Lossy (chars rewritten), too long, empty, or colliding: build `<=55-char prefix>_<8-hex>` where the
+  // hash covers the original wire name.
   const base = cleaned.slice(0, 55) || "tool";
   for (let salt = 0; ; salt++) {
     const hashInput = salt === 0 ? wireName : `${wireName}#${salt}`;

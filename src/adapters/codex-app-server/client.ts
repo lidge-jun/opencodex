@@ -1,12 +1,4 @@
-/**
- * Scoped process and JSON-RPC stdio client for `codex app-server`.
- *
- * Each session runs in an isolated private workspace outside the OpenCodex home, launches
- * `codex -c model_provider="openai" app-server --listen stdio://` with `shell: false`, strips host
- * credentials, pins `CODEX_HOME` and `CODEX_SQLITE_HOME` to the selected profile, enforces bounded
- * timeouts and line/byte caps, immediately declines server-initiated approval requests, and
- * guarantees clean process-tree teardown.
- */
+/** Scoped process and JSON-RPC stdio client for `codex app-server`. */
 import { getConfigDir } from "../../config/paths";
 import type { OcxProviderConfig } from "../../types";
 import {
@@ -104,9 +96,7 @@ interface PendingRequest {
 
 /**
  * Official launch arguments forcing `model_provider="openai"` (preventing `opencodex` proxy
- * self-loops) and disabling built-in execution/image/agent/web/plugin tools. Profile MCP servers
- * and host skills are enumerated via `config/read` + `skills/list` and disabled per-entry in
- * `thread/start` (never via `mcp_servers={}`, which cancels per-server disables).
+ * self-loops) and disabling built-in execution/image/agent/web/plugin tools.
  */
 export const CODEX_APP_SERVER_ARGS = [
   "-c", 'model_provider="openai"',
@@ -455,10 +445,7 @@ export class CodexAppServerClient {
     );
   }
 
-  /**
-   * The catalog's input modalities for a model, or `undefined` when the whole catalog omits it. A
-   * malformed page or a catalog longer than the page cap proves nothing, so it ends the turn.
-   */
+  /** The catalog's input modalities for a model, or `undefined` when the whole catalog omits it. */
   async readModelInputModalities(
     modelId: string,
     options: { timeoutMs?: number; signal?: AbortSignal } = {},

@@ -1,9 +1,8 @@
 /**
- * Shared multi-profile directory isolation helper for ACP providers.
- *
- * Enforces strict profile label validation, symlink refusal, private `0o700` (POSIX) / private
- * NTFS ACL (Windows) directory permissions, atomic selected-account persistence serialized under
- * `withConfigMutationLockSync`, and safe detach-before-delete removal.
+ * Shared multi-profile directory isolation helper for ACP providers. Enforces strict profile label
+ * validation, symlink refusal, private `0o700` (POSIX) / private NTFS ACL (Windows) directory
+ * permissions, atomic selected-account persistence serialized under `withConfigMutationLockSync`, and
+ * safe detach-before-delete removal.
  */
 import { randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -42,9 +41,7 @@ export function isPrivateDirectory(dir: string): boolean {
   return true;
 }
 
-/**
- * True when `filePath` is a non-empty regular file (never a symlink) with private permissions on POSIX.
- */
+/** True when `filePath` is a non-empty regular file (never a symlink) with private permissions on POSIX. */
 export function isPrivateNonEmptyFile(filePath: string): boolean {
   const stat = lstatSafe(filePath);
   if (!stat || stat.isSymbolicLink() || !stat.isFile() || stat.size <= 0) return false;
@@ -113,7 +110,6 @@ export interface AcpProfileStoreOptions {
   selectedFileName: string;
   /** Default profile root directory on disk. */
   defaultRoot: () => string;
-  /** Return true when a private profile directory holds a signed-in account. */
   isSignedInProfile: (profileDir: string) => boolean;
 }
 

@@ -1,15 +1,9 @@
 /**
- * Locating the official Antigravity CLI and checking that it is new enough to serve ACP.
- *
- * The version probe runs `agy --version` with no shell, a scoped environment, a private working
- * directory, bounded output and a timeout. A verdict is cached against the real path and file
- * identity, so a replaced or modified binary must be probed again. It never runs for a turn
- * the policy gate already refused.
- *
- * A Desktop app launched from the macOS GUI hands the proxy a minimal PATH
- * (`/usr/bin:/bin:/usr/sbin:/sbin`), so a CLI installed in `~/.local/bin` or by Homebrew is
- * invisible to a PATH lookup (issue 9731). When PATH has no `agy`, the usual POSIX install
- * directories are tried; automatic selection requires a trusted path to an executable file.
+ * Locating the official Antigravity CLI and checking that it is new enough to serve ACP. A Desktop
+ * app launched from the macOS GUI hands the proxy a minimal PATH (`/usr/bin:/bin:/usr/sbin:/sbin`),
+ * so a CLI installed in `~/.local/bin` or by Homebrew is invisible to a PATH lookup (issue 9731).
+ * When PATH has no `agy`, the usual POSIX install directories are tried; automatic selection requires
+ * a trusted path to an executable file.
  */
 import { accessSync, constants, lstatSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -135,10 +129,8 @@ export function readAgyExecutable(binary: string): AgyExecutable | undefined {
   }
 }
 
-/**
- * What a Windows terminal can start, batch shims included. Windows has no execute bit, so X_OK
- * passes for every file there. A link counts by its own name or by the name of its target.
- */
+// What a Windows terminal can start, batch shims included. Windows has no execute bit, so X_OK passes for
+// every file there.
 const WINDOWS_EXECUTABLE = /\.(?:com|exe|bat|cmd)$/i;
 
 export function isAgyExecutable(binary: string, platform: NodeJS.Platform = process.platform): boolean {

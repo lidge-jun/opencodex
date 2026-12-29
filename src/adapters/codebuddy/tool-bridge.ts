@@ -17,12 +17,7 @@ export const CODEBUDDY_MCP_TOOL_PREFIX = `mcp__${CODEBUDDY_MCP_SERVER_NAME}__`;
 // crowd the transcript and system prompt out of the request budget.
 export const CODEBUDDY_TOOL_LIMITS = Object.freeze({
   maxTools: 128,
-  // Captured tool_use blocks accepted in a single assistant turn. Kimi emits
-  // parallel calls as sibling content blocks of one assistant message, all
-  // streamed before message_stop; the capture-only MCP handler never returns,
-  // so every block must be observed before the parent terminates the turn.
-  // Each captured call is fully buffered under the per-call translator
-  // budget, so this bound also caps per-turn capture memory.
+  // Captured tool_use blocks accepted in a single assistant turn.
   maxTurnToolCalls: 16,
   maxNameBytes: 512,
   maxDescriptionBytes: 64 * 1024,
@@ -161,11 +156,7 @@ function invalidJson(reason: string): never {
   throw new Error(`invalid JSON value (${reason})`);
 }
 
-/**
- * Clone one schema into inert JSON data. A bounded recursive walk is safe here:
- * the depth check happens before descent, and the resulting maximum call depth
- * is fixed rather than attacker-controlled.
- */
+/** Clone one schema into inert JSON data. */
 function cloneBoundedJson(value: unknown, depth: number, state: JsonCloneState): unknown {
   if (depth > CODEBUDDY_TOOL_LIMITS.maxSchemaDepth) invalidJson("nesting is too deep");
   state.nodes += 1;
@@ -436,10 +427,7 @@ function directCodeBuddyAlias(wireName: string): string | undefined {
     : undefined;
 }
 
-/**
- * Produce a deterministic MCP-safe alias while retaining a readable prefix.
- * `used` closes both normalization and truncated-hash collision domains.
- */
+/** Produce a deterministic MCP-safe alias while retaining a readable prefix. */
 export function codeBuddyToolAlias(wireName: string, used = new Set<string>()): string {
   const direct = directCodeBuddyAlias(wireName);
   if (direct && !used.has(direct)) {
@@ -524,22 +512,14 @@ function buildToolBridge(parsed: OcxParsedRequest): CodeBuddyToolBridge {
 
   const choice = parsed.options.toolChoice;
   const requireToolCall = requiresToolCall(choice);
-  // `none` is an authorization decision, so do not traverse or validate a
-  // catalog that the nested CLI must never see. Besides avoiding needless
-  // work, this prevents an unselected malformed or oversized definition from
-  // turning an explicitly tool-free request into a local adapter failure.
+  // `none` is an authorization decision, so do not traverse or validate a catalog that the nested CLI
+  // must never see.
   if (choice === "none") {
     return { tools: [], emittedNameMap: new Map(), requireToolCall: false };
   }
 
-  // Named and allowed-tools choices still need the complete identity view to
-  // reject ambiguous shorthand, but schema/description/size validation belongs
-  // only to definitions that can actually be advertised. `auto`/`required`
-  // select the whole catalog and therefore retain the original full boundary.
-  // Non-object entries have no selectable identity. Ignore them for a selective
-  // choice; if the choice names nothing else, the required-choice check below
-  // still fails closed. Unfiltered modes retain them so prepareTool rejects the
-  // malformed catalog as before.
+  // Named and allowed-tools choices still need the complete identity view to reject ambiguous shorthand,
+  // but schema/description/size validation belongs only to definitions that can actually be advertised.
   const identityCatalog = typeof choice === "object" && choice !== null
     ? allTools.filter(tool => tool !== null && typeof tool === "object")
     : allTools;

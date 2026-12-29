@@ -1,14 +1,7 @@
 /**
- * Scoped child-process environment and private config directory preparation for `cursor-agent`.
- *
- * Mirrors GOAT2 `goat2-engine-cursor/src/args.rs`:
- * - Always sets `NO_COLOR=1` so CLI text output parses without ANSI escape codes.
- * - Starts from `baseScopedEnv()` so unrelated provider credentials (`OPENAI_API_KEY`,
- *   `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `XAI_API_KEY`, `GOAT_*`, `OPENCODEX_*`, etc.) are
- *   never inherited.
- * - Explicitly allows only `CURSOR_API_KEY` and `CURSOR_AUTH_TOKEN`.
- * - When a profile home is supplied, prepares `<home>/cursor` with mode `0o700` (private NTFS ACL
- *   on Windows), refuses symlinks, and pins `CURSOR_CONFIG_DIR` last so extra env cannot redirect it.
+ * Scoped child-process environment and private config directory preparation for `cursor-agent`. When
+ * a profile home is supplied, prepares `<home>/cursor` with mode `0o700` (private NTFS ACL on
+ * Windows), refuses symlinks, and pins `CURSOR_CONFIG_DIR` last so extra env cannot redirect it.
  */
 import { lstatSync, statSync } from "node:fs";
 import { chmod, mkdir } from "node:fs/promises";
@@ -77,9 +70,7 @@ export class CursorCredentialReferenceError extends Error {}
 
 /**
  * Resolve a configured provider `apiKey` (literal, `$ENV` / `${ENV}` reference, or `keychain:<id>`).
- * Returns `undefined` when no key is configured (CLI-owned sign-in). Throws
- * {@link CursorCredentialReferenceError} if an explicit reference cannot be resolved so a raw
- * reference string is never passed to `cursor-agent` as `CURSOR_API_KEY`.
+ * Returns `undefined` when no key is configured (CLI-owned sign-in).
  */
 export function resolveCursorConfiguredApiKey(rawKey: string | undefined): string | undefined {
   const trimmed = rawKey?.trim();
@@ -229,10 +220,7 @@ function mergeNoProxy(existing: string | undefined, extra: readonly string[], in
   return out.length ? out.join(",") : undefined;
 }
 
-/**
- * Networked scoped environment for `cursor-agent acp` turns and live discovery.
- * Throws {@link InvalidProviderEgressError} if `provider.proxy` or `provider.noProxy` is invalid.
- */
+/** Networked scoped environment for `cursor-agent acp` turns and live discovery. */
 export function cursorAcpNetworkEnv(
   workspace: Pick<CursorTurnWorkspace, "tmp">,
   provider?: Pick<OcxProviderConfig, "proxy" | "noProxy" | "apiKey">,

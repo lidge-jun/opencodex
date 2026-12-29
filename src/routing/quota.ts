@@ -1,18 +1,6 @@
 import type { OcxConfig } from "../types";
 import { configuredAnthropicInstance } from "../providers/anthropic-instance";
-/**
- * Quota-aware policy scoring (RI-07).
- *
- * Evidence reuses the existing privacy-safe quota sources: the Codex pool
- * account quota cache (usage percents only - no emails, tokens, or raw
- * responses) and the provider per-account quota cache (Anthropic). Unknown
- * quota stays unknown; no raw quota response ever reaches a trace.
- *
- * Boundary: policy profiles select provider/model TARGETS. Exact account
- * selectors and Codex pool strategies remain authoritative inside their
- * existing scope; account-level quota evidence is consumed when a candidate
- * carries an account reference (dry-run/evaluate), never invented.
- */
+/** Quota-aware policy scoring (RI-07). */
 
 import {
   codexQuotaWindowForPlan,
@@ -43,11 +31,8 @@ function codexAccountQuotaEvidence(accountId: string, plan?: string): RouteQuota
   const percents = [
     ...(monthly ? [] : [quota.weeklyPercent]),
     quota.monthlyPercent,
-    // The burst window is upstream-enforced independently of the governing window, so an
-    // account at 97% here has 3% headroom whatever its weekly figure says. This was invisible
-    // while the header parser misfiled 5h readings into weeklyPercent - routing saw the burst
-    // by accident. Once that is fixed, omitting it here reports 88% headroom for an account
-    // that is one request away from a 429. computeCodexUsageScore already folds it in.
+    // The burst window is upstream-enforced independently of the governing window, so an account at 97%
+    // here has 3% headroom whatever its weekly figure says.
     quota.shortPercent,
   ].filter((value): value is number => typeof value === "number" && Number.isFinite(value));
   const maxPercent = percents.length > 0 ? Math.max(...percents) : undefined;

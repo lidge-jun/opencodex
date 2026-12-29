@@ -1,8 +1,4 @@
-/**
- * Routing policy profiles (RI-04): schema validation, normalization, revision
- * digest, and id/alias resolution. Mirrors the combos module discipline
- * (`src/combos/types.ts`) so both virtual-routing namespaces stay consistent.
- */
+/** Routing policy profiles (RI-04): schema validation, normalization, revision digest, and id/alias resolution. */
 
 import { createHash } from "node:crypto";
 import type {
@@ -115,10 +111,6 @@ export function parsePolicyModelId(modelId: string): string | null {
   return id.length > 0 ? id : null;
 }
 
-/**
- * Resolve a client-requested model id to a policy profile id. The canonical
- * `policy/<id>` form wins first; otherwise an exact alias match.
- */
 export function resolvePolicyProfileId(
   config: { routingProfiles?: Record<string, OcxRoutingProfileConfig> },
   modelId: string,

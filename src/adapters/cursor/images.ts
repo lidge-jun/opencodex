@@ -17,16 +17,10 @@ import {
 /** Final per-image byte cap after prep (OmniRoute / composer-api style). */
 export const MAX_CURSOR_IMAGE_BYTES = 1024 * 1024;
 
-/**
- * Inbound decode/fetch bomb ceiling before JPEG prep. Large clipboard PNGs may exceed
- * {@link MAX_CURSOR_IMAGE_BYTES} raw but shrink under the wire cap after re-encode.
- */
+/** Inbound decode/fetch bomb ceiling before JPEG prep. */
 export const MAX_CURSOR_IMAGE_DECODE_BYTES = 16 * 1024 * 1024;
 
-/**
- * Soft target for Cursor vision hydration. Live A/B: ~430 KiB PNG failed ("gray"/wrong UI)
- * while the same visual as ~75 KiB JPEG succeeded. Prefer JPEG at or under this size.
- */
+/** Soft target for Cursor vision hydration. */
 export const CURSOR_VISION_SOFT_MAX_BYTES = 100 * 1024;
 
 /** Soft target when the client requests `detail: original` or `high`. */
@@ -35,10 +29,7 @@ export const CURSOR_VISION_SOFT_MAX_BYTES_HIGH = 256 * 1024;
 /** Longest edge after Cursor vision prep (Cursor staff guidance: ≤ 2000 px). */
 export const CURSOR_VISION_MAX_EDGE = 2000;
 
-/**
- * Decode bomb: reject images whose sniffed longest edge exceeds this before Bun.Image.
- * Separate from {@link CURSOR_VISION_MAX_EDGE} (output resize target).
- */
+/** Decode bomb: reject images whose sniffed longest edge exceeds this before Bun.Image. */
 export const MAX_CURSOR_IMAGE_DECODE_EDGE = 8192;
 
 /** Decode bomb: reject images whose sniffed pixel count exceeds this before Bun.Image. */
@@ -226,9 +217,8 @@ export function extractCursorImageParts(
 }
 
 /**
- * Resolve OpenCodex image parts (data: URLs only) into bytes for SelectedImage.
- * Prep (JPEG soft-cap) runs before the 1 MiB wire cap so large clipboard PNGs can shrink.
- * Unsupported / undecodable images are omitted (fail-closed).
+ * Resolve OpenCodex image parts (data: URLs only) into bytes for SelectedImage. Unsupported /
+ * undecodable images are omitted (fail-closed).
  */
 export async function resolveCursorImages(
   imageUrls: readonly string[],
@@ -292,11 +282,8 @@ export function cursorImageAttachmentPath(uuid: string, mimeType: string): strin
 }
 
 /**
- * Re-encode toward a JPEG under the soft vision cap when Bun can decode the payload.
- * Unsupported MIME, oversize dimensions/pixels, or undecodable bytes are omitted (fail-closed).
- * After the quality ladder, edges shrink iteratively until the soft byte cap is met
- * (or the min edge floor is hit) so large clipboard PNGs do not leave >softMax JPEGs
- * that Cursor vision hallucinates on.
+ * Re-encode toward a JPEG under the soft vision cap when Bun can decode the payload. Unsupported
+ * MIME, oversize dimensions/pixels, or undecodable bytes are omitted (fail-closed).
  */
 export async function prepareCursorImageForWire(
   image: ResolvedCursorImage,
@@ -426,10 +413,7 @@ export async function prepareCursorImageForWire(
   }
 }
 
-/**
- * Sniff PNG/JPEG/GIF/WebP dimensions from raw bytes when the header is present.
- * Best-effort only — unknown formats return undefined (dimension is optional).
- */
+/** Sniff PNG/JPEG/GIF/WebP dimensions from raw bytes when the header is present. */
 export function sniffCursorImageDimensions(
   data: Uint8Array,
 ): { width: number; height: number } | undefined {
@@ -503,10 +487,9 @@ export function sniffCursorImageDimensions(
 }
 
 /**
- * Build SelectedImage messages for the AgentService vision path:
- * store bytes in the local KV map under sha256(blobId), and encode
- * `blobIdWithData` so the server can populate its cache without relying solely
- * on getBlobArgs timing. Also set `path` like native/shunt clients.
+ * Build SelectedImage messages for the AgentService vision path: store bytes in the local KV map
+ * under sha256(blobId), and encode `blobIdWithData` so the server can populate its cache without
+ * relying solely on getBlobArgs timing.
  */
 export function buildSelectedImages(
   images: readonly ResolvedCursorImage[],
@@ -533,10 +516,7 @@ export function buildSelectedImages(
   });
 }
 
-/**
- * Always send `UserMessage.selected_context`, even when empty — matches cursor-agent.
- * When images are present, they are blobIdWithData refs backed by the request-scoped KV store.
- */
+/** Always send `UserMessage.selected_context`, even when empty — matches cursor-agent. */
 export function buildSelectedContext(
   images: readonly ResolvedCursorImage[] = [],
   requestScope?: CursorBlobRequestScopeToken,
@@ -546,10 +526,7 @@ export function buildSelectedContext(
   });
 }
 
-/**
- * Resolve data: images for the active user/developer turn onto SelectedImage.
- * Opted-in tool-result runs use prepareCursorRawMessages directly instead.
- */
+/** Resolve data: images for the active user/developer turn onto SelectedImage. */
 export async function resolveActiveCursorImages(
   messages: readonly OcxMessage[] | undefined,
   signal?: AbortSignal,
@@ -567,10 +544,7 @@ function imageDataUrlFromPrepared(image: ResolvedCursorImage): string {
   return `data:${image.mimeType};base64,${Buffer.from(image.data).toString("base64")}`;
 }
 
-/**
- * Re-encode a single image URL through {@link prepareCursorImageForWire}.
- * data: URLs only. Omitted images become text (caller replaces the part).
- */
+/** Re-encode a single image URL through {@link prepareCursorImageForWire}. data: URLs only. */
 export async function prepareCursorImageDataUrl(
   imageUrl: string,
   detail?: string,
@@ -642,10 +616,7 @@ async function prepareCursorContentParts(
   return { content: changed ? next : content, images };
 }
 
-/**
- * First original-message index that still needs image prep for the active vision window.
- * Historical messages before this index are left untouched (no decode).
- */
+/** First original-message index that still needs image prep for the active vision window. */
 export function cursorVisionPrepareStartIndex(messages: readonly OcxMessage[]): number {
   // Default window excludes tool results; their preparation requires explicit opt-in.
   if (messages.at(-1)?.role === "toolResult") return messages.length;
@@ -657,11 +628,8 @@ export function cursorVisionPrepareStartIndex(messages: readonly OcxMessage[]): 
 }
 
 /**
- * Rewrite image data URLs in the active vision window (last user/developer turn) through
- * the JPEG soft-cap path before protobuf encode. Historical messages are left by
- * reference. Undecodable images become {@link CURSOR_VISION_IMAGE_OMITTED} text so
- * image-only turns stay userMessageAction. Opted-in trailing tool results use the
- * same preparation path, with an aggregate image cap and ready-image source labels.
+ * Rewrite image data URLs in the active vision window (last user/developer turn) through the JPEG
+ * soft-cap path before protobuf encode.
  */
 export interface PreparedCursorRawMessages {
   messages: readonly OcxMessage[] | undefined;

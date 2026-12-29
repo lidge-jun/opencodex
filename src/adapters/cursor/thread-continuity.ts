@@ -1,10 +1,4 @@
-/**
- * Bounded in-memory overrides for Cursor conversation continuity.
- *
- * When an invalid_argument recovery mints a fresh conversation id for a store:false
- * thread-identified client, later turns without previous_response_id must reuse that
- * recovered id instead of recomputing the stale deterministic thread hash.
- */
+/** Bounded in-memory overrides for Cursor conversation continuity. */
 
 import { createHash } from "node:crypto";
 
@@ -216,12 +210,7 @@ type IncompleteToolRemintState = {
   updatedAt: number;
 };
 
-/**
- * One bounded next-turn remint allowance, keyed by retained thread scope.
- *
- * Each recovery reason owns its own instance. Sharing one budget would let a cheap, frequent
- * failure spend the allowance that a rarer, more expensive recovery depends on.
- */
+/** One bounded next-turn remint allowance, keyed by retained thread scope. */
 function createCursorRemintBudget(max: number, ttlMs: number, maxEntries: number) {
   const byScope = new Map<string, IncompleteToolRemintState>();
 
@@ -301,16 +290,7 @@ export function cursorIncompleteToolRemintCountForTests(): number {
   return incompleteToolRemintBudget.countForTests();
 }
 
-/**
- * Max next-turn rotations after a MID-STREAM envelope echo, per retained scope.
- *
- * Deliberately a separate budget from the incomplete-tool allowance. A mid-stream echo is a
- * cheap, repeatable formatting failure, while an incomplete client-tool stream is a rarer
- * structural one; on a shared counter a model that echoes every turn would spend the budget
- * that incomplete-tool recovery depends on. Bounding it at all is the point: the echo has
- * already reached the client and cannot be quarantined, so without a cap a persistently
- * echoing model would remint the conversation on every single turn, forever.
- */
+/** Max next-turn rotations after a MID-STREAM envelope echo, per retained scope. */
 export const CURSOR_ENVELOPE_ECHO_REMINT_MAX = 3;
 export const CURSOR_ENVELOPE_ECHO_REMINT_TTL_MS = CURSOR_OVERFLOW_REMINT_TTL_MS;
 export const CURSOR_ENVELOPE_ECHO_REMINT_MAX_ENTRIES = CURSOR_OVERFLOW_REMINT_MAX_ENTRIES;
