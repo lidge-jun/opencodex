@@ -132,7 +132,6 @@ describe("PUT /api/fallback", () => {
       { writes: [] },
       { writes: [{ scope: "global", setting: "model", value: false }, { scope: "global", setting: "bogus", value: false }] },
     ]) expect((await call(live, body)).status).toBe(400);
-    // A refused batch writes nothing.
     expect(live.fallback?.model).toBeUndefined();
   });
 

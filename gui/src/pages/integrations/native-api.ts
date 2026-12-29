@@ -5,8 +5,8 @@ import { readJsonIfOk } from "../../fetch-json";
 import { sendClientRequest } from "./client-request";
 
 export type NativeIntegrationClientId = NativeClientId;
-export type NativeIntegrationState = "absent" | "current" | "stale" | "unsafe";
-export type NativeSafetyState = "absent" | "current" | "unsafe";
+type NativeIntegrationState = "absent" | "current" | "stale" | "unsafe";
+type NativeSafetyState = "absent" | "current" | "unsafe";
 export type NativeRefusalReason =
   | "not_installed"
   | "orphaned_marker"
@@ -56,7 +56,7 @@ export interface NativeRefusalEnvelope {
   residualPaths?: string[];
 }
 
-export interface NativeErrorEnvelope {
+interface NativeErrorEnvelope {
   error?: string;
   code?: string;
   clientId?: NativeIntegrationClientId;
@@ -64,7 +64,7 @@ export interface NativeErrorEnvelope {
   message?: string;
 }
 
-export type NativeErrorBody = NativeErrorEnvelope | NativeRefusalEnvelope;
+type NativeErrorBody = NativeErrorEnvelope | NativeRefusalEnvelope;
 
 const NATIVE_CLIENTS: ReadonlySet<string> = new Set(NATIVE_CLIENT_IDS);
 const NATIVE_REFUSAL_CODES: ReadonlySet<string> = new Set([
@@ -87,7 +87,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /** Native refusals omit the file-writer state and use their own client/code vocabulary. */
-export function isNativeRefusalEnvelope(body: unknown): body is NativeRefusalEnvelope {
+function isNativeRefusalEnvelope(body: unknown): body is NativeRefusalEnvelope {
   if (!isRecord(body)) return false;
   return typeof body.error === "string"
     && NATIVE_REFUSAL_CODES.has(String(body.code))

@@ -1428,11 +1428,6 @@ describe("cursor protobuf event translation", () => {
         new_string: encoder.encode(JSON.stringify("y")),
       },
     });
-    // The stateless branch carries no request state, so it has no record of whether WE
-    // advertised `edit_file` on this request. Converting on the name alone would rewrite a
-    // client or MCP tool of the same name into an apply_patch it never asked for (#1036
-    // review), so this path relays the call untouched. The live transport always seeds
-    // state, so real traffic still converts — see the stateful tests above.
     const events = mapSyntheticMcpExecToToolEvents(args, "fallback");
     expect(events[0]).toEqual({ type: "tool_call_start", id: "call_2", name: CURSOR_EDIT_FILE_TOOL });
     expect(JSON.stringify(events)).not.toContain("*** Begin Patch");
@@ -1516,8 +1511,6 @@ describe("cursor protobuf event translation", () => {
   });
 
   test("translates a non-identity wire-name mapping (Cursor display name -> Codex tool name) for multi_edit", () => {
-    // Cursor advertises the Responses tool as `mcp_opencodex-responses_multi_edit`; the adapter must
-    // map that display name back to the advertised `multi_edit` before translating (#399 pattern).
     const state = createCursorProtobufEventState({
       clientToolNames: [CURSOR_MULTI_EDIT_TOOL, "apply_patch"],
       syntheticStructuredEditToolNames: [CURSOR_MULTI_EDIT_TOOL],

@@ -220,7 +220,6 @@ export type ClaudeInterceptSettingsWrite =
   | { ok: true; changed: boolean; path: string }
   | { ok: false; reason: "busy" | "unreadable" | "foreign_env"; path: string };
 
-/** One writer at a time, and nothing half done by a dead one. */
 function alone(configDir: string, run: () => ClaudeInterceptSettingsWrite): ClaudeInterceptSettingsWrite {
   const locked = withClaudeSettingsLock(configDir, run);
   return locked.ok ? locked.value : { ok: false, reason: locked.reason, path: settingsPath(configDir) };

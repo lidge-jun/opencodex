@@ -1,20 +1,4 @@
-/**
- * Evidence-based route health (RI-06).
- *
- * Health evidence combines:
- * - live in-memory routing state: Codex account cooldown / soft-avoid
- *   (authoritative hard state);
- * - historical evidence from the request-history index: success rate,
- *   consecutive failures, incomplete-stream rate, recent latency, sample
- *   count, recency-decayed weights.
- *
- * Failure classification is strict: client cancellations, invalid requests
- * (4xx except quota 429) and synthetic policy refusals never damage target
- * health. Transport-neutral failures are excluded by the classification the
- * routing layer already records (host/account split per #914 work).
- *
- * All formulas are deterministic with documented constants; no ML.
- */
+/** Evidence-based route health (RI-06). */
 
 import type { Database } from "bun:sqlite";
 import type { OcxConfig } from "../types";
@@ -53,13 +37,8 @@ export const HEALTH_SCORE_CONSTANTS = {
 export const HEALTH_WINDOW_MS = 14 * 86_400_000;
 export const HEALTH_MAX_SAMPLES = 100;
 
-/**
- * Historical health evidence is cached briefly across candidates within one
- * routing decision (and rapid successive decisions). Live cooldown/soft-avoid
- * state is always read fresh - it is never cached. The TTL bounds how stale
- * the history index read may be; 1.5s keeps routing deterministic within a
- * decision while bounding per-candidate SQLite work.
- */
+// Historical health evidence is cached briefly across candidates within one routing decision (and rapid
+// successive decisions).
 const HEALTH_HISTORY_CACHE_TTL_MS = 1_500;
 const HEALTH_HISTORY_CACHE_MAX_ENTRIES = 64;
 
@@ -114,15 +93,7 @@ const ROW_TERMINAL_COLUMNS = `
   (SELECT value FROM history_names WHERE id = close_reason_ref) AS closeReason,
   (SELECT value FROM history_names WHERE id = terminal_status_ref) AS terminalStatus`;
 
-/**
- * The candidate's own samples from a row that made several attempts.
- *
- * Combo/failover requests record each upstream try, while the row records the final outcome; a
- * provider/model that failed as a non-final attempt must still contribute its own samples. Only
- * physical sends count, and the row's terminal facts belong to its last send
- * (`attemptFacts` in `history/ingest.ts` decides both). Undefined when no attempt names the
- * candidate, so the row itself is the sample.
- */
+/** The candidate's own samples from a row that made several attempts. */
 function attemptSamples(
   handle: Database,
   row: Pick<HealthRow, "byteOffset" | "timestamp" | "closeReason" | "terminalStatus">,
@@ -145,16 +116,7 @@ function attemptSamples(
     : []);
 }
 
-/**
- * Live Codex pool account state for an `openai` policy candidate.
- *
- * When a deterministic active account exists (manual selection or
- * `config.activeCodexAccountId`) its cooldown/soft-avoid state is
- * authoritative. Otherwise the target is conservatively cooled only when
- * every live pool account is cooling or soft-avoided; account selection
- * inside `src/codex/routing.ts` stays authoritative when any account is
- * usable, so policy scoring never invents account choices.
- */
+/** Live Codex pool account state for an `openai` policy candidate. */
 export function codexPoolHealthEvidence(
   config: Parameters<typeof getEffectiveActiveCodexAccountId>[0],
   now = Date.now(),
@@ -191,11 +153,9 @@ export function codexPoolHealthEvidence(
 }
 
 /**
- * Candidate health evidence assembled exactly like the router's policy path:
- * historical evidence plus authoritative live pool cooldown state across ALL
- * providers (Codex, Anthropic OAuth, Generic OAuth, and API-key pools).
- * Shared by the router and the dry-run management route so the two surfaces
- * cannot drift apart.
+ * Candidate health evidence assembled exactly like the router's policy path: historical evidence plus
+ * authoritative live pool cooldown state across ALL providers (Codex, Anthropic OAuth, Generic OAuth,
+ * and API-key pools).
  */
 export function policyCandidateHealthEvidence(
   config: Parameters<typeof getEffectiveActiveCodexAccountId>[0] & Partial<OcxConfig>,
@@ -240,10 +200,7 @@ function median(sorted: number[]): number | undefined {
   return sorted.length % 2 === 0 ? (sorted[mid - 1]! + sorted[mid]!) / 2 : sorted[mid]!;
 }
 
-/**
- * Historical health evidence from the derived index (synchronous: called at
- * routing time). Never throws; an unopened/unreadable index yields unknown.
- */
+/** Historical health evidence from the derived index (synchronous: called at routing time). */
 function computeHistoricalHealthEvidence(
   input: Pick<HealthEvidenceInput, "provider" | "model" | "accountRef">,
   now: number,
@@ -386,12 +343,8 @@ export function healthEvidenceForCandidate(input: HealthEvidenceInput): RouteHea
 }
 
 /**
- * Deterministic latency score in [0,1] from the recorded p50, shared by the health
- * composite and the standalone `optimize.latency` term so the two cannot drift apart.
- *
- * An unmeasured candidate scores the NEUTRAL midpoint, not 0. Punishing it into last
- * place would make selection depend on which candidate happened to be exercised first,
- * which is the order-dependence this scoring exists to remove.
+ * Deterministic latency score in [0,1] from the recorded p50, shared by the health composite and the
+ * standalone `optimize.latency` term so the two cannot drift apart.
  */
 export function latencyScoreFromEvidence(evidence: RouteHealthEvidence | undefined): number {
   const p50 = evidence?.recentLatencyMs;
@@ -399,11 +352,7 @@ export function latencyScoreFromEvidence(evidence: RouteHealthEvidence | undefin
   return Math.max(0, Math.min(1, 1 - p50 / HEALTH_SCORE_CONSTANTS.LATENCY_TARGET_MS));
 }
 
-/**
- * Deterministic health score in [0,1]. Returns null when evidence is unknown
- * (no samples) so callers can apply the profile's unknownEvidence policy.
- * A live hard cooldown scores 0 (authoritative).
- */
+/** Deterministic health score in [0,1]. */
 export function healthScore(evidence: RouteHealthEvidence | undefined, now = Date.now()): number | null {
   if (!evidence) return null;
   if (evidence.cooldownUntilMs !== undefined && evidence.cooldownUntilMs > now) return 0;

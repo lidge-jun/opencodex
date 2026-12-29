@@ -31,6 +31,7 @@ import {
   projectUnifiedQuotas,
   UNIFIED_QUOTA_SCHEMA,
 } from "../../src/providers/quota-unified/unified-projection";
+import { remainingPercentFromFraction, remainingPercentFromUsed, usedPercentFromFraction } from "../../src/providers/quota-unified/types";
 import { passiveKeyLimits } from "../../src/providers/quota/passive-key-limits";
 import { clearKeyCooldowns, setKeyCooldown } from "../../src/providers/api-key-cooldowns";
 import { clearGenericFailoverHealth, rotateGenericOAuthAccountOn429 } from "../../src/oauth/generic-account-failover";
@@ -232,7 +233,7 @@ describe("projectUnifiedQuotas", () => {
     expect(codexWindows[0]).toMatchObject({
       kind: "five_hour",
       usedPercent: 12.5,
-      remainingPercent: 87.5,
+      remainingPercent: 88,
       resetAt: Math.floor((now + 3_600_000) / 1000) * 1000,
     });
     expect(codexWindows[1]).toMatchObject({
@@ -240,6 +241,29 @@ describe("projectUnifiedQuotas", () => {
       usedPercent: 60,
       remainingPercent: 40,
     });
+    const boundaryWindows = normalizeProviderQuotaWindows({
+      customWindows: [
+        { label: "Ok", percent: 69.9 },
+        { label: "Warn", percent: 70 },
+        { label: "WarnHigh", percent: 89.9 },
+        { label: "Critical", percent: 90 },
+        { label: "Almost", percent: 99.4 },
+        { label: "Exhausted", percent: 99.5 },
+        { label: "Over", percent: 99.6 },
+      ],
+      updatedAt: now,
+    });
+    expect(boundaryWindows.map(w => [w.label, w.usedPercent, w.remainingPercent])).toEqual([
+      ["Ok", 69.9, 31],
+      ["Warn", 70, 30],
+      ["WarnHigh", 89.9, 11],
+      ["Critical", 90, 10],
+      ["Almost", 99.4, 1],
+      ["Exhausted", 99.5, 0],
+      ["Over", 99.6, 0],
+    ]);
+    expect([0, 0.005, 0.005000001, 0.005000000000000001, 0.8, 0.93, 1].map(remainingPercentFromFraction)).toEqual([0, 0, 1, 1, 80, 93, 100]);
+    expect([0, 0.004999999999999999, 0.005, 0.005000000000000001, 0.92, 1].map(f => remainingPercentFromUsed(usedPercentFromFraction(f)))).toEqual([0, 0, 0, 1, 92, 100]);
   });
 
   test("projects separate providers independently and builds typed provider extension slots", async () => {

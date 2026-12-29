@@ -8,7 +8,7 @@ import {
   normalizeAccountPriority,
 } from "../account-priority";
 
-export interface AccountPriorityControlProps {
+interface AccountPriorityControlProps {
   value: number;
   disabled?: boolean;
   /** Unique per card: several controls share one page. */
@@ -16,14 +16,6 @@ export interface AccountPriorityControlProps {
   onChange(priority: number): void;
 }
 
-/**
- * Compact inline selection-order control for one account card.
- *
- * The presets cover every value the dashboard can create; a stored value from the API or
- * CLI that is not a preset is prepended as a selectable peer so switching away from it is
- * possible without losing what it currently is. The hint is a description rather than a
- * line of its own: it would otherwise repeat on every card in the pool.
- */
 export default function AccountPriorityControl({
   value,
   disabled = false,

@@ -176,7 +176,6 @@ describe("overload and transient-429 classification (F3)", () => {
       type: "permission_error",
       code: "location_not_supported",
     });
-    // Raw upstream wording (no adapter normalization) classifies the same way.
     expect(classifyError(400, "upstream_error", "USER LOCATION IS NOT SUPPORTED for the API use.")).toMatchObject({
       code: "location_not_supported",
     });

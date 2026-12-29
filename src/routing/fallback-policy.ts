@@ -1,17 +1,6 @@
 /**
- * OCX-11 fallback policy: one resolver, one guard, one record.
- *
- * A fallback is a hop that serves a request from a different model or a different provider than
- * the one chosen or requested. Rotation among the accounts or keys of one provider pool for the
- * same model is intra-pool resilience and never passes through here (see
- * `structure/fallback-policy.md`). Every hop site calls {@link guardFallbackHop} at the point it
- * would switch targets; nothing else reads `config.fallback`.
- *
- * Precedence: a device scope set to false refuses regardless; otherwise route, then provider,
- * then global decide, most specific first; absence allows (today's behavior).
- *
- * Privacy: events carry public selectors, coarse trigger codes and device ids only. No request
- * body, credential, account id, label or email reaches the ring or the refusal body.
+ * OCX-11 fallback policy: one resolver, one guard, one record. No request body, credential, account
+ * id, label or email reaches the ring or the refusal body.
  */
 import { formatClientRetryAfter } from "../lib/client-retry-after";
 import { isConcurrentRequestLimit } from "./concurrent-limit";
@@ -19,15 +8,15 @@ import type { OcxConfig } from "../types";
 import type { OcxFallbackConfig, OcxFallbackKind, OcxFallbackSwitches } from "../types/fallback";
 import { FALLBACK_DEVICE_ID, FALLBACK_SELECTOR } from "../config/schema/fallback-policy";
 
-export type FallbackScope = "device" | "route" | "provider" | "global" | "default";
-export type FallbackSite = "combo" | "subagent" | "hard-lock" | "routing-profile";
-export type FallbackTrigger =
+type FallbackScope = "device" | "route" | "provider" | "global" | "default";
+type FallbackSite = "combo" | "subagent" | "hard-lock" | "routing-profile";
+type FallbackTrigger =
   | "rate_limited" | "quota_exhausted" | "auth_refused" | "upstream_5xx" | "upstream_error"
   | "cooldown" | "unavailable" | "hard_lock";
 
 export interface FallbackTarget { provider: string; model: string }
 
-export interface FallbackDecision {
+interface FallbackDecision {
   allowed: boolean;
   scope: FallbackScope;
   scopeKey?: string;
@@ -67,7 +56,7 @@ function entry(map: Record<string, unknown> | undefined, key: string, pattern: R
   return switches(map[key]);
 }
 
-export function selector(target: FallbackTarget): string {
+function selector(target: FallbackTarget): string {
   return target.provider + "/" + target.model;
 }
 
@@ -107,7 +96,7 @@ export function resolveFallbackPolicy(
  * lifecycle registers how a data key id maps to its Remote Link id, so this request-path module
  * never imports link state. With nothing registered a key id is its own device id (a Hub client).
  */
-export type FallbackLinkResolver = (keyId: string) => string | undefined;
+type FallbackLinkResolver = (keyId: string) => string | undefined;
 let linkResolver: FallbackLinkResolver | undefined;
 
 /** Register the key-to-link resolver; returns a disposer that clears it if still current. */
@@ -123,7 +112,6 @@ export function registerFallbackLinkResolver(resolver: FallbackLinkResolver): ()
 let linkCache: { at: number; byKey: Map<string, string | undefined> } | undefined;
 const LINK_CACHE_MS = 5_000;
 
-/** Test seam: forget the cached link-key map. */
 export function resetFallbackLinkCacheForTests(): void {
   linkCache = undefined;
 }
@@ -139,10 +127,7 @@ function linkIdForKey(keyId: string, now: number): string | undefined {
   return linkCache.byKey.get(keyId);
 }
 
-/**
- * Device ids for a request: the Remote Link id its data key belongs to, then the key id itself
- * (a Hub client). The registered link resolver runs only when a device override exists.
- */
+/** Device ids for a request: the Remote Link id its data key belongs to, then the key id itself (a Hub client). */
 export function fallbackDeviceIds(config: Pick<OcxConfig, "fallback">, admission: FallbackAdmission, now = Date.now()): string[] {
   const devices = policyOf(config)?.devices;
   if (!devices || Object.keys(devices).length === 0) return [];
@@ -190,14 +175,13 @@ export interface FallbackHop {
   now?: number;
 }
 
-export type FallbackGuardResult =
+type FallbackGuardResult =
   | {
     ok: true;
     kind: OcxFallbackKind | null;
     /**
      * Record the hop as taken at the site's admission boundary (body rewrite, send-budget
-     * reservation, or accepted candidate). This does not prove upstream contact or billing;
-     * later preparation may still refuse. Idempotent; a no-op for a same-target retry.
+     * reservation, or accepted candidate).
      */
     commit: () => void;
   }
@@ -205,10 +189,7 @@ export type FallbackGuardResult =
 
 const NO_COMMIT = (): void => {};
 
-/**
- * Check one hop. A refusal is recorded at once; an allowed hop is recorded only through the
- * returned `commit`. A same-target retry is not a hop and always passes unrecorded.
- */
+/** Check one hop. A refusal is recorded at once; an allowed hop is recorded only through the returned `commit`. */
 export function guardFallbackHop(config: OcxConfig, hop: FallbackHop): FallbackGuardResult {
   const kind = fallbackHopKind(hop.from, hop.to);
   if (kind === null) return { ok: true, kind: null, commit: NO_COMMIT };
@@ -282,11 +263,6 @@ export function fallbackRefusedResponse(event: FallbackEvent, hop: Pick<Fallback
       },
     },
   }, { status, headers });
-}
-
-/** Whether a response is this module's refusal. */
-export function isFallbackRefusal(response: Response): boolean {
-  return response.headers.get("x-opencodex-fallback") === "refused";
 }
 
 /** Carries a refusal out of a site that cannot return a Response itself. */

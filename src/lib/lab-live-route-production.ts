@@ -1,12 +1,3 @@
-/**
- * Production host integration for CL-03 trusted exact-route execution.
- *
- * Issues a host-recognized `TrustedLabRouteExecutor` that routes provider traffic
- * through the CL-03 credential lease, pinned transport, and observation normalization
- * pipeline. Secret material stays outside Lab modules.
- *
- * @internal host integration only
- */
 import { resolveProviderApiKey } from "../providers/key-store";
 import {
   getValidAccessTokenSnapshot,
@@ -30,7 +21,7 @@ import { resolveProviderHeaders } from "../providers/provider-header-resolve";
 
 const CREDENTIAL_HEADER = /(authorization|api[-_]?key|token|secret|credential|cookie)/i;
 
-export interface ProductionLabRouteExecutorDeps {
+interface ProductionLabRouteExecutorDeps {
   configDir?: string;
   loadConfig: () => OcxConfig;
 }
@@ -108,7 +99,6 @@ export async function buildLabProviderAuthHeaders(
   return headers;
 }
 
-/** Create the process-local trusted CL-03 route executor for Lab automation dispatch. */
 export function createProductionLabRouteExecutor(
   deps: ProductionLabRouteExecutorDeps,
 ): TrustedLabRouteExecutor {

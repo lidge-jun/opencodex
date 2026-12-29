@@ -1,12 +1,3 @@
-/**
- * #7894: Advisor's self-fetch credential carries host policy of its own.
- *
- * A loopback listener admits every request before reading a token, so the host snapshot taken at
- * authentication says "loopback" even when the consult presents a configured key. That key's model
- * scope, paid-combo consent and device fallback identity must still bind the consultation;
- * otherwise a caller allowed onto a model gets an Advisor consult the host key forbids. Each case
- * drives the real listener (createServeOptions) on both loopback ingress shapes.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -156,7 +147,6 @@ describe("Advisor self-fetch credential host policy on the real listener (#7894)
       const { h, consults } = await runCallerTurn(ingress, false);
       expect(consults).toEqual([403]);
       expect(h.expertCalls).toBe(0);
-      // The worker continuation receives the existing unavailable notice, never advice.
       expect(h.workerBodies.length).toBeGreaterThanOrEqual(2);
       expect(h.workerBodies[1]!).toContain("opencodex_advisor_unavailable");
       expect(h.workerBodies[1]!).not.toContain(ADVICE);

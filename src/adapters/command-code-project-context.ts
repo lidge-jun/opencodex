@@ -27,7 +27,6 @@ const COMMAND_CODE_FILE_OP_TIMEOUT_MS = 2_000;
 let fileOpTimeoutForTests: number | undefined;
 let beforeOpenForTests: ((path: string) => void | Promise<void>) | undefined;
 
-/** Test seam for deterministic path replacement between confinement and open. */
 export function setCommandCodeBeforeOpenForTests(hook: typeof beforeOpenForTests): void {
   beforeOpenForTests = hook;
 }
@@ -65,10 +64,7 @@ const SKILL_ROOTS = [
 
 export const projectContextCache = new Map<string, { collectedAt: number; value: CommandCodeProjectContext }>();
 
-/**
- * Evict expired entries first, then the oldest live entry if at capacity.
- * Called before inserting a new key so the cache never exceeds the cap.
- */
+/** Evict expired entries first, then the oldest live entry if at capacity. */
 function pruneExpiredProjectContextCache(now: number): void {
   for (const [key, entry] of projectContextCache) {
     if (now - entry.collectedAt >= PROJECT_CONTEXT_TTL_MS) {

@@ -1,11 +1,3 @@
-/**
- * Per-role model for omo (Codex / LazyCodex): `$CODEX_HOME/agents/<role>.toml` plus LazyCodex's
- * `"[codex]".agents.<role>` model and reasoning mirror in omo.jsonc. Both halves exist only when LazyCodex is
- * detected; Pi-based and OpenCode-based omo are never read here.
- *
- * Loaded on demand from `src/server/management-api.ts`, like the quota-reset handler, so a
- * dashboard request that never opens the omo tab loads neither writer.
- */
 import { jsonResponse } from "../auth-cors";
 import { readManagementJsonBody, rethrowManagementBodyTooLarge, isJsonObject } from "./body";
 import type { ManagementContext } from "./context";

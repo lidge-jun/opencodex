@@ -214,7 +214,6 @@ test("a revoked grant stays needs-reauth across polls, through the real quota pa
 
   const second = await listCodexAuthAccounts(config, true);
   expect(second.find(row => row.id === "dead-grant")?.needsReauth).toBe(true);
-  // And the dead grant is not retried on every poll.
   expect(tokenCalls).toBe(1);
 });
 
@@ -230,7 +229,6 @@ test("a transient refresh failure does not quarantine the account", async () => 
   }) as typeof fetch;
 
   const rows = await listCodexAuthAccounts(loadConfig(), true);
-  // A network failure proves nothing about the grant.
   expect(rows.find(row => row.id === "slow-grant")?.needsReauth).toBe(false);
   // Nor may it leave a durable quarantine behind.
   const { isAccountNeedsReauth } = await import("../../src/codex/auth-api");
@@ -337,7 +335,6 @@ test("an already-aborted caller starts no refresh at all", async () => {
   expect(fetches).toBe(0);
   expect(rejected).toBe(reason);
   expect(failures).toBe(1);
-  // And the claim is not left held: it was released, not abandoned to its lease.
   expect(quotaRecoveryRecordForTests("pre-aborted")).toMatchObject({ state: "backoff" });
 });
 
@@ -357,7 +354,6 @@ test("structured terminal evidence on the FIRST 401 needs no refresh and is gene
 
   const rows = await listCodexAuthAccounts(loadConfig(), true);
   expect(rows.find(row => row.id === "structured-first")?.needsReauth).toBe(true);
-  // A body that says the grant is dead needs no refresh to prove it.
   expect(tokenCalls).toBe(0);
   expect(isAccountNeedsReauth("structured-first")).toBe(true);
 

@@ -1,9 +1,3 @@
-/**
- * The explicit route fields of a link enrollment request (structure/remote-link.md, "Explicit route").
- * probe, confirm-host and apply each accept optional explicitRoute and exclusive beside their own keys.
- * probe binds them to the pending host; confirm-host and apply must name the same values (absent is
- * none), so a probe made by another caller with another route can never be confirmed or applied here.
- */
 import { checkExplicitRoute, IDENTITY_FILE_GUIDANCE, identityFileProblem, sameExplicitRoute, type ExplicitRoute } from "../../link/explicit-route";
 import type { ManagementContext } from "./context";
 import { adminLoopback, fail, isRecord, pairedSession } from "./link-route-state";
@@ -15,12 +9,6 @@ export interface RouteRequest {
 
 export const NO_ROUTE_REQUEST: RouteRequest = { explicitRoute: null, exclusive: false };
 
-/**
- * The body without the route keys, and the route it asked for. Invalid forms receive a 400 before any SSH; a supplied
- * command then requires owner-backed authority. The identity file itself is checked by
- * identityFileRefusal where a request is about to run SSH, so an authorized repeat of a journalled apply replays its
- * recorded outcome (or answers operation_mismatch) whatever its key file looks like now.
- */
 export function splitRouteRequest(value: unknown, ctx: ManagementContext): { body: unknown; route: RouteRequest } | { error: Response } {
   if (!isRecord(value) || (!("explicitRoute" in value) && !("exclusive" in value))) return { body: value, route: NO_ROUTE_REQUEST };
   const { explicitRoute, exclusive, ...body } = value;
@@ -49,7 +37,6 @@ export function identityFileRefusal(route: ExplicitRoute | null, platform: NodeJ
   return fail("invalid_identity_file", IDENTITY_FILE_GUIDANCE[problem], 400, problem);
 }
 
-/** The route a pending or confirmed host was probed with. */
 export function routeOf(host: { explicitRoute?: ExplicitRoute; exclusive?: true }): RouteRequest {
   return { explicitRoute: host.explicitRoute ?? null, exclusive: host.exclusive === true };
 }
@@ -58,7 +45,6 @@ export function sameRouteRequest(left: RouteRequest, right: RouteRequest): boole
   return left.exclusive === right.exclusive && sameExplicitRoute(left.explicitRoute, right.explicitRoute);
 }
 
-/** The optional record fields for a route request: nothing at all for a link without one. */
 export function routeFields(route: RouteRequest): { explicitRoute?: ExplicitRoute; exclusive?: true } {
   return { ...(route.explicitRoute ? { explicitRoute: route.explicitRoute } : {}), ...(route.exclusive ? { exclusive: true as const } : {}) };
 }

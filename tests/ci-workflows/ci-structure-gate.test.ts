@@ -32,17 +32,23 @@ const changes = workflow.jobs?.changes;
 const filterStep = (changes?.steps ?? []).find(step => step.uses?.startsWith("dorny/paths-filter@"));
 const filters = Bun.YAML.parse(String(filterStep?.with?.filters ?? "")) as Record<string, string[]>;
 
+import { planStaticChecks } from "../../scripts/ci/run-static-checks";
+
 test("a change under structure/ selects a job that runs the structure gate", () => {
-  // The whole defect was that nothing satisfied this. `static` has no condition of its own, so no filter
-  // can leave structure/ out, and neither the step nor the job may gain one that reads the changed paths.
+  // The whole defect was that nothing satisfied this. `static` runs on every pull request (unless
+  // certified identical by PR slice reuse over the full repo tree), and its runner always includes
+  // `structure:check` regardless of `ci` scope.
   const running = Object.entries(workflow.jobs ?? {})
-    .filter(([, job]) => (job.steps ?? []).some(step => step.run?.includes("bun run structure:check")));
+    .filter(([, job]) => (job.steps ?? []).some(step =>
+      step.run?.includes("bun run structure:check") || step.run?.includes("scripts/ci/run-static-checks.ts"),
+    ));
   expect(running.map(([name]) => name)).toEqual(["static"]);
   const [, job] = running[0]!;
-  expect(job.if).toBeUndefined();
+  expect(job.if).toBe("github.event_name != 'pull_request' || needs.changes.outputs.run_static != 'false'");
   expect(job.needs).toBe("changes");
-  const step = job.steps!.find(candidate => candidate.run?.includes("bun run structure:check"));
+  const step = job.steps!.find(candidate => candidate.run?.includes("scripts/ci/run-static-checks.ts"));
   expect(step?.if).toBe("${{ !cancelled() && steps.install.outcome == 'success' }}");
+  expect(planStaticChecks({ eventName: "pull_request", ciScope: false, guiChanged: false }).some(s => s.cmd.join(" ") === "bun run structure:check")).toBe(true);
 });
 
 test("a prose edit still does not start the cross-platform matrix", () => {

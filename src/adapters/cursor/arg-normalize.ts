@@ -1,13 +1,4 @@
-/**
- * Schema-aware argument key normalization for Cursor tool calls.
- *
- * Cursor-trained models sometimes emit argument keys that differ from the tool's declared schema
- * (e.g. `filepath` instead of `path`, `cmd` instead of `command`). This module maps common aliases
- * to the canonical key name ONLY when the tool schema declares that canonical key. Keys already
- * matching the schema are never touched.
- *
- * Derived from opencode-cursor reference (src/provider/tool-schema-compat.ts).
- */
+/** Schema-aware argument key normalization for Cursor tool calls. */
 
 const KEY_ALIASES = new Map<string, string>([
   ["filepath", "path"],
@@ -46,10 +37,7 @@ const KEY_ALIASES = new Map<string, string>([
   ["recursive", "force"],
 ]);
 
-/**
- * Extract the set of declared property names from a JSON Schema parameters object.
- * Handles the common `{ type: "object", properties: { ... } }` shape.
- */
+/** Extract the set of declared property names from a JSON Schema parameters object. */
 function schemaPropertyNames(schema: unknown): Set<string> | undefined {
   if (!schema || typeof schema !== "object") return undefined;
   const obj = schema as Record<string, unknown>;
@@ -58,14 +46,7 @@ function schemaPropertyNames(schema: unknown): Set<string> | undefined {
   return new Set(Object.keys(props as Record<string, unknown>));
 }
 
-/**
- * Normalize argument keys against the tool's declared schema. Keys not in the schema that have a
- * known alias pointing to a schema-declared key are renamed. Explicitly supplied canonical keys
- * always win over aliases, regardless of object property insertion order — conflicting aliases
- * are discarded rather than left beside the canonical key.
- *
- * Returns the original object reference if no changes were needed (cheap identity check for callers).
- */
+/** Normalize argument keys against the tool's declared schema. */
 export function normalizeArgKeys(args: Record<string, unknown>, toolSchema: unknown): Record<string, unknown> {
   const declared = schemaPropertyNames(toolSchema);
   if (!declared || declared.size === 0) return args;

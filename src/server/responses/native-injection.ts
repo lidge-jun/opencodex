@@ -78,7 +78,6 @@ export class NativeInjectionChannel implements NativeResponseControl {
   private transportMessageLimit?: number;
   /** Codex refuses a frame strictly larger than the socket's advertised ceiling (openai/codex ed7ca22bb6). */
   setTransportMessageLimit(bytes: number | undefined): void { this.transportMessageLimit = bytes; }
-  /** Report that the real dispatch boundary has selected this owner. */
   get attached(): boolean { return this.everAttached; }
   /** A terminal is not final until submitted results have acknowledgements. */
   get ended(): boolean { return this.finished; }

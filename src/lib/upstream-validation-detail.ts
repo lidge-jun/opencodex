@@ -9,7 +9,7 @@ const NESTED_FIELDS = ["messages.role", "messages.content", "tools.function", "t
 const FIELDS = [...ROOT_FIELDS, ...NESTED_FIELDS, ...ROOT_FIELDS.map(field => `${field}.*` as const)] as const;
 const TYPES = ["extra_forbidden", "union_tag_invalid", "literal_error", "enum", "value_error"] as const;
 export interface ValidationIssue { field: typeof FIELDS[number]; type: typeof TYPES[number] }
-export const MAX_VALIDATION_ISSUES = 8;
+const MAX_VALIDATION_ISSUES = 8;
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 
 /** Revalidate on append, hydration and UI rendering, including edited or legacy usage rows. */
@@ -30,7 +30,6 @@ export function boundedValidationIssues(value: unknown): ValidationIssue[] | und
   return issues;
 }
 
-/** Extract only schema field identities, collapsing message locations without retaining values. */
 export function upstreamValidationIssues(payload: unknown): ValidationIssue[] | undefined {
   if (!isRecord(payload) || !Array.isArray(payload.detail)) return undefined;
   return boundedValidationIssues(payload.detail.slice(0, 64).map(item => {

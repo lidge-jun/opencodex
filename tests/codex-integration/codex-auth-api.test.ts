@@ -997,7 +997,6 @@ describe("codex-auth API", () => {
   test("busy usage observation preserves confirmed reset success without a retry directive", async () => {
     const config = makeConfig();
     seedPoolAccount(config, { id: "quota-reset-busy", email: "busy@example.test" });
-    // Adapted from #3995 (e172453052bf7bbc4a0ae5aa24592982c0c64b15).
     recordCodexUpstreamOutcome(config, "quota-reset-busy", 429, {
       now: Date.now(), resetAt: Date.now() + 3_600_000, modelId: "gpt-5.6-sol", fixedAccount: true,
     });
@@ -1289,8 +1288,6 @@ describe("codex-auth API", () => {
     globalThis.fetch = (async () => {
       usageCalls += 1;
       if (usageCalls === 1) {
-        // Identity changes on disk mid-probe. The retry's purge legitimately drops the
-        // *previous* identity's runtime state — that is not what this test is about.
         writeFileSync(join(TEST_CODEX_HOME, "auth.json"), JSON.stringify({
           tokens: { access_token: "live-main", account_id: "acct-after" },
         }));
@@ -1939,9 +1936,6 @@ describe("codex-auth API", () => {
       id: "pool-plan-unchanged",
       email: "pool-plan-unchanged@example.com",
       plan: "plus",
-      // Provenance already stamped: steady state. The FIRST WHAM observation after the
-      // provenance feature landed performs one migration write; that case is covered by
-      // the WHAM-wins gate tests. Steady-state refreshes must stay write-free.
       planSource: "wham",
       planCredentialGeneration: 1,
     });
@@ -2051,7 +2045,6 @@ describe("codex-auth API", () => {
     const data = await resp!.json() as { accounts: Array<{ id: string; plan?: string }> };
 
     expect(resp!.status).toBe(200);
-    // Missing config fails closed on disk, but the response still surfaces the WHAM plan.
     expect(data.accounts.find(account => account.id === "pool-plan-config-deleted")?.plan).toBe("pro");
     expect(config.codexAccounts?.find(account => account.id === "pool-plan-config-deleted")?.plan).toBe("plus");
     expect(existsSync(join(TEST_DIR, "config.json"))).toBe(false);
@@ -2946,7 +2939,6 @@ describe("codex-auth API", () => {
       const resp = await handleCodexAuthAPI(req, new URL(req.url), config, undefined, "gui-session");
       expect(resp!.status).toBe(200);
       expect(await resp!.json()).toEqual({ code: "reset" });
-      // Cache may still preserve the prior credit count for other callers.
       expect(getAccountQuota("pool-nocount")?.resetCredits).toBe(7);
     } finally {
       globalThis.fetch = originalFetch;
@@ -2985,9 +2977,6 @@ describe("codex-auth API", () => {
   });
 
   test("the main account DTO keeps its resetCredits when a later WHAM usage omits the summary", async () => {
-    // /wham/usage carries rate_limit_reset_credits only intermittently. Pool DTOs survive
-    // that because they re-read the merged store; the main DTO used to serialize the raw
-    // parse result, so the ticket badge disappeared on every response that omitted it.
     writeFileSync(join(TEST_CODEX_HOME, "auth.json"), JSON.stringify({
       tokens: { access_token: "main-dto-credits", account_id: "acct-main-dto-credits" },
     }));
@@ -3063,8 +3052,6 @@ describe("codex-auth API", () => {
   });
 
   test("a freshly parsed main resetCredits of zero overrides the stored value", async () => {
-    // Zero is a real reading, not an absence: the DTO fill must never resurrect a stale
-    // non-zero ticket count over it.
     writeFileSync(join(TEST_CODEX_HOME, "auth.json"), JSON.stringify({
       tokens: { access_token: "main-dto-zero", account_id: "acct-main-dto-zero" },
     }));
@@ -3164,7 +3151,6 @@ describe("codex-auth API", () => {
     }
   });
 
-  // Adapted from luvs01's #3995, e172453052bf7bbc4a0ae5aa24592982c0c64b15.
   test.each(["reset", "already_redeemed"])("cold main %s returns fresh WHAM credits without a prior lookup", async code => {
     writeFileSync(join(TEST_CODEX_HOME, "auth.json"), JSON.stringify({
       tokens: { access_token: "cold-main-reset-token", account_id: "cold-main-reset-account" },
@@ -3238,10 +3224,6 @@ describe("codex-auth API", () => {
     }
   });
 
-  // #3375 axis D: an optional caller-owned `operationId` gives one logical manual
-  // redemption a stable identity, so a retried request cannot spend a second
-  // irreversible credit. Absent the field, the legacy random-id path must be byte
-  // identical -- that is what keeps the existing consume tests above meaningful.
   describe("reset-credit consume operation identity", () => {
     const OP_ID = "11111111-1111-4111-8111-111111111111";
     const OTHER_OP_ID = "22222222-2222-4222-9222-222222222222";
@@ -3254,7 +3236,6 @@ describe("codex-auth API", () => {
       });
     }
 
-    /** Records every upstream consume dispatch so double-spend is directly countable. */
     function stubUpstream(consume: (redeemRequestId: string, call: number) => Response): {
       redeemRequestIds: string[];
       calls: () => number;
@@ -3298,10 +3279,8 @@ describe("codex-auth API", () => {
           config, undefined, "gui-session",
         );
         expect(second!.status).toBe(200);
-        // Replayed from the durable ledger: no fresh available_count, so no remaining.
         expect(await second!.json()).toEqual({ code: "reset", replayed: true });
 
-        // The whole point of this unit. A second dispatch is a second lost credit.
         expect(upstream.calls()).toBe(1);
         expect(upstream.redeemRequestIds[0]).toBe(OP_ID);
       } finally {
@@ -3900,12 +3879,6 @@ describe("codex-auth API", () => {
     ["an object", {}],
     ["above the range", 101],
     ["below the range", -101],
-    // An omitted key, which JSON cannot distinguish from an explicit undefined. Only `null`
-    // means reset; a body with no priority at all is a malformed request, not a reset.
-    // Deliberately no NaN case: JSON.stringify turns NaN into null, which this route
-    // legitimately reads as a reset, so asserting a 400 would assert something unreachable.
-    // NaN is covered where it can occur, against parseAccountPriority in
-    // tests/codex-integration/codex-pool-rotation.test.ts.
     ["a missing value", undefined],
   ] as const)("rejects %s as a selection order", async (_label, priority) => {
     const config = makeConfig();
@@ -3939,8 +3912,6 @@ describe("codex-auth API", () => {
     const resp = await putPriority(config, "{not json");
 
     expect(resp.status).toBe(400);
-    // A distinct message from the not-an-object case: the parse fails before the shape
-    // check, and collapsing the two would hide a body that parsed but was the wrong type.
     expect(await resp.json()).toMatchObject({ error: "Invalid JSON" });
     expect(config.codexAccountPriorities).toBeUndefined();
   });
@@ -4001,8 +3972,6 @@ describe("codex-auth API", () => {
     expect((await read()).pinned).toBe(true);
   });
 
-  // Under round-robin the pin caps the tier while the cursor moves inside it, so `pinned`
-  // alone cannot tell a surface which card to mark. The id is reported independently.
   test("GET /api/codex-auth/active names the pinned account even when it is not active", async () => {
     const config = makeConfig({ activeCodexAccountId: "side", activeCodexAccountPinned: "work" });
     seedPoolAccount(config, { id: "work", email: "work@example.test" });
@@ -4016,11 +3985,6 @@ describe("codex-auth API", () => {
     expect(data.pinnedAccountId).toBe("work");
   });
 
-  // A null id clears the selection rather than making one, so it must not leave a pin
-  // behind. Pinning the __main__ fallback would produce a pin no effective active
-  // account matches: GET reports pinned:false while selectPriorityTier still honours it
-  // as a floor, silently capping the pool at the main account's tier — the exact
-  // inverse of ordering main last, with no surface that shows or clears it.
   test("clearing the active account releases the pin instead of pinning main", async () => {
     const config = makeConfig({
       activeCodexAccountId: "work",
@@ -4573,11 +4537,6 @@ describe("codex-auth API", () => {
     expect(data.status).toBe("expired");
   });
 
-  /**
-   * Device login (#3366): the route used to drop `deviceCode` and hand every
-   * non-empty URL to a local browser. On a headless hub that means no code to
-   * type and a browser spawn that cannot work.
-   */
   test("POST /api/codex-auth/login with device:true returns the code and opens no browser", async () => {
     const oauth = await import("../../src/oauth");
     const openUrlModule = await import("../../src/lib/open-url");
@@ -5327,8 +5286,6 @@ describe("codex-auth API", () => {
       needsReauth: authFailed,
       health: { status: authFailed ? "reauth_required" : "warning", reason: authFailed ? expectedReason : "validation_pending" },
     });
-    // The reason travels with the state, so an operator reading the account surface can tell a
-    // failed refresh from a pending validation without inferring it from `health` (#4212).
     if (authFailed) expect(row).toMatchObject({ reauthReason: expectedReason });
     else expect(row).not.toHaveProperty("reauthReason");
     fail = false;
@@ -6135,7 +6092,6 @@ describe("manual reset cooldown recovery (#3973)", () => {
       expect(quotaRecoveryRecordForTests("manual-a")).toBeUndefined();
       const config = setup();
       const original = getCodexAccountCredential("manual-a")!;
-      // Establish a non-undefined replacement stamp before the manual claim.
       saveCodexAccountCredential("manual-a", original);
       const before = readCodexAccountRecord("manual-a")!;
       expect(before.replacedAt).toBe(now);
@@ -6334,7 +6290,6 @@ describe("manual reset cooldown recovery (#3973)", () => {
       void second.catch(rejectDeadline);
       await within(secondStarted.promise);
       release401.release();
-      // The replay's refreshed lineage can have a different generation key.
       secondFinish.release();
       const [firstRows, secondRows] = await within(Promise.all([first, second]));
       const oldPercentages = [firstRows, secondRows].map(rows => rows.find(account => account.id === "manual-a")?.quota?.weeklyPercent);

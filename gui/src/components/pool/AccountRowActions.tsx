@@ -6,7 +6,7 @@ import { useRenderTargetCapture } from "../../use-render-target-capture";
 import CircuitBreakerPill from "./CircuitBreakerPill";
 import "./unified-pool.css";
 
-export interface AccountRowActionsProps {
+interface AccountRowActionsProps {
   apiBase: string;
   targetKey?: string;
   provider: string;

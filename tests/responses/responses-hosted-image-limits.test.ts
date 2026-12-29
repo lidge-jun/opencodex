@@ -54,13 +54,11 @@ test('failed lifecycle reuse charges metadata once per distinct identity', () =>
     expect(done.internal_chat_message_metadata_passthrough).toEqual(metadata);
     expect(emitted.at(-1).response.output[0]).toEqual(done);
     expect(emitted.filter(event => event.type === 'response.output_item.done')).toHaveLength(1);
-    // Sixteen unique items retain about 960 KiB. Recharging lifecycle repeats would overflow.
     expect(() => {
       for (let index = 1; index < 16; index++) {
         rewrite(block({ type: 'response.output_item.done', output_index: index, item: image(index) }));
       }
     }).not.toThrow();
-    // Seventeen still fit (including identity/envelope bytes); eighteen exceed the 1 MiB cap.
     expect(() => { rewrite(block({ type: 'response.output_item.done', output_index: 16, item: image(16) })); }).not.toThrow();
     expect(() => { rewrite(block({ type: 'response.output_item.done', output_index: 17, item: image(17) })); })
       .toThrow('hosted image result exceeds local display limits');

@@ -209,7 +209,6 @@ describe("API key rotation", () => {
       }
       expect(committed.status).toBe(500);
       expect(committed.json).toEqual({ error: "Could not save settings" });
-      // Both disk and live server state keep the old key and retryable pending rotation.
       expect(isDataPlaneAdmissionSecret(oldKey, loadConfig())).toBe(true);
       const listed = await keysRequest(server, "GET");
       const row = (listed.json.keys as Array<Record<string, unknown>>)[0];
@@ -760,7 +759,6 @@ describe("PATCH /api/keys", () => {
       const listed = await keysRequest(server, "GET");
       expect((listed.json.keys as Array<Record<string, unknown>>)[0]).toMatchObject({ name: "original", allowedProviders: ["test"], allowedModels: ["gpt-test"] });
       expect(readRawConfig().apiKeys).toEqual(before);
-      // A subsequent unrelated write must not persist a rejected partial edit.
       expect((await keysRequest(server, "POST", { name: "another" })).status).toBe(201);
       expect((readRawConfig().apiKeys as Array<unknown>)[0]).toEqual((before as Array<unknown>)[0]);
     } finally {
@@ -814,7 +812,6 @@ describe("PATCH /api/keys", () => {
       const refused = (await patch())!;
       expect(refused.status).toBe(500);
       expect(await refused.json()).toEqual({ error: "Could not save settings" });
-      // The refused enable did not stay live.
       expect(live.apiKeys![0]!.disabled).toBe(true);
       writeFileSync(releasePath, "release");
       expect(await holder.exited).toBe(0);
@@ -1020,7 +1017,6 @@ describe("apiKeys config compatibility", () => {
       ];
       writeRawConfig(raw);
       loadConfig();
-      // Neither the skipped counter nor the metadata counter can see this.
       expect(warnings.some(w => w.includes("shared an id"))).toBe(true);
     } finally {
       console.warn = originalWarn;

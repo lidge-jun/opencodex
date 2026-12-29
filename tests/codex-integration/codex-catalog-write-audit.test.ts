@@ -317,7 +317,6 @@ describe("bounded audit descriptors and privacy", () => {
   });
 
   test("the serialized event ceiling refuses an oversize event before any file mutation", () => {
-    // Bypasses TS only at the adapter boundary to exercise its final byte guard.
     const oversized = { ...auditEvent(), reason: "x".repeat(3000) } as unknown as CatalogWriteAuditEvent;
     expect(appendUnderK(oversized)).toBe("skipped");
     expect(existsSync(auditPath())).toBe(false);
@@ -654,7 +653,6 @@ describe("Windows audit privacy (r4176128642)", () => {
       expect(appendUnderK()).toBe("skipped");
       expect(auditHardens()).toBe(1);
       expect(readFileSync(auditPath())).toHaveLength(0);
-      // A skipped diagnostic must not alter the real operation's outcome.
       expect(replaceAs("restore", catalogBytes(native))).toEqual({ kind: "written" });
       expect(readFileSync(catalogPath(), "utf8")).toBe(catalogBytes(native));
       expect(readFileSync(auditPath())).toHaveLength(0);

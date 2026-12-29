@@ -1,44 +1,34 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, Suspense } from "react";
 import type { Root } from "react-dom/client";
 import ErrorBoundary from "../src/components/ErrorBoundary";
 import { createBootScreen } from "../src/boot-screen";
 import { retryableLazy } from "../src/lib/retryable-lazy";
 
-const domGlobals = ["document", "window", "navigator", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previousDom: Record<(typeof domGlobals)[number], PropertyDescriptor | undefined>;
+let dom: DomHarness;
 let win: Window;
 let root: Root | null = null;
 let originalConsoleError: typeof console.error;
 
 beforeEach(() => {
-  previousDom = Object.fromEntries(
-    domGlobals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]),
-  ) as typeof previousDom;
-  win = new Window({ url: "http://localhost/" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document },
-    window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
+  dom = installDom({ omit: ["localStorage"] });
+  win = dom.window;
   originalConsoleError = console.error;
   console.error = () => {};
 });
 
 afterEach(async () => {
-  console.error = originalConsoleError;
-  if (root) {
-    await act(async () => root?.unmount());
-    root = null;
+  try {
+    console.error = originalConsoleError;
+    if (root) {
+      await act(async () => root?.unmount());
+      root = null;
+    }
+  } finally {
+    await dom.teardown();
   }
-  for (const key of domGlobals) {
-    const desc = previousDom[key];
-    if (desc) Object.defineProperty(globalThis, key, desc);
-    else Reflect.deleteProperty(globalThis, key);
-  }
-  await win.happyDOM?.close?.();
 });
 
 describe("retryableLazy with ErrorBoundary", () => {

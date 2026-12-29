@@ -1,11 +1,3 @@
-/**
- * Decides when old usage rows are compressed. The work itself is `src/usage/ledger-compaction.ts`, which
- * runs in a worker.
- *
- * There is a timer only while something is due: after a start with a large or already split ledger,
- * after an append that makes usage.jsonl large enough, and while a renamed file waits for its
- * deletion. The server holds the home's spend-ledger lease, so this is the only process that does it.
- */
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { getConfigDir } from "../config/paths";
 import { readCompleteServingRuntimes, seenRuntimesPath, servingRuntimesPath, type ServedRuntimeRecord } from "../config/serving-runtimes";
@@ -109,7 +101,6 @@ export function startUsageLedgerCompaction(options: UsageLedgerCompactionOptions
     timer.unref?.();
   };
 
-  /** Logged once per reason, shown by `ocx storage ledger status`, tried again a day later or after a restart. */
   const fail = (error: unknown): void => {
     if (stopped) return;
     const reason = error instanceof Error ? error.message : String(error);
@@ -139,7 +130,6 @@ export function startUsageLedgerCompaction(options: UsageLedgerCompactionOptions
     if (older) {
       throw new Error(`OpenCodex ${older.version} at ${older.command.at(-1)} also uses this folder and cannot read compressed history. Update it and start it once, or remove it`);
     }
-    // Registered for uninstall and closed to other users before the first row is moved there.
     const dir = usageSegmentsDir(path);
     recordOwnedConfigPath(home, dir);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -182,7 +172,6 @@ export function startUsageLedgerCompaction(options: UsageLedgerCompactionOptions
     inUse = 0;
     if (split()) writeCompactionFailure(path, null, Date.now());
     if (reply.outcome.kind === "waiting") return schedule(reply.outcome.delayMs + 1000);
-    // One renamed file per pass: go on while usage.jsonl grew past the size meanwhile.
     if (enabled && large()) schedule(startDelayMs);
   };
 

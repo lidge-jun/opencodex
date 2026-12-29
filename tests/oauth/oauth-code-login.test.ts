@@ -182,7 +182,6 @@ describe("OAuth code-display login", () => {
     TEST_DIR = "";
   });
 
-  // Spec test 1.
   test("code mode advertises the platform code redirect and mentions no localhost anywhere", async () => {
     const server = startServer(0);
     try {
@@ -237,7 +236,6 @@ describe("OAuth code-display login", () => {
     }
   });
 
-  // Spec test 3.
   test("a code#state paste exchanges with the platform redirect and this flow's verifier", async () => {
     const mock = installTokenMock(okReply());
     const server = startServer(0);
@@ -275,7 +273,6 @@ describe("OAuth code-display login", () => {
     }
   });
 
-  // Spec test 4.
   test("a mismatched state is refused without ever calling the token endpoint", async () => {
     const mock = installTokenMock(okReply());
     const server = startServer(0);
@@ -298,7 +295,6 @@ describe("OAuth code-display login", () => {
     }
   });
 
-  // Spec test 5.
   test("invalid_grant from the token endpoint answers invalid_or_expired_code", async () => {
     const mock = installTokenMock(() => ({
       kind: "error",
@@ -589,7 +585,6 @@ describe("OAuth code-display login", () => {
     }
   });
 
-  // Spec test 7.
   test("re-login refreshes one account in place; a different account is appended", async () => {
     const server = startServer(0);
     const accounts = ["account-1", "account-1", "account-2"];
@@ -616,7 +611,6 @@ describe("OAuth code-display login", () => {
     }
   });
 
-  // Spec test 8.
   test("omitting mode keeps the callback response shape and the localhost redirect", async () => {
     const server = startServer(0);
     const serve = spyOnServe();
@@ -629,7 +623,6 @@ describe("OAuth code-display login", () => {
       expect(response.status).toBe(200);
       const body = await response.json() as Record<string, unknown>;
       expectLocalhostCallbackRedirect(String(body.url), serve);
-      // The code-mode fields are absent, not null: an old caller sees exactly today's keys.
       expect(body).not.toHaveProperty("mode");
       expect(body).not.toHaveProperty("flowId");
       expect(body).not.toHaveProperty("expiresAt");
@@ -640,7 +633,6 @@ describe("OAuth code-display login", () => {
     }
   });
 
-  // Spec test 9.
   test("code mode on a provider with no code redirect is refused, not downgraded", async () => {
     expect(supportsCodeLoginMode("anthropic")).toBe(true);
     // Pool 2 shares the Anthropic OAuth client, so it gets the same headless path.
@@ -726,9 +718,6 @@ describe("OAuth code-display login", () => {
     expect(printed).toContain("confirm the code ABCD");
   });
 
-  // The refusal used to name only a code-display login, so it read as if xAI's device grant were
-  // unsupported — the same mistake the docs made. The message names both modes and the list still
-  // comes from the roster.
   test("a --headless refusal names device login as well as code-display", async () => {
     const { handleLogin, listCodeLoginProviders } = await import("../../src/oauth/login-cli");
     let stderr = "";
@@ -847,7 +836,6 @@ describe("OAuth code-display login", () => {
         expect(raw).not.toContain("oauth2/token");
         expect(raw).not.toContain("invalid_or_expired_code");
         expect(raw).not.toContain("provider_unreachable");
-        // One poll, then the terminal refusal: the refusal is not retried as a network fault.
         expect(tokenCalls).toHaveLength(1);
       } finally {
         await server.stop(true);
@@ -991,9 +979,6 @@ describe("OAuth code-display login", () => {
     expect(stderr).not.toContain("UnexpectedRedirect");
   });
 
-  // The headless device path prints provider-supplied instructions quoting the user code. A bidi
-  // override or a zero-width character in that text can reorder or hide the line the operator is
-  // reading, and C0/C1 escaping alone never covered it (#8436 review).
   test("ocx login xai --headless escapes bidi and zero-width characters in provider instructions", async () => {
     const { handleLogin } = await import("../../src/oauth/login-cli");
     let printed = "";
@@ -1131,7 +1116,6 @@ describe("OAuth code-display login", () => {
     }
 
     expect(seenOpts?.codeMode).toBe(true);
-    // The point of --headless is that there is no browser here to open.
     expect(launched).toEqual([]);
     expect(asked).toHaveLength(1);
     expect(asked[0]).toContain("Paste the code");
@@ -1139,8 +1123,6 @@ describe("OAuth code-display login", () => {
     expect(printed).toContain("Logged in to anthropic");
   });
 
-  // Concurrency, flow by flow. Two code logins for the SAME provider are in flight at once;
-  // each may only ever be settled by its own paste.
   test("two concurrent code flows settle only their own paste, pasted out of order", async () => {
     const mock = installTokenMock(request => ({
       kind: "ok",
@@ -1235,14 +1217,12 @@ describe("OAuth code-display login", () => {
       const b = await startCodeFlow("flow-b");
       expect(getLoginStatus("anthropic").flowId).toBe("flow-b");
 
-      // A legacy paste with no flow id feeds that same flow, and only it.
       expect(submitManualLoginCode("anthropic", `code-b#${b.state}`)).toEqual({ ok: true });
       expect(await waitForLoginSettled("anthropic", 5_000, "flow-b")).toBe(true);
       expect(getLoginStatus("anthropic", true, "flow-b").status).toBe("complete");
       expect(getLoginStatus("anthropic", true, "flow-a").status).toBe("pending");
       expect(mock.requests.map(request => request.code)).toEqual(["code-b"]);
 
-      // With B settled, the provider-only view falls back to the flow still running.
       expect(getLoginStatus("anthropic").flowId).toBe("flow-a");
       expect(cancelLoginFlow("anthropic")).toBe(true);
       expect(getLoginStatus("anthropic", true, "flow-a").status).toBe("error");
@@ -1263,7 +1243,6 @@ describe("OAuth code-display login", () => {
     expect(loginFlowKeys("xai")).toEqual(["flow-xai"]);
     expect(loginFlowKeys("kiro")).toEqual([]);
 
-    // And the provider-only surface acts on its own flow, not whichever was newest overall.
     expect(getLoginStatus("anthropic").flowId).toBe("flow-anthropic");
     expect(getLoginStatus("xai").flowId).toBe("flow-xai");
   });

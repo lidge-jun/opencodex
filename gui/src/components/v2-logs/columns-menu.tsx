@@ -5,16 +5,11 @@ import { IconCheck, IconChevron } from "../../icons";
 import { cn } from "@/lib/utils";
 import { quietButton } from "./classes";
 
-export interface ColumnOption<K extends string> {
+interface ColumnOption<K extends string> {
   key: K;
   label: string;
 }
 
-/*
- * Column toggles (React Bits data-table-1): a quiet trigger and a small menu of
- * menuitemcheckbox rows. Arrows / Home / End move between rows, Escape or a click outside
- * closes it and returns focus to the trigger.
- */
 export function ColumnsMenu<K extends string>({ options, visible, onToggle, label, menuLabel }: {
   options: ReadonlyArray<ColumnOption<K>>;
   visible: Readonly<Record<K, boolean>>;

@@ -32,7 +32,7 @@ export interface RuntimeGeneration {
   restartOwner?: string;
 }
 
-export type DisconnectClientState =
+type DisconnectClientState =
   | { kind: "disconnected" }
   | { kind: "connected" }
   | { kind: "invalid" | "mismatched"; reason: string };
@@ -80,7 +80,7 @@ export function bindRestartToRuntime(
 }
 
 /** What is known about the runtime answering when the advice is given. */
-export type AnsweringRuntime =
+type AnsweringRuntime =
   | { kind: "captured"; pid: number | null; refusedBy?: "service-unproven" }
   | { kind: "different"; pid: number | null }
   | { kind: "unknown" }
@@ -92,7 +92,7 @@ export type AnsweringRuntime =
  * runtime is still the one answering, or nothing answers at all (a start, nothing to interrupt).
  * Any other state gets what was seen and `ocx status` inspection, never a restart.
  */
-export function recoveryAdvice(state: DisconnectClientState, answering: AnsweringRuntime): string {
+function recoveryAdvice(state: DisconnectClientState, answering: AnsweringRuntime): string {
   if (state.kind === "connected") {
     return "A new connection is in use on this machine; inspect it with ocx status and ocx connect status and do not restart it. If this machine should leave its Home, run ocx disconnect again.";
   }

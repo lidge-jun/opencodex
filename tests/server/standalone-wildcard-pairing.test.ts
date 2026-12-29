@@ -36,7 +36,6 @@ const GRANT = "fixture-grant";
 type State = ReturnType<typeof initializeManagementAuthState>;
 type Available = Extract<State, { available: true }>;
 type Session = NonNullable<ReturnType<typeof issueGuiSession>>;
-/** What the listener observed: the kernel peer, plus whatever headers the client chose to send. */
 type Wire = { peer: string | null; headers?: Record<string, string> };
 
 const LOCAL: Wire = { peer: "127.0.0.1" };
@@ -124,7 +123,6 @@ function pair(config: OcxConfig, state: Available, origin = ORIGIN): Session {
 const sessionHeaders = (session: Session): Record<string, string> => ({ "X-OpenCodex-API-Key": session.token,
   "X-OpenCodex-GUI-Origin": session.browserOrigin, "X-OpenCodex-CSRF-Token": session.csrfToken });
 
-/** The gate and the dispatcher exactly as the listener runs them, with the Claude upstream injected. */
 async function call(config: OcxConfig, state: Available, wire: Wire, method: string, path: string,
   credentials: Record<string, string>, body?: unknown, origin = ORIGIN, deps: ManagementContext["deps"] = {}): Promise<{ status: number; json: any }> {
   const url = new URL(path, origin);
@@ -308,7 +306,6 @@ describe("the reset reads advise only what the server accepts", () => {
     req: new Request(server + "/api/grok/reset-coupons", { headers: { Host: new URL(server).host, ...(page ? { "X-OpenCodex-GUI-Origin": page } : {}) } }),
     config, principal: "admin-token", guiSessionIssuance: null, deps: livePort === undefined ? {} : { liveListenPort: () => livePort },
   }));
-  /** Mint for the advised page and redeem it against the server the page talks to, as the browser would. */
   const redeems = (config: OcxConfig, server: string, page: string) => {
     const state = available(config), { grant } = createGuiPairingGrant(page, config, state);
     const req = new Request(server + "/opencodex-session", { method: "POST", headers: { Host: new URL(server).host, Origin: page } });

@@ -307,7 +307,6 @@ describe("ordering guards", () => {
         expect(kind).toBe("failed");
         expect(loadTarget(io, secret)).toEqual({ ok: false, why: "read-failed" });
       }
-      // A genuinely absent path is the other side of the distinction.
       expect(io.statKind(join(home, "definitely-not-there"))).toBe("missing");
     } finally {
       chmodSync(join(home, "locked"), 0o700);
@@ -329,12 +328,6 @@ describe("ordering guards", () => {
     expect(status.reason).toBe("unowned-key");
   });
 
-  /**
-   * The records file is keyed by client, so a mismatched `clientId` inside the
-   * entry only arises from a hand-edited or half-migrated store. It still must
-   * not grant ownership: the writer would then remove fragments on behalf of a
-   * client that never applied anything here.
-   */
   test("a record whose clientId disagrees with its key never grants ownership", () => {
     const text = seedOurConfig();
     const record = seedRecord(text);
@@ -347,11 +340,6 @@ describe("ordering guards", () => {
     expect(status.reason).toBe("unowned-key");
   });
 
-  /**
-   * An unreadable memory is never permission to delete. A corrupt records file
-   * means "we remember nothing", and our block on disk then reads as someone
-   * else's — not as ours to overwrite or remove.
-   */
   test("a corrupt records file fails closed to conflict, never to current", () => {
     const text = seedOurConfig();
     seedRecord(text);
@@ -359,7 +347,6 @@ describe("ordering guards", () => {
     const status = readIntegrationState(input());
     expect(status.state).toBe("conflict");
     expect(status.reason).toBe("unowned-key");
-    // No stale provenance leaks out of a memory we could not read.
     expect(status.appliedAt).toBeUndefined();
     expect(status.lastOpId).toBeUndefined();
   });
@@ -396,13 +383,6 @@ describe("classifier unit behavior", () => {
   });
 
   test("a document whose container is an array is unsafe, not absent", () => {
-    /*
-     * This used to assert `absent`, on the reasoning that not throwing was
-     * enough. It is not: `absent` authorizes an apply, and `setPath` replaces
-     * a non-object container with `{}` on its way to our leaf — so a user with
-     * `providers: []` (legal in their schema, not in ours) had it silently
-     * replaced by an operation that reported success.
-     */
     const result = classifyIntegration({
       fileText: "{}",
       fileIsRegular: true,
@@ -519,13 +499,11 @@ describe("classifier unit behavior", () => {
     expect(parseConfig("[{\"a\": 1}, {\"a\": 2}]", "json")).toEqual([{ a: 1 }, { a: 2 }]);
     expect(parseConfig("{\"a\": \"x:y\", \"b\": \"a\"}", "json"))
       .toEqual({ a: "x:y", b: "a" });
-    // A colon and a brace inside a string must not be read as structure.
     expect(parseConfig("{\"a\": \"{\\\"a\\\": 1, \\\"a\\\": 2}\"}", "json"))
       .toEqual({ a: "{\"a\": 1, \"a\": 2}" });
   });
 
   test("parseConfig keeps json numbers that underflow to a genuine zero", () => {
-    // Exact-zero spellings: the value never changes, only the spelling may.
     expect(parseConfig("{\"a\": 0e10}", "json")).toEqual({ a: 0 });
     expect(parseConfig("{\"a\": 0.0}", "json")).toEqual({ a: 0 });
     // A subnormal is a representable nonzero double — it survives a rewrite.
@@ -567,7 +545,6 @@ describe("classifier unit behavior", () => {
       .toEqual({ a: 9007199254740992 });
     expect(parseConfig("{\"a\": 9007199254740993.0}", "json"))
       .toEqual({ a: 9007199254740992 });
-    // The guard is json-only: json5 keeps today's behavior.
     expect(parseConfig("{\"a\": 9007199254740993}", "json5")).toEqual({ a: 9007199254740992 });
   });
 
@@ -729,10 +706,6 @@ describe("ownership is scoped to recorded fragments", () => {
   });
 
   test("json clients report a sibling edit as stale, not conflict", () => {
-    // Strict JSON cannot carry comments — a commented file fails parsing long
-    // before this branch — so rewriting the document cannot destroy anything
-    // but formatting. Refusing forever here dead-ended the integration on the
-    // user's first own config edit (#1631).
     const piContribution = { ...ownedContribution, clientId: "pi" as const };
     const piRecord: OwnershipRecord = {
       ...record,

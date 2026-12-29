@@ -141,7 +141,6 @@ test("connected sync makes a compatible override available to consumers without 
     expect(loadPersistedCodexRuntime(f.deps)?.command).toBe(f.old);
     probes.length = 0;
     const undo = assertClientCatalogCompatible(catalog);
-    // Version and bundled catalog both with, then without, the temporary override.
     expect(probes).toEqual([f.newer, f.newer, f.newer, f.newer]);
     expect(debugEnvs.at(-1)).toEqual(f.deps.env);
     expect(loadPersistedCodexRuntime(f.deps)).toMatchObject({
@@ -180,7 +179,6 @@ test("connected sync confirms the effective selection without the override befor
     const before = readFileSync(state, "utf8");
     expect(() => assertClientCatalogCompatible(catalog)).toThrow("shared catalog");
     expect(readFileSync(state, "utf8")).toBe(before);
-    // Both Hub and Link supply this observer to the same write gate.
     const observer = catalogObserver({ selectedCodexRuntime: { command: f.newer, version: "0.136.0", source: "environment" } });
     expect(() => assertClientCatalogCompatible(catalog, observer)).toThrow("shared catalog");
     expect(readFileSync(state, "utf8")).toBe(before);
@@ -209,8 +207,6 @@ test("connected sync shares a compatible absolute PATH discovery with other laun
   }));
   try {
     const catalog = JSON.stringify({ models: [{ slug: "example", supported_reasoning_levels: [], default_reasoning_level: "max" }] });
-    // A normal Hub/Link enrollment must not turn the first PATH hit into an
-    // unpinned discovery that a later full resolve would immediately replace.
     expect(assertClientCatalogCompatible(catalog, catalogObserver(undefined))).toBeUndefined();
     expect(loadPersistedCodexRuntime(f.deps)).toBeNull();
     expect(resolveCodexRuntime({ ...f.deps, env }).runtime.command).toBe(f.old);
@@ -337,7 +333,6 @@ test("priority-only resolution after recovery skips newer PATH launchers and PAT
   expect(loadPersistedCodexRuntime(deps)?.origin).toBe("discovered");
   expect(resolveCodexRuntime({ ...deps, discoverAlternatives: false }).runtime.command).toBe(f.newer);
   expect(probed).toEqual(new Set([f.old, f.newer]));
-  // Positive control: both incompatible binaries are visible to full discovery.
   expect(resolveCodexRuntime({ ...deps, discoverAlternatives: true }).runtime.version).toBe("0.190.0");
   expect(probed.has(launcher)).toBe(true);
   expect(probed.has(vendor)).toBe(true);
@@ -404,7 +399,6 @@ test("an unverified saved discovery cannot be downgraded to an older trusted CLI
   });
   expect(unknownVersion).toEqual({ kind: "none", reason: "selection_unverified" });
   expect(readFileSync(state, "utf8")).toBe(before);
-  // Once removed, the saved 0.177.3 no longer sets the floor. The gate observed 0.169.0 instead.
   rmSync(f.old);
   expect(recoverCodexRuntimeForCatalog(s => s.has("persistent"), { ...deps, incumbentVersion: "0.169.0" }).kind)
     .toBe("already-compatible");
@@ -595,7 +589,6 @@ test("the connect observer carries the PATH version from the rejected catalog in
         return f.deps.execFileSync(file);
       },
     };
-    // Run both real drivers against one disposable home. The observer supplies the version.
     const resolution = spyOn(runtime, "resolveCodexRuntime").mockImplementation(opts => resolve({ ...opts, ...isolated }));
     const handover = spyOn(recovery, "recoverCodexRuntimeForCatalog")
       .mockImplementation((accepts, opts) => recover(accepts, { ...isolated, ...opts }));
@@ -621,7 +614,6 @@ test("the connect observer carries the PATH version from the rejected catalog in
       expect(state.repinned).toBe(upgrade);
       if (upgrade) {
         expect(loadPersistedCodexRuntime(f.deps)?.command).toBe(f.newer);
-        // The candidate ladder explicitly advertises both values.
         expect(observer.supportedEfforts?.()).toEqual(new Set(["max", "persistent"]));
         expect(undo?.()).toBe(true);
         expect(existsSync(path)).toBe(false);
@@ -663,7 +655,6 @@ test("the candidate loop respects both the observed version and a still-valid pi
   const f = fixture();
   const state = join(f.configDir, "codex-runtime.json");
   const before = readFileSync(state, "utf8");
-  // 0.178.0 beats the 0.177.3 pin but would downgrade the CLI observed at the gate.
   const result = recoverCodexRuntimeForCatalog(s => s.has("persistent"), {
     ...f.deps, incumbentVersion: "0.179.0",
   });
@@ -717,7 +708,6 @@ test.skipIf(process.platform === "win32")("recovery reads the replacement's actu
   writeFileSync(f.newer, "#!/bin/sh\nprintf '%s\\n' '{\"models\":[{\"slug\":\"fixture\",\"base_instructions\":\"fixture\",\"supported_reasoning_levels\":[{\"effort\":\"high\"},{\"effort\":\"persistent\"}]}]}'\n");
   // The selected runtime's own ladder is re-read after the stamp, so it needs a real catalog too.
   writeFileSync(f.old, "#!/bin/sh\nprintf '%s\\n' '{\"models\":[{\"slug\":\"fixture\",\"base_instructions\":\"fixture\",\"supported_reasoning_levels\":[{\"effort\":\"high\"}]}]}'\n");
-  // 0.167.0, as on the fleet: from 0.177.0 the ladder grants Persistent regardless of the bundled catalog.
   const { supportedEfforts: _unused, ...rest } = f.deps;
   const deps = { ...rest, execFileSync: (file: string) => file === f.old ? "codex-cli 0.167.0" : rest.execFileSync(file) };
   expect(recoverCodexRuntimeForCatalog(s => s.has("persistent"), deps).kind).toBe("repinned");

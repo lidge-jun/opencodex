@@ -59,7 +59,6 @@ function policy() {
 
 interface Turn { finish: () => void; observer: LinkTurnObserver | undefined; turnId: number; input: unknown }
 
-/** Stands in for the shared handler: a create begins a turn and enters the pipeline with an observer. */
 function pipelineHandler() {
   const turns: Turn[] = [];
   let nextId = 0;

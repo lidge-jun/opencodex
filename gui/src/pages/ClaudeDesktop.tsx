@@ -5,6 +5,7 @@ import { makeCollapseStore, toggleInSet } from "./collapse-store";
 import { IconChevron } from "../icons";
 import { EmptyState, Notice, Select } from "../ui";
 import { LOCALES, useI18n, type TFn, type TKey } from "../i18n/shared";
+import { formatContextWindow } from "../intl-formatters";
 import { readJsonIfOk, readJsonOrThrow } from "../fetch-json";
 import { readSessionListCacheEntry, writeSessionListCacheEntry } from "../session-list-cache";
 import { useDataSurface } from "../data-surface";
@@ -37,10 +38,6 @@ import {
   type Family,
 } from "./claude-desktop-roles";
 
-/**
- * Family collapse lives under its own key: the Models page collapses PROVIDERS, and a
- * shared key would make folding "opus" here fold a provider of the same name there.
- */
 const FAMILY_COLLAPSE = makeCollapseStore("ocx.claudeDesktop.collapsedFamilies.v2");
 
 interface DesktopModel {
@@ -82,22 +79,12 @@ interface DesktopStatus {
   applied: boolean;
   appliedAt: string | null;
   stale: boolean;
-  /**
-   * Whether Desktop's _meta.json appliedId actually points at our profile.
-   * Desktop serves only that one, so false means it is ignoring us even when
-   * `applied` (our saved fingerprint) says otherwise. null = undeterminable.
-   */
   activeProfile?: boolean | null;
   /** The static list Desktop runs now; null/absent when there is none to read. */
   appliedModels?: AppliedDesktopModel[] | null;
   health: { lastRequestAt: string | null; requestCount: number; errorCount: number };
 }
 
-/**
- * The status poll accepts any JSON today, so an error-shaped or malformed OK
- * payload would be cached and rendered as a real status until the next poll.
- * Validate before trusting either the wire or the cache.
- */
 function isDesktopStatus(value: unknown): value is DesktopStatus {
   if (typeof value !== "object" || value === null) return false;
   const v = value as Record<string, unknown>;
@@ -196,10 +183,6 @@ function errorMessage(value: unknown, fallback: string): string {
 /** Stands in for the route inside the translated template so the status text can be split out. */
 const ROUTE_SLOT = "\u2063route\u2063";
 
-/**
- * A stored role choice that went unavailable, as the select shows it: the route may truncate,
- * the translated status around it never does, so a narrow trigger still says it is unavailable.
- */
 function UnavailableRouteLabel({ route, t }: { route: string; t: TFn }) {
   const [before = "", after = ""] = t("claudeDesktop.roles.unavailableOption", { route: ROUTE_SLOT }).split(ROUTE_SLOT);
   return (
@@ -209,16 +192,6 @@ function UnavailableRouteLabel({ route, t }: { route: string; t: TFn }) {
       {after && <span className="claude-role-option__status">{after}</span>}
     </span>
   );
-}
-
-function formatContextWindow(value: number | undefined, t: TFn): string | null {
-  if (!value) return null;
-  // 1 MiB and above is a whole "1M": providers report 2^20 (1048576), and
-  // 1048576 / 1e6 = 1.048576 reads as a bug.
-  if (value >= 1_048_576) return t("claudeDesktop.contextM", { n: Math.round(value / 1_048_576) });
-  return value >= 1_000_000
-    ? t("claudeDesktop.contextM", { n: value / 1_000_000 })
-    : t("claudeDesktop.contextK", { n: Math.round(value / 1_000) });
 }
 
 type CachedDesktop = { data: DesktopResponse; profile: DesktopProfile };
@@ -393,10 +366,6 @@ export default function ClaudeDesktop({
   const statusState = statusResource.state;
   const status = statusState.data ?? cachedStatus;
   const statusFailed = statusState.showError;
-  // Until /status answers, the effective mode is unknown: the picker renders unchecked and
-  // disabled instead of flashing the gateway default at a first-party install. A confirmed
-  // /status failure unlocks it (the status bar already shows the error) so an apply can still
-  // be attempted, but no "current" badge is claimed.
   const modeKnown = status !== null;
   const modePickable = modeKnown || statusFailed;
   const effectiveMode: DesktopMode = status?.mode ?? "gateway";
@@ -417,11 +386,6 @@ export default function ClaudeDesktop({
   const firstPartyBindings = bindingsOverride ?? statusBindings ?? {};
   const pickerSuggestions = useMemo(() => status?.firstParty?.pickerSuggestions ?? [], [status]);
 
-  /**
-   * One path for both surfaces: the Advanced lanes move a model (makeDefault=false), the
-   * Models card makes it the family's default (makeDefault=true). Both update the lane's move
-   * target and announce, so Advanced never shows a stale destination after a role change.
-   */
   /** Drop unavailable assignments from the draft; Save writes it through the existing profile PUT. */
   const removeUnavailable = (routes: string[]) => {
     if (!profile || routes.length === 0) return;

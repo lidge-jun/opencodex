@@ -152,7 +152,6 @@ describe("JEV subscription fallback wire contract", () => {
     expect(decisionBody).not.toContain("forecast");
     expect(decisionBody).not.toContain("quota");
 
-    // The next reset makes the subscription eligible again.
     clearAccountQuota("sub");
     expect((await post(cfg)).status).toBe(200);
     expect(offered.at(-1)).toEqual([SUBSCRIPTION]);
@@ -249,7 +248,6 @@ describe("JEV subscription fallback wire contract", () => {
     ];
     reconcileJevQuotaActivation(cfg);
 
-    // Healthy namespace subscription target is offered and serves directly.
     expect((await post(cfg)).status).toBe(200);
     expect(offered.at(-1)).toEqual([nsTarget]);
     expect(sent.at(-1)!.kind).toBe("subscription");

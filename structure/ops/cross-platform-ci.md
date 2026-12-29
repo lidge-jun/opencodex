@@ -37,29 +37,44 @@ The [desktop membership contract](../runtime.md#codex-desktop-process-membership
 schedule trigger. By default PRs run `static`, `gates` and `test changed`. CI, harness, toolchain and
 dependency changes select the full Linux suite instead of `test changed`.
 
-`static` has the checks that need seconds: the privacy scan, `structure:check`, type checking,
-`check:arch`, `check:test-roster`, `check:i18n`, the skill surface and, for GUI changes, the GUI lint. It has
-no condition, so the first two run on every pull request, whatever its paths. The others need the `ci` scope.
-On a pull request the roster is compared with the base commit, which shows a line deleted by hand. A failed
-check does not stop the next one. `gates` has what needs minutes: release tooling, the GUI build, the
-storage-policy and api-usage tests, each in a Bun process and with a limit of its own, and last the GUI tests.
-`tests/ci-workflows/ci-static-job.test.ts` pins both.
+`static` has the checks that need seconds: on pull requests it first extracts `scripts/check-baseline-tamper.ts`
+(with `scripts/lib/repo-snapshot.ts` and `scripts/git-repository-env.ts`) from the trusted base commit (`HEAD^1`)
+via `git archive` and verifies proposed baselines as data, then executes Track A (typechecks) and Track B
+(scanners/linters) concurrently via `scripts/ci/run-static-checks.ts` without short-circuiting. Privacy,
+structure, `scripts/file-size-ratchet.ts`, `check:lint`, `check:function-budgets`, `check:ratchets`,
+`check:source-oracles`, `check:test-quality`, `check:vague-modules`, and `check:unused-exports` run
+unconditionally on every pull request and dispatch regardless of `filters.ci`, alongside PR-diff
+`check:baseline-tamper` and `check:comments` (`HEAD^1`, including stacked PRs, hashed into `slice-reuse.mjs`).
+`ci`-scoped runs add type checking, `check:arch`, `check:test-roster`, `check:i18n`, `check:state-registry`,
+the skill surface, GUI lint on GUI changes, the JS semantics corpus, and nine fast repo-wide `tests/`-scanning
+guards (`test-layout`, `file-size-ratchet`, `fixture-dir-uniqueness`, `ci-windows-test-set`, `ci-affected-tests`,
+`cold-spawn-warmup`, `test-home-guard`, `repo-hygiene`, `structure-ssot`). `gates` has what needs minutes:
+all `.github/scripts/*.test.cjs` and Pages deployment contract suites, the full GUI build (`tsc -b && vite build`),
+the storage-policy and api-usage tests, each in a Bun process and with a limit of its own, GUI tests (Stage 1
+affected subset via `scripts/ci/affected-gui-tests.ts`; full `gui/tests` suite on Stage 2 `ci:train`/`ci:full`
+and Stage 3 manual dispatches), and a hard PR-only scoped React Doctor check on GUI changes using
+`gui/doctor.config.json`. Test shards use `gui`'s `build:bundle` (`vite build`) since `gates` already runs
+`tsc -b`. `tests/ci-workflows/ci-static-job.test.ts` and `tests/ci-workflows/ci-fast-stage1.test.ts` pin both.
 
 Steps that several jobs share are YAML anchors in `ci.yml`. The `ci` job runs
-`scripts/ci/assert-requested-jobs.sh`, which knows for each event which jobs it asked for.
+`scripts/ci/assert-requested-jobs.sh`, which knows for each event which jobs it asked for and verifies
+every claimed PR slice reuse fail-closed via `scripts/ci/slice-reuse.mjs verify`.
 
-While the repository variable `LIDGE_RUNNERS` is `on`, trusted runs of `static`, `gates`, `test`, `test
-changed`, `docs site build` and the Linux jobs of `rust-crates.yml` use a self-hosted pool. Trusted means a
-manual run, a branch of this repository, or a pull request by an owner, member or collaborator, from a fork too. Every other run
-uses `ubuntu-latest`. This routing is operational. The approval policy for fork pull requests is the security
-boundary, because a pull request can edit the workflow that it runs. The machines of the pool keep their home,
-tool and package caches between jobs. Docker, the credential store and the global npm install therefore
-stay on hosted runners, and so do the two parity jobs.
+While the repository variable `LIDGE_RUNNERS` is `on`, trusted non-bot runs (excluding Dependabot and
+Renovate) of fast Stage 1 jobs (`static`, `gates`, `test changed`, `docs site build`) and the Linux jobs of
+`rust-crates.yml` (`check`, `package`) use the self-hosted `lidge` pool for same-repository PRs and
+`OWNER`/`MEMBER`/`COLLABORATOR` forks. External contributor fork PRs, Dependabot/Renovate PRs, and every run
+while `LIDGE_RUNNERS` is off stay 100% on `ubuntu-latest`. PR slice reuse is stricter still: it rejects all
+forks (including collaborator forks) and PRs authored or triggered by `dependabot*`, `renovate*`, or
+`github-actions[bot]` (other same-repo automation bots can opt out with `ci:no-reuse`). Full Linux `test`
+shards always run on `ubuntu-latest` so they never starve the 2-slot `lidge` pool. Docker, the credential
+store, the global npm install, and both parity jobs also stay on disposable hosted runners.
 
-The Linux suite has two shards. On the pool each runs four workers with batches of 48 files and 240 seconds, so
-one worker process still sees about twelve files. A hosted runner keeps one worker, twelve files and 120 seconds,
-which is why the job limit is 60 minutes. The GUI tests in `gates` follow the same rule: four workers on the pool,
-one on a hosted runner.
+The full Linux suite runs in four hosted `ubuntu-latest` shards (`test 1/4..4/4`), each with two workers,
+batches of 24 files, 240-second batch deadlines, and a 45-minute job limit. Excluding the nine repo-wide
+`tests/` guards from `TEST_FILE_SCOPE=general` (they run in `static`) keeps the four Linux shards mutually
+independent for test-file edits (while `slice-reuse.mjs` hashes explicit cross-test readers with their
+targets). The GUI tests in `gates` run four workers on `lidge` and one on hosted.
 
 When a pull request is merged or closed, `.github/workflows/pr-close-cancel.yml` cancels its unfinished
 `pull_request` runs. It never touches a manual run. A run whose name has no pull request number stays while
@@ -74,17 +89,31 @@ ones up to 600. The job summary counts what was deferred to the next batch run, 
 edge that neither an import nor a path in a test shows, such as a script that reads a changed file as data,
 is not followed.
 
-Labels add heavier lanes to a pull request: `ci:full` (full Linux, for any path), `ci:windows` and
-`ci:macos`. `scripts/ci/pull-request-labels.sh` reads them from the API when the run starts, because a re-run
-repeats the old event. An API error fails the run. A label starts no run by itself. When one of the three
-changes, `.github/workflows/pr-ci-labels.yml` compares the time with the step that read the labels. If the
-run had read them before, it is cancelled and run again, so an older green result cannot answer a later
-request. Labels set together with a new pull request need no second run, and other labels touch nothing. A
-fork run that waits for a maintainer's approval is never started this way. GitHub starts no run again that is
-older than 30 days or had 50 attempts (the check stops one hour before the 30 days), and a run from before a change of the target branch would test the old target. Then, and when an old run without a number in its name may belong to a second
-pull request with the same branch, this check fails and asks for a new commit, so do not merge on the older green `ci`. A push in the seconds of a restart can cancel the run of the new commit. The check then fails and names that commit, and its run has to be started again by hand. The `ci` job reads the labels
-once more at the end and fails if they are not the ones the run had read. No job condition reads the draft state: the readiness gate marks a pull
-request ready with `GITHUB_TOKEN`, which starts no workflow, so a job skipped on a draft would never run.
+Labels control Stage 2 lanes and slice reuse on a pull request: `ci:train` (Stage 2 batched train: four
+hosted Linux shards, full GUI suite, and automatic Windows shards when Windows-sensitive), `ci:full` (four
+hosted Linux shards + full GUI suite for any path), `ci:windows`, `ci:macos`, and `ci:no-reuse` (opt-out
+forcing 100% fresh execution). `scripts/ci/pull-request-labels.sh` reads all five from the API when the run
+starts, because a re-run repeats the old event. An API error fails the run. A label starts no run by itself.
+When any of the five changes, `.github/workflows/pr-ci-labels.yml` compares the time with the step that read
+the labels and restarts the run if it had already read them.
+
+On same-repository pull requests excluding `dependabot*`, `renovate*`, and `github-actions[bot]` (`ci.yml`
+and `rust-crates.yml`), `scripts/ci/slice-reuse.mjs` hashes each slice's inputs (including lockfile/workflow/
+harness foundation) and skips unchanged green jobs or individual shards in 0 seconds when a direct-execution
+green witness exists on the same PR (`tests/ci-workflows/ci-slice-reuse.test.ts` pins eligibility,
+Central-Directory ZIP parsing, redirect token stripping, and fail-closed verification). Slice reuse is
+hardcoded off on all forks (including collaborator forks), `dependabot*`, `renovate*`, `github-actions[bot]`,
+`dev` pushes, `workflow_dispatch`, `schedule`, `windows-full.yml`, `service-lifecycle.yml`, and `release.yml`
+(other same-repo automation bots can opt out with `ci:no-reuse`). Stage 3 release evidence remains
+100% fresh exact-head full execution. A fork run that waits for a maintainer's approval is never started by
+label events. GitHub starts no run again that is older than 30 days or had 50 attempts (the check stops one
+hour before the 30 days), and a run from before a change of the target branch would test the old target.
+Then, and when an old run without a number in its name may belong to a second pull request with the same
+branch, this check fails and asks for a new commit, so do not merge on the older green `ci`. A push in the
+seconds of a restart can cancel the run of the new commit. The check then fails and names that commit, and
+its run has to be started again by hand. The `ci` job reads the labels once more at the end and fails if
+they are not the ones the run had read. No job condition reads the draft state: the readiness gate marks a
+pull request ready with `GITHUB_TOKEN`, which starts no workflow, so a job skipped on a draft would never run.
 
 A full `lane=all` dispatch from `dev` provides evidence for its exact source SHA; a PR green, with or without
 labels, or a narrower dispatch is not full-platform evidence. After a batch of merges, maintainers run one

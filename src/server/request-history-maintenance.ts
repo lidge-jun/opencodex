@@ -1,10 +1,3 @@
-/**
- * Runs the request-history index upkeep on the Home's existing maintenance timer.
- *
- * Once a day it lets `maintainRequestHistoryIndex` remove an index in an old format or one nobody
- * has read for a month. While the file is in use it asks again on the next tick. The module stays
- * free of SQLite: the indexer loads only when there is a file to look at.
- */
 import { readdirSync } from "node:fs";
 import { getConfigDir } from "../config/paths";
 

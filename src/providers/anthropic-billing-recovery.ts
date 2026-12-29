@@ -5,11 +5,7 @@ import { readAnthropicBillingRefusal } from "./anthropic-billing-refusal";
 import { hasKeyPoolFailover, rotateProviderTransportOnAnthropicBilling } from "./key-failover";
 import type { OcxProviderTransport } from "./xai-transport";
 
-/**
- * Whether a provider can recover a credit-balance refusal by key rotation. This is an
- * eligibility predicate for send accounting, not a recovery site: the one billing recovery
- * loop in adapter-dispatch.ts keeps its own `hasKeyPoolFailover` guard.
- */
+/** Whether a provider can recover a credit-balance refusal by key rotation. */
 export function isAnthropicBillingKeyPool(provider: OcxProviderConfig): boolean {
   return provider.adapter === "anthropic" && hasKeyPoolFailover(provider);
 }

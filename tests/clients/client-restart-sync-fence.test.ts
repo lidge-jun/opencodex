@@ -1,12 +1,3 @@
-/**
- * A failed client restart must not let a sync admitted before it commit afterwards (#8416).
- *
- * The bound restart drains the listener and starts a replacement; when the replacement fails, this
- * runtime serves again. A Home sync already past admission used to keep writing client files while
- * the listener closed, and could then commit an obsolete Home decision into the runtime that rolled
- * back, because the rollback republished an identical runtime record. Everything here is the real
- * runtime and the real sync guard; only the replacement start is replaced, and it fails.
- */
 import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";

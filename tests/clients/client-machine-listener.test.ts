@@ -264,15 +264,6 @@ describe("client machine listener", () => {
 });
 
 describe("the served document states the client role", () => {
-  // The GUI decides whether a machine plane exists from this tag alone
-  // (gui/src/api-targets.ts `isConnectedRuntime` / `discoverApiTargets`). A missing tag is
-  // not cosmetic: discovery returns standalone targets immediately and never queries
-  // /api/machine/status, so a connected client renders as a plain install — no hub usage
-  // scope, no "this machine" panel, no connected-client list.
-  //
-  // Asserted against `serveGuiFile` directly rather than over HTTP, because the listener
-  // falls through to a JSON payload when `gui/dist` is absent, and a checkout without a
-  // GUI build would make an HTTP-level assertion pass vacuously.
   test("the client dashboard document carries the role tag", () => {
     const dist = mkdtempSync(join(tmpdir(), "ocx-gui-dist-"));
     try {
@@ -529,10 +520,8 @@ describe("client machine listener in link mode", () => {
     const body = await machine.json() as {
       machineBase: string; sharedBase: string; sharedServerOrigin: string; managementTransport: string; relayTargetCheck?: string; link?: unknown;
     };
-    // #6957: the dashboard's shared plane is this listener's relay base, read-only, to the Home.
     expect(body.sharedBase).toBe(`${body.machineBase}/api/machine/hub-relay`);
     expect(body.managementTransport).toBe("relay");
-    // Link mode is read-only; it does not advertise a mutation target check.
     expect(body).not.toHaveProperty("relayTargetCheck");
     expect(body.link).toEqual({ linkId: `lnk_${"b".repeat(16)}`, home: "home-mac", readOnly: true });
     expect(body.sharedServerOrigin).toBe(body.machineBase);
@@ -641,7 +630,6 @@ describe("client machine listener in link mode", () => {
     });
     expect((await fetch(url, { method: "POST", headers: await guiHeaders(server, true), body: "{}" })).status).toBe(404);
     expect(readFileSync(file, "utf8")).toBe(content);
-    // Served locally: the Child's own evidence, never relayed to the Home.
     expect(upstream).toHaveLength(0);
   });
 

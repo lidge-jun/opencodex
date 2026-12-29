@@ -4,7 +4,6 @@ import type { RequestLogContext } from "./request-log";
 /** An observed refusal stays terminal even when a planned replacement never reaches the wire. */
 export const sealedCredentialRefusals = new WeakSet<PersistedUsageAttempt>();
 
-/** Selection can stage a different account for spend admission before an executor uses it. */
 export function retainRefusedAccount(logCtx: RequestLogContext): boolean {
   const attempt = logCtx.activeAttempt;
   if (!attempt || !sealedCredentialRefusals.has(attempt)) return false;

@@ -906,7 +906,6 @@ describe("Cursor live transport incomplete-frame EOF", () => {
     const { failure } = await runTurn(stream => {
       stream.respond({ ":status": 200, "content-type": "application/connect+proto" });
       stream.write(Buffer.from(validEmptyFrame()));
-      // Three bytes of the next header, then the peer drops: previously a silent success.
       stream.end(Buffer.from([0, 0, 0]));
     });
     expect(failure).toBeDefined();

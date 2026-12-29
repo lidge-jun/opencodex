@@ -269,7 +269,6 @@ export function issueGuiSession(
   return resumeGuiDevice(req, config, state, context?.now) ?? issueGuiSessionFromState(req, config, state, context);
 }
 
-/** Returns the recorded issuance for the session that authorized this request. */
 export function managementSessionIssuance(
   req: Request,
   state: ManagementAuthState,

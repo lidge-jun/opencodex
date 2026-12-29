@@ -7,16 +7,12 @@ export type CompatibilitySuiteDraft = {
 export type UnknownCostCapMode = "allow" | "exclude";
 export type OptionalBoolean = "" | "true" | "false";
 
-export type RoutingProfileCandidate = {
+type RoutingProfileCandidate = {
   provider: string;
   model: string;
 };
 
-/**
- * Draft-only candidate carrying a stable client-side identity for list keys.
- * The key never reaches the server: `routingProfilePutBody` strips it.
- */
-export type RoutingProfileDraftCandidate = RoutingProfileCandidate & { key: string };
+type RoutingProfileDraftCandidate = RoutingProfileCandidate & { key: string };
 
 let draftCandidateKey = 0;
 function newDraftCandidateKey(): string {
@@ -69,7 +65,6 @@ export type RoutingProfileDto = {
     degradedEvidence?: UnknownEvidenceMode;
   };
 };
-
 
 export type RoutingProfileDraft = {
   id: string;
@@ -134,10 +129,6 @@ export function normalizeCompatibilitySuites(raw: unknown): CompatibilitySuiteDr
   return suites;
 }
 
-/**
- * Normalize an optional compatibility DTO. Malformed blocks become `undefined`
- * (treated as no compatibility policy) rather than crashing the editor.
- */
 export function normalizeCompatibilityDto(
   raw: unknown,
 ): RoutingProfileDto["compatibility"] | undefined {
@@ -275,7 +266,7 @@ function compactRecord(record: Record<string, unknown>): Record<string, unknown>
   return Object.fromEntries(Object.entries(record).filter(([, value]) => value !== undefined));
 }
 
-export type RoutingProfileWriteMode = "create" | "update";
+type RoutingProfileWriteMode = "create" | "update";
 
 export function routingProfilePutBody(
   draft: RoutingProfileDraft,

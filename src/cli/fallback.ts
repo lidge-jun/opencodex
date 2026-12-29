@@ -10,7 +10,7 @@ import {
   type RuntimeApiDeps,
 } from "./runtime-api";
 
-export const FALLBACK_USAGE = `Usage:
+const FALLBACK_USAGE = `Usage:
   ocx fallback status [--json]
   ocx fallback off   [--kind model|provider|all] [--provider <name> | --route <selector> | --device <id|alias>] [--json]
   ocx fallback on    [--kind model|provider|all] [--provider <name> | --route <selector> | --device <id|alias>] [--json]

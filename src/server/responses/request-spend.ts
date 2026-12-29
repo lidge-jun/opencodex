@@ -14,15 +14,9 @@ export interface TerminalSpendUsage {
 }
 
 type RecordSendUsage = (usage: TerminalSpendUsage) => void;
-/**
- * Which routed send a reading covers: the send that was newest when the parse started (the one
- * that produced the response being parsed), or the send that is newest now (a retry the parser
- * dispatched itself, whose response it has just finished reading).
- */
 export type RoutedSendReadingCover = "issuing" | "newest";
 const adapterResponseSpend = new WeakMap<Response, RecordSendUsage>();
 
-/** Bind an image-recovery response after its retry ladder has finished reporting sends. */
 export function bindAdapterResponseSpend(response: Response, record: RecordSendUsage | undefined): void {
   if (response.ok && record) adapterResponseSpend.set(response, record);
 }
@@ -36,24 +30,14 @@ export function adapterResponseSpendObserver(response: Response): ((event: Adapt
   };
 }
 
-/** Settles one request's durable spend entries once its terminal usage is known. */
 export interface RequestSpendSettlement {
   settle(usage: TerminalSpendUsage | undefined): void;
-  /**
-   * Bind the usage a routed response reports to the routed send that is latest when its parse
-   * starts. Legs run in sequence, so that send is the one that produced the response (#8902).
-   * A parser that dispatches its own retry (Kiro's completion retry) reports one reading per
-   * physical response; each later reading covers the routed send that is newest when it arrives.
-   * A send keeps the first reading bound to it, and a send with none stays unresolved. A null
-   * reading marks the send unmetered: its response reported no usage of its own, so it stays
-   * unresolved even when it is the last routed send the aggregate fallback would settle.
-   */
+  /** Legs run in sequence, so that send is the one that produced the response. */
   captureRoutedSendUsage?(): ((usage: TerminalSpendUsage | null, cover?: RoutedSendReadingCover) => void) | undefined;
 }
 
 export interface SpendTargetIdentity extends SpendScopes {
   readonly targetKey?: string;
-  /** Helpers preserve other bookings and do not own the routed model's terminal usage. */
   readonly auxiliary?: boolean;
   readonly estimate?: { inputTokens: number; outputCeilingTokens: number };
   /**
@@ -91,11 +75,6 @@ export function captureRequestSpendPolicy(policy: SpendAdmissionPolicy = sharedS
   return Object.freeze({ root: Object.freeze({ ...policy.root }), identity: Object.freeze({ ...policy.identity }), pool: Object.freeze({ ...policy.pool }) });
 }
 
-/**
- * The aggregate usage left for the last routed send once the other routed sends settled their own
- * readings, so no token is booked twice. Undefined when those readings account for all of it: the
- * last send then reported nothing of its own and stays unresolved.
- */
 function netOfOtherSends(total: TerminalSpendUsage | undefined, others: readonly (TerminalSpendUsage | null | undefined)[]): TerminalSpendUsage | undefined {
   const settled = others.filter((usage): usage is TerminalSpendUsage => usage !== undefined && usage !== null);
   if (!total || settled.length === 0) return total;
@@ -106,27 +85,9 @@ function netOfOtherSends(total: TerminalSpendUsage | undefined, others: readonly
   return inputTokens || outputTokens ? { inputTokens, outputTokens } : undefined;
 }
 
-/**
- * One request's entries in the durable spend ledger (#4707).
- *
- * The ledger has had the whole reserve/dispatch/settle vocabulary since #4546 and no production
- * caller: `spend-ledger.jsonl` was never created by ordinary traffic, and the ceilings the
- * feature advertised stayed process-local and count-only, resetting on restart. This is the
- * caller.
- *
- * It books one entry per physical send by observing the request's own send counter rather than
- * by being called from each dispatch site. That counter moves exactly once per physical send,
- * so one entry per increment is one entry per send -- and a dispatch path added later cannot
- * forget to book, which is how the previous wiring attempt ended up with no caller at all.
- *
- * Image-recovery receipts carry their own usage, or null if usage is unknown. A request with one
- * routed send settles it with the aggregate terminal usage. When a request makes several routed
- * sends (a terminal-guard re-ask, an empty-completion retry, a hosted-search iteration), each send
- * settles with the usage its own response reported (#8902). The last routed send falls back to the
- * aggregate net of what the other sends reported, and is left unresolved if nothing remains or if
- * its response was marked unmetered. Other unknown sends remain unresolved at their reservation
- * estimates.
- */
+// The ledger has had the whole reserve/dispatch/settle vocabulary since #4546 and no production
+// caller: `spend-ledger.jsonl` was never created by ordinary traffic, and the ceilings the feature
+// advertised stayed process-local and count-only, resetting on restart.
 export function createRequestSpendTracker(
   logCtx: Pick<
     RequestLogContext,
@@ -260,15 +221,7 @@ export function createRequestSpendTracker(
     if (ledger().finishSeed(seed, tracker)) retiredSeeds.delete(seed);
     return true;
   };
-  /**
-   * Confirm the sends this request has already moved past.
-   *
-   * Legacy direct charges infer dispatch from a later send. Exact budget reservations wait
-   * for their own dispatch/report instead: reserving B does not prove that A left, and A
-   * must remain refundable if B reports first. The newest direct charge stays open.
-   * A crash resolves every surviving reservation as unresolved spend regardless of this mark,
-   * because a journal that lost its tail cannot prove a send never left.
-   */
+  /** Confirm the sends this request has already moved past. */
   const confirmOlderSends = (): void => {
     for (const sendId of live.slice(0, -1)) {
       if (!pendingDispatch.has(sendId)) ledger().markDispatched(sendId);

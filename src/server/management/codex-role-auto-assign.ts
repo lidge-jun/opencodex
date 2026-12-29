@@ -1,9 +1,3 @@
-/**
- * The read-only half of role auto-assign and delegation Suggest: size the roles or the described
- * work with one model call, gather the prices and scores, and return what recommendModels proposes.
- * Nothing is written here; the dashboard and "ocx agent roles suggest --apply" apply a proposal
- * through the ordinary PUT /api/codex-agent-roles/{role}.
- */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { OcxConfig } from "../../types";
@@ -250,11 +244,6 @@ function capabilityReport(
 
 export const DELEGATED_WORK_ROLE = "delegated-work";
 
-/**
- * The same sizing for the Subagents page's delegation default: the work a parent hands its
- * preferred subagent is sized as one standing role, and the pick comes from the models that page
- * offers. Effort is always proposed, restricted to the Codex levels the page can save.
- */
 export async function proposeDelegationModel(options: {
   config: OcxConfig;
   work: string;

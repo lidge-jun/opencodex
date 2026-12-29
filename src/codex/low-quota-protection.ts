@@ -9,9 +9,7 @@ import type { LowQuotaNotice, LowQuotaNoticeSink } from "./low-quota-desktop-not
 
 type Dependencies = {
   persist?: (config: OcxConfig) => void | Promise<void>;
-  /** Injected sink; takes precedence over desktop delivery. */
   notify?: (notice: LowQuotaNotice, signal: AbortSignal) => void | Promise<void>;
-  /** Resolved per notice, and only while the live policy opts into actions.desktop. */
   desktopSink?: () => LowQuotaNoticeSink | undefined;
 };
 type EventBase = Omit<LowQuotaEvent, "timestamp" | "status" | "delivery">;
@@ -36,7 +34,6 @@ const RETRY_DELAYS_MS = [100, 250];
 const NOTICE_RETRY_MS = 5 * 60_000;
 const FLUSH_DEADLINE_MS = 500;
 
-/** Each server owns its own policy, episode state and deferred writer. */
 export function registerCodexLowQuotaProtection(config: OcxConfig, deps: Dependencies = {}): LowQuotaRegistration {
   const episodes = new Map<string, Episode>();
   const autoPausedAccounts = new Set<string>();
@@ -160,7 +157,6 @@ export function registerCodexLowQuotaProtection(config: OcxConfig, deps: Depende
   async function flush(): Promise<void> {
     if (closed) return;
     const deadline = Date.now() + FLUSH_DEADLINE_MS;
-    // Drain the in-flight write and any coalesced save before closing the owner.
     while (saveFlight || dirty) {
       cancelTimer();
       const flight = saveFlight ?? runSave();

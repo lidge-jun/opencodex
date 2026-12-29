@@ -36,7 +36,6 @@ export function injectionResults(value: unknown): FunctionResult[] {
   }
   return value as FunctionResult[];
 }
-/** Detect explicit multi-agent opt-in without inferring it from the model name. */
 export function isInjectionRequest(frame: InjectionFrame): boolean {
   return injectionRecord(frame.multi_agent) && frame.multi_agent.enabled === true;
 }

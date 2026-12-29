@@ -38,14 +38,6 @@ import {
 
 export type { FileIntegrationClientId };
 
-/*
- * Copy for the overwrite dialog, selected on WHICH conflict it is.
- *
- * Same operation, materially different thing being lost: `unowned-key` means a
- * block we did not write is in the way, `foreign-edit` means the user's own
- * change inside our block is what gets discarded. One sentence covering both
- * would have to be vague about the only part that matters.
- */
 function overwriteCopy(reason: string | undefined, path: string): ConsequenceCopy {
   return {
     titleKey: "integrations.dialog.overwrite.title",
@@ -326,12 +318,6 @@ function FileIntegrationControls({
     }
   };
 
-  /*
-   * Retry after an interrupted change.
-   *
-   * The server settles it first. Until then a preview describes half-changed files, and Cline's is refused outright.
-   * When the operation never took effect, its ordinary dialog opens, so the user confirms it against the settled file.
-   */
   const recoverInterrupted = async () => {
     if (pending) return;
     // Leaving the page or its tab moves the generation, and the answer must not open a dialog for it afterwards.
@@ -358,26 +344,12 @@ function FileIntegrationControls({
     else if (resume.opId) setRestoring({ opId: resume.opId, clientId: client });
   };
 
-  /*
-   * Re-read this surface's own data, then ask for the plan again.
-   *
-   * The state resource refreshes through the ordinary profile/client read, and the
-   * server's integration reads are the loads that retain an export roster. No new
-   * endpoint and no write: the preview stays a read, and the retry only repeats
-   * the question now that an answer exists.
-   */
   const recoverPlannedMutation = async () => {
     const pendingOperation = plannedMutation;
     if (!pendingOperation) return;
     // Close and any newer preview move the generation; a stale recovery must not revive it.
     const generation = previewGenerationRef.current;
     const defaults = pendingOperation.droidReasoningDefaults;
-    /*
-     * This read IS the recovery: the server retains its export roster from an
-     * ordinary integration load, so waiting for this one is what makes the
-     * next preview answerable. The resource refresh below only repaints the
-     * surface with the same data; it cannot be awaited for the answer.
-     */
     try {
       await loadIntegrationState(apiBase, client, undefined, profileId, hermesProfile);
     } catch {
@@ -424,24 +396,6 @@ function FileIntegrationControls({
     }
   };
 
-  /*
-   * The one way past a conflict. Separate from `mutate` because it must not be
-   * reachable from the switch: the switch is locked in this state precisely
-   * because we cannot know what the user wants kept, and the whole point of the
-   * escape hatch is that they say so.
-   *
-   * Errors are NOT swallowed here -- they propagate so ConsequenceDialog can
-   * render them inside the dialog, where the user still has the cancel button.
-   */
-  /*
-   * The switch means exactly what its label says.
-   *
-   * `stale` also means our block is in the file, so the switch reads applied —
-   * but it once sent `enabled: true` for that state, which asked the server to
-   * REFRESH while the control was labelled Disable. Turning a switch off has
-   * to remove the block; updating a stale block is a separate action with its
-   * own button below.
-   */
   const toggle = () => void requestMutation(enabled ? "disable" : "apply");
 
   if (!status) {

@@ -16,7 +16,6 @@ export interface RelayState {
 
 function closeUpstream(ws: WebSocket, code = 1000, reason = ""): void {
   if (ws.readyState === WebSocket.CONNECTING || ws.readyState === WebSocket.OPEN) {
-    // The client API only accepts 1000 or application close codes.
     ws.close(code === 1000 || (code >= 3000 && code <= 4999) ? code : 1000, reason);
   }
 }

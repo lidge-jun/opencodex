@@ -20,7 +20,7 @@ import {
 
 type LogRow = Record<string, unknown>;
 
-export const LOG_HISTORY_USAGE = `Usage:
+const LOG_HISTORY_USAGE = `Usage:
   ocx logs history [--provider <name>] [--model <id>] [--requested-model <id>]
       [--status <code>] [--conversation <id>] [--surface <name>] [--protocol <responses|chat|messages>]
       [--api-key-id <id>] [--profile <id>] [--fallback <true|false>] [--classifier-stage <all|stage1|stage2>]

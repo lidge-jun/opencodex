@@ -6,11 +6,6 @@ import {
   type TranslatorBudget,
 } from "../lib/translator-budget";
 
-/**
- * Cognition signs reasoning after text/tools. Claude Code treats a trailing empty
- * thinking block as its final result, so Messages needs reasoning before content.
- * Consume after raw-event preflight and drain on demand, avoiding a queue burst.
- */
 export async function* orderDevinMessagesOutput(
   source: AsyncIterable<AdapterEvent>,
   budget: TranslatorBudget,
@@ -54,8 +49,6 @@ export async function* orderDevinMessagesOutput(
     for await (const event of source) {
       const terminal = event.type === "done" || event.type === "error" || event.type === "incomplete";
       if (cancelled) {
-        // The adapter's cancellation terminal retains its measured usage. Client
-        // stream cancellation instead returns this iterator and stops consumption.
         if (terminal) { yield cancelledTerminal(event); return; }
         continue;
       }

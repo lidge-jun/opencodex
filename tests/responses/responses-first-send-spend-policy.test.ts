@@ -24,11 +24,6 @@ import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/iso
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { responsesSuccess } from "../helpers/combo-failover-upstream";
 
-/**
- * A Combo child decides once per request whether its prepaid first send is settled by the
- * physical-dispatch receipt (spend enforcement inactive) or by the shared physical-send
- * reporter (enforcement active). These pin what that decision relies on.
- */
 let home: string, prior: string | undefined, codex: IsolatedCodexHome, release: () => void;
 const servers: Array<ReturnType<typeof Bun.serve>> = [];
 beforeEach(() => {
@@ -57,7 +52,6 @@ const memoryJournal = (): SpendJournal => {
 const policyWith = (poolMaxTokens: number | undefined): SpendReservationPolicy => ({
   ...DEFAULT_SPEND_RESERVATION_POLICY, pool: poolMaxTokens === undefined ? {} : { maxTokens: poolMaxTokens },
 });
-/** A real tracker over an injected ledger, so enforcement follows the ledger's live policy. */
 function trackerFixture(enforced: boolean) {
   const ledger = createSpendReservationLedger({ journal: memoryJournal(), salt: "first-send-policy", policy: policyWith(enforced ? 1_000_000 : undefined) });
   const log: RequestLogContext = { model: "m", provider: "a", spendPoolId: "a", usageLogInputTokens: 10, spendOutputCeilingTokens: 0 };
@@ -117,7 +111,6 @@ for (const limited of [false, true]) test(`an early optional-tool query captures
   }
   ledger.reconfigure(identityPolicy(!limited));
   expect(child.hasCapturedSpendCeiling?.(target)).toBe(limited);
-  // Only the real accounting admission chooses its mode, using the original policy.
   parent.startRequest?.(target);
   expect(parent.spendPolicyStarted).toBe(true);
   expect(parent.spendEnforced).toBe(limited);
@@ -380,7 +373,6 @@ for (const pinnedWire of [false, true]) for (const lane of ["main", "search", "n
       }
       if (limited === "second") expect(queried).toContain(labels[1]!);
       if (lane === "named" && limited !== "neither") expect(body).toContain('"name":"Read"');
-      // Optional hosted work never changes this externally supplied owner's accounting mode.
       expect(budget.spendEnforced).toBe(false);
       expect(budget.spendAdmissionPolicy).toBeUndefined();
       expect(log.spendTracker).toBeUndefined();
@@ -434,7 +426,6 @@ for (const kind of ["legacy", "observerless", "derived"] as const) for (const sc
       const types = (wires[0]!.body.tools as Record<string, unknown>[]).map(tool => tool.type ?? "function");
       expect(types).toEqual(scope ? ["function"] : ["function", "advisor_20260301"]);
       expect((wires[0]!.headers.get("anthropic-beta") ?? "").includes("advisor-tool-2026-03-01")).toBe(scope === undefined);
-      // This compatibility holder retains its original receipt/accounting behavior.
       expect(holder.used).toBe(1);
       expect(parent.used).toBe(1);
       expect(log.spendTracker).toBeUndefined();
@@ -442,7 +433,6 @@ for (const kind of ["legacy", "observerless", "derived"] as const) for (const sc
   });
 }
 
-/** Combo -> Responses passthrough upstream, observing whether the policy had started at the wire. */
 for (const enforced of [false, true]) test(`passthrough Combo send starts spend policy from its booking before the wire (enforced=${enforced})`, async () => {
   const f = trackerFixture(enforced);
   const startedAtWire: boolean[] = [];
@@ -469,8 +459,6 @@ for (const enforced of [false, true]) test(`passthrough Combo send starts spend 
 }, 10_000);
 
 test("enforced spend counts a local refusal after beforeSend as one started send", async () => {
-  // Same accounting #6763's native Chat path has: `beforeSend` claims the send, and the retry
-  // helper reports it in `finally` whatever the send did, including a local refusal.
   const f = trackerFixture(true);
   const booking = f.budget.reserveDispatch({ sendClass: "initial", targetKey: "a/m", countedExternally: true });
   if (!booking.allowed) throw new Error("fixture reservation refused");

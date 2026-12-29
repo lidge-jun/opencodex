@@ -104,7 +104,6 @@ describe("errorDetailFor", () => {
     expect(errorDetailFor({ status: 503, errorCode: "server_busy" })).toEqual({ errorCode: "server_busy" });
     expect(errorDetailFor({ status: 200, upstreamError: "rate limit" })).toEqual({});
     expect(errorDetailFor({ status: 200, terminalStatus: "incomplete", upstreamError: "Output reached the requested token limit" })).toEqual({});
-    // A client close is not an upstream condition, whatever text the context captured.
     expect(errorDetailFor({ status: 499, upstreamError: "client closed request" })).toEqual({});
     expect(errorDetailFor({ status: 502, errorCode: "client_closed_request", upstreamError: "x" })).toEqual({ errorCode: "client_closed_request" });
   });
@@ -112,7 +111,6 @@ describe("errorDetailFor", () => {
   test("a recorded condition is kept only when it is a known member", () => {
     expect(errorDetailFor({ status: 429, upstreamCondition: "billing_exhausted", upstreamError: "rate limit" }).upstreamCondition).toBe("billing_exhausted");
     expect(errorDetailFor({ status: 429, upstreamCondition: PROVIDER_KEY }).upstreamCondition).toBeUndefined();
-    // A recorded condition follows the derivation rules: none on a success or a client close.
     expect(errorDetailFor({ status: 200, upstreamCondition: "rate_limited" }).upstreamCondition).toBeUndefined();
     expect(errorDetailFor({ status: 499, upstreamCondition: "rate_limited" }).upstreamCondition).toBeUndefined();
     expect(errorDetailFor({ status: 429, upstreamCondition: "constructor", upstreamError: "x" }).upstreamCondition).toBe("rate_limited");

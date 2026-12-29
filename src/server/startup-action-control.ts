@@ -152,10 +152,6 @@ function extractOcxErrorCode(text: string): string | null {
   return match ? match[0] : null;
 }
 
-/**
- * Classify a CLI install failure, keeping the machine marker separate from the
- * truncated user-facing diagnostic.
- */
 export function classifyCliInstallFailure(stdout: string, stderr: string, error: Error): CliInstallFailure {
   const stdoutText = stdout.trim();
   const stderrText = stderr.trim();
@@ -177,10 +173,6 @@ export function installFailureDetail(stdout: string, stderr: string, error: Erro
   return classifyCliInstallFailure(stdout, stderr, error).detail;
 }
 
-/**
- * Under OpenCodex Desktop the proxy has the GUI launch PATH, where no user-installed Codex is
- * visible. The shim installer gets the user's login-shell PATH instead (#6971).
- */
 async function installChildEnv(action: StartupInstallAction): Promise<NodeJS.ProcessEnv> {
   if (action !== "install-shim" || !(installLaunch.isDesktopSupervised ?? isDesktopSupervised)()) return process.env;
   return (installLaunch.withLoginShellPath ?? withLoginShellPath)(process.env);

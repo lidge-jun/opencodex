@@ -7,12 +7,10 @@ export type CursorNativeExecMode = "off" | "codex-sandbox" | "on";
 export const CURSOR_SANDBOX_FULL_ACCESS_RE = /sandbox_mode[^\n]{0,80}danger-full-access/i;
 
 /**
- * Config-owner-selected policy; explicit mode wins, legacy boolean maps to "on".
- * The UNSET default is "off". `nativeLocalExec: "on"` is the only non-legacy setting that
- * authorizes Cursor server-driven local read/write/delete/ls/grep/shell/fetch execution.
- * `nativeLocalExec: "codex-sandbox"` is kept as a recognized legacy/deprecated spelling but is
- * fail-closed: opencodex has no trustworthy per-request attestation that caller-supplied
- * Responses instructions/system/developer prose reflects a real Codex sandbox state.
+ * Config-owner-selected policy; explicit mode wins, legacy boolean maps to "on". `nativeLocalExec:
+ * "codex-sandbox"` is kept as a recognized legacy/deprecated spelling but is fail-closed: opencodex
+ * has no trustworthy per-request attestation that caller-supplied Responses
+ * instructions/system/developer prose reflects a real Codex sandbox state.
  */
 export function resolveCursorNativeExecMode(provider: OcxProviderConfig): CursorNativeExecMode {
   const mode = provider.nativeLocalExec;
@@ -22,8 +20,7 @@ export function resolveCursorNativeExecMode(provider: OcxProviderConfig): Cursor
 
 /**
  * True when the request itself declares the Codex full-access sandbox. Carriers are the
- * system/instructions entries and developer-role messages ONLY. This is diagnostic/context
- * metadata; request text is caller-controlled and never authorizes native local exec.
+ * system/instructions entries and developer-role messages ONLY.
  */
 export function cursorRequestDeclaresFullAccess(
   request: { system: string[]; messages: Array<{ role: string; content: string }> },

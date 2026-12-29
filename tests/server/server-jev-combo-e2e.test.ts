@@ -261,7 +261,6 @@ describe("JEV delegated task replay", () => {
     expect(buildJevState(restored)).toEqual(buildJevState({ input: [] }));
     rememberResponseState(restored, { id: "resp_legacy", output: [] });
     if (storage === "spill") {
-      // Demote the old entry first, then the new continuation.
       expect(evictOldestResponseContinuationForBudget()).toBeGreaterThan(0);
       expect(evictOldestResponseContinuationForBudget()).toBeGreaterThan(0);
     }
@@ -692,7 +691,6 @@ describe("JEV Combo runtime", () => {
     const withNormal = await criteriaFor(false);
     expect(withNormal.some(key => key.startsWith("astra/"))).toBe(true);
     expect(withNormal.some(key => key.startsWith("luna/"))).toBe(false);
-    // With no normal target reachable, the emergency target is still offered.
     expect(await criteriaFor(true)).toEqual([
       "luna/gpt-5.6-luna:low",
       "luna/gpt-5.6-luna:medium",

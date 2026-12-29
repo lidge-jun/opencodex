@@ -1,16 +1,3 @@
-/**
- * Detail view for one export client's config (devlog 260802/010).
- *
- * The panel's rows carry the two actions a user actually performs — copy and
- * download. Everything needed to *understand* the payload rather than move it
- * lives here: the config bytes, where the file goes, which env var holds the
- * key, and the merge warning.
- *
- * Nothing behavioral is inherited from the CSS classes. `.modal-overlay` and
- * `.modal-card` supply appearance and scrolling only; the focus trap comes from
- * `showModal()`, and Escape, backdrop dismissal, and focus restoration are each
- * explicit below — the same contract `codex-account-reset-modal.tsx` implements.
- */
 import { useCallback, useEffect, useId, useRef } from "react";
 import { useT } from "../../i18n/shared";
 import { CopyableExample } from "../../pages/api-keys-copy";

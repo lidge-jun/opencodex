@@ -1,13 +1,3 @@
-/**
- * The Home end of the Remote Link management relay (#6957).
- *
- * Reached only on the hub-link listener, after the request has passed its link-key admission
- * (`resolveApiAuth` restricted to recorded link keys) and the shared route table in
- * `src/link/management-routes.ts`. The management handler sees a fresh request built here: no
- * caller header, cookie, Origin or credential crosses from the link, and the principal is
- * absent, so no consent- or capability-gated branch can be reached. Only allowlisted reads run.
- * They run as passive reads (`src/lib/passive-read.ts`): no discovery, config write or diagnostic (#6959).
- */
 import type { OcxConfig } from "../../types";
 import type { ManagementApiDeps } from "../management-api";
 import type { ManagementSessionControl } from "../management-auth";
@@ -76,11 +66,6 @@ async function handleChildParityReport(req: Request, url: URL, admittedKeyId: st
   return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
 }
 
-/**
- * `GET` {@link LINK_CODEX_ROUTING_PATH}: the Codex routing of the one link the admitting key belongs to. The link comes
- * from the admitted key alone; no query is admitted (linkManagementRouteAllowed) and no header or body names a link.
- * It reads links.json and nothing else: no Home config, Codex config or settings document is read or written.
- */
 function handleCodexRouting(admittedKeyId: string | undefined): Response {
   if (!admittedKeyId) return refused(403, "link_key_required");
   let owned: ReturnType<typeof readLinkStore>["links"];

@@ -413,5 +413,3 @@ export async function handleAccessCommand(argv: string[], deps: SelectedKeyTestD
     else throw new CliUsageError(`unknown access command ${sub}`, USAGE);
   });
 }
-
-export const ACCESS_USAGE = USAGE;

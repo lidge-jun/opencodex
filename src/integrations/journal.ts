@@ -703,10 +703,3 @@ export function clearPruneFailure(
   delete state.pruneFailures[clientId];
   writeMaintenance(state, dir);
 }
-
-/** Re-attempt every marked client. */
-export function retryPendingPrunes(dir: string = integrationsDir()): void {
-  for (const clientId of Object.keys(readMaintenance(dir).pruneFailures) as IntegrationClientId[]) {
-    if (pruneSnapshots(clientId, dir).ok) clearPruneFailure(clientId, dir);
-  }
-}

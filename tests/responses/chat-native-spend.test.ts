@@ -387,8 +387,6 @@ async function mockResettingChatUpstream(
       sends += 1;
       opts.onSend?.(sends, headers);
       if (sends === 1) {
-        // A real 200 head, chunked, then a hard close before the first chunk: the head is
-        // genuine and the body never carried a byte, which is the stage under test.
         socket.write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n");
         socket.destroy();
         return;
@@ -445,7 +443,6 @@ test("native Chat replaces a zero-output mid-stream reset exactly once under the
     const { status, text } = await postStreamingChat(server);
     expect(status).toBe(200);
     expect(text).toContain("Recovered");
-    // The allowance buys ONE replacement send, not one more retry ladder.
     expect(upstream.sends()).toBe(2);
   } finally {
     await stopFixtureServers();
@@ -605,8 +602,6 @@ test("the replacement send's request copy is released before the replacement str
     }
     expect(text).toContain("HeldFrame");
     expect(upstream.sends()).toBe(2);
-    // The accepted inbound body stays observed for the whole turn (~1x requestBytes). Without the
-    // release, the rebuilt request copy is charged on top of it for the whole relay (~2x).
     expect(translatorAggregateCurrentBytesForTests()).toBeLessThan(requestBytes * 1.5);
     release();
     for (;;) {

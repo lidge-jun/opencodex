@@ -169,7 +169,6 @@ describe("Reserve quota scope", () => {
   });
 
   test("a leased Reserve success leaves shared cooldown and its lease intact", () => {
-    // State-machine fixture only; this does not claim an added account can dispatch Reserve.
     const config = makeConfig();
     cool(config, "reserve");
     cool(config, "shared");

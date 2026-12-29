@@ -167,7 +167,6 @@ describe("gemini-cli settings the person changes while connected", () => {
     googleSignIn();
     const settings = read("settings.json");
     expect(status()).toMatchObject({ unifiedState: "conflict", canDisconnect: true });
-    // Only an explicit overwrite may replace the person's choice.
     expect(await applyIntegrationCoordinated(input())).toMatchObject({ ok: false, reason: "conflict" });
     const plan = previewIntegration(input(), { operation: "disable" });
     expect(plan).toMatchObject({ canApply: true, willChange: true });

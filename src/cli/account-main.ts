@@ -53,7 +53,7 @@ export type NativeMainCodexLoginInvocationDeps =
   & ResolveDeps
   & Pick<ResolveCodexRuntimeDeps, "existsSync" | "execFileSync" | "configDir" | "readFileSync">;
 
-export type NativeMainCodexLoginValidatedDeps =
+type NativeMainCodexLoginValidatedDeps =
   & NativeMainCodexLoginInvocationDeps
   & CodexExecBoundaryAsyncDeps;
 

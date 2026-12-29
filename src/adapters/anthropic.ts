@@ -162,10 +162,8 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
       // A third-party Anthropic-compatible endpoint may not implement Anthropic's server tools.
       const tools = withAnthropicServerTools(converted, parsed, serverToolPlan.declared);
 
-      // Codex never sends `max_output_tokens`, so the omitted-limit default decides how
-      // long a Claude answer may run. Honor the provider's configured output budget
-      // (`modelMaxOutputTokens` / `defaultMaxOutputTokens`) before falling back to the
-      // conservative 8192, which truncates long answers with stop_reason=max_tokens.
+      // Codex never sends `max_output_tokens`, so the omitted-limit default decides how long a Claude
+      // answer may run.
       const configuredMaxOut = modelRecordValue(provider.modelMaxOutputTokens, parsed.modelId)
         ?? provider.defaultMaxOutputTokens;
       const omittedMaxTokens = typeof configuredMaxOut === "number" && configuredMaxOut > 0
@@ -180,9 +178,6 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
       let relocatedCallerSystem = false;
       if (isOAuth) {
         // Claude OAuth (Pro/Max) requires the first system block to be the Claude Code identity.
-        // A captured OpenCode request was rejected with caller instructions in top-level
-        // system, but accepted with those instructions in user content. Proxy guidance keeps
-        // system-role priority even when caller instructions move.
         body.system = [
           { type: "text", text: CLAUDE_CODE_SYSTEM_INSTRUCTION },
           ...system.map(text => ({ type: "text", text })),
@@ -199,24 +194,14 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
       if (parsed.options.topP !== undefined) body.top_p = parsed.options.topP;
       if (parsed.options.stopSequences) body.stop_sequences = parsed.options.stopSequences;
 
-      // `reasoning` is a Codex effort string; "none" is the disable sentinel (see parser.ts
-      // REASONING_EFFORTS). A bare truthy check would treat "none" as truthy and wrongly enable
-      // extended thinking (and strip temperature/top_p), so gate on a real, non-disable effort.
-      //
-      // "none" is not the same as absent. Omitting `thinking` lets a default-on model think
-      // anyway, and thinking shares the caller's `max_tokens` — which truncates a small-budget
-      // request before it can emit its stop sequence (#545). Say "disabled" out loud where the
-        // model both defaults to thinking and accepts being told not to.
+      // `reasoning` "none" is the disable sentinel, not absent: explicitly send "disabled" where the
+      // model defaults to thinking and accepts disabling it.
       const family = claudeFamilyVersion(parsed.modelId);
       const nativeProgressUpdates = usesNativeAnthropicEndpoint(provider) && defaultsToProgressUpdates(parsed.modelId);
       const summary = (parsed._rawBody as { reasoning?: { summary?: unknown } } | undefined)?.reasoning?.summary;
-      // Codex sends "auto" by default, so only an explicit concise/detailed request opts out of updates (#7728).
+      // Codex sends "auto" by default, so only an explicit concise/detailed request opts out of updates.
       const summaryRequested = summary === "concise" || summary === "detailed";
-      // Operator policy for the adaptive `thinking.display` field (#8363). Unset and "auto" keep
-      // the built-in selection. Any model entry wins over the provider-wide value, including an
-      // explicit "auto" that opts one model back out. "updates" is only sendable where this
-      // adapter already sent it (native Opus 5.5+), so anywhere else it is treated as auto rather
-      // than inventing a display value the model never received.
+      // Operator policy for the adaptive `thinking.display` field.
       const modelThinkingDisplay = modelRecordValue(provider.modelThinkingDisplay, parsed.modelId);
       const configuredThinkingDisplay = modelThinkingDisplay !== undefined
         ? modelThinkingDisplay
@@ -257,20 +242,7 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
       } else if (!reasoningControlsUnsupported && thinkingEnabled !== false && (thinkingEnabled === undefined || supportsReasoningEffort || nativeThinkingContract) && typeof effectiveReasoning === "string" && effectiveReasoning !== "none") {
         if (usesAdaptiveThinking(parsed.modelId)) {
           // Adaptive-thinking models replace the token budget with an effort knob and reject
-          // `thinking.type: "enabled"` outright. `max_tokens` still caps thinking plus visible
-          // output, so high effort needs the same total-token headroom as budget thinking or a
-          // default 8192-token request can spend everything on thought and return empty text.
-          // Opus 4.7+ defaults `display` to "omitted": the stream then carries signature-only
-          // thinking blocks, so a Chat client sees minutes of heartbeats and no reasoning delta
-          // during a long think (#5824). Native Opus 5.5+ selects its display below;
-          // other models request summarized thinking unless the caller hides it.
-          // Under the default policy this stays the pre-existing selection, including its local
-          // hideThinkingSummary behavior; a configured "summarized" overrides that hiding.
-          // An explicit request summary forces summarized on every adaptive model (#7881), so it
-          // also outranks a configured "omitted". "updates" already degraded to auto above
-          // because only native Opus 5.5+ can send it.
-          // Local hideThinkingSummary only speaks for the built-in policy, where it keeps its
-          // pre-existing meaning; an operator choice replaces that local preference.
+          // `thinking.type: "enabled"` outright.
           const hiddenThinkingDisplay = (thinkingDisplayPolicy === "omitted" && !summaryRequested)
             || (thinkingDisplayPolicy === "auto" && parsed.options.hideThinkingSummary);
           body.thinking = hiddenThinkingDisplay
@@ -287,26 +259,12 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
             ? explicitMaxOut
             : Math.max(omittedMaxTokens, Math.min(ADAPTIVE_THINKING_CEILING, Math.max(DEFAULT_MAX_TOKENS, floor)));
         } else {
-          // Anthropic requires max_tokens > thinking.budget_tokens (max_tokens caps thinking +
-          // visible output) and budget_tokens >= 1024. Codex sends the SAME value for both, which
-          // 400s ("max_tokens must be greater than thinking.budget_tokens"). Size them so max_tokens
-          // always exceeds the budget within a model-safe ceiling, reserving room for visible output.
+          // Anthropic requires max_tokens > thinking.budget_tokens (max_tokens caps thinking + visible
+          // output) and budget_tokens >= 1024. Codex sends the SAME value for both, which 400s
+          // ("max_tokens must be greater than thinking.budget_tokens").
           const maxOut = parsed.options.maxOutputTokens ?? omittedMaxTokens;
           const wantBudget = reasoningBudget(effectiveReasoning);
-          // Clamp to what the TARGET can emit, not to a flat 32k. REASONING_MAX_TOKENS_CEILING
-          // dates from Claude 4.x models that really stopped near 32k; Opus 4.6 and Sonnet 4.6
-          // document 128K and Haiku 4.5 64K, so the flat ceiling cut an explicit caller
-          // `max_tokens` to a quarter of what the model supports — the adaptive branch above
-          // honours the caller's figure, and this one did not.
-          //
-          // `configuredMaxOut` only ever RAISES this ceiling. It is two different things at once:
-          // a capability statement on the canonical Anthropic entries (documented Messages maxima)
-          // and a plain fallback budget for omitted requests anywhere else. Letting it lower the
-          // ceiling would read an operator's cheap `defaultMaxOutputTokens: 8192` as "this model
-          // cannot emit more" and clamp an explicit 128000 request to 8192 — below what this path
-          // sent before and with the thinking budget squeezed to 4096. Taking the larger of the two
-          // keeps the historical ceiling as a floor, so a low fallback budget cannot regress a
-          // caller who asked for more.
+          // Clamp to what the TARGET can emit, not to a flat 32k.
           const statedCeiling = typeof configuredMaxOut === "number" && configuredMaxOut > 0
             ? Math.max(configuredMaxOut, REASONING_MAX_TOKENS_CEILING)
             : REASONING_MAX_TOKENS_CEILING;
@@ -314,7 +272,7 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
           const budget = Math.max(MIN_THINKING_BUDGET, Math.min(wantBudget, maxTokens - OUTPUT_FLOOR));
           body.max_tokens = maxTokens;
           body.thinking = { type: "enabled", budget_tokens: budget };
-          // A token budget cannot express a new level, so it gets the medium one. The log says so (#10031).
+          // A token budget cannot express a new level, so it gets the medium one. The log says so.
           if (isNewReasoningLevel(effectiveReasoning)) {
             reasoningLog = { effectiveEffort: "medium", wireField: "thinking_budget", wireValue: budget };
           }
@@ -325,7 +283,7 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
       }
 
       if (nativeProgressUpdates && !reasoningControlsUnsupported && thinkingEnabled !== false && !parsed._anthropicImageSummary) {
-        // An explicit per-request summary (concise/detailed) still forces summarized (#7881).
+        // An explicit per-request summary (concise/detailed) still forces summarized.
         body.thinking = summaryRequested || thinkingDisplayPolicy === "summarized"
           ? { type: "adaptive", display: "summarized" }
           : thinkingDisplayPolicy === "omitted"
@@ -386,11 +344,8 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
         }
         body.tool_choice = { type: "auto" };
       }
-      // disable_parallel_tool_use is nested in tool_choice and caps the model at one
-      // tool call for auto/any/tool. Under type "none" tool use is already off, so the
-      // flag is irrelevant there, and with no tools on the wire no tool_choice exists.
-      // This constrains the model's OUTPUT, not execution order: sequential tool use is
-      // enforced by the caller returning each tool_result before the next request.
+      // disable_parallel_tool_use is nested in tool_choice and caps the model at one tool call for
+      // auto/any/tool.
       const settledToolChoice = body.tool_choice as { type?: string } | undefined;
       if (parsed.options.parallelToolCalls === false
           && settledToolChoice !== undefined
@@ -449,7 +404,7 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
       });
       enforceCacheControlLimit(body, explicitLimit);
       normalizeTtlOrdering(body);
-      // Experimental, default off (#6895): pin the top-level effort and carry changes as effort messages.
+      // Experimental, default off: pin the top-level effort and carry changes as effort messages.
       applyAnthropicPerMessageEffort({ provider, parsed, incoming, body, headers, url, isOAuth, chatLineage: resolveTranslatedAnthropicSessionKey(parsed, incoming) });
 
       const request = {
@@ -515,9 +470,7 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
           };
           return;
         }
-        // Refusal / content_filter must not look like a dropped stream. `done` with that
-        // stopReason carries no verdict, so the bridge could not tell it from a retryable
-        // incomplete and Codex would re-send the same refusal (#4312).
+        // Refusal / content_filter must not look like a dropped stream.
         if (isAnthropicContentFilterStopReason(pendingStopReason)) {
           yield anthropicContentFilterIncomplete(pendingStopReason, usageFromAnthropic(pendingUsage));
           return;
@@ -533,10 +486,8 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
 
       try {
       for await (const record of decodeServerSentEvents(response.body, { includeComments: true, translatorBudget: budget })) {
-        // Anthropic's streaming API sends `event: ping` / `{"type":"ping"}` records alongside
-        // SSE comments ("Event streams may also include any number of ping events"). Both mean the
-        // upstream is still alive, so a long silent thinking block must not look like a dead
-        // upstream to the bridge stall watchdog (#5707).
+        // Anthropic's streaming API sends `event: ping` / `{"type":"ping"}` records alongside SSE
+        // comments ("Event streams may also include any number of ping events").
         if (record.kind === "comment" || record.event === "ping") {
           yield { type: "heartbeat" };
           continue;
@@ -664,9 +615,8 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
                   yield { type: "thinking_signature", signature: delta.signature };
                 } else if (delta.type === "input_json_delta" && typeof delta.partial_json === "string" && currentBlockType === "tool_use") {
                   // Forwarded immediately: the bridge maps each delta to a client-visible
-                  // response.function_call_arguments.delta frame, so withholding fragments until
-                  // block close would leave a started call showing empty arguments. A copy is kept
-                  // to validate the assembled payload at content_block_stop.
+                  // response.function_call_arguments.delta frame, so withholding fragments until block
+                  // close would leave a started call showing empty arguments.
                   const previousBytes = currentToolCallJsonBytes;
                   const nextBytes = appendedUtf8Bytes(currentToolCallJsonTail, previousBytes, delta.partial_json);
                   const reservation = budget.reserveTransient(nextBytes, { kind: "tool_args", callId: currentToolCallId });
@@ -691,11 +641,8 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
               case "content_block_stop": {
                 if (serverSearch) serverSearch.streaming = false;
                 if (currentBlockType === "tool_use") {
-                  // The non-stream path repairs an unparseable payload in toolUseArguments(); the
-                  // stream cannot, because the fragments are already downstream. Fail the turn
-                  // instead of ending a tool call whose arguments will not parse — the bridge's
-                  // terminal-error path cancels the open call (status incomplete) rather than
-                  // completing it before response.failed (#765).
+                  // The non-stream path repairs an unparseable payload in toolUseArguments(); the stream
+                  // cannot, because the fragments are already downstream.
                   if (!streamedToolArgumentsParse(currentToolCallJson)) {
                     yield {
                       type: "error",
@@ -727,8 +674,8 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
                 return;
               }
               case "ping": {
-                // A data-only `{"type":"ping"}` record carries no SSE `event:` line, so the
-                // liveness check above cannot see it (#5707).
+                // A data-only `{"type":"ping"}` record carries no SSE `event:` line, so the liveness
+                // check above cannot see it.
                 yield { type: "heartbeat" };
                 break;
               }
@@ -771,9 +718,6 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
         // Fail closed on transport EOF. Compatible providers may omit message_stop after message_delta.stop_reason.
         if (pendingStopReason !== undefined) {
           // Same rule as emitDone: an `error` stop reason is a failed generation, not a stop.
-          // This branch bypasses emitDone entirely (it exists for providers that close after
-          // message_delta without message_stop), so the check has to be repeated here or the
-          // EOF route silently reports success.
           if (pendingStopReason === "error") {
             emittedDone = true;
             yield {
@@ -785,9 +729,7 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
             };
             return;
           }
-          // Same rule as emitDone: refusal / content_filter is a permanent decision, not a
-          // disconnect. This branch bypasses emitDone, so the check has to be repeated here
-          // or the EOF route emits a verdict-less `done` the bridge cannot make terminal (#4312).
+          // Same rule as emitDone: refusal / content_filter is a permanent decision, not a disconnect.
           if (isAnthropicContentFilterStopReason(pendingStopReason)) {
             emittedDone = true;
             yield anthropicContentFilterIncomplete(pendingStopReason, usageFromAnthropic(pendingUsage));
@@ -800,11 +742,8 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
             ...(pendingStopReason ? { stopReason: pendingStopReason } : {}),
           };
         } else if (provider.anthropicEofTolerance === true) {
-          // AgentRouter-style compatibility profile (#658): the upstream can close the stream
-          // after valid content without terminal frames. Complete only when visible text was
-          // received or an open tool call has complete JSON-object arguments; everything else
-          // (incomplete tool JSON, no usable content, transport failure) stays a truncation
-          // error, matching the strict default.
+          // AgentRouter-style compatibility profile: the upstream can close the stream after valid
+          // content without terminal frames.
           if (currentToolCallId) {
             if (streamedToolArgumentsParse(currentToolCallJson)) {
               budget.closeCall(currentToolCallId);
@@ -831,10 +770,8 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
       tierMetadata?: AdapterTierMetadata,
     ): Promise<AdapterEvent[]> {
       const parsed: unknown = await response.json();
-      // `response.json()` resolves a body of `null` to `null` without throwing, so the cast below
-      // used to reach `json.content` on it — the #1219 defect at the buffered body root. The
-      // streaming parser has skipped a non-record frame since #1240, but a buffered body has no
-      // next frame to recover into, so this fails closed instead.
+      // `response.json()` resolves a body of `null` to `null` without throwing, so the cast below used to
+      // reach `json.content` on it — the #1219 defect at the buffered body root.
       if (!isAnthropicRecord(parsed)) {
         return [{
           type: "error",
@@ -876,12 +813,8 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
         }]);
       }
       const rawContent: unknown = json.content;
-      // `content` is claimed model output inside a well-formed response, so it is governed by the
-      // #1332 nested-shape rule (fail closed) rather than #1240's root-frame padding rule (skip).
-      // Absence stays legal in both encodings. A present non-array was silently accepted and is
-      // the dangerous case: a string is iterable, so `for (const block of "text")` walked it one
-      // CHARACTER at a time, read `undefined` from every `block.type`, and completed the turn as a
-      // successful empty response — the #2231 failure mode on a different adapter.
+      // `content` is claimed model output inside a well-formed response, so it is governed by the #1332
+      // nested-shape rule (fail closed) rather than #1240's root-frame padding rule (skip).
       if (rawContent !== undefined && rawContent !== null && !Array.isArray(rawContent)) {
         return finishWithEvents([invalidAnthropicShapeEvent({
           reason: "content_not_array",
@@ -924,10 +857,7 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
       const usage = json.usage as Record<string, number> | undefined;
       observeAnthropicSpeed(json.usage, tierMetadata);
       const stopReason = typeof json.stop_reason === "string" ? json.stop_reason : undefined;
-      // An Anthropic-compatible upstream can forward an `error` stop reason verbatim. As a
-      // `done` it reads as a clean completion, so the turn reports success and — on a compaction
-      // turn — installs its partial summary as replacement history (#422). Usage is preserved:
-      // a failed turn still consumed tokens.
+      // An Anthropic-compatible upstream can forward an `error` stop reason verbatim.
       if (stopReason === "error") {
         events.push({
           type: "error",
@@ -940,9 +870,6 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
         return events;
       }
       // Same rule as the streaming terminals: a refusal is explicit and non-retryable.
-      // Leaving it as `done` hides `retryable: false` and Codex retries the filtered
-      // turn as if the stream dropped (#4312). Partial content above is already in
-      // `events`; the incomplete event carries usage the same way `done` did.
       if (isAnthropicContentFilterStopReason(stopReason)) {
         events.push(anthropicContentFilterIncomplete(stopReason, usageFromAnthropic(usage)));
         retainTranslatedEventBatch(events, budget);

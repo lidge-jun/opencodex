@@ -218,8 +218,6 @@ describe("decodeRequestBody", () => {
     // 100MB is over the old limit and under the current one, so it must now decode.
     const OLD_CAP = 64 * 1024 * 1024;
     const between = new Uint8Array(OLD_CAP + 36 * 1024 * 1024); // ~100MB, < MAX_DECOMPRESSED_BODY_BYTES
-    // Screenshot payloads barely compress, so the body is random bytes, not zeros: an all-zero body
-    // compresses 32,000:1, which the compression-ratio bound (#3023) rightly refuses as a bomb.
     for (let offset = 0; offset < between.byteLength; offset += 65_536) crypto.getRandomValues(between.subarray(offset, offset + 65_536));
     expect(between.byteLength).toBeGreaterThan(OLD_CAP);
     expect(between.byteLength).toBeLessThan(MAX_DECOMPRESSED_BODY_BYTES);
@@ -239,7 +237,6 @@ describe("configurable inbound body limit (Issue #3573)", () => {
   });
 
   test("the opt-in raises the limit for the 922k-context case", () => {
-    // The value #3573 asked for: 512 MiB, which is also the ceiling.
     expect(resolveInboundBodyLimitBytes(512 * 1024 * 1024)).toBe(512 * 1024 * 1024);
     expect(resolveInboundBodyLimitBytes(300 * 1024 * 1024)).toBe(300 * 1024 * 1024);
     expect(resolveInboundBodyLimitBytes(300 * 1024 * 1024)).toBeGreaterThan(MAX_DECOMPRESSED_BODY_BYTES);
@@ -281,7 +278,6 @@ describe("configurable inbound body limit (Issue #3573)", () => {
     const response = decodeRequestErrorResponse(error, "responses");
     expect(response.status).toBe(413);
     const payload = await response.json() as { error: { message: string; code: string } };
-    // #4112 classifies the UPSTREAM 413 on this same surface as context_length_exceeded.
     expect(payload.error.code).toBe("inbound_body_too_large");
     expect(payload.error.code).not.toBe("context_length_exceeded");
     // The diagnostic has to say whose limit it is and which key moves it, or the operator
@@ -734,7 +730,6 @@ describe("readBoundedJsonRequestBody wire copy release", () => {
       wireBytes: result.compressedBytes,
       encoding: "zstd",
       decodedBytes: result.decodedBytes,
-      // #9434: read, decode and parse time, recorded once the body parsed.
       receiveMs: expect.any(Number),
     });
     expect(result.budget).toMatchObject({

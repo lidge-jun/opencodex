@@ -63,7 +63,6 @@ function provider(baseUrl: string, extra: Partial<OcxProviderConfig> = {}): OcxP
   return { adapter: "openai-chat", baseUrl, allowPrivateNetwork: true, apiKey: "fixture-inference-key",
     authMode: "key", liveModels: false, models: ["m"], reasoningEfforts: ["low", "medium", "high"], ...extra };
 }
-/** Configure one JEV backend and ingress lane with captured inference and decision requests. */
 function fixture(lane: Lane, backend: Backend, effort: "low" | "high" | null, failure = false) {
   const inference = upstream();
   const choice = `a/m:${effort ?? "none"}`;
@@ -218,7 +217,6 @@ for (const lane of ["native", "responses"] as const) {
     expect(first.bodies.length).toBeGreaterThan(0);
     for (const body of first.bodies) expect(body.reasoning_effort).toBe("low");
     expect(f.inference.bodies).toHaveLength(1); expect(f.inference.bodies[0]!.reasoning_effort).toBe("high");
-    // Direct Responses ingress has no outer final-log owner to finish the accepted attempt.
     expect(row.attempts!.map(attempt => attempt.status)).toEqual([503, lane === "native" ? 200 : 0]);
     expect(row.attempts![0]!.sendCount).toBe(first.bodies.length);
     expect(row.attempts![1]!.sendCount).toBe(1);
@@ -230,7 +228,6 @@ test("ordinary force invariant is not relaxed", () => {
     .toThrow("force combo default effort requires a valid defaultEffort");
 });
 
-/** The same task resumed with a tool result, which the tool-loop pin (#7298) answers without a decision call. */
 function toolLoopContinuation(lane: Lane): Rec {
   return lane === "native"
     ? { messages: [
@@ -245,9 +242,6 @@ function toolLoopContinuation(lane: Lane): Rec {
     ] };
 }
 
-// A continuation is never decided again, so before this it ran at the caller's effort while only
-// the first request of the turn ran at the decided one. `decide` owns the whole turn; `client`
-// never applied the decision's effort and still does not.
 for (const lane of ["native", "responses"] as const) {
   for (const mode of ["decide", "client"] as const) {
     test(`${lane}: a tool-loop continuation under jevEffortMode ${mode} keeps the turn's effort owner`, async () => {
@@ -258,7 +252,6 @@ for (const lane of ["native", "responses"] as const) {
       expect(first.response.status).toBe(200);
       const second = await send(lane, f.config, toolLoopContinuation(lane), undefined, session);
       expect(second.response.status).toBe(200);
-      // The continuation reused the turn's target without asking the decision service again.
       expect(f.decisionBodies).toHaveLength(1);
       expect(f.inference.bodies).toHaveLength(2);
       expect(f.inference.bodies[0]!.reasoning_effort).toBe(mode === "decide" ? "low" : "high");
@@ -289,9 +282,7 @@ for (const lane of ["native", "responses"] as const) {
     const { response, row } = await send(lane, f.config);
     expect(response.status).toBe(200);
     expect(f.inference.bodies).toHaveLength(1);
-    // The caller sent "high" and the target ladder supports it, so "high" is what leaves.
     expect(f.inference.bodies[0]!.reasoning_effort).toBe("high");
-    // The decision itself still records the tier it chose; only the wire effort is client-owned.
     expect(row.jevDecision).toMatchObject({ backend: "typesafe", gate: "apply", selected: { provider: "a", model: "m", effort: "low" } });
   }, 30_000);
 
@@ -460,8 +451,6 @@ test("native model judge with explicit send policy and inference each settle one
   f.config.providers.judge!.transientRetryOn5xx = { attempts: 1 };
   const { row } = await send("native", f.config);
   const records = readFileSync(join(home, "spend-ledger.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line) as Rec);
-  // One-send turns keep their newest booking open until terminal settlement; a separate
-  // dispatch record is only required once a later send confirms an older reservation.
   const reserved = records.filter(record => record.kind === "reserve");
   const settled = records.filter(record => record.kind === "settle");
   expect(f.judge.bodies).toHaveLength(1); expect(f.inference.bodies).toHaveLength(1);

@@ -30,14 +30,7 @@ export function exactRegistryTransportMatch(
   return normalizedProviderEndpoint(provider.baseUrl) === normalizedProviderEndpoint(entry.baseUrl);
 }
 
-/**
- * Whether registry transport defaults own this configured row.
- *
- * OAuth/forward providers stay pinned because their credentials must never be sent to an
- * arbitrary same-named host. Existing key presets keep their historical pinning behavior; a new
- * preset can opt into collision preservation, in which case its fixed endpoint owns only rows
- * that still match that destination.
- */
+/** Whether registry transport defaults own this configured row. */
 export function registryOwnsTransport(entry: ProviderRegistryEntry, provider: Transport): boolean {
   if (entry.id === "anthropic2") {
     return entry.authKind === "oauth" && entry.oauthId === entry.id && entry.oauthFamily === "anthropic"

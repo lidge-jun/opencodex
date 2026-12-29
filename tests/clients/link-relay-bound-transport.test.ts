@@ -111,7 +111,6 @@ describe("connection-bound link relay", () => {
       expect(response.status).toBe(200); expect(await response.json()).toEqual({ ok: true });
       expect(peers).toHaveLength(2); expect(peers[0]).toBe(peers[1]);
       expect(seen[0]!.has("authorization")).toBe(false);
-      // A relayed request's preflight reserves its session; only readiness probes are probe-only.
       expect(seen[0]!.has(LINK_RELAY_PROBE_HEADER)).toBe(false);
       expect(seen[1]!.get("authorization")).toBe(`Bearer ${key}`);
       expect(bodies).toEqual(['{"input":"hello"}']);

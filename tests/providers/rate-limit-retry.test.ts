@@ -59,7 +59,6 @@ describe("rateLimitRetryPolicyFor", () => {
       maxIntervalMs: 60_000,
       respectRetryAfter: true,
     });
-    // Explicit opt-out still wins on the Go destination.
     expect(rateLimitRetryPolicyFor({
       baseUrl: "https://opencode.ai/zen/go/v1",
       adapter: "openai-chat",
@@ -89,14 +88,6 @@ describe("rateLimitRetryPolicyFor", () => {
     ]) {
       expect(rateLimitRetryPolicyFor({ baseUrl, adapter: "openai-chat" } as OcxProviderConfig)).toEqual(patient);
     }
-    // Userinfo, query strings, and look-alike hosts still refuse the fallback.
-    // The userinfo case is assembled through the URL setters instead of written inline.
-    // privacy:scan reads source text, so inline userinfo in a test file is
-    // indistinguishable from a real address to its email detector, and it blocked the
-    // shared gates job on dev. Widening isAllowedEmail would have been the other way out
-    // and the wrong one: the allowlist is what keeps the detector honest. The serialized
-    // href below is byte-identical to the literal it replaces, so the input under test
-    // is unchanged.
     const userinfoBaseUrl = new URL("https://opencode.ai/zen/go/v1");
     userinfoBaseUrl.username = "user";
     userinfoBaseUrl.password = ["pa", "ss"].join("");
@@ -109,8 +100,6 @@ describe("rateLimitRetryPolicyFor", () => {
     }
   });
 
-  // #5180: a single Command Code key cannot fail over and the Codex client does not retry a 429,
-  // so a burst on a long muse-spark turn aborted it. Both canonical endpoints wait patiently.
   test("falls back to the patient policy for key-auth Command Code without the knob", () => {
     const patient = { enabled: true, attempts: 6, intervalMs: 10_000, maxIntervalMs: 60_000, respectRetryAfter: true };
     for (const baseUrl of ["https://api.commandcode.ai/provider/v1", "https://api.commandcode.ai"]) {
@@ -118,11 +107,9 @@ describe("rateLimitRetryPolicyFor", () => {
         .toEqual(patient);
       expect(rateLimitRetryPolicyFor({ baseUrl, adapter: "openai-chat" } as OcxProviderConfig)).toEqual(patient);
     }
-    // OAuth Command Code is never replayed on the same token.
     expect(rateLimitRetryPolicyFor({
       baseUrl: "https://api.commandcode.ai", authMode: "oauth",
     } as OcxProviderConfig)).toBeNull();
-    // An explicit opt-out wins, and a custom relay keeps fail-fast.
     expect(rateLimitRetryPolicyFor({
       baseUrl: "https://api.commandcode.ai/provider/v1", retryOn429: { enabled: false },
     } as OcxProviderConfig)).toBeNull();

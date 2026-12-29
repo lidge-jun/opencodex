@@ -7,7 +7,7 @@ import { CliUsageError, printData, rejectArgs, takeIntegerOption, takeJsonFlag, 
 export const LINK_DIAGNOSTICS_USAGE = "ocx link diagnostics [--limit <n>] [--since <iso-time|epoch-ms>] [--json]";
 
 /** What --json prints: the reader's sanitized result plus the schema and the local path. */
-export type LinkDiagnosticsDocument = { schema: typeof LINK_DIAGNOSTICS_SCHEMA; path: string } & LinkDiagnosticsReadResult;
+type LinkDiagnosticsDocument = { schema: typeof LINK_DIAGNOSTICS_SCHEMA; path: string } & LinkDiagnosticsReadResult;
 
 function parseSince(raw: string | undefined, usage: string): number | undefined {
   if (raw === undefined) return undefined;

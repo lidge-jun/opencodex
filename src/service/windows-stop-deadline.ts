@@ -14,8 +14,7 @@
 import { DEFAULT_WINDOWS_STOP_DEADLINE_MS, WINDOWS_UPDATE_STOP_DEADLINE_MS } from "./windows-stop-budget";
 
 export const STOP_DEADLINE_ENV = "OCX_STOP_DEADLINE_MS";
-/** Set by a package updater on the `ocx stop` child it runs before replacing files. */
-export const UPDATE_STOP_ENV = "OCX_WINDOWS_UPDATE_STOP";
+const UPDATE_STOP_ENV = "OCX_WINDOWS_UPDATE_STOP";
 
 /** A positive decimal integer of milliseconds, or null (absent, empty or invalid). */
 export function parseStopDeadlineMs(raw: string | undefined | null): number | null {
@@ -26,7 +25,6 @@ export function parseStopDeadlineMs(raw: string | undefined | null): number | nu
   return Number.isSafeInteger(value) && value > 0 ? value : null;
 }
 
-/** The flag wins; an empty or invalid variable is absent; neither means 60 s, or 75 s for an update's stop. */
 export function resolveStopDeadlineMs(flagMs: number | null | undefined, env: NodeJS.ProcessEnv = process.env): number {
   if (typeof flagMs === "number" && Number.isSafeInteger(flagMs) && flagMs > 0) return flagMs;
   return parseStopDeadlineMs(env[STOP_DEADLINE_ENV])
@@ -38,11 +36,6 @@ let commandDeadlineMs: number | null = null;
 /** The unconfigured caller's deadline, armed once when its stop phase first asks. */
 let phaseDeadlineAt: number | null = null;
 
-/**
- * ocx stop records its resolved deadline here once its arguments are parsed. A new value
- * is an absolute command-start deadline; null clears it and re-arms the stop phase, so the
- * next unconfigured caller measures its own 60 s from when it gets there.
- */
 export function setStopDeadlineMs(ms: number | null): void {
   commandDeadlineMs = ms;
   phaseDeadlineAt = null;

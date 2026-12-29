@@ -6,12 +6,6 @@ import { withUniqueToolCallIds } from "../../../src/adapters/unique-tool-call-id
 import { createTestTranslatorBudget, withTestTranslatorBudget } from "../../helpers/translator-budget";
 import type { OcxMessage } from "../../../src/types";
 
-/**
- * Some upstreams derive a tool-call id from the call's position in the response and therefore mint
- * the same `call-0-0` on every turn. A client that already paired that id with an earlier call drops
- * the duplicate, the turn collapses to an assistant message with no content, and the model re-issues
- * the call forever. The reminter makes the second and later occurrences unique.
- */
 describe("createToolCallIdReminter", () => {
   test("keeps the first occurrence byte-identical", () => {
     const remint = createToolCallIdReminter(["call_already_stored"]);

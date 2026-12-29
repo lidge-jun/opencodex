@@ -1,18 +1,3 @@
-/**
- * Live production runtime facade for `src/lib/ocx-wasm-bridge.ts` (D14).
- *
- * Design invariants:
- * - Default-off zero-I/O fast path: when `OCX_WASM_BRAIN` is unset/false, never touches the
- *   filesystem or `WebAssembly.Module` and returns a memoized TypeScript parity bridge
- *   (`backend: "ts-fallback"`, `fallbackReason: "wasm_disabled"`).
- * - Opt-in WASM activation (`OCX_WASM_BRAIN=1` / `"true"`): loads the configured
- *   `OCX_CORE_WASM_PATH` (or bundled repo-relative artifact when present) via
- *   `loadOcxCoreBridge()` and falls back instantly and deterministically to `ts-fallback`
- *   when the `.wasm` artifact is absent or fails ABI probes (unless `OCX_WASM_BRAIN_REQUIRE=1`).
- * - The `wasm-core` kill switch wins over every variable above. It is read once per process.
- * - Scalar-only diagnostics: never exposes filesystem paths in management health payloads.
- * - Zero dependency on `src/lab/` so every protected core file can safely import this module.
- */
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -30,7 +15,7 @@ export const OCX_WASM_BRAIN_ENV = "OCX_WASM_BRAIN";
 export const OCX_WASM_BRAIN_REQUIRE_ENV = "OCX_WASM_BRAIN_REQUIRE";
 export const OCX_CORE_WASM_PATH_ENV = "OCX_CORE_WASM_PATH";
 
-export interface OcxCoreBrainDiagnostics {
+interface OcxCoreBrainDiagnostics {
   readonly backend: OcxCoreBackend;
   readonly abiVersion: number;
   readonly wasmEnabled: boolean;
@@ -78,7 +63,6 @@ function cacheKeyForEnv(env: NodeJS.ProcessEnv): string {
   return `enabled:${requireWasm ? "1" : "0"}:${explicitPath}`;
 }
 
-/** Return the process-wide pure-brain bridge, memoized per effective environment configuration. */
 export function getOcxCoreBrain(env: NodeJS.ProcessEnv = process.env): OcxCoreBridge {
   const key = cacheKeyForEnv(env);
   if (cachedBridge && cachedKey === key) return cachedBridge;
@@ -104,11 +88,6 @@ export function getOcxCoreBrain(env: NodeJS.ProcessEnv = process.env): OcxCoreBr
   return bridge;
 }
 
-/**
- * Opt-in startup warmup hook for server lifecycle.
- * Zero-I/O no-op when `OCX_WASM_BRAIN` is unset; compiles and probes the WASM artifact once
- * when `OCX_WASM_BRAIN=1` so the first live request pays no compile latency.
- */
 export function warmOcxCoreBrain(env: NodeJS.ProcessEnv = process.env): OcxCoreBrainDiagnostics {
   const bridge = getOcxCoreBrain(env);
   return {
@@ -148,12 +127,6 @@ export function getOcxCoreBrainDiagnostics(env: NodeJS.ProcessEnv = process.env)
   }
 }
 
-/**
- * Pure circuit-breaker state check bridged through `ocx-wasm-bridge` (`circuitPeek`),
- * preserving OpenCodex's `"closed" | "open" | "half-open"` DTO vocabulary (mapping
- * WASM's `"half_open"` to `"half-open"`) and exact fallback parity on edge timestamps
- * (sub-millisecond cooldowns, values above `MAX_SAFE_INTEGER`, or bridge load errors).
- */
 export function deriveAccountCircuitStateWithBrain(
   input: {
     cooldownUntilMs?: number | null;
@@ -224,7 +197,6 @@ export function inspectBodyReplayVetoWithBrain(
   }
 }
 
-/** Reset process-wide memoized bridge state (test-only). */
 export function resetOcxCoreBrainForTests(): void {
   cachedKey = null;
   cachedBridge = null;

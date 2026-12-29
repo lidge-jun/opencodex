@@ -1,31 +1,21 @@
 import { afterEach, beforeEach, expect, test as bunTest } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { startVisibilityPoll } from "../src/visibility-poll";
 
 function test(name: string, fn: () => void | Promise<void>): void {
   bunTest(name, fn, { timeout: 15_000 });
 }
 
-const globals = ["document", "window", "navigator"] as const;
-let previousGlobals: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let testWindow: Window;
 
 beforeEach(() => {
-  previousGlobals = Object.fromEntries(globals.map((key) => [key, Reflect.get(globalThis, key)])) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-  });
+  dom = installDom({ omit: ["localStorage"], reactActEnvironment: false });
+  testWindow = dom.window;
 });
 
-afterEach(() => {
-  testWindow.close();
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
-  }
-});
+afterEach(() => { dom.restore(); });
 
 /** Same driver as client-resource-poll.test.tsx: happy-dom derives visibilityState. */
 function setVisibility(state: "visible" | "hidden"): void {

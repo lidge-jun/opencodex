@@ -297,7 +297,6 @@ describe("recovery", () => {
       exec.mockRestore();
       warn.mockRestore();
     }
-    // The fence can be read again, and this server still owns the home.
     expect(assertWriterEpoch()).toBe(4);
   }, SPAWN_BUDGET_MS);
 
@@ -490,7 +489,6 @@ describe("writer epoch", () => {
     expect(lease.writerEpoch).toBe(1);
     lease.release();
     expect(readFence(fresh)).toBe(1);
-    // Codex writes accept a ready generation and refuse a database that has none.
     expect(observeConfigGenerationAtPath(join(fresh, "config-mutation.sqlite"))).toEqual({ kind: "ready", generation: { value: 0 } });
     rmSync(join(fresh, "home-lease.sqlite"));
     const next = acquireHomeLease({ role: "server" });
@@ -658,7 +656,6 @@ describe("writer epoch", () => {
     try { await expect(getValidCodexToken("pool-1")).rejects.toBeInstanceOf(CodexCredentialGenerationConflictError); }
     finally { globalThis.fetch = originalFetch; }
     expect(getCodexAccountCredential("pool-1")?.refreshToken).toBe("first");
-    // The process that owns the home now finds the new token here.
     expect(listCredentialRecords()).toMatchObject([{ kind: "record", record: { state: "rotated", next: { refresh: "second" } } }]);
   });
 

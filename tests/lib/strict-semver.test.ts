@@ -3,14 +3,6 @@ import { describe, expect, test } from "bun:test";
 import { parseStrictSemver } from "../../src/lib/strict-semver";
 
 /**
- * The prerelease section used to be matched by the semver.org pattern verbatim, whose three
- * identifier alternatives overlap. Wrapped in a repetition, that gives a backtracking engine an
- * exponential number of ways to split one string. CodeQL flagged it as `js/redos` and the cost
- * was real rather than theoretical: a 125-character input took 522ms.
- *
- * The length ceiling did not help. It only chose where on the curve the input landed.
- */
-/**
  * Every timing assertion here measures the BEST of several runs, not a single one.
  *
  * A first call carries one-time cost the parse itself does not: regex compilation, JIT

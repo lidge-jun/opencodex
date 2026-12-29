@@ -1,15 +1,4 @@
-/**
- * The folded usage totals, kept on disk so the first read after a restart folds only new rows.
- *
- * The usage ledger stays the only authority. The file is derived: anything unexpected about it reads as
- * absent, and the caller scans the ledger as it did before the file existed. It is replaced by a
- * private temporary file and a rename, so a crash leaves the previous one, and of two proxies on
- * one home the last writer wins with a file that is complete on its own.
- *
- * The reader here answers for the file itself (intact, written by this code). Whether it still
- * describes the ledger, the time zone and the prices is decided by `usage-aggregate-cache.ts`, with
- * the rules it applies to totals held in memory.
- */
+/** The folded usage totals, kept on disk so the first read after a restart folds only new rows. */
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { lstat, opendir, unlink } from "node:fs/promises";
@@ -50,10 +39,7 @@ export interface SavedUsageTotals {
 }
 
 let code: string | undefined;
-/**
- * What folds a row besides the row itself. A source checkout changes without a new version, so the
- * files beside this one count too; a compiled build has none and is identified by its version.
- */
+/** What folds a row besides the row itself. */
 function codeIdentity(): string {
   if (code !== undefined) return code;
   const hash = createHash("sha256").update(JSON.stringify([FORMAT_VERSION, USAGE_SUMMARY_SHAPE_VERSION, packageVersion(), Bun.version]));

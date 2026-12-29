@@ -412,7 +412,6 @@ export function deleteGoalsInTx(
   }
 }
 
-/** Restore only snapshotted rows; concurrent inserts/updates after commit stay intact. */
 export function restoreSatelliteBackup(
   backup: SatelliteBackup,
   busyTimeoutMs: number,

@@ -5,7 +5,6 @@ import type { GuiSessionBootstrap } from "./gui-session";
 import { packageVersion } from "../lib/package-version";
 import { isStandaloneBinary, standaloneRoot } from "../lib/standalone";
 
-/** opencodex version, read from the packaged package.json (same source as the server bootstrap). */
 const VERSION = packageVersion("0.0.0");
 
 const MIME_TYPES: Record<string, string> = {
@@ -113,17 +112,9 @@ function sessionBootstrapMeta(session: GuiSessionBootstrap): string {
   ].join("");
 }
 
-/**
- * Runtime role, emitted on every served document.
- *
- * Separate from the session block on purpose: the session exists only once a GUI session
- * has been issued, but the role has to be known on the very first paint of a plain
- * standalone install — which never issues one. Without it the GUI has to ASK, and asking
- * means a request to a remote-hub endpoint from a user who never enabled remote hub.
- *
- * Non-secret: it names which topology this proxy is running, which the operator configured
- * and which the dashboard already reflects everywhere else.
- */
+// Separate from the session block on purpose: the session exists only once a GUI session has been
+// issued, but the role has to be known on the very first paint of a plain standalone install — which
+// never issues one.
 function runtimeRoleMeta(runtimeRole: string): string {
   return `<meta name="opencodex-runtime-role" content="${escapeHtmlAttribute(runtimeRole)}">`;
 }
@@ -184,14 +175,7 @@ export function serveSessionBootstrap(session: GuiSessionBootstrap): Response {
   return htmlDocumentResponse(html);
 }
 
-/**
- * Serves a GUI static file from the distribution directory.
- * Returns a Response with MIME type and appropriate Cache-Control headers:
- * - HTML files receive `no-store` to guarantee immediate bootstrap updates.
- * - Content-hashed bundles under `assets/` receive 1-year `immutable` caching.
- * - Non-hashed static files (e.g. favicon, unhashed assets) receive `no-cache` for prompt revalidation.
- * Returns null if the file cannot be found or resolved.
- */
+/** Serves a GUI static file from the distribution directory. */
 export function serveGuiFile(
   pathname: string,
   guiDist = findGuiDist(),
@@ -211,7 +195,6 @@ export function serveGuiFile(
 
   if (!isFile(filePath)) {
     if (!extname(pathname)) {
-      // Every extensionless path is the main dashboard's SPA fallback.
       const indexPath = join(guiDist, "index.html");
       if (isFile(indexPath)) {
         return htmlResponse(indexPath, session, runtimeRole, managementAuthRequired);
@@ -225,14 +208,7 @@ export function serveGuiFile(
   if (ext === ".html") return htmlResponse(filePath, session, runtimeRole, managementAuthRequired);
 
   const root = resolve(guiDist);
-  // "assets/" matches Vite's default assetsDir (gui/vite.config.ts). If that value is
-  // ever changed, update this prefix to match. filePath is already resolve()-normalized
-  // by resolveGuiFilePath, so rel cannot contain ".." fragments.
-  //
-  // Immutable 1-year caching is only applied when the file is under assets/ AND its basename
-  // matches Vite's content-hash pattern (e.g. index-B5r7LNHN.js). Any unhashed asset under
-  // assets/ (e.g. runtime-config.js) or elsewhere falls back to no-cache so clients revalidate,
-  // whereas index.html uses no-store above to avoid storing any bootstrap state.
+  // "assets/" matches Vite's default assetsDir (gui/vite.config.ts).
   const rel = relative(root, filePath).replace(/\\/g, "/");
   const isHashedAsset = rel.startsWith("assets/") && HASHED_ASSET_PATTERN.test(basename(filePath));
   const cacheControl = isHashedAsset

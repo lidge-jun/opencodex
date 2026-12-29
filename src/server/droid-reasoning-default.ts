@@ -12,7 +12,6 @@ function hasExplicitEffort(body: ChatRequestBody): boolean {
     || (isPlainObject(body.reasoning) && Object.hasOwn(body.reasoning, "effort"));
 }
 
-/** Read before the Chat body is bridged: the bridge drops null and unknown efforts, which still count as explicit. */
 export function droidReasoningDefault(header: string | null, chatBody: ChatRequestBody): string | undefined {
   return header && isDeclaredReasoningEffort(header) && !hasExplicitEffort(chatBody) ? header : undefined;
 }

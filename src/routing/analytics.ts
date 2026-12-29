@@ -1,15 +1,4 @@
-/**
- * Source-backed routing analytics (RI-03).
- *
- * All metrics derive from the rebuildable request-history index
- * (`routing-history.sqlite`), never from repeated full JSONL scans. The
- * analysis is read-only: no routing decision, profile, or weight changes here
- * (ADR-10 - no automatic self-tuning).
- *
- * Bounds: at most ANALYTICS_MAX_ROWS matching rows are analyzed per call; a
- * larger population sets `historyTruncated: true` so readers never mistake a
- * sample for the full history.
- */
+/** Source-backed routing analytics (RI-03). */
 
 import { normalizePersistedUsageRow, type PersistedUsageEntry } from "../usage/log";
 import { computeEntryCost } from "../usage/summary";
@@ -21,7 +10,7 @@ export const ANALYTICS_MAX_ROWS = 50_000;
 /** Default row cap for the management API (full cap remains available via `limit`). */
 export const ANALYTICS_API_DEFAULT_ROWS = 5_000;
 
-export interface RoutingAnalyticsFilters {
+interface RoutingAnalyticsFilters {
   provider?: string;
   model?: string;
   profileId?: string;
@@ -30,9 +19,9 @@ export interface RoutingAnalyticsFilters {
   to?: number;
 }
 
-export type AnalyticsConfidence = "high" | "medium" | "low";
+type AnalyticsConfidence = "high" | "medium" | "low";
 
-export interface AnalyticsBreakdownRow {
+interface AnalyticsBreakdownRow {
   provider: string;
   model: string;
   accountRef?: string;
@@ -46,7 +35,7 @@ export interface AnalyticsBreakdownRow {
   estimatedCostUsdPerSuccessfulRequest?: number | null;
 }
 
-export interface AnalyticsProfileRow {
+interface AnalyticsProfileRow {
   profileId: string;
   profileRevision?: string;
   requests: number;
@@ -56,7 +45,7 @@ export interface AnalyticsProfileRow {
   successRate: number | null;
 }
 
-export interface RoutingAnalyticsResult {
+interface RoutingAnalyticsResult {
   generatedAt: number;
   totalRequests: number;
   scannedRows: number;

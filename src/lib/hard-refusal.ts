@@ -9,7 +9,7 @@ import { isNonReplayableUpstreamCode } from "./upstream-retry";
 const SERIALIZED_HARD_CODE =
   /\bcode\s*[:=]\s*["']?(?:cyber_policy|origin_rejected|bio_policy|misalignment_policy_violation|invalid_prompt|upstream_no_response|upstream_closed_before_response|upstream_reset_replay_refused)\b/i;
 
-export interface ExtractedJsonEnvelope {
+interface ExtractedJsonEnvelope {
   value: unknown;
   prefix: string;
   suffix: string;
@@ -30,10 +30,6 @@ function isAuthoritativeHardRefusalProse(str: string | undefined): boolean {
   return false;
 }
 
-/**
- * Extract a balanced or prefixed JSON object/array envelope from error text,
- * capturing any authoritative diagnostic prefix and suffix outside the JSON delimiters.
- */
 export function extractJsonEnvelopeWithContext(text: string): ExtractedJsonEnvelope | undefined {
   let s = text.trim();
   let strippedPrefix = "";
@@ -87,22 +83,11 @@ export function extractJsonEnvelopeWithContext(text: string): ExtractedJsonEnvel
   return undefined;
 }
 
-/**
- * Extract a balanced or prefixed JSON object/array envelope from error text.
- * Strips common gateway prefixes and extracts content between the outermost JSON delimiters.
- */
 export function extractJsonEnvelope(text: string): unknown | undefined {
   return extractJsonEnvelopeWithContext(text)?.value;
 }
 
-/**
- * Detect a hard policy or origin refusal across known upstream envelope shapes and diagnostic text.
- * When an error is a hard refusal (e.g. cyber_policy, origin_rejected, bio_policy), recovery must
- * stop immediately without retrying or walking any parameter ladders (#8173).
- *
- * Traverses bounded nested wrappers (e.g. Provider error 400, data:, nested error JSON) so wrapped
- * policy refusals are recognized rather than treated as prose.
- */
+/** Detect a hard policy or origin refusal across known upstream envelope shapes and diagnostic text. */
 export function isHardPolicyOrOriginRefusal(text: string | undefined, depth = 0): boolean {
   if (!text || depth > 4) return false;
 

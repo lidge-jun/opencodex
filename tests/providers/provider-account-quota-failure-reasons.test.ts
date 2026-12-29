@@ -1,8 +1,3 @@
-/**
- * #7380: a per-account quota probe that yields no quota names a closed, redacted reason
- * (`quotaFailure`) so an operator can tell re-sign-in from retry. Credential health is never
- * touched here. Every upstream answer is a synthetic fetch stub; no live provider call is made.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";

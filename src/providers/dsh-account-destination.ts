@@ -1,7 +1,4 @@
-/**
- * The one destination a DeepSeek Harness account token may reach. Kept free of adapter imports so
- * config validation can enforce the same pin the adapter applies at send time.
- */
+/** The one destination a DeepSeek Harness account token may reach. */
 export const DSH_ACCOUNT_DEFAULT_MESSAGES_URL = "https://api.deepseek.com/anthropic/v1/messages";
 
 export function resolveDshAccountMessagesUrl(baseUrl?: string): string {

@@ -91,7 +91,6 @@ function config(direct: boolean, hideRawReasoning = false, providerExtra: Rec = 
 }
 
 function chatBody(extra: Rec = {}): Rec {
-  // store declines native passthrough; the reported defect is on the translated path.
   return { model: "fixture/gpt-4o", store: true, messages: [{ role: "user", content: "fixture" }], ...extra };
 }
 
@@ -215,8 +214,6 @@ describe("Chat raw reasoning delivery without upstream opt-in (#7750)", () => {
       expect(await dispatch(direct, stream, { reasoning: { enabled: true, effort: "none" } })).toBe(THOUGHT);
     });
     test(`${lane}: a configured Droid default effort is not a caller hide request`, async () => {
-      // The exported Droid header supplies a generation default, applied after routing; it must not
-      // be read back as the caller's delivery choice.
       expect(await dispatch(direct, stream, {}, false,
         { "x-opencodex-droid-default-effort": "none" }, { reasoningEfforts: ["none", "low", "high"] })).toBe(THOUGHT);
     });

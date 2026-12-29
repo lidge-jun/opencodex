@@ -155,7 +155,6 @@ function shadowCallSettingsResponse(config: OcxConfig) {
   };
 }
 
-/** One client's outcome from a fan-out sync. Absent from the list means "left alone". */
 interface ClientIntegrationSyncOutcome {
   readonly client: "grok" | "claude-desktop" | IntegrationClientId;
   readonly ok: boolean;
@@ -314,9 +313,6 @@ export async function syncEnabledClientIntegrations(
   return out;
 }
 
-
-// Each server passes its live config object to every management request. A new
-// instance starts with a fresh revision, even if its recovery setting is identical.
 type RecoverySnapshot = {
   compactionRecovery: NonNullable<OcxConfig["compactionRecovery"]> | null;
   compactionRecoveryRevision: string;
@@ -967,12 +963,8 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
       configureAppOwnedMemoryBudget(resolveAppOwnedMemoryBudgetBytes(body.appOwnedMemoryBudgetMb));
       enforceAppOwnedMemoryBudget();
     }
-    // Catalog convergence is not config injection, and the comment that used to sit here said
-    // it was. `convergeCodexCatalog` rejects any scope but `catalog` and never reaches the
-    // injector, which is why flipping either switch left `config.toml` in its old shape until
-    // a separate `ocx sync` (#4809). Both halves are needed when a Desktop switch changes; a
-    // picker-only update still refreshes just the catalog.
-    // A Reserve change adds or removes the account-qualified Reserve row; config.toml is unaffected.
+    // Catalog convergence is not config injection, and the comment that used to sit here said it
+    // was.
     const catalogRefresh = pickerWasEnabled !== pickerIsEnabled || desktopSwitchesChanged || fastRowsChanged || reserveChanged || autoSpeed?.success
       ? await convergeCodexCatalog()
       : undefined;
@@ -1102,11 +1094,6 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
         ? await resolveSystemdRunAsync()
         : undefined;
       const restart = body.restart !== false;
-      // Refuse before any package mutation, with or without restart: the update stops the proxy
-      // first, so a worker that dies with the service cgroup, or a restart aimed at a unit that
-      // does not own this proxy, leaves the dashboard down (#7967).
-      // Only an update that would actually run is refused; an unavailable update or a source
-      // checkout keeps its own refusal from startUpdateJob.
       if (checked.canUpdate) {
         const { TASK } = await import("../../service/state");
         const refusal = (deps.dashboardRestartRefusal ?? dashboardRestartRefusal)({ systemdRun, unitName: TASK });

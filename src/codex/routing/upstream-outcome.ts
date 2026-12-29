@@ -1,10 +1,3 @@
-/**
- * Record one Codex upstream outcome against account health and thread pins.
- *
- * Account selection stays in `src/codex/routing.ts`. This file owns what a
- * completed or failed upstream exchange does to cooldown, soft-avoid, and
- * an affinity hold that has already been spent.
- */
 import { isCodexAccountGenerationLive } from "../account-store";
 import { noteCodexBearerAccepted, noteCodexBearerRejected, rejectionStandsFor, verdictStandsFor } from "../refresh-grant-state";
 import { markAccountNeedsReauth } from "../account-runtime-state";
@@ -98,17 +91,8 @@ export function recordCodexUpstreamOutcome(
   if (outcomeClass === "quota" && isRetiredCodexSparkModel(meta.modelId)
       && computeQuotaCooldown(meta).source === "reset-derived") return;
   const quotaScope = codexQuotaScopeForModel(meta.modelId);
-  /*
-   * Spend a stale credential failure BEFORE any branch reads health (#2892 gap 4 review).
-   *
-   * Reader-side spending alone is not enough: the transient and workspace branches derive their new
-   * entry from the current one, so a spent G1 401 would donate its `consecutiveFailures` to G2's
-   * first genuine 503 and drop the tag while doing it. The account then reaches the failover
-   * threshold one failure early, and no later read can tell. Clearing it here means every branch
-   * starts from evidence that still describes a live credential.
-   */
+  // Spend a stale credential failure BEFORE any branch reads health (#2892 gap 4 review).
   dropSpentCredentialFailure(accountId);
-  // Every stored-account caller names the credential it sent, under one of these two fields.
   const credentialGeneration = meta.credentialGeneration ?? meta.failureWindowCredentialGeneration;
   if (outcomeClass === "success") {
     if (credentialGeneration !== undefined) noteCodexBearerAccepted(accountId, credentialGeneration);
@@ -315,8 +299,6 @@ export function recordCodexUpstreamOutcome(
       setScopedHealth(accountId, meta.probeQuotaScope, withProbeLeaseReleased(scopedProbe, now));
     }
     const prior = getAccountHealth(accountId);
-    // Every cooldown write bumps the generation so a probe issued against the
-    // previous cooldown can no longer clear this one (#433).
     const cooldownGeneration = (prior?.cooldownGeneration ?? 0) + 1;
     // A failed probe concludes its lease; an unrelated 429 leaves the live probe alone.
     const ownsLease = ownsProbeLease(prior, meta);
@@ -395,16 +377,6 @@ export function recordCodexUpstreamOutcome(
     ...(hardCooldownUntil ? { cooldownUntil: hardCooldownUntil } : {}),
     ...(softAvoidUntil !== undefined ? { softAvoidUntil } : {}),
   });
-  // Drop this thread's pin immediately so the next continue can rebind without
-  // waiting for the soft-avoid selectable check. Guard: only delete when the
-  // thread is still pinned to the FAILING account — a late failure from account A
-  // must not delete a newer healthy binding to account B (race: T→A, A fails,
-  // T→B, late A failure must not delete B's mapping).
-  // A transient streak no longer surrenders the conversation: the resolve path detours this
-  // thread onto a remembered alternate and KEEPS the binding, so recovering costs nothing
-  // (#4546). The pin is dropped only once the hold has outlived what a transient failure can
-  // explain, the same bound the resolve path applies -- recorded here so a thread that simply
-  // stops sending cannot leave a dead pin behind.
   if (
     !meta.fixedAccount
     && failoverReady

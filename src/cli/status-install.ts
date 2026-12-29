@@ -1,7 +1,7 @@
 import { detectInstallOwnership, type InstallOwnership } from "../update";
 
 /** How this ocx is installed, from the updater's own ownership detector. */
-export type InstallMethod = "bun" | "npm" | "pnpm" | "mise" | "source" | "standalone" | "unknown";
+type InstallMethod = "bun" | "npm" | "pnpm" | "mise" | "source" | "standalone" | "unknown";
 
 /**
  * `ocx status --json` `install`. Additive within `schemaVersion: 1`.

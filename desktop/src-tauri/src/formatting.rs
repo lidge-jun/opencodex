@@ -16,15 +16,8 @@ pub fn cost(value: Option<f64>) -> String {
     format!("${}", abbreviate_float(value, false))
 }
 
-/// Whether a provider's quota shows what is left instead of what is used: OpenAI (Codex login)
-/// does, matching Codex and the dashboard's Codex accounts. The Swift counterpart is
-/// `QuotaDisplay(provider:)` in `app/Sources/MenuBarCore/QuotaDisplay.swift`.
-pub fn shows_quota_left(provider: &str) -> bool {
-    provider == "openai"
-}
-
 /// "10% left" for 90% used. The consumed share is floored first, and 99.5% used or more leaves 0%,
-/// as the dashboard and MenuBarCore's `percentLeft` do.
+/// matching the dashboard and MenuBarCore's `percentLeft`.
 pub fn quota_left(used: f64) -> String {
     let left = if used >= 99.5 {
         0
@@ -104,8 +97,6 @@ mod tests {
                 "0% left"
             ]
         );
-        assert!(shows_quota_left("openai"));
-        assert!(!shows_quota_left("openai-apikey") && !shows_quota_left("anthropic"));
     }
 
     #[test]

@@ -162,11 +162,6 @@ function seedCombosCachedAt(cacheKey: string): number | null {
 
 type CombosProps = {
   apiBase: string;
-  /**
-   * False while this panel is mounted but hidden behind another Models tab. It gates
-   * the NETWORK only — the rendered tree stays put so unsaved editor drafts survive a
-   * tab hop. Defaults true so the standalone page keeps its existing behaviour.
-   */
   active?: boolean;
   /** Reports the combo count up to the tab strip. */
   onCountChange?: (count: number) => void;
@@ -183,18 +178,6 @@ function CombosPage({ apiBase, active = true, onCountChange }: CombosProps) {
   const unknownStateKey = `ocx.combos.unknown.v1:${apiBase}`;
   const cached = useMemo(() => seedCombos(cacheKey), [cacheKey]);
 
-  /*
-   * The last coherent payload, kept so a hidden panel can keep rendering.
-   *
-   * While `active` is false the resource is disabled and reports `data: undefined` with
-   * no skeleton and no error. Falling back to empty arrays there swaps the whole
-   * ComboWorkspace for a first-run empty state and takes every unsaved draft with it —
-   * proven in a browser: type into a combo, switch tabs, come back, field blank.
-   *
-   * State rather than a ref: this repo avoids render-time ref reads under React
-   * Compiler, and a ref would not re-render when the retained payload changes. Written
-   * on the load success path, never during render and never from an effect.
-   */
   const [retainedData, setRetainedData] = useState<CachedCombosPage | null>(cached ?? null);
   const [unknownLatched, setUnknownLatched] = useState(() => comboWritesUnresolved(unknownStateKey));
   const verificationGeneration = useRef(0);
@@ -477,12 +460,6 @@ function CombosPage({ apiBase, active = true, onCountChange }: CombosProps) {
     cacheKey,
     [apiBase],
     loadCombos,
-    /*
-     * Gate the network, never the tree. A hidden panel must not fetch, but the rendered
-     * workspace has to stay mounted so an unsaved editor draft survives a tab hop.
-     * Disabling reports `data: undefined`, so `retainedData` below keeps the last good
-     * payload and the subtree never unmounts.
-     */
     {
       isEmpty: () => false,
       initialData: cached ?? undefined,
@@ -499,12 +476,6 @@ function CombosPage({ apiBase, active = true, onCountChange }: CombosProps) {
     invalidateClientResource(cacheKey);
   }), [cacheKey, reportUnresolved, unknownStateKey]);
 
-  /*
-   * Vision Sidecar enabled state for the enrollment warning. Deliberately
-   * separate from the workspace payload: a failure here must never block or
-   * fail the combo workspace, so errors are swallowed and `undefined`
-   * (unknown) renders no warning.
-   */
   const [visionEnabled, setVisionEnabled] = useState<boolean | undefined>(undefined);
   useEffect(() => {
     if (!active) return;
@@ -607,10 +578,6 @@ function CombosPage({ apiBase, active = true, onCountChange }: CombosProps) {
   const data = state.data ?? retainedData ?? undefined;
   const combos = data?.combos ?? [];
 
-  /*
-   * Report the count up to the tab strip from an effect keyed on the list length, not
-   * during render, so a parent re-render cannot refire it.
-   */
   useEffect(() => {
     if (!data) return;
     onCountChange?.(combos.length);
@@ -622,10 +589,6 @@ function CombosPage({ apiBase, active = true, onCountChange }: CombosProps) {
 
   /** Every combo write of this page goes through here, so its outcome cannot be lost. */
   const guardWrite: ComboWriteGuard = send => withComboWrite(unknownStateKey, send, reportUnresolved);
-  /**
-   * A load that started before the answer may hold the rows from before the write, and so may the cache.
-   * After a conflict the page needs the current rows and the current fence.
-   */
   const sendComboWrite = (path: string, init: RequestInit) => {
     const writeFence = comboLoadOrder(cacheKey).rows?.writeFence ?? data?.writeFence;
     const url = writeFence === undefined ? path : `${path}${path.includes("?") ? "&" : "?"}fence=${encodeURIComponent(writeFence)}`;
@@ -873,13 +836,6 @@ function CombosPage({ apiBase, active = true, onCountChange }: CombosProps) {
     return <DataSurfaceSkeleton label={t("cws.loading")} rows={5} />;
   }
 
-  /*
-   * `!data` matters. Disabling the only subscriber schedules store eviction, so a
-   * reactivation whose fetch fails is classified `failed-cold` even when this component
-   * still holds a coherent retained payload — and replacing the workspace there would
-   * unmount the editor and destroy the very draft retention exists to protect. With
-   * retained data the workspace stays up and the failure shows in the stale banner below.
-   */
   if (state.kind === "failed-cold" && !data) {
     // "state.error" keeps the technical cause, which is not translated.
     return <RetryNotice message={t("cws.loadFailed")} onRetry={() => resource.refresh()} inline={false} />;

@@ -13,15 +13,10 @@ function remainingCreditsToast(
 /** One confirmed choice of a specific credit; the operation id is kept for a retry of it. */
 export type ResetCreditRequest = { creditId: string; operationId: string };
 
-/**
- * What a chosen-credit spend settled. `settled`: a definite answer, so the attempt is over.
- * `unknown`: it may have spent the credit, so only a same-id retry may follow. `rejected`:
- * refused before dispatch, so nothing was spent and the same id may be retried.
- */
-export type ResetCreditAttempt = "settled" | "unknown" | "rejected";
+type ResetCreditAttempt = "settled" | "unknown" | "rejected";
 
 export type ResetCreditResult = { ok: boolean; toast?: string; close?: boolean; attempt?: ResetCreditAttempt; accountChanged?: true };
-export type ResetCreditFetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+type ResetCreditFetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
 export function isResetCreditAccountReceipt(value: unknown): value is string {
   return typeof value === "string" && /^uai1_[0-9a-f]{64}$/.test(value);
@@ -33,10 +28,6 @@ const PRE_DISPATCH_CODES = new Set(["capacity", "unavailable", "server_busy"]);
 /** 409s that bind this operation id elsewhere: retrying it can never spend here. */
 const CONFLICT_CODES = new Set(["identity_mismatch", "target_mismatch", "target_conflict"]);
 
-/**
- * The route's own request validation, answered before anything reaches OpenAI. Any other 400
- * (the proxy forwards an upstream 400 as "Upstream error 400") may follow a dispatch.
- */
 const LOCAL_VALIDATION_ERRORS = new Set([
   "accountId required",
   "creditId required",
@@ -70,10 +61,6 @@ function sessionRequired(t: TFn): ResetCreditResult {
   return { ok: false, attempt: "rejected", toast: t("resetSession.required") };
 }
 
-/**
- * Both choices use the confirmed route. Older proxies would ignore a receipt on their
- * consume routes, so neither choice can fall back to one of those routes.
- */
 export async function redeemResetCredit(
   apiBase: string,
   accountId: string,

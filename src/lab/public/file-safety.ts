@@ -16,7 +16,7 @@ import { PublicEvidenceValidationError } from "./validate";
 
 const O_NOFOLLOW = (fsConstants as { O_NOFOLLOW?: number }).O_NOFOLLOW ?? 0;
 
-export interface PrivateRegularFileReadOptions {
+interface PrivateRegularFileReadOptions {
   maxBytes: number;
   errorCode: string;
   errorMessage: string;

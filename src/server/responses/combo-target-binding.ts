@@ -60,7 +60,6 @@ function admittedSelectionConfig(config: OcxConfig, admitted: Map<string, string
   });
 }
 
-/** Selection view that keeps admitted accounts while still seeing live namespace existence. */
 export function admittedBindingSelectionConfig(
   config: OcxConfig,
   bindings: ReadonlyMap<string, ComboCodexAccountBinding>,
@@ -71,7 +70,6 @@ export function admittedBindingSelectionConfig(
   return admittedSelectionConfig(config, admitted);
 }
 
-/** Selection view pinned to the namespace binding carried by one already-admitted route. */
 export function admittedRouteSelectionConfig(
   config: OcxConfig,
   route: { codexAccountNamespace?: string; codexAccountId?: string },

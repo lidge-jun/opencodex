@@ -227,7 +227,6 @@ describe("AI Stupid Level text-only contract for pinned models", () => {
 
   test("a pinned live id needs vision preprocessing at the preset destination", () => {
     const saved = config();
-    // Registry-only: the saved row does not carry the declaration; routing backfills it.
     expect(saved.providers.aistupidlevel!.inputModalities).toBeUndefined();
     const route = routeModel(saved, `aistupidlevel/${PINNED}`);
     expect(route.modelId).toBe(PINNED);
@@ -256,7 +255,6 @@ describe("AI Stupid Level text-only contract for pinned models", () => {
     const saved = config();
     enrichProviderFromRegistry("aistupidlevel", saved.providers.aistupidlevel!);
     expect(saved.providers.aistupidlevel!.inputModalities).toBeUndefined();
-    // The runtime classification still applies at the preset destination, and only there.
     expect(isVisionSidecarConsumer(saved, "aistupidlevel", PINNED)).toBe(true);
     expect(isVisionSidecarConsumer(config({ baseUrl: "https://relay.example.test/v1" }), "aistupidlevel", PINNED)).toBe(false);
   });

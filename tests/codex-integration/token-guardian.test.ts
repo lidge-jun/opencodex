@@ -162,7 +162,6 @@ describe("token guardian", () => {
     const mock = mockFetchOk(OK_TOKEN);
     writeConfig({
       tokenGuardian: { enabled: true, tickSeconds: 60, leadSeconds: 60 },
-      // no explicit refreshPolicy → falls back to the built-in "disabled" default for anthropic
       providers: { anthropic: { adapter: "anthropic", baseUrl: "https://api.anthropic.com", authMode: "oauth" } },
     });
     await saveCredential("anthropic", { access: "a", refresh: "r", expires: Date.now() + 5_000 });

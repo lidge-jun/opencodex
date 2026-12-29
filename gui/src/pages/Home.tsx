@@ -37,13 +37,6 @@ import {
   type HomeUsageSummary,
 } from "../home-session-cache";
 
-/*
- * Design system v2 landing page. It answers the two questions people open the dashboard
- * with — "is everything working?" and "what do I do next?" — and nothing else: settings
- * live in their own tier. Every figure comes from an endpoint another page already reads; the one
- * exception is the opt-in public profile card, which reads /api/telemetry/profile.
- */
-
 interface HomeProps {
   apiBase: string;
   navigate: (page: Page, subPath?: string) => void;

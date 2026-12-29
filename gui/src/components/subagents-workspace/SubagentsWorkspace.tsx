@@ -1,21 +1,3 @@
-/**
- * SubagentsWorkspace — a single stacked column for the Subagents tab: the featured roster
- * (reorder; every edit saves itself), the model picker, then the settings.
- *
- * The previous rail layout listed the featured models twice — once as a rail group, once in
- * the main pane — which read as a rendering bug rather than two views of one thing. There is
- * also nothing here that needs two panes: picking a model is one toggle, and the per-model
- * detail pane carried no information the row did not already show.
- *
- * The roster reads like an editable plan (React Bits `agent-plan-2`): numbered rows with bare
- * move and remove icons, then one empty row while a slot is free. The counter in the header says
- * how many are left. The picker is a filterable table (`data-table-1`) whose add button
- * turns into the selected (inverse) state once a model is in the order.
- *
- * The sticky strip is the same `SectionTabs` the Logs and Usage tabs use: every section stays
- * in the document and scrolling still works: the strip only jumps to one and reports where
- * you are.
- */
 import { useMemo, useState, type ReactNode } from "react";
 import {
   IconArrowDown,
@@ -40,7 +22,7 @@ import { StatusPill } from "../shared/StatusPill";
 import SubagentDelegationSection from "./SubagentDelegationSection";
 import type { DelegationPatch, DelegationModelOption, UltraModePatch, UltraModeState } from "../../pages/use-subagent-delegation";
 
-export interface SubagentsWorkspaceProps {
+interface SubagentsWorkspaceProps {
   available: string[];
   fallbackAvailable?: string[];
   chosen: string[];

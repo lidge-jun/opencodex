@@ -1,8 +1,3 @@
-/**
- * Exchanges of a refresh token that no stored account holds yet: an expired vendor CLI login and an
- * imported account. The record of such an exchange has no targets. Its new token waits there until the
- * login is stored, so a failed or interrupted login can be repeated without sending the old token again.
- */
 import { isAnthropicOAuthInstance } from "../providers/anthropic-instance";
 import { awaitsAnthropicProof, normalizeAnthropicIdentity } from "./anthropic-identity";
 import { exchangeCredential, type CredentialExchangeAttempt, type CredentialRecordNext } from "./credential-protocol";
@@ -33,7 +28,6 @@ export class DetachedTokenUsedError extends Error {
 const asCredential = (next: CredentialRecordNext): OAuthCredentials =>
   ({ ...next.extra, refresh: next.refresh, access: next.access, expires: next.expires });
 
-/** Send a token that belongs to a login in progress and return the credential it was exchanged for. */
 export async function exchangeDetachedLogin(
   provider: string, refreshToken: string, origin: "cli" | "import",
   send: (refreshToken: string, attempt: { signal: AbortSignal; rotated: ReportRotatedToken }) => Promise<OAuthCredentials>, signal?: AbortSignal,

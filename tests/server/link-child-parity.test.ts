@@ -1,10 +1,3 @@
-/**
- * OCX-6 on the Home: the Child's apply report and the link row that shows it.
- *
- * The report is the one write the link accepts. It is admitted only for the link the admitting key
- * belongs to, read with a hard size cap, and changes nothing but an in-memory status field, which
- * `GET /api/link/status` and `ocx link status --json` then carry as `lastApplyAt` (epoch ms).
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -73,7 +66,6 @@ describe("the Child's apply report on the Home", () => {
       lastApplyAt: report.lastApplyAt, runtimeStartedAt: report.runtimeStartedAt, appliedCodexSettingsDigest: DIGEST,
     });
     expect(homeLinkChildParity.get(OTHER_LINK).lastApplyAt).toBeNull();
-    // Nothing durable changes on the Home.
     expect(readFileSync(linkStorePath(), "utf8")).toBe(before);
   });
 

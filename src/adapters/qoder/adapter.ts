@@ -77,10 +77,8 @@ function isCnPricingUrl(value: unknown): boolean {
     && url.pathname === "/pricing";
 }
 
-// qoder-cn surfaces account-level resource-pack exhaustion as a 403 remoteChat stream failure
-// whose JSON response body carries the exact CN /pricing URL and no non-403 vendor error code.
-// Parse that exact 403 JSON payload so embedded business codes (e.g. 114), wrong paths
-// (/pricing-policy), or unrelated text never trigger key recovery.
+// qoder-cn surfaces account-level resource-pack exhaustion as a 403 remoteChat stream failure whose JSON
+// response body carries the exact CN /pricing URL and no non-403 vendor error code.
 function isCnQuotaPricingFailure(message: string): boolean {
   const match = CN_REMOTE_CHAT_403_RE.exec(message.trim());
   if (!match) return false;
@@ -134,11 +132,8 @@ function classifyQoderFailure(
     else if (code === 118) recordReason?.("personal_credits");
     return classified;
   }
-  // Live qodercn 1.1.91 captures emit error_code "112" (credit usage limit) alongside the 403
-  // pricing-URL body on exhausted CN accounts, whereas older/wrapper surfaces may emit 403/"403"
-  // or no code. Any other explicit error_code (including non-numeric codes such as
-  // "PERMISSION_DENIED", oversized integer strings, and non-recoverable vendor codes such as
-  // 114/130) takes precedence over CN pricing-URL and text fallbacks.
+  // Live qodercn 1.1.91 captures emit error_code "112" (credit usage limit) alongside the 403 pricing-URL
+  // body on exhausted CN accounts, whereas older/wrapper surfaces may emit 403/"403" or no code.
   if (explicitErrorCode && code !== 403 && code !== 112) return error;
   if (profile.region === "cn" && isCnQuotaPricingFailure(error.message)) {
     recordReason?.("cn_pricing_url");
@@ -172,12 +167,8 @@ const QODER_MCP_SERVER_PATH = fileURLToPath(new URL("../coding-agent/mcp-server.
 const MAX_PENDING_BOUNDARY_CHARS = 64 * 1024;
 const MAX_PENDING_BOUNDARY_EVENTS = 1024;
 
-// qodercli prints its own API-error notice as an ordinary assistant text frame just before the
-// error result. Forwarding it counts as turn output and bars preflight key recovery, so hold the
-// exact notices for key-recoverable failures (105/110/118, plus the qoder-cn 403 pricing-URL
-// exhaustion signature) downstream of the scaffolding guard and drop a complete held notice only
-// when a key-recoverable error terminal matching that same failure reason follows; once any other
-// client-visible output flows, pass everything through unchanged.
+// qodercli prints its own API-error notice as an ordinary assistant text frame just before the error
+// result.
 const QODER_RECOVERABLE_ERROR_NOTICES: ReadonlyArray<{
   readonly text: string;
   readonly reason: QoderRecoverableNoticeReason;
@@ -243,14 +234,7 @@ export function buildQoderChildEnv(profile: QoderProfile, apiKey: string, system
     ...(systemPrompt ? { [promptEnv]: systemPrompt } : {}) };
 }
 
-/**
- * Disable Qoder's built-in tools; only a request-scoped MCP catalog can be exposed.
- *
- * MCP lazy loading is switched off inline (#8704). Qoder defaults it on when no setting names it,
- * and then calls its own `mcp_get`/`mcp_call`/`mcp_list` wrappers instead of the catalog tools,
- * which the undeclared-tool guard rightly refuses. `--settings` is an explicit flag, so it
- * still applies while `--setting-sources ""` keeps every settings file out.
- */
+/** Disable Qoder's built-in tools; only a request-scoped MCP catalog can be exposed. */
 export function buildQoderArgs(parsed: OcxParsedRequest, provider: OcxProviderConfig): string[] {
   const args = [
     "-p",
@@ -269,21 +253,7 @@ export function buildQoderArgs(parsed: OcxParsedRequest, provider: OcxProviderCo
   return args;
 }
 
-/**
- * Wrap the turn's outbound channel with the scaffolding guard (#4190).
- * Vendor-cleaned assistant text also uses the shared replay-envelope recognizer
- * (#7517), so internal history scaffolding cannot become a successful answer.
- *
- * The vendor CLI can put its own agent layer into the text channel despite built-in tools
- * being disabled, and the shared stream-json parser forwards a text delta
- * without inspecting it. This is the last point that is still qoder-specific, so the guard
- * sits here rather than in the parser every coding-agent CLI shares.
- *
- * A terminal event flushes both channels first. The held tail is text the filter could not
- * yet prove was not the start of a marker; dropping it would truncate a legitimate answer,
- * and swallowing an entire response before forwarding a "done" reads downstream as an empty
- * completion rather than as the refusal it is.
- */
+/** Wrap the turn's outbound channel with the scaffolding guard. */
 export function guardQoderScaffolding(emit: (event: AdapterEvent) => void): (event: AdapterEvent) => void {
   const textFilter = new QoderScaffoldFilter();
   const thinkingFilter = new QoderScaffoldFilter();
@@ -333,13 +303,7 @@ export function guardQoderScaffolding(emit: (event: AdapterEvent) => void): (eve
     if (replayFilter.matched && refuseOnMatch) refuse("replayed tool envelope");
   };
 
-  /*
-   * Any other event ends the text block before it. Settle text the replay filter
-   * still holds so the event cannot overtake it, and refuse before publishing the
-   * event when that text completes an envelope. Heartbeats carry no content and
-   * must not split a marker. The next text block starts at a line start, so an
-   * envelope opening it is recognized even when the previous block ended mid-line.
-   */
+  /** Any other event ends the text block before it. */
   const settleText = (refuseOnMatch = true): boolean => {
     const tail = filterReplay(() => replayFilter.finish());
     if (tail === undefined) return false;

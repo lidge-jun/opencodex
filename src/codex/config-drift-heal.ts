@@ -26,31 +26,17 @@ import { CODEX_CONFIG_PATH } from "./paths";
 import { REALTIME_WS_BASE_URL_KEY } from "./injected-marker";
 
 export interface CodexConfigDrift {
-  /**
-   * An injected routing key is absent from the on-disk config while the journal says the
-   * last injection wrote it: the surface was rewritten underneath opencodex.
-   */
   readonly drifted: boolean;
   /** Which injected keys went missing. Empty when not drifted. */
   readonly missingKeys: readonly string[];
 }
 
-/**
- * Compare the on-disk config against what the journal says the last injection wrote.
- *
- * The journal is the only authority: a config that never was injected (no journal, or a
- * journal without recorded URLs) reports no drift, because there is nothing to heal. A
- * PRESENT key always satisfies the check regardless of its value — the injector's own
- * user-ownership rules (a user's `openai_base_url` without the marker is kept, reported as
- * `keptUserBaseUrl`, and re-journaled as null) own that case, so a heal triggered on a
- * missing key runs into them and stops on its own rather than stomping a user's routing.
- */
+/** Compare the on-disk config against what the journal says the last injection wrote. */
 export interface JournaledCodexConfigKeys {
   injectedOpenaiBaseUrl?: string | null;
   injectedRealtimeWsBaseUrl?: string | null;
   /** The catalog path the last injection wrote; its root key going missing is drift too. */
   injectedCatalogPath?: string | null;
-  /** Every URL injections under this journal wrote per root key, so a write-back of an older one is drift. */
   injectedRootValues?: Partial<Record<"openai_base_url" | typeof REALTIME_WS_BASE_URL_KEY, readonly string[]>>;
 }
 

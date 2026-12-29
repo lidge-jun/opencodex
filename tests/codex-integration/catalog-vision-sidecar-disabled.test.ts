@@ -32,12 +32,10 @@ function config(enabled?: boolean, liveModels = false): OcxConfig {
   });
 }
 
-/** Supply local model-list responses; no provider or user configuration is contacted. */
 function modelsResponse(): Response {
   return Response.json({ data: ids.map(id => ({ id, input_modalities: ["text"] })) });
 }
 
-/** Compare published Codex modalities rather than only the intermediate gather rows. */
 function modalities(models: CatalogModel[], id: string): unknown {
   return buildCatalogEntries(null, [], models)
     .find(row => row.slug === `${providerName}/${id}`)?.input_modalities;

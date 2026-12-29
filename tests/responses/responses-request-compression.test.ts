@@ -357,7 +357,6 @@ describe("final HTTP send compression", () => {
     expect(sentHeaders(capture.calls[1]!.init).has("content-length")).toBe(false);
     expect(decode("gzip", capture.calls[1]!.init?.body)).toBe(above);
 
-    // Both hosts and both paths, and gzip even when the ChatGPT opt-in is zstd (NanoGPT rejects zstd).
     bind("zstd");
     for (const host of ["nano-gpt.com", "api.nano-gpt.com"]) {
       for (const path of ["chat/completions", "responses"]) {

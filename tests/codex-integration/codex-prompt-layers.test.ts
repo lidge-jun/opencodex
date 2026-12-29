@@ -48,8 +48,6 @@ describe("inventory", () => {
   });
 
   test("plugins is runtime-conditional, not feature-gated", () => {
-    // core/src/mcp.rs:200 — selected_plugin_available || !summaries.is_empty().
-    // [features] plugins feeds only the right operand.
     const plugins = LAYER_INVENTORY.find(d => d.id === "plugins");
     expect(plugins?.class).toBe("runtime-conditional");
     expect(plugins?.key).toBeNull();
@@ -112,7 +110,6 @@ describe("character policy", () => {
   });
 
   test("rejects an unpaired surrogate", () => {
-    // UTF-8 encoding would replace it with U+FFFD and silently alter the prompt.
     expect(findInvalidCharacter("a\ud800b")?.reason).toBe("unpaired-surrogate");
     expect(findInvalidCharacter("a\udc00b")?.reason).toBe("unpaired-surrogate");
   });
@@ -184,7 +181,6 @@ describe("revision", () => {
   });
 
   test("changes when only the marker is removed", () => {
-    // Prompt layers keep the bare marker; the routing hint (#5261) is a different scope.
     const withMarker = `${OCX_SECTION_MARKER}\ndeveloper_instructions = "x"\n`;
     const without = 'developer_instructions = "x"\n';
     expect(computeRevision(withMarker, "{}")).not.toBe(computeRevision(without, "{}"));

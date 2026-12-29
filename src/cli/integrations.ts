@@ -498,8 +498,6 @@ function childrenHaveOwnDefault(argv: readonly string[]): boolean {
 
 const HOME_ONLY_NOTE = "This changed this machine only; linked Children keep their route defaults (ocx route to <client> on|off changes those).";
 
-export const INTEGRATION_USAGE = { claude: CLAUDE_USAGE, grok: GROK_USAGE, client: CLIENT_USAGE };
-
 const ZCODE_USAGE = `Usage:
   ocx zcode [status] [--json]
   ocx zcode <enable|disable> [--json]

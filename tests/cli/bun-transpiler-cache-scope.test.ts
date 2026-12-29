@@ -45,7 +45,6 @@ describe("launcher transpiler cache scope", () => {
   test("a scoped cache stays beneath the configured path, never escaping to a sibling", () => {
     const scoped = (cache: string, version: string) =>
       scopeTranspilerCacheToRuntime({ [TRANSPILER_CACHE_ENV]: cache }, version, posix.join, "linux")[TRANSPILER_CACHE_ENV];
-    // The same runtime reaches the same warm directory: the path is kept unchanged.
     expect(scoped("/cache/bun-1.4.2", "1.4.2")).toBe("/cache/bun-1.4.2");
     expect(scoped("/cache/bun-1.4.2/", "1.4.2")).toBe("/cache/bun-1.4.2/");
     expect(scoped("/a/b/bun-1.4.2", "1.4.2")).toBe("/a/b/bun-1.4.2");
@@ -68,7 +67,6 @@ describe("launcher transpiler cache scope", () => {
     // POSIX names are case-sensitive and "\" is an ordinary character there.
     expect(scoped("/cache/BUN-1.4.2", "1.4.2")).toBe("/cache/BUN-1.4.2/bun-1.4.2");
     expect(scoped("/cache\\bun-1.4.2", "1.4.2")).toBe("/cache\\bun-1.4.2/bun-1.4.2");
-    // Roots have no leaf to match and gain the version child directly.
     expect(scoped("/", "1.5.0")).toBe("/bun-1.5.0");
   });
 
@@ -79,10 +77,8 @@ describe("launcher transpiler cache scope", () => {
     // The same directory on a case-insensitive filesystem, so the leaf still matches.
     expect(scoped("C:\\cache\\BUN-1.4.2", "1.4.2")).toBe("C:\\cache\\BUN-1.4.2");
     expect(scoped("C:/cache/bun-1.4.2", "1.4.2")).toBe("C:/cache/bun-1.4.2");
-    // A version change nests beneath the configured path, never beside it.
     expect(scoped("C:\\cache\\bun-1.4.2", "1.5.0")).toBe("C:\\cache\\bun-1.4.2\\bun-1.5.0");
     expect(scoped("C:\\cache\\bun-9.9.9", "1.4.2")).toBe("C:\\cache\\bun-9.9.9\\bun-1.4.2");
-    // Roots, UNC shares and drive-relative paths keep their form.
     expect(scoped("C:\\", "1.5.0")).toBe("C:\\bun-1.5.0");
     expect(scoped("/", "1.5.0")).toBe(win32.join("/", "bun-1.5.0"));
     expect(scoped("\\\\server\\share", "1.5.0")).toBe("\\\\server\\share\\bun-1.5.0");
