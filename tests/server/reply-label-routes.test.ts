@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig, saveConfig } from "../../src/config";
+import { armClaudeCodeBaseline, saveConfigPreservingClaudeCode } from "../../src/config/live-reconcile";
 import { handleManagementAPI } from "../../src/server/management-api";
 import type { OcxConfig } from "../../src/types";
 import { ManagementRequest } from "../helpers/management-auth";
@@ -90,4 +91,17 @@ test("published label preferences become live even if bookkeeping fails", async 
   }
   expect(loadConfig().routedReplyLabels).toEqual({ enabled: true, locale: "zh" });
   expect(await (await call()).json()).toEqual({ enabled: true, locale: "zh" });
+});
+
+test("a saved preference is not replayed over a newer disk opt-out by an unrelated save", async () => {
+  armClaudeCodeBaseline(live);
+  expect((await call(enable)).status).toBe(200);
+  const disk = JSON.parse(readFileSync(file(), "utf8"));
+  disk.routedReplyLabels = { enabled: false, locale: "zh" };
+  writeFileSync(file(), JSON.stringify(disk));
+  live.comboSuggestionExcludedProviders = ["other"];
+  saveConfigPreservingClaudeCode(live);
+  const saved = loadConfig();
+  expect(saved.comboSuggestionExcludedProviders).toEqual(["other"]);
+  expect(saved.routedReplyLabels).toEqual({ enabled: false, locale: "zh" });
 });

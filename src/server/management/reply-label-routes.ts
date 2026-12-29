@@ -1,6 +1,7 @@
 import { isReplyLabelLocale, type ReplyLabelSettings } from "../../combos/reply-label";
 import { mutatePersistedConfig } from "../../config";
 import { readConfigFileSnapshot } from "../../config/diagnostics";
+import { adoptPersistedConfigField } from "../../config/live-reconcile";
 import { ConfigWritePublishedError } from "../../config/persist-unlocked";
 import { jsonResponse } from "../auth-cors";
 import { managementBodyTooLargeResponse, readManagementJsonBody } from "./body";
@@ -58,16 +59,15 @@ async function writeSettings(ctx: ManagementContext): Promise<Response> {
     });
     if (outcome.status === "unavailable") return jsonResponse({ error: "config unavailable" }, 409, req, config);
     const { settings, conflict } = outcome.value;
-    if (settings) config.routedReplyLabels = settings;
-    else delete config.routedReplyLabels;
+    // Advance the live-save baseline too, so a later unrelated save does not
+    // replay this value over a newer preference on disk.
+    adoptPersistedConfigField(config, "routedReplyLabels", settings);
     return view(ctx, conflict ? 409 : 200);
   } catch (error) {
     if (error instanceof ConfigWritePublishedError) {
       const { diagnostics } = readConfigFileSnapshot({ passive: true });
       if (diagnostics.source === "file") {
-        const saved = diagnostics.config.routedReplyLabels;
-        if (saved) config.routedReplyLabels = saved;
-        else delete config.routedReplyLabels;
+        adoptPersistedConfigField(config, "routedReplyLabels", diagnostics.config.routedReplyLabels);
       }
     }
     throw error;

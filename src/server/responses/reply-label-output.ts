@@ -63,13 +63,18 @@ function topMatches(r: Row, text: string) {
 function patchTop(r: Row, text: string, suffix: string) {
   if (r.output_text === text) r.output_text += suffix;
 }
+// The top-level text aggregates every part of the message.
+const wholeText = (item: Row): string => item.content.map((p: Row) => p.text).join("");
 function nonstream(buf: Buffer, find: Find) {
   const r = JSON.parse(decoder.decode(buf)),
-    part = prose(snapshot(r) ?? undefined);
-  if (!part || !topMatches(r, part.text)) return;
+    item = snapshot(r) ?? undefined,
+    part = prose(item);
+  if (!item || !part) return;
+  const whole = wholeText(item);
+  if (!topMatches(r, whole)) return;
   const suffix = find();
   if (!suffix) return;
-  patchTop(r, part.text, suffix);
+  patchTop(r, whole, suffix);
   part.text += suffix;
   return Buffer.from(JSON.stringify(r));
 }
@@ -137,6 +142,12 @@ function amend({ tail, adverse, delta, identity, omit, lastSequence }: Closing, 
       notices.push(f);
       continue;
     }
+    // A closing event for another response, or one carrying a decision against
+    // the reply, counts the same as a notice that carries it. The terminal
+    // echoes the whole request, so only its own fields are read here.
+    if ((e.response_id !== undefined && e.response_id !== identity.id)
+      || (e.replayUnsafe !== undefined && e.replayUnsafe !== false)
+      || (e.type !== "response.completed" && adverseTargets(e, 0).length)) return;
     switch (e.type) {
       case "response.output_item.added":
       case "response.output_item.done":
@@ -165,7 +176,9 @@ function amend({ tail, adverse, delta, identity, omit, lastSequence }: Closing, 
     source = prose(item),
     r = terminal.response,
     copy = snapshot(r);
-  if (!source || copy === null || !topMatches(r, source.text)) return;
+  if (!source || copy === null) return;
+  const whole = wholeText(item);
+  if (!topMatches(r, whole)) return;
   // A decision against this reply counts wherever it arrived in the stream.
   if (adverse.has("") || adverse.has(item.id)) return;
   if (notices.some(({ e, raw }) => reviewNotice(e, identity, item.id, raw.length) !== "neutral")) return;
@@ -210,7 +223,7 @@ function amend({ tail, adverse, delta, identity, omit, lastSequence }: Closing, 
     const nl = tail[0]!.raw.includes("\r\n") ? "\r\n" : "\n";
     out.push(Buffer.from("event: " + d.type + nl + "data: " + JSON.stringify(d) + nl + nl));
   }
-  patchTop(r, source.text, suffix);
+  patchTop(r, whole, suffix);
   source.text += suffix;
   if (part) part.text += suffix;
   for (const f of tail) {
@@ -229,7 +242,15 @@ function amend({ tail, adverse, delta, identity, omit, lastSequence }: Closing, 
 
 // Only closing frames wait. Live deltas go straight through. An EOF without a
 // successful terminal, abort, malformed event or inconsistent ID keeps original bytes.
-function frames(find: Find, identity: StreamIdentity, omit: Set<string>) {
+type Sink = { enqueue(chunk: Uint8Array): void };
+type Stage = {
+  transform(chunk: Uint8Array, c: Sink): void;
+  flush(c: Sink): void;
+  /** Forward everything still held, unchanged. */
+  release(c: Sink): void;
+  stop(): void;
+};
+function frames(find: Find, identity: StreamIdentity, omit: Set<string>): Stage {
   const adverse = new Set<string>();
   let tail: Frame[] = [],
     held = 0,
@@ -245,7 +266,7 @@ function frames(find: Find, identity: StreamIdentity, omit: Set<string>) {
     if (timeout) clearTimeout(timeout);
     timeout = undefined;
   }
-  type Writer = TransformStreamDefaultController<Uint8Array>;
+  type Writer = Sink;
   function emit(c: Writer) {
     cancelTimeout();
     for (const f of tail) c.enqueue(f.raw);
@@ -355,7 +376,7 @@ function frames(find: Find, identity: StreamIdentity, omit: Set<string>) {
       c.enqueue(raw);
     }
   }
-  return new TransformStream<Uint8Array, Uint8Array>({
+  return {
     transform(chunk, c) {
       if (passthrough) {
         if (used) c.enqueue(fragment.subarray(0, used));
@@ -411,13 +432,20 @@ function frames(find: Find, identity: StreamIdentity, omit: Set<string>) {
       }
       emit(c);
     },
-  });
+    release(c) {
+      passthrough = true;
+      emit(c);
+      if (used) c.enqueue(fragment.subarray(0, used));
+      used = 0;
+    },
+    stop: cancelTimeout,
+  };
 }
 
-function jsonBody(find: Find) {
+function jsonBody(find: Find): Stage {
   const parts: Uint8Array[] = [];
   let size = 0;
-  return new TransformStream<Uint8Array, Uint8Array>({
+  return {
     transform(chunk, c) {
       size += chunk.length;
       if (parts.length >= 4096) size = cap + 1;
@@ -440,6 +468,49 @@ function jsonBody(find: Find) {
       }
       c.enqueue(out ?? original);
     },
+    release(c) {
+      for (const raw of parts.splice(0)) c.enqueue(raw);
+    },
+    stop() {},
+  };
+}
+
+// A source error must not discard bytes that were received before it. The
+// held bytes are released first and the error follows once they are read.
+function pump(source: ReadableStream<Uint8Array>, stage: Stage) {
+  const reader = source.getReader();
+  let failure: { error: unknown } | undefined;
+  return new ReadableStream<Uint8Array>({
+    async pull(c) {
+      if (failure) return c.error(failure.error);
+      let wrote = false;
+      const sink: Sink = {
+        enqueue(chunk) {
+          wrote = true;
+          c.enqueue(chunk);
+        },
+      };
+      while (!wrote) {
+        let step;
+        try {
+          step = await reader.read();
+        } catch (error) {
+          stage.release(sink);
+          if (wrote) failure = { error };
+          else c.error(error);
+          return;
+        }
+        if (step.done) {
+          stage.flush(sink);
+          return c.close();
+        }
+        stage.transform(step.value, sink);
+      }
+    },
+    cancel(reason) {
+      stage.stop();
+      return reader.cancel(reason);
+    },
   });
 }
 
@@ -453,9 +524,5 @@ export function decorateReply(r: Response, find: Find, excluded: string | null =
   const headers = new Headers(r.headers);
   for (const name of ["content-length", "etag", "content-md5", "digest", "content-digest"])
     headers.delete(name);
-  const next = new Response(t.readable, { headers, status: r.status, statusText: r.statusText });
-  void r.body.pipeTo(t.writable).catch(() => {
-    /* pipeTo propagates cancellation to the original */
-  });
-  return next;
+  return new Response(pump(r.body, t), { headers, status: r.status, statusText: r.statusText });
 }

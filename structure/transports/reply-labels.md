@@ -56,7 +56,9 @@ placeholder as the response model, and those two names are ignored in that compa
 output-free control events and signed reasoning after the message.
 `src/server/responses/reply-label-notices.ts` judges `response.metadata` notices without interpreting
 category names. Among the closing frames every flag and decision must hold its exact neutral value, and an
-unreviewed event, field or identity suppresses the label. Earlier notices are scanned for decisions only.
+unreviewed event or identity suppresses the label. Notices also reject unreviewed fields. The text, part and
+item closing events may carry ordinary extra fields such as `logprobs`, but a different `response_id`, a
+`replayUnsafe` value other than `false` or a blocking decision on them suppresses the label. Earlier notices are scanned for decisions only.
 One that blocks, hides or holds this reply, or names no item, suppresses the label in any shape. All of
 these events are forwarded unchanged apart from consistent sequence numbers.
 

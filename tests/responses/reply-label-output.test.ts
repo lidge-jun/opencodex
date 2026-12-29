@@ -246,3 +246,92 @@ test("idle keepalives are preserved between events without early or repeated lab
   expect(text.endsWith("data: [DONE]\n\n")).toBe(true);
   expect(await sse(input.slice(0, input.indexOf("event: response.completed")))).not.toContain("JEV Auto");
 });
+
+test("a multipart reply is compared with its whole text in JSON and SSE", async () => {
+  const parts = () => message(value, { content: ["first ", "second"].map((text) => ({ type: "output_text", text })) });
+  const whole = { ...response(parts()), output_text: "first second" };
+  const result = JSON.parse(await json(whole));
+  expect(result.output_text).toBe("first second" + suffix);
+  expect(result.output[0].content.map((p: any) => p.text)).toEqual(["first ", "second" + suffix]);
+  const conflict = { ...whole, output_text: "second" };
+  expect(JSON.parse(await json(conflict))).toEqual(conflict);
+
+  const stream = (top: string) => {
+    const item = parts();
+    const at = (content_index: number) => ({ content_index, item_id: item.id, output_index: 0 });
+    return encode([
+      { type: "response.created", response: { id: "resp", status: "in_progress", output: [] } },
+      { type: "response.output_item.added", output_index: 0, item: { ...item, content: [], status: "in_progress" } },
+      { type: "response.output_text.delta", ...at(0), delta: "first " },
+      { type: "response.output_text.delta", ...at(1), delta: "second" },
+      { type: "response.output_text.done", ...at(1), text: "second" },
+      { type: "response.content_part.done", ...at(1), part: { ...item.content[1] } },
+      { type: "response.output_item.done", output_index: 0, item },
+      { type: "response.completed", response: { ...response(structuredClone(item)), output_text: top } },
+    ].map((v, sequence_number) => ({ ...v, sequence_number })));
+  };
+  const events = (await sse(stream("first second"))).split("\n").filter((v) => v.startsWith("data: {"))
+    .map((v) => JSON.parse(v.slice(6)));
+  expect(events.at(-1).response.output_text).toBe("first second" + suffix);
+  expect(events.at(-1).response.output[0].content.map((p: any) => p.text)).toEqual(["first ", "second" + suffix]);
+  expect(events.at(-2).item.content[1].text).toBe("second" + suffix);
+  expect(await sse(stream("second"))).toBe(stream("second"));
+});
+
+test("a conflicting identity or decision on a core closing event keeps the original bytes", async () => {
+  for (const mutate of [
+    (a: any[]) => (a[3].response_id = "other"),
+    (a: any[]) => (a[5].response_id = "other"),
+    (a: any[]) => (a[5].replayUnsafe = true),
+    (a: any[]) => (a[5].requires_review = true),
+    (a: any[]) => (a[4].part.flagged = true),
+    (a: any[]) => (a[6].response_id = "other"),
+  ]) {
+    const a = frames();
+    mutate(a);
+    const raw = encode(a);
+    expect(await sse(raw)).toBe(raw);
+  }
+  // Ordinary extra fields and a matching identity do not suppress the label.
+  const a = frames();
+  a[3].logprobs = [];
+  a[3].response_id = a[5].response_id = "resp";
+  a[5].replayUnsafe = false;
+  a[6].response.tools = Array.from({ length: 5000 }, (_, i) => ({ type: "function", name: "t" + i }));
+  expect(await sse(encode(a))).toContain(JSON.stringify(suffix).slice(1, -1));
+});
+
+test("held closing frames reach the client before a source error", async () => {
+  const a = frames();
+  const failure = Error("synthetic source failure");
+  for (const [sent, partial] of [[a.slice(0, 6), ""], [a, ""], [a.slice(0, 6), "event: resp"]] as const) {
+    let ctrl: any;
+    const body = new ReadableStream({ start(c) { ctrl = c; } });
+    const reader = decorate(new Response(body, { headers: hdr }), tag).body!.getReader();
+    ctrl.enqueue(Buffer.from(encode(sent) + partial));
+    await Bun.sleep(5);
+    ctrl.error(failure);
+    let seen = "", error: unknown;
+    const text = new TextDecoder();
+    try {
+      for (;;) {
+        const step = await reader.read();
+        if (step.done) break;
+        seen += text.decode(step.value, { stream: true });
+      }
+    } catch (e) {
+      error = e;
+    }
+    expect(error).toBe(failure);
+    expect(seen).toBe(encode(sent) + partial);
+  }
+  let ctrl: any;
+  const partial = '{"object":"response","id":"re';
+  const reader = decorate(new Response(new ReadableStream({ start(c) { ctrl = c; } }),
+    { headers: { "content-type": "application/json" } }), tag).body!.getReader();
+  ctrl.enqueue(Buffer.from(partial));
+  await Bun.sleep(5);
+  ctrl.error(failure);
+  expect(new TextDecoder().decode((await reader.read()).value)).toBe(partial);
+  expect(await reader.read().catch((e) => e)).toBe(failure);
+});
