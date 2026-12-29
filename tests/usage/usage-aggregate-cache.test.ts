@@ -196,7 +196,6 @@ describe("retained usage aggregate cache", () => {
         getUsageSourceFacets(source("codex"), []), getUsageSourceFacets(source("claude_code"), []),
         getUsageSourceFacets(source("grok"), [])];
       await expect(getUsageSourceFacets(source("aside"), [])).rejects.toBeInstanceOf(SourceFacetsBusyError);
-      // Distinct facet flights still count against the bound, but they share one index ingest.
       expect(scans).toBe(1);
       release();
       await Promise.all(flights);
@@ -748,7 +747,6 @@ describe("retained usage aggregate cache", () => {
       } as unknown as OcxConfig);
       const refreshed = await getFilteredUsageAggregate({ provider: "openai" });
 
-      // Repricing rebuilds the accumulator from the same index; it does not re-ingest.
       expect(scans).toBe(1);
       expect(refreshed.update).toBe("rebuild");
       expect(refreshed.filterIndex?.ingestPasses).toBe(1);

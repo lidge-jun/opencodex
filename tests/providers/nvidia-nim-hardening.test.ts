@@ -1,9 +1,3 @@
-// 260715 issue #126: NVIDIA NIM hardening — parallel_tool_calls opt-out, kimi
-// reasoning_effort suppression, and openai-chat formatErrorBody detail surfacing.
-// Plan/evidence: devlog/_plan/260715_issue126_nim_kimi.
-// 260804 issue #956: NIM vision classification — text-only models activate the sidecar,
-// natively image-capable models do not. Plan/evidence:
-// devlog/_fin/260804_stack7_service_vision (010 design, 011 per-id audit).
 import { describe, expect, test } from "bun:test";
 import { createOpenAIChatAdapter, formatOpenAIChatErrorBody } from "../../src/adapters/openai-chat";
 import { applyProviderConfigHints, normalizeRoutedCatalogEntry } from "../../src/codex/catalog";
@@ -94,16 +88,6 @@ describe("nvidia NIM registry hardening (issue #126)", () => {
   });
 });
 
-/**
- * 260804 issue #956. The reported defect: the `nvidia` entry declared no
- * `noVisionModels`, so `planVisionSidecar` never fired and the catalog never advertised
- * image input for text-only NIM models.
- *
- * PR #964 proposed a ~64-id text-only list. Six of its entries are natively
- * image-capable per NVIDIA's own documentation, and listing those is a SILENT defect:
- * the model could read the image, but the proxy substitutes another model's text
- * description. These tests pin both directions.
- */
 describe("nvidia NIM vision classification (issue #956)", () => {
   const nvidia = () => PROVIDER_REGISTRY.find(entry => entry.id === "nvidia")!;
 

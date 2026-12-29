@@ -1,8 +1,3 @@
-/**
- * Per-account egress for Codex pool accounts (catch-up G-012): an account's own proxy / noProxy
- * outranks the provider's, follows the account a request is sent with, and also carries that
- * account's token refresh.
- */
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";

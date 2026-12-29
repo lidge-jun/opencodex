@@ -1,6 +1,3 @@
-/**
- * `ocx usage compare` reads the named range, then the previous equal window.
- */
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync } from "node:fs";

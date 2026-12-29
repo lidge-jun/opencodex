@@ -511,7 +511,6 @@ describe("kiro oauth — import-first", () => {
       throw new Error("unexpected");
     };
     const bad = await loginKiro({}, { cliRunner: badRunner });
-    // Malformed ARN: login still succeeds for ungated models, but no ARN is borrowed.
     expect(bad.accountId).toBeUndefined();
     expect(bad.kiro?.profileArn).toBeUndefined();
   });
@@ -567,16 +566,11 @@ describe("kiro oauth — import-first", () => {
       throw new Error("unexpected");
     };
     const cred = await loginKiro({}, { cliRunner: runner });
-    // Account A's token must never carry account B's ARN.
     expect(cred.accountId).toBeUndefined();
     expect(cred.kiro?.profileArn).toBeUndefined();
   });
 
   test("the discarded whoami identity takes the email with it, not just the ARN (#993)", async () => {
-    // Review finding: asserting only that the ARN is absent also passes against
-    // pre-fix code, which ignored whoami's ARN entirely. The email is the part
-    // that pre-fix code WOULD have kept, so it is the assertion that actually
-    // proves the mismatch path clears the whole identity.
     const arnB = "arn:aws:codewhisperer:us-east-1:123456789012:profile/OTHER-ACCOUNT";
     seedKiroCliDb({ access_token: "aoa-accountA", refresh_token: "rt-accountA" });
     const runner = async (args: string[]) => {

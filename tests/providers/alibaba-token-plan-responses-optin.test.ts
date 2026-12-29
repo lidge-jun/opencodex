@@ -1,21 +1,3 @@
-/**
- * Alibaba Token Plan (Beijing) serves the same models over both Chat Completions and an
- * OpenAI-compatible Responses API on the same /compatible-mode/v1 base, and Alibaba ships an
- * official Codex integration guide on wire_api = "responses" (#5097). Three models carry live
- * end-to-end evidence on that gateway: qwen3.8-flash, qwen3.7-plus and glm-5.3.
- *
- * That evidence now backs the registry modelWireDefaults pin in
- * alibaba-token-plan-wire-defaults.test.ts together with the entry-level
- * preserveResponsesReasoningContent flag: the flag that was the open delta when the opt-in
- * landed (#5198) is measured live on this gateway (#5188), because the entry preserves
- * plaintext reasoning content on the Chat wire through preserveReasoningContentModels, and
- * the Responses serializer reads the separate flag. Z.AI and DeepSeek set both flags for
- * exactly this reason.
- *
- * These cases lock the documented per-model modelAdapters opt-in for the REST of the family
- * (and the opt-out against the pins) so neither can silently regress, and keep the guard that
- * a Responses wire default must carry the Responses-side preservation beside it.
- */
 import { afterEach, describe, expect, test } from "bun:test";
 import { routeModel } from "../../src/router";
 import { createOpenAIChatAdapter } from "../../src/adapters/openai-chat";

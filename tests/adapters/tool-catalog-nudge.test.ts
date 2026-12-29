@@ -74,7 +74,6 @@ describe("non-OpenAI tool catalog nudge", () => {
     expect(note).toContain("Do not skip an available nested helper");
     expect(note).toContain("`*** Begin Patch`");
     expect(note).toContain("`*** End Patch`");
-    // The injected text must never display the decorated form as a copyable literal.
     expect(note).toContain("no further asterisks");
     expect(note).not.toContain("*** Begin Patch ***");
     expect(note).toContain("OpenCodex does not rewrite JavaScript inside exec");
@@ -107,11 +106,6 @@ describe("non-OpenAI tool catalog nudge", () => {
     expect(note).toContain("isolate global `ALL_TOOLS`, not `tools.ALL_TOOLS`");
   });
 
-  // The three cases the #1895 review named. Code mode is a semantic shape, not the name `exec`:
-  // a structured `exec` runs a shell string, and `exec` beside a visible shell bridge is the
-  // flat-catalog shape. Telling either of those turns that `exec` takes JavaScript and that
-  // shell is nested-only is actively wrong — the model then sends the wrong arguments or
-  // avoids a legitimate top-level execution tool.
   test("a structured tool named exec is NOT code mode", () => {
     const note = buildNonOpenAIToolCatalogNudgeForTools([
       { name: "exec", freeform: false, parameters: {} } as OcxTool,
@@ -226,9 +220,6 @@ describe("non-OpenAI tool catalog nudge", () => {
     expect(shouldInjectNonOpenAIToolCatalogNudge({ baseUrl: "https://api.kimi.com/coding/v1" })).toBe(true);
   });
 
-  // The empty-result guidance in exec-tool-result-normalize only fires AFTER a wasted call. Live
-  // 2026-08-28: a routed Kiro session read a blank result, reported it as possible context loss,
-  // and learned the echo rule only from the repair text. Stating it up front is the prevention.
   describe("code-mode result echo rule", () => {
     test("states the echo rule before the first call when code mode is advertised", () => {
       const note = buildNonOpenAIToolCatalogNudgeFromNames(["exec"], name => name, "exec");

@@ -56,7 +56,6 @@ describe("F3 Google structured output reaches the generateContent wire", () => {
 
     expect(config.responseMimeType).toBe("application/json");
     expect(config.responseJsonSchema).toEqual(SCHEMA);
-    // responseSchema takes Gemini's uppercase typed form and must be omitted here.
     expect(config.responseSchema).toBeUndefined();
   });
 

@@ -1,10 +1,3 @@
-/**
- * `/api/settings` round-trip for the browser-open choice.
- *
- * The toggle is only useful if it survives a save and a reload, so this covers
- * the whole path the GUI actually uses: GET reports it, PUT persists it to
- * config.json, and a fresh `loadConfig()` reads it back.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync} from "node:fs";
 import { tmpdir } from "node:os";
@@ -71,7 +64,6 @@ describe("/api/settings oauthOpenBrowser", () => {
     const put = await settingsRequest(config, { oauthOpenBrowser: false });
     expect(put!.status).toBe(200);
     expect(await put!.json()).toMatchObject({ ok: true, oauthOpenBrowser: false });
-    // The live object and the file must agree, or a restart silently re-enables it.
     expect(config.oauthOpenBrowser).toBe(false);
     expect(loadConfig().oauthOpenBrowser).toBe(false);
 

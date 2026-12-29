@@ -61,7 +61,6 @@ describe("MiMo token-plan capacity facts", () => {
     expect(row.contextWindow).toBe(CONTEXT_WINDOW);
     expect(row.maxOutputTokens).toBe(MAX_OUTPUT);
     expect(row.inputModalities).toEqual(["text", "image"]);
-    // V2.6 Flash is the sibling the same pages cover.
     expect(applyProviderConfigHints("mimo", route.provider, { provider: "mimo", id: "mimo-v2.6-flash" }).inputModalities)
       .toEqual(["text", "image"]);
   });
@@ -71,7 +70,6 @@ describe("MiMo token-plan capacity facts", () => {
       const resolved = policy(id);
       expect(resolved.model.contextWindow, id).toBe(CONTEXT_WINDOW);
       expect(resolved.model.maxOutputTokens, id).toBe(MAX_OUTPUT);
-      // The maps are model facts, not plan prices: no per-model reasoning or tier claim is added.
       expect(resolved.model.reasoningEfforts, id).toEqual(["low", "medium", "high"]);
     }
     const v25 = policy("mimo-v2.5");

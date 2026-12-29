@@ -59,7 +59,6 @@ beforeEach(async () => {
         const row = store.getAccountSet(instance)?.accounts.find(account => `Bearer ${account.credential.access}` === token);
         const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
         expect(row).toBeDefined();
-        // Source identity is separate evidence; the translated adapter sends no account UUID.
         expect(row!.credential.anthropicIdentity?.accountUuid).toBe(instanceFixtureUuid(instance, fixture.ids.indexOf(row!.id as typeof fixture.ids[number]) + 1));
         fixture.ledger.record({ instance, accountId: row!.id, token: token!.replace(/^Bearer /, ""), model: String(body.model) });
         sends.push({ instance, token, body });

@@ -5,8 +5,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { repoPath } from "../helpers/repo-root";
 
-// Windows validation (#8246): `update --desktop --json` was routed to the orchestrated updater's
-// grammar because --json alone selects it, so the headless updater never ran in JSON mode.
 test("update --desktop reaches the headless updater with and without --json", () => {
   const home = mkdtempSync(join(tmpdir(), "ocx-desktop-route-"));
   try {

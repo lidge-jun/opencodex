@@ -167,7 +167,6 @@ describe("devin adapter", () => {
       status: 502,
       retryable: false,
     });
-    // The unambiguous local name still resolves, and an unrelated canonical name is untouched.
     expect(mapDevinToolCallStartForTests("call_2", "x", aliasCollision)).toEqual({
       type: "tool_call_start",
       id: "call_2",
@@ -613,10 +612,6 @@ describe("devin adapter", () => {
   });
 
   test("the Claude Code rewrites cover tool descriptions but never tool arguments (#8558)", () => {
-    // The #8558 sentences live in the system prompt, but tool descriptions are
-    // the other instruction surface the sanitizer owns, so they must be
-    // rewritten too — while the identical bytes inside tool-call arguments
-    // stay literal.
     const sentence = "You are a Claude agent, built on Anthropic's Claude Agent SDK.";
     const rewrite = "You are a Claude agent, built on Anthropic's Claude Agent Toolkit.";
     const args = JSON.stringify({ note: sentence });
@@ -689,7 +684,6 @@ describe("devin adapter", () => {
       "https://server.codeium.com",
     );
     expect(catalog.byUid.get("vision-model")?.supportsImages).toBe(true);
-    // toBe(false), not toBeFalsy: a present 0 asserts text-only.
     expect(catalog.byUid.get("text-model")?.supportsImages).toBe(false);
     // The entry must exist before its field can be asserted absent.
     expect(catalog.byUid.get("unknown-model")).toBeDefined();
@@ -906,9 +900,6 @@ describe("SWE-2.1 wire effort selection without a catalog", () => {
     expect(await resolveWireModelUidForTests("swe-2-1-high", "unused", "unused", "future-effort", null)).toBe("swe-2-1-high");
   });
 
-  // Ultrafast is a `-lightning` suffix on the lane, never `-fast`, and the bare
-  // `swe-2-1-lightning` row is the Low lane. Appending an effort after it
-  // (`swe-2-1-lightning-medium`) names nothing in the catalog.
   test.each([
     ["swe-2-1", "fast", "swe-2-1-medium-lightning"],
     ["swe-2-1-high", "fast", "swe-2-1-high-lightning"],

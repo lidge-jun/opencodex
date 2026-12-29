@@ -107,7 +107,6 @@ describe("proxy process-state ownership", () => {
     expect(isOcxCommandLine("notepad.exe")).toBe(false);
     expect(isOcxCommandLine("bun test C:/work/opencodex/tests/server/config.test.ts")).toBe(false);
     expect(isOcxCommandLine("/usr/sbin/cupsd -l")).toBe(false);
-    // The broader predicate is a superset of the start one, never a replacement for it.
     expect(isOcxCommandLine("bun run src/cli.ts start")).toBe(true);
     expect(isOcxStartCommandLine("bun run src/cli.ts stop")).toBe(false);
     expect(isOcxStartCommandLine("opencodex update --tag latest")).toBe(false);
@@ -413,7 +412,6 @@ describe("proxy process-state ownership", () => {
     expect(readRuntimePort(9999)).toBeNull();
   });
 
-  // #8552: the scope says where the OWNER runs, so only the owner may stamp it.
   test("a runtime record this process writes for itself carries its owner scope; one for another PID keeps its own", () => {
     const scope = runtimeOwnerScope();
     expect(scope.host).toMatch(/^[0-9a-f]{32}$/);
@@ -659,7 +657,6 @@ describe("tracked runtime record inspection", () => {
     expect(readPid()).toBeNull();
     expect(describeTrackedRuntimeTarget()).toEqual(
       { untracked: "the recorded process identity could not be verified" });
-    // Each reader asked the identical dead sequence: WMIC, then both CIM retries.
     expect(calls).toEqual([
       trustedWmic, trustedPowerShell, trustedPowerShell,
       trustedWmic, trustedPowerShell, trustedPowerShell,

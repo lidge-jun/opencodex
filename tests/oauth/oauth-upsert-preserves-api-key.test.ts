@@ -16,12 +16,6 @@ import { routeModel } from "../../src/router";
 import type { OcxConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
-/**
- * Regression: `upsertOAuthProvider` used to overwrite the provider entry with the bare preset
- * on every OAuth login, deleting a stored `apiKey`/`apiKeyPool` and silently flipping an
- * explicit `authMode: "key"` billing choice back to the subscription. Providers whose registry
- * entry sets `allowKeyAuthOverride` (xai, github-copilot) are the ones that can hold both.
- */
 function configWithKey(provider: string, adapter: string, baseUrl: string): OcxConfig {
   return {
     port: 10100,

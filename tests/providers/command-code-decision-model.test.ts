@@ -21,8 +21,6 @@ import type { OcxConfig } from "../../src/types";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
-// #8997: Command Code lists its System One decision models (typesafe/jev*) in /provider/v1/models,
-// but serves them only at POST /provider/v1/systemone. A chat request must never reach them.
 setDefaultTimeout(30_000);
 
 const JEV = "typesafe/jev-1.14.0";
@@ -304,7 +302,6 @@ test("an OAuth decision route is refused before any credential is resolved or re
     const body = await response.text();
     expect(response.status, body).toBe(200);
     expect(body).toContain("OK");
-    // A failed upstream, no send for the decision candidate, then the chat candidate.
     expect(sends).toEqual([
       "https://api.commandcode.ai/provider/v1/chat/completions",
       "https://api.commandcode.ai/v1/generate",

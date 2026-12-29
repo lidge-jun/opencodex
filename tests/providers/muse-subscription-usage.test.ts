@@ -23,7 +23,6 @@ describe("Muse subscription usage parser", () => {
     expect(quota).not.toBeNull();
     expect(quota!.fiveHourPercent).toBe(12);
     expect(quota!.weeklyPercent).toBe(34);
-    // Meta sends unix SECONDS; epochMillis scales them.
     expect(quota!.fiveHourResetAt).toBe(1788431188 * 1000);
     expect(quota!.weeklyResetAt).toBe(1788739200 * 1000);
   });
@@ -100,10 +99,6 @@ describe("Muse subscription usage parser", () => {
     expect(quota.fiveHourPercent).toBe(12);
   });
 
-  /*
-   * This runs inside SSE inspection on a live request. The only acceptable failure is
-   * silence: a parse error must never cost the user their turn.
-   */
   test.each([
     ["null", null],
     ["undefined", undefined],

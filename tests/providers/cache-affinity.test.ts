@@ -202,7 +202,6 @@ describe("provider cache affinity store", () => {
       cacheRead: 0, cacheWrite: 0, inputTokens: 10, now: NOW,
     });
     const turn = provider({ cacheAffinity: "turn" });
-    // A new user turn is not a continuation, however fresh the binding is.
     expect(consult("lane-1", turn, "m1", NOW + 60_000)).toBeNull();
     const hit = consultProviderCacheAffinity({
       lane: "lane-1", providerName: "kimi", provider: turn, model: "m1", continuation: true, now: NOW + 60_000,

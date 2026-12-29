@@ -1,4 +1,3 @@
-// Carried from PR #6185 by yxr1995-maker and PR #6275 by codingbooo.
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
   JEV_API_URL,

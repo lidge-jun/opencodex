@@ -4,11 +4,6 @@ import { deriveProviderPresets } from "../../src/providers/derive";
 import { PROVIDER_REGISTRY, registryEntryForProviderDestination } from "../../src/providers/registry";
 import { pinSponsorRows, pinSponsorsWithinKind } from "../../src/providers/sponsor-order";
 
-/**
- * The registry `sponsor` field is the only thing that marks a paid sponsor, and SPONSORS.md
- * promises it changes nothing but picker placement and a label. These pin the wire shape the
- * dashboard and `ocx provider presets` read, and that every sponsor entry carries a landing URL.
- */
 describe("sponsor presets", () => {
   test("CometAPI exposes its Standard sponsor key preset", () => {
     const cometUrl =
@@ -39,12 +34,10 @@ describe("sponsor presets", () => {
       sponsorUrl: "https://runapi.host/register?aff=5RJC",
     });
     const entry = PROVIDER_REGISTRY.find(candidate => candidate.id === "runapi");
-    // Live /v1/models discovery is the catalog; no pinned list and no default model.
     expect(entry?.liveModels).toBe(true);
     expect(entry?.defaultModel).toBeUndefined();
     expect(entry?.models).toBeUndefined();
     expect(entry?.note).toContain("OpenAI Chat Completions, OpenAI Responses and Anthropic Messages");
-    // A provider saved against the first base URL still resolves to this row.
     expect(registryEntryForProviderDestination({ baseUrl: "https://runapi.co/v1", adapter: "openai-chat" })?.id)
       .toBe("runapi");
   });

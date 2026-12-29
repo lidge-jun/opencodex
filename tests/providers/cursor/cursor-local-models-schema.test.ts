@@ -137,7 +137,6 @@ describe("modelCapabilityFields", () => {
   test("non-positive context and text-only modalities are reported honestly", () => {
     const fields = modelCapabilityFields({ contextWindow: 0, inputModalities: ["text"], reasoningEfforts: ["", "low"] });
     expect("context_length" in fields.capabilities).toBe(false);
-    // A fractional value below 1 floors to 0 and must be omitted, not emitted as 0.
     expect("context_length" in modelCapabilityFields({ contextWindow: 0.5 }).capabilities).toBe(false);
     expect(modelCapabilityFields({ contextWindow: 1.9 }).capabilities.context_length).toBe(1);
     expect(fields.capabilities.input_modalities).toEqual(["text"]);
@@ -211,7 +210,6 @@ describe("nativeOpenAiContextTier", () => {
     expect(nativeOpenAiContextTier("gpt-5.6-sol", { providerWindow: 400000 })).toBeUndefined();
     expect(nativeOpenAiContextTier("gpt-5.6-sol", { modelWindows: { "gpt-5.6-sol": 300000 } })).toBeUndefined();
     expect(nativeOpenAiContextTier("gpt-5.6-sol", { cap: 1050000, providerWindow: 872000 })).toEqual({ defaultWindow: 272000, longWindow: 872000 });
-    // A window override for another slug does not touch this one.
     expect(nativeOpenAiContextTier("gpt-5.6-sol", { modelWindows: { "gpt-5.6-terra": 300000 } })).toEqual({ defaultWindow: 272000, longWindow: 872000 });
   });
 });

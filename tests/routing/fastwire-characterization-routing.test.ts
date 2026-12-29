@@ -8,8 +8,6 @@ import { evaluatePolicyProfile } from "../../src/routing/evaluator";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 
 describe("FastWire characterization: routing profile service-tier evidence", () => {
-  // FastWire #1886 B1 capability semantic migration: Chat caller-forward permission no longer
-  // downgrades the provider/model capability seen by routing.
   test("require.serviceTier accepts supportsServiceTier=true without chatServiceTier", () => {
     const provider: OcxProviderConfig = {
       adapter: "openai-chat",

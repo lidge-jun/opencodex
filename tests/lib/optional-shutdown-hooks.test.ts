@@ -96,7 +96,6 @@ describe("optional shutdown hooks", () => {
     expect(calls).toBe(0);
   });
 
-  // A stale detach belongs to a replaced registration and must not remove the live one.
   test("a stale detach after replacement is inert", () => {
     let live = 0;
     const staleDetach = registerOptionalShutdownHook("subsystem", () => {});
@@ -127,9 +126,6 @@ describe("lab automation scheduler teardown registration", () => {
   });
 });
 
-// Outcome-level coverage the plan called for (010): assert a REAL Lab scheduler is stopped
-// through the registry, not just an inline closure. These are the exact cases an
-// independent review reproduced, each driven red before the scheduler-side registration.
 describe("lab automation scheduler teardown — reviewer-reproduced cases", () => {
   // Case D: startup activates, its ownership lease is released, then the management API
   // (PUT /api/lab/automation) restarts the scheduler with no deps installed. Needs no
@@ -168,7 +164,6 @@ describe("lab automation scheduler teardown — reviewer-reproduced cases", () =
     }
   });
 
-  // Case C: the ordinary activation path must keep working.
   test("case C: normal activation path is stopped by shutdown", () => {
     resetOptionalShutdownHooksForTests();
     const configDir = mkdtempSync(join(tmpdir(), "ocx-shutdown-case-c-"));
@@ -235,8 +230,6 @@ describe("scheduler hook keying", () => {
     }
   });
 
-  // An in-process restart exists only in tests, where the reset models a fresh process;
-  // with the latch cleared a new scheduler must re-arm its hook for the next sweep.
   test("a scheduler restarted after a test reset is stoppable again", () => {
     resetOptionalShutdownHooksForTests();
     const configDir = mkdtempSync(join(tmpdir(), "ocx-shutdown-restart-"));

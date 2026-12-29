@@ -41,7 +41,6 @@ describe("Grok fence lifecycle wiring", () => {
     expect(registryAt).toBeGreaterThan(startupAt);
     expect(afterStartupAt).toBeGreaterThan(registryAt);
     const initialization = startFn.slice(startupAt, afterStartupAt);
-    // The build never throws into the startup callback: its failure is caught inside the helper.
     expect(REGISTRY_STARTUP_SOURCE).toMatch(/\}\s*catch\s*(?:\([^)]*\)\s*)?\{/);
     expect(REGISTRY_STARTUP_SOURCE).not.toContain("grok");
     expect(initialization).not.toContain('import("../grok/sync")');
@@ -59,7 +58,6 @@ describe("Grok fence lifecycle wiring", () => {
     // that answered; config.hostname may have drifted and must not cross this boundary.
     expect(liveBranch).toContain('{ kind: "live", hostname: live.hostname, probeHostname: live.probeHostname }');
     expect(liveBranch).not.toContain("hostname: config.hostname");
-    // Spawn passes no config-derived input; the reconciler loads the current hostname.
     expect(spawnBranch).toContain('{ kind: "spawned" }');
     expect(spawnBranch).not.toContain("current.hostname");
     expect(spawnBranch).not.toContain("config.hostname ? { hostname: config.hostname }");
@@ -114,10 +112,6 @@ describe("Grok fence lifecycle wiring", () => {
 
     expect(stopFn).toContain("isServiceOwnershipError(err)");
     expect(stopFn).toContain("ownershipBlocked = true");
-    // Ownership is one reason to skip the restore; others are an inherited obligation whose
-    // proxy could not be confirmed down (#3008), a sibling runtime, whose shared client
-    // routing belongs to the live proxy it ran beside, and a connected client, whose routing,
-    // catalog and Grok config belong to its connection and are never written back on start (#7563).
     expect(stopFn).toContain("const restoreBlocked = ownershipBlocked || inheritedBlocks || nativeRestoreHandledByProxy || stoppingSibling || connectedClientSkip !== null;");
     expect(stopFn).toContain("if (!restoreBlocked && boundary === \"restore\") {");
     expect(stopFn).toContain("await restoreSharedClientStateAfterStop(reportRetainedCodexProviderTable)");
@@ -141,8 +135,6 @@ describe("Grok fence lifecycle wiring", () => {
   test("a refused Grok strip makes ocx stop fail instead of reporting success", () => {
     const restoreFn = STOP_RESTORE_SOURCE;
     const stopFn = sliceFn(CLI_SOURCE, "async function handleStop(", "async function handleUninstall(");
-    // A Grok strip failure is "other", never history-only: it points Grok at a dead proxy,
-    // so an update must abort rather than proceed (#3008).
     expect(restoreFn).toContain("else if (!grok.ok) { other = true;");
     expect(restoreFn).toContain("Grok config restore failed");
     expect(stopFn).toContain("if (restore.other) stopFailed = true");
@@ -169,9 +161,6 @@ describe("Grok fence lifecycle wiring", () => {
     expect(stopFn.match(/Skipping shared teardown \(native Codex restore, Grok config\): the refusing proxy is still running\./g)).toHaveLength(2);
     expect(PROCESS_CONTROL_SOURCE).toContain("throw new ProxyOwnershipRefusedError(");
 
-    // Both sites also print what is actually left to do. The refusal itself is written for
-    // an API client, so it recommends `ocx stop` — the command doing the printing — which
-    // is the loop #4169 reports. Echoing the server's message alone reproduces it.
     expect(stopFn.match(/console\.error\(`   \$\{refusalNextStep\(err\.code\)\}`\);/g)).toHaveLength(2);
     expect(PROCESS_CONTROL_SOURCE).toContain("export function refusalNextStep(");
   });
@@ -197,10 +186,6 @@ describe("Grok fence lifecycle wiring", () => {
 
   test("a stopped scheduler is verified across the respawn window before stop succeeds", () => {
     const stopFn = sliceFn(CLI_SOURCE, "async function handleStop(", "async function handleUninstall(");
-    // The `:loop` wrapper respawns after ~5s, so "stopped" alone is not a proven-down
-    // proxy. An update that trusts it can start replacing files during the dead interval
-    // (#3008). On Windows the window is Part B of the checked stop (#7771); its behavior is
-    // covered in tests/windows/windows-stop-callers.test.ts and the parent-stop runner.
     expect(stopFn).toContain("if (await stopWindowFailed(record)) { stopFailed = true; ownershipBlocked = true; }");
     const wiring = readFileSync(repoPath("src", "cli", "stop-windows-checked.ts"), "utf8");
     expect(wiring).toContain("proxyStillLiveAfterStop({ canRespawn: true })");
@@ -214,12 +199,8 @@ describe("Grok fence lifecycle wiring", () => {
   test("only a stop that can be respawned earns the respawn wait", () => {
     const stopFn = sliceFn(CLI_SOURCE, "async function handleStop(", "async function handleUninstall(");
     const serviceSource = readFileSync(repoPath("src", "service", "orchestration.ts"), "utf8");
-    // schtasks /end leaves the `cmd :loop` wrapper alive to respawn its child (#764).
-    // launchd, systemd and WinSW are down when they report stopped, so charging them a
-    // seven-second poll on every ocx stop would be a regression in ordinary use.
     expect(serviceSource).toContain('"absent" | "stopped" | "stopped-respawnable" | "failed"');
     expect(stopFn).toContain("if (schedulerCanRespawn && !ownershipBlocked)");
-    // #7771: a legacy respawnable outcome or a Windows Part A that stopped (Part B follows).
     expect(stopFn).toContain('schedulerCanRespawn = serviceStop === "stopped-respawnable" || windowsPartBDue();');
     // The wait is gated on the scheduler flag, not on "a service stopped".
     expect(stopFn).not.toContain("if (stoppedService && !ownershipBlocked)");
@@ -235,7 +216,6 @@ describe("Grok fence lifecycle wiring", () => {
     // second redundant teardown (#3008).
     expect(stopFn).toContain("deferSharedTeardownNonce: teardownNonce");
     expect(controlSource).toContain("deferSharedTeardown");
-    // The receipt must name this proxy's own port (#8416).
     expect(apiSource).toContain("const ownsThisReceipt = (nonce: string | null) => deferralMatchesReceipt(nonce, servedPort);");
     expect(apiSource).toContain("performStopTeardown(url, { ownsReceipt: ownsThisReceipt })");
     // The deferral is an obligation, so it is claimed on disk BEFORE it is requested and
@@ -260,9 +240,6 @@ describe("Grok fence lifecycle wiring", () => {
     // Inherited obligations are snapshotted BEFORE this run claims anything, so its own
     // receipt is never mistaken for one it inherited.
     expect(stopFn).toContain("isPendingTeardownAbandoned(read, teardownOwnerStillRunning)");
-    // Ownership is identity, not bare liveness. A reused PID reported the owner as still
-    // running forever, so the receipt was never recovered while both updater gates kept
-    // refusing on it (#4897). Passing `isProcessAlive` straight in is the regression.
     expect(stopFn).toContain("isProcessAlive(ownerPid) && isLikelyOcxProcess(ownerPid)");
     expect(stopFn).not.toContain("isPendingTeardownAbandoned(read, isProcessAlive)");
     expect(stopFn.indexOf("listPendingTeardowns()")).toBeLessThan(claimAt);
@@ -330,9 +307,6 @@ describe("Grok fence lifecycle wiring", () => {
   });
 
   test("an outstanding teardown receipt makes both updaters run the stop", () => {
-    // After a parent crashed mid-deferral the service, pid and runtime records can all be
-    // absent while shared client config still points at a proxy that is gone. Installing
-    // over that skips the recovery the receipt exists to trigger (#3008).
     const updateSource = readFileSync(repoPath("src", "update", "index.ts"), "utf8");
     expect(updateSource).toContain("readPid() || readRuntimePort() || pendingTeardownOutstanding()");
     const launcherSource = readFileSync(repoPath("bin", "ocx.mjs"), "utf8");
@@ -363,9 +337,6 @@ describe("Grok fence lifecycle wiring", () => {
   test("handleStop treats an incomplete native Codex restore as a stop failure", () => {
     const restoreFn = STOP_RESTORE_SOURCE;
     const stopFn = sliceFn(CLI_SOURCE, "async function handleStop(", "async function handleUninstall(");
-    // The success branch grew a body when a degraded restore had to report the provider
-    // table it retained, so this pins the branch and its log separately rather than the
-    // one-line shape they used to share.
     expect(restoreFn).toContain("if (result.success) {");
     expect(restoreFn).toContain("console.log(`↩️  ${result.message}`)");
     // A degraded restore is a discharged obligation, not a deferral: the refusal reason is
@@ -467,9 +438,6 @@ describe("POST /api/stop teardown", () => {
 
   test("CLI and API distinguish an unverified stop from a service that stayed running", () => {
     const serviceSource = readFileSync(repoPath("src", "service", "orchestration.ts"), "utf8");
-    // A manager that refused to stop and a query that could not answer are different
-    // problems: reporting the second as "did not stop" sends the operator looking for the
-    // wrong thing, and `ocx stop` was the command the API told them to run (#3008).
     expect(serviceSource).toContain('"absent" | "stopped" | "stopped-respawnable" | "failed" | "state-unknown"');
     // Behavioural, because a source-text assertion cannot tell whether an unreadable probe
     // is still being folded into the generic failure. Since #7771 the Windows outcome is
@@ -508,9 +476,6 @@ describe("POST /api/stop teardown", () => {
 
   test("the route consumes the detailed service outcome instead of the boolean", () => {
     const handler = sliceFn(MANAGEMENT_SOURCE, '"/api/stop"', "/api/codex-auth/");
-    // stopServiceIfInstalled collapses "failed" into the same false as "not installed", so
-    // this route used to tear down shared config while a manager that refused to stop was
-    // still there to respawn the proxy (#3008).
     expect(handler).toContain("routeServiceStop(url, holdsReceipt)");
     expect(handler).not.toContain("stopServiceIfInstalled();");
     expect(handler).toContain('if (serviceStop === "failed")');
@@ -545,7 +510,6 @@ describe("POST /api/stop teardown", () => {
     // maps the same unknown to a stop failure, so telling that operator to run it loops.
     expect(installedServiceRespawnRisk(() => ({ status: "unknown" }) as never, "win32")).toBe("unknown");
     expect(installedServiceRespawnRisk(() => { throw new Error("schtasks unavailable"); }, "win32")).toBe("unknown");
-    // A proven absence is the only case that proceeds.
     expect(installedServiceRespawnRisk(() => ({ status: "absent" }) as never, "win32")).toBe("none");
     // Every other platform is down when it says so; no wrapper can respawn.
     expect(installedServiceRespawnRisk(() => ({ status: "present" }) as never, "darwin")).toBe("none");

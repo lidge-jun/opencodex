@@ -75,11 +75,6 @@ describe("lab activation gate", () => {
     expect(isLabActivated(dir)).toBe(true);
   });
 
-  // Regression: startLabAutomationScheduler runs the full normalizer, which throws on any
-  // field violation. That call is on the startup path of every install with a routing
-  // profile, so an invalid automation file used to take the whole proxy down after
-  // Bun.serve had already bound. Reproduced before the fix: threw "invalid policy layers",
-  // slot registered, activation record absent.
   test("a parseable but non-normalizable automation config does not take startup down", () => {
     const dir = scratch();
     writeFileSync(join(dir, "lab", "automation-config.json"), JSON.stringify({
@@ -217,20 +212,6 @@ describe("failed scheduler start leaves nothing dangling", () => {
   });
 });
 
-/**
- * R3-1: a genuinely profile-less dry-run must register nothing.
- *
- * `devlog/_fin/260814_lab_core_decoupling/090_audit_round3_closeout.md:47` required this as a
- * behavioral assertion, and it was never written. The existing gate test above only proves
- * that a bare CONFIG does not activate — it never exercises the management route, which is
- * where the activation call actually lives
- * (`src/server/management/routing-profile-routes.ts:293` and `:368`).
- *
- * That distinction is the whole point. Audit round 3 was about a guard that passes while the
- * property is violated: the dry-run route activates Lab so an operator preview agrees with
- * production, and if that call ever stopped being conditional, a profile-less install would
- * start filling slots from an HTTP request and nothing here would notice.
- */
 describe("R3-1 a profile-less dry-run registers no slot", () => {
   let previousHome: string | undefined;
   let homeDir = "";

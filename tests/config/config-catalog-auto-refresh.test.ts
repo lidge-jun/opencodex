@@ -76,7 +76,6 @@ test("resolveCatalogAutoRefreshIntervalMs clamps below the floor and honours val
 });
 
 test("isCatalogAutoRefreshEnabled defaults on while explicit false or zero disables", () => {
-  // Missing settings enable discovery; malformed enabled values still fail closed.
   expect(isCatalogAutoRefreshEnabled({})).toBe(true);
   expect(isCatalogAutoRefreshEnabled({ catalogAutoRefresh: {} })).toBe(true);
   expect(isCatalogAutoRefreshEnabled({ catalogAutoRefresh: { enabled: false } })).toBe(false);

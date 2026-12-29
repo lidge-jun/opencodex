@@ -522,7 +522,6 @@ describe("JEV profile and cost management and CLI", () => {
       decisionTrustModelProfiles: true,
       targets: [{ provider: "fixture", model: "m", modelProfile: "Light work", costTier: "low" }],
     });
-    // A dashboard or older client omits both fields on a JEV save.
     expect((await put({
       strategy: "jev",
       targets: [{ provider: "fixture", model: "m", modelProfile: "Light work" }],
@@ -547,7 +546,6 @@ describe("JEV profile and cost management and CLI", () => {
     expect((await put({ strategy: "jev", targets: [{ provider: "fixture", model: "m", costTier: "premium" }] })).status).toBe(400);
     expect((await put({ strategy: "jev", targets: [{ provider: "fixture", model: "m" }], decisionTrustModelProfiles: "on" })).status).toBe(400);
     expect(JSON.stringify(loadConfig().combos?.saved)).toBe(before);
-    // Switching away from JEV drops the JEV-only switch but retains target metadata.
     expect((await put({
       strategy: "failover",
       targets: [{ provider: "fixture", model: "m", modelProfile: "Light work", costTier: "high" }],

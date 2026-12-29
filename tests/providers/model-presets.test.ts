@@ -16,7 +16,6 @@ describe("#2465 model presets", () => {
     const matched = materializeModelPreset("anthropic", ids);
     expect(matched).toContain("claude-opus-5");
     expect(matched).toContain("claude-opus-5-20260814");
-    // A historical snapshot outside the rules stays out — that is the curation.
     expect(matched).not.toContain("claude-3-opus-20240229");
   });
 
@@ -54,7 +53,6 @@ describe("#2465 model presets", () => {
     // non-deterministically depending on catalog order.
     for (const [provider, preset] of Object.entries(MODEL_PRESETS)) {
       for (const rule of preset.rules) {
-        // Assert the FLAGS, not a label containing them — "anthropic-apikey" has a "y" in it.
         expect({ provider, flags: rule.pattern.flags }).toEqual({ provider, flags: "" });
       }
     }

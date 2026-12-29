@@ -270,7 +270,6 @@ describe("runResolve", () => {
         stderr: { error: value => errors.push(value) },
       });
       expect(code).toBe(1);
-      // --json still owes the caller one document on stdout (#8318): a structured refusal.
       expect(lines.map(line => JSON.parse(line))).toEqual([{
         schema: "ocx-resolve/1",
         ok: false,
@@ -282,8 +281,6 @@ describe("runResolve", () => {
   });
 
   test("resolve answers unknown wherever start refuses, even with every endpoint dead (#9230)", async () => {
-    // A stale record naming a PID this user cannot inspect: both endpoints refuse, yet start
-    // refuses on the PID. resolve used to prove only the endpoints and answer absent-proven.
     const lines: string[] = [];
     const errors: string[] = [];
     const code = await runResolve({ json: true }, {
@@ -412,7 +409,6 @@ describe("runResolve", () => {
     expect(code).toBe(1);
     expect(lines.map(line => JSON.parse(line))).toEqual([{ schema: "ocx-resolve/1", ok: false, reason: "config_invalid", error: errors[0] }]);
     expect(errors.join("\n")).toContain("refusing to guess");
-    // No liveness probe may run against a guessed port.
     expect(probed).toBe(false);
   });
 

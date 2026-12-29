@@ -1,9 +1,3 @@
-/**
- * OCX-12: `ocx provider list --json|--jsonl` marks each configured row `active`. A device linked
- * to a Home (Remote Link Child or Hub-mode client) routes through the Home, so its local rows are
- * shadowed (`active: false`); a standalone device or a Hub serves them (`active: true`). No row
- * may carry a credential value, including one hand-edited into a baseUrl.
- */
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";

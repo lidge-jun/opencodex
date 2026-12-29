@@ -106,9 +106,6 @@ describe("parseCallbackInput kinds", () => {
   });
 
   test("a redirect URL carrying code/state in the FRAGMENT is read, not rejected", () => {
-    // Defensive: no provider configured here returns a fragment response. A full
-    // URL with hash parameters is nonetheless a valid URL with no query code,
-    // and used to come back as "no authorization code found in input".
     expect(parseCallbackInput("http://127.0.0.1:56121/callback#code=abc&state=xyz")).toEqual({
       kind: "url", code: "abc", state: "xyz",
     });
@@ -123,14 +120,6 @@ describe("parseCallbackInput kinds", () => {
   });
 
   test("code and state are never mixed across the query and the fragment", () => {
-    // `?state=<expected>#code=<other>` used to parse as one response assembled
-    // from two collections: a state the user's own login supplied, paired with
-    // a code from somewhere else. PKCE limits what that buys an attacker, but
-    // pairing them at all defeats the check state exists to perform.
-    //
-    // The query wins as a WHOLE or not at all. Here it carries no code, so the
-    // fragment is the response — and it brought no state, which
-    // submitManualLoginCode then rejects.
     expect(parseCallbackInput("http://127.0.0.1:56121/callback?state=expected#code=other")).toEqual({
       kind: "url", code: "other", state: undefined,
     });

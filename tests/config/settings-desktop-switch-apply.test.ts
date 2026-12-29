@@ -412,9 +412,6 @@ test.skipIf(process.platform === "win32")(
 test.skipIf(process.platform === "win32")(
   "native restore still classifies a symlinked config.toml's target",
   () => {
-    // Regression for the shared ownership probe: a link to a small regular config must
-    // produce the external-provider result, not an early exit that leaves injected
-    // routing pointed at a stopped proxy.
     const root = mkdtempSync(join(tmpdir(), "ocx-restore-link-cfg-"));
     const codexHome = join(root, "codex");
     mkdirSync(codexHome, { recursive: true });

@@ -133,7 +133,6 @@ describe("Gemini 4 Argon on Antigravity", () => {
       .toEqual({ wireModelId: "gemini-4-argon-high", thinkingLevel: "high" });
     // Bare Argon names no tier, so there is no level to state twice.
     expect(resolveAntigravityEffortWireModel("gemini-4-argon")).toMatchObject({ wireModelId: "gemini-4-argon-medium" });
-    // 3.8 Flash returns thought text with includeThoughts alone; it must not gain a second field.
     expect(resolveAntigravityEffortWireModel("gemini-3.8-flash", "high"))
       .toEqual({ wireModelId: "gemini-3.8-flash-high" });
   });
@@ -272,7 +271,6 @@ describe("Antigravity static lineup (3.8 / 4 / 5.5 / 5.5)", () => {
     for (const legacy of ["gemini-3.7-flash", "gemini-3.1-pro", "claude-sonnet-4-6", "claude-opus-4-6-thinking", "gpt-oss-120b-medium"]) {
       expect(ANTIGRAVITY_MODELS).not.toContain(legacy);
       expect(ANTIGRAVITY_KNOWN_PICKER_MODELS).toContain(legacy);
-      // A known base is not mistaken for a tier-encoding suffix id.
       expect(isAntigravitySuffixModelId(legacy)).toBe(false);
       expect(canonicalAntigravityUsageModel(legacy)).toBe(legacy);
     }

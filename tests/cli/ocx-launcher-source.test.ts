@@ -81,7 +81,6 @@ describe("ocx.mjs package launcher (source invariants)", () => {
     expect(source).toContain("const bun = bunRuntime.path;");
     expect(source).toContain('return { path: bin, source: "bundled", version: bundledBunVersion(bunDir) };');
 
-    // The launcher's literal name must match the TypeScript constant it mirrors.
     expect(runtimeSource).toContain('export const BUN_RUNTIME_SOURCE_ENV = "OCX_BUN_RUNTIME_SOURCE";');
   });
 
@@ -119,8 +118,6 @@ describe("ocx.mjs package launcher (source invariants)", () => {
     expect(source).toContain("const latestInvocation = managerInvocation(");
     expect(source).toContain("const installInvocation = managerInvocation(installArgs);");
     expect(source).toContain("probeSpawnSync(latestInvocation.file, latestInvocation.args");
-    // #1942: the staged install spawns through the same hardened npmInvocation resolver
-    // inside the transactional runNpm callback.
     expect(source).toContain("const invocation = npmInvocation(args);");
     expect(source).toContain("guardedSpawnSync(homePolicy.authorizeMutation, \"package\", invocation.file, invocation.args");
     expect(source).not.toContain("shell: true");
@@ -132,11 +129,6 @@ describe("ocx.mjs package launcher (source invariants)", () => {
     expect(source).not.toMatch(/if \(tagIndex !== -1 && process\.argv\[tagIndex \+ 1\]\) return process\.argv/);
   });
 
-  // #701: the launcher is the only place that still knows whether an Anthropic credential
-  // came from a real shell export or from a project dotenv, because Node does not
-  // auto-load `.env` while the Bun child does. Losing this half silently returns the
-  // proxy to billing a subscriber's API key from an ambient file, and the runtime half in
-  // src/cli/claude.ts would keep passing its own unit tests while doing nothing.
   test("the Bun child receives proof-bound pre-Bun Anthropic provenance", () => {
     expect(source).toContain("const preBunAnthropicSlots = [\"ANTHROPIC_API_KEY\", \"ANTHROPIC_AUTH_TOKEN\", \"ANTHROPIC_BASE_URL\"]");
     expect(source).toContain("const launchProof = randomBytes(32).toString(\"base64url\")");
@@ -147,16 +139,8 @@ describe("ocx.mjs package launcher (source invariants)", () => {
     expect(source).toContain("typeof process.env[name] === \"string\" && process.env[name] !== \"\"");
   });
 
-  /**
-   * Windows caps a process environment block at 32,767 characters. The inspection snapshot
-   * already carries PATH, PATHEXT, and the manager-root slots as proof-bound values, and
-   * `inspectCodexCliInstall` reads them from that snapshot rather than the live environment.
-   * Inheriting them again spends the budget twice, so a large-but-valid shell environment
-   * could stop the Bun child from spawning and fail the command before it reports anything.
-   */
   test("the inspection child does not inherit a duplicate copy of the snapshotted values", () => {
     expect(source).toContain("const inheritedEnv = { ...process.env };");
-    // The de-duplicated environment reaches the child; only its transpiler cache is scoped (#7362).
     expect(source).toContain("...scopeTranspilerCacheToRuntime(inheritedEnv, bunRuntime.version, join),");
     // Windows spells the variable `Path` in practice, so an upper-case-only delete would
     // leave the duplicate behind. The match must be on the lowercase form of every key.
@@ -180,12 +164,6 @@ describe("ocx.mjs package launcher (source invariants)", () => {
       .toContain("...scopeTranspilerCacheToRuntime(inheritedEnv, bunRuntime.version, join),");
   });
 
-  /**
-   * A bare `CODEX_CLI_PATH` such as `codex` is an executable-lookup name, not a relative
-   * path. Resolving it against the launch cwd would make the inspector treat it as an
-   * explicit path and stop searching the proof-captured PATH, so a working configuration
-   * would report as unavailable.
-   */
   test("only separator-bearing configured Codex paths are resolved against the launch cwd", () => {
     expect(source).toContain("const preBunCodexCliPath = configuredCodexCliPath !== null");
     expect(source).toContain('configuredCodexCliPath.includes("/") || configuredCodexCliPath.includes("\\\\") || /^[A-Za-z]:/.test(configuredCodexCliPath)');
@@ -238,7 +216,6 @@ test("Desktop supervision is freshly checked before Node stop and both package-m
   expect(gateBody).toContain("supervision: observeSupervision()");
   expect(gateBody).toContain("if (!preStopPlan.mayStopRuntime)");
   expect(gateBody).toContain("process.exit(1)");
-  // Node has no identity-checked PID: the inspector must correlate its own records.
   expect(source).toContain("supervisionLatch.observe(inspectDesktopSupervision())");
   expect(source).not.toContain("inspectDesktopSupervision({ targetPid");
 });

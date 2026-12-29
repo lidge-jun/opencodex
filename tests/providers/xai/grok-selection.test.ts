@@ -45,8 +45,6 @@ test("excluding an unknown id changes nothing", () => {
     .toBe(buildGrokManagedBlock(10100, MODELS));
 });
 
-// THE audit regression: kimi/k3 and kimi/k3[1m] both sanitize toward ocx-kimi-k3-….
-// Switching the first off must NOT rename the second's alias.
 test("excluding a colliding model leaves the survivor's alias unchanged", () => {
   const full = buildGrokManagedBlock(10100, [
     { id: "kimi/k3" },
@@ -63,18 +61,13 @@ test("excluding a colliding model leaves the survivor's alias unchanged", () => 
   expect(filtered).not.toContain('model = "kimi/k3"');
 });
 
-// The first-emitted-table blank-line rule: excluding the FIRST model must not leave a
-// stray blank line or merge the marker with the next table.
 test("excluding the first model keeps the TOML shape valid", () => {
   const block = buildGrokManagedBlock(10100, MODELS, undefined, undefined, new Set(["kimi/k3"]));
   const afterMarker = block.split("do not edit (removed by `ocx stop`) >>>\n")[1]!;
-  // The provider block is always present; the first [model.*] table may be excluded.
   expect(afterMarker.trimStart().startsWith("[model_providers.")).toBe(true);
   expect(block).not.toContain("\n\n\n");
 });
 
-// Activation evidence for the empty case: excluding EVERY model is a valid
-// "registered nothing" fence, and strip still removes it cleanly.
 test("excluding everything writes a marker-only fence that strip removes", () => {
   const { root, grokHome } = tempGrokHome();
   try {
@@ -123,7 +116,6 @@ test("syncGrokConfig with grokExcludedModels omits that model's table end to end
     expect(result).toMatchObject({ ok: true, changed: true });
     const content = readFileSync(join(grokHome, "config.toml"), "utf8");
     expect(content).not.toContain('model = "cursor/grok-4.5"');
-    // Natives are untouched and still carry their windows.
     expect(content).toContain("[model.ocx-gpt-");
     expect(content).toContain(`context_window = ${nativeOpenAiContextWindow("gpt-5.6-sol")}`);
     expect(visibleNativeSlugs(config).length).toBeGreaterThan(0);

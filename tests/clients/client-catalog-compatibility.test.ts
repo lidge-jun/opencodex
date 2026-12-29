@@ -1,13 +1,3 @@
-/**
- * #4207: `ocx connect status` reported connected, catalog present and freshly synced, while
- * the installed Codex CLI exited before its first request because the downloaded catalog used
- * a reasoning level it does not know. Connection state proved the hub and the credential; it
- * never proved the selected local runtime could consume what was written.
- *
- * The gate fails closed: an incompatible catalog is refused before the write, so the previous
- * known-good file survives. A caller that can write an adjusted copy and disclose it gets one
- * instead (client-catalog-adjustment.test.ts). Running Codex processes are never touched.
- */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { catalogEffortCompatibility } from "../../src/codex/catalog/effort";
@@ -95,7 +85,6 @@ describe("#4207 catalog effort compatibility", () => {
     expect(result.compatible).toBe(false);
     expect(result.unsupportedEfforts).toEqual(["max"]);
     expect(result.affectedModels).toEqual(["gpt-5.6-sol"]);
-    // The clamp beside it mutates; this one only reports.
     expect(JSON.stringify(models)).toBe(before);
   });
 
@@ -178,8 +167,6 @@ describe("#4207 client catalog gate", () => {
   });
 
   test("an unreadable body is unverified, not blamed on the runtime", () => {
-    // The hub client already rejects a malformed body with its own cause. Inventing a second
-    // one here would repeat #4169, where a refusal named a cause the server never reported.
     const assessment = assessClientCatalogCompatibility("not json", { supportedEfforts: () => OLD_CLI });
     expect(assessment.kind).toBe("unverified");
   });
@@ -195,9 +182,6 @@ describe("#4207 client catalog gate", () => {
       expect(gate).toBeGreaterThan(0);
       expect(gate).toBeLessThan(write);
     }
-    // Restoring a catalog this machine previously accepted must not be gated on a runtime that
-    // may since have changed — that would strand the client with no catalog at all.
-    // The snapshot restore lives in the connect-catalog leaf (#9645) and stays ungated there.
     const restore = readFileSync(repoPath("src", "client", "connect-catalog.ts"), "utf8");
     expect(restore).toContain("atomicWriteFile(DEFAULT_CATALOG_PATH, snapshot.body)");
     expect(restore).not.toContain("assertClientCatalogCompatible(");
@@ -252,8 +236,6 @@ describe("#4207 installed catalog readiness", () => {
   });
 
   test("an absent or non-regular catalog is a different fault, never an incompatibility", () => {
-    // Claiming an incompatibility here would name a cause nothing established -- the same
-    // mistake #4169 was filed for.
     for (const file of ["missing", "unsafe"] as const) {
       const readiness = inspectClientCatalogReadiness(file, null, { supportedEfforts: () => OLD_CLI });
       expect(readiness.kind).toBe("unverified");

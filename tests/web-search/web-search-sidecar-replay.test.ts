@@ -14,9 +14,6 @@ import type { RequestLogContext } from "../../src/server/request-log";
 import { reasoningReplayConversationIdFromResponsesRequest } from "../../src/server/request-log-conversation";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 
-// #7269: a routed model searched through the sidecar, then called a client tool, which ended the
-// turn. Codex replays only the hosted cell (query, no result), and the parser used to drop it, so the
-// model forgot the search and ran the same search and tool again in a loop.
 const originalFetch = globalThis.fetch;
 afterEach(() => { globalThis.fetch = originalFetch; clearBridgeSearchReplayCacheForTests(); });
 
@@ -369,8 +366,6 @@ test("a routed Anthropic turn with the sidecar off sends no call to the undeclar
   expect(JSON.stringify(wire)).not.toContain("ws_cell");
 });
 
-// #9455: Codex reaches a local proxy over loopback with no API key, so request preparation resolves
-// no principal. The sidecar result it recorded for that conversation must still reach the next request.
 const LOOPBACK = { kind: "loopback", source: "loopback" } as const;
 test.each([
   { name: "restores the recorded result for a keyless loopback request", options: { admission: LOOPBACK }, restored: true },

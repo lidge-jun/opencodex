@@ -1,11 +1,3 @@
-/**
- * Regression contract for GitHub Copilot's Responses SSE dialect.
- *
- * Copilot rotates opaque response/item ids between events, exposes encrypted
- * reasoning, and pads streamed tool deltas. Those fields are valid for the
- * vscode-chat client, but not for a stock Responses client such as codex-rs.
- * The proxy must expose one internally consistent, plaintext Responses stream.
- */
 import { afterEach, describe, expect, test } from "bun:test";
 import { providerConfigSeed } from "../../../src/providers/derive";
 import { getProviderRegistryEntry } from "../../../src/providers/registry";
@@ -204,7 +196,6 @@ describe("GitHub Copilot Responses client stream contract", () => {
     const events = parseSse(body);
     const payloads = events.flatMap(event => event.payload ? [event.payload] : []);
 
-    // Copilot-only ciphertext/metadata must never leak onto the stock Responses wire.
     expect(body).not.toContain("obfuscation");
     expect(body).not.toContain("encrypted_content");
     expect(body).not.toContain("cipher-");

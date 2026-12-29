@@ -29,7 +29,6 @@ const withFallback = (): OcxConfig => ({
 beforeEach(() => { clearProviderQuotaCache(); clearProviderApiKeyQuotaCache(); });
 afterEach(() => { globalThis.fetch = originalFetch; clearProviderQuotaCache(); clearProviderApiKeyQuotaCache(); });
 
-// The body reported in #10126; only the subscription and search counts are changed.
 const body = {
   subscription: { limit: 500, requests: 125, renewsAt: "2026-12-23T00:39:26Z" },
   search: { hourly: { limit: 250, requests: 50, renewsAt: "2026-12-22T20:39:26Z" } },

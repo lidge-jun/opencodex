@@ -3,8 +3,6 @@ import { expect, test } from "bun:test";
 import { resolveMatchedPrice } from "../../src/usage/cost";
 import { findExpectedPriceOverlay } from "../../src/usage/expected-prices";
 
-// Claude Fable 5.2 (2026-11-09): 8 / 40 / 10.00 cache write and the same 0.025x cache-hit
-// footnote as Fable 5.1 (0.20). Every surface that publishes it carries that list rate.
 test("claude-fable-5-2 resolves to the official Fable 5.2 price on every exposing surface", () => {
   const COST4 = { input: 8, output: 40, cacheRead: 0.2, cacheWrite: 10 };
   for (const provider of ["anthropic", "anthropic-apikey"]) {
@@ -49,12 +47,10 @@ test("claude-fable-5-2 resolves to the official Fable 5.2 price on every exposin
   }
   expect(resolveMatchedPrice("amazon-bedrock", "us.anthropic.claude-fable-5-2")?.cost4)
     .toEqual({ input: 8.8, output: 44, cacheRead: 0.22, cacheWrite: 11 });
-  // Fable 5.1 keeps its own, higher price.
   expect(resolveMatchedPrice("anthropic", "claude-fable-5-1")?.cost4.input).toBe(10);
 });
 
 test("ids the vendor fallback cannot reach carry their own overlays", () => {
-  // Kilo's fable-latest alias now points at Fable 5.2; Vercel's fast id is the 2x fast tuple.
   expect(resolveMatchedPrice("kilo", "~anthropic/claude-fable-latest")).toMatchObject({
     cost4: { input: 8, output: 40, cacheRead: 0.2, cacheWrite: 10 }, source: "expected", status: "verified",
   });

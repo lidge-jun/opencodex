@@ -1,12 +1,3 @@
-/**
- * OpenCode Go Muse Spark 1.2 Contributor context window regression.
- *
- * Muse Spark serves a 1,048,576-token (1M) context window over /responses on Zen Go,
- * matching its 1.1 sibling. The registry declared no modelContextWindows entry, so the
- * catalog fell back to the 128k unknown-window default and the Codex app capped real
- * usable context well below what the model supports. These tests lock the declaration
- * in and prove the catalog advertises the full 1M window for Muse.
- */
 import { describe, expect, test } from "bun:test";
 import { applyProviderConfigHints } from "../../src/codex/catalog";
 import { getProviderRegistryEntry, PROVIDER_REGISTRY } from "../../src/providers/registry";

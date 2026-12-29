@@ -54,12 +54,6 @@ describe("new-model policy", () => {
     expect(config.modelDiscovery.knownModels.vendor.ids).toEqual(["a", "b"]);
   });
 
-  /**
-   * The steady state is the common case: a provider's roster is identical on almost every
-   * convergence, and convergence runs on every catalog write. Reporting "changed" there would
-   * rewrite config.json each time and move the config generation that other writers revalidate
-   * against — a write amplification with no user-visible cause.
-   */
   test("an unchanged roster reports no change, so convergence does not rewrite config", () => {
     const config = {
       port: 10100, defaultProvider: "vendor", providers: { vendor: {} },
@@ -99,12 +93,6 @@ describe("new-model policy", () => {
     expect(config.modelDiscovery!.knownModels!.vendor!.updatedAt).toBe(now);
   });
 
-  /**
-   * GET /v1/models is polled far more often than convergence runs, so the read side reconciles
-   * from the same roster repeatedly. Advancing the removal grace once per poll would retire a
-   * transiently absent id after three polls and write config.json each time. Only convergence may
-   * move an id toward `removed`.
-   */
   describe("removal grace is advanced by convergence only", () => {
     const seedBaseline = { ids: ["a", "b", "c"], removed: [] as string[], updatedAt: "2026-01-01T00:00:00Z" };
     const roster = [{ provider: "vendor", id: "a" }, { provider: "vendor", id: "b" }];
@@ -231,7 +219,6 @@ describe("new-model policy", () => {
       });
       expect(changed).toBe(true);
       expect(config.disabledModels).toBeUndefined();
-      // #8236: every new row records whether the policy disabled it, so the status can tell.
       expect(config.modelDiscovery!.recentArrivals!.vendor).toEqual([{ id: "b", at: now, disabledByPolicy: false }]);
     });
 

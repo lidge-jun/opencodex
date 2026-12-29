@@ -30,7 +30,6 @@ describe.skipIf(!hasPrevious)("an older version that waits for the lock", () => 
     expect((await current.result()).error).toBeDefined();
     idp.failWith = undefined;
     expect((await older.result()).error).toBeDefined();
-    // Later calls find the same lock.
     expect((await operate(login.refresh, previousRoot!)).error).toBeDefined();
     expect([idp.used, idp.revoked]).toEqual([["rt-a"], false]);
   }, 200_000);

@@ -126,10 +126,6 @@ describe("issue #1001 — forced-answer passes must produce usable output", () =
     expect(frames.some(frame => frame.event === "response.failed")).toBe(false);
   });
 
-  // #1001 chose to fail rather than complete silently, which turned silence into a dead turn:
-  // the user sees "stream disconnected before completion: forced-answer pass produced no usable
-  // assistant output". Silence is recoverable, so the pass is retried once with no tools before
-  // the same error is reported. Malformed calls still fail immediately.
   describe("empty forced answer recovery", () => {
     function sequenceAdapter(passes: AdapterEvent[][], seen: OcxParsedRequest[]): ProviderAdapter {
       let pass = 0;
@@ -1323,7 +1319,6 @@ describe("web-search sidecar native web_search_call emission", () => {
       },
       async *parseStream() {
         if (sends === 2) {
-          // Round 0 success carries a web_search call so the loop advances to a forced-answer round.
           yield { type: "tool_call_start", id: "call_1", name: "web_search" };
           yield { type: "tool_call_delta", arguments: JSON.stringify({ query: "current docs" }) };
           yield { type: "tool_call_end" };
@@ -1558,9 +1553,6 @@ describe("web-search sidecar native web_search_call emission", () => {
     expect(content[1].type).toBe("toolCall");
   });
 
-  // #688: DeepSeek V4 and other OpenAI-compatible providers emit reasoning_raw_delta rather than
-  // signed thinking. Dropping it left the replayed turn as a bare tool call, which the provider
-  // rejected — surfacing downstream as a 502 because the loop drops the LoopError status.
   test("raw reasoning before a web_search call is replayed as an unsigned thinking part", async () => {
     globalThis.fetch = ((input) => {
       const url = String(input);
@@ -1900,14 +1892,12 @@ describe("web-search forced-answer nudge", () => {
     // Iteration 2 (the forced-answer pass) runs live inside the SSE body — drain it so it executes.
     await drain(response.body!);
 
-    // Pass 1 (search) has no nudge; pass 2 (forced answer) ends with exactly one developer nudge.
     expect(messagesPerPass.length).toBe(2);
     expect(messagesPerPass[0].some(m => m.role === "developer")).toBe(false);
     const forced = messagesPerPass[1];
     const developerMsgs = forced.filter(m => m.role === "developer");
     expect(developerMsgs.length).toBe(1);
     expect(forced[forced.length - 1].role).toBe("developer");
-    // The nudge is iteration-local: the shared/persisted message list is never grown by it.
     expect(parsed.context.messages.length).toBe(baselineUserMessages);
     expect(parsed.context.messages.some(m => m.role === "developer")).toBe(false);
   });
@@ -2061,7 +2051,6 @@ describe("web-search batched queries", () => {
     const cells = output.filter(item => item.type === "web_search_call");
     expect(cells.length).toBe(1);
     expect(cells[0]).toMatchObject({ action: { type: "search", queries: ["rust async", "tokio runtime"] } });
-    // Both queries actually hit the sidecar.
     expect(sidecarQueries.some(q => q.includes("rust async"))).toBe(true);
     expect(sidecarQueries.some(q => q.includes("tokio runtime"))).toBe(true);
   });
@@ -2381,7 +2370,6 @@ describe("#398 sidecar failure degradation", () => {
     });
 
     const frames = await collectSse(response.body!);
-    // The turn completes normally — no response.failed.
     expect(frames.find(f => f.event === "response.completed")).toBeDefined();
     expect(frames.find(f => f.event === "response.failed")).toBeUndefined();
     // The failed search cell is present and marked failed.
@@ -2502,7 +2490,6 @@ describe("web-search sidecar live streaming (streamRoutedModelOutput)", () => {
     expect(first?.data.delta).toBe("Hello ");
     releaseAdapter();
     const frames = await sse.drain();
-    // Every delta exactly once — the terminal replay must skip what already streamed.
     expect(outputTextOf(frames)).toBe("Hello World");
     expect(frames.some(f => f.event === "response.completed")).toBe(true);
   });
@@ -2594,7 +2581,6 @@ describe("web-search sidecar live streaming (streamRoutedModelOutput)", () => {
     });
     const sse = frameReader(response.body!);
     const first = await sse.readUntil(f => f.data.type === "response.output_text.delta");
-    // By the time the FIRST delta is visible, the adapter must already be past its last delta.
     expect(adapterFinished).toBe(true);
     expect(first).toBeDefined();
     const frames = await sse.drain();
@@ -2724,7 +2710,6 @@ describe("web-search sidecar live streaming (streamRoutedModelOutput)", () => {
       releaseWebSearch();
       const frames = await sse.drain();
       const text = outputTextOf(frames);
-      // Pre-search text is visible exactly once, then the post-search answer exactly once.
       expect(text).toBe("Let me check. Final answer.");
       expect(frames.some(f => f.event === "response.completed")).toBe(true);
       expect(sidecarCalls).toBe(1);

@@ -74,7 +74,6 @@ describe("ollama /api/show — aggregate deadline vs ignore-abort executor", () 
     }
     await new Promise(r => setTimeout(r, 20));
 
-    // The returned Map is unchanged: late settlement mutated only the internal map.
     expect(result.metadata.size).toBe(0);
     expect(JSON.stringify([...result.metadata.entries()])).toBe(captured);
     void sawAbort;

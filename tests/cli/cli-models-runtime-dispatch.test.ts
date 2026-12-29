@@ -60,7 +60,6 @@ describe("models runtime subcommand dispatch (#3094)", () => {
     // consult the shared predicate rather than re-listing names inline.
     const source = readFileSync(new URL("../../src/cli/models.ts", import.meta.url), "utf8");
     expect(source).toContain("isModelsRuntimeSubcommand(subcommand)");
-    // The old inline array is what allowed the drift; it must not come back.
     expect(source).not.toMatch(/\["live",\s*"edit"/);
   });
 

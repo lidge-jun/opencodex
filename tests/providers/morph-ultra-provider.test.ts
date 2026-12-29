@@ -64,7 +64,6 @@ describe("Morph Ultra provider preset", () => {
 
   test("advertises each model's own reasoning ladder", () => {
     expect(entry().modelReasoningEfforts?.[KIMI]).toEqual(["none", "low", "medium", "high", "xhigh", "max"]);
-    // DeepSeek V4.1 Flash documents none/low/high/xhigh/max: medium is folded onto high.
     expect(entry().modelReasoningEfforts?.[FLASH]).toEqual(["none", "low", "high", "xhigh", "max"]);
     // `none` is an identity entry on both models: without it the adapter omits the field and
     // Morph reads that as reasoning on, which is the opposite of the picker's off switch.
@@ -198,7 +197,6 @@ describe("Morph Ultra provider preset", () => {
       const assistant = body.messages.find(message => message.role === "assistant" && Array.isArray(message.tool_calls));
       expect(assistant, modelId).toBeDefined();
       expect(assistant!["reasoning_content"], modelId).toBe(REASONING);
-      // The tool call itself must survive alongside the reasoning.
       expect((assistant!["tool_calls"] as Array<Record<string, unknown>>).length, modelId).toBe(1);
     }
   });

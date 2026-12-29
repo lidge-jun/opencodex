@@ -1,11 +1,3 @@
-/**
- * The web-search sidecar's master switch, which the Dashboard renders as the picker's Off row.
- *
- * Two properties matter beyond "the value is stored": Off has to reach Codex's own
- * `web_search` mode through the injection (a stored-but-unwritten switch would leave the client
- * advertising the native tool the operator just turned off), and a save that does not MOVE the
- * switch must not rewrite `config.toml`.
- */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";

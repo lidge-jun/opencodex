@@ -12,8 +12,6 @@ import { PROVIDER_REGISTRY } from "../../src/providers/registry";
 const devinRow = () => PROVIDER_REGISTRY.find(row => row.id === "devin")!;
 
 describe("devin reasoning rungs come from the catalog suffixes", () => {
-  // Cognition spells effort as a model-id suffix, so the variants an account has
-  // ARE its ladder. The collapse used to strip that evidence and drop it.
   test.each([
     ["swe-2-high", "swe-2", ["high"]],
     ["gpt-5-6-sol-medium", "gpt-5-6-sol", ["medium"]],

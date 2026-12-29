@@ -4,17 +4,6 @@ import type { ProviderOutboundDependencies } from "../../src/lib/provider-outbou
 import { InvalidProviderEgressError, PROVIDER_EGRESS_DIRECT } from "../../src/lib/provider-egress";
 import { PROXY_ENV_KEYS } from "../../src/lib/proxy-env";
 
-/**
- * Provider discovery and quota probes share one transport chokepoint, `providerOutboundRequest`.
- * Every caller of `providerOutboundGet`/`providerOutboundPost` — provider discovery, the
- * model-catalog gather, the management provider test and the Ollama show probe — reaches the
- * wire through the decision these cases pin.
- *
- * What makes these regressions rather than smoke tests: every one of them would pass if the
- * provider route were ignored entirely, as long as the assertion were only "the request
- * succeeded". Each case therefore asserts WHICH transport carried the request and WHICH proxy
- * value it was pinned to.
- */
 const proxyKeys = PROXY_ENV_KEYS.flatMap(key => [key, key.toLowerCase()]);
 const originalProxyEnv = Object.fromEntries(proxyKeys.map(key => [key, process.env[key]]));
 
@@ -225,7 +214,6 @@ describe("per-provider egress on the discovery and quota transport", () => {
         { baseUrl: "https://provider.example", proxy: "ftp://egress.example" },
         MODELS_URL, {}, dependencies,
       )).rejects.toThrow(InvalidProviderEgressError);
-      // Neither degradation happened: no proxied send, and no direct send either.
       expect(proxied.calls).toEqual([]);
       expect(captured.address).toBeUndefined();
     } finally {

@@ -118,7 +118,6 @@ describe("ollama-native — local and custom endpoints keep native structured ou
   });
 
   test("a malformed json_schema still fails on its own terms off Cloud", () => {
-    // The Cloud guard must not swallow the pre-existing schema-shape validation.
     expect(() => createOllamaNativeAdapter(provider(LOCAL))
       .buildRequest(parsedWith({ textFormat: { type: "json_schema", name: "answer" } })))
       .toThrow("ollama-native json_schema output requires a JSON schema object");

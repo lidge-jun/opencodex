@@ -308,10 +308,6 @@ describe("409 refusal reporting", () => {
   });
 
   test("the refusal code is captured alongside the message", async () => {
-    // The message alone cannot drive the fallback: a refusal that arrives with an empty or
-    // unparseable body still has to name a cause, and #4169 showed what happens when the
-    // fallback guesses one — the operator re-checks CODEX_HOME for a refusal the scheduler
-    // wrapper issued.
     await stopProxyGracefully(7, {
       readRuntime: () => ({ port: 10100 }),
       fetchFn: (async () => new Response(
@@ -354,9 +350,6 @@ describe("409 refusal reporting", () => {
 
     const respawnable = await refusalFor("respawnable_service");
     expect(respawnable).toContain("respawn");
-    // Not `ocx stop`: the only callers of stopProxy are `ocx stop` and the service
-    // manager's own cleanup, so recommending it here is the #4169 loop. The fallback names
-    // the cause and refusalNextStep names the command.
     expect(respawnable).not.toContain("ocx stop");
 
     const selfUnload = await refusalFor("self_unload_service");
@@ -371,7 +364,6 @@ describe("409 refusal reporting", () => {
     expect(noBody).toContain("sent no reason");
     expect(noBody).not.toContain("ocx stop");
 
-    // None of them may assert the cause that #4169 was filed for.
     for (const message of [respawnable, selfUnload, unknownState, noBody]) {
       expect(message).not.toContain("CODEX_HOME");
       expect(message).not.toContain("OPENCODEX_HOME");
@@ -398,7 +390,6 @@ describe("409 refusal reporting", () => {
     }
     expect(thrown).toBeInstanceOf(ProxyOwnershipRefusedError);
     expect((thrown as ProxyOwnershipRefusedError).code).toBe("respawnable_service");
-    // The server's own message still wins, unchanged.
     expect((thrown as ProxyOwnershipRefusedError).message).toBe("wrapper owns it");
   });
 
@@ -448,11 +439,6 @@ describe("409 refusal reporting", () => {
   });
 
   test("a forbidden fallback's port wait never kills a verified listener", async () => {
-    // #7771 round 8: `waitForStoppedPort` reclaimed the port with `killOcxHolders` and
-    // `onlyKillPids: [pid]` even when the caller had forbidden the forced ladder. A
-    // verified-but-still-live listener was then killed through `killProxy` — the forced
-    // stop the caller had just refused. The wait is observational in that mode: it runs,
-    // it just may not terminate anything.
     const { reclaimListenPort } = await import("../../src/server/port-reclaim");
     const child = await spawnIdleChild();
     const kills: number[] = [];
@@ -484,9 +470,7 @@ describe("409 refusal reporting", () => {
     });
     try {
       expect(unconfirmed).toBe(false);
-      // The wait ran against the resolved endpoint (it is not silently skipped)...
       expect(reclaimed).toEqual([{ port: 45999, hostname: "127.0.0.1", killOcxHolders: false, onlyKillPids: [] }]);
-      // ...and a verified listener that was still alive survived it.
       expect(kills).toEqual([]);
     } finally {
       child.kill("SIGKILL");
@@ -499,7 +483,6 @@ describe("409 refusal reporting", () => {
     // because the service manager was already asked to stop before this point.
     for (const code of ["respawnable_service", "self_unload_service", "service_state_unknown", null]) {
       const step = refusalNextStep(code);
-      // Naming `ocx stop` in order to rule it out is the point; recommending it is the loop.
       expect(step).not.toMatch(/Run `ocx stop`/);
       expect(step).toContain("ocx service status");
     }

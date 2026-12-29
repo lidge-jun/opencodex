@@ -122,7 +122,6 @@ describe("Cursor inner retries and the request send budget", () => {
       (_message: CursorServerMessage) => {},
     )).rejects.toMatchObject({ code: "ECONNRESET" });
 
-    // Three attempts, the adapter's own shape, with no budget in sight.
     expect(calls).toBe(3);
   });
 

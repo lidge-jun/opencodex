@@ -115,7 +115,6 @@ describe("StepFun provider", () => {
   test("models can be selected and routed with correct metadata", () => {
     const config = createStepFunConfig();
 
-    // Model 1: step-5-preview
     const route5 = routeModel(config, "stepfun/step-5-preview");
     expect(route5.modelId).toBe("step-5-preview");
     expect(route5.provider.adapter).toBe("openai-chat");
@@ -123,13 +122,11 @@ describe("StepFun provider", () => {
     expect(route5.provider.modelContextWindows?.["step-5-preview"]).toBe(1_000_000);
     expect(route5.provider.modelInputModalities?.["step-5-preview"]).toEqual(["text", "image"]);
 
-    // Model 2: step-3.5-flash
     const route35 = routeModel(config, "stepfun/step-3.5-flash");
     expect(route35.modelId).toBe("step-3.5-flash");
     expect(route35.provider.modelContextWindows?.["step-3.5-flash"]).toBe(256_000);
     expect(route35.provider.noVisionModels).toContain("step-3.5-flash");
 
-    // Model 3: step-3.7-flash
     const route37 = routeModel(config, "stepfun/step-3.7-flash");
     expect(route37.modelId).toBe("step-3.7-flash");
     expect(route37.provider.modelContextWindows?.["step-3.7-flash"]).toBe(256_000);

@@ -1,8 +1,3 @@
-/**
- * Large request-history rebuilds run on a worker thread (#6990): the serving
- * thread only swaps the finished file in, routing-time reads never wait, and a
- * close or a replaced ledger never leaves a partial index or a stray build file.
- */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { Database } from "bun:sqlite";

@@ -386,7 +386,6 @@ describe("transport finalize race (hidden parallel sibling)", () => {
     await h.feed(completedFrame("call_completion_only", "apply_patch"));
     await h.feed(completedFrame("call_completion_only", "apply_patch"));
 
-    // Repeated completion frames for the same pending call cannot refresh the watchdog forever.
     expect(h.events).toEqual([{ type: "heartbeat" }]);
     expect(h.cancelled()).toBe(false);
   });
@@ -413,7 +412,6 @@ describe("transport finalize race (hidden parallel sibling)", () => {
     await sleep(15);
     await h.feed(startedFrame("call_b", "echo_b"));
     await sleep(40);
-    // The premature finalize was revoked: no done yet, run still open, call_b still tracked.
     expect(h.events.map(e => e.type)).not.toContain("done");
     expect(h.cancelled()).toBe(false);
     // call_b's exec drains the set again; only now does the turn finalize, exactly once.
@@ -453,7 +451,6 @@ describe("transport finalize race (hidden parallel sibling)", () => {
     const h = makeHarness(20, ["echo_a"]);
     await h.feed(startedFrame("call_a", "echo_a"));
 
-    // Cursor may omit the embedded ToolCall and identify a previously opened call only by id.
     await h.feed(completedByCallIdFrame("call_a"));
     expect(h.events.map(e => e.type)).not.toContain("done");
 

@@ -277,7 +277,6 @@ describe("grok-acp error classification and quota probe", () => {
     expect(monthly?.quota.monthlyPercent).toBe(25);
     expect(monthly?.quota.creditsUsd?.remaining).toBe(15);
 
-    // Must reject model-turn responses (`num_turns > 0`).
     expect(parseGrokUsageOutput(JSON.stringify({
       num_turns: 1,
       config: { creditUsagePercent: 10, currentPeriod: { type: "USAGE_PERIOD_TYPE_WEEKLY" } },

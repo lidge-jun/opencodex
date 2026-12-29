@@ -66,11 +66,6 @@ afterEach(() => {
 });
 
 describe("passive Muse quota cache", () => {
-  /*
-   * supportsPerAccountQuota gates fetchAccountQuota, whose fallback sends any
-   * non-Kiro/non-Antigravity bearer to Anthropic's usage endpoint. The passive path must
-   * never flip it -- this is the exfiltration guard the meta-muse OAuth unit installed.
-   */
   test("is passive without entering the probe allowlist", () => {
     expect(hasPassiveAccountQuota("meta-muse")).toBe(true);
     expect(supportsPerAccountQuota("meta-muse")).toBe(false);
@@ -122,15 +117,6 @@ describe("passive Muse quota cache", () => {
    * landed before anything hydrated would persist its single row and erase every other
    * provider's saved row, with diskHydrated then blocking recovery.
    */
-  /*
-   * persistAccountQuotaCache serializes the WHOLE in-memory map. A passive write that
-   * landed before anything hydrated would persist its single row and erase every other
-   * provider's saved row, with diskHydrated then blocking recovery.
-   *
-   * The disk file is written directly here rather than through the debounced scheduler:
-   * clearAccountQuotaCache cancels any pending write, so a scheduled one cannot be
-   * relied on to have landed across the restart this test simulates.
-   */
   test("hydrates before persisting so an observation cannot erase other providers' rows", async () => {
     const [firstId] = await seedAccounts(FIRST);
     writeDiskRows({ [`anthropic\u0000other-acct`]: quotaAt(55) });
@@ -154,7 +140,6 @@ describe("passive Muse quota cache", () => {
     await Bun.sleep(PERSIST_SETTLE_MS);
     expect(readPersistedAccountQuotas().get(`meta-muse\u0000${firstId!}`)?.fiveHourPercent).toBe(19);
 
-    // Simulate a restart: the in-memory map is gone, the file is not.
     clearAccountQuotaCache();
     const rows = readPassiveProviderAccountQuotas("meta-muse");
     expect(rows).toHaveLength(1);
@@ -172,12 +157,6 @@ describe("passive quota and routing headroom", () => {
     expect(rankAccountsByHeadroom("meta-muse", ids)[0]).toBe(FIRST.accountId);
   });
 
-  /*
-   * A probe fills the whole roster at once; an observation arrives one account at a time.
-   * RANK_UNKNOWN sorts AFTER RANK_HEALTHY, so accepting partial evidence would redirect
-   * the first attempt away from an unmeasured account and toward the one known to be
-   * spent -- the exact inversion ranking exists to prevent.
-   */
   test("a partial roster is not evidence and does not reorder", () => {
     setCachedProviderAccountQuotaForTests("meta-muse", FIRST.accountId, quotaAt(100));
     expect(hasHeadroomEvidence("meta-muse", ids)).toBe(false);

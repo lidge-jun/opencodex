@@ -111,7 +111,6 @@ describe("routing policy request evidence parity (translator-level coverage)", (
   });
 });
 
-// ---- Handler-level parity tests (via dev handler entry points) ----
 
 const actualResolver = await import("../../src/server/adapter-resolve");
 // Capture the real function before the override. `mock.module` rewrites the namespace's live
@@ -330,7 +329,6 @@ describe("routing policy request evidence parity (via dev handlers)", () => {
     const claudeResponse = await handleClaudeMessages(claudeReq, config, claudeLogCtx);
     await claudeResponse.text();
 
-    // All three surfaces should select the same provider/model
     expect(responsesLogCtx.provider).toBe("a");
     expect(responsesLogCtx.model).toBe("m1");
     expect(chatLogCtx.provider).toBe("a");
@@ -338,7 +336,6 @@ describe("routing policy request evidence parity (via dev handlers)", () => {
     expect(claudeLogCtx.provider).toBe("a");
     expect(claudeLogCtx.model).toBe("m1");
 
-    // All three surfaces should report satisfied requirements for tools and image
     expect(responsesLogCtx.routeDecision).toBeDefined();
     expect(chatLogCtx.routeDecision).toBeDefined();
     expect(claudeLogCtx.routeDecision).toBeDefined();
@@ -414,7 +411,6 @@ describe("routing policy request evidence parity (via dev handlers)", () => {
     const claudeResponse = await handleClaudeMessages(claudeReq, config, claudeLogCtx);
     await claudeResponse.text();
 
-    // All three surfaces should select the same provider/model
     expect(responsesLogCtx.provider).toBe("a");
     expect(responsesLogCtx.model).toBe("m1");
     expect(chatLogCtx.provider).toBe("a");
@@ -422,7 +418,6 @@ describe("routing policy request evidence parity (via dev handlers)", () => {
     expect(claudeLogCtx.provider).toBe("a");
     expect(claudeLogCtx.model).toBe("m1");
 
-    // All three surfaces should have NO request-tools or request-image-input requirements
     expect(responsesLogCtx.routeDecision).toBeDefined();
     expect(chatLogCtx.routeDecision).toBeDefined();
     expect(claudeLogCtx.routeDecision).toBeDefined();

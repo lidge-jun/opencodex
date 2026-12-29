@@ -174,9 +174,6 @@ test("an arbitrary routed destination converts too, and gains no session identit
 });
 
 test("an OAuth destination converts as well, since the gate reads authMode rather than the URL", async () => {
-  // The reported xAI/Grok failure (#3907) is an OAuth pool destination, not a key-auth
-  // one, and the gate is `authMode !== "forward"`. Pin a mode other than key/forward so
-  // a future narrowing of the gate back toward key-only cannot pass unnoticed.
   const budget = createTranslatorBudget();
   const raw = body();
   const original = structuredClone(raw);

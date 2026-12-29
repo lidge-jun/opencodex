@@ -41,7 +41,6 @@ describe("saved claude-cli rosters pick up Claude 5.6", () => {
     expect(first.changed).toBe(true);
     expect(row.models).toEqual(ANTHROPIC_MODELS);
     expect(row.defaultModel).toBe("claude-sonnet-5");
-    // Saved values win; only the added ids are filled.
     expect(row.modelContextWindows?.["claude-opus-5-5"]).toBe(200_000);
     for (const model of NEW) {
       expect(row.modelContextWindows?.[model]).toBe(1_000_000);

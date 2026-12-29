@@ -51,8 +51,6 @@ test("systemd requires explicit inactive state and MainPID zero", () => {
 test("Windows and unsupported platforms never infer inactivity", () => {
   for (const platform of ["win32", "freebsd"] as const) expect(probeUpdateRestartSupervision(2000, { platform, run: () => { throw new Error("must not probe"); } })).toBe("unknown");
 });
-// Fleet 2026-12-10, review r2: a LaunchAgent loaded beside OpenCodex Desktop has no process, but launchd may
-// still start it (here a pending load-time spawn), and its loaded policy is not provable: it keeps blocking.
 test("a loaded launchd job without a process still blocks the update restart", () => {
   const out = "gui/42/com.opencodex.proxy = {\n\tstate = not running\n\truns = 0\n\tpended nondemand spawn = speculative\n\tlast exit code = (never exited)\n}\n";
   expect(probeUpdateRestartSupervision(2000, { stat, platform: "darwin", now: () => 100, run: () => reply(0, out) })).toBe("active");
@@ -106,8 +104,6 @@ test("systemd probes discover missing SSH runtime dir and preserve explicit bus 
   })).toBe("unknown");
 });
 
-// Review r1/r2: a container can run a user systemd manager without systemd as init; its socket, in the default
-// runtime directory or a different XDG_RUNTIME_DIR, or a session bus address, is evidence of a manager.
 test.skipIf(process.platform === "win32" || existsSync("/run/systemd/system"))("without system systemd, any user manager evidence still counts as a manager", () => {
   const root = mkdtempSync(join(tmpdir(), "ocx-xdg-"));
   const uid = 2_000_000_000 + Math.floor(Math.random() * 1000);

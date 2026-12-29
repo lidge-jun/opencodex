@@ -381,17 +381,14 @@ describe("createAdvisorGuard — manual advisor() interception", () => {
       continuation,
     }));
 
-    // The synthetic tool call NEVER reaches the client.
     expect(events.some(e => e.type === "tool_call_start" || e.type === "tool_call_delta" || e.type === "tool_call_end")).toBe(false);
     // Visible text and the internal boundary are preserved, and the continuation answer arrives.
     expect(events.some(e => e.type === "text_delta" && e.text === "Let me ask the expert.")).toBe(true);
     expect(events.some(e => e.type === "assistant_boundary")).toBe(true);
     expect(events.some(e => e.type === "text_delta" && e.text === "final answer")).toBe(true);
 
-    // Exactly one consultation, with the worker's focus question.
     expect(recorder.consults).toEqual([{ reason: "manual", question: "what next?" }]);
 
-    // The continuation request pairs the held call with the advice as tool result.
     expect(requests).toHaveLength(1);
     const messages = requests[0]!.context.messages;
     const assistant = messages.find(m => m.role === "assistant");
@@ -423,7 +420,6 @@ describe("createAdvisorGuard — manual advisor() interception", () => {
 
     expect(recorder.consults).toHaveLength(0);
     expect(requests).toHaveLength(0);
-    // The REAL tool call passes through untouched.
     expect(events.some(e => e.type === "tool_call_start" && e.name === "shell")).toBe(true);
     expect(events.some(e => e.type === "done")).toBe(true);
   });
@@ -447,7 +443,6 @@ describe("createAdvisorGuard — manual advisor() interception", () => {
       continuation,
     }));
 
-    // Exactly the bound was consulted; the last call received the limit-reached result.
     expect(recorder.consults).toHaveLength(3);
     const allToolResults = requests.flatMap(r => r.context.messages.filter(m => m.role === "toolResult"));
     const last = allToolResults[allToolResults.length - 1]!;

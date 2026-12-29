@@ -180,14 +180,6 @@ describe("a saved config survives the retirement", () => {
   });
 
   test("a saved effort map keyed by a retired id is dropped, but the other records are renamed", () => {
-    // Renaming the KEY while keeping the VALUE is the trap: the adapter maps effort
-    // before it resolves CCA routing, so a surviving `high -> gemini-3.6-flash-high`
-    // entry would feed a dead wire id in as an effort name and silently degrade the
-    // request to the default tier instead of honouring "high".
-    //
-    // Dropping MORE than that map would be its own bug: catalog enrichment treats an
-    // existing `{}` as already-populated and skips the registry's records, so the user
-    // would keep routing correctly while losing the reasoning picker.
     const config = {
       providers: {
         "google-antigravity": {
@@ -278,11 +270,6 @@ describe("retirement does not rewrite history", () => {
   });
 });
 
-// Google renamed the live Flash wire ids to a `-tiered` spelling. The base id keeps
-// 404ing, and the failure is invisible from the picker: the catalog, the usage log and
-// the price overlays all still name the base id, so only the request path can prove the
-// rename landed. These tests were driven red against the pre-fix tree — every one of
-// them returned the un-suffixed id.
 describe("the -tiered wire rename reaches the request path", () => {
   function directProvider(): OcxProviderConfig {
     return {
@@ -308,7 +295,6 @@ describe("the -tiered wire rename reaches the request path", () => {
   ])("direct AI Studio sends %s as %s in the URL path", async (requested, wire) => {
     const req = await createGoogleAdapter(directProvider()).buildRequest(directRequest(requested));
     expect(req.url).toContain(`/v1beta/models/${wire}:generateContent`);
-    // Not vacuous: the dead base id must not survive anywhere in the path.
     expect(req.url).not.toContain(`/models/${requested}:`);
   });
 
@@ -346,7 +332,6 @@ describe("Gemini 3.8 Flash lands additively with a suffix ladder", () => {
     expect(ANTIGRAVITY_MODELS).toContain("gemini-3.8-flash");
     expect(ANTIGRAVITY_MODEL_CONTEXT_WINDOWS["gemini-3.8-flash"]).toBe(1_048_576);
     expect(ANTIGRAVITY_MODEL_EFFORTS["gemini-3.8-flash"]).toEqual(["low", "medium", "high"]);
-    // Google documents video/audio/PDF, but this proxy transports only text and image parts.
     expect(ANTIGRAVITY_MODEL_INPUT_MODALITIES["gemini-3.8-flash"]).toEqual(["text", "image"]);
     // `minimal` errors on this generation, so it must not appear in the ladder.
     expect(ANTIGRAVITY_MODEL_EFFORTS["gemini-3.8-flash"]).not.toContain("minimal");
@@ -382,7 +367,6 @@ describe("Gemini 3.8 Flash lands additively with a suffix ladder", () => {
     for (const wire of ["gemini-3.8-flash-low", "gemini-3.8-flash-medium", "gemini-3.8-flash-high"]) {
       expect(canonicalAntigravityUsageModel(wire)).toBe("gemini-3.8-flash");
     }
-    // Retirement changes what we CALL, not what we RECORD: historical spend must not migrate.
     expect(canonicalAntigravityUsageModel("gemini-3.6-flash-high")).toBe("gemini-3.6-flash-high");
     expect(canonicalAntigravityUsageModel("gemini-3.7-flash")).toBe("gemini-3.7-flash");
   });

@@ -181,7 +181,6 @@ test.each(["main", "continuation", "search", "image", "native Messages"] as cons
     expect([a!, b!, c!].map(id => getAnthropicAccountHealthSnapshot(id))).toEqual([null, null, null]);
     expect([a!, b!, c!].map(id => anthropicRatePauseUntil(id))).toEqual([undefined, undefined, undefined]);
 
-    // Conversation keeps its own account A!
     expect(resolveAnthropicAccountForSession("headerless-session", config).accountId).toBe(a!);
   },
 );
@@ -213,7 +212,6 @@ test.each(["main", "continuation", "search", "native Messages"] as const)(
     expect(res.status).toBe(lane === "continuation" ? 200 : 429);
     const expectedLen = lane === "continuation" ? 4 : 3;
     expect(sent).toHaveLength(expectedLen);
-    // At most 2 distinct accounts (A and 1 sibling); never 3rd account C!
     expect(new Set(sent.map(r => r.authorization)).size).toBe(2);
     expect([a!, b!, c!].map(id => getAnthropicAccountHealthSnapshot(id))).toEqual([null, null, null]);
     if (lane === "main") expect(res.headers.get("retry-after")).toBeNull();

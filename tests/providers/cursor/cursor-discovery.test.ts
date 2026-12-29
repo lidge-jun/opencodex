@@ -66,9 +66,7 @@ describe("Cursor discovery metadata", () => {
     expect(ids.filter(id => id.includes("fable") && (id.includes("5-1") || id.includes("5.1"))))
       .toEqual(["claude-fable-5-1"]);
     expect(cursorModelContextWindows(CURSOR_STATIC_MODELS)["claude-fable-5-1"]).toBe(1_000_000);
-    // Any live Fable spelling the seed does not carry still infers a 1M window.
     expect(inferCursorContextWindow("claude-fable-6")).toBe(1_000_000);
-    // Umbrella merge (devlog 260828): fast duplicate rows folded into bases.
     expect(ids).not.toContain("claude-opus-4-7-fast");
     // 260709 refresh: stale ids dropped from the static seed (cursor.com docs); gpt-5.5-extra
     // stays — it survives the live GetUsableModels filter (004_live_snapshot.md).
@@ -149,7 +147,6 @@ describe("Cursor discovery metadata", () => {
     expect(isCursorModelAvailableForAccount("gpt-5.4", ["gpt-5.4-high"])).toBe(true);
     expect(isCursorModelAvailableForAccount("claude-fable-5", ["gpt-5.4-high"])).toBe(false);
     expect(isCursorModelAvailableForAccount("auto", ["default"])).toBe(false);
-    // Sibling model ids must not activate a different base: only effort suffixes count.
     expect(isCursorModelAvailableForAccount("claude-4-sonnet", ["claude-4-sonnet-1m"])).toBe(false);
     expect(isCursorModelAvailableForAccount("gpt-5.5", ["gpt-5.5-extra-high"])).toBe(false);
     expect(isCursorModelAvailableForAccount("gpt-5.5-extra", ["gpt-5.5-extra-high"])).toBe(true);
@@ -158,16 +155,11 @@ describe("Cursor discovery metadata", () => {
     expect(isCursorModelAvailableForAccount("claude-fable-5-1", ["claude-fable-5-2-thinking-high"])).toBe(false);
     expect(isCursorModelAvailableForAccount("claude-fable-5-2", ["claude-fable-5-1-thinking-high"])).toBe(false);
 
-    // Issue #117: Cursor GetUsableModels may return ids with a `cursor-` wire prefix.
     expect(isCursorModelAvailableForAccount("grok-4.5", ["cursor-grok-4.5-high"])).toBe(true);
     // Current Grok Fast wire ids put `-fast` after the effort tier.
     expect(isCursorModelAvailableForAccount("grok-4.5-fast", ["cursor-grok-4.5-low-fast"])).toBe(true);
     expect(isCursorModelAvailableForAccount("grok-4.5-fast", ["cursor-grok-4.5-high-fast"])).toBe(true);
-    // Older snapshots used `{base}-fast-{effort}`; keep discovery compatibility.
     expect(isCursorModelAvailableForAccount("grok-4.5-fast", ["cursor-grok-4.5-fast-medium"])).toBe(true);
-    // Umbrella matching (devlog 260828): any variant wire id proves the BASE,
-    // and variant availability rides the base — a live regular grok id now
-    // admits the fast alias too (fast is a dimension, not a separate row).
     expect(isCursorModelAvailableForAccount("grok-4.5-fast", ["cursor-grok-4.5-high"])).toBe(true);
     expect(isCursorModelAvailableForAccount("grok-4.5", ["cursor-grok-4.5-high-fast"])).toBe(true);
     expect(isCursorModelAvailableForAccount("grok-4.6", ["cursor-grok-4.6-xhigh"])).toBe(true);
@@ -178,7 +170,6 @@ describe("Cursor discovery metadata", () => {
     expect(isCursorModelAvailableForAccount("grok-4.7", ["grok-4.7-xhigh-fast"])).toBe(true);
     expect(isCursorModelAvailableForAccount("grok-4.7", ["cursor-grok-4.6-xhigh"])).toBe(false);
     expect(isCursorModelAvailableForAccount("gpt-5.4", ["cursor-gpt-5.4-high"])).toBe(true);
-    // Prefixed sibling rejection: cursor- prefix must not bypass sibling-model checks.
     expect(isCursorModelAvailableForAccount("gpt-5.5", ["cursor-gpt-5.5-extra-high"])).toBe(false);
     expect(isCursorModelAvailableForAccount("claude-4-sonnet", ["cursor-claude-4-sonnet-1m"])).toBe(false);
 

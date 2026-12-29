@@ -183,9 +183,6 @@ describe("Devin runTurn execution wiring", () => {
   });
 
   test("a first send the budget refuses makes no request and reports no send", async () => {
-    // The accounting defect this pins: the caller used to log this turn's first send before the
-    // adapter ran, so an allowance already spent by earlier recovery produced a logged send the
-    // wire never made. Nothing is dispatched here, so nothing may be observed either.
     const previousHome = process.env.OPENCODEX_HOME;
     const previousJwtFlag = process.env.OPENCODEX_DEVIN_SEND_USER_JWT;
     const home = mkdtempSync(join(tmpdir(), "devin-send-denied-"));
@@ -354,9 +351,6 @@ describe("the Kiro text-fallback leg reports its physical sends", () => {
     const events: AdapterEvent[] = [];
     for await (const event of adapter.parseStream(first, translatorBudget)) events.push(event);
 
-    // Two real HTTP requests, and now two observations. The rebuild used to build its own fetch
-    // context and forward no observer at all, so the second one was invisible: the turn reported
-    // a single send however many it made, and no regression could pin the count.
     expect(bodies).toHaveLength(2);
     expect(observed.map(send => send.ordinal)).toEqual([1, 2]);
     // Ordinal 2, not a second ordinal 1. A caller that already recorded the entry send drops

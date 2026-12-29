@@ -224,7 +224,6 @@ describe("JEV subscription exhaustion gate", () => {
     expect(allowed(config, spec, paid, { resolveTarget: routeConcreteModel, paidConsent: true, now })).toBe(false);
     publishDecisionAccountQuota("anthropic", "b", "g1", [{ window: "weekly", percent: 100, observedAt: now, resetAt }], false);
     expect(allowed(config, spec, paid, { resolveTarget: routeConcreteModel, paidConsent: true, now })).toBe(true);
-    // A stale or reset-expired observation is not current exhaustion.
     expect(allowed(config, spec, paid, { resolveTarget: routeConcreteModel, paidConsent: true, now: now + 31 * 60_000 })).toBe(false);
     expect(allowed(config, spec, paid, { resolveTarget: routeConcreteModel, paidConsent: true, now: resetAt })).toBe(false);
     // Replacing the account generation withdraws the old account's windows.
@@ -420,7 +419,6 @@ describe("JEV subscription exhaustion gate", () => {
     expect(allowed(config, single, paidTarget)).toBe(true);
     expect(allowed(config, single, paidTarget, { resolveTarget: routeConcreteModel, paidConsent: false })).toBe(false);
 
-    // Stale exhaustion or a paused account never unlocks paid inference.
     expect(allowed(config, single, paidTarget, {
       resolveTarget: routeConcreteModel, paidConsent: true, now: now + 31 * 60_000,
     })).toBe(false);
@@ -497,7 +495,6 @@ describe("JEV subscription exhaustion gate", () => {
     });
     expect(allowed(config, combo([nsA, paidTarget], { allowMeteredTargets: true }), nsA, optionsAt(now))).toBe(false);
     expect(allowed(config, combo([nsA, paidTarget], { allowMeteredTargets: true }), paidTarget, optionsAt(now))).toBe(true);
-    // Sibling namespace still blocks paid fallback.
     expect(allowed(config, combo([nsA, nsB, paidTarget], { allowMeteredTargets: true }), paidTarget, optionsAt(now))).toBe(false);
 
     // Re-saving credentials changes generation and invalidates the receipt.

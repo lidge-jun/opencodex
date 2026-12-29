@@ -1,7 +1,3 @@
-/**
- * Non-Worker storage cleanup-policy API cases (GET/PUT).
- * Worker-spawning cases live in one-test-per-file suites beside this one.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
   fetch,

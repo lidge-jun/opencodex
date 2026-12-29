@@ -1,12 +1,3 @@
-/**
- * Every worker a compiled binary can start must be embedded by build-standalone.
- *
- * `spawnWorker(url, key)` looks `key` up in the bundles scripts/build-standalone.ts generates and
- * falls back to `url` when it is missing. The fallback is right for source checkouts and wrong
- * in a compiled binary, where the nested entrypoint does not resolve (oven-sh/bun#29124). A key
- * that drifts from `WORKER_ENTRIES`, or a new bare `new Worker(new URL(...))`, therefore passes
- * every source-run test and breaks only the released binary — the failure #5761 fixed.
- */
 import { expect, test } from "bun:test";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, posix, relative } from "node:path";

@@ -18,11 +18,6 @@ import type { OcxConfig } from "../../src/types";
 import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/isolated-codex-home";
 import { drainAndRemoveFixtureRoots } from "../helpers/fixture-teardown";
 
-/**
- * Regression: CLI OAuth login used to POST the bare OAuth preset into a running proxy.
- * That wiped the preserved apiKey / apiKeyPool / authMode:"key" that runLogin had just
- * written, then saved the stripped entry back to disk.
- */
 let testDir = "";
 let previousHome: string | undefined;
 let isolatedCodexHome: IsolatedCodexHome | null = null;
@@ -138,7 +133,6 @@ describe("CLI OAuth live-update credential preservation", () => {
       });
       expect(response.status).toBe(200);
       expect(await response.text()).toContain("account-b response");
-      // One successful initial dispatch: no 401 or reactive rotation can repair a bad pair.
       expect(emitted).toEqual([{ bearer: "Bearer access-b", project: "project-b" }]);
       expect(persisted.providers[providerName]!.project).toBeUndefined();
     } finally {
@@ -261,12 +255,6 @@ describe("CLI OAuth live-update credential preservation", () => {
   }, 15_000);
 });
 
-/**
- * Regression: the reload outcome used to be discarded, so a CLI talking to a proxy that
- * predates attested reload printed unconditional success while the running process kept
- * routing with the previous credential. The credential does reach disk — that part was
- * always fine — but the operator had no way to learn a restart was required.
- */
 describe("live reload outcome is reported to the caller", () => {
   test("an unattested running proxy yields a diagnosable reason, not silence", async () => {
     let healthProbeCount = 0;
@@ -315,12 +303,6 @@ describe("live reload outcome is reported to the caller", () => {
     expect(await notifyRunningProxy("custom")).toBeNull();
   });
 
-  /**
-   * `onLiveReload?.(await notifyRunningProxy(name))` reads as "reload, then hand the result
-   * to an optional callback", but optional-call short-circuiting skips the entire argument
-   * list when the callback is absent — so the reload silently never happens for every caller
-   * that does not pass one. That regression was caught once; pin it.
-   */
   test("commit still reloads when no outcome callback is supplied", async () => {
     let healthProbeCount = 0;
     const listener = Bun.serve({

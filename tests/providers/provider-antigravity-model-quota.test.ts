@@ -188,7 +188,6 @@ describe("Antigravity model quota evidence", () => {
     expect(result.kind).toBe("available");
     if (result.kind !== "available") return;
     expect(result.quota.customWindows?.filter(window => window.modelId !== undefined)).toHaveLength(256);
-    // One pool reset must notify once for its family, not once per diagnostic model row.
     expect(providerWindowObservations(result.quota).map(observation => observation.window)).toEqual(["custom:Gem"]);
   });
 });
@@ -250,7 +249,6 @@ describe("Antigravity Argon quota summary (#7272)", () => {
     const windows = await summaryWindows(groups);
     expect(label(windows)).toEqual(["Gem=25", "Gem (Weekly)=12", "Cla (Weekly)=5", "Argon (Weekly)=25@gemini-4-argon"]);
     expect(windows.at(-1)).toEqual({ label: "Argon (Weekly)", modelId: "gemini-4-argon", percent: 25, resetAt: Date.parse(argonReset) });
-    // The summary already carries Argon; no model-list request is needed.
     expect(modelRequests).toBe(0);
   });
 
@@ -284,7 +282,6 @@ describe("Antigravity Argon quota summary (#7272)", () => {
       { displayName: "Claude and GPT models", buckets: [{ bucketId: "gemini-5h", window: "5h", remainingFraction: 0.9 }] },
     ]))).toEqual(["Gem=10", "Gem (Weekly)=50", "Cla (Weekly)=60", "Argon (Weekly)=70@gemini-4-argon"]);
 
-    // Token boundaries: an unknown group with an "argonaut" bucket keeps its own label.
     expect(label(await summaryWindows([
       { displayName: "Experimental", buckets: [{ bucketId: "argonaut-weekly", window: "weekly", remainingFraction: 0.5 }] },
     ]))).toEqual(["Experimental (Weekly)=50"]);

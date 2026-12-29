@@ -99,7 +99,6 @@ test("adaptive task allowance includes manual calls and survives new ledger, pro
   const refused = await restarted.consult(request(true), "manual", "Another question");
   expect(refused.blocked).toBe("budget");
   expect(f.activities.snapshot()[0]!.status).toBe("blocked");
-  // A task-budget refusal must not tell the worker the per-request limit was reached.
   expect(refused.content).toContain("consultation kind: budget");
   expect(refused.content).toContain("task consultation budget is exhausted or unavailable");
   expect(refused.content).not.toContain("limit reached for this request");
@@ -179,7 +178,6 @@ test("a spent task budget withdraws the advisor for later requests and after the
   // A later request for the same task sees the spent budget before advertising the tool.
   expect(f.plan().coolingDown(request())).toBe(true);
   expect(f.plan().injectWorkerNotice(request(), "advisor")).toBe(false);
-  // Another task keeps its own allowance.
   expect(f.plan().coolingDown(request(false, "", "other-thread"))).toBe(false);
   // Non-adaptive policies keep their existing behavior.
   f.config.advisor!.policy = "manual";

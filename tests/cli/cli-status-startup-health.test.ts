@@ -191,8 +191,6 @@ describe("ocx status live startup health", () => {
     expect(summary).not.toContain("healthy local service");
   });
 
-  // Whoever holds the port can answer the request; only the server that owns the runtime secret
-  // can sign this request's nonce. A substituted listener's verdict must never be trusted.
   test("rejects a live verdict without the server's proof over this request's nonce", async () => {
     expect(await fetchLiveStartupHealth(LIVE, deps(startupPayload(), null))).toBeNull();
     const otherNonce = createLocalAttestationProof(SECRET, "C".repeat(43), LIVE.pid, LIVE.port);

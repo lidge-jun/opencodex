@@ -21,10 +21,6 @@ function geminiResponse(finishReason: string, text = "half a summary"): Response
 }
 
 describe("Google buffered parseResponse carries its stop reason", () => {
-  // The streaming path already mapped MAX_TOKENS to stopReason "max_tokens"; parseResponse
-  // emitted a clean `done`. The bridge therefore reported a truncated buffered turn as
-  // completed — and on a compaction turn installed the half-written summary as replacement
-  // history, the #422 hazard.
   test("MAX_TOKENS becomes stopReason max_tokens", async () => {
     const adapter = createGoogleAdapter(provider);
     const events = await adapter.parseResponse!(geminiResponse("MAX_TOKENS")) as AdapterEvent[];

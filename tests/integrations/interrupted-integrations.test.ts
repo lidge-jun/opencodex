@@ -211,7 +211,6 @@ describe("recovery at start", () => {
     })).rejects.toThrow(marker);
     expect({ directory: existsSync(dirname(settings)), marker: existsSync(marker) }).toEqual({ directory: false, marker: true });
     renameSync(away, dirname(settings));
-    // The configured directory is still another one. The marker names its own.
     expect(await recover()).toEqual([]);
     expect({ settings: readFileSync(settings, "utf8"), marker: existsSync(marker) }).toEqual({ settings: CLINE_BEFORE, marker: false });
   });
@@ -296,7 +295,6 @@ test("a ZCode change interrupted in a data root the settings name only later is 
     },
   } });
   expect(applied).toMatchObject({ ok: true, changed: false, state: "current" });
-  // The provider store beside the second file is locked as well, as for every ZCode change.
   expect(locks).toEqual([first, second, join(dirname(second), "provider_config.json")].map(path => `${path}.lock`));
   expect({ text: readFileSync(second, "utf8"), first: readFileSync(first, "utf8"), owned: store.readRecordsStrict().zcode?.opId, pending: pendingIn(store.root) })
     .toEqual({ text, first: '{"user_note":"first"}\n', owned: entry.opId, pending: [] });

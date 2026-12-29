@@ -239,7 +239,6 @@ describe("Unified multi-account pool contract", () => {
     const [a, b] = getAccountSet("xai")!.accounts.map(row => row.id) as [string, string];
     await setActiveAccount("xai", a);
 
-    // Trigger a live 429 cooldown on account `a`.
     expect(rotateGenericOAuthAccountOn429(loadConfig(), "xai", a, "120")).toBe(b);
     expect(genericAccountCooldownUntil("xai", a)).not.toBeNull();
 

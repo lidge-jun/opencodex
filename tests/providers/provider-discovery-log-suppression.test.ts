@@ -12,7 +12,6 @@ afterEach(() => clearModelCache(P));
 
 describe("shouldLogDiscoveryFailure (#395 log flood)", () => {
   test("logs the first failure, then suppresses an identical repeat", () => {
-    // First 404: no prior status -> log.
     expect(shouldLogDiscoveryFailure(P, { reason: "http", httpStatus: 404 })).toBe(true);
     markProviderDiscoveryFailed(P, { reason: "http", httpStatus: 404 });
     // Same 404 signature on the next poll -> suppressed.

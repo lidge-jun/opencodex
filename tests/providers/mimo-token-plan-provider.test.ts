@@ -119,15 +119,6 @@ describe("Xiaomi MiMo token plan (#1158)", () => {
     expect(route.provider.reasoningEfforts).toBeUndefined();
   });
 
-  // A user reasoningEffortMap CAN still lift a tier, and that is the shipped contract rather
-  // than an oversight: `healMappedTiers` treats a wire map as authoritative evidence of the
-  // tiers the upstream can emit and merges its Codex values into the ladder, which is what lets
-  // a stale persisted ladder recover a newly documented tier without rewriting user config
-  // (see "stale reasoning-ladder self-heal" in tests/codex-integration/reasoning-effort.test.ts).
-  //
-  // So the registry clamp protects the DEFAULT route, not a user who has deliberately written a
-  // conflicting map. This test records that boundary so the next reader does not mistake the
-  // clamp for an enforcement the code does not implement.
   test("a user reasoningEffortMap deliberately overrides the registry clamp", () => {
     const config: OcxConfig = {
       port: 10100,
@@ -159,8 +150,6 @@ describe("Xiaomi MiMo token plan (#1158)", () => {
     expect(mapReasoningEffort(route.provider, "mimo-v2.5", "medium")).toBe("medium");
   });
 
-  // The case the clamp actually governs: no user map, so the registry ladder is authoritative
-  // and a direct max/ultra/xhigh request lands on `high` instead of reproducing the #1483 400.
   test("without a conflicting user map the registry clamp holds", () => {
     const config: OcxConfig = {
       port: 10100,

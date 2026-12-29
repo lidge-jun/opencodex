@@ -58,7 +58,6 @@ test("the decode rate uses the generation window when the row carries one", () =
     .toEqual({ kind: "unavailable", reason: "decode_window_missing" });
   expect(decodeTokPerSecondResult({ ...row, protocolTrace, genStartMs: 1_000, lastOutputMs: 9_000 }))
     .toEqual({ kind: "value", value: 100, estimated: true, timingBasis: "generation-window" });
-  // The floor still applies, and a generation window never falls back to the TTFT window.
   expect(decodeTokPerSecondResult({ ...row, genStartMs: 8_500, lastOutputMs: 9_000 }))
     .toEqual({ kind: "unavailable", reason: "decode_window_too_short" });
   expect(decodeTokPerSecondResult({ ...row, genStartMs: 9_000, lastOutputMs: 9_000 }))

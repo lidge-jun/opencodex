@@ -230,7 +230,6 @@ describe("observe: a Debian-package Desktop Child that can take the Home's versi
   });
 });
 
-// ---- ocx-child updates ----
 describe("update: an ephemeral ocx-child is replanted by the Home (tests/clients/link-child-replant.test.ts)", () => {
   test("a Windows ocx-child names the replant steps and sends nothing; an automatic job stays unsupported", async () => {
     const manual = fakeSsh({});
@@ -239,7 +238,6 @@ describe("update: an ephemeral ocx-child is replanted by the Home (tests/clients
     expect(outcome.hint).toContain("ocx link revoke --purge");
     expect(outcome.hint).toContain("ocx link add <alias> --plant");
     expect(outcome.hint!.length).toBeLessThanOrEqual(256);
-    // Both commands exist with those flags.
     expect(LINK_USAGE).toContain("ocx link revoke --link-id <id> [--purge]");
     expect(LINK_USAGE).toContain("ocx link add <alias> [--plant]");
     expect(manual.kinds()).toEqual([]);

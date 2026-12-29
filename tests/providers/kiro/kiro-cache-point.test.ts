@@ -8,8 +8,6 @@ function parsedWith(messages: unknown[]): OcxParsedRequest {
   return { modelId: "claude-sonnet-4.5", stream: true, options: {}, context: { messages } } as unknown as OcxParsedRequest;
 }
 
-// Without a cache point Kiro bills every turn as a full prompt read, so a long conversation
-// re-pays for the entire prefix each turn (issue #9333).
 test("the current user turn carries a cache point so the prompt prefix is cacheable", async () => {
   const messages = [
     { role: "user", content: "first" },

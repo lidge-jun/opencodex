@@ -1,13 +1,3 @@
-/**
- * OpenCode Go Muse Spark 1.2 Contributor multimodal regression.
- *
- * Muse Spark answers /responses on Zen Go and accepts input_image parts, but the
- * registry declared no modelInputModalities for it, so the Codex catalog advertised
- * it text-only. The app gates image attachments client-side on input_modalities,
- * so a text-only entry blocks images ("This model does not support image inputs")
- * before the request ever reaches the proxy. These tests lock the declaration in
- * and prove the catalog advertises image input for Muse.
- */
 import { describe, expect, test } from "bun:test";
 import { applyProviderConfigHints } from "../../src/codex/catalog";
 import { getProviderRegistryEntry, PROVIDER_REGISTRY } from "../../src/providers/registry";
@@ -50,12 +40,6 @@ describe("OpenCode Go Muse Spark image input (#vision)", () => {
     expect(prov.modelInputModalities?.[MUSE_MODEL]).toEqual(["text", "image"]);
   });
 
-  // The registry declaration only matters if it survives a live discovery row that
-  // advertises Muse as text-only. Zen Go publishes no modality metadata, so a
-  // discovered row can arrive with ["text"] or with nothing at all; in both cases the
-  // configured value is authoritative (provider-fetch.ts applyProviderConfigHints reads
-  // configuredInputModalities first). Without this the PR would pass while the catalog
-  // still blocked image attachments in production.
   test("the configured declaration overrides a text-only discovered row", () => {
     const prov = opencodeGo();
     const hinted = applyProviderConfigHints("opencode-go", prov, {

@@ -22,15 +22,6 @@ function parsedFor(modelId: string, reasoning?: string, decision?: TierDecision)
 
 const cursorConfig = () => providerConfigSeed(getProviderRegistryEntry("cursor")!);
 
-/**
- * Codex's Fast toggle is OpenAI's `service_tier`, and Cursor has no tier field — its fast
- * product is a different model variant. Before this, `service_tier` on a Cursor route was
- * silently dropped and no Cursor row could advertise the toggle at all
- * (devlog 260902_cursor_unified_identity/020).
- *
- * These drive each new conditional path and assert the observable effect, rather than
- * asserting that a table contains a value.
- */
 describe("Codex Fast reaches Cursor's fast variant", () => {
   test("only bases with a fast variant advertise the tier", () => {
     const config = cursorConfig();
@@ -73,7 +64,6 @@ describe("Codex Fast reaches Cursor's fast variant", () => {
       { id: "effort", value: "high" },
       { id: "fast", value: "true" },
     ]);
-    // Off, it keeps the cursor- prefix the regular variant requires.
     expect(createCursorRequest(parsedFor("cursor/grok-4.6", "high")).modelId)
       .toBe("cursor-grok-4.6-high");
   });
@@ -103,7 +93,6 @@ describe("Codex Fast reaches Cursor's fast variant", () => {
   });
 
   test("an explicit legacy variant id still wins over the toggle", () => {
-    // Alias retention: a pinned session naming a variant must not be re-pointed.
     expect(createCursorRequest(parsedFor("cursor/claude-opus-5-thinking", "high", FAST_DECISION)).modelId)
       .toBe("claude-opus-5-thinking-high-fast");
     expect(createCursorRequest(parsedFor("cursor/claude-opus-4-8-thinking-fast", "max")).modelId)

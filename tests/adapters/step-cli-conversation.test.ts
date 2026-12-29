@@ -22,7 +22,6 @@ function parsed(messages: unknown[], extra: Record<string, unknown> = {}): OcxPa
   return { modelId: "step-5-preview", context: { messages }, options: {} , ...extra } as unknown as OcxParsedRequest;
 }
 
-/** Every finding below is a regression these tests exist to keep fixed. */
 describe("StepCode conversation identity", () => {
   test("uses the thread id Codex sends on every request", () => {
     expect(conversationHandle(parsed([]), { headers: headers({ "thread-id": "t-1" }) } as never)).toBe("own:t-1");
@@ -47,9 +46,6 @@ describe("StepCode conversation identity", () => {
   });
 
   test("returns undefined when the request carries no identity at all", () => {
-    // Regression: this used to return the shared string "default", which let Claude Code, Grok Build
-    // and generic Chat clients share one StepCode process — and one client's context and tool results
-    // with it. The caller now mints a private ref instead.
     expect(conversationHandle(parsed([]), { headers: new Headers() } as never)).toBeUndefined();
     expect(
       conversationHandle(parsed([], { previousResponseId: undefined }), { headers: new Headers() } as never),
@@ -72,9 +68,6 @@ describe("StepCode tool-result matching", () => {
   });
 
   test("a user message after a tool call does not turn an OLD result into the answer", () => {
-    // The failure this guards: `latestToolResult` used to return the newest result by POSITION, so a
-    // client that sends a follow-up message instead of a result would have the previous call's output
-    // delivered into the current call.
     const stale = latestToolResult(
       parsed([
         { role: "toolResult", toolCallId: "call-OLD", toolName: "shell", content: "stale", isError: false, timestamp: 1 },
@@ -142,7 +135,6 @@ describe("StepCode stderr decoding", () => {
     const half = bytes.byteLength >> 1;
     const decoded = Buffer.concat([bytes.subarray(0, half), bytes.subarray(half)]).toString("utf8");
     expect(decoded).toBe("未登录");
-    // The same bytes decoded per-chunk is exactly the corruption the fix avoids.
     expect(bytes.subarray(0, half).toString("utf8") + bytes.subarray(half).toString("utf8")).not.toBe("未登录");
   });
 });
@@ -212,8 +204,6 @@ describe("StepCode reverse-request answering without a turn", () => {
   });
 
   test("a tool call with no turn registered is refused, never dropped", () => {
-    // Regression: every reverse request used to `return` early when no turn was registered, so the
-    // runtime waited out its own window with no answer and no diagnostic.
     const h = handlerFor();
     h.dispatch({}, frame("t1", "sdk_tool.invoke", { serverName: "ocx", toolName: "shell" }));
     expect(h.refuse).toEqual(["t1"]);

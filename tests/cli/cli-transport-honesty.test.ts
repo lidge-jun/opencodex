@@ -152,8 +152,6 @@ describe("#2698 the status mapping and transport cause are actually reachable", 
         if (!line.includes("transportError")) bare.push(line.trim());
       }
     }
-    // One site used to be allowed to call proxyUnreachable() bare on a quota-report
-    // shape; that path now forwards transportError too.
     expect(bare).toEqual([]);
   });
 });
@@ -310,8 +308,6 @@ describe("#2696 a management token is refused as the data-plane secret", () => {
   });
 
   test("assertServiceAuthEnvironment refuses the collision even on loopback", () => {
-    // The loopback short-circuit used to return before any token check, which is how
-    // an install could produce a service whose management plane was fenced closed.
     const previous = process.env.OPENCODEX_API_AUTH_TOKEN;
     try {
       process.env.OPENCODEX_API_AUTH_TOKEN = ADMIN;
@@ -333,21 +329,6 @@ describe("#2696 a management token is refused as the data-plane secret", () => {
   });
 });
 
-/**
- * #4662: on a connected client the same CLI lied in a third way.
- *
- * The machine listener (src/client/machine-listener.ts) binds `config.port ?? 10100`, the same
- * address the standalone proxy would, and identifies as opencodex on /healthz — so liveness
- * resolves a base URL for it. It serves only /api/machine/*, so every other management request
- * came back as `{"error":"not_found","method":"PUT","path":"/api/custom-models/<id>"}`, which
- * the CLI printed as the bare token `not_found`. The real handler's unknown-id 404 says
- * `not found` — one space apart — so the reporter read a structural "this listener has no
- * management API" as "your model id is wrong", and exit code 4 agreed with them.
- *
- * The role was already on the wire. These tests pin that it is now read: refused up front for
- * management, with 503 (exit 1) rather than 404 (exit 4), and that a listener which does not
- * route a request says so.
- */
 describe("#4662 a client-role listener is refused instead of misreported", () => {
   const CLIENT_PROXY = { pid: 4242, port: 10100, source: "config" as const, version: "2.6.17", role: "client" };
   const STANDALONE_PROXY = { pid: 4242, port: 10100, source: "config" as const, version: "2.6.17" };
@@ -441,7 +422,6 @@ describe("#4662 a client-role listener is refused instead of misreported", () =>
         fetchImpl: async () => Response.json({ error: "not found" }, { status: 404 }),
       },
     ));
-    // Still exit 4: this one really is "no such custom model".
     expect(code).toBe(4);
     expect(text).toContain("2f6f");
     expect(text).toContain("ocx models list-custom");

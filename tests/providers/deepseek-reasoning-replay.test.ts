@@ -1,11 +1,3 @@
-/**
- * Issue #875 (local half): DeepSeek's Responses API accepts plaintext reasoning
- * replay (its compatibility guide merges reasoning items into the adjacent
- * assistant message), but the passthrough serializer blanked reasoning `content`
- * for EVERY provider — a rule only the ChatGPT native backend needs. Providers
- * flagged `preserveResponsesReasoningContent` now keep valid replay content while
- * still stripping proxy-minted `ocxr1` envelopes no upstream can decrypt.
- */
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { createResponsesPassthroughAdapter as createResponsesPassthroughAdapterProduction, sanitizeReasoningInputContent } from "../../src/adapters/openai-responses";
 import {
@@ -276,7 +268,6 @@ describe("DeepSeek Responses replay keeps reasoning on the wire", () => {
   });
 });
 
-// #6675: the default blanking stays, but a custom Responses provider is told once how to opt out.
 describe("dropped plaintext reasoning notice", () => {
   afterEach(() => resetPlaintextReasoningNoticesForTests());
   const customVllm = (): OcxProviderConfig => ({ adapter: "openai-responses", baseUrl: "http://gpu-box.local:8000/v1", apiKey: "k" } as OcxProviderConfig);

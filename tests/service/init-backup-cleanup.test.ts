@@ -73,7 +73,6 @@ describe("cleanupOpenAiTierBackupAfterInit", () => {
     } finally {
       Date.now = realNow;
     }
-    // The pre-existing snapshot must be untouched, and the v1 backup preserved elsewhere.
     expect(readFileSync(existing, "utf8")).toBe("existing rollback");
     expect(existsSync(backup)).toBe(false);
     const preserved = readdirSync(dir)

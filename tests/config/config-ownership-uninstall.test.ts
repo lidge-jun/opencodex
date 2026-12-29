@@ -84,7 +84,6 @@ describe("owned config uninstall", () => {
       writeFileSync(join(dir, "nested", "owned.txt"), "owned");
       symlinkSync(real, alias, "dir");
       const result = removeOwnedConfigState(join(alias, "config"));
-      // The unrecorded nested directory stays; both recorded files go.
       expect(result.status).toBe("partial");
       expect(result.residualPaths).toEqual([join(alias, "config", "nested")]);
       expect(existsSync(join(dir, "config.json"))).toBe(false);
@@ -309,7 +308,6 @@ describe("owned config uninstall", () => {
     const dir = join(parent, "config");
 
     try {
-      // Establish ownership the way production does: the first owned write into an empty dir.
       expect(recordOwnedConfigPath(dir, join(dir, "config.json"))).toBe(true);
       writeFileSync(join(dir, "config.json"), "{}\n");
       writeFileSync(join(dir, "admin-api-token"), "token\n");
@@ -354,7 +352,6 @@ describe("owned config uninstall", () => {
 
     try {
       mkdirSync(dir, { recursive: true });
-      // Ownership is claimed by the first owned write into an empty dir, as in production.
       expect(recordOwnedConfigPath(dir, join(dir, "config.json"))).toBe(true);
       writeFileSync(catalogPath, '{"models":[]}\n');
 

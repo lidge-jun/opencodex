@@ -91,12 +91,10 @@ describe("QoderScaffoldFilter", () => {
     const result = filter.push(`Checking the repositories.\n${TOOL_MARKUP}`);
     expect(result.text).toBe("Checking the repositories.\n");
     expect(result.fail).toContain("<functions.");
-    // The refusal names the marker class only; the command never travels with it.
     expect(result.fail).not.toContain("git status");
   });
 
   test("fails closed on a closer with no opener", () => {
-    // The block it belonged to was already partly forwarded, or never existed.
     expect(new QoderScaffoldFilter().push("tail</system-reminder>").fail).toContain("</system-reminder>");
   });
 

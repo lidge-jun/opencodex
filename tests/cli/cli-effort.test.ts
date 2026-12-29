@@ -449,7 +449,6 @@ describe("ocx effort online live-proxy integration & negative regressions", () =
 
     const code = await handleEffortCommand(["set", "--main", "high"], runtimeDeps);
     expect(code).not.toBe(0);
-    // Persisted config must NOT have changed under a live failure
     expect(readTestConfig().effortCap).toBe(configBefore.effortCap);
   });
 

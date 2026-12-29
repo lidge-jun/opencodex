@@ -106,8 +106,6 @@ describe("Kiro per-account quota", () => {
 
     await fetchProviderAccountQuotas("kiro");
 
-    // This is the #2841 invariant applied to Kiro: token and routing metadata must come
-    // from the SAME account record, so no pair may mix A's bearer with B's ARN.
     for (const pair of pairs) {
       if (pair.token === "Bearer token-a") {
         expect(pair.arn).toBe(ARN_A);
@@ -217,7 +215,6 @@ describe("Kiro Builder ID usage probe", () => {
     expect(seen).toHaveLength(1);
     expect(seen[0]!.arn).toBe(BUILDER_ID_ARN);
     expect(seen[0]!.bodyArn).toBe(BUILDER_ID_ARN);
-    // The fixed ARN is Amazon's us-east-1 profile; it must not pin the account's own region.
     expect(seen[0]!.host).toBe("management.us-west-2.kiro.dev");
     expect(rows[0]!.quota?.monthlyPercent).toBeCloseTo(0.5042, 4);
   });

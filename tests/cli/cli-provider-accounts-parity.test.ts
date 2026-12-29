@@ -1,7 +1,3 @@
-/**
- * Every management route of the providers that keep their accounts on the proxy host is driven by its
- * own command, end to end: the real CLI handler, a real proxy, and the real profile stores.
- */
 import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -165,7 +161,6 @@ echo '{"config":{"creditUsagePercent":37,"currentPeriod":{"type":"USAGE_PERIOD_T
     expect(await refused("codex-app-server", "remove", "spare")).toEqual([2, "invalid_arguments", 0]);
     expect(await ok("codex-app-server", "remove", "spare", "--yes")).toBe("Removed spare from Codex (App Server).");
     expect(existsSync(dir("spare"))).toBe(false);
-    // An unknown name is read once and never sent for removal.
     expect(await refused("codex-app-server", "remove", "spare", "--yes")).toEqual([4, "account_not_found", 1]);
     expectEveryRoute("/api/codex-app-server/");
   }, SPAWN_BUDGET_MS);

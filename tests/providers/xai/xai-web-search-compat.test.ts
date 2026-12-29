@@ -162,7 +162,6 @@ describe("xAI Responses web-search compatibility", () => {
       tools: [{ type: "web_search", external_web_access: false }],
     }, cliProvider)).toEqual({ model: "grok-4.6" });
 
-    // Fields xAI accepts are still preserved on this host.
     expect(normalizeXaiResponsesWebSearch({
       model: "grok-4.6",
       tools: [{

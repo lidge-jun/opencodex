@@ -168,7 +168,6 @@ describe("routing analytics (RI-03)", () => {
 
     const result = await computeRoutingAnalytics({});
     expect(result.usageCoverage).toBe(0.5);
-    // Unknown price for provider "a": the estimate stays null, never zero.
     expect(result.estimatedCostUsdPerSuccessfulRequest).toBeNull();
     expect(result.priceCoverage).toBe(0);
   });

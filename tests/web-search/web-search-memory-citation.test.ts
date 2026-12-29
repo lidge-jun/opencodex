@@ -5,11 +5,6 @@ import { parseRequest } from "../../src/responses/parser";
 import { runWithWebSearch } from "../../src/web-search/loop";
 import { createTestTranslatorBudget } from "../helpers/translator-budget";
 
-/**
- * #8044: the web-search sidecar bridges every inbound wire through the Responses SSE writer. A
- * quoted memory-citation tag is escaped for the Codex client, while a Chat Completions or Messages
- * caller (escapeMemoryCitationTags: false from sidecar-execution) receives the raw text.
- */
 async function answer(escapeMemoryCitationTags?: boolean): Promise<string> {
   const adapter: ProviderAdapter = {
     name: "mock-answer",

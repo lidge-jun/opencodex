@@ -1,20 +1,3 @@
-/**
- * Video input reaches only a wire with a published video carrier, and is refused before send
- * everywhere else.
- *
- * Before this contract a video part was swapped for a text marker on the translated Chat,
- * Anthropic and Cursor wires, and an arbitrary remote URL became a "[video: url]" marker on
- * Gemini. Each of those still went upstream and came back as an ordinary answer about a
- * video the model never saw. Grok's chat models were the reported case: xAI documents text
- * and image input only for grok-4.6 and grok-4.7 (docs.x.ai release notes, 2026-08-12 and
- * 2026-09-21), so the honest answer for them is a refusal.
- *
- * Carriers, from the providers' own docs (accessed 2026-11-25):
- * - Gemini generateContent: inline_data, or file_data for YouTube and Files API URIs.
- * - Chat Completions `video_url`: OpenRouter, Qwen (DashScope OpenAI-compatible) and Kimi
- *   (kimi-k3, kimi-k3.1-pro). It is model-specific, so the translated Chat wire carries it only
- *   for a model whose input modalities declare "video".
- */
 import { describe, expect, test } from "bun:test";
 import type { ProviderAdapter } from "../../src/adapters/base";
 import { UnsupportedInputModalityError, withInputMediaGuard } from "../../src/adapters/input-media-guard";
@@ -120,8 +103,6 @@ describe("video input without a carrier is refused before send", () => {
   });
 
   test("a data URL that is not canonical base64 is refused as malformed, never sized as base64", async () => {
-    // Each of these used to be measured some other way (plain bytes, UTF-16 units, a non-terminal
-    // ;base64). The shared decoder accepts one form only, so all of them are refused outright.
     for (const url of [
       `data:video/mp4,${"A".repeat(1024)}`,
       `data:video/mp4,${"é".repeat(1024)}`,

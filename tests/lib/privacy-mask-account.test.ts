@@ -39,7 +39,6 @@ test("account label validation stays linear on adversarial domain labels", () =>
     const domain = "0." + "00.".repeat(labels);
     const invalid = `%@${domain}!`;
     const valid = `%@${domain}a`;
-    // Valid addresses of the same length prove these inputs still reach the pattern.
     expect(valid.length).toBeLessThanOrEqual(254);
     expect(maskedAccountLabel(valid)).toBe(`*@${domain}a`);
     expect(maskedAccountLabel(invalid)).toBeUndefined();
@@ -72,15 +71,6 @@ describe("maskAccountId", () => {
   });
 });
 
-/**
- * #3859 — an operator running many accounts on their own machine could not read the addresses
- * they own, because `maskEmail` had no reveal argument and every management projection applied
- * it unconditionally.
- *
- * The opt-in fails closed at every ambiguity. Management is not always loopback: under
- * `remoteGui`, an unmasked projection discloses operator PII to every management principal that
- * can reach the hub, so anything short of an explicit `false` keeps masking.
- */
 describe("emailMaskingEnabled (#3859)", () => {
   test("masking is the default for every shape that is not an explicit false", () => {
     expect(emailMaskingEnabled(undefined)).toBe(true);

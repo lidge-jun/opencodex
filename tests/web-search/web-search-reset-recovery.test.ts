@@ -65,12 +65,8 @@ describe("connection-reset recovery parity on the web-search legs", () => {
     );
 
     expect(attempts.length).toBe(2);
-    // The first attempt must NOT force a fresh connection: pooling is the normal, faster path.
     expect(attempts[0]!.keepalive).toBeUndefined();
     expect(attempts[0]!.connection).toBeNull();
-    // The replay must leave the half-closed pooled socket. `keepalive: false` is the field that
-    // actually does it — Bun has ignored a bare `Connection: close` (oven-sh/bun#20492) — so
-    // assert both rather than treating the header as sufficient.
     expect(attempts[1]!.keepalive).toBe(false);
     expect(attempts[1]!.connection).toBe("close");
     // Composition order guard: recovery must not displace the protocol pin, or a user who set

@@ -1,9 +1,3 @@
-/**
- * OpenCode Go is a mixed-wire provider. Its endpoint matrix assigns GPT 5.6 Luna
- * to Responses while its provider-wide default and most sibling models use Chat.
- * These tests protect both the exact-model correction and the explicit override
- * boundary that lets operators opt out if the upstream changes.
- */
 import { afterEach, describe, expect, test } from "bun:test";
 import { enrichProviderFromRegistry, providerConfigSeed } from "../../src/providers/derive";
 import { getProviderRegistryEntry } from "../../src/providers/registry";
@@ -176,7 +170,6 @@ describe("OpenCode Go stateless reasoning and continuation routes", () => {
       const initial = { type: "message", role: "user", content: [{ type: "input_text", text: "Run probe" }] };
       const first = await drive({ input: [initial] });
       expect(first.document.output[0]).toEqual(reasoning[0]);
-      // The passthrough keeps native content-channel reasoning in both display modes.
       expect(first.document.output[1]).toEqual(reasoning[1]);
       expect(first.document.output[2]).toEqual(reasoning[2]);
       expect(first.document.output[3]).toMatchObject(call);
@@ -265,7 +258,6 @@ describe("OpenCode Go Luna Responses route (#1482)", () => {
     expect(response.status).toBe(200);
     expect(requests).toHaveLength(1);
     expect(requests[0]?.url).toBe("https://opencode.ai/zen/go/v1/responses");
-    // The endpoint fix does not silently impose the separate bounded-JSON policy.
     expect(requests[0]?.body.stream).toBe(true);
   });
 });

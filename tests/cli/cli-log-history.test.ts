@@ -1,6 +1,3 @@
-/**
- * `ocx logs history` pages GET /api/request-history; `ocx logs get` reads one canonical row.
- */
 import { describe, expect, test } from "bun:test";
 import { handleObserveCommand } from "../../src/cli/observe";
 

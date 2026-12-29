@@ -17,12 +17,6 @@ const listIds = (models: CatalogModel[], fastMode?: boolean) =>
   buildAnthropicModelInfos([], models, AUTO_CONTEXT_OFF, "readable", desktop3pAlias, undefined, fastMode)
     .map(info => info.id);
 
-/**
- * Codex has a Fast toggle, so its rows stay umbrella rows. Claude Code and other
- * OpenAI-compatible clients have none — they can only pick a listed id — so the global
- * switch offers them the fast identity directly
- * (devlog 260902_cursor_unified_identity/030).
- */
 describe("global fast switch lists -fast identities outside Codex", () => {
   test("the listed id and the Codex toggle converge on the same wire", () => {
     // The guard against the whole point of the feature: two surfaces, one behaviour.
@@ -84,7 +78,6 @@ describe("global fast switch lists -fast identities outside Codex", () => {
     expect(decide("grok-4.6", true)).toEqual({ kind: "set", value: "fast" });
     expect(decide("grok-4.7", true)).toEqual({ kind: "set", value: "fast" });
     expect(decide("kimi-k3", true)).toEqual({ kind: "drop" });
-    // And the switch off must not promote.
     expect(decide("claude-opus-5", false)).toEqual({ kind: "drop" });
   });
 });

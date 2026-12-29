@@ -115,8 +115,6 @@ describe("CLI OAuth login reports the browser launch (#5261)", () => {
     const launch = new Promise<OpenUrlResult>(resolve => { settleLaunch = resolve; });
     const login: FakeRunLogin = async (_provider, ctrl) => {
       ctrl.onAuth?.({ url: "https://accounts.example.test/authorize?state=1" });
-      // The launcher answers only after onAuth has returned. That gap is the defect: the old
-      // code had already discarded the promise by this point.
       settleLaunch({ status: "failed", reason: "launcher-exit" });
       expect(await ctrl.onManualCodeInput?.()).toBe("pasted-code");
       return {} as OAuthCredentials;
@@ -198,7 +196,6 @@ describe("CLI OAuth login reports the browser launch (#5261)", () => {
     expect(printed).not.toContain("\u0007");
     expect(printed).toContain("\\x1b[31m");
     expect(printed).toContain("\\x07");
-    // The value is only escaped where a human reads it.
     expect(launched).toEqual([hostileUrl]);
   });
 
@@ -226,10 +223,6 @@ describe("CLI OAuth login reports the browser launch (#5261)", () => {
   });
 
   test("a launcher that throws is reported, not turned into a failed login", async () => {
-    // openUrl documents that it never rejects, but this seam accepts any launcher. A rejection
-    // here used to travel out through settled(), which a polling flow does not await until the
-    // whole login has finished — so it would surface as an unhandled rejection and take down a
-    // login that could still have completed by hand.
     const events: string[] = [];
     const login: FakeRunLogin = async (_provider, ctrl) => {
       ctrl.onAuth?.({ url: "https://accounts.example.test/authorize?state=3" });

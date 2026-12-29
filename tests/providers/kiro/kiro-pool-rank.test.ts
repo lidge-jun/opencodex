@@ -438,9 +438,7 @@ describe("pre-dispatch account preference", () => {
       expect(preferredInitialAccount(config, "xai")).toBe(ids[1]);
 
       await removeAccount("xai", ids[1]!);
-      // Selection reads the authoritative roster; a removed target is never proposed.
       expect(preferredInitialAccount(config, "xai")).toBeNull();
-      // The credential resolver independently rejects the removed identity.
       await expect(
         getValidAccessSnapshotForAccount("xai", ids[1]!, { requireUsableAccount: true }),
       ).rejects.toThrow();
@@ -475,7 +473,6 @@ describe("pre-dispatch account preference", () => {
       // An ordinary resolve SUCCEEDS — the credential is still readable — which is exactly
       // why the flag must be checked inside the resolver rather than trusted to throw.
       await expect(getValidAccessSnapshotForAccount("xai", ids[1]!)).resolves.toBeDefined();
-      // With the opt-in the request path uses, it is rejected and the caller falls back.
       await expect(
         getValidAccessSnapshotForAccount("xai", ids[1]!, { requireUsableAccount: true }),
       ).rejects.toThrow();

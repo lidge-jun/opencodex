@@ -136,7 +136,6 @@ describe("kimi", () => {
       kimiModelAlias("anthropic/claude-opus-4-8"),
       kimiModelAlias("gpt-5.5"),
     ]);
-    // Dropping models never drops the provider block.
     expect(doc.providers[OPENCODE_PROVIDER_ID]!.type).toBe("openai");
   });
 
@@ -172,7 +171,6 @@ describe("contributions describe what a writer would own", () => {
     expect(paths).toContain(`providers.${OPENCODE_PROVIDER_ID}`);
     expect(paths).toContain(`models.${kimiModelAlias("anthropic/claude-opus-4-8")}`);
     expect(paths).toContain(`models.${kimiModelAlias("gpt-5.5")}`);
-    // The omitted model is not owned either — ownership follows what we wrote.
     expect(paths).not.toContain(`models.${kimiModelAlias("mystery/model")}`);
   });
 

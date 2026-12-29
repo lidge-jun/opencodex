@@ -3,7 +3,6 @@ import { classifyDesktopCheck, DESKTOP_HINTS, DESKTOP_OUTPUT_MAX_BYTES, parseDes
   remoteDesktopCheckArgv } from "../../src/link/child-desktop-update";
 import { LinkSshArgumentError, remoteGatedOcxArgv } from "../../src/link/ssh-argv";
 
-// #9395: the Home's reading of the Child's ocx.desktop.headless-update/1 document and the two commands it sends.
 const doc = (overrides: Record<string, unknown> = {}) => ({ schema: "ocx.desktop.headless-update/1", outcome: "available", exitCode: 0,
   platform: "macos", installKind: "app-bundle", installedVersion: "2.99.0", targetVersion: "2.100.0", artifact: null,
   capability: { supported: true, elevation: "not-required", reason: null }, pendingRecovery: [], runtime: { pid: 7, port: 10100, version: "2.99.0" },
