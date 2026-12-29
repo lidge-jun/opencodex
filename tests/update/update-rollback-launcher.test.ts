@@ -13,7 +13,7 @@ import { createUpdateServiceHomePolicy } from "../../src/update/service-home-pol
 import { decidePostStopUpdate } from "../../src/update/stop-decision.mjs";
 import { windowsTrayStopConfirmed } from "../../src/update/tray-update-plan.mjs";
 import { repoPath } from "../helpers/repo-root";
-import { NPM_STUB_SOURCE, npmStubCases } from "../helpers/npm-registry-stub";
+import { NPM_STUB_SOURCE, npmStubCases, npmStubInstallCase } from "../helpers/npm-registry-stub";
 import { copyRuntimeDependencies, copyUpdateRuntime } from "../helpers/update-runtime-tree";
 import { updateSourceFunction } from "../helpers/update-source-body";
 import { runLauncherUpdateStartup } from "../../src/update/launcher-update-flow.mjs";
@@ -90,7 +90,7 @@ describe.skipIf(process.platform === "win32")("with real proxies", () => {
 case "$1" in
 ${npmStubCases("2.0.0")}
   config) echo '${join(root, "cache")}' ;;
-  install) mkdir -p "$4/lib/node_modules/@bitkyc08" && cp -R '${staged}' "$4/lib/node_modules/${PKG}" ;;
+${npmStubInstallCase(staged)}
   *) exit 1 ;;
 esac
 `);
@@ -341,10 +341,16 @@ esac
     writePackage(live, "1.0.0", '"absent"');
     writePackage(staged, "2.0.0", '"absent"');
     const pid = await serve("1.0.0"), npm = join(isolated.root, "fake-bin", "npm");
-    writeFileSync(npm, readFileSync(npm, "utf8").replace("'fixture package 2.0.0'", "'corrupt'"));
+    const original = readFileSync(npm, "utf8");
+    const patched = original.replace(
+      ' > "$prefix/node_modules/.package-lock.json"',
+      ' | sed "s/sha512-[A-Za-z0-9+\\/=]*/sha512-corrupt/" > "$prefix/node_modules/.package-lock.json"',
+    );
+    expect(patched).not.toBe(original);
+    writeFileSync(npm, patched);
     const run = launch("update");
     expect(run.status, run.output).toBe(1);
-    expect(run.output).toContain("aborted before stopping the proxy (verify): the downloaded package does not match the registry's sha512");
+    expect(run.output).toContain("aborted before stopping the proxy (verify): the staged package did not record the registry's verified sha512");
     expect(stopsIn(run.output)).toBe(0);
     expect(await serve("1.0.0")).toBe(pid);
     expect(readdirSync(scopeDir)).toEqual(["opencodex"]);
@@ -363,9 +369,9 @@ esac
       "if(stubRegistry(a,v)) process.exit(0);",
       "if(a[0]==='config') console.log(" + JSON.stringify(join(isolated.root, "cache")) + ");",
       "else if(a[0]==='view') console.log(a.includes('dist.integrity')?'sha512-YWJj':v);",
-      "else if(a[0]==='install'){const d=p.join(a[a.indexOf('--prefix')+1],'lib/node_modules'," + JSON.stringify(PKG) + "),f=p.join(d,'package.json');",
+      "else if(a[0]==='install'){const d=p.join(stubPrefix(a),'node_modules'," + JSON.stringify(PKG) + "),f=p.join(d,'package.json');",
       "stubFs.cpSync(registry,d,{recursive:true,mode:stubFs.constants.COPYFILE_FICLONE});",
-      "stubFs.writeFileSync(f,JSON.stringify({...JSON.parse(stubFs.readFileSync(f,'utf8')),version:stubVersion(a)}));}",
+      "stubFs.writeFileSync(f,JSON.stringify({...JSON.parse(stubFs.readFileSync(f,'utf8')),version:stubVersion(a)}));stubCommitLock(a);}",
       "else process.exit(1);",
     ].join("\n"));
     const run = launch("update");

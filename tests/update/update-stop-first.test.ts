@@ -10,7 +10,7 @@ import { isProcessAlive, killProxy } from "../../src/lib/process-control";
 import { createIsolatedTestEnvironment } from "../../scripts/test";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { repoRoot as resolveRepoRoot } from "../helpers/repo-root";
-import { npmStubCases } from "../helpers/npm-registry-stub";
+import { npmStubCases, npmStubInstallCase } from "../helpers/npm-registry-stub";
 import { copyRuntimeDependencies, copyUpdateRuntime, linkUpdateSource } from "../helpers/update-runtime-tree";
 
 const repoRoot = resolveRepoRoot();
@@ -705,7 +705,7 @@ describe("update stops the running proxy before replacing files", () => {
 case "$1" in
 ${npmStubCases("2.0.0")}
   config) printf '%s\\n' "$OCX_FAKE_NPM_CACHE" ;;
-  install) mkdir -p "$4/lib/node_modules/@bitkyc08" && cp -R '${published}' "$4/lib/node_modules/@bitkyc08/opencodex" ;;
+${npmStubInstallCase(published)}
   *) exit 1 ;;
 esac
 `);
