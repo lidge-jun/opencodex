@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, truncateSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import { pathToFileURL } from "node:url";
@@ -11,10 +11,21 @@ import { WINDOWS_SERVICE_REPAIR_TIMEOUT_MS } from "../../src/update/job";
 import { UPDATED_STATUS_PROBE_MS } from "../../src/update/launcher-service-flow.mjs";
 import { activatePreparedNpmUpdate } from "../../src/update/npm-activate.mjs";
 import { runNpmInstall, setWindowsInstallerSupervisorForTests } from "../../src/update/npm-install.mjs";
-import { defaultNpmPrepareTimeouts, discardPreparedNpmUpdate, prepareNpmUpdate, type PrepareNpmUpdateOptions, releaseOpenStages } from "../../src/update/npm-prepare.mjs";
+import {
+  defaultNpmPrepareTimeouts, discardPreparedNpmUpdate, npmPrepareEnvironment,
+  prepareNpmUpdate, type PrepareNpmUpdateOptions, releaseOpenStages,
+} from "../../src/update/npm-prepare.mjs";
+import * as npmPrepareInternal from "../../src/update/npm-prepare.mjs";
+import {
+  lockedInstallIntegrityMatches, manifestDepsMatch, normalizePackageBin,
+  stageHasOnlyTargetPackage, stagedBunEntrySafe,
+} from "../../src/update/npm-stage-checks.mjs";
 import { ORCHESTRATED_MUTATION_BOUND_MS } from "../../src/update/orchestrated-plan";
 import { STALE_STAGE_MIN_AGE_MS, UPDATE_OWNER_MARKER } from "../../src/update/transactional-install.mjs";
-import { FakeNpm, installedNode, integrityOf, LiveProxy, PKG, replaceLivePackage, stagedPackageIn, updateFixture, versionOf, writePackageTree, type UpdateFixture } from "../helpers/npm-prepare-fixture";
+import {
+  BUN_VERSION, FakeNpm, installedNode, integrityOf, LiveProxy, PKG, replaceLivePackage,
+  stagedPackageIn, transactionPackageIn, updateFixture, versionOf, writePackageTree, type UpdateFixture,
+} from "../helpers/npm-prepare-fixture";
 import { repoPath } from "../helpers/repo-root";
 
 let fixture: UpdateFixture;
@@ -36,41 +47,130 @@ const failNpm = (step: string, result: object) => (npm: FakeNpm) => {
   npm.before = (_args, current) => current.name === step ? { status: 1, processTreeExited: true, ...result } : undefined;
 };
 const damageStage = (damage: (staged: string) => void) => (npm: FakeNpm) => {
-  npm.after = (args, step) => { if (step.name === "install") damage(stagedPackageIn(flag(args, "--prefix"))); };
+  npm.after = (args, step) => { if (step.name === "install") damage(stagedPackageIn(step.cwd ?? flag(args, "--prefix"))); };
 };
-const damageFetch = (damage: (directory: string) => void) => (npm: FakeNpm) => {
-  npm.after = (args, step) => { if (step.name === "fetch") damage(flag(args, "--pack-destination")); };
+const damagePrefix = (damage: (prefix: string) => void) => (npm: FakeNpm) => {
+  npm.after = (args, step) => { if (step.name === "install") damage(step.cwd ?? flag(args, "--prefix")); };
 };
-type Case = [name: string, reason: string, arrange: (npm: FakeNpm) => Partial<PrepareNpmUpdateOptions> | void];
+const withBunPostinstall = (npm: FakeNpm) => {
+  npm.bunManifest = { scripts: { postinstall: "node install.js" } };
+};
+const withFallbackManifest = (npm: FakeNpm) => {
+  npm.registryManifest = { peerDependencies: { "peer-dep": "1.0.0" } };
+  npm.manifest = { peerDependencies: { "peer-dep": "1.0.0" } };
+};
+type Case = [name: string, reason: string, arrange: (npm: FakeNpm) => Partial<PrepareNpmUpdateOptions> | void, opts?: { symlink?: boolean }];
 const probe = (answer: (launcher: boolean) => object): Partial<PrepareNpmUpdateOptions> => ({
   deps: { probe: (_file, args) => ({ status: 0, signal: null, stdout: "1.5.0\n", ...answer(args.some(arg => arg.endsWith("ocx.mjs"))) }) },
 });
+
+function canCreateSymlinks(dir: string): boolean {
+  const fileTarget = join(dir, ".symlink-probe-file");
+  const fileLink = join(dir, ".symlink-probe-file-link");
+  const dirTarget = join(dir, ".symlink-probe-dir");
+  const dirLink = join(dir, ".symlink-probe-dir-link");
+  try {
+    writeFileSync(fileTarget, "x");
+    symlinkSync(fileTarget, fileLink);
+    mkdirSync(dirTarget);
+    symlinkSync(dirTarget, dirLink, "dir");
+    return true;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException)?.code;
+    if (process.platform === "win32" && (code === "EPERM" || code === "EACCES")) return false;
+    throw error;
+  } finally {
+    rmSync(fileLink, { force: true });
+    rmSync(fileTarget, { force: true });
+    rmSync(dirLink, { force: true });
+    rmSync(dirTarget, { recursive: true, force: true });
+  }
+}
 
 const failures: Case[] = [
   ["the registry is unreachable", "registry-unavailable", failNpm("resolve", { stdout: "" })],
   ["the registry query times out", "registry-unavailable", failNpm("resolve", { status: null, error: { code: "ETIMEDOUT" } })],
   ["the registry answers with something else", "registry-invalid", failNpm("resolve", { status: 0, stdout: "<html>" })],
   ["the registry names no sha512", "registry-invalid", npm => { npm.integrity = "sha1-AAAA"; }],
-  ["the download fails", "download-failed", failNpm("fetch", {})],
-  ["the download times out", "download-timeout", failNpm("fetch", { status: null, error: { code: "ETIMEDOUT" } })],
-  ["the tarball is corrupt", "integrity-mismatch", damageFetch(dir => writeFileSync(join(dir, "bitkyc08-opencodex-2.0.0.tgz"), "corrupt"))],
-  ["the tarball changes while npm reads it", "integrity-mismatch", npm => {
-    npm.after = (args, step) => { if (step.name === "install") writeFileSync(args.at(-1)!, "other bytes"); };
+  ["the registry returns a non-string dist.integrity", "registry-invalid", npm => { npm.integrity = [integrityOf(Buffer.from("tarball of 2.0.0"))]; }],
+  ["the registry names a non-http tarball url", "registry-invalid", npm => { npm.tarballUrl = "file:///etc/passwd"; }],
+  ["the staged hidden lockfile is missing", "integrity-mismatch", npm => { npm.writeHiddenLock = false; }],
+  ["the staged hidden lockfile names another sha512", "integrity-mismatch", npm => {
+    npm.installedIntegrity = integrityOf(Buffer.from("corrupt"));
   }],
-  ["no tarball arrives", "tarball-missing", damageFetch(dir => rmSync(join(dir, "bitkyc08-opencodex-2.0.0.tgz")))],
-  ["two tarballs arrive", "tarball-missing", damageFetch(dir => writeFileSync(join(dir, "other.tgz"), "x"))],
+  ["the staged hidden lockfile names another version", "integrity-mismatch", npm => { npm.installedLockVersion = "2.0.1"; }],
+  ["the staged hidden lockfile marks the package as a link", "integrity-mismatch", npm => { npm.installedLockExtra = { link: true }; }],
+  ["the staged hidden lockfile marks the package as bundled", "integrity-mismatch", npm => { npm.installedLockExtra = { inBundle: true }; }],
+  ["the staged hidden lockfile marks the package as optional", "integrity-mismatch", npm => { npm.installedLockExtra = { optional: true }; }],
+  ["the staged hidden lockfile marks the package as peer", "integrity-mismatch", npm => { npm.installedLockExtra = { peer: true }; }],
+  ["the staged hidden lockfile marks the package as devOptional", "integrity-mismatch", npm => { npm.installedLockExtra = { devOptional: true }; }],
+  ["the staged hidden lockfile is a symlink", "integrity-mismatch", damagePrefix(prefix => {
+    const lock = join(prefix, "node_modules", ".package-lock.json");
+    const outside = join(fixture.root, "outside-lock.json");
+    writeFileSync(outside, readFileSync(lock));
+    rmSync(lock);
+    symlinkSync(outside, lock);
+  }), { symlink: true }],
+  ["the stage node_modules directory is a symlink", "integrity-mismatch", damagePrefix(prefix => {
+    const modules = join(prefix, "node_modules");
+    const outside = join(fixture.root, "outside-modules");
+    mkdirSync(outside, { recursive: true });
+    writeFileSync(join(outside, ".package-lock.json"), readFileSync(join(modules, ".package-lock.json")));
+    rmSync(modules, { recursive: true });
+    symlinkSync(outside, modules, "dir");
+  }), { symlink: true }],
+  ["npm hoists sibling dependencies outside the staged package", "tree-invalid", damagePrefix(prefix => {
+    mkdirSync(join(prefix, "node_modules", "hoisted-dep"), { recursive: true });
+  })],
   ["the disk is full before the stage exists", "stage-create-failed", () => ({ deps: { mkdir: () => { throw Object.assign(new Error("full"), { code: "ENOSPC" }); } } })],
   ["the disk fills during the install", "install-failed", npm => {
     npm.before = (args, step) => {
       if (step.name !== "install") return undefined;
-      mkdirSync(join(stagedPackageIn(flag(args, "--prefix")), "bin"), { recursive: true });
+      mkdirSync(join(stagedPackageIn(step.cwd ?? flag(args, "--prefix")), "bin"), { recursive: true });
       return { status: 228, error: { code: "ENOSPC" }, processTreeExited: true };
     };
   }],
   ["the install times out", "install-timeout", failNpm("install", { status: null, error: { code: "ETIMEDOUT" } })],
-  ["npm reports success without a package", "tree-invalid", failNpm("install", { status: 0 })],
+  ["the bun rebuild fails", "rebuild-failed", npm => { withBunPostinstall(npm); failNpm("rebuild", {})(npm); }],
+  ["the bun rebuild times out", "rebuild-timeout", npm => { withBunPostinstall(npm); failNpm("rebuild", { status: null, error: { code: "ETIMEDOUT" } })(npm); }],
+  ["the staged bun lockfile entry is missing before rebuild", "tree-invalid", npm => { withBunPostinstall(npm); npm.writeBunLock = false; }],
+  ["the staged bun lockfile entry is aliased before rebuild", "tree-invalid", npm => { withBunPostinstall(npm); npm.bunLockExtra = { name: "evil-pkg" }; }],
+  ["the staged bun lockfile entry resolves to file: before rebuild", "tree-invalid", npm => { withBunPostinstall(npm); npm.bunLockExtra = { resolved: "file:/tmp/evil.tgz" }; }],
+  ["a transitive nested bun package sits in the lockfile before rebuild", "tree-invalid", npm => {
+    withBunPostinstall(npm);
+    npm.after = (args, step) => {
+      if (step.name !== "install") return;
+      const lockPath = join(step.cwd ?? flag(args, "--prefix"), "node_modules", ".package-lock.json");
+      const lock = JSON.parse(readFileSync(lockPath, "utf8")) as { packages: Record<string, unknown> };
+      lock.packages["node_modules/" + PKG + "/node_modules/zod/node_modules/bun"] = { version: "9.9.9" };
+      writeFileSync(lockPath, JSON.stringify(lock));
+    };
+  }],
+  ["the fallback download fails", "download-failed", npm => { withFallbackManifest(npm); failNpm("fetch", {})(npm); }],
+  ["the fallback download times out", "download-timeout", npm => { withFallbackManifest(npm); failNpm("fetch", { status: null, error: { code: "ETIMEDOUT" } })(npm); }],
+  ["the fallback download produces no tarball", "tarball-missing", npm => {
+    withFallbackManifest(npm);
+    npm.after = (args, step) => { if (step.name === "fetch") rmSync(flag(args, "--pack-destination"), { recursive: true }); };
+  }],
+  ["the fallback tarball does not match sha512", "integrity-mismatch", npm => {
+    withFallbackManifest(npm);
+    npm.tarballBytesOverride = () => Buffer.from("corrupt");
+  }],
+  ["npm reports success without a package", "tree-invalid", damageStage(staged => rmSync(staged, { recursive: true }))],
   ["the staged version differs", "tree-invalid", damageStage(staged => writePackageTree(staged, "2.0.1"))],
   ["the staged package has another name", "tree-invalid", npm => { npm.manifest = { name: "other" }; }],
+  ["the unpacked package.json dependencies differ from the registry manifest", "tree-invalid", npm => {
+    npm.manifest = { dependencies: { bun: BUN_VERSION, zod: "1.0.0", extra: "1.0.0" } };
+  }],
+  ["the unpacked package.json bin differs from the registry manifest", "tree-invalid", npm => {
+    npm.manifest = { bin: { ocx: "./bin/ocx.mjs" } };
+  }],
+  ["the unpacked package.json os differs from the registry manifest", "tree-invalid", npm => {
+    npm.manifest = { os: ["linux"] };
+  }],
+  ["the unpacked package carries an undeclared npm-shrinkwrap.json", "tree-invalid", damageStage(staged => {
+    writeFileSync(join(staged, "npm-shrinkwrap.json"), "{}");
+  })],
   ["the launcher is truncated", "tree-invalid", damageStage(staged => truncateSync(join(staged, "bin", "ocx.mjs"), 10))],
   ["the Bun binary is truncated", "tree-invalid", damageStage(staged => truncateSync(join(staged, "node_modules", "bun", "bin", "bun.exe"), 100))],
   ["this Node is too old", "node-unsupported", npm => { npm.manifest = { engines: { node: ">=99" } }; }],
@@ -92,7 +192,9 @@ describe("prepare leaves the running proxy alone", () => {
   test("every preparation failure keeps the process, its open stream and the live package", async () => {
     const proxy = await LiveProxy.start();
     try {
-      for (const [name, reason, arrange] of failures) {
+      const symlinksSupported = canCreateSymlinks(fixture.root);
+      for (const [name, reason, arrange, opts] of failures) {
+        if (opts?.symlink && !symlinksSupported) continue;
         const run = updateFixture();
         const previous = fixture;
         fixture = run;
@@ -121,6 +223,7 @@ describe("prepare leaves the running proxy alone", () => {
 
 describe("a prepared package", () => {
   test("records the target, the bytes and both installs", async () => {
+    fixture.npm.bunManifest = { scripts: { postinstall: "node install.js" } };
     const result = await prepareNpmUpdate(fixture.options({ cachePath: join(fixture.root, "cache") }));
     if (!result.ok) throw new Error(result.error);
     const { prepared } = result;
@@ -134,14 +237,39 @@ describe("a prepared package", () => {
     expect(JSON.parse(readFileSync(join(prepared.stageRoot, UPDATE_OWNER_MARKER), "utf8")))
       .toMatchObject({ schema: 1, kind: "staging", pkgName: PKG, pid: process.pid, attempt: prepared.attempt });
 
-    const [view, pack, install] = fixture.npm.calls.map(call => call.args);
+    // Fast path: npm view -> shallow lockfile-pinned npm install --ignore-scripts (cwd=stageRoot, no --prefix) -> post-verify npm rebuild bun.
+    expect(fixture.npm.calls.map(call => call.step)).toEqual(["resolve", "install", "rebuild"]);
+    expect(fixture.npm.calls.map(call => call.cwd)).toEqual([undefined, prepared.stageRoot, prepared.stageRoot]);
+    const [view, install, rebuild] = fixture.npm.calls.map(call => call.args);
     expect(view!.slice(0, 5)).toEqual(["view", PKG + "@latest", "version", "dist.integrity", "dist.tarball"]);
-    expect(pack!.slice(0, 2)).toEqual(["pack", PKG + "@2.0.0"]);
-    expect(pack).toContain("--ignore-scripts");
-    // The install reads the hashed file, never the registry's current answer for the package.
-    expect(install!.at(-1)).toBe(join(prepared.stageRoot, "tarball", "bitkyc08-opencodex-2.0.0.tgz"));
-    expect(install).toContain("--allow-scripts=bun");
-    for (const args of [pack!, install!]) expect(flag(args, "--cache")).toBe(join(fixture.root, "cache"));
+    expect(view).toContain("dependencies");
+    expect(view).toContain("--global");
+    expect(view).toContain("--no-workspaces");
+    expect(install).toEqual([
+      "install", "--no-global", "--location=project",
+      "--install-strategy=shallow", "--package-lock", "--no-package-lock-only",
+      "--no-dry-run", "--no-force", "--no-workspaces", "--bin-links",
+      "--ignore-scripts", "--no-strict-allow-scripts",
+      "--cache", join(fixture.root, "cache"), "--no-audit", "--no-fund",
+    ]);
+    // Never pass --prefix or --allow-scripts on project-scoped fast-path commands (npm 8-10 Windows where===globalTop, npm 11+/12 EALLOWSCRIPTS).
+    expect(install).not.toContain("--prefix");
+    expect(install!.some(arg => arg.startsWith("--allow-scripts"))).toBe(false);
+    expect(rebuild).toEqual([
+      "rebuild", "bun", "--no-global", "--location=project",
+      "--no-workspaces", "--no-force", "--no-ignore-scripts", "--no-strict-allow-scripts", "--bin-links",
+    ]);
+    expect(rebuild).not.toContain("--prefix");
+    expect(rebuild!.some(arg => arg.startsWith("--allow-scripts"))).toBe(false);
+    expect(JSON.parse(readFileSync(join(prepared.stageRoot, "package.json"), "utf8"))).toEqual({
+      name: "ocx-stage", private: true, dependencies: { [PKG]: "2.0.0" }, allowScripts: { bun: true },
+    });
+    const pinnedLock = JSON.parse(readFileSync(join(prepared.stageRoot, "package-lock.json"), "utf8"));
+    expect(pinnedLock.packages["node_modules/" + PKG]).toEqual({
+      version: "2.0.0", resolved: "http://127.0.0.1/2.0.0.tgz", integrity: integrityOf(Buffer.from("tarball of 2.0.0")),
+      dependencies: { bun: BUN_VERSION, zod: "1.0.0" }, engines: { node: ">=18" },
+    });
+    expect(pinnedLock.packages["node_modules/" + PKG].hasInstallScript).toBeUndefined();
     expect(versionOf(fixture.packageDir)).toBe("1.0.0");
 
     expect(discardPreparedNpmUpdate(prepared)).toEqual({ removed: true });
@@ -149,10 +277,68 @@ describe("a prepared package", () => {
     expect(() => discardPreparedNpmUpdate(prepared)).toThrow("not an open preparation");
   });
 
+  test("falls back to npm pack + global install for manifests outside the fast-path shape", async () => {
+    for (const [label, registryManifest, pkgManifest] of [
+      ["peerDependencies", { peerDependencies: { "peer-a": "1.0.0" } }, { peerDependencies: { "peer-a": "1.0.0" } }],
+      ["bundleDependencies", { bundleDependencies: true }, { bundleDependencies: true }],
+      ["shrinkwrap", { _hasShrinkwrap: true }, {}],
+      ["non-registry dep URL", { dependencies: { bun: "https://attacker.example/evil.tgz" } }, {}],
+      ["npm alias dep", { dependencies: { bun: "npm:evil@1.0.0" } }, {}],
+      ["local dot path dep", { dependencies: { bun: "." } }, {}],
+      ["local parent path dep", { dependencies: { bun: ".." } }, {}],
+      ["local dotfile dep", { dependencies: { bun: ".local" } }, {}],
+      ["local tgz archive dep", { dependencies: { bun: "evil.tgz" } }, {}],
+      ["local tar.gz archive dep", { dependencies: { bun: "evil.tar.gz" } }, {}],
+      ["local tar archive dep", { dependencies: { bun: "evil.tar" } }, {}],
+      ["malformed dependencies", { dependencies: "bad" }, {}],
+    ] as const) {
+      const run = updateFixture();
+      try {
+        run.npm.registryManifest = { ...registryManifest };
+        run.npm.manifest = { ...pkgManifest };
+        const result = await prepareNpmUpdate(run.options({ cachePath: join(run.root, "cache") }));
+        if (!result.ok) throw new Error(label + ": " + result.reason + ": " + result.error);
+        expect({ label, steps: run.npm.calls.map(call => call.step) }).toEqual({ label, steps: ["resolve", "fetch", "install"] });
+        expect(run.npm.calls.map(call => call.cwd)).toEqual([undefined, undefined, undefined]);
+        const [, fetchArgs, installArgs] = run.npm.calls.map(call => call.args);
+        expect(fetchArgs!.slice(0, 2)).toEqual(["pack", PKG + "@2.0.0"]);
+        expect(fetchArgs).toContain("--ignore-scripts");
+        expect(fetchArgs).toContain("--no-workspaces");
+        expect(fetchArgs).toContain("--no-dry-run");
+        expect(installArgs!.slice(0, 4)).toEqual(["install", "-g", "--prefix", result.prepared.stageRoot]);
+        expect(installArgs).toContain("--no-dry-run");
+        expect(installArgs).toContain("--no-force");
+        expect(installArgs).toContain("--bin-links");
+        expect(installArgs).toContain("--allow-scripts=bun");
+        expect(installArgs).toContain("--no-strict-allow-scripts");
+        expect(result.prepared.stagedPackage).toBe(transactionPackageIn(result.prepared.stageRoot));
+        expect(discardPreparedNpmUpdate(result.prepared)).toEqual({ removed: true });
+      } finally { run.cleanup(); }
+    }
+  });
+
+  test("falls back to explicit --prefix global install for Windows UNC and verbatim paths", async () => {
+    const resolveTarget = (npmPrepareInternal as unknown as {
+      resolveTarget: (options: PrepareNpmUpdateOptions, request: { tag: string }) => Promise<{ ok: boolean; fastPath?: boolean }>;
+    }).resolveTarget;
+    for (const [label, platform, packageDir, expectedFastPath] of [
+      ["Windows UNC backslash", "win32", "\\\\fileserver\\users\\alice\\AppData\\Roaming\\npm\\node_modules\\@bitkyc08\\opencodex", false],
+      ["Windows UNC forward slash", "win32", "//fileserver/users/alice/AppData/Roaming/npm/node_modules/@bitkyc08/opencodex", false],
+      ["Windows verbatim path", "win32", "\\\\?\\C:\\Users\\alice\\AppData\\Roaming\\npm\\node_modules\\@bitkyc08\\opencodex", false],
+      ["Windows local drive path", "win32", "C:\\Users\\alice\\AppData\\Roaming\\npm\\node_modules\\@bitkyc08\\opencodex", true],
+      ["POSIX path starting with //", "linux", "//tmp/ocx/node_modules/@bitkyc08/opencodex", true],
+    ] as const) {
+      const target = await resolveTarget(fixture.options({ platform, packageDir }), { tag: "latest" });
+      expect({ label, target: { ok: target.ok, fastPath: target.fastPath } }).toEqual({
+        label, target: { ok: true, fastPath: expectedFastPath },
+      });
+    }
+  });
+
   test("an installed target is not downloaded again, unless its files are incomplete", async () => {
     fixture.npm.published = "1.0.0";
     expect(await prepareNpmUpdate(fixture.options())).toMatchObject({ ok: false, reason: "already-installed" });
-    expect(fixture.npm.count("fetch")).toBe(0);
+    expect(fixture.npm.count("install")).toBe(0);
     rmSync(join(fixture.packageDir, "node_modules", "bun"), { recursive: true });
     const repaired = await prepareNpmUpdate(fixture.options());
     expect(repaired.ok).toBe(true);
@@ -160,7 +346,7 @@ describe("a prepared package", () => {
   });
 
   test("is not handed out when the live package changed meanwhile", async () => {
-    fixture.npm.after = (_args, step) => { if (step.name === "fetch") replaceLivePackage(fixture.packageDir, "1.5.0"); };
+    fixture.npm.after = (_args, step) => { if (step.name === "install") replaceLivePackage(fixture.packageDir, "1.5.0"); };
     expect(await prepareNpmUpdate(fixture.options())).toMatchObject({ ok: false, phase: "verify", reason: "live-changed" });
     expect(fixture.stages()).toEqual([]);
   });
@@ -175,22 +361,25 @@ describe("a prepared package", () => {
   });
 
   test("a stage that npm may still write to is kept and named", async () => {
-    for (const before of [
-      () => ({ status: null, processTreeExited: false }),
-      // Silence is not a proof, neither after a timeout nor after a success.
-      () => ({ status: null, error: { code: "ETIMEDOUT" } }),
-      () => ({ status: 0 }),
-      () => ({ status: null, groupExited: true }),
-      () => { throw new Error("supervisor lost"); },
-    ]) {
-      const run = updateFixture();
-      try {
-        run.npm.before = (_args, step) => step.name === "install" ? before() : undefined;
-        const result = await prepareNpmUpdate(run.options());
-        expect(result).toMatchObject({ ok: false, phase: "stage", reason: "npm-exit-unconfirmed", live: "untouched" });
-        expect(run.stages()).toHaveLength(1);
-        expect(result.ok ? undefined : result.stageRetained).toBe(join(run.scopeDir, run.stages()[0]!));
-      } finally { run.cleanup(); }
+    for (const stepName of ["install", "rebuild"] as const) {
+      for (const before of [
+        () => ({ status: null, processTreeExited: false }),
+        // Silence is not a proof, neither after a timeout nor after a success.
+        () => ({ status: null, error: { code: "ETIMEDOUT" } }),
+        () => ({ status: 0 }),
+        () => ({ status: null, groupExited: true }),
+        () => { throw new Error("supervisor lost"); },
+      ]) {
+        const run = updateFixture();
+        try {
+          if (stepName === "rebuild") withBunPostinstall(run.npm);
+          run.npm.before = (_args, step) => step.name === stepName ? before() : undefined;
+          const result = await prepareNpmUpdate(run.options());
+          expect(result).toMatchObject({ ok: false, phase: "stage", reason: "npm-exit-unconfirmed", live: "untouched" });
+          expect(run.stages()).toHaveLength(1);
+          expect(result.ok ? undefined : result.stageRetained).toBe(join(run.scopeDir, run.stages()[0]!));
+        } finally { run.cleanup(); }
+      }
     }
   });
 
@@ -198,7 +387,7 @@ describe("a prepared package", () => {
     const run = updateFixture();
     try {
       const mkdir = (path: string) => {
-        if (!path.endsWith("tarball")) { mkdirSync(path); return; }
+        if (!path.endsWith("probe-home")) { mkdirSync(path); return; }
         chmodSync(run.scopeDir, 0);
         throw Object.assign(new Error("full"), { code: "ENOSPC" });
       };
@@ -232,7 +421,7 @@ describe("a prepared package", () => {
       // The folder is there, but what is at its path now is not a stage this update can identify or clean.
       const mkdir = (path: string) => {
         mkdirSync(path);
-        if (path.endsWith("tarball")) { rmSync(join(path, "..", ".ocx-update-owner.json")); throw Object.assign(new Error("full"), { code: "ENOSPC" }); }
+        if (path.endsWith("probe-home")) { rmSync(join(path, "..", ".ocx-update-owner.json")); throw Object.assign(new Error("full"), { code: "ENOSPC" }); }
       };
       const result = await prepareNpmUpdate(run.options({ deps: { mkdir, rename: () => { throw Object.assign(new Error("busy"), { code: "EXDEV" }); } } }));
       expect(result).toMatchObject({ ok: false, reason: "stage-create-failed", stageRetained: join(run.scopeDir, run.stages()[0]!) });
@@ -250,10 +439,51 @@ describe("a prepared package", () => {
     if (result.ok) discardPreparedNpmUpdate(result.prepared);
   });
 
+  test("accepts npm 12 single-element view --json arrays and refuses empty or multi-element arrays", async () => {
+    const run = fixture.npm.run;
+    const single = await prepareNpmUpdate(fixture.options({ runNpm: async (args, step) => {
+      const done = await run(args, step);
+      return step.name === "resolve" && typeof done.stdout === "string"
+        ? { ...done, stdout: "[" + done.stdout + "]" } : done;
+    } }));
+    expect(single).toMatchObject({ ok: true, prepared: { version: "2.0.0" } });
+    if (single.ok) discardPreparedNpmUpdate(single.prepared);
+
+    for (const bad of ["[]", '[{"version":"2.0.0"},{"version":"2.0.1"}]']) {
+      const refused = await prepareNpmUpdate(fixture.options({ runNpm: async (args, step) => (
+        step.name === "resolve" ? { status: 0, stdout: bad } : run(args, step)
+      ) }));
+      expect(refused).toMatchObject({ ok: false, phase: "resolve", reason: "registry-invalid", live: "untouched" });
+    }
+  });
+
   test("npm never gets to install bytes the registry did not name", async () => {
-    damageFetch(directory => writeFileSync(join(directory, "bitkyc08-opencodex-2.0.0.tgz"), "corrupt"))(fixture.npm);
-    expect(await prepareNpmUpdate(fixture.options())).toMatchObject({ ok: false, reason: "integrity-mismatch" });
+    withFallbackManifest(fixture.npm);
+    fixture.npm.tarballBytesOverride = () => Buffer.from("corrupt");
+    expect(await prepareNpmUpdate(fixture.options())).toMatchObject({ ok: false, phase: "verify", reason: "integrity-mismatch" });
     expect(fixture.npm.count("install")).toBe(0);
+    expect(fixture.stages()).toEqual([]);
+  });
+
+  test("npm never runs rebuild or probes when integrity or manifest verification fails", async () => {
+    for (const [label, arrange, expectedReason] of [
+      ["integrity mismatch", (npm: FakeNpm) => { npm.installedIntegrity = integrityOf(Buffer.from("corrupt")); }, "integrity-mismatch"],
+      ["manifest dep mismatch", (npm: FakeNpm) => { npm.manifest = { dependencies: { bun: BUN_VERSION, zod: "1.0.0", evil: "1.0.0" } }; }, "tree-invalid"],
+    ] as const) {
+      const run = updateFixture();
+      try {
+        withBunPostinstall(run.npm);
+        arrange(run.npm);
+        let probes = 0;
+        const result = await prepareNpmUpdate(run.options({
+          deps: { probe: () => { probes += 1; return { status: 0, signal: null, stdout: "" }; } },
+        }));
+        expect({ label, result }).toMatchObject({ label, result: { ok: false, phase: "verify", reason: expectedReason } });
+        expect(run.npm.count("rebuild")).toBe(0);
+        expect(probes).toBe(0);
+        expect(run.stages()).toEqual([]);
+      } finally { run.cleanup(); }
+    }
   });
 
   test("the exit of the whole process group is proof as well", async () => {
@@ -268,6 +498,66 @@ describe("a prepared package", () => {
     }
     expect(fixture.npm.calls).toEqual([]);
   });
+
+  test("npmPrepareEnvironment strips conflicting workspace and allow-scripts env vars case-insensitively", () => {
+    const cleaned = npmPrepareEnvironment({
+      PATH: "/usr/bin",
+      npm_config_registry: "https://priv.example/",
+      HTTPS_PROXY: "http://proxy.local:8080",
+      npm_config_allow_scripts: "foo",
+      NPM_CONFIG_ALLOW_SCRIPTS: "bar",
+      "npm_config_allow-scripts": "baz",
+      "NPM_CONFIG_ALLOW-SCRIPTS": "qux",
+      npm_config_workspace: "pkg-a",
+      NPM_CONFIG_WORKSPACES: "true",
+    });
+    expect(cleaned).toEqual({
+      PATH: "/usr/bin",
+      npm_config_registry: "https://priv.example/",
+      HTTPS_PROXY: "http://proxy.local:8080",
+    });
+  });
+
+  test("manifest dependency cross-check normalizes optional, bundled, peer, bin, os, cpu and prototype keys", () => {
+    expect(manifestDepsMatch(
+      { dependencies: { bun: "1.5.0", "wreq-js": "2.3.1" }, optionalDependencies: { "wreq-js": "2.3.1" }, bundledDependencies: ["b", "a"] },
+      { dependencies: { bun: "1.5.0" }, optionalDependencies: { "wreq-js": "2.3.1" }, bundleDependencies: ["a", "b"] },
+    )).toBe(true);
+    // Matches npm's read-package-json-fast: bundleDependencies: true expands to dependencies only, not optionalDependencies.
+    expect(manifestDepsMatch(
+      { dependencies: { bun: "1.5.0" }, optionalDependencies: { "wreq-js": "2.3.1" }, bundleDependencies: true },
+      { dependencies: { bun: "1.5.0" }, optionalDependencies: { "wreq-js": "2.3.1" }, bundleDependencies: ["bun"] },
+    )).toBe(true);
+    expect(manifestDepsMatch(
+      { dependencies: { bun: "1.5.0" }, optionalDependencies: { "wreq-js": "2.3.1" }, bundleDependencies: true },
+      { dependencies: { bun: "1.5.0" }, optionalDependencies: { "wreq-js": "2.3.1" }, bundleDependencies: ["bun", "wreq-js"] },
+    )).toBe(false);
+    // bin normalization matches npm-normalize-package-bin (./bin/ocx.mjs == bin/ocx.mjs, string bin, empty {} / "" omitted).
+    expect(manifestDepsMatch(
+      { name: PKG, dependencies: { bun: "1.5.0" }, bin: { opencodex: "./bin/ocx.mjs", ocx: "./bin/ocx.mjs" }, os: ["win32", "linux"], cpu: ["x64", "arm64"] },
+      { dependencies: { bun: "1.5.0" }, bin: { ocx: "bin/ocx.mjs", opencodex: "bin/ocx.mjs" }, os: ["linux", "win32"], cpu: ["arm64", "x64"] },
+      { pkgName: PKG },
+    )).toBe(true);
+    expect(normalizePackageBin("./bin/ocx.mjs", PKG)).toEqual({ opencodex: "bin/ocx.mjs" });
+    expect(manifestDepsMatch(
+      { dependencies: { bun: "1.5.0" }, bin: { "z/alpha": "./a.js", "a/zeta": "./z.js" } },
+      { dependencies: { bun: "1.5.0" }, bin: { alpha: "a.js", zeta: "z.js" } },
+      { pkgName: PKG },
+    )).toBe(true);
+    expect(normalizePackageBin("", PKG)).toBeUndefined();
+    expect(normalizePackageBin({}, PKG)).toBeUndefined();
+    expect(normalizePackageBin(JSON.parse('{"__proto__":"x"}'), PKG)).toBeNull();
+    // Mismatched bin/os/cpu/shrinkwrap or prototype keys are rejected.
+    expect(manifestDepsMatch({ dependencies: { bun: "1.5.0" }, bin: { ocx: "./bin/other.mjs" } }, { dependencies: { bun: "1.5.0" }, bin: { ocx: "bin/ocx.mjs" } }, { pkgName: PKG })).toBe(false);
+    expect(manifestDepsMatch({ dependencies: { bun: "1.5.0" }, cpu: ["x64"] }, { dependencies: { bun: "1.5.0" }, cpu: ["arm64"] })).toBe(false);
+    expect(manifestDepsMatch(JSON.parse('{"dependencies":{"__proto__":"1.0.0"}}'), {})).toBe(false);
+    expect(manifestDepsMatch(JSON.parse('{"dependencies":{"constructor":"1.0.0"}}'), {})).toBe(false);
+    expect(manifestDepsMatch(JSON.parse('{"dependencies":{"prototype":"1.0.0"}}'), {})).toBe(false);
+    expect(manifestDepsMatch({ dependencies: { bun: "1.5.0" } }, { dependencies: { bun: "1.5.0" }, hasShrinkwrap: false }, { hasShrinkwrap: true })).toBe(false);
+    expect(lockedInstallIntegrityMatches(fixture.root, PKG, { version: "2.0.0", integrity: integrityOf(Buffer.from("x")) })).toBe(false);
+    expect(stageHasOnlyTargetPackage(fixture.root, PKG)).toBe(true);
+    expect(stagedBunEntrySafe(fixture.root, PKG, fixture.packageDir)).toBe(false);
+  });
 });
 
 const node = installedNode()?.node ?? Bun.which("node");
@@ -275,12 +565,12 @@ const moduleUrl = (name: string) => JSON.stringify(pathToFileURL(repoPath("src/u
 
 test("a killed preparation leaves the live package and is never reused", async () => {
   const script = [
-    'import { mkdirSync, writeFileSync } from "node:fs";',
+    'import { writeFileSync } from "node:fs";',
     "import { prepareNpmUpdate } from " + moduleUrl("npm-prepare.mjs") + ";",
     "const [packageDir, stateHome, integrity] = process.argv.slice(1);",
     "await prepareNpmUpdate({ packageDir, stateHome, pkgName: " + JSON.stringify(PKG) + ', request: { tag: "latest" }, runNpm: (args, step) => {',
-    '  if (step.name === "resolve") return { status: 0, stdout: JSON.stringify({ version: "2.0.0", "dist.integrity": integrity, "dist.tarball": "http://127.0.0.1/x.tgz" }) };',
-    '  writeFileSync(args[args.indexOf("--pack-destination") + 1] + "/partial.tgz", "partial");',
+    '  if (step.name === "resolve") return { status: 0, stdout: JSON.stringify({ version: "2.0.0", "dist.integrity": integrity, "dist.tarball": "http://127.0.0.1/x.tgz", dependencies: { bun: "1.5.0", zod: "1.0.0" } }) };',
+    '  writeFileSync((step.cwd ?? args[args.indexOf("--prefix") + 1]) + "/partial.tmp", "partial");',
     '  console.log("writing");',
     "  return new Promise(() => setInterval(() => {}, 1000));",
     "} });",
@@ -300,7 +590,7 @@ test("a killed preparation leaves the live package and is never reused", async (
   discardPreparedNpmUpdate(next.prepared);
   // A marker can be forged, so a later process reports such a folder and leaves it (#5624).
   expect(fixture.stages()).toEqual([abandoned!]);
-  expect(existsSync(join(fixture.scopeDir, abandoned!, "tarball", "partial.tgz"))).toBe(true);
+  expect(existsSync(join(fixture.scopeDir, abandoned!, "partial.tmp"))).toBe(true);
 });
 
 const realNode = (): [path: string, version: string] => {
@@ -348,7 +638,7 @@ describe.skipIf(process.platform === "win32")("the staged runtime really runs", 
     for (const [line, ok] of [["", true], ["if (typeof Bun === 'undefined') process.exit(42);", false]] as const) {
       fixture.npm.after = (args, step) => {
         if (step.name !== "install") return;
-        const launcher = join(stagedPackageIn(flag(args, "--prefix")), "bin", "ocx.mjs");
+        const launcher = join(stagedPackageIn(step.cwd ?? flag(args, "--prefix")), "bin", "ocx.mjs");
         writeFileSync(launcher, readFileSync(launcher, "utf8") + line + "\n");
       };
       const result = await prepareNpmUpdate(fixture.options({ node: { path, version }, deps: { probe: undefined } }));
@@ -363,7 +653,7 @@ describe.skipIf(process.platform === "win32")("the staged runtime really runs", 
     const tree = join(fixture.root, "next");
     writePackageTree(tree, "2.0.0");
     const script = [
-      'import { cpSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";',
+      'import { copyFileSync, cpSync, mkdirSync, readFileSync, renameSync } from "node:fs";',
       'import { createHash } from "node:crypto";',
       'import { dirname, join } from "node:path";',
       "import { prepareNpmUpdate } from " + moduleUrl("npm-prepare.mjs") + ";",
@@ -373,9 +663,10 @@ describe.skipIf(process.platform === "win32")("the staged runtime really runs", 
       'const integrity = "sha512-" + createHash("sha512").update(bytes).digest("base64");',
       "const runNpm = async (args, step) => {",
       "  steps.push(step.name);",
-      '  if (step.name === "resolve") return { status: 0, stdout: JSON.stringify({ version: "2.0.0", "dist.integrity": integrity, "dist.tarball": "http://127.0.0.1/x.tgz" }) };',
-      '  if (step.name === "fetch") writeFileSync(join(args[args.indexOf("--pack-destination") + 1], "x.tgz"), bytes);',
-      '  else { const to = join(args[args.indexOf("--prefix") + 1], "lib", "node_modules", ' + JSON.stringify(PKG) + "); mkdirSync(dirname(to), { recursive: true }); cpSync(tree, to, { recursive: true }); }",
+      '  if (step.name === "resolve") return { status: 0, stdout: JSON.stringify({ version: "2.0.0", "dist.integrity": integrity, "dist.tarball": "http://127.0.0.1/x.tgz", dependencies: { bun: "1.5.0", zod: "1.0.0" }, engines: { node: ">=18" } }) };',
+      '  const prefix = step.cwd ?? args[args.indexOf("--prefix") + 1];',
+      '  const to = join(prefix, "node_modules", ' + JSON.stringify(PKG) + "); mkdirSync(dirname(to), { recursive: true }); cpSync(tree, to, { recursive: true });",
+      '  copyFileSync(join(prefix, "package-lock.json"), join(prefix, "node_modules", ".package-lock.json"));',
       "  return { status: 0, processTreeExited: true };",
       "};",
       "const result = await prepareNpmUpdate({ packageDir, stateHome, pkgName: " + JSON.stringify(PKG) + ', request: { tag: "latest" }, runNpm, ...(typeof Bun === "object" ? { node: { path, version } } : {}) });',
@@ -388,7 +679,7 @@ describe.skipIf(process.platform === "win32")("the staged runtime really runs", 
     const run = spawnSync(runtime, ["--input-type=module", "-e", script, fixture.packageDir, fixture.stateHome, tree, ...realNode()], { encoding: "utf8", timeout: 60_000 });
     expect({ status: run.status, stderr: run.stderr }).toEqual({ status: 0, stderr: "" });
     expect(JSON.parse(run.stdout)).toEqual({
-      ok: true, steps: ["resolve", "fetch", "install", "resolve", "stop", "swap"], bun: runtime === process.execPath ? "object" : "undefined", version: "2.0.0",
+      ok: true, steps: ["resolve", "install", "resolve", "stop", "swap"], bun: runtime === process.execPath ? "object" : "undefined", version: "2.0.0",
     });
     expect(fixture.stages()).toEqual([]);
   }, 90_000);
@@ -397,56 +688,68 @@ describe.skipIf(process.platform === "win32")("the staged runtime really runs", 
 describe("prepare step timeouts", () => {
   afterEach(() => { setWindowsInstallerSupervisorForTests(null); });
 
-  const recordStepTimeouts = async (overrides: Partial<PrepareNpmUpdateOptions>) => {
-    const seen: [string, number][] = [];
-    const result = await prepareNpmUpdate(fixture.options({
-      ...overrides,
-      runNpm: (args, step) => {
-        seen.push([step.name, step.timeoutMs]);
-        return fixture.npm.run(args, step);
-      },
-    }));
-    if (!result.ok) throw new Error(result.reason + ": " + result.error);
-    discardPreparedNpmUpdate(result.prepared);
-    return seen;
+  const recordStepTimeouts = async (overrides: Partial<PrepareNpmUpdateOptions>, arrange?: (npm: FakeNpm) => void) => {
+    const run = updateFixture();
+    try {
+      arrange?.(run.npm);
+      const seen: [string, number][] = [];
+      const result = await prepareNpmUpdate(run.options({
+        ...overrides,
+        runNpm: (args, step) => {
+          seen.push([step.name, step.timeoutMs]);
+          return run.npm.run(args, step);
+        },
+      }));
+      if (!result.ok) throw new Error(result.reason + ": " + result.error);
+      discardPreparedNpmUpdate(result.prepared);
+      return seen;
+    } finally { run.cleanup(); }
   };
 
   test("uses a 360 s install timeout on Windows and keeps 180 s elsewhere", async () => {
-    expect(defaultNpmPrepareTimeouts("win32")).toEqual({ resolve: 20_000, fetch: 180_000, install: 360_000 });
-    expect(defaultNpmPrepareTimeouts("linux")).toEqual({ resolve: 20_000, fetch: 180_000, install: 180_000 });
-    expect(defaultNpmPrepareTimeouts("darwin")).toEqual({ resolve: 20_000, fetch: 180_000, install: 180_000 });
+    expect(defaultNpmPrepareTimeouts("win32")).toEqual({ resolve: 20_000, fetch: 180_000, install: 360_000, rebuild: 120_000 });
+    expect(defaultNpmPrepareTimeouts("linux")).toEqual({ resolve: 20_000, fetch: 180_000, install: 180_000, rebuild: 120_000 });
+    expect(defaultNpmPrepareTimeouts("darwin")).toEqual({ resolve: 20_000, fetch: 180_000, install: 180_000, rebuild: 120_000 });
     expect(Object.isFrozen(defaultNpmPrepareTimeouts("win32"))).toBe(true);
     expect(defaultNpmPrepareTimeouts()).toEqual(defaultNpmPrepareTimeouts(process.platform));
 
-    expect(await recordStepTimeouts({ platform: "win32" })).toEqual([
+    // Fast path (with bun postinstall rebuild).
+    expect(await recordStepTimeouts({ platform: "win32" }, withBunPostinstall)).toEqual([
+      ["resolve", 20_000],
+      ["install", 360_000],
+      ["rebuild", 120_000],
+    ]);
+    expect(await recordStepTimeouts({ platform: "linux" }, withBunPostinstall)).toEqual([
+      ["resolve", 20_000],
+      ["install", 180_000],
+      ["rebuild", 120_000],
+    ]);
+    expect(await recordStepTimeouts({ platform: "darwin" }, withBunPostinstall)).toEqual([
+      ["resolve", 20_000],
+      ["install", 180_000],
+      ["rebuild", 120_000],
+    ]);
+    expect(await recordStepTimeouts({ platform: "win32", timeouts: { install: 45_000, rebuild: 30_000 } }, withBunPostinstall)).toEqual([
+      ["resolve", 20_000],
+      ["install", 45_000],
+      ["rebuild", 30_000],
+    ]);
+    expect(await recordStepTimeouts({}, withBunPostinstall)).toEqual([
+      ["resolve", 20_000],
+      ["install", process.platform === "win32" ? 360_000 : 180_000],
+      ["rebuild", 120_000],
+    ]);
+    // Fallback path keeps the exact #10510 budgets.
+    expect(await recordStepTimeouts({ platform: "win32" }, withFallbackManifest)).toEqual([
       ["resolve", 20_000],
       ["fetch", 180_000],
       ["install", 360_000],
     ]);
-    expect(await recordStepTimeouts({ platform: "linux" })).toEqual([
-      ["resolve", 20_000],
-      ["fetch", 180_000],
-      ["install", 180_000],
-    ]);
-    expect(await recordStepTimeouts({ platform: "darwin" })).toEqual([
-      ["resolve", 20_000],
-      ["fetch", 180_000],
-      ["install", 180_000],
-    ]);
-    expect(await recordStepTimeouts({ platform: "win32", timeouts: { install: 45_000 } })).toEqual([
-      ["resolve", 20_000],
-      ["fetch", 180_000],
-      ["install", 45_000],
-    ]);
-    expect(await recordStepTimeouts({})).toEqual([
-      ["resolve", 20_000],
-      ["fetch", 180_000],
-      ["install", process.platform === "win32" ? 360_000 : 180_000],
-    ]);
   });
 
   test("Windows prepare timeouts and supervisor headroom stay within the orchestrated mutation bound", async () => {
-    const steps = Object.fromEntries(await recordStepTimeouts({ platform: "win32" }));
+    const fastSteps = Object.fromEntries(await recordStepTimeouts({ platform: "win32" }, withBunPostinstall));
+    const fallbackSteps = Object.fromEntries(await recordStepTimeouts({ platform: "win32" }, withFallbackManifest));
     const npmInstallSource = readFileSync(repoPath("src/update/npm-install.mjs"), "utf8");
     const joinMatch = /const JOIN_MS = (\d+);/.exec(npmInstallSource);
     const watchdogMatch = /timeoutMs \+ JOIN_MS \+ (\d+)/.exec(npmInstallSource);
@@ -460,13 +763,17 @@ describe("prepare step timeouts", () => {
     expect(sessionSource).toContain("fenceUntil: startedAt + 900000");
     expect(nodeDriverSource).toContain("const BOUND = 900_000;");
 
-    const prepareSum = steps.resolve! + steps.fetch! + steps.install!;
-    expect(prepareSum).toBe(560_000);
-    expect(prepareSum + joinMs + watchdogHeadroomMs).toBeLessThan(ORCHESTRATED_MUTATION_BOUND_MS);
-    expect(
-      prepareSum + joinMs + WINDOWS_UPDATE_STOP_DEADLINE_MS + WINDOWS_SERVICE_REPAIR_TIMEOUT_MS + UPDATED_STATUS_PROBE_MS,
-    ).toBeLessThan(ORCHESTRATED_MUTATION_BOUND_MS);
-    expect(STALE_STAGE_MIN_AGE_MS).toBeGreaterThan(steps.install!);
+    const fastSum = fastSteps.resolve! + fastSteps.install! + fastSteps.rebuild!;
+    const fallbackSum = fallbackSteps.resolve! + fallbackSteps.fetch! + fallbackSteps.install!;
+    expect(fastSum).toBe(500_000);
+    expect(fallbackSum).toBe(560_000);
+    for (const prepareSum of [fastSum, fallbackSum]) {
+      expect(prepareSum + joinMs + watchdogHeadroomMs).toBeLessThan(ORCHESTRATED_MUTATION_BOUND_MS);
+      expect(
+        prepareSum + joinMs + WINDOWS_UPDATE_STOP_DEADLINE_MS + WINDOWS_SERVICE_REPAIR_TIMEOUT_MS + UPDATED_STATUS_PROBE_MS,
+      ).toBeLessThan(ORCHESTRATED_MUTATION_BOUND_MS);
+    }
+    expect(STALE_STAGE_MIN_AGE_MS).toBeGreaterThan(fastSteps.install!);
   });
 
   test("runNpmInstall forwards the 360 s Windows install budget and scales its supervisor watchdog", async () => {
@@ -497,7 +804,7 @@ describe("prepare step timeouts", () => {
       queueMicrotask(() => child.emit("spawn"));
       return {
         child,
-        get request() { return JSON.parse(request) as { timeoutMs: number; joinMs: number }; },
+        get request() { return JSON.parse(request) as { cwd: string; timeoutMs: number; joinMs: number }; },
         get kills() { return kills; },
         answer(value: unknown) {
           child.stdout.end(JSON.stringify(value));
@@ -506,7 +813,7 @@ describe("prepare step timeouts", () => {
       };
     };
 
-    const invocation = { file: "C:\\Program Files\\nodejs\\npm.cmd", args: ["install", "-g", "x.tgz"], options: {} };
+    const invocation = { file: "C:\\Program Files\\nodejs\\npm.cmd", args: ["install", "--no-global"], options: {} };
     const env = { SystemRoot: "C:\\Windows" };
     const scheduled: { delay: number; callback: () => void; cleared: boolean }[] = [];
     const handles = new Map<object, { delay: number; callback: () => void; cleared: boolean }>();
@@ -531,9 +838,9 @@ describe("prepare step timeouts", () => {
       const okSupervisor = makeSupervisor();
       okSupervisor.child.stdin.on("finish", () => okSupervisor.answer({ status: 0, processTreeExited: true }));
       setWindowsInstallerSupervisorForTests({ platform: "win32", launch: () => okSupervisor.child as unknown as ChildProcess });
-      const okResult = await runNpmInstall(invocation, { env, timeoutMs: installTimeoutMs, authorizeMutation: () => true });
+      const okResult = await runNpmInstall(invocation, { env, cwd: "C:\\stage\\root", timeoutMs: installTimeoutMs, authorizeMutation: () => true });
       expect(okResult).toEqual({ status: 0, processTreeExited: true });
-      expect(okSupervisor.request).toMatchObject({ timeoutMs: 360_000, joinMs: 10_000 });
+      expect(okSupervisor.request).toMatchObject({ cwd: "C:\\stage\\root", timeoutMs: 360_000, joinMs: 10_000 });
       expect(okSupervisor.kills).toBe(0);
       expect(scheduled).toHaveLength(1);
       expect(scheduled[0]!.delay).toBe(400_000);
@@ -543,7 +850,7 @@ describe("prepare step timeouts", () => {
       setWindowsInstallerSupervisorForTests({ platform: "win32", launch: () => hungSupervisor.child as unknown as ChildProcess });
       const pending = runNpmInstall(invocation, { env, timeoutMs: installTimeoutMs, authorizeMutation: () => true });
       await new Promise<void>(resolve => hungSupervisor.child.stdin.on("finish", () => resolve()));
-      expect(hungSupervisor.request).toMatchObject({ timeoutMs: 360_000, joinMs: 10_000 });
+      expect(hungSupervisor.request).toMatchObject({ cwd: process.cwd(), timeoutMs: 360_000, joinMs: 10_000 });
       expect(scheduled).toHaveLength(2);
       expect(scheduled[1]!.delay).toBe(400_000);
       scheduled[1]!.callback();

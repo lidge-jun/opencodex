@@ -3,8 +3,8 @@ import type { UpdateFsDeps } from "./transactional-install.mjs";
 export type { ObservedInstall, ProbeSpawn } from "./npm-stage-checks.mjs";
 
 export type NpmTargetRequest = { version: string; tag?: undefined } | { tag: string; version?: undefined };
-/** "resolve" is a read-only query whose stdout is needed. "fetch" and "install" write into the stage only. */
-export interface NpmStep { name: "resolve" | "fetch" | "install"; capture: boolean; timeoutMs: number }
+/** "resolve" is a read-only query whose stdout is needed. Other steps write into the stage only. */
+export interface NpmStep { name: "resolve" | "fetch" | "install" | "rebuild"; capture: boolean; timeoutMs: number; cwd?: string }
 export interface NpmStepResult {
   status: number | null;
   stdout?: string | Uint8Array | null;
@@ -12,9 +12,9 @@ export interface NpmStepResult {
   error?: { code?: string; message?: string };
   signal?: string | null;
   /**
-   * Proof that npm and its children are gone, as transactionalNpmUpdateAsync wants it. "fetch" and
-   * "install" need processTreeExited: true, or groupExited: true with an exit status. Without it even a
-   * successful step fails with npm-exit-unconfirmed, and the stage is kept.
+   * Proof that npm and its children are gone, as transactionalNpmUpdateAsync wants it. Every step
+   * other than "resolve" needs processTreeExited: true, or groupExited: true with an exit status.
+   * Without it even a successful step fails with npm-exit-unconfirmed, and the stage is kept.
    */
   processTreeExited?: boolean;
   groupExited?: boolean;
@@ -62,7 +62,8 @@ export interface PreparedNpmUpdate {
 export type PrepareFailureReason =
   | "live-unreadable" | "registry-unavailable" | "registry-invalid" | "already-installed" | "target-refused"
   | "stage-create-failed" | "download-failed" | "download-timeout" | "tarball-missing" | "integrity-mismatch"
-  | "install-failed" | "install-timeout" | "npm-exit-unconfirmed" | "tree-invalid" | "state-incompatible" | "node-unsupported"
+  | "install-failed" | "install-timeout" | "rebuild-failed" | "rebuild-timeout" | "npm-exit-unconfirmed"
+  | "tree-invalid" | "state-incompatible" | "node-unsupported"
   | "bun-unusable" | "launcher-unusable" | "staged-package-refused" | "live-changed" | "stage-changed";
 export interface PrepareNpmUpdateFailure {
   ok: false;
@@ -79,6 +80,8 @@ export type PrepareNpmUpdateResult = { ok: true; prepared: PreparedNpmUpdate } |
 
 /** Default per-step npm timeouts (360 s install on Windows, 180 s elsewhere). */
 export function defaultNpmPrepareTimeouts(platform?: NodeJS.Platform): Readonly<Record<NpmStep["name"], number>>;
+/** Strip ambient npm env vars (`npm_config_allow_scripts`, `npm_config_workspace`, `npm_config_workspaces`) that conflict with isolated staging. */
+export function npmPrepareEnvironment(env?: NodeJS.ProcessEnv): NodeJS.ProcessEnv;
 /** Resolve, download, stage and verify. Throws only for malformed options. */
 export function prepareNpmUpdate(options: PrepareNpmUpdateOptions): Promise<PrepareNpmUpdateResult>;
 /** Drop a preparation that will not be activated. Call it on every exit between prepare and activate. */

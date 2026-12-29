@@ -15,7 +15,7 @@ async function prepare(overrides: Partial<PrepareNpmUpdateOptions> = {}): Promis
   const result = await prepareNpmUpdate(fixture.options(overrides));
   if (!result.ok) throw new Error(result.error);
   // From here on every download shows up between the stops and resumes.
-  fixture.npm.after = (_args, step) => { if (step.name === "fetch") events.push("download"); };
+  fixture.npm.after = (_args, step) => { if (step.name === "install") events.push("download"); };
   return result.prepared;
 }
 
@@ -223,8 +223,8 @@ describe("activation gives up", () => {
   test("when the new preparation fails, with the old stage gone", async () => {
     const prepared = await prepare();
     fixture.npm.published = "2.1.0";
-    fixture.npm.before = (_args, step) => step.name === "fetch" ? { status: 1, processTreeExited: true } : undefined;
-    expect(await activate(prepared)).toMatchObject({ ok: false, reason: "download-failed", runtime: "untouched", reprepared: 1 });
+    fixture.npm.before = (_args, step) => step.name === "install" ? { status: 1, processTreeExited: true } : undefined;
+    expect(await activate(prepared)).toMatchObject({ ok: false, reason: "install-failed", runtime: "untouched", reprepared: 1 });
     expect(events).toEqual([]);
     expect(fixture.stages()).toEqual([]);
   });

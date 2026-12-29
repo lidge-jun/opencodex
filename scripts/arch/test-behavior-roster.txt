@@ -9889,6 +9889,11 @@
 1	real management owner persists only name and preserves key/scopes
 1	real management usage owner preserves exact-key projection and unknown-key acknowledgement
 1	real npm: corrupt bytes keep the proxy, good bytes reach the swap
+1	real npm: detects poisoned cache, blocks non-bun scripts, and supports scoped private auth under hostile env
+1	real npm: fast path isolates stage cwd from empty or foreign caller cwd with npm_config_prefix under Windows globalDir layout
+1	real npm: peerDependencies and bundleDependencies fall back cleanly to global staging
+1	real npm: refuses registry swap and packument manifest confusion with zero scripts executed
+1	real npm: stages the main package in a single unpack without temp extracts
 1	real pinned preparation still cleans an authorized home
 1	real processes resolve one identity and coordinator path across every home/runtime environment
 1	real proxy route selection enforces model allowlist across custom keyed, xAI bridge, and CCA fallback routes
@@ -28099,12 +28104,18 @@
 1	a new stage that cannot be reached any more is named, with the first error
 1	a new stage that cannot be recognised again is named in the output as well
 1	a stage that npm may still write to is kept and named
+1	accepts npm 12 single-element view --json arrays and refuses empty or multi-element arrays
 1	an installed target is not downloaded again, unless its files are incomplete
 1	an updater that ends inside a hook leaves no stage, except the one that npm may be writing to
+1	falls back to explicit --prefix global install for Windows UNC and verbatim paths
+1	falls back to npm pack + global install for manifests outside the fast-path shape
 1	is not handed out when a file changed after its own check
 1	is not handed out when the live package changed meanwhile
 1	malformed requests are refused before npm runs
+1	manifest dependency cross-check normalizes optional, bundled, peer, bin, os, cpu and prototype keys
 1	npm never gets to install bytes the registry did not name
+1	npm never runs rebuild or probes when integrity or manifest verification fails
+1	npmPrepareEnvironment strips conflicting workspace and allow-scripts env vars case-insensitively
 1	records the target, the bytes and both installs
 1	the exit of the whole process group is proof as well
 1	the registry's answer may come as bytes
