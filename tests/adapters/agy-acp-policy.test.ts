@@ -14,11 +14,8 @@ import { isNonReplayableResponse } from "../../src/lib/upstream-retry";
 import type { RequestLogContext } from "../../src/server/request-log";
 
 const restricted = { restrictToLocalInteractive: true };
-/** The policy of a provider whose operator saved the opt-out. */
-const agyAcpPolicyRefusal = (signals: AgyAcpPolicySignals) => policyRefusal(signals, restricted);
-
-function restrictedRefusal(signals: Parameters<typeof agyAcpPolicyRefusal>[0]) {
-  return agyAcpPolicyRefusal(signals, restricted);
+function restrictedRefusal(signals: AgyAcpPolicySignals) {
+  return policyRefusal(signals, restricted);
 }
 function restrictedPreflight(input: Omit<Parameters<typeof agyAcpPreflightResponse>[0], "provider">) {
   return agyAcpPreflightResponse({ ...input, provider: restricted });
@@ -133,7 +130,7 @@ describe("use policy with the operator opt-out", () => {
     }
     const memory = restrictedRefusal({ headers: new Headers({ "x-openai-subagent": "memory_consolidation" }), body: {}, local: true });
     expect(memory?.message).not.toContain("/compact");
-    const delegated = agyAcpPolicyRefusal({ headers: new Headers({ "x-codex-turn-metadata": meta }), body: {}, comboAttempt: true, local: true }, {});
+    const delegated = policyRefusal({ headers: new Headers({ "x-codex-turn-metadata": meta }), body: {}, comboAttempt: true, local: true }, {});
     expect(delegated?.message).toContain("Run /compact");
     expect(delegated?.message).not.toContain("OCX_AGY_ACP_DELEGATION");
   });

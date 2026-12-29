@@ -125,6 +125,10 @@ describe("JEV decision model config", () => {
     cfg.codexAccountNamespaces = { work: "account-a" };
     expect(configSchema.safeParse(cfg).success).toBe(true);
     expect(decisionModelRouteError(cfg, "auto", "work/gpt-5")).toBeNull();
+    cfg.providers.agy!.alias = "work";
+    expect(configSchema.safeParse(cfg).success).toBe(true);
+    expect(decisionModelRouteError(cfg, "auto", "work/gpt-5")).toBeNull();
+    delete cfg.providers.agy!.alias;
     expect(decisionModelProviderPatchError(cfg, "agy", cfg.providers.agy!)).toBeNull();
     expect(decisionModelProviderPatchError(cfg, "openai", cfg.providers.agy!)).toContain("agy-acp");
   });
