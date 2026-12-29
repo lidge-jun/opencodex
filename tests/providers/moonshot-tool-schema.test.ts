@@ -119,7 +119,6 @@ describe("Moonshot tool schema normalization (issue #2673)", () => {
       format: "uuid",
       description: "Target thread UUID for heartbeat automations.",
     });
-    // description-only siblings were already tolerated, but must still resolve to a real schema.
     expect(defs.__schema5).toEqual({
       type: "string",
       minLength: 1,
@@ -293,22 +292,13 @@ describe("Moonshot tool schema normalization (issue #2673)", () => {
     expect(siblingRefPaths(parameters)).toEqual([]);
     const properties = parameters?.properties as Record<string, Record<string, unknown>>;
     const value = properties.value!;
-    // Set-valued assertions compose: neither side loses a member.
     expect(value.required).toEqual(["a", "b"]);
     expect(Object.keys(value.properties as Record<string, unknown>).sort()).toEqual(["a", "b"]);
     // Scalar assertions keep the narrowing overwrite - the node means the tighter bound.
     expect(value.minLength).toBe(5);
-    // A keyword only the target carries survives.
     expect(value.enum).toEqual(["x", "y"]);
   });
 
-  // BUG-R6: "the node narrows the target" was asserted, never enforced.
-  //
-  // The test above uses a node whose minLength is TIGHTER than the target's, so a plain
-  // overwrite and a real narrowing are indistinguishable there. When the node is LOOSER,
-  // the two diverge and the overwrite ships the weaker contract - the opposite of what
-  // the comment claims and of what `$ref` means under 2020-12, where the node and its
-  // target both apply.
   test("a looser sibling assertion does not relax the target", async () => {
     const parameters = await emittedParameters("https://api.moonshot.ai/v1", {
       name: "loosening_tool",

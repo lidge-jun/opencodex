@@ -62,6 +62,7 @@ failure behaviour it already had.
 
 | Store | While a newer version is on disk |
 | --- | --- |
+| `auth`, `codex-accounts` | No credential is served from the newer store. Refresh, account changes and login recovery leave it alone. |
 | `codex-reset-credit-journal` | No reset credit is redeemed automatically. |
 | `api-key-budgets` | Every budget reads as unavailable (`storage`) and closes what it covers. New consumption is held in `api-key-budgets.unwritten.json`, which grows with every request of a configured key until the store can be written again. |
 | `thought-signature-replay` | Signatures replay from memory until the process ends. |
@@ -84,8 +85,26 @@ failure behaviour it already had.
   database at exit, so a budget store that is still open then goes through the same check first.
 - The check and the replacement are two steps. A newer build that replaces a JSON file between them is
   not seen. The Responses and thought-signature stores write asynchronously, so they check again right before
-  each rename attempt, and the Responses store also before it removes the delta journal. A recorded refusal
-  ends a save that is already under way: its temporary file is removed and its changes stay in memory. The journal and the cooldown file are checked and written under the config mutation lock.
+  each rename attempt, and the Responses store also before it removes the delta journal. They check the
+  path of the store and, when that is a link, the file the save is about to replace. The Responses store
+  checks the journals beside both, since a save removes both. If the link points elsewhere by then, its save
+  publishes nothing and is repeated. If the link moves right after the rename, the old file has the save,
+  and it is repeated for the new one. A shutdown repeats it once. If that fails too, it reports a failure.
+  The save stays pending until one succeeds. It follows the link only to an empty store or to an exact
+  copy of the snapshot and journal this process has loaded or saved. If the link moves again right after
+  such a save has replaced the file there, the state stays with the first store and its spill files until
+  a later save succeeds, which may go to either place. A store with any other content is
+  left unchanged, with its journal and spill files. In the meantime only spill files that no save
+  has named yet are deleted, because both stores may name the others. If those others fill the size limit
+  already, a new response that would spill is evicted at once. Two snapshots in one config directory
+  share its spill files, so a save that did move can still end files the first one names. If the whole
+  config directory is a link, spill files are read and written in the directory the store was loaded
+  from, or not written if that is gone. A save then goes to another directory only when every spill file
+  it names is there too. A replaced spill file that only waits for its deletion may be missing there.
+  Otherwise saves wait until the link leads back, and a restart loads the other store. This also holds for a link that moved between two saves. A recorded refusal ends a save that is
+  already under way: it tries to remove its temporary file, which can fail and leave the file behind, and
+  its changes stay in memory.
+  The journal and the cooldown file are checked and written under the config mutation lock.
 - A JSON store is parsed when it is loaded, and before a save if it changed since. When it is not valid
   JSON, the plain members before its first object or array still count, and so does any `minReader`. In
   the delta journal every record is checked. A Responses snapshot above its size limit is judged by its
@@ -94,9 +113,10 @@ failure behaviour it already had.
 - A thought-signature or Responses file that cannot be read at all has an unknown format, so it is not
   replaced either.
 
-`tests/config/config-state-forward-format.test.ts` covers each store, and
+`tests/oauth/oauth-store-preservation.test.ts` and `tests/codex-integration/codex-account-store-preservation.test.ts`
+cover the credential stores. `tests/config/config-state-forward-format.test.ts` covers the other stores, and
 `tests/cli/cli-start-forward-format.test.ts` starts, uses, inspects and stops OpenCodex on a home where
-all of them are newer.
+those stores are newer.
 
 ## Update contract
 
@@ -140,11 +160,16 @@ the last builds without a contract. A package without a contract is taken to kno
 those, and a home without a manifest is taken to hold them. That includes a connected client, because
 its home gets no manifest.
 
-A store added after that record does not stop a downgrade while it is at format 1. An older package
-never opens the file, and the manifest lists every store of the table, whether or not the home has the
-file. If an older build must not ignore a new store, its owner checks the file before a downgrade, as
-`src/link/child-replant.ts` does for linked Children when an update passes `--allow-downgrade`. A store
-that starts at format 2 makes the npm updater refuse such a package, but not the other installers.
+A store added after that record does not stop a downgrade while it is at format 1 only when the target
+does not know the store. A target that knows the store but reads only a later format is still refused.
+An older package never opens an unknown format-1 file, and the manifest lists every store of the table,
+whether or not the home has the file. If an older build must not ignore a new store, its owner checks
+the file before a downgrade, as `src/link/child-replant.ts` does for linked Children when an update
+passes `--allow-downgrade`. An authoritative or credential store that starts at format 2 makes the npm
+updater refuse such a package. An unknown derived store never blocks on this rule, and the other
+installers do not perform this npm check. This format-2 protection does not apply to a home without
+`state-manifest.json`, such as a connected client, because the updater then checks only the fixed
+pre-contract record. Check the real file wherever ignoring it would cause harm.
 
 A rollback to a build without the child registry also requires [verified child exit](home-lease.md#rollback)
 before that server starts. The updater's format check cannot detect a live SSH forward.
@@ -154,9 +179,15 @@ removed, and `oldestReadable` rises only when an update from the older format ma
 `tests/update/update-contract-gate.test.ts` holds the table to that fixed record. It does not cover
 stores added later.
 
+`homeCompatibilityRefusal` in the same file is the comparison without a package. The container image calls it
+with the ranges of its own table before it starts, see
+[container state](ops/container-state.md).
+
 The check covers npm installations. pnpm and Bun replace the active package themselves, without a
 stage to inspect, so `ocx update` does not check the contract there. The desktop app and standalone
-builds carry no contract. Restoring the previous npm version after a failed start is not checked either.
+builds carry no contract. After a failed npm start, the launcher restores the state first, then
+puts the previous package back and restarts it. A failed state restore keeps the new package installed,
+the previous one in its backup and the runtime stopped.
 
 ## Registry check
 

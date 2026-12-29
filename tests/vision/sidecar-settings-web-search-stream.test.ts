@@ -79,7 +79,6 @@ describe("sidecar-settings webSearch.streamRoutedModelOutput", () => {
     expect(((await enable.json()) as { webSearch: { streamRoutedModelOutput: boolean } })
       .webSearch.streamRoutedModelOutput).toBe(true);
     expect(config.webSearchSidecar?.streamRoutedModelOutput).toBe(true);
-    // Durable persistence: the flag must survive a config reload from disk.
     expect(loadConfig().webSearchSidecar?.streamRoutedModelOutput).toBe(true);
 
     const disable = await putSidecarSettings(config, { streamRoutedModelOutput: false });

@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import CodexAccountPickerSetting from "../src/components/CodexAccountPickerSetting";
 import { LanguageProvider } from "../src/i18n/provider";
 
-const domGlobals = ["document", "window", "navigator", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previousDomGlobals: Record<(typeof domGlobals)[number], unknown>;
+  let dom: DomHarness;
 let testWindow: Window;
 let mountedRoot: Root | null;
 
@@ -31,30 +31,21 @@ function response(body: unknown, status = 200): Response {
 
 describe("CodexAccountPickerSetting", () => {
   beforeEach(() => {
-    previousDomGlobals = Object.fromEntries(
-      domGlobals.map(key => [key, Reflect.get(globalThis, key)]),
-    ) as typeof previousDomGlobals;
-    testWindow = new Window({ url: "http://localhost/" });
-    Object.defineProperty(testWindow.navigator, "language", { configurable: true, value: "en-US" });
-    Object.defineProperties(globalThis, {
-      document: { configurable: true, value: testWindow.document },
-      window: { configurable: true, value: testWindow },
-      navigator: { configurable: true, value: testWindow.navigator },
-    });
-    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    dom = installDom({ navigatorLanguage: "en-US", omit: ["localStorage"], saveGlobals: ["fetch"] });
+    testWindow = dom.window;
     mountedRoot = null;
   });
 
   afterEach(async () => {
-    if (mountedRoot) {
-      await act(async () => { mountedRoot?.unmount(); });
-      mountedRoot = null;
+    try {
+      if (mountedRoot) {
+        await act(async () => { mountedRoot?.unmount(); });
+        mountedRoot = null;
+      }
+    } finally {
+      await dom.teardown();
     }
-    for (const key of domGlobals) {
-      Object.defineProperty(globalThis, key, { configurable: true, value: previousDomGlobals[key] });
-    }
-    await testWindow.happyDOM?.close?.();
-  });
+});
 
   async function mount(fetchMock: typeof fetch): Promise<HTMLElement> {
     globalThis.fetch = fetchMock;

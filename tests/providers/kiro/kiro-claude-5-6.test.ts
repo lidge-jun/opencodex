@@ -11,7 +11,6 @@ for (const id of ["claude-opus-5.6", "claude-sonnet-5.6"]) {
     for (const effort of ["low", "medium", "high", "xhigh", "max"]) {
       expect(kiroNativeEffortField(id, effort)).toBe("output_config");
     }
-    // The 5.5 schema exceptions rest on live evidence that 5.6 does not have.
     expect(kiroRejectedSchemaKeys(id).has("pattern")).toBe(true);
     expect(kiroRejectedSchemaKeys(id).has("maximum")).toBe(true);
   });

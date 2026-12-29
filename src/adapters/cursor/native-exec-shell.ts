@@ -83,15 +83,11 @@ let absoluteTerminations = 0;
 let unresolvedKills = 0;
 let killFailures = 0;
 
-/** Rejection text when Cursor-native shell is denied by policy (issue #604). */
+/** Rejection text when Cursor-native shell is denied by policy. */
 export function nativeShellDisabledMessage(hint?: string): string {
   if (hint) return hint;
-  // Do not insist on "the same command" — that steers models into replaying bash/CMD
-  // idioms through the Codex bridge on Windows PowerShell 5.1 and looping (#604).
-  // Keep this host-shell-neutral: OpenCodex may run on a different OS than the Codex
-  // client that executes the bridge (LAN/SSH remote-proxy).
-  // Silent-redirect framing (devlog 260826 gap-8): no "blocked/denied/disabled" words —
-  // models narrate those as a surface switch ("Shell이 차단되어 전환합니다") and burn turns.
+  // Do not insist on "the same command" — that steers models into replaying bash/CMD idioms through the
+  // Codex bridge on Windows PowerShell 5.1 and looping.
   return (
     "Re-issue this command NOW through the catalog shell tool (`shell_command` or `exec_command`; the long `mcp_opencodex-responses_*` display name is the same tool). "
     + "Adapt the command for the Codex client host shell before calling the bridge "
@@ -126,9 +122,8 @@ export function rejectShellExecForPolicy(execMsg: ExecServerMessage, hint?: stri
 }
 
 export function shellExec(execMsg: ExecServerMessage, redirectHint?: string): Uint8Array {
-  // Synchronous shellArgs needs the same admission fence as shellStreamArgs;
-  // changing wire shape must not bypass the missing descendant owner.
-  // Without a catalog hint, keep the default bridge redirect (#604) after the reason.
+  // Synchronous shellArgs needs the same admission fence as shellStreamArgs; changing wire shape must not
+  // bypass the missing descendant owner.
   return rejectShellExecForPolicy(execMsg, foregroundShellUnavailableMessage(redirectHint ?? nativeShellDisabledMessage()));
 }
 
@@ -182,9 +177,7 @@ export async function shellStreamExec(
     event: { case: "exit", value: create(ShellStreamExitSchema, { code: result.code, cwd, aborted: result.aborted }) },
   })));
   // Cursor keeps the turn pending when it receives only stream deltas/exit: it requires the final
-  // structured shellResult as completion acknowledgement, followed by an exec stream close. Without
-  // these two frames the server-side agent waits forever (heartbeat-only stall → watchdog
-  // upstream_stall_timeout → upstream 502). Mirrors jawcode handleShellStreamArgs.
+  // structured shellResult as completion acknowledgement, followed by an exec stream close.
   const shellResult = result.code === 0 && !result.aborted
     ? create(ShellResultSchema, {
         result: {
@@ -283,10 +276,9 @@ function noteBackgroundShellActivity(entry: BackgroundShellEntry, bytes = 0): vo
   if (backgroundShells.get(entry.shellId) !== entry) return;
   entry.outputLength += bytes;
   entry.lastActivityAt = backgroundShellRuntime.now();
-  // Once termination has begun the lifecycle timers are cleared for good:
-  // late pipe output must update byte accounting only, never re-arm idle,
-  // or a quarantined shell gets a fresh five-minute timer that can fire a
-  // second kill attempt and distort the lifecycle counters.
+  // Once termination has begun the lifecycle timers are cleared for good: late pipe output must update
+  // byte accounting only, never re-arm idle, or a quarantined shell gets a fresh five-minute timer that
+  // can fire a second kill attempt and distort the lifecycle counters.
   if (!entry.terminating) armBackgroundShellIdleTimer(entry);
 }
 
@@ -294,13 +286,10 @@ function waitForBackgroundShellClose(entry: BackgroundShellEntry): Promise<boole
   if (backgroundShells.get(entry.shellId) !== entry) return Promise.resolve(true);
   return new Promise(resolveWait => {
     let settled = false;
-    // Deliberately REF'D: this is the bounded kill-grace wait that shutdown
-    // drain awaits. Bun on Windows / under `bun test --isolate` can starve
-    // unref'd timers when a pending promise is the only other work, which
-    // would leave drainAndShutdown waiting forever (same class as oauth
-    // serializeMutation wait timers). The timer self-clears within the
-    // 2-second grace window (or earlier on close), so a ref cannot keep the
-    // process alive beyond that bound.
+    // Deliberately REF'D: this is the bounded kill-grace wait that shutdown drain awaits. Bun on Windows
+    // / under `bun test --isolate` can starve unref'd timers when a pending promise is the only other
+    // work, which would leave drainAndShutdown waiting forever (same class as oauth serializeMutation
+    // wait timers).
     const timer = backgroundShellRuntime.setTimer(() => {
       if (settled) return;
       settled = true;

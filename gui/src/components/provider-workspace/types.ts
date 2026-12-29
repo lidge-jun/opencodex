@@ -2,16 +2,12 @@ import type { AffinityResetRetry } from "../../provider-affinity-reset-retries";
 import type { QuotaFailureCode, QuotaUnknownReason } from "../../../../src/providers/quota-types";
 import type { AccountPauseEvidence } from "../../../../src/types/account-auto-pause";
 import type { OpenRouterProviderRouting } from "../../../../src/providers/openrouter-routing-contract";
-/**
- * provider-workspace/types.ts — shared view-model types for the Providers
- * workspace shell/rail/detail (WP080a). Data shapes only; no React.
- */
-import type { ProviderSortMode, WorkspaceItem } from "../../provider-workspace/catalog";
+import type { WorkspaceItem } from "../../provider-workspace/catalog";
 import type { AccountQuota } from "../../codex-quota-utils";
 import type { BrowserLaunch } from "../../oauth-browser-launch";
 import type { ApiTargetCapture } from "../../api";
 
-export type { ProviderSortMode, WorkspaceItem };
+export type { WorkspaceItem };
 
 /** Rail status facets (all on by default). */
 export type StatusFilter = { ready: boolean; needsSetup: boolean; unverified: boolean; disabled: boolean };
@@ -19,10 +15,6 @@ export type StatusFilter = { ready: boolean; needsSetup: boolean; unverified: bo
 /** Rail pricing facets. */
 export type PricingFilter = { free: boolean; paid: boolean };
 
-/**
- * Rail type facets. `login` covers oauth/forward providers — deliberately NOT
- * named "account" to avoid colliding with the accounts TIER (canonical openai only).
- */
 export type TypeFilter = { cloud: boolean; local: boolean; selfHosted: boolean; login: boolean };
 
 /** Per-provider usage totals for the workspace overview (30d window). */
@@ -44,10 +36,9 @@ export interface ProviderModelUsageRow {
   estimatedCostUsd?: number;
 }
 
-// Auth types consumed by ProviderAuthPanel (WP091).
-export type OAuthAccountHealthStatus = "healthy" | "cooldown" | "reauth_required" | "warning";
+type OAuthAccountHealthStatus = "healthy" | "cooldown" | "reauth_required" | "warning";
 
-export type AccountQuotaMode = "probe" | "passive" | "unsupported";
+type AccountQuotaMode = "probe" | "passive" | "unsupported";
 export interface AccountQuotaReading {
   /** Subscription name supplied by management independently of quota availability. */
   planLabel?: string;
@@ -135,12 +126,6 @@ export interface ProviderAuthHandlers {
   onPauseApiKey?: (provider: string, entry: ApiKeyRow, paused: boolean) => void | Promise<void>;
   onRemoveApiKey: (provider: string, entry: ApiKeyRow) => void | Promise<void>;
   onEditAlias: (provider: string, type: "oauth" | "api-key", id: string, current?: string) => void | Promise<void>;
-  /**
-   * Force a fresh quota read for this provider, resolving with whether it succeeded.
-   *
-   * Optional: the Codex account pool owns its own refresh control, and a caller that
-   * cannot force a read simply renders no button rather than one that does nothing.
-   */
   onRefreshQuota?: (provider: string) => Promise<boolean>;
 }
 
@@ -194,10 +179,6 @@ export type ProviderUpdateResult = {
   xaiResponsesOptInState?: WorkspaceItem["xaiResponsesOptInState"];
 };
 
-/**
- * A provider update callback. The optional capture is the form's render-owned target;
- * the transport must use it instead of re-deriving the live target at send time.
- */
 export type ProviderUpdateCallback = (
   name: string,
   patch: ProviderUpdatePatch,

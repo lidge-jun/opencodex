@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
@@ -14,11 +15,9 @@ import { standaloneApiTargets } from "../src/api-targets";
  * must be keyed by the target identity rather than the apiBase alone.
  */
 
-const globals = ["document", "window", "navigator", "localStorage", "sessionStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<(typeof globals)[number], PropertyDescriptor | undefined>;
+let dom: DomHarness;
 let win: Window;
 let root: Root | null = null;
-let originalFetch: typeof globalThis.fetch;
 
 function json(value: unknown): Response {
   return new Response(JSON.stringify(value), { status: 200, headers: { "content-type": "application/json" } });
@@ -40,36 +39,25 @@ async function mount(apiBase: string, targetKey: string): Promise<HTMLElement> {
 }
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)])) as typeof previous;
-  win = new Window({ url: "http://localhost/#codex-set" });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document },
-    window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator },
-    localStorage: { configurable: true, value: win.localStorage },
-    sessionStorage: { configurable: true, value: win.sessionStorage },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, writable: true, value: true },
-  });
+  dom = installDom({ url: "http://localhost/#codex-set", navigatorLanguage: "en-US", windowGlobals: ["sessionStorage"], saveGlobals: ["fetch"] });
+  win = dom.window;
   clearClientResourceStoresForTests();
-  originalFetch = globalThis.fetch;
 });
 
 afterEach(async () => {
-  if (root) {
-    const current = root;
-    root = null;
-    await act(async () => { current.unmount(); });
+  try {
+    if (root) {
+      const current = root;
+      root = null;
+      await act(async () => { current.unmount(); });
+    }
+  } finally {
+    try {
+      configureApiTargets(standaloneApiTargets(""));
+    } finally {
+      await dom.teardown();
+    }
   }
-  // Leave the shared api module on the default standalone target for the next file.
-  configureApiTargets(standaloneApiTargets(""));
-  Object.defineProperty(globalThis, "fetch", { configurable: true, value: originalFetch });
-  for (const key of globals) {
-    const descriptor = previous[key];
-    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-    else Reflect.deleteProperty(globalThis, key);
-  }
-  await win.happyDOM?.close?.();
 });
 
 test("a logical target change starts a fresh Multi-auth frame", async () => {

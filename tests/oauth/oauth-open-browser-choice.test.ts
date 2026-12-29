@@ -82,7 +82,6 @@ describe("POST /api/oauth/login honors the choice", () => {
   test("declining spawns nothing but still hands back the link to copy", async () => {
     const { opened, url } = await startLogin({ openBrowser: false }, config());
     expect(opened).toEqual([]);
-    // Declining must never mean losing the way in.
     expect(url).toBe("https://accounts.x.ai/oauth/authorize?code_challenge=x");
   });
 

@@ -61,8 +61,6 @@ describe("Codex sign-in lockout behind a stopped proxy (#5261)", () => {
     const hinted = lockedOutConfig(OCX_ROUTING_MARKER_LINE);
     expect(hasInjectedOpenaiBaseUrl(hinted)).toBe(true);
     expect(hasInjectedCodexRouting(hinted)).toBe(true);
-    // Byte-identical recovery from either marker: the two forms must not diverge, or an
-    // install that upgraded mid-incident would restore differently from one that did not.
     expect(stripOpencodexConfig(hinted)).toBe(stripOpencodexConfig(lockedOutConfig(OCX_SECTION_MARKER)));
   });
 
@@ -70,8 +68,6 @@ describe("Codex sign-in lockout behind a stopped proxy (#5261)", () => {
     const restored = stripOpencodexConfig(lockedOutConfig(OCX_ROUTING_MARKER_LINE));
     expect(restored).not.toContain("openai_base_url");
     expect(restored).not.toContain("experimental_realtime_ws_base_url");
-    // The catalog pointer has to go with the routing. Left behind, it names a file only
-    // opencodex maintains, and Codex fails on a missing model_catalog_json target.
     expect(restored).not.toContain("opencodex-catalog.json");
     expect(restored).not.toContain("Auto-injected by opencodex");
     expect(restored).toContain('model = "gpt-5.5"');
@@ -86,8 +82,6 @@ describe("Codex sign-in lockout behind a stopped proxy (#5261)", () => {
 
     const first = setRootOpenaiBaseUrl(legacy, 10100);
     expect(first.keptUserBaseUrl).toBe(false);
-    // Each writer refreshes only the marker it owns, so after the routing key alone the
-    // realtime marker is still the legacy line. Refreshed in place, never appended.
     expect(markers(first.content)).toEqual([OCX_ROUTING_MARKER_LINE, OCX_SECTION_MARKER]);
     expect(setRootOpenaiBaseUrl(first.content, 10100).content).toBe(first.content);
 
@@ -113,7 +107,6 @@ describe("Codex sign-in lockout behind a stopped proxy (#5261)", () => {
   });
 
   test("the advice stays silent when it would be wrong or unactionable", () => {
-    // A live proxy is not this failure.
     expect(deadProxyRoutingAdviceLines({ proxyUp: true, routingKind: "opencodex-local" })).toEqual([]);
     // Routing we do not own: `ocx restore` would not remove it, so promising it would mislead.
     for (const routingKind of ["native", "custom-local", "custom-remote", "unknown"] as const) {
@@ -133,7 +126,6 @@ describe("Codex sign-in lockout behind a stopped proxy (#5261)", () => {
 });
 
 describe("a Codex catalog pointer whose file is gone (#5261)", () => {
-  /** Builds a root config naming `catalogPath`, in the escaped form TOML actually stores. */
   const configNaming = (catalogPath: string) =>
     `model = "gpt-5.5"\nmodel_catalog_json = ${JSON.stringify(catalogPath)}\n`;
 
@@ -181,7 +173,6 @@ describe("a Codex catalog pointer whose file is gone (#5261)", () => {
     expect(lines.length).toBeGreaterThan(0);
     const joined = lines.join(" ");
     expect(joined).toContain("/somewhere/opencodex-catalog.json");
-    // Regenerating and removing are different outcomes; the user picks, so both are offered.
     expect(joined).toContain("ocx start");
     expect(joined).toContain("ocx restore");
     expect(missingCodexCatalogLines(null)).toEqual([]);

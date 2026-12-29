@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import ProviderSettings from "../src/components/provider-workspace/ProviderSettings";
@@ -11,23 +12,16 @@ import type { ProviderPayloadForm } from "../src/provider-payload";
 import { AddProviderFormPane } from "../src/components/add-provider-form-pane";
 import { chooseOption, selectTrigger } from "./helpers/custom-select";
 
-const globals = ["document", "window", "navigator", "localStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<string, unknown>;
+let dom: DomHarness;
 let win: Window;
 let root: Root | undefined;
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)]));
-  win = new Window({ url: "http://localhost/#providers" });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
-  for (const [key, value] of Object.entries({ document: win.document, window: win, navigator: win.navigator, localStorage: win.localStorage, IS_REACT_ACT_ENVIRONMENT: true })) {
-    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
-  }
+  dom = installDom({ url: "http://localhost/#providers", navigatorLanguage: "en-US" });
+  win = dom.window;
 });
 afterEach(async () => {
-  await act(async () => { root?.unmount(); });
+  await dom.teardown(root);
   root = undefined;
-  win.close();
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: previous[key] });
 });
 
 const provider = (value?: boolean): WorkspaceItem => ({

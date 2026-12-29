@@ -5,7 +5,7 @@
  * the Anthropic Paid API monthly credit badge.
  *
  * One row per key, columns in the order of `locales`; spread into the catalogs through
- * `shellV2Copy(locale)` so the 12 giant `{locale}.ts` files stay untouched and conflict-free.
+ * `shellV2Copy(locale)` so the 12 locale entry files stay untouched.
  */
 type Locale = "en" | "ko" | "de" | "fr" | "zh" | "zh-TW" | "ru" | "ja" | "tr" | "vi" | "pt" | "es";
 const locales: readonly Locale[] = ["en", "ko", "de", "fr", "zh", "zh-TW", "ru", "ja", "tr", "vi", "pt", "es"];

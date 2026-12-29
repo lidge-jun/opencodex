@@ -3,15 +3,15 @@
  * setting, saves only that one field, and reconciles with the runtime after an ambiguous save.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import NativePassthroughSetting from "../src/components/provider-workspace/NativePassthroughSetting";
 import { LanguageProvider } from "../src/i18n/provider";
 import { DICTS } from "../src/i18n/shared";
 
-const domGlobals = ["document", "window", "navigator", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previousDomGlobals: Record<(typeof domGlobals)[number], PropertyDescriptor | undefined>;
+let dom: DomHarness;
 let testWindow: Window;
 let mountedRoots: Root[];
 
@@ -22,31 +22,12 @@ async function flush(): Promise<void> {
 }
 
 beforeEach(() => {
-  previousDomGlobals = Object.fromEntries(
-    domGlobals.map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]),
-  ) as typeof previousDomGlobals;
-  testWindow = new Window({ url: "http://proxy/" });
-  Object.defineProperty(testWindow.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
+  dom = installDom({ url: "http://proxy/", navigatorLanguage: "en-US", omit: ["localStorage"], saveGlobals: ["fetch"] });
+  testWindow = dom.window;
   mountedRoots = [];
 });
 
-afterEach(async () => {
-  for (const root of mountedRoots) {
-    await act(async () => { root.unmount(); });
-  }
-  for (const key of domGlobals) {
-    const descriptor = previousDomGlobals[key];
-    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-    else delete (globalThis as Record<string, unknown>)[key];
-  }
-  await testWindow.happyDOM?.close?.();
-});
+afterEach(async () => { await dom.teardown(mountedRoots); });
 
 function stubClaudeCode(
   get: { nativePassthrough?: boolean } | "fail" | (() => Response | Promise<Response>),

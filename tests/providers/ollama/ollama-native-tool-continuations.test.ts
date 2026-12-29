@@ -188,7 +188,6 @@ describe("Ollama late-result attribution budget", () => {
       });
       expect(OLLAMA_LATE_ATTRIBUTION_LIMIT_MESSAGE).toContain("256 KiB");
       expect(OLLAMA_LATE_ATTRIBUTION_LIMIT_MESSAGE).toContain("new thread");
-      // A local refusal never reaches Ollama.
       expect(upstreamCalls).toEqual([]);
     } finally {
       releaseSpendHome();

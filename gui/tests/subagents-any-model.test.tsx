@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import Subagents from "../src/pages/Subagents";
@@ -10,8 +10,7 @@ import { LanguageProvider } from "../src/i18n/provider";
  * what runs when nobody names a model, and its pick is always the saved Codex default.
  */
 
-const globals = ["document", "window", "navigator", "localStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let container: HTMLElement;
 let root: Root | null = null;
 let settings: Record<string, unknown> = {};
@@ -21,9 +20,8 @@ let base = 0;
 let heldPut: Promise<void> | null = null;
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previous;
-  const window = new Window({ url: "http://localhost/" });
-  Object.defineProperty(window.navigator, "language", { configurable: true, value: "en-US" });
+  dom = installDom({ navigatorLanguage: "en-US", saveGlobals: ["fetch"], createHost: true });
+  container = dom.host;
   puts = [];
   heldPut = null;
   settings = { model: null, effort: null, efforts: ["high"], syncCodexSubagentDefaults: false, subagentAnyModel: false,
@@ -33,28 +31,22 @@ beforeEach(() => {
     "/api/injection-model": () => settings,
     "/api/v2": () => ({ enabled: false, multiAgentMode: "v1" }),
   };
-  for (const [key, value] of Object.entries({
-    document: window.document, window, navigator: window.navigator, localStorage: window.localStorage,
-    IS_REACT_ACT_ENVIRONMENT: true,
-    fetch: async (url: string, init?: RequestInit) => {
-      const path = new URL(String(url)).pathname;
-      if (init?.method === "PUT" && path === "/api/injection-model") {
-        const patch = JSON.parse(String(init.body)) as Record<string, unknown>;
-        puts.push(patch);
-        await heldPut;
-        settings = { ...settings, ...patch };
-      }
-      const body = replies[path]?.() ?? {};
-      return { ok: true, status: 200, text: async () => JSON.stringify(body), json: async () => body } as unknown as Response;
-    },
-  })) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
-  container = window.document.createElement("div") as unknown as HTMLElement;
-  window.document.body.appendChild(container as never);
+  dom.setFetch((async (url: string, init?: RequestInit) => {
+        const path = new URL(String(url)).pathname;
+        if (init?.method === "PUT" && path === "/api/injection-model") {
+          const patch = JSON.parse(String(init.body)) as Record<string, unknown>;
+          puts.push(patch);
+          await heldPut;
+          settings = { ...settings, ...patch };
+        }
+        const body = replies[path]?.() ?? {};
+        return { ok: true, status: 200, text: async () => JSON.stringify(body), json: async () => body } as unknown as Response;
+      }) as typeof fetch);
 });
 
 afterEach(async () => {
-  if (root) { const current = root; await act(async () => { current.unmount(); }); root = null; }
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: previous[key] });
+  await dom.teardown(root);
+  root = null;
 });
 
 const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });

@@ -66,28 +66,17 @@ const decoder = new TextDecoder();
 
 /** Parameter id advertised by Cursor's `default` model for its Cost/Balance/Intelligence control. */
 export const CURSOR_ROUTING_LEVEL_PARAMETER_ID = "optimization";
-// Cursor external workers reject oversized root replay sets with a late invalid_argument after
-// hydrating every blob (observed at 208 roots with usedTokens=0). Keep headroom below that boundary,
-// retaining all system prompts and the newest model-visible history. Cursor IDE similarly bounds /
-// compacts long conversations rather than replaying an unbounded message list.
+// Cursor external workers reject oversized root replay sets with a late invalid_argument after hydrating
+// every blob (observed at 208 roots with usedTokens=0).
 export const CURSOR_EXTERNAL_ROOT_BLOB_LIMIT = 192;
 /** Approximate prompt-size guard; tool schemas and protocol framing consume context separately. */
 export const CURSOR_EXTERNAL_ROOT_BYTE_LIMIT = 512 * 1024;
 /** Honest placeholder when native Composer history has a toolCall with no matching toolResult. */
 export const CURSOR_MISSING_TOOL_RESULT = "[missing tool_result for this tool_use in history]";
-/**
- * Byte budget for the serialized arguments named inside ONE replayed tool-result envelope. The
- * invocation identifies the call; the result is the payload. Without an independent cap, a single
- * large-but-legitimate argument (a 600 KiB file write) consumed the whole root history budget and
- * the result output was truncated away instead.
- */
+/** Byte budget for the serialized arguments named inside ONE replayed tool-result envelope. */
 export const CURSOR_INVOCATION_ARGUMENTS_BYTE_LIMIT = 2 * 1024;
 
-/**
- * Action text for external-model tool-result continuations. Native models keep
- * resumeAction; external wire models continue as userMessageAction so the
- * results already stored in history blobs are visible without a ResumeAction.
- */
+/** Action text for external-model tool-result continuations. */
 export const CURSOR_EXTERNAL_TOOL_CONTINUATION_TEXT =
   "Continue: the requested tool results are provided in the conversation history above.";
 
@@ -128,11 +117,7 @@ function jsonBlob(value: unknown): { data: Uint8Array; serialized: string } {
 type RootBlobCandidate = {
   data: Uint8Array;
   byteLength: number;
-  /**
-   * The exact JSON handed to storeCursorBlob(). Retained so a token estimate can read
-   * what the wire actually carries without re-serializing — and without drifting from
-   * it after pruning or truncation (#373).
-   */
+  /** The exact JSON handed to storeCursorBlob(). */
   serialized: string;
   role: "system" | "user" | "assistant" | "toolResult";
   messageIndex?: number;
@@ -141,10 +126,8 @@ type RootBlobCandidate = {
   /** Wire role for tool evidence on a corrective replay; logical pruning role stays toolResult. */
   toolResultRole?: "user";
   /**
-   * Set when a tool result was truncated past the point where any of its own output survives — either down
-   * to the truncation marker alone, or mid-envelope before the `output:` line. The model reads both as an
-   * empty answer to its own call, so a caller deciding whether the result "survived" must be able to tell
-   * them apart from a real one (devlog 260829 070).
+   * Set when a tool result was truncated past the point where any of its own output survives — either
+   * down to the truncation marker alone, or mid-envelope before the `output:` line.
    */
   outputElided?: true;
 };
@@ -237,38 +220,17 @@ function assistantRootText(
   return stripAssistantEchoedToolEnvelope(raw);
 }
 
-// Cursor builds the actual model prompt from rootPromptMessagesJson (turns[] is UI/display metadata),
-// so prior history must be replayed here or a ResumeAction has nothing model-visible to continue from.
-// The active user message is excluded because it travels in the action. When the continuation cannot
-// rely on native MCP turn state, tool results stay assistant-role text with a [Tool Result] /
-// [Tool Error] marker so Cursor does not wrap them as `<user_query>` (#1992). Other native resume
-// models carry the paired MCP result on turns[] only; Auto gets the root text too (#8538) with the
-// echo strip armed (cursorReplaysToolResultInRoot). Each entry is a SHA-256 blob ID.
+// Cursor builds the actual model prompt from rootPromptMessagesJson (turns[] is UI/display metadata), so
+// prior history must be replayed here or a ResumeAction has nothing model-visible to continue from.
 export function rootPromptMessages(
   request: CursorRunRequest,
   requestScope: CursorBlobRequestScopeToken,
   codeMode: boolean,
-  /**
-   * Calls indexed from the FULL history. The checkpoint path replays only a suffix of
-   * `rawMessages`, so a result in that suffix can have its originating call before the cut; indexing
-   * from the slice alone silently dropped the invocation line for every checkpoint continuation,
-   * which is where the defect this line prevents actually reappeared in live use.
-   */
+  /** Calls indexed from the FULL history. */
   knownCalls?: Map<string, Extract<OcxAssistantContentPart, { type: "toolCall" }>>,
-  /**
-   * Full-history index of `rawMessages[0]` for this call. Non-zero only on the checkpoint path, where
-   * only a suffix is replayed but `knownCalls` still spans full history; the positional bound needs
-   * both sides in the same space (devlog 260829 060).
-   */
+  /** Full-history index of `rawMessages[0]` for this call. */
   knownCallsOffset = 0,
-  /**
-   * Roots the decoded checkpoint already carries, which this call's pruning must leave room for.
-   *
-   * The envelope guard downstream measures checkpoint roots PLUS this suffix and throws a
-   * non-retryable 400 when the total exceeds the limit. Pruning against the full limit therefore
-   * emitted a suffix that was individually legal and cumulatively fatal — invisible until suffix
-   * replay actually grew (devlog 260829 070, audit r8 finding 3).
-   */
+  /** Roots the decoded checkpoint already carries, which this call's pruning must leave room for. */
   carriedRoots: { count: number; byteLength: number } = { count: 0, byteLength: 0 },
 ): {
   ids: Uint8Array[];
@@ -276,27 +238,11 @@ export function rootPromptMessages(
   historyMessageStart: number;
   /** Serialized text of the roots that survived pruning, in wire order. */
   serialized: string[];
-  /**
-   * Source message index of each HISTORY root that survived pruning (system roots excluded).
-   *
-   * The checkpoint caller needs to know whether the specific message it is continuing from survived.
-   * Neither role nor text can answer that: roles repeat, and matching the result's own output against the
-   * serialized root fails on JSON escaping the moment real output contains a newline or a quote — which
-   * made live continuations abandon their checkpoint on every turn (devlog 260829 070).
-   */
+  /** Source message index of each HISTORY root that survived pruning (system roots excluded). */
   historyMessageIndexes: number[];
-  /**
-   * Message indexes whose root survived pruning but lost ALL of its own output to truncation, so only the
-   * truncation marker remains. Aligned with nothing — membership is the whole signal (devlog 260829 070).
-   */
+  /** Message indexes whose root survived pruning but lost all output to truncation. */
   historyOutputElided: number[];
-  /**
-   * Message indexes of the trailing tool-result run as PRUNING saw it — root space, not raw-message space.
-   * The two spaces diverge: a bare tool call with no text emits no root, so two sequentially-executed
-   * results become adjacent roots while a raw-space scan still sees a trailing run of one. A caller that
-   * re-derives the run from `rawMessages` therefore cannot see a result this function dropped for count
-   * (audit r10). Emitted so the abandon decision reads the same set pruning acted on.
-   */
+  /** Message indexes of the trailing tool-result run as PRUNING saw it — root space, not raw-message space. */
   activeMessageIndexes: number[];
 } {
   const entries = systemPromptBlobs(request);
@@ -316,17 +262,14 @@ export function rootPromptMessages(
 
   const externalModel = isCursorExternalWireModel(request.modelId);
   const echoToolResultInRoot = cursorReplaysToolResultInRoot(request.modelId);
-  // Replayed results name the invocation that produced them; without it the result is orphaned
-  // (devlog 260829 000_rca). Indexed once per request rather than rescanned per result.
+  // Replayed results name the invocation that produced them; without it the result is orphaned. Indexed
+  // once per request rather than rescanned per result.
   const replayedCalls = echoToolResultInRoot ? (knownCalls ?? toolCallsByCallId(messages)) : undefined;
   const lastRawIsToolResult = messages.at(-1)?.role === "toolResult";
   const activeUserIndex = lastRawIsToolResult ? -1 : lastActionIndex(messages);
-  // Repetition breaker (devlog 260826 gap-9): external full-replay flattens history to text,
-  // so N identical assistant/tool-result rounds replay as N identical lines and PRIME the model
-  // to emit the same line again (self-reinforcing loop: S2a 180x, identical-probe repetition).
-  // Collapse consecutive same-role duplicates within one user turn into one entry + a count marker.
-  // Track assistant narration separately from tool results so a real narration→tool→result cycle
-  // cannot reset the breaker before the next identical narration arrives.
+  // Repetition breaker: external full-replay flattens history to text, so N identical
+  // assistant/tool-result rounds replay as N identical lines and PRIME the model to emit the same line
+  // again (self-reinforcing loop: S2a 180x, identical-probe repetition).
   const replayRuns = new Map<RootBlobCandidate["role"], {
     text: string;
     entry: RootBlobCandidate;
@@ -351,10 +294,6 @@ export function rootPromptMessages(
         { role: payload.role, content: [{ type: "text", text: marked }] },
         role,
         // `text` must mirror the payload actually stored, not the unmarked text it was built from.
-        // It did not, and every consumer that rebuilds a root from `text` therefore dropped the run
-        // note: truncating a collapsed root silently deleted the "produced N times" line, and so did
-        // the invocation-argument restoration below. The note is the repetition breaker's per-entry
-        // half, so losing it re-primes the self-reinforcing loop the breaker exists to end.
         { ...opts, text: marked, messageIndex: previous.entry.messageIndex ?? opts.messageIndex },
       );
       entries[previous.entryIndex] = replacement;
@@ -411,15 +350,12 @@ export function rootPromptMessages(
           if (count > maxToolCallCount) maxToolCallCount = count;
         }
       }
-      // Assistant tool CALLS are NOT replayed as a separate visible "[Tool Call]" entry: a model
-       // few-shot-mimics that marker and emits later tool calls as inert text (363-B guard in
-      // tests/providers/cursor/cursor-tool-continuation.test.ts). The invocation is instead named INSIDE the paired
-      // "[Tool Result]" envelope below, which carries the same information without a mimickable
-      // call template (devlog 260829 002_audit_round2).
+      // Assistant tool calls are not replayed as separate "[Tool Call]" entries so the model does not
+      // mimic them as inert text; the invocation is named inside the paired "[Tool Result]" envelope.
     } else if (message.role === "toolResult") {
-      // Other native resume models receive the paired MCP result through turns[] only; Auto needs
-      // the text as well (#8538), and its envelope echo (#2317) is stripped and reminted in
-      // src/adapters/cursor.ts under the same predicate.
+      // Other native resume models receive the paired MCP result through turns[] only; Auto needs the
+      // text as well, and its envelope echo is stripped and reminted in src/adapters/cursor.ts under the
+      // same predicate.
       if (!echoToolResultInRoot) continue;
       // #1920: the prefix must reflect the NORMALIZED error state (an empty
       // node_repl result is an error even when the runtime said isError=false).
@@ -451,79 +387,32 @@ export function rootPromptMessages(
   // native model or a non-external one, which never assemble a trailing run here at all.
   let activeMessageIndexes: number[] = [];
   if (externalModel) {
-    // A non-zero offset means `rawMessages[0]` is NOT the conversation start: only the checkpoint
-    // path passes one, and it passes `suffixStart`, the count of messages the checkpoint carries.
-    // Named rather than tested inline because `knownCallsOffset` answers two different questions —
-    // where to re-base a position (#2936) and whether this history has a covered predecessor — and
-    // collapsing them back into one bare `!== 0` is how the second meaning gets lost again.
+    // A non-zero offset means `rawMessages[0]` is NOT the conversation start: only the checkpoint path
+    // passes one, and it passes `suffixStart`, the count of messages the checkpoint carries.
     const suffixContinuesCoveredTurn = knownCallsOffset > 0;
     const systemEntries = entries.slice(0, systemEntryCount);
     const history = entries.slice(systemEntryCount);
     const systemBytes = systemEntries.reduce((sum, entry) => sum + entry.byteLength, 0);
     // On the checkpoint path the caller appends ONLY the history roots to what the checkpoint already
     // carries (`suffixHistoryIds` is `ids.slice(suffixSystemCount)`), and the system roots the checkpoint
-    // carries are already inside `carriedRoots`. Subtracting `systemEntryCount` there charges for them
-    // twice, which cost a slot that was genuinely free: at 190 carried roots the limit came out 1 when 2
-    // results fit, and the count bound below then dropped an answered call for no reason (audit r10).
+    // carries are already inside `carriedRoots`.
     const chargeableSystemCount = suffixContinuesCoveredTurn ? 0 : systemEntryCount;
     const historyLimit = Math.max(0, CURSOR_EXTERNAL_ROOT_BLOB_LIMIT - chargeableSystemCount - carriedRoots.count);
-    // Only the COUNT is relaxed. The byte side keeps charging `systemBytes` on both paths: the same
-    // double-charge argument applies in principle, but no configuration could be found where relaxing it
-    // changes the assembled payload — 6 crossings of carried bytes against system size against result size
-    // in the deciding band produced byte-identical output with and without it. Untested new code on the
-    // envelope path is a liability rather than a saving, and charging the bytes twice only ever errs
-    // conservative, so the relaxation is deliberately not made here (audit r11).
+    // Only the COUNT is relaxed.
     const historyBudget = Math.max(0, CURSOR_EXTERNAL_ROOT_BYTE_LIMIT - systemBytes - carriedRoots.byteLength);
 
     // Retain the active trailing tool-result block when it fits (may truncate text).
-    // If even a truncation marker cannot fit the remaining budget, omit it rather than
-    // emitting an oversized root blob.
-    //
-    // Walk past any SYNTHETIC trailing root first. The repetition breaker above appends a
-    // `[context note]` user root after the transcript, and it stands for no message, so it carries no
-    // `messageIndex`. Without this step the result-run walk stopped dead on that note: `activeStart`
-    // came out equal to `history.length`, the trailing run was empty, and the results lost their
-    // trailing-run status entirely — they fell through to `prior` and were pruned as ordinary history,
-    // with no "keep at least one" guarantee and an empty `activeMessageIndexes` that sent the abandon
-    // check back to the raw-message scan it must not use. Measured: a note-armed continuation at 186
-    // carried roots was retained where the same shape without the note correctly abandoned, and the
-    // note arms on three identical assistant narrations — the runaway-repetition shape this whole unit
-    // exists to end, so the one input most likely to hit it (audit r11).
     let activeEnd = history.length;
     while (activeEnd > 0 && history[activeEnd - 1]?.messageIndex === undefined) activeEnd -= 1;
     let activeStart = activeEnd;
     while (activeStart > 0 && history[activeStart - 1]?.role === "toolResult") activeStart -= 1;
     // Reserve the synthetic tail's slots and bytes FIRST, and express every budget below net of it.
-    // The tail is appended after all pruning, so a block that spends its room overruns the envelope,
-    // and a block that divides the gross budget produces shares that cannot fit once it returns. Both
-    // happened: the equal-share pass became structurally unfittable and fell through to deleting a whole
-    // result, and the initiator-recovery block committed 51 bytes over the limit (audit r11, r12).
-    // Affordability is decided BEFORE the reservation, because the reservation cannot represent a
-    // deficit. `Math.max(0, …)` turns "the note cannot be paid for" into "the note costs nothing", and
-    // the tail was appended regardless — so an envelope with 26 bytes free emitted a 246-byte note and
-    // overran by 220. Holding the tail out of `historyEntries` is what made that unrecoverable: no block
-    // below could see it to charge it.
-    //
-    // A trailing tool result hid this, because the abandon check's survival disjuncts rescue that shape.
-    // The exposed shape is a turn that does NOT end in a result — an ordinary user interjection after a
-    // repetitive stretch — where nothing else bounds the tail: 13 of 42 positions threw the
-    // non-retryable 400 with the note armed and none without it (audit r13).
-    //
-    // When it does not fit, the note is dropped. That is the unit's own priority order: a missing
-    // instruction is recoverable, a missing tool result restarts the loop this unit exists to end.
     const syntheticEntries = history.slice(activeEnd);
     const syntheticCountRaw = syntheticEntries.length;
     const syntheticBytesRaw = syntheticEntries.reduce((sum, entry) => sum + entry.byteLength, 0);
     // BOTH axes. The count conjunct was briefly dropped as inert on the reasoning that the count bound
-    // below keeps one result and therefore always leaves a slot — which is exactly wrong at
-    // `historyLimit === 1`, where that one free slot is the one the result takes. The note was then judged
-    // affordable on bytes, the reservation clamped to 0, and the append pushed full replay to 193 roots:
-    // four armed-only `CursorRootEnvelopeLimitError` throws at 191 system prompts, on both tails and both
-    // suffix widths, where the same request without the note assembled 192 and succeeded.
-    //
-    // The sweep that called it inert varied CARRIED roots on the checkpoint path, where the count-full
-    // disjunct abandons the checkpoint before `historyLimit` can reach 1. The reachable route is full
-    // replay with many system prompts, and full replay has no abandon branch to rescue it (audit r14).
+    // below keeps one result and therefore always leaves a slot — which is exactly wrong at `historyLimit
+    // === 1`, where that one free slot is the one the result takes.
     const syntheticAffordable = historyBudget - syntheticBytesRaw >= 0
       && historyLimit - syntheticCountRaw >= 1;
     const syntheticCount = syntheticAffordable ? syntheticCountRaw : 0;
@@ -542,11 +431,7 @@ export function rootPromptMessages(
       .map(entry => entry.messageIndex)
       .filter((index): index is number => index !== undefined);
     let activeBytes = active.reduce((sum, entry) => sum + entry.byteLength, 0);
-    // Shrink every active result toward an equal share before dropping any of them. Review found
-    // that the previous `active.shift()` loop DELETED whole results: three ~220 KB results emitted
-    // only the last two, and `call_0` vanished with its tool call still in the transcript. A
-    // missing result is worse than a truncated one — the model sees a call it never got an answer
-    // to, which is the pairing break #1527 reports, and the caller cannot tell it happened.
+    // Shrink every active result toward an equal share before dropping any of them.
     if (active.length > 1 && activeBytes > historyBudgetForReal) {
       const share = Math.floor(historyBudgetForReal / active.length);
       for (let index = 0; index < active.length; index++) {
@@ -573,18 +458,7 @@ export function rootPromptMessages(
         activeBytes = 0;
       }
     }
-    // COUNT-bound the trailing run, not only its bytes. `historyLimit` already subtracts what the
-    // checkpoint carries, but until now it was consulted ONLY by the prior-history loop below, and
-    // `historyEntries` was assembled as `[...keptPrior, ...active]` with no count check at all. The
-    // shrink/drop loops above answer to `historyBudget` alone — `truncateToolResultBlob` makes a
-    // result smaller, it never removes one to free a root SLOT — so a parallel tool-call batch
-    // arrived unbounded: 190 carried roots plus a 3-result batch assembled 193 and threw the
-    // non-retryable 400 this unit exists to remove (audit r9). Sequential pairs hid it, because a
-    // trailing run of length 1 is the one case where the abandon test's `+ 1` is exactly right.
-    //
-    // Drop the OLDEST results first, matching the direction byte pressure already prunes, and keep
-    // at least one: a continuation with no result is worthless, and the abandon decision downstream
-    // reads `historyMessageIndexes` to notice exactly that and fall back to a full replay.
+    // COUNT-bound the trailing run, not only its bytes.
     while (active.length > 1 && active.length > historyLimitForReal) {
       const dropped = active.shift();
       activeBytes -= dropped?.byteLength ?? 0;
@@ -594,13 +468,6 @@ export function rootPromptMessages(
     const keptPrior: RootBlobCandidate[] = [];
     let priorBytes = 0;
     // Take complete turns from the end: a turn starts at a user/developer root entry.
-    //
-    // Turn-granular admission needs a turn boundary to exist. A checkpoint suffix has NO user root at
-    // all — its initiating turn is inside the checkpoint — so `turnStart` walks to 0, the entire prior
-    // block becomes one all-or-nothing pseudo-turn, and the first budget overrun drops ALL of it.
-    // Measured on the checkpoint path with 8 pairs of 64 KiB results: 2 roots, unchanged by the orphan
-    // guard fix, because there was nothing left for that guard to strip. Admitting entry-by-entry keeps
-    // as much recent history as fits instead of none (devlog 260829 070, audit r8 finding 2).
     let i = prior.length - 1;
     while (i >= 0 && keptPrior.length + active.length < historyLimitForReal) {
       let turnStart = i;
@@ -626,26 +493,8 @@ export function rootPromptMessages(
     const trailingSynthetic = syntheticAffordable ? syntheticEntries : [];
     // Synthetic trailing roots — today only the repetition-breaker note — are held OUT of
     // `historyEntries` while the blocks below decide what survives, and appended once at assembly.
-    //
-    // They were briefly appended here instead, and every subsequent block then had to recognise a tail
-    // it could not identify except by position. The initiator-recovery loop below could not: its floor
-    // is "stop when one entry is left", so with `[toolResult, note]` it counted the note as the
-    // survivor and shifted off the RESULT — a 600 KB tool output replaced by 193 bytes of note, leaving
-    // a prompt that instructs the model to change strategy while showing it nothing its command
-    // returned. Measured 166 of 432 byte-pressure configurations losing an answer that way. Keeping the
-    // tail out means those blocks stay purely about real history and cannot mistake one for the other;
-    // the budgets still charge for it, which is what stops it overrunning the envelope (audit r12).
     const historyEntries = [...keptPrior, ...active];
     // Guard against orphan assistant / toolResult at the start of the retained suffix.
-    //
-    // Premised on `history` starting where the CONVERSATION starts: only then does a leading
-    // assistant/result entry mean its user turn was pruned. A checkpoint suffix breaks that premise —
-    // it begins at `suffixStart`, so its first entry is routinely the assistant message whose
-    // initiating user turn is inside the checkpoint. Running the loop there strips pair after pair
-    // until only `active` survives, because the `break` fires only once the survivors ARE `active`:
-    // measured 2 roots for 1, 2, 3 and 4 completed pairs in the suffix, so a growing conversation
-    // replayed a constant payload and the model never saw the output of the command it just ran
-    // (devlog 260829 070).
     if (!suffixContinuesCoveredTurn) {
       while (historyEntries[0]?.role === "assistant" || historyEntries[0]?.role === "toolResult") {
         // Never drop the sole active tool-result block.
@@ -653,21 +502,7 @@ export function rootPromptMessages(
         historyEntries.shift();
       }
     }
-    // #1527: the surviving history must not begin with a tool result. Byte pressure can consume the
-    // whole budget with one large active result and drop the user turn that asked for it, and
-    // `conversationTurns()` then discards the result too for lack of a current turn — the wire
-    // request becomes system roots plus a bare result marker with no instruction, which a model
-    // answers in a handful of tokens.
-    //
-    // Recover the initiating root and pay for it out of the tool-result text instead.
-    //
-    // This needs no full-replay/checkpoint distinction, which is worth stating because the plan
-    // called for one. `activeStart > 0` confines the search to entries present in THIS call's
-    // history, so a checkpoint suffix can only ever recover a turn from inside its own uncovered
-    // slice — never one the checkpoint already carries. And for a suffix that does contain its
-    // initiating turn, recovery is exactly as necessary as it is for a full replay: mode-gating it
-    // would have recreated this defect for checkpoint continuations. Mutation testing found that;
-    // the mode flag could not be made to fail a test because it was never load-bearing.
+    // #1527: the surviving history must not begin with a tool result.
     if (
       historyEntries.length > 0
       && historyEntries[0]?.role === "toolResult"
@@ -685,16 +520,7 @@ export function rootPromptMessages(
           historyEntries.length = 0;
           historyEntries.push(...withInitiator);
         } else {
-          // Make room for the initiator instead of abandoning it. Review found that gating this on
-          // `historyEntries.length === 1` left the defect fully intact for the far more common
-          // multi-result shape: one system root plus 191 small trailing results already fills the
-          // count limit, so the initiator did not fit, the single-result branch did not apply, and
-          // the request went out as 191 bare results with nothing asking for them — inside the new
-          // envelope, so the guard could not catch it either.
-          //
-          // Drop the OLDEST results first, which is the same direction the byte-pressure loop above
-          // already prunes, then truncate whatever survives. An instruction with fewer or shorter
-          // results is answerable; results with no instruction are not.
+          // Make room for the initiator instead of abandoning it.
           const kept = [...historyEntries];
           while (kept.length > 1 && kept.length + 1 > historyLimitForReal) kept.shift();
           let keptBytes = kept.reduce((sum, entry) => sum + entry.byteLength, 0);
@@ -728,10 +554,7 @@ export function rootPromptMessages(
     historyMessageStart = firstKept?.messageIndex ?? (messages.length);
   }
 
-  // Refund envelope bytes the assembled set left unused to invocation arguments the per-call cap
-  // clipped. Gated on `echoToolResultInRoot`, not `externalModel`: native `composer-2.5` echoes its
-  // results into roots without being an external wire model, so the narrower gate would leave the one
-  // native model that has clipped invocation lines capped for no reason (#4516).
+  // Refund envelope bytes the assembled set left unused to invocation arguments the per-call cap clipped.
   if (echoToolResultInRoot && replayedCalls) {
     selected = restoreClippedInvocationArguments(
       selected,
@@ -802,16 +625,7 @@ function historyContentText(message: OcxMessage): string {
 
 const BASE64_PATTERN = /^[A-Za-z0-9+/]*={0,2}$/;
 
-/**
- * Decode a Codex inline image into Cursor wire bytes.
- *
- * `OcxImageContent.imageUrl` is either a `data:` URL or a remote https URL, so this cannot reuse
- * the MCP helper (which takes bare base64 plus a separate mime). It layers strict validation over
- * the shared `parseDataUrl` rather than tightening it, because Anthropic, Google, and Command Code
- * share that parser. `Buffer.from(x, "base64")` accepts many invalid strings silently, so the
- * charset is checked explicitly. Remote URLs are out of scope: `McpImageContent` needs bytes, and
- * fetching here would put network IO inside request construction.
- */
+/** Decode a Codex inline image into Cursor wire bytes. */
 function decodeInlineImage(imageUrl: string): { bytes: Uint8Array; mimeType: string } | undefined {
   const parsed = parseDataUrl(imageUrl);
   if (!parsed) return undefined;
@@ -826,12 +640,8 @@ function decodeInlineImage(imageUrl: string): { bytes: Uint8Array; mimeType: str
   }
 }
 
-/**
- * A degraded image must never make a step LARGER than the legacy encoding did, or this change
- * could fail admission for a request that previously fit. The old placeholder was
- * `[image input unsupported by Cursor adapter phase 3: <detail>]`; anything we emit in its place
- * is truncated to that budget so the zero-image case is byte-bounded by the pre-change behavior.
- */
+// A degraded image must never make a step LARGER than the legacy encoding did, or this change could fail
+// admission for a request that previously fit.
 const LEGACY_IMAGE_PLACEHOLDER_BUDGET =
   "[image input unsupported by Cursor adapter phase 3: auto]".length;
 
@@ -849,11 +659,6 @@ type DecodedResultPart =
 
 type NormalizedToolResult = { text: string; isError: boolean };
 
-/**
- * Decode a tool result's parts ONCE. `toolCallStep` may re-serialize a step several times while
- * shrinking it to fit blob admission, and decoding base64 on every attempt made that loop
- * quadratic (an audit measured ~3s for 100 images).
- */
 function decodeResultParts(message: OcxToolResultMessage): DecodedResultPart[] | undefined {
   const content = message.content;
   if (typeof content === "string") return undefined;
@@ -875,14 +680,7 @@ function countImages(parts: DecodedResultPart[] | undefined): number {
   return parts ? parts.filter(p => p.kind === "image").length : 0;
 }
 
-/**
- * Build the wire content items for a tool result, preserving part order.
- *
- * Images become real `McpImageContent` — the Cursor schema has an image case on
- * `McpToolResultContentItem`, and `native-exec-mcp.ts` already uses it for MCP-invoked tools.
- * Flattening them to placeholder text blinded every screenshot-returning tool (Computer Use,
- * browser QA) that Codex routes through this path.
- */
+/** Build the wire content items for a tool result, preserving part order. */
 function toolResultContentItems(
   message: OcxToolResultMessage,
   codeMode: boolean,
@@ -901,10 +699,8 @@ function toolResultContentItems(
   }
   const normalized = normalizedText ?? normalizedDecodedTextResult(message, parts, codeMode);
   if (normalized) {
-    // #1920/#1866: empty or failure-state Computer Use / node_repl results are
-    // normalized before they reach the native wire. Pure-text part arrays use
-    // the same newline-joined representation this serializer already emitted;
-    // image-bearing and undecodable results stay on the lossless part path.
+    // #1920/#1866: empty or failure-state Computer Use / node_repl results are normalized before they
+    // reach the native wire.
     return textItem(normalized.text);
   }
   // Images are dropped OLDEST first when the step must shrink: the most recent screenshot is the
@@ -913,9 +709,6 @@ function toolResultContentItems(
   const allowed = Math.max(0, Math.min(totalImages, maxImages));
   let seen = 0;
   // Consecutive text runs are newline-joined into ONE item, exactly as the legacy encoding did.
-  // Emitting one protobuf item per part adds per-item framing, which was enough to push a
-  // previously admissible step past the blob ceiling (round-3 audit: 1020 -> 1025 bytes at a
-  // 1024 limit). A result with no images must serialize identically to before this feature.
   const items: ReturnType<typeof create<typeof McpToolResultContentItemSchema>>[] = [];
   let pendingText: string[] = [];
   const flushText = () => {
@@ -957,14 +750,7 @@ function toolResultContentItems(
   return items;
 }
 
-/**
- * Serialize tool-call arguments for the replayed transcript, or `undefined` when they cannot be
- * serialized at all. `OcxToolCall.arguments` is always an object, but it originates in provider
- * JSON, so a cyclic or BigInt-bearing value must degrade instead of throwing inside request
- * encoding. The failure is reported as `undefined` rather than a marker string so callers can tell
- * "these two argument sets are equal" apart from "neither could be read" — collapsing both onto one
- * marker made every unserializable argument set compare equal to every other.
- */
+/** Serialize tool-call arguments for the replayed transcript, or `undefined` when they cannot be serialized at all. */
 function serializeToolCallArguments(args: Record<string, unknown>): string | undefined {
   try {
     const serialized = JSON.stringify(args);
@@ -998,16 +784,7 @@ function boundedUtf8ByteLength(text: string, maxBytes: number): number | undefin
   return bytes;
 }
 
-/**
- * Rendered argument text for one invocation line, bounded independently of the result it describes.
- *
- * The invocation is CONTEXT for a replayed result; the result itself is the payload. Serializing
- * arguments in full inverted that: a legitimate 600 KiB `write_file` argument consumed the entire
- * `CURSOR_EXTERNAL_ROOT_BYTE_LIMIT` history budget, so `truncateToolResultBlob` kept the invocation
- * prefix and cut the actual output away — reproducing the very orphaned-result failure this line
- * exists to prevent. A bounded prefix still identifies the call (tool name plus the head of its
- * arguments) while leaving the output room to survive.
- */
+/** Rendered argument text for one invocation line, bounded independently of the result it describes. */
 function serializedToolCallArgumentsText(serialized: string): string {
   if (boundedUtf8ByteLength(serialized, CURSOR_INVOCATION_ARGUMENTS_BYTE_LIMIT) !== undefined) return serialized;
   // The budget is the size of the RENDERED line, so the marker has to come out of it rather than be
@@ -1023,52 +800,13 @@ function toolCallArgumentsText(args: Record<string, unknown>): string {
   return serialized === undefined ? "[unserializable arguments]" : serializedToolCallArgumentsText(serialized);
 }
 
-/**
- * The invocation that produced a replayed tool result, rendered as ONE descriptive line inside the
- * result envelope.
- *
- * Why not a separate "[Tool Call]" entry: a model few-shot-mimics that marker and starts emitting
- * later tool calls as inert text instead of real tool frames, which halts multi-tool continuations
- * (363-B guard, tests/providers/cursor/cursor-tool-continuation.test.ts). Why it must exist at all: without any
- * record of the invocation, the replayed result is orphaned — its `call_id` refers to nothing the
- * model can see — and live cursor/grok-4.6 turns re-ran commands that had already succeeded while
- * narrating a phantom interrupt (devlog 260829 000_rca). A prose line inside the result satisfies
- * both: the invocation is visible, but there is no call-shaped template to copy.
- */
+/** The invocation that produced a replayed tool result, rendered as ONE descriptive line inside the result envelope. */
 function toolInvocationLine(call: Extract<OcxAssistantContentPart, { type: "toolCall" }>): string {
   return `invoked: ${namespacedToolName(call.namespace, call.name)} with ${toolCallArgumentsText(call.arguments)}`;
 }
 
-/**
- * Second pass over the assembled root set: spend envelope bytes nothing else claimed on invocation
- * arguments the per-call cap clipped.
- *
- * `CURSOR_INVOCATION_ARGUMENTS_BYTE_LIMIT` is charged while the envelope is still being built, so it
- * costs a call 2 KiB whether or not anything else wants those bytes. In a small replay nearly the
- * whole 192-root / 512 KiB envelope goes unused and the cap still bites: a 4,693-byte successful
- * `write_file` lost its tail inside a 6,011-byte replay, and because the result text does not repeat
- * the argument, the model could no longer see what it had just written (#4516).
- *
- * The cap stays, and admission is still decided on its 2 KiB prefix — it is what keeps a 600 KiB
- * argument from evicting the output it describes. This pass only refunds leftover aggregate bytes,
- * after every pruning and truncation decision is already final:
- *
- * - newest `toolResult` first, because the argument the model is most likely to still need is the
- *   one belonging to the call it just made;
- * - only out of `spare`, so restoring can never push the envelope past its own limit;
- * - never for an `outputElided` root, whose own output is already gone — widening the invocation
- *   there would spend the last free bytes describing an answer that is not present;
- *   this guard is load bearing, and it is not reachable the obvious way. Truncation undershoots
- *   its own budget by ~28 bytes, far less than a restoration costs, so a root that was merely
- *   truncated cannot pay. What pays is initiator recovery: after the equal-share pass elides a
- *   trailing run, recovery drops an elided sibling to fit the user turn, and the bytes it frees
- *   become spare. It needs the share to land in a narrow window — wide enough that the clipped
- *   invocation line survives, narrow enough that `output:` does not — and outside it the
- *   clipped-line lookup below declines the root first. `the skip refuses to widen an elided root
- *   even when spare would pay` pins a measured instance;
- * - never by dropping, shrinking or reordering another root, so nothing pruning chose to keep is
- *   evicted to pay for a wider invocation line.
- */
+// Second pass over the assembled root set: spend envelope bytes nothing else claimed on invocation
+// arguments the per-call cap clipped.
 function restoreClippedInvocationArguments(
   selected: RootBlobCandidate[],
   messages: readonly OcxMessage[],
@@ -1107,10 +845,7 @@ function restoreClippedInvocationArguments(
     const fullBytes = boundedUtf8ByteLength(full, clippedBytes + spare);
     if (fullBytes === undefined) continue;
     const name = namespacedToolName(call.namespace, call.name);
-    // Anchored on the preceding newline. `toolResultToText` always emits the invocation after the
-    // `[tool_result]`, `call_id:` and `name:` lines, so the real line is never first — and
-    // `name:` renders the RESULT's tool name, which nothing sanitizes, so an unanchored search could
-    // be satisfied by a crafted tool name and rewrite that header instead of the invocation.
+    // Anchored on the preceding newline.
     const clippedLine = `\ninvoked: ${name} with ${clipped}`;
     // Absent when truncation already cut through the invocation line itself; there is nothing to
     // widen in that root, and re-rendering the envelope would undo the output truncation too.
@@ -1131,30 +866,13 @@ function restoreClippedInvocationArguments(
   return restored;
 }
 
-/**
- * History position of each indexed call, keyed by the map `toolCallsByCallId` returned.
- *
- * A side table rather than a wider return type: the map is threaded through two builders and the
- * checkpoint site, and changing its shape would touch every one of them for data only the bound reads.
- */
+/** History position of each indexed call, keyed by the map `toolCallsByCallId` returned. */
 const callPositions = new WeakMap<
   Map<string, Extract<OcxAssistantContentPart, { type: "toolCall" }>>,
   Map<string, number>
 >();
 
-/**
- * The indexed call for `callId`, but only when it appears BEFORE `resultIndex` in history.
- *
- * `toolCallsByCallId` has no ordering constraint, so it would happily name a call that runs LATER than
- * the result being labelled — a result whose own output is `EARLY-OUT` was measured on the shipped tree
- * as `invoked: exec_command with {"cmd":"echo LATER"}`. That is the mislabel the index's own comment
- * calls worse than no label, because nothing downstream can detect it (devlog 260829 060).
- *
- * `resultIndex` MUST be in full-history space. The checkpoint path replays a suffix and the turn
- * builder starts at `historyMessageStart`, so a caller composes `knownCallsOffset + start + local`
- * before calling; comparing a full-history call index against a slice-local result index silently
- * drops legitimate pairings and re-creates the orphan #2910 fixed.
- */
+/** The indexed call for `callId`, but only when it appears BEFORE `resultIndex` in history. */
 function callBefore(
   calls: Map<string, Extract<OcxAssistantContentPart, { type: "toolCall" }>> | undefined,
   callId: string,
@@ -1167,17 +885,7 @@ function callBefore(
   return call;
 }
 
-/**
- * Index assistant tool calls by decoded call id so a replayed result can name its invocation.
- *
- * A call id is supposed to be unique, but nothing upstream guarantees it across a long history, and
- * `decodeCursorCallId` can map distinct wire ids onto the same decoded id. Two calls sharing one id
- * would make the LAST one describe every result bearing it, so an early result could be labelled
- * with a later command — a wrong invocation is worse than none, since it is the kind of mislabel the
- * model cannot detect. Keep the FIRST call for an id (results follow their call, so the first
- * binding is the one an earlier result belongs to) and drop the ambiguous id entirely once a second
- * distinct call claims it, which degrades to the honest no-invocation-line path.
- */
+/** Index assistant tool calls by decoded call id so a replayed result can name its invocation. */
 export function toolCallsByCallId(messages: readonly OcxMessage[]): Map<string, Extract<OcxAssistantContentPart, { type: "toolCall" }>> {
   const calls = new Map<string, Extract<OcxAssistantContentPart, { type: "toolCall" }>>();
   const ambiguous = new Set<string>();
@@ -1196,10 +904,6 @@ export function toolCallsByCallId(messages: readonly OcxMessage[]): Map<string, 
         continue;
       }
       // Same id, and not the same invocation: neither claim can be trusted for a given result.
-      // Identity is the FULL namespaced name — `one__read` and `two__read` are different tools, and
-      // comparing bare `name` labelled both results with the first namespace. Arguments count as
-      // different whenever either side cannot be serialized: two distinct unserializable argument
-      // sets are not evidence of the same call, so they must not compare equal.
       const existingArgs = serializeToolCallArguments(existing.arguments);
       const partArgs = serializeToolCallArguments(part.arguments);
       const sameInvocation = namespacedToolName(existing.namespace, existing.name) === namespacedToolName(part.namespace, part.name)
@@ -1217,11 +921,7 @@ export function toolCallsByCallId(messages: readonly OcxMessage[]): Map<string, 
   return calls;
 }
 
-/**
- * The replayed text of one tool result. When `call` is supplied, the invocation that produced it is
- * named inline so the result is not orphaned; when it is absent (no match, or an ambiguous call id)
- * the envelope is emitted unchanged rather than guessing.
- */
+/** The replayed text of one tool result. */
 function toolResultToText(
   message: OcxToolResultMessage,
   call?: Extract<OcxAssistantContentPart, { type: "toolCall" }>,
@@ -1239,10 +939,7 @@ function toolResultToText(
   ].join("\n");
 }
 
-/**
- * Shared #1920 normalization entry: pure-text results only. Image-bearing or
- * encrypted results pass through untouched (their content is not plain text).
- */
+/** Shared #1920 normalization entry: pure-text results only. */
 function normalizedToolResult(message: OcxToolResultMessage, text: string, codeMode: boolean): NormalizedToolResult {
   if (message.containsEncryptedContent
     || (Array.isArray(message.content) && message.content.some(part => part.type !== "text"))) {
@@ -1256,11 +953,8 @@ function normalizedToolResult(message: OcxToolResultMessage, text: string, codeM
   });
 }
 
-/**
- * A content-part result is plain text only when every decoded part is text (the empty array is the
- * empty text result). Join it exactly as toolResultContentItems already did, then share the string
- * normalization contract. Any image or undecodable part keeps the existing part-preserving path.
- */
+// A content-part result is plain text only when every decoded part is text (the empty array is the empty
+// text result).
 function normalizedDecodedTextResult(
   message: OcxToolResultMessage,
   parts: DecodedResultPart[],
@@ -1326,11 +1020,8 @@ function toolCallStep(
     },
   }));
 
-  // A step is stored as ONE blob, so its images share an entry with the call's arguments, text,
-  // mime strings, and protobuf framing. A byte budget over decoded images alone cannot bound that
-  // (an audit reproduced a 448-byte-argument call whose 460-byte image pushed a previously
-  // admitted step past the ceiling). Measure the real serialized size instead, then drop images —
-  // oldest first, so the most recent screenshot survives — until the step fits.
+  // A step is stored as ONE blob, so its images share an entry with the call's arguments, text, mime
+  // strings, and protobuf framing.
   const limit = cursorBlobMaxEntryBytes();
   const imageCount = countImages(decodedResult);
   let encoded = serialize(imageCount);
@@ -1429,9 +1120,7 @@ export function conversationTurns(
     const message = walked[w];
     // `for…of` gave this for free; keep it explicit so the indexed loop behaves identically.
     if (!message) continue;
-    // Full-history position of this message: the slice offset the caller passed, plus where this
-    // loop starts inside `rawMessages`, plus the local step. All three terms are needed — dropping
-    // `start` still passes every test except the checkpoint-plus-pruned-root case (devlog 060).
+    // Full-history index needs all three terms (slice offset + loop start + local step) for checkpoint+pruned-root.
     const fullIndex = knownCallsOffset + start + w;
     if (message.role === "assistant") {
       if (!current) continue;
@@ -1467,8 +1156,8 @@ export function conversationTurns(
         // reported repro path for empty Computer Use results.
         const normalized = normalizedToolResult(message, contentToText(message.content), codeMode);
         const prefix = normalized.isError ? "[Tool Error]" : "[Tool Result]";
-        // Name the invocation here as well, for the same reason the root replay does: a result with
-        // no visible originating call reads as an interrupted attempt (devlog 260829 000_rca).
+        // Name the invocation here as well, for the same reason the root replay does: a result with no
+        // visible originating call reads as an interrupted attempt.
         const call = callBefore(turnCalls, decodeCursorCallId(message.toolCallId), fullIndex);
         const invocation = call ? `${toolInvocationLine(call)}\n` : "";
         current.steps.push(storeCursorBlob(toBinary(ConversationStepSchema, create(ConversationStepSchema, {

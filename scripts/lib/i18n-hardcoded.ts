@@ -239,21 +239,18 @@ export function readHardcodedBaseline(repoRoot = DEFAULT_REPO_ROOT): HardcodedBa
   };
 }
 
-export function isInScannedScope(relPath: string, includeClassic: boolean): boolean {
-  if (relPath.startsWith("gui/src/")) return true;
-  if (includeClassic && relPath.startsWith("gui/classic/src/")) return true;
-  return false;
+export function isInScannedScope(relPath: string): boolean {
+  return relPath.startsWith("gui/src/");
 }
 
 export function writeShrunkHardcodedBaseline(
   repoRoot: string,
   countsByFile: Record<string, number>,
-  options: { initializeIfMissing?: boolean; includeClassic?: boolean } = {},
+  options: { initializeIfMissing?: boolean } = {},
 ): HardcodedBaseline {
   const abs = join(repoRoot, HARDCODED_BASELINE_REL);
   const exists = existsSync(abs);
   const current = exists ? readHardcodedBaseline(repoRoot) : { version: 1 as const, files: {} };
-  const includeClassic = Boolean(options.includeClassic);
   const nextFiles: Record<string, number> = {};
 
   if (!exists && options.initializeIfMissing) {
@@ -264,7 +261,7 @@ export function writeShrunkHardcodedBaseline(
   } else {
     for (const file of Object.keys(current.files).sort()) {
       const prev = current.files[file]!;
-      if (!isInScannedScope(file, includeClassic)) {
+      if (!isInScannedScope(file)) {
         if (prev > 0) nextFiles[file] = prev;
         continue;
       }
@@ -281,16 +278,15 @@ export function writeShrunkHardcodedBaseline(
 
 export function runHardcodedUiChecks(
   repoRoot = DEFAULT_REPO_ROOT,
-  options: { includeClassic?: boolean; baseline?: HardcodedBaseline } = {},
+  options: { baseline?: HardcodedBaseline } = {},
 ): HardcodedCheckResult {
   const roots = [join(repoRoot, "gui/src")];
-  if (options.includeClassic) roots.push(join(repoRoot, "gui/classic/src"));
 
   const files: string[] = [];
   for (const root of roots) {
     for (const abs of walkFiles(root, p => p.endsWith(".tsx"))) {
       const rel = normalizeRel(repoRoot, abs);
-      if (rel.startsWith("gui/src/i18n/") || rel.startsWith("gui/classic/src/i18n/")) continue;
+      if (rel.startsWith("gui/src/i18n/")) continue;
       if (rel.endsWith(".test.tsx")) continue;
       if (SKIPPED_GUI_FILES.has(rel)) continue;
       files.push(abs);
@@ -325,9 +321,8 @@ export function runHardcodedUiChecks(
       shrankFiles.push({ file, baseline: cap, actual });
     }
   }
-  const includeClassic = Boolean(options.includeClassic);
   for (const [file, cap] of Object.entries(baseline.files).sort(([a], [b]) => a.localeCompare(b))) {
-    if (!isInScannedScope(file, includeClassic)) continue;
+    if (!isInScannedScope(file)) continue;
     if (!(file in countsByFile) && cap > 0) {
       shrankFiles.push({ file, baseline: cap, actual: 0 });
     }

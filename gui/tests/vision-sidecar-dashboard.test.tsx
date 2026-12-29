@@ -1,10 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import {
-  Window,
-  type HTMLButtonElement as HappyHTMLButtonElement,
-  type HTMLElement as HappyHTMLElement,
-  type HTMLInputElement as HappyHTMLInputElement,
-} from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, useEffect } from "react";
 import type { Root } from "react-dom/client";
 import { en } from "../src/i18n/en";
@@ -16,8 +12,7 @@ import { useDashboardData } from "../src/pages/use-dashboard-data";
 import { clearClientResourceStoresForTests, setClientResourceData } from "../src/client-resource";
 import { readSessionListCache } from "../src/session-list-cache";
 
-const globals = ["document", "window", "navigator", "sessionStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previousGlobals: Record<(typeof globals)[number], PropertyDescriptor | undefined>;
+let dom: DomHarness;
 let testWindow: Window;
 let host: HTMLElement;
 let root: Root | null = null;
@@ -41,20 +36,10 @@ const initialSidecar: SidecarData = {
 };
 
 beforeEach(() => {
-  previousGlobals = Object.fromEntries(
-    globals.map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]),
-  ) as typeof previousGlobals;
   root = null;
-  testWindow = new Window({ url: "http://localhost/" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    sessionStorage: { configurable: true, value: testWindow.sessionStorage },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  host = testWindow.document.createElement("div") as unknown as HTMLElement;
-  testWindow.document.body.appendChild(host as never);
+  dom = installDom({ omit: ["localStorage"], windowGlobals: ["sessionStorage"], createHost: true });
+  testWindow = dom.window;
+  host = dom.host;
 });
 
 afterEach(async () => {
@@ -64,12 +49,10 @@ afterEach(async () => {
       await act(async () => { current.unmount(); });
     }
   } finally {
-    root = null;
-    testWindow.close();
-    for (const key of globals) {
-      const descriptor = previousGlobals[key];
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else Reflect.deleteProperty(globalThis, key);
+    try {
+      root = null;
+    } finally {
+      await dom.teardown();
     }
   }
 });
@@ -489,7 +472,6 @@ test("client compaction preference survives a successful save followed by sync f
   }
 });
 
-
 test.each([undefined, false, true])("Desktop login preference %s persists before full sync; sync failure keeps the saved preference", async (initial) => {
   const originalFetch = globalThis.fetch;
   const writes: Array<{ path: string; body: unknown }> = [];
@@ -545,7 +527,6 @@ test.each([undefined, false, true])("Desktop login preference %s persists before
     globalThis.fetch = originalFetch;
   }
 });
-
 
 test.each(["skipped", "catalog-only", "applied"])("Desktop preference pending state follows %s sync application evidence", async (syncStatus) => {
   const originalFetch = globalThis.fetch;

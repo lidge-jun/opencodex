@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
@@ -7,37 +8,31 @@ import { LanguageProvider } from "../src/i18n/provider";
 import Models from "../src/pages/Models";
 import { actionDialogOpen, dismissActionDialog } from "./helpers/action-dialog";
 
-const keys = ["document", "window", "navigator", "localStorage", "sessionStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<(typeof keys)[number], PropertyDescriptor | undefined>;
+let dom: DomHarness;
 let win: Window;
 let root: Root;
 let host: HTMLElement;
 let reads: Array<(response: Response) => void>;
 
 beforeEach(() => {
-  previous = Object.fromEntries(keys.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)])) as typeof previous;
-  win = new Window({ url: "http://localhost/#models" });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document }, window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator }, localStorage: { configurable: true, value: win.localStorage },
-    sessionStorage: { configurable: true, value: win.sessionStorage }, IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
+  dom = installDom({ url: "http://localhost/#models", navigatorLanguage: "en-US", windowGlobals: ["sessionStorage"], saveGlobals: ["fetch"], createHost: true });
+  win = dom.window;
+  host = dom.host;
   reads = [];
-  globalThis.fetch = (async input => String(input).endsWith("/api/system/codex-app-server")
-    ? new Promise<Response>(resolve => { reads.push(resolve); }) : new Response(null, { status: 404 })) as typeof fetch;
-  host = win.document.createElement("div") as unknown as HTMLElement;
-  win.document.body.appendChild(host as never);
+  dom.setFetch((async input => String(input).endsWith("/api/system/codex-app-server")
+      ? new Promise<Response>(resolve => { reads.push(resolve); }) : new Response(null, { status: 404 })) as typeof fetch);
   root = createRoot(host);
 });
 
 afterEach(async () => {
-  await act(async () => root.unmount());
-  clearClientResourceStoresForTests();
-  win.close();
-  for (const key of keys) {
-    const value = previous[key];
-    if (value) Object.defineProperty(globalThis, key, value); else Reflect.deleteProperty(globalThis, key);
+  try {
+    await dom.unmount(root);
+  } finally {
+    try {
+      clearClientResourceStoresForTests();
+    } finally {
+      await dom.teardown();
+    }
   }
 });
 

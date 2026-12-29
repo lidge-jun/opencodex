@@ -3,11 +3,12 @@
  *
  * Every kind reads the same `latest.json` and the same updater key; they differ in the feed entry,
  * the exact release asset, the file name the release signer signs, and the payload's container
- * magic. The Windows target reproduces the original MSI rules unchanged.
+ * magic. The Windows target reproduces the original MSI rules unchanged. The AppImage is updated only
+ * by the app itself; its target exists for the release check (`scripts/desktop-update-feed.ts`).
  */
 import type { DesktopRefusalCode } from "./release";
 
-export type DesktopInstallKind = "msi" | "app-bundle" | "deb";
+export type DesktopInstallKind = "msi" | "app-bundle" | "deb" | "appimage";
 
 export interface DesktopTarget {
   kind: DesktopInstallKind;
@@ -36,6 +37,9 @@ const MSI_MAGIC = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 const GZIP_MAGIC = [0x1f, 0x8b];
 /** "!<arch>\n" followed by the first member name, which a Debian package requires to be debian-binary. */
 const DEB_MAGIC = [...new TextEncoder().encode("!<arch>\ndebian-binary")];
+const ELF_MAGIC = [0x7f, 0x45, 0x4c, 0x46];
+/** "AI" and the format version 2, in the ELF header's padding. */
+const APPIMAGE_MAGIC = [0x41, 0x49, 0x02];
 
 export const WINDOWS_MSI_TARGET: DesktopTarget = Object.freeze({
   kind: "msi",
@@ -81,5 +85,19 @@ export function debTarget(): DesktopTarget {
     isPayload: (bytes: Uint8Array) => startsWith(bytes, DEB_MAGIC),
     payloadRefusal: "payload_type",
     label: "Debian package",
+  }) as DesktopTarget;
+}
+
+/** The x86-64 AppImage under the plain Linux key, which the app's own updater reads. */
+export function appImageTarget(): DesktopTarget {
+  return Object.freeze({
+    kind: "appimage",
+    feedKey: "linux-x86_64",
+    alternateKeys: Object.freeze(["linux-x86_64-appimage"]),
+    assetName: (version: string) => `OpenCodex-${version}-linux-x86_64.AppImage`,
+    signedFileMatches: (file: string, version: string) => file === `OpenCodex_${version}_amd64.AppImage`,
+    isPayload: (bytes: Uint8Array) => startsWith(bytes, ELF_MAGIC) && startsWith(bytes, APPIMAGE_MAGIC, 8),
+    payloadRefusal: "payload_type",
+    label: "Linux AppImage",
   }) as DesktopTarget;
 }

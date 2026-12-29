@@ -42,7 +42,6 @@ describe("failure fingerprint", () => {
   test("it is deterministic and carries its version in the value", () => {
     const first = computeFailureFingerprint(BASE);
     expect(computeFailureFingerprint({ ...BASE })).toBe(first);
-    // The version is imported, never written out: a bump must not be contradicted here.
     expect(first.startsWith(`v${FAILURE_FINGERPRINT_VERSION}:`)).toBe(true);
   });
 

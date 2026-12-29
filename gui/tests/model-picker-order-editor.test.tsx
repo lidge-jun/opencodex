@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import Models from "../src/pages/Models";
@@ -8,7 +9,6 @@ import ModelPickerOrderEditor from "../src/components/ModelPickerOrderEditor";
 import { LanguageProvider } from "../src/i18n/provider";
 import type { PickerModelIdentity, PickerOrderSettings, PickerOrderSaved } from "../src/model-picker-order";
 
-const globals = ["document", "window", "navigator", "localStorage", "sessionStorage", "fetch", "crypto", "IS_REACT_ACT_ENVIRONMENT"] as const;
 const ids: PickerModelIdentity[] = ["f", "a", "b", "c"].map(id => ({ provider: "p", id, namespaced: `p/${id}` }));
 const initial = (): PickerOrderSettings => ({ pickerAvailable: ["p/f", "p/a", "p/b", "p/c"],
   chosen: ["native", "p/f"], pickerOrder: ["p/a", "p/b", "p/c", "p/f"], pickerOrderMode: null });
@@ -19,7 +19,7 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 type Request = ReturnType<typeof deferred<Response>> & { url: string; method: string; body: unknown; signal?: AbortSignal | null };
-let previous: Map<string, PropertyDescriptor | undefined>;
+let dom: DomHarness;
 let win: Window, host: HTMLElement, root: Root | null;
 let requests: Request[], receipts: Array<PickerOrderSaved & { catalogRefresh?: unknown }>, busy: boolean[];
 const onAccepted = (value: PickerOrderSaved & { catalogRefresh?: unknown }) => { receipts.push(value); };
@@ -27,29 +27,32 @@ const onBusyChange = (value: boolean) => { busy.push(value); };
 
 beforeEach(() => {
   clearClientResourceStoresForTests();
-  previous = new Map(globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
-  win = new Window({ url: "http://localhost/#models" });
-  win.localStorage.setItem("ocx-lang", "en");
-  const values = { document: win.document, window: win, navigator: win.navigator,
-    localStorage: win.localStorage, sessionStorage: win.sessionStorage, IS_REACT_ACT_ENVIRONMENT: true };
-  for (const [key, value] of Object.entries(values)) Object.defineProperty(globalThis, key, { configurable: true, value });
+  dom = installDom({
+    url: "http://localhost/#models",
+    lang: "en",
+    windowGlobals: ["sessionStorage"],
+    saveGlobals: ["fetch", "crypto"],
+    createHost: true,
+  });
+  win = dom.window;
+  host = dom.host;
   requests = []; receipts = []; busy = []; root = null;
-  Object.defineProperty(globalThis, "fetch", { configurable: true, value: (input: RequestInfo | URL, init?: RequestInit) => {
+  dom.setFetch(((input: RequestInfo | URL, init?: RequestInit) => {
     // Intentionally ignores abort: late network/body completion must be fenced by the component.
     const request = { ...deferred<Response>(), url: String(input), method: init?.method ?? "GET",
       body: init?.body ? JSON.parse(String(init.body)) : undefined, signal: init?.signal };
     requests.push(request); return request.promise;
-  } });
-  host = document.createElement("div"); document.body.append(host);
+  }) as typeof fetch);
 });
 afterEach(async () => {
-  if (root) await act(async () => { root!.unmount(); });
-  clearClientResourceStoresForTests();
-  win.close();
-  for (const key of globals) {
-    const descriptor = previous.get(key);
-    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-    else Reflect.deleteProperty(globalThis, key);
+  try {
+    await dom.unmount(root);
+  } finally {
+    try {
+      clearClientResourceStoresForTests();
+    } finally {
+      await dom.teardown();
+    }
   }
 });
 async function render(apiBase = "/a", identities = ids, active = true) {

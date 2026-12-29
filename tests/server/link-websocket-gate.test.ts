@@ -65,7 +65,6 @@ function store(): LinkStore {
   };
 }
 
-/** A manual interval: the test fires the sweep itself and sees what was scheduled. */
 function manualTimers() {
   const scheduled: Array<{ callback: () => void; ms: number; cleared: boolean }> = [];
   return {
@@ -140,7 +139,6 @@ function upgradeRequest(init: { signal?: AbortSignal; bearer?: string } = {}): R
   });
 }
 
-/** Counts every release, so "exactly once" is an assertion rather than an assumption. */
 function countedGrant(): { grant: LinkSessionGrant; released: () => number } {
   let count = 0;
   return {

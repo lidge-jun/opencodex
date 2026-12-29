@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import type { Root } from "react-dom/client";
 import { readPageFromHash } from "../src/app-routing";
 import { remoteWorkspacePairingCommands } from "../src/remote-workspace-command";
@@ -84,29 +85,24 @@ test("pairing commands use native POSIX and PowerShell syntax", () => {
 
 let win: Window;
 let root: Root | null = null;
-let previous: Record<string, unknown>;
-const globals = ["window", "document", "navigator", "localStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
+let dom: DomHarness;
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)]));
-  win = new Window({ url: "http://localhost/#remote" });
-  Object.defineProperties(globalThis, {
-    window: { configurable: true, value: win },
-    document: { configurable: true, value: win.document },
-    navigator: { configurable: true, value: win.navigator },
-    localStorage: { configurable: true, value: win.localStorage },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
+  dom = installDom({ url: "http://localhost/#remote", saveGlobals: ["fetch"] });
+  win = dom.window;
 });
 
 afterEach(async () => {
-  if (root) {
-    const current = root;
-    const { act } = await import("react");
-    await act(async () => current.unmount());
-    root = null;
+  try {
+    if (root) {
+      const current = root;
+      const { act } = await import("react");
+      await act(async () => current.unmount());
+      root = null;
+    }
+  } finally {
+    await dom.teardown();
   }
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] });
 });
 
 test("pairs a computer and starts a Hub-owned session for its selected folder", async () => {

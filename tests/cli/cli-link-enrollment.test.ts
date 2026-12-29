@@ -194,7 +194,6 @@ describe("CLI Remote Link enrollment", () => {
         expect(await runLinkCommand(["add", "child-a", ...(bare ? ["--plant"] : []), "--expect-fingerprint", fingerprint], h.deps)).toBe(1);
         const message = h.err.join("\n");
         for (const snippet of snippets) expect(message).toContain(snippet);
-        // A Child that may still be connected was not shown as unlinked.
         expect(message).not.toContain("was not linked");
         if (!residual) expect(message).not.toContain("may still be connected");
         if (residual) expect(message).toContain("--expect-link " + linkId);

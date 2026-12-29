@@ -15,8 +15,6 @@ describe("resolveStallTimeoutSec", () => {
   });
 
   test("an explicit 0 disables the budget everywhere, local and public alike", () => {
-    // The operator's documented off-switch. Regression: 0 previously resolved to a 1s minimum,
-    // which re-armed the watchdog instead of disarming it.
     expect(resolveStallTimeoutSec(0)).toBe(0);
     expect(resolveStallTimeoutSec(0, { localUpstream: false })).toBe(0);
     expect(resolveStallTimeoutSec(0, { localUpstream: true })).toBe(0);
@@ -54,7 +52,6 @@ describe("resolveStallTimeoutMs", () => {
 
   test("0 is a stable disabled sentinel for inactivity guards", () => {
     expect(resolveStallTimeoutMs(0, { localUpstream: true })).toBe(0);
-    // Guards treat a non-positive budget as "arm no clock"; the resolver must hand them exactly 0.
     expect(resolveStallTimeoutMs(undefined, { localUpstream: true })).toBe(0);
   });
 });
@@ -96,9 +93,6 @@ describe("resolveConnectTimeoutMs", () => {
 
 describe("resolveJsonBodyReadTimeoutMs", () => {
   test("disables the body-read budget for a local upstream when unset", () => {
-    // The regression this guards: a local upstream resolves connect to 0, and the JSON reader used
-    // to derive its budget from that as Math.max(0, 5000) = 5s, cutting a slow local body. The
-    // body-read budget must follow the stall clock instead and resolve to disabled for local.
     expect(resolveJsonBodyReadTimeoutMs(undefined, { localUpstream: true })).toBe(0);
   });
 

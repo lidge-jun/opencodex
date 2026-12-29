@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import type { UnifiedAccountQuota } from "../../src/providers/quota-unified/types";
@@ -80,12 +81,10 @@ describe("account card state", () => {
   });
 });
 
-const globals = ["document", "window", "navigator", "localStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let win: Window;
 let host: HTMLElement;
 let root: Root | null = null;
-let originalFetch: typeof globalThis.fetch;
 let sent: Array<{ method: string; url: string; body?: Record<string, unknown> }> = [];
 let list: AgyAccountList;
 let failPatch = false;
@@ -96,44 +95,35 @@ function account(name: string, patch: Partial<AgyAccount> = {}) {
 }
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previous;
-  originalFetch = globalThis.fetch;
-  win = new Window({ url: "http://localhost/" });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
-  for (const [key, value] of Object.entries({ document: win.document, window: win, navigator: win.navigator, localStorage: win.localStorage, IS_REACT_ACT_ENVIRONMENT: true })) {
-    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
-  }
+  dom = installDom({ navigatorLanguage: "en-US", saveGlobals: ["fetch"], createHost: true });
+  win = dom.window;
+  host = dom.host;
   sent = [];
   failPatch = false;
   list = { names: [], selected: "default", canOpenTerminal: true, strategy: "sticky-cache", current: ["default"], accounts: [] };
   account("default");
-  Object.defineProperty(globalThis, "fetch", { configurable: true, value: async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input), method = init?.method ?? "GET";
-    const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : undefined;
-    sent.push({ method, url, ...(body ? { body } : {}) });
-    if (method === "PATCH") {
-      if (failPatch) return Response.json({ error: "no" }, { status: 400 });
-      list = { ...list, strategy: body!.accountPoolStrategy as AgyAccountList["strategy"], current: undefined };
-      return Response.json({ success: true });
-    }
-    if (body?.action === "add") return Response.json({ pending: body.name || "account-2" }, { status: 202 });
-    if (body?.action === "use") list = { ...list, selected: String(body.name), current: [String(body.name)] };
-    if (body?.action === "remove") {
-      list = { ...list, names: list.names.filter(name => name !== body.name), accounts: list.accounts.filter(({ name }) => name !== body.name),
-        ...(list.selected === body.name ? { selected: "default", current: ["default"] } : {}) };
-    }
-    return Response.json(structuredClone(list));
-  } });
-  host = win.document.createElement("div") as unknown as HTMLElement;
-  win.document.body.appendChild(host as never);
+  dom.setFetch((async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input), method = init?.method ?? "GET";
+      const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : undefined;
+      sent.push({ method, url, ...(body ? { body } : {}) });
+      if (method === "PATCH") {
+        if (failPatch) return Response.json({ error: "no" }, { status: 400 });
+        list = { ...list, strategy: body!.accountPoolStrategy as AgyAccountList["strategy"], current: undefined };
+        return Response.json({ success: true });
+      }
+      if (body?.action === "add") return Response.json({ pending: body.name || "account-2" }, { status: 202 });
+      if (body?.action === "use") list = { ...list, selected: String(body.name), current: [String(body.name)] };
+      if (body?.action === "remove") {
+        list = { ...list, names: list.names.filter(name => name !== body.name), accounts: list.accounts.filter(({ name }) => name !== body.name),
+          ...(list.selected === body.name ? { selected: "default", current: ["default"] } : {}) };
+      }
+      return Response.json(structuredClone(list));
+    }) as typeof fetch);
 });
 
 afterEach(async () => {
-  await act(async () => { root?.unmount(); });
+  await dom.teardown(root);
   root = null;
-  Object.defineProperty(globalThis, "fetch", { configurable: true, writable: true, value: originalFetch });
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: previous[key] });
-  win.close();
 });
 
 const settle = () => act(async () => { for (let i = 0; i < 6; i++) await new Promise(resolve => setTimeout(resolve, 0)); });

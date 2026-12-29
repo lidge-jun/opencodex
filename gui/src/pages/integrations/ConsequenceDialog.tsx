@@ -52,11 +52,6 @@ export default function ConsequenceDialog({
   planStale?: boolean;
   planLoading?: boolean;
   planFailure?: string | null;
-  /**
-   * A preview that could not be made for a reason the user can clear by reading
-   * the page's data again (no retained model roster). The dialog then shows the
-   * reason and one explicit button instead of a failure the user can only stare at.
-   */
   previewRecovery?: PreviewRecovery | null;
   onPreviewRecovery?: () => Promise<void> | void;
   /** Passed through to the plan details; see IntegrationPlanDetails. */

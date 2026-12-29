@@ -112,7 +112,6 @@ afterEach(() => {
   removeTreeWithRetry(base);
 });
 
-/** Hermes: installed by creating its home directory; YAML on disk. */
 function installHermes(): string {
   const spec = INTEGRATION_CLIENTS.hermes;
   const dir = spec.detectDir(routeEnv, home);
@@ -143,7 +142,6 @@ function hermesConfigPath(): string {
   return INTEGRATION_CLIENTS.hermes.configPath(routeEnv, home);
 }
 
-/** Whole-store content, so an append or an overwrite cannot hide behind an unchanged file list. */
 function storeContentWitness(root: string): string {
   if (!existsSync(root)) return "";
   return readdirSync(root, { recursive: true })
@@ -189,7 +187,6 @@ function put(clientId: string, enabled: boolean): Promise<Response> {
   });
 }
 
-/** A toggle that also waives the conflict refusal. */
 function putOverwrite(clientId: string, body: Record<string, unknown>): Promise<Response> {
   return api(`/api/client-integrations/${clientId}`, {
     method: "PUT",
@@ -235,7 +232,6 @@ async function settle(): Promise<void> {
   await new Promise(resolve => setTimeout(resolve, 0));
 }
 
-/** Every file under a root with its exact bytes — the byte-identity witness. */
 function snapshotTree(root: string): Record<string, string> {
   const out: Record<string, string> = {};
   const walk = (dir: string, prefix: string): void => {
@@ -250,7 +246,6 @@ function snapshotTree(root: string): Record<string, string> {
   return out;
 }
 
-/** Same, but an absent root is a fact to preserve rather than an error. */
 function snapshotTreeIfPresent(root: string): Record<string, string> | null {
   return existsSync(root) ? snapshotTree(root) : null;
 }
@@ -274,11 +269,10 @@ describe("GET /api/client-integrations", () => {
       JSON.parse(JSON.stringify(readIntegrationState({
         clientId, models, config, port: 10100, store, env: routeEnv, home,
       })))));
-    // Aside now returns an aggregate even when this fixture has no account manifest.
     expect(body.clients.find(client => client.clientId === "aside")).toEqual({
       clientId: "aside", configPath: join(home, ".aside", "u"),
       profiles: [], total: 0, enabledCount: 0, appliedCount: 0, allEnabled: false,
-      state: "unsafe", installed: false, reason: "unresolvable-path",
+      state: "unsafe", unifiedState: "unavailable", safetyState: "unsafe", installed: false, reason: "unresolvable-path",
       snapshotCount: -1, retentionDegraded: true, error: expect.any(String),
     });
     expect(text).not.toContain(REAL_LOOKING_KEY);
@@ -296,7 +290,6 @@ describe("GET /api/client-integrations", () => {
     expect(body.state).toBe("current");
     expect(body.installed).toBe(true);
     expect(body.configPath).toBe(hermesConfigPath());
-    // A read is a read: it appends nothing.
     expect(store.listOperations()).toHaveLength(before);
   });
 
@@ -326,7 +319,6 @@ describe("GET /api/client-integrations", () => {
   });
 });
 
-/** The models the route itself derives, so expectations cannot drift from it. */
 async function exportModels(): Promise<ExportModel[]> {
   const { loadExportModels } = await import("../../src/server/management/model-rows");
   return loadExportModels(config);
@@ -381,7 +373,6 @@ describe("PUT /api/client-integrations/:clientId", () => {
     expect(disableBody.changed).toBe(true);
     expect(readFileSync(configPath, "utf8")).not.toContain("opencodex");
 
-    // Two immutable rows: the journal records history, it does not fold it.
     expect(store.listOperations("hermes").map(row => row.kind)).toEqual(["disable", "apply"]);
   });
 
@@ -470,7 +461,6 @@ describe("single-flight", () => {
     installHermes();
     let runs = 0;
     const releases: (() => void)[] = [];
-    /** One gate per run, so both flights can be in the air at once. */
     const gateFor = (): Promise<void> => new Promise<void>(resolve => releases.push(resolve));
     let clock = 2_000_000;
     setIntegrationMutationFlightTestHooks({
@@ -574,7 +564,6 @@ describe("cross-process integration writer lock mapping", () => {
   });
 });
 
-/** Bookkeeping seams bound to the temp store, as `store.io()` does. */
 function bookkeeping(): Pick<IntegrationIO, "appendJournal" | "putRecord" | "dropRecord"> {
   return {
     appendJournal: entry => store.appendJournal(entry),
@@ -627,9 +616,6 @@ describe("refusals", () => {
       state: "conflict",
       reason: "conflict",
     });
-    // The writer's message names the file and what happened to it. Without
-    // asserting it, a refusal could arrive stripped of the one field that
-    // tells the user which config to look at.
     expect(body.message).toBe(
       `${configPath} changed after opencodex wrote it; disabling would discard that edit`,
     );
@@ -646,7 +632,6 @@ describe("refusals", () => {
     );
     writeFileSync(configPath, edited);
 
-    // The plain enable is still refused: that is what makes the flag the only door.
     expect((await put("hermes", true)).status).toBe(409);
     expect(readFileSync(configPath, "utf8")).toBe(edited);
 
@@ -724,7 +709,6 @@ describe("refusals", () => {
     const body = await response.json() as Record<string, unknown>;
     expect(body.code).toBe("integration_mutation_failed");
     expect(body.reason).toBe("write_failed");
-    // The state is NOT a failure state — that is the point.
     expect(body.state).toBe("current");
     expect(typeof body.message).toBe("string");
     expect(body.message as string).toContain("journal");
@@ -949,13 +933,6 @@ describe("POST /api/client-integrations/restore", () => {
       clientId: "hermes",
       reason: "drift_requires_confirm",
     });
-    /*
-     * The writer's own `message` is asserted, not just the envelope around it.
-     * Drift was special-cased once and the hand-written branch dropped it —
-     * and `message` is the only field that says WHICH file drifted and where
-     * its backup went. A partial match on error/code/clientId/reason stays
-     * green through exactly that regression.
-     */
     expect(refusedBody.message).toBe(
       "this file changed after that operation; confirm to replace it (the current version is backed up first)",
     );
@@ -1018,7 +995,6 @@ describe("POST /api/client-integrations/restore", () => {
     expect(rows.length).toBeGreaterThanOrEqual(12);
     const oldest = rows.find(row => row.opId === oldestStored)!;
     expect(oldest.snapshot).toBe("expired");
-    // Retention kept exactly the newest ten files; the rows all survive.
     expect(store.countSnapshots("hermes")).toBe(10);
     expect(rows.filter(row => row.snapshot === "stored")).toHaveLength(10);
 
@@ -1046,8 +1022,6 @@ describe("GET /api/client-integrations/journal", () => {
     expect(rows.map(row => row.kind)).toEqual(["disable", "apply"]);
     expect(rows[0]!.snapshot).toBe("stored");
     expect(rows[0]!.undoable).toBe(true);
-    // Only the newest row is offered as undo; an older one would rewind past
-    // a change the user has not been shown.
     expect(rows[1]!.undoable).toBe(false);
 
     const filtered = await journal("?client=hermes");
@@ -1108,8 +1082,6 @@ describe("GET /api/client-integrations/journal", () => {
     expect(after[0]!.snapshot).toBe("expired");
     expect(after[0]!.undoable).toBe(false);
 
-    // And the route the button would have called agrees, which is the whole
-    // point of deriving both from one resolution.
     expect((await restore({ opId: operation.opId })).status).toBe(410);
   });
 });
@@ -1526,11 +1498,6 @@ describe("integration previews are reads", () => {
       body: JSON.stringify({ opId, operation: "restore", planFingerprint: plan.fingerprint }),
     });
     expect(undo.status).toBe(200);
-    /*
-     * Hermes has no config file before the apply, so the snapshot that apply took is "none" and a
-     * successful undo DELETES the file rather than rewriting it. Reading bytes back here was
-     * wrong: the file is gone, and the evidence that the undo happened lives in the journal.
-     */
     expect(existsSync(configPath)).toBe(false);
     const rows = store.listOperations("hermes");
     expect(rows.some(row => row.kind === "restore")).toBe(true);
@@ -1626,12 +1593,6 @@ describe("integration previews are reads", () => {
 });
 
 describe("the generic preview routes are not an unscoped door into Aside", () => {
-  /*
-   * Aside is a set of profiles, not one file. A plan built through the generic routes would
-   * describe the legacy single-account location, and no bound mutation accepts that: the mutation
-   * routes already refuse the unscoped spelling. Answering it here would hand an operator a
-   * confirmation nothing can carry out.
-   */
   test("planning apply for aside without a profile is refused, and writes nothing", async () => {
     const homeBefore = storeContentWitness(home);
     const storeBefore = storeContentWitness(storeRoot);

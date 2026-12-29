@@ -15,13 +15,6 @@ import { TRASH_DIR } from "./cleanup";
 // which is the right tradeoff for a passive diagnostics scan that must never write.
 const IMMUTABLE_READONLY_FLAGS = constants.SQLITE_OPEN_READONLY | constants.SQLITE_OPEN_URI;
 
-/**
- * Read-only CODEX_HOME storage scanner — Phase 1 of the Storage page epic
- * (devlog/_fin/500_storage-page-session-cleanup). Pure measurement: sizes via
- * fs.stat walks, DB row counts via immutable readonly opens that degrade to
- * null on lock/corruption. Performs zero writes under CODEX_HOME.
- */
-
 export type StorageBucketKey =
   | "sessions"
   | "archived_sessions"
@@ -154,10 +147,6 @@ async function mapInBatches<T, R>(items: readonly T[], fn: (item: T) => Promise<
   return results;
 }
 
-/**
- * Async twin of {@link walkFiles}: same skip rules, and entries come back in readdir
- * order so the report (including `largest` tie order) matches the synchronous scan.
- */
 async function walkFilesAsync(dir: string, relPrefix: string, limit: FsLimit): Promise<FileEntry[]> {
   let entries;
   try {

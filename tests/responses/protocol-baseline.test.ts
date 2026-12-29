@@ -1,11 +1,3 @@
-/**
- * The 18-cell protocol baseline (src/protocols/baseline.ts).
- *
- * `current` describes what src/server/chat-completions.ts, src/server/claude-messages.ts and the
- * Responses pipeline do today for an eligible single-provider route; `target` is the end state of
- * devlog/_plan/260924_protocol_first_class. A change to either side is a contract change and has
- * to be made here on purpose.
- */
 import { describe, expect, test } from "bun:test";
 import { BASELINE_MATRIX, baselineCell } from "../../src/protocols/baseline";
 import { PROTOCOLS } from "../../src/protocols/contract";

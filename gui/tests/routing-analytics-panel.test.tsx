@@ -1,28 +1,23 @@
 /** @jsxImportSource react */
 /** The analytics section reports a running history build instead of claiming there is no data. */
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { RoutingAnalyticsPanel } from "../src/components/RoutingAnalyticsPanel";
 import { LanguageProvider } from "../src/i18n/provider";
 
-const globals = ["document", "window", "navigator", "localStorage", "sessionStorage"] as const;
-let previousGlobals: Record<(typeof globals)[number], unknown>;
-let testWindow: Window;
+let dom: DomHarness;
 const originalFetch = globalThis.fetch;
 
-beforeEach(() => {
-  previousGlobals = Object.fromEntries(globals.map(k => [k, Reflect.get(globalThis, k)])) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/#models/routing" });
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, value: key === "window" ? testWindow.window : testWindow[key] });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-});
+beforeEach(() => { dom = installDom({ url: "http://localhost/#models/routing", windowGlobals: ["sessionStorage"] }); });
 
-afterEach(() => {
-  globalThis.fetch = originalFetch;
-  testWindow.close();
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
+afterEach(async () => {
+  try {
+    await dom.teardown();
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 const READY = {
@@ -55,7 +50,7 @@ async function mount(active = true) {
   const element = (on: boolean) => (
     <LanguageProvider><RoutingAnalyticsPanel apiBase="http://localhost" active={on} reloadToken={0} pollMs={0} /></LanguageProvider>
   );
-  await act(async () => { root = createRoot(container); root.render(element(active)); });
+  await act(async () => { root = dom.trackRoot(createRoot(container)); root.render(element(active)); });
   return { container, root, setActive: (on: boolean) => act(async () => { root.render(element(on)); }) };
 }
 

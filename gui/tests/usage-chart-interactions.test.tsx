@@ -1,17 +1,13 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
 import { LanguageProvider } from "../src/i18n/provider";
 import Usage from "../src/pages/Usage";
 
-const globals = [
-  "document", "window", "navigator", "localStorage", "sessionStorage", "fetch",
-  "ResizeObserver", "IS_REACT_ACT_ENVIRONMENT",
-] as const;
-
-let previous: Record<(typeof globals)[number], PropertyDescriptor | undefined>;
+let dom: DomHarness;
 let win: Window;
 let root: Root | null = null;
 
@@ -23,33 +19,26 @@ function isoDay(offset = 0): string {
 }
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)])) as typeof previous;
-  win = new Window({ url: "http://localhost/#dashboard" });
+  dom = installDom({ url: "http://localhost/#dashboard", windowGlobals: ["sessionStorage"], saveGlobals: ["fetch", "ResizeObserver"] });
+  win = dom.window;
   class TestResizeObserver {
     observe() {}
     disconnect() {}
   }
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document },
-    window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator },
-    localStorage: { configurable: true, value: win.localStorage },
-    sessionStorage: { configurable: true, value: win.sessionStorage },
-    ResizeObserver: { configurable: true, value: TestResizeObserver },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
+  dom.setGlobal("ResizeObserver", TestResizeObserver);
   clearClientResourceStoresForTests();
 });
 
 afterEach(async () => {
-  if (root) await act(async () => root?.unmount());
-  root = null;
-  clearClientResourceStoresForTests();
-  win.close();
-  for (const key of globals) {
-    const descriptor = previous[key];
-    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-    else Reflect.deleteProperty(globalThis, key);
+  try {
+    await dom.unmount(root);
+  } finally {
+    try {
+      root = null;
+      clearClientResourceStoresForTests();
+    } finally {
+      await dom.teardown();
+    }
   }
 });
 

@@ -272,9 +272,6 @@ describe("Anthropic-compatible reasoning stream termination (#312)", () => {
       'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"refusal"}}',
     ));
 
-    // #4312: this used to be a `done` carrying stopReason "content_filter", which the bridge
-    // turned into a `response.incomplete` with no retryability signal, so Codex read a dropped
-    // stream and retried a refusal five times. The terminal is now explicit and non-retryable.
     expect(events.at(-1)).toEqual({
       type: "incomplete",
       reason: "content_filter",

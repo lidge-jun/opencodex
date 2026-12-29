@@ -1,11 +1,3 @@
-/**
- * OCX-11 Home-down contract on a Remote Link Child and a Hub client.
- *
- * The client runtime that serves both has no provider dispatch, so "never serve from local
- * providers while the Home is unreachable" is structural. This file pins that structure (no
- * load-time path from the client runtime to provider, adapter or Responses dispatch code) and
- * the stable `home_unreachable` answers the relays give instead.
- */
 import { describe, expect, test } from "bun:test";
 import { firstLoadTimePathTo } from "../helpers/import-graph";
 import { relayHubManagementRequest } from "../../src/client/hub-relay";

@@ -96,7 +96,6 @@ const SHARE_DIR = 0x3; // FILE_SHARE_READ | FILE_SHARE_WRITE
 const SHARE_LEAF = 0x1; // FILE_SHARE_READ
 /** Read-verify opens must also permit a held delete-capable sibling pin to coexist. */
 const SHARE_LEAF_VERIFY = 0x5; // FILE_SHARE_READ | FILE_SHARE_DELETE
-// SYNCHRONIZE | FILE_READ_ATTRIBUTES | FILE_READ_DATA — ancestors and read-only anchors.
 const ACCESS_READ = 0x100081;
 // SYNCHRONIZE | READ_CONTROL | DELETE | FILE_WRITE_ATTRIBUTES | FILE_READ_ATTRIBUTES
 //   | FILE_DELETE_CHILD | FILE_ADD_SUBDIRECTORY | FILE_ADD_FILE | FILE_LIST_DIRECTORY
@@ -209,7 +208,6 @@ interface Prepared {
   readonly dir: string;
   readonly file: string;
   readonly lock: string;
-  /** Write-access handle on the store directory; anchors leaf opens and the rename flush. */
   readonly jobdir: bigint;
 }
 
@@ -274,7 +272,6 @@ function assertCanonicalPath(ctx: Ctx, handle: bigint, path: string): void {
   if (!windowsCanonicalPathMatches(path, output.toString("utf16le", 0, length * 2))) throw new UnsafeLayoutError();
 }
 
-/** Handle-relative open of one component below an already-pinned parent. */
 function relOpen(
   ctx: Ctx,
   parent: bigint,
@@ -329,7 +326,6 @@ function openVolumeRoot(ctx: Ctx, drive: string): bigint {
   return handle;
 }
 
-/** Read up to limit bytes from a held file handle, then require exact end-of-file. */
 function readAll(ctx: Ctx, handle: bigint, limit: number): Buffer {
   // Held pins are re-read across phases — owner.json is re-read at release after
   // the acquire-time read left the position at EOF — so rewind first, or a second
@@ -359,7 +355,6 @@ function flushDir(ctx: Ctx, handle: bigint): void {
   if (!ctx.kernel.symbols.FlushFileBuffers!(handle)) throw unsafe();
 }
 
-/** Mark a held object delete-pending; removal completes when the handle closes. */
 function markDelete(ctx: Ctx, handle: bigint): void {
   const d = Buffer.alloc(1);
   d.writeUInt8(1, 0);
@@ -507,7 +502,6 @@ async function prepareStore(
   return { config, dir, file, lock, jobdir };
 }
 
-/** Read the ledger body through a held leaf pin; null when the file is absent. */
 async function readStoreBody(ctx: Ctx, prepared: Prepared): Promise<string | null> {
   let leaf: bigint;
   try {

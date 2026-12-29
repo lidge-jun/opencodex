@@ -1,7 +1,3 @@
-/* Session Manager & Prompt/Cache Inspector layout and surface styles.
-   Uses OpenCodex v2 semantic tokens (--ocx-*) so light and dark themes match natively.
-   Imported by its page, so it sits in the `legacy` cascade layer itself (ADR 0006):
-   unlayered CSS would outrank design/bridge.css and every Tailwind utility. */
 @layer legacy {
 
 .sessions-page {
@@ -32,7 +28,6 @@
   box-shadow: inset 0 0 0 1px var(--ocx-line);
 }
 
-/* Shared compact pills */
 .si-pill {
   display: inline-flex;
   align-items: center;
@@ -122,7 +117,6 @@
   color: var(--ocx-highlight);
 }
 
-/* 4-column Inspector Workspace: Sessions Rail (collapsible) | Tree | Prompt+Response | Outline */
 .si-workspace {
   display: grid;
   grid-template-columns: 204px 248px minmax(0, 1fr) 260px;
@@ -196,7 +190,6 @@
   overflow-x: hidden;
 }
 
-/* Left Column: Turn Tree / Timeline */
 .si-tree-wrap {
   position: relative;
   padding: 4px 6px;
@@ -302,7 +295,6 @@
   background: color-mix(in srgb, var(--ocx-danger) 5%, transparent);
 }
 
-/* Center Column: Turn Header, Metadata & Prompt Blocks */
 .si-turn-header {
   padding: 12px 16px;
   border-bottom: 1px solid var(--ocx-line);
@@ -471,7 +463,6 @@
   padding: 12px 14px;
 }
 
-/* Markdown Typography */
 .si-md {
   display: flex;
   flex-direction: column;
@@ -575,7 +566,6 @@
   font-style: italic;
 }
 
-/* Tool Definitions List */
 .si-tools-list {
   display: flex;
   flex-direction: column;
@@ -594,7 +584,6 @@
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ocx-danger) 42%, transparent);
 }
 
-/* Estimated Cache Cutoff Horizontal Divider */
 .si-cutoff-line {
   display: flex;
   align-items: center;
@@ -620,7 +609,6 @@
   white-space: nowrap;
 }
 
-/* Right Column: Interactive Content Outline ("Leiste") */
 .si-outline-jumps {
   display: flex;
   flex-wrap: wrap;
@@ -834,8 +822,6 @@
   color: var(--ocx-highlight);
 }
 
-
-/* Formatting Options Popover (top-right in Session Manager header) */
 .si-format-menu-wrap {
   position: relative;
 }
@@ -886,7 +872,6 @@
   gap: 12px;
 }
 
-/* Rich Markdown Extensions (blockquotes, tables, lists, links, hr, raw mode) */
 .si-md--compact {
   font-size: 12.5px;
   line-height: 1.52;
@@ -1021,7 +1006,6 @@
   background: color-mix(in srgb, var(--ocx-accent-soft) 50%, transparent);
 }
 
-/* Syntax Highlighting Token Palette (Light + Dark via CSS light-dark) */
 .si-tok-kw   { color: light-dark(#9333ea, #c084fc); font-weight: 500; }
 .si-tok-str  { color: light-dark(#15803d, #86efac); }
 .si-tok-num  { color: light-dark(#c2410c, #fdba74); }
@@ -1037,7 +1021,6 @@
 .si-tok-add  { color: light-dark(#15803d, #86efac); background: light-dark(rgb(22 163 74 / 0.1), rgb(34 197 94 / 0.14)); display: inline-block; width: 100%; }
 .si-tok-del  { color: light-dark(#b91c1c, #fca5a5); background: light-dark(rgb(220 38 38 / 0.1), rgb(239 68 68 / 0.16)); display: inline-block; width: 100%; }
 
-/* Paired XML Tag Color Buckets (opening + rail + closing tag always share --si-xml-accent) */
 .si-xml-c0 { --si-xml-accent: light-dark(#4f46e5, #818cf8); }
 .si-xml-c1 { --si-xml-accent: light-dark(#0d9488, #2dd4bf); }
 .si-xml-c2 { --si-xml-accent: light-dark(#d97706, #fbbf24); }
@@ -1126,7 +1109,6 @@
   align-items: center;
 }
 
-/* Single-line paired XML row (<name>foo</name>, <location>...</location>) */
 .si-xml-pair-row {
   display: flex;
   flex-wrap: wrap;
@@ -1171,7 +1153,6 @@
   white-space: nowrap;
 }
 
-/* VS Code-style Vertically Stacked & Pixel-Aligned Sticky Scroll */
 .si-prompt-viewport {
   position: relative;
   display: flex;
@@ -1302,7 +1283,6 @@
   font-weight: 400;
 }
 
-/* Real Nested XML & Heading Tree in Right-Hand Context Outline */
 .si-outline-subwrap {
   padding-left: 12px;
   margin-bottom: 3px;
@@ -1399,8 +1379,6 @@
   color: var(--ocx-fg-muted);
 }
 
-
-/* Collapsible Compact Sessions Sidebar (far-left rail beside Turn Tree) */
 .si-col-sessions--collapsed {
   align-items: center;
   justify-content: flex-start;
@@ -1511,7 +1489,6 @@
   box-shadow: inset 0 0 0 1px var(--ocx-line-strong), var(--ocx-shadow-sm);
 }
 
-/* Model Response Section Divider & Badges */
 .si-response-divider {
   display: flex;
   align-items: center;
@@ -1573,7 +1550,6 @@
   opacity: 0.7;
 }
 
-/* Subtle highlight pulse when auto-jumping to a changed block above the scroll point */
 @keyframes siJumpPulse {
   0% { box-shadow: inset 0 0 0 2px var(--ocx-warning), 0 0 0 3px color-mix(in srgb, var(--ocx-warning) 28%, transparent); }
   100% { box-shadow: inset 0 0 0 1px var(--ocx-line); }

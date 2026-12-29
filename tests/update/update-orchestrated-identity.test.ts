@@ -1,10 +1,13 @@
 import { expect, test } from "bun:test";
 import { inspectOrchestratedServingIdentity } from "../../src/update/orchestrated-identity";
 import { inspectLiveOrchestratedIdentity } from "../../src/update/orchestrated-live-identity";
+import { once } from "node:events";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { LOCAL_ATTESTATION_CHALLENGE_HEADER, LOCAL_ATTESTATION_PROOF_HEADER, createLocalAttestationProof } from "../../src/lib/local-management-attestation";
+import { repoPath } from "../helpers/repo-root";
 
 // Absolute on the running platform: a POSIX-only fixture is not absolute-and-native on Windows.
 const fixtureRoot = process.platform === "win32" ? "C:\\fixture" : "/fixture";
@@ -53,6 +56,56 @@ test("an attested legacy record refuses a proven executable mismatch without gue
   expect(await inspectOrchestratedServingIdentity({ ...deps, legacyExecutableDiffers: async () => true })).toEqual({ kind: "mismatch" });
   expect(await inspectOrchestratedServingIdentity({ ...deps, legacyExecutableDiffers: async () => false })).toEqual({ kind: "unknown" });
 });
+
+test.each(["ownership", "version", "admission"] as const)("a just-bound listener can drop the first %s probe", async stage => {
+  const home = mkdtempSync(join(tmpdir(), "ocx-identity-retry-"));
+  const hostname = "127.0.0.1", pid = process.pid, secret = "a".repeat(43);
+  const attempts = { ownership: 0, version: 0 };
+  const drop = stage === "version" ? "version" : "ownership";
+  const server = createServer((request, response) => {
+    const challenge = request.headers[LOCAL_ATTESTATION_CHALLENGE_HEADER];
+    const probe = challenge ? "ownership" : "version";
+    if (++attempts[probe] === 1 && probe === drop) {
+      request.socket.destroy();
+      return;
+    }
+    if (typeof challenge === "string") {
+      response.setHeader(LOCAL_ATTESTATION_PROOF_HEADER, createLocalAttestationProof(secret, challenge, pid, request.socket.localPort!));
+    }
+    const reply = () => response.end(JSON.stringify({ service: "opencodex", pid, version: "2.1.0" }));
+    if (stage === "admission") setTimeout(reply, 1_200);
+    else reply();
+  });
+  try {
+    await once(server.listen(0, hostname), "listening");
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("expected a TCP listener");
+    const { port } = address;
+    writeFileSync(join(home, "ocx.pid"), String(pid));
+    writeFileSync(join(home, "config.json"), JSON.stringify({ hostname, port }));
+    writeFileSync(join(home, "runtime-port.json"), JSON.stringify({ pid, port, hostname, attestationSecret: secret, command: [home] }));
+    if (stage === "ownership") {
+      expect(await inspectLiveOrchestratedIdentity(home, { hostname, port })).toMatchObject({ kind: "live", runtime: { pid } });
+    } else {
+      const admission = stage === "admission";
+      const child = Bun.spawn([process.execPath, repoPath("src/update/orchestrated-identity-probe-entry.ts"), "__update-orchestrated-identity"], {
+        env: { ...process.env, OPENCODEX_HOME: home, OCX_PROBE_TIMEOUT_MS: "2000",
+          OCX_IDENTITY_INSTALLER: admission ? "npm" : "", OCX_IDENTITY_TARGET: admission ? "2.2.0" : "" },
+        stdout: "pipe",
+      });
+      const result = await new Response(child.stdout).json();
+      expect(await child.exited).toBe(0);
+      expect(result).toMatchObject({ kind: "live", runtime: { pid } });
+      if (admission) {
+        expect(result.planToken).toBeString();
+        expect(attempts.version).toBe(0);
+      } else {
+        expect(result.healthVersion).toBe("2.1.0");
+      }
+    }
+    expect(attempts[drop]).toBe(2);
+  } finally { server.close(); rmSync(home, { recursive: true, force: true }); }
+}, 15_000);
 
 test("a real temporary listener proves its record and a replacement record is refused", async () => {
   const root = mkdtempSync(join(tmpdir(), "ocx-orchestrated-identity-"));

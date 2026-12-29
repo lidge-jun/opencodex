@@ -5,11 +5,15 @@ format = 1
 [upstream]
 repository = "https://github.com/goat-si/goat"
 branch = "goat2"
-commit = "a681684f78bc3801c7eb4e8ac8aa4b530d7d0c69"
+commit = "76d9aa1b39b19ce2681784d9b0fc3ef974448d8e"
 
 [[tree]]
 path = "crates/goat2-secret-redaction"
-sha = "da89c1bf8783662041867e580d99565702b7c36c"
+sha = "549b75db23418ebe75c3b7c4fe7540b79967bf25"
+
+[[tree]]
+path = "crates/goat2-usage"
+sha = "dcdfcff671b7bca3f2162e3fb5d478a23acf4c6f"
 
 [[file]]
 path = "LICENSE"
@@ -54,19 +58,19 @@ sha = "a2fedbc81158d6fc42ef78b09cc82fe1bf1e648f"
 # Made here from upstream files. The IDs are those of the files in this repository.
 [[local]]
 path = "Cargo.lock"
-sha = "7db1de9baa2543f4fba90616595cdd05dd4bfc88"
+sha = "d562700d6a76ba1ea477a358031971e04d215311"
 
 [[local]]
 path = "PROVENANCE.md"
-sha = "2924368a99611143c347d408eb57846eb8b19be4"
+sha = "09c0b406f4256796f1398e405c9b2c9ba4326c62"
 
 [[local]]
 path = "privacy-allow.json"
-sha = "4d10077dbaa3ef2fbb1df2c42ae871b70fbfd339"
+sha = "7f14c9f336c122794246f78420ea34b40f16dfa5"
 
 [provenance]
 path = "docs/PROVENANCE.md"
-sha = "7b76acf8e7135a32ef0151edcd7d312b47c03122"
+sha = "cf835e3ef7022d26d0b0b0ae2e31d3557a651d24"
 
 [workspace]
 resolver = "3"

@@ -3,11 +3,6 @@ import type { ProtocolTraceHop, ProtocolTraceV1 } from "../../../../src/protocol
 import type { FeatureDisposition } from "../../../../src/protocols/features";
 import type { TFn, TKey } from "../../i18n/shared";
 
-/**
- * Localized labels for the closed protocol vocabulary. The records are exhaustive over the
- * contract's unions, so a new mode, hop or disposition fails the dashboard typecheck instead of
- * rendering a raw identifier.
- */
 export const PROTOCOL_MODE_KEYS: Record<DeliveryMode, TKey> = {
   native: "logs.protocol.mode.native",
   translated: "logs.protocol.mode.translated",
@@ -41,10 +36,6 @@ export function protocolPathLabel(path: readonly ProtocolTraceHop[], t: TFn): st
   return path.map(hop => protocolHopLabel(hop, t)).join(ARROW);
 }
 
-/**
- * The compact list label: the client wire and the upstream wire, without the intermediate
- * hops the detail panel spells out. A refusal has no upstream, so it shows the client wire only.
- */
 export function protocolCompactLabel(trace: ProtocolTraceV1, t: TFn): string {
   const inbound = protocolHopLabel(trace.inbound, t);
   if (trace.mode === "blocked") return inbound;

@@ -1,15 +1,8 @@
 import type { TKey } from "../../i18n/en";
 
-/**
- * Compatibility linter for a custom prompt layer. Pure, no I/O.
- *
- * Every rule traces to devlog 002 section 6. Findings are WARNINGS and never
- * block a save: a user who deliberately wants to override Codex's identity may,
- * they just should not do it by accident.
- */
-export type LintLevel = "warn" | "info";
+type LintLevel = "warn" | "info";
 
-export interface LintFinding {
+interface LintFinding {
   level: LintLevel;
   rule: string;
   messageKey: TKey;
@@ -17,13 +10,6 @@ export interface LintFinding {
   span?: [number, number];
 }
 
-/**
- * The 8 KB advisory is OPENCODEX POLICY, not an upstream limit.
- * `developer_instructions` is a plain config string with no cap, and an earlier
- * draft wrongly cited the 32 KiB AGENTS.md project-doc budget, which governs an
- * unrelated mechanism. The justification is per-request token cost and keeping a
- * hand-editable config file hand-editable - so it is info, never warn.
- */
 const SIZE_ADVISORY_BYTES = 8 * 1024;
 
 interface Rule {
@@ -31,11 +17,8 @@ interface Rule {
   level: LintLevel;
   messageKey: TKey;
   pattern: RegExp;
-  /**
-   * Never echo the matched text back: for credential-shaped matches the span
-   * IS the sensitive value, and rendering it beside the warning would copy the
-   * secret out of the editor and onto screenshots and shoulders.
-   */
+  // Never echo the matched text back: for credential-shaped matches the span IS the sensitive value, and rendering
+  // it beside the warning would copy the secret out of the editor and onto screenshots and shoulders.
   redactSpan?: boolean;
 }
 
@@ -82,10 +65,7 @@ const RULES: readonly Rule[] = [
     pattern: /\b(your (?:cwd|working directory) is|today's date is|you have no network access|you are running on (?:macos|linux|windows))/gi,
   },
   {
-    // A credential pasted into a layer lands in config.toml in plain text and
-    // ships to the model on every request. The shapes here cover the common
-    // token prefixes; false positives are acceptable for a warning that never
-    // blocks a save. The match itself is never rendered - see redactSpan.
+    // A credential pasted into a layer lands in config.toml in plain text and ships to the model on every request.
     rule: "secret",
     level: "warn",
     messageKey: "codexSet.lint.secret",
@@ -126,11 +106,7 @@ function utf8Length(value: string): number {
 
 export function lintPromptLayer(body: string): LintFinding[] {
   const findings: LintFinding[] = [];
-  /**
-   * Every span a redact rule covered. Withholding only the credential's own
-   * match is not enough: a second rule whose span merely OVERLAPS it echoes the
-   * same secret back inside a different warning.
-   */
+  // Track redacted credential spans so any overlapping finding also withholds the matched secret.
   const hidden: [number, number][] = [];
   for (const rule of RULES) {
     // Fresh regex per call: a shared /g literal carries lastIndex between calls,

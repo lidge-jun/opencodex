@@ -49,12 +49,10 @@ describe("transient probe lease", () => {
     // The first lease lapses and a second probe is issued under a new epoch.
     const second = tryAcquireTransientProbe("acct-a", now + 200, { leaseMs: 100, minIntervalMs: 0 })!;
     expect(second.generation).toBe(first.generation + 1);
-    // The late answer must not overwrite the newer lease or record an outcome.
     expect(settleTransientProbe(first, "recovered", now + 250)).toBe("stale");
     const diag = transientProbeDiagnostics("acct-a", now + 250);
     expect(diag.leaseId).toBe(second.leaseId);
     expect(diag.lastOutcome).toBeUndefined();
-    // The live holder still settles normally.
     expect(settleTransientProbe(second, "recovered", now + 260)).toBe("applied");
     expect(transientProbeDiagnostics("acct-a", now + 260).lastOutcome).toBe("recovered");
   });
@@ -112,7 +110,6 @@ describe("probe state retention", () => {
     // for any of them probe early, which is the storm the interval exists to bound.
     tryAcquireTransientProbe("still-paced", now + TRANSIENT_PROBE_INTERVAL_MS - 1);
     expect(transientProbeStateCount()).toBe(201);
-    // The sweep that ran on that grant kept every entry that can still refuse a probe.
     expect(canAcquireTransientProbe("gone-0", now + TRANSIENT_PROBE_INTERVAL_MS - 1)).toBe(false);
 
     // Past the pacing interval and the retention grace the entries cannot change an answer,
@@ -130,15 +127,12 @@ describe("probe state retention", () => {
 
   test("remembered accounts stay under the ceiling when churn outruns retention (#4546)", () => {
     const now = 1_000_000;
-    // Every probe settles at once, so nothing holds a live lease: the shape a churning
-    // configuration produces, and the one that used to grow one entry per account id forever.
     const churn = MAX_TRANSIENT_PROBE_STATES * 2;
     for (let i = 0; i < churn; i++) {
       const lease = tryAcquireTransientProbe(`churn-${i}`, now + i, { leaseMs: 10 })!;
       settleTransientProbe(lease, "failed", now + i + 1);
     }
     expect(transientProbeStateCount()).toBeLessThanOrEqual(MAX_TRANSIENT_PROBE_STATES);
-    // The ceiling is enforced from the oldest end: the newest accounts keep their pacing.
     expect(canAcquireTransientProbe(`churn-${churn - 1}`, now + churn)).toBe(false);
   });
 
@@ -264,7 +258,6 @@ describe("pool-wide backpressure", () => {
       minRecoveryAllowance: 0,
     });
     for (let i = 0; i < 10; i++) limiter.recordInitialSend(now);
-    // 20% of 10 initials admits exactly 2 recovery dispatches, shared by retries and probes.
     expect(limiter.tryPermitRetryDispatch(now)).toBe(true);
     expect(limiter.tryPermitProbeDispatch(now)).toBe(true);
     expect(limiter.tryPermitRetryDispatch(now)).toBe(false);
@@ -277,7 +270,6 @@ describe("pool-wide backpressure", () => {
   test("the floor keeps a quiet pool recoverable", () => {
     const now = 1_000_000;
     const limiter = createPoolBackpressureLimiter();
-    // No initials at all: the minimum allowance still admits bounded recovery.
     expect(limiter.tryPermitProbeDispatch(now)).toBe(true);
     expect(limiter.tryPermitRetryDispatch(now)).toBe(true);
     expect(limiter.tryPermitRetryDispatch(now)).toBe(true);

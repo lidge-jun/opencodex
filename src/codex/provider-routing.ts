@@ -9,10 +9,12 @@ import { withConfigMutationLockSync } from "../config/mutation-lock";
 import { getConfigDir } from "../config/paths";
 import { assertCodexHomeOwner } from "./codex-home-owner";
 import { ConfigWriteLockRefusal, publishConfigWriteTarget, watchConfigWriteTargets, withConfigWriteLockHeld, type LockHandle } from "./config-write-lock";
+import { settleCodexChangeBeforeEdit } from "./change-record";
 import { providerTableStart } from "./injected-marker";
 import { CODEX_CONFIG_PATH, getCodexHome, tomlString } from "./paths";
 import { rootSourceLines, sourceAssignment, sourceText } from "./toml-source-lines";
-import { JOURNAL_PATH, removeJournal } from "./journal";
+import { JOURNAL_PATH } from "./journal-file";
+import { removeJournalUnderOtherProvider } from "./inject/config-write-section";
 import { externalCodexModelProvider } from "./inject/config-toml";
 import { readBoundedCodexConfig } from "./inject/bounded-config-reader";
 import { isLoopbackHostname } from "./loopback-target";
@@ -74,9 +76,15 @@ function providerUrl(content: string, id: string, checkCredentials = true) {
   throw new Error("Routing consent requires a credential-free HTTP(S) base_url assignment.");
 }
 
-function inWriteSection<T>(run: (held: LockHandle, content: string, record: RoutingRecord) => T): T {
+/** Something interrupted has to be finished first. Nothing was written. */
+export class CodexRecoveryNeeded extends Error {}
+
+/** "settle": this section can write. One that only validates leaves an interrupted connection to whoever does. */
+function inWriteSection<T>(run: (held: LockHandle, content: string, record: RoutingRecord) => T, settle = true): T {
   assertCodexHomeOwner(getCodexHome());
   const result = withConfigWriteLockHeld(CODEX_CONFIG_PATH, undefined, held => {
+    const unsettled = settle ? settleCodexChangeBeforeEdit(held) : null;
+    if (unsettled) throw new CodexRecoveryNeeded(unsettled);
     watchConfigWriteTargets(held, [CODEX_CONFIG_PATH, recordPath(), JOURNAL_PATH]);
     const content = readFileSync(CODEX_CONFIG_PATH, "utf8");
     return run(held, content, readRecord());
@@ -138,7 +146,8 @@ export function injectApprovedCodexProvider(id: string, target: CodexRoutingTarg
       beforeWrite?.();
       if (!shouldSyncCodexOnStart(loadConfig())) return false;
       if (readFileSync(CODEX_CONFIG_PATH, "utf8") !== content) throw new Error("Codex config changed before publication; retry sync.");
-      publishConfigWriteTarget(CODEX_CONFIG_PATH, held, JOURNAL_PATH, (_destination, hooks) => removeJournal(hooks));
+      const needed = removeJournalUnderOtherProvider(held);
+      if (needed) throw new CodexRecoveryNeeded(needed);
       if (field.url === target.baseUrl) return { configChanged: false };
       // Write recovery evidence first. Both the previous and candidate URL remain restorable
       // if publication fails or the process exits between these two atomic renames.
@@ -149,7 +158,7 @@ export function injectApprovedCodexProvider(id: string, target: CodexRoutingTarg
       return { configChanged: true };
     };
     return validateOnly ? apply() : withConfigMutationLockSync(apply);
-  });
+  }, !validateOnly);
 }
 
 /** Restore only our URLs; unrelated edits and provider IDs/history are never rewritten. */
@@ -178,10 +187,6 @@ function restoredApprovedProviderContent(content: string, record: RoutingRecord,
   return next;
 }
 
-/**
- * Read-only: `content` after the approved-provider URL restore a native restore finishes with.
- * Throws exactly where that restore would fail (invalid or foreign recovery evidence).
- */
 export function previewApprovedCodexProviderRestore(content: string): string {
   const record = readRecord();
   return Object.keys(record.providers).length === 0 ? content : restoredApprovedProviderContent(content, record);

@@ -86,19 +86,8 @@ const MONTHLY_WINDOW_MIN_MINUTES = MONTHLY_WINDOW_MIN_SECONDS / 60;
 // Derived, never written as a literal: the header parser and the WHAM parser must not be able
 // to drift to different thresholds, which is the class of defect this pair exists to prevent.
 const WEEKLY_WINDOW_MIN_MINUTES = WEEKLY_WINDOW_MIN_SECONDS / 60;
-/**
- * Seconds/milliseconds split for a stored reset instant: below it the value is Unix seconds,
- * at or above it milliseconds.
- *
- * Both units reach storage — `normalizeResetAt` does not scale, and the GUI disambiguates by
- * magnitude at read time — so a comparison written against one assumption is off by 1000x
- * against the other. In the seconds-read-as-milliseconds direction every reading looks like it
- * elapsed in 1970, which is a check that passes its own test and does nothing.
- *
- * The split now lives on `./quota-types`, the leaf the dashboard can also import, because the
- * dashboard was the reader that did not have it (#5045). Re-exported here so the existing
- * callers of this module keep their import path.
- */
+// Seconds/milliseconds split for a stored reset instant: below it the value is Unix seconds, at or
+// above it milliseconds.
 export { resetAtToMs };
 
 const accountQuota = new Map<string, StoredAccountQuota>();
@@ -146,21 +135,8 @@ export function isCodexQuotaExhausted(
     && value >= CODEX_EXHAUSTED_USAGE_PERCENT);
 }
 
-/**
- * Which usage window a plan reports in. This is the SINGLE rule shared by quota
- * parsing, exhaustion, and recovery — they must not diverge.
- *
- * An allowlist of "known" plans was tried here and was wrong: the upstream model
- * snapshot alone carries 21 distinct plan strings (`edu_plus`, `finserv`, `k12`,
- * `quorum`, `self_serve_business_usage_based`, ...), and `CodexAccount.plan` is an
- * unrestricted string, so any list is a list of the plans someone remembered.
- * Twelve real plans would have been refused recovery and stayed cooled forever —
- * the very defect this unit exists to fix, reintroduced as a typo-shaped hole.
- *
- * The honest rule is the parser's own: Go and Free report a 30-day window,
- * everything else (including an absent plan) reports weekly. Recovery reads the
- * window the parser actually wrote rather than second-guessing it.
- */
+// Which usage window a plan reports in. This is the SINGLE rule shared by quota parsing, exhaustion,
+// and recovery — they must not diverge.
 export function codexQuotaWindowForPlan(plan?: unknown): "monthly" | "weekly" {
   return isThirtyDayOnlyCodexPlan(plan) ? "monthly" : "weekly";
 }
@@ -323,24 +299,6 @@ function shortResetHasElapsed(resetAt: number | undefined, now: number): boolean
   return resetAtToMs(resetAt) <= now;
 }
 
-/**
- * Whether the account's reset tickets went DOWN, which means one was just redeemed.
- *
- * A manual reset zeroes the current window's usage without ending it: the deadline moves further
- * out, but the account keeps spending in what is effectively a fresh window. The percentage we
- * cached before the redemption measures the window that was thrown away, so it must not be
- * carried into the reset one — the user has, by definition, just bought themselves an empty
- * window, and reporting the old 98% keeps them locked out of the quota they paid to recover.
- *
- * Only a DECREASE counts. Upstream periodically grants new tickets (`available_count` rising),
- * which says nothing about current usage and must never invalidate a reading.
- *
- * This is the one signal that catches a redemption made outside this process — in the ChatGPT web
- * UI, or on another machine. The header stream carries no reset-ticket field at all, so it can
- * only ever be learned from the `/wham/usage` payload, and the hard lock delays that probe by
- * minutes-to-an-hour. Keeping the judgement data-driven and here means the moment any observation
- * does carry the new count, the stale percentage is retired instead of replayed.
- */
 function resetTicketWasRedeemed(
   incoming: Omit<StoredAccountQuota, "updatedAt">,
   existing: StoredAccountQuota | undefined,
@@ -352,38 +310,9 @@ function resetTicketWasRedeemed(
   return nextCount < previousCount;
 }
 
-/**
- * Whether the stored weekly reading belongs to a window that is demonstrably over.
- *
- * This is the weekly counterpart of `shortResetHasElapsed`. The short (5h) branch has always
- * expired a carried tuple whose reset had passed; the weekly branch never did, so a stale
- * weekly percentage could outlive its own deadline indefinitely as long as observations omitted
- * the weekly header. Either of these retires the reading (an observation that carries the weekly
- * window itself, including a later deadline, already replaces the tuple before this is consulted):
- *
- * 1. The stored deadline has already elapsed. Usage only accumulates inside an open window, so a
- *    percentage pinned to a closed one is history, not current state. This is exactly the rule
- *    `shortResetHasElapsed` applies to the 5h tuple and it is what lets a stuck account re-measure.
- * 2. A reset ticket was redeemed (`resetTicketWasRedeemed`) — the window's usage was zeroed on
- *    purpose, so the pre-redemption percentage describes a window nobody is spending in any more.
- *
- * Why this matters beyond a cosmetic bar: this display/rotation snapshot feeds quota exhaustion and
- * the pool rotation score. A percentage that can never expire keeps a recovered account excluded and
- * its card at "usage limit reached" while upstream shows a nearly-empty window. The main-account hard
- * lock is unaffected: it reads the separate policy snapshot, which these signals never touch.
- *
- * Policy callers must NOT use these signals. The hard lock's contract is that only an explicit
- * observation that replaces a blocking reading may release it — "a predicted reset is not
- * recovery evidence". There, a clock elapsing, an advanced deadline, and a redeemed ticket are
- * all non-events; the arriving low percentage is what releases it.
- *
- * Observed live, twice:
- * - Upstream had rolled the window over while every response carried only credits headers, so the
- *   old 98% was replayed for ~20h against a true 4%.
- * - The user then redeemed a reset ticket in the web UI. Upstream reported 0% used with a deadline
- *   4.84 days further out, but the cache still said 98%, so the hard lock kept refusing to send.
- * Both times only manual cache surgery recovered the account.
- */
+// The short (5h) branch has always expired a carried tuple whose reset had passed; the weekly branch
+// never did, so a stale weekly percentage could outlive its own deadline indefinitely as long as
+// observations omitted the weekly header.
 function weeklyWindowRolledOver(
   incoming: Omit<StoredAccountQuota, "updatedAt">,
   existing: StoredAccountQuota | undefined,
@@ -647,13 +576,6 @@ function mergeAccountQuota(
   // A reset-only weekly observation is not a lower reading. Policy mode keeps a blocking weekly
   // tuple whole, exactly like preserveKnownShort; a governing monthly-primary observation still
   // replaces it, so that release path does not depend on this guard.
-  //
-  // This guard is deliberately NOT relaxed for a rolled-over or advanced window. Policy evidence
-  // is the hard lock's only input, and "a predicted reset is not recovery evidence" is a pinned
-  // contract: `main-account-hard-lock-policy` asserts that advancing `weeklyResetAt` from now+60s
-  // to now+120s alone must NOT clear a retained 99. Releasing the lock has to stay a deliberate,
-  // explicitly-observed decision, so the policy path is left exactly as upstream wrote it. The
-  // display path below is where a dead reading is allowed to expire.
   const preserveKnownWeekly = policyEvidence
     && quota.weeklyPercent === undefined
     && quota.monthlyIsPrimaryWindow !== true
@@ -735,38 +657,7 @@ function mergeAccountQuota(
   return stampCodexQuotaUsageObservation(next, quota, existing);
 }
 
-/**
- * Hand a committed snapshot to the optional quota-reset observer.
- *
- * Lazy import on purpose. This file is statically reachable from
- * src/server/responses/core.ts (via codex/auth-context.ts), and
- * applyAccountQuotaFromUpstreamHeaders runs it once per pooled response. A static import
- * would load the observer, its config resolution, and its sink registry into every install,
- * including installs that never enable the feature — the same failure mode
- * tests/core-lab-boundary.test.ts exists to prevent for src/lab/.
- *
- * The previous snapshot is deliberately NOT passed. The observer keeps its own persisted
- * baseline (see swapLastObservedWindows), so every committed write must reach it — including
- * the first one, which is what establishes that baseline. An earlier version of this
- * function skipped the call when the in-map `existing` was undefined; that left the observer
- * with no baseline to compare against, so the write AFTER a rollover was silently treated as
- * the first observation and no reset ever fired.
- *
- * The snapshot is COPIED synchronously, before the import resolves. `next` is the live map
- * value and the next write mutates it, so an observation that read it after awaiting could
- * see a later snapshot than the one it was called for.
- *
- * Observations are SERIALIZED through a module-level promise chain, because the baseline
- * swap must happen in call order. An earlier version awaited two imports and then swapped,
- * and Bun does not resolve concurrent import() calls in call order: a burst of 21
- * rising-usage writes (10% -> 90%, no reset at all) arrived reordered and fired a false
- * "surprise" reset on every run. Worse, the false event CLAIMED the durable idempotence
- * key, so the genuine reset on that window was then permanently suppressed.
- *
- * `pendingObservation` is reassigned SYNCHRONOUSLY here, so each link is queued in call
- * order and only starts once the previous one has committed its baseline. A FIFO queue
- * entered after the await would not have fixed it — the enqueue itself would race.
- */
+/** Hand a committed snapshot to the optional quota-reset observer. */
 let pendingObservation: Promise<void> = Promise.resolve();
 
 function notifyCodexQuotaSnapshot(accountId: string, next: StoredAccountQuota): void {
@@ -816,7 +707,6 @@ export function withoutRetiredCodexQuota<T extends Omit<StoredAccountQuota, "upd
   return snapshotHasUsage(next) || snapshotHasCredits(next) ? next as T : null;
 }
 
-/** Parse `x-codex-*` rate-limit headers into a quota observation, binding the raw reset values so decision evidence can keep invalid resets distinct from the display fields. */
 export function parseUpstreamQuotaHeaders(headers: Headers, options?: { modelId?: string }): Omit<StoredAccountQuota, "updatedAt"> | null {
   if (isRetiredCodexSparkModel(options?.modelId)) return null;
   const primaryRaw = headers.get("x-codex-primary-used-percent");
@@ -946,11 +836,6 @@ export function mainPolicyResetEvidenceFromHeaders(headers: Headers): MainHardLo
   return toResetEvidence(items);
 }
 
-/**
- * Hand one main observation's reset evidence to the unlock store, under the same writer fence a
- * policy write uses and before any merge can retain an older tuple. Runs even when the observation
- * carries no usage at all.
- */
 export function observeMainPolicyResetEvidence(
   evidence: readonly MainHardLockResetEvidence[], writer: MainQuotaWriter | undefined, writerGeneration = captureConfigGeneration(),
 ): void {
@@ -1270,14 +1155,7 @@ export function listAccountQuotas(): IterableIterator<[string, StoredAccountQuot
   return accountQuota.entries();
 }
 
-/**
- * Tell the observer to drop the baseline for a row that was deliberately cleared.
- *
- * Queued on the same chain as observations so it cannot overtake an in-flight one and be
- * immediately re-established by it. Without this, reauth of a used account left the observer
- * holding the pre-clear percentages and the first fresh write fired a false surprise reset
- * (measured 91% -> 0%).
- */
+/** Tell the observer to drop the baseline for a row that was deliberately cleared. */
 function forgetCodexQuotaBaseline(accountId?: string): void {
   pendingObservation = pendingObservation
     .then(async () => {
@@ -1292,7 +1170,6 @@ function forgetCodexQuotaBaseline(accountId?: string): void {
     });
 }
 
-/** Clear stored quota, advisory decision evidence and history for one account, or for all accounts when no id is given. */
 export function clearAccountQuota(accountId?: string): void {
   clearDecisionAccountQuotas("codex", accountId);
   if (!accountId || accountId === MAIN_CODEX_ACCOUNT_ID) clearDecisionAccountQuotas("codex-main");
@@ -1358,12 +1235,6 @@ function filterMainPolicyMonthlyQuota(
   return hasKnownQuotaValue(filtered) || snapshotHasCredits(filtered) ? filtered : null;
 }
 
-/**
- * Parse ordinary main-policy usage, rejecting messages with invalid numeric window percentages.
- * A measured long primary, or explicitly absent primary with measured weekly secondary,
- * proves replacement with long/null topology; an allowed two-window response may omit tertiary.
- * Null supplies no usable evidence.
- */
 export function parseMainPolicyUsageQuota(data: WhamUsageResponse): MainPolicyQuotaObservation | null {
   const individualLimit = extractGroupBasedSpendControlLimit(data);
   const windows = [data.rate_limit?.primary_window, data.rate_limit?.secondary_window, data.rate_limit?.tertiary_window];
@@ -1485,7 +1356,6 @@ function spendControlAllowsCredits(control: unknown): boolean | undefined {
     && "reached" in control && control.reached === false;
 }
 
-/** Extract group-based individual spend limit for Business/Enterprise plans when rate_limit is absent. */
 function extractGroupBasedSpendControlLimit(data: WhamUsageResponse): Record<string, unknown> | null {
   const plan = codexPlanKey(data.plan_type);
   if (data.rate_limit || (plan !== "business" && plan !== "enterprise")) return null;
@@ -1497,7 +1367,6 @@ function extractGroupBasedSpendControlLimit(data: WhamUsageResponse): Record<str
   return limitRecord.source === "group_based_spend_controls" ? limitRecord : null;
 }
 
-/** Normalize WHAM credits for both the quota snapshot and the account DTO. */
 export function parseWhamCredits(data: WhamUsageResponse): CodexCredits | null | undefined {
   const credits = parseCodexCredits(data.credits);
   if (!credits || (credits.balance !== undefined && Number.isFinite(Number(credits.balance)))) return credits;
@@ -1743,11 +1612,6 @@ export function getAccountWeeklyQuotaConflicts(
   return detectWeeklyWindowConflicts(quotaHistory.peekSamples(accountId, identity), record.generation, now);
 }
 
-/**
- * Cached raw history for a caller's captured credential record, without pruning or clearing.
- * An absent or mismatched publication identity returns no evidence; the caller still filters
- * samples by its captured credential generation.
- */
 export function peekAccountQuotaHistory(
   accountId: string,
   record: CodexAccountCredentialRecord | null | undefined,

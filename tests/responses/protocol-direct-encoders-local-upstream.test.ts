@@ -3,9 +3,6 @@ import { encodeChatCompletionSse } from "../../src/protocols/encoders/chat";
 import type { AdapterEvent } from "../../src/types";
 import { createTestTranslatorBudget } from "../helpers/translator-budget";
 
-// A local upstream resolves an unset stall budget to disabled (#5876): the bridge already
-// passed localUpstream through, but the direct client encoders built their encode options
-// without it and still applied the 300 s default. These tests pin the encoder-side resolution.
 describe("direct client encoder with a local upstream", () => {
   test("an unset budget stays disabled past the 300 s default horizon", async () => {
     const ticks: (() => void)[] = [];

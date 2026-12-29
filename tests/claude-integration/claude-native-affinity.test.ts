@@ -47,7 +47,6 @@ afterEach(() => {
   // Policy candidate health opens a separate SQLite index under this home.
   closeRequestHistoryIndex();
   clearHealthHistoryCacheForTests();
-  // Released before the directory is removed, so no live database sits inside it.
   releaseSpendHome?.();
   releaseSpendHome = undefined;
   globalThis.fetch = originalFetch;
@@ -131,7 +130,6 @@ describe("Claude final canonical native affinity after a Go preliminary pick", (
   test("native failure leaves policy-hop request headers free of synthesized identity", async () => {
     clearHealthHistoryCacheForTests();
     const cfg = config();
-    // Both physical routes belong to the original evaluation; a diagnostic trace cannot add one.
     cfg.routingProfiles = { "native-hop": { candidates: [
       { provider: "openai", model: "gpt-5.6-luna" }, { provider: "other", model: "m" },
     ] } };

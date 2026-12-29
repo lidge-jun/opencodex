@@ -4,7 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const payload = JSON.parse(process.env.OCX_HOME_LEASE_CHILD ?? "{}") as {
-  mode: "server" | "cli" | "published-server" | "foreign-engine" | "crash-between-locks" | "crash-mid-transition" | "cli-write" | "sleeper";
+  mode: "server" | "cli" | "published-server" | "foreign-engine" | "crash-between-locks" | "crash-mid-transition" | "cli-write" | "cli-credential" | "cli-check" | "sleeper";
   held?: string;
   release?: string;
   port?: number;
@@ -75,6 +75,23 @@ try {
       const { mutatePersistedConfig } = await import("../../src/config");
       const outcome = attempt(() => { mutatePersistedConfig(config => { config.port = payload.port!; return { changed: true, value: undefined }; }); });
       report({ status: outcome });
+    } else if (payload.mode === "cli-credential") {
+      // Takes no config transaction, so the home lease alone orders it.
+      enableCliHomeLease();
+      const { saveCredential } = await import("../../src/oauth/store");
+      const status = await saveCredential("xai", { access: "cli-access", refresh: "cli-refresh", expires: 1 })
+        .then(() => "written", error => String(error?.code ?? error));
+      report({ status });
+    } else if (payload.mode === "cli-check") {
+      enableCliHomeLease();
+      const { withConfigMutationCheckSync } = await import("../../src/config/mutation-lock");
+      withConfigMutationCheckSync(() => {
+        hold();
+        // Long enough for the parent to be waiting on this check before it says that it is over.
+        Bun.sleepSync(150);
+        writeFileSync(`${payload.release}.ended`, "");
+      });
+      report({ status: "checked" });
     } else {
       const { acquireSpendLedgerServerLifecycle } = await import("../../src/server/index/spend-ledger-lifecycle");
       const { sharedSpendLedger } = await import("../../src/lib/spend-reservation-ledger");

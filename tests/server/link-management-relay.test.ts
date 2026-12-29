@@ -44,10 +44,8 @@ const previous = {
 };
 let home: TempHome;
 let server: { stop(closeActiveConnections?: boolean): Promise<void>; url: URL } | null = null;
-/** Every request a Home handler sends to a provider upstream lands here. */
 let upstream: ReturnType<typeof Bun.serve> | null = null;
 let upstreamHits = 0;
-/** Requests that left the machine (answered locally here), and everything a passive read did. */
 let externalCalls: string[] = [];
 let passiveEffects: string[] = [];
 let restoreWatchers: Array<() => void> = [];
@@ -120,7 +118,6 @@ test("the passive effect watcher classifies opens by their write capability", ()
   }
 });
 
-/** Every file under the Home's config and Codex homes, with what a write would change. */
 function durableState(): Record<string, string> {
   const state: Record<string, string> = {};
   const walk = (dir: string) => {
@@ -214,7 +211,7 @@ async function startRelayFixture(): Promise<void> {
     accessToken: "access-pool-expired", refreshToken: "refresh-pool-expired",
     expiresAt: Date.now() - 60_000, chatgptAccountId: "acct-pool-expired",
   });
-  // A malformed, loosely permitted OAuth store: a Home load backs it up and tightens it.
+  // A malformed, loosely permitted OAuth store: a Home load tightens permissions without making a backup.
   writeFileSync(home.path("auth.json"), "{ not json", { mode: 0o644 });
   const { saveConfig } = await import("../../src/config");
   writeLinkStore(linkStorePath(), {
@@ -258,7 +255,6 @@ async function stopRelayFixture(drainTimeoutMs = 4_000): Promise<void> {
     server = null;
     upstream = null;
     try {
-      // Keep both homes and the fetch guard active until startup work releases its handles.
       await home?.removeAfterBackgroundWork();
     } finally {
       for (const restore of restoreWatchers.splice(0).reverse()) restore();
@@ -820,7 +816,6 @@ describe("Remote Link management relay on the Home", () => {
     const durableBefore = durableState();
     upstreamHits = 0;
     passiveEffects = [];
-    // Each read is judged against the state the previous read left, so one finding cannot hide another.
     const findings: Array<{ method: string; path: string; status: number; configChanged: boolean; effects: string[] }> = [];
     let current = before;
     for (const method of ["GET", "HEAD"]) {
@@ -850,10 +845,19 @@ describe("Remote Link management relay on the Home", () => {
     const backups = () => readdirSync(home.root).filter(name => name.startsWith("auth.json.invalid-")).length;
     const backupsBefore = backups();
     await homeRead("/api/oauth/accounts?provider=anthropic");
-    expect(backups()).toBeGreaterThan(backupsBefore);
+    expect(backups()).toBe(backupsBefore);
+    expect(readFileSync(home.path("auth.json"), "utf8")).toBe("{ not json");
+    if (process.platform !== "win32") expect(fs.statSync(home.path("auth.json")).mode & 0o777).toBe(0o600);
     externalCalls = [];
     await homeRead("/api/provider-quotas");
     expect(externalCalls.some(url => url.includes("openrouter.ai"))).toBe(true);
+    // The reads above may have used up the stored refresh token against the failing upstream.
+    saveCodexAccountCredential("pool-expired", {
+      accessToken: "access-pool-expired", refreshToken: "refresh-pool-expired-2",
+      expiresAt: Date.now() - 60_000, chatgptAccountId: "acct-pool-expired",
+    });
+    // The damaged auth.json could hold the same ChatGPT token, and no token is sent before every such file can be read.
+    writeFileSync(home.path("auth.json"), "{}", { mode: 0o600 });
     externalCalls = [];
     await homeRead("/api/codex-auth/accounts");
     expect(externalCalls.length).toBeGreaterThan(0);
@@ -864,7 +868,6 @@ describe("Remote Link management relay on the Home", () => {
     expect(upstreamHits).toBeGreaterThan(0);
     expect(JSON.parse(readFileSync(getConfigPath(), "utf8")).providers.pending.initialModelSelection.status).not.toBe("pending");
     expect((await liveConfig()).providers.pending?.initialModelSelection?.status).not.toBe("pending");
-    // Work a link read left scheduled would have run by now, still inside its passive scope.
     expect(passiveEffects).toEqual([]);
   }, windowsManagementTimeout);
 

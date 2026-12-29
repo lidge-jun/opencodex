@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
@@ -11,12 +12,10 @@ import CodexSetMultiauth from "../src/pages/codex-set-multiauth";
  * error display, or post-success config refresh.
  */
 
-const globals = ["document", "window", "navigator", "localStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let win: Window;
 let host: HTMLElement;
 let root: Root | null = null;
-let originalFetch: typeof globalThis.fetch;
 let requests: Array<{ method: string; path: string; body?: unknown }> = [];
 let configProviders: Record<string, unknown> = {};
 
@@ -28,85 +27,66 @@ const CANONICAL_OPENAI = {
 };
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map((k) => [k, Reflect.get(globalThis, k)])) as typeof previous;
-  originalFetch = globalThis.fetch;
-  win = new Window({ url: "http://localhost/" });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document },
-    window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator },
-    localStorage: { configurable: true, value: win.localStorage },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
+  dom = installDom({ navigatorLanguage: "en-US", saveGlobals: ["fetch"], createHost: true });
+  win = dom.window;
+  host = dom.host;
   requests = [];
   configProviders = {};
-  Object.defineProperty(globalThis, "fetch", {
-    configurable: true,
-    value: async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), "http://localhost");
-      const method = init?.method ?? "GET";
-      const entry: { method: string; path: string; body?: unknown } = {
-        method,
-        path: `${url.pathname}${url.search}`,
-      };
-      if (typeof init?.body === "string") entry.body = JSON.parse(init.body);
-      requests.push(entry);
-
-      if (url.pathname === "/api/config") {
-        return Response.json({ providers: configProviders });
-      }
-      if (url.pathname === "/api/provider-presets") {
-        return Response.json({
-          providers: [{ id: "openai", codexAccountMode: "pool", provider: { ...CANONICAL_OPENAI } }],
-        });
-      }
-      if (url.pathname === "/api/providers" && method === "POST") {
-        configProviders = { openai: { ...CANONICAL_OPENAI } };
-        return Response.json({ success: true, name: "openai" });
-      }
-      if (url.pathname === "/api/providers" && method === "PATCH") {
-        const existing = configProviders.openai;
-        if (existing && typeof existing === "object") {
-          const next = { ...(existing as Record<string, unknown>) };
-          delete next.disabled;
-          configProviders = { openai: next };
+  dom.setFetch((async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(input), "http://localhost");
+        const method = init?.method ?? "GET";
+        const entry: { method: string; path: string; body?: unknown } = {
+          method,
+          path: `${url.pathname}${url.search}`,
+        };
+        if (typeof init?.body === "string") entry.body = JSON.parse(init.body);
+        requests.push(entry);
+  
+        if (url.pathname === "/api/config") {
+          return Response.json({ providers: configProviders });
         }
-        return Response.json({ success: true, name: "openai", disabled: false });
-      }
-      if (url.pathname.startsWith("/api/codex-auth/accounts")) {
-        return Response.json({
-          accounts: [{ id: "main", email: "main@example.test", isMain: true, hasCredential: true, quota: null }],
-        });
-      }
-      if (url.pathname.startsWith("/api/codex-auth/active")) {
-        return Response.json({ activeCodexAccountId: null, autoSwitchThreshold: 80 });
-      }
-      // Main-account protection renders outside Advanced, so the page reads it on mount.
-      if (url.pathname === "/api/settings") {
-        return Response.json({ codexMainAccountHardLock: true, mainAccountHardLock: { enabled: true, state: "ready" } });
-      }
-      return Response.json({});
-    },
-  });
-
-  host = win.document.createElement("div") as unknown as HTMLElement;
-  win.document.body.appendChild(host as never);
+        if (url.pathname === "/api/provider-presets") {
+          return Response.json({
+            providers: [{ id: "openai", codexAccountMode: "pool", provider: { ...CANONICAL_OPENAI } }],
+          });
+        }
+        if (url.pathname === "/api/providers" && method === "POST") {
+          configProviders = { openai: { ...CANONICAL_OPENAI } };
+          return Response.json({ success: true, name: "openai" });
+        }
+        if (url.pathname === "/api/providers" && method === "PATCH") {
+          const existing = configProviders.openai;
+          if (existing && typeof existing === "object") {
+            const next = { ...(existing as Record<string, unknown>) };
+            delete next.disabled;
+            configProviders = { openai: next };
+          }
+          return Response.json({ success: true, name: "openai", disabled: false });
+        }
+        if (url.pathname.startsWith("/api/codex-auth/accounts")) {
+          return Response.json({
+            accounts: [{ id: "main", email: "main@example.test", isMain: true, hasCredential: true, quota: null }],
+          });
+        }
+        if (url.pathname.startsWith("/api/codex-auth/active")) {
+          return Response.json({ activeCodexAccountId: null, autoSwitchThreshold: 80 });
+        }
+        // Main-account protection renders outside Advanced, so the page reads it on mount.
+        if (url.pathname === "/api/settings") {
+          return Response.json({ codexMainAccountHardLock: true, mainAccountHardLock: { enabled: true, state: "ready" } });
+        }
+        return Response.json({});
+      }) as typeof fetch);
 });
 
 afterEach(async () => {
-  if (root) {
-    const current = root;
-    await act(async () => { current.unmount(); });
+  try {
+    await dom.unmount(root);
     root = null;
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  } finally {
+    await dom.teardown();
   }
-  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] });
-  }
-  Object.defineProperty(globalThis, "fetch", { configurable: true, value: originalFetch });
-  await win.happyDOM?.close?.();
 });
 
 async function mountPage() {

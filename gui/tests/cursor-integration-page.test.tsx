@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { buildOverviewRows, type OverviewSources } from "../src/pages/integrations/overview-clients";
@@ -12,9 +13,7 @@ import type { CursorIntegrationStatus } from "../src/pages/integrations/cursor-a
  * that distinguish Cursor from every switch-backed client.
  */
 
-const globals = ["document", "window", "navigator", "localStorage", "sessionStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
-
-let previousGlobals: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let testWindow: Window;
 let container: HTMLElement;
 let root: Root | null = null;
@@ -45,18 +44,9 @@ function payload(overrides: Partial<CursorIntegrationStatus> = {}): CursorIntegr
 }
 
 beforeEach(() => {
-  previousGlobals = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/#integrations/cursor" });
-  Object.defineProperty(testWindow.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    sessionStorage: { configurable: true, value: testWindow.sessionStorage },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
+  dom = installDom({ url: "http://localhost/#integrations/cursor", navigatorLanguage: "en-US", windowGlobals: ["sessionStorage"], saveGlobals: ["fetch"], createHost: true });
+  testWindow = dom.window;
+  container = dom.host;
   requests = [];
   mountCount += 1;
   apiBase = `http://ocx-cursor-${mountCount}.invalid`;
@@ -67,21 +57,13 @@ beforeEach(() => {
     requests.push(url);
     return url.endsWith("/api/native-integrations/cursor/local-installer") ? installerResponse() : statusResponse();
   }) as typeof fetch;
-  Object.defineProperty(globalThis, "fetch", { configurable: true, value: mockFetch });
+  dom.setFetch(mockFetch as typeof fetch);
   Object.defineProperty(testWindow, "fetch", { configurable: true, value: mockFetch });
-
-  container = testWindow.document.createElement("div") as unknown as HTMLElement;
-  testWindow.document.body.appendChild(container as never);
 });
 
 afterEach(async () => {
-  if (root) {
-    const current = root;
-    await act(async () => { current.unmount(); });
-    root = null;
-  }
-  testWindow.close();
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
+  await dom.teardown(root);
+  root = null;
 });
 
 async function mount(active = true): Promise<void> {
@@ -362,19 +344,24 @@ test("overview: an unreadable source is unknown, not 'not installed'", () => {
   expect(row.toggle).toBeNull();
 });
 
-test("overview: installed but never seen is absent; a recent request is current and applied", () => {
+test("overview: installed but never seen is off; a recent request is on and applied", () => {
   const idle = cursorRow(payload());
-  expect(idle.state).toBe("absent");
+  expect(idle.state).toBe("off");
   expect(idle.installed).toBe(true);
   expect(idle.applied).toBe(false);
   expect(idle.detailKey).toBe("integrations.detail.cursorNeverSeen");
 
   const seen = cursorRow(payload({ lastSeen: { at: Date.now() - 60_000, userAgent: "Cursor/3.18.25" } }));
-  expect(seen.state).toBe("current");
+  expect(seen.state).toBe("on");
   expect(seen.applied).toBe(true);
   expect(seen.detailKey).toBe("integrations.detail.cursorSeen");
 
-  const missing = cursorRow(payload({ privateInference: { installed: false, path: null, version: null } }));
-  expect(missing.state).toBe("not-installed");
+  // Only Private Inference can use the gateway. The regular app beside it, and a request from it, prove no connection.
+  const missing = cursorRow(payload({
+    privateInference: { installed: false, path: null, version: null },
+    regularCursor: { installed: true, path: "/Applications/Cursor.app" },
+    lastSeen: { at: Date.now() - 60_000, userAgent: "Cursor/3.18.25" },
+  }));
+  expect(missing).toMatchObject({ state: "unavailable", installed: false, applied: false });
   expect(missing.detailKey).toBe("integrations.detail.cursorAbsent");
 });

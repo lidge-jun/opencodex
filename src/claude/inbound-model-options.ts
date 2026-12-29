@@ -55,14 +55,8 @@ export function resolveInboundModel(model: string, cc?: OcxClaudeCodeConfig): st
   return model;
 }
 
-/**
- * Decode a Claude selector that may carry the fast marker.
- *
- * The exact form is tried first, so a real model whose alias genuinely ends in the marker
- * keeps winning. Only then is the marker treated as synthetic and the bare base decoded:
- * a Desktop 3P alias is a HASH registered WITHOUT the marker, so an exact lookup can never
- * resolve a synthetic one.
- */
+// Only then is the marker treated as synthetic and the bare base decoded: a Desktop 3P alias is a
+// HASH registered WITHOUT the marker, so an exact lookup can never resolve a synthetic one.
 export function decodeClaudeFastSelector(raw: string, cc?: OcxClaudeCodeConfig): string {
   const model = stripOneMillionMarker(raw);
   const exact = resolveInboundModel(model, cc);
@@ -85,14 +79,8 @@ export function effortForThinkingBudget(budget: number): string {
   return "high";
 }
 
-/**
- * Adaptive-thinking wire (devlog 080): Claude Code /effort sends
- * `thinking:{type:"adaptive"}` + `output_config:{effort:"..."}` (verified by local
- * capture of claude 2.1.207 and CLIProxyAPI#1540). Forward the level verbatim when it
- * is a known Responses effort; unknown strings are dropped so downstream defaults win.
- * `persistent` reaches here only through the generated-agent effort directive; the route's
- * Persistent capability decides its wire value downstream.
- */
+// Forward the level verbatim when it is a known Responses effort; unknown strings are dropped so
+// downstream defaults win.
 const OUTPUT_CONFIG_EFFORTS = new Set(["minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"]);
 export function effortFromOutputConfig(outputConfig: unknown): string | undefined {
   if (!isRec(outputConfig)) return undefined;

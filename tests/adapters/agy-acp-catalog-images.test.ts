@@ -1,7 +1,3 @@
-/**
- * Antigravity ACP preparation limits: automatic code-mode catalogs over the bridge's tool cap,
- * actionable catalog errors, and inline images fitted to the ACP encoded byte caps (#9452).
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, renameSync, writeFileSync } from "node:fs";
 import * as fsPromises from "node:fs/promises";
@@ -24,6 +20,9 @@ import type { OcxParsedRequest, OcxTool } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { errorCode, methods, parsed, provider as acpProvider, run, script, terminal, type Frame } from "../fixtures/agy-acp/harness";
 import { runWithRequestPeer } from "../../src/lib/request-peer-scope";
+import { useAgyDefaultHome } from "../helpers/agy-default-home";
+
+useAgyDefaultHome();
 
 beforeEach(() => resetNormalizeStateForTests());
 afterEach(() => {

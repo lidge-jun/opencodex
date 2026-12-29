@@ -6,15 +6,6 @@ import { getProviderRegistryEntry } from "../../../src/providers/registry";
 import { configuredModelDisplayName } from "../../../src/codex/catalog/provider-fetch";
 import type { OcxProviderConfig } from "../../../src/types";
 
-/**
- * `routedDisplayName` (codex/catalog/sync.ts) passes a routed slug through unchanged, so a
- * Cursor row reads `cursor/kimi-k3` like every other provider's rows. #3222 labeled every
- * seeded row and the picker lost its `cursor/` prefix, which made Cursor rows
- * indistinguishable from the same model under another provider. Only labels that carry
- * Cursor's own brand ("Cursor Grok 4.6") are published; the rest keep the routed slug.
- * These assert the full registry -> config -> catalog-hint path, not just that a label
- * table exists.
- */
 describe("cursor picker labels reach the catalog", () => {
   const cursorEntry = () => {
     const entry = getProviderRegistryEntry("cursor");
@@ -34,7 +25,6 @@ describe("cursor picker labels reach the catalog", () => {
       if (isCursorBrandedLabel(row.displayName)) expect(labels[row.id]).toBe(row.displayName);
       else expect(labels).not.toHaveProperty(row.id);
     }
-    // Cursor's own product name stays; a third-party model keeps its `cursor/<id>` slug.
     expect(labels["grok-4.6"]).toBe("Cursor Grok 4.6");
     expect(labels["grok-4.7"]).toBe("Cursor Grok 4.7");
     expect(labels["grok-4.5"]).toBe("Cursor Grok 4.5");

@@ -24,6 +24,7 @@ import {
   hasOperationRow,
   listOperations,
   listPendingOperations,
+  listUnknownPendingOperations,
   markPruneFailure,
   mayHaveLaterOperation,
   pruneSnapshots,
@@ -70,6 +71,8 @@ export interface IntegrationStateStore {
   endPendingOperation(entry: Pick<JournalEntry, "clientId" | "configPath" | "opId">): void;
   /** Changes a crash interrupted, or that another process is making now. Only a lock holder may tell. */
   listPendingOperations(): PendingOperationFile[];
+  /** Pending files of clients only a newer version knows. They stay, and an uninstall refuses while there is one. */
+  listUnknownPendingOperations(): { path: string; clientId: string }[];
   setAsidePendingOperation(file: PendingOperationFile): void;
   captureSnapshot(clientId: IntegrationClientId, opId: string, text: string | null): SnapshotRef;
   discardUncommittedSnapshot(clientId: IntegrationClientId, opId: string): void;
@@ -116,6 +119,7 @@ export function createIntegrationStateStore(root: string = integrationsDir()): I
     beginPendingOperation: transaction => beginPendingOperation(transaction, dir),
     endPendingOperation: entry => endPendingOperation(entry, dir),
     listPendingOperations: () => listPendingOperations(dir),
+    listUnknownPendingOperations: () => listUnknownPendingOperations(dir),
     setAsidePendingOperation: file => setAsidePendingOperation(file),
     captureSnapshot: (clientId, opId, text) => captureSnapshot(clientId, opId, text, dir),
     discardUncommittedSnapshot: (clientId, opId) => discardUncommittedSnapshot(clientId, opId, dir),

@@ -115,11 +115,9 @@ test("a tier that only a later build knows survives every edit except an explici
   start({ opus: "a/old", mythos: "a/later" });
   expect((await put({ tierModelEdits: { sonnet: "a/new" } })).status).toBe(200);
   expect(onDisk().claudeCode?.tierModels).toEqual({ opus: "a/old", sonnet: "a/new", mythos: "a/later" });
-  // One that is only on disk is kept as well, and so is the whole block around it.
   editDisk({ opus: "a/old", mythos: "a/later", epic: "a/disk" });
   expect((await put({ tierModelEdits: { opus: null } })).status).toBe(200);
   expect(onDisk().claudeCode?.tierModels).toEqual({ mythos: "a/later", epic: "a/disk" });
-  // The dashboard sends the tiers it knows with every change.
   expect((await put({ tierModels: { haiku: "a/dashboard" }, autoContext: false })).status).toBe(200);
   expect(onDisk().claudeCode?.tierModels).toEqual({ haiku: "a/dashboard", mythos: "a/later", epic: "a/disk" });
   expect((await put({ tierModels: null })).status).toBe(200);
@@ -166,7 +164,6 @@ test("what a later build changes in the file while the server runs survives a Cl
   expect((await put({ tierModels: { haiku: "a/new" } })).status).toBe(200);
   expect(onDisk().claudeCode).toMatchObject({ futureField: { nested: 2 } });
   expect(onDisk().claudeCode?.tierModels).toEqual({ haiku: "a/new", mythos: "a/v2", epic: "a/added", saga: "a/added" });
-  // One the later build removed stays removed, and an explicit reset clears them all.
   edit(block => { delete block.tierModels.saga; delete block.futureField; });
   expect((await put({ autoContext: true })).status).toBe(200);
   expect(onDisk().claudeCode).not.toHaveProperty("futureField");

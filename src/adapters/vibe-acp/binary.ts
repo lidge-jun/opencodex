@@ -1,11 +1,8 @@
 /**
  * Locating Mistral Vibe's ACP executable (`vibe-acp`, `mistral-vibe-acp`) for one local turn.
- *
- * An absolute `OPENCODEX_VIBE_ACP_BIN` wins and is never replaced by discovery; a relative one is
- * refused. Otherwise PATH is searched across ACP-speaking executables only (`vibe-acp` first, then
+ * Otherwise PATH is searched across ACP-speaking executables only (`vibe-acp` first, then
  * `mistral-vibe-acp` — never plain `vibe` TUI), then standard POSIX install directories for
- * minimal-PATH Desktop/service launches. A candidate counts only as an executable regular file.
- * Windows uses PATH only.
+ * minimal-PATH Desktop/service launches. Windows uses PATH only.
  */
 import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";

@@ -90,7 +90,6 @@ afterAll(() => {
   if (realBridge) { const real = realBridge; mock.module("../../src/bridge", () => real); }
 });
 
-// --- Mock adapter: yields canned events per iteration from a queue ---
 let streamQueue: AdapterEvent[][] = [];
 let buildRequestCalls = 0;
 
@@ -373,8 +372,6 @@ describe("runWithImageBridge", () => {
     expect(sse).toContain(error.message);
   });
 
-  // #7316: once the image turn is streaming, a later iteration's provider overflow must end as the
-  // main path's terminal context_length_exceeded rather than a generic upstream failure.
   test("a later iteration's HTTP 413 ends as a terminal context_length_exceeded", async () => {
     streamQueue = [[...imageCallEvents]];
     let sends = 0;
@@ -395,8 +392,6 @@ describe("runWithImageBridge", () => {
     expect(sends).toBe(2);
   });
 
-  // A non-replayable turn may already have run; neither the loop nor the bridge's wording
-  // heuristics may turn it into an overflow that invites a compacted resend.
   test("a later iteration's worded non-replayable 413 keeps its own failure", async () => {
     streamQueue = [[...imageCallEvents]];
     let sends = 0;
@@ -547,15 +542,12 @@ describe("runWithImageBridge", () => {
     const sse = await runAndGetSSE(
       [imageCallEvents, [{ type: "text_delta", text: "done" }, { type: "done" }]],
     );
-    // The tool_call_start event for image_gen should NOT appear in client-facing SSE
     expect(sse).not.toContain("image_gen");
     expect(sse).not.toContain("tool_call_start");
   });
 
   test("maxRounds: 1 bounds upstream requests and forces final after limit", async () => {
     buildRequestCalls = 0;
-    // Round 0: model calls image_gen (within limit → fulfill + loop)
-    // Round 1: forced-final pass (forceFinal, image tools stripped from request)
     streamQueue = [
       [...imageCallEvents],
       [{ type: "text_delta" as const, text: "final answer" }, { type: "done" as const }],
@@ -563,7 +555,6 @@ describe("runWithImageBridge", () => {
     const response = await runWithImageBridge({ parsed: makeParsed(), adapter: mockAdapter, plan, maxRounds: 1 });
     const sse = await response.text();
     expect(sse).toContain("final answer");
-    // Exactly 2 upstream requests: round 0 (image call) + round 1 (forced final)
     expect(buildRequestCalls).toBe(2);
   });
 
@@ -695,12 +686,6 @@ describe("runWithImageBridge", () => {
       connectTimeoutMs: 100,
       retryOn429Policy: { enabled: true, attempts: 1, intervalMs: 150, maxIntervalMs: 60_000, respectRetryAfter: false },
     });
-    /*
-     * Status first, and before the body is consumed. A header deadline that
-     * expires on the FIRST iteration is answered eagerly with an HTTP 504 and a
-     * JSON body — there is no SSE stream yet — so a stream-only assertion cannot
-     * see it.
-     */
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toBe("text/event-stream");
 
@@ -721,12 +706,6 @@ describe("runWithImageBridge", () => {
      */
     expect(sse).toContain("event: response.completed");
     expect(sse).not.toContain("event: response.failed");
-    /*
-     * And the mechanism itself: the replay must get a NEW deadline, not the
-     * disarmed remains of the first one. Identity is the only way to see the
-     * difference, since a cleared deadline and a fresh deadline both fail to
-     * expire.
-     */
     expect(attemptSignals).toHaveLength(2);
     expect(attemptSignals[1]).not.toBe(attemptSignals[0]);
     expect(abortedAtFetch).toEqual([false, false]);
@@ -750,8 +729,6 @@ describe("runWithImageBridge", () => {
         return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
       },
     };
-    // Round 0: 429 -> one same-key replay (attempts=1) -> 200 carrying an image call.
-    // Round 1 (forced final): 429 with the request budget already spent -> no replay -> rotation.
     streamQueue = [
       [...imageCallEvents],
       [{ type: "text_delta" as const, text: "unused" }, { type: "done" as const }],
@@ -822,7 +799,6 @@ describe("runWithImageBridge", () => {
       },
     });
     const sse = await response.text();
-    // initial 429 + 1 same-key replay + 1 rotated send (no replay on the rotated adapter) = 3.
     expect(sends).toBe(3);
     expect(retrySends).toBe(1);
     expect(rotations).toBe(2);
@@ -910,7 +886,6 @@ describe("runWithImageBridge", () => {
       parsed, adapter: capturingAdapter, plan: aliasPlan, maxRounds: 1,
     });
     await response.text();
-    // Second request is forceFinal — image_generation must be gone, Bash remains.
     expect(seenTools[1]).toEqual(["Bash"]);
   });
 
@@ -1110,9 +1085,6 @@ describe("runWithImageBridge", () => {
     expect(sse).toContain("after rotate");
   });
 
-  // An account rotation and a key rotation are different operator-facing events, and the
-  // rotated fetch's recovery kind is the only place the attempt row records which happened.
-  // The loop used to hardcode `key-429` for both.
   test("429 rotation reports the rotator's recovery kind", async () => {
     const recoveryKindsFor = async (
       rotation: (next: ProviderAdapter) => { adapter: ProviderAdapter; recoveryKind: AttemptRecoveryKind },
@@ -1156,10 +1128,6 @@ describe("runWithImageBridge", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// runTurn adapter path (Cursor) — events arrive via an emit callback, not
-// buildRequest/fetchResponse/parseStream.
-// ---------------------------------------------------------------------------
 
 describe("runWithImageBridge — runTurn adapter", () => {
   test("charges the queue's coalesced tail, not each delta it discarded", async () => {
@@ -1276,7 +1244,6 @@ describe("runWithImageBridge — runTurn adapter", () => {
     });
     const sse = await response.text();
     expect(sse).toContain("Here is your image");
-    // The synthetic image_gen tool call must NOT leak to the client
     expect(sse).not.toContain("image_gen");
     expect(sse).not.toContain("tool_call_start");
   });
@@ -1378,7 +1345,6 @@ describe("runWithImageBridge — runTurn adapter", () => {
     const timeoutFrames = sse.split("\n\n").filter(frame => frame.includes("runTurn inactivity timeout"));
     expect(timeoutFrames).toHaveLength(1);
     expect(timeoutFrames[0]).toContain("response.failed");
-    // Must finish near the idle deadline, not hang on the never-settling runTurn.
     expect(elapsedMs).toBeLessThan(2_000);
   });
 
@@ -1504,9 +1470,6 @@ describe("image-loop adapter error usage", () => {
 });
 
 describe("image-loop rotated usage", () => {
-  // Hidden rounds before a 429 rotation were spent by the account the loop left. Once the caller
-  // bills them to that account's attempt, the final report must not bill them again; the client
-  // terminal still shows the whole turn.
   test.each([true, false])("a rotation offers the hidden usage; accepted=%p", async accepted => {
     streamQueue = [
       [

@@ -1,12 +1,3 @@
-/**
- * `GET /api/oauth/accounts/diagnostics?provider=<id>`: why each account of one OAuth login can or
- * cannot serve traffic right now.
- *
- * A passive read (`runPassiveReadSync`) assembled from state routing already keeps: account
- * eligibility (the readers selection uses, once per quota family), the account-wide cooldown, the
- * last upstream refresh result (`oauth/refresh-outcomes.ts`) and in-flight leases. Rows carry the
- * account id only: no email, label, organization or credential field.
- */
 import { isPublicOAuthProvider, OAUTH_PROVIDERS } from "../../oauth";
 import { oauthCredentialSlot } from "../../oauth/credential-siblings";
 import { getAccountSet, accountNeedsReauthForStatus } from "../../oauth/store";
@@ -28,7 +19,6 @@ export interface AccountDiagnosticsRow {
   active: boolean;
   paused: boolean;
   needsReauth: boolean;
-  /** Whether automatic selection may pick this account right now (for some known model, when models are known). */
   eligible: boolean;
   /** Known models this account may serve right now; null when the provider's model list is unknown. */
   eligibleModels: string[] | null;

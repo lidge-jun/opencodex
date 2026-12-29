@@ -109,10 +109,6 @@ test.skipIf(process.platform === "win32").each(["Windows_NT", "MSYS_NT-10.0-2263
     expect(result.stderr).toBe("");
 }, SPAWN_BUDGET_MS);
 
-/**
- * #8359: the install that last started serving this home wins over a stale Desktop or PATH copy.
- * The census is written by the real recorder, so a format change on that side breaks these cases.
- */
 function servedFixture(tools = ["awk", "dd", "wc"]) {
   const f = fixture("Linux"); // Recorded hints require the Linux ownership/mode gate.
   // Keep trust evidence available when a case removes one of the census reader's tools.
@@ -456,8 +452,6 @@ for (const [name, build] of CONTAINMENT_PROBES) {
   }, SPAWN_BUDGET_MS);
 }
 
-// The guard covers the inflation alone: an error the inflated script raises itself keeps its own
-// failure and is never reported as a containment refusal.
 test.skipIf(process.platform !== "win32")("an inflated script's own error is not relabelled as a containment refusal", async () => {
   const child = Bun.spawn(packedPowerShellArgv("throw 'ocx-post-inflate-error'\n"), { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
   const [code, , stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);

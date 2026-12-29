@@ -120,16 +120,6 @@ function resultRoot(bytes: Uint8Array): string | undefined {
   return rootTexts(bytes).find(text => text.startsWith("[Tool Result]") || text.startsWith("[Tool Error]"));
 }
 
-/**
- * devlog 260829: a replayed tool result used to carry no record of the invocation that produced it,
- * so the model saw a `call_id` referring to nothing it could see. Live cursor/grok-4.6 turns then
- * re-ran commands that had already succeeded (exit 0) and narrated a phantom "was interrupted".
- *
- * The invocation is named INSIDE the result envelope rather than as a separate "[Tool Call]" entry:
- * the 363-B guard in cursor-tool-continuation.test.ts shows a standalone call marker gets
- * few-shot-mimicked, after which the model emits later tool calls as inert text. These assertions
- * decode the real wire payload, since roots are what Cursor builds the model prompt from.
- */
 describe("cursor replayed tool results name their invocation", () => {
   test("the result envelope names the tool and arguments that produced it", () => {
     const root = resultRoot(encode(history(), "grok-4.6-high"));
@@ -154,11 +144,6 @@ describe("cursor replayed tool results name their invocation", () => {
     expect(step).toContain("invoked: exec_command with");
   });
 
-  // composer-2.5 and composer-2.5-fast are NATIVE wire models that still route through the
-  // external tool-continuation path (discovery.ts cursorNeedsExternalToolContinuation), so they
-  // echo results into root as text and need the invocation named too. Gating on `externalModel`
-  // would have skipped exactly these models (audit 001 F2). Fast used to stay on resumeAction;
-  // empty Chat Completions completions on 2026-09-21 put it on the same path as non-fast.
   test.each(["composer-2.5", "composer-2.5-fast"])("%s root replay names the invocation too", modelId => {
     const root = resultRoot(encode(history(), modelId));
     expect(root).toBeDefined();
@@ -240,8 +225,6 @@ describe("cursor replayed tool results name their invocation", () => {
     expect(root).toContain("[unserializable arguments]");
   });
 
-  // REVIEW BLOCKER PROBE 1: a large legitimate argument must not push the actual output out of the
-  // root byte budget. The invocation line is a convenience; the RESULT is the payload.
   test("PROBE a huge argument must not evict the result output from root replay", () => {
     const messages: OcxMessage[] = [
       { role: "user", content: "Write the file.", timestamp: 1 },
@@ -277,8 +260,6 @@ describe("cursor replayed tool results name their invocation", () => {
     expect(new TextEncoder().encode(rendered).byteLength).toBeLessThanOrEqual(CURSOR_INVOCATION_ARGUMENTS_BYTE_LIMIT);
   });
 
-  // REVIEW BLOCKER PROBE 2: namespace is part of tool identity. Two different tools sharing one
-  // decoded id must be ambiguous, not silently labelled with the first namespace.
   test("PROBE namespaced collision must not name the wrong tool", () => {
     const messages: OcxMessage[] = [
       { role: "user", content: "Read both.", timestamp: 1 },
@@ -331,18 +312,6 @@ describe("cursor replayed tool results name their invocation", () => {
   });
 });
 
-/**
- * The live regression that survived the first fix. Once the invocation line shipped, the defect
- * still reproduced against merged `dev`: 12 duplicate command_execution items and 5 phantom
- * "interrupted" mentions. The passing runs had used full replay; the failing run used CHECKPOINT
- * continuation for 13 of its 14 requests.
- *
- * The checkpoint path replays only `rawMessages.slice(suffixStart)`, and it indexed calls from that
- * SAME slice. When the cut fell between an assistant tool call and its result — the normal case,
- * since the checkpoint is committed right after the call — the call sat before the cut and the index
- * was empty, so the result went out orphaned again. The fix indexes from the full history while
- * still replaying only the suffix.
- */
 describe("cursor checkpoint continuation names the invocation from covered history", () => {
   test("a result whose call is BEFORE the checkpoint cut still names its invocation", () => {
     // suffixStart 2 puts the assistant tool call (index 1) inside the covered checkpoint and leaves
@@ -412,16 +381,6 @@ describe("cursor checkpoint continuation names the invocation from covered histo
     expect(roots.some(text => text.includes("invoked:"))).toBe(false);
   });
 
-  /**
-   * An EMPTY `knownCalls` map is a decided answer — "the full history contains no call that can be
-   * named" — not a missing one, so it must be preserved rather than treated as absent.
-   *
-   * `toolCallsByCallId` deliberately DROPS an id that two different invocations claim. Here both
-   * claims sit before the cut, so the full-history index rejects the id and returns nothing for it,
-   * while the suffix alone sees only the second call. Falling back on an empty map (`size > 0`
-   * instead of `??`) makes the result confidently claim `echo SECOND` when it actually came from
-   * `echo FIRST` — a wrong label nothing downstream can detect, which is worse than no label.
-   */
   test("an ambiguous id resolved from full history is not re-resolved from the suffix", () => {
     const messages: OcxMessage[] = [
       { role: "user", content: "Run both.", timestamp: 1 },
@@ -508,18 +467,6 @@ describe("cursor invocation lookup is bounded by history position", () => {
     expect(root).toContain("invoked: exec_command with");
   });
 
-  /**
-   * The one case that needs all THREE offset terms. Audits r5, r6 and r7 each measured that a bound
-   * computing `knownCallsOffset + local` — dropping `historyMessageStart` — passes every other
-   * assertion in this file and the whole cursor suite, while emitting a live orphan here.
-   *
-   * It cannot be caught on the root path: `historyMessageStart` is an OUTPUT of `rootPromptMessages`,
-   * assigned after the loop that would use it, so that loop always walks full-history `i` from zero and
-   * the dropped term is identically zero there. Only `conversationTurns` carries a non-zero `start`.
-   *
-   * Both offsets must actually be non-zero for the case to bite, so the history forces a checkpoint cut
-   * AND enough root pressure to prune, and the assertion is on the TURN step.
-   */
   test("checkpoint plus root pruning still names the call on the turn path", () => {
     const CK = "call_ck3";
     // CURSOR_EXTERNAL_ROOT_BYTE_LIMIT is 512 KiB; this must exceed it to force any pruning, so
@@ -555,27 +502,6 @@ describe("cursor invocation lookup is bounded by history position", () => {
   });
 });
 
-/**
- * #4516: the 2 KiB invocation-argument cap is charged while the envelope is still being built, so
- * it cost a call 2 KiB even when nearly the whole 512 KiB envelope went unused. A 4.6 KiB
- * successful write_file lost its argument tail inside a 6 KiB replay, and because the result text
- * does not repeat the argument, the model could no longer see what it had just written.
- *
- * The cap stays — it is what stops a 600 KiB argument from evicting the output it describes — but a
- * second pass now refunds leftover aggregate bytes to clipped invocation lines, newest result
- * first, without evicting or shrinking any root. These tests pin the refund: full restoration when
- * the envelope is idle, a no-op below the cap, coverage of the native composer-2.5 path the gate
- * exists for, verbatim handling of String.replace patterns inside arguments, and a hard stop at
- * the envelope boundary.
- *
- * One thing to know about the two 600 KiB tests above ("PROBE a huge argument must not evict the
- * result output from root replay" and "the truncated invocation line stays within the declared
- * argument budget"): the refund leaves them alone because restoring a 600 KiB argument costs more
- * than the whole envelope, so `cost > spare` is always true there. That is a size-dependent skip,
- * not a rule that the line stays clipped — an argument over the cap but well under the envelope IS
- * restored, which is the entire point of this block. Anyone shrinking those fixtures to speed them
- * up would silently convert them into tests of the refund instead of tests of the cap.
- */
 describe("cursor spare envelope budget restores clipped invocation arguments", () => {
   function writeFileHistory(args: Record<string, unknown>): OcxMessage[] {
     return [
@@ -695,12 +621,6 @@ describe("cursor spare envelope budget restores clipped invocation arguments", (
     expect(stillClipped.length).toBeGreaterThan(0);
   });
 
-  // An adversarial counter-read of this change found the real defect here: pushDeduped built the
-  // collapsed root's wire payload from the marked text but stored the UNMARKED text in `entry.text`,
-  // so anything that rebuilt a root from `text` silently deleted the "produced N times in a row"
-  // note — the restoration pass below, and truncation before it. That note is the repetition
-  // breaker's per-entry half, so losing it re-primes the self-reinforcing loop the breaker exists to
-  // end. Restoring the arguments and keeping the note are both required.
   test("a collapsed repeat run keeps its run note while its arguments are restored", () => {
     const args = { contents: "A".repeat(4600) };
     const messages: OcxMessage[] = [

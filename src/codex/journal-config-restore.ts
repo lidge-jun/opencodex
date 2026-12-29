@@ -15,10 +15,6 @@ export type JournalConfigFields = Record<string, string | null>;
 /** Only injection-owned fields are captured; hooks, projects and paths never enter this map. */
 function fields(content: string): Map<string, Field> {
   const { lines, rootEnd } = rootSourceLines(content);
-  // Inline/dotted tables have no independently replaceable owned block. Detect
-  // them before restoring any root key; leaving them behind would lose recovery
-  // evidence while the injected provider still exists. Decode key paths as TOML,
-  // including quoted keys, without parsing unrelated (possibly wide) integers.
   let header = "";
   const keyToken = String.raw`(?:[A-Za-z0-9_-]+|"(?:[^"\\]|\\.)*"|'[^']*')`;
   const assignment = new RegExp(`^\\s*(${keyToken}(?:\\s*\\.\\s*${keyToken})*)\\s*=`);
@@ -94,7 +90,6 @@ export function captureJournalConfigFields(content: string, ownership: Ownership
     if (matchesInjectedField(key, span.value, recorded.get(key)) || key === "model_provider" && span.value === "opencodex"
       || key === "model_providers.opencodex" || key === "profiles.opencodex") captured[key] = span.text;
   }
-  // Injection removes the root selection and old inline OCX profiles in URL-only mode.
   for (const key of ["model_provider", "model_providers.opencodex", "profiles.opencodex"]) captured[key] ??= null;
   return captured;
 }
@@ -180,7 +175,6 @@ function matchesInjectedField(key: string, value: unknown, injected: unknown): b
   return isDeepStrictEqual(value, injected);
 }
 
-/** The provider inside a captured `{ model_providers: { opencodex: … } }` span value, and nothing else. */
 function capturedOcxProvider(value: unknown): Record<string, unknown> | null {
   const object = (candidate: unknown): Record<string, unknown> | null =>
     candidate !== null && typeof candidate === "object" && !Array.isArray(candidate) ? candidate as Record<string, unknown> : null;

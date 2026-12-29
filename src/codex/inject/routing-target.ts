@@ -18,7 +18,6 @@ export interface CodexRoutingTarget {
    * and is never weakened by this flag.
    */
   desktopAuthless?: boolean;
-  /** Select the dedicated provider identity so Codex owns compaction locally. */
   clientCompaction?: boolean;
 }
 
@@ -104,14 +103,7 @@ export function configuredManagedSubagentDefaults(
   };
 }
 
-/**
- * The `[model_providers.opencodex]` TABLE only. A table is position-independent in TOML, so it is
- * safe to append at EOF. The bare root key `model_provider = "opencodex"` is NOT included here —
- * it must live at the document root (before any table header) and is set separately by
- * setRootModelProvider(). Appending the bare key at EOF was the original bug: it nested under
- * whatever `[table]` happened to be open last (e.g. `[plugins."chrome@openai-bundled"]`), so Codex
- * never saw a global model_provider and silently fell back to the `openai` (ChatGPT) provider.
- */
+/** The `[model_providers.opencodex]` TABLE only. */
 export function providerBaseHost(hostname: string | undefined): string {
   const trimmed = (hostname ?? "127.0.0.1").trim();
   const lower = trimmed.toLowerCase();

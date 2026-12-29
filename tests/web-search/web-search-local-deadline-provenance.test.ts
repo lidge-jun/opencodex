@@ -494,10 +494,6 @@ describe("combo web-search deadline provenance", () => {
   });
 });
 
-// ---------------------------------------------------------------------------------------------
-// Amendment 1: a reused log context must not carry one attempt's local verdict into the next.
-// Fixture shapes follow the independent review probe (reviews/diagnostics/probes/t04b-review.test.ts).
-// ---------------------------------------------------------------------------------------------
 
 const json = (status: number, payload: unknown) => new Response(JSON.stringify(payload), { status, headers: { "content-type": "application/json" } });
 const LEGS = {

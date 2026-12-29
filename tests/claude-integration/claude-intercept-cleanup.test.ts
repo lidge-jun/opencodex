@@ -101,7 +101,6 @@ for (const explicitPort of [false, true]) {
     const first = f.lifecycle.ensure();
     expect(f.lifecycle.ensure()).toBe(first);
     expect((await first).ok).toBe(true);
-    // Desktop mode is observed live inside desiredClients (not frozen before start).
     expect(f.events).toEqual(["cleanup", "start"]);
     f.start.mock.calls[0]![0].desiredClients!();
     expect(f.events).toEqual(["cleanup", "start", "observe"]);

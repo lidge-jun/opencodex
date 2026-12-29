@@ -7,18 +7,7 @@ import { loadProviderRegistry, type ProviderCapabilityError } from "./load";
 export const catalog = loadProviderRegistry(JSON.parse(String(registryText)));
 export const PROVIDER_REGISTRY_SHA256 = Bun.SHA256.hash(String(registryText), "hex");
 
-/**
- * Resolve the registry entry a configured provider actually points at, by TRANSPORT
- * rather than by name.
- *
- * `providerMatchesRegistryTransport` answers "does the row named X still point at X's
- * documented destination", which is the right question for routing but the wrong one
- * for user-facing metadata: the GUI lets a preset be saved under any name, and a
- * renamed row would silently lose a usage restriction it still needs to display.
- *
- * Only fixed key destinations are matched. Entries with an overridable or templated
- * base URL are skipped, because their configured URL cannot identify one vendor route.
- */
+/** Resolve the registry entry a configured provider actually points at, by TRANSPORT rather than by name. */
 function orderedDestination(
   provider: Pick<OcxProviderConfig, "baseUrl" | "adapter"> & Partial<Pick<OcxProviderConfig, "authMode">>,
 ): ProviderRegistryEntry | undefined {
@@ -65,7 +54,6 @@ export function providerCapabilityError(name: string, provider?: Destination) {
   if (!selectors.size) return;
   const named = selectors.get(name.toLowerCase());
   if (named || !provider) return named;
-  // Check ownership before matching a shared URL against unavailable siblings.
   const endpoint = typeof provider.baseUrl === "string" && normalizedProviderEndpoint(provider.baseUrl);
   if (!endpoint) return;
   const own = catalog.entries.find(row => row.id === name);

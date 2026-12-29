@@ -129,7 +129,6 @@ function probe(shell: string, env: NodeJS.ProcessEnv, deps: LoginShellPathDeps):
     });
     const parsed = () => exitCode === 0 ? parseLoginShellPath(output) : null;
     child.once("error", () => finish(null, true));
-    // Parse only after stdout closes: `exit` can arrive before the last chunk.
     child.once("close", code => { exitCode ??= code; finish(parsed(), false); });
     child.once("exit", code => {
       exitCode = code;

@@ -79,7 +79,6 @@ describe("codex account unusable reason", () => {
   });
 
   test("an account stuck on a failed credential refresh names itself", () => {
-    // The #4212 case: routing drops the account and, before this, said nothing about why.
     markAccountNeedsReauth("stuck");
     expect(codexAccountUnusableReason(makeConfig(), "stuck")).toBe("needs_reauth");
   });
@@ -106,8 +105,6 @@ describe("codex account unusable reason", () => {
   });
 
   test("the boolean projection never disagrees with the reason", () => {
-    // isCodexAccountUsable() is defined as this function's projection rather than a second copy of
-    // the same branches, so an account can never be refused for a cause no surface can name.
     markAccountNeedsReauth("stuck");
     const config = makeConfig();
     const cases: { id: string; expected: CodexAccountUnusableReason | undefined }[] = [

@@ -1,17 +1,9 @@
-/**
- * Grok reset-coupon badge and redemption dialog for xAI OAuth account rows.
- *
- * The dialog is deliberately conservative about the one irreversible thing it
- * does. It always names the coupon it is spending, it holds one client-minted
- * operation id per confirmation. Unconfirmed delivery stops posting and keeps
- * that attempt in the account controller across modal close/reopen.
- */
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useI18n, type Locale, type TFn, type TKey } from "../../i18n/shared";
 import { IconAlert, IconTicket } from "../../icons";
 import { ResetTicketBadge } from "../quota/ResetTicketBadge";
 import { CreditExpiry } from "../codex-account-pool-helpers";
-import { formatCreditDate } from "../codex-account-pool-utils";
+import { formatCreditDate } from "../../intl-formatters";
 import { ResetSessionNotice } from "../reset-session-notice";
 import type { GrokCouponEntry, GrokResetCoupon, GrokResetCouponController } from "../../hooks/useGrokResetCoupons";
 

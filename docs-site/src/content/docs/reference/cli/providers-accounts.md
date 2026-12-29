@@ -409,7 +409,7 @@ ocx provider import-cc-switch --restore
 Shows what each provider and account that reports quota has left, one row per account. A provider with no reading
 and no listed account has no row. Where each account has its own quota, an account whose reading is missing or
 failed keeps its row. A `claude-cli` login appears after its first reading, and each named
-profile has its own row. `--refresh` does not read named profiles. Use `POST /api/claude-cli/accounts/refresh-quota` for those.
+profile has its own row. `--refresh` does not read named profiles. Use `ocx account claude-cli refresh-quota` for those.
 
 ```bash
 ocx quota
@@ -1391,6 +1391,53 @@ client, a Remote Link Child or a proxy reached through another address, `list` p
 `agy add [name]`, `agy login <name|default>`, `agy use` and `agy remove` manage the accounts, as described for
 [Antigravity CLI](/guides/api-key-catalog/). `agy login` signs in again to an account that exists and exits 5 while another
 sign-in for it is open.
+
+### Accounts of CLI-backed providers
+
+These providers keep each account as a separate sign-in on the machine that runs the proxy. Their commands
+need a running proxy on this machine, so a connected client and a Remote Link Child refuse them. All except
+`grok-legacy-oauth` also need a standalone proxy that listens on `127.0.0.1` or `::1`. A proxy in the hub role or on
+another address refuses those with `local_only`.
+
+| Command | Provider | Actions |
+| --- | --- | --- |
+| `ocx account codex-app-server` | Codex (App Server) | `list`, `add`, `use`, `label`, `remove`, `quota` |
+| `ocx account grok-acp` | Grok Build (ACP) | `list`, `add`, `use`, `label`, `remove`, `quota` |
+| `ocx account grok-legacy-oauth` | xAI Grok (Legacy OAuth) | `status`, `login`, `cancel`, `quota` |
+| `ocx account claude-cli` | Claude Code (SDK) | `list`, `add`, `use`, `label`, `remove`, `refresh-quota`, `settings` |
+| `ocx account vibe-acp` | Mistral Vibe (ACP) | `list`, `add`, `use`, `label`, `clear-cooldown`, `remove`, `settings` |
+
+Without an action, the first one runs. `ocx help account <command> <action>` prints the arguments.
+
+```bash
+ocx account codex-app-server add work --label "Team A"   # prints the sign-in command to run next
+ocx account codex-app-server use work
+ocx account codex-app-server quota work --json
+ocx account claude-cli settings --strategy least-used
+ocx account vibe-acp settings --strategy pinned --pinned-profile account-2
+```
+
+- **Names and labels.** A name is lowercase, starts with a letter and has up to 32 letters, digits or hyphens.
+  `codex-app-server` and `grok-acp` need one; `claude-cli` and `vibe-acp` choose `account-2`, `account-3` and
+  so on when you give none. `vibe-acp` makes the name from `--label`. A label is optional, and `label <name> -` clears it.
+  `default` is the CLI's own sign-in. It cannot be removed, and `codex-app-server` does not offer it.
+- **Signing in.** `add` creates the account and prints a command such as `CODEX_HOME='...' codex login`. Run it
+  yourself on the proxy host. The sign-in stays with that CLI, in the account's directory or, for Claude on macOS, the
+  Keychain. OpenCodex opens the Codex sign-in file to tell a ChatGPT sign-in from an API key. It reads the Claude
+  sign-in to tell accounts apart and to ask Anthropic for their usage. For Grok and Vibe it only checks that a sign-in
+  file exists.
+- **Email addresses** are masked unless `privacy.maskEmails` is `false`, also in `--json`.
+- **ChatGPT sign-ins do not rotate.** `codex-app-server use` takes one name. OpenCodex never moves this provider to
+  another account on its own, also when a limit is reached.
+- **xAI Grok (Legacy OAuth).** `login` prints a URL and a code and waits until you confirm them in a browser. With
+  `--no-wait` it returns at once, which `--json` requires; follow it with `status --flow <flow-id>`. `quota` falls back to
+  the monthly allowance unless you add `--no-monthly-fallback`. An account in Legacy Privacy Mode is reported as not
+  eligible.
+- **Removing.** `remove` deletes the account's directory with its sign-in and needs `--yes`.
+
+`--json` prints the proxy's answer. Exit codes are 0 for success, 2 for arguments the command refuses before it sends
+anything, 4 for an unknown account, 5 for a conflict such as a taken name or a pinned pool, and 1 for any other failure.
+A quota read that finds a missing sign-in or an ineligible account exits 0 and says so in `status`.
 
 ### `ocx account probe google-antigravity [id|alias] [--json]`
 

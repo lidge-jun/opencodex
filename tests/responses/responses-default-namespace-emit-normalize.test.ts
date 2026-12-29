@@ -27,12 +27,10 @@ import {
 } from "../../src/server/responses-undeclared-tool-guard";
 import { isSchemaValidResponsesToolName } from "../../src/responses/tool-name-aliases";
 
-/** Codex code mode: the shell is one freeform `exec`; every helper lives inside it, undeclared. */
 const CODE_MODE_BODY = {
   tools: [{ type: "custom", name: "exec", description: "code mode" }],
 } as const;
 
-/** The classic Codex catalog, where `view_image` is a declared top-level function. */
 const CLASSIC_BODY = {
   tools: [
     { type: "function", name: "view_image", parameters: { type: "object" } },
@@ -40,7 +38,6 @@ const CLASSIC_BODY = {
   ],
 } as const;
 
-/** Codex App MCP tool shape from the Muse callback failure: namespace plus child function. */
 const CODEX_APP_BODY = {
   tools: [{
     type: "namespace",
@@ -88,7 +85,6 @@ describe("schema-valid Responses tool names", () => {
 
 describe("default-namespaced helper names under a code-mode catalog", () => {
   test("a dotted helper whose suffix resolves to the one declared tool is emitted as that tool", () => {
-    // The two names from the report, verbatim.
     expect(normalizedNames(
       CODE_MODE_BODY,
       { type: "function_call", call_id: "c1", name: "default.view_image", arguments: "{}" },
@@ -159,9 +155,6 @@ describe("names the emit boundary must not touch", () => {
   });
 
   test("a dotted name the caller itself declared is a real identity and is left alone", () => {
-    // `default` here is a genuine namespace the request declared, so `default.view_image` is the
-    // flattened spelling of a tool the caller owns. Two declared identities claim the suffix
-    // `view_image`; rewriting either onto the other would dispatch a call the caller never made.
     const ambiguous = {
       tools: [
         { type: "function", name: "view_image", parameters: { type: "object" } },

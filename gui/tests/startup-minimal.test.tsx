@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import Startup from "../src/pages/Startup";
@@ -12,8 +13,7 @@ import { clearClientResourceStoresForTests } from "../src/client-resource";
  * title); the three stat cards and the back button are gone; the copyable recovery
  * commands sit behind a details that is open only while protection is missing.
  */
-const globals = ["document", "window", "navigator", "localStorage", "sessionStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previousGlobals: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let testWindow: Window;
 let container: HTMLElement;
 let root: Root | null = null;
@@ -56,47 +56,33 @@ beforeEach(() => {
   activationPending = false;
   releaseInstall = null;
   clearClientResourceStoresForTests();
-  previousGlobals = Object.fromEntries(globals.map(k => [k, Reflect.get(globalThis, k)])) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/#startup" });
-  Object.defineProperty(testWindow.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    sessionStorage: { configurable: true, value: testWindow.sessionStorage },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  Object.defineProperty(globalThis, "fetch", {
-    configurable: true,
-    value: async (url: string) => {
-      const path = new URL(String(url), "http://localhost/").pathname;
-      if (path === "/api/startup-health" && healthFails) {
-        return { ok: false, status: 500, text: async () => "{}", json: async () => ({ error: "probe failed" }) } as unknown as Response;
-      }
-      if (path === "/api/startup-action") {
-        await new Promise<void>(resolve => { releaseInstall = resolve; });
-        return response({ ok: true });
-      }
-      if (path === "/api/startup-health") return response(desktop ? {
-        ...health(desktopViable ? "protected" : "at-risk"), protection: desktopViable ? "desktop" : "none", serviceViable: false,
-        shimInstalled: brokenStarters, shimHealthy: false, serviceInstalled: brokenStarters, serviceStale: brokenStarters,
-        ...(activationPending ? { shimActivationPending: true } : {}),
-        diagnosticStale: staleReading,
-        desktop: desktopFacts ?? { owned: true, loginEnabled: desktopViable, running: desktopViable, viable: desktopViable },
-      } : health(status));
-      if (path === "/api/settings") return response({ codexAutoStart: true, codexRuntime: { version: "x" } });
-      return response({});
-    },
-  });
-  container = testWindow.document.createElement("div") as unknown as HTMLElement;
-  testWindow.document.body.appendChild(container as never);
+  dom = installDom({ url: "http://localhost/#startup", navigatorLanguage: "en-US", windowGlobals: ["sessionStorage"], saveGlobals: ["fetch"], createHost: true });
+  testWindow = dom.window;
+  container = dom.host;
+  dom.setFetch((async (url: string) => {
+        const path = new URL(String(url), "http://localhost/").pathname;
+        if (path === "/api/startup-health" && healthFails) {
+          return { ok: false, status: 500, text: async () => "{}", json: async () => ({ error: "probe failed" }) } as unknown as Response;
+        }
+        if (path === "/api/startup-action") {
+          await new Promise<void>(resolve => { releaseInstall = resolve; });
+          return response({ ok: true });
+        }
+        if (path === "/api/startup-health") return response(desktop ? {
+          ...health(desktopViable ? "protected" : "at-risk"), protection: desktopViable ? "desktop" : "none", serviceViable: false,
+          shimInstalled: brokenStarters, shimHealthy: false, serviceInstalled: brokenStarters, serviceStale: brokenStarters,
+          ...(activationPending ? { shimActivationPending: true } : {}),
+          diagnosticStale: staleReading,
+          desktop: desktopFacts ?? { owned: true, loginEnabled: desktopViable, running: desktopViable, viable: desktopViable },
+        } : health(status));
+        if (path === "/api/settings") return response({ codexAutoStart: true, codexRuntime: { version: "x" } });
+        return response({});
+      }) as typeof fetch);
 });
 
 afterEach(async () => {
-  if (root) { const current = root; await act(async () => { current.unmount(); }); root = null; }
-  testWindow.close();
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
+  await dom.teardown(root);
+  root = null;
   clearClientResourceStoresForTests();
 });
 

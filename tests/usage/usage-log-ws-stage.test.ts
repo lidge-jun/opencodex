@@ -109,11 +109,6 @@ describe("usage log persists the codex ws stage record (#4191)", () => {
   });
 });
 
-/**
- * #9434: the per-send wire record. The maintainer's contract is per physical attempt, including a
- * WebSocket send that ends in HTTPS/SSE, with every measurement tied to the attempt that produced
- * it, missing values left unavailable, and nothing but numbers and closed words persisted.
- */
 describe("usage log persists the attempt wire record (#9434)", () => {
   const attemptWith = (wire: unknown): PersistedUsageEntry => {
     const entry = entryWithStage(undefined);

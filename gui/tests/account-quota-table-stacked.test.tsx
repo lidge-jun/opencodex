@@ -4,7 +4,8 @@
  * and reset countdown, as v2.100.5 showed them. #8740 had put the three side by side.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { AccountQuotaTable } from "../src/components/provider-workspace/AccountQuotaTable";
@@ -14,32 +15,18 @@ import { DICTS } from "../src/i18n/shared";
 
 const en = DICTS.en;
 const HOUR = 3_600_000;
-const domGlobals = ["document", "window", "navigator", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<(typeof domGlobals)[number], PropertyDescriptor | undefined>;
+let dom: DomHarness;
 let testWindow: Window;
 let root: Root | null = null;
 
 beforeEach(() => {
-  previous = Object.fromEntries(domGlobals.map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)])) as typeof previous;
-  testWindow = new Window({ url: "http://localhost/" });
-  Object.defineProperty(testWindow.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
+  dom = installDom({ navigatorLanguage: "en-US", omit: ["localStorage"] });
+  testWindow = dom.window;
 });
 
 afterEach(async () => {
-  if (root) await act(async () => { root!.unmount(); });
+  await dom.teardown(root);
   root = null;
-  for (const key of domGlobals) {
-    const descriptor = previous[key];
-    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-    else delete (globalThis as Record<string, unknown>)[key];
-  }
-  await testWindow.happyDOM?.close?.();
 });
 
 async function renderTable(): Promise<HTMLElement> {

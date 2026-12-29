@@ -9,7 +9,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 
 const HARNESS = "native/ocx-e2e/";
-const DIRECTORIES = ["vectors/", "verifier/", "compare/", "cases/", "coverage/", "ledger/", "schema/"].map(dir => HARNESS + dir);
+const DIRECTORIES = ["vectors/", "verifier/", "compare/", "cases/", "coverage/", "ledger/", "mutate/", "schema/"].map(dir => HARNESS + dir);
 const FILES = new Set([
   HARNESS + "rules.json", HARNESS + "ledger.json", HARNESS + "frozen-areas.json",
   "scripts/ci/check-oracle-protection.ts", "scripts/ci/check-parity-moving-target.ts",

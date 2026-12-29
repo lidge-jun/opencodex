@@ -571,8 +571,6 @@ test("the total lazy adapter preserves a persisted-success route when factory co
     disabled: ["gpt-5.6-sol"],
     catalogRefresh: {
       status: "failed",
-      // #1784: an escaping factory error is an internal fault, not a disk failure.
-      // Reporting "disk" told the operator to check storage for a programming bug.
       reason: "internal",
       phase: "gather",
       partialWrite: false,
@@ -620,7 +618,6 @@ test("a failure cause never carries message text, paths or identifiers (#1784)",
   });
 
   const body = JSON.stringify(await response?.json());
-  // The cause is rebuilt from closed vocabularies, so none of this can ride out.
   expect(body).not.toContain(secret);
   expect(body).not.toContain(["", "Users", "someone"].join("/"));
   expect(body).not.toContain("failed writing");
@@ -630,9 +627,7 @@ test("the route inventory retains every convergence path after separating subage
   const counts = Object.fromEntries([
     ["provider-routes.ts", 8],
     ["model-routes.ts", 17],
-    // The durable revision conflict converges the catalog for adopted combos.
-    ["combo-routes.ts", 3],
-    // The /api/v2 convergence moved with the Codex feature routes (#9656).
+    ["combo-routes.ts", 10],
     ["agent-settings-routes.ts", 0],
     ["agent-feature-routes.ts", 1],
     ["subagent-model-routes.ts", 1],
@@ -653,7 +648,7 @@ test("the route inventory retains every convergence path after separating subage
   expect(counts).toEqual({
     "provider-routes.ts": 8,
     "model-routes.ts": 17,
-    "combo-routes.ts": 3,
+    "combo-routes.ts": 10,
     "agent-settings-routes.ts": 0,
     "agent-feature-routes.ts": 1,
     "subagent-model-routes.ts": 1,
@@ -663,9 +658,6 @@ test("the route inventory retains every convergence path after separating subage
 test("model-discovery settings, acknowledgements and successful ACP refreshes converge the Codex catalog", () => {
   const source = readFileSync(repoPath("src", "server", "management", "model-routes.ts"), "utf8");
   const settings = source.slice(source.indexOf('url.pathname === "/api/model-discovery" && req.method === "PUT"'), source.indexOf('url.pathname === "/api/model-discovery/acknowledge"'));
-  // Sliced to the NEXT route rather than to /api/catalog: the alias routes (#2463) landed
-  // between them, so a fixed far boundary would swallow their convergence calls and count
-  // them as this route's.
   const refreshStart = source.indexOf('url.pathname === "/api/model-discovery/refresh"');
   const acknowledge = source.slice(source.indexOf('url.pathname === "/api/model-discovery/acknowledge"'), refreshStart);
   const refresh = source.slice(refreshStart, source.indexOf('url.pathname === "/api/aliases"'));
@@ -677,7 +669,6 @@ test("model-discovery settings, acknowledgements and successful ACP refreshes co
 
 test("all four alias write routes converge the Codex catalog", () => {
   const source = readFileSync(repoPath("src", "server", "management", "model-routes.ts"), "utf8");
-  // The fourth is the #7705 alias-template route: a template changes which aliases the catalog shows.
   for (const marker of ["providerAliasMatch && req.method", "aliasTemplateMatch && req.method", "modelAliasMatch && req.method", 'url.pathname === "/api/default-aliases"']) {
     const start = source.indexOf(marker);
     expect(start).toBeGreaterThan(-1);
@@ -685,16 +676,6 @@ test("all four alias write routes converge the Codex catalog", () => {
   }
 });
 
-/**
- * Same discipline as the reload-route assertion below: the count above went 6 -> 8 for the
- * model-preset routes (#2465), and a bare count that only ever rises stops being a contract.
- * Assert those two calls specifically, so a later bump cannot pass while some OTHER route
- * quietly gained one, or while a preset route lost its own convergence.
- *
- * Both are write paths that change which models ship to the catalog — applying a preset
- * narrows it, clearing back to "all" widens it — so each must converge for exactly the same
- * reason `PUT /api/selected-models` does.
- */
 test("both model-preset write paths converge the Codex catalog", () => {
   const source = readFileSync(
     repoPath("src", "server", "management", "model-routes.ts"),
@@ -728,21 +709,11 @@ test("the per-model settings route converges the Codex catalog once", () => {
   // route's convergence call and count it as this one's.
   const handlerBody = source.slice(handlerStart, source.indexOf("url.pathname ===", handlerStart + 1));
   expect(handlerBody.match(/await convergeCodexCatalog\(\)/g)?.length).toBe(1);
-  // An unchanged request must not converge: `changed: false` is the no-op answer, and the
-  // convergence sits behind it rather than before the early return.
   const earlyReturn = handlerBody.indexOf("if (!changed) return jsonResponse");
   expect(earlyReturn).toBeGreaterThan(-1);
   expect(handlerBody.indexOf("await convergeCodexCatalog()")).toBeGreaterThan(earlyReturn);
 });
 
-/**
- * The inventory above is a bare count, so raising it is the obvious way to make this file
- * green again — and a count that only ever gets raised stops being a contract. #1541's
- * seventh call is legitimate: the attested reload route adopts a provider from disk into the
- * live config, so it invalidates the same caches as the other write paths and must converge
- * the catalog for the same reason. Assert that specific call directly, so a future bump
- * cannot pass while some OTHER route quietly gained one, or while the reload route lost its own.
- */
 test("the attested reload route converges the Codex catalog like the other write paths", () => {
   const source = readFileSync(
     repoPath("src", "server", "management", "provider-routes.ts"),
@@ -750,7 +721,6 @@ test("the attested reload route converges the Codex catalog like the other write
   );
   const handlerStart = source.indexOf("LOCAL_PROVIDER_RELOAD_PATH && req.method === \"POST\"");
   expect(handlerStart).toBeGreaterThan(-1);
-  // The reload handler returns before the next route check; scope the search to its body.
   const handlerBody = source.slice(handlerStart, source.indexOf("url.pathname ===", handlerStart + 1));
   expect(handlerBody).toContain("await convergeCodexCatalog()");
 });

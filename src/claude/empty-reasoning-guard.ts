@@ -20,7 +20,6 @@ export class EmptyReasoningLoopError extends Error {
 }
 
 export interface EmptyReasoningGuard {
-  /** The turn produced something other than opaque reasoning; the next run starts from zero. */
   progress(): void;
   /** Same, for streamed text: whitespace alone is not progress. */
   text(value: string): void;

@@ -8,11 +8,6 @@ const FEATURE_ENDPOINT = "/api/codex-auth/features/default-mode-request-user-inp
 
 type Feedback = { tone: "ok" | "err"; message: string } | null;
 
-/**
- * Codex Auth page toggle for Codex's own `default_mode_request_user_input`
- * feature flag. Reads/writes $CODEX_HOME/config.toml through the management
- * API, which flips the flag via the official `codex features` CLI.
- */
 export default function DefaultModeRequestUserInputSetting({ apiBase }: { apiBase: string }) {
   const t = useT();
   const [enabled, setEnabled] = useState(false);

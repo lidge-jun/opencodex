@@ -55,7 +55,6 @@ async function dispatch(path: string, init: RequestInit, inputConfig: OcxConfig,
   return { status: response!.status, body: await response!.json() as Record<string, any> };
 }
 
-/** Apply the real gateway profile so Desktop's library holds our selected row. */
 async function applyGateway(): Promise<OcxConfig> {
   const applied = await dispatch("/api/claude-desktop/apply", { method: "POST", body: JSON.stringify({ mode: "gateway" }) }, config(), {
     fetchAllModels: async () => [],
@@ -160,7 +159,6 @@ test("owned first-party env keeps a pre-field install first-party, and a selecte
   expect(resolveClaudeDesktopMode(config(), firstPartyOnly)).toBe("first-party");
 
   const gateway = await applyGateway();
-  // The gateway apply removes the first-party env; put it back to model a hand-restored leftover.
   expect(applyDesktopFirstParty(config()).ok).toBe(true);
   const unmarked = { ...gateway, claudeCode: { ...gateway.claudeCode, desktopMode: undefined } };
   const both = observeClaudeDesktopMode(unmarked);
@@ -214,7 +212,6 @@ test("/api/sync never enters Desktop discovery for a first-party install", async
 for (const switchDuringDiscovery of [false, true]) {
   test(`roster update auto-apply ${switchDuringDiscovery ? "skips a switch to first-party during discovery" : "still rewrites the owned gateway profile"}`, async () => {
     const gateway = await applyGateway();
-    // Keep the saved profile but drop the explicit marker, so only the switch below can make it first-party.
     const live = { ...gateway, claudeCode: { ...gateway.claudeCode, desktopMode: undefined } } as OcxConfig;
     writeFileSync(join(root, "config.json"), JSON.stringify(live));
     const discovery = gatedDiscovery([{ provider: "mock", id: "keep", contextWindow: 123_000 }]);

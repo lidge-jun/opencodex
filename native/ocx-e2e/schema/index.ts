@@ -5,6 +5,7 @@
  */
 export * from "./common";
 export * from "./case";
+export * from "./home";
 export * from "./vector";
 export * from "./record";
 export * from "./ledger";

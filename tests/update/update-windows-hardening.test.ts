@@ -1,13 +1,13 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
-import { constants, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { constants, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { repoPath } from "../helpers/repo-root";
+import { journaledNpmUpdate } from "../helpers/journaled-npm-update";
+import { launcherServiceFunction } from "../helpers/launcher-service-source";
 import { guardedUpdateIo } from "../helpers/update-guarded-io.mjs";
 import { installDirWriteRemediation, isWindowsSystemInstallDir, probeInstallDirectoryWritable } from "../../src/update/install-dir-access.mjs";
 import { detectWindowsPathShadowing } from "../../src/update/windows-path-shadow.mjs";
-import { transactionalNpmUpdate } from "../../src/update/transactional-install.mjs";
 import { npmUpdateFailureGuidance } from "../../src/update/update-failure-guidance.mjs";
 import { createOrchestratedChildSession, createOrchestratedResultChannel } from "../../src/update/orchestrated-session.mjs";
 import { classifyOrchestratedOutcome } from "../../src/update/orchestrated-outcome.mjs";
@@ -270,18 +270,14 @@ describe("Windows service refresh unattended UAC safety", () => {
   });
 
   test("Node launcher service refresh closes stdin without a kill timeout", () => {
-    const source = readFileSync(repoPath("bin/ocx.mjs"), "utf8");
-    const start = source.indexOf("  function refreshBackgroundServiceOrStartDirect()");
-    const end = source.indexOf("  let updateLease =", start);
-    expect(start).toBeGreaterThan(-1);
-    expect(end).toBeGreaterThan(start);
-    const body = source.slice(start, end);
+    const body = launcherServiceFunction("refreshBackgroundServiceOrStartDirect");
     const calls: Array<{ args: string[]; options: Record<string, unknown> }> = [];
     const warnings: string[] = [];
     const homePolicy = createUpdateServiceHomePolicy(() => ({ kind: "same" }), () => {});
-    const run = new Function("deps", `with (deps) { ${body}; return refreshBackgroundServiceOrStartDirect(); }`);
+    const run = new Function("deps", `const launcherState = deps; with (deps) { ${body}; return refreshBackgroundServiceOrStartDirect(); }`);
     const outcome = run({
       ...guardedUpdateIo({
+        homePolicy,
         spawnSync: (_file: string, args: string[], options: Record<string, unknown>) => {
           calls.push({ args, options });
           return { status: 1 };
@@ -363,7 +359,7 @@ describe("Windows binary replacement, MSI elevation admission, and transactional
     const id = Buffer.from("8899aabbccddeeff", "hex");
     const pubkey = Buffer.from(`untrusted comment: fixture\n${Buffer.concat([Buffer.from("Ed"), id, raw]).toString("base64")}\n`).toString("base64");
     const msi = Buffer.concat([Buffer.from("d0cf11e0a1b11ae1", "hex"), Buffer.from("fixture")]);
-    const comment = "timestamp:1\tfile:OpenCodex_2.100.30_x64_en-US.msi";
+    const comment = "timestamp:1\tfile:OpenCodex_2.100.30_x64_en-US.msi\tversion:2.100.30";
     const sig = sign(null, createHash("blake2b512").update(msi).digest(), privateKey);
     const globalSig = sign(null, Buffer.concat([sig, Buffer.from(comment)]), privateKey);
     const signature = Buffer.from(`untrusted comment: s\n${Buffer.concat([Buffer.from("ED"), id, sig]).toString("base64")}\ntrusted comment: ${comment}\n${globalSig.toString("base64")}\n`).toString("base64");
@@ -480,7 +476,7 @@ describe("Windows binary replacement, MSI elevation admission, and transactional
   });
 
   test("transactionalNpmUpdate retries transient EBUSY swaps with sleep hook and surfaces EACCES stage failure guidance", () => {
-    const scopeDir = makeTempDir("ocx-tx-win-");
+    const scopeDir = realpathSync.native(makeTempDir("ocx-tx-win-"));
     const packageDir = join(scopeDir, "opencodex");
     mkdirSync(join(packageDir, "bin"), { recursive: true });
     mkdirSync(join(packageDir, "node_modules", "bun"), { recursive: true });
@@ -491,7 +487,7 @@ describe("Windows binary replacement, MSI elevation admission, and transactional
     writeFileSync(join(packageDir, "node_modules", "bun", "bun.exe"), Buffer.alloc(10 * 1024 * 1024 + 64));
     writeFileSync(join(packageDir, "node_modules", "zod", "package.json"), "{}");
 
-    const eacces = transactionalNpmUpdate({
+    const eacces = journaledNpmUpdate({
       packageDir,
       stateHome: packageDir + "-home",
       pkgName: "@bitkyc08/opencodex",
@@ -510,7 +506,7 @@ describe("Windows binary replacement, MSI elevation admission, and transactional
 
     const waits: number[] = [];
     let transientLocks = 2;
-    const swapped = transactionalNpmUpdate({
+    const swapped = journaledNpmUpdate({
       packageDir,
       stateHome: packageDir + "-home",
       pkgName: "@bitkyc08/opencodex",

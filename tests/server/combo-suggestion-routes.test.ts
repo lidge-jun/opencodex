@@ -7,7 +7,7 @@ import {
   createManagementSessionControl, initializeManagementAuthState, issueGuiSession, managementPrincipal,
   managementSessionIssuance, requireManagementAuth,
 } from "../../src/server/management-auth";
-import { loadConfig, saveConfig } from "../../src/config";
+import { armClaudeCodeBaseline, loadConfig, saveConfig } from "../../src/config";
 import { ManagementRequest } from "../helpers/management-auth";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { parseExcludedProviders } from "../../src/server/management/combo-suggestion-routes";
@@ -358,4 +358,68 @@ test("append requires stored consent even for a canonical subscription and rejec
   expect(denied.status).toBe(409);
   expect(await denied.json()).toMatchObject({ code: "suggestion_consent_required" });
   expect(onDisk()).toEqual(before);
+});
+
+test.each([
+  ["a disabled target", { parked: { strategy: "failover", targets: [{ provider: "off", model: "m" }] } }],
+  ["a decision service without a model", { judged: { strategy: "jev", decisionProvider: "judge", targets: [{ provider: "mock", model: "m" }] } }],
+  ["a decision model of a disabled provider", { asking: { strategy: "jev", decisionModel: "off/m", targets: [{ provider: "mock", model: "m" }] } }],
+] as [string, NonNullable<OcxConfig["combos"]>][])("a suggestion is saved beside a stored combo with %s", async (_name, stored) => {
+  const live = loadConfig();
+  const provider = live.providers.mock!;
+  live.providers.off = { ...provider, disabled: true };
+  live.providers.judge = { ...provider, adapter: "jev-decision", baseUrl: "https://judge.example/systemone", models: undefined };
+  live.combos = structuredClone(stored);
+  saveConfig(live);
+  const request = { id: "draft", mode: "create", targets: [{ provider: "mock", model: "m" }], allowMeteredTargets: true };
+  const response = await saveSuggestion(live, request);
+  expect([response.status, await response.json()]).toMatchObject([200, { success: true }]);
+  for (const config of [live, loadConfig()]) {
+    expect(config.combos).toMatchObject(stored);
+    expect(config.combos?.draft?.targets).toEqual([{ provider: "mock", model: "m", metered: true }]);
+  }
+  // The suggested combo itself still needs a provider that is on.
+  const refused = await saveSuggestion(live, { ...request, id: "other", targets: [{ provider: "off", model: "m" }] });
+  expect([refused.status, await refused.json()]).toMatchObject([409, { code: "suggestion_provider_unavailable" }]);
+});
+
+test("a suggestion is saved beside a combo whose provider the proxy has not loaded yet", async () => {
+  const live = loadConfig();
+  live.combos = { added: { strategy: "failover", targets: [{ provider: "late", model: "m" }] } };
+  saveConfig({ ...live, providers: { ...live.providers, late: live.providers.mock! } });
+  const request = { id: "draft", mode: "create", targets: [{ provider: "mock", model: "m" }], allowMeteredTargets: true };
+  const response = await saveSuggestion(live, request);
+  expect([response.status, await response.json()]).toMatchObject([200, { success: true }]);
+  expect([live, loadConfig()].map(config => Object.keys(config.combos!).sort())).toEqual([["added", "draft"], ["added", "draft"]]);
+});
+
+test.each(["file", "live"])("a saved suggestion uses the account of the file or is not confirmed (account edited in the %s config)", async edited => {
+  const live = loadConfig();
+  live.providers.openai = { adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex", authMode: "forward" };
+  live.codexAccountNamespaces = { team: edited === "file" ? "pool-b" : "pool-a" };
+  live.combos = { mix: { strategy: "failover", allowMeteredTargets: true, targets: [{ provider: "team", model: "gpt-5.6-sol" }] } };
+  saveConfig(live);
+  armClaudeCodeBaseline(live);
+  if (edited === "live") live.codexAccountNamespaces = { team: "pool-b" };
+  else writeFileSync(join(home, "config.json"), JSON.stringify({ ...onDisk(), codexAccountNamespaces: { team: "pool-a" } }));
+  const response = await saveSuggestion(live, { id: "mix", mode: "append", targets: [{ provider: "mock", model: "m" }] });
+  expect(loadConfig().combos?.mix?.targets).toHaveLength(2);
+  expect(loadConfig().codexAccountNamespaces).toEqual({ team: "pool-a" });
+  if (edited === "file") {
+    expect(response.status).toBe(200);
+    expect([live.codexAccountNamespaces, live.combos?.mix?.targets.length]).toEqual([{ team: "pool-a" }, 2]);
+  } else {
+    // The account here is an edit that is not saved yet, so the stored row would go elsewhere.
+    expect([response.status, await response.json()]).toMatchObject([409, { code: "config_save_state_unknown", published: true }]);
+    expect(live.combos?.mix?.targets).toHaveLength(1);
+  }
+});
+
+test("a suggested target whose provider the proxy has not loaded yet is refused before anything is written", async () => {
+  const live = loadConfig();
+  saveConfig({ ...live, providers: { ...live.providers, late: live.providers.mock! } });
+  const before = onDisk();
+  const response = await saveSuggestion(live, { id: "draft", mode: "create", targets: [{ provider: "late", model: "m" }], allowMeteredTargets: true });
+  expect([response.status, await response.json()]).toMatchObject([409, { code: "suggestion_provider_unavailable" }]);
+  expect([onDisk(), live.combos]).toEqual([before, undefined]);
 });

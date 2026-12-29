@@ -170,7 +170,6 @@ describe("mimo-free client id", () => {
       const file = joinPath(home, "mimo-client-id");
       expect(existsFs(file)).toBe(true);
       expect(readFs(file, "utf8").trim()).toBe(id1);
-      // Stable across calls and across in-process cache resets (re-read from disk).
       expect(getMimoClientId()).toBe(id1);
       resetMimoClientIdCache();
       expect(getMimoClientId()).toBe(id1);
@@ -548,7 +547,6 @@ describe("mimo-free request cancellation", () => {
       controller.abort();
       const outcome = await Promise.race([settled, new Promise(resolve => setTimeout(() => resolve("still waiting"), 50))]);
       expect(outcome).toBe("rejected");
-      // Only the shared bootstrap ran; no inference request was built or sent.
       expect((globalThis.fetch as ReturnType<typeof mock>).mock.calls.length).toBe(1);
     } finally {
       release();

@@ -22,10 +22,6 @@ export type ClaudeClassifierStage = "stage1" | "stage2";
 
 export interface ClaudeClassifierRouteDecision {
   stage: ClaudeClassifierStage;
-  /**
-   * Configured target for this stage: a qualified `provider/model` string, `"native"` for
-   * explicit native Anthropic passthrough, or `undefined` when no target is configured.
-   */
   target?: string;
   /** True when Stage 1 explicitly selected `"native"` passthrough. */
   nativePassthrough: boolean;
@@ -37,7 +33,6 @@ export function isClaudeClassifierEffort(value: unknown): value is OcxClaudeClas
   return typeof value === "string" && CLAUDE_CLASSIFIER_EFFORT_SET.has(value);
 }
 
-/** Normalize an operator-configured `classifierStage1` value (preserves `"native"` in lowercase). */
 export function normalizeClassifierStage1Target(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const trimmed = value.trim();
@@ -45,13 +40,6 @@ export function normalizeClassifierStage1Target(value: unknown): string | undefi
   return trimmed.toLowerCase() === CLASSIFIER_NATIVE_TARGET ? CLASSIFIER_NATIVE_TARGET : trimmed;
 }
 
-/**
- * Explicitly configured default classifier route for Claude Code Auto Mode safety checks (#1697).
- *
- * Only OPERATOR-DECLARED targets are used: `classifierModel`, then the ordered
- * `classifierFallbacks`. Both are qualified `provider/model` strings the operator chose, so
- * routing them crosses no boundary the operator did not ask for.
- */
 export function configuredClassifierRoute(cc?: OcxClaudeCodeConfig): string | undefined {
   const explicit = typeof cc?.classifierModel === "string" ? cc.classifierModel.trim() : "";
   if (explicit.length > 0) return explicit;
@@ -78,14 +66,7 @@ function extractClassifierSystemText(body: unknown): string | null {
   return parts.length > 0 ? parts.join("\n") : null;
 }
 
-/**
- * Identify Claude Code Auto Mode's security-monitor system prompt strictly from `body.system`.
- *
- * Matches Claude Code Auto Mode 2-stage classifier requests:
- * the security monitor system prompt opens with "You are a security monitor for autonomous AI
- * coding agents." and defines `<block>yes</block>` / `<block>no</block>` output tags. User
- * messages are never inspected, so user-supplied text cannot trigger classifier routing.
- */
+/** Identify Claude Code Auto Mode's security-monitor system prompt strictly from `body.system`. */
 export function isSecurityMonitorSystemPrompt(systemText: string): boolean {
   const normalized = systemText.toLowerCase();
   if (normalized.includes("you are a security monitor for autonomous ai coding agents")) {
@@ -109,15 +90,6 @@ function isStage1MaxTokens(maxTokens: unknown): boolean {
     && maxTokens < CLASSIFIER_STAGE1_MAX_TOKENS_CEILING;
 }
 
-/**
- * Detect whether an inbound Anthropic Messages body is a Claude Code Auto Mode local classifier
- * request and distinguish Stage 1 (fast screen) from Stage 2 / rest (full verdict & fast mode).
- *
- * - Must be tool-free (`tools` absent or empty).
- * - Must carry the security-monitor system prompt in `body.system` (never `body.messages`).
- * - Stage 1: single stop sequence `"</block>"` AND `max_tokens < 8192`.
- * - Stage 2 / rest: `max_tokens >= 8192` or different/absent `stop_sequences`.
- */
 export function detectClaudeClassifierStage(body: unknown): ClaudeClassifierStage | null {
   if (!isRec(body)) return null;
   if (Array.isArray(body.tools) && body.tools.length > 0) return null;
@@ -129,10 +101,6 @@ export function detectClaudeClassifierStage(body: unknown): ClaudeClassifierStag
   return "stage2";
 }
 
-/**
- * Resolve target route and optional effort override for a detected Auto Mode classifier request.
- * Returns `null` for non-classifier requests so normal routing stays untouched.
- */
 export function resolveClaudeClassifierRoute(
   body: unknown,
   cc?: OcxClaudeCodeConfig,
@@ -168,10 +136,6 @@ export function resolveClaudeClassifierRoute(
   };
 }
 
-/**
- * Apply an explicit classifier effort override to an inbound Anthropic Messages body while leaving
- * the security-monitor system prompt, `stop_sequences`, and `max_tokens` untouched.
- */
 export function applyClassifierEffortOverride(
   body: Rec,
   effort: OcxClaudeClassifierEffort,

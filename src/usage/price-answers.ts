@@ -1,11 +1,4 @@
-/**
- * Whether usage totals would still be priced the same.
- *
- * `userCostOverlayVersion()` counts changes inside one process. It moves when a daily catalog
- * refresh brings the same prices again, and it starts over in the next process. Totals therefore
- * also remember what each price lookup answered while their rows were folded, and are kept as long
- * as every one of those lookups still gives the same answer.
- */
+/** Whether usage totals would still be priced the same. */
 import { createHash } from "node:crypto";
 import { isMeasuredStatus, resolveMatchedPrice } from "./cost";
 import type { PersistedUsageEntry } from "./log";

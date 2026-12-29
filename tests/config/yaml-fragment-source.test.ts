@@ -31,9 +31,6 @@ describe("generic source-preserving YAML fragment mutation", () => {
     expect(patched).toEndWith("# tail\n");
   });
 
-  // #4260: the DSH toggle wrote nothing and blamed comments or formatting. Both
-  // shapes below are what a DSH-managed file looks like before any provider
-  // exists, and neither contains a comment.
   test("adopts an empty providers container, whether block or inline", () => {
     const expected = {
       "llm-pi-ai": { providers: { opencodex: VALUE } },
@@ -48,7 +45,6 @@ describe("generic source-preserving YAML fragment mutation", () => {
       const patched = upsert(source, expected);
       expect(patched, label).not.toBeNull();
       expect(Bun.YAML.parse(patched!), label).toEqual(expected);
-      // The untouched sibling keeps its own bytes.
       expect(patched, label).toContain("ui-theme:\n  preference: system\n");
       expect(yamlFragmentUnsupportedStyle(source, DSH_PATH), label).toBe(false);
     }

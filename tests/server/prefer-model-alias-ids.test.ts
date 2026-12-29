@@ -104,7 +104,6 @@ test("one listing reuses each provider's alias view and the next request observe
       const response = await fetch(new URL("/v1/models", server.url));
       expect(response.status).toBe(200);
       const body = await response.json() as { data: { id: string; alias_of?: string; owned_by: string }[] };
-      // Gathering uses one view and the OpenAI row projection uses one, regardless of row count.
       expect(computations.get(providerName)).toBeGreaterThan(0);
       expect(computations.get(providerName)).toBeLessThanOrEqual(2);
       expect(computations.get("control")).toBeLessThanOrEqual(2);
@@ -140,7 +139,6 @@ describe("preferModelAliasIds on /v1/models", () => {
       const body = (await res.json()) as { data: { id: string; alias_of?: string; native_id?: string }[] };
       const seekRow = body.data.find(m => m.id.includes("glm") || m.id.includes("SEK"));
       expect(seekRow).toBeDefined();
-      // Without the flag, id is the traditional provider/nativeId form
       expect(seekRow!.id).toContain("/");
       // native_id is only added when alias is promoted
       expect(seekRow!.native_id).toBeUndefined();
@@ -160,13 +158,10 @@ describe("preferModelAliasIds on /v1/models", () => {
       const body = (await res.json()) as { data: { id: string; alias_of?: string; native_id?: string }[] };
       const seekRow = body.data.find(m => m.id === "SEK-glm-4.7-flash");
       expect(seekRow).toBeDefined();
-      // alias is now the id
       expect(seekRow!.id).toBe("SEK-glm-4.7-flash");
-      // native_id preserves the old form
       expect(seekRow!.native_id).toBeDefined();
       expect(seekRow!.native_id).toContain("glm-4.7-flash");
       expect(seekRow!.native_id).toContain("/");
-      // alias_of still present for backward compatibility
       expect(seekRow!.alias_of).toBeDefined();
     } finally {
       await server.stop(true);
@@ -175,7 +170,6 @@ describe("preferModelAliasIds on /v1/models", () => {
 
   test("on: models without modelAliases keep their provider/nativeId as id", async () => {
     const config = aliasConfig(true);
-    // Add a second provider without modelAliases
     config.providers.plain = {
       adapter: "openai-chat",
       baseUrl: "https://plain.example/v1",
@@ -190,9 +184,7 @@ describe("preferModelAliasIds on /v1/models", () => {
       const body = (await res.json()) as { data: { id: string; alias_of?: string; native_id?: string }[] };
       const plainRow = body.data.find(m => m.id.includes("test-model"));
       expect(plainRow).toBeDefined();
-      // No alias → id stays as provider/nativeId
       expect(plainRow!.id).toBe("plain/test-model");
-      // No native_id added when no alias swap happened
       expect(plainRow!.native_id).toBeUndefined();
     } finally {
       await server.stop(true);

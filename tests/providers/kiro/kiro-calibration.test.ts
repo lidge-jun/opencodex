@@ -17,8 +17,6 @@ describe("kiro per-conversation calibration", () => {
     expect(corrected).toBeLessThanOrEqual(1500);
   });
 
-  // A first observation must be smoothed like any other: jumping straight to the observed ratio
-  // lets one cache-affected or truncated turn set the factor outright.
   test("the first observation is smoothed, not adopted outright", () => {
     recordKiroCalibration("conv-first", 1000, 2900);
     const applied = calibrateKiroEstimate("conv-first", 1000);
@@ -75,14 +73,10 @@ describe("kiro per-conversation calibration", () => {
 
   test("tracking is bounded: old conversations are evicted rather than accumulating", () => {
     for (let i = 0; i < 600; i++) recordKiroCalibration("conv-" + i, 1000, 1500);
-    // The earliest conversation has been evicted and behaves as unseen again.
     expect(calibrateKiroEstimate("conv-0", 1000)).toBe(1000);
-    // The most recent is still remembered.
     expect(calibrateKiroEstimate("conv-599", 1000)).toBeGreaterThan(1000);
   });
 
-  // Estimating and recording must share ONE entry. Held separately, a conversation could be
-  // refreshed in one map and evicted from the other, and the pair could retain twice the bound.
   test("estimating refreshes recency, so an active conversation is not evicted by new ones", () => {
     recordKiroCalibration("conv-active", 1000, 1500);
     const learned = calibrateKiroEstimate("conv-active", 1000);

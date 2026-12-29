@@ -148,7 +148,6 @@ describe("hideRawReasoning provider option", () => {
         inboundWire: "responses",
       });
       expect(parsed.options.hideRawReasoning).toBe(hidden);
-      // The provider policy never touches the summary decision.
       expect(parsed.options.hideThinkingSummary).not.toBe(true);
     }
   });
@@ -173,7 +172,6 @@ describe("hideRawReasoning provider option", () => {
     };
     await normalize("quiet");
     expect(parsed.options.hideRawReasoning).toBe(true);
-    // One parsed request object carries across a fallback; the flag must follow the new route.
     await normalize("loud");
     expect(parsed.options.hideRawReasoning).toBe(false);
   });

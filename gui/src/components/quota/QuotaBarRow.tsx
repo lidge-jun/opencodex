@@ -17,7 +17,7 @@ import {
 import { useQuotaClock } from "../../quota/use-quota-clock";
 import "./unified-quota.css";
 
-export interface QuotaBarRowProps {
+interface QuotaBarRowProps {
   window: UnifiedQuotaWindowView;
   /** Current clock epoch ms (from shared `useQuotaClock`). */
   now?: number;
@@ -37,9 +37,6 @@ export interface QuotaBarRowProps {
   className?: string;
 }
 
-/**
- * Single normalized quota progress bar row shared across cards, tables, and provider details.
- */
 export function QuotaBarRow({
   window: win,
   now: overrideNow,

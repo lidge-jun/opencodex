@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { connect, createServer as createTcpServer, type AddressInfo, type Socket } from "node:net";
@@ -6,9 +6,9 @@ import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { checkCustomCa, customCaProblem } from "../../native/ocx-e2e/drive/custom-ca";
 import { assertTemporaryHome, buildIsolatedEnv, createIsolatedHomes, createTemporaryFolder, removeTemporaryFolder, type IsolatedHomes } from "../../native/ocx-e2e/drive/guards";
-import { assertCleanTeardown, launchIsolated, stopAfter, TeardownError } from "../../native/ocx-e2e/drive/launch";
+import { assertCleanTeardown, launchIsolated, runAll, stopAfter, TeardownError } from "../../native/ocx-e2e/drive/launch";
 import { routeDevices } from "../../native/ocx-e2e/drive/loopback";
-import { allRefusedByKernel, namespaceCommand, namespaceUnavailableReason } from "../../native/ocx-e2e/drive/network";
+import { allRefusedByKernel, namespaceCommand } from "../../native/ocx-e2e/drive/network";
 import {
   descendantsOf,
   parseProcStat,
@@ -19,27 +19,33 @@ import {
   readPsTable,
   signalProcess,
 } from "../../native/ocx-e2e/drive/process-table";
-import type { TeardownReport } from "../../native/ocx-e2e/drive/protocol";
+import type { GuardEvent, ProcessNote, TeardownReport } from "../../native/ocx-e2e/drive/protocol";
 import { runProbe } from "../../native/ocx-e2e/drive/run-probe";
 import { rawBytesSchema, recordEventSchema } from "../../native/ocx-e2e/schema";
 import { buildIsolatedConfig, inspectUpstream, releaseUpstreamGate, resetUpstream, sendResponsesRequest, startEngine, startUpstream, validateLoopbackUpstreamUrl } from "../../native/ocx-e2e/verifier/engine-runner";
 import type { UpstreamInspectResponse } from "../../native/ocx-e2e/verifier/types";
+import { namespaceGate, requiredProbe } from "../helpers/netns";
 import { repoPath } from "../helpers/repo-root";
 
 const LINUX = process.platform === "linux";
 const POSIX = process.platform !== "win32";
-const NAMESPACE = LINUX ? namespaceUnavailableReason() : "not Linux";
+const NAMESPACE = namespaceGate();
 if (LINUX && NAMESPACE !== null) console.warn("Network namespace tests are skipped: " + NAMESPACE);
 
+/**
+ * Starts a user namespace as the same user with every privilege inside. As root, a program would take /root for
+ * the user's home. The harness refuses to start where it cannot read that folder, as on the hosted runners.
+ */
+const AS_USER = ["unshare", "--user", "--map-current-user", "--keep-caps"];
 /** Lets an ordinary user choose the next PID. Containers often forbid the mount of /proc that it needs. */
-const PID_NAMESPACE = ["unshare", "--user", "--map-root-user", "--pid", "--fork", "--mount-proc", "--"];
+const PID_NAMESPACE = [...AS_USER, "--pid", "--fork", "--mount-proc", "--"];
 /** Lets an ordinary user choose the ports that the kernel hands out. It offers only every other one of these, 10100 included. */
-const PORT_RANGE = ["unshare", "--user", "--map-root-user", "--net", "--", "sh", "-c", 'ip link set lo up && echo "10097 10104" > /proc/sys/net/ipv4/ip_local_port_range && exec "$@"', "sh"];
+const PORT_RANGE = [...AS_USER, "--net", "--", "sh", "-c", 'ip link set lo up && echo "10097 10104" > /proc/sys/net/ipv4/ip_local_port_range && exec "$@"', "sh"];
 /** Has no network and does not say so, like a computer that is only offline. */
-const OFFLINE = ["unshare", "--user", "--map-root-user", "--net", "--", "sh", "-c", 'unset OCX_E2E_NETWORK_NAMESPACE; ip link set lo up && exec "$@"', "sh"];
+const OFFLINE = [...AS_USER, "--net", "--", "sh", "-c", 'unset OCX_E2E_NETWORK_NAMESPACE; ip link set lo up && exec "$@"', "sh"];
 const works = (command: string[]) => LINUX && Bun.which("unshare") !== null && Bun.spawnSync(command, { stdin: "ignore" }).exitCode === 0;
-const PID_CHOICE = works([...PID_NAMESPACE, "sh", "-c", "echo 100 > /proc/sys/kernel/ns_last_pid"]);
-const PORT_CHOICE = works([...PORT_RANGE, "true"]);
+const PID_CHOICE = requiredProbe(works([...PID_NAMESPACE, "sh", "-c", "echo 100 > /proc/sys/kernel/ns_last_pid"]), "a PID namespace");
+const PORT_CHOICE = requiredProbe(works([...PORT_RANGE, "true"]), "a namespace with its own port range");
 
 const scratch = mkdtempSync(join(tmpdir(), "ocx-parity-runner-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -364,9 +370,12 @@ describe.skipIf(!LINUX)("process tree teardown", () => {
   test("a clean engine is reported with its exit status", async () => {
     const engine = await start(fakeEngine());
     const report = (await engine.stop())!;
+    const remains = engine.remains();
+    expect(remains).toEqual({ shutdownProblems: [], homeFiles: ["bin/bun", "ocx-home/config.json"] });
     expect(report).toMatchObject({ exit: { code: 0, signal: null }, exitedBeforeStop: false, orphanTracking: "subreaper", ignored: [], leftovers: [], killed: [], survivors: [], treeGone: true });
     expect(report.exitMs).toBeLessThanOrEqual(400);
     expect(await engine.stop()).toEqual(report);
+    expect(engine.remains()).toEqual(remains);
   }, 30_000);
 
   test("an engine that crashes while it shuts down fails and keeps its report", async () => {
@@ -596,27 +605,59 @@ describe.skipIf(!LINUX)("process tree teardown", () => {
 });
 
 test.skipIf(!LINUX).each(["SIGKILL", "SIGSTOP"] as const)("a connection probe whose guard is lost to %s has ended before its folder is removed", async (signal) => {
-  // It accepts the connection and never answers, so the probe is still waiting when its guard is killed.
+  // It accepts the connection and never answers, so the probe cannot end by itself.
   const server = createTcpServer(() => undefined).listen(0, "127.0.0.1");
   await new Promise((resolve) => server.once("listening", resolve));
   const url = "https://127.0.0.1:" + (server.address() as AddressInfo).port + "/";
+  // Not looked up by its arguments, because /proc shows none for a moment after a start.
+  let probe: ProcessNote | undefined;
+  const presence = () => probe && presenceOf(probe, readProcess(probe.pid));
+  let folder = "", before: unknown[] = [];
+  const spawn = Bun.spawn;
+  const spawning = spyOn(Bun, "spawn").mockImplementation(((argv: string[], options: { ipc(event: GuardEvent): void }) => {
+    const guard = spawn(argv, { ...options, ipc(event: GuardEvent) {
+      if (event.type === "started") {
+        // Done on the message itself, so neither the start is still open nor the limit of the probe is running yet.
+        folder = argv.at(-1)!;
+        probe = event.process;
+        before = [existsSync(folder), presence()];
+        // A stopped process cannot act on SIGTERM, so the shutdown takes its whole limit.
+        process.kill(probe.pid, "SIGSTOP");
+        guard.kill(signal);
+      }
+      options.ipc(event);
+    } });
+    return guard;
+  }) as typeof Bun.spawn);
   try {
-    const failure = failureOf(runProbe([{ type: "https", url }], {}, 1_000));
-    await waitFor(() => processesWith(url).length === 1);
-    const probe = processesWith(url)[0]!;
-    const guard = readProcess(readProcess(probe)!.parentPid)!.parentPid;
-    const folder = readFileSync("/proc/" + guard + "/cmdline", "utf8").split("\0").find((argument) => argument.includes("ocx-e2e-probe-"))!;
-    expect(existsSync(folder)).toBe(true);
-    // A stopped process cannot act on SIGTERM, so the shutdown takes its whole limit.
-    process.kill(probe, "SIGSTOP");
-    process.kill(guard, signal);
-    expect(await failure).toContain(signal === "SIGKILL" ? "ended unexpectedly" : "The connection probe took longer than 1000 ms");
-    expect(processesWith(url)).toEqual([]);
+    expect(await failureOf(runProbe([{ type: "https", url }], {}, 1_000))).toContain(signal === "SIGKILL" ? "ended unexpectedly" : "The connection probe took longer than 1000 ms");
+    expect(folder).toContain("ocx-e2e-probe-");
+    expect(before).toEqual([true, "running"]);
+    expect(presence()).not.toBe("running");
     expect(existsSync(folder)).toBe(false);
   } finally {
+    spawning.mockRestore();
     server.close();
   }
 }, 60_000);
+
+test("a case and every teardown around it are told, and each one runs", async () => {
+  const ran: string[] = [];
+  const failing = (name: string) => async () => { ran.push(name); throw new Error(name + " failed"); };
+  const inner = () => runAll([failing("case"), failing("child")]);
+  expect(await failureOf(runAll([inner, failing("home")]))).toBe("case failed\nStopping failed as well. child failed\nStopping failed as well. home failed");
+  expect(ran).toEqual(["case", "child", "home"]);
+});
+
+test("two failures with the same text are both told, and one that is passed on is told once", async () => {
+  const lost = () => new Error("the guard is lost");
+  expect(await failureOf(runAll([() => { throw lost(); }, () => { throw lost(); }]))).toBe("the guard is lost\nStopping failed as well. the guard is lost");
+  const [first, later] = [lost(), new Error("later")];
+  const steps = [first, later, later].map((error) => () => { throw error; });
+  expect(await failureOf(runAll(steps, first))).toBe("the guard is lost\nStopping failed as well. later");
+  // The text of a cause is not part of the message, so it is not told yet.
+  expect(await failureOf(runAll([() => { throw later; }], new Error("case", { cause: later })))).toBe("case\nStopping failed as well. later");
+});
 
 test("a stop failure does not hide the failure before it", async () => {
   const stop = () => Promise.reject(new Error("still running"));
@@ -856,7 +897,7 @@ describe.skipIf(!LINUX)("public network", () => {
     ].join("\n"));
     // The address belongs to loopback here, so nothing leaves the computer.
     const setup = 'ip link set lo up && ip addr add 1.1.1.1/32 dev lo && export OCX_E2E_NETWORK_NAMESPACE=1 && exec "$@"';
-    const result = Bun.spawnSync(["unshare", "--user", "--map-root-user", "--net", "--", "sh", "-c", setup, "sh", process.execPath, program]);
+    const result = Bun.spawnSync([...AS_USER, "--net", "--", "sh", "-c", setup, "sh", process.execPath, program]);
     expect(result.stdout.toString()).toContain("could reach the public network (1.1.1.1 port 443: ECONNREFUSED");
   }, 30_000);
 
@@ -870,12 +911,13 @@ describe.skipIf(!LINUX)("public network", () => {
       "const launch = await launchIsolated({ argv: ['true'], homes, listenPort: null, allowOpenEgress: false })",
       "  .then(async (started) => { await started.stop(); return 'started'; }, (error) => error.message);",
       "rmSync(homes.root, { recursive: true, force: true });",
-      "console.log(JSON.stringify({ report: await checkEgress(), launch }));",
+      "console.log(JSON.stringify({ report: await checkEgress(), launch, uid: process.getuid() }));",
       "process.exit(0);",
     ].join("\n"));
     const result = Bun.spawnSync([...OFFLINE, process.execPath, program]);
     expect(result.stderr.toString()).toBe("");
-    const { report, launch: outcome } = JSON.parse(result.stdout.toString());
+    const { report, launch: outcome, uid } = JSON.parse(result.stdout.toString());
+    expect(uid).toBe(process.getuid!());
     expect(report).toMatchObject({ mode: "host", blocked: false, probes: [] });
     expect(outcome).toContain("could reach the public network");
   }, 30_000);
@@ -986,19 +1028,32 @@ describe.skipIf(!LINUX)("public network", () => {
   }, 60_000);
 
   test.skipIf(!PORT_CHOICE || !Bun.which("openssl"))("a certificate check that loses its probe fails the run and keeps the comparison", async () => {
-    const folder = mkdtempSync(join(scratch, "certificate-"));
+    // Without links, as the harness names its folders.
+    const folder = realpathSync.native(mkdtempSync(join(scratch, "certificate-")));
     const out = join(folder, "rows.jsonl");
-    const args = ["--engine-a", "ts", "--engine-b", "ts", "--cases", "R01", "--allow-open-egress", "--out-jsonl", out];
-    const run = Bun.spawn([...OFFLINE, process.execPath, repoPath("native/ocx-e2e/verifier/run-m1.ts"), ...args], { env: { ...process.env, TMPDIR: folder }, stdout: "ignore", stderr: "inherit" });
-    // Outside of a marked namespace the certificate check is the first to start a probe.
-    const guards = () => processesWith(join(folder, "ocx-e2e-probe-")).filter((pid) => readProcess(pid)?.parentPid === run.pid);
-    await waitFor(() => guards().length > 0);
-    for (const guard of guards()) process.kill(guard, "SIGKILL");
+    // R02 has no gate that opens at a fixed time, so a slow computer cannot fail the comparison itself.
+    const args = ["--engine-a", "ts", "--engine-b", "ts", "--cases", "R02", "--allow-open-egress", "--out-jsonl", out];
+    // Loaded into the run, because a probe is over too soon to be found from here. The run asks a guard for its report
+    // only after it has heard that the probe has started, so a guard that is killed on that message never gives one.
+    const killer = writeProgram([
+      "const spawn = Bun.spawn;",
+      "Bun.spawn = (argv, options) => {",
+      "  if (!argv.at(-1).startsWith(" + JSON.stringify(join(folder, "ocx-e2e-probe-")) + ")) return spawn(argv, options);",
+      "  const guard = spawn(argv, { ...options, ipc(event) {",
+      '    if (event.type === "started") guard.kill("SIGKILL");',
+      "    options.ipc(event);",
+      "  } });",
+      "  return guard;",
+      "};",
+    ].join("\n"));
+    const run = Bun.spawn([...OFFLINE, process.execPath, "--preload", killer, repoPath("native/ocx-e2e/verifier/run-m1.ts"), ...args], { env: { ...process.env, TMPDIR: folder }, stdout: "ignore", stderr: "inherit", timeout: 420_000 });
     expect(await run.exited).toBe(1);
     const row = JSON.parse(readFileSync(out, "utf8"));
     expect(row).toMatchObject({ ts: "PASS", diff: "PASS", verdict: "FAIL", isolation: { customCa: { available: false } } });
     expect(row.evidence).toContain("The certificate check failed: The guard of");
-  }, 60_000);
+    // The harness's own limits for one probe, the upstream and two engines add up to about 6 minutes. They say what was slow,
+    // so they come first. Then the run is ended, and its guards clean up.
+  }, 450_000);
 
   test("only a refused certificate shows that the authority made the difference", () => {
     const refusal = "UNABLE_TO_VERIFY_LEAF_SIGNATURE";

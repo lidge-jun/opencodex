@@ -204,7 +204,6 @@ describe("Windows installer telemetry choice", () => {
       expect(wxs).toMatch(new RegExp(`<RegistrySearch Id="[^"]+" Root="HKLM" Key="${TELEMETRY_INSTALLER_REGISTRY_KEY.replaceAll("\\", "\\\\")}" Name="${name}" Type="raw"`));
     }
     expect(wxs).not.toContain('Root="HKCU"');
-    // No default value: a command-line choice is told apart from an upgrade that carries one.
     expect(wxs).toContain(`<Property Id="${TELEMETRY_INSTALLER_CHOICE_PROPERTY}" Secure="yes" />`);
     const order = ["OcxTelemetryStampExplicit", "OcxTelemetryKeepChoice", "OcxTelemetryKeepStamp", "OcxTelemetryDefaultChoice", "OcxTelemetryCheckBox"]
       .map(action => wxs.indexOf(`Action="${action}"`));
@@ -295,7 +294,6 @@ describe("Windows installer telemetry choice", () => {
       // Checked, Next, Back, unchecked again, Next: the final choice equals the carried one.
       expect(simulateInstall(wxs, { ui: "full", clicks: [true, false], previous: { choice: optOut, stamp: "s1" } })).toEqual({ choice: optOut, stamp: "s1", boxPreselected: false });
       expect(simulateInstall(wxs, { ui: "full", clicks: [false, true], previous: { choice: send, stamp: "s1" } })).toEqual({ choice: send, stamp: "s1", boxPreselected: true });
-      // A real change is still a new decision, stamped at the Next that made it.
       expect(simulateInstall(wxs, { ui: "full", clicks: [true, false, true], previous: { choice: optOut, stamp: "s1" } })).toEqual({ choice: send, stamp: "11/8/2026 01:02:00", boxPreselected: false });
       // A command-line opt-out keeps its own new stamp when the person leaves it as it is.
       expect(simulateInstall(wxs, { ui: "full", clicks: [true, false], commandLine: { OCX_TELEMETRY_CHOICE: optOut }, previous: { choice: optOut, stamp: "s1" } })).toEqual({ choice: optOut, stamp: UI_STAMP, boxPreselected: false });

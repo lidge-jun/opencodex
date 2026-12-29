@@ -1,38 +1,24 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
 import MemoryObservabilityCard from "../src/components/MemoryObservabilityCard";
 import { acceptActionDialog, actionDialogOpen, dismissActionDialog } from "./helpers/action-dialog";
 
-const originalFetch = globalThis.fetch;
-let restoreGlobals: (() => void) | undefined;
+let dom: DomHarness | null = null;
 
 beforeEach(() => {
-  Object.defineProperty(globalThis.navigator, "language", { configurable: true, value: "en-US" });
-  const previous = {
-    document: Object.getOwnPropertyDescriptor(globalThis, "document"),
-    window: Object.getOwnPropertyDescriptor(globalThis, "window"),
-    localStorage: Object.getOwnPropertyDescriptor(globalThis, "localStorage"),
-    actEnv: Object.getOwnPropertyDescriptor(globalThis, "IS_REACT_ACT_ENVIRONMENT"),
-  };
-  restoreGlobals = () => {
-    for (const [key, descriptor] of [
-      ["document", previous.document],
-      ["window", previous.window],
-      ["localStorage", previous.localStorage],
-      ["IS_REACT_ACT_ENVIRONMENT", previous.actEnv],
-    ] as const) {
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else delete (globalThis as Record<string, unknown>)[key];
-    }
-  };
+  dom = installDom({ navigatorLanguage: "en-US", saveGlobals: ["fetch"], createHost: true });
 });
 
-afterEach(() => {
-  globalThis.fetch = originalFetch;
-  restoreGlobals?.();
+afterEach(async () => {
+  try {
+    await dom?.teardown();
+  } finally {
+    dom = null;
+  }
 });
 
 const MEMORY_PAYLOAD = {
@@ -62,27 +48,20 @@ const MEMORY_PAYLOAD = {
 async function mountCard(respond: (url: string) => Promise<Response> | Response): Promise<{
   root: Root; container: HTMLElement; testWindow: Window; calls: () => string[];
 }> {
-  const testWindow = new Window({ url: "http://localhost/" });
-  const container = testWindow.document.createElement("div");
-  testWindow.document.body.appendChild(container);
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
+  const testWindow = dom!.window;
+  const container = dom!.host!;
 
   const calls: string[] = [];
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  dom!.setFetch((async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     calls.push(`${init?.method ?? "GET"} ${url}`);
     return respond(url);
-  }) as typeof fetch;
+  }) as typeof fetch);
 
   const { createRoot } = await import("react-dom/client");
   let root!: Root;
   await act(async () => {
-    root = createRoot(container);
+    root = dom!.trackRoot(createRoot(container));
     root.render(
       <LanguageProvider>
         <MemoryObservabilityCard apiBase="http://localhost" />

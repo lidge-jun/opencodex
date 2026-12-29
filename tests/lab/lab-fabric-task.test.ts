@@ -1475,7 +1475,6 @@ export async function execute() {
     expect(existsSync(childTempDir)).toBe(true);
 
     if (process.platform !== "win32") {
-      // POSIX needs no ambient loader state; only scratch-owned temp state is added.
       expect(Object.keys(env).sort()).toEqual([
         "NO_COLOR",
         "OCX_FABRIC_SCRATCH_ROOT",

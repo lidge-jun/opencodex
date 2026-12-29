@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, useEffect } from "react";
 import type { Root } from "react-dom/client";
 import {
@@ -16,10 +17,13 @@ import {
 } from "../src/combo-suggestions";
 import { isValidComboId, type ComboItem } from "../src/combo-workspace-data";
 import { ComboSuggestions, type ComboSuggestionsProps } from "../src/components/route-board/ComboSuggestions";
+import type { ComboWriteGuard } from "../src/combo-write-marker";
 import { useSuggestionExclusions } from "../src/components/route-board/use-suggestion-exclusions";
 import { WorkspaceSuggestions } from "../src/components/route-board/WorkspaceSuggestions";
 import { LanguageProvider } from "../src/i18n/provider";
 
+const sendAlways: ComboWriteGuard = async send => ({ value: await send() });
+const sendToTest = (path: string, init: RequestInit) => fetch(`/test${path}`, init);
 const combo = (id: string, targets: Array<[string, string]>, extra: Partial<ComboItem> = {}): ComboItem => ({
   id,
   model: `combo/${id}`,
@@ -277,27 +281,16 @@ describe("ComboSuggestions card", () => {
   let testWindow: Window;
   let root: Root | null = null;
   let host: HTMLElement;
-  const globals = ["document", "window", "navigator", "localStorage"] as const;
-  let previous: Record<(typeof globals)[number], unknown>;
+  let dom: DomHarness;
 
   beforeEach(() => {
-    previous = Object.fromEntries(globals.map((key) => [key, Reflect.get(globalThis, key)])) as typeof previous;
-    testWindow = new Window({ url: "http://localhost/#models/combos" });
-    Object.defineProperty(testWindow.navigator, "language", { configurable: true, value: "en-US" });
-    Object.defineProperties(globalThis, {
-      document: { configurable: true, value: testWindow.document },
-      window: { configurable: true, value: testWindow },
-      navigator: { configurable: true, value: testWindow.navigator },
-      localStorage: { configurable: true, value: testWindow.localStorage },
-    });
-    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    dom = installDom({ url: "http://localhost/#models/combos", navigatorLanguage: "en-US" });
+    testWindow = dom.window;
   });
 
   afterEach(async () => {
-    if (root) await act(async () => { root?.unmount(); });
+    await dom.teardown(root);
     root = null;
-    testWindow.close();
-    for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] });
   });
 
   const saved: Array<{ kind: string; item: ComboItem }> = [];
@@ -507,7 +500,7 @@ describe("ComboSuggestions card", () => {
     try {
       let state: ReturnType<typeof useSuggestionExclusions> | null = null;
       const Probe = ({ base }: { base: string }) => {
-        const exclusions = useSuggestionExclusions(base);
+        const exclusions = useSuggestionExclusions(base, sendAlways, (path, init) => fetch(`${base}${path}`, init));
         useEffect(() => { state = exclusions; }, [exclusions]);
         return null;
       };
@@ -555,7 +548,7 @@ describe("ComboSuggestions card", () => {
       return Response.json({ excludedProviders: persistedExclusions, meteredComboIds: revoke ? [] : ["opus"] });
     }) as typeof fetch;
     try {
-      const view = (combos: ComboItem[]) => <LanguageProvider><WorkspaceSuggestions
+      const view = (combos: ComboItem[]) => <LanguageProvider><WorkspaceSuggestions sendWrite={sendToTest} guardWrite={sendAlways}
         active apiBase="/test" combos={combos} providers={PROVIDERS} models={catalog}
         quotaReports={null} quotaNow={0} lockedComboId={null} onRefresh={() => {}}
       /></LanguageProvider>;
@@ -662,7 +655,7 @@ describe("ComboSuggestions card", () => {
         return Response.json({ excludedProviders: persistedExclusions, meteredComboIds: persistedConsent ? ["opus"] : [] });
       }) as typeof fetch;
       try {
-        const view = (allowMeteredTargets: boolean) => <LanguageProvider><WorkspaceSuggestions
+        const view = (allowMeteredTargets: boolean) => <LanguageProvider><WorkspaceSuggestions sendWrite={sendToTest} guardWrite={sendAlways}
           active apiBase="/test" combos={[{ ...existing, allowMeteredTargets }]} providers={PROVIDERS}
           models={catalog}
           quotaReports={null} quotaNow={0} lockedComboId={null}
@@ -701,12 +694,64 @@ describe("ComboSuggestions card", () => {
     });
   }
 
+  test("a suggestion or an exclusion that cannot be recorded is not sent", async () => {
+    const originalFetch = globalThis.fetch;
+    const name = "kimi-k3-1-pro";
+    const writes: string[] = [];
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      if (init?.method) writes.push(`${init.method} ${url}`);
+      return Response.json({ excludedProviders: [], meteredComboIds: ["opus"] });
+    }) as typeof fetch;
+    try {
+      let guarded = 0;
+      await mount(<LanguageProvider><WorkspaceSuggestions sendWrite={sendToTest} guardWrite={async () => { guarded += 1; return null; }}
+        active apiBase="/test" combos={[combo("opus", [["kimi", name]], { allowMeteredTargets: true })]} providers={PROVIDERS}
+        models={models([["kimi", name], ["google-vertex", name]])}
+        quotaReports={null} quotaNow={0} lockedComboId={null} onRefresh={() => {}}
+      /></LanguageProvider>);
+      await act(async () => { button(card("opus"), "Add to combo").click(); });
+      await act(async () => { host.querySelector<HTMLButtonElement>(".rb-suggest-exclude-toggle")!.click(); });
+      await act(async () => { host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(); });
+      expect([guarded, writes]).toEqual([2, []]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  test.each([
+    ["not json", 2, "Could not save combo."],
+    ["null", 2, "Could not save combo."],
+    ['{"error":"changed","code":"suggestion_combo_changed"}', 0, "Suggestion settings changed"],
+    ['{"error":"unavailable","code":"config_unavailable"}', 0, "Suggestion settings changed"],
+  ] as const)("a suggestion and an exclusion refused with 409 %s report %i unknown outcomes", async (body, unknown, alert) => {
+    const originalFetch = globalThis.fetch;
+    const name = "kimi-k3-1-pro";
+    globalThis.fetch = (async (_url: string, init?: RequestInit) => init?.method
+      ? new Response(body, { status: 409 })
+      : Response.json({ excludedProviders: [], meteredComboIds: ["opus"] })) as typeof fetch;
+    try {
+      let reported = 0;
+      await mount(<LanguageProvider><WorkspaceSuggestions sendWrite={sendToTest} guardWrite={sendAlways}
+        active apiBase="/test" combos={[combo("opus", [["kimi", name]], { allowMeteredTargets: true })]} providers={PROVIDERS}
+        models={models([["kimi", name], ["google-vertex", name]])}
+        quotaReports={null} quotaNow={0} lockedComboId={null} onRefresh={() => {}} onUnknownOutcome={() => { reported += 1; }}
+      /></LanguageProvider>);
+      await act(async () => { button(card("opus"), "Add to combo").click(); });
+      expect(host.querySelector(".rb-row-message")?.textContent).toContain(alert);
+      await act(async () => { host.querySelector<HTMLButtonElement>(".rb-suggest-exclude-toggle")!.click(); });
+      await act(async () => { host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(); });
+      expect(reported).toBe(unknown);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   test("failed exclusions hide actions until a successful retry", async () => {
     const originalFetch = globalThis.fetch;
     const pending: Array<(response: Response) => void> = [];
     globalThis.fetch = (() => new Promise<Response>((resolve) => pending.push(resolve))) as typeof fetch;
     try {
-      await mount(<LanguageProvider><WorkspaceSuggestions
+      await mount(<LanguageProvider><WorkspaceSuggestions sendWrite={sendToTest} guardWrite={sendAlways}
         active apiBase="/test" combos={[]} providers={PROVIDERS}
         models={models([["kimi", "kimi-x"], ["xai", "kimi-x"]])}
         quotaReports={null} quotaNow={0} lockedComboId={null} onRefresh={() => {}}

@@ -29,7 +29,6 @@ test("proxy launch drops project dotenv values and keeps the parent environment"
   expect(env.REDIS_URL).toBeUndefined();
   expect(env.PATH).toBe("/usr/bin");
   expect(env.DATABASE_URL_SHELL).toBe("postgres://shell");
-  // opencodex still writes its own routing after the strip.
   expect(env.ANTHROPIC_BASE_URL).toStartWith("http://");
 });
 

@@ -1,13 +1,3 @@
-/**
- * GitHub Copilot fronts a MIXED-wire catalog: several newer OpenAI models reject
- * /chat/completions for real Codex-agent traffic (function tools + reasoning), so the
- * registry declares them Responses-only via `modelWireDefaults` while the provider-wide
- * adapter stays openai-chat for the chat-served catalog (issue #748, PR #746 family).
- *
- * The resolver-only cases would pass even if the handleResponses replay silently
- * flipped the wire back, so the end-to-end cases assert the captured upstream URL —
- * the externally observable wire. Pattern mirrors tests/providers/deepseek-inbound-wire.test.ts.
- */
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import * as oauth from "../../../src/oauth";
 import { fetchProviderModels } from "../../../src/codex/catalog/provider-fetch";

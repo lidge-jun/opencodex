@@ -37,7 +37,6 @@ import { CodexCreditSpendSwitch } from "./CodexCreditSpend";
 import { creditSpendSummary } from "../codex-credit-spend";
 import { quotaActivationWindows, readQuotaActivationSettings, type QuotaAutoRefreshSettings } from "../codex-quota-activation";
 
-// Single definition lives with the controller that owns this data (WP3).
 export type { CodexAccountEntry } from "../hooks/useCodexAccountPool";
 import ProviderModelsNotice from "./ProviderModelsNotice";
 import { navigateHash } from "../hash-routing";
@@ -48,13 +47,6 @@ function accountIdentity(account: CodexAccountEntry) {
   return JSON.stringify([account.id, account.upstreamAccountKey, account.email]);
 }
 
-/**
- * Global ChatGPT / Codex account pool (main + extras), extracted from the Codex
- * Auth page (WP060). `accountModeState` arrives as a prop (the parent owns the
- * /api/config fetch); `banner` is an optional slot rendered above the main card
- * (the Codex Auth page passes its mode banner); `embedded` (WP090) omits page
- * title chrome while retaining the shared account actions in the Providers workspace.
- */
 export default function CodexAccountPool({ apiBase, targetKey, accountModeState = null, banner = null, embedded = false, onActiveNeedsReauthChange, controller: injectedController, advancedExtras = null, mainHardLockSetting = null, hasMainHardLockSetting = false }: {
   apiBase: string;
   /** Logical dashboard target; the pool and its auto-switch belong to it. */
@@ -68,11 +60,6 @@ export default function CodexAccountPool({ apiBase, targetKey, accountModeState 
   mainHardLockSetting?: ReactNode;
   /** This surface supplies the protection setting; manage focuses it locally. */
   hasMainHardLockSetting?: boolean;
-  /**
-   * WP3: when Providers owns the controller, every surface shares one instance so a
-   * mutation on Overview is immediately visible on the Accounts tab. The standalone
-   * Codex Auth page passes nothing and gets its own.
-   */
   controller?: CodexAccountPoolController;
 }) {
   const t = useT();
@@ -214,10 +201,6 @@ export default function CodexAccountPool({ apiBase, targetKey, accountModeState 
     doctorCopy.copy(DOCTOR_CMD, accountId);
   }, [doctorCopy]);
 
-  // The controller owns loading and polling. This surface only feeds the auto-switch
-  // threshold observer and leases a pause while an OAuth modal is open.
-  // Depend on the stable subscribe callback, not the controller object: the hook
-  // returns a fresh object every render, which would resubscribe on every render.
   const { subscribeLoadObserver, readLastThreshold } = controller;
 
   useEffect(() => subscribeLoadObserver({
@@ -226,10 +209,6 @@ export default function CodexAccountPool({ apiBase, targetKey, accountModeState 
     rejectActiveRead: rejectServerRead,
   }), [subscribeLoadObserver, beginServerRead, acceptServerRead, rejectServerRead]);
 
-  // Seed from a value an earlier load already fetched. Tabs mount and unmount their
-  // panels, so a panel appearing after that load would otherwise show "Loading" until
-  // the next poll. Hydration applies only while uninitialized, so it cannot disturb a
-  // draft or a pending save.
   useEffect(() => {
     const cached = readLastThreshold();
     if (cached !== undefined) hydrateServerValue(cached);
@@ -356,13 +335,6 @@ export default function CodexAccountPool({ apiBase, targetKey, accountModeState 
   };
 
   const changePriority = async (account: CodexAccountEntry, priority: number) => {
-    // Same guard as the pool strategy control (CodexPoolStrategySetting.tsx), and here it is
-    // load-bearing rather than just thrift: `Select` calls onChange for the clicked option
-    // even when it was already selected, and commits the highlighted one on Tab-out. The
-    // route releases the pin on every accepted write — deliberately, since an explicit write
-    // is a newer statement of intent — so without this a mis-click would unpin the account
-    // the operator chose and still report success. Suppressing the no-op belongs here, at
-    // the widget, not at the route, where a same-value write really is a statement.
     if (priority === account.priority) return;
     const result = await controller.setAccountPriority(account.id, priority);
     if (!result.ok && (result.reason === "busy" || result.reason === "stale")) return;

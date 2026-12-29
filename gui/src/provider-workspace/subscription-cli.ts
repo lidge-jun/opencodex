@@ -1,16 +1,3 @@
-/**
- * provider-workspace/subscription-cli.ts
- *
- * A subscription CLI row drives a locally signed-in vendor CLI instead of calling an API with a
- * key. The CLI signs in
- * and bills the user's subscription, and the proxy stores, reads and injects no key. The registry
- * marks the row `keyOptional` because no key is required, which is also the flag the dashboard
- * reads as "free" — so every surface that groups or labels by pricing asks this helper first.
- *
- * Keyed on the adapter, not the provider id: the adapter is the transport identity
- * (src/adapters/registry.ts builds the CLI adapter for any provider that names it), so a
- * custom row with `adapter: "claude-cli"` spends the same subscription and gets the same label.
- */
 import type { TKey } from "../i18n/shared";
 
 type SubscriptionCliWarning = {
@@ -83,11 +70,7 @@ const SUBSCRIPTION_CLI_WARNINGS: Readonly<Record<string, SubscriptionCliWarning>
   },
 };
 
-/**
- * True for any known subscription-CLI / SDK adapter or future `*-acp` adapter as it registers,
- * so newly registered ACP presets land directly in the ACP / SDK tab instead of leaking into Free/Paid.
- */
-export function isAcpSdkAdapter(adapter: string | null | undefined): boolean {
+function isAcpSdkAdapter(adapter: string | null | undefined): boolean {
   const normalized = (adapter ?? "").trim();
   if (!normalized) return false;
   return Object.hasOwn(SUBSCRIPTION_CLI_WARNINGS, normalized) || normalized.endsWith("-acp");

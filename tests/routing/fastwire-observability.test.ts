@@ -155,7 +155,6 @@ describe("FastWire attempt outcomes", () => {
       fastOutcome: "applied",
       confirmation: "confirmed",
     });
-    // The configured wire value confirms Fast, but only closed tier members are recorded.
     expect(confirmed.outcome.responseServiceTier).toBeUndefined();
     expect(serviceTierContextFromOutcome(confirmed.outcome)).toEqual({
       responseServiceTier: "priority",
@@ -734,7 +733,6 @@ describe("FastWire per-attempt cost", () => {
 
     expect(assumed.priorityLowerBound).toBe(true);
     expect(assumed.attempts?.[0]?.priorityLowerBound).toBe(true);
-    // No premium multiplier is applied — the standard rate IS the floor being reported.
     expect(assumed.priorityMultiplier).toBeUndefined();
   });
 
@@ -857,7 +855,6 @@ describe("#2558 a non-authoritative destination cannot confirm or deny Fast", ()
     tracker.observeResponseServiceTier("default");
     expect(tracker.outcome.fastDowngradeReason).toBeUndefined();
     expect(tracker.outcome.fastOutcome).not.toBe("downgraded");
-    // The raw echo is still recorded — this suppresses a verdict, not the evidence.
     expect(tracker.outcome.responseServiceTier).toBe("default");
   });
 

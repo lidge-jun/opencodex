@@ -45,11 +45,27 @@
       ]
     },
     {
+      "id": "N3-health-boot-id",
+      "check": "generated_id",
+      "reason": "Each listener gets a random boot id at startup. Repeated health reads must agree.",
+      "at": [
+        "/dashboard/reads/GET ~1healthz*/body/bootId"
+      ]
+    },
+    {
       "id": "N3-revision",
       "check": "generated_id",
       "reason": "The engine makes a new id at every start.",
       "at": [
         "/dashboard/reads/GET ~1api~1settings (admin)/body/compactionRecoveryRevision"
+      ]
+    },
+    {
+      "id": "N3-combo-write-fence",
+      "check": "random_uuid",
+      "reason": "The engine makes a new random UUID at every start.",
+      "at": [
+        "/dashboard/reads/GET ~1api~1combos (admin)/body/writeFence"
       ]
     },
     {

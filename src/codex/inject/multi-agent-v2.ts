@@ -34,21 +34,8 @@ export function setCodexMultiAgentV2ToggleForTests(
   toggleForTests = toggle;
 }
 
-/**
- * A reconcile whose dependencies are resolved ahead of the Codex write lock.
- *
- * The write-lock commit callback is synchronous, so the dynamic imports and the
- * toggle seam are settled in `prepareInjectedV1SurfaceReconcile` before
- * acquisition. `run()` is the synchronous half and must be called while the
- * coordinated write boundary is held: the transition mutates config.toml and a
- * caller that lets it escape the boundary leaves the file changed when a later
- * step refuses.
- */
+/** A reconcile whose dependencies are resolved ahead of the Codex write lock. */
 export interface PreparedV1SurfaceReconcile {
-  /**
-   * Whether the on-disk flag was enabled when the prepare ran. A pre-lock hint
-   * only — `run()` re-checks the flag on the bytes present under the lock.
-   */
   readonly enabledAtPrepare: boolean;
   /** Acquire before the config lock; an already-v1 home needs no selection lease. */
   admit(): Promise<boolean>;
@@ -60,14 +47,6 @@ export interface PreparedV1SurfaceReconcile {
   run(heldConfigWriteLock?: LockHandle): InjectedV1SurfaceReconcile;
 }
 
-/**
- * Resolve the reconcile for a v1 injection, or null when none can apply.
- *
- * Read-only preflight and non-v1 modes are pass-throughs, and externally owned
- * provider configs never reach this point — the caller returns before
- * preparing. Resolve the native toggle before the lock even when the flag is
- * currently off: another writer may enable it before the under-lock re-read.
- */
 export async function prepareInjectedV1SurfaceReconcile(
   config: Pick<OcxConfig, "multiAgentMode"> | undefined,
   options: { validateOnly?: boolean },

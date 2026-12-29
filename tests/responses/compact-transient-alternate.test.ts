@@ -26,12 +26,6 @@ import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { setTransientRetryBaseDelayMsForTests } from "../../src/lib/upstream-retry";
 
-/**
- * #6969 for native compact: a transient 5xx that survives the same-account ladder moves to one
- * alternate Pool account, as the regular Responses path does. Compact used to move only on 429/402.
- * The move is admitted under the alternate's identity, leaves the first answer intact when it is
- * refused, and records the first account once, as a transient failure.
- */
 
 const WORK = "work";
 const OTHER = "other";

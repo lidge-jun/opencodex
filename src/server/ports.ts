@@ -78,11 +78,7 @@ export type FindAvailablePortOptions = {
   /** How long to keep retrying the preferred port before falling back to an ephemeral port. */
   preferRetryMs?: number;
   preferRetryIntervalMs?: number;
-  /**
-   * When false, never bind `port: 0` — prefer-retry then throw if the preferred port
-   * stays busy. Used for explicit `ocx start --port N` and service-baked pins so an
-   * update restart cannot hop to a random ephemeral listener (PR #152 gap).
-   */
+  /** When false, never bind `port: 0` — prefer-retry then throw if the preferred port stays busy. */
   allowEphemeralFallback?: boolean;
   /**
    * A port this selection must never return, even when it is free (#1102).
@@ -113,8 +109,6 @@ export async function findAvailablePort(
   const preferRetryMs = opts.preferRetryMs ?? 0;
   const allowEphemeral = opts.allowEphemeralFallback !== false;
   const reserved = opts.reservedPort;
-  // An explicit preference for the reserved port is a configuration mistake, not a busy
-  // socket: retrying or hopping would hide it. Refuse before probing anything.
   if (reserved !== undefined && preferredPort === reserved) {
     throw new PortUnavailableError(preferredPort, hostname);
   }
@@ -180,11 +174,6 @@ export function shouldPersistSelectedPort(
   preferredPort: number,
   options: { sibling?: boolean } = {},
 ): boolean {
-  // A sibling start (`--port X` beside a live proxy on the configured port) is a
-  // second instance, not a new home for this config. Persisting its port rewrote
-  // config.port under the still-running configured-port proxy, and the next
-  // `ocx service` install then baked the sibling's port into the service and
-  // re-pointed every client at a listener that no longer existed.
   if (options.sibling) return false;
   return selectedPort === preferredPort && configPort !== selectedPort;
 }

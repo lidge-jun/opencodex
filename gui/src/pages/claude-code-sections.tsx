@@ -16,10 +16,6 @@ import type { ClaudeCodeState, MapRow } from "./claude-code-types";
 import { newClientId } from "./claude-code-types";
 import type { TFn, TKey } from "../i18n/shared";
 
-/**
- * Which detector proved the Claude login. Falls back to a generic label so an
- * unrecognised source id from a newer backend never renders a raw key.
- */
 function authSourceLabel(source: string | undefined, t: TFn): string {
   const known = ["claude-json-oauth", "claude-credentials-file", "macos-keychain", "exported-env"];
   return source && known.includes(source)

@@ -239,7 +239,6 @@ test("later admission retries tracker cleanup after partial durable forgetting f
   expect(disk.lines.filter(line => JSON.parse(line).kind === "forget")).toHaveLength(1);
   expect(ledger.reserveSeed(request("still-full"))).toMatchObject({ reserved: false, denial: { reason: "tracking-capacity-exhausted" } });
   forgetsBeforeFailure = Number.POSITIVE_INFINITY;
-  // No second settle call: ordinary admission must release the durable completed seed.
   expect(ledger.reserveSeed(request("recovered"))).toMatchObject({ reserved: true });
   expect(disk.lines.filter(line => JSON.parse(line).kind === "forget")).toHaveLength(2);
   expect(createShippedSpendLedger({ journal: disk, salt, now: () => 2 }).snapshot("pool", "P"))

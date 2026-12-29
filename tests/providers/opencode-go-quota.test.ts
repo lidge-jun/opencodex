@@ -88,10 +88,6 @@ describe("OpenCode Go provider quota", () => {
     expect(result.reports).toEqual([]);
   });
 
-  // #1924: a multi-account setup points several rows at the same OpenCode Go endpoint under
-  // names the registry has never heard of. Gating dispatch on the literal name `opencode-go`
-  // meant those rows had no dashboard quota panel and no `ocx provider quota --json` report,
-  // even though each one holds a working key for the same upstream.
   test("a canonical sibling row under any name is probed and reported", async () => {
     const bearers: string[] = [];
     globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {

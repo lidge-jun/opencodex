@@ -37,7 +37,6 @@ export function sanitizeOpenCodeOverridesForLoad(parsed: unknown): void {
   }
   let overridesChanged = false;
   for (const [model, adapter] of Object.entries(overrides)) {
-    // Leave malformed or previously incompatible preferences visible on every pass.
     if (preferences && Object.hasOwn(preferences, model)) continue;
     if (newlyPinned(model.trim()) && (adapter === "openai-chat" || adapter === "openai-responses")) {
       delete overrides[model];

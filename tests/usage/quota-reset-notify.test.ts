@@ -173,7 +173,6 @@ describe("webhook sink", () => {
       expect(await deliverQuotaResetEvent(event(), config)).toEqual([
         { sink: "webhook", ok: false, reason: "blocked-destination" },
       ]);
-      // The refusal must come from not following, not from a followed request that failed.
       expect(seen).toHaveLength(1);
       expect(seen[0]?.redirect).toBe("manual");
     } finally {
@@ -389,7 +388,6 @@ describe("webhookUrl is treated as a credential", () => {
     try {
       expect(await handleConfigCommand(["show", "--json"])).toBe(0);
       const output = written.join("\n");
-      // The whole point: the section is visible, the credential is not.
       expect(output).toContain("quotaResetNotify");
       expect(output).not.toContain("zzTOKENzz");
       expect(output).toContain("********");

@@ -1,6 +1,7 @@
 /** @jsxImportSource react */
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, StrictMode } from "react";
 import type { ComponentProps } from "react";
 import type { Root } from "react-dom/client";
@@ -9,7 +10,6 @@ import { en } from "../src/i18n/en";
 import { LanguageProvider } from "../src/i18n/provider";
 import { chooseOption, selectOptions, selectTrigger, selectValue } from "./helpers/custom-select";
 
-const globals = ["document", "window", "navigator", "localStorage", "sessionStorage", "HTMLElement", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
 const models = [
   { id: "summary", provider: "gateway", namespaced: "gateway/summary" },
   { id: "disabled", provider: "gateway", namespaced: "gateway/disabled", disabled: true },
@@ -23,7 +23,7 @@ const providers = [
   { name: "forwarder", adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex/", authMode: "forward", hasApiKey: false },
   { name: "dual-native", adapter: "openai-responses", baseUrl: "https://example.test/v1", nativeOnlyCompaction: true, hasApiKey: false },
 ];
-let previous: Record<string, PropertyDescriptor | undefined>;
+let dom: DomHarness;
 let win: Window;
 let container: HTMLDivElement;
 let root: Root | undefined;
@@ -38,13 +38,8 @@ let beforeSettingsRead: (() => Promise<void>) | undefined;
 let writes: unknown[];
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
-  win = new Window({ url: "http://localhost/" });
-  for (const key of ["document", "window", "navigator", "localStorage", "sessionStorage", "HTMLElement"] as const) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: key === "window" ? win : win[key] });
-  }
-  Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { configurable: true, value: true });
-  win.localStorage.setItem("ocx-lang", "en");
+  dom = installDom({ lang: "en", windowGlobals: ["sessionStorage", "HTMLElement"], saveGlobals: ["fetch"] });
+  win = dom.window;
   setting = null;
   revision = undefined;
   combos = [];
@@ -54,42 +49,37 @@ beforeEach(() => {
   delayCommit = undefined;
   beforeSettingsRead = undefined;
   writes = [];
-  Object.defineProperty(globalThis, "fetch", { configurable: true, value: async (url: string, init?: RequestInit) => {
-    if (url.endsWith("/api/combos")) {
-      return failComboLoad ? Response.json({ error: "fixture failure" }, { status: 500 }) : Response.json({ combos });
-    }
-    expect(url).toMatch(/\/api\/settings$/);
-    if (init?.method === "PUT") {
-      const body = JSON.parse(String(init.body));
-      writes.push(body);
-      if (failSave) return Response.json({ error: "Could not save settings", code: "write_failed" }, { status: 500 });
-      const commit = () => {
-        if (revision !== undefined && body.expectedCompactionRecoveryRevision !== String(revision)) return false;
-        setting = body.compactionRecovery;
-        if (revision !== undefined) revision++;
-        return true;
-      };
-      if (delayCommit) {
-        delayCommit(commit);
-        throw new DOMException("fixture timed out before commit", "TimeoutError");
+  dom.setFetch((async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/api/combos")) {
+        return failComboLoad ? Response.json({ error: "fixture failure" }, { status: 500 }) : Response.json({ combos });
       }
-      if (!commit()) return Response.json({ code: "compaction_recovery_conflict" }, { status: 409 });
-      if (dropSaveResponse) throw new Error("fixture response lost after commit");
-    } else {
-      await beforeSettingsRead?.();
-    }
-    return Response.json({ compactionRecovery: setting, compactionRecoveryRevision: revision?.toString(), compactionRouting: { model: "other/initial" } });
-  } });
+      expect(url).toMatch(/\/api\/settings$/);
+      if (init?.method === "PUT") {
+        const body = JSON.parse(String(init.body));
+        writes.push(body);
+        if (failSave) return Response.json({ error: "Could not save settings", code: "write_failed" }, { status: 500 });
+        const commit = () => {
+          if (revision !== undefined && body.expectedCompactionRecoveryRevision !== String(revision)) return false;
+          setting = body.compactionRecovery;
+          if (revision !== undefined) revision++;
+          return true;
+        };
+        if (delayCommit) {
+          delayCommit(commit);
+          throw new DOMException("fixture timed out before commit", "TimeoutError");
+        }
+        if (!commit()) return Response.json({ code: "compaction_recovery_conflict" }, { status: 409 });
+        if (dropSaveResponse) throw new Error("fixture response lost after commit");
+      } else {
+        await beforeSettingsRead?.();
+      }
+      return Response.json({ compactionRecovery: setting, compactionRecoveryRevision: revision?.toString(), compactionRouting: { model: "other/initial" } });
+    }) as typeof fetch);
 });
 
 afterEach(async () => {
-  if (root) await act(async () => { root!.unmount(); });
+  await dom.teardown(root);
   root = undefined;
-  win.close();
-  for (const key of globals) {
-    if (previous[key]) Object.defineProperty(globalThis, key, previous[key]!);
-    else delete (globalThis as Record<string, unknown>)[key];
-  }
 });
 
 async function render(apiBase = "", readOnly = false,

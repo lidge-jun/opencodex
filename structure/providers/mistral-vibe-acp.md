@@ -112,7 +112,7 @@ the Mistral API or any other route. The row is keyless (`authKind: "key"`, `keyO
 - Lazy management routes (`src/server/management/vibe-acp-routes.ts`, local loopback only):
   `GET /api/vibe-acp/accounts`, `POST /api/vibe-acp/accounts` (updating the sticky cursor on `use`, resetting
   `poolStrategy` to `sticky-cache` when removing a pinned profile), `GET /api/vibe-acp/settings`, and
-  `PUT /api/vibe-acp/settings`. Local operator scripts call these directly with management authentication.
+  `PUT /api/vibe-acp/settings`. `ocx account vibe-acp` (`src/cli/account-vibe-acp.ts`) drives all four.
 
 ## Failures and Config Schema
 

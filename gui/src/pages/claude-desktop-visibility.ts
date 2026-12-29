@@ -1,11 +1,3 @@
-/**
- * Claude Desktop model visibility (#7702), dashboard side. Mirrors
- * src/claude/desktop-model-visibility.ts: `null` lists every model, `exclude` lists all but
- * `routes` (new models appear), `include` lists only `routes` (new models stay hidden).
- * Pure so the selection, the new-model policy switch and the apply preview are testable
- * without mounting the page.
- */
-
 export interface DesktopVisibility {
   mode: "include" | "exclude";
   routes: string[];
@@ -72,10 +64,6 @@ export function setRoutesVisible(
   return normalizeVisibility({ mode: current.mode, routes: [...members] });
 }
 
-/**
- * Switch what happens to models discovered later, without changing which known models are
- * shown today: the list is rewritten from the include form to the exclude form or back.
- */
 export function setNewModelPolicy(
   visibility: DesktopVisibility | null,
   knownRoutes: readonly string[],
@@ -104,7 +92,7 @@ export function filterVisibilityModels<T extends VisibilityModel>(models: readon
     && (!needle || model.route.toLowerCase().includes(needle) || model.label.toLowerCase().includes(needle)));
 }
 
-export interface VisibilityCounts {
+interface VisibilityCounts {
   /** Available models the selection lists. */
   selected: number;
   /** Models currently available from providers. */
@@ -137,7 +125,7 @@ export function desiredDesktopList(rendered: readonly ListedDesktopModel[], visi
   return kept.length > 0 ? kept : [...rendered];
 }
 
-export interface ApplyPreview {
+interface ApplyPreview {
   added: string[];
   removed: string[];
 }

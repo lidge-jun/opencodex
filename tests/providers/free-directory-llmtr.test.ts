@@ -20,7 +20,6 @@ describe("free-provider directory: LLMTR", () => {
     expect(row?.models).toBeUndefined();
     expect(row?.modelsUrl).toBeUndefined();
     expect(row?.note).toContain("Reference entry only");
-    // Directory-only: it must not become a canonical credential destination.
     expect(PROVIDER_REGISTRY.some(entry => entry.id === "llmtr")).toBe(false);
   });
 

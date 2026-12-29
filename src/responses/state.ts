@@ -24,6 +24,7 @@ import {
 import { collectReferencedSpillFileNames, snapshotReferencedSpillFileNames } from "./state/spill-inspect";
 import { ResponseStatePersistWriter } from "./state/persist-writer";
 import { unlinkDeltaJournal } from "./state/delta-journal";
+import { isUnsavedSpill, spillHomeGone } from "./spill-home";
 export { setResponseStateDeltaCompactionThresholdsForTests, type DeltaCompactionThresholds } from "./state/delta-journal";
 import { expandStoredResponseInput } from "./state/replay-input";
 import { normalizedClientThreadId, replayScopeMatches, validReplayOwnerKey } from "./state/replay-owner";
@@ -37,9 +38,8 @@ export type { ResponseSpillDirInspection } from "./spill-store";
 export { recoverStaleResponseStateTemps, reclaimAbandonedResponseStateTemps, inspectAbandonedResponseStateTemps, sweepAbandonedResponseStateTemps } from "./state/temp-recovery";
 import { recoverStaleResponseStateTemps } from "./state/temp-recovery";
 export type { ResponseSpillWriteFailureCode, ResponseSpillWriteStatus, ResponseSpillWriteFailureOrigin } from "./state/spill-failure";
-import type { ResponseSpillWriteFailureCode, ResponseSpillWriteStatus, ResponseSpillWriteFailureOrigin } from "./state/spill-failure";
 export { responseAdmissionCountersForTests } from "./state/spill-failure";
-import { admissionCounters, noteSpillWriteFailure, noteSpillWriteSuccess, resetSpillCountersForTests, spillCounters, spillWriteHealth } from "./state/spill-failure";
+import { admissionCounters, noteSpillWriteFailure, noteSpillWriteSuccess, resetSpillCountersForTests, spillCounters, spillWriteHealth, type ResponseSpillWriteFailureCode, type ResponseSpillWriteFailureOrigin, type ResponseSpillWriteStatus } from "./state/spill-failure";
 import { loadSnapshotEntries, snapshotFileFingerprint, snapshotFormatRefusal, stageSnapshotEntries, type SnapshotLoadStore } from "./state/snapshot-codec";
 import { clearResponseStateFormatRefusalForTests, isResponseStateMemoryOnly, refuseResponseStatePersistence, setResponseStateRefusalHandler } from "./state/persistence-mode";
 export { configureResponseStatePersistence, isResponseStateMemoryOnly, resolveResponseStatePersistence, responseStatePersistenceMode, type ResponseStatePersistenceMode } from "./state/persistence-mode";
@@ -56,6 +56,7 @@ import {
   resetSpillQueueForTests,
   spillQueueAccounting,
   spillQueueHoldsResidentCandidate,
+  spillQueueOutgoingResidentBytes,
   spillQueuePendingBytes,
   spillQueueReferencedSpillFileNames,
   spillQueueResidentCandidates,
@@ -734,6 +735,7 @@ function writeBoundedSnapshot(path: string, attemptLimit: number, forceCompact: 
     nowMs: now,
     readRevision: () => durableRevision,
     onAttempt: () => { persistAttemptHookForTests?.(); },
+    spillFileNames: () => spillQueuePendingBytes() > 0 ? null : collectReferencedSpillFileNames(states.values(), []),
     onStable: () => {
       // Cancel only the timer whose mutation this stable revision includes,
       // before an awaiting caller's microtask can record a newer revision.
@@ -749,17 +751,17 @@ function drainPendingSpillUnlinks(): void {
   }
 }
 
-/** Whether files on disk may still be changed. A snapshot a newer build has written since ends that. */
-function diskStateWritable(): boolean {
+/** Whether files on disk may be changed: not once a newer build wrote the snapshot. While a moved link leads elsewhere, only a spill file that no store names yet may go. */
+function diskStateWritable(ref?: ResponseSpillRef): boolean {
   if (isResponseStateMemoryOnly()) return false;
   const refusal = snapshotFormatRefusal(snapshotPath(), SNAPSHOT_FILE_MAX_BYTES);
   if (refusal) refuseResponseStatePersistence(refusal);
-  return !refusal;
+  return !refusal && (persistWriter.ownsDestinationOf(snapshotPath()) || (ref !== undefined && isUnsavedSpill(ref.fileName)));
 }
 
-/** Delete a spill file that was part of the durable state, unless a newer snapshot may name it. */
+/** Delete a spill file that was part of the durable state, unless a newer snapshot or another store may name it. */
 function releaseSpill(ref: ResponseSpillRef): void {
-  if (diskStateWritable()) deleteResponseSpill(ref);
+  if (diskStateWritable(ref)) deleteResponseSpill(ref);
 }
 
 function cancelScheduledPersist(): void {
@@ -793,13 +795,14 @@ async function persistNow(path: string, awaitFollowUp = false): Promise<void> {
   await previous;
   try {
     cancelScheduledPersist();
-    const attemptLimit = awaitFollowUp ? MAX_SNAPSHOT_REWRITE_ATTEMPTS : 1;
-    let outcome = await writeBoundedSnapshot(path, attemptLimit, awaitFollowUp);
-    if (outcome === "unstable" && awaitFollowUp) {
+    let outcome = await writeBoundedSnapshot(path, awaitFollowUp ? MAX_SNAPSHOT_REWRITE_ATTEMPTS : 1, awaitFollowUp);
+    if ((outcome === "moved" || outcome === "unstable") && awaitFollowUp) {
       cancelScheduledPersist();
-      outcome = await writeBoundedSnapshot(path, attemptLimit, true);
+      outcome = await writeBoundedSnapshot(path, MAX_SNAPSHOT_REWRITE_ATTEMPTS, true);
     }
-    if (outcome === "unstable" && !awaitFollowUp) schedulePersistAt(path, true);
+    const unsaved = persistWriter.unsavedSinceMove && !isResponseStateMemoryOnly();
+    if (unsaved || (outcome === "unstable" && !awaitFollowUp)) schedulePersistAt(path, true);
+    if (unsaved && awaitFollowUp) throw new Error("Response state is not saved yet, because its link moved");
   } finally {
     release();
   }
@@ -886,11 +889,11 @@ function enforceSpilledResponseBudget(requiredHeadroomBytes?: number): number {
   // costs only the crash window the queue exists to cover — the same trade
   // PENDING_SPILL_UNLINKS_MAX already makes against unbounded disk. Evicting a
   // live continuation to make room for a dead file would be the wrong order.
-  // Each step checks the format before it gives anything up. Once no file may be deleted, an eviction
-  // frees no space and only loses the continuation.
-  while (spilledBytes > spillByteCap() - headroom && pendingSpillUnlinks.length > 0) {
-    if (!diskStateWritable()) return before - spilledBytes;
-    const ref = pendingSpillUnlinks.shift()!;
+  // Each step first checks that the file may go. Otherwise an eviction frees no space and only loses the continuation.
+  const owned = persistWriter.ownsDestinationOf(snapshotPath());
+  for (let index = 0; spilledBytes > spillByteCap() - headroom && index < pendingSpillUnlinks.length;) {
+    if ((!owned && !isUnsavedSpill(pendingSpillUnlinks[index]!.fileName)) || !diskStateWritable(pendingSpillUnlinks[index])) { index += 1; continue; }
+    const ref = pendingSpillUnlinks.splice(index, 1)[0]!;
     spilledBytes -= ref.payloadBytes;
     releaseSpill(ref);
     if (admission) spillCounters.headroomEvictions += 1;
@@ -903,7 +906,7 @@ function enforceSpilledResponseBudget(requiredHeadroomBytes?: number): number {
   // entry would not have cost. Sorting is O(k log k) over the spilled subset and
   // runs only on a tick already over budget.
   const spilled = [...states]
-    .filter((pair): pair is [string, SpilledResponseState] => pair[1].kind === "spill")
+    .filter((pair): pair is [string, SpilledResponseState] => pair[1].kind === "spill" && (owned || isUnsavedSpill(pair[1].spill.fileName)))
     // createdAt is millisecond-resolution, so ties are ordinary under load. A
     // stable sort would then fall back to insertion order — the very order this
     // is avoiding — so break ties on the response id. Not localeCompare: the
@@ -911,7 +914,7 @@ function enforceSpilledResponseBudget(requiredHeadroomBytes?: number): number {
     .sort((a, b) => a[1].createdAt - b[1].createdAt
       || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
   for (const [id, entry] of spilled) {
-    if (spilledBytes <= spillByteCap() - headroom || !diskStateWritable()) break;
+    if (spilledBytes <= spillByteCap() - headroom || !diskStateWritable(entry.spill)) break;
     spilledBytes -= entry.spill.payloadBytes;
     deleteEntry(id);
     if (admission) spillCounters.headroomEvictions += 1;
@@ -942,9 +945,9 @@ function pruneResponses(at = now()): void {
     if (oldest === undefined) break;
     deleteEntry(oldest);
   }
-  // Unconditional RAM cap. Resident payloads demote durably; stubs/tombstones are
-  // deleted only when even their bounded metadata cannot fit the override.
-  while (storedResponseBytes > byteCap() && states.size > 0) {
+  // RAM cap, without what Windows is already writing to disk. Resident payloads demote durably;
+  // stubs/tombstones are deleted only when even their bounded metadata cannot fit the override.
+  while (storedResponseBytes - spillQueueOutgoingResidentBytes() > byteCap() && states.size > 0) {
     // Memory-only connection residents drop before any durable entry pays a disk demotion.
     const connectionOldest = oldestConnectionScopeResident(states, spillQueueHoldsResidentCandidate);
     if (connectionOldest !== undefined) {
@@ -953,8 +956,7 @@ function pruneResponses(at = now()): void {
     }
     const oldestResident = [...states].find(([id, entry]) => entry.kind === "resident"
       && !spillQueueHoldsResidentCandidate(id, entry));
-    const hasPendingResident = !oldestResident && [...states].some(([id, entry]) => entry.kind === "resident"
-      && spillQueueHoldsResidentCandidate(id, entry));
+    const hasPendingResident = !oldestResident && [...states.values()].some(entry => entry.kind === "resident");
     if (hasPendingResident) break;
     const oldestId = oldestResident?.[0] ?? states.keys().next().value as string | undefined;
     if (oldestId === undefined) break;
@@ -1060,7 +1062,7 @@ function materializeEntry(
           ? "spill_too_large"
           : "spill_corrupt",
     };
-    replaceWithSpillFailure(id, entry);
+    if (result.reason !== "missing" || !spillHomeGone()) replaceWithSpillFailure(id, entry);
     return { ok: false, failure };
   }
   if (entry.replayOwnerKey !== result.payload.replayOwnerKey || entry.clientThreadId !== result.payload.clientThreadId) {

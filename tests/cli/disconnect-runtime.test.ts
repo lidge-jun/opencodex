@@ -69,8 +69,6 @@ describe("ocx disconnect restarts the client runtime it left behind", () => {
     expect(result.err.join("\n")).toContain("could not identify the running client runtime");
   });
 
-  // Coordinator review round 3: any state but disconnected stops the leave before the Home's own
-  // \`ocx restart\`, which would interrupt a connection that just landed or act on unreadable state.
   test.each([
     ["connected", { kind: "connected" } as State, "A new connection is in use on this machine"],
     ["invalid", { kind: "invalid", reason: "config.json is missing or unreadable" } as State, "client state is invalid (config.json is missing or unreadable)"],
@@ -97,8 +95,6 @@ describe("ocx disconnect restarts the client runtime it left behind", () => {
     expect(result.err.join("\n")).toContain("A new connection is in use on this machine");
   });
 
-  // Coordinator review round 4: when a client still answers after a refused or failed restart,
-  // say what is true; recommend a plain ocx restart only when the captured runtime still answers.
   const newer: RuntimeGeneration = { pid: 5555, port: 10100, attestationSecret: createLocalAttestationSecret() };
   test("a new connection in use after a refused restart is reported, with no restart advice", async () => {
     const result = await run(live("client"), false, false, { after: live("client", 5555), captureAfter: newer, states: [{ kind: "disconnected" }, { kind: "connected" }] });
@@ -141,8 +137,6 @@ describe("ocx disconnect restarts the client runtime it left behind", () => {
     expect(result.err.join("\n")).toContain("could not confirm a standalone runtime");
   });
 
-  // Coordinator review round 5: the early exits (inconclusive liveness, uncapturable record) read the
-  // state too, and a connection that landed gets inspection advice, never a restart.
   test.each([
     ["inconclusive liveness", { kind: "unknown", live: null } as Observation, undefined],
     ["an uncapturable client runtime", live("client"), null],
@@ -188,9 +182,6 @@ describe("ocx disconnect restarts the client runtime it left behind", () => {
     expect(text).not.toContain("Run on this machine: ocx restart");
   });
 
-  // #8545 owner decision (lidge-jun, 2026-11-16): a runtime whose only owner evidence is a bare OCX_SERVICE=1 records
-  // restartOwner "legacy-flag". ocx disconnect keeps it (no restart request, nothing stopped) and says how to re-register
-  // the service once. The disconnect itself completed, so the exit stays 0 and a Home's revoke still finishes.
   test.each([
     ["a legacy service child", () => ({ OCX_SERVICE: "1", PATH: "/usr/bin" }) as NodeJS.ProcessEnv],
     ["ocx claude's proxy", () => claudeProxyStartEnv({ PATH: "/usr/bin" })],
@@ -211,9 +202,6 @@ describe("ocx disconnect restarts the client runtime it left behind", () => {
     }
   });
 
-  // A runtime started before this change writes no restartOwner. Whatever its old handler would
-  // answer (refused because the versions are known to differ, or accepted by an old handler that
-  // would start its own replacement), no restart request is sent: origin/dev's disconnect, exit 0.
   test.each([
     ["versions known to differ (the request would be refused)", false],
     ["an old handler that would accept the request", true],
@@ -242,7 +230,6 @@ describe("ocx disconnect restarts the client runtime it left behind", () => {
     }
   });
 
-  // P3: after a completed restart, an unreadable state must not also claim nothing was restarted.
   test("a completed restart followed by an unreadable state does not say nothing was restarted", async () => {
     const result = await run(live("client"), true, false, { states: [{ kind: "disconnected" }, { kind: "invalid", reason: "unreadable" }] });
     expect(result.code).toBe(1);

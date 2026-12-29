@@ -56,8 +56,6 @@ describe("OAuth provider reconciliation", () => {
     expect(reconcileOAuthProviders(config)).toBe(false);
   });
 
-  // RED on dev (#3524): dev mutates the live object then calls saveConfig(config), so the
-  // startup snapshot overwrites whatever an operator wrote after loadConfig() returned.
   test("rebases startup reconciliation over a concurrent provider edit", () => {
     const home = mkdtempSync(join(tmpdir(), "ocx-oauth-reconcile-race-"));
     homes.push(home);
@@ -90,8 +88,6 @@ describe("OAuth provider reconciliation", () => {
     expect(persisted.providers.cursor.note).toBe("concurrent-operator-edit");
   });
 
-  // #3524 threw here, on a call site startServer() does not guard. Reconciliation is a
-  // best-effort startup refresh: an unwritable config must degrade, never kill boot.
   test("a config removed between load and reconcile warns and degrades to an in-memory apply", () => {
     const home = mkdtempSync(join(tmpdir(), "ocx-oauth-reconcile-unavailable-"));
     homes.push(home);
@@ -356,7 +352,6 @@ describe("OAuth provider reconciliation", () => {
     const provider = config.providers["google-antigravity"];
 
     expect(provider.defaultModel).toBe("gemini-3.7-flash");
-    // The static lineup no longer lists 3.7, but a live-discovery default stays operator-owned.
     expect(provider.models).not.toContain("gemini-3.7-flash");
     expect(provider.models).toContain("gemini-3.8-flash");
     // Capability records still refresh from the registry — preservation is about the
@@ -484,8 +479,6 @@ describe("OAuth provider reconciliation", () => {
   });
 
   test("preserves an explicit requiresReasoningPlaceholderModels opt-out on OAuth providers", () => {
-    // No OAuth preset seeds the new field, so reconcile must never delete an
-    // explicit `[]` opt-out on startup (chatgpt-codex-connector P2 on #1205).
     const config = {
       port: 10100,
       defaultProvider: "kimi",
@@ -503,10 +496,6 @@ describe("OAuth provider reconciliation", () => {
   });
 
   test("preserves an operator output budget that no OAuth preset declares", () => {
-    // The devin preset declares neither output field, so the delete branch was
-    // the only branch either of them ever took: a hand-edited budget was gone
-    // before the next startup finished, leaving the adapter's own fallback as
-    // the only reachable cap (#5190). Input limits are operator-owned too (#7092).
     const preset = OAUTH_PROVIDERS.devin.providerConfig;
     expect(preset.defaultMaxOutputTokens).toBeUndefined();
     expect(preset.modelMaxOutputTokens).toBeUndefined();

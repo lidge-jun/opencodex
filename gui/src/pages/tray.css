@@ -1,17 +1,3 @@
-/* Tray usage popover, in the dashboard's v2 language.
- *
- * A compact status popover: a header with the connection state and the two quick actions
- * (refresh, open the dashboard), then one card per subject in the Application UI form — a
- * tinted frame, an optional title line, an inset raised body. Colour comes from the v2 tokens
- * (gui/src/design/theme.css), so the popover follows the dashboard's light/dark choice: the
- * page carries the same data-theme the dashboard set, and otherwise the OS scheme.
- *
- * The native shell decides whether this window is translucent and tells the page by setting
- * data-tray-vibrancy on <html>. Only the glass branch may make the surface transparent: on Linux
- * the window is opaque and a transparent background would show nothing but a hole. Every rule
- * below therefore has an opaque default and the glass treatment is layered on top of it.
- */
-
 html.tray-document {
   height: 100%;
   overflow: hidden;
@@ -25,8 +11,6 @@ html.tray-document {
 
 html.tray-document[data-tray-vibrancy='on'] {
   background: transparent;
-  /* A scrim over the system material keeps contrast constant across wallpapers; the material
-   * still reads through it. Without it, light desktops wash the labels out. */
   --tray-surface: light-dark(rgb(255 255 255 / 0.8), rgb(9 9 11 / 0.74));
   --tray-card: light-dark(rgb(244 244 245 / 0.72), rgb(255 255 255 / 0.035));
   --tray-inset: light-dark(rgb(255 255 255 / 0.9), rgb(24 24 27 / 0.72));
@@ -41,12 +25,9 @@ html.tray-document[data-tray-vibrancy='on'] {
   color: var(--ocx-fg);
   font-family: var(--font-ui);
 }
-/* The dashboard's ambient wash has no place in a popover. */
 .tray-document body::before { display: none; }
 
 .tray-document[data-tray-vibrancy='on'] body {
-  /* The native effect rounds the window; the page has to stop painting square corners
-   * over it, and clip its own scrim to the same radius. */
   border-radius: var(--tray-radius);
   overflow: hidden;
 }
@@ -75,7 +56,6 @@ html.tray-document[data-tray-vibrancy='on'] {
 .tray-page h2, .tray-page h3, .tray-page p, .tray-page ul, .tray-page dl, .tray-page dd { margin: 0; }
 .tray-page ul { padding: 0; list-style: none; }
 
-/* ---- header: brand, connection, quick actions ---------------------------------------------- */
 .tray-head { display: flex; align-items: center; gap: 8px; padding: 0 0 2px 6px; }
 .tray-brand { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; letter-spacing: -0.01em; }
 .tray-brand-mark { width: 18px; height: auto; }
@@ -98,7 +78,6 @@ html.tray-document[data-tray-vibrancy='on'] {
 .tray-status[data-state='down'] { color: var(--ocx-danger); }
 .tray-status[data-state='down'] .tray-status-dot { background: var(--ocx-danger); }
 .tray-head-actions { display: inline-flex; gap: 2px; margin-left: auto; }
-/* Secondary icon buttons: a bare icon at rest, a soft plate on hover. */
 .tray-icon-btn {
   display: inline-flex;
   align-items: center;
@@ -120,7 +99,6 @@ html.tray-document[data-tray-vibrancy='on'] {
 .tray-spin { animation: tray-spin 0.9s linear infinite; }
 @keyframes tray-spin { to { transform: rotate(360deg); } }
 
-/* ---- cards ------------------------------------------------------------------------------- */
 .tray-providers { display: flex; flex-direction: column; gap: 8px; }
 .tray-card { padding: 3px; border-radius: var(--tray-radius); background: var(--tray-card); box-shadow: inset 0 0 0 1px var(--ocx-line); }
 .tray-card-head { display: flex; align-items: center; gap: 7px; padding: 4px 8px 6px; color: var(--ocx-fg-muted); font-size: 11px; font-weight: 500; }
@@ -128,7 +106,6 @@ html.tray-document[data-tray-vibrancy='on'] {
 .tray-provider-icon.provider-icon { width: 16px; height: 16px; border-radius: 4px; }
 .tray-provider-icon img, .tray-provider-icon .provider-icon-mask { width: 11px; height: 11px; }
 
-/* ---- accounts and quota ------------------------------------------------------------------ */
 .tray-account + .tray-account { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--ocx-line); }
 .tray-account-name { display: flex; align-items: center; gap: 6px; min-height: var(--ocx-control-h-sm); margin: -3px 0 2px; }
 .tray-account-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; font-weight: 500; }
@@ -144,7 +121,6 @@ html.tray-document[data-tray-vibrancy='on'] {
   font-weight: 500;
   line-height: 17px;
 }
-/* The account in use is the selected state, so it takes the inverse primary. */
 .tray-badge--active { background: var(--ocx-accent); box-shadow: none; color: var(--ocx-on-accent); }
 .tray-account-action { display: inline-flex; align-items: center; margin-left: auto; color: var(--ocx-fg-subtle); font-size: 11px; white-space: nowrap; }
 /* "Use" appears on hover or keyboard focus, as in the native panel, and keeps its space so the
@@ -177,27 +153,23 @@ html.tray-document[data-tray-vibrancy='on'] {
 .tray-quota time { overflow: hidden; text-overflow: ellipsis; text-align: right; white-space: nowrap; color: var(--ocx-fg-subtle); }
 .tray-bar { display: block; height: 6px; overflow: hidden; border-radius: 999px; background: var(--ocx-surface-2); }
 .tray-bar i { display: block; height: 100%; border-radius: inherit; background: var(--ocx-fg); }
-/* The dashboard strip's thresholds: 70% warns, 90% is critical. Below that the bar stays neutral. */
 .tray-bar--warn i { background: var(--ocx-warning); }
 .tray-bar--critical i { background: var(--ocx-danger); }
 
 .tray-missing, .tray-loading { color: var(--ocx-fg-subtle); font-size: 11.5px; }
 .tray-loading { padding: 8px 6px; }
 
-/* ---- usage totals ------------------------------------------------------------------------ */
 .tray-totals-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
 .tray-totals-grid > div + div { padding-left: 14px; border-left: 1px solid var(--ocx-line); }
 .tray-totals h3 { margin-bottom: 2px; color: var(--ocx-fg-muted); font-size: 11px; font-weight: 500; }
 .tray-totals dl > div { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; padding: 1px 0; }
 .tray-totals dt { color: var(--ocx-fg-muted); font-size: 11px; white-space: nowrap; }
 .tray-totals dd { font-size: 11.5px; font-weight: 500; text-align: right; white-space: nowrap; }
-/* The headline figure carries the column, the way the widget token count does. */
 .tray-totals dl > .tray-figure { display: block; margin-bottom: 6px; }
 .tray-totals .tray-figure dt { display: none; }
 .tray-totals .tray-figure dd { font-size: 20px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.25; text-align: left; }
 .tray-totals small { display: block; color: var(--ocx-fg-subtle); font-size: 10px; font-weight: 400; }
 
-/* ---- chart ------------------------------------------------------------------------------- */
 .tray-chart .usage-companion-chart { margin: 0; }
 .tray-chart svg { display: block; width: 100%; height: 104px; }
 .tray-chart .usage-companion-axis { stroke: var(--ocx-line-strong); }
@@ -209,13 +181,11 @@ html.tray-document[data-tray-vibrancy='on'] {
 .tray-chart .usage-companion-chart-skeleton { height: 104px; border-radius: 8px; background: var(--ocx-surface); }
 .tray-chart .usage-companion-chart-state { padding: 10px 0; color: var(--ocx-fg-muted); font-size: 11px; }
 
-/* ---- models ------------------------------------------------------------------------------ */
 .tray-models li { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 2px 0; }
 .tray-model-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-code); font-size: 11px; }
 .tray-model-metrics { display: flex; flex-shrink: 0; align-items: baseline; gap: 10px; color: var(--ocx-fg-muted); font-size: 10.5px; white-space: nowrap; }
 .tray-model-metrics > span:last-child { min-width: 40px; color: var(--ocx-fg); font-size: 11.5px; font-weight: 500; text-align: right; }
 
-/* ---- alerts ------------------------------------------------------------------------------ */
 .tray-error {
   display: flex;
   align-items: center;
@@ -242,7 +212,6 @@ html.tray-document[data-tray-vibrancy='on'] {
 }
 .tray-error button:hover { background: var(--ocx-surface-2); }
 
-/* ---- footer ------------------------------------------------------------------------------ */
 .tray-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; padding: 2px 0 0 6px; color: var(--ocx-fg-subtle); font-size: 11px; }
 .tray-link {
   display: inline-flex;

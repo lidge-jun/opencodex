@@ -50,6 +50,13 @@
 - 숫자 열은 `.num` 또는 `.mono`로 tabular 숫자를 사용한다.
 - 작은 화면에서는 열을 억지로 접지 않고 `.tbl-wrap`에서 가로 스크롤한다.
 
+## Version mismatch banner
+
+- 대시보드와 실행 중인 opencodex의 버전이 다를 때 `RuntimeCompatibilityBanner`(`.runtime-banner`)를 본문 위에 한 번만 표시한다. 색은 중립 표면을 쓰고 경고는 아이콘과 글로 전달한다.
+- 데스크톱에서는 상단에 고정한다. 760px 이하에서는 페이지와 함께 스크롤되고, 변경이 거부된 뒤에만 고정된다.
+- 누르는 순간(pointerdown) 배너 높이가 바뀌면 페이지가 밀려 클릭이 빗나간다. 입력 상태에 따라 줄을 추가하지 않는다.
+- 버전 표시는 두 버전을 모두 보여 준다. 사이드바에서는 GitHub 행 아래 별도 줄(`.sidebar-version-pair`)을 쓴다.
+
 ## Badges and status
 
 - `.badge-green`: 성공, 연결됨, 활성

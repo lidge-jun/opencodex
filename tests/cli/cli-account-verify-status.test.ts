@@ -4,12 +4,6 @@ import { codexUsageLimitResetAt, isCodexAccountHeldForCredits } from "../../src/
 import type { StoredAccountQuota } from "../../src/codex/quota-types";
 import type { OcxConfig } from "../../src/types";
 
-/**
- * The verify_account STATUS rendering.
- *
- * Kept out of the `#180` matrix file because that one sits at its file-size ratchet cap; the
- * rendering assertion needs no harness beyond formatAccountTable.
- */
 describe("ocx account CLI verify status", () => {
   test("verify_account reauth renders a distinct STATUS from a dead credential", () => {
     const table = formatAccountTable([

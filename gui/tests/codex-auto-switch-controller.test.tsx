@@ -1,18 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import CodexAccountPool from "../src/components/CodexAccountPool";
 import { LanguageProvider } from "../src/i18n/provider";
-
-const globals = [
-  "document",
-  "window",
-  "navigator",
-  "localStorage",
-  "fetch",
-  "IS_REACT_ACT_ENVIRONMENT",
-] as const;
 
 interface Deferred<T> {
   promise: Promise<T>;
@@ -33,7 +25,7 @@ interface Harness {
   refresh(): void;
 }
 
-let previousGlobals: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let testWindow: Window;
 let mountedRoot: Root | null;
 
@@ -77,33 +69,12 @@ function pointerToggleAfterNullTargetBlur(
 }
 
 beforeEach(() => {
-  previousGlobals = Object.fromEntries(
-    globals.map((key) => [key, Reflect.get(globalThis, key)]),
-  ) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/" });
-  Object.defineProperty(testWindow.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean })
-    .IS_REACT_ACT_ENVIRONMENT = true;
+  dom = installDom({ navigatorLanguage: "en-US", saveGlobals: ["fetch"] });
+  testWindow = dom.window;
   mountedRoot = null;
 });
 
-afterEach(async () => {
-  if (mountedRoot) {
-    await act(async () => {
-      mountedRoot?.unmount();
-    });
-  }
-  testWindow.close();
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
-  }
-});
+afterEach(async () => { await dom.teardown(mountedRoot); });
 
 async function mountHarness(): Promise<Harness> {
   const activeResponses: Array<Promise<Response> | Response> = [

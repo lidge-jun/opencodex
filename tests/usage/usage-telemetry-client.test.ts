@@ -529,12 +529,6 @@ describe("install identity, aggregation, disjoint tokens, and scheduler", () => 
     expect(readTelemetryInstallId(home)).toBeNull();
     expect(sentPayloads).toHaveLength(0);
 
-    // 2. Consent given on 2026-11-05 -> 2026-11-04 and earlier are never backfilled;
-    // first tick sends 2026-11-05 (oldest post-consent day) with newInstall=true,
-    // second tick sends 2026-11-06 with newInstall=false,
-    // third tick finds nothing left.
-    // 2. D1: Consent given on 2026-11-04 -> 2026-11-04 (the consent day itself) and earlier are NEVER sent;
-    // only UTC days strictly AFTER 2026-11-04 (i.e. 2026-11-05, 2026-11-06) are eligible.
     const config = {
       telemetry: {
         decision: "accepted" as const,

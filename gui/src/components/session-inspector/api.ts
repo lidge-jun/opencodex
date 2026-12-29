@@ -1,31 +1,13 @@
 import type {
-  CapturedTurn,
   SessionDetailResponse,
   SessionInspectorSettings,
   SessionInspectorSettingsState,
   SessionSummary,
 } from "../../../../src/session-inspector/types";
 
-export type {
-  CacheBreakpointInfo,
-  CacheCutoffEstimate,
-  CapturedTurn,
-  CapturedTurnSummary,
-  CapturedTurnUsage,
-  PrefixDivergence,
-  PromptBlock,
-  PromptBlockKind,
-  PromptSectionHeading,
-  PromptToolDefinition,
-  SessionDetailResponse,
-  SessionInspectorSettings,
-  SessionInspectorSettingsState,
-  SessionSummary,
-  TurnTreePosition,
-  WireFormat,
-} from "../../../../src/session-inspector/types";
+export type { CapturedTurn, CapturedTurnSummary, PromptBlock, PromptSectionHeading, PromptToolDefinition, SessionDetailResponse, SessionInspectorSettings, SessionInspectorSettingsState, SessionSummary } from "../../../../src/session-inspector/types";
 
-export interface SessionListResponse {
+interface SessionListResponse {
   generatedAt: number;
   settings: SessionInspectorSettingsState;
   sessions: SessionSummary[];
@@ -59,21 +41,6 @@ export async function fetchSessionDetail(
   );
   if (!res.ok) throw new Error(`${res.status} ${res.statusText}`.trim());
   return (await res.json()) as SessionDetailResponse;
-}
-
-export async function fetchSessionTurn(
-  apiBase: string,
-  sessionId: string,
-  turnId: string,
-  signal?: AbortSignal,
-): Promise<CapturedTurn> {
-  const res = await fetch(
-    `${apiBase}/api/session-inspector/sessions/${encodeURIComponent(sessionId)}/turns/${encodeURIComponent(turnId)}`,
-    { signal, cache: "no-store" },
-  );
-  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`.trim());
-  const data = (await res.json()) as { turn: CapturedTurn };
-  return data.turn;
 }
 
 export async function updateSessionSettings(

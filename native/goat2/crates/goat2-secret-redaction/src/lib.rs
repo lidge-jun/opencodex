@@ -19,6 +19,10 @@ mod spans;
 use rules::{CompiledRule, RULES};
 use spans::{find_first_rule_match, redact_snapshot};
 
+/// Pseudonyms for device, network, chat and person ids in text that is exported.
+pub mod identifiers;
+pub use identifiers::{Pseudonyms, has_identifiers};
+
 /// Exact values handed to running children, redacted by every call below while registered.
 pub mod live;
 pub use live::{

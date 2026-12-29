@@ -151,7 +151,6 @@ test("the execFile translation classifies exit codes, timeouts, and spawn failur
   expect(classifyExecFileProbeResult(null, Buffer.from("output"))).toEqual({
     status: 0, stdout: "output", timedOut: false, spawnFailed: false,
   });
-  // A missing key and a query failure surface as numeric exit codes, not errno names.
   expect(classifyExecFileProbeResult(probeError(1), undefined))
     .toEqual({ status: 1, stdout: "", timedOut: false, spawnFailed: false });
   expect(classifyExecFileProbeResult(probeError(5), undefined))

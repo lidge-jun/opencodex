@@ -109,7 +109,7 @@ ocx start                         # 프록시 + 대시보드: localhost:10100
 | Grok Build | 로컬 리스너에서 Grok 통합이 활성화되어 있고 `~/.grok`이 있으면 `ocx start`가 모델을 등록합니다. Grok Build에서 `ocx-*` 모델을 선택하세요. 원격 설정은 [Grok Build 가이드](https://opencodex.me/ko/guides/grok-build/)를 참조하세요. 프로바이더를 추가한 뒤에는 프록시를 재시작해(또는 Codex 자동 시작이 활성화된 경우 `ocx ensure`를 실행해) 목록을 갱신하세요. |
 | Google Antigravity (데스크톱) | 대시보드에서 **라우트 → Antigravity**를 열거나(**라우트 → 클라이언트**에서도 이동 가능), 설치된 컴퓨터에서 `ocx connect antigravity`를 실행하세요. |
 | agy (CLI) | **라우트 → Antigravity**를 열거나 설치된 컴퓨터에서 `ocx connect agy`를 실행하세요. 안내된 셸 프로필을 다시 불러온 뒤 `agy`를 실행하세요. |
-| 관리형 통합이 있는 도구 | 대시보드의 **라우트** 페이지 또는 `ocx integration client enable --client <id>`를 사용하세요. |
+| 관리형 통합이 있는 도구 | 대시보드의 **라우트** 페이지 또는 `ocx client on <id>`를 사용하세요. |
 | 그 밖의 도구 | OpenAI 호환 기본 URL을 `http://localhost:10100/v1`로, 또는 Anthropic 기본 URL을 `http://localhost:10100`으로 설정하세요. |
 
 [클라이언트 지원 페이지](https://opencodex.me/ko/reference/client-support/)에서 각 도구의 연결 방식과 프로토콜을 확인할 수 있습니다.
@@ -313,7 +313,7 @@ OpenCodex는 프로세스가 붙잡고 있는 상태를 아래 항목에서 추�
   eviction합니다. 단, native control replay 저장소는 고정되어 eviction되지 않습니다.
 - **관측 버퍼 4개**(translator accumulator, image/OAuth/Grok tail)는 진행 중 바이트 압력을 감시만
   하고 eviction하지 않습니다.
-- **state-store 등록 32개**는 만료 sweep(60초 간격)과 config-generation reconciliation을 돌려,
+- **state-store 등록 31개**는 만료 sweep(60초 간격)과 config-generation reconciliation을 돌려,
   낡은 프로바이더/계정 키를 지웁니다.
 - **경로·fingerprint 메모**(워크스페이스 메타데이터, hardened identity, 설치 salt, mode-hint
   capability)는 삽입 순서 LRU cap(8–128개)을 씁니다.

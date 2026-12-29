@@ -1,10 +1,7 @@
 /**
- * Unified quota projection adapter for `Mistral Vibe (ACP)` (`vibe-acp`).
- *
- * Feeds `src/providers/quota-unified/unified-projection.ts` (`ocx.unified-quotas/1`) without
- * modifying `src/providers/quota.ts`. Surfaces isolated Vibe profiles with D18 display labels
- * (CLI-reported identity -> optional label -> profile slug), live 429 allowance exhaustion
- * cooldown windows, and `needs_login` auth state.
+ * Unified quota projection adapter for `Mistral Vibe (ACP)` (`vibe-acp`). Surfaces isolated Vibe
+ * profiles with D18 display labels (CLI-reported identity -> optional label -> profile slug), live
+ * 429 allowance exhaustion cooldown windows, and `needs_login` auth state.
  */
 import { readVibeAcpSettings } from "./settings";
 import { getConfigDir } from "../../config/paths";

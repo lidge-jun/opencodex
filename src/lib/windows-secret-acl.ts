@@ -44,6 +44,7 @@ import {
   waitForSubprocessExit,
   type SubprocessDeadlineScheduler,
 } from "./bounded-subprocess";
+import { icaclsNamesPath } from "./icacls-output.mjs";
 import { resolveTrustedWindowsIcaclsExe } from "./windows-elevation";
 import { verifyWindowsEntriesAcl, verifyWindowsEntriesAclAsync, verifyWindowsPrivateEntries, verifyWindowsPrivateEntriesAsync } from "./windows-owner-acl";
 import {
@@ -593,7 +594,6 @@ function registerPendingAsyncIcaclsReap(
   });
 }
 
-/** Register the captured identity before invoking a work/child factory. */
 function startTrackedAsyncAclWork<T>(
   targetPath: string, start: () => Promise<T>, identity = captureRemovalIdentity(targetPath),
 ): { work: Promise<T>; entry: AsyncAclWork } {
@@ -826,7 +826,6 @@ interface IcaclsRunMeta {
   readonly budgetMs: number;
 }
 
-/** Runner-reported failure provenance; anything else is treated as a child result. */
 const RUNNER_FAILURE_STAGES: ReadonlySet<string> = new Set([
   "spawn_failed",
   "runner_rejected",
@@ -1013,6 +1012,30 @@ function assertExpectedObject(before: PathObservation | null, opts: HardenOption
   if (opts.expectedObject !== undefined && before?.object !== opts.expectedObject) throw new Error(SUBSTITUTED_DIAGNOSTIC);
 }
 
+/**
+ * Renew the memo of a folder this process hardened when only its time moved.
+ *
+ * Every file that comes or goes moves a folder's time. Entries for SYSTEM or Administrators that were set
+ * explicitly stay after the permission steps, so existingWindowsAclIsPrivate never accepts such a folder and
+ * each write into it ran the steps again, which also reach everything below it. The steps would leave the
+ * state that is read here. A strict runtime folder, a staged payload, another object at the path and a
+ * folder this process did not harden keep the full path.
+ */
+function renewHardenedDirectory(
+  cache: Map<string, HardenedIdentity>, targetPath: string, remembered: HardenedIdentity | undefined,
+  opts: HardenOptions, extraReadAces: readonly string[], asyncMode: boolean,
+): boolean {
+  if (remembered === undefined || extraReadAces.length > 0 || opts.verifyExistingRuntimeDirectory === true
+    || permissionReadBackSkippedForInjectedRunner(asyncMode)) return false;
+  const identity = cachedCurrentWindowsIdentity();
+  // The same object and time on both sides of the read, so nothing changed while it ran.
+  const before = observe(targetPath);
+  if (!identity || before === null || before.object !== remembered.object
+    || (opts.expectedObject !== undefined && before.object !== opts.expectedObject)
+    || readWindowsAclStepResult(targetPath, true, identity.sid) !== "private") return false;
+  return rememberNativeExistingAcl(cache, targetPath, before);
+}
+
 /** The current permissions of a private path, for the repair of a file that lost them. */
 export function readWindowsSecretPermissions(targetPath: string, userSid: string, timeoutMs: number): WindowsPermissionRead {
   return readWindowsPermissions(targetPath, userSid, timeoutMs, (args, budget) => icaclsRunner(args, budget));
@@ -1108,7 +1131,7 @@ function runIcacls(targetPath: string, directory: boolean, deadline: number, ext
       // icacls /findsid echoes the target path in its "SID Found" line only when the SID
       // still holds an ACE; the summary lines carry only counts. Matching the path echo —
       // not the (localized) prose — keeps the check locale-independent.
-      if (found.stdout.includes(targetPath)) {
+      if (icaclsNamesPath(found.stdout, targetPath)) {
         throw icaclsError("/remove:g", removal, removalMeta);
       }
     }
@@ -1163,7 +1186,7 @@ async function runIcaclsAsync(targetPath: string, directory: boolean, deadline: 
     for (const sid of BROAD_SIDS) {
       const { result: found, meta: foundMeta } = await run("/findsid", [targetPath, "/findsid", sid]);
       if (!found.success) throw icaclsError("/findsid", found, foundMeta);
-      if (found.stdout.includes(targetPath)) {
+      if (icaclsNamesPath(found.stdout, targetPath)) {
         throw icaclsError("/remove:g", removal, removalMeta);
       }
     }
@@ -1342,7 +1365,7 @@ function describeAclStateAfterTimeout(targetPath: string, deadline: number): str
       if (remaining <= 0) return "ACL state unverified (budget exhausted)";
       const found = icaclsRunner([targetPath, "/findsid", sid], remaining);
       if (!found.success) return "ACL state unverified (probe failed)";
-      if (found.stdout.includes(targetPath)) return "broad ACL grants still present";
+      if (icaclsNamesPath(found.stdout, targetPath)) return "broad ACL grants still present";
     }
     return "no broad ACL grants detected (hardening still incomplete)";
   } catch {
@@ -1357,7 +1380,7 @@ async function describeAclStateAfterTimeoutAsync(targetPath: string, deadline: n
       if (remaining <= 0) return "ACL state unverified (budget exhausted)";
       const found = await awaitAsyncIcaclsRunner([targetPath, "/findsid", sid], remaining);
       if (!found.success) return "ACL state unverified (probe failed)";
-      if (found.stdout.includes(targetPath)) return "broad ACL grants still present";
+      if (icaclsNamesPath(found.stdout, targetPath)) return "broad ACL grants still present";
     }
     return "no broad ACL grants detected (hardening still incomplete)";
   } catch {
@@ -1396,7 +1419,9 @@ function hardenEntry(
     return { ok: true };
   }
   if (effectivePlatform() !== "win32") return { ok: true };
+  const remembered = directory ? cache.get(targetPath) : undefined;
   if (memoSatisfied(cache, targetPath)) return { ok: true };
+  if (renewHardenedDirectory(cache, targetPath, remembered, opts, extraReadAces, false)) return { ok: true };
   const deadline = nowFn() + resolveHardenDeadlineMs(opts.deadlineMs);
   // Secret compliance does not prove the extra read grants required by a staged payload.
   const existing = observe(targetPath);
@@ -1470,6 +1495,7 @@ function hardenEntryAsync(
   }
   if (effectivePlatform() !== "win32") return Promise.resolve({ ok: true });
   // Config reads take this path constantly. A remembered state needs no step while nothing runs.
+  const remembered = directory ? cache.get(targetPath) : undefined;
   if (!aclStepsActive() && memoSatisfied(cache, targetPath)) return Promise.resolve({ ok: true });
   const deadline = nowFn() + resolveHardenDeadlineMs(opts.deadlineMs);
   const identity = captureRemovalIdentity(targetPath);
@@ -1489,7 +1515,9 @@ function hardenEntryAsync(
         if (directory) verifiedRuntimeDirectories.delete(targetPath);
         return { ok: true };
       }
+      const latest = directory ? cache.get(targetPath) ?? remembered : undefined;
       if (memoSatisfied(cache, targetPath)) return { ok: true };
+      if (renewHardenedDirectory(cache, targetPath, latest, opts, extraReadAces, true)) return { ok: true };
       return await runHardenEntryAsync(targetPath, directory, opts, cache, extraReadAces, deadline);
     } finally { step.finish(); }
   }, identity).work;

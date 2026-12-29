@@ -6,7 +6,8 @@
  * UI that merely looks safe, or an API nobody exercises.
  */
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { readFileSync } from "node:fs";
 import { act } from "react";
 import type { Root } from "react-dom/client";
@@ -16,8 +17,7 @@ import { clearClientResourceStoresForTests } from "../src/client-resource";
 import CodexSetPrompt from "../src/pages/codex-set-prompt";
 import { LAYER_INVENTORY } from "../../src/codex/prompt-layers";
 
-const globals = ["document", "window", "navigator", "localStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previousGlobals: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let testWindow: Window;
 const originalFetch = globalThis.fetch;
 
@@ -53,23 +53,16 @@ function snapshot(over: Record<string, unknown> = {}) {
 }
 
 beforeEach(() => {
-  previousGlobals = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/#codex-set/prompt" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  dom = installDom({ url: "http://localhost/#codex-set/prompt" });
+  testWindow = dom.window;
   clearClientResourceStoresForTests();
 });
 
-afterEach(() => {
-  globalThis.fetch = originalFetch;
-  testWindow.close();
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
+afterEach(async () => {
+  try {
+    await dom.teardown();
+  } finally {
+    globalThis.fetch = originalFetch;
   }
 });
 
@@ -113,7 +106,7 @@ async function mount(): Promise<{ root: Root; container: HTMLElement }> {
   document.body.append(container);
   let root!: Root;
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(<LanguageProvider><CodexSetPrompt apiBase="" /></LanguageProvider>);
   });
   return { root, container };

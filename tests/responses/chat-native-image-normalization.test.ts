@@ -1,17 +1,3 @@
-/**
- * Audit F1 (2026-09-14): the native Chat fast path recognized only `image_url`,
- * while the translated path also understood Pi/MCP `{type:"image", data, mimeType}`
- * and Anthropic-shaped `{type:"image", source}` parts.
- *
- * Two failures followed from that one gap. A text-only routed model kept an
- * image-bearing body, because `isNativeChatRouteEligible` could not see the image.
- * And the native path is a whitelist passthrough, so the foreign part was forwarded
- * verbatim to an OpenAI-compatible upstream that does not accept it.
- *
- * These assert the desired behavior: one shared recognizer, and normalization before
- * route selection. No network is involved — a remote `source.type:"url"` is
- * recognized and rewritten, never fetched.
- */
 import { describe, expect, test } from "bun:test";
 import {
   chatBodyCarriesImage,
@@ -42,12 +28,6 @@ function route(overrides: Partial<OcxProviderConfig> = {}, modelId = "vision-mod
   } as unknown as RouteResult;
 }
 
-/**
- * An operator-declared text-only model: the case that must be diverted.
- * isModelVisionSidecarConsumer (src/vision/eligibility.ts:79-89) reads an explicit
- * modelCapabilities.inputModalities declaration first, so ["text"] without "image"
- * is the operator saying this model is blind.
- */
 function textOnlyRoute(): RouteResult {
   return route({ modelCapabilities: { "text-only-model": { inputModalities: ["text"] } } }, "text-only-model");
 }
@@ -87,7 +67,6 @@ describe("F1 normalization before route selection", () => {
     const content = (out.messages as Record<string, unknown>[])[0]!.content as Record<string, unknown>[];
 
     expect(content[1]).toEqual({ type: "image_url", image_url: { url: `data:image/png;base64,${PNG}` } });
-    // The sibling text part and its order are untouched.
     expect(content[0]).toEqual({ type: "text", text: "look" });
   });
 
@@ -174,8 +153,6 @@ describe("F1 normalization does not allocate on the common path", () => {
 
     const out = normalizeChatImageParts(body);
 
-    // Identity of the nested arrays too: an earlier revision preserved only the
-    // top-level reference while still rebuilding every message and content array.
     expect(out).toBe(body);
     expect(out.messages).toBe(messages);
     expect((out.messages as Record<string, unknown>[])[0]!.content).toBe(content);
@@ -211,7 +188,6 @@ describe("F1 tool-role images use the standard Chat carrier", () => {
     test(`diverts a tool image off the native path: ${label}`, () => {
       const body = { model: "vision-model", messages: [{ role: "tool", tool_call_id: "call1", content: [part] }] };
 
-      // Both before and after normalization: the shape changes, the placement problem does not.
       expect(isNativeChatRouteEligible(route(), body)).toBe(false);
       expect(isNativeChatRouteEligible(route(), normalizeChatImageParts(body))).toBe(false);
     });
@@ -259,8 +235,6 @@ describe("F1 tool-role images use the standard Chat carrier", () => {
     const toolIndex = wire.messages.findIndex(m => m.role === "tool");
     expect(toolIndex).toBeGreaterThanOrEqual(0);
 
-    // Every tool message is a plain string: this is the standard-schema requirement
-    // a permissive mock that merely counts image parts would not catch.
     expect(wire.messages.every(m => m.role !== "tool" || typeof m.content === "string")).toBe(true);
 
     const carrierIndex = wire.messages.findIndex(m => m.role === "user"

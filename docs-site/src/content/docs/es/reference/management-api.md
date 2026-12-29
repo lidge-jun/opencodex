@@ -913,7 +913,7 @@ El dashboard conserva la advertencia de reset de afinidad no confirmado aunque d
 
 ### Cuentas de Claude Code
 
-Estas rutas gestionan el grupo de cuentas del proveedor `claude-cli`. Consulta [Varias cuentas de Claude](/es/guides/api-key-catalog/#varias-cuentas-de-claude) para ver cómo funciona el grupo. Solo responden a solicitudes hechas en el equipo que ejecuta OpenCodex. Las demás reciben 403 `local_only`.
+Estas rutas gestionan el grupo de cuentas del proveedor `claude-cli`. Consulta [Varias cuentas de Claude](/es/guides/api-key-catalog/#varias-cuentas-de-claude) para ver cómo funciona el grupo. Solo responden a solicitudes hechas en el equipo que ejecuta OpenCodex. Las demás reciben 403 `local_only`. Las direcciones de correo de las respuestas aparecen enmascaradas salvo que `privacy.maskEmails` sea `false`.
 
 | Método y ruta | Propósito | Errores destacados |
 | --- | --- | --- |

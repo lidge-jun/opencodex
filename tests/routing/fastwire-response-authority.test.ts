@@ -212,7 +212,6 @@ describe("non-authoritative tier cost provenance", () => {
 });
 
 test.each([
-  // The native ultrafast tier was sent: a non-authoritative echo proves nothing (#9985).
   { wire: "ultrafast", echo: "default", authoritative: false, fastOutcome: "unknown", reason: undefined },
   // An authoritative echo of the tier that was sent declines nothing.
   { wire: "ultrafast", echo: "ultrafast", authoritative: true, fastOutcome: "unknown", reason: undefined },

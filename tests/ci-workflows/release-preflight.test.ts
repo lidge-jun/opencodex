@@ -10,9 +10,12 @@
  * `scripts/ci/release-preflight.sh` against a real tag set with fake `gh` and `npm`.
  */
 import { describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
+import { Git } from "../../scripts/family/git";
+import { EVIDENCE_ASSET, HOLD_PATH, evidenceText, lockfileDigests, previewEvidence } from "../../scripts/release-promotion-check";
 import { pendingFamily } from "../helpers/family-fixture";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { repoPath } from "../helpers/repo-root";
@@ -300,6 +303,10 @@ type Scenario = {
   workflowSha?: string;
   /** Gives the source a pending patch for an imported crate, written at this release. */
   patchSince?: string;
+  /** The hold file on dev. The default holds nothing, and null leaves the file out. */
+  hold?: string | null;
+  /** false: no preview release was made from the source. */
+  previewed?: boolean;
 };
 
 // The script checks the real version sources (package.json and the desktop manifests) through its own
@@ -314,6 +321,16 @@ const NEXT_CORE = `${MAJOR}.${MINOR + 1}.0`;
 
 const FAKE_GH = [
   "#!/bin/sh",
+  // The preview of the source: its tag, its release and the attached evidence.
+  'if [ "$1" = api ]; then',
+  '  case "$2" in',
+  '    */git/matching-refs/*) cat "$FIXTURE_GITHUB/refs" ;;',
+  '    */releases/tags/*) cat "$FIXTURE_GITHUB/release" ;;',
+  '    */releases/assets/*) cat "$FIXTURE_GITHUB/asset" ;;',
+  "    *) exit 1 ;;",
+  "  esac",
+  "  exit",
+  "fi",
   '[ "$FIXTURE_GH_RELEASE" = "yes" ] && exit 0',
   'echo "release not found" >&2',
   "exit 1",
@@ -355,6 +372,14 @@ function preflight(scenario: Scenario): { status: number | null; output: string;
     };
     run(repo, gitEnv, "git", "init", "-q", "-b", "release");
     writeFileSync(join(repo, "package.json"), JSON.stringify({ version: scenario.version ?? OWN_VERSION }));
+    for (const path of ["bun.lock", "gui/bun.lock", "desktop/src-tauri/Cargo.lock"]) {
+      mkdirSync(dirname(join(repo, path)), { recursive: true });
+      writeFileSync(join(repo, path), path);
+    }
+    if (scenario.hold !== null) {
+      mkdirSync(join(repo, ".github"));
+      writeFileSync(join(repo, HOLD_PATH), scenario.hold ?? '{"schemaVersion":1,"holds":[]}');
+    }
     if (scenario.patchSince) {
       const { lock, patch } = pendingFamily(scenario.patchSince);
       mkdirSync(join(repo, "native/goat2/patches"), { recursive: true });
@@ -364,6 +389,16 @@ function preflight(scenario: Scenario): { status: number | null; output: string;
     run(repo, gitEnv, "git", "add", "-A");
     run(repo, gitEnv, "git", "commit", "-q", "-m", "release");
     const head = run(repo, gitEnv, "git", "rev-parse", "HEAD");
+    // Without a pre-move dev stays at the release commit. It always exists, because it has the hold file.
+    run(repo, gitEnv, "git", "update-ref", "refs/remotes/origin/dev", head);
+    const github = join(directory, "github"), previewVersion = "0.0.1-preview.20260101.1";
+    const evidence = evidenceText(previewEvidence(previewVersion, head, lockfileDigests(Git.checkout(repo), head)));
+    mkdirSync(github);
+    writeFileSync(join(github, "refs"), scenario.previewed === false ? "" : JSON.stringify({ ref: "refs/tags/v" + previewVersion, object: { type: "commit", sha: head } }) + "\n");
+    writeFileSync(join(github, "asset"), evidence);
+    writeFileSync(join(github, "release"), JSON.stringify({ tag_name: "v" + previewVersion, draft: false, prerelease: true, assets: [
+      { id: 7, name: EVIDENCE_ASSET, state: "uploaded", size: evidence.length, digest: "sha256:" + createHash("sha256").update(evidence).digest("hex") },
+    ] }));
     for (const tag of scenario.tags ?? []) run(repo, gitEnv, "git", "tag", tag);
     if (scenario.devVersion !== null) {
       run(repo, gitEnv, "git", "checkout", "-q", "-b", "dev");
@@ -387,6 +422,7 @@ function preflight(scenario: Scenario): { status: number | null; output: string;
         DRY_RUN: String(scenario.dryRun ?? false),
         RESUME: String(scenario.resume ?? false),
         GITHUB_STEP_SUMMARY: summary,
+        FIXTURE_GITHUB: github,
         FIXTURE_GH_RELEASE: scenario.githubRelease ? "yes" : "no",
         FIXTURE_NPM: scenario.npm ?? "absent",
       },
@@ -404,6 +440,28 @@ function preflight(scenario: Scenario): { status: number | null; output: string;
 }
 
 describe.skipIf(process.platform === "win32")("scripts/ci/release-preflight.sh, executed", () => {
+  test("a stable release needs a valid hold file that does not name it, and a preview of its commit", () => {
+    const stable = { version: "2.1.0", distTag: "latest", tags: ["v0.0.1"] };
+    const held = JSON.stringify({ schemaVersion: 1, holds: [{ reason: "Loses sessions", createdAt: "2026-12-28T00:00:00Z", versions: ["2.1.0"] }] });
+    const gate = "did not pass the release promotion check for 2.1.0";
+    // The version sources of this checkout name another version, which is one problem of its own in each run.
+    for (const [scenario, message] of [[{ hold: held }, "Loses sessions"], [{ hold: "{" }, "is not valid JSON"], [{ hold: null }, "does not exist"], [{ previewed: false }, "No preview release"]] as const) {
+      for (const mode of [{}, { dryRun: true }, { resume: true, npm: "present" as const }]) {
+        const result = preflight({ ...stable, ...scenario, ...mode });
+        expect(result.status, result.output).toBe(1);
+        expect(result.output).toContain(message);
+        expect(result.summary).toContain(gate);
+      }
+    }
+    expect(preflight(stable).output).not.toContain(gate);
+  }, SPAWN_BUDGET_MS);
+
+  test("a damaged hold file or a missing preview does not stop a preview", () => {
+    const result = preflight({ version: "2.1.0-preview.20261228.1", distTag: "preview", tags: ["v0.0.1"], hold: "{", previewed: false });
+    expect(result.output).toContain("warning: .github/release-hold.json is not valid JSON");
+    expect(result.output).not.toContain("did not pass the release promotion check");
+  }, SPAWN_BUDGET_MS);
+
   test("refuses a source whose patch of an imported crate outlived a stable release", () => {
     const stale = preflight({ tags: ["v0.0.1", "v0.0.2"], patchSince: "0.0.1" });
     expect(stale.status).toBe(1);

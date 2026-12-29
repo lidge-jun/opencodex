@@ -26,20 +26,7 @@ import type {
   AuxiliaryModelSend,
 } from "../../lib/request-execution-budget";
 
-/**
- * The transient-5xx ladder cap for ONE leg, given the provider's configured request total.
- *
- * `remainingTransientSendBudget(cap)` treats `cap` as a ceiling on what REMAINS, which is the
- * right shape for the fixed constant: every leg may ask for up to three, and the request-wide
- * base allowance is what actually bounds the total. A configured `transientRetryOn5xx.attempts`
- * is documented as the total for one request including the first send, so it has to be reduced
- * by what the request already sent before it is intersected with that allowance. Passing it
- * straight through would make it a per-leg ceiling instead, and a request configured at one send
- * could still reach upstream again on a recovery leg (#4893).
- *
- * An absent policy returns the constant unchanged, so a provider that configures nothing behaves
- * exactly as it does today at every call site.
- */
+/** The transient-5xx ladder cap for ONE leg, given the provider's configured request total. */
 export function transientSendCapFor(
   configuredAttempts: number | undefined,
   sendsUsed: number,
@@ -80,7 +67,6 @@ export async function sendSingleCompactRecovery(
   return permit.execute ? permit.execute(run) : run();
 }
 
-/** Read the admitted target's ceilings without claiming a send or a prepaid proof. */
 export function responsesHasCapturedSpendCeiling(
   sendBudget: TransientSendBudget,
   req: Pick<Request, "headers">,
@@ -100,13 +86,8 @@ export function createResponsesSendBudget(
 ) {
   const { options, req, logCtx } = requestContext;
 
-
-  // One transient-retry budget for the whole LOGICAL request, read ABOVE the passthrough branch
-  // so that branch shares it too. It used to be a local declared below, which put it in the
-  // temporal dead zone for the passthrough sends and left each recovery leg taking the helper's
-  // fresh default of 3. It is now a holder carried on options, so a combo child inherits the
-  // parent's spend instead of starting over per target -- both halves of the measured
-  // amplification in #4546.
+  // One transient-retry budget for the whole LOGICAL request, read ABOVE the passthrough branch so
+  // that branch shares it too.
   const sendBudget = options.sendBudget ?? createInferenceSendBudget(req, logCtx, options.hostedAdvisorSpendScope?.ceilings);
   // The root workflow is the user-visible task. A per-request cap cannot bound a fan-out that
   // sends once per child seven hundred times, so every send charged to the request is charged
@@ -121,8 +102,6 @@ export function createResponsesSendBudget(
   let initialPermit = options.comboInitialSend?.permit;
   const compactHandoffSendCeiling = options.compactionRecoveryKind === "compaction-v1"
     && isRequestExecutionBudget(sendBudget) && sendBudget.used > 0 ? sendBudget.explicitSendCeiling : undefined;
-  // Count this owner's physical sends, not later bookings made by other shared-ledger owners.
-  // Direct callers retain sends reported before this owner was constructed.
   let targetSendsUsed = initialPermit ? 0 : Math.max(0,
     sendBudget.used - (options.compactionRecoveryPermit ? 1 : 0));
   /** Attribute reported physical sends to this owner; the prepaid booking is spent once reported. */
@@ -215,15 +194,6 @@ export function createResponsesSendBudget(
     // marked synthetic rather than reading as a request that vanished with zero sends.
     return workflowRefusalResponse("workflow-sends-exhausted", logCtx, undefined, workflowRootId);
   }
-  // The token ceiling asked at the same seam, for the same reason the count one is asked here.
-  // Without it a spent root reaches the dispatch ladder, is refused by the ledger at the first
-  // physical send, and answers with the generic send-budget error every exhausted request
-  // returns -- a refusal an operator cannot tell from an ordinary budget exhaustion, on a
-  // ceiling they configured themselves. Asked before dispatch, it names the scope and the
-  // number instead. Returns undefined and touches no ledger when no ceiling is configured.
-  // Passthrough reports sends after they leave. Invalid or conflicting identity evidence
-  // still refuses here as well as in reserve(), including requests with no workflow root.
-  // Positive unbound balances alone are instead overlaid on each candidate pool below.
   const continuityRefusal = poolContinuityRefusalReason();
   if (continuityRefusal) {
     return workflowRefusalResponse(continuityRefusal, logCtx, undefined, workflowRootId);
@@ -252,12 +222,6 @@ export function createResponsesSendBudget(
   // once here rather than asserting at each adapter call site.
   const adapterSendBudget = isRequestExecutionBudget(sendBudget) ? sendBudget : undefined;
   const hasCapturedSpendCeiling = (target: SpendScopes = {}): boolean => responsesHasCapturedSpendCeiling(sendBudget, req, logCtx, target);
-  /**
-   * Records an adapter's OWN inner retries against this attempt.
-   *
-   * The first receipt binds the attempt's identity. The budget counts every receipt, and
-   * subsequent sends add to the active attempt without rebinding the credential.
-   */
   const noteAdapterPhysicalSend = (
     inputTokens: number | undefined,
     send: { ordinal: number; recovery?: AttemptRecoveryKind },
@@ -275,16 +239,6 @@ export function createResponsesSendBudget(
   const noteAdapterRecoveryWithheld = (withheld: { reason: AttemptRecoveryWithheld }): void => {
     noteAttemptRecoveryWithheld(logCtx.activeAttempt, withheld.reason);
   };
-  /**
-   * Whether this request has any base send left under `cap`.
-   *
-   * The cap is a parameter because a lane that reads a provider's configured
-   * `transientRetryOn5xx` ladder has to ask this question at the SAME cap its sends use.
-   * Asking at the constant while dispatching at a configured value lets a provider with
-   * headroom be told it is exhausted, and lets one configured below the constant pass this
-   * check and then be refused at the send (#4893). Defaulted, so every existing caller keeps
-   * the constant it already used.
-   */
   const sendBudgetExhausted = (cap: number = TRANSIENT_RETRY_MAX_ATTEMPTS): boolean =>
     remainingTransientSendBudget(cap) === 0;
   /**
@@ -304,22 +258,9 @@ export function createResponsesSendBudget(
    * refused and the request would answer with a synthetic 502 in place of the real 429 the hop
    * was recovering from.
    */
-  /**
-   * The budget an adapter's OWN dispatch ladder reserves against.
-   *
-   * Kiro and Cursor reserve once per physical send, and that is right: their ladders are the
-   * layer that actually sends, and counting one adapter call as one send hid up to eighteen
-   * upstream requests. But a credential hop has already booked the replay it is about to make,
-   * and a reservation IS the charge, so an adapter that reserves again turns one physical send
-   * into two charges -- and once the base allowance is spent, into a refusal that answers with
-   * a synthetic error in place of the 429 the hop was recovering from (#4709).
-   *
-   * The hop hands its reservation down through `pendingHopPermit`, the same seam the
-   * passthrough ladder already uses, and this view spends it on the adapter's FIRST
-   * reservation. Every later send in that ladder is a new physical send and is charged
-   * normally. Claiming preserves the refundable single-use booking until physical dispatch;
-   * an abandoned replay releases only that exact booking.
-   */
+  // Kiro and Cursor reserve once per physical send, and that is right: their ladders are the layer
+  // that actually sends, and counting one adapter call as one send hid up to eighteen upstream
+  // requests.
   const permits = {
     /** Transfer the initial booking once to the adapter dispatch owner. */
     claimInitialPermit: () => {
@@ -340,16 +281,7 @@ export function createResponsesSendBudget(
   // of an already-settled hop. Exact-owned Combo and sidecar handoffs use the ordinary view.
   const refundableAdapterDispatchBudget = adapterSendBudget === undefined
     ? undefined : adapterDispatchBudgetView(adapterSendBudget, permits, true);
-  /**
-   * How many sends a recovery leg may make, and the permit that authorises the last one.
-   *
-   * The base allowance is spent first. Once it is gone a recovery class may still draw the
-   * single shared final-recovery reserve -- which is what keeps the validated sanitized rebuild
-   * after a 5xx streak alive at four total sends -- but an account move and a rebuild cannot
-   * each take one. A caller with an exact provider total can suppress that reserve. The
-   * `countedExternally` flag exists because these legs run through the retry helper, which reports
-   * the same send again through `onSendsConsumed`.
-   */
+  /** How many sends a recovery leg may make, and the permit that authorises the last one. */
   const recoverySendAllowance = (
     cap: number,
     sendClass: SendClass,
@@ -373,31 +305,6 @@ export function createResponsesSendBudget(
     const decision = sendBudget.reserveDispatch({ sendClass, targetKey, countedExternally: true });
     return decision.allowed ? { attempts: 1, permit: decision.permit } : { attempts: 0 };
   };
-  /**
-   * One credential hop of this logical request, admitted by the INTERSECTION of two bounds.
-   *
-   * The snapshotted generic OAuth and Anthropic roster caps
-   * bound rotation within one credential roster. What neither
-   * can see is everything else this request already sent, so three hops layered on a spent
-   * budget still reached upstream three more times. A hop now happens only when its own layer
-   * cap AND the shared budget both permit it, and the smaller of the two wins.
-   *
-   * `countedExternally` is for the hops whose replay goes out through the retry helper, which
-   * reports the same physical send through `onSendsConsumed`; the others are charged here and
-   * nowhere else. A refusal is not an error: the caller keeps the real upstream response --
-   * status, `Retry-After`, quota body -- because return-the-last-answer is the exhaustion
-   * contract this unit settled on.
-   */
-  /**
-   * A credential rotation inside ONE provider's roster is "auth-recovery", not
-   * "account-failover". The distinction is load-bearing: "account-failover" sets
-   * `isAlternateTarget` unconditionally, so under `maxAlternateTargetSends: 1` the first
-   * rotation would refuse every later one AND consume the single slot a genuine cross-pool
-   * move needs -- a roster whose first two accounts are both 429'd would return the 429
-   * while a free third account sat unused. The roster cap bounds how far rotation walks;
-   * the shared total bounds how many sends the request makes. Reserve "account-failover"
-   * for a real move between pools.
-   */
   const reserveCredentialHop = (
     sendClass: SendClass,
     targetKey: string,
@@ -413,17 +320,11 @@ export function createResponsesSendBudget(
     });
     return decision.allowed ? { allowed: true, permit: decision.permit } : { allowed: false };
   };
-  /**
-   * Both classes share the one reserve, so this only changes what the decision is called --
-   * but a recovery event that says "repair" when a credential refresh drove it is the kind of
-   * mislabelled evidence #4592 existed to stop.
-   */
   const recoveryClassFor = (recovery: AttemptRecoveryKind): SendClass =>
     /401|429|oauth|rate-limit|key/.test(recovery) ? "auth-recovery" : "repair";
 
   return {
     imageRecoverySendReporter: (body: string, maxOutputTokens: number) => {
-      // Each leg needs its own seed at normal capacity, on the ordinary physical-send counter.
       const reporter = physicalSendReporter(undefined, false, { inputTokens: estimateTokens(body, logCtx.model),
         outputCeilingTokens: maxOutputTokens }, false, `image-413:${crypto.randomUUID()}`);
       const beforeSend = reporter.beforeSend;
@@ -438,14 +339,7 @@ export function createResponsesSendBudget(
     workflowRootId,
     noteTransientSends,
     transientSendReporter,
-    /**
-     * A new native continuation cannot consume an initial or recovery booking. Its
-     * reservation is priced on the exact successor frame about to leave — the
-     * production dispatch path always supplies it. The merged outgoing body's
-     * max_output_tokens replaces the output reservation when present, including null.
-     * When the wire omits it, retain the caller's local output reservation: the
-     * canonical backend strips unsupported output caps. Input is always remeasured.
-     */
+    /** A new native continuation cannot consume an initial or recovery booking. */
     continuationSendReporter: (frame: { body: Record<string, unknown>; text: string }) =>
       physicalSendReporter(undefined, true, {
         inputTokens: Math.max(1, estimateTokens(frame.text, logCtx.model)),
@@ -489,12 +383,6 @@ export function createResponsesSendBudget(
     get targetSendsUsed(): number { return targetSendsUsed; },
     /** Attribute sends charged by a separate recovery permit to this target. */
     noteTargetSends,
-    /**
-     * Charged sends, including open prepaid reservations, across this logical request.
-     *
-     * A live getter, not a completed-send snapshot. Initial ladders use the child's own
-     * prepaid allowance and target-local count; shared admission keeps every booking spent.
-     */
     get sendsUsed(): number { return sendBudget.used; },
     adapterSendBudget,
     compactHandoffSendCeiling,
@@ -523,15 +411,8 @@ export function createResponsesSendBudget(
 
 export type ResponsesSendBudget = Exclude<ReturnType<typeof createResponsesSendBudget>, Response>;
 
-/**
- * A LIVE delegating view of one request's execution budget, with a credential hop's
- * reservation spendable through it.
- *
- * Every member forwards rather than copying. A spread of the budget would freeze `used`,
- * `reserveSpent` and the target counters at construction time, handing the adapter a budget
- * that can never read as exhausted -- the same class of defect as the fresh per-layer
- * allowances #4546 removed.
- */
+// A LIVE delegating view of one request's execution budget, with a credential hop's reservation
+// spendable through it.
 /** Exported for the turn-replay gate tests. */
 export function adapterDispatchBudgetView(
   budget: RequestExecutionBudget,

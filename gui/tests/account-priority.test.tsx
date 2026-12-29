@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -17,8 +18,7 @@ import { LanguageProvider } from "../src/i18n/provider";
 
 let previousLanguage: unknown;
 
-const domGlobals = ["document", "window", "navigator", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previousDomGlobals: Record<(typeof domGlobals)[number], unknown>;
+let dom: DomHarness;
 let testWindow: Window;
 let mountedRoot: Root | null;
 
@@ -38,17 +38,8 @@ afterEach(() => {
 });
 
 function setupDom(): void {
-  previousDomGlobals = Object.fromEntries(
-    domGlobals.map((key) => [key, Reflect.get(globalThis, key)]),
-  ) as typeof previousDomGlobals;
-  testWindow = new Window({ url: "http://localhost/" });
-  Object.defineProperty(testWindow.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  dom = installDom({ navigatorLanguage: "en-US", omit: ["localStorage"] });
+  testWindow = dom.window;
   mountedRoot = null;
 }
 
@@ -59,10 +50,7 @@ async function teardownDom(): Promise<void> {
     });
     mountedRoot = null;
   }
-  for (const key of domGlobals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previousDomGlobals[key] });
-  }
-  await testWindow.happyDOM?.close?.();
+  await dom.teardown();
 }
 
 describe("account priority helpers", () => {

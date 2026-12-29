@@ -202,3 +202,21 @@ export async function stopAfter<T>(stop: () => Promise<T>, failure: unknown): Pr
     throw new Error(message, { cause: failure });
   }
 }
+
+/**
+ * Runs every step, also after a failure, and then fails with all that went wrong, the first failure first. An error
+ * that comes up again is told once. Another one with the same text is a failure of its own.
+ */
+export async function runAll(steps: (() => unknown)[], failure?: unknown): Promise<void> {
+  const told = new Set([failure]);
+  for (const step of steps) {
+    try {
+      await step();
+    } catch (error) {
+      if (told.has(error)) continue;
+      told.add(error);
+      failure = await stopAfter(() => Promise.reject(error), failure).catch((combined: unknown) => combined);
+    }
+  }
+  if (failure !== undefined) throw failure;
+}

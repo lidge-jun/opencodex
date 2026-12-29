@@ -4,14 +4,13 @@
 //! family with its five-hour and weekly buckets. Anything else, above all an answer that
 //! came from a model turn, is rejected.
 
-use std::collections::BTreeSet;
-
 use serde_json::Value;
+use serde_json::json;
 
-use crate::usage_types::{
-    ModelFamily, QuotaBucket, QuotaGroup, QuotaSource, QuotaStatus, QuotaWindow,
-};
-use crate::usage_wire::epoch_ms;
+use crate::usage_types::{ModelFamily, QuotaBucket, QuotaGroup, QuotaSource, QuotaStatus};
+use crate::usage_wire::quota_groups;
+use goat2_usage::time::parse_rfc3339_ms;
+use goat2_usage::usage_antigravity::usage_windows;
 
 /// Longest group name or bucket id taken from the CLI.
 const MAX_LABEL_CHARS: usize = 100;
@@ -57,30 +56,37 @@ pub fn parse_usage_output(
     {
         return Err(UsageParseError::NotUsage);
     }
-    let groups = output
+    let mut normalized = output;
+    if source == QuotaSource::AgyUsageJson && normalized.get("num_turns").is_none() {
+        normalized["num_turns"] = json!(0);
+    }
+    let groups = normalized
         .pointer("/command/data/groups")
         .and_then(Value::as_array)
         .ok_or(UsageParseError::NotUsage)?;
-    let groups: Vec<QuotaGroup> = groups.iter().filter_map(parse_group).collect();
+    let groups: Vec<QuotaGroup> = groups
+        .iter()
+        .filter_map(|group| parse_group(group, &normalized))
+        .collect();
     if groups.is_empty() {
         return Err(UsageParseError::NoBuckets);
     }
     Ok(groups)
 }
 
-fn parse_group(group: &Value) -> Option<QuotaGroup> {
-    let mut seen = BTreeSet::new();
+fn parse_group(group: &Value, output: &Value) -> Option<QuotaGroup> {
+    let name = label(group, "name").unwrap_or_else(|| "Other".to_string());
+    let mut seen = std::collections::BTreeSet::new();
     let buckets: Vec<QuotaBucket> = group
         .get("buckets")?
         .as_array()?
         .iter()
-        .filter_map(parse_bucket)
+        .filter_map(|bucket| parse_bucket(bucket, output, &name))
         .filter(|bucket| seen.insert(bucket.id.clone()))
         .collect();
     if buckets.is_empty() {
         return None;
     }
-    let name = label(group, "name").unwrap_or_else(|| "Other".to_string());
     // A group whose name says nothing takes the family of its kept buckets.
     let family = std::iter::once(name.as_str())
         .chain(buckets.iter().map(|bucket| bucket.id.as_str()))
@@ -95,36 +101,45 @@ fn parse_group(group: &Value) -> Option<QuotaGroup> {
     })
 }
 
-fn parse_bucket(bucket: &Value) -> Option<QuotaBucket> {
-    let remaining = bucket.get("remaining_fraction")?.as_f64()?;
+fn parse_bucket(bucket: &Value, output: &Value, group_name: &str) -> Option<QuotaBucket> {
+    let remaining_fraction = bucket.get("remaining_fraction")?.as_f64()?.clamp(0.0, 1.0);
     let raw_window = label(bucket, "window");
-    let window = match raw_window.as_deref() {
-        Some("5h") => QuotaWindow::FiveHour,
-        Some("weekly") => QuotaWindow::Weekly,
-        _ => QuotaWindow::Other,
-    };
-    Some(QuotaBucket {
-        id: label(bucket, "id").or(raw_window)?,
-        window,
-        remaining_fraction: remaining.clamp(0.0, 1.0),
-        // An untouched window reports the epoch, which is not a reset.
-        reset_at_ms: bucket
-            .get("reset_time")
-            .and_then(Value::as_str)
-            .and_then(parse_utc_ms)
-            .filter(|ms| *ms > 0),
-    })
+    let id = label(bucket, "id").or_else(|| raw_window.clone())?;
+    let mut bucket = bucket.clone();
+    bucket["id"] = Value::String(id);
+    if let Some(reset) = bucket.get("reset_time").and_then(Value::as_str)
+        && strict_reset_ms(reset).is_none()
+    {
+        bucket["reset_time"] = Value::Null;
+    }
+    let mut candidate = output.clone();
+    candidate["command"]["data"]["groups"] = json!([{
+        "name": group_name,
+        "buckets": [bucket]
+    }]);
+    let window = usage_windows(&candidate)?.into_iter().next()?;
+    let family = ModelFamily::classify(
+        candidate["command"]["data"]["groups"][0]["name"]
+            .as_str()
+            .unwrap_or("Other"),
+    );
+    let mut groups = quota_groups(family, &[window], |_| ("usage", false));
+    let mut bucket = groups.pop()?.buckets.pop()?;
+    bucket.remaining_fraction = remaining_fraction;
+    Some(bucket)
+}
+
+fn strict_reset_ms(text: &str) -> Option<u64> {
+    let text = text.trim();
+    (text.ends_with('Z') && !text.contains("T24:"))
+        .then(|| parse_rfc3339_ms(text))?
+        .and_then(|ms| u64::try_from(ms).ok())
+        .filter(|ms| *ms > 0)
 }
 
 fn label(value: &Value, key: &str) -> Option<String> {
     let text = value.get(key)?.as_str()?.trim();
     (!text.is_empty()).then(|| text.chars().take(MAX_LABEL_CHARS).collect())
-}
-
-/// Other offsets and the hour 24 are not produced by the CLI and read as absent.
-fn parse_utc_ms(text: &str) -> Option<u64> {
-    let text = text.trim();
-    (text.ends_with('Z') && !text.contains("T24:")).then(|| epoch_ms(text))?
 }
 
 /// Classify the output of a failed usage command. The result carries only a status, so

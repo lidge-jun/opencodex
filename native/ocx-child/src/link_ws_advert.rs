@@ -81,7 +81,7 @@ pub fn ws_state_proof(
     Some(hex_encode(&mac.finalize().into_bytes()))
 }
 
-fn only<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
+pub(crate) fn only<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
     let mut found = headers.iter().filter(|(k, _)| k.eq_ignore_ascii_case(name));
     let first = found.next()?;
     if found.next().is_some() {

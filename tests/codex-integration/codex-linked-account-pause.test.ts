@@ -284,7 +284,6 @@ for (const mainState of ["oversized", "directory", "invalid-home", "api-key-malf
       writeFileSync(homePath, "not-a-directory");
       process.env.CODEX_HOME = homePath;
     } else if (mainState === "oversized") {
-      // Valid ChatGPT JSON would succeed with the old unbounded reader.
       writeFileSync(authPath, JSON.stringify({
         tokens: { access_token: "opaque-main", account_id: "main-scope" },
         padding: " ".repeat(MAX_AUTH_BYTES),

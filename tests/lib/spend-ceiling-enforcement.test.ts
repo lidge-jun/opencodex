@@ -1,13 +1,3 @@
-/**
- * Operator-configurable token ceilings, and what happens when one fires (#4546).
- *
- * The ledger has had per-scope ceilings since it landed, and no configuration could set one:
- * every limit was undefined, so limitFor() answered undefined for every scope and the refusal
- * branch was unreachable in production. These pin the three things that had to become true for
- * that to change -- a policy an operator can write, a ledger that can be told about it after it
- * exists, and a refusal that says which ceiling fired -- plus the one that must NOT change: an
- * install that configures nothing behaves exactly as it did.
- */
 import { beforeEach, afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -246,7 +236,6 @@ describe("counts and tokens are an intersection, in a stated order", () => {
     if (denied && !denied.admitted) expect(denied.reason).toBe("workflow-spend-exhausted");
     const snapshot = workflowBudgetSnapshot("r4", smallPolicy, 1_000);
     expect(snapshot?.active).toBe(0);
-    // The refused child was never counted as one: a token refusal must not spend a count.
     expect(snapshot?.children).toBe(1);
   });
 });

@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import { expect, test } from "bun:test";
+import { installDom } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
@@ -13,34 +13,12 @@ import type { WorkspaceItem } from "../src/provider-workspace/catalog";
  * list back, or the models the refresh just reported vanish under its own success line.
  */
 
-const DOM_GLOBALS = ["document", "window", "localStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-const originalFetch = globalThis.fetch;
-let previousLanguage: PropertyDescriptor | undefined;
-
-beforeEach(() => {
-  previousLanguage = Object.getOwnPropertyDescriptor(globalThis.navigator, "language");
-  Object.defineProperty(globalThis.navigator, "language", { configurable: true, value: "en-US" });
-});
-
-afterEach(() => {
-  globalThis.fetch = originalFetch;
-  if (previousLanguage) Object.defineProperty(globalThis.navigator, "language", previousLanguage);
-  else delete (globalThis.navigator as { language?: string }).language;
-});
-
 test.each(["success", "conflict"] as const)("manual discovery renders the %s response", async outcome => {
-  const previous = Object.fromEntries(DOM_GLOBALS.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
-  const testWindow = new Window({ url: "http://localhost/" });
-  const container = testWindow.document.createElement("div");
-  testWindow.document.body.append(container);
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
+  const dom = installDom({ navigatorLanguage: "en-US", saveGlobals: ["fetch"], createHost: true });
+  const testWindow = dom.window;
+  const container = dom.host;
   let releaseInitial!: (response: Response) => void;
-  globalThis.fetch = (async (input: string | URL | Request) => {
+  dom.setFetch((async (input: string | URL | Request) => {
     const url = String(input);
     if (url.endsWith("/api/model-discovery")) return new Promise<Response>(resolve => { releaseInitial = resolve; });
     if (url.endsWith("/api/model-discovery/refresh")) {
@@ -57,7 +35,7 @@ test.each(["success", "conflict"] as const)("manual discovery renders the %s res
       });
     }
     return new Response(null, { status: 404 });
-  }) as typeof fetch;
+  }) as typeof fetch);
 
   let root: Root | undefined;
   try {
@@ -89,14 +67,7 @@ test.each(["success", "conflict"] as const)("manual discovery renders the %s res
     expect(container.textContent).toContain("fresh-model");
     expect(container.textContent).toContain("old-model");
   } finally {
-    if (root) await act(async () => root?.unmount());
-    container.remove();
-    testWindow.close();
-    for (const key of DOM_GLOBALS) {
-      const descriptor = previous[key];
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else delete (globalThis as Record<string, unknown>)[key];
-    }
+    await dom.teardown(root);
   }
 });
 

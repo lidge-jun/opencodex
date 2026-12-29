@@ -3,12 +3,11 @@
  * 90% used is "10% left" on a one-tenth bar in the warning color. Other providers keep the consumed
  * share, and no display mode moves a warning.
  */
-import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { join } from "node:path";
-import { Window } from "happy-dom";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, type ReactElement, type ReactNode } from "react";
 import type { Root } from "react-dom/client";
-import { createServer, type ViteDevServer } from "vite";
 import CodexAccountPool from "../src/components/CodexAccountPool";
 import QuotaBars from "../src/components/QuotaBars";
 import { AccountQuotaTable } from "../src/components/provider-workspace/AccountQuotaTable";
@@ -26,37 +25,18 @@ import {
 const HOUR = 3_600_000;
 const en = DICTS.en;
 const t: TFn = (key, vars) => interpolate(en[key], vars);
-const globals = ["document", "window", "navigator", "localStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<(typeof globals)[number], PropertyDescriptor | undefined>;
+let dom: DomHarness;
 let win: Window;
 let root: Root | null = null;
-let vite: ViteDevServer | null = null;
-
-afterAll(async () => { await vite?.close(); });
-
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)])) as typeof previous;
-  win = new Window({ url: "http://localhost/" });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document },
-    window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator },
-    localStorage: { configurable: true, value: win.localStorage },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-    fetch: { configurable: true, value: async () => Response.json({ accounts: [], activeCodexAccountId: null, autoSwitchThreshold: 80 }) },
-  });
+  dom = installDom({ navigatorLanguage: "en-US", saveGlobals: ["fetch"] });
+  win = dom.window;
+  dom.setFetch((async () => Response.json({ accounts: [], activeCodexAccountId: null, autoSwitchThreshold: 80 })) as typeof fetch);
 });
 
 afterEach(async () => {
-  if (root) await act(async () => { root!.unmount(); });
+  await dom.teardown(root);
   root = null;
-  for (const key of globals) {
-    const descriptor = previous[key];
-    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-    else delete (globalThis as Record<string, unknown>)[key];
-  }
-  await win.happyDOM?.close?.();
 });
 
 async function mount(node: ReactElement, Provider: (props: { children: ReactNode }) => ReactNode = LanguageProvider): Promise<HTMLElement> {
@@ -160,16 +140,6 @@ describe("Codex account rows", () => {
     expect(compactRows(host)).toEqual(expected);
   });
 
-  test("the classic dashboard shows the same", async () => {
-    // Vite applies the classic overlay to every transitive import, as the build does.
-    const gui = join(import.meta.dir, "..");
-    vite = await createServer({ configFile: join(gui, "vite.classic.config.ts"), server: { middlewareMode: true }, appType: "custom", logLevel: "silent" });
-    const { default: ClassicPool } = await vite.ssrLoadModule(join(gui, "classic/src/components/CodexAccountPool.tsx"));
-    const { LanguageProvider: Provider } = await vite.ssrLoadModule(join(gui, "src/i18n/provider.tsx"));
-    const host = await mount(<ClassicPool apiBase="" controller={controller()} />, Provider);
-    expect(host.querySelector(".acc-row")).toBeNull();
-    expect(compactRows(host)).toEqual(expected);
-  }, 60_000);
 });
 
 describe("shared quota components", () => {

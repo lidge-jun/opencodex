@@ -205,7 +205,6 @@ describe("preserve-long-quota", () => {
       const partial = shortOnlyWham(false);
       partial.rate_limit!.primary_window!.used_percent = invalid as number;
       publish(partial);
-      // Pool policy already treats a present non-numeric reading as malformed, not an ordinary partial.
       expect(getAccountQuota(id)?.shortOnlyObservedAt).toBe(owner === "pool" && invalid === "abc" ? undefined : observed);
       publish(shortOnlyWham());
       const renewed = getAccountQuota(id)?.shortOnlyObservedAt;

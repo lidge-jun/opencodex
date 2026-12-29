@@ -93,8 +93,6 @@ function comboConfig(deniedModels: string[]): OcxConfig {
 }
 
 async function chatCombo(settings: OcxConfig): Promise<{ status: number; body: string; sends: string[] }> {
-  // A real local upstream, as the combo failover suites use: the Chat bridge reads the reply
-  // over the network, which a stubbed `fetch` does not reproduce faithfully.
   const sends: string[] = [];
   // A combo child always sends streamed, so the upstream answers in SSE whatever the client asked.
   const upstream = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: async request => {

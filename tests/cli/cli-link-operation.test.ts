@@ -62,7 +62,6 @@ test("a replayed residual plant gets the CLI's own purge guidance for both platf
   const h = harness([{ body: { operationId: OP, state: "unknown" } }, { status: 500, body: { error: { code: "key_issue_uncertain", message: "server text" }, operationId: OP, outcome: "unknown", residual: true, residualKind: "plant", linkId: LINK, recovery: "server recovery text" } }]); try {
     expect(await runLinkCommand(["add", ALIAS, "--expect-fingerprint", fingerprint, "--operation-id", OP], h.deps)).toBe(1);
     const message = h.err.join("\n");
-    // Bound to the reserved link id the replay names (#8691 final review).
     expect(message).toContain("~/.cache/opencodex/bin/ocx-child detach --purge --expect-link " + LINK);
     expect(message).toContain('ocx-child.exe" detach --purge --expect-link ' + LINK);
     // %VAR% and a bare quoted path are Command Prompt syntax; PowerShell would need & and $env:.
@@ -253,7 +252,6 @@ describe("closed guidance for the refusals of a journalled revoke (O1c)", () => 
     } finally { h.restore(); }
   });
 
-  // #8416: a resumed revoke can re-own its retirement receipt before this 409, so the CLI claims only what holds for it.
   test("link_operation_in_progress says the link, its key and the Child were not touched, with the code", async () => {
     const h = harness([{ status: 409, body: { error: { code: "link_operation_in_progress", message: "server-chosen text" } } }]); try {
       expect(await runLinkCommand(["revoke", "--link-id", LINK, "--purge", "--operation-id", "detach-9"], h.deps)).toBe(5);
@@ -265,21 +263,16 @@ describe("closed guidance for the refusals of a journalled revoke (O1c)", () => 
     } finally { h.restore(); }
   });
 
-  // Only --force can meet the tombstone limit (#8612). A fresh revoke is refused before it touches the link, its key or the Child and settles failed_clean, but a
-  // resumed one may re-own its retirement receipt first and stay open or unknown (#8416), so the text claims neither.
   test("a forced revoke refused at the tombstone limit claims only that this attempt revoked no key, removed no record and did not contact the Child, and to repeat the same id before using a new one", async () => {
     const h = harness([{ status: 409, body: { error: { code: "tombstone_limit", message: "server-chosen text" } } }]); try {
       expect(await runLinkCommand(["revoke", "--link-id", LINK, "--force", "--yes", "--operation-id", "detach-8"], h.deps)).toBe(5);
       const printed = [...h.out, ...h.err].join("\n");
       expect(printed).toContain("waiting for cleanup");
-      // The commit-time check (#8662) meets the limit after this attempt stopped the tunnel: only key, record and Child are claimed.
       expect(printed).toContain("revoked no key, removed no record and did not contact the Child");
-      // An earlier attempt of a resumed revoke may already have revoked the key and stopped the tunnel (#8416).
       expect(printed).not.toContain("stay active");
       expect(printed).toContain("repeat this revoke with the same operation id");
       expect(printed).toContain("although capacity is free");
       expect(printed).toContain("link_retirement_owned");
-      // That answer means some unfinished removal holds the link, not necessarily this operation (#8416).
       expect(printed).not.toContain("still belongs to this id");
       expect(printed).toContain("an unfinished removal holds this link");
       expect(printed).toContain("the revoke of this link that owns it, whatever its recorded state");
@@ -300,7 +293,6 @@ describe("closed guidance for the refusals of a journalled revoke (O1c)", () => 
     } finally { h.restore(); }
   });
 
-  // A replay that follows a resumed removal can read a damaged journal after the removal finished (#8416), so no state claim.
   test("operation_journal_unreadable names the way out, claims nothing about state, and says what link_not_found then means", async () => {
     const h = harness([{ status: 500, body: { error: { code: "operation_journal_unreadable", message: "server-chosen text" } } }]); try {
       expect(await runLinkCommand(["revoke", "--link-id", LINK, "--purge", "--operation-id", "detach-11"], h.deps)).toBe(1);
@@ -316,9 +308,6 @@ describe("closed guidance for the refusals of a journalled revoke (O1c)", () => 
     } finally { h.restore(); }
   });
 
-  // Generic codes still get a next step; where a path's answer differs, the text says what a repeat's answer means (the
-  // table in structure/remote-link.md). link_changed can come from a stale retirement receipt that no repeat clears; a current
-  // Home refuses the route edit that left one (#8678), so the text names an older Home's edit or one by hand.
   test.each([
     ["operation_journal_failed", 500, 1, ["then repeat the revoke with the same operation id", "if that answers link_retirement_owned", "this id may still own the removal"]],
     ["link_changed", 409, 5, ["no longer matches", "ocx link status", "repeat the revoke with the same operation id", "If it answers link_changed again", "ocx link routes on an older Home", "or by hand", "A new operation id can remove it only when no unfinished removal"]],
@@ -354,9 +343,6 @@ describe("closed guidance for the refusals of a journalled revoke (O1c)", () => 
     } finally { h.restore(); }
   });
 
-  // #8662's link-bound refusals reach the CLI only as a hint: each validated hint in the closed set gets the CLI's own text, with
-  // its outcome; child_disconnect_pending ends unknown, so its repeat guidance stays conditional.
-  // A failed_clean entry only replays its answer, so its next step is a new operation id; an unknown one resumes under the same id.
   test.each([
     ["child_link_mismatch", "failed_clean", ["who it belongs to or what state it is in", "Do not disconnect it there", "ocx connect status --json (on a lightweight Child, connect status --json of its planted ocx-child, ~/.cache/opencodex/bin/ocx-child, or in Command Prompt on Windows %LOCALAPPDATA%\\opencodex\\bin\\ocx-child.exe, or %USERPROFILE%\\.cache\\opencodex\\bin\\ocx-child.exe where LOCALAPPDATA is not set)", "revoke this link with --force once any enrollment of this link has finished", "If it shows this link's id, a connect or key rotation of it may be in progress: let it finish on the Child, then revoke again with a new operation id (repeating this id only replays this answer); if the same answer comes back, revoke this link with --force once any enrollment of this link has finished", "if you cannot, or the machine cannot be reached, revoke this link with --force once any enrollment of this link has finished", "revoke again with a new operation id (repeating this id only replays this answer)"], ["If it joined this Home by itself", "with the same operation id", "of it is in progress"]],
     ["child_link_mismatch", "unknown", ["Do not disconnect it there", "let it finish on the Child, then repeat the revoke with the same operation id", "repair it on the Child, then repeat the revoke with the same operation id"], ["revoke again with a new operation id (repeating this id only replays this answer)"]],
@@ -375,7 +361,6 @@ describe("closed guidance for the refusals of a journalled revoke (O1c)", () => 
     } finally { h.restore(); }
   });
 
-  // A plain revoke (no operation id) gets the same closed-set text; its next step is simply to revoke again.
   test.each([
     ["child_link_mismatch", ["Do not disconnect it there", "let it finish on the Child, then revoke again", "if you cannot, or the machine cannot be reached, revoke this link with --force"]],
     ["child_residual", ["Do not run a plain ocx-child detach on it", "Revoke this link with --force"]],
@@ -413,7 +398,6 @@ describe("closed guidance for the refusals of a journalled revoke (O1c)", () => 
     } finally { h.restore(); }
   });
 
-  // #8416's refusals for an interrupted removal: the owner and the way out live only in the server's message, which is dropped.
   test.each([
     ["link_retirement_owned", ["unfinished removal holds this link", "the revoke of this link that owns it, whatever its recorded state", "ocx link operations --json", "ocx link revoke --link-id " + LINK + " --force --yes without --operation-id", "If no journalled operation owns it", "ocx link revoke --link-id " + LINK + " without --operation-id and without --force"]],
     ["link_retirement_mode_mismatch", ["interrupted in another mode", "the revoke that started it", "ocx link revoke --link-id " + LINK + " --force --yes without --operation-id"]],
@@ -430,8 +414,6 @@ describe("closed guidance for the refusals of a journalled revoke (O1c)", () => 
     } finally { h.restore(); }
   });
 
-  // tombstone_write_failed can come after the tombstone file was written (its permissions step failed), before the first intent or
-  // at the commit step after stopLink (#8662), where the drop of that file is best effort; so it stays generic.
   test("a code that cannot promise nothing changed makes no such claim", async () => {
     const h = harness([{ status: 503, body: { error: { code: "tombstone_write_failed", message: "server-chosen text" } } }]); try {
       expect(await runLinkCommand(["revoke", "--link-id", LINK, "--purge", "--operation-id", "detach-6"], h.deps)).toBe(1);

@@ -67,16 +67,7 @@ export function nativeUltraFastSlug(entry: RawEntry): string | undefined {
   return slug !== undefined && NATIVE_ULTRAFAST_MODELS.has(slug) ? slug : undefined;
 }
 
-/**
- * Add (enabled) or withdraw (disabled) the documented Ultrafast choice on an eligible native row.
- *
- * Enabling appends the descriptor to `service_tiers` and "ultrafast" to the deprecated
- * `additional_speed_tiers` mirror, after the existing Fast tier and only when absent, and records
- * each field it filled in the provenance marker. A repeated sync is a no-op and an
- * operator-written Ultrafast entry wins. Disabling removes only what the marker names (and only
- * the unedited generated descriptor), then drops the marker; rows without it are left as they
- * are. The catalog default tier is never set.
- */
+/** Add (enabled) or withdraw (disabled) the documented Ultrafast choice on an eligible native row. */
 export function applyNativeUltraFastTier(entry: RawEntry, enabled: boolean): void {
   const owned = generatedFields(entry);
   if (nativeUltraFastSlug(entry) === undefined) {

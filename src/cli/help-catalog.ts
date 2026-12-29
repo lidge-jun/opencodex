@@ -1,6 +1,7 @@
 import { CAPABILITIES, type Capability } from "./capabilities";
 import { CLI_COMMANDS, findCommand, type CliCommandEntry } from "./registry";
 import { EXPORT_CLIENT_IDS } from "../clients/client-ids";
+import { CLIENT_HELP, canonicalClientVerb, describeOlderSpelling } from "./client-help";
 
 export type HelpResolution =
   | { kind: "entry"; entry: CliCommandEntry; canonicalName: string; capability?: Capability; children: readonly Capability[] }
@@ -13,8 +14,12 @@ function startsWithPath(command: readonly string[], prefix: readonly string[]): 
   return prefix.length <= command.length && prefix.every((token, index) => token === command[index]);
 }
 
+const DECLARED: readonly Capability[] = [
+  ...CAPABILITIES.filter(capability => !findCommand(capability.command[0])?.hidden).map(describeOlderSpelling),
+  ...CLIENT_HELP,
+];
 const DOCUMENTED_PATHS: readonly (readonly string[])[] = [
-  ...CAPABILITIES.filter(capability => !findCommand(capability.command[0])?.hidden).map(capability => capability.command),
+  ...DECLARED.map(capability => capability.command),
   ["models", "context"],
 ];
 const MAX_DOCUMENTED_DEPTH = Math.max(...DOCUMENTED_PATHS.map(path => path.length));
@@ -29,6 +34,8 @@ function canonicalHelpPath(requested: readonly string[], entry: CliCommandEntry)
     ? ["access", "key", ...requested.slice(1)]
     : entry.name === "connections"
       ? ["integration", "connections", ...requested.slice(1)]
+    : entry.name === "client"
+      ? ["client", ...requested.slice(1, 2).map(canonicalClientVerb), ...requested.slice(2)]
       : [canonicalEntry(entry).name, ...requested.slice(1)];
   if (path[0] === "access") {
     if (path[1] === "keys") path[1] = "key";
@@ -79,7 +86,7 @@ export function resolveHelpPath(requested: readonly string[]): HelpResolution {
   if (!entry) return { kind: "unavailable", path: [...requested] };
   // Keep exact-name alias entries for root help; nested topics use the owner.
   const path = canonicalHelpPath(requested, entry);
-  const declared = CAPABILITIES.filter(capability => !findCommand(capability.command[0])?.hidden);
+  const declared = DECLARED;
   if (requested.length === 1) return {
     kind: "entry", entry, canonicalName: path.join(" "),
     capability: entry.hidden ? undefined : declared.find(candidate => candidate.command.length === path.length && startsWithPath(candidate.command, path)),

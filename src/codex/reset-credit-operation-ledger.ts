@@ -100,10 +100,6 @@ export type ManualResetCreditOperationIdentity = Readonly<{
   creditId?: string;
 }>;
 
-/**
- * `target-mismatch`: the caller id is already bound to another target. `target-conflict`: a new
- * caller id would join an unresolved operation whose target differs. Neither writes anything.
- */
 export type OpenManualResetCreditOperationResult =
   | Readonly<{ kind: "execute"; operationId: CodexReservedOperationId; resumed: boolean }>
   | Readonly<{ kind: "terminal"; operationId: CodexReservedOperationId; code: CodexResetCreditConsumeCode }>
@@ -1094,10 +1090,6 @@ function reportManualHistoryCapacity(count: number): void {
   }
 }
 
-/**
- * Throws `TypeError` for a malformed generation or timestamp. Runtime storage
- * and contention failures are represented by a result kind.
- */
 export function openResetCreditOperation(
   generation: CodexResetCreditRecoveryGeneration,
   now = Date.now(),
@@ -1220,10 +1212,6 @@ function updateOperation(
   }
 }
 
-/**
- * Throws `TypeError` for a malformed generation or timestamp. An invalid
- * operation id returns `mismatch`; runtime storage failures return `unavailable`.
- */
 export function markResetCreditOperationAmbiguous(
   generation: CodexResetCreditRecoveryGeneration,
   operationId: string,
@@ -1247,11 +1235,6 @@ export function markResetCreditOperationAmbiguous(
   });
 }
 
-/**
- * Throws `TypeError` for a malformed generation or timestamp. An invalid
- * operation id or non-terminal code returns `mismatch`; runtime storage
- * failures return `unavailable`.
- */
 export function settleResetCreditOperation(
   generation: CodexResetCreditRecoveryGeneration,
   operationId: string,
@@ -1310,12 +1293,6 @@ function snapshotManualIdentity(identity: ManualResetCreditOperationIdentity): {
   });
 }
 
-/**
- * Reserve or restore one explicit manual redemption intent.
- *
- * Throws `TypeError` for malformed identity fields or `now`; these are caller
- * contract violations. Durable-state and runtime failures return a result kind.
- */
 export function openManualResetCreditOperation(
   identity: ManualResetCreditOperationIdentity,
   now = Date.now(),
@@ -1435,8 +1412,6 @@ export function openManualResetCreditOperation(
         if (!isTerminal(current)) {
           const rejected = admitNewCallerId();
           if (rejected) return rejected;
-          // Joining sends the canonical id; across targets it would also be the wrong
-          // request. The unresolved operation still blocks a fresh spend, as before.
           if (targetOf(current.operationId) !== targetKey) {
             return Object.freeze({ kind: "target-conflict" as const });
           }
@@ -1521,12 +1496,6 @@ export function unresolvedTargetedResetCreditOperation(
   }
 }
 
-/**
- * Mark a reserved manual redemption as ambiguous.
- *
- * Throws `TypeError` for malformed identity fields or `now`. A missing or
- * incompatible durable record returns the existing result kind.
- */
 export function markManualResetCreditOperationAmbiguous(
   identity: ManualResetCreditOperationIdentity,
   now = Date.now(),
@@ -1539,12 +1508,6 @@ export function markManualResetCreditOperationAmbiguous(
   });
 }
 
-/**
- * Settle a reserved manual redemption with one terminal consume code.
- *
- * Throws `TypeError` for malformed identity fields or `now`; an unsupported
- * code or incompatible durable record returns `mismatch`.
- */
 export function settleManualResetCreditOperation(
   identity: ManualResetCreditOperationIdentity,
   code: CodexResetCreditConsumeCode,

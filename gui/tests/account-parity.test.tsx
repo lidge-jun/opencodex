@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import CodexAccountPool from "../src/components/CodexAccountPool";
 import { LanguageProvider } from "../src/i18n/provider";
 import { acceptActionDialog, actionDialogOpen, dismissActionDialog } from "./helpers/action-dialog";
 
-const globals = ["window", "document", "localStorage", "navigator", "HTMLElement", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let restore: () => void;
+let dom: DomHarness;
 let win: Window;
 let root: Root;
 let host: HTMLElement;
@@ -45,10 +45,9 @@ async function openMore(main = false) {
   return details;
 }
 beforeEach(async () => {
-  const previous = globals.map(key => Object.getOwnPropertyDescriptor(globalThis, key));
-  restore = () => globals.forEach((key, i) => previous[i] ? Object.defineProperty(globalThis, key, previous[i]!) : Reflect.deleteProperty(globalThis, key));
-  win = new Window({ url: "http://localhost/" });
-  win.localStorage.setItem("ocx-lang", "en");
+  dom = installDom({ lang: "en", windowGlobals: ["HTMLElement"], saveGlobals: ["fetch"], createHost: true });
+  win = dom.window;
+  host = dom.host;
   calls = [];
   identity = { upstreamAccountKey: "one", email: "Team" };
   paused = true;
@@ -69,20 +68,12 @@ beforeEach(async () => {
     if (body) expect(init?.method).toBe("PUT");
     return reply(path, body);
   }
-  Object.defineProperties(globalThis, Object.fromEntries(Object.entries({ window: win, document: win.document,
-    navigator: win.navigator, localStorage: win.localStorage, HTMLElement: win.HTMLElement,
-    fetch: fetchFixture, IS_REACT_ACT_ENVIRONMENT: true }).map(([k, value]) => [k, { configurable: true, value }])));
-  host = document.createElement("div");
-  document.body.append(host);
+  dom.setFetch(fetchFixture as typeof fetch);
   root = createRoot(host);
   await render();
 });
 
-afterEach(async () => {
-  await act(async () => root.unmount());
-  await win.happyDOM.close();
-  restore();
-});
+afterEach(async () => { await dom.teardown(root); });
 
 test("only supported paused rows offer a guarded resume, with refusal, success and no unconditional retry", async () => {
   expect(host.textContent?.match(/Resume if healthy/g)).toHaveLength(1);

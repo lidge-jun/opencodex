@@ -1,7 +1,3 @@
-// CLI surface for the Grok reset-coupon management endpoints. The management
-// routes have their own coverage; this file pins the account-auth subcommand
-// contract: local flag validation refuses before any fetch, and the read path
-// reaches the coupon listing endpoint and prints the tokens.
 import { describe, expect, test } from "bun:test";
 import { handleAccountAuthCommand } from "../../../src/cli/account-auth";
 import type { RuntimeApiDeps } from "../../../src/cli/runtime-api";

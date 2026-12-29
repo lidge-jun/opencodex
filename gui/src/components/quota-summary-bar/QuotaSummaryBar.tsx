@@ -1,15 +1,3 @@
-/**
- * QuotaSummaryBar — always-visible provider quota strip above every page.
- *
- * Self-contained on purpose: App mounts it with one line, and it owns its own read of
- * `/api/provider-quotas` (the same endpoint and 60s cadence Combos uses). It never forces
- * `?refresh=1`, so it adds no upstream quota probes beyond the server's own TTL.
- *
- * The strip is one row at every width. When the chips do not fit, the row scrolls sideways and
- * « / » buttons page it. Each chip is a link to that provider's Accounts tab
- * (`#providers?provider=<name>&tab=accounts`); hovering or keyboard-focusing it shows the
- * per-window detail, and on touch the first tap shows the detail and the second one navigates.
- */
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { useDataSurface } from "../../data-surface";
 import { formatMuseResetCountdown, museObservationResetAt, withoutExpiredMuseObservation } from "../../muse-limit-observation";
@@ -152,13 +140,6 @@ function isKeyboardFocus(element: Element): boolean {
   }
 }
 
-/**
- * The list scrolls horizontally, and an `overflow-x: auto` box clips an absolutely positioned
- * child in both axes, so the popover is `position: fixed` and placed from the chip's rect. Any
- * scroll (the list's own, or the page's on mobile where the bar is not sticky) and any resize
- * re-place it so it stays attached to its chip. The mobile stylesheet keeps its own horizontal
- * inset and only reads the vertical coordinate.
- */
 function usePopoverPlacement(open: boolean, anchorRef: RefObject<HTMLElement | null>, popoverRef: RefObject<HTMLElement | null>) {
   useLayoutEffect(() => {
     if (!open) return;
@@ -168,7 +149,7 @@ function usePopoverPlacement(open: boolean, anchorRef: RefObject<HTMLElement | n
       if (!anchor || !popover) return;
       const rect = anchor.getBoundingClientRect();
       const width = popover.offsetWidth;
-      // clientWidth, not innerWidth: a classic vertical scrollbar would otherwise cover the edge.
+      // clientWidth, not innerWidth: a vertical scrollbar would otherwise cover the edge.
       const viewportWidth = document.documentElement.clientWidth || window.innerWidth;
       const maxLeft = Math.max(VIEWPORT_MARGIN, viewportWidth - width - VIEWPORT_MARGIN);
       const left = Math.min(Math.max(rect.left, VIEWPORT_MARGIN), maxLeft);
@@ -213,11 +194,6 @@ function QuotaSummaryItem({ row, t, locale, now, parentClock }: { row: QuotaSumm
   const [focused, setFocused] = useState(false);
   /** Touch has no hover: the first tap opens the detail here, the second one navigates. */
   const [tapped, setTapped] = useState(false);
-  /**
-   * After a click the pointer still rests on the chip; keep the detail closed until the pointer
-   * leaves or the keyboard focuses the chip afresh. Blur alone must not lift it, or moving focus
-   * away would reopen the detail under a pointer that never moved.
-   */
   const [suppressed, setSuppressed] = useState(false);
   const rootRef = useRef<HTMLLIElement>(null);
   const chipRef = useRef<HTMLAnchorElement>(null);
@@ -418,10 +394,6 @@ interface ScrollEdges {
 
 const NO_OVERFLOW: ScrollEdges = { overflow: false, atStart: true, atEnd: true };
 
-/**
- * The provider chips on one scrolling row with « / » paging. Exported for tests; the bar
- * supplies the rows it derived from `/api/provider-quotas`.
- */
 export function QuotaSummaryChips({ rows, t, locale, now, clock }: { rows: QuotaSummaryRow[]; t: TFn; locale: Locale; now?: number; clock?: number }) {
   const listRef = useRef<HTMLUListElement>(null);
   const [edges, setEdges] = useState<ScrollEdges>(NO_OVERFLOW);

@@ -1,13 +1,11 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import ClaudeDesktopPicker, { type DesktopPickerStatus } from "../src/components/ClaudeDesktopPicker";
 import { LanguageProvider } from "../src/i18n/provider";
 
-const globals = ["document", "window", "navigator", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previousGlobals: Record<(typeof globals)[number], unknown>;
-let testWindow: Window;
+let dom: DomHarness;
 let container: HTMLElement;
 let root: Root | null = null;
 let requests: { url: string; init?: RequestInit }[] = [];
@@ -44,27 +42,14 @@ function installFetch(response: (request: { url: string; init?: RequestInit }) =
 
 beforeEach(() => {
   requests = [];
-  previousGlobals = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/" });
-  Object.defineProperty(testWindow.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  dom = installDom({ navigatorLanguage: "en-US", omit: ["localStorage"], saveGlobals: ["fetch"], createHost: true });
+  container = dom.host;
   installFetch(() => ({ status: 200, body: { ok: true, picker: { ...basePicker, desired: false, effective: false, reason: "proxy_unavailable" } } }));
-  container = testWindow.document.createElement("div") as unknown as HTMLElement;
-  testWindow.document.body.appendChild(container as never);
 });
 
 afterEach(async () => {
-  if (root) {
-    const current = root;
-    await act(async () => { current.unmount(); });
-    root = null;
-  }
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
+  await dom.teardown(root);
+  root = null;
 });
 
 async function mount(picker = basePicker) {
@@ -102,7 +87,6 @@ test("sends the persisted toggle and renders a reported proxy refusal", async ()
   expect(container.querySelector(".claude-picker-state code")?.textContent).toBe("ocx claude desktop picker trust");
 });
 
-
 test("starting interception stays pending and reports the occupied port", async () => {
   let resolve!: (value: Response) => void;
   const response = new Promise<Response>(done => { resolve = done; });
@@ -131,7 +115,6 @@ test("picker failure reports the reason without offering an ineffective main-pai
   expect(container.querySelector("[role=status]")).not.toBeNull();
   expect(requests).toHaveLength(0);
 });
-
 
 test("picker bind failure with unknown port uses a complete fallback message", async () => {
   await act(async () => {

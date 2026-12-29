@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import type { GatewayClientStatus } from "../src/pages/integrations/gateway-clients-api";
@@ -10,9 +11,7 @@ import type { GatewayClientStatus } from "../src/pages/integrations/gateway-clie
  * override warning, and the message an action answers with, success or refusal.
  */
 
-const globals = ["document", "window", "navigator", "localStorage", "sessionStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
-
-let previousGlobals: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let testWindow: Window;
 let container: HTMLElement;
 let root: Root | null = null;
@@ -32,18 +31,9 @@ function client(overrides: Partial<GatewayClientStatus> & Pick<GatewayClientStat
 }
 
 beforeEach(() => {
-  previousGlobals = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/#integrations/antigravity" });
-  Object.defineProperty(testWindow.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    sessionStorage: { configurable: true, value: testWindow.sessionStorage },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
+  dom = installDom({ url: "http://localhost/#integrations/antigravity", navigatorLanguage: "en-US", windowGlobals: ["sessionStorage"], saveGlobals: ["fetch"], createHost: true });
+  testWindow = dom.window;
+  container = dom.host;
   requests = [];
   mountCount += 1;
   apiBase = `http://ocx-gateway-clients-${mountCount}.invalid`;
@@ -76,21 +66,13 @@ beforeEach(() => {
     if (url === `${apiBase}/api/gateway-clients` && method === "GET") return statusResponse();
     return method === "POST" ? actionResponse() : json({}, 404);
   }) as typeof fetch;
-  Object.defineProperty(globalThis, "fetch", { configurable: true, value: mockFetch });
+  dom.setFetch(mockFetch as typeof fetch);
   Object.defineProperty(testWindow, "fetch", { configurable: true, value: mockFetch });
-
-  container = testWindow.document.createElement("div") as unknown as HTMLElement;
-  testWindow.document.body.appendChild(container as never);
 });
 
 afterEach(async () => {
-  if (root) {
-    const current = root;
-    await act(async () => { current.unmount(); });
-    root = null;
-  }
-  testWindow.close();
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
+  await dom.teardown(root);
+  root = null;
 });
 
 async function settle(): Promise<void> {
@@ -130,7 +112,7 @@ function button(scope: HTMLElement, label: string): HTMLButtonElement {
 test("lists both clients with state, files, translated notes and the admin_settings warning", async () => {
   await mount();
   const antigravity = card("antigravity");
-  expect(antigravity.querySelector("[data-gateway-state='disconnected']")?.textContent).toBe("Not connected");
+  expect(antigravity.querySelector("[data-gateway-state='off']")?.textContent).toBe("Not connected");
   expect(antigravity.textContent).toContain("/home/u/.antigravity/settings.json");
   expect(antigravity.textContent).toContain("/home/u/.gemini/config/config.json");
   expect(antigravity.querySelector(".notice-warn")?.textContent).toBe("Your organization's admin_settings.json sets a gateway, so this connection has no effect.");
@@ -141,11 +123,20 @@ test("lists both clients with state, files, translated notes and the admin_setti
   expect((antigravity.querySelector("input") as HTMLInputElement).value).toBe("gemini-3-pro");
 
   const agy = card("agy");
-  expect(agy.querySelector("[data-gateway-state='connected']")?.textContent).toBe("Connected");
+  expect(agy.querySelector("[data-gateway-state='on']")?.textContent).toBe("Connected");
   expect(agy.textContent).toContain("not created yet");
   expect(agy.textContent).toContain("Needs agy 1.2.15 or newer.");
   expect(agy.querySelector("input")).toBeNull();
   expect(button(antigravity, "Disconnect").disabled).toBe(true);
+});
+
+test("while recovering, Connect finishes the interrupted write and Disconnect undoes it", async () => {
+  clients[0]!.unifiedState = "recovering";
+  await mount();
+  const antigravity = card("antigravity");
+  expect(button(antigravity, "Connect").disabled).toBe(false);
+  expect((antigravity.querySelector("input") as HTMLInputElement).disabled).toBe(false);
+  expect(button(antigravity, "Disconnect").disabled).toBe(false);
 });
 
 test("connect sends the typed model, says once to restart and rereads status", async () => {

@@ -105,9 +105,6 @@ describe("opencode-go DeepSeek V4 thinking mode", () => {
       const xhighBody = buildToolCallBody(modelId, "xhigh");
       const mediumBody = buildToolCallBody(modelId, "medium");
 
-      // #1057: `xhigh` is a vendor alias. Since the V4 Pro GA (DeepSeek-V4-Pro-0813)
-      // it resolves to high on BOTH models (api-docs.deepseek.com/guides/thinking_mode,
-      // verified 2026-08-13).
       expect(xhighBody.reasoning_effort).toBe("high");
       expect(mediumBody.reasoning_effort).toBe("high");
       expect(xhighBody.messages[1].reasoning_content).toBe("I need to inspect files before answering.");
@@ -131,13 +128,6 @@ describe("opencode-go DeepSeek V4 thinking mode", () => {
   });
 });
 
-/*
- * Issues #1338 / #1415: the Zen Go upstream answers a `json_schema` response_format with
- * HTTP 400 "This response_format type is unavailable now" on its DeepSeek routes, which
- * kills every Codex auto-review turn there. The preset now carries that fact, so the
- * request is downgraded to `json_object` instead of the operator having to disable
- * structured output by hand.
- */
 describe("opencode-go DeepSeek json_schema downgrade", () => {
   const buildWith = (modelId: string, extra: Record<string, unknown> = {}) => {
     const config = configFor(modelId);

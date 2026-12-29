@@ -147,7 +147,6 @@ describe("combo capabilityPolicy: catalog", () => {
       clampAutoCompactTokenLimit(1_048_576, 1_000_000, undefined),
     );
 
-    // Explicit autoCompactTokenLimit on the largest member is respected and clamped.
     const withCustomCompact = deriveComboCatalogModel(
       "x",
       combo({ capabilityPolicy: "union", contextWindowPolicy: "max" }),
@@ -195,7 +194,6 @@ describe("combo capabilityPolicy: catalog", () => {
     expect(asymmetric?.maxInputTokens).toBe(922_000);
     expect(asymmetric?.autoCompactTokenLimit).toBe(829_800);
 
-    // Default union (omitted or explicit "min") and intersection (even with "max") keep Math.min.
     for (const cfg of [
       combo({ capabilityPolicy: "union" }),
       combo({ capabilityPolicy: "union", contextWindowPolicy: "min" }),

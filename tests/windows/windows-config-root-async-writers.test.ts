@@ -7,6 +7,7 @@ import { handleEffortCommand } from "../../src/cli/effort";
 import { handleModels } from "../../src/cli/models";
 import { handleProviderCommand } from "../../src/cli/provider";
 import { handleAdvisorRoutes } from "../../src/server/management/advisor-routes";
+import { handleConfigRoutes } from "../../src/server/management/config-routes";
 import * as advisorActivation from "../../src/lib/advisor-activation";
 import type { OcxConfig } from "../../src/types";
 import * as paths from "../../src/config/paths";
@@ -179,6 +180,73 @@ for (const operation of operations) {
     }
   });
 }
+
+function requestEngineSetting(config: OcxConfig, body: Record<string, unknown>) {
+  const url = new URL("http://localhost/api/settings");
+  return handleConfigRoutes({
+    url, req: new Request(url, { method: "PUT", body: JSON.stringify(body) }),
+    config, deps: {}, version: "test", trustedLoopbackIngress: false, guiSessionIssuance: null,
+    convergeCodexCatalog: async () => ({ status: "skipped", reason: "not-requested", retryable: false }),
+    syncClaudeAgentDefsBestEffort: async () => {},
+  });
+}
+
+test.each([false, true])("engine settings wait for parent ACL admission before saving or adopting (timeout=%s)", async timeout => {
+  const config = { ...configModule.getDefaultConfig(), port: 0, engine: "rust" };
+  const file = paths.getConfigPath(), before = JSON.stringify(config);
+  writeFileSync(file, before);
+  armClaudeCodeBaseline(config);
+  const time = clock(), parent = holdParent();
+  await parent.entered;
+  const work = requestEngineSetting(config, { engine: "ts" });
+  void work.then(parent.arrive, parent.arrive);
+  try {
+    await parent.reached;
+    await turn();
+    expect(config.engine).toBe("rust");
+    expect(readFileSync(file, "utf8")).toBe(before);
+    expect(existsSync(join(root, "config-mutation.sqlite"))).toBe(false);
+    expect(parent.descendants).toEqual([]);
+    if (timeout) {
+      time.advance(1000);
+      const response = await work;
+      expect(response?.status).toBe(500);
+      expect(await response!.json()).toMatchObject({ code: "write_failed", diagnostic: { stage: "ca", cause: "ETIMEDOUT" } });
+    }
+  } finally { parent.release(); await work; }
+  if (timeout) {
+    expect(config.engine).toBe("rust");
+    expect(readFileSync(file, "utf8")).toBe(before);
+    expect(existsSync(join(root, "config-mutation.sqlite"))).toBe(false);
+  } else {
+    expect((await work)?.status).toBe(200);
+    expect(config.engine).toBe("ts");
+    expect(JSON.parse(readFileSync(file, "utf8")).engine).toBe("ts");
+  }
+});
+
+test("engine validation and blocker responses do not wait for parent ACL admission", async () => {
+  const config = configModule.getDefaultConfig();
+  const time = clock(), parent = holdParent();
+  await parent.entered;
+  const work = Promise.all([
+    requestEngineSetting(config, { engine: 42 }),
+    requestEngineSetting(config, { engine: "ts", showCodexCredits: true }),
+    requestEngineSetting(config, { engine: "rust" }),
+  ]);
+  void work.then(parent.arrive, parent.arrive);
+  try {
+    await parent.reached;
+    await turn();
+    time.advance(1000);
+    const [invalid, mixed, blocked] = await work;
+    expect(invalid?.status).toBe(400);
+    expect(mixed?.status).toBe(400);
+    expect(blocked?.status).toBe(409);
+    expect(await blocked!.json()).toMatchObject({ code: "engine_blocked" });
+    expect(readFileSync(paths.getConfigPath(), "utf8")).toBe(original);
+  } finally { parent.release(); await work; }
+});
 
 test.each(["changed", "removed"])("custom-model removal refuses a %s confirmed row after admission", async change => {
   const exit = new Error("fixture CLI exit");

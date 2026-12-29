@@ -1,5 +1,3 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { getConfigDir } from "../../config/paths";
 import type { OcxProviderConfig } from "../../types";
 import { agyAcpNetworkEnv, agyAcpProbeEnv } from "./env";
@@ -8,8 +6,8 @@ import { AGY_ACP_MIN_VERSION, probeAgyVersion, readAgyExecutable, resolveAgyBina
 import { currentSelection, findSelector, isGeminiValue, matchValue, normalizeLabel, parseConfigOptions, proveModel, readThoughtLevels, type AcpConfigOption, type AgyThoughtLevels } from "./options";
 import { AgyAcpCleanupError, createTurnWorkspace, defaultAgyAcpSpawn, reapProcessTree, type AgyAcpChild, type AgyAcpSpawn } from "./process";
 import { agyCatalogSelection, launchForProfile } from "./profiles";
+import { runAgyCommand } from "./usage";
 
-const run = promisify(execFile);
 type DiscoveredModel = { id: string; agyThoughtLevels: AgyThoughtLevels };
 export type AgyDiscoveryResult =
   | { ok: true; models: DiscoveredModel[] }
@@ -230,13 +228,24 @@ async function probe(configDir: string, name: string, provider?: AgyDiscoveryPro
   if (!executable) return { ok: false, reason: "provider", error: "Antigravity CLI (`agy`) was not found." };
   const workspace = await createTurnWorkspace(configDir);
   let child: AgyAcpChild | undefined;
+  // A tree that could not be confirmed gone may still use the workspace.
+  let retainWorkspace = false;
+  const spawnChild = deps.spawn ?? defaultAgyAcpSpawn;
+  const reap = deps.reap ?? ((target: AgyAcpChild) => reapProcessTree(target, { graceMs: 1000, reapTimeoutMs: 5000 }));
   try {
     const env = agyAcpProbeEnv(workspace, deps.hostEnv);
     const version = deps.probeVersion
       ? await deps.probeVersion(executable.path, env, workspace.dir)
-      : await probeAgyVersion(executable.path, path => run(path, ["--version"], {
-        cwd: workspace.dir, env, timeout: 5000, killSignal: "SIGKILL", maxBuffer: 4096, windowsHide: true,
-      }).then(r => r.stdout, () => undefined));
+      : await probeAgyVersion(executable.path, async path => {
+        try {
+          const result = await runAgyCommand(path, ["--version"], { cwd: workspace.dir, env, timeout: 5_000 },
+            { spawn: spawnChild, reap, platform: process.platform });
+          return result?.code === 0 ? result.stdout : undefined;
+        } catch (error) {
+          if (error instanceof AgyAcpCleanupError) retainWorkspace = true;
+          throw error;
+        }
+      });
     if (!version.ok) {
       return { ok: false, reason: "provider", error: version.reason === "too_old" ? `Antigravity CLI ${AGY_ACP_MIN_VERSION.join(".")} or later is required.` : "Antigravity CLI version check failed." };
     }
@@ -245,17 +254,14 @@ async function probe(configDir: string, name: string, provider?: AgyDiscoveryPro
     }
     const profile = launchForProfile(name, version.version);
     const networkEnv = agyAcpNetworkEnv(workspace, provider, deps.hostEnv);
-    child = (deps.spawn ?? defaultAgyAcpSpawn)(executable.path, ["acp", "--sandbox", ...profile.args], {
+    child = spawnChild(executable.path, ["acp", "--sandbox", ...profile.args], {
       cwd: workspace.dir, env: { ...networkEnv, ...profile.env },
     });
     return await readAgyCatalog(child, workspace.dir);
   } finally {
     try {
-      if (child?.pid !== undefined) {
-        if (deps.reap) await deps.reap(child);
-        else await reapProcessTree(child, { graceMs: 1000, reapTimeoutMs: 5000 });
-      }
-      await workspace.remove();
+      if (child?.pid !== undefined) await reap(child);
+      if (!retainWorkspace) await workspace.remove();
     } catch (error) {
       if (!(error instanceof AgyAcpCleanupError)) throw error;
     }

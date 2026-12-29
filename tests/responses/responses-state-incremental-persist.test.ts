@@ -24,6 +24,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  truncateSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -104,7 +105,6 @@ describe("responses-state incremental delta journal and bounded compaction (#102
     }
   });
 
-  /** Seed a realistic >1.5 MiB base snapshot using production thresholds. */
   async function seedLargeBaseSnapshot(count = 4, charCount = 250 * 1024): Promise<void> {
     for (let i = 0; i < count; i += 1) {
       remember(`resp_base_${i}`, `${i}:${"a".repeat(charCount)}`);
@@ -128,14 +128,12 @@ describe("responses-state incremental delta journal and bounded compaction (#102
         await runPendingResponseStatePersistForTests();
       }
 
-      // Base snapshot was never rewritten across all 5 debounced persists!
       expect(atomicSpy).not.toHaveBeenCalled();
       const baseStatAfter = statSync(snapshot, { bigint: true });
       expect(baseStatAfter.ino).toBe(baseStatBefore.ino);
       expect(baseStatAfter.mtimeMs).toBe(baseStatBefore.mtimeMs);
       expect(baseStatAfter.size).toBe(baseStatBefore.size);
 
-      // Delta journal holds only the 5 tiny appends (orders of magnitude smaller than the base snapshot).
       expect(existsSync(journal)).toBe(true);
       const journalStat = statSync(journal);
       expect(journalStat.size).toBeGreaterThan(0);
@@ -156,7 +154,6 @@ describe("responses-state incremental delta journal and bounded compaction (#102
     remember("resp_expire", "will-expire");
     await flushResponseState();
 
-    // Update one entry, add a new entry, and persist incrementally.
     remember("resp_update", "v2-updated");
     remember("resp_added", "brand-new");
     await runPendingResponseStatePersistForTests();
@@ -214,6 +211,26 @@ describe("responses-state incremental delta journal and bounded compaction (#102
 
     const truncReq = { previous_response_id: "resp_trunc", input: "x" };
     expect(expandPreviousResponseInput(truncReq)).toBe(truncReq);
+  });
+
+  for (const [name, cut] of [
+    ["a line that a crash cut short", () => appendFileSync(journal, "{\"v\":1,\"op\":\"put\",\"id\":\"resp_trunc")],
+    ["a header that a crash cut short", () => truncateSync(journal, 10)],
+  ] as const) test("a record is not appended to " + name, async () => {
+    setResponseStateDeltaCompactionThresholdsForTests({ enableFromBytes: 0, minCompactBytes: 256 * 1024, maxCompactBytes: 256 * 1024 });
+    remember("resp_base", "base-data");
+    await flushResponseState();
+    remember("resp_before", "before-crash");
+    await runPendingResponseStatePersistForTests();
+    cut();
+    const before = statSync(journal).size > 10 ? [["resp_before", "before-crash"]] : [];
+    clearResponseStateMemoryForTests();
+    remember("resp_after", "after-crash");
+    await runPendingResponseStatePersistForTests();
+    clearResponseStateMemoryForTests();
+    for (const [id, text] of [["resp_base", "base-data"], ...before, ["resp_after", "after-crash"]]) {
+      expect(JSON.stringify(expandPreviousResponseInput({ previous_response_id: id, input: "x" }))).toContain(text!);
+    }
   });
 
   test("a stale delta journal whose base digest does not match responses-state.json is ignored", async () => {
@@ -379,8 +396,8 @@ describe("responses-state incremental delta journal and bounded compaction (#102
   test("uncompacted delta journal spill stubs remain owned during inspection and survive crash recovery", async () => {
     setResponseStateDeltaCompactionThresholdsForTests({ enableFromBytes: 0, minCompactBytes: 256 * 1024, maxCompactBytes: 256 * 1024 });
     // Entries above the resident cap go directly to spill. Windows publishes a spill off the event loop and
-    // keeps the entry resident until then: persisting earlier would journal the payload, and a small resident
-    // seed would be demoted to make room. So both entries spill, and each publication settles first.
+    // keeps the entry resident until then: persisting earlier would journal the payload. So each
+    // publication settles first.
     setResponseStateByteCapForTests(2_048);
     remember("resp_sp_base", "b".repeat(4_096));
     await awaitResponseSpillPublicationTailForTests();

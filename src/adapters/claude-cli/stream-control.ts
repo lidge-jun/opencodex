@@ -169,13 +169,7 @@ export interface InboundControlOptions {
   allowedToolNames?: ReadonlySet<string>;
 }
 
-/**
- * Handle a CLI-to-host `control_request` fail-closed (GOAT2 `inner_control.rs`, R18-R23, R41).
- *
- * Built-in tools and undeclared MCP tools are always denied so tool execution ownership never
- * leaks into the nested Claude CLI. Only exact isolated capture-MCP names may pass during an
- * active tool-bridge turn (and the capture server itself never executes a tool).
- */
+/** Handle a CLI-to-host `control_request` fail-closed (GOAT2 `inner_control.rs`, R18-R23, R41). */
 export function handleInboundControlRequest(
   requestId: string,
   request: Record<string, unknown>,

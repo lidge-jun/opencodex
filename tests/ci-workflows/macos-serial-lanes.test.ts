@@ -52,10 +52,15 @@ function fixtureDiagnostics(value: string): string {
 }
 
 const MACOS_JOB = (Bun.YAML.parse(readFileSync(repoPath(".github/workflows/ci.yml"), "utf8")) as {
-  jobs: Record<string, { steps: Array<{ name?: string; run?: string }>; strategy?: { matrix?: { shard?: number[] } } }>;
+  jobs: Record<string, { steps: Array<{ name?: string; run?: string }>; strategy?: { matrix?: { shard?: number[] | string } } }>;
 }).jobs["platform-macos"];
-// Every shard the workflow actually runs, so ownership is checked at the real divisor.
-const MACOS_SHARDS = MACOS_JOB?.strategy?.matrix?.shard ?? [];
+// Every shard the workflow actually runs on full dispatch, so ownership is checked at the real divisor.
+const rawMacosShards = MACOS_JOB?.strategy?.matrix?.shard;
+const MACOS_SHARDS: number[] = Array.isArray(rawMacosShards)
+  ? rawMacosShards
+  : new Function("github", "needs", "fromJSON", `return (${String(rawMacosShards ?? "[]").replace(/^\$\{\{|\}\}$/g, "")});`)(
+      { event_name: "workflow_dispatch" }, { changes: { outputs: {} } }, JSON.parse,
+    ) as number[];
 
 function macosTestBlock(shard: number): string {
   const run = MACOS_JOB?.steps.find(step => step.name === "Test in fresh-process batches")?.run;

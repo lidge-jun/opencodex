@@ -5,11 +5,6 @@ import { useT } from "../../i18n/shared";
 import { cn } from "@/lib/utils";
 import { iconButton } from "../shared/classes";
 
-/**
- * A command or snippet people copy into a terminal: machine text in a quiet inset block,
- * with a copy button in its corner. The button is a bare icon until hovered; after a copy
- * it shows a tick for a moment and a polite live region says "Copied".
- */
 export function CodeBlock({ code, className, size = "md" }: { code: string; className?: string; size?: "md" | "sm" }) {
   const t = useT();
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");

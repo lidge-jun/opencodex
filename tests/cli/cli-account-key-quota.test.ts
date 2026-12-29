@@ -361,7 +361,6 @@ test("#8397 human text gives the reason and the age of the last read; unknown re
   expect(lines[6]).toContain("probe: unavailable; balance UNKNOWN (not read)");
   expect(lines[7]).toContain("probe: balance UNKNOWN (provider reported none); read 1 min ago");
   for (const line of [lines[1], lines[3], lines[4], lines[5], lines[6], lines[7]]) expect(line).not.toMatch(/\b0%|USD 0/);
-  // Display-only: a malformed read time is dropped, not fatal to the listing.
   expect(Object.hasOwn(projectApiKeyQuotaRows(body([row({ quotaReadAt: "yesterday" })]), "openrouter").rows[0]!, "quotaReadAt")).toBe(false);
 });
 

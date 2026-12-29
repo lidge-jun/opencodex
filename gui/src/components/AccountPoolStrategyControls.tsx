@@ -27,7 +27,7 @@ const STRATEGY_HINT_KEYS = {
   "fill-first": "accountPool.strategyHintFillFirst",
 } as const;
 
-export interface AccountPoolStrategyControlsProps {
+interface AccountPoolStrategyControlsProps {
   strategy: AccountPoolStrategy;
   codex?: boolean;
   threshold?: number;
@@ -35,20 +35,12 @@ export interface AccountPoolStrategyControlsProps {
   disabled?: boolean;
   strategySelectId?: string;
   stickyInputId?: string;
-  /**
-   * Hide the visual strategy label when the surrounding card title already reads
-   * "Rotation strategy". The select keeps its aria-label, so the accessible name
-   * survives while the duplicated on-screen text disappears.
-   */
   onStrategyChange(strategy: AccountPoolStrategy): void;
   onStickyDraftChange(value: string): void;
   /** Optional draft overrides React state when steppers commit in the same tick as a draft change. */
   onStickyCommit(nextDraft?: string): void;
 }
 
-/**
- * Shared strategy select + round-robin sticky limit for Codex / Anthropic account pools.
- */
 export default function AccountPoolStrategyControls({
   strategy,
   codex = false,

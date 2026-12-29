@@ -1,3 +1,4 @@
+import { BUN_PROBE_CWD, bunProbeFlags, selfProbeUsesBun } from "./bun-probe-policy.mjs";
 import { probeSpawnSync } from "./mutation-guard.mjs";
 
 /**
@@ -106,8 +107,8 @@ export function probeProxyEndpoint(port, hostname = "127.0.0.1", timeoutMs = 150
   try {
     const probe = probeSpawnSync(
       process.execPath,
-      ["-e", script, host, String(port), String(timeoutMs)],
-      { encoding: "utf8", timeout: timeoutMs + 1500, windowsHide: true },
+      [...(selfProbeUsesBun ? bunProbeFlags() : []), "-e", script, host, String(port), String(timeoutMs)],
+      { cwd: selfProbeUsesBun ? BUN_PROBE_CWD : undefined, encoding: "utf8", timeout: timeoutMs + 1500, windowsHide: true },
     );
     const out = probe.stdout ?? "";
     if (out.includes("LIVE")) return "live";

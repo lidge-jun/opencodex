@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
@@ -22,11 +23,7 @@ function deferred() {
 }
 
 describe("Models manual price editor", () => {
-  const globals = [
-    "document", "window", "navigator", "localStorage", "sessionStorage",
-    "IS_REACT_ACT_ENVIRONMENT", "fetch", "setInterval", "clearInterval",
-  ] as const;
-  let previousGlobals: Record<(typeof globals)[number], PropertyDescriptor | undefined>;
+  let dom: DomHarness;
   let testWindow: Window;
   let container: HTMLElement;
   let root: Root | null;
@@ -50,18 +47,11 @@ describe("Models manual price editor", () => {
 
   beforeEach(() => {
     clearClientResourceStoresForTests();
-    previousGlobals = Object.fromEntries(globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)])) as typeof previousGlobals;
-    testWindow = new Window({ url: "http://localhost/#models" });
-    Object.defineProperties(globalThis, {
-      document: { configurable: true, value: testWindow.document },
-      window: { configurable: true, value: testWindow },
-      navigator: { configurable: true, value: testWindow.navigator },
-      localStorage: { configurable: true, value: testWindow.localStorage },
-      sessionStorage: { configurable: true, value: testWindow.sessionStorage },
-      IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-      setInterval: { configurable: true, value: () => 1 },
-      clearInterval: { configurable: true, value: () => {} },
-    });
+    dom = installDom({ url: "http://localhost/#models", lang: "en", windowGlobals: ["sessionStorage"], saveGlobals: ["fetch", "setInterval", "clearInterval"], createHost: true });
+    testWindow = dom.window;
+    container = dom.host;
+    dom.setGlobal("setInterval", () => 1);
+    dom.setGlobal("clearInterval", () => {});
     rows = [
       { provider: "xai-demo", id: "grok-4.6", namespaced: "xai-demo/grok-4.6", disabled: false, manualPricing: true },
       { provider: "xai-demo", id: "vendor/custom", namespaced: "xai-demo/vendor/custom", disabled: false, custom: true, customId: "custom-1" },
@@ -88,75 +78,77 @@ describe("Models manual price editor", () => {
     multiplierReceiptLost = false;
     pricingRefreshes = 0;
     pricingRefreshResponse = null;
-    testWindow.localStorage.setItem("ocx-lang", "en");
     testWindow.localStorage.setItem("ocx-models-collapsed:v2", JSON.stringify([]));
     testWindow.sessionStorage.setItem("ocx.models.catalog.v1:http://localhost", JSON.stringify({
       models: rows, providers, selectedModels: {}, disabled: [], contextCaps: {}, contextCapValue: 350_000,
     }));
-    globalThis.fetch = (async (input, init) => {
-      const url = String(input);
-      if (url.endsWith("/api/providers/xai-demo/model-costs")) {
-        if (init?.method === "PUT") {
-          const body = JSON.parse(String(init.body)) as Mutation;
-          mutations.push(body);
-          if (putGate) await putGate.promise;
-          if (body.cost === null) delete modelCosts[body.modelId];
-          else modelCosts[body.modelId] = body.cost;
-          rows = rows.map(row => row.provider === "xai-demo" && row.id === body.modelId
-            ? { ...row, manualPricing: body.cost !== null } : row);
-          return putResponse ? putResponse(body) : Response.json({ ok: true, provider: "xai-demo", ...body });
-        }
-        reads.push({ url, init });
-        if (getGate) await getGate.promise;
-        if (getFailure) return Response.json({ error: "unavailable" }, { status: 503 });
-        return getResponse ? getResponse() : Response.json({
-          provider: "xai-demo", modelCosts, ...(storedMultiplier === null ? {} : { priceMultiplier: storedMultiplier }),
-        });
-      }
-      if (url.endsWith("/api/providers/xai-demo/price-multiplier")) {
-        const body = JSON.parse(String(init!.body)) as { multiplier: number | null };
-        multiplierPuts.push(body);
-        storedMultiplier = body.multiplier;
-        if (multiplierReceiptLost) throw new TypeError("connection dropped after persisting");
-        return Response.json({ ok: true, provider: "xai-demo", multiplier: body.multiplier });
-      }
-      if (url.endsWith("/api/pricing/refresh")) {
-        pricingRefreshes++;
-        return pricingRefreshResponse ? pricingRefreshResponse() : Response.json({
-          ok: true, sources: { "models-dev": { ok: true, count: 3 }, openrouter: { ok: true, count: 2 } },
-        });
-      }
-      if (url.endsWith("/api/models")) {
-        catalogReads++;
-        if (catalogGate) await catalogGate.promise;
-        if (catalogFailure) return Response.json({ error: "unavailable" }, { status: 503 });
-        return Response.json(rows);
-      }
-      if (url.endsWith("/api/providers")) return Response.json(providers);
-      if (url.endsWith("/api/selected-models")) return Response.json({ selected: {} });
-      if (url.endsWith("/api/provider-context-caps")) return Response.json({ caps: {} });
-      if (url.endsWith("/api/aliases")) return Response.json({ providers: {}, models: {}, defaults: { global: false, providers: {} } });
-      if (url.endsWith("/api/combos")) return Response.json({ combos: [] });
-      if (url.endsWith("/api/shadow-call-settings")) return Response.json({ enabled: false, model: "" });
-      if (url.endsWith("/api/v2")) return Response.json({ enabled: false, agentsMaxThreadsConflict: false, multiAgentMode: "default" });
-      return new Response(null, { status: 404 });
-    }) as typeof fetch;
-    container = testWindow.document.createElement("div");
-    testWindow.document.body.appendChild(container as never);
+    dom.setFetch((async (input, init) => {
+          const url = String(input);
+          if (url.endsWith("/api/providers/xai-demo/model-costs")) {
+            if (init?.method === "PUT") {
+              const body = JSON.parse(String(init.body)) as Mutation;
+              mutations.push(body);
+              if (putGate) await putGate.promise;
+              if (body.cost === null) delete modelCosts[body.modelId];
+              else modelCosts[body.modelId] = body.cost;
+              rows = rows.map(row => row.provider === "xai-demo" && row.id === body.modelId
+                ? { ...row, manualPricing: body.cost !== null } : row);
+              return putResponse ? putResponse(body) : Response.json({ ok: true, provider: "xai-demo", ...body });
+            }
+            reads.push({ url, init });
+            if (getGate) await getGate.promise;
+            if (getFailure) return Response.json({ error: "unavailable" }, { status: 503 });
+            return getResponse ? getResponse() : Response.json({
+              provider: "xai-demo", modelCosts, ...(storedMultiplier === null ? {} : { priceMultiplier: storedMultiplier }),
+            });
+          }
+          if (url.endsWith("/api/providers/xai-demo/price-multiplier")) {
+            const body = JSON.parse(String(init!.body)) as { multiplier: number | null };
+            multiplierPuts.push(body);
+            storedMultiplier = body.multiplier;
+            if (multiplierReceiptLost) throw new TypeError("connection dropped after persisting");
+            return Response.json({ ok: true, provider: "xai-demo", multiplier: body.multiplier });
+          }
+          if (url.endsWith("/api/pricing/refresh")) {
+            pricingRefreshes++;
+            return pricingRefreshResponse ? pricingRefreshResponse() : Response.json({
+              ok: true, sources: { "models-dev": { ok: true, count: 3 }, openrouter: { ok: true, count: 2 } },
+            });
+          }
+          if (url.endsWith("/api/models")) {
+            catalogReads++;
+            if (catalogGate) await catalogGate.promise;
+            if (catalogFailure) return Response.json({ error: "unavailable" }, { status: 503 });
+            return Response.json(rows);
+          }
+          if (url.endsWith("/api/providers")) return Response.json(providers);
+          if (url.endsWith("/api/selected-models")) return Response.json({ selected: {} });
+          if (url.endsWith("/api/provider-context-caps")) return Response.json({ caps: {} });
+          if (url.endsWith("/api/aliases")) return Response.json({ providers: {}, models: {}, defaults: { global: false, providers: {} } });
+          if (url.endsWith("/api/combos")) return Response.json({ combos: [] });
+          if (url.endsWith("/api/shadow-call-settings")) return Response.json({ enabled: false, model: "" });
+          if (url.endsWith("/api/v2")) return Response.json({ enabled: false, agentsMaxThreadsConflict: false, multiAgentMode: "default" });
+          return new Response(null, { status: 404 });
+        }) as typeof fetch);
     root = null;
   });
 
   afterEach(async () => {
-    clearClientResourceStoresForTests();
-    if (root) await act(async () => root!.unmount());
-    getGate?.resolve();
-    putGate?.resolve();
-    catalogGate?.resolve();
-    testWindow.close();
-    for (const key of globals) {
-      const descriptor = previousGlobals[key];
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else Reflect.deleteProperty(globalThis, key);
+    try {
+      clearClientResourceStoresForTests();
+      await dom.unmount(root);
+    } finally {
+      try {
+        getGate?.resolve();
+        putGate?.resolve();
+        catalogGate?.resolve();
+      } finally {
+        try {
+          clearClientResourceStoresForTests();
+        } finally {
+          await dom.teardown();
+        }
+      }
     }
   });
 

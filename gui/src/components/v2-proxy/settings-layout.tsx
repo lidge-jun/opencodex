@@ -4,16 +4,6 @@ import { HelpCircleIcon } from "@hugeicons/core-free-icons";
 import { useT } from "../../i18n/shared";
 import { cn } from "@/lib/utils";
 
-/*
- * Settings building blocks for the expert pages (Proxy details, Advisor), after the React Bits
- * Pro settings forms: a titled frame with a one-line lede, an inset body of ruled rows, and
- * each row as label + one-line hint on the left and its control on the right. Long policy
- * text stays one click away behind the row's "?" instead of filling the page.
- *
- * These hold v1 controls (the app's Select, .switch, .btn), so no container here carries
- * `ui-v2`: its reset would outrank the bridge that paints those controls.
- */
-
 export function SettingsSection({ id, title, lede, children, className }: {
   id: string;
   title: ReactNode;
@@ -67,7 +57,7 @@ export function HelpButton({ label, expanded, controls, onClick, buttonRef, popu
   );
 }
 
-export interface SettingsRowProps {
+interface SettingsRowProps {
   label: ReactNode;
   /** Wires a native <label> to the control (Select ids, inputs). Without it the label is text. */
   labelFor?: string;

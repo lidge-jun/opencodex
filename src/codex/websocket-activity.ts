@@ -84,7 +84,6 @@ export class CodexWebSocketActivity {
   /** Identities overflowed or were ambiguous: completion of client work cannot be proved. */
   get untracked(): boolean { return this.untrackedResults; }
 
-  /** Read-only: whether this input returns at least one result the socket is waiting for. */
   returnsPending(input: unknown): boolean {
     if (this.untrackedResults || !Array.isArray(input)) return false;
     for (const item of input) {
@@ -157,7 +156,6 @@ export class CodexWebSocketActivity {
     this.lastUsed = ++activityOrder;
   }
 
-  /** Each turn retains its own busy reference, including superseded async cleanup. */
   beginTurn(input: unknown): () => void {
     this.turns += 1;
     this.touch();
@@ -188,7 +186,6 @@ export class CodexWebSocketActivity {
     if (this.settleResults(input).length) this.changed();
   }
 
-  /** Settles returned results; the keys taken off the pending set. Notifies nobody. */
   private settleResults(input: unknown): string[] {
     const settled: string[] = [];
     if (this.untrackedResults) return settled;

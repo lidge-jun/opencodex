@@ -6,17 +6,9 @@ import {
 } from "../account-namespaces";
 import type { RawEntry } from "./parsing";
 
-/** Stable nonsemantic marker used to distinguish generated rows from provider-owned rows. */
 export const CODEX_ACCOUNT_BOUND_CATALOG_KIND = "account-selector-v1";
 
-/**
- * Public selectors whose configured account row still exists.
- *
- * Stale mappings stay in config so exact routing keeps failing closed, but they must not advertise
- * a deleted account. Credential health, pause, and reauthentication state intentionally do not
- * churn catalog identity. Selector keys have already passed config's nonempty, single-segment
- * namespace validation. Only those public keys leave this boundary; private account ids do not.
- */
+/** Public selectors whose configured account row still exists. */
 export function visibleCodexAccountSelectors(
   config: Pick<OcxConfig, "codexAccounts" | "codexAccountNamespaces" | "codexAccountPickerEnabled">,
 ): string[] {

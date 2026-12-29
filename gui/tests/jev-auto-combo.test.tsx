@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, useEffect, useState } from "react";
 import type { Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -14,9 +15,7 @@ import { readModelsTab } from "../src/pages/models-tab";
 import { toPutBody, type ComboItem, type ComboTarget } from "../src/combo-workspace-data";
 import { chooseOption, selectTrigger, selectValue } from "./helpers/custom-select";
 
-const globals = ["document", "window", "navigator", "localStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previousGlobals: Record<(typeof globals)[number], unknown>;
-let originalFetch: typeof globalThis.fetch;
+let dom: DomHarness;
 let testWindow: Window;
 let root: Root | null;
 
@@ -33,6 +32,7 @@ const models = [
 const existing: ComboItem = {
   id: "fallback",
   model: "combo/fallback",
+  revision: "rev-fallback",
   alias: null,
   nativeAlias: false,
   displayName: null,
@@ -114,28 +114,12 @@ test.each([
 });
 
 beforeEach(() => {
-  previousGlobals = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previousGlobals;
-  originalFetch = globalThis.fetch;
-  testWindow = new Window({ url: "http://localhost/#providers/jev" });
-  Object.defineProperty(testWindow.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  dom = installDom({ url: "http://localhost/#providers/jev", navigatorLanguage: "en-US", saveGlobals: ["fetch"] });
+  testWindow = dom.window;
   root = null;
 });
 
-afterEach(async () => {
-  if (root) await act(async () => { root?.unmount(); });
-  Object.defineProperty(globalThis, "fetch", { configurable: true, value: originalFetch });
-  testWindow.close();
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
-  }
-});
+afterEach(async () => { await dom.teardown(root); });
 
 async function flush(rounds = 3) {
   await act(async () => {

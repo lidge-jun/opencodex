@@ -1,14 +1,3 @@
-/**
- * CODEX_HOME-keyed transition state and coordinator transaction ownership.
- *
- * The original JSON read/compare/replace was called a CAS while native and
- * history writers held different locks. It was not one: an old Worker could
- * replace N+1 with stale N. This module owns the SQLite row, the conditional
- * UPDATE, and the opaque one-shot capability backed by an already-open
- * `BEGIN IMMEDIATE` transaction.
- *
- * Design record: devlog/_fin/260804_codex_write_substrate/005_contract.md §1.
- */
 import { randomUUID } from "node:crypto";
 import {
   chmodSync,
@@ -187,8 +176,9 @@ export class CodexCoordinatorTransactionError extends Error {
   }
 }
 
-class CodexCoordinatorLegacyAmbiguousError extends CodexCoordinatorTransactionError {
-  constructor(message: string) {
+export class CodexCoordinatorLegacyAmbiguousError extends CodexCoordinatorTransactionError {
+  /** `routedWithoutRow`: the database exists, has no row, and Codex is routed. An interrupted first connection leaves that. */
+  constructor(message: string, readonly routedWithoutRow = false) {
     super(message);
     this.name = "CodexCoordinatorLegacyAmbiguousError";
   }
@@ -380,6 +370,7 @@ function assertInitialStateCanBeCreated(): void {
   if (classifyNativeRoutedResidue().kind !== "clean") {
     throw new CodexCoordinatorLegacyAmbiguousError(
       "A missing coordinator row cannot be initialized while native Codex routing residue exists.",
+      true,
     );
   }
 }

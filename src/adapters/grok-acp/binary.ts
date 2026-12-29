@@ -1,10 +1,7 @@
 /**
- * Binary discovery, executable identity tracking, and version probing for Grok Build (`grok`).
- *
- * Resolves an explicit absolute `OPENCODEX_GROK_ACP_BIN` override (a relative override is refused
- * and never falls back to discovery), then `grok` on `PATH`, then standard user install locations
- * (`~/.grok/bin`, `~/.local/bin`, `/usr/local/bin`, `/opt/homebrew/bin`). Caches version verdicts
- * keyed by `(realpath, dev, ino, size, mtimeNs, ctimeNs)`; unreadable probes are never cached.
+ * Binary discovery, executable identity tracking, and version probing for Grok Build (`grok`). Caches
+ * version verdicts keyed by `(realpath, dev, ino, size, mtimeNs, ctimeNs)`; unreadable probes are
+ * never cached.
  */
 import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
@@ -60,9 +57,8 @@ export function isStandaloneCursorVersionOutput(output: string): boolean {
 }
 
 /**
- * Inspect ACP `initialize` result and refuse if the agent explicitly identifies as a non-Grok
- * CLI (e.g., standalone `cursor-agent`, `vibe`, or `antigravity`). Note: `grok` 1.0.116 may omit
- * `agentInfo`, so an absent `agentInfo` is accepted after `--version` verification.
+ * Inspect ACP `initialize` result and refuse if the agent explicitly identifies as a non-Grok CLI
+ * (e.g., standalone `cursor-agent`, `vibe`, or `antigravity`).
  */
 export function grokInitializeRefusal(initResult: unknown): string | undefined {
   if (!initResult || typeof initResult !== "object" || Array.isArray(initResult)) return undefined;
@@ -146,10 +142,7 @@ export type RunGrokVersion = (binary: string) => Promise<string | undefined>;
 
 const versionCache = new Map<string, { identity: string; verdict: GrokVersionProbe }>();
 
-/**
- * Probe `grok --version` once per executable identity. Refuses standalone non-Grok binaries;
- * unreadable probes are never cached so a fixed install recovers immediately.
- */
+/** Probe `grok --version` once per executable identity. */
 export async function probeGrokVersion(
   binary: string,
   run: RunGrokVersion,

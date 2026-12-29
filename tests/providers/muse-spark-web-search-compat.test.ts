@@ -75,15 +75,6 @@ function build(modelId: string, rawBody: Record<string, unknown>): Record<string
 
 const toolsOf = (body: Record<string, unknown>) => body.tools as Array<Record<string, unknown>>;
 
-/**
- * Muse Spark's Responses gateway 400s a plain `web_search` carrying provider-rejected
- * fields, while accepting the preview shape and a bare `web_search` (#2617, #3378).
- *
- * The field is not ours: Codex emits it from `web_search_tool_type: TextAndImage`. This is
- * the same incompatibility class Codex itself handles for Bedrock by selecting text-only
- * search, so dropping exactly the refused field at the adapter boundary is a compatibility
- * guard rather than a symptom patch — the tool type and every other accepted option survive.
- */
 describe("#2617/#3378 Muse Spark web_search compatibility", () => {
   test("drops rejected fields from a plain web_search, keeping the tool and its other fields", () => {
     const body = build("muse-spark-1.2-contributor", { tools: [webSearchTool()] });
@@ -125,16 +116,10 @@ describe("#2617/#3378 Muse Spark web_search compatibility", () => {
     const defaults = getProviderRegistryEntry("opencode-go")?.modelWireDefaults ?? {};
     expect(defaults["muse-spark-1.3-contributor"]).toBe("openai-responses");
     expect(defaults["muse-spark-1.2-contributor"]).toBe("openai-responses");
-    // An exact-model allowlist, not a family rule: a sibling must not be dragged along.
     expect(defaults["muse-spark-1.2"]).toBeUndefined();
     expect(defaults["muse-spark-1.3"]).toBeUndefined();
   });
 
-  /**
-   * 1.3 shipped 2026-09-02 on the same Zen wire with the same spec as 1.2. The guard
-   * used to be an equality check on the 1.2 id, so selecting 1.3 would have sent the
-   * refused field straight through and 400ed every Codex web_search request.
-   */
   test("Muse Spark 1.3 Contributor gets the same web_search sanitization", () => {
     const body = build("muse-spark-1.3-contributor", { tools: [webSearchTool()] });
     const tool = toolsOf(body)[0]!;
@@ -269,13 +254,6 @@ describe("#2617/#3378 Muse Spark web_search compatibility", () => {
     expect(Object.hasOwn(tool, "indexed_web_access")).toBe(false);
   });
 
-  /**
-   * Both direct-Meta providers ship a non-Contributor `defaultModel`, and Meta's refusal is a
-   * gateway schema rule that holds for every Muse model it serves. Keying the strip on the
-   * Contributor-only id list left `muse-spark-1.3` 400ing on every Codex turn whose client
-   * attaches its default web_search tool — the same equality-shaped hole the 1.3 id hit on the
-   * Zen wire, one tier over.
-   */
   test("direct Meta strips the fields on the non-Contributor tiers too", () => {
     for (const modelId of ["muse-spark-1.3", "muse-spark-1.2"]) {
       const body = buildForProvider(META_PROVIDER, modelId, {
@@ -284,7 +262,6 @@ describe("#2617/#3378 Muse Spark web_search compatibility", () => {
       const [plain, preview] = toolsOf(body);
       expect(Object.hasOwn(plain!, "search_content_types")).toBe(false);
       expect(Object.hasOwn(plain!, "indexed_web_access")).toBe(false);
-      // The destination is the predicate here, not the id: it must not swallow the preview shape.
       expect(preview!.search_content_types).toEqual(["text", "image"]);
       expect(preview!.indexed_web_access).toBe(true);
     }

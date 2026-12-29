@@ -84,8 +84,6 @@ describe("Cursor cancel provenance", () => {
   test("a cancel we did not request surfaces as a real transport failure", async () => {
     const { failure } = await runCancelTurn({});
 
-    // Before this change the adapter treated ANY NGHTTP2_CANCEL as benign and returned silently,
-    // leaving the turn with zero adapter events — reported as `completed` on the non-streaming path.
     expect(failure).toBeDefined();
     expect(failure).toBeInstanceOf(CursorUnexpectedCancelError);
     // The message must not claim an intentional suspension: that would misdirect diagnosis of a
@@ -157,7 +155,6 @@ describe("isCursorBenignCancelError provenance", () => {
     // exists to explain: without this the one diagnostic that matters has no error code.
     const wrapped = new CursorUnexpectedCancelError(cancelError());
     expect((wrapped as { code?: string }).code).toBe("NGHTTP2_CANCEL");
-    // Carrying the code must NOT make it benign again — provenance still wins.
     expect(isCursorBenignCancelError(wrapped)).toBe(false);
   });
 });

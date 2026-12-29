@@ -1,7 +1,5 @@
-/**
- * Agent Client Protocol (v1) framing, option/mode selection, prompt projection, and usage mapping
- * for the official Cursor CLI (`cursor-agent --disable-auto-update acp`).
- */
+// Agent Client Protocol (v1) framing, option/mode selection, prompt projection, and usage mapping for the
+// official Cursor CLI (`cursor-agent --disable-auto-update acp`).
 import { parseDataUrl } from "../image";
 import type { AdapterEvent, OcxParsedRequest, OcxToolCall, OcxUsage } from "../../types";
 
@@ -170,12 +168,7 @@ export function parseCursorModes(raw: unknown): CursorModesState | undefined {
   };
 }
 
-/**
- * Select a Cursor ACP session mode from the advertised list (mirrors `goat2-engine-cursor/src/flavor.rs`):
- * - `agent` selects `"agent"` if offered.
- * - `plan` selects `"plan"` if offered, else falls back to `"ask"`.
- * - `ask` selects `"ask"` if offered.
- */
+/** Select a Cursor ACP session mode from the advertised list (mirrors `goat2-engine-cursor/src/flavor.rs`). */
 export function selectCursorSessionMode(
   desired: CursorSessionMode,
   modes: CursorModesState | undefined,

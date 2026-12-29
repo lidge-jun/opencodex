@@ -458,7 +458,6 @@ describe("kiro retry fetch", () => {
     expect(res.status).toBe(400);
     expect(text).toContain("kiro_profile_required");
     expect(text).toContain("ocx account login kiro --reauth");
-    // Non-retryable: exactly one upstream call.
     expect(mock.calls).toHaveLength(1);
   });
 

@@ -136,7 +136,6 @@ describe("kimi", () => {
       kimiModelAlias("anthropic/claude-opus-4-8"),
       kimiModelAlias("gpt-5.5"),
     ]);
-    // Dropping models never drops the provider block.
     expect(doc.providers[OPENCODE_PROVIDER_ID]!.type).toBe("openai");
   });
 
@@ -172,12 +171,13 @@ describe("contributions describe what a writer would own", () => {
     expect(paths).toContain(`providers.${OPENCODE_PROVIDER_ID}`);
     expect(paths).toContain(`models.${kimiModelAlias("anthropic/claude-opus-4-8")}`);
     expect(paths).toContain(`models.${kimiModelAlias("gpt-5.5")}`);
-    // The omitted model is not owned either — ownership follows what we wrote.
     expect(paths).not.toContain(`models.${kimiModelAlias("mystery/model")}`);
   });
 
   test("every client's fragments point at real entries in its own document", () => {
     for (const clientId of EXPORT_CLIENT_IDS) {
+      // Gemini CLI's export is its .env alone. Both files: tests/clients/gemini-cli-client.test.ts.
+      if (clientId === "gemini-cli") continue;
       const document = buildClientConfig(clientId, ctx());
       for (const fragment of EXPORT_CLIENTS[clientId].buildContribution(ctx()).fragments) {
         // Read through the writer's own segment grammar: Raycast's path holds
@@ -192,7 +192,9 @@ describe("summarizers describe the bytes the user receives", () => {
   test("each client counts its own document shape", () => {
     for (const clientId of EXPORT_CLIENT_IDS) {
       const summary = EXPORT_CLIENTS[clientId].summarize(buildClientConfig(clientId, ctx()));
-      expect(summary.modelCount).toBeGreaterThan(0);
+      // Gemini CLI has no model list.
+      if (clientId === "gemini-cli") expect(summary.modelCount).toBe(0);
+      else expect(summary.modelCount).toBeGreaterThan(0);
       expect(summary.modelsWithoutLimits).toBeGreaterThanOrEqual(0);
       expect(summary.modelsWithoutLimits).toBeLessThanOrEqual(summary.modelCount);
     }

@@ -120,23 +120,13 @@ export function normalizeClaudeCompatibilityUsageLog(value: unknown): PersistedC
 
 export type UsageStatus = "reported" | "unreported" | "unsupported" | "estimated";
 /**
- * A persisted account label: a Codex pool account (`main`/`p<hex6>`) or a non-Codex OAuth
- * provider account (`o<hex6>`, #2699).
- *
- * The old name `CodexUsageAccountLogLabel` is kept as an alias because it is exported and used
- * across modules; the two predicates below are what callers should choose between.
+ * A persisted account label: a Codex pool account (`main`/`p<hex6>`) or a non-Codex OAuth provider
+ * account (`o<hex6>`, #2699).
  */
 export type UsageAccountLogLabel = "main" | `p${string}` | `o${string}` | `k${string}`;
 export type CodexUsageAccountLogLabel = UsageAccountLogLabel;
 
-/**
- * Accepts EITHER label family. This is the predicate the persistence writers use, so widening
- * it here is what stops six separate call sites from silently dropping an `o`-label -- including
- * two in the live request path (`request-log.ts:972` and `:1187`).
- *
- * The name is unchanged deliberately: renaming it would touch every call site for no behavior,
- * and the widened contract is what every one of those sites wanted.
- */
+/** Accepts EITHER label family. */
 export function isCodexUsageAccountLogLabel(value: unknown): value is UsageAccountLogLabel {
   return value === "main" || (typeof value === "string" && ACCOUNT_LOG_LABEL_RE.test(value));
 }
@@ -146,7 +136,7 @@ export function isCodexPoolAccountLogLabel(value: unknown): value is "main" | `p
   return value === "main" || (typeof value === "string" && CODEX_ACCOUNT_LOG_LABEL_RE.test(value));
 }
 
-/** Anthropic pool account tag (#8383): exactly the `p<hex6>` label of its logged provider, nothing else. */
+/** Anthropic pool account tag: exactly the `p<hex6>` label of its logged provider, nothing else. */
 export function isAnthropicAccountTag(value: unknown): value is `p${string}` {
   return typeof value === "string" && CODEX_ACCOUNT_LOG_LABEL_RE.test(value);
 }
@@ -219,40 +209,28 @@ export interface PersistedUsageAttempt extends InferenceProviderFields {
   status: number;
   durationMs: number;
   /**
-   * True only when the upstream stream died after its 200 head was committed,
-   * so the row must not meter as a success the client never received.
-   * Absent on ordinary attempts so old rows keep their exact shape.
+   * True only when the upstream stream died after its 200 head was committed, so the row must not
+   * meter as a success the client never received.
    */
   streamAborted?: boolean;
-  /** TTFT relative to THIS attempt's start (WP4); unset for non-streaming/tool-only. */
+  /** TTFT relative to THIS attempt's start; unset for non-streaming/tool-only. */
   firstOutputMs?: number;
   sendCount: number;
   recoveryKinds: AttemptRecoveryKind[];
-  /**
-   * Recoveries this attempt was eligible for and did not make. Absent on ordinary attempts so
-   * old rows keep their exact shape.
-   */
+  /** Recoveries this attempt was eligible for and did not make. */
   recoveryWithheld?: AttemptRecoveryWithheld[];
   usageStatus: UsageStatus;
-  /**
-   * True when the proxy answered this turn locally and issued no upstream request. It travels on
-   * the attempt itself rather than as a `finishRequestAttempt` argument because that function is
-   * called from six places, and a new parameter would silently default to the wrong answer at any
-   * one of them that was missed. Absent on ordinary attempts so old rows keep their exact shape.
-   */
+  /** True when the proxy answered this turn locally and issued no upstream request. */
   locallyAnswered?: boolean;
   /** Stable non-PII identity for the Codex pool account that served this attempt. */
   accountLogLabel?: CodexUsageAccountLogLabel;
-  /** Anthropic pool account that served this attempt: the p-label of its provider (#8383). */
+  /** Anthropic pool account that served this attempt: the p-label of its provider. */
   accountTag?: `p${string}`;
   inputTokenEstimate?: number;
   usage?: OcxUsage;
   totalTokens?: number;
   errorCode?: string;
-  /**
-   * Provenance of this attempt's cache detail. Absent on rows written before the distinction
-   * existed, where `classifyCacheTelemetryProvenance` reconstructs the pre-existing reading.
-   */
+  /** Provenance of this attempt's cache detail. */
   cacheProvenance?: CacheTelemetryProvenance;
   /** Installation-local exact Compatibility Lab route-subject digest for this attempt. */
   labRouteSubjectId?: string;
@@ -264,76 +242,37 @@ export interface PersistedUsageAttempt extends InferenceProviderFields {
   /** Adapter-produced tier fact for this physical attempt; absent on pre-B0 rows. */
   tierOutcome?: AttemptTierOutcome;
   /**
-   * #4191: content-free stage record of a Codex WS upstream exchange that
-   * served this attempt (frame size, counters, close code, versions). Absent
-   * on HTTP-transport attempts and pre-instrumentation rows. Numbers,
-   * booleans, and semver strings only — never reason text, headers, or
-   * account identifiers.
+   * #4191: content-free stage record of a Codex WS upstream exchange that served this attempt (frame
+   * size, counters, close code, versions).
    */
   codexWsStage?: CodexWsStageRecord;
   /** #9434: transport, pacing wait, time to headers or first event, and bytes of the send that served it. */
   wire?: AttemptWire;
-  /**
-   * What this attempt delivered, as five bounded counts (#3983). Absent on attempts whose
-   * transport does not pass through the Responses bridge and on pre-instrumentation rows.
-   */
+  /** What this attempt delivered, as five bounded counts. */
   deliverySummary?: AttemptDeliverySummary;
-  /**
-   * How far this attempt's exchange got and why it failed, in the shared vocabulary (#2366).
-   *
-   * Both values are closed roster members, so the pair can be a metric label and a grouping key
-   * without a masking pass. Absent on a completed attempt and on every row written before the
-   * attribution existed. The resend verdict these two imply is NOT stored: it is derived at read
-   * time, so a stored row can never carry a verdict the current table would no longer reach.
-   */
+  /** How far this attempt's exchange got and why it failed, in the shared vocabulary. */
   failureStage?: RequestFailureStage;
   failureCause?: RequestFailureCause;
   /** Frozen ingestion-time outcome of `providers.<name>.modelPriceReferences` for this attempt. */
   priceReferenceSnapshot?: PersistedPriceReferenceSnapshot;
 }
 
-/**
- * What one logical request spent upstream, and why (#4546, devlog 040 slice D).
- *
- * `sendCount` counts physical sends per ATTEMPT, which answers the wrong question: a user turn
- * that failed over twice and fanned out to three combo targets is one turn, and the number an
- * operator needs is the total that reached upstream carrying the full prompt. These fields are
- * that total, decomposed by how much of it is explained.
- */
+/** What one logical request spent upstream, and why. */
 export interface PersistedRequestSpend extends RequestSpendTotals {
   /** Budget profile that produced `reserved`, so a count can be read against the policy it obeyed. */
   policyVersion?: string;
-  /**
-   * Why the pool binding moved during this request. A move discards the warmed prompt-cache
-   * prefix, so the reason belongs next to the send count rather than a page away from it.
-   */
+  /** Why the pool binding moved during this request. */
   moveReasons?: CodexAffinityReason[];
 }
 
 const MAX_PERSISTED_MOVE_REASONS = 8;
-// Model selectors are NOT length-bound at admission: configured and discovered
-// model ids reach MODEL_DISCOVERY_MAX_MODEL_ID_LENGTH, and the wire `model`
-// field is raw client input. Persisting a plain prefix would merge selectors
-// that share it, so over-long selectors persist as prefix + a digest of the
-// FULL selector — bounded, deterministic, and still exact-matchable.
+// Model selectors are NOT length-bound at admission: configured and discovered model ids reach
+// MODEL_DISCOVERY_MAX_MODEL_ID_LENGTH, and the wire `model` field is raw client input.
 const MAX_PERSISTED_REQUESTED_MODEL_LEN = 130;
 const REQUESTED_MODEL_DIGEST_HEX_LEN = 16;
 const LOGICAL_REQUEST_ID_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
 
-/**
- * Persisted form of the wire model selector. Selectors within the bound persist
- * verbatim; longer selectors persist as a prefix plus a short digest of the full
- * value, so two distinct selectors that share the prefix never collapse into one
- * persisted identity. Exact-match readers (`requested_model = ?`) must encode
- * lookup input through this same function. Idempotent — encoded forms fit the
- * bound — which matters because rows are normalized again on read.
- *
- * Idempotence has one cost: a literal selector that equals another selector's
- * persisted form is indistinguishable from it, so both rows share one display
- * value and one exact-match filter. Reaching that needs the caller to send the
- * exact prefix-and-digest string; keeping them apart would need a separate
- * full-selector digest column.
- */
+/** Persisted form of the wire model selector. */
 export function encodePersistedRequestedModel(selector: string): string {
   if (selector.length <= MAX_PERSISTED_REQUESTED_MODEL_LEN) return selector;
   const digest = createHash("sha256")
@@ -348,11 +287,7 @@ export function isLogicalRequestId(value: unknown): value is string {
   return typeof value === "string" && LOGICAL_REQUEST_ID_RE.test(value);
 }
 
-/**
- * A spend record is trusted only when every count is a non-negative integer and the decomposition
- * holds. A hand-edited row that reports more settled spend than it sent would understate exactly
- * the quantity the record exists to expose, so the whole record is dropped instead.
- */
+/** A spend record is trusted only when every count is a non-negative integer and the decomposition holds. */
 export function normalizeRequestSpend(value: unknown): PersistedRequestSpend | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const spend = value as Record<string, unknown>;
@@ -391,11 +326,7 @@ export interface PersistedUsageEntry extends LinkRequestLogCarrier, DaybreakProg
   client?: UsageClient;
   /** Bounded product name of an unrecognized client; see `usageClientName`. */
   clientName?: string;
-  /**
-   * Identity of the ONE logical request this row belongs to (#4546), minted by
-   * `createRequestExecutionBudget` at ingress. `requestId` identifies a log row; a retry layer,
-   * a repair leg and a combo child are all the same logical request, and only this field says so.
-   */
+  /** Identity of the ONE logical request this row belongs to, minted by `createRequestExecutionBudget` at ingress. */
   logicalRequestId?: string;
   timestamp: number;
   provider: string;
@@ -412,9 +343,9 @@ export interface PersistedUsageEntry extends LinkRequestLogCarrier, DaybreakProg
   inboundProtocol?: "responses" | "chat" | "messages";
   /** Stable non-PII identity for Codex Pool usage; absent for Direct/non-Codex traffic. */
   accountLogLabel?: CodexUsageAccountLogLabel;
-  /** Anthropic pool account of the row's provider (#8383); never read by account summaries. */
+  /** Anthropic pool account of the row's provider; never read by account summaries. */
   accountTag?: `p${string}`;
-  /** Best-effort chat/session correlation for Logs grouping (#330). */
+  /** Best-effort chat/session correlation for Logs grouping. */
   conversationId?: string;
   resolvedModel?: string;
   /** Model the upstream actually served (openai-model header or response body). */
@@ -442,9 +373,9 @@ export interface PersistedUsageEntry extends LinkRequestLogCarrier, DaybreakProg
   tierOutcome?: AttemptTierOutcome;
   status: number;
   durationMs: number;
-  /** TTFT relative to the request start (WP4); unset for non-streaming/tool-only. */
+  /** TTFT relative to the request start; unset for non-streaming/tool-only. */
   firstOutputMs?: number;
-  /** Request-relative generation window (#6309): first output item, last output delta. Written as a pair. */
+  /** Request-relative generation window: first output item, last output delta. Written as a pair. */
   genStartMs?: number;
   lastOutputMs?: number;
   usageStatus: UsageStatus;
@@ -461,20 +392,13 @@ export interface PersistedUsageEntry extends LinkRequestLogCarrier, DaybreakProg
   priceReferenceSnapshot?: PersistedPriceReferenceSnapshot;
   /** Provenance of this row's cache detail; absent rows are reconstructed, never assumed observed. */
   cacheProvenance?: CacheTelemetryProvenance;
-  // Failure diagnostics (devlog/_plan/260716_claudecode_hardening/030): persisted for
-  // status>=400 or non-completed terminals so incidents survive the in-memory ring buffer.
+  // Failure diagnostics: persisted for status>=400 or non-completed terminals so incidents survive the
+  // in-memory ring buffer.
   errorCode?: string;
-  /**
-   * Closed, like `closeReason` beside it has always been. It was `string` while it was only
-   * rendered; it is a grouping-key slot now, and the value is assembled from an upstream
-   * terminal frame, so an open type here is the one way upstream text could reach that key.
-   */
+  /** Closed, like `closeReason` beside it has always been. */
   terminalStatus?: RequestTerminalStatus;
   closeReason?: RequestCloseReason;
-  /**
-   * Legacy input only: older rows carried upstream error text here. It is read once on load to
-   * derive upstreamCondition / rateLimitResetAt and is never written or returned.
-   */
+  /** Legacy input only: older rows carried upstream error text here. */
   upstreamError?: string;
   /** Proxy-classified upstream condition (src/lib/upstream-condition.ts); a closed enum. */
   upstreamCondition?: UpstreamCondition;
@@ -486,57 +410,32 @@ export interface PersistedUsageEntry extends LinkRequestLogCarrier, DaybreakProg
   transportPhase?: "pre_headers" | "mid_stream" | "terminal_sse";
   /** Whether the terminal came from upstream or a proxy-generated tail. */
   terminalSource?: "upstream" | "synthetic";
-  /**
-   * What happened to this request's Codex pool binding, and why (#4546). A move discards the
-   * prompt-cache prefix warmed on the previous account, so it is recorded as an event rather
-   * than left to be inferred from account labels across rows. Additive; older rows omit it.
-   */
+  /** What happened to this request's Codex pool binding, and why. */
   affinity?: CodexAffinityMove;
   affinityReason?: CodexAffinityReason;
   /** Provider cache-affinity outcome for key-pool routes; additive, older rows omit it. */
   cacheAffinity?: CacheAffinityOutcome;
   cacheAffinityReason?: CacheAffinityLogReason;
-  /**
-   * Set when this request dropped account-bound continuation after a Codex pool
-   * account change. Never an account identifier.
-   */
+  /** Set when this request dropped account-bound continuation after a Codex pool account change. */
   conversationStateScrub?: "account-change";
-  /**
-   * Bounded route-decision trace (RI-01): why this provider/model/account was
-   * selected. Additive field; old rows without it parse unchanged. Never
-   * contains prompts, credentials, or hidden reasoning.
-   */
+  /** Bounded route-decision trace (RI-01): why this provider/model/account was selected. */
   routeDecision?: RouteDecisionTraceV1;
   /** Privacy-bounded JEV selection metadata; model usage remains in attempts[]. */
   jevDecision?: PersistedJevDecisionV1;
   /** Closed Claude protocol codes only; absent on older rows. */
   claudeCompatibility?: PersistedClaudeCompatibilityLog;
-  /**
-   * Observed protocol path (PF-02): fixed vocabulary only. Re-validated on every read; older
-   * rows and rows that fail validation carry none, and are never back-filled by guessing.
-   */
+  /** Observed protocol path (PF-02): fixed vocabulary only. */
   protocolTrace?: ProtocolTraceV1;
-  /** The request body as received (#3023): wire bytes, Content-Encoding, decoded bytes. Absent on older rows. */
+  /** The request body as received: wire bytes, Content-Encoding, decoded bytes. Absent on older rows. */
   requestBody?: RequestBodyFacts;
-  /** How a Claude Messages response reached the client (#9692): counters and offsets only. */
+  /** How a Claude Messages response reached the client: counters and offsets only. */
   clientDelivery?: ClientDeliveryFacts;
-  /**
-   * How far this request got and why it failed (#2366). Projected from the attempt that ended
-   * the request so every surface reads the answer off the same row. Absent on a completed
-   * request and on rows written before the attribution existed.
-   */
+  /** How far this request got and why it failed. */
   failureStage?: RequestFailureStage;
   failureCause?: RequestFailureCause;
 }
 
-/**
- * Attribution for the logical request, projected from the attempt that ended it (#2366).
- *
- * Carried on the entry as well as the attempt because the three surfaces that have to agree read
- * the entry: a projection that had to reach into `attempts` to answer "why did this fail" would
- * be reading a different row from the exporter, which is the disagreement the landed terminal
- * classifier already removed once.
- */
+/** Attribution for the logical request, projected from the attempt that ended it. */
 export interface PersistedRequestFailureAttribution {
   failureStage?: RequestFailureStage;
   failureCause?: RequestFailureCause;
@@ -545,12 +444,7 @@ export interface PersistedRequestFailureAttribution {
 const KNOWN_REQUEST_FAILURE_STAGES: ReadonlySet<string> = new Set(REQUEST_FAILURE_STAGES);
 const KNOWN_REQUEST_FAILURE_CAUSES: ReadonlySet<string> = new Set(REQUEST_FAILURE_CAUSES);
 
-/**
- * Same closed-set discipline as `isKnownTransportPhase`, with the set DERIVED from the roster
- * rather than restated. The recovery vocabulary was written twice once -- as a union and as the
- * read-back whitelist -- and a member present in only one of them is written to disk and dropped
- * on the next read, which loses exactly the field that says why the row failed.
- */
+/** Same closed-set discipline as `isKnownTransportPhase`, with the set DERIVED from the roster rather than restated. */
 export function isKnownRequestFailureStage(value: unknown): value is RequestFailureStage {
   return typeof value === "string" && KNOWN_REQUEST_FAILURE_STAGES.has(value);
 }
@@ -580,13 +474,7 @@ const KNOWN_USAGE_SURFACES = new Set<NonNullable<PersistedUsageEntry["surface"]>
   "grok",
 ]);
 
-/**
- * The serializer guard for `surface`. Two failure modes shaped this: a literal
- * whitelist ("claude" | "claude-desktop" only) silently dropped every NEW surface at
- * write time, while a plain truthy spread would persist junk values from hand-edited
- * logs. Membership in this set is the middle path: adding a surface here is one edit,
- * and unknown values are still dropped.
- */
+/** The serializer guard for `surface`. */
 export function isKnownUsageSurface(value: unknown): value is NonNullable<PersistedUsageEntry["surface"]> {
   return typeof value === "string" && KNOWN_USAGE_SURFACES.has(value as NonNullable<PersistedUsageEntry["surface"]>);
 }
@@ -628,11 +516,9 @@ export function isKnownTerminalSource(value: unknown): value is NonNullable<Pers
   return typeof value === "string" && KNOWN_TERMINAL_SOURCES.has(value as NonNullable<PersistedUsageEntry["terminalSource"]>);
 }
 
-/**
- * The persisted entry is built by an explicit whitelist, so a field the writer sets but this
- * normalizer does not name is dropped without a word. #4592 added the affinity record at the
- * call site and it never reached disk for exactly that reason.
- */
+// The persisted entry is built by an explicit whitelist, so a field the writer sets but this normalizer
+// does not name is dropped without a word. #4592 added the affinity record at the call site and it never
+// reached disk for exactly that reason.
 const KNOWN_AFFINITY_MOVES = new Set<NonNullable<PersistedUsageEntry["affinity"]>>([
   "reused", "held", "detour", "rebound", "new_bind", "cleared", "unbound",
 ]);
@@ -676,15 +562,7 @@ export function usageTotalTokens(usage: OcxUsage | undefined): number | undefine
   return usageDisplayTotalTokens(usage);
 }
 
-/**
- * Providers whose adapters can only estimate usage (no authoritative per-turn frame).
- * Callers should pass the route ADAPTER when available; the name-prefix match is a
- * fallback for paths that only know the configured provider name (e.g. "cursor-mykey").
- *
- * Kiro is on the list because most of what reaches the log is a guess: a figure taken off the
- * bridged Responses wire derives its input from the context checkpoint. The adapter opts a
- * measured figure out with `upstreamReported`, set where it reads Kiro's own tokenUsage frame.
- */
+/** Providers whose adapters can only estimate usage (no authoritative per-turn frame). */
 function isEstimatedUsageProvider(providerOrAdapter: string): boolean {
   return providerOrAdapter === "kiro" || providerOrAdapter.startsWith("kiro-")
     || providerOrAdapter === "cursor" || providerOrAdapter.startsWith("cursor-");
@@ -693,13 +571,7 @@ function isEstimatedUsageProvider(providerOrAdapter: string): boolean {
 export function usageForFinalLog(
   provider: string,
   usage: OcxUsage | undefined,
-  /**
-   * True when the proxy answered this turn locally and issued no upstream request. Such a turn's
-   * zero counts are EXACT, so the provider-wide estimated marking must not apply: Kiro and Cursor
-   * are marked estimated because their adapters can only guess a real inference's usage, and a
-   * turn with no inference has nothing to guess. Without this, a no-send turn is indistinguishable
-   * from a real one whose usage frame never arrived.
-   */
+  /** True when the proxy answered this turn locally and issued no upstream request. */
   locallyAnswered = false,
 ): OcxUsage | undefined {
   if (!usage) return undefined;
@@ -721,12 +593,7 @@ function normalizeUsageValue(usage: OcxUsage | undefined): OcxUsage | undefined 
   return {
     inputTokens: usage.inputTokens,
     outputTokens: usage.outputTokens,
-    // Absolute active-context checkpoint (types.ts). Stateful providers such as Kiro report
-    // per-attempt usage only, so this field is the ONLY carrier of the cumulative context
-    // figure once the log records raw adapter usage instead of re-parsing the bridged wire
-    // (usageFromBridge, request-log.ts). Omitting it here silently dropped Kiro's context
-    // growth from every persisted row. It is deliberately NOT folded into totalTokens:
-    // a checkpoint is not a per-request total and must never be summed across requests.
+    // Absolute active-context checkpoint (types.ts).
     ...(typeof usage.contextTotalTokens === "number" ? { contextTotalTokens: usage.contextTotalTokens } : {}),
     ...(typeof usage.totalTokens === "number" ? { totalTokens: usage.totalTokens } : {}),
     ...(typeof usage.cachedInputTokens === "number" ? { cachedInputTokens: usage.cachedInputTokens } : {}),
@@ -971,12 +838,7 @@ function normalizeUsageAttempt(raw: unknown): PersistedUsageAttempt | null {
   };
 }
 
-/**
- * #4191: a persisted stage record is trusted only when every field matches the
- * exchange's own shapes. Anything else — a hand-edited number as a string, an
- * injected free-form field — drops the whole record rather than passing
- * attacker text into the DTO.
- */
+/** #4191: a persisted stage record is trusted only when every field matches the exchange's own shapes. */
 // Total over the terminal union by `satisfies`; a type-only import keeps the WS transport out of
 // this module's runtime graph.
 const CODEX_WS_TERMINAL_EVENT_NAMES = {
@@ -1033,10 +895,8 @@ function normalizeCodexWsStageRecord(value: unknown): CodexWsStageRecord | undef
 }
 
 /**
- * Pairing rule for reasoning diagnostics, shared with the live request-log capture path:
- * a non-empty string, a non-negative finite number, or a boolean only for
- * `reasoning.enabled`. The field name itself is validated separately at capture time;
- * persisted rows may carry legacy field names, so this checks only the value shape.
+ * Pairing rule for reasoning diagnostics, shared with the live request-log capture path: a non-empty
+ * string, a non-negative finite number, or a boolean only for `reasoning.enabled`.
  */
 export function isValidReasoningWireValue(
   wireField: unknown,
@@ -1074,13 +934,7 @@ export interface ServedModelEchoSource {
   responseModelEcho?: string;
 }
 
-/**
- * True when `served` is the client's own selector echoed back rather than a model the upstream
- * reported. Anthropic routes answer with the Codex-facing selector (`anthropic/claude-opus-5-5`),
- * and recording that as the served model painted every such row as rerouted. A value equal to
- * the wire model is never an echo. On adapter paths the upstream's real model is not observable
- * at all, so this only removes a false signal; passthrough `openai-model` observations are kept.
- */
+/** True when `served` is the client's own selector echoed back rather than a model the upstream reported. */
 export function isClientSelectorEcho(source: ServedModelEchoSource, served: string | undefined): boolean {
   if (served === undefined) return false;
   const wire = source.wireModel ?? source.model;
@@ -1103,10 +957,9 @@ export function recordObservedServedModel(
 }
 
 /**
- * Model ids a row's own route already names, which an upstream-reported served or resolved model
- * must equal to be recorded: the routed model (also without its provider prefix), the wire model,
- * the requested model and alias, and each attempt's target. The bundled Codex catalog is checked
- * by {@link knownModelIdentity} itself.
+ * Model ids a row's own route already names, which an upstream-reported served or resolved model must
+ * equal to be recorded: the routed model (also without its provider prefix), the wire model, the
+ * requested model and alias, and each attempt's target.
  */
 export function routeKnownModels(source: ServedModelEchoSource & { attempts?: unknown }): string[] {
   const known: string[] = [];
@@ -1127,13 +980,7 @@ export function routeKnownModels(source: ServedModelEchoSource & { attempts?: un
   return known;
 }
 
-/**
- * Model identity fields for a log row. The served model is sanitized, and a resolvedModel that
- * only echoed a dropped served model is dropped with it, so the rejected value cannot survive
- * under the other name. A client-selector echo is dropped the same way, which also repairs
- * rows persisted before the echo was filtered at capture. Both are kept only when they equal a
- * model id the row's route already names (or the bundled catalog pins); see {@link knownModelIdentity}.
- */
+/** Model identity fields for a log row. */
 export function modelIdentityLogFields(source: ServedModelEchoSource & { resolvedModel?: string; servedModel?: unknown; attempts?: unknown }): {
   resolvedModel?: string; servedModel?: string; wireModel?: string;
 } {
@@ -1150,7 +997,6 @@ export function modelIdentityLogFields(source: ServedModelEchoSource & { resolve
   };
 }
 
-/** Test seam: the normalization branch old rows take is worth asserting directly. */
 export function normalizeUsageEntryForTest(entry: PersistedUsageEntry): PersistedUsageEntry {
   return normalizeUsageEntry(entry);
 }
@@ -1197,10 +1043,9 @@ export function normalizeUsageEntry(entry: PersistedUsageEntry): PersistedUsageE
     model: entry.model,
     ...(isKnownUsageSurface(entry.surface) ? { surface: entry.surface } : {}),
     ...(typeof entry.apiKeyId === "string" && entry.apiKeyId.trim()
-      // Deliberately NOT capped. `capMetadataString` protects free-form metadata
-      // from unbounded growth, but this is a lookup key: truncating it makes the
-      // persisted id stop matching the configured one, and the rollup silently
-      // reports zero for a key that is very much in use.
+      // Deliberately NOT capped. `capMetadataString` protects free-form metadata from unbounded growth,
+      // but this is a lookup key: truncating it makes the persisted id stop matching the configured one,
+      // and the rollup silently reports zero for a key that is very much in use.
       ? { apiKeyId: entry.apiKeyId }
       : {}),
     ...(isKnownAdmissionKind(entry.admissionKind) ? { admissionKind: entry.admissionKind } : {}),

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { atomicWriteFileNoFollow, atomicWriteFileNoFollowUnclaimed } from "../config/atomic-write";
 import { ownerScope, samePidSpace, startIdentityOf } from "../lib/process-holder.mjs";
 import { assertSpendLedgerOwnerHeld } from "../lib/spend-ledger-owner";
+import { commandInvocation } from "../lib/win-exec";
 import { openVerifiedPidfd } from "../service/health-sentinel-linux";
 import { windowsOwnedProcessNative } from "../service/windows-process-native";
 import { heldHomeId, holdWriterEpoch, homeLeaseSnapshot, recordLockPaths, type HomeLease } from "./home-lease";
@@ -120,6 +121,8 @@ class Registry {
   blocked = false;
   private bytes: string | null = null;
   private children: RecordEntry[] = [];
+  /** Records the startup sweep could not retire, and whether a later launch attempt proved the exit. */
+  private unconfirmed = new Map<RecordEntry, boolean>();
 
   constructor(readonly home: string, readonly epoch: number, readonly lockUnsupported: boolean) {
     this.path = join(home, lockUnsupported ? ownerFile(this.holder, epoch) : FILE);
@@ -158,6 +161,11 @@ class Registry {
     this.blocked = true;
   }
 
+  /** Whether this server succeeds the one that wrote the record and shares its PID space. */
+  private mayRetire(row: RecordEntry): boolean {
+    return row.homeId === this.homeId && row.writerEpoch < this.epoch && samePidSpace(row.ownerScope, ownerScope());
+  }
+
   recover(): void {
     if (this.lockUnsupported) {
       // No proof of exclusion: never read, replace or sweep another owner's registry.
@@ -172,7 +180,7 @@ class Registry {
     const pending = new Set(this.children);
     const signalled: RecordEntry[] = [];
     for (const row of this.children) {
-      if (row.homeId !== this.homeId || row.writerEpoch >= this.epoch || !samePidSpace(row.ownerScope, ownerScope())) continue;
+      if (!this.mayRetire(row)) continue;
       const state = observeHolder(row);
       if (state === "exited") { pending.delete(row); continue; }
       if (state !== "running" || row.pid === process.pid || row.bootId !== this.holder.bootId || !ownerExited(row)) continue;
@@ -188,16 +196,41 @@ class Registry {
     // One deadline for the entire sweep. A delivered signal alone does not prove an exit.
     const deadline = performance.now() + 1_000;
     for (const row of signalled) {
-      while (observeHolder(row) === "running" && performance.now() < deadline) Bun.sleepSync(5);
-      if (observeHolder(row) === "exited") pending.delete(row);
+      // Decide on one observation. A zombie reads as exited, then as unknown while its parent reaps it.
+      for (;;) {
+        const state = observeHolder(row);
+        if (state === "exited") pending.delete(row);
+        if (state === "exited" || performance.now() >= deadline) break;
+        Bun.sleepSync(5);
+      }
     }
     if (pending.size !== this.children.length) this.save([...pending]);
-    if (pending.size) this.block();
+    if (pending.size) {
+      for (const row of pending) this.unconfirmed.set(row, false);
+      console.warn("Managed child launches suspended. OpenCodex could not confirm that every process in owned-processes.json has exited. Each launch attempt checks again.");
+    }
+  }
+
+  /**
+   * A child can exit after the sweep's deadline. Its record goes before any launch is admitted.
+   * An exit stays proved, because the PID can be reused by a process whose identity is unreadable.
+   */
+  private retireUnconfirmed(): void {
+    let waiting = false;
+    for (const [row, proved] of this.unconfirmed) {
+      if (proved) continue;
+      if (this.mayRetire(row) && observeHolder(row) === "exited") this.unconfirmed.set(row, true);
+      else waiting = true;
+    }
+    if (waiting) throw new Error("Managed child cleanup is unconfirmed");
+    this.save(this.children.filter(row => !this.unconfirmed.has(row)));
+    this.unconfirmed.clear();
   }
 
   admit(key?: string): void {
     if (this.blocked) throw new Error("Managed child cleanup is unconfirmed");
     this.check();
+    if (this.unconfirmed.size) this.retireUnconfirmed();
     if (key && this.children.some(row => row.key === key && observeHolder(row) !== "exited")) {
       throw new Error("A managed tunnel is still running");
     }
@@ -242,7 +275,7 @@ type ManagedChild = {
   kill(signal: NodeJS.Signals): unknown;
 };
 
-function exited(child: ManagedChild): boolean {
+function exited(child: Pick<ManagedChild, "exitCode" | "signalCode">): boolean {
   return child.exitCode != null || child.signalCode != null;
 }
 
@@ -269,6 +302,10 @@ function launchOwned<T extends ManagedChild>(
     onExit(child, release);
     return child;
   } catch (cause) {
+    // For a batch shim the handle is cmd.exe. Ending only that would leave the CLI it started.
+    if (process.platform === "win32" && !exited(child)) {
+      try { killOwnedProcessTreeSync(child.pid); } catch { /* the handle below still ends the leader */ }
+    }
     try { child.kill("SIGKILL"); } finally { registry.block(); }
     throw new Error("Could not register managed child", { cause });
   }
@@ -288,6 +325,29 @@ export function serverTracksChildren(): boolean {
 
 export function spawnOwnedCli(command: string, args: readonly string[], options: SpawnOptions): ChildProcess {
   return spawnOwnedNode("cli", () => spawn(command, args, options));
+}
+
+/**
+ * One ACP or app-server child with piped stdio, started by its own path so that a launcher sees the name it was called
+ * by. A Windows batch shim (`codex.cmd` from npm) has to run through cmd.exe, because Bun refuses it with EINVAL.
+ * cmd.exe is then the leader, so only a tree kill reaches the CLI.
+ */
+export function spawnOwnedAcp(binary: string, args: readonly string[], options: { cwd: string; env: Record<string, string> }): ChildProcess {
+  const { file, args: argv, options: extra } = commandInvocation(binary, args, process.platform, { env: options.env });
+  // cmd.exe reads one line. It would drop the rest of the arguments without an error.
+  if (extra.windowsVerbatimArguments && args.some(arg => /[\0\r\n]/.test(arg))) {
+    throw new Error("A Windows batch launcher cannot take an argument with a line break.");
+  }
+  // A bare name would be searched for. Take the one from Windows when the scoped environment names none.
+  const command = /^cmd(\.exe)?$/i.test(file) ? `${process.env.SystemRoot ?? "C:\\Windows"}\\System32\\cmd.exe` : file;
+  return spawnOwnedNode("acp", () => spawn(command, argv, {
+    ...options,
+    ...extra,
+    stdio: ["pipe", "pipe", "pipe"],
+    windowsHide: true,
+    shell: false,
+    detached: process.platform !== "win32",
+  }));
 }
 
 /** Synchronous last resort for still-owned live trees, separate from restart recovery. */
@@ -336,21 +396,29 @@ export function createOwnedProcessShutdownRegistry(
   };
 }
 
-type TrackedChild = { pid?: number; once(event: "exit", listener: () => void): unknown };
+type TrackedChild = Pick<ManagedChild, "pid" | "exitCode" | "signalCode"> & { once(event: "exit", listener: () => void): unknown };
 
 /** Install one last-resort exit hook per adapter, and discard the PID as soon as its leader exits. */
-export function createChildShutdownHooks() {
-  const registry = createOwnedProcessShutdownRegistry();
+export function createChildShutdownHooks(kill: (pid: number) => void = killOwnedProcessTreeSync) {
+  const children = new Set<TrackedChild>();
+  const killAll = () => {
+    for (const child of children) {
+      // Another "exit" listener can end this process before the child is released. Its PID is free by then.
+      if (!child.pid || exited(child)) continue;
+      try { kill(child.pid); } catch { /* best effort at process exit */ }
+    }
+  };
   let installed = false;
   return {
-    killAll: registry.killAll,
+    killAll,
     track(child: TrackedChild, override?: Pick<OwnedProcessShutdownRegistry, "track">): () => void {
       if (!child.pid || child.pid < 1) return () => {};
       if (!override && !installed) {
         installed = true;
-        process.once("exit", registry.killAll);
+        process.once("exit", killAll);
       }
-      const release = (override ?? registry).track(child.pid);
+      if (!override) children.add(child);
+      const release = override ? override.track(child.pid) : () => { children.delete(child); };
       child.once("exit", release);
       return release;
     },

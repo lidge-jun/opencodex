@@ -158,11 +158,9 @@ describe("kiro Builder ID request-scoped service profile", () => {
   test("the fallback never becomes the account's identity, region, or stored metadata", async () => {
     const builderId = { authType: "aws_sso_oidc" as const, ssoRegion: "eu-central-1" };
 
-    // The identity resolver keeps answering "this account owns no profile".
     expect(resolveKiroProfileArn(builderId)).toBeUndefined();
     expect(resolveKiroRequestProfileArn(builderId)).toBe(KIRO_BUILDER_ID_SERVICE_PROFILE_ARN);
 
-    // Region inference must not be pinned to the fallback's us-east-1.
     expect(resolveKiroApiRegion(builderId)).toBe("eu-central-1");
 
     await saveCredential("kiro", {
@@ -208,9 +206,6 @@ describe("kiro Builder ID request-scoped service profile", () => {
   });
 
   test("an accountless Builder ID import sends the fallback inside the CLI envelope, not the IDE one", async () => {
-    // Regression for the wire-path/resolver split: the auth type here comes from the local import,
-    // never from _kiroAuthContext, so a guard that re-derived Builder ID from the request context
-    // would send the fallback ARN while shaping the call as an enterprise IDE request.
     seedKiroCliBuilderIdSession();
 
     const parsed = parsedWith(undefined);

@@ -39,10 +39,7 @@ const DEFAULT_CONTEXT_USAGE_TTL_MS = 60 * 60 * 1_000;
 const DEFAULT_MAX_CLIENT_TOOL_CALLS = 330;
 
 export interface CursorContextUsageControls {
-  /**
-   * Last observed absolute context size for the same Cursor conversation and uncompacted context
-   * epoch. Used only when the current turn produces output but no checkpoint.
-   */
+  /** Last observed absolute context size for the same Cursor conversation and uncompacted context epoch. */
   carryForwardTokens?: number;
   /** Persist a fresh checkpoint for later turns in this conversation. */
   recordContextTokens?: (tokens: number) => void;
@@ -63,13 +60,7 @@ interface CursorContextUsageEntry {
   updatedAt: number;
 }
 
-/**
- * Bounded numeric-only carry-forward for Cursor context usage. Cursor checkpoints are absolute
- * active-context sizes, but client-tool suspension can end a turn before a checkpoint arrives. Keep
- * only the last known total per provider conversation so a no-checkpoint finalize does not overwrite
- * a real active-context value with the current turn's tiny output delta. Context text, tool args,
- * and model output are never stored here.
- */
+/** Bounded numeric-only carry-forward for Cursor context usage. */
 export function createCursorContextUsageTracker(options: { maxEntries?: number; ttlMs?: number; now?: () => number } = {}): CursorContextUsageTracker {
   const maxEntries = options.maxEntries ?? DEFAULT_CONTEXT_USAGE_MAX_ENTRIES;
   const ttlMs = options.ttlMs ?? DEFAULT_CONTEXT_USAGE_TTL_MS;
@@ -148,26 +139,12 @@ export interface CursorProtobufEventState {
   usage: OcxUsage;
   /**
    * Absolute conversation context size from Cursor's `conversationCheckpointUpdate.usedTokens`
-   * (authoritative cumulative context, NOT a per-turn delta). Kept separate from `usage.outputTokens`
-   * so it is never folded into the additive per-turn output count. Surfaced as `done.usage.totalTokens`
-   * so Codex's `last_token_usage.total_tokens` reflects the real active context. Mirrors the Kiro
-   * contextUsagePercentage SOT fix (devlog 142.10): absolute context and additive output must not
-   * share one field, or Codex double-counts (e.g. 10000 then 10300 surfacing as 20300).
+   * (authoritative cumulative context, NOT a per-turn delta).
    */
   contextTokens?: number;
-  /**
-   * Request-local input estimate derived from the payload actually sent to Cursor.
-   * Used only when neither a checkpoint nor a carry-forward is available — a restart
-   * clears the tracker, and reporting inputTokens=0 makes Codex see an almost-empty
-   * context (#373). Never written back into the tracker: only real checkpoints are.
-   */
+  /** Request-local input estimate derived from the payload actually sent to Cursor. */
   estimatedInputTokens?: number;
-  /**
-   * Session-level last-known absolute context size for this Cursor conversation. This is a fallback
-   * for no-checkpoint client-tool finalize turns only; any checkpoint observed during the current
-   * turn remains authoritative, with monotonic max semantics unless a compaction boundary reset the
-   * conversation cache before the turn.
-   */
+  /** Session-level last-known absolute context size for this Cursor conversation. */
   contextCarryForwardTokens?: number;
   recordContextTokens?: (tokens: number) => void;
   openToolCalls: Map<string, { name: string; args: string; awaitingNativeArgs?: boolean }>;
@@ -185,10 +162,7 @@ export interface CursorProtobufEventState {
   toolSchemas?: Map<string, unknown>;
   /** Cursor wire-name → original Responses/Codex tool name for this request. */
   cursorToolNameMap?: Map<string, string>;
-  /**
-   * Bare names WE advertised as synthetic structured-edit tools on this request.
-   * See structuredEditCallIsOurs: conversion is gated on provenance, not on the name.
-   */
+  /** Bare names WE advertised as synthetic structured-edit tools on this request. */
   syntheticStructuredEditToolNames?: ReadonlySet<string>;
   translatorBudget?: TranslatorBudget;
   /**
@@ -213,19 +187,9 @@ export interface CursorProtobufEventState {
 }
 
 
-/**
- * Did WE advertise this bare tool name as a synthetic structured-edit tool on this request?
- *
- * Provenance, not a name test. `edit_file` / `multi_edit` are ordinary names a client or MCP
- * server may legitimately expose, and `cursorStructuredEditTools` already refuses to shadow one
- * that exists. Converting on the name alone would undo that refusal at the other end of the
- * request: the client's own call would be silently re-emitted as `apply_patch`, or dropped with
- * an error naming a conversion the user never asked for.
- *
- * Absent set = we advertised nothing, so nothing converts. Fail-closed in the safe direction:
- * an unconverted structured call is a visible, recoverable failure; a wrongly converted one
- * edits a file.
- */
+// Did WE advertise this bare tool name as a synthetic structured-edit tool on this request? Fail-closed
+// in the safe direction: an unconverted structured call is a visible, recoverable failure; a wrongly
+// converted one edits a file.
 function structuredEditCallIsOurs(
   advertised: ReadonlySet<string> | undefined,
   toolName: string,
@@ -242,11 +206,7 @@ export function createCursorProtobufEventState(options: {
   cursorToolNameMap?: Map<string, string>;
   syntheticStructuredEditToolNames?: Iterable<string>;
   contextUsage?: CursorContextUsageControls;
-  /**
-   * Request-local input estimate derived from the payload actually sent. Used only
-   * when neither a checkpoint nor a carry-forward is available; never recorded into
-   * the checkpoint tracker (#373).
-   */
+  /** Request-local input estimate derived from the payload actually sent. */
   estimatedInputTokens?: number;
   translatorBudget?: TranslatorBudget;
   /** Wire model id for recording checkpoint `maxTokens` into the process-local window map. */
@@ -330,7 +290,7 @@ function decodeMcpArgs(args: McpArgs | undefined): string {
   return JSON.stringify(decodeCursorArgsMap(args?.args));
 }
 
-/** Resolve an advertised client-tool wire name, including shell_command/exec_command aliases (#399). */
+/** Resolve an advertised client-tool wire name, including shell_command/exec_command aliases. */
 function resolveAdvertisedClientToolName(
   state: CursorProtobufEventState,
   cursorWireName: string,
@@ -393,16 +353,6 @@ function normalizeJsonText(text: string, toolName: string | undefined, state: Cu
   return text;
 }
 
-/**
- * Resolve the authoritative argument string for a completed client tool call.
- *
- * Cursor sends args two ways: incrementally as `argsTextDelta` (buffered into `open.args`, never
- * streamed onward), and/or as a structured protobuf map on `toolCallCompleted`. We emit the args
- * exactly once, at completion, so they can always be schema-normalized regardless of which form
- * arrived. The completed map wins when present (canonical); otherwise the buffered streamed text is
- * preserved verbatim so the bridge can reject malformed or truncated JSON instead of silently
- * converting it to `{}`. A genuinely empty buffer remains the no-argument case.
- */
 function resolveCompletedArgs(
   buffered: string,
   args: McpArgs | undefined,
@@ -447,10 +397,8 @@ function replaceLineBlock(haystack: string, needle: string, replacement: string)
 }
 
 /**
- * Codex apply_patch matches every hunk against the original file (atomic). Cursor models
- * emit sequential multi_edit (later old_string is the text after an earlier replacement).
- * Fold only when one side contains the other as whole lines — raw substring includes()
- * merged independent edits (B8: `hello world` inside `x = hello world`).
+ * Codex apply_patch matches every hunk against the original file (atomic). Cursor models emit
+ * sequential multi_edit (later old_string is the text after an earlier replacement).
  */
 export function foldSequentialStructuredEdits(edits: StructuredEditPair[]): StructuredEditPair[] {
   const folded: StructuredEditPair[] = [];
@@ -884,12 +832,7 @@ function patchLines(text: string): string[] {
   return lines;
 }
 
-/**
- * Models often copy indent in old_string and omit it in new_string. Codex trim-matches the
- * old line and writes new_string verbatim, which strips indent. Copy old leading whitespace
- * onto a flush-left new line of the same line count. Do not change a new line that already
- * has indent (intentional dedent stays possible).
- */
+/** Models often copy indent in old_string and omit it in new_string. */
 function restoreFlushLeftIndent(oldString: string, newString: string): string {
   const oldLines = patchLines(oldString);
   const newLines = patchLines(newString);
@@ -949,11 +892,7 @@ function replacementHunk(oldString: string, newString: string): { hunk: string }
 
 /**
  * Convert a completed Cursor structured edit call (`edit_file` / `multi_edit`) into a valid Codex
- * apply_patch freeform payload (#1017). Cursor-trained models cannot emit Codex's freeform patch
- * grammar, so the adapter advertises exact-match replacement tools and performs the grammar here.
- * Returns `{ patch }` for a valid conversion, `{ error }` for a malformed call (which must never be
- * relayed verbatim: Codex would reject it locally after the HTTP 200, the reported failure mode),
- * and `undefined` for tools that are not structured edits.
+ * apply_patch freeform payload.
  */
 export type StructuredEditTranslation =
   | { patch: string; error?: undefined }
@@ -1134,13 +1073,6 @@ export function mapSyntheticMcpExecToToolEvents(
     }
   }
   // Stateless fallback (no shared event state): emit a complete, self-contained tool call.
-  //
-  // No conversion happens here by design (#1036 review). Structured-edit translation is gated on
-  // provenance — did WE advertise this bare name on THIS request — and that record lives on the
-  // request state, which this branch does not have. Converting anyway would reinstate the exact
-  // hazard the gate exists to close: a client or MCP tool legitimately named `edit_file` would be
-  // rewritten into an apply_patch it never asked for. The live path always carries state
-  // (live-transport seeds it), so this only affects direct/unit callers.
   const emittedName = responsesName;
   const emittedArgs = normalizedArgs;
   return [
@@ -1152,14 +1084,9 @@ export function mapSyntheticMcpExecToToolEvents(
   ];
 }
 
-/**
- * Record (open) a client tool call WITHOUT emitting `tool_call_start`. The outward start is deferred
- * to completion (see commitToolCall) so each Cursor tool call surfaces to the bridge as one atomic,
- * self-contained start -> delta -> end unit. This lets Cursor open several tool calls in parallel
- * (or interleave their partial-arg streams) without cross-wiring: nothing reaches the single-current-
- * call bridge until a call completes, and completed calls are emitted whole, one after another.
- * Returns an error only for a genuinely unknown (un-advertised) tool name.
- */
+// Record (open) a client tool call WITHOUT emitting `tool_call_start`. The outward start is deferred to
+// completion (see commitToolCall) so each Cursor tool call surfaces to the bridge as one atomic,
+// self-contained start -> delta -> end unit.
 function recordToolCall(state: CursorProtobufEventState, callId: string, cursorWireName: string): CursorServerMessage[] {
   if (state.completedToolCalls.has(callId)) return [];
   if (state.openToolCalls.has(callId)) return [];
@@ -1170,8 +1097,8 @@ function recordToolCall(state: CursorProtobufEventState, callId: string, cursorW
   if (state.startedClientToolCalls >= state.maxClientToolCalls) {
     return [{ type: "error", message: `Cursor exceeded client tool-call limit (${state.maxClientToolCalls})` }];
   }
-  // Prefer the advertised catalog name for Responses mapping so shell_command/exec_command aliases
-  // land on the tool Codex actually exposed this turn (#399).
+  // Prefer the advertised catalog name for Responses mapping so shell_command/exec_command aliases land
+  // on the tool Codex actually exposed this turn.
   const mapKey = advertisedName ?? normalizeCursorWireName(cursorWireName);
   state.openToolCalls.set(callId, { name: responsesToolNameFromCursorWire(mapKey, state.cursorToolNameMap), args: "" });
   state.translatorBudget?.openCall(callId);
@@ -1190,13 +1117,9 @@ function discardBufferedTextToolCalls(state: CursorProtobufEventState): void {
   delete state.bufferedTextToolCalls;
 }
 
-/**
- * Emit a completed client tool call as one atomic unit: `tool_call_start` (deferred from open time),
- * the full normalized arguments delta when present, then `tool_call_end`. The call must already be
- * recorded in `openToolCalls`. Because each completion emits a whole non-interleaved unit, the bridge
- * (which tracks a single current tool call) serializes parallel Cursor calls correctly.
- */
-/** True when the args already carry a body this call can commit, canonical or repairable (#7049). */
+// Emit a completed client tool call as one atomic unit: `tool_call_start` (deferred from open time), the
+// full normalized arguments delta when present, then `tool_call_end`.
+/** True when the args already carry a body this call can commit, canonical or repairable. */
 function cursorFreeformArgsCommittable(args: string, toolName: string): boolean {
   return canonicalCursorFreeformArgs(args, toolName).ok;
 }
@@ -1219,8 +1142,8 @@ function dropStructuredEditCall(state: CursorProtobufEventState, callId: string,
   state.openToolCalls.delete(callId);
   state.translatorBudget?.closeCall(callId);
   state.completedToolCalls.add(callId);
-  // Recoverable: a fatal adapter error becomes response.failed / upstream_server_error and
-  // the model never sees the reason. Completing with text keeps the turn alive (#1388).
+  // Recoverable: a fatal adapter error becomes response.failed / upstream_server_error and the model
+  // never sees the reason. Completing with text keeps the turn alive.
   return [{ type: "text", text: `\n${toolName} call was not converted to apply_patch: ${reason}` }];
 }
 
@@ -1238,7 +1161,7 @@ function commitToolCall(state: CursorProtobufEventState, callId: string, committ
     if (isCodexShellBridgeToolName(open.name)) return dropShellBridgeCall(state, callId, open.name);
   }
   // Structured edit calls are converted to apply_patch here so both the interactionUpdate and the
-  // native-exec mcpArgs paths emit the same valid freeform payload (#1017).
+  // native-exec mcpArgs paths emit the same valid freeform payload.
   const translation = structuredEditCallIsOurs(state.syntheticStructuredEditToolNames, open.name)
     ? translateStructuredEditCall(open.name, finalArgs)
     : undefined;
@@ -1264,12 +1187,7 @@ function commitToolCall(state: CursorProtobufEventState, callId: string, committ
   return out;
 }
 
-/**
- * Buffer Cursor's cumulative `argsTextDelta` into the open call WITHOUT emitting a delta. Args are
- * emitted once, normalized, at completion (see resolveCompletedArgs), so a mis-keyed or
- * non-canonical streamed blob can still be repaired before Codex sees it. `argsTextDelta` is
- * cumulative; keep the longest value seen.
- */
+/** Buffer Cursor's cumulative `argsTextDelta` into the open call WITHOUT emitting a delta. */
 function bufferToolArgs(state: CursorProtobufEventState, callId: string, cumulative: string): void {
   const open = state.openToolCalls.get(callId);
   if (!open) return;
@@ -1321,11 +1239,7 @@ export function mapCursorProtobufServerMessage(
   const update = serverMessage.message.value.message;
   switch (update.case) {
     case "textDelta": {
-      // Textual `[TOOL_CALL]name[ARGS]{…}` is not assistant prose. Leaving it in
-      // the text channel (even after #2305 renamed the display alias) leaks a
-      // synthetic protocol marker that later turns few-shot-mimic as inert text.
-      // Strip complete markers, buffer advertised fallbacks until finalize,
-      // and hold or suppress-scan an incomplete opener across deltas.
+      // Textual `[TOOL_CALL]name[ARGS]{…}` is not assistant prose.
       const chunk = update.value.text ?? "";
       if (!chunk && !state.pendingTextToolCall && !state.suppressedTextToolCall) return [];
       const drained = drainCursorTextToolCalls(
@@ -1491,12 +1405,10 @@ function attachAuthoritativeDetails(base: OcxUsage, authoritative: CursorWireTok
 }
 
 /**
- * Resolve the usage to report for a turn, in order of trustworthiness: authoritative
- * TurnEndedUpdate / ModelCallCompletedUpdate counts (preserving active-context checkpoint
- * totals when a checkpoint also arrived), then a checkpoint observed this turn, then the
- * session carry-forward, then the request-local estimate, then the raw per-turn counters.
- * Shared with the partial-usage path in live-transport so a failed turn reports the same
- * input side as a clean one (#373).
+ * Resolve the usage to report for a turn, in order of trustworthiness: authoritative TurnEndedUpdate
+ * / ModelCallCompletedUpdate counts (preserving active-context checkpoint totals when a checkpoint
+ * also arrived), then a checkpoint observed this turn, then the session carry-forward, then the
+ * request-local estimate, then the raw per-turn counters.
  */
 export function resolvedTurnUsage(state: CursorProtobufEventState): OcxUsage {
   const authoritative = authoritativeTurnUsage(state);
@@ -1536,20 +1448,10 @@ export function resolvedTurnUsage(state: CursorProtobufEventState): OcxUsage {
   return { ...state.usage };
 }
 
-/**
- * Finalize a Cursor turn. If any client tool call is still open (started but never completed),
- * the stream was truncated and the partial tool call must not reach Codex as a completed call
- * with corrupt/empty arguments. Emit an explicit error instead of done (fail-closed).
- * Mirrors kiro-truncation.ts behavior.
- */
-/**
- * True when this turn holds textual fallback tool calls that only turn finalization can emit.
- *
- * Cursor can close a stream with a clean Connect END_STREAM and no turnEnded frame. The transport
- * finalizes that path only for a turn it can see is unfinished, and a turn whose entire visible
- * text was a stripped marker looks empty from the outside. Without this the deferred fallback
- * would be dropped exactly when the marker was the turn's only content.
- */
+// Finalize a Cursor turn. If any client tool call is still open (started but never completed), the stream
+// was truncated and the partial tool call must not reach Codex as a completed call with corrupt/empty
+// arguments. Emit an explicit error instead of done (fail-closed).
+/** True when this turn holds textual fallback tool calls that only turn finalization can emit. */
 export function hasBufferedTextToolCalls(state: CursorProtobufEventState): boolean {
   return (state.bufferedTextToolCalls?.length ?? 0) > 0;
 }
@@ -1582,11 +1484,8 @@ export function finalizeTurnEvents(state: CursorProtobufEventState): CursorServe
   } else {
     for (const call of bufferedTextToolCalls) state.translatorBudget?.closeCall(call.callId);
   }
-  // Surface the absolute context size (when Cursor reported a checkpoint) as both totalTokens and
-  // the estimated input side of Codex's visible `input + output` counter. Codex status lines can
-  // render the additive pair instead of total_tokens, so leaving inputTokens at 0 makes a 16k-context
-  // first turn display as "9 used". Keep outputTokens as the per-turn delta and clamp the inferred
-  // input to 0 in case Cursor reports a checkpoint smaller than the streamed output delta.
+  // Surface the absolute context size (when Cursor reported a checkpoint) as both totalTokens and the
+  // estimated input side of Codex's visible `input + output` counter.
   out.push({ type: "done", usage: resolvedTurnUsage(state) });
   return out;
 }

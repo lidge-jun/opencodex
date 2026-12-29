@@ -1,16 +1,13 @@
-//! What the engine modules share.
+//! What the remaining engine modules share.
 
-pub mod time;
-
-use crate::contracts::usage::ProviderUsageSnapshot;
+use crate::contracts::ids::ProviderInstanceId;
+use goat2_usage::usage::ProviderUsageSnapshot;
 
 /// Usage-limits side effect of a provider probe.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ProbeUsageUpdate {
-    /// Leave any previously recorded usage for this instance untouched.
-    Unchanged,
     /// Record a new usage snapshot for this instance.
-    Snapshot(ProviderUsageSnapshot),
+    Snapshot(ProviderUsageSnapshot<ProviderInstanceId>),
     /// Clear any previously recorded usage for this instance (e.g. signed out or unsupported).
     Clear,
 }

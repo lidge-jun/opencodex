@@ -6,8 +6,6 @@ import { UpdateRestartRequired } from "../../src/cli/update-restart-candidate";
 import type { LiveProxy } from "../../src/server/proxy-liveness";
 import { RESTART_REQUEST_WINDOW_MS } from "../../src/desktop-update/cli";
 
-// #8246: the headless Desktop updater proves the runtime's image is the installed ocx.exe, so its
-// in-place respawn runs the installed (newer) bytes and the CLI-newer refusal must not apply.
 const target: LiveProxy = { pid: 4242, port: 10100, hostname: "127.0.0.1", source: "runtime" };
 
 function harness(role?: "client") {

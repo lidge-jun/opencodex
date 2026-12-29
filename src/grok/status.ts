@@ -20,14 +20,12 @@ const END_MARKER = "# <<< opencodex managed block <<<";
 export interface GrokStatusModel {
   /** Alias of the emitted `[model.<alias>]` table. */
   alias: string;
-  /** The model id opencodex routes for. */
   id: string;
   contextWindow?: number;
 }
 
 export interface GrokStatus {
   configPath: string;
-  /** Whether the managed fence is present in that file. */
   present: boolean;
   /** Endpoint the fence points at, parsed from the first entry. */
   baseUrl: string | null;

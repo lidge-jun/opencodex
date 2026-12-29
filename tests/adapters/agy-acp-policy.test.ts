@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agyAcpPolicyRefusal as policyRefusal, type AgyAcpPolicySignals } from "../../src/adapters/agy-acp/policy";
 import { AGY_ACP_DELEGATION, agyDisabledTools } from "../../src/adapters/agy-acp/acp";
+import { seedAgyDefaultStorage } from "../fixtures/agy-acp/default-storage";
 import { repoPath } from "../helpers/repo-root";
 import { classifyRequestPeer, currentRequestIsLocal, runWithRequestPeer } from "../../src/lib/request-peer-scope";
 import { agyAcpPreflightResponse } from "../../src/server/responses/agy-acp-preflight";
@@ -25,7 +26,6 @@ describe("request peer scope", () => {
     expect(classifyRequestPeer("hub-link", "127.0.0.1").local).toBe(false);
     expect(classifyRequestPeer("hub-management", "127.0.0.1").local).toBe(false);
     expect(classifyRequestPeer("local-control", undefined).local).toBe(false);
-    // A server that cannot report the peer (no requestIP) is never local, on a local listener too.
     expect(classifyRequestPeer("public", undefined).local).toBe(false);
     expect(classifyRequestPeer("unauthenticated-loopback", null).local).toBe(false);
   });
@@ -86,7 +86,6 @@ describe("use policy with the operator opt-out", () => {
     expect(refused({ "x-codex-turn-metadata": JSON.stringify({ subagent_kind: "thread_spawn" }) })).toBe("agy_acp_interactive_only");
     // The WebSocket frame's own copy of the turn metadata travels in the body.
     expect(refused({}, { client_metadata: { "x-codex-turn-metadata": JSON.stringify({ thread_source: "memory_consolidation" }) } })).toBe("agy_acp_interactive_only");
-    // An ordinary interactive turn, with ordinary turn metadata, still runs.
     expect(refused({ "x-codex-turn-metadata": JSON.stringify({ thread_source: "user" }) })).toBeUndefined();
   });
 
@@ -339,6 +338,9 @@ describe("OCX_AGY_ACP_DELEGATION startup override", () => {
     const root = mkdtempSync(join(tmpdir(), "ocx-agy-delegation-"));
     try {
       const env = { ...process.env, OPENCODEX_HOME: join(root, "home"), CODEX_HOME: join(root, "codex"), ...(optOut ? { OCX_FIXTURE_RESTRICT: "1" } : {}) } as NodeJS.ProcessEnv & { OPENCODEX_HOME: string; CODEX_HOME: string };
+      env.HOME = env.USERPROFILE = root;
+      env.OPENCODEX_AGY_DEFAULT_FILE_STORAGE = "1";
+      seedAgyDefaultStorage(root);
       mkdirSync(env.OPENCODEX_HOME);
       mkdirSync(env.CODEX_HOME);
       delete env.OCX_VIBE_ACP_DELEGATION;
@@ -374,7 +376,6 @@ describe("OCX_AGY_ACP_DELEGATION startup override", () => {
     expect(saved.runtime).toEqual(refused);
     expect(run("0").runtime).toEqual(refused);
     expect(run("1", true).runtime).toEqual(allowed);
-    // Only an exact value overrides the saved setting.
     expect(run("true", true).runtime).toEqual(refused);
     expect(run("false").runtime).toEqual(allowed);
   });

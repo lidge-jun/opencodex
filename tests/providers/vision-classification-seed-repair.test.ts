@@ -1,12 +1,3 @@
-/**
- * The saved-config half of the OpenCode Go DeepSeek reclassification.
- *
- * `enrichProviderFromRegistry` is fill-only and asymmetric: `noVisionModels` is filled
- * all-or-nothing and `modelInputModalities` is filled per-key BENEATH the saved value. A config
- * saved while the registry called `deepseek-v4.1-flash` text-only therefore keeps BOTH halves of
- * that claim forever, and images are stripped for a route that reads them (probed 2026-09-19).
- * Correcting the registry alone fixes new installs only.
- */
 import { describe, expect, test } from "bun:test";
 import {
   projectStaleVisionClassifications,
@@ -66,9 +57,6 @@ describe("stale vision classification migration", () => {
   });
 
   test("finishes a half-repaired row whose name is still listed", () => {
-    // The sidecar predicate reads noVisionModels BEFORE the modality list, so a row whose
-    // modalities were already corrected but whose name is still listed keeps stripping images.
-    // Leaving it alone was the gap the maintainer review found on #5164.
     const projection = projectStaleVisionClassifications(
       staleConfig({ [MODEL]: ["text", "image"], [SIBLING]: ["text"] }),
     );

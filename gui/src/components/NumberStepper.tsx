@@ -1,6 +1,6 @@
 import { IconArrowDown, IconArrowUp } from "../icons";
 
-export interface NumberStepperProps {
+interface NumberStepperProps {
   disabled?: boolean;
   /** Increase the bound value (parent owns parsing / clamping). */
   onIncrement(): void;

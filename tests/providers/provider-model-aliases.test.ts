@@ -89,7 +89,6 @@ describe("provider and model aliases", () => {
       modelId: "gemini-3.8-flash",
     });
 
-    // Canonical full name remains valid and unaffected
     expect(routeModel(c, "google-antigravity/gemini-3.8-flash")).toMatchObject({
       providerName: "google-antigravity",
       modelId: "gemini-3.8-flash",
@@ -116,7 +115,6 @@ describe("provider and model aliases", () => {
       modelId: "gemini-3.8-flash",
       routeReason: "explicit-provider-namespace",
     });
-    // Negative assertion: explicit user alias disables the built-in registry alias
     expect(() => routeModel(custom, "agy/gemini-3.8-flash")).toThrow("No provider configured for model: agy/gemini-3.8-flash");
   });
 

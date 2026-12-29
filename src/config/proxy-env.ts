@@ -173,16 +173,8 @@ function configuredNoProxyEntries(config: OcxConfig): string[] {
   return entries.map(entry => entry.trim()).filter(Boolean);
 }
 
-/**
- * Mirror `config.proxy` into HTTP(S)_PROXY env vars. Bun fetch consumes them natively; transports
- * such as the ChatGPT upstream WebSocket select the same environment explicitly. User-set HTTP(S)_PROXY
- * variables win; config fills missing scheme proxies, which take precedence over ALL_PROXY for WS.
- * localhost/127.0.0.1 are appended to NO_PROXY so the CLI's own health checks and
- * running-proxy API calls stay direct. Call once per process entry that makes outbound provider
- * requests (server start, catalog sync). `announce` prints the one-line startup banner naming
- * the outbound proxy actually in effect; only server start passes it, because on catalog sync
- * that line is noise. The URL is redacted because a proxy URL can carry credentials.
- */
+// Mirror `config.proxy` into HTTP(S)_PROXY env vars. Bun fetch consumes them natively; transports
+// such as the ChatGPT upstream WebSocket select the same environment explicitly.
 export function applyProxyEnv(config: OcxConfig, announce = false): void {
   applyProxyEnvWith(config);
   if (!announce) return;

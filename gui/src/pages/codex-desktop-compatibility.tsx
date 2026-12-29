@@ -26,6 +26,7 @@ function CompatibilityPanel({ apiBase, active }: { apiBase: string; active: bool
   const { t, locale } = useI18n();
   const [needsRefresh, setNeedsRefresh] = useState(false), [mutating, setMutating] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null), [done, setDone] = useState(false);
+  const [notSent, setNotSent] = useState(false);
   const [doneAction, setDoneAction] = useState<PanelAction["action"] | null>(null);
   // Setup stopped after saving the startup preferences: they and the running service are shown apart.
   const [partialSetup, setPartialSetup] = useState(false);
@@ -67,7 +68,7 @@ function CompatibilityPanel({ apiBase, active }: { apiBase: string; active: bool
     const current = lifecycle.current;
     if (current.pending || (action && !authorized)) return;
     current.pending = true; const generation = ++current.generation;
-    setMutating(true); setActionError(null); setDone(false); setNeedsRefresh(true);
+    setMutating(true); setActionError(null); setNotSent(false); setDone(false); setNeedsRefresh(true);
     if (action) setPartialSetup(false);
     const op = createBoundedFetch(action ? 140000 : 15000); current.operations.add(op);
     try {
@@ -90,6 +91,7 @@ function CompatibilityPanel({ apiBase, active }: { apiBase: string; active: bool
     } catch (cause) {
       if (current.alive && current.generation === generation) {
         setActionError(cause instanceof CompatibilityApiError ? cause.code : "connection_unconfirmed"); setChoice(null); setAcknowledged(false);
+        if (cause instanceof CompatibilityApiError && cause.unsent) { setNotSent(true); setNeedsRefresh(false); }
         if (cause instanceof CompatibilitySetupError) {
           // Publish what the server confirmed and what it reports now. Nothing is replayed, and
           // the action buttons stay disabled until a status refresh.
@@ -167,7 +169,7 @@ function CompatibilityPanel({ apiBase, active }: { apiBase: string; active: bool
         <DesktopCompatibilityAuthorization apiBase={apiBase} authorized={authorized} onAuthorized={authorizedFresh} />
       </div>)}
     <DesktopCompatibilityStartupSetting apiBase={apiBase} active={active} authorized={authorized && !needsRefresh} />
-    {error && <InlineBanner tone="err" role="alert"><p className="m-0">{t(error in errorLabel ? errorLabel[error as keyof typeof errorLabel] : "desktopCompat.error")}</p><code className="text-[12px] text-fg-muted">{error}</code></InlineBanner>}
+    {error && <InlineBanner tone="err" role="alert"><p className="m-0">{t(actionError && notSent ? "runtimeCompat.blocked" : error in errorLabel ? errorLabel[error as keyof typeof errorLabel] : "desktopCompat.error")}</p><code className="text-[12px] text-fg-muted">{error}</code></InlineBanner>}
     {partialSetup && snapshot && <InlineBanner tone="warn" role="status">
       {startup.data?.startOnProxyStart && startup.data.routedProviderUnlock && <p className="m-0">{t("desktopCompat.setupSaved")}</p>}
       <p className="m-0">{t("desktopCompat.setupRuntime", { state: snapshot.runtime.phase + (snapshot.runtime.usage ? " · " + snapshot.runtime.usage.mode : "") })}</p>

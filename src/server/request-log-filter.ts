@@ -1,7 +1,3 @@
-/**
- * `/api/logs` query filters over the in-memory request log. Split out of `request-log.ts`
- * (which sits at its file-size threshold) so query clauses can grow here.
- */
 import type { RequestLogEntry } from "./request-log";
 import { matchesLogConversationId } from "./request-log-conversation";
 import { isDeliveryMode } from "../protocols/contract";
@@ -34,11 +30,6 @@ export function queryRequestLogs(
   // looks correct. Attempts are matched for the same reason `provider` matches them: a
   // request that failed over should be findable by the model that actually served it.
   const model = params.get("model")?.trim();
-  // #4057: "which account served this request" is the first question asked when one provider
-  // holds several accounts, and until now the only way to answer it was to grep usage.jsonl by
-  // hand. Attempts are matched for the same reason `provider` and `model` match them: when a
-  // request failed over between pool accounts, a search for the account that finally served it
-  // has to find that request, not only the account that first refused it.
   const account = params.get("account")?.trim();
   const protocolMode = params.get("protocolMode")?.trim().toLowerCase();
   const status = params.get("status")?.trim().toLowerCase();

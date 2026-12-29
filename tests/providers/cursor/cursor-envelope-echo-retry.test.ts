@@ -751,8 +751,6 @@ describe("Cursor midstream envelope-echo remint", () => {
     clearCursorEnvelopeEchoRemintForTests();
   });
 
-  // composer-2.5-fast is a native-wire model, but since #5673 its tool results are replayed as
-  // root text like an external model's, so a pasted envelope must be stripped and reminted too.
   test.each(["cursor/composer-2.5-fast", "cursor/composer-2.5"])(
     "%s strips a mid-message envelope and rotates the conversation",
     async modelId => {

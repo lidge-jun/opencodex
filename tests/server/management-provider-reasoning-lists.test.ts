@@ -1,15 +1,3 @@
-/**
- * Provider saves and the two reasoning-replay model lists (#5563).
- *
- * `preserveReasoningContentModels` and `requiresReasoningPlaceholderModels` decide whether an
- * openai-chat provider replays `reasoning_content` on tool-call turns. PATCH had no branch for
- * either, so a patch naming only them was refused and one that also named a recognized field
- * answered 200 without them. The dashboard save rebuilds the row from a form that sends
- * neither, so it dropped them from a custom provider and reset a registry provider to its seed.
- *
- * Held in a sibling file because management-provider-validation.test.ts sits at its file-size
- * ratchet cap (d3ca5522db, #4908).
- */
 import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { managementFetch as fetch } from "../helpers/management-auth";
 import { mkdtempSync } from "node:fs";
@@ -130,7 +118,6 @@ describe("provider saves keep the reasoning-replay model lists", () => {
         requiresReasoningPlaceholderModels: ["deepseek-v4-pro"],
       });
 
-      // Beside a recognized field the list used to vanish behind a 200. It is validated now.
       const mixed = await send(url, "/api/providers?name=relay", "PATCH", {
         preserveReasoningContentModels: 12345,
         liveModels: true,
@@ -161,7 +148,6 @@ describe("provider saves keep the reasoning-replay model lists", () => {
         requiresReasoningPlaceholderModels: ["deepseek-v4-pro"],
       },
     }, async url => {
-      // The add/edit form sends neither list.
       const save = await send(url, "/api/providers", "POST", {
         name: "relay",
         provider: { adapter: "openai-chat", baseUrl: "https://relay.example/v1", defaultModel: "deepseek-v4-pro" },
@@ -184,8 +170,6 @@ describe("provider saves keep the reasoning-replay model lists", () => {
         requiresReasoningPlaceholderModels: [],
       },
     }, async url => {
-      // Catalog enrichment fills an omitted list from the registry seed, so this save used to
-      // replace the edited list with the seed and lose the opt-out.
       const save = await send(url, "/api/providers", "POST", {
         name: "deepseek",
         provider: { adapter: "openai-chat", baseUrl: "https://api.deepseek.com" },

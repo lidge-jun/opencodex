@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import { installDom } from "./helpers/dom-harness";
 import { logMatchesSurface } from "../src/pages/logs-surface-filter";
 import { logsSurfaceKeyDown } from "../src/pages/logs-surface-keydown";
 
@@ -22,10 +22,9 @@ test("Logs surface filter matches Usage buckets including Grok", () => {
   expect(logMatchesSurface({ surface: "grok" }, "codex")).toBe(false);
 });
 
-test("Classic Logs surface radios support wrapping arrows and Home/End with roving focus", () => {
-  const previousDocument = globalThis.document;
-  const win = new Window();
-  Object.defineProperty(globalThis, "document", { configurable: true, value: win.document });
+test("Logs surface radios support wrapping arrows and Home/End with roving focus", () => {
+  const dom = installDom({ url: "about:blank", coreGlobals: ["document"], reactActEnvironment: false });
+  const win = dom.window;
   try {
     for (const surface of ["all", "claude", "codex", "grok"]) {
       const button = win.document.createElement("button");
@@ -43,7 +42,6 @@ test("Classic Logs surface radios support wrapping arrows and Home/End with rovi
     logsSurfaceKeyDown(key("Enter"), "all", surface => selected.push(surface));
     expect(selected).toHaveLength(2);
   } finally {
-    Object.defineProperty(globalThis, "document", { configurable: true, value: previousDocument });
-    win.close();
+    dom.restore();
   }
 });

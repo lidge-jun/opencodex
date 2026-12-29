@@ -112,7 +112,6 @@ describe("modelCapabilityProbes management round trip", () => {
     const form = { adapter: "openai-chat", baseUrl: "https://example.test/v1", liveModels: false, models: ["m", "n"] };
     expect((await request(live, "POST", "/api/providers", { name: "caps", provider: { ...form, modelCapabilityProbes: { m: { probedAt: "x" } } } })).status).toBe(400);
     expect((await request(live, "POST", "/api/providers", { name: "caps", provider: form })).status).toBe(200);
-    // An unrelated same-destination save keeps the probe-written ladder and both flags.
     expect(loadConfig().providers.caps!.modelReasoningEfforts).toEqual({ m: ["low", "high"] });
     expect(loadConfig().providers.caps!.modelCapabilityProbes).toEqual(fixture().providers.caps!.modelCapabilityProbes);
   });

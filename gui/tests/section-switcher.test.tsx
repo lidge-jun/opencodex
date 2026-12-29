@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import type { Page } from "../src/app-routing";
@@ -13,31 +14,18 @@ import { NAV_GROUPS, visibleGroupPages } from "../src/nav-groups";
  * outside the keyed boundary is pinned in sidebar-rows.test.ts.
  */
 
-const domGlobals = ["document", "window", "navigator", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<string, PropertyDescriptor | undefined>;
+let dom: DomHarness;
 let win: Window;
 let root: Root | null = null;
 
 beforeEach(() => {
-  previous = Object.fromEntries(domGlobals.map(k => [k, Object.getOwnPropertyDescriptor(globalThis, k)]));
-  win = new Window({ url: "http://localhost/" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document },
-    window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  dom = installDom({ omit: ["localStorage"] });
+  win = dom.window;
 });
 
 afterEach(async () => {
-  if (root) await act(async () => root?.unmount());
+  await dom.teardown(root);
   root = null;
-  for (const k of domGlobals) {
-    const d = previous[k];
-    if (d) Object.defineProperty(globalThis, k, d);
-    else Reflect.deleteProperty(globalThis, k);
-  }
-  await win.happyDOM?.close?.();
 });
 
 // Arbitrary members: the component does not care which group they come from.
@@ -159,7 +147,6 @@ test("hiding the switcher under a focused button hands focus back to the parent"
   await show(false);
   expect(orphaned).toEqual(["moved"]);
 });
-
 
 test("Remote offers Remote Workspace only while it is available; Claude is never a switcher member", () => {
   const remote = NAV_GROUPS.find(group => group.id === "remote")!;

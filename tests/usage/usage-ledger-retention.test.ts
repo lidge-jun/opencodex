@@ -74,7 +74,6 @@ describe("usage ledger retention", () => {
     appendFileSync(usageLogPath(), torn);
     expect(enforceUsageLedgerSizeLimit(MIN_USAGE_LEDGER_MAX_BYTES).kind).toBe("replaced");
     const lines = readFileSync(usageLogPath(), "utf-8").split("\n");
-    // No LF was invented to make it committed: the scanner's definition is unchanged here.
     expect(lines.at(-1)).toBe(torn);
     for (const line of lines.slice(0, -1)) {
       if (line !== "") expect(() => JSON.parse(line) as unknown).not.toThrow();
@@ -97,13 +96,10 @@ describe("usage ledger retention", () => {
       onSpanCopied: () => appendFileSync(usageLogPath(), `${raced}\n`),
     });
 
-    // This is the defect the revision contract exists to close. #5063 captured a size, copied a
-    // suffix and renamed over whatever was there, so this row was silently lost.
     expect(result.kind).toBe("deferred");
     expect(result).toMatchObject({ reason: "revision-changed" });
     const after = readFileSync(usageLogPath(), "utf-8");
     expect(after).toContain("appended-during-copy");
-    // Nothing was trimmed either: the original file is exactly as it was, plus the new row.
     expect(after.split("\n").filter(line => line !== "").length).toBe(lines.length + 1);
   });
 

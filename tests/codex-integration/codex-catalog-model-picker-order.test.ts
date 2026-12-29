@@ -18,9 +18,6 @@ import {
 } from "../../src/codex/catalog/sync";
 import type { CatalogModel } from "../../src/types";
 
-// #1649: config.modelPickerOrder assigns a deterministic priority band to non-featured routed
-// rows so a catalog with more than 5 routed models keeps a stable picker order across rebuilds,
-// independent of the 5-slot subagentModels spawn_agent cap.
 
 function template(): Record<string, unknown> {
   return {
@@ -96,11 +93,8 @@ describe("modelPickerOrder (#1649)", () => {
         "jd-chat/glm-5.2",
       ],
     });
-    // Declared order is honored among the listed rows.
     expect(p["tyler/deepseek-v4-pro"]).toBeLessThan(p["jd-chat/kimi-k3"]);
     expect(p["jd-chat/kimi-k3"]).toBeLessThan(p["jd-chat/glm-5.2"]);
-    // Listed rows occupy the high picker tier (>= 1000); an unlisted, non-featured row keeps its
-    // default priority (5) and therefore is NOT reordered by modelPickerOrder.
     expect(p["tyler/deepseek-v4-pro"]).toBeGreaterThanOrEqual(1000);
     expect(p["jd-claude/sonnet-5"]).toBe(5);
   });
@@ -110,18 +104,11 @@ describe("modelPickerOrder (#1649)", () => {
       featured: ["jd-claude/sonnet-5"],
       modelPickerOrder: ["tyler/deepseek-v4-pro", "jd-chat/kimi-k3"],
     });
-    // Featured wins outright (priority 0).
     expect(p["jd-claude/sonnet-5"]).toBe(0);
-    // Picker-order rows come after the featured band.
     expect(p["tyler/deepseek-v4-pro"]).toBeGreaterThan(p["jd-claude/sonnet-5"]);
     expect(p["tyler/deepseek-v4-pro"]).toBeLessThan(p["jd-chat/kimi-k3"]);
   });
 
-  // Regression for the review on #1666: modelPickerOrder must not change spawn_agent candidate
-  // eligibility. spawn_agent takes the first MAX_SPAWN_AGENT_MODEL_OVERRIDES picker rows by
-  // ascending priority. The picker-order band lives in the high (>= 1_000) tier, so featured
-  // rows (0..N-1) and any default-tier routed rows (priority 5) fill the candidate window first;
-  // a row that is ONLY placed by modelPickerOrder does not displace a default-tier candidate.
   test("picker-order-only rows do not displace default-tier spawn_agent candidates", () => {
     const manyRouted = [
       // Not in modelPickerOrder -> stay at default priority 5 -> fill the candidate window.
@@ -147,13 +134,10 @@ describe("modelPickerOrder (#1649)", () => {
     });
     const candidateSlugs = effectiveSubagentRoster([], "default", entries).candidates.map(c => c.model);
     expect(candidateSlugs.length).toBe(MAX_SPAWN_AGENT_MODEL_OVERRIDES);
-    // The picker-order-only rows are pushed to the high tier and never enter the window.
     expect(candidateSlugs).not.toContain("tyler/deepseek-v4-pro");
     expect(candidateSlugs).not.toContain("jd-chat/kimi-k3");
   });
 
-  // This is the pure builder, before the complete-order pass performed by the wrapper/merge.
-  // Its legacy routed pass leaves native ranks alone; full ordering is tested separately.
   test("the builder leaves a bare native row unchanged before the complete-order pass", () => {
     const entries = buildCatalogEntriesFromObservedState({
       template: template() as never,
@@ -170,18 +154,11 @@ describe("modelPickerOrder (#1649)", () => {
       multiAgentV2Enabled: false,
     });
     const p = Object.fromEntries((entries as Record<string, unknown>[]).map(e => [e.slug as string, e.priority as number]));
-    // Sol keeps its pinned native priority (4 since openai/codex #47085), untouched by modelPickerOrder.
     expect(p["gpt-5.6-sol"]).toBe(4);
-    // The routed row IS placed in the high picker tier.
     expect(p["jd-chat/glm-5.2"]).toBeGreaterThanOrEqual(1000);
   });
 
-  // Decisive regression for #1666: even when EVERY routed row is listed in modelPickerOrder in
-  // reverse order (exhausting the default tier entirely), the spawn_agent candidate SET is
-  // unchanged. This is the case a single display-priority band cannot satisfy; the candidate
-  // window is derived from the natural priority (opencodex_spawn_priority), not display order.
   test("candidate set is unchanged when all routed rows are listed in reverse order", () => {
-    // One row more than the window holds, so membership is a real choice.
     const routed = Array.from({ length: MAX_SPAWN_AGENT_MODEL_OVERRIDES + 1 }, (_, i) => (
       { id: `m${i}`, provider: "jd-chat", owned_by: "jd" })) as unknown as CatalogModel[];
     const buildWith = (modelPickerOrder?: string[]) => buildCatalogEntriesFromObservedState({
@@ -201,7 +178,6 @@ describe("modelPickerOrder (#1649)", () => {
     const baseline = effectiveSubagentRoster([], "default", buildWith(undefined)).candidates.map(c => c.model);
     const reversed = routed.map(model => `jd-chat/${model.id}`).toReversed();
     const withOrder = effectiveSubagentRoster([], "default", buildWith(reversed)).candidates.map(c => c.model);
-    // The candidate SET (membership) is identical regardless of display reordering.
     expect([...withOrder].sort()).toEqual([...baseline].sort());
     expect(withOrder.length).toBe(MAX_SPAWN_AGENT_MODEL_OVERRIDES);
   });

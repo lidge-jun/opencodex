@@ -211,11 +211,14 @@ test("GET /api/connections leaves every byte alone, including a corrupt Codex jo
 });
 
 describe("Codex restore preview matches the real restore", () => {
-  for (const [scenario, outcome] of [
+  for (const [scenario, outcome, profile] of [
     ["injected", "restore"], ["edited", "restore"], ["native", "restore"],
     ["external-provider", "restore"], ["foreign-owner", "refused_owner"],
     ["profile-symlink", "refused_profile"],
-  ] as const) {
+    ["user-profile", "restore", "kept"], ["user-profile-routed", "restore", "kept"], ["user-profile-no-config", "restore", "kept"],
+    ["generated-profile", "restore", "removed"], ["generated-profile-no-config", "restore", "removed"],
+    ["generated-profile-user-key", "restore", "kept"],
+  ] as Array<[string, string, ("kept" | "removed")?]>) {
     test(scenario, () => {
       const homes = realpathSync.native(mkdtempSync(join(tmpdir(), "ocx-restore-preview-")));
       try {
@@ -228,13 +231,19 @@ describe("Codex restore preview matches the real restore", () => {
         });
         if (result.status !== 0) throw new Error(`runner failed: ${result.stderr.slice(-3000)}`);
         const report = JSON.parse(result.stdout.trim().split("\n").at(-1)!) as {
-          preview: { outcome: string; changes: unknown[] }; actual: unknown[]; success: boolean; untouched: boolean;
+          preview: { outcome: string; changes: unknown[]; profilePreserved: boolean }; actual: unknown[]; success: boolean; untouched: boolean;
+          message: string; profile: string;
         };
         expect(report.untouched).toBe(true);
         expect(report.preview.outcome).toBe(outcome);
         expect(report.success).toBe(outcome === "restore");
         expect(report.preview.changes).toEqual(report.actual);
         if (scenario === "injected" || scenario === "edited") expect(report.actual.length).toBeGreaterThan(0);
+        if (profile !== undefined) {
+          expect(report.profile).toBe(profile);
+          expect(report.preview.profilePreserved).toBe(profile === "kept");
+          expect(report.message.includes("Kept opencodex.config.toml")).toBe(profile === "kept");
+        }
       } finally {
         removeTreeWithRetry(homes);
       }

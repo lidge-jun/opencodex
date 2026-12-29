@@ -1,15 +1,4 @@
-/**
- * Use policy for the Mistral Vibe (ACP) provider — D7 Default-Open Delegation + Opt-Out.
- *
- * By default, Vibe (ACP) allows local, subagent, combo, Hub, Child, and routed turns while
- * keeping local built-in tool/shell lockdown enforced inside every ACP session.
- *
- * Opt-out restriction is controlled by the 3-state env `OCX_VIBE_ACP_DELEGATION` and persisted
- * `restrictToLocalInteractive` setting:
- * - `OCX_VIBE_ACP_DELEGATION=0` -> restrict to local interactive turns only (overrides config).
- * - `OCX_VIBE_ACP_DELEGATION=1` -> allow delegation (overrides config).
- * - unset -> defer to persisted `restrictToLocalInteractive` (default `false` = open).
- */
+/** Use policy for the Mistral Vibe (ACP) provider — D7 Default-Open Delegation + Opt-Out. */
 import { AGY_ACP_LOCAL_ONLY, localInteractiveAcpRefusal, type AgyAcpPolicySignals } from "../agy-acp/policy";
 import { resolveVibeAcpDelegation } from "./settings";
 

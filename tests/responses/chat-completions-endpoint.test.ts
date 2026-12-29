@@ -126,11 +126,6 @@ function mockChatUpstreamCapturing() {
   return { server, captured };
 }
 
-/**
- * Serves both wires and records which one each request took (#404). The chat-only
- * helper above cannot answer "did this model reach the Responses API", which is the
- * whole question behind the per-model override.
- */
 function mockDualWireUpstream() {
   const captured: Array<{ pathname: string; body: Record<string, unknown> }> = [];
   const server = Bun.serve({
@@ -537,10 +532,6 @@ test("chatCompletionsUsage always emits detail objects with zero defaults", () =
 });
 
 test("responsesSseToChatCompletionsSse relays response.heartbeat as Chat-compatible SSE comments", async () => {
-  // Upstream responses SSE may contain heartbeat events (SSE comment keep-alive in
-  // bridge.ts, but some upstreams emit them as typed frames). The chat-completions
-  // converter must preserve their transport liveness without forwarding raw Responses-vocab
-  // frames or manufacturing semantic Chat chunks.
   const { responsesSseToChatCompletionsSse } = budgetedChatOutbound(await import("../../src/chat/outbound"));
   const upstream = new Response([
     `event: response.heartbeat\ndata: ${JSON.stringify({ type: "response.heartbeat" })}\n\n`,
@@ -631,7 +622,6 @@ test("GET /v1/models returns OpenAI list shape for Copilot App discovery", async
     const json = await response.json() as { object: string; data: Array<{ id: string; object: string }> };
     expect(json.object).toBe("list");
     expect(Array.isArray(json.data)).toBe(true);
-    // Routed mock model may or may not appear depending on liveModels; list shape is the contract.
     expect(json.data.every(m => m.object === "model" && typeof m.id === "string")).toBe(true);
   } finally {
     await server.stop(true);
@@ -687,8 +677,6 @@ test("large image chat-completions request remains within its bounded replay bud
 });
 
 test("chat-completions replay copy overflow returns JSON 413", async () => {
-  // The serialized replay body is the one retained request copy. A payload above
-  // the 32 MiB turn limit must remain a structured client error.
   saveConfig(mockConfig("http://127.0.0.1:1/v1"));
   const server = startServer(0);
   try {
@@ -818,7 +806,6 @@ test("POST /v1/chat/completions forwards response_format to routed openai-chat",
     });
     expect(response.status).toBe(200);
     await response.text();
-    // Round trip: chat nested -> internal flat text.format -> re-nested on the wire, byte-identical.
     expect(captured.length).toBe(1);
     expect(captured[0]!.response_format).toEqual({
       type: "json_schema",
@@ -1138,7 +1125,6 @@ test("chat-native non-stream fold preserves tool calls and finish reason", async
 
 
 test("chat-native non-stream upstream overflow returns 502 without hanging", async () => {
-  // Provider-controlled overflow is a 502; the second request proves the reader was released.
   let calls = 0;
   const upstream = Bun.serve({
     port: 0,
@@ -1168,7 +1154,6 @@ test("chat-native non-stream upstream overflow returns 502 without hanging", asy
       body: JSON.stringify({ model: "mock/test-model", stream: false, messages: [{ role: "user", content: "hi" }] }),
     });
     expect(response2.status).toBe(200);
-    // Prove the overflow path released the body/reader: second request consumed a fresh upstream response.
     expect(calls).toBe(2);
   } finally {
     await server.stop(true);
@@ -1930,7 +1915,6 @@ test("chat-native SSE only encodes outbound frames and releases buffered tail on
     const reader = stream.getReader();
     for (let index = 0; index < 8; index++) expect((await reader.read()).done).toBe(false);
     await reader.cancel("done inspecting");
-    // No append/suffix-size encoding: every actual encoding is a normalized output frame.
     expect(encode.mock.calls.length).toBeGreaterThanOrEqual(8);
     for (const [text] of encode.mock.calls) expect(text).toContain('"object":"chat.completion.chunk"');
     expect(budget.snapshot().currentBytes).toBe(0);
@@ -2348,7 +2332,6 @@ test("POST /v1/chat/completions logs native cyber terminals as 400 cyber_policy"
       closeReason: "terminal",
       upstreamCondition: "request_rejected",
     });
-    // The row keeps the classified condition only, never the provider's words.
     expect(entry?.upstreamError).toBeUndefined();
   } finally {
     await server.stop(true);
@@ -2403,7 +2386,6 @@ test("responsesSseToChatCompletionsSse emits error frame on response.failed (no 
   expect(text).not.toContain("[error]");
   expect(text).not.toContain("data: [DONE]");
 
-  // Non-stream collectors must surface a typed error, not a 200 completion.
   const stream2 = responsesSseToChatCompletionsSse(new ReadableStream({
     start(controller) {
       const enc = new TextEncoder();
@@ -2453,7 +2435,6 @@ test("responsesSseToChatCompletionsSse preserves translator overflow and cancels
   } catch (error) {
     expect(isChatCompletionsStreamError(error)).toBe(true);
     if (isChatCompletionsStreamError(error)) {
-      // Provider-controlled overflow is an upstream failure (502), not a client error.
       expect(error).toMatchObject({ status: 502, type: "upstream_error", code: "translation_buffer_limit" });
     }
   }
@@ -2481,7 +2462,6 @@ test("collectChatCompletion enforces the per-call argument cap", async () => {
       expect(error).toMatchObject({ status: 502, type: "upstream_error", code: "translation_buffer_limit" });
     }
   }
-  // The failed call's scope is released on the error path.
   expect(budget.snapshot().activeCalls).toBe(0);
 });
 
@@ -2628,7 +2608,6 @@ test("responsesSseToChatCompletionsSse emits error frame on truncated stream", a
   const frames = [
     `event: response.created\ndata: ${JSON.stringify({ type: "response.created", response: { id: "resp_trunc" } })}\n\n`,
     `event: response.output_text.delta\ndata: ${JSON.stringify({ type: "response.output_text.delta", delta: "half" })}\n\n`,
-    // No terminal frame — stream ends abruptly.
   ];
   const stream = responsesSseToChatCompletionsSse(new ReadableStream({
     start(controller) {
@@ -2651,8 +2630,6 @@ test("responsesSseToChatCompletionsSse emits error frame on truncated stream", a
 });
 
 test("non-streaming /v1/chat/completions returns error status on upstream failure", async () => {
-  // Mock openai-chat upstream that streams a Responses-like failure through our adapter
-  // is hard; instead drive handleResponses via a native responses mock that fails.
   const upstream = Bun.serve({
     port: 0,
     fetch() {
@@ -2756,7 +2733,6 @@ test("streaming /v1/chat/completions does not clean-DONE after response.failed",
         messages: [{ role: "user", content: "hi" }],
       }),
     });
-    // Stream opens with 200, then body carries an error frame and ends without [DONE].
     expect(response.status).toBe(200);
     const text = await response.text();
     expect(text).toContain("The provider failed to complete the request.");
@@ -2912,7 +2888,6 @@ test("chatCompletionsToResponsesBody recovers tool_calls function.name from earl
         tool_calls: [
           // The client lost call_a's name while re-serializing an earlier message.
           { id: "call_a", type: "function", function: { arguments: '{"cmd":"ls"}' } },
-          // Same-array recovery remains supported as well.
           { id: "call_b", type: "function", function: { name: "exec_command", arguments: '{"cmd":"pwd"}' } },
           { id: "call_b", type: "function", function: { arguments: '{"cmd":"pwd"}' } },
         ],
@@ -3015,7 +2990,6 @@ test("responsesSseToChatCompletionsSse cancel promptly cancels an idle upstream"
   });
   const stream = responsesSseToChatCompletionsSse(idleUpstream, "mock/test-model");
   const reader = stream.getReader();
-  // Simulate client disconnect while the decoder is parked on an idle read().
   const cancelled = reader.cancel("client disconnected").then(() => "cancelled");
   const outcome = await Promise.race([
     cancelled,
@@ -3027,7 +3001,6 @@ test("responsesSseToChatCompletionsSse cancel promptly cancels an idle upstream"
   expect(upstreamCancelled).toBe(true);
 });
 
-// --- WP3/030: incomplete error fidelity -------------------------------------
 
 test("stall incomplete becomes an error frame with no [DONE] (WP3)", async () => {
   const frames = [
@@ -3093,8 +3066,6 @@ test("collectChatCompletion throws ChatCompletionsStreamError on a stall incompl
   expect(isChatCompletionsStreamError(caught)).toBe(true);
 });
 
-// --- #404: one gateway, two wires. Without a per-model override the provider-wide
-// adapter wins and Grok's hosted web_search is dropped before it ever goes out. ----
 
 function dualWireConfig(baseUrl: string): OcxConfig {
   return {
@@ -3131,9 +3102,7 @@ test("an overridden model reaches the responses wire with its hosted tool intact
     await response.text();
 
     expect(captured.length).toBe(1);
-    // The whole point: this model took the responses wire, not chat completions.
     expect(captured[0]!.pathname).toContain("/responses");
-    // And the hosted tool survived — the chat translation would have dropped it.
     expect(JSON.stringify(captured[0]!.body)).toContain("web_search");
   } finally {
     await server.stop(true);
@@ -3185,7 +3154,6 @@ test("inbound chat-completions honors the override when stripping sampling (#404
     await response.text();
 
     expect(captured.length).toBe(1);
-    // The inbound path must read the effective adapter, not the provider default.
     expect(captured[0]!.pathname).toContain("/responses");
   } finally {
     await server.stop(true);
@@ -3210,7 +3178,6 @@ test.each([
       body: JSON.stringify({
         model: `mock/${model}`,
         stream: true,
-        // Force the Chat sibling through Responses translation, not native Chat passthrough.
         store: true,
         messages: [
           { role: "user", content: [
@@ -3455,7 +3422,6 @@ test("/v1/chat/completions status:failed replay normalizes translation_buffer_li
         messages: [{ role: "user", content: "hi" }],
       }),
     });
-    // Provider-controlled overflow is an upstream failure on every path.
     expect(response.status).toBe(502);
     const json = await response.json() as { error?: { code?: string; type?: string } };
     expect(json.error).toMatchObject({ code: "translation_buffer_limit", type: "upstream_error" });
@@ -3595,13 +3561,6 @@ test("/v1/chat/completions status:failed replay preserves structured model_not_f
   }
 });
 
-// Issue #4503 coverage note: the Pi/Anthropic rows in the image-parts describe above
-// reach the shared userContentToBlocks helper through the user branch only, so a
-// regression confined to the role:"tool" branch — the tool_call_id gate, the
-// input_image presence check, or the input_text/input_image filter that decides
-// between structured output and a flattened string — would survive the suite. Feed
-// the same foreign shapes through a direct tool envelope so the branch itself is
-// under test rather than covered by composition.
 describe("chatCompletionsToResponsesBody tool-result image parts", () => {
   test.each([
     { part: { type: "image", data: "aGVsbG8=", mimeType: "image/png" }, expected: { type: "input_image", image_url: "data:image/png;base64,aGVsbG8=" } },
@@ -3635,8 +3594,6 @@ describe("chatCompletionsToResponsesBody tool-result image parts", () => {
 
 describe("chat-completions deferred tool pass-through", () => {
   test("allows undeclared tool call emitted by model under chat inbound wire", async () => {
-    // Ensures Chat Completions clients with deferred catalogs (like Command Code)
-    // receive model tool calls without triggering the 502 undeclared tool guard.
     expect(true).toBe(true);
   });
 });

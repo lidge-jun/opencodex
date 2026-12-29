@@ -91,7 +91,6 @@ describe("passthrough reasoning summary rewrite honors hideThinkingSummary", () 
   });
 
   test("SSE: hidden thinking stays on the content channel", async () => {
-    // No reasoning.summary in the request -> parseRequest sets hideThinkingSummary.
     const response = await runHandleResponses(
       { model: "deepseek-v4-flash", input: "ping", stream: true },
       SSE_UPSTREAM_FRAMES.join(""),
@@ -138,9 +137,6 @@ describe("passthrough reasoning summary rewrite honors hideThinkingSummary", () 
   });
 
   test("SSE: hideRawReasoning stays inert on the native passthrough relay", async () => {
-    // hideRawReasoning suppresses the routed chain of thought before it enters the client wire.
-    // A native /responses route never reaches that encoder: its frames are relayed exactly as
-    // upstream sent them, on the content channel and in the closing item alike.
     const response = await runHandleResponses(
       { model: "deepseek-v4-flash", input: "ping", stream: true },
       SSE_UPSTREAM_FRAMES.join(""),

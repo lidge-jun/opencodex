@@ -146,8 +146,9 @@ describe("#4202 install-tree dependency ownership", () => {
     writePackage(packageDir, "2.0.0");
     writeDependency(join(globalRoot, "bun"), "bun");
     writeDependency(join(globalRoot, "zod"), "zod");
-    // A known-good backup from the previous swap, sitting where bootRestoreProbe looks.
-    const backup = join(scopeDir, ".ocx-backup-2026-01-01T00-00-00-000Z", "opencodex");
+    // A known-good backup from the previous swap, sitting where bootRestoreProbe looks. An updater unpacks the new
+    // package before it makes this folder.
+    const backup = join(scopeDir, ".ocx-backup-" + new Date(Date.now() + 1000).toISOString().replace(/[:.]/g, "-"), "opencodex");
     writePackage(backup, "1.0.0");
     writeDependency(join(backup, "node_modules", "bun"), "bun");
     writeDependency(join(backup, "node_modules", "zod"), "zod");

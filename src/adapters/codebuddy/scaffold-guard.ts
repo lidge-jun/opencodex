@@ -3,10 +3,7 @@ import type { AdapterEvent } from "../../types";
 /** Error code for a CodeBuddy turn whose output contains vendor agent scaffolding. */
 export const CODEBUDDY_SCAFFOLD_ERROR_CODE = "vendor_scaffold_detected";
 
-// The observed control protocols use FULLWIDTH VERTICAL LINE (U+FF5C). Detection stays
-// deliberately narrower than the marker spelling: a calls control line must be followed by an
-// invoke line with a non-empty tool name. That distinguishes an agent scaffold from prose quoting or
-// discussing one tag.
+// The observed control protocols use FULLWIDTH VERTICAL LINE (U+FF5C).
 interface ScaffoldGrammar {
   callsLine: string;
   invokePrefix: string;
@@ -14,8 +11,8 @@ interface ScaffoldGrammar {
 
 const SCAFFOLD_GRAMMARS: readonly ScaffoldGrammar[] = [
   { callsLine: "<｜｜dsml｜｜ calls>", invokePrefix: "<｜｜dsml｜｜ invoke name=\"" },
-  // DeepSeek's native tool markup (LOWER ONE EIGHTH BLOCK U+2581 joins the words), printed as
-  // text when the CLI runs with no tool catalog (#8447).
+  // DeepSeek's native tool markup (LOWER ONE EIGHTH BLOCK U+2581 joins the words), printed as text when
+  // the CLI runs with no tool catalog.
   { callsLine: "<｜tool▁calls｜>", invokePrefix: "<｜tool▁invoke name=\"" },
 ];
 
@@ -29,13 +26,8 @@ export interface CodeBuddyScaffoldFilterResult {
   fail: boolean;
 }
 
-/**
- * An open fenced code block (CommonMark): it closes only on a line whose fence run uses the same
- * character, is at least as long as the opener, and is followed by nothing but spaces or tabs.
- * `closing` tracks a candidate closing line whose remainder has not been seen yet: `run` while the
- * fence run may still grow, `space` once trailing whitespace started. A backtick opener's info
- * string may not contain a backtick (` ```a``` ` is an inline code span, not a fence).
- */
+// An open fenced code block (CommonMark): it closes only on a line whose fence run uses the same
+// character, is at least as long as the opener, and is followed by nothing but spaces or tabs.
 interface FenceState {
   char: "`" | "~";
   length: number;
@@ -82,10 +74,8 @@ function prefixAtEnd(text: string, at: number, expected: string): boolean {
   return true;
 }
 
-/**
- * Classify a column-zero position against every known control grammar: a complete
- * calls-plus-named-invoke sequence fails the turn, and a suffix that may still become one is held.
- */
+// Classify a column-zero position against every known control grammar: a complete calls-plus-named-invoke
+// sequence fails the turn, and a suffix that may still become one is held.
 function matchControlSequence(text: string, index: number): "fail" | "hold" | null {
   let hold = false;
   for (const { callsLine, invokePrefix } of SCAFFOLD_GRAMMARS) {
@@ -113,14 +103,7 @@ function matchControlSequence(text: string, index: number): "fail" | "hold" | nu
   return hold ? "hold" : null;
 }
 
-/**
- * Scan complete bytes and retain only a bounded suffix that can still become a control sequence.
- *
- * Control tags are recognized only at column zero and outside fenced Markdown. Inline code,
- * quoted strings, blockquotes, indented source, and prose all add syntax before the tag and are
- * therefore forwarded unchanged. A calls line alone is harmless; refusal requires one of the
- * observed two-line calls-plus-named-invoke grammars.
- */
+/** Scan complete bytes and retain only a bounded suffix that can still become a control sequence. */
 function scan(
   text: string,
   initialFence: FenceState | null,

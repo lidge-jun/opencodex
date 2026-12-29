@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
@@ -19,11 +20,7 @@ import type { ModelRow } from "../src/pages/models-shared";
 type Mutation = Record<string, unknown>;
 
 describe("Models per-model settings dialog", () => {
-  const globals = [
-    "document", "window", "navigator", "localStorage", "sessionStorage",
-    "IS_REACT_ACT_ENVIRONMENT", "fetch", "setInterval", "clearInterval",
-  ] as const;
-  let previousGlobals: Record<(typeof globals)[number], PropertyDescriptor | undefined>;
+  let dom: DomHarness;
   let testWindow: Window;
   let container: HTMLElement;
   let root: Root | null;
@@ -34,18 +31,11 @@ describe("Models per-model settings dialog", () => {
 
   beforeEach(() => {
     clearClientResourceStoresForTests();
-    previousGlobals = Object.fromEntries(globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)])) as typeof previousGlobals;
-    testWindow = new Window({ url: "http://localhost/#models" });
-    Object.defineProperties(globalThis, {
-      document: { configurable: true, value: testWindow.document },
-      window: { configurable: true, value: testWindow },
-      navigator: { configurable: true, value: testWindow.navigator },
-      localStorage: { configurable: true, value: testWindow.localStorage },
-      sessionStorage: { configurable: true, value: testWindow.sessionStorage },
-      IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-      setInterval: { configurable: true, value: () => 1 },
-      clearInterval: { configurable: true, value: () => {} },
-    });
+    dom = installDom({ url: "http://localhost/#models", lang: "en", windowGlobals: ["sessionStorage"], saveGlobals: ["fetch", "setInterval", "clearInterval"], createHost: true });
+    testWindow = dom.window;
+    container = dom.host;
+    dom.setGlobal("setInterval", () => 1);
+    dom.setGlobal("clearInterval", () => {});
     rows = [
       {
         provider: "vendor-demo",
@@ -72,44 +62,35 @@ describe("Models per-model settings dialog", () => {
     mutations = [];
     settingsResponse = null;
     modelsFail = false;
-    testWindow.localStorage.setItem("ocx-lang", "en");
     testWindow.localStorage.setItem("ocx-models-collapsed:v2", JSON.stringify([]));
     testWindow.sessionStorage.setItem("ocx.models.catalog.v1:http://localhost", JSON.stringify({
       models: rows, providers, selectedModels: {}, disabled: [], contextCaps: {}, contextCapValue: 350_000,
     }));
-    globalThis.fetch = (async (input, init) => {
-      const url = String(input);
-      if (url.endsWith("/api/model-settings")) {
-        const body = JSON.parse(String(init?.body)) as Mutation;
-        mutations.push(body);
-        if (settingsResponse) return settingsResponse(body);
-        return Response.json({ ok: true, provider: body.provider, modelId: body.modelId, changed: true,
-          saved: true, hasOverrides: true, catalogRefresh: { status: "committed" } });
-      }
-      if (url.endsWith("/api/models")) return modelsFail ? new Response(null, { status: 500 }) : Response.json(rows);
-      if (url.endsWith("/api/providers")) return Response.json(providers);
-      if (url.endsWith("/api/selected-models")) return Response.json({ selected: {} });
-      if (url.endsWith("/api/provider-context-caps")) return Response.json({ caps: {} });
-      if (url.endsWith("/api/aliases")) return Response.json({ providers: {}, models: {}, defaults: { global: false, providers: {} } });
-      if (url.endsWith("/api/combos")) return Response.json({ combos: [] });
-      if (url.endsWith("/api/shadow-call-settings")) return Response.json({ enabled: false, model: "" });
-      if (url.endsWith("/api/v2")) return Response.json({ enabled: false, agentsMaxThreadsConflict: false, multiAgentMode: "default" });
-      return new Response(null, { status: 404 });
-    }) as typeof fetch;
-    container = testWindow.document.createElement("div");
-    testWindow.document.body.appendChild(container as never);
+    dom.setFetch((async (input, init) => {
+          const url = String(input);
+          if (url.endsWith("/api/model-settings")) {
+            const body = JSON.parse(String(init?.body)) as Mutation;
+            mutations.push(body);
+            if (settingsResponse) return settingsResponse(body);
+            return Response.json({ ok: true, provider: body.provider, modelId: body.modelId, changed: true,
+              saved: true, hasOverrides: true, catalogRefresh: { status: "committed" } });
+          }
+          if (url.endsWith("/api/models")) return modelsFail ? new Response(null, { status: 500 }) : Response.json(rows);
+          if (url.endsWith("/api/providers")) return Response.json(providers);
+          if (url.endsWith("/api/selected-models")) return Response.json({ selected: {} });
+          if (url.endsWith("/api/provider-context-caps")) return Response.json({ caps: {} });
+          if (url.endsWith("/api/aliases")) return Response.json({ providers: {}, models: {}, defaults: { global: false, providers: {} } });
+          if (url.endsWith("/api/combos")) return Response.json({ combos: [] });
+          if (url.endsWith("/api/shadow-call-settings")) return Response.json({ enabled: false, model: "" });
+          if (url.endsWith("/api/v2")) return Response.json({ enabled: false, agentsMaxThreadsConflict: false, multiAgentMode: "default" });
+          return new Response(null, { status: 404 });
+        }) as typeof fetch);
     root = null;
   });
 
   afterEach(async () => {
     clearClientResourceStoresForTests();
-    if (root) await act(async () => root!.unmount());
-    testWindow.close();
-    for (const key of globals) {
-      const descriptor = previousGlobals[key];
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else Reflect.deleteProperty(globalThis, key);
-    }
+    await dom.teardown(root);
   });
 
   async function flush() {

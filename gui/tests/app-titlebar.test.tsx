@@ -5,7 +5,8 @@
  */
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { SidebarTopStrip } from "../src/components/app-titlebar";
@@ -13,9 +14,7 @@ import { useSidebarCollapse } from "../src/use-sidebar-collapse";
 import { LanguageProvider } from "../src/i18n/provider";
 import { watchMacTitlebarMetrics } from "../src/lib/window-chrome";
 
-const globals = ["document", "window", "navigator", "localStorage", "HTMLElement", "Element", "IS_REACT_ACT_ENVIRONMENT"] as const;
-const WINDOW_EVENT_STUB: { event: undefined } = { event: undefined };
-let previous: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let win: Window;
 let host: HTMLElement;
 let root: Root | null = null;
@@ -35,48 +34,24 @@ function Probe({ shortcut = false }: { shortcut?: boolean }) {
 }
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map((k) => [k, Reflect.get(globalThis, k)])) as typeof previous;
-  win = new Window({ url: "http://localhost/" });
+  dom = installDom({ windowGlobals: ["HTMLElement", "Element"], createHost: true });
+  win = dom.window;
+  host = dom.host;
   Object.defineProperty(win, "event", { configurable: true, writable: true, value: undefined });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document },
-    window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator },
-    localStorage: { configurable: true, value: win.localStorage },
-    HTMLElement: { configurable: true, value: win.HTMLElement },
-    Element: { configurable: true, value: win.Element },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  host = win.document.createElement("div") as unknown as HTMLElement;
-  win.document.body.appendChild(host as never);
 });
 
 afterEach(async () => {
-  if (root) {
-    const current = root;
-    await act(async () => { current.unmount(); });
+  try {
+    await dom.unmount(root);
     root = null;
-  }
-  await act(async () => {
-    for (let i = 0; i < 5; i++) {
-      await new Promise<void>((r) => setTimeout(r, 0));
-      await Promise.resolve();
-    }
-  });
-  for (const key of globals) {
-    let value = previous[key];
-    if (key === "window") {
-      if (value == null || typeof value !== "object") {
-        value = WINDOW_EVENT_STUB;
-      } else if (!Object.prototype.hasOwnProperty.call(value, "event")) {
-        try {
-          Object.defineProperty(value, "event", { configurable: true, writable: true, value: undefined });
-        } catch {
-          value = WINDOW_EVENT_STUB;
-        }
+    await act(async () => {
+      for (let i = 0; i < 5; i++) {
+        await new Promise<void>((r) => setTimeout(r, 0));
+        await Promise.resolve();
       }
-    }
-    Object.defineProperty(globalThis, key, { configurable: true, value });
+    });
+  } finally {
+    await dom.teardown();
   }
 });
 
@@ -244,4 +219,20 @@ test("the narrow macOS strip and drawer reserve the native controls", () => {
   expect(css).toContain(".app--macos.app--reduced-zoom { transition: none; }");
   expect(css).toContain(".app--macos .mobile-topbar { flex-wrap: wrap; }");
   expect(lib).toContain(".min_inner_size(360.0, 320.0)");
+});
+
+test("a pinned version banner starts below the mobile header, also when the macOS header has two rows", () => {
+  const css = (path: string) => readFileSync(new URL("../src/" + path, import.meta.url), "utf8");
+  const number = (source: string, pattern: RegExp) => {
+    const match = pattern.exec(source);
+    if (!match) throw new Error("no match for " + pattern);
+    return Number(match[1]);
+  };
+  const shell = css("styles.css"), banner = css("styles/runtime-compatibility.css");
+  const header = /\n {2}\.mobile-topbar \{([^}]*)\}/.exec(shell)![1]!;
+  const row = number(shell, /\.mobile-topbar-actions \.sidebar-orb \{ width: \d+px; height: (\d+)px/);
+  const oneRow = row + 2 * number(header, /padding: (\d+)px/) + number(header, /border-bottom: (\d+)px/);
+  expect(number(banner, /\n {2}\.runtime-banner--blocked \{ position: sticky; top: (\d+)px/)).toBe(oneRow);
+  expect(css("components/app-titlebar.css")).toMatch(/max-width: 320px\) \{\s*\.app--macos \.mobile-topbar \{ flex-wrap: wrap/);
+  expect(number(banner, /max-width: 320px\) \{\s*\.app--macos \.runtime-banner--blocked \{ top: (\d+)px/)).toBe(oneRow + row + number(header, /gap: (\d+)px/));
 });

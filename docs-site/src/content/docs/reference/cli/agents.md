@@ -1017,7 +1017,35 @@ Usage errors exit 2 before any request is sent. `--json` prints the management A
 
 ## Client integrations
 
-### Basic integration commands
+### `ocx client`
+
+One command for every client on the dashboard's Connect page: the native clients (Claude Code, Claude
+Desktop, Codex, Grok), the gateway clients (Antigravity, `agy`), Cursor as a read-only entry, and every
+client with a managed file.
+
+| Command | Action |
+| --- | --- |
+| `ocx client [list] [--json]` | List every client with its state: `off`, `on`, `modified`, `conflict`, `recovering` or `unavailable`. |
+| `ocx client status [<client>] [--profile <id>] [--json]` | Read one client in full. Without a client it is `list`. |
+| `ocx client on <client> [--profile <id>] [--overwrite-conflict] [--preview \| --plan-fingerprint <token>] [--json]` | Connect a client. `--preview` shows the change of a managed file without making it. |
+| `ocx client off <client> [--profile <id>] [--preview \| --plan-fingerprint <token>] [--json]` | Disconnect a client and remove only what OpenCodex wrote. |
+| `ocx client doctor [<client>] [--profile <id>] [--retry] [--json]` | List what needs attention with the command for it. `--retry` settles interrupted changes first and starts no other change. |
+| `ocx client recover <client> [--profile <id>] [--json]` | Settle one interrupted change, like **Retry** in the dashboard. |
+| `ocx client profiles <aside\|hermes> [--json]` | List profiles with their state. |
+| `ocx client sync aside [--json]` | Refresh the Aside profiles that are switched on. |
+| `ocx client <history\|restore\|preview> ...` | The commands of the next table; the client may follow the verb. |
+
+`--profile` is an Aside account ID or a Hermes profile name. With `--json`, commands print what the
+management API sent. `list` (`ocx.clients/1`) and `doctor` (`ocx.client-doctor/1`) combine several
+sources and have their own versioned shape, in which `unavailable` names a source that could not be read.
+
+Exit codes: 0 done or nothing to fix, 1 something needs attention, could not be read or failed, 2 wrong
+usage with nothing sent, 4 not found, 5 refused by the server.
+
+### `ocx integration client` and `ocx integration native`
+
+The older spellings keep their output. `ocx integration client` also accepts `on`, `off`, `recover`,
+`profiles` and `doctor`.
 
 | Command | Action |
 | --- | --- |
@@ -1025,13 +1053,13 @@ Usage errors exit 2 before any request is sent. `--json` prints the management A
 | `ocx integration client history [--client <id>] [--profile <id>] [--json]` | Read rollback operations and snapshot availability. `journal` aliases `history`. |
 | `ocx integration client enable --client <id> [--profile <id>] [--overwrite-conflict] [--json]` | Apply the managed file integration. Overwriting a conflicting block requires the explicit flag. |
 | `ocx integration client disable --client <id> [--profile <id>] [--json]` | Remove the selected managed integration through its runtime owner. |
-| `ocx integration client restore --op <opId> [--client aside --profile <id>] [--confirm-drift] [--json]` | Restore a recorded operation; replacing later edits requires explicit drift confirmation. |
+| `ocx integration client restore --op <opId> [--client <aside\|hermes> --profile <id>] [--confirm-drift] [--json]` | Restore a recorded operation; replacing later edits requires explicit drift confirmation. |
 | `ocx connections [--client <codex\|claude-code\|claude-desktop>] [--json]` | Show where each client is wanted to go, where its files point now, who owns them, why the two differ, and which keys switching it back would change. Reads only. A Remote Link Child refuses it before sending a request, because the Home would report its own files. `ocx integration connections` is the same command. |
 | `ocx integration native [list] [--json]` | Read native integration state. |
 | `ocx integration native <claude\|claude-desktop\|codex\|grok> <on\|off> [--json]` | Write the selected native client's configuration through its runtime owner. |
 
-These commands require a running proxy. `--profile` selects a nonnegative Aside account ID and
-requires `--client aside`; omitted profiles select the aggregate for reads and all profiles for
+These commands require a running proxy. `--profile` selects a nonnegative Aside account ID with
+`--client aside` or a profile name with `--client hermes`. Omitted Aside profiles select the aggregate for reads and all profiles for
 unbound enable/disable. Native toggles change client configuration; Cursor has separate read-only
 inspection commands below. For preview and bound-write options, continue with the recipes below.
 
@@ -1226,7 +1254,7 @@ An alias change during Apply or refresh can cause a conflict before any write;
 retry against the current catalog. Removed/renamed aliases migrate at the next successful refresh, with foreign-edit
 refusal. See [the integration guide](/guides/integrations/#opt-in-alias-model-names).
 
-### `ocx export --client <opencode|pi|omp|hermes|openclaw|kimi|gajae|dsh|mcode|zcode|prime|aside|raycast|omo|cline|kilo|commandcode|droid>`
+### `ocx export --client <opencode|pi|omp|hermes|openclaw|kimi|gajae|dsh|mcode|zcode|prime|aside|raycast|omo|cline|kilo|commandcode|droid|gemini-cli>`
 
 Print a client config wired to the running proxy. The command serializes the
 `opencodex` provider block — base URL, model list, and the client's credential
@@ -1243,7 +1271,7 @@ See [client integrations](/guides/integrations/) for managed refresh and upgrade
 
 | Flag | Action |
 | --- | --- |
-| `--client <opencode\|pi\|omp\|hermes\|openclaw\|kimi\|gajae\|dsh\|mcode\|zcode\|prime\|aside\|raycast\|omo\|cline\|kilo\|commandcode\|droid>` | Required. Selects the client config dialect. |
+| `--client <opencode\|pi\|omp\|hermes\|openclaw\|kimi\|gajae\|dsh\|mcode\|zcode\|prime\|aside\|raycast\|omo\|cline\|kilo\|commandcode\|droid\|gemini-cli>` | Required. Selects the client config dialect. |
 | `--json` | Print the generated document as JSON on stdout for scripts. This is JSON even when the selected client's native format is YAML, TOML, or JSON5. |
 | `--out <path>` | Write the client's native config format to `<path>`. Refuses to replace an existing file. |
 | `--force` | Allow `--out` to replace an existing file. |
@@ -1278,6 +1306,12 @@ client applies its own defaults for those).
 | `kilo` | first existing `kilo.jsonc`, `kilo.json`, `opencode.jsonc`, `opencode.json`, or `config.json` under `~/.config/kilo` (`XDG_CONFIG_HOME` relocates that directory); uses `kilo.jsonc` when none exists | `kilo.jsonc` | `OPENCODEX_KILO_API_KEY` |
 | `commandcode` | `~/.commandcode/providers.json` (on Windows with the default home: use `HOME ?? USERPROFILE` only if nonblank and Windows-absolute, otherwise `homedir()`; a separately supplied home is preserved; append `.commandcode\providers.json`) | `providers.json` | loopback only; `apiKey: false`; no environment variable; never writes `~/.commandcode/auth.json` — the desktop app requires its own sign-in |
 | `droid` | `~/.factory/settings.json` (`%USERPROFILE%\.factory\settings.json` on Windows) | `factory-settings.json` | loopback only; no environment variable |
+| `gemini-cli` | two lines to add to `~/.gemini/.env` (`GEMINI_CLI_HOME` moves it); also needs `security.auth.selectedType: gemini-api-key` in `settings.json`. See the note below | `gemini-cli.env` | none — loopback placeholder |
+
+The Gemini CLI export has no model list and reports 0 models. Choose the model when you start it, with
+`gemini -m <provider>/<model>`. If `~/.gemini/.env` already has a `GEMINI_API_KEY`, keep yours and add only the other line. If that
+file does not exist and `~/.env` holds variables, copy the ones Gemini CLI needs into the new file, because it reads only the first
+one it finds. See [Gemini CLI](/guides/integrations/#gemini-cli).
 
 The managed DSH export requires DSH 0.1.0-rc.6 or newer and owns only
 `llm-pi-ai.providers.opencodex`. DSH hot reloads that provider; the user's default model and

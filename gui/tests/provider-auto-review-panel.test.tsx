@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import ProviderSettings from "../src/components/provider-workspace/ProviderSettings";
@@ -14,10 +14,8 @@ import { chooseOption, selectOptionValues, selectValue } from "./helpers/custom-
  * comes from. A provider clear sends only autoReviewModel and a model clear sends only that model's
  * entry, so the API's per-key merge keeps every other choice.
  */
-const globals = ["document", "window", "navigator", "localStorage", "sessionStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
 const API_BASE = "/provider-auto-review";
-let previousGlobals: Record<(typeof globals)[number], unknown>;
-let testWindow: Window;
+let dom: DomHarness;
 let root: Root | null;
 let requested: string[];
 
@@ -32,37 +30,26 @@ const EFFECTIVE = {
 };
 
 beforeEach(() => {
-  previousGlobals = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/#providers/workspace" });
-  Object.defineProperty(testWindow.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    sessionStorage: { configurable: true, value: testWindow.sessionStorage },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  dom = installDom({ url: "http://localhost/#providers/workspace", navigatorLanguage: "en-US", windowGlobals: ["sessionStorage"], saveGlobals: ["fetch"] });
   requested = [];
-  Object.defineProperty(globalThis, "fetch", {
-    configurable: true,
-    value: async (input: RequestInfo | URL) => {
-      const path = new URL(String(input), "http://localhost").pathname;
-      requested.push(path);
-      if (path === `${API_BASE}/api/auto-review-settings/effective`) return Response.json(EFFECTIVE);
-      return Response.json({});
-    },
-  });
+  dom.setFetch((async (input: RequestInfo | URL) => {
+        const path = new URL(String(input), "http://localhost").pathname;
+        requested.push(path);
+        if (path === `${API_BASE}/api/auto-review-settings/effective`) return Response.json(EFFECTIVE);
+        return Response.json({});
+      }) as typeof fetch);
   root = null;
 });
 
 afterEach(async () => {
-  if (root) {
-    const current = root;
-    await act(async () => { current.unmount(); });
+  try {
+    if (root) {
+      const current = root;
+      await act(async () => { current.unmount(); });
+    }
+  } finally {
+    await dom.teardown();
   }
-  testWindow.close();
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
 });
 
 function router(fields: Partial<WorkspaceItem> = {}): WorkspaceItem {

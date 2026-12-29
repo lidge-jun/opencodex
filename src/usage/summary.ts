@@ -32,11 +32,10 @@ import { type AttemptCostEstimate, type CostEstimate, isMeasuredStatus, tokensPe
 export { cacheObservationFromUsage, cacheTokensFromUsage } from "./cache-provenance";
 
 /**
- * Canonical range members. The warm-up loop in the management usage route
- * iterates this constant rather than its own literal: the two used to be
- * written separately, and a subset literal type-checks perfectly happily, so a
- * range added to the union but forgotten in the loop was never warmed and
- * never invalidated alongside its siblings.
+ * Canonical range members. The warm-up loop in the management usage route iterates this constant
+ * rather than its own literal: the two used to be written separately, and a subset literal
+ * type-checks perfectly happily, so a range added to the union but forgotten in the loop was never
+ * warmed and never invalidated alongside its siblings.
  */
 export const USAGE_RANGES = ["today", "7d", "30d", "all"] as const;
 export type UsageRange = typeof USAGE_RANGES[number];
@@ -61,9 +60,7 @@ export interface UsageSummaryTotals {
   reasoningOutputTokens: number;
   totalTokens: number;
   coverageRatio: number;
-  /** Display-time estimated cost in USD for the filtered window (WP6, devlog 004).
-   *  Sums per-request estimateRequestCost / per-attempt combo costs; requests whose
-   *  price is unmatched are excluded from the sum and counted separately. */
+  /** Display-time estimated cost in USD for the filtered window. */
   estimatedCostUsd: number;
   pricedRequests: number;
   /** Requests with usage but no matched price anywhere (excluded from the sum). */
@@ -71,12 +68,8 @@ export interface UsageSummaryTotals {
   /** Requests whose usage itself is missing/unsupported, so no cost can be computed. */
   unmeteredRequests: number;
   /**
-   * Physical upstream sends aggregated per logical request (#4546, devlog 040 slice D): attempts
-   * and combo children summed on the row, then summed over rows. `attemptCount` answers how many
-   * attempts were recorded, which is a smaller number — retry layers re-send inside one attempt.
-   *
-   * These are optional because the management read-failure fallback emits a zeroed summary of its
-   * own; absence means "not computed", never zero.
+   * Physical upstream sends aggregated per logical request: attempts and combo children summed on the
+   * row, then summed over rows.
    */
   sends?: number;
   /** Sends whose attempt reached a terminal status. */
@@ -103,11 +96,8 @@ export interface UsageSummaryTotals {
   /** Zero means no latency was observed, not a measured zero latency. */
   durationSamples?: number;
   /**
-   * Aggregated output throughput (#6309): output tokens and wall-clock milliseconds summed over
-   * the attempts whose usage was measured, plus how many attempts qualified. The rate is the
-   * token sum over the duration sum — a time-weighted average, not a mean of per-request rates —
-   * so one fast tiny request cannot outweigh many slow large ones. Attempts without both a
-   * positive token count and a positive duration contribute nothing.
+   * Aggregated output throughput: output tokens and wall-clock milliseconds summed over the attempts
+   * whose usage was measured, plus how many attempts qualified.
    */
   throughputOutputTokens?: number;
   throughputDurationMs?: number;
@@ -134,10 +124,7 @@ export interface UsageDayModel {
   hasUnresolvedRequestedModel?: true;
   requests: number;
   attemptCount: number;
-  /**
-   * Attributions among `attemptCount` whose display token total is known, measured zero
-   * included. Absent from older servers; absence is not zero known requests.
-   */
+  /** Attributions among `attemptCount` whose display token total is known, measured zero included. */
   measuredAttempts?: number;
   /** Token total from `measuredAttempts` only; recorded `totalTokens` includes unreported counts. */
   measuredTotalTokens?: number;
@@ -170,7 +157,7 @@ export interface UsageModel {
   totalTokens: number;
   inputTokens: number;
   outputTokens: number;
-  /** Aggregate output throughput for this row (#6309): summed measured tokens over summed duration. */
+  /** Aggregate output throughput for this row: summed measured tokens over summed duration. */
   throughputTokensPerSec?: number;
   /** Attempts behind the throughput aggregate; absent when nothing was measured. */
   throughputSamples?: number;
@@ -201,10 +188,7 @@ export interface UsageProvider {
   totalTokens: number;
   inputTokens?: number;
   outputTokens?: number;
-  /**
-   * Aggregate output throughput for this row (#6309): summed measured output tokens over summed
-   * wall-clock duration. Undefined when no attempt in the row reported both.
-   */
+  /** Aggregate output throughput for this row: summed measured output tokens over summed wall-clock duration. */
   throughputTokensPerSec?: number;
   throughputSamples?: number;
   cachedInputTokens?: number;
@@ -269,25 +253,14 @@ export interface UsageSummaryFilterInput {
   configuredApiKeyIds?: readonly string[];
 }
 
-/**
- * Echo of an applied API-key/provider/model projection.
- *
- * Present only on a filtered response so a consumer can distinguish "no rows
- * matched" from "no traffic in this window", and can tell that the totals it
- * is reading are a projection rather than the whole window.
- */
+/** Echo of an applied API-key/provider/model projection. */
 export interface UsageFilterEcho {
   provider: string | null;
   model: string | null;
   apiKeyId: string | null;
   classifierStage?: ClassifierStageFilter;
   matched: boolean;
-  /**
-   * True when a retained row came from a combo attribution. Cost partitions
-   * cleanly across attempts, but a combo request is counted once per
-   * participating model, so a filtered REQUEST count can exceed the number of
-   * distinct requests. Cost is unaffected.
-   */
+  /** True when a retained row came from a combo attribution. */
   comboOverlap: boolean;
 }
 
@@ -320,10 +293,9 @@ function startOfLocalDay(ts: number): number {
 }
 
 export function rangeWindow(range: UsageRange, now: number): { since: number | null; days: number } {
-  // Handled before the others because the fallthrough below is the `all`
-  // window: a range that reaches it is silently reported as all-time history,
-  // which for a cost surface is a plausible-looking wrong answer rather than a
-  // visible failure.
+  // Handled before the others because the fallthrough below is the `all` window: a range that reaches it
+  // is silently reported as all-time history, which for a cost surface is a plausible-looking wrong
+  // answer rather than a visible failure.
   if (range === "today") return { since: startOfLocalDay(now), days: 1 };
   if (range === "7d") {
     const start = new Date(startOfLocalDay(now));
@@ -427,11 +399,7 @@ export interface UsageAttribution {
 }
 
 
-/**
- * Usage row identity for model breakdowns.
- * Google Antigravity collapses wire/compat/suffix ids to picker/call base models so
- * historical effort-variant logs merge with current base-model invocations.
- */
+/** Usage row identity for model breakdowns. */
 function usageModelIdentity(
   provider: string,
   model: string,
@@ -595,13 +563,7 @@ function addTokens(
   if (typeof entry.usage.reasoningOutputTokens === "number") totals.reasoningOutputTokens += entry.usage.reasoningOutputTokens;
 }
 
-/**
- * Fold one row's send accounting into the window totals.
- *
- * The row already aggregated its attempts and combo children, so this is a sum over logical
- * requests. Rows written before the spend record existed contribute nothing rather than a zero:
- * a request whose sends were never counted is not a request that sent nothing.
- */
+/** Fold one row's send accounting into the window totals. */
 function addSpendTotals(
   totals: UsageSummaryTotals,
   entry: Pick<PersistedUsageEntry, "spend">,
@@ -661,12 +623,7 @@ function finalizeCoverage(totals: UsageSummaryTotals): void {
   totals.coverageRatio = totals.requests === 0 ? 0 : totals.measuredRequests / totals.requests;
 }
 
-/**
- * Aggregate output throughput inputs (#6309) into the window totals. A measured attempt
- * contributes its output tokens and duration only when both are positive, so a zero-token
- * or zero-duration row cannot deflate or inflate the rate. Without attempts, the row-level
- * usage and duration describe the request directly.
- */
+/** Aggregate output throughput inputs into the window totals. */
 function addThroughputTotals(totals: UsageSummaryTotals, entry: PersistedUsageEntry): void {
   const samples = entry.attempts?.length
     ? entry.attempts
@@ -794,14 +751,8 @@ interface NormalizedUsageFilter {
 
 export interface UsageSummaryAccumulator {
   add(entry: PersistedUsageEntry): void;
-  /** Return a mutation-independent snapshot that may continue accepting rows. */
   clone(): UsageSummaryAccumulator;
-  /**
-   * Widen the reported ledger span with rows this accumulator was never fed.
-   *
-   * A filtered query backed by a candidate index only reads the rows that match, so the span
-   * it would derive from those rows is narrower than the ledger it describes.
-   */
+  /** Widen the reported ledger span with rows this accumulator was never fed. */
   noteLedgerSpan(start: number | null, end: number | null): void;
   summarize(
     range: UsageRange,
@@ -1058,10 +1009,7 @@ function legacyCodexAccountLabel(provider: string): string | null {
   return suffix ?? LEGACY_AMBIGUOUS_ACCOUNT_LABEL;
 }
 
-/**
- * An explicitly stamped label of EITHER family is authoritative for any provider (#2699).
- * The legacy fallback stays openai-only so unrelated unlabeled providers are not guessed.
- */
+/** An explicitly stamped label of EITHER family is authoritative for any provider. */
 function accountLabelForAttribution(provider: string, explicit: unknown): string | null {
   if (isCodexUsageAccountLogLabel(explicit)) return explicit;
   return legacyCodexAccountLabel(provider);
@@ -1497,10 +1445,8 @@ class StreamingUsageSummaryAccumulator implements UsageSummaryAccumulator {
     const attempts = attribution.attempts ?? 1;
     breakdown.attemptCount += attempts;
     const displayTotal = usageDisplayTotalTokens(attribution.usage, attribution.totalTokens);
-    // Coverage uses the attribution unit and trusts the request log's status: a measured
-    // status with a defined display total counts even when that total is an explicit zero.
-    // Unreported/unsupported observations keep their numeric contribution where the legacy
-    // sums already included it, but never count as known coverage.
+    // Coverage uses the attribution unit and trusts the request log's status: a measured status with a
+    // defined display total counts even when that total is an explicit zero.
     const measured = isMeasuredStatus(attribution.usageStatus) && displayTotal !== undefined;
     if (attribution.usage) {
       breakdown.inputTokens += attribution.usage.inputTokens;
@@ -1939,24 +1885,7 @@ function normalizeExactFilterValue(input: string | null | undefined): string | n
   return trimmed === "" ? null : trimmed;
 }
 
-/**
- * Narrow an already-summarised window to one provider and/or model.
- *
- * The compatibility wrapper feeds source rows through a filter-bound streaming
- * accumulator. The management route can use the same accumulator directly and
- * still keep filtered results outside its unfiltered `range:surface` cache.
- *
- * Totals are recomputed from the retained rows. For combo traffic a request is
- * counted once per participating model, so a filtered request count can exceed
- * the number of distinct requests; `comboOverlap` reports when that is
- * possible. Cost is unaffected — combo cost is attributed per attempt, so it
- * partitions across models rather than repeating.
- *
- * `accounts` is emptied whenever a filter is active: account rows are not
- * provider-partitioned in a way this projection could honestly re-derive, and
- * unfiltered account totals sitting beside filtered model totals would invite
- * exactly the wrong reading.
- */
+/** Narrow an already-summarised window to one provider and/or model. */
 export function projectUsageSummary<T extends UsageSummary>(
   summary: T,
   filter: UsageSummaryFilterInput,

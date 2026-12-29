@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, type ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
@@ -15,9 +16,7 @@ import SetupHub from "../src/pages/SetupHub";
 
 const DESKTOP_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) OpenCodexDesktop/2.100.6";
 const BROWSER_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0 Safari/537.36";
-const names = ["document", "window", "navigator", "localStorage", "sessionStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
-
-let saved: Record<string, PropertyDescriptor | undefined>;
+let dom: DomHarness | null = null;
 let win: Window;
 let root: Root | undefined;
 
@@ -34,18 +33,23 @@ const startupOff = {
 };
 
 function install(userAgent: string) {
-  win = new Window({ url: "http://localhost/#home", settings: { navigator: { userAgent } } });
-  win.localStorage.setItem("ocx-lang", "en");
-  for (const name of names.filter(value => value !== "fetch")) {
-    Object.defineProperty(globalThis, name, { configurable: true, value: name === "IS_REACT_ACT_ENVIRONMENT" ? true : Reflect.get(win, name) });
-  }
+  const prevFetch = dom ? globalThis.fetch : undefined;
+  dom?.restore();
+  dom = installDom({
+    url: "http://localhost/#home",
+    windowOptions: { settings: { navigator: { userAgent } } },
+    lang: "en",
+    windowGlobals: ["sessionStorage"],
+    saveGlobals: ["fetch"],
+    ...(prevFetch ? { fetch: prevFetch } : {}),
+  });
+  win = dom.window;
 }
 
 beforeEach(() => {
-  saved = Object.fromEntries(names.map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
   install(BROWSER_UA);
   clearClientResourceStoresForTests();
-  globalThis.fetch = (async (input: RequestInfo | URL) => {
+  dom!.setFetch((async (input: RequestInfo | URL) => {
     const path = new URL(String(input), "http://localhost/").pathname;
     if (path === "/api/startup-health") return Response.json(startupOff);
     // One provider is set up and nothing has been sent yet: the first step is done.
@@ -53,21 +57,17 @@ beforeEach(() => {
     if (path === "/api/usage") return Response.json({ summary: { requests: 0, totalTokens: 0 } });
     if (path === "/api/logs") return Response.json({ logs: [] });
     return Response.json({});
-  }) as typeof fetch;
+  }) as typeof fetch);
 });
 
 afterEach(async () => {
   await unmount();
   clearClientResourceStoresForTests();
-  win.close();
-  for (const name of names) {
-    if (saved[name]) Object.defineProperty(globalThis, name, saved[name]!);
-    else Reflect.deleteProperty(globalThis, name);
-  }
+  await dom?.teardown();
+  dom = null;
 });
 
 function desktop() {
-  win.close();
   install(DESKTOP_UA);
 }
 

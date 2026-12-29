@@ -125,9 +125,6 @@ describe("CL-03 pinned live transport failure classification", () => {
     });
   });
 
-  // An answer the transport cannot read is the peer's doing. Before this was classified, it
-  // reached Lab as an unrecognized error, and the executor's fallback reported it as
-  // harness_failure / execution_error - the runner blamed for what the upstream sent.
   test("reports a coding this transport cannot undo as an unreadable response", async () => {
     const port = await listen((_req, res) => {
       res.writeHead(200, { "content-type": "application/json", "content-encoding": "br" });

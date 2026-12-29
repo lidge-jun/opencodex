@@ -1,28 +1,18 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { logsTabKeyDown, readTabFromHash, selectLogsTab } from "../src/pages/logs-tab-keydown";
 
-const globals = ["document", "window", "navigator"] as const;
-let previousGlobals: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let testWindow: Window;
 
 beforeEach(() => {
-  previousGlobals = Object.fromEntries(globals.map((k) => [k, Reflect.get(globalThis, k)])) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/#logs" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-  });
+  dom = installDom({ url: "http://localhost/#logs", omit: ["localStorage"], reactActEnvironment: false });
+  testWindow = dom.window;
 });
 
-afterEach(() => {
-  testWindow.close();
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
-  }
-});
+afterEach(() => { dom.restore(); });
 
 function keyEvent(key: string): ReactKeyboardEvent & { prevented: boolean } {
   let prevented = false;

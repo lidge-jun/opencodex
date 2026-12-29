@@ -3,7 +3,6 @@ import { captureProviderGather } from "../../src/codex/catalog/gather-capture";
 import { applyProviderConfigHints } from "../../src/codex/catalog/model-hints";
 import * as policyModule from "../../src/providers/resolved-model-policy";
 
-// #8951: a large static catalogue rebuilt the whole provider policy for every model row.
 describe("captured static catalog policy reuse", () => {
   test("a captured static catalog resolves provider policy once, not once per model row", () => {
     const ids = Array.from({ length: 50 }, (_, i) => `org/model-${i}`);

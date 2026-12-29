@@ -13,7 +13,7 @@ import {
 import { InfoHint } from "../../pages/models-settings-panel";
 import { Select, Switch } from "../../ui";
 
-export interface ModelsV2ThreadsRowProps {
+interface ModelsV2ThreadsRowProps {
   v2: V2Status;
   v2ThreadsChildren: number | null;
   v2Busy: boolean;
@@ -96,7 +96,7 @@ export function ModelsV2ThreadsRow({
   );
 }
 
-export interface ModelsGlobalCapRowProps {
+interface ModelsGlobalCapRowProps {
   contextCapValue: number;
   allCapped: boolean;
   busy: boolean;
@@ -178,7 +178,7 @@ export function ModelsGlobalCapRow({
   );
 }
 
-export interface ModelsAliasesCardProps {
+interface ModelsAliasesCardProps {
   modelAliases: Record<string, Record<string, { alias: string; source: "user" | "builtin"; stale?: boolean }>>;
   t: TFn;
   onEditModelAlias: (provider: string, model: string) => void;

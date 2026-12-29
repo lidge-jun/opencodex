@@ -39,6 +39,8 @@ for `grok-acp`, `vibe-acp`, and future `agy-acp` unification:
   turn workspace creation strictly outside the OpenCodex config home, POSIX PGID (`-pid`) and
   Windows `taskkill /T /F` process-tree reaping, synchronous exit-time process registry with
   leader-exit release to avoid signalling recycled PGIDs, and `runBoundedCliCommand`.
+  `defaultAcpSpawn` is `spawnOwnedAcp` and so also starts a `grok.cmd` or `vibe-acp.cmd`
+  ([Windows batch launchers](../home-lease.md#windows-batch-launchers)).
 - `src/adapters/acp-core/profiles.ts`: reusable multi-profile store (`validAcpProfileName`,
   symlink-refusing `ensurePrivateProfileDir`, atomic selected-profile persistence under
   `withConfigMutationLockSync`, safe detach-before-delete removal, and catalog authority keys).
@@ -75,7 +77,10 @@ tool calls, their endpoint and the account switch rules are described in [parked
   with parked/live session reuse, capture-only client-tool interception hooks, `session/cancel`
   on abort, and isolated `--leader-socket` launches for named profiles. Launches pass
   `--permission-mode default` before `agent --no-leader stdio` so capture-only permission
-  interception stays active even on profiles with custom approval defaults.
+  interception stays active even on profiles with custom approval defaults. On POSIX the
+  CLI's process group is ended when its exit is reported and gets no signal after that. A turn waits
+  one more second for `close`, which a helper outside of the group can hold up, and then ends
+  (`tests/adapters/cli-exit-descendants.test.ts`).
 
 ## xAI Grok (Legacy OAuth) (`src/providers/grok-legacy-oauth.ts`)
 
@@ -114,6 +119,13 @@ tool calls, their endpoint and the account switch rules are described in [parked
   `GET /api/grok-legacy-oauth/login`, `POST /api/grok-legacy-oauth/login`, and
   `GET /api/grok-legacy-oauth/quota`. The quota route answers `needs_login` only when a login is
   required. A paused account or a failed refresh is `error`, because the saved login may be good.
+  `POST /api/grok-acp/accounts` with `add` also answers `created` with the `GROK_HOME=... grok login` command.
+- `ocx account grok-acp` (`src/cli/account-acp-profiles.ts`) and `ocx account grok-legacy-oauth`
+  (`src/cli/account-grok-legacy.ts`) drive these routes. The waiting device sign-in reads its own flow id with a
+  limit on each request, ends after 31 minutes even when the proxy stops answering, and then tries to cancel that flow.
+  When the proxy had nothing to cancel, it reads the flow once more and reports that result. When the
+  cancellation or that read fails, it says that the outcome is unknown. It names no account, because `email` in the
+  answer belongs to the active account and not to the flow.
 
 Tests: `tests/adapters/grok-acp-core.test.ts`, `tests/adapters/grok-acp-adapter.test.ts`,
 `tests/providers/grok-legacy-oauth.test.ts`, and `tests/adapters/grok-acp-wiring.test.ts`.

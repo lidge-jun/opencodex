@@ -228,7 +228,6 @@ describe("routed marker reaches the ADC request path (router + adapter, end to e
 
       const provider = { adapter: "google", baseUrl: "https://x", googleMode: "vertex", apiKey: "gcp-sa:p/mk1", project: "proj-1", location: "global" } as OcxProviderConfig;
       const req = await createGoogleAdapter(provider).buildRequest(parsed());
-      // ADC branch: Bearer + no env key on the fast path
       expect(req.headers["x-goog-api-key"]).toBeUndefined();
       expect((req.headers["Authorization"] ?? "").startsWith("Bearer adc-tok")).toBe(true);
       expect(sawEnvKey.value).toBe(false);

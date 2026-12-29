@@ -80,10 +80,7 @@ export async function prepareGrokProfileDir(
   return created;
 }
 
-/**
- * Resolve isolated launch env and profile identity for `"default"` or a named Grok Build profile.
- * When `requireSignedIn` is true (default), named profiles must have a private `auth.json`.
- */
+/** Resolve isolated launch env and profile identity for `"default"` or a named Grok Build profile. */
 export function launchForGrokProfile(
   name: string,
   options: { root?: string; requireSignedIn?: boolean } = {},

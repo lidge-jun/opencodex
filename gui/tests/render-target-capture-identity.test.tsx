@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, useLayoutEffect } from "react";
 import type { Root } from "react-dom/client";
 import { configureApiTargets, isApiTargetCaptureCurrent, targetFetch, type ApiTargetCapture } from "../src/api";
@@ -16,11 +16,8 @@ import { useRenderTargetCapture } from "../src/use-render-target-capture";
  * re-rendered the surface with new props must not retarget its next action.
  */
 
-const globals = ["document", "window", "navigator", "localStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<(typeof globals)[number], PropertyDescriptor | undefined>;
-let win: Window;
+let dom: DomHarness;
 let root: Root | null = null;
-let originalFetch: typeof globalThis.fetch;
 let seen: ApiTargetCapture | null = null;
 let calls: string[] = [];
 
@@ -62,41 +59,26 @@ async function render(apiBase: string, targetKey: string) {
 }
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)])) as typeof previous;
-  win = new Window({ url: "http://localhost/" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document },
-    window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator },
-    localStorage: { configurable: true, value: win.localStorage },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, writable: true, value: true },
-  });
-  originalFetch = globalThis.fetch;
+  dom = installDom({ saveGlobals: ["fetch"] });
   calls = [];
-  Object.defineProperty(globalThis, "fetch", {
-    configurable: true,
-    value: async (input: RequestInfo | URL) => {
-      calls.push(String(input));
-      return Response.json({});
-    },
-  });
+  dom.setFetch((async (input: RequestInfo | URL) => {
+        calls.push(String(input));
+        return Response.json({});
+      }) as typeof fetch);
   seen = null;
 });
 
 afterEach(async () => {
-  if (root) {
-    const current = root;
-    await act(async () => { current.unmount(); });
-    root = null;
+  try {
+    await dom.unmount(root);
+  } finally {
+    try {
+      root = null;
+      configureApiTargets(standaloneApiTargets(""));
+    } finally {
+      await dom.teardown();
+    }
   }
-  configureApiTargets(standaloneApiTargets(""));
-  Object.defineProperty(globalThis, "fetch", { configurable: true, value: originalFetch });
-  for (const key of globals) {
-    const descriptor = previous[key];
-    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-    else Reflect.deleteProperty(globalThis, key);
-  }
-  await win.happyDOM?.close?.();
 });
 
 test("a relay that becomes direct on the same hub starts a new capture", async () => {

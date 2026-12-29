@@ -54,7 +54,7 @@ export async function fetchSelectedModels(
   return parseSelectedModels(await response.json());
 }
 
-export function modelIncluded(
+function modelIncluded(
   selected: ProviderModelMap,
   provider: string,
   modelId: string,

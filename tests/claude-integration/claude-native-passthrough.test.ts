@@ -151,7 +151,6 @@ test("unmapped claude model + sk-ant credential passes through verbatim", async 
     expect(hit.headers.get("user-agent")).toBe("claude-cli/2.1.200");
     expect(hit.headers.get("x-app")).toBe("cli");
     expect(hit.headers.get("x-claude-code-session-id")).toBe(OAUTH_HEADERS["x-claude-code-session-id"]);
-    // Body untouched: thinking signature, cache_control, max_tokens all intact.
     expect(hit.body).toEqual(claudeBody());
 
     // Request log: native provider tag + usage incl. cache detail from the SSE tap.
@@ -160,7 +159,6 @@ test("unmapped claude model + sk-ant credential passes through verbatim", async 
     expect(row).toBeDefined();
     expect(row.status).toBe(200);
     expect(row.model).toBe("claude-fable-5");
-    // raw input 700000 + cache read 690000 + cache write 1000 (inclusive convention)
     expect(row.usage.inputTokens).toBe(1391000);
     expect(row.usage.outputTokens).toBe(42);
     expect(row.usage.cacheReadInputTokens).toBe(690000);
@@ -243,7 +241,6 @@ test("count_tokens passes through with native credentials", async () => {
   }
 });
 
-// The legacy claude-ocx spelling is what a picker saved before the ocx-claude aliases.
 test.each([
   ["ocx-claude-native--claude-fable-5-1", "claude-fable-5-1"],
   ["claude-ocx-native--claude-fable-5-1", "claude-fable-5-1"],
@@ -488,7 +485,6 @@ test("nativePassthrough:false disables the pierce", async () => {
   }
 });
 
-// --- Generous image pipeline on the native branch (devlog 260714 .../040, P1-P5) ---
 
 import { resetNormalizeStateForTests } from "../../src/adapters/anthropic-image-normalize";
 import { sniffImageDimensions } from "../../src/adapters/anthropic-image-guard";
@@ -682,7 +678,6 @@ test.each([false, true])("catalog-published native dates retain identity while u
   }
 }, { timeout: SERVER_BUDGET_MS });
 
-// --- tool_use.id wire-contract sanitize on the native branch ---
 // The Anthropic adapter normalizes tool call ids (#1780), but this branch bypasses that
 // adapter, so third-party ids like Devin's `Bash:0#<hex>` would reach api.anthropic.com
 // verbatim and 400 on `^[a-zA-Z0-9_-]+$`. The passthrough sanitizes before serialize.
@@ -827,7 +822,6 @@ test("an overlength id is rewritten within 64 characters and a colliding valid i
   }
 });
 
-// --- Mid-stream upstream reset: the stream had started, then the upstream socket went away ---
 
 const PARTIAL_TURN_SSE = [
   `event: message_start\ndata: ${JSON.stringify({ type: "message_start", message: { id: "msg_up", type: "message", role: "assistant", content: [], model: "claude-fable-5", stop_reason: null, usage: { input_tokens: 12, output_tokens: 1 } } })}\n\n`,
@@ -857,7 +851,6 @@ test("a mid-stream upstream reset ends the native stream with an Anthropic error
     expect(errorFrame.type).toBe("error");
     expect(errorFrame.error.type).toBe("api_error");
     expect(errorFrame.error.message).toBe("anthropic passthrough upstream stream failed");
-    // The committed request is not replayed.
     expect(upstream.requests()).toBe(1);
 
     const logs = logsFromApiBody<{
@@ -880,10 +873,8 @@ test("a mid-stream upstream reset ends the native stream with an Anthropic error
     expect(row.transportPhase).toBe("mid_stream");
     expect(row.terminalSource).toBe("synthetic");
     expect(row.failureCause).toBe("transport-ambiguous");
-    // The row keeps the fixed sentence; the runtime error text stays internal.
     expect(row.failureDetail).toEqual({ code: "stream_failed" });
     expect(row.upstreamError).toBeUndefined();
-    // Usage seen before the reset is still recorded.
     expect(row.usage?.inputTokens).toBe(12);
   } finally {
     await server.stop(true);
@@ -907,8 +898,6 @@ test("a translator budget overflow still errors the tapped stream for callers th
   const calls: unknown[] = [];
   const logCtx: RequestLogContext = { model: "claude-fable-5", provider: "anthropic-native" };
   const tapped = tapAnthropicSseForLog(source, logCtx, (status, meta) => calls.push({ status, ...meta }), { stallMs: 5_000, maxBytes: 0 });
-  // The non-streaming native Messages fold turns this error into a 413; an error frame would
-  // have reached it as a generic 502 instead.
   await expect(new Response(tapped).text()).rejects.toBe(overflow);
   expect(calls).toEqual([{ status: 200, closeReason: "terminal" }]);
   expect(logCtx.transportPhase).toBeUndefined();
@@ -955,7 +944,6 @@ const COMPLETE_TURN_SSE = PARTIAL_TURN_SSE + [
 test("a reset after message_stop is a finished turn: no error event and a completed row", async () => {
   const { clearRequestLogsForTests } = await import("../../src/server/request-log");
   clearRequestLogsForTests();
-  // Only the chunked-encoding trailer is lost; the turn itself arrived whole.
   const upstream = startTruncatedSseUpstream(COMPLETE_TURN_SSE);
   saveConfig(cfg(`http://127.0.0.1:${upstream.port}`));
   const server = startServer(0);
@@ -982,7 +970,6 @@ test("a reset after message_stop is a finished turn: no error event and a comple
 });
 
 test("a terminal frame still in the buffer when the read fails counts as seen", async () => {
-  // The reset can land after message_stop but before its blank-line delimiter.
   const withoutDelimiter = COMPLETE_TURN_SSE.slice(0, -2);
   let sent = false;
   const source = new ReadableStream<Uint8Array>({
@@ -999,13 +986,11 @@ test("a terminal frame still in the buffer when the read fails counts as seen", 
   const logCtx: RequestLogContext = { model: "claude-fable-5", provider: "anthropic-native" };
   const tapped = tapAnthropicSseForLog(source, logCtx, (status, meta) => calls.push({ status, ...meta }), { stallMs: 5_000, maxBytes: 0 });
   const text = await new Response(tapped).text();
-  // The delimiter is restored: an SSE parser drops an event that EOF cuts off before its blank line.
   expect(text).toBe(`${withoutDelimiter}\n\n`);
   expect(calls).toEqual([{ status: 200, closeReason: "terminal" }]);
   expect(logCtx.usage).toEqual(expect.objectContaining({ inputTokens: 12, outputTokens: 5 }));
 });
 
-// --- A failed passthrough keeps its reason in the request log ---
 
 async function nativeFailureRow(upstreamBase: string, extraClaude?: Record<string, unknown>, overrides?: Partial<OcxConfig>, requestBody?: Record<string, unknown>) {
   const { clearRequestLogsForTests } = await import("../../src/server/request-log");
@@ -1045,10 +1030,8 @@ test.each([
     expect(JSON.parse(text)).toEqual({ type: "error", error: { type: "invalid_request_error", message: compacts ? CLAUDE_CONTEXT_OVERFLOW_MESSAGE : "The request exceeds the model's context window." } });
     expect(row.status).toBe(400);
     expect(row.failureDetail).toEqual({ code: "provider_error", type: "invalid_request_error" });
-    // The condition is classified from the message where it is read; only the closed member is kept.
     expect(row.upstreamCondition).toBe("context_overflow");
     const persisted = readRecentUsageEntries(1)[0];
-    // usage.jsonl carries failure diagnostics for >= 400 rows; this row used to persist none.
     expect(persisted?.failureDetail).toEqual(row.failureDetail);
     expect(persisted?.upstreamCondition).toBe("context_overflow");
     expect(JSON.stringify(row)).not.toContain(message);
@@ -1246,7 +1229,6 @@ test("a non-stream body over the byte cap logs the cap as the reason", async () 
 });
 
 test("an oversized upstream error body is normalized without changing the bounded log inspection", async () => {
-  // Over 64 KiB: past the managed native lane's 65,536-byte error read bound.
   const errorBody = { type: "error", error: { type: "invalid_request_error", message: "x".repeat(70 * 1024) } };
   const upstream = Bun.serve({ port: 0, fetch: () => Response.json(errorBody, { status: 400 }) });
   try {
@@ -1369,7 +1351,6 @@ test("a client that leaves while a non-stream body is pending logs the cancel as
   }
 });
 
-// --- A stalled or over-cap stream is a visible incomplete turn, in the row and in usage.jsonl ---
 
 async function stalledStreamRow(upstream: { url: URL }, extraClaude: Record<string, unknown>) {
   const { clearRequestLogsForTests } = await import("../../src/server/request-log");
@@ -1405,7 +1386,6 @@ test("a stalled native stream logs a 502 incomplete row and keeps its diagnostic
     // Same row the Responses relay writes for a stall-timeout incomplete (httpStatusForRequestLogTerminal).
     expect(row).toMatchObject({ status: 502, terminalStatus: "incomplete", closeReason: "body_stall" });
     expect(row.failureDetail).toMatchObject({ code: "body_stall" });
-    // usage.jsonl keeps failure diagnostics only for failed or non-completed rows; a 200 row dropped them.
     expect(usage).toMatchObject({ status: 502, terminalStatus: "incomplete", closeReason: "body_stall" });
   } finally {
     upstream.stop(true);
@@ -1462,7 +1442,6 @@ function tapWithChunks(chunks: string[], guard: { stallMs: number; maxBytes: num
   const source = new ReadableStream<Uint8Array>({
     pull(controller) {
       if (index < chunks.length) controller.enqueue(new TextEncoder().encode(chunks[index++]!));
-      // then silence (stall) or more bytes, per the test
     },
   });
   const calls: unknown[] = [];

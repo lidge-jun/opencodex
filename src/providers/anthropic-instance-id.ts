@@ -1,14 +1,4 @@
-/**
- * Identity of the two builtin Anthropic OAuth account-pool instances.
- *
- * This module has no imports on purpose: the provider registry and config types depend on it, and
- * `./anthropic-instance.ts` (which reads the registry) builds on top of it. Keep it that way, or the
- * registry and its lookup helper import each other.
- *
- * `anthropic` is the original pool. `anthropic2` is a second, independent pool that runs the same
- * Anthropic implementation with its own credentials, pool settings and runtime state. Exactly these two
- * IDs exist; a prefix such as `anthropic3` is never an instance.
- */
+/** Identity of the two builtin Anthropic OAuth account-pool instances. */
 export const ANTHROPIC_INSTANCE_IDS = ["anthropic", "anthropic2"] as const;
 export type AnthropicInstanceId = typeof ANTHROPIC_INSTANCE_IDS[number];
 
@@ -28,14 +18,7 @@ export function isAnthropicInstanceId(value: unknown): value is AnthropicInstanc
   return value === "anthropic" || value === "anthropic2";
 }
 
-/**
- * Whether a configured provider row may be treated as the builtin instance of that name.
- *
- * `anthropic` keeps its historical meaning: the row named `anthropic` is the instance. A row named
- * `anthropic2` may predate the builtin as a user's custom provider, so it is the builtin only when it is
- * explicitly marked as an Anthropic OAuth instance. Transport endpoints never establish ownership.
- * Anything else keeps its custom meaning and is never pinned, enriched or routed as the builtin pool.
- */
+/** Whether a configured provider row may be treated as the builtin instance of that name. */
 export function anthropicInstanceRowShapeMatches(
   name: string,
   row: AnthropicInstanceRow | undefined,

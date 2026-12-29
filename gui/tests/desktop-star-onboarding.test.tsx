@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
@@ -12,58 +13,44 @@ import { DesktopStarOnboarding, STAR_ONBOARDING_KEY } from "../src/components/de
  */
 
 const DESKTOP_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) OpenCodexDesktop/2.64.0";
-const globals = ["document", "window", "navigator", "localStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness | null = null;
 let win: Window;
 let host: HTMLElement;
 let root: Root | null = null;
-let originalFetch: typeof globalThis.fetch;
+let fetchMock: typeof globalThis.fetch;
 let starState: string;
 let postOk: boolean;
 let calls: string[];
 
 function setup(userAgent: string) {
-  win = new Window({ url: "http://127.0.0.1:10100/", settings: { navigator: { userAgent } } });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document },
-    window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator },
-    localStorage: { configurable: true, value: win.localStorage },
+  dom?.restore();
+  dom = installDom({
+    url: "http://127.0.0.1:10100/",
+    windowOptions: { settings: { navigator: { userAgent } } },
+    navigatorLanguage: "en-US",
+    fetch: fetchMock,
+    createHost: true,
   });
-  host = win.document.createElement("div") as unknown as HTMLElement;
-  win.document.body.appendChild(host as never);
+  win = dom.window;
+  host = dom.host;
 }
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map((k) => [k, Reflect.get(globalThis, k)])) as typeof previous;
-  originalFetch = globalThis.fetch;
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   starState = "not-starred";
   postOk = true;
   calls = [];
-  Object.defineProperty(globalThis, "fetch", {
-    configurable: true,
-    value: async (input: RequestInfo | URL, init?: RequestInit) => {
-      const method = init?.method ?? "GET";
-      calls.push(`${method} ${new URL(String(input), "http://127.0.0.1").pathname}`);
-      if (method === "POST") return postOk ? Response.json({ ok: true, state: "starred" }) : Response.json({ ok: false, state: "not-starred" });
-      return Response.json({ state: starState, url: "https://github.com/lidge-jun/opencodex" });
-    },
-  });
+  fetchMock = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    calls.push(`${method} ${new URL(String(input), "http://127.0.0.1").pathname}`);
+    if (method === "POST") return postOk ? Response.json({ ok: true, state: "starred" }) : Response.json({ ok: false, state: "not-starred" });
+    return Response.json({ state: starState, url: "https://github.com/lidge-jun/opencodex" });
+  }) as typeof fetch;
 });
 
 afterEach(async () => {
-  if (root) {
-    const current = root;
-    await act(async () => { current.unmount(); });
-    root = null;
-  }
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] });
-  }
-  Object.defineProperty(globalThis, "fetch", { configurable: true, value: originalFetch });
-  await win.happyDOM?.close?.();
+  await dom?.teardown(root);
+  root = null;
+  dom = null;
 });
 
 async function mount(enabled = true) {

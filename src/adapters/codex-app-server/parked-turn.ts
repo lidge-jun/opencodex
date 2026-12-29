@@ -271,8 +271,7 @@ export class CodexTurn {
     response.resolve();
   }
 
-  /** Keep the park and its deadline live while the child answers. A concurrent resume,
-   * cancellation or expiry can win, so re-enter the FIFO and validate the exact batch again. */
+  /** Keep the park and its deadline live while the child answers. */
   private async checkImageSupport(attempt: ResumeAttempt): Promise<void> {
     const signal = attempt.response.signal;
     const abort = () => this.dispatch({ ...attempt, imageCheck: "aborted" });

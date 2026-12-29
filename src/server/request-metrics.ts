@@ -13,21 +13,7 @@ import {
 } from "../usage/request-outcome";
 
 export const REQUEST_METRICS_PROTOCOLS = Object.freeze(["responses", "chat", "messages", "unknown"] as const);
-/**
- * The exporter's result label set IS the shared outcome vocabulary, not a copy of it. Restating
- * these four strings here is what let the exporter and the dashboard drift into disagreeing about
- * the same request.
- */
 export const REQUEST_METRICS_RESULTS = REQUEST_OUTCOME_CLASSES;
-/**
- * Closed recovery classes exported as Prometheus label values.
- *
- * Bounded by construction: the label can only ever take one of these strings, so no user, model,
- * account or request identifier can reach a series name. `quota`, `policy` and `ciphertext` are
- * separate members because an operator seeing a spike needs to know which one it is -- waiting
- * out a rate limit, changing accounts, changing the prompt and dropping stale ciphertext are
- * four different responses, and collapsing them is what made the existing counter unactionable.
- */
 export const REQUEST_METRICS_RECOVERY_CLASSES = Object.freeze([
   "transient",
   "connection",
@@ -46,16 +32,9 @@ export const REQUEST_METRICS_RECOVERY_CLASSES = Object.freeze([
 export const REQUEST_DURATION_BUCKETS_SECONDS = Object.freeze([0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60] as const);
 export const REQUEST_TTFT_BUCKETS_SECONDS = Object.freeze([0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30] as const);
 
-/**
- * The failure-cause label set IS the shared dictionary, for the same reason the result label set
- * is the shared outcome vocabulary: a restated copy is what let two surfaces drift into
- * disagreeing about the same request.
- *
- * It labels a COUNTER and never a histogram. Fifteen causes across four protocols is sixty
- * series, fixed for the lifetime of the roster, and every value comes from a frozen list, so no
- * user, model, account or request identifier can reach a series name. A histogram labelled by
- * cause would multiply that by its bucket count for no question anyone asks.
- */
+// The failure-cause label set IS the shared dictionary, for the same reason the result label set is
+// the shared outcome vocabulary: a restated copy is what let two surfaces drift into disagreeing
+// about the same request.
 export const REQUEST_METRICS_FAILURE_CAUSES = REQUEST_FAILURE_CAUSES;
 
 export type RequestMetricsProtocol = typeof REQUEST_METRICS_PROTOCOLS[number];
@@ -118,14 +97,7 @@ function histograms(bounds: readonly number[]): HistogramCell[][] {
   ));
 }
 
-/**
- * Metrics class for each shared failure cause.
- *
- * Keyed on the cause rather than on the recovery kind so this projection and the durable log
- * speak one vocabulary. Total by construction: the previous switch ended in `default: "other"`,
- * which meant a recovery kind added later compiled cleanly and then disappeared into an
- * unactionable bucket. A missing member is now a typecheck failure.
- */
+/** Metrics class for each shared failure cause. */
 const CAUSE_METRICS_CLASS = {
   "transport-unsent": "connection",
   "transport-ambiguous": "connection",
@@ -242,9 +214,6 @@ export function createRequestMetricsOwner(
         ), 0);
       physicalSends[protocolIndex]! += sends;
 
-      // Counted from the cause the recorder derived, not re-derived here. Two derivations of one
-      // answer is the disagreement this batch exists to remove, and the recorder is the only
-      // place that sees the transport facts a cause needs.
       if (fact.failureCause !== undefined) {
         failureCauses[protocolIndex]![failureCauseCell(fact.failureCause)]! += 1;
       }

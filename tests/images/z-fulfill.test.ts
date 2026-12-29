@@ -51,7 +51,6 @@ afterAll(() => {
   if (realArtifacts) { const real = realArtifacts; mock.module("../../src/images/artifacts", () => real); }
 });
 
-// --- Mutable mock state (reset() restores defaults before each test) ---
 let xaiResult: { images: Array<{ b64_json?: string; url?: string }> } = { images: [{ b64_json: "dGVzdA==" }] };
 let xaiError: Error | null = null;
 const xaiCalls: XaiImageRequest[] = [];

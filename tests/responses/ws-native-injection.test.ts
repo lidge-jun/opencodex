@@ -274,7 +274,6 @@ test("accepted function results survive ordinary subsequent delta turns; no user
   expect(sent.at(-1)?.type).toBe("response.completed");
 });
 
-/** Unit owner fixture uses the same event contract without a network or application home. */
 function unitChannel(deadlines = { ackMs: 90_000, toolMs: 1_800_000 }) {
   const sent: Array<Record<string, unknown>> = [];
   const failures: Error[] = [];
@@ -536,7 +535,6 @@ test.each([false, true])("oversized injection is refused while another result aw
   expect(bytes).toBeGreaterThan(settings.maxUpstreamBodyBytes);
   expect(bytes + Buffer.byteLength(JSON.stringify(first))).toBeLessThan(MAX_NATIVE_INJECTION_BYTES);
 
-  // Withhold the first acknowledgement: refusal must happen before the second result is queued.
   send(oversized);
   expect(sent.at(-1)?.error.code).toBe("outbound_body_too_large");
   expect(socket.frames.filter(frame => frame.type === "response.inject")).toEqual([first]);

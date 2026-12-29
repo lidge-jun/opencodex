@@ -9,17 +9,8 @@ import { attachComboFailureEvidence } from "../../src/lib/client-error-body";
 import { M365_RESPONSE_LIMIT_MESSAGES } from "../../src/adapters/m365-copilot/response-limits";
 import { OLLAMA_LATE_ATTRIBUTION_LIMIT_MESSAGE } from "../../src/adapters/ollama-late-attribution";
 
-/**
- * #9017: a provider's HTTP 413 is that target's intake limit, so a combo tries the next untried
- * target without cooling it. The proxy's own 413s, post-send adapter buffer 413s and any 413 that
- * states a hard refusal stay terminal. Moved out of router-combo-failover-classification.test.ts
- * to keep that file under the file-size ratchet.
- */
 describe("combo provider 413 verdicts", () => {
   test("a provider 413 hops to the next target without cooling it (#9017)", () => {
-    // Targets carry different intake limits and the provider refused before processing the turn,
-    // so the next untried target may accept it. This reverses the generic-413 stop recorded in
-    // devlog/_fin/260904_bug_stack_train/040_deferrals.md.
     const anthropic = JSON.stringify({ type: "error", error: { type: "request_too_large", message: "Request exceeds the maximum size" } });
     for (const [message, code] of [
       ["request too large", undefined],
@@ -120,7 +111,6 @@ describe("combo provider 413 verdicts", () => {
     }
     expect(comboFailureDecision(413, `${overflow} ${M365_RESPONSE_LIMIT_MESSAGES.answer}`)).toBe("stop");
     expect(comboFailureDecision(413, JSON.stringify({ error: { message: overflow, type: "request_too_large", code: "translation_buffer_limit" } }))).toBe("stop");
-    // The same wording from a provider still hops, as on dev.
     expect(comboFailureDecision(413, overflow)).toBe("hop");
     expect(comboFailureDecision(413, overflow, { code: "context_length_exceeded" })).toBe("hop");
   });

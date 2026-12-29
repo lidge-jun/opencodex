@@ -104,7 +104,6 @@ describe("credential identity domains", () => {
     const other = identity("k3", { provider: "anthropic", workspaceId: "ws-2" });
     expect(relateCacheDomain(a, b)).toBe("shared");
     expect(relateCacheDomain(a, other)).toBe("distinct");
-    // Anthropic quota sharing is not one of the documented cases.
     expect(relateQuotaDomain(a, b)).toBe("unknown");
   });
 
@@ -266,7 +265,6 @@ describe("conversational-state portability", () => {
     const a = identity("k1", { provider: "anthropic", workspaceId: "ws-1" });
     const b = identity("k2", { provider: "anthropic", workspaceId: "ws-1" });
     expect(relateCacheDomain(a, b)).toBe("shared");
-    // Same cache domain, still not portable once the request carries bound state.
     expect(canPortConversationState({ previousResponseId: "resp_1" }).portable).toBe(false);
     // Portable state, still no cache promise on an undocumented provider.
     const u1 = identity("u1", { provider: "obscure" });

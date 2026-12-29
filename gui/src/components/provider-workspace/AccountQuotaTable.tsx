@@ -93,7 +93,7 @@ function BannedNotice({ banned }: { banned: NonNullable<QuotaTableAccount["banne
   );
 }
 
-export interface AccountQuotaTableProps {
+interface AccountQuotaTableProps {
   accounts: readonly QuotaTableAccount[];
   /** The pool's effective strategy; the `next` marker shows only under reset-first. */
   strategy?: string;
@@ -110,13 +110,6 @@ function hasContent(node: ReactNode): boolean {
   return !Array.isArray(node) || node.some(hasContent);
 }
 
-/**
- * The one account list of a multi-account provider: plan, each quota pool's 5-hour and weekly
- * share with a reset countdown, a status flag and, when the caller passes them, the row's controls
- * and a detail line. The share is the consumed one, as on the provider's other quota surfaces,
- * unless the caller selects the remaining display. Below a container width the rows stack instead
- * of scrolling, so the controls never leave the screen.
- */
 export function AccountQuotaTable({ accounts, strategy, displayMode = "used", onRefresh, renderRowContent }: AccountQuotaTableProps) {
   const { t, locale } = useI18n();
   const now = useMinuteClock();

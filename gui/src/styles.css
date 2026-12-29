@@ -1,12 +1,3 @@
-/* ============================================================================
-   opencodex dashboard — design system
-   Infra console in the OpenAI product grammar: white/near-black monochrome
-   base, black (light) / white (dark) primary actions, pill buttons, hairline
-   borders, flat surfaces, monospace for model ids / urls. Light + dark via
-   the native light-dark() function — every token is authored once;
-   `data-theme` (or the OS) picks the side.
-   ============================================================================ */
-
 @import "./styles/provider-catalog.css";
 @import "./styles/provider-quota.css";
 @import "./styles/provider-workspace-shell.css";
@@ -28,7 +19,6 @@
 @import "./styles-remote-workspace.css";
 
 :root {
-  /* default: follow the OS; [data-theme] below pins color-scheme so light-dark() obeys it */
   color-scheme: light dark;
 
   --bg:           light-dark(#ffffff, #212121);
@@ -44,7 +34,6 @@
   --muted: light-dark(#6e6e6e, #a6a6a6);
   --faint: light-dark(#707070, #9a9a9a);
 
-  /* monochrome primary: black actions on light, white actions on dark */
   --accent:       light-dark(#0d0d0d, #ececec);
   --accent-hover: light-dark(#3d3d3d, #ffffff);
   --accent-ink:   light-dark(#ffffff, #0d0d0d);
@@ -57,13 +46,9 @@
   --red-soft:   light-dark(rgba(185, 28, 28, 0.09), rgba(248, 113, 113, 0.13));
   --amber:      light-dark(#9a4a08, #fbbf24);
   --amber-soft: light-dark(rgba(180, 83, 9, 0.10), rgba(251, 191, 36, 0.13));
-  /* Reserved for "something new is waiting" affordances (sidebar update orb). The base
-     palette is monochrome, so blue is the one hue that reads as an offer rather than a
-     warning (amber) or a failure (red). */
   --blue:       light-dark(#1d4ed8, #7aa2ff);
   --blue-soft:  light-dark(rgba(29, 78, 216, 0.10), rgba(122, 162, 255, 0.16));
 
-  /* geometry: 4px base grid, three surface radii, and one pill radius */
   --space-0-5: 2px;
   --space-1: 4px;
   --space-1-5: 6px;
@@ -77,7 +62,6 @@
   --space-12: 48px;
   --space-16: 64px;
 
-  /* Comfortable measure for prose (notices, hints, page intros) — not data tables. */
   --prose-measure: 70ch;
 
   --radius-2xs: 4px;
@@ -88,7 +72,6 @@
   --radius-round: 50%;
   --radius-pill: 999px;
 
-  /* Keep product fonts first, then system UI fonts before CJK fallbacks that also cover Latin. */
   --font-ui: "OpenAI Sans", "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, system-ui, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif;
   --font-sans: var(--font-ui);
   --font-code: ui-monospace, "SFMono-Regular", "Cascadia Code", "JetBrains Mono", "Noto Sans Mono CJK SC", "Noto Sans Mono CJK KR", "Noto Sans Mono CJK JP", Menlo, Consolas, monospace;
@@ -130,7 +113,6 @@
   --shadow: 0 1px 2px light-dark(rgba(16, 24, 40, 0.06), rgba(0, 0, 0, 0.5)), 0 10px 28px light-dark(rgba(16, 24, 40, 0.07), rgba(0, 0, 0, 0.30));
   --shadow-sm: 0 1px 2px light-dark(rgba(16, 24, 40, 0.06), rgba(0, 0, 0, 0.4));
 
-  /* toggle switch */
   --toggle-w: 36px;
   --toggle-h: 20px;
   --toggle-dot: 14px;
@@ -138,17 +120,14 @@
   --toggle-on-bg: light-dark(#0d0d0d, #4ecb9d);
   --toggle-dot-color: light-dark(#ffffff, #0d0d0d);
 
-  /* glass material tokens: rail/nav layer only — content cards stay opaque */
   --glass-rail:  light-dark(rgba(249, 249, 249, 0.66), rgba(23, 23, 23, 0.62));
   --glass-panel: light-dark(rgba(255, 255, 255, 0.78), rgba(38, 38, 38, 0.82));
   --glass-blur:  saturate(1.6) blur(22px);
 }
 
-/* explicit user choice pins the scheme; "system" removes the attribute and falls back to the OS */
 :root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"]  { color-scheme: dark; }
 
-/* language-aware font stacks: prioritize native system sans-serif per locale */
 :root:lang(zh), :root:lang(zh-CN), [lang="zh"], [lang="zh-CN"] { --font-ui: "OpenAI Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "WenQuanYi Micro Hei", "Noto Sans SC", system-ui, sans-serif; --font-code: ui-monospace, "SFMono-Regular", "Cascadia Code", "JetBrains Mono", "Noto Sans Mono CJK SC", Menlo, Consolas, monospace; }
 :root:lang(zh-TW), :root:lang(zh-HK), [lang="zh-TW"], [lang="zh-HK"] { --font-ui: "OpenAI Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang TC", "Microsoft JhengHei", "Noto Sans TC", system-ui, sans-serif; --font-code: ui-monospace, "SFMono-Regular", "Cascadia Code", "JetBrains Mono", "Noto Sans Mono CJK TC", Menlo, Consolas, monospace; }
 :root:lang(ja), [lang="ja"] { --font-ui: "OpenAI Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Hiragino Kaku Gothic ProN", "Yu Gothic UI", Meiryo, "Noto Sans JP", system-ui, sans-serif; --font-code: ui-monospace, "SFMono-Regular", "Cascadia Code", "JetBrains Mono", "Noto Sans Mono CJK JP", Menlo, Consolas, monospace; }
@@ -186,17 +165,11 @@ code { font-family: var(--font-code); font-size: var(--text-label); }
 
 h1, h2, h3, h4 { margin: 0; font-weight: var(--weight-semibold); letter-spacing: 0; line-height: var(--leading-tight); }
 
-/* [Decision Log]
-- 목적: 화면마다 임의로 지정된 폰트 크기와 굵기를 역할 기반 타이포그래피로 통일한다.
-- 대안 분석: 태그 선택자만 사용하면 문맥별 역할이 불명확하고, 페이지별 인라인 값은 중복되며, 역할 유틸리티는 UI 의미와 토큰을 직접 연결한다.
-- 선택 근거: 8단계 타입 스케일과 4단계 굵기를 공통화하면 한글/영문/숫자 화면이 같은 위계로 렌더링되고 새 화면도 동일 규칙을 재사용할 수 있다.
-*/
 .text-micro { font-size: var(--text-micro) !important; line-height: var(--leading-ui); }
 .text-caption { font-size: var(--text-caption) !important; line-height: var(--leading-ui); }
 .text-label { font-size: var(--text-label) !important; line-height: var(--leading-ui); }
 .text-control { font-size: var(--text-control) !important; line-height: var(--leading-ui); }
 
-/* Paragraph hints/intros — measure only <p>, not toolbar spans. */
 p.muted.text-label,
 p.muted.text-control {
   max-width: var(--prose-measure);
@@ -219,14 +192,12 @@ p.muted.text-control {
 /* native controls (checkbox/radio) follow the accent instead of browser blue */
 input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 
-/* scrollbars */
 *::-webkit-scrollbar { width: 10px; height: 10px; }
 *::-webkit-scrollbar-thumb { background: var(--border); border-radius: var(--radius-pill); border: 2px solid var(--bg); }
 *::-webkit-scrollbar-thumb:hover { background: var(--faint); }
 
 :focus-visible { outline: 2px solid var(--accent-ring); outline-offset: 2px; border-radius: var(--radius-2xs); }
 
-/* ---- layout shell ---- */
 .app { display: grid; grid-template-columns: 232px 1fr; min-height: 100dvh; }
 
 .sidebar {
@@ -240,13 +211,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   -webkit-backdrop-filter: var(--glass-blur);
 }
 .brand { display: flex; align-items: center; gap: 10px; padding: 6px 8px 14px; }
-/* The brand is a <button> (go home), and this stylesheet has no global button reset —
-   every control resets itself locally, the way .nav-item does. Without this the UA
-   defaults land: a grey buttonface plate, a 2px border that breaks the measured 320px
-   topbar row budget, a non-inheriting font, buttontext instead of --text on .name,
-   center text-align that shows up once .name ellipsizes, and -webkit-appearance:button
-   overriding the first two in WebKit. Layout stays with .brand; this rule only undoes
-   what the element type added. */
+/* Local button reset (WebKit -webkit-appearance: button overrides border/background). */
 .brand-home {
   appearance: none; -webkit-appearance: none;
   background: none; border: none;
@@ -268,11 +233,6 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   white-space: nowrap;
 }
 
-/* [Decision Log]
-- 목적: 인접한 사이드바 메뉴의 hover/active 배경이 한 덩어리처럼 보이지 않게 한다.
-- 대안 분석: 항목 margin은 클릭 영역 바깥 정렬이 복잡해지고, 구분선은 시각적 잡음이 크며, nav flex gap은 항목 구조를 유지한 채 일정한 간격을 만든다.
-- 선택 근거: 기존 sidebar-foot의 flex gap 패턴과 동일하고 메뉴별 예외 없이 작은 간격을 일관되게 적용할 수 있다.
-*/
 .sidebar nav {
   display: flex;
   flex-direction: column;
@@ -306,7 +266,6 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 
 .sidebar-foot { margin-top: auto; padding-top: 12px; display: flex; flex-direction: column; gap: 2px; }
 
-/* drawer header row: brand + close button (close is mobile-only) */
 .drawer-head { display: flex; align-items: flex-start; }
 .drawer-head .brand { flex: 1 1 auto; min-width: 0; }
 
@@ -330,12 +289,6 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .sidebar-link:hover { background: var(--accent-soft); color: var(--text); text-decoration: none; }
 .sidebar-link svg { width: 16px; height: 16px; }
 
-/* GitHub row: the label keeps the full-width link affordance, the two circular
-   satellites (star, update) sit at the trailing edge without shrinking the label's
-   hover target. That edge is the sidebar's 10px content inset, not the rail wall, so
-   the orbs stack under the lang chevron and the proxy orbs instead of hanging 10px
-   further out than both. The update orb only exists when an update is available, so the row
-   is one or two circles wide — never a placeholder. */
 .sidebar-github-row { display: flex; align-items: center; gap: 4px; min-width: 0; padding-right: 10px; }
 .sidebar-github-link { flex: 1 1 auto; min-width: 0; }
 .sidebar-github-actions { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
@@ -350,10 +303,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .sidebar-orb svg { width: 14px; height: 14px; }
 .sidebar-orb:hover:not(:disabled) { background: var(--accent-soft); color: var(--text); border-color: var(--accent-ring); }
 .sidebar-orb:focus-visible { outline: 2px solid var(--accent-ring); outline-offset: 2px; }
-/* Already starred: a settled state, not a disabled control that looks broken. */
 .sidebar-orb--starred { color: var(--amber); cursor: default; opacity: 1; }
-/* Update pending: the one blue accent in the sidebar, so a waiting release is visible
-   at a glance without shouting like an error state. */
 .sidebar-orb--update {
   color: var(--blue);
   border-color: var(--blue);
@@ -365,8 +315,6 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   background: var(--blue-soft);
   filter: brightness(1.06);
 }
-/* The dot repeats the "new" signal alongside the accessible name, so the meaning is
-   not carried by color alone. */
 .sidebar-orb-dot {
   position: absolute; top: 1px; right: 1px;
   width: 7px; height: 7px; border-radius: 50%;
@@ -380,21 +328,11 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .lang-toggle .select-trigger { width: 100%; justify-content: space-between; border: none; background: none; color: inherit; font-size: var(--text-control); padding: 0; min-height: auto; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
 .lang-toggle .select-trigger:hover:not(:disabled) { border: none; background: none; color: inherit; box-shadow: none; }
 .lang-toggle .select-dropdown { background: var(--glass-rail); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur); border: 1px solid var(--border); box-shadow: var(--shadow-sm); }
-/* Clear the sidebar's 14px padding + 1px border so the menu's left edge sits in the
-   main pane instead of straddling the divider (trigger ends at the content edge). */
 .lang-toggle .select-dropdown-beside { top: auto; bottom: 0; left: calc(100% + 20px); right: auto; min-width: 10rem; max-height: min(60vh, 20rem); overflow-y: auto; }
 .stop-toggle { color: var(--red); }
 .stop-toggle:hover { background: var(--red-soft); color: var(--red); }
 .stop-toggle:disabled { opacity: 0.5; cursor: default; }
-/* Proxy lifecycle actions: two circular satellites (stop, restart Codex) sharing the
-   row with a quiet label. The stop control used to be a full-width button; pairing it
-   with restart as icons keeps the foot from growing a fifth stacked row and puts the
-   destructive action next to the recovery action it is most often confused with. */
 .sidebar-action-row { display: flex; align-items: center; gap: 4px; min-width: 0; padding-right: 10px; }
-/* Left padding matches .sidebar-link, plus the 16px icon + 9px gap gutter the
-   iconless label has to clear to sit in the same text column as its neighbours.
-   Owning the block padding here (rather than on the row) keeps the row the same
-   height as the other three, which the 28px orbs would otherwise inflate. */
 .sidebar-action-label { flex: 1 1 auto; min-width: 0; padding: 8px 10px 8px calc(10px + 16px + 9px); color: var(--muted); font-size: var(--text-control); }
 .sidebar-action-orbs { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
 .sidebar-orb--danger { color: var(--red); }
@@ -413,19 +351,6 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   display: flex;
   flex-direction: column;
 }
-/*
-  The combos workspace is a full-bleed 100dvh shell, so whatever owns the remaining
-  height has to be a flexible, shrinkable column.
-
-  The shell now reaches this container inside its tabpanel, one level down. That extra
-  level is exactly what breaks a plain direct-child rule, so the panel becomes the flex
-  item and the shell fills it.
-*/
-/*
-  `:not([hidden])` on the panel: panel shells stay mounted so every tab's
-  `aria-controls` resolves, and author `display: flex` would otherwise beat the UA's
-  `[hidden] { display: none }` and paint a hidden panel anyway.
-*/
 .main-inner.main-inner--combos > .models-tab-panel--fill:not([hidden]),
 .main-inner.main-inner--combos > .models-tab-panel--fill:not([hidden]) > .combos-workspace-shell {
   flex: 1 1 auto;
@@ -435,11 +360,6 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   flex-direction: column;
 }
 
-/*
-  `.main-inner--combos` zeroes the container padding, so the page chrome above the
-  workspace has to bring its own back. `flex-shrink: 0` keeps the header, tab strip,
-  and subtitle from being squeezed when the workspace wants the room.
-*/
 .main-inner.main-inner--combos > .page-head,
 .main-inner.main-inner--combos > .page-tabs,
 .main-inner.main-inner--combos > .codex-stale-banner,
@@ -449,30 +369,11 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 }
 .main-inner.main-inner--combos > .page-sub { margin-bottom: 10px; }
 
-/* Keep the Models tab strip border aligned with its tab buttons in the full-bleed layout. */
 .main-inner.main-inner--combos > .page-tabs {
   margin-inline: 36px;
   padding-inline: 0;
 }
 
-/*
-  Full-bleed is for the combos WORKSPACE grid only. Its loading and error fallbacks render
-  no `.combos-workspace-shell` (Combos.tsx returns a bare skeleton or an error notice), yet
-  `main-inner--combos` is applied on tab selection alone — so with no workspace to fill, the
-  lone subtitle/notice/retry stretched edge to edge (padding:0, max-width:none, flex column)
-  while every sibling Models tab stayed boxed. That is the "콤보만 영역이 이상해짐" report.
-
-  When no workspace shell is present, drop the full-bleed and box the page like the other
-  tabs: reset the container, its chrome inset, and the fill panel back to normal flow.
-*/
-/*
-  Each rule below is a SINGLE selector on purpose. Vite's Rolldown CSS minifier corrupts a
-  comma-separated selector list whose selectors carry `:not(:has(...))` — it emits a stray
-  `)` before the block and the browser then drops the whole rule. A single `:not(:has())`
-  selector minifies correctly, so the chrome inset is handled without a list: the container
-  drops its own horizontal padding and the page chrome keeps the 36px inline padding it
-  already gets above (`.main-inner--combos > .page-head` etc.), which the panel matches.
-*/
 .main-inner.main-inner--combos:not(:has(.combos-workspace-shell)) {
   max-width: 1200px;
   margin: 0 auto;
@@ -489,35 +390,24 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   padding-inline: 36px;
 }
 
-/* ---- page header ---- */
 .page-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 6px; }
 .page-head h2 { font-size: var(--text-title); }
-/* Staleness banner: shown only when the proxy reports a running app-server older
-   than the catalog. It sits above the tab strip so it is visible on every models
-   sub-tab, not only the catalog one. */
 .page-head-actions { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
 .codex-stale-banner { display: flex; align-items: center; gap: 10px; margin: 8px 0 4px; padding: 6px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--raised); color: var(--text); }
 .codex-stale-banner-text { flex: 1 1 auto; min-width: 0; font-size: var(--text-control); }
 .page-sub { color: var(--muted); font-size: var(--text-body); margin: 4px 0 22px; max-width: var(--prose-measure); }
 
-/* Page-level underline tabs (Logs & Debug / Dashboard). Distinct from pill .segmented filters. */
-/* Let the row take the height it needs — no horizontal scrollbar on a short tab strip. */
 .page-tabs { display: flex; flex-wrap: wrap; gap: 2px; border-bottom: 1px solid var(--border); margin: 2px 0 14px; overflow: visible; }
 .page-tab { flex: 0 0 auto; white-space: nowrap; appearance: none; background: none; border: none; border-bottom: 2px solid transparent; margin-bottom: -1px; padding: 8px 12px; color: var(--muted); cursor: pointer; font: inherit; font-size: var(--text-control); }
 .page-tab:hover { color: var(--text); }
 .page-tab--active { color: var(--text); border-bottom-color: var(--accent); font-weight: var(--weight-semibold); }
 .page-tab:focus-visible { outline: 2px solid var(--accent-ring); outline-offset: -2px; }
 
-/*
-  Sticky section strip: the page scrolls normally and every section stays in the document,
-  so the strip has to stay reachable while you read down the page.
-*/
 .section-tabs {
   position: sticky;
   top: 0;
   z-index: 3;
   background: var(--bg);
-  /* The strip sits over content once pinned; without this the rows show through its gap. */
   padding-top: 6px;
   margin-top: 0;
 }
@@ -529,7 +419,6 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   font-variant-numeric: tabular-nums;
 }
 .page-tab--active > .section-tab-meta { color: var(--text); }
-/* Keep a scrolled-to heading clear of the pinned strip. */
 [id*="-section-"] { scroll-margin-top: 56px; }
 .page-sub b { color: var(--text); font-weight: var(--weight-semibold); }
 .api-page h2 svg { width: 1em; height: 1em; vertical-align: -0.16em; }
@@ -625,7 +514,6 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   max-width: 100%;
   box-sizing: border-box;
   margin: 0;
-  /* Keep events so the <pre> can scroll; clicks still bubble to the copy wrapper. */
   pointer-events: auto;
 }
 .api-example-copy-btn:hover .api-example-pre,
@@ -650,16 +538,11 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 }
 .api-auth-list { display: grid; gap: 8px; margin: 0; padding-left: 1.1rem; }
 .api-auth-list li { color: var(--muted); font-size: var(--text-label); }
-/* `flex-wrap` is owned by styles-apikeys-workspace.css, which sets `nowrap` now
-   that the single-column overview gives the catalog room. Declaring `wrap` here
-   too silently won on cascade order and re-stacked every action cell — caught
-   only by reading the served bundle, never by the source-text tests. */
 .api-model-actions { display: inline-flex; align-items: center; gap: 6px; }
 .api-test-note { font-size: var(--text-label); }
 .api-test-note--ok { color: var(--green, #22c55e); }
 .api-test-note--error { color: var(--red); }
 
-/* ---- buttons ---- */
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 7px;
   padding: 8px 16px; border-radius: var(--radius-pill);
@@ -697,10 +580,8 @@ a.btn, a.btn:hover { text-decoration: none; }
 .btn-icon svg { width: 16px; height: 16px; display: block; }
 .btn.btn-ghost.btn-icon { width: 28px; height: 28px; padding: 0; }
 
-/* ---- cards / panels ---- */
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); min-width: 0; }
 .panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; }
-/* Flat accent tint + token border (FE-GRADIENT-02: no gradient wash on opaque functional panels) */
 .panel-accent { border-color: color-mix(in srgb, var(--accent) 28%, var(--border)); background: color-mix(in srgb, var(--accent) 5%, var(--surface)); }
 .api-panel { display: flex; flex-direction: column; gap: 10px; overflow: hidden; }
 .api-panel .panel-title { margin: 0; }
@@ -738,7 +619,6 @@ a.btn, a.btn:hover { text-decoration: none; }
 }
 .api-code-inline { white-space: nowrap; }
 .api-actions { display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
-/* Mirror .dash-delegation-summary: one horizontal row so both tools cards share height. */
 .dash-sync-summary {
   display: flex;
   align-items: center;
@@ -763,12 +643,6 @@ a.btn, a.btn:hover { text-decoration: none; }
   flex: 0 0 auto;
   justify-content: flex-end;
 }
-/*
-  Focus anchor for the update dialog, not a control: the visible entry point is the sidebar
-  footer orb, which also reports whether an update is waiting. This keeps `#dashboard/update`
-  openable and gives the dialog somewhere to return focus on close, without painting a second
-  button that does the same thing.
-*/
 .maintenance-update-anchor {
   width: 0;
   height: 0;
@@ -778,13 +652,6 @@ a.btn, a.btn:hover { text-decoration: none; }
   overflow: hidden;
 }
 .maintenance-notice { margin: 14px 0 0; align-items: flex-start; }
-/*
-  Transient action feedback (sync result, model-apply confirmation, …) as a fixed toast.
-  It is out of the layout flow, so appearing or dismissing it can never shift the page the
-  way an inline notice did (that box pushed every panel below it down by its full height on
-  each action). It sits bottom-right of the viewport, clear of the content column, and
-  reuses the notice tones.
-*/
 .action-toast {
   position: fixed;
   right: var(--space-6);
@@ -800,27 +667,16 @@ a.btn, a.btn:hover { text-decoration: none; }
   from { opacity: 0; transform: translateY(8px); }
   to { opacity: 1; transform: translateY(0); }
 }
-/* Refresh icon spins while a sync is in flight (the `.spin` keyframes already exist). */
 .spin-icon { animation: spin 0.9s linear infinite; }
-/* The width cap needs two classes to beat `.notice { max-width: var(--prose-measure) }`,
-   which every toast also carries and which is declared LATER in this file. At equal
-   specificity source order won, so the toast resolved to 70ch (542px) rather than its
-   design width — visible as a toast wider than intended at desktop sizes. */
 .action-toast.notice {
-  /* Both halves of the original cap have to be restated here, not just the design width:
-     dropping the viewport term let the toast run to the screen edge at narrow widths
-     (measured left=0 at 430px, losing the 24px inset the right side keeps). */
   max-width: min(480px, calc(100vw - 48px));
 }
-/* Toast dismiss affordance: quiet ghost button inside the notice row. */
 .action-toast-dismiss {
   flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   align-self: flex-start;
-  /* 13px icon + 4px padding = 21px: too small to hit comfortably. Floor the hit
-     target at 24px while keeping the icon size and visual padding. */
   min-width: 24px;
   min-height: 24px;
   margin: -4px -6px 0 2px;
@@ -862,10 +718,6 @@ a.btn, a.btn:hover { text-decoration: none; }
   .injection-head > .custom-select { order: 2; }
 }
 
-/* ---- stat cards (metric tiles) ---- */
-/* Flex-wrap stat grid: items fill rows evenly. min-width forces wrap; flex-basis
-   33% means a wrap always moves ≥2 items to the next row (3+3 or 4+2, never 5+1). */
-/* Explicit column counts for balanced rows at every width */
 .stat-row { display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; margin-bottom: 28px; }
 .stat-row > .stat { min-height: 80px; display: flex; flex-direction: column; justify-content: center; }
 @container (max-width: 820px) { .stat-row { grid-template-columns: repeat(3, 1fr); } }
@@ -925,7 +777,6 @@ a.btn, a.btn:hover { text-decoration: none; }
   margin-bottom: 0;
 }
 
-/* ---- memory observability panel ---- */
 .mem-head {
   display: flex;
   align-items: center;
@@ -939,11 +790,8 @@ a.btn, a.btn:hover { text-decoration: none; }
 .mem-inflight { display: inline-flex; align-items: baseline; gap: 6px; }
 .mem-inflight-label { font-size: var(--text-label); color: var(--muted); }
 .mem-inflight-value { font-size: var(--text-control); font-weight: var(--weight-semibold); }
-/* :empty keeps an idle panel from reserving a row for an absent status message. */
 .mem-status { margin-top: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .mem-status:empty { display: none; }
-/* Four scalars in the shared 6-column .stat-row left a third of the panel empty
-   and squeezed each figure into two lines. Give this row its own track count. */
 .mem-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: 0; }
 @container (max-width: 660px) { .mem-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @container (max-width: 380px) { .mem-stats { grid-template-columns: minmax(0, 1fr); } }
@@ -955,7 +803,6 @@ a.btn, a.btn:hover { text-decoration: none; }
 .stat .value--warn { color: var(--amber); }
 .stat .value--danger { color: var(--red); }
 
-/* Headline gauge: observed memory against the watchdog warn threshold. */
 .mem-pressure {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -1018,11 +865,8 @@ a.btn, a.btn:hover { text-decoration: none; }
   margin: var(--space-4) 0 0;
 }
 
-/* ---- dashboard model grid (grouped by provider) ---- */
 .model-group-head { display: flex; align-items: baseline; gap: 8px; margin: 0 0 8px; font-size: var(--text-control); font-weight: var(--weight-semibold); color: var(--text); }
 .model-group-head .count { font-family: var(--font-code); font-weight: var(--weight-medium); color: var(--faint); font-size: var(--text-label); }
-/* collapsible provider group header: same surface as the card body, hairline
-   separation instead of a raised slab — matches the app's flat texture */
 .group-head { padding: 10px 12px; cursor: pointer; background: var(--surface); transition: background var(--motion-fast); }
 .group-head:hover { background: var(--hover); }
 .group-head.open { border-bottom: 1px solid var(--border-soft); }
@@ -1038,7 +882,6 @@ a.btn, a.btn:hover { text-decoration: none; }
 .model-card:hover { border-color: var(--faint); background: var(--hover); }
 .model-card .id { font-family: var(--font-code); font-weight: var(--weight-semibold); font-size: var(--text-control); letter-spacing: 0; color: var(--text); }
 
-/* ---- badges / status dot ---- */
 .badge { display: inline-flex; align-items: center; gap: 5px; font-size: var(--text-caption); font-weight: var(--weight-semibold); line-height: var(--leading-ui); padding: 2px 8px; border-radius: var(--radius-pill); border: 1px solid transparent; font-family: var(--font-code); letter-spacing: 0; }
 .badge-accent { background: var(--accent-soft); color: var(--text); }
 .badge-green { background: var(--green-soft); color: var(--green); }
@@ -1061,7 +904,6 @@ a.btn, a.btn:hover { text-decoration: none; }
 .dot-green { background: var(--green); box-shadow: 0 0 0 3px var(--green-soft); }
 .dot-red { background: var(--red); box-shadow: 0 0 0 3px var(--red-soft); }
 
-/* ---- tables ---- */
 .tbl { width: 100%; border-collapse: collapse; font-size: var(--text-control); }
 .tbl thead th { text-align: left; padding: 9px 12px; color: var(--muted); font-weight: var(--weight-medium); font-size: var(--text-label); border-bottom: 1px solid var(--border); }
 .tbl tbody td { padding: 10px 12px; border-bottom: 1px solid var(--border-soft); }
@@ -1075,11 +917,8 @@ a.btn, a.btn:hover { text-decoration: none; }
   border-radius: var(--radius);
   overflow-x: auto;
   background: var(--surface);
-  /* Inset table from border+surface — shared by all table shells. */
   padding: var(--space-3);
 }
-/* Cap the external model catalog so long lists scroll inside the panel.
-   Flat scroller — no nested tbl-wrap card. */
 .api-models-scroll {
   margin-top: 0.75rem;
   min-height: 0;
@@ -1101,9 +940,7 @@ a.btn, a.btn:hover { text-decoration: none; }
 .awi-overview-section .api-models-panel > .muted {
   flex: 0 0 auto;
 }
-/* Models panel sizing (incl. desktop fill) lives in styles-apikeys-workspace.css. */
 
-/* ---- inputs ---- */
 .input, textarea.input {
   width: 100%; padding: 8px 11px; border-radius: var(--radius-sm);
   background: var(--raised); border: 1px solid var(--border); color: var(--text);
@@ -1127,7 +964,6 @@ textarea.input { resize: vertical; font-family: var(--font-code); line-height: v
 .select-sm:hover:not(:disabled) { border-color: var(--faint); box-shadow: 0 2px 12px rgb(0 0 0 / 0.10); }
 .select-sm:disabled { opacity: 0.5; cursor: default; backdrop-filter: none; -webkit-backdrop-filter: none; }
 
-/* Custom select (replaces native <select>) */
 .select-trigger {
   display: inline-flex; align-items: center; gap: 6px;
   padding: 6px 12px; border-radius: var(--radius-pill);
@@ -1145,13 +981,7 @@ textarea.input { resize: vertical; font-family: var(--font-code); line-height: v
 .select-dropdown {
   position: absolute; top: calc(100% + 4px); left: 0; z-index: var(--z-popover);
   min-width: 100%; max-height: 280px; overflow-y: auto;
-  /*
-    Opaque fill, not glass. A portaled menu opens over rows beneath its trigger
-    (Subagents → Settings: Preferred model covers the Tell Codex switch). A
-    translucent canvas mix let those controls show through and look like they
-    floated above every layer. Keep backdrop-filter for edge refraction only —
-    the fill itself must hide what sits behind the panel.
-  */
+  /* Opaque fill so portaled menus hide controls underneath. */
   background: var(--surface);
   backdrop-filter: blur(20px) saturate(1.4);
   -webkit-backdrop-filter: blur(20px) saturate(1.4);
@@ -1159,7 +989,6 @@ textarea.input { resize: vertical; font-family: var(--font-code); line-height: v
   padding: 4px; box-shadow: 0 8px 32px rgb(0 0 0 / 0.16);
 }
 .select-dropdown-portal {
-  /* Position (top/bottom/left/right/maxHeight) comes from computeSelectMenuStyle. */
   position: fixed;
   top: auto;
   left: auto;
@@ -1167,12 +996,7 @@ textarea.input { resize: vertical; font-family: var(--font-code); line-height: v
   bottom: auto;
 }
 .select-dropdown-right { left: auto !important; right: 0; }
-/* Beside-placement lives inside the sidebar, which establishes a containing block via
-   backdrop-filter (and a transform on the mobile drawer) — so a fixed-position fix would
-   resolve against the sidebar, not the viewport. Anchor the menu's BOTTOM to the trigger row
-   instead: the locale control sits in the footer, so the menu grows upward into empty sidebar
-   space. The height bound is what makes this count-independent — adding a locale used to push
-   the menu past the sidebar edge. */
+/* Sidebar backdrop-filter traps position:fixed, so anchor upward from the footer row. */
 .select-dropdown-beside { top: auto; bottom: 0; left: calc(100% + 12px); right: auto; min-width: 10rem; max-height: min(60vh, 20rem); overflow-y: auto; }
 .select-option {
   display: block; width: 100%; text-align: left;
@@ -1183,19 +1007,16 @@ textarea.input { resize: vertical; font-family: var(--font-code); line-height: v
 }
 /* Pointer hover alone — softer than keyboard focus so the two cues stay distinct. */
 .select-option:hover:not(.select-option-active) { background: var(--hover); }
-/* Selected value (committed). */
 .select-option.active { background: var(--accent-soft); color: var(--accent); font-weight: var(--weight-semibold); }
 /* Keyboard / aria-activedescendant focus — visible without relying on :hover. */
 .select-option-active {
   background: var(--hover);
 }
-/* Selected + keyboard-highlighted: full inset ring (not a left stripe). */
 .select-option.active.select-option-active {
   background: var(--accent-soft);
   box-shadow: inset 0 0 0 1px var(--accent);
 }
 
-/* ---- switch ---- */
 .switch {
   width: 34px;
   height: 20px;
@@ -1216,14 +1037,6 @@ textarea.input { resize: vertical; font-family: var(--font-code); line-height: v
 .switch.on { background: var(--toggle-on-bg); border-color: var(--toggle-on-bg); }
 .switch.mixed { background: var(--amber-soft); border-color: var(--amber); }
 .switch:disabled { opacity: 0.6; cursor: default; }
-/* A labeled switch is ONE atomic flex item, which is what the bare 34px button was
-   before the label existed. Without flex: 0 0 auto the knob and its text become
-   separate shrinkable items in .models-provider-actions and the text collapses to a
-   min-content column.
-
-   The label lives INSIDE the button so the visible words are clickable, which means
-   the button can no longer be the 34x20 pill: that geometry moves to the ::before
-   track and the button becomes a transparent, borderless row wrapping track + text. */
 .switch.switch-labeled {
   width: auto;
   height: auto;
@@ -1248,8 +1061,6 @@ textarea.input { resize: vertical; font-family: var(--font-code); line-height: v
 }
 .switch.switch-labeled.on::before { background: var(--toggle-on-bg); border-color: var(--toggle-on-bg); }
 .switch.switch-labeled.mixed::before { background: var(--amber-soft); border-color: var(--amber); }
-/* The knob is absolutely positioned over the ::before track rather than laid out in
-   the button's flow, because the flow now also carries the label text. */
 .switch.switch-labeled { position: relative; }
 .switch.switch-labeled .knob { position: absolute; left: 3px; }
 .switch.switch-labeled.on .knob { transform: translateX(14px); }
@@ -1266,17 +1077,11 @@ textarea.input { resize: vertical; font-family: var(--font-code); line-height: v
 }
 .switch.on .knob {
   transform: translateX(14px);
-  /* [Decision Log]
-  - 목적: 다크 모드의 활성 트랙과 핸들이 모두 밝게 뭉개지는 문제를 없앤다.
-  - 대안 분석: 테두리만 강화하면 상태 구분이 약하고, 화면별 색상 지정은 중복되며, 공통 토글 토큰은 모든 스위치에 같은 대비 규칙을 적용한다.
-  - 선택 근거: 활성 트랙은 다크 모드 성공 색상, 핸들은 어두운 색으로 분리해 상태와 위치를 동시에 읽기 쉽다.
-  */
   background: var(--toggle-dot-color);
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.12);
 }
 .switch.mixed .knob { transform: translateX(7px); }
 
-/* ---- misc ---- */
 .muted { color: var(--muted); }
 .faint { color: var(--faint); }
 .row { display: flex; align-items: center; gap: 10px; }
@@ -1289,15 +1094,7 @@ textarea.input { resize: vertical; font-family: var(--font-code); line-height: v
 .empty svg { width: 30px; height: 30px; color: var(--faint); margin-bottom: 12px; }
 .empty .title { color: var(--text); font-weight: var(--weight-semibold); margin-bottom: 6px; }
 
-/*
- `:not([hidden])`, not a bare `display: flex` — same cascade trap the combos panels hit.
-
- The admin-token dialog mounts its error notice up front and hides it with the `hidden`
- attribute until a token is actually rejected. `[hidden] { display: none }` is a
- USER-AGENT rule, so an author `display: flex` here beat it and painted an empty red
- bordered box the moment the dialog opened (#3483). Specificity never got a vote; origin
- decided it. Scoping the display to `:not([hidden])` lets the UA rule win again.
-*/
+/* Scope display to :not([hidden]) so author display:flex does not override UA [hidden]. */
 .notice:not([hidden]) { display: flex; }
 .notice.native-main-notice:not([hidden]) { display: block; }
 .notice { font-size: var(--text-control); line-height: var(--leading-body); padding: 9px 12px; border-radius: var(--radius-sm); margin-bottom: 14px; align-items: center; gap: 8px; max-width: var(--prose-measure); }
@@ -1341,7 +1138,6 @@ textarea.input { resize: vertical; font-family: var(--font-code); line-height: v
 @media (prefers-reduced-motion: reduce) {
   .toast-notice { animation: none; }
 }
-/* Tone pairs: ink is a shade of the tint (not gray-on-color), AA on both themes. */
 .notice-ok {
   background: light-dark(#ecfdf5, color-mix(in oklab, var(--green) 18%, var(--surface)));
   color: light-dark(#065f46, #d1fae5);
@@ -1361,7 +1157,6 @@ textarea.input { resize: vertical; font-family: var(--font-code); line-height: v
 .spin { width: 14px; height: 14px; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: var(--radius-round); display: inline-block; animation: spin 0.7s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-/* Shared data-surface loading primitives (WP2). Reuses .spin and the existing shimmer keyframes. */
 .data-surface-status {
   display: flex;
   align-items: center;
@@ -1394,7 +1189,6 @@ textarea.input { resize: vertical; font-family: var(--font-code); line-height: v
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 
-/* glass fallbacks: solid surfaces when blur is unsupported or unwanted */
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .sidebar { background: var(--rail); }
   .lang-toggle .select-dropdown { background: var(--rail); }
@@ -1410,8 +1204,6 @@ textarea.input { resize: vertical; font-family: var(--font-code); line-height: v
   .modal-overlay { backdrop-filter: none; -webkit-backdrop-filter: none; }
 }
 
-/* ---- modal ---- */
-/* Liquid-glass modal: heavy tint + blur so background content is unreadable */
 .modal-overlay { position: fixed; inset: 0; background: light-dark(rgba(17, 19, 28, 0.78), rgba(0, 0, 0, 0.82)); backdrop-filter: blur(40px) saturate(1.2); -webkit-backdrop-filter: blur(40px) saturate(1.2); display: flex; align-items: flex-start; justify-content: center; padding: 8vh 16px; z-index: var(--z-modal); }
 /* Native <dialog>.showModal() UA styles (solid border + ::backdrop) stack on top of
    .modal-overlay and produce a white frame + double dim. Reset when the dialog IS the overlay. */
@@ -1438,7 +1230,6 @@ dialog.modal-overlay::backdrop {
   padding: 20px;
   width: 100%;
   max-width: 520px;
-  /* Tight elevation with border — avoid hairline + wide soft blur (AI tell). */
   box-shadow: var(--shadow-sm);
   max-height: 84vh;
   overflow-y: auto;
@@ -1446,7 +1237,6 @@ dialog.modal-overlay::backdrop {
 .modal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
 .modal-head h3 { font-size: var(--text-subtitle); }
 
-/* ---- codex auth page ---- */
 .card-head { display: flex; align-items: center; gap: 8px; padding: 10px 16px 4px; flex-wrap: wrap; min-width: 0; }
 .card-head strong { min-width: 0; overflow-wrap: anywhere; }
 .card-sub { font-size: var(--text-label); line-height: var(--leading-body); color: var(--muted); padding: 0 16px 8px; min-width: 0; overflow-wrap: anywhere; }
@@ -1476,7 +1266,6 @@ dialog.modal-overlay::backdrop {
   min-height: 22px;
   box-sizing: border-box;
 }
-/* Display:contents so main/section/empty keep the same margins as the ready tree. */
 .codex-auth-load-skeleton {
   display: contents;
 }
@@ -1507,11 +1296,9 @@ dialog.modal-overlay::backdrop {
   display: inline-block;
   white-space: nowrap;
 }.codex-auth-load-skeleton__empty {
-  /* Same .empty padding (56px) as the ready "no accounts" box (~141px). */
   pointer-events: none;
 }
 .codex-auth-pool-empty {
-  /* Keep .empty's 56px padding — that is the measured ready height (~141px). */
   box-sizing: border-box;
 }
 .openai-account-mode-banner__desc {
@@ -1535,7 +1322,6 @@ dialog.modal-overlay::backdrop {
   min-width: 2.25rem;
   justify-content: center;
 }
-/* Pending skeletons must fit the same one-row slot as ready bars — otherwise main jumps. */
 .quota-compact--pending {
   height: 22px;
   min-height: 22px;
@@ -1569,7 +1355,6 @@ dialog.modal-overlay::backdrop {
 .quota-reset-time { font-size: var(--text-caption); color: var(--muted); white-space: nowrap; }
 .quota-reset-time { font-family: var(--font-code); }
 .bar { height: 5px; background: var(--raised); border-radius: var(--radius-2xs); overflow: hidden; min-width: 0; }
-/* Full-width fill scaled on X — avoids layout thrash from animating width. */
 .bar-fill {
   height: 100%;
   width: 100%;
@@ -1579,7 +1364,6 @@ dialog.modal-overlay::backdrop {
   transition: transform var(--motion-normal);
 }
 .bar-green { background: var(--green); }
-/* Flat, matching .bar-warn: no gradients on data bars (FE-GRADIENT-02 / AI-tell audit). */
 .bar-amber { background: var(--amber); }
 .quota-row--skeleton { min-height: 18px; }
 .quota-skel {
@@ -1614,7 +1398,6 @@ dialog.modal-overlay::backdrop {
 .codex-request-user-input-controls > .toggle { margin-left: auto; }
 .codex-request-user-input-feedback { flex: 1 0 100%; margin-top: -8px; color: var(--muted); font-size: var(--text-label); line-height: var(--leading-body); text-align: right; }
 .codex-request-user-input-feedback.is-error { color: var(--red); }
-/* Ultra Fast opt-in: same card-row idiom as the picker and request-user-input switches. */
 .codex-ultrafast-card { gap: 16px; flex-wrap: wrap; }
 .codex-ultrafast-copy { flex: 1 1 auto; min-width: 0; }
 .codex-ultrafast-copy .card-sub { padding: 2px 0 0; }
@@ -1664,35 +1447,20 @@ dialog.modal-overlay::backdrop {
 .codex-account-picker-feedback.is-ok { color: var(--green); }
 .codex-account-picker-feedback.is-warn { color: var(--amber); }
 .codex-account-picker-feedback.is-err { color: var(--red); }
-/* The toggle now lives in the slot below, which carries the auto margin itself. */
-/*
-  Toggle slot: matches the height of the threshold compound so the 20px toggle centres against
-  it instead of sharing its baseline. A 20px control bottom-aligned with a ~32px one puts their
-  centres 6px apart, which is what read as a switch height bug.
-
-  The height tracks the input compound only, NOT the labelled column around it: the threshold
-  is a label stacked above the field, so stretching to the column's full height centred the
-  toggle against the label too and pushed the offset to 11px. Sizing to the field's own content
-  keeps the toggle on the field's centre line. The row stays bottom-aligned, which is what the
-  mobile breakpoint expects.
-*/
 .codex-auto-switch-toggle-slot {
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
-  /* Same box model as the input compound: 1px border + padding-driven line box. */
   min-height: 36px;
   margin-left: auto;
   flex: 0 0 auto;
 }
 .codex-auto-switch-threshold { display: flex; flex-direction: column; align-items: flex-start; margin: 0; }
 .codex-auto-switch-threshold .field-label { margin-bottom: 4px; white-space: nowrap; }
-/* Combined number field: value (+ optional unit) + inbound stepper share one border. */
 .codex-auto-switch-input-wrap {
   display: inline-flex;
   align-items: stretch;
   gap: 0;
-  /* Stay compact inside grid/flex parents (grid blockifies inline-flex and would stretch). */
   width: max-content;
   max-width: 100%;
   min-height: 32px;
@@ -1721,7 +1489,6 @@ dialog.modal-overlay::backdrop {
 }
 .codex-auto-switch-input { width: 84px; text-align: right; font-variant-numeric: tabular-nums; }
 .codex-auto-switch-input[readonly] { cursor: progress; opacity: 0.7; }
-/* Hide native number spinners — we use .ocx-stepper chevrons instead. */
 .codex-auto-switch-input::-webkit-outer-spin-button,
 .codex-auto-switch-input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 .codex-auto-switch-input[type="number"] { appearance: textfield; -moz-appearance: textfield; }
@@ -1788,8 +1555,6 @@ dialog.modal-overlay::backdrop {
   z-index: 1;
 }
 
-/* Let feedback wrap below the standalone page title when a translated message is
-   wider than the available row. Account actions use their own wrapping row below. */
 .codex-auth-page-head { align-items: flex-start; flex-wrap: wrap; row-gap: 8px; }
 .codex-auth-page-head__actions {
   display: flex;
@@ -1799,12 +1564,7 @@ dialog.modal-overlay::backdrop {
   gap: 10px;
   min-width: 0;
 }
-/* Once the cluster owns its own line the title no longer competes for width, so it
-   takes the full row rather than wrapping "Codex Auth" onto two lines. */
 .codex-auth-page-head > .page-title { flex: 1 1 auto; }
-/* The pause/refresh pair after it moved out of the page head. Right-aligned so it still
-   reads as chrome for the account list below rather than a heading of its own, and it
-   wraps because both labels grow substantially in several locales. */
 .codex-auth-actions-row {
   display: flex;
   align-items: center;
@@ -1819,8 +1579,6 @@ dialog.modal-overlay::backdrop {
 .codex-quota-activation__controls { display: flex; align-items: center; gap: var(--space-3); min-height: 44px; }
 .codex-quota-activation .is-error { color: var(--red); }
 .codex-quota-activation .toggle[aria-pressed="mixed"] .toggle-knob { transform: translateX(8px); }
-/* Account actions (pause / copy doctor / pause-exhausted): clearer hover than plain
-   btn-ghost on card surface — same raised-hover + faint border as icon/list cues. */
 .codex-auth-action-btn:hover:not(:disabled) {
   background: var(--raised-hover);
   border-color: var(--faint);
@@ -1869,7 +1627,6 @@ dialog.modal-overlay::backdrop {
 
 .account-pool-strategy-card {
   margin-top: 16px;
-  /* Match .card-row inset — .card itself has no padding; .card-sub expects 16px inset. */
   padding: 14px 16px;
   display: grid;
   gap: 8px;
@@ -1879,7 +1636,6 @@ dialog.modal-overlay::backdrop {
 .account-pool-strategy-controls > .card-sub,
 .account-pool-strategy-controls .field .card-sub,
 .anthropic-pool-card__field .card-sub {
-  /* Already inside the padded card — don't double-indent like account-card subs. */
   margin: 0;
   padding: 0;
 }
@@ -1902,12 +1658,6 @@ dialog.modal-overlay::backdrop {
   min-width: 0;
 }
 
-/*
- * Claude account-pool card. `.card` has no padding, so each child brings its own 16px inset.
- * The conditions notice is quiet helper text, not a tinted alert box: it takes the inset as
- * margin (padding zeroed) so the measure applies to the text. The field takes padding because
- * the full-width `.input` inside it needs the inset for the whole group.
- */
 .anthropic-pool-card { margin-top: 12px; }
 .anthropic-pool-card__notice {
   margin: 2px 16px 0;
@@ -1949,15 +1699,8 @@ dialog.modal-overlay::backdrop {
 .notice-warn:not([hidden]) { display: flex; }
 .notice-warn svg { width: 14px; height: 14px; flex-shrink: 0; color: var(--amber); }
 
-/* `.card` carries no padding of its own — `.card-row` and `.card-sub` each inset themselves,
-   so a card built from plain children leaves the title and controls flush against the border
-   while the hints sit 16px in. Pad the card and flatten the hints, as the auto-switch card does. */
 .codex-pool-strategy-card { padding: 14px 16px; }
 .codex-pool-strategy-card .card-sub { padding: 0; }
-/* Inline selection-order row on an account card: label and trigger share one line, and the
-   trigger is scaled down to the card's hint text so it reads as part of the card, not a form. */
-/* Per-account ⋯: a labelled disclosure in the action row (no menu role). Its body sits on its
-   own line under the actions so the revealed controls keep DOM tab order. */
 .codex-account-more { display: inline-flex; flex-wrap: wrap; align-items: center; }
 .codex-account-more > summary { list-style: none; cursor: pointer; min-width: 28px; justify-content: center; }
 .codex-account-more > summary::-webkit-details-marker { display: none; }
@@ -1968,7 +1711,6 @@ dialog.modal-overlay::backdrop {
 .codex-account-priority-label { font-size: var(--text-label); color: var(--muted); font-weight: var(--weight-medium); white-space: nowrap; }
 .codex-account-priority .select-trigger { max-width: 100%; padding: 4px 9px; font-size: var(--text-label); }
 
-/* Message above, command+copy below. */
 .notice.notice-warn.startup-runtime-notice:not([hidden]) {
   display: flex;
 }
@@ -1985,17 +1727,14 @@ dialog.modal-overlay::backdrop {
 .modal-actions { display: flex; gap: 8px; margin-top: 16px; }
 .modal-actions .btn { flex: 1; }
 
-/* request logs: clamped request id, status + details affordance, detail modal */
 .log-reqid {
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
   overflow: hidden; word-break: break-all; max-width: 14ch;
 }
-/* Match Storage / other workspace pages (1200). Covers Logs and the embedded Debug tab. */
 .main-inner:has(.logs-page) {
   max-width: 1200px;
 }
 
-/* Logs table column tuning: model narrower (two-line OK), tokens wider */
 .log-col-model { max-width: 16ch; overflow-wrap: break-word; word-break: normal; }
 .log-col-tokens { min-width: 10ch; }
 .log-col-time {
@@ -2020,10 +1759,6 @@ table.logs-table {
 .logs-table col.logs-col-duration { width: 8%; }
 .log-col-rate { min-width: 7ch; white-space: nowrap; }
 .log-col-cost { min-width: 10ch; white-space: nowrap; }
-/* table-layout: fixed sizes the columns but does not clip them: a cell whose content is wider
-   than its <col> paints straight over the neighbour (seen as "US$0.1401claude-fable-5-1" and a
-   "reasoning_effort=high" caption sitting under the provider name). Clip at the cell so an
-   overlong value truncates inside its own column instead. */
 .logs-table tbody td { overflow: hidden; }
 .logs-table tbody td:first-child { overflow: visible; }
 .log-reasoning-cell { overflow-wrap: anywhere; }
@@ -2031,14 +1766,11 @@ table.logs-table {
 .log-detail-btn {
   background: none; border: none; padding: 0; cursor: pointer;
   color: var(--accent-hover); font: inherit; font-size: var(--text-caption); text-decoration: underline;
-  /* Wraps rather than clips: with the cell now clipping overflow, a nowrap label such as
-     zh-TW's 檢視詳細資料 would lose its tail in the 8% status column. */
   white-space: normal;
   text-align: left;
 }
 .log-detail-btn:focus-visible { outline-offset: -2px; }
 
-/* Logs page layout rhythm — keep spacing in CSS so virtualized rows don't flood inline px. */
 .logs-auto-refresh {
   display: inline-flex;
   align-items: center;
@@ -2095,11 +1827,7 @@ table.logs-table {
   overflow-y: auto;
   overflow-anchor: none;
   scrollbar-gutter: stable;
-  /* `dvh`, not `vh`: static `vh` resolves against the LARGE viewport, so on mobile the
-     cap is computed for a viewport taller than the one the user can see and the last rows
-     sit under the browser chrome. The rest of the shell already moved to `100dvh`
-     (see .app, .sidebar, .main-inner--combos, and the mobile drawer), so this was the
-     outlier rather than the convention. */
+  /* Use dvh so mobile viewport cap excludes collapsible browser chrome. */
   max-height: calc(100dvh - 260px);
 }
 
@@ -2183,13 +1911,11 @@ table.logs-table {
 .setup-guide summary:hover { text-decoration: underline; }
 .setup-guide a { color: var(--accent-hover); }
 
-/* clickable list rows (preset picker, provider cards) */
 .list-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; text-align: left; padding: 11px 13px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--raised); cursor: pointer; color: var(--text); font: inherit; transition: background var(--motion-fast), border-color var(--motion-fast); }
 .list-row:hover { background: var(--raised-hover); border-color: var(--accent-ring); }
 .list-row .title { font-weight: var(--weight-semibold); font-size: var(--text-body); }
 .list-row .sub { font-size: var(--text-label); color: var(--muted); margin-top: 2px; }
 
-/* provider config card (Providers page) */
 .prov-card { overflow: hidden; }
 .prov-card-main { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 15px 16px; flex-wrap: wrap; }
 .prov-card-disabled { opacity: 0.62; }
@@ -2199,9 +1925,6 @@ table.logs-table {
 .provider-icon { width: 31px; height: 31px; border-radius: var(--radius-xs); flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; background: var(--raised); border: 1px solid var(--border-soft); color: var(--text); }
 .provider-icon img { width: 19px; height: 19px; object-fit: contain; display: block; }
 
-/* A single-ink mark painted with the surrounding text colour, so it follows the
-   theme instead of vanishing into one of the two tiles. The tile already sets
-   `color: var(--text)`, so this needs no property of its own. */
 .provider-icon-mask {
   width: 19px;
   height: 19px;
@@ -2216,16 +1939,8 @@ table.logs-table {
 }
 .provider-icon-sm .provider-icon-mask { width: 15px; height: 15px; }
 
-/* Artwork that carries real colour but is dominantly near-black: measured between
-   1.04:1 and 1.59:1 against the dark tile, which is invisible. Masking would
-   flatten the palette, so the vendor's own colours are kept and given the light
-   plate every favicon already assumes it will sit on. */
 .provider-icon--plate { background: #f4f4f4; border-color: rgba(0, 0, 0, 0.12); }
 
-/* The mirror case: artwork drawn in near-white for a dark header, which is
-   invisible on the light tile at roughly 1.0:1. It gets the dark surface its own
-   designers assumed. A theme-following plate would not work -- it would put
-   light-ink art back on a light tile in light mode. */
 .provider-icon--plate-dark { background: #1c1c1c; border-color: rgba(255, 255, 255, 0.14); }
 .prov-meta { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; min-width: 0; }
 .prov-meta > span { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2236,7 +1951,6 @@ table.logs-table {
 .link-btn { background: none; border: none; color: var(--accent-hover); font: inherit; font-size: var(--text-control); cursor: pointer; padding: 6px 2px; text-decoration: underline; }
 .link-btn svg { width: 14px; height: 14px; flex-shrink: 0; }
 
-/* provider card accounts dropdown (multiauth) */
 .prov-accounts-toggle {
   width: 100%; display: flex; align-items: center; justify-content: center; gap: 6px;
   background: none; border: none; border-top: 1px solid var(--border-soft);
@@ -2279,7 +1993,6 @@ button.prov-account-row.active { cursor: default; }
 .prov-account-keyform:hover { background: none; }
 .prov-account-keyform .input-sm { flex: 1 1 auto; min-width: 0; padding: 4px 8px; font-size: var(--text-label); height: var(--control-sm); }
 
-/* account login grid (Providers page): shared name | status | action columns across rows */
 .oauth-grid { display: grid; grid-template-columns: minmax(140px, max-content) minmax(0, 1fr) max-content; column-gap: 16px; row-gap: 10px; align-items: center; }
 .oauth-row { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; min-height: 30px; }
 .oauth-name { display: inline-flex; align-items: center; gap: 8px; font-size: var(--text-control); font-weight: var(--weight-semibold); min-width: 0; }
@@ -2297,13 +2010,8 @@ button.prov-account-row.active { cursor: default; }
 .oauth-login-paste { display: flex; gap: 8px; align-items: center; width: 100%; }
 .oauth-login-paste .input { flex: 1; min-width: 0; font-size: var(--text-label); padding: 6px 10px; }
 
-/* responsive: compact sticky top bar (menu + brand + stop) with the desktop sidebar
-   reused as an off-canvas drawer — 10 destinations no longer fit an always-visible
-   strip or chip grid without eating half the viewport. */
 @media (max-width: 760px) {
   html:has(.sidebar.open) { overflow-y: hidden; } /* Lock the document behind the drawer. */
-  /* rows: topbar auto + main fills — without this, align-content stretch splits the
-     leftover viewport height between the two rows and inflates the top bar */
   .app { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
   .mobile-topbar {
     position: sticky; top: 0; z-index: var(--z-sticky);
@@ -2315,32 +2023,19 @@ button.prov-account-row.active { cursor: default; }
     -webkit-backdrop-filter: var(--glass-blur);
   }
   .mobile-topbar .brand { flex: 1 1 auto; min-width: 0; padding: 4px; }
-  /* A flex item only shrinks past its content when it carries `min-width: 0` itself.
-     The brand had it; its children did not, so `.name` held its intrinsic width and
-     `.ver` was pushed under the action orbs. Giving `.name` the shrink is necessary
-     but not sufficient: at 320px the row budget is 44 (menu) + 26 (logo) + 56 (badge)
-     + 94 (actions) + gaps, which leaves the product name about 38px — "op…". The
-     badge is the thing to drop instead. It is duplicated in the drawer brand, and a
-     truncated product name is worse than a version the user can still read one tap
-     away. */
   .mobile-topbar .brand .name {
     min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   .mobile-topbar .brand .ver { flex-shrink: 1; }
   .mobile-topbar .stop-toggle { width: auto; min-width: 44px; min-height: 44px; justify-content: center; padding: 8px; }
-  /* Both orbs keep the 44x44 touch target the single stop button had; a bare 28px
-     .sidebar-orb would be a regression on the surface where it matters most. */
   .mobile-topbar-actions { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
   .mobile-topbar-actions .sidebar-orb { width: 44px; height: 44px; flex: 0 0 44px; min-width: 44px; min-height: 44px; }
   .mobile-topbar-actions .sidebar-orb svg { width: 18px; height: 18px; }
   .menu-toggle { display: inline-flex; }
-  /* drawer: the desktop sidebar kept intact (nav groups + foot + GitHub link), off-canvas */
   .sidebar {
     position: fixed; top: 0; left: 0; bottom: 0; z-index: var(--z-popover);
     width: min(280px, 84vw); height: 100dvh;
     padding-bottom: calc(18px + env(safe-area-inset-bottom));
-    /* overlay glass: near-opaque so content behind never reads through — the blur
-       only lets diffused light/color bleed in, not shapes or text */
     background: light-dark(rgba(249, 249, 249, 0.97), rgba(23, 23, 23, 0.96));
     transform: translateX(-100%);
     visibility: hidden;   /* removes the closed drawer from the tab order / a11y tree */
@@ -2353,7 +2048,6 @@ button.prov-account-row.active { cursor: default; }
   }
   .drawer-scrim { display: block; }
   .main-inner { padding: 22px 18px 48px; }
-  /* The mobile app grid already reserves the top-bar row; fill only its remaining main row. */
   .main-inner.main-inner--combos { padding: 0; min-height: 0; height: 100%; overflow: hidden; }
   .main-inner.main-inner--combos > .page-head,
   .main-inner.main-inner--combos > .page-tabs,
@@ -2380,7 +2074,6 @@ button.prov-account-row.active { cursor: default; }
   .main-inner.main-inner--combos:not(:has(.combos-workspace-shell)) > .page-tabs {
     margin-inline: 0;
   }
-  /* settings rows: copy takes the full width, controls drop underneath */
   .setting-row { flex-wrap: wrap; }
   .setting-row .setting-copy { flex: 1 1 100% !important; }
   .setting-row .setting-controls { width: 100%; }
@@ -2397,22 +2090,14 @@ button.prov-account-row.active { cursor: default; }
   .provider-quota { padding-left: 16px; }
   .prov-meta { display: grid; grid-template-columns: max-content minmax(0, 1fr); width: 100%; }
   .prov-meta .chip ~ span:not(:last-child) { display: none; }
-  /* account login grid: let name/status truncate with ellipsis instead of wrapping */
   .oauth-grid { grid-template-columns: minmax(0, auto) minmax(0, 1fr) max-content; column-gap: 8px; }
-  /* language menu: the drawer scrolls (overflow-y) so the beside-placement would be
-     clipped at the drawer edge — open upward from the foot row instead. */
   .sidebar .lang-toggle .select-dropdown-beside { top: auto; bottom: calc(100% + 6px); left: 0; right: auto; }
 }
 
 .usage-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 8px; }
 .usage-cards .stat-value { font-size: var(--text-title); font-weight: var(--weight-semibold); margin-top: 4px; }
-/* Top-align with Storage: centering against the taller filter chips dropped the "Usage" title. */
 .usage-head { flex-wrap: wrap; align-items: flex-start; }
 .usage-filters { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
-/* Custom range: a disclosure, not a second filter row. It reuses the chip language of the
-   segmented presets above it so the page reads as one control area, and the panel is
-   `width: max-content` because a four-control form stretched to 1200px is what made the old
-   flex-end row look like a stray band across the page. */
 .usage-range { display: grid; justify-items: start; gap: 8px; margin: 10px 0 4px; }
 .usage-range-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; max-width: 100%; }
 .usage-range-toggle {
@@ -2435,13 +2120,6 @@ button.prov-account-row.active { cursor: default; }
   padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-sm);
   background: var(--surface);
 }
-/* `align-items: end` is the fix for the old row: a label+input stack is twice the height of a
-   `btn-sm`, so centering left Apply and Clear floating beside the middle of the fields.
-   Every track is `auto` on purpose. A fixed 200px cap does not survive contact with a
-   `datetime-local` control: its intrinsic minimum is about 206px in Chrome at this font size,
-   and it grows again for locales whose date format is longer than `mm/dd/yyyy`. The fields
-   then overflow their tracks and eat the gap, which is the exact rhythm defect this block
-   exists to fix. */
 .usage-range-fields { display: grid; grid-template-columns: repeat(4, auto); justify-content: start; align-items: end; gap: 8px; }
 .usage-range-field { display: grid; gap: 4px; min-width: 0; }
 .usage-range-field .field-label { margin: 0; }
@@ -2452,8 +2130,6 @@ button.prov-account-row.active { cursor: default; }
 .usage-segmented-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: none; background: transparent; color: var(--muted); padding: 4px 12px; border-radius: var(--radius-pill); cursor: pointer; font: inherit; white-space: nowrap; }
 .usage-segmented-btn.active { background: var(--raised); color: var(--text); font-weight: var(--weight-semibold); }
 .usage-source-mark { width: var(--icon-sm); height: var(--icon-sm); flex: 0 0 auto; object-fit: contain; }
-/* Monochrome source marks (Grok, OpenCode and Aside) are inverted for dark themes. Brand-colored
-   marks (Claude, Codex/OpenAI) must keep their brand color; inverting shifts the hue. */
 :root[data-theme="dark"] .usage-source-mark--mono { filter: invert(1); }
 
 @media (prefers-color-scheme: dark) {
@@ -2469,20 +2145,12 @@ button.prov-account-row.active { cursor: default; }
 
 @media (max-width: 640px) {
   .usage-source-btn .usage-source-label-collapsible { display: none; }
-  /* Two 200px columns plus both actions stop fitting a phone content width; the panel takes
-     the full row and every control keeps the same height it has on desktop. */
   .usage-range-panel { width: 100%; }
   .usage-range-fields { grid-template-columns: minmax(0, 1fr); }
   .usage-range-action { width: 100%; }
 }
 
 @media (max-width: 360px) {
-  /* The topbar row budget at this width is 44 (menu) + 26 (logo) + 56 (badge) +
-     94 (actions) plus gaps, which leaves the product name about 38px — it rendered
-     as "op…". The badge is the thing to drop: the same brand node is mounted again
-     in the drawer head, so the version stays one tap away, and the live value is
-     also on the dashboard Version stat. Folded into the existing tiny-phone
-     breakpoint rather than inventing a 400px one for an unmeasured 375-399 band. */
   .mobile-topbar .brand .ver { display: none; }
   .usage-filters { width: 100%; flex-direction: column; align-items: stretch; }
   .usage-segmented { width: 100%; }
@@ -2492,9 +2160,6 @@ button.prov-account-row.active { cursor: default; }
 .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .panel-head .panel-title { margin: 0; }
 .panel-head .input { max-width: 220px; }
-/* Fixed cell size: cells never stretch on wide screens nor shrink on narrow ones — the
-   grid overflows horizontally instead, and JS keeps the scroll pinned to the right
-   (most recent weeks). */
 .heatmap { --hm-cell: 11px; --hm-gap: 3px; display: flex; flex-direction: column; gap: 6px; overflow-x: auto; padding-bottom: 4px; }
 .heatmap-months { display: grid; font-size: var(--text-caption); color: var(--muted); margin-bottom: -2px; width: max-content; }
 .heatmap-day-spacer { grid-column: 1; }
@@ -2520,11 +2185,9 @@ button.prov-account-row.active { cursor: default; }
 .usage-bar { width: 100%; height: 6px; background: var(--border); border-radius: var(--radius-pill); overflow: hidden; min-width: 60px; }
 .usage-bar-fill { height: 100%; background: var(--green); border-radius: var(--radius-pill); }
 
-/* 7d view: per-day request bar chart (replaces the year heatmap on the 7d toggle). */
 .daybars { display: grid; grid-template-columns: repeat(7, 1fr); gap: 10px; align-items: end; height: 180px; padding-top: 8px; }
 .daybar { appearance: none; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; height: 100%; justify-content: flex-end; }
 .daybar-track { width: 100%; max-width: 48px; flex: 1; display: flex; align-items: flex-end; background: var(--border); border-radius: var(--radius-xs); overflow: hidden; }
-/* Full-height stack scaled on Y — avoids layout thrash from animating height. */
 .daybar-stack {
   width: 100%;
   height: 100%;
@@ -2550,7 +2213,6 @@ button.prov-account-row.active { cursor: default; }
 .daybar-tip-name { color: var(--text); flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 160px; }
 .daybar-tip-val { color: var(--muted); font-variant-numeric: tabular-nums; }
 
-/* ── Toggle switch ── */
 .toggle { position: relative; display: inline-block; width: var(--toggle-w); height: var(--toggle-h); flex-shrink: 0; }
 .toggle input { opacity: 0; width: 0; height: 0; position: absolute; }
 .toggle .slider { position: absolute; inset: 0; background: var(--toggle-off-bg); border-radius: var(--radius-pill); cursor: pointer; transition: background var(--motion-normal) ease; }
@@ -2560,10 +2222,8 @@ button.prov-account-row.active { cursor: default; }
 .toggle input:focus-visible + .slider { outline: 2px solid var(--accent-ring); outline-offset: 2px; }
 .toggle input:disabled + .slider { opacity: 0.5; cursor: not-allowed; }
 
-/* ── Setting row (label left, control right) ── */
 .setting-row { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; gap: 16px; }
 .setting-row + .setting-row { border-top: 1px solid var(--border-soft); }
-/* Dashboard keeps the model pick inline; the two switches live on the Subagents tab. */
 .dash-delegation-summary {
   display: flex;
   align-items: center;
@@ -2582,7 +2242,6 @@ button.prov-account-row.active { cursor: default; }
 .setting-label .title { font-size: var(--text-body); font-weight: var(--weight-semibold); color: var(--text); }
 .setting-label .desc { font-size: var(--text-label); color: var(--muted); line-height: var(--leading-body); }
 
-/* ---- model row hover tooltip ---- */
 .model-row-wrap { position: relative; }
 .models-model-identity {
   display: inline-flex;
@@ -2653,7 +2312,6 @@ button.prov-account-row.active { cursor: default; }
 .model-tip-key { color: var(--muted); }
 .model-tip-val { color: var(--text); font-family: var(--mono); font-size: var(--text-label); }
 
-/* ---- hover tooltip (styled replacement for native title) ---- */
 .ocx-tooltip { position: relative; display: inline-flex; align-items: center; }
 .ocx-tooltip-bubble {
   position: absolute; z-index: var(--z-popover);
@@ -2692,7 +2350,6 @@ button.prov-account-row.active { cursor: default; }
   background: transparent;
   cursor: pointer;
 }
-/* ── Claude client tabs + Desktop profile editor ── */
 .claude-page {
   display: flex;
   flex-direction: column;
@@ -2700,7 +2357,6 @@ button.prov-account-row.active { cursor: default; }
 }
 .claude-page-intro .page-head { margin-bottom: 6px; }
 .claude-page-intro .page-sub {
-  /* Tighter than the default page-sub so the Code/Desktop strip sits close under the blurb. */
   margin: 4px 0 14px;
 }
 .claude-tabs {
@@ -2737,10 +2393,6 @@ button.prov-account-row.active { cursor: default; }
 }
 .claude-dirty { color: var(--muted); font-size: 12.5px; font-weight: 550; }
 .claude-dirty.active { color: var(--amber); }
-/* Shared collapsible-group chrome, used by the Claude Desktop family stack and (from
-   the Grok work-phase) the Grok page's native/routed groups, so the two dense surfaces
-   cannot drift apart. This replaced a 4-column kanban: with a real catalog three lanes
-   sat empty beside one very tall column. */
 .ocx-group-stack { display: flex; flex-direction: column; gap: 10px; }
 .ocx-group {
   min-width: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface);
@@ -2750,7 +2402,6 @@ button.prov-account-row.active { cursor: default; }
   display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px;
   background: var(--raised);
 }
-/* Only an OPEN group needs the hairline: on a folded one it reads as a stray rule. */
 .ocx-group-head.open { border-bottom: 1px solid var(--border-soft); }
 .ocx-group-heading { flex: 1; min-width: 0; margin: 0; font-size: 14px; }
 .ocx-group-toggle {
@@ -2776,19 +2427,15 @@ button.prov-account-row.active { cursor: default; }
 .claude-default-needed { color: var(--amber); font-size: 11.5px; font-weight: 550; }
 .claude-effective-default { display: inline-block; margin-top: 6px; color: var(--amber); font-size: 11px; font-weight: 550; }
 .claude-lane-models { display: flex; flex-direction: column; gap: 9px; min-height: 104px; padding: 10px; }
-/* Lane density controls: a filter that only appears once a lane is long enough to need one,
-   and a pager for the tail. Same idiom as the Models page so the two dense surfaces match. */
 .claude-lane-search { width: calc(100% - 20px); margin: 10px 10px 0; min-height: 32px; font-size: 12.5px; }
 .claude-lane-more { align-self: stretch; justify-content: center; }
 
-/* Grok page: read-only status for the managed fence in ~/.grok/config.toml. */
 .grok-endpoint {
   display: flex; align-items: center; gap: 10px; margin: 14px 0 6px; padding: 10px 14px;
   border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface);
   font-size: var(--text-control);
 }
 .grok-endpoint > span { color: var(--muted); }
-/* Switch rows: one line each, mirroring the Desktop collapsed-row language. */
 .grok-model-list { display: flex; flex-direction: column; }
 .grok-model-row {
   display: flex; align-items: center; gap: 12px; padding: 7px 14px;
@@ -2802,8 +2449,6 @@ button.prov-account-row.active { cursor: default; }
   display: grid; place-items: center; min-height: 82px; padding: 12px; border: 1px dashed var(--border);
   border-radius: var(--radius-sm); color: var(--muted); font-size: 12px; text-align: center;
 }
-/* Two-tier disclosure: the card is a one-line summary until it is opened, so padding
-   belongs to the parts rather than the shell. */
 .claude-model-card { border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); box-shadow: var(--shadow-sm); }
 .claude-model-card[draggable="true"] { cursor: grab; }
 .claude-model-card[draggable="true"]:active { cursor: grabbing; }
@@ -2852,7 +2497,6 @@ button.prov-account-row.active { cursor: default; }
   .claude-move-row .input, .claude-move-row .btn { min-height: 44px; }
 }
 
-/* ── Desktop status bar + effort badges (hardening WP3) ── */
 .claude-status-bar {
   display: flex; align-items: center; gap: 10px; margin-bottom: 14px; padding: 8px 14px;
   border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface);

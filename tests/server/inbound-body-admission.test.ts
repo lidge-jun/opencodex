@@ -35,10 +35,7 @@ function fixtureAdmission(...args: Parameters<typeof withRaisedInboundBodyAdmiss
   });
 }
 
-// BEGIN raised-body admission regressions: these cases use Web streams and tiny payloads.
 const RAISED_BODY_LIMIT = MAX_CONFIGURABLE_INBOUND_BODY_BYTES;
-// Read the gate's own set rather than a second copy: a route added to admission
-// without protocol coverage, or covered here but never admitted, must not pass.
 const raisedBodyPaths = [...CONFIGURABLE_JSON_BODY_ROUTES, ...OLLAMA_JSON_BODY_ROUTES];
 /** Synchronize upload and producer milestones without timer-based ordering. */
 function bodyDeferred() {
@@ -46,13 +43,11 @@ function bodyDeferred() {
   const promise = new Promise<void>(done => { resolve = done; });
   return { promise, resolve };
 }
-/** Build a POST fixture that supports streaming uploads and caller overrides. */
 function admissionRequest(path = "/v1/responses", body: BodyInit = "{}", init: RequestInit = {}): Request {
   return new Request(`http://localhost${path}`, {
     method: "POST", body, ...init, duplex: "half",
   } as RequestInit);
 }
-/** Admit a fixture handler using the request's own pathname and supplied limit. */
 function admittedBodyWork(work: () => Promise<Response>, req = admissionRequest(), limit = RAISED_BODY_LIMIT) {
   return fixtureAdmission(req, new URL(req.url).pathname, limit, work);
 }
@@ -689,7 +684,6 @@ describe("raised inbound body admission lifetime", () => {
     });
   }
 });
-// END raised-body admission regressions.
 
 test("the explicitly raised public singleton admits eight tiny parsed bodies with live responses", async () => {
   const empty = { reservedBytes: 0, activeLeases: 0, queuedRequests: 0 };
@@ -859,7 +853,6 @@ describe("raised inbound body admission at the real HTTP boundary", () => {
       const recovered = await fetch(`http://127.0.0.1:${server.port}/v1/chat/completions`, {
         method: "POST", headers: { "content-type": "application/json" }, body: "{}",
       });
-      // Invalid input reaches the original parser again; no provider is configured or contacted.
       assert.equal(recovered.status, 400);
       await recovered.text();
     } finally {

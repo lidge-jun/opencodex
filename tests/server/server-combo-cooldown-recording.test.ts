@@ -239,8 +239,6 @@ test("local cooldown provenance survives reconstruction but cannot be copied fro
 });
 
 test("a late local refusal keeps its provenance through the retained-compaction lease wrapper", async () => {
-  // Retained compaction v2 delivers every child response through finalizeAccountLease. A refusal
-  // minted after admission (for example during pacing) must still reach combo recording as local.
   const now = 1_800_000_000_000;
   let released = 0;
   const local = localRefusal(new CodexAccountCooldownError("synthetic-late", now + 84_692_000), now);
@@ -317,11 +315,9 @@ test("a pool account's 429 cools nothing at the combo layer, other failures stil
     advanceComboAfterFailure(cfg, pickComboTarget(cfg, "free")!, { cooldownScope: "target", ...options });
     return isComboTargetInCooldown("free", target);
   };
-  // The outage's own header, attributed to one account of a pool.
   expect(cool({ status: 429, retryAfter: "318747", ...account })).toBe(false);
   // Unknown account: nothing else holds the target back, so the target cooldown still must.
   expect(cool({ status: 429, retryAfter: "318747" })).toBe(true);
-  // A genuine target-level failure is not the account's fault and cools as it always did.
   expect(cool({ status: 503, ...account })).toBe(true);
   expect(cool({ status: 410, code: "model_not_found", ...account })).toBe(true);
   // Provider-scoped evidence (a rejected credential) outranks the account attribution.
@@ -351,7 +347,6 @@ test("a stale in-flight single-target request does not replay a reconciled-away 
 
 
 
-// Moved from tests/server/server-combo-failover-e2e.test.ts to keep that file under its file-size cap.
   test("single-target wait does not retry a request-local refusal", async () => {
     let hits = 0;
     const upstream = serve(() => {

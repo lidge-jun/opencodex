@@ -20,7 +20,6 @@ const config = {
 } as unknown as OcxConfig;
 
 test("the DTO and the writer share one threshold constant", () => {
-  // If someone changes one side, this fails — that is the point.
   expect(DESKTOP_SUPPORTS_1M_THRESHOLD).toBe(1_000_000);
 });
 
@@ -41,7 +40,6 @@ test("supports1m is true at and above the threshold, false below it", async () =
     if (below) expect(below.supports1m).toBe(false);         // 196_608
     if (blank) expect(blank.supports1m).toBe(false);         // no window known
 
-    // The boundary rule itself: 983616 must never qualify, 1000000 always does.
     expect(983_616 >= DESKTOP_SUPPORTS_1M_THRESHOLD).toBe(false);
     expect(1_000_000 >= DESKTOP_SUPPORTS_1M_THRESHOLD).toBe(true);
   } finally {

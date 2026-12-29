@@ -43,7 +43,6 @@ function isolate(): void {
   writeFileSync(join(codexHome.path, "opencodex-catalog.json"), JSON.stringify({ models: [] }));
 }
 
-/** The challenge a Child sends before each relayed request, with or without its signed quota. */
 async function sendChallenge(port: number, link: LinkRecord, fingerprint: string, withQuota: boolean): Promise<number> {
   const { nonce, caller } = linkRelayChallenge(fingerprint, link.apiKeyId, link.id);
   const query = new URLSearchParams({ version: LINK_RELAY_AUTH_VERSION, key: link.apiKeyId, link: link.id, nonce, proof: caller });
@@ -52,7 +51,6 @@ async function sendChallenge(port: number, link: LinkRecord, fingerprint: string
 }
 
 const stored = (): LinkStore => readLinkStore(linkStorePath());
-/** A removed link's record put back by hand: a report that was only hidden with its row would show again. */
 const putBack = (link: LinkRecord): void => { const store = stored(); writeLinkStore(linkStorePath(), { ...store, links: [...store.links.filter(kept => kept.id !== link.id), link] }); };
 
 async function home() {
@@ -86,7 +84,6 @@ describe("GET /api/link/status", () => {
     const sent = Date.now();
     expect(await h.challenge(true)).toBe(204);
     expect(await Promise.all(others.map(query => h.status(query)))).toEqual(before);
-    // The compatibility block stamps each challenge, so its document moves; the quota still stays out of it.
     expect(await h.status("?compatibility=1")).not.toMatch(/acpQuota|antigravity/);
     expect(Object.keys((JSON.parse(before[0]!) as { links: object[] }).links[0]!)).toEqual(["id", "alias", "direction", "state", "since", "reason", "tunnelPort", "childKind",
       "lastApplyAt", "runtimeStartedAt", "appliedCodexSettingsDigest", "reportedAt"]);
@@ -145,7 +142,6 @@ describe("a removal that skips the revoke", () => {
   const listeners: Array<{ stop(): Promise<void> }> = [];
   afterEach(async () => { for (const listener of listeners.splice(0)) await listener.stop(); });
 
-  /** The listeners a Home runs, on links.json, holding a report for each link. `failLate` makes their own store writes throw. */
   async function listening(links: LinkRecord[], fingerprints: ReadonlyMap<string, string>) {
     isolate();
     writeLinkStore(linkStorePath(), { version: 1, listenerPort: null, links });

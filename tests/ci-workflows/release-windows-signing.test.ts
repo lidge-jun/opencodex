@@ -293,13 +293,14 @@ describe("signed artifact swap (scripts/ci/apply-signed-windows-artifact.ps1)", 
     const bin = join(dir, "bin");
     const bundle = join(dir, "bundle");
     const signed = join(dir, "signed");
-    for (const path of [scripts, bin, bundle, signed]) mkdirSync(path, { recursive: true });
+    for (const path of [scripts, bin, bundle, signed, join(dir, "src-tauri")]) mkdirSync(path, { recursive: true });
+    writeFileSync(join(dir, "src-tauri", "tauri.conf.json"), JSON.stringify({ version: "2.102.0-preview.20261228.1" }));
     copyFileSync(repoPath("scripts", "ci", "apply-signed-windows-artifact.ps1"), join(scripts, "apply.ps1"));
     const verifierParams = "param([string]$Msi, [string[]]$RequireInnerExe, [int]$MinimumInnerExe, [string]$Trust)\n";
     writeFileSync(join(scripts, "verify-authenticode.ps1"),
       verifierParams + (options.verifierFails ? 'throw "fake verification failure"\n' : ""));
     const bunx = join(bin, "bunx");
-    writeFileSync(bunx, options.bunxFails ? "#!/bin/sh\nexit 3\n" : '#!/bin/sh\nprintf "signature over signed" > "$4.sig"\n');
+    writeFileSync(bunx, options.bunxFails ? "#!/bin/sh\nexit 3\n" : '#!/bin/sh\n[ "$4" = --app-version ] && printf "signature over signed $5" > "$6.sig"\n');
     chmodSync(bunx, 0o755);
     writeFileSync(join(bundle, "OpenCodex.msi"), "unsigned installer");
     writeFileSync(join(bundle, "OpenCodex.msi.sig"), "signature over unsigned");
@@ -319,7 +320,7 @@ describe("signed artifact swap (scripts/ci/apply-signed-windows-artifact.ps1)", 
       const result = f.run(["-UpdaterSignature"], { TAURI_SIGNING_PRIVATE_KEY: "fake" });
       expect(result.exitCode, result.stdout.toString() + result.stderr.toString()).toBe(0);
       expect(f.read("OpenCodex.msi")).toBe("signed installer");
-      expect(f.read("OpenCodex.msi.sig")).toBe("signature over signed");
+      expect(f.read("OpenCodex.msi.sig")).toBe("signature over signed 2.102.0-preview.20261228.1");
     } finally { removeTreeWithRetry(f.dir); }
   }, PWSH_TIMEOUT_MS);
 

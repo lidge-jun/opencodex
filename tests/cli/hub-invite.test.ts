@@ -137,12 +137,10 @@ describe("hub invite argument and origin helpers", () => {
     }
     expect(resolveHubDataOrigin(null, undefined, "100.64.0.10", 10100))
       .toEqual({ kind: "usable", dataUrl: "http://100.64.0.10:10100", source: "derived" });
-    // An explicit origin is never second-guessed: loopback is legitimate over an SSH tunnel.
     expect(resolveHubDataOrigin("http://localhost:9000", undefined, "127.0.0.1", 10100))
       .toEqual({ kind: "usable", dataUrl: "http://localhost:9000", source: "flag" });
     expect(resolveHubDataOrigin(null, "https://hub.tailnet.ts.net:8443", "127.0.0.1", 10100))
       .toEqual({ kind: "usable", dataUrl: "https://hub.tailnet.ts.net:8443", source: "config" });
-    // A malformed persisted value must not silently become the loopback fallback.
     expect(resolveHubDataOrigin(null, "not-an-origin", "100.64.0.10", 10100))
       .toEqual({ kind: "usable", dataUrl: "http://100.64.0.10:10100", source: "derived" });
   });
@@ -163,7 +161,6 @@ describe("hub invite argument and origin helpers", () => {
       .toBe(`ocx config set corsAllowOrigins '["https://a.test","http://localhost:10100"]'`);
     expect(appendCorsAllowOriginsCommand({}, "http://localhost:10100"))
       .toBe(`ocx config set corsAllowOrigins '["http://localhost:10100"]'`);
-    // Idempotent: never suggest a duplicate entry.
     expect(appendCorsAllowOriginsCommand({ corsAllowOrigins: ["http://localhost:10100"] }, "http://localhost:10100"))
       .toBe(`ocx config set corsAllowOrigins '["http://localhost:10100"]'`);
   });

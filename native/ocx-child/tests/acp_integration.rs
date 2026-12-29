@@ -8,9 +8,15 @@
 
 mod common;
 
-use std::io::{BufReader, Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::io::Read;
+use std::io::{BufReader, Write};
+#[cfg(unix)]
+use std::net::TcpStream;
+use std::net::{SocketAddr, TcpListener};
+#[cfg(unix)]
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::Duration;
@@ -20,15 +26,19 @@ use ocx_acp::usage_types::{
     ModelFamily, QuotaBucket, QuotaGroup, QuotaSource, QuotaStatus, QuotaWindow,
     UnifiedAccountQuota,
 };
+#[cfg(unix)]
 use ocx_child::acp_fallback::{
-    ACP_FALLBACK_ACCOUNT_HEADER, ACP_FALLBACK_HEADER, AcpFallbackAccount, AcpFallbackConfig,
-    AcpFallbackRouter, EligibilityError, FallbackDecision, FallbackDeclineReason,
-    eligible_antigravity_model, parse_fallback_request, write_fallback_http_response,
+    ACP_FALLBACK_ACCOUNT_HEADER, ACP_FALLBACK_HEADER, write_fallback_http_response,
+};
+use ocx_child::acp_fallback::{
+    AcpFallbackAccount, AcpFallbackConfig, AcpFallbackRouter, EligibilityError, FallbackDecision,
+    FallbackDeclineReason, eligible_antigravity_model, parse_fallback_request,
 };
 use ocx_child::acp_quota::{
-    ACP_QUOTA_ADVERT_SCHEMA, AcpQuotaAdvertPayload, AcpQuotaCollector, AcpQuotaConfig,
-    clear_active_quota, publish_active_quota,
+    ACP_QUOTA_ADVERT_SCHEMA, AcpQuotaAdvertPayload, clear_active_quota, publish_active_quota,
 };
+#[cfg(unix)]
+use ocx_child::acp_quota::{AcpQuotaCollector, AcpQuotaConfig};
 use ocx_child::http_wire::{HttpRequestHead, read_request_head};
 use ocx_child::link_ws_advert::{
     LINK_RELAY_ACP_QUOTA_HEADER, LINK_RELAY_ACP_QUOTA_PROOF_HEADER, MAX_ACP_QUOTA_ADVERT_BYTES,
@@ -38,7 +48,9 @@ use ocx_child::link_ws_advert::{
 use ocx_child::platform::SecretBytes;
 use ocx_child::relay::{RelayCredentials, open_authenticated_upstream};
 use ocx_child::relay_auth::{compute_relay_proof, token_fingerprint_hex};
-use serde_json::{Value, json};
+#[cfg(unix)]
+use serde_json::Value;
+use serde_json::json;
 
 const TEST_TOKEN: &str = "ocx_data_0123456789abcdef0123456789abcdef01234567";
 const TEST_KEY_ID: &str = "key_test_acp";
@@ -404,6 +416,7 @@ if [ "$1" = "usage" ] && [ "$2" = "--json" ]; then
   exit 0
 fi
 if [ "$1" = "acp" ]; then
+  echo "acp" >> "{counter}"
   while IFS= read -r line; do
     id=$(printf '%s\n' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
     case "$line" in
@@ -677,6 +690,44 @@ fn live_ocx_child_serve_falls_back_on_home_unreachable_but_never_on_relay_auth_f
     );
     assert!(!counter.exists(), "the local account ran the turn too");
 
+    // An unanswered recheck cannot turn a known protocol refusal into a local turn.
+    let eligible = json!({ "model": "antigravity-acp/gemini-3.8-flash", "input": "held" });
+    home.state.require_future.store(true, Ordering::SeqCst);
+    // A verifies an unsupported requirement after B has started. B never gets
+    // a response. Its deadline must leave the signed refusal in force for ACP.
+    let (gate, arrived) = std::sync::mpsc::channel();
+    *home.state.probe_gate.lock().unwrap() = Some(gate);
+    let ready = move || {
+        let mut s = TcpStream::connect(SocketAddr::from(([127, 0, 0, 1], listen_port))).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(15))).unwrap();
+        write!(
+            s,
+            "GET /readyz HTTP/1.1\r\nHost: 127.0.0.1:{listen_port}\r\nConnection: close\r\n\r\n"
+        )
+        .unwrap();
+        let mut response = String::new();
+        s.read_to_string(&mut response).unwrap();
+        response
+    };
+    let first = thread::spawn(ready);
+    let release = arrived.recv_timeout(Duration::from_secs(10)).unwrap();
+    let second = thread::spawn(ready);
+    let unanswered = arrived.recv_timeout(Duration::from_secs(10)).unwrap();
+    release.send(()).unwrap();
+    let refused = first.join().unwrap();
+    let timed_out = second.join().unwrap();
+    drop(unanswered);
+    let after_timeout = send_post(eligible.clone());
+    let ran_after_timeout = counter.exists();
+    *home.state.probe_gate.lock().unwrap() = None;
+    let required = send_post(eligible.clone());
+    *home.state.data_fault.lock().unwrap() = common::DataFault::DropDuringPreflight;
+    let interrupted = send_post(eligible);
+    let ran_locally = counter.exists();
+    home.state.require_future.store(false, Ordering::SeqCst);
+    *home.state.data_fault.lock().unwrap() = common::DataFault::None;
+    let recovered = send_post(json!({ "model": "m", "input": "recovered" }));
+
     // 2. Shut down Home (simulating Home restart -> 503 home_unreachable).
     home.shutdown();
 
@@ -712,5 +763,24 @@ fn live_ocx_child_serve_falls_back_on_home_unreachable_but_never_on_relay_auth_f
     // Cleanly stop the detached relay via authenticated detach.
     let mut detach_cmd = common::child_command(&ocx_home, &codex_home, listen_port, &["detach"]);
     let _ = common::output_child(&mut detach_cmd);
+    let launched_on_recovery = counter.exists();
     let _ = std::fs::remove_dir_all(&root);
+    assert!(launched_on_recovery);
+    assert!(refused.contains("link_required_capability_unsupported"));
+    assert_eq!(
+        (
+            timed_out.contains("link_required_capability_unsupported"),
+            after_timeout.contains("link_relay_auth_failed"),
+            ran_after_timeout
+        ),
+        (true, true, false),
+        "timed-out readiness, relay refusal, local ACP execution"
+    );
+    assert!(required.contains("link_relay_auth_failed"));
+    assert!(
+        interrupted.contains("link_relay_auth_failed"),
+        "{interrupted}"
+    );
+    assert!(!ran_locally);
+    assert!(recovered.starts_with("HTTP/1.1 200"));
 }

@@ -16,7 +16,6 @@ describe("oauthLoginSummary (ocx status OAuth logins)", () => {
 
   test("never exposes an access/refresh token (only provider/loggedIn/masked-email)", () => {
     const json = JSON.stringify(oauthLoginSummary());
-    // No JWT-shaped token should ever appear in the status summary.
     expect(json).not.toMatch(/eyJ[A-Za-z0-9_-]{10,}/);
     for (const e of oauthLoginSummary()) {
       expect(Object.keys(e).sort()).toEqual(e.email ? ["email", "loggedIn", "provider"] : ["loggedIn", "provider"]);

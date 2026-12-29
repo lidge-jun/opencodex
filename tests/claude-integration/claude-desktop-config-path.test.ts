@@ -93,20 +93,12 @@ describe("Claude Desktop configLibrary resolution", () => {
   });
 
   test("the runtime wrapper delegates to the pure resolver (wiring proof)", () => {
-    // Without this, the pure functions could pass while the wrapper kept the old
-    // hardcoded path.
     expect(claudeDesktopConfigLibraryDir()).toBe(
       resolveConfigLibraryDir({ env: process.env, platform: process.platform, home: homedir() }),
     );
   });
 });
 
-/**
- * Desktop reads ONLY the profile named by `_meta.json`'s appliedId, so an opencodex
- * entry that merely exists is not proof that Desktop is using it. Before this,
- * /api/claude-desktop/status matched on entry name alone and reported "applied"
- * while Desktop served someone else's profile.
- */
 describe("Claude Desktop status reports whether our profile is the active one", () => {
   async function statusWithMeta(meta: unknown): Promise<{ activeProfile: boolean | null }> {
     const dir = mkdtempSync(join(tmpdir(), "ocx-desktop-active-"));
@@ -148,8 +140,6 @@ describe("Claude Desktop status reports whether our profile is the active one", 
   });
 
   test("a readable appliedId with no opencodex entry is a known false, not unknown", async () => {
-    // The distinction matters: null renders the same as "no metadata at all", which
-    // would preserve the silent false report this change exists to remove.
     const body = await statusWithMeta({
       appliedId: "11111111-1111-4111-8111-111111111111",
       entries: [{ id: "11111111-1111-4111-8111-111111111111", name: "Default" }],

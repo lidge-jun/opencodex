@@ -70,9 +70,6 @@ describe("script-segmented ratio", () => {
     expect(estimateTokens(english, "claude-sonnet-4-6")).toBe(Math.ceil(english.length / 3.5));
   });
 
-  // The Kiro-measured ratio must not reach the same model families routed by other providers:
-  // Cursor, Anthropic direct and Antigravity all read this helper for admission ceilings,
-  // count_tokens answers and overflow classification.
   test("the Kiro ratio applies only to kiro-prefixed ids", () => {
     expect(charsPerToken("kiro/claude-opus-5")).toBe(2.8);
     for (const id of ["claude-4.6-opus-high", "claude-sonnet-4-6", "deepseek-3.2", "qwen3.8-27b", "glm-5", "minimax-m2.5"]) {
@@ -99,14 +96,10 @@ describe("script-segmented ratio", () => {
     };
     const below = at(0.29);
     const above = at(0.31);
-    // A 2-point change in composition must move the estimate by only a few percent.
     expect(Math.abs(above - below) / below).toBeLessThan(0.05);
-    // ...and it must still be monotonically increasing in CJK share.
     expect(above).toBeGreaterThan(below);
   });
 
-  // Regression for the sampling bug documented in server/responses/input-admission.ts: the old
-  // stride sampler could read a 1.6%-CJK payload as 100% CJK. An exact count cannot.
   test("a mostly-Latin blob with periodic CJK is not counted as CJK-heavy", () => {
     const record = "id=0001,name=widget,qty=12,note=".padEnd(63, "x") + "한";
     const blob = record.repeat(400);

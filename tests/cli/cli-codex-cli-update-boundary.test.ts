@@ -331,12 +331,6 @@ describe("Codex CLI selection inspection boundary", () => {
     // Re-running on untouched bytes reproduces the same plan.
     expectSame(first, bound(runPlan("unchanged")));
 
-    // An oversized NODE_PATH cannot overflow the serialized launch context:
-    // the launcher drops the optional lookup seed instead, so the snapshot
-    // still parses, the nested-lane binding (which needs no global lookup) is
-    // unaffected, and the same plan is produced — only lanes that would need
-    // the dropped seed become unverifiable. 80KiB stays under Linux's
-    // per-string MAX_ARG_STRLEN so the spawn itself is not the refusal.
     expectSame(first, bound(runPlan("oversized-node-path", { ...planEnv, NODE_PATH: "/d".repeat(40 * 1024) })));
 
     // A same-length byte change to the entrypoint is a different install. The

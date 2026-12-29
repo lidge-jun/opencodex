@@ -15,9 +15,9 @@ export const PRICE_SOURCE_LABEL: Record<PriceSourceId, TKey> = {
 
 // Format in the dashboard's language, not the browser's: the two differ when a user picks one.
 const intlLocale = () => LOCALES.find(entry => entry.code === getActiveLocale())?.htmlLang;
-export const formatRate = (value: number): string => value.toLocaleString(intlLocale(), { maximumFractionDigits: 6 });
+const formatRate = (value: number): string => value.toLocaleString(intlLocale(), { maximumFractionDigits: 6 });
 
-export function ratesLine(t: TFn, price: ModelRowPrice): string {
+function ratesLine(t: TFn, price: ModelRowPrice): string {
   return t("pricing.source.rates", {
     input: formatRate(price.input), output: formatRate(price.output),
     cacheRead: formatRate(price.cacheRead), cacheWrite: formatRate(price.cacheWrite),

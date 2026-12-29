@@ -1,10 +1,3 @@
-/**
- * The operator surface for durable spend ceilings (#4546).
- *
- * The section is validated the way every optional feature section here is, and for one reason
- * sharper than tidiness: a silently ignored key leaves the BUDGET off, and a budget nobody is
- * enforcing looks exactly like a budget nobody has exceeded. That is #2106 pointed at money.
- */
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -80,9 +73,6 @@ test("validateConfigCandidate rejects a ceiling that would not mean what it says
 });
 
 test("validateConfigCandidate rejects a typo instead of enforcing nothing", () => {
-  // The #2106 shape: an undeclared key accepted, persisted, and then read as its default. Here
-  // the default is "no ceiling", so the operator would believe a budget existed and it would
-  // refuse nothing at all.
   expect(validateConfigCandidate(candidate({ root: { maxTokes: 20_000_000 } })).ok).toBe(false);
   expect(validateConfigCandidate(candidate({ account: { maxTokens: 20_000_000 } })).ok).toBe(false);
   expect(validateConfigCandidate(candidate({ root: { maxTokens: 10 }, retentionDaysX: 7 })).ok).toBe(false);

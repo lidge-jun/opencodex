@@ -1,22 +1,4 @@
-/**
- * Anthropic fast mode (`speed: "fast"`): wire constants and refusal recognition.
- *
- * Fast mode is a separately entitled, separately rate-limited lane on the same Opus models
- * (https://platform.claude.com/docs/en/build-with-claude/fast-mode). The Messages API never
- * falls back on its own: an account without usage credits gets a 429, an organization that has
- * not enabled the feature gets a 400, and a model outside the lane gets a 400 naming the
- * `speed` parameter. Claude Code retries such a request at standard speed; the adapter
- * dispatch loop does the same, once per request.
- *
- * Recognition is deliberately narrow. A generic 429 or 529 on a fast request may be an ordinary
- * account rate limit and must keep flowing into the existing wait/rotation handling, so only an
- * error message that names fast mode or the speed parameter, or a fast-pool header reporting
- * zero remaining, counts. Live probe strings (2026-09-23,
- * devlog/_fin/260923_anthropic_fast_speed/020_probe-evidence.md):
- *   429 "Usage credits are required for fast mode."
- *   400 "Fast mode is not enabled for your organization. ..."
- *   400 "'<model>' does not support the `speed` parameter. ..."
- */
+/** Anthropic fast mode (`speed: "fast"`): wire constants and refusal recognition. */
 
 export const ANTHROPIC_FAST_MODE_BETA = "fast-mode-2026-02-01";
 
@@ -59,12 +41,7 @@ export function isAnthropicFastRefusal(
   return message !== undefined && FAST_REFUSAL_MESSAGE.test(message);
 }
 
-/**
- * Merge beta tokens into the single `anthropic-beta` header, case-insensitively. Header
- * overrides may spell the name in any case; two spellings in one plain object would reach the
- * wire as two headers (Headers comma-joins them), so every spelling collapses into one
- * lowercase key with deduplicated tokens in first-seen order.
- */
+/** Merge beta tokens into the single `anthropic-beta` header, case-insensitively. */
 export function mergeAnthropicBetaHeader(
   headers: Record<string, string>,
   extraBetas: readonly string[] = [],

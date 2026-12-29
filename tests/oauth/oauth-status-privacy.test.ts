@@ -140,12 +140,6 @@ describe("OAuth status privacy", () => {
     expect(JSON.stringify(status)).not.toContain("refresh-token");
   });
 
-  /**
-   * #3859 — the operator running many accounts on their own machine had no way to read the
-   * addresses they own. The reveal is an explicit boolean argument rather than a config read
-   * inside getLoginStatus: coupling this module to config I/O to answer a redaction question
-   * is what the caller's request boundary is for.
-   */
   test("an explicit unmask returns the full address, and tokens stay redacted either way", async () => {
     await saveCredential("xai", {
       access: "access-token",
@@ -163,7 +157,6 @@ describe("OAuth status privacy", () => {
     expect(JSON.stringify(revealed)).not.toContain("access-token");
     expect(JSON.stringify(revealed)).not.toContain("refresh-token");
 
-    // Omitted and explicit-true are both today's behaviour, unchanged.
     expect(getLoginStatus("xai").email).toBe("p***n@example.test");
     expect(getLoginStatus("xai", true).email).toBe("p***n@example.test");
   });
@@ -578,7 +571,7 @@ describe("OAuth status privacy", () => {
       access: "new-access",
       refresh: "new-refresh",
       expires: Date.now() + 60_000,
-    });
+    }, { explicitLogin: true });
 
     const backups = readdirSync(TEST_DIR).filter(name => name.startsWith("auth.json.invalid-"));
     expect(backups).toHaveLength(1);

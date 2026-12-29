@@ -110,11 +110,6 @@ export function useProvidersFetch({
     } catch { /* ignore */ }
   }, [apiBase, target, setOauthProviders, setOauthStatus]);
 
-  /*
-   * The workspace shell owns the single quota read; this only invalidates it. Keeping the
-   * name means all twelve existing mutation call sites keep working unchanged, and a
-   * mutation can no longer race the shell's own fetch for the same data.
-   */
   const fetchProviderQuotas = useCallback(async (refresh = false) => {
     invalidateProviderQuotas(refresh);
   }, [invalidateProviderQuotas]);

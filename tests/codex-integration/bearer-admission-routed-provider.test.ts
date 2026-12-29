@@ -406,7 +406,6 @@ function bearerStageTracer(label: string): BearerTestTrace | undefined {
   };
 }
 
-/** Run `fn` inside a traced stage; an undefined trace changes nothing. */
 async function tracedBearerStage<T>(
   iteration: BearerIterationTrace | undefined,
   stage: BearerTraceStage,
@@ -446,10 +445,6 @@ function tracedBearerStageSync<T>(
   }
 }
 
-/**
- * Opt-in trace capture for the seam tests: enables the env switch, records
- * parsed stderr records, and always restores both even when a check fails.
- */
 async function withTraceLines(
   run: (records: () => Array<Record<string, unknown>>) => Promise<void>,
 ): Promise<void> {
@@ -498,7 +493,6 @@ interface AdmissionCaseDeps {
   readonly post?: BearerAdmissionPost;
 }
 
-/** One negative row on the shared fixture; assertions remain per request. */
 async function runTracedAdmissionCase(
   iteration: BearerIterationTrace | undefined,
   surface: "Responses" | "Chat",
@@ -517,10 +511,6 @@ async function runTracedAdmissionCase(
   expect(capturedAuth).toEqual([]);
 }
 
-/**
- * The matrix loop itself, shared by the parameterized test and the seam
- * tests so failure-order regressions are checked on the real control flow.
- */
 async function runTracedAdmissionMatrix(
   surface: "Responses" | "Chat",
   cases: ReadonlyArray<Record<string, string>>,
@@ -885,7 +875,6 @@ describe("bearer admission is not reused as a Cursor upstream credential", () =>
       const server = startServer(0, { inspectNativeCodexOwnership });
       try {
         const response = await postResponses(server.url, "cursorcustom/auto");
-        // The runTurn adapter reports its pre-dispatch failure in a Responses terminal.
         expect(await response.json()).toMatchObject({ status: "failed" });
         expect(capturedAuth).toEqual([]);
       } finally {
@@ -1183,7 +1172,6 @@ describe("bearer admission is not reused as a Cursor upstream credential", () =>
           ] }] }),
         });
         await response.text();
-        // The capture-only Cursor fixture ends without a completion frame.
         expect(response.status).toBe(502);
         expect(sidecar).toEqual(ownership === "fenced" ? []
           : [{ authorization: pool ? "Bearer sidecar-pool-token" : `Bearer ${stored}`,
@@ -1565,8 +1553,6 @@ describe("bearer admission is not reused as a Cursor upstream credential", () =>
           const status = response.status;
           await response.arrayBuffer();
           expect(capturedAuth).toEqual([]);
-          // Chat returns a pre-stream provider failure; Responses may encode the same terminal
-          // failure inside its normal response envelope. The wire observation is authoritative.
           expect([200, 502]).toContain(status);
         } finally {
           await server.stop(true);

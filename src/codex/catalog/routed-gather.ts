@@ -122,14 +122,6 @@ export interface GatherRoutedModelsOptions {
   providerModelOutcomes?: CatalogGatherProviderModelOutcome[];
   /** Internal convergence sink for the immutable policy that produced the returned rows. */
   discoveryPolicySnapshots?: CatalogProviderDiscoveryPolicySnapshot[];
-  /**
-   * Each provider's cache content revision as of the moment its rows were chosen.
-   *
-   * A caller that derives something from these rows and wants to know later whether the rows are
-   * still current must use this, not a revision sampled after the gather returns: another flight
-   * can publish between the choice and the sample, and the derived value would then carry that
-   * flight's identity while holding these rows.
-   */
   providerContentRevisions?: Map<string, string>;
 }
 
@@ -143,38 +135,9 @@ interface GatherFlightResult {
 }
 interface GatherInflightEntry {
   readonly discoveryPolicyIdentity: string;
-  /**
-   * The credential half of the join decision.
-   *
-   * `gatherFlightKey`'s fingerprint carries endpoints and model lists but no
-   * `authMode`, key or headers, and discovery policy does not carry them either.
-   * Two admissions differing ONLY in credential therefore produced the same key
-   * and the same policy, so the second joined the first and published rows the
-   * old key had fetched — reproduced against the real routes by rotating a key
-   * through `/api/providers/keys` mid-flight.
-   *
-   * Now REDUNDANT with `providerGraphIdentity`, which hashes the whole provider
-   * row and therefore covers `apiKey` too: removing this term alone leaves the
-   * credential regression green. It is kept deliberately, for two reasons. It
-   * covers what the graph cannot — the RESOLVED auth (`observedAuth`) and the
-   * final materialized headers, which are derived rather than stored, so an
-   * OAuth token that changes while the row is byte-identical still separates
-   * admissions. And it states the credential rule where a reader looks for it,
-   * instead of leaving it as an emergent property of hashing everything.
-   */
+  /** The credential half of the join decision. */
   readonly authIdentity: string;
-  /**
-   * The whole admitted provider graph, not a chosen subset.
-   *
-   * `providerCatalogFingerprint` is an ALLOW-LIST, so every field it forgot was
-   * silently treated as equivalence: credentials leaked a flight until
-   * `authIdentity` landed, and `reasoningEfforts` leaked one after that — both
-   * reproduced against real routes. Enumerating fields cannot converge, because
-   * the next field added to a provider row inherits the same defect. This
-   * identity therefore covers the enriched, frozen provider objects the flight
-   * actually gathered from, so a join is refused unless the admissions agree on
-   * everything rather than on everything somebody remembered to list.
-   */
+  /** The whole admitted provider graph, not a chosen subset. */
   readonly providerGraphIdentity: string;
   readonly promise: Promise<GatherFlightResult>;
 }
@@ -429,25 +392,7 @@ async function gatherRoutedModelsUncached(
     // exposure decision goes through shouldExposeRoutedModel (single choke point).
     .filter(shouldExposeRoutedModel);
   const memberByKey = new Map(all.map(model => [`${model.provider}/${model.id}`, model]));
-  // [Decision Log]
-  // - 목적과 의도: 콤보 타겟에 native OpenAI(Codex login) 모델이 포함될 때 카탈로그에서
-  //   누락되는 버그(issue #268)를 수정. "openai" provider는 forward-auth(Codex login
-  //   passthrough)이므로 fetchProviderModels가 항상 []를 반환하고, native slugs는
-  //   별도 정적 경로(nativeOpenAiSlugs)로만 노출됨. 따라서 memberByKey에
-  //   openai/<slug> 키가 존재하지 않아 콤보가 조용히 drop됨.
-  // - 기존 구현 및 제약 조건: memberByKey는 routed provider /models fetch 결과로만 구성.
-  // - 검토한 주요 대안: (A) native slugs를 all 배열에 직접 push — /v1/models와 온디스크
-  //   카탈로그에서 native 모델이 중복 노출되는 부작용 발생. (B) memberByKey에만 synthetic
-  //   CatalogModel을 주입 — 콤보 멤버 해석에만 사용하고 all에는 추가하지 않으므로 기존
-  //   노출 경로에 영향 없음.
-  // - 선택한 방식: (B) — synthetic entries를 memberByKey에만 주입.
-  // - 다른 대안 대신 이 방식을 선택한 이유: 기존 native 모델 노출 경로(/v1/models, 온디스크
-  //   카탈로그 sync, management API)를 전혀 변경하지 않고 콤보 resolution만 수선하기 때문.
-  // - 장점, 단점 및 영향: 장점 — 최소 수정, 기존 경로 무변경. 단점 — synthetic entries의
-  //   capability 데이터가 static/upstream snapshot 기반이므로, 사용자가 커스텀 config
-  //   힌트(modelContextWindows 등)로 native 모델의 context window를 오버라이드한 경우
-  //   반영되지 않음. 하지만 nativeOpenAiContextWindow가 이미 config 오버라이드를
-  //   우선시하므로 실제 충돌 가능성은 낮음.
+  // [Decision Log] - 목적과 의도: 콤보 타겟에 native OpenAI(Codex login) 모델이 포함될 때 카탈로그에서 누락되는 버그를 수정.
   if (onlyProvider !== undefined || !hasComboTargets(config)) {
     // Skip the native slug injection entirely when no combos are configured — avoids
     // calling nativeOpenAiSlugs() (which reads the live Codex catalog from disk) for
@@ -490,20 +435,8 @@ async function gatherRoutedModelsUncached(
       if (!memberByKey.has(key)) memberByKey.set(key, synthetic);
     }
   }
-  // [Decision Log]
-  // - 목적과 의도: combo derivation must see the same explicit custom-model capabilities that the
-  //   final Models inventory publishes. Previously customModels were materialized only after this
-  //   map had already derived every combo, so one row could say image while its combo said text.
-  // - 기존 구현 및 제약 조건: provider/discovery rows remain the inheritance source, and native
-  //   OpenAI synthesis must run first so a sparse custom row cannot hide native hard limits.
-  // - 검토한 주요 대안: move the full custom-row materializer ahead of combos, or overlay only the
-  //   explicit custom fields onto this private derivation map after provider/native inheritance.
-  // - 선택한 방식: use the scoped post-inheritance overlay; the existing final materializer stays
-  //   the single owner of public custom-row construction and deduplication.
-  // - 다른 대안 대신 이 방식을 선택한 이유: moving the large materializer would reorder public
-  //   catalog production and warning behavior, while this map is already private to combo input.
-  // - 장점, 단점 및 영향: custom context/modality/reasoning/tool-mode declarations now constrain
-  //   their combos without widening unrelated rows; omitted fields retain provider/native limits.
+  // [Decision Log] - 목적과 의도: combo derivation must see the same explicit custom-model capabilities
+  // that the final Models inventory publishes.
   for (const custom of onlyProvider === undefined ? config.customModels ?? [] : []) {
     const key = `${custom.provider}/${custom.modelId}`;
     const inherited = memberByKey.get(key) ?? {
@@ -1007,26 +940,8 @@ function augmentRoutedModelsWithCapturedOpenAiApiRows(
   ];
 }
 
-/**
- * Add generated-registry rows the live provider list did not return, and backfill a
- * published context window onto a live row that arrived without one.
- *
- * The backfill is the reason this function has a merge branch at all. It used to skip every
- * id the live list returned, which is correct for a row that already knows its window and
- * wrong for the normal OpenCode Go case, where discovery returns an id with no context
- * field at all. The serialized Codex catalog was unaffected, because
- * `applyCatalogMetadata` writes `context_window` onto the entry straight from the generated
- * table; the absence was only visible to consumers that read `CatalogModel.contextWindow`
- * (#4971). Those are not cosmetic: `buildClaudeContextWindows` drops a routed row with no
- * window from the map that decides the `[1m]` marker, so a published 1M model could not be
- * recognized as one, and the Grok config writer and several client exporters omit the field
- * entirely rather than emit a known value.
- *
- * It is a missing-value fill, never an override: a live positive window still wins, because
- * the upstream is the authority on its own model. The seeded row is re-hinted so operator
- * precedence is unchanged — a configured window still lowers it and `providerContextCaps`
- * still caps it, exactly as for an appended row.
- */
+// Add generated-registry rows the live provider list did not return, and backfill a published
+// context window onto a live row that arrived without one.
 export function augmentRoutedModelsWithMetadata(
   models: CatalogModel[],
   providerNames: string[],

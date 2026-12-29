@@ -4,7 +4,7 @@ import { useT } from "../i18n/shared";
 import { NumberStepper } from "./NumberStepper";
 import "./account-auto-switch-control.css";
 
-export interface AccountAutoSwitchControlProps {
+interface AccountAutoSwitchControlProps {
   accountLabel: string;
   globalThreshold: number;
   override: number | null;

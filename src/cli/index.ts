@@ -13,6 +13,7 @@ import { packageVersion } from "../lib/package-version";
 import { startBackupConfirmation } from "../update/backup-confirmation";
 import { codexHomeIsAbsent } from "../codex/codex-home-owner";
 import { getCodexHome } from "../codex/paths";
+import { automaticCodexWriteSkip } from "../codex/change-record";
 import { admitUpdateRestartChild } from "./update-restart-child";
 import { HEALTH_SENTINEL_STANDALONE_ARG, startServiceHealthSentinel } from "../service/health-sentinel-launch";
 import { UpdateRestartRequired } from "./update-restart-candidate";
@@ -120,6 +121,7 @@ import {
   START_OWNERSHIP_LIVENESS,
   type LiveProxy,
 } from "../server/proxy-liveness";
+import { discoverRuntimeCapabilities } from "../server/runtime-discovery";
 import { createReadinessGate } from "../server/readiness";
 import { isApiAuthRequired } from "../server/auth-cors";
 import { runReady, type ReadyArgs } from "./ready";
@@ -487,7 +489,7 @@ async function handleStart(options: { block?: boolean } = {}) {
   }
 
   updateRestartChild?.check();
-  startBackupConfirmation(); // removes a previous npm version's backup once this proxy serves
+  startBackupConfirmation(); // confirm this npm activation once this proxy serves
   const clientState = readClientConnectionState();
   if (clientState.kind === "invalid" || clientState.kind === "mismatched") {
     throw new Error(`client startup refused: ${clientState.reason}`);
@@ -668,7 +670,10 @@ async function handleStart(options: { block?: boolean } = {}) {
     }
     removePid(process.pid);
     removeRuntimePort(process.pid);
-    if (teardown.restoreNativeCodex) {
+    // A signal is no decision about an interrupted write that may have changed config.toml. ocx stop decides itself.
+    const interrupted = teardown.restoreNativeCodex ? automaticCodexWriteSkip() : null;
+    if (interrupted) console.error(`⚠️  ${interrupted.message}`);
+    else if (teardown.restoreNativeCodex) {
       try {
         if (!codexHomeIsAbsent(getCodexHome())) {
           const restored = restoreNativeCodex({ stopping: true, withWriteGuard: restoreGuard.run });
@@ -773,8 +778,8 @@ async function handleStart(options: { block?: boolean } = {}) {
   // both would warn twice.
   const { consumeStartupCacheInvalidationWrite } = await import("../server");
   if (consumeStartupCacheInvalidationWrite() || startupSync.catalogWritten || startupSync.cacheSynced) {
-    const { warnIfStaleCodexAppServersAfterStartupWrite } = await import("../codex/app-server-processes");
-    warnIfStaleCodexAppServersAfterStartupWrite({ log: console });
+    const { warnIfStaleCodexAppServersAfterStartupWriteAsync } = await import("../codex/app-server-processes");
+    await warnIfStaleCodexAppServersAfterStartupWriteAsync({ log: console });
   }
   if (!siblingStart && !currentExternalCodexModelProvider() && !shouldInjectApiAuthHeader(config) && config.syncResumeHistory !== false) {
     historyGuardian = startHistoryMigrationGuardian();
@@ -850,6 +855,7 @@ async function handleEnsure(options: { existingIsSuccess?: boolean; forceStart?:
       console.error("Proxy appeared while restart was confirming absence; no start was attempted.");
       return false;
     }
+      await discoverRuntimeCapabilities(live);
       const synced = await syncModelsToCodex(live.port).catch(e => {
         console.error(`⚠️  Model sync skipped: ${e instanceof Error ? e.message : String(e)}`);
         return null;
@@ -890,7 +896,9 @@ async function handleEnsure(options: { existingIsSuccess?: boolean; forceStart?:
   child.unref();
 
   // A cold start can outlast 8 s on a busy Windows host; see ensure-readiness.ts.
-  const port = (await waitForProxy(ENSURE_READY_TIMEOUT_MS, ensureKeepWaiting(spawnedAt, () => childExited)))?.port;
+  const started = await waitForProxy(ENSURE_READY_TIMEOUT_MS, ensureKeepWaiting(spawnedAt, () => childExited));
+  if (started) await discoverRuntimeCapabilities(started);
+  const port = started?.port;
   if (!port) {
     console.error("❌ Proxy did not become healthy after starting.");
     process.exitCode = 1;

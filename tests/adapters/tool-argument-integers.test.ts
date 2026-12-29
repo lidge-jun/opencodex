@@ -41,10 +41,8 @@ const EXEC_SCHEMA = {
 
 describe("integral-float tool argument repair (#1611)", () => {
   test("repairs the exact values Grok emitted in the report", () => {
-    // failed to parse function arguments: invalid type: floating point `120000.0`, expected u64
     expect(coerceIntegerToolArguments('{"yield_time_ms":120000.0}', EXEC_SCHEMA))
       .toBe('{"yield_time_ms":120000}');
-    // ... floating point `29356.0`, expected i32
     expect(coerceIntegerToolArguments('{"session_id":29356.0,"yield_time_ms":60000.0}', EXEC_SCHEMA))
       .toBe('{"session_id":29356,"yield_time_ms":60000}');
   });
@@ -137,8 +135,6 @@ describe("integral-float tool argument repair (#1611)", () => {
   });
 });
 
-// End-to-end through the real bridge: the unit tests above prove the coercion, these
-// prove it is actually WIRED into the paths that emit tool calls to Codex.
 describe("#1611 wiring: bridge emits repaired arguments", () => {
   const schemas = new Map<string, Record<string, unknown>>([
     ["exec_command", {
@@ -206,7 +202,6 @@ const WAIT_SCHEMA = {
 
 describe("bare-integer-for-string tool argument repair (#1938)", () => {
   test("repairs the exact call cursor/gpt-5.6-sol emitted in the report", () => {
-    // invalid type: integer `4`, expected a string — 19/19 wait calls rejected
     expect(coerceIntegerToolArguments('{"cell_id":4,"yield_time_ms":10000}', WAIT_SCHEMA))
       .toBe('{"cell_id":"4","yield_time_ms":10000}');
   });
@@ -318,16 +313,12 @@ describe("native u64 fields advertised as number (#2316)", () => {
   });
 
   test("an allowlisted name over a string field is a disagreement, not a repair", () => {
-    // `number` is what authorizes the repair. A string-typed timeout_ms carrying a bare
-    // integer falls to the #1938 rule instead, which stringifies it.
     const stringy = { type: "object", properties: { timeout_ms: { type: "string" } } };
     expect(coerceIntegerToolArguments('{"timeout_ms":120000}', stringy))
       .toBe('{"timeout_ms":"120000"}');
   });
 
   test("bare wait repairs yield_time_ms and leaves unrelated number fields alone", () => {
-    // Live Codex Desktop wait uses the underscore form (#2451). Wait identity
-    // repairs that field and max_tokens, but never a generic number field.
     const schema = {
       type: "object",
       properties: {

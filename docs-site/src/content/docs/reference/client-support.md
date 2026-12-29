@@ -48,6 +48,7 @@ opencodex is one local gateway for your AI coding tools and models. It can confi
 | T3 Code | — | JSON | Yes | Anthropic Messages | test-covered ([test](https://github.com/lidge-jun/opencodex/blob/dev/tests/clients/t3code-client.test.ts)) | — | Local listener only. Writes are coordinated through a lock file next to the config. Apply runs a client-specific check first and can refuse. |
 | GitHub Copilot Desktop App | — | JSON | Yes | Responses | test-covered ([test](https://github.com/lidge-jun/opencodex/blob/dev/tests/clients/desktop-copilot-client.test.ts)) | — | Local listener only. Writes are coordinated through a lock file next to the config. Apply runs a client-specific check first and can refuse. [guide](/guides/github-copilot-app/) |
 | GitHub Copilot CLI | — | JSON | Yes | OpenAI-compatible (endpoint chosen by the client) | test-covered ([test](https://github.com/lidge-jun/opencodex/blob/dev/tests/clients/copilot-cli-client.test.ts)) | — | Local listener only. Writes are coordinated through a lock file next to the config. Apply runs a client-specific check first and can refuse. |
+| Gemini CLI | — | DOTENV | Yes | Gemini-compatible (GenAI) | test-covered ([test](https://github.com/lidge-jun/opencodex/blob/dev/tests/clients/gemini-cli-client.test.ts)) | — | Local listener only. Writes are coordinated through a lock file next to the config. |
 
 ## Gateway clients
 

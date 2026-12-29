@@ -17,7 +17,6 @@ import {
 } from "../../src/codex/catalog";
 import type { NormalizedComboConfig } from "../../src/combos/types";
 
-/** The pinned native template every routed row derives from; its identity line is Codex's own. */
 function nativeTemplate(): Record<string, unknown> {
   return {
     slug: "gpt-5.5",
@@ -49,7 +48,6 @@ function comboConfig(): NormalizedComboConfig {
   };
 }
 
-/** Two identically capable members: the combo row derives from the intersection of all of them. */
 const members = ["m1", "m2"].map((id, index) => ({
   provider: index === 0 ? "a" : "b",
   id,
@@ -89,8 +87,6 @@ describe("catalog identity text is model-neutral on disk (#5217)", () => {
   });
 
   test("a native capability alias row is neutral in both instruction fields", () => {
-    // Daybreak borrows Sol's pinned row, so both its `base_instructions` and the model_messages
-    // template are rewritten on the way out of the pinned snapshot.
     const source = upstreamNativeEntry(NATIVE_DAYBREAK_BLUE_MODEL)!;
     expect(source.base_instructions).toContain(NEUTRAL_IDENTITY_LINE);
     expect(source.base_instructions).not.toContain("powered by the");
@@ -101,8 +97,6 @@ describe("catalog identity text is model-neutral on disk (#5217)", () => {
   });
 
   test("a self-described native row keeps Codex's own line", () => {
-    // Neutralization is the routed/alias path. Astra ships its own pinned row, so its identity line
-    // is Codex's — the guard against a widening that would rewrite first-party rows too.
     const astra = upstreamNativeEntry(NATIVE_GPT6_ASTRA_MODEL)!;
     expect(astra.base_instructions).toContain("You are Codex");
     expect(astra.base_instructions).not.toContain("powered by the");

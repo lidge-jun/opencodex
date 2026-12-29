@@ -1,24 +1,3 @@
-/**
- * Flash-route image modality declarations (#4505).
- *
- * opencode-go and command-code each serve a GLM-5.3-Flash route (native VLM) and a
- * DeepSeek V4.1-Flash route. None of the four declared input modalities, so a
- * failover combo over them intersected to ["text"] in deriveComboCatalogModel
- * and the Codex app refused image attachments for the whole combo — combo image
- * routing was silently disabled even though every member can accept an image.
- *
- * command-code's DeepSeek route was promoted from sidecar-covered to native
- * image on 2026-09-18 after the upstream probe #4505 asked for passed on both
- * the user-message and tool-result paths (see model-seeds.ts); opencode-go's
- * route remains text-only and sidecar-covered.
- *
- * The fix is positive per-route modelInputModalities declarations, not a
- * noVisionModels union: a text-only declaration makes the route a sidecar
- * consumer under isModelVisionSidecarConsumer, and applyProviderConfigHints
- * then appends "image" so the app lets attachments through. These tests pin the
- * declarations, the native-vs-sidecar distinction, the catalog advertisement,
- * and the combo intersection they feed.
- */
 import { describe, expect, test } from "bun:test";
 import {
   applyProviderConfigHints,
@@ -73,15 +52,12 @@ describe("flash-route registry modality declarations (#4505)", () => {
     // id in noVisionModels would still strip images, because the predicate reads that list first.
     const entry = PROVIDER_REGISTRY.find(e => e.id === "opencode-go");
     expect(entry?.noVisionModels ?? []).not.toContain(OPENCODE_GO_DEEPSEEK);
-    // The sibling keeps its classification — it rejects image_url with HTTP 400 upstream.
     expect(entry?.noVisionModels ?? []).toContain(OPENCODE_GO_DEEPSEEK_TEXT_ONLY);
   });
 
   test("command-code declares both flash routes image-capable (deepseek probed 2026-09-18)", () => {
     const entry = PROVIDER_REGISTRY.find(e => e.id === "command-code");
     expect(entry?.modelInputModalities?.[COMMAND_CODE_NATIVE]).toEqual(["text", "image"]);
-    // Promoted from COMMAND_CODE_TEXT_ONLY_MODELS: the upstream probe #4505
-    // asked for passed on both the user-message and tool-result paths.
     expect(entry?.modelInputModalities?.[COMMAND_CODE_DEEPSEEK]).toEqual(["text", "image"]);
   });
 });

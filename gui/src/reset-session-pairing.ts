@@ -6,10 +6,6 @@ export type ResetSessionPairing =
   | { state: "here" | "open" | "not-local"; origin: string }
   | { state: "unavailable" };
 
-/**
- * A host name or address that can stand in a shell command. URL parsing keeps characters such as $
- * and backticks, so a printed host is checked here instead of trusting the parser.
- */
 const PLAIN_HOST = /^(?:[a-z0-9._-]+|\[[0-9a-f:.]+\])$/;
 
 /** Undefined for a proxy that does not report it, or for a value this build does not know. */
@@ -34,10 +30,6 @@ export function connectedToHub(): boolean {
   return captureApiTarget("shared").transport !== "same-origin";
 }
 
-/**
- * The target to pair on this very page, or null when the server expects another page. A dashboard
- * that manages a hub from its own address keeps that address, so the two origins may differ.
- */
 export function inPagePairingTarget(origin: string): ApiTarget | null {
   if (window.location.origin !== origin) return null;
   const { apiBase, origin: serverOrigin, transport } = captureApiTarget("shared");
@@ -46,10 +38,6 @@ export function inPagePairingTarget(origin: string): ApiTarget | null {
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
-/**
- * An SSH forward that puts a loopback origin on the reader's own computer, or null for any other origin.
- * The host stays a placeholder: behind a reverse proxy, the address in the browser can name another machine.
- */
 export function sshForwardCommand(origin: string): string | null {
   const url = new URL(origin);
   if (!LOOPBACK_HOSTS.has(url.hostname)) return null;

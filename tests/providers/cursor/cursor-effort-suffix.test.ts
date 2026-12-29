@@ -60,10 +60,6 @@ function selectionFor(modelId: string, reasoning?: string) {
   return { modelId: request.modelId, parameters: request.requestedModelParameters };
 }
 
-// Umbrella-merge note (devlog 260828_cursor_umbrella_catalog): bare claude
-// base ids now route their THINKING variant — the wire ids below carry the
-// family's thinking marker. Effort semantics (literal-first, rank clamp,
-// #545 none->lowest) are unchanged; only the variant dimension moved.
 describe("Cursor per-model reasoning-effort suffix", () => {
   test("literal requested efforts pass through when the model supports that tier", () => {
     expect(modelIdFor("cursor/claude-4.6-opus", "high")).toBe("claude-4.6-opus-high-thinking");
@@ -88,13 +84,6 @@ describe("Cursor per-model reasoning-effort suffix", () => {
     expect(modelIdFor("cursor/claude-4.6-opus")).toBe("claude-4.6-opus-max-thinking");
   });
 
-  // #545 made Claude Desktop's `thinking:{type:"disabled"}` survive translation as the "none"
-  // sentinel instead of being dropped. For a modelMap that routes such a request to Cursor,
-  // that changes the selected tier — pin it so the cross-provider effect is deliberate.
-  //
-  // Cursor has no "off" for a reasoning model, so the lowest tier is the closest honest
-  // reading of "do not think". Dropping the instruction sent these to the model's TOP tier,
-  // which is the opposite of what the caller asked for.
   test("an explicit 'none' picks the lowest tier, not the top one (#545)", () => {
     expect(modelIdFor("cursor/claude-opus-4-8", "none")).toBe("claude-opus-4-8-thinking-low");
     expect(modelIdFor("cursor/claude-opus-4-8")).toBe("claude-opus-4-8-thinking-max");
@@ -145,7 +134,6 @@ describe("Cursor per-model reasoning-effort suffix", () => {
       modelId: "grok-4.5",
       parameters: [{ id: "effort", value: "high" }, { id: "fast", value: "true" }],
     });
-    // Codex-only upper tiers and an omitted effort clamp to Cursor's current top tier.
     expect(selectionFor("cursor/grok-4.5-fast", "xhigh")).toEqual({
       modelId: "grok-4.5",
       parameters: [{ id: "effort", value: "high" }, { id: "fast", value: "true" }],
@@ -322,10 +310,6 @@ describe("#2569 Cursor explicit-thinking wire order", () => {
   });
 
   test("thinking variants folded into umbrella rows but still match live-discovery filtering", () => {
-    // Umbrella merge (devlog 260828): the 13 separate -thinking picker rows are
-    // gone — the BASE row carries the thinking default. Live thinking wire ids
-    // must therefore prove the BASE's availability, and legacy thinking slugs
-    // keep matching too (alias retention).
     const ids = new Set(CURSOR_STATIC_MODELS.map(model => model.id));
     for (const id of CURSOR_THINKING_MODEL_IDS) expect(ids.has(id)).toBe(false);
     expect(isCursorModelAvailableForAccount("claude-opus-5", ["claude-opus-5-thinking-high"])).toBe(true);

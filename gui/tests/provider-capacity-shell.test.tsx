@@ -1,14 +1,13 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import ProviderWorkspaceShell from "../src/components/provider-workspace/ProviderWorkspaceShell";
 import { LanguageProvider } from "../src/i18n/provider";
 import { readSessionListCache, writeSessionListCache } from "../src/session-list-cache";
 
-const globals = ["document", "window", "navigator", "localStorage", "sessionStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<(typeof globals)[number], unknown>;
-let originalFetch: typeof globalThis.fetch;
+let dom: DomHarness;
 let win: Window;
 let host: HTMLElement;
 let root: Root | null = null;
@@ -142,46 +141,27 @@ function aggregateWindowPayload(weeklyIncomplete: boolean, monthlyIncomplete: bo
 }
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previous;
-  originalFetch = globalThis.fetch;
-  win = new Window({ url: "http://localhost/" });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
+  dom = installDom({ navigatorLanguage: "en-US", windowGlobals: ["sessionStorage"], saveGlobals: ["fetch"], createHost: true });
+  win = dom.window;
+  host = dom.host;
   Object.defineProperty(win, "event", { configurable: true, writable: true, value: undefined });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document },
-    window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator },
-    localStorage: { configurable: true, value: win.localStorage },
-    sessionStorage: { configurable: true, value: win.sessionStorage },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   quotaPayload = aggregatePayload();
   rejectQuotaFetch = false;
   quotaFetchOverride = null;
-  Object.defineProperty(globalThis, "fetch", {
-    configurable: true,
-    value: async (input: string) => {
-      const url = String(input);
-      if (url.includes("/api/provider-quotas") && rejectQuotaFetch) throw new Error("quota unavailable");
-      if (url.includes("/api/provider-quotas") && quotaFetchOverride) return quotaFetchOverride();
-      if (url.endsWith("/api/models")) return Response.json([]);
-      if (url.endsWith("/api/selected-models")) return Response.json({ selected: {}, available: {}, liveModelCounts: {} });
-      const body = url.includes("/api/provider-quotas") ? quotaPayload : {};
-      return quotaResponse(body);
-    },
-  });
-  host = win.document.createElement("div") as unknown as HTMLElement;
-  win.document.body.appendChild(host as never);
+  dom.setFetch((async (input: string) => {
+        const url = String(input);
+        if (url.includes("/api/provider-quotas") && rejectQuotaFetch) throw new Error("quota unavailable");
+        if (url.includes("/api/provider-quotas") && quotaFetchOverride) return quotaFetchOverride();
+        if (url.endsWith("/api/models")) return Response.json([]);
+        if (url.endsWith("/api/selected-models")) return Response.json({ selected: {}, available: {}, liveModelCounts: {} });
+        const body = url.includes("/api/provider-quotas") ? quotaPayload : {};
+        return quotaResponse(body);
+      }) as typeof fetch);
 });
 
 afterEach(async () => {
-  if (root) {
-    const current = root;
-    await act(async () => { current.unmount(); });
-    root = null;
-  }
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] });
-  Object.defineProperty(globalThis, "fetch", { configurable: true, value: originalFetch });
+  await dom.teardown(root);
+  root = null;
 });
 
 async function mountShell(quotaRefreshEpoch = 0, targetKey?: string) {

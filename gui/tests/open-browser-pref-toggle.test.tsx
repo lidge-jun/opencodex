@@ -1,40 +1,29 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { OpenBrowserPrefToggle } from "../src/components/open-browser-pref-toggle";
 import { LanguageProvider } from "../src/i18n/provider";
 import { openBrowserRequestField } from "../src/oauth-open-browser-pref";
 
-const keys = ["document", "window", "navigator", "localStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<(typeof keys)[number], PropertyDescriptor | undefined>;
+let dom: DomHarness;
 let win: Window;
 let root: Root;
 
-afterEach(() => {
-  act(() => root.unmount());
-  win.close();
-  for (const key of keys) {
-    const descriptor = previous[key];
-    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-    else delete (globalThis as Record<string, unknown>)[key];
-  }
+afterEach(async () => {
+  await dom.teardown(root);
 });
 
 beforeEach(() => {
-  win = new Window({ url: "http://localhost/" });
-  previous = Object.fromEntries(keys.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)])) as typeof previous;
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document }, window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator }, localStorage: { configurable: true, value: win.localStorage },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
+  dom = installDom();
+  win = dom.window;
 });
 
 test("browser-open preference is an accessible switch and persists the inverse choice", () => {
   const host = win.document.createElement("div");
   win.document.body.append(host);
-  act(() => { root = createRoot(host as unknown as HTMLElement); root.render(<LanguageProvider><OpenBrowserPrefToggle /></LanguageProvider>); });
+  act(() => { root = dom.trackRoot(createRoot(host as unknown as HTMLElement)); root.render(<LanguageProvider><OpenBrowserPrefToggle /></LanguageProvider>); });
   const input = host.querySelector<HTMLInputElement>('input[role="switch"]')!;
   expect(input).toBeTruthy();
   expect(input.checked).toBe(false);
@@ -54,7 +43,7 @@ test("browser-open preference is an accessible switch and persists the inverse c
 test("false server default shows the don't-open switch on without inventing a local override", () => {
   const host = win.document.createElement("div");
   win.document.body.append(host);
-  act(() => { root = createRoot(host as unknown as HTMLElement); root.render(<LanguageProvider><OpenBrowserPrefToggle serverDefault={false} /></LanguageProvider>); });
+  act(() => { root = dom.trackRoot(createRoot(host as unknown as HTMLElement)); root.render(<LanguageProvider><OpenBrowserPrefToggle serverDefault={false} /></LanguageProvider>); });
   const input = host.querySelector<HTMLInputElement>('input[role="switch"]')!;
   expect(input.checked).toBe(true);
   expect(openBrowserRequestField()).toEqual({});

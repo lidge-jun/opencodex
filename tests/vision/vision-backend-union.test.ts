@@ -86,7 +86,6 @@ describe("routed vision backend (#2188 roadmap 170 revised)", () => {
     expect(values).toContain("xai/grok-4.3");
     expect(values).toContain("google-antigravity/gemini-3.7-flash");
     expect(values).toContain("volcengine/doubao-1.8-vision");
-    // rule 2: provably text-only rows drop — vendor table (grok-4) and row modalities.
     expect(values).not.toContain("xai/grok-4");
     expect(values).not.toContain("volcengine/doubao-text-only");
     const routedRows = options.filter(option => option.backend === "routed");

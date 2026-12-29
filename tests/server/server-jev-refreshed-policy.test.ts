@@ -35,7 +35,6 @@ test("an onUnservable change during the paid decision applies to the next reques
   // The in-flight request keeps the degrade policy it was admitted with.
   expect((await turn(config, { input: IMAGE_INPUT, child })).status).toBe(200);
   expect(modes).toEqual(["description", "omission"]);
-  // The next request is admitted under reject.
   expect((await turn(config, { input: IMAGE_INPUT, child })).status).toBe(400);
   expect(modes).toEqual(["description", "omission", "description"]);
   expect(payloads).toHaveLength(2);

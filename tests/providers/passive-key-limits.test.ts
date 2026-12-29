@@ -234,15 +234,12 @@ describe("passive key observation cache", () => {
     expect(cache.get(identity, at)[0]?.remaining).toBe(1);
   });
 
-  // The credential alone does not name a counter: the same provider and API key can be
-  // configured in two installations. Home B must not see, replace, or retire home A's rows.
   test("the same account in another config home never observes or retires this home's rows", () => {
     const cache = new PassiveKeyLimitCache();
     const homeB = "/fixture/home-b", identityB = { ...identity, home: homeB };
     expect(cache.record(identity, response(5), at, 1, 200)).toBe(true);
     expect(cache.get(identityB, at)).toEqual([]);
     expect(cache.list(homeB, identity.owner, identity.provider, at)).toEqual([]);
-    // A newer sequence in home B is written to home B only.
     expect(cache.record(identityB, response(2), at + 10, 2, 200)).toBe(true);
     expect(cache.get(identity, at + 10)[0]?.remaining).toBe(5);
     expect(cache.get(identityB, at + 10)[0]?.remaining).toBe(2);

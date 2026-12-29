@@ -94,7 +94,6 @@ export function restoreImageGenCalls(
   return changed ? { value: restored, changed: true } : { value, changed: false };
 }
 
-/** Restore image-gen function calls in a non-streaming Responses JSON document. */
 export function restoreImageGenCallsInJson(
   text: string,
   aliases: ReadonlyMap<string, NamespacedTool>,

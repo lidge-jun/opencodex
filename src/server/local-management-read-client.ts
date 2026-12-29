@@ -25,7 +25,6 @@ export type LocalManagementReadResult =
 
 export interface LocalManagementReadDeps {
   fetchImpl?: typeof fetch;
-  /** Default transport seam; receives the caller deadline. */
   directFetch?: typeof directLocalHttpFetch;
   readRuntime?: (pid: number) => RuntimePortState | null;
   createNonce?: () => string;
@@ -34,6 +33,7 @@ export interface LocalManagementReadDeps {
 
 export interface LocalManagementReadRequestDeps extends LocalManagementReadDeps {
   timeoutMs?: number;
+  signal?: AbortSignal;
   /**
    * Require the response to carry the server's attestation over this request's nonce. The
    * capability authenticates the request to the real server; only this proof tells the caller
@@ -42,13 +42,6 @@ export interface LocalManagementReadRequestDeps extends LocalManagementReadDeps 
   requireResponseProof?: boolean;
 }
 
-/**
- * Read one exact local management endpoint without sending a reusable admin credential.
- *
- * The runtime record is the protected source of the per-process key. The server proves
- * it owns that key by accepting a single-use capability bound to this GET, path, PID,
- * port, and short expiry.
- */
 export async function fetchBoundLocalManagementRead(
   target: LiveProxy,
   path: LocalManagementReadPath | `${LocalManagementReadPath}?${string}`,
@@ -97,7 +90,7 @@ export async function fetchBoundLocalManagementRead(
         [LOCAL_MANAGEMENT_CAPABILITY_EXPIRES_AT_HEADER]: String(expiresAt),
         [LOCAL_MANAGEMENT_CAPABILITY_HEADER]: capability,
       },
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: deps.signal ? AbortSignal.any([deps.signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
     };
     const response = deps.fetchImpl
       ? await deps.fetchImpl(url, init)

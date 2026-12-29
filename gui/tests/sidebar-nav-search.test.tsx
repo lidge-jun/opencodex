@@ -1,28 +1,23 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, useEffect, useState } from "react";
 import type { Root } from "react-dom/client";
 import { SidebarNav } from "../src/components/sidebar-nav";
 import type { Page } from "../src/app-routing";
 import type { TFn } from "../src/i18n/shared";
 
-const globals = ["document", "window", "navigator", "HTMLElement", "localStorage", "requestAnimationFrame", "cancelAnimationFrame", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<string, unknown>;
+let dom: DomHarness;
 let win: Window;
 let root: Root;
 let host: HTMLDivElement;
 let navigated: Page[];
 
 beforeEach(async () => {
-  previous = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)]));
-  win = new Window({ url: "http://localhost/" });
-  for (const key of globals) {
-    const value = key === "IS_REACT_ACT_ENVIRONMENT" ? true : key === "requestAnimationFrame" || key === "cancelAnimationFrame" ? win[key].bind(win) : Reflect.get(win, key);
-    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
-  }
+  dom = installDom({ windowGlobals: ["HTMLElement", "requestAnimationFrame", "cancelAnimationFrame"], createHost: true });
+  win = dom.window;
+  host = dom.host;
   navigated = [];
-  host = document.createElement("div");
-  document.body.append(host);
   const { createRoot } = await import("react-dom/client");
   function Harness() {
     const [drawer, setDrawer] = useState(true);
@@ -38,11 +33,7 @@ beforeEach(async () => {
   }
   await act(async () => { root = createRoot(host); root.render(<Harness />); });
 });
-afterEach(async () => {
-  await act(async () => root.unmount());
-  win.close();
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: previous[key] });
-});
+afterEach(async () => { await dom.teardown(root); });
 function key(target: Element, name: string, options: { shiftKey?: boolean; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean; code?: string } = {}) {
   const event = new win.KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true, ...options });
   target.dispatchEvent(event as unknown as Event);

@@ -1,36 +1,10 @@
-/**
- * Declared inventory of every reachable management route.
- *
- * DECLARED, not harvested. A grep cannot see this surface: some routes are registered
- * through a regex, an `endsWith`, a `pathname.slice`, a prefix decode, a path constant, or a
- * negated `pathname !== "…"` guard, and two of those are live routes whose only textual
- * trace is the negated form. For `GET /api/storage` an equality scan finds solely the dead
- * shadowed copy in `logs-usage-routes.ts` and never the live one.
- *
- * This module is pure DATA and must stay that way. It is imported by
- * `src/server/management-api.ts`, which `tests/lab/core-lab-boundary.test.ts` protects: a user
- * with one provider and no Lab must execute no Lab code. Route paths are strings, so
- * declaring `/api/lab/status` here creates no module edge. Never import a handler, and
- * never import anything from `src/lab/`. The `module` field names the owning file as text
- * for exactly this reason.
- *
- * Reconciliation lives in `tests/server/management-route-registry.test.ts`, which resolves
- * `(method, path)` pairs from source and fails loudly on a route whose method it cannot
- * determine. Adding a route without declaring it here fails that test.
- */
-
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD";
 
-/**
- * Why a route has no CLI verb. Every value is a claim about the route that a reviewer
- * can check, not a way to quiet the parity test.
- */
 export type ExemptionReason =
   /** Invalidates dashboard state; the CLI reads the underlying resource directly. */
   | "gui-invalidation"
   /** Requires a dashboard browser session. Includes the user-consent star boundary. */
   | "session-only"
-  /** Opens a browser view; data operations remain independently CLI-addressable. */
   | "browser-navigation"
   /** Always answers a fixed refusal, such as 405 or a retired workflow's 403; there is nothing to drive. */
   | "disabled"
@@ -44,10 +18,6 @@ export type ExemptionReason =
   | "scrape-target"
   /** Older clients use this alias; the current CLI drives its declared replacement. */
   | "compatibility-alias"
-  /**
-   * An interactive-only preview that lacks a supported terminal confirmation workflow.
-   * Named CLI preview/commit workflows are operational capabilities, not this exemption.
-   */
   | "interactive-preview"
   /** Unreachable in the live dispatch order; delete rather than expose. */
   | "dead"
@@ -69,7 +39,6 @@ export interface RouteExemption {
   readonly why: string;
   /** Work-phase that owes the verb. Required for `deferred-verb`. */
   readonly owner?: string;
-  /** Tracked doc naming the route. Required for `deferred-verb`. */
   readonly ownerDoc?: string;
 }
 
@@ -88,13 +57,10 @@ export interface ManagementRoute {
   /** Owning source file, repo-relative without the `src/` prefix or `.ts` suffix. */
   readonly module: string;
   readonly mutates: boolean;
-  /** Set when the route is not recoverable from an equality scan of its own file. */
   readonly mechanism?: NonLiteralMechanism;
   readonly exempt?: RouteExemption;
 }
 
-
-/** Every reachable management route. */
 export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   // server/management-api
   { method: "GET", path: "/api/stop", module: "server/management-api", mutates: false },
@@ -227,6 +193,7 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   { method: "GET", path: "/api/client-integrations/aside/profiles/{profileId}/journal", module: "server/management/aside-profile-routes", mutates: false, mechanism: "prefix-decode" },
   { method: "POST", path: "/api/client-integrations/aside/profiles/{profileId}/preview", module: "server/management/aside-profile-routes", mutates: false, mechanism: "prefix-decode" },
   { method: "DELETE", path: "/api/client-integrations/aside/profiles/{profileId}/journal", module: "server/management/aside-profile-routes", mutates: true, mechanism: "prefix-decode" },
+  { method: "POST", path: "/api/client-integrations/aside/profiles/{profileId}/recover", module: "server/management/aside-profile-routes", mutates: true, mechanism: "prefix-decode" },
   { method: "POST", path: "/api/client-integrations/aside/profiles/{profileId}/restore", module: "server/management/aside-profile-routes", mutates: true, mechanism: "prefix-decode" },
   // server/management/codex-prompt-routes
   { method: "GET", path: "/api/codex-prompt", module: "server/management/codex-prompt-routes", mutates: false },
@@ -242,6 +209,7 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   { method: "DELETE", path: "/api/combos", module: "server/management/combo-routes", mutates: true },
   { method: "GET", path: "/api/combos", module: "server/management/combo-routes", mutates: false },
   { method: "PUT", path: "/api/combos", module: "server/management/combo-routes", mutates: true },
+  { method: "POST", path: "/api/combos/verify", module: "server/management/combo-routes", mutates: true, exempt: { reason: "gui-only", why: "Settles dashboard writes whose outcome is unknown. A CLI write carries no fence, and the CLI reports its own result." } },
   // server/management/combo-suggestion-routes
   { method: "GET", path: "/api/combo-suggestions", module: "server/management/combo-suggestion-routes", mutates: false, exempt: { reason: "gui-only", why: "Combo suggestions exist only on the dashboard's Combos page; the CLI has no suggestion view to filter." } },
   { method: "PUT", path: "/api/combo-suggestions", module: "server/management/combo-suggestion-routes", mutates: true, exempt: { reason: "gui-only", why: "Combo suggestions exist only on the dashboard's Combos page; the CLI has no suggestion view to filter." } },
@@ -278,6 +246,7 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   { method: "DELETE", path: "/api/client-integrations/journal", module: "server/management/integration-routes", mutates: true },
   { method: "POST", path: "/api/client-integrations/restore", module: "server/management/integration-routes", mutates: true },
   { method: "POST", path: "/api/client-integrations/preview", module: "server/management/integration-routes", mutates: false },
+  { method: "POST", path: "/api/client-integrations/recover", module: "server/management/integration-routes", mutates: true },
   { method: "POST", path: "/api/client-integrations/restore/preview", module: "server/management/integration-routes", mutates: false },
   { method: "POST", path: "/api/client-integrations/commandcode/restore", module: "server/management/integration-routes", mutates: true },
   { method: "POST", path: "/api/client-integrations/commandcode/restore/preview", module: "server/management/integration-routes", mutates: false },
@@ -408,21 +377,21 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   // server/management/provider-routes
   { method: "GET", path: "/api/antigravity-acp/accounts", module: "server/management/agy-account-routes", mutates: false },
   { method: "POST", path: "/api/antigravity-acp/accounts", module: "server/management/agy-account-routes", mutates: true, exempt: { reason: "local-transport", why: "ocx account agy add, login, use and remove run the same profile operations on this machine and never fetch this route." } },
-  { method: "GET", path: "/api/codex-app-server/accounts", module: "server/management/codex-app-server-routes", mutates: false, exempt: { reason: "deferred-verb", why: "Isolated Codex (App Server) profile listing with D18 labels and account/read email metadata is wired for management/UI consumers; dedicated CLI verbs land in a follow-up.", owner: "phase2-wire-foundations", ownerDoc: "structure/providers/codex-app-server.md" } },
-  { method: "POST", path: "/api/codex-app-server/accounts", module: "server/management/codex-app-server-routes", mutates: true, exempt: { reason: "deferred-verb", why: "Isolated Codex (App Server) profile add/use/label/remove with D8 SIWC no-rotation enforcement is wired for management/UI consumers; dedicated CLI verbs land in a follow-up.", owner: "phase2-wire-foundations", ownerDoc: "structure/providers/codex-app-server.md" } },
-  { method: "GET", path: "/api/codex-app-server/quota", module: "server/management/codex-app-server-routes", mutates: false, exempt: { reason: "deferred-verb", why: "0-turn Codex (App Server) account/read and account/rateLimits/read quota inspection is wired for management/UI consumers; dedicated CLI verbs land in a follow-up.", owner: "phase2-wire-foundations", ownerDoc: "structure/providers/codex-app-server.md" } },
-  { method: "GET", path: "/api/grok-acp/accounts", module: "server/management/grok-acp-routes", mutates: false, exempt: { reason: "deferred-verb", why: "Grok Build (ACP) multi-profile listing with D18 optional labels and cursor-acp migration metadata is wired for management/UI consumers; dedicated CLI verbs land in a follow-up.", owner: "phase2-wire-foundations", ownerDoc: "structure/providers/grok-acp.md" } },
-  { method: "POST", path: "/api/grok-acp/accounts", module: "server/management/grok-acp-routes", mutates: true, exempt: { reason: "deferred-verb", why: "Grok Build (ACP) isolated GROK_HOME profile add/use/label/remove is wired for management/UI consumers; dedicated CLI verbs land in a follow-up.", owner: "phase2-wire-foundations", ownerDoc: "structure/providers/grok-acp.md" } },
-  { method: "GET", path: "/api/grok-acp/quota", module: "server/management/grok-acp-routes", mutates: false, exempt: { reason: "deferred-verb", why: "0-turn Grok Build (ACP) grok usage --json quota inspection is wired for management/UI consumers; dedicated CLI verbs land in a follow-up.", owner: "phase2-wire-foundations", ownerDoc: "structure/providers/grok-acp.md" } },
-  { method: "GET", path: "/api/grok-legacy-oauth/login", module: "server/management/grok-legacy-oauth-routes", mutates: false, exempt: { reason: "deferred-verb", why: "xAI Grok (Legacy OAuth) RFC 8628 device-flow status endpoint mirrors /api/oauth/status for the standalone grok-legacy-oauth UI tab; ocx login grok-legacy-oauth already covers CLI login.", owner: "phase2-wire-foundations", ownerDoc: "structure/providers/grok-acp.md" } },
-  { method: "POST", path: "/api/grok-legacy-oauth/login", module: "server/management/grok-legacy-oauth-routes", mutates: true, exempt: { reason: "deferred-verb", why: "xAI Grok (Legacy OAuth) RFC 8628 device-flow start and cancel endpoint backs the standalone grok-legacy-oauth UI tab; ocx login grok-legacy-oauth already covers CLI login.", owner: "phase2-wire-foundations", ownerDoc: "structure/providers/grok-acp.md" } },
-  { method: "GET", path: "/api/grok-legacy-oauth/quota", module: "server/management/grok-legacy-oauth-routes", mutates: false, exempt: { reason: "deferred-verb", why: "0-turn xAI Grok (Legacy OAuth) cli-chat-proxy.grok.com billing credits quota inspection with Legacy Privacy Mode detection is wired for management/UI consumers; CLI quota verbs land in a follow-up.", owner: "phase2-wire-foundations", ownerDoc: "structure/providers/grok-acp.md" } },
+  { method: "GET", path: "/api/codex-app-server/accounts", module: "server/management/codex-app-server-routes", mutates: false },
+  { method: "POST", path: "/api/codex-app-server/accounts", module: "server/management/codex-app-server-routes", mutates: true },
+  { method: "GET", path: "/api/codex-app-server/quota", module: "server/management/codex-app-server-routes", mutates: false },
+  { method: "GET", path: "/api/grok-acp/accounts", module: "server/management/grok-acp-routes", mutates: false },
+  { method: "POST", path: "/api/grok-acp/accounts", module: "server/management/grok-acp-routes", mutates: true },
+  { method: "GET", path: "/api/grok-acp/quota", module: "server/management/grok-acp-routes", mutates: false },
+  { method: "GET", path: "/api/grok-legacy-oauth/login", module: "server/management/grok-legacy-oauth-routes", mutates: false },
+  { method: "POST", path: "/api/grok-legacy-oauth/login", module: "server/management/grok-legacy-oauth-routes", mutates: true },
+  { method: "GET", path: "/api/grok-legacy-oauth/quota", module: "server/management/grok-legacy-oauth-routes", mutates: false },
   // server/management/claude-cli-account-routes
-  { method: "GET", path: "/api/claude-cli/accounts", module: "server/management/claude-cli-account-routes", mutates: false, exempt: { reason: "deferred-verb", why: "Claude Code (SDK) multi-account profile listing, quota summary, and pool/delegation settings are exposed over authenticated local management HTTP. The consumer is an operator following the account pool section of docs-site/src/content/docs/guides/api-key-catalog.md; dedicated CLI verbs land in a follow-up.", owner: "claude-code-sdk", ownerDoc: "structure/providers/claude-cli-replay.md" } },
-  { method: "POST", path: "/api/claude-cli/accounts", module: "server/management/claude-cli-account-routes", mutates: true, exempt: { reason: "deferred-verb", why: "Claude Code (SDK) multi-account creation (with an optional label), selection, deletion, quota refresh, and settings updates are exposed over authenticated local management HTTP. The consumer is an operator following the account pool section of docs-site/src/content/docs/guides/api-key-catalog.md; dedicated CLI verbs land in a follow-up.", owner: "claude-code-sdk", ownerDoc: "structure/providers/claude-cli-replay.md" } },
-  { method: "DELETE", path: "/api/claude-cli/accounts", module: "server/management/claude-cli-account-routes", mutates: true, exempt: { reason: "deferred-verb", why: "Deleting an isolated Claude Code (SDK) CLAUDE_CONFIG_DIR profile is exposed over authenticated local management HTTP. The consumer is an operator following the account pool section of docs-site/src/content/docs/guides/api-key-catalog.md; dedicated CLI verbs land in a follow-up.", owner: "claude-code-sdk", ownerDoc: "structure/providers/claude-cli-replay.md" } },
-  { method: "PUT", path: "/api/claude-cli/accounts/settings", module: "server/management/claude-cli-account-routes", mutates: true, exempt: { reason: "deferred-verb", why: "Updating Claude Code (SDK) pool strategy, delegation opt-out mode, and auto-quota-probe settings is exposed over authenticated local management HTTP. The consumer is an operator following the account pool section of docs-site/src/content/docs/guides/api-key-catalog.md; dedicated CLI verbs land in a follow-up.", owner: "claude-code-sdk", ownerDoc: "structure/providers/claude-cli-replay.md" } },
-  { method: "POST", path: "/api/claude-cli/accounts/refresh-quota", module: "server/management/claude-cli-account-routes", mutates: true, exempt: { reason: "deferred-verb", why: "Triggering a 0-turn Claude Code (SDK) profile quota and identity probe is exposed over authenticated local management HTTP. The consumer is an operator following the account pool section of docs-site/src/content/docs/guides/api-key-catalog.md; dedicated CLI verbs land in a follow-up.", owner: "claude-code-sdk", ownerDoc: "structure/providers/claude-cli-replay.md" } },
+  { method: "GET", path: "/api/claude-cli/accounts", module: "server/management/claude-cli-account-routes", mutates: false },
+  { method: "POST", path: "/api/claude-cli/accounts", module: "server/management/claude-cli-account-routes", mutates: true },
+  { method: "DELETE", path: "/api/claude-cli/accounts", module: "server/management/claude-cli-account-routes", mutates: true },
+  { method: "PUT", path: "/api/claude-cli/accounts/settings", module: "server/management/claude-cli-account-routes", mutates: true },
+  { method: "POST", path: "/api/claude-cli/accounts/refresh-quota", module: "server/management/claude-cli-account-routes", mutates: true },
   { method: "DELETE", path: "/api/providers", module: "server/management/provider-routes", mutates: true },
   { method: "GET", path: "/api/provider-context-caps", module: "server/management/provider-routes", mutates: false },
   { method: "GET", path: "/api/provider-presets", module: "server/management/provider-routes", mutates: false },
@@ -522,6 +491,7 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   { method: "GET", path: "/api/feature-safety", module: "server/management/feature-safety-routes", mutates: false },
   { method: "PUT", path: "/api/feature-safety", module: "server/management/feature-safety-routes", mutates: true, exempt: { reason: "local-transport", why: "ocx safety enable and disable edit feature-safety.json directly, so they also work while the proxy is stopped or not answering. The proxy reads the file again before each use." } },
   // server/management/system-routes
+  { method: "GET", path: "/api/system/capabilities", module: "server/management/system-routes", mutates: false },
   { method: "GET", path: "/api/system/health", module: "server/management/system-routes", mutates: false },
   { method: "GET", path: "/api/system/memory", module: "server/management/system-routes", mutates: false },
   { method: "GET", path: "/api/system/windows-replace-retries", module: "server/management/system-routes", mutates: false },
@@ -540,7 +510,7 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   { method: "GET", path: "/api/system/codex-app-server", module: "server/management/system-routes", mutates: false, mechanism: "path-constant" },
   { method: "POST", path: "/api/system/codex-restart", module: "server/management/system-routes", mutates: true, mechanism: "path-constant" },
   { method: "POST", path: "/api/providers/reload", module: "server/management/provider-routes", mutates: true, mechanism: "path-constant", exempt: { reason: "capability-principal", why: "Gated on the local-provider-reload-capability principal (provider-routes.ts:467), not an operator action." } },
-  { method: "GET", path: "/api/client-integrations/hermes/profiles", module: "server/management/hermes-profile-routes", mutates: false, mechanism: "path-constant", exempt: { reason: "gui-only", why: "The dashboard discovers selectable Hermes profiles; the CLI intentionally has no Hermes profile selector." } },
+  { method: "GET", path: "/api/client-integrations/hermes/profiles", module: "server/management/hermes-profile-routes", mutates: false, mechanism: "path-constant" },
   { method: "GET", path: "/api/client-integrations/{clientId}", module: "server/management/integration-routes", mutates: false, mechanism: "prefix-decode" },
   { method: "PUT", path: "/api/client-integrations/{clientId}", module: "server/management/integration-routes", mutates: true, mechanism: "prefix-decode" },
   { method: "GET", path: "/api/request-history/{id}", module: "server/management/request-history-routes", mutates: false, mechanism: "slice" },
@@ -568,9 +538,8 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   { method: "GET", path: "/api/lab/artifacts/{digest}", module: "server/management/lab-routes", mutates: false, mechanism: "regex", exempt: { reason: "local-transport", why: "ocx lab reads the same rows from the local SQLite projection; src/cli/lab.ts imports ../lab/query directly and never fetches /api/lab." } },
   { method: "POST", path: "/api/lab/automation/runs/{id}/cancel", module: "server/management/lab-automation-routes", mutates: true, mechanism: "regex", exempt: { reason: "deferred-verb", why: "Lab automation run cancellation has no CLI verb yet. A local SQLite read cannot drive it, so local-transport does not apply.", owner: "wp7", ownerDoc: "devlog/_plan/260828_ocx_agentic_control/060_phase_gui_parity.md" } },
   // server/management/vibe-acp-routes
-  // External consumer: loopback operator scripts using the API key catalog's Vibe profile and settings workflow.
-  { method: "GET", path: "/api/vibe-acp/accounts", module: "server/management/vibe-acp-routes", mutates: false, exempt: { reason: "deferred-verb", why: "Mistral Vibe (ACP) multi-profile pool listing has no dedicated CLI verb yet.", owner: "phase3-muse-vibe", ownerDoc: "structure/providers/mistral-vibe-acp.md" } },
-  { method: "POST", path: "/api/vibe-acp/accounts", module: "server/management/vibe-acp-routes", mutates: true, exempt: { reason: "deferred-verb", why: "Mistral Vibe (ACP) profile creation, selection, labeling, removal, and cooldown clearing have no dedicated CLI verb yet.", owner: "phase3-muse-vibe", ownerDoc: "structure/providers/mistral-vibe-acp.md" } },
-  { method: "GET", path: "/api/vibe-acp/settings", module: "server/management/vibe-acp-routes", mutates: false, exempt: { reason: "deferred-verb", why: "Mistral Vibe (ACP) D7 delegation and pool strategy settings have no dedicated CLI verb yet.", owner: "phase3-muse-vibe", ownerDoc: "structure/providers/mistral-vibe-acp.md" } },
-  { method: "PUT", path: "/api/vibe-acp/settings", module: "server/management/vibe-acp-routes", mutates: true, exempt: { reason: "deferred-verb", why: "Mistral Vibe (ACP) D7 delegation and pool strategy settings have no dedicated CLI verb yet.", owner: "phase3-muse-vibe", ownerDoc: "structure/providers/mistral-vibe-acp.md" } },
+  { method: "GET", path: "/api/vibe-acp/accounts", module: "server/management/vibe-acp-routes", mutates: false },
+  { method: "POST", path: "/api/vibe-acp/accounts", module: "server/management/vibe-acp-routes", mutates: true },
+  { method: "GET", path: "/api/vibe-acp/settings", module: "server/management/vibe-acp-routes", mutates: false },
+  { method: "PUT", path: "/api/vibe-acp/settings", module: "server/management/vibe-acp-routes", mutates: true },
 ];

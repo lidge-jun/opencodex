@@ -388,8 +388,6 @@ test("CLI commit window blocks Remote Workspace native spawn and release restore
   finally { if (parent.entered) parent.exit(); }
 });
 
-// Unlike a gate-wrapper unit test, this reaches the existing prompt/interrupt/
-// close implementation. The emitted marker replaces a scheduling sleep.
 test("an existing Remote Workspace turn can interrupt and close while the worker gate is held", async () => {
   let ready!: () => void;
   const sawHeldTurn = new Promise<void>(resolveReady => { ready = resolveReady; });

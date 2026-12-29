@@ -40,9 +40,6 @@ describe("classifyCursorError", () => {
   });
 
   test("bare resource_exhausted with no quota cue and no size phrase is payload overflow (T01)", () => {
-    // senpi #1009 / #1036: a huge session hits the context window and Cursor returns a bare
-    // gRPC resource_exhausted end-stream with no detail. Classifying it as 429 makes Codex
-    // back off instead of compacting, which burns retries on an unfixable-by-retry failure.
     expect(classifyCursorError("Cursor Connect error resource_exhausted: Error")).toBe("Cursor context limit exceeded");
     expect(classifyCursorError("resource_exhausted")).toBe("Cursor context limit exceeded");
     expect(classifyCursorError("resource exhausted")).toBe("Cursor context limit exceeded");
@@ -96,7 +93,6 @@ describe("classifyCursorError", () => {
     expect(classifyCursorError("backend overloaded, retry")).toBe("Cursor server overloaded");
     expect(classifyCursorError("server is busy")).toBe("Cursor server overloaded");
 
-    // Authentication is checked earlier and stays authoritative over both.
     expect(classifyCursorError("failed_precondition: unauthorized token"))
       .toBe("Cursor authentication failed");
   });
@@ -164,7 +160,6 @@ describe("safeCursorErrorMessage", () => {
       .toContain("Cursor rate limit exceeded");
     expect(safeCursorErrorMessage("resource_exhausted while loading tool catalog: quota exhausted"))
       .toContain("Cursor rate limit exceeded");
-    // Explicit overflow still reads as the 400-style prefix end-to-end.
     expect(safeCursorErrorMessage("resource_exhausted: request exceeds maximum allowed size"))
       .toContain("Cursor resource limit exceeded");
   });

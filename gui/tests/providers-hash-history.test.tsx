@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, expect, test, describe } from "bun:test";
 import { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { normalizeHashPath, replaceHash, navigateHash } from "../src/hash-routing";
 import { hashBelongsToPage, readPageFromHash, resolveAppHashChange } from "../src/app-routing";
 
 /**
- * Hash routing contract after WP5 removed the Classic/Workspace split.
+ * Hash routing contract after WP5 removed the dual-layout split.
  *
  * The cases that survived from the dual-layout era are the ones that were never about
  * the preference: the generic helpers, history semantics, and passive normalization.
@@ -13,22 +14,15 @@ import { hashBelongsToPage, readPageFromHash, resolveAppHashChange } from "../sr
  */
 
 describe("hash helpers", () => {
+  let dom: DomHarness;
   let win: Window;
-  let previous: Record<string, unknown>;
-  const keys = ["window", "document"] as const;
 
   beforeEach(() => {
-    previous = Object.fromEntries(keys.map((k) => [k, Reflect.get(globalThis, k)]));
-    win = new Window({ url: "http://localhost/#providers" });
-    Object.defineProperties(globalThis, {
-      window: { configurable: true, value: win },
-      document: { configurable: true, value: win.document },
-    });
+    dom = installDom({ url: "http://localhost/#providers", coreGlobals: ["window", "document"], reactActEnvironment: false });
+    win = dom.window;
   });
 
-  afterEach(() => {
-    for (const k of keys) Object.defineProperty(globalThis, k, { configurable: true, value: previous[k] });
-  });
+  afterEach(() => { dom.restore(); });
 
   test("normalizeHashPath strips the leading marker in both forms", () => {
     expect(normalizeHashPath("#providers")).toBe("providers");
@@ -87,23 +81,20 @@ describe("route resolution", () => {
 
 
 describe("useAppRouteState (real hook)", () => {
-  const globals = ["document", "window", "navigator", "localStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-  let previous: Record<(typeof globals)[number], unknown>;
+  let dom: DomHarness | null = null;
   let win: Window;
   let host: HTMLElement;
   let root: import("react-dom/client").Root | null = null;
 
   async function mountAt(hash: string, storage?: Storage) {
-    win = new Window({ url: `http://localhost/${hash}` });
-    Object.defineProperties(globalThis, {
-      document: { configurable: true, value: win.document },
-      window: { configurable: true, value: win },
-      navigator: { configurable: true, value: win.navigator },
-      localStorage: { configurable: true, value: storage ?? win.localStorage },
+    dom?.restore();
+    dom = installDom({
+      url: `http://localhost/${hash}`,
+      ...(storage ? { omit: ["localStorage"], globals: { localStorage: storage } } : {}),
+      createHost: true,
     });
-    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-    host = win.document.createElement("div") as unknown as HTMLElement;
-    win.document.body.appendChild(host as never);
+    win = dom.window;
+    host = dom.host;
 
     // Lazy imports: a static react-dom/client import binds to the document that existed
     // when the module graph loaded and corrupts sibling suites in the same process.
@@ -126,20 +117,10 @@ describe("useAppRouteState (real hook)", () => {
     return { seen, act };
   }
 
-  beforeEach(() => {
-    previous = Object.fromEntries(globals.map((k) => [k, Reflect.get(globalThis, k)])) as typeof previous;
-  });
-
   afterEach(async () => {
-    if (root) {
-      const current = root;
-      const { act } = await import("react");
-      await act(async () => { current.unmount(); });
-      root = null;
-    }
-    for (const key of globals) {
-      Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] });
-    }
+    await dom?.teardown(root);
+    root = null;
+    dom = null;
   });
 
   test("the legacy workspace hash is REPLACED, so Back is not trapped", async () => {

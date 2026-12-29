@@ -1198,27 +1198,27 @@ without an active conversation owner, and persistent/resumable sessions with `--
 
 Each additional account is a profile with its own Claude Code directory under
 `~/.opencodex/claude-cli-profiles/`. The existing sign-in is the `default` profile and OpenCodex never
-changes it. Profiles are managed through the [management API](/reference/management-api/#claude-code-accounts)
-on the machine that runs OpenCodex. There is no dashboard page or `ocx` command for them yet.
+changes it. Manage profiles with [`ocx account claude-cli`](/reference/cli/providers-accounts/#accounts-of-cli-backed-providers)
+or the [management API](/reference/management-api/#claude-code-accounts) on the machine that runs OpenCodex.
+There is no dashboard page for them yet.
 
-1. Send `{"action":"add"}` to `POST /api/claude-cli/accounts`. You may add a `label` or `name`. Without
-   them the profile is called `account-2`, `account-3` and so on.
-2. Run the `loginCommand` from the response and sign in. It is written for PowerShell on Windows and
-   for a POSIX shell elsewhere.
-3. Send `{"name":"account-2"}` to `POST /api/claude-cli/accounts/refresh-quota` to read the account's
-   email, plan and quota. This sends no model request.
+1. Run `ocx account claude-cli add`. You may add a name or `--label`. Without them the profile is called
+   `account-2`, `account-3` and so on.
+2. Run the sign-in command it prints. It is written for PowerShell on Windows and for a POSIX shell elsewhere.
+3. Run `ocx account claude-cli refresh-quota account-2` to read the account's email, plan and quota. This
+   sends no model request.
 
 The pool strategy decides which account serves a request. Set it with
-`PUT /api/claude-cli/accounts/settings`:
+`ocx account claude-cli settings --strategy <name>`:
 
-| `strategy` | Behavior |
+| Strategy | Behavior |
 | --- | --- |
 | `sticky-cache` (default) | Stays on the last account that worked, which keeps Anthropic's prompt cache useful. It starts with the selected account and moves when that account is unavailable. |
 | `round-robin` | Takes the available accounts in turn. |
 | `least-used` | Prefers the account with the lowest recorded usage for the requested model. Accounts without a reading come last. |
 | `pinned` | Uses only the selected account. If it is missing, requests fail with `claude_cli_account_unavailable`. |
 
-Select an account with `{"action":"select","name":"account-2"}`.
+Select an account with `ocx account claude-cli use account-2`.
 
 - **Switching accounts during a request:** when an account reports a usage limit or a sign-in error
   before any output, OpenCodex can repeat the request on the next available account. Once output has
@@ -1231,10 +1231,10 @@ Select an account with `{"action":"select","name":"account-2"}`.
   known profile, for example one from another provider, is served by the pool. If you sign a profile in to
   another account, its open tool calls continue there.
 - **Subagents, combos and remote devices:** they may use this provider by default. To allow only local
-  interactive requests, set `"delegationMode":"local-interactive-only"` or start OpenCodex with
+  interactive requests, run `ocx account claude-cli settings --delegation-mode local-interactive-only` or start OpenCodex with
   `OCX_CLAUDE_CLI_DELEGATION=0`. The environment variable overrides the saved setting, and `1` allows
   every request.
-- **Removing an account:** use `DELETE /api/claude-cli/accounts?name=account-2`. OpenCodex waits up to 10
+- **Removing an account:** run `ocx account claude-cli remove account-2 --yes`. OpenCodex waits up to 10
   seconds for running requests and answers HTTP 409 `profile_in_use` if they are still going. The selected
   account of a `pinned` pool cannot be removed (HTTP 409 `profile_pinned`), so select another one first. While a
   removal runs, pinning the pool to that account answers HTTP 409 `profile_in_use`. Removal
@@ -1242,7 +1242,7 @@ Select an account with `{"action":"select","name":"account-2"}`.
   the Keychain item cannot be deleted, the profile stays and the answer is HTTP 409
   `keychain_cleanup_failed`.
 
-Automatic usage checks can be turned off with `"autoQuotaProbe":false`. Limits that the CLI reports itself
+Turn automatic usage checks off with `ocx account claude-cli settings --auto-quota-probe off`. Limits that the CLI reports itself
 still apply.
 
 ## Antigravity CLI (ACP, local)
@@ -1312,6 +1312,18 @@ Each tool call accepts arguments up to 2 MiB of serialized UTF-8, 64 levels deep
   Accounts without quota for the requested model, signed out or not eligible are skipped. Gemini models and Claude and GPT
   models have separate quotas. If an account runs out before any output reached you, OpenCodex repeats the turn on the next
   account. Once output has started, the turn ends with the quota error. The saved selection never changes by itself.
+  Before output starts, a transient transport error or a 503 overload from the CLI can retry on the same
+  account, up to three sends including the first, subject to the request budget. OpenCodex stops
+  retrying if the CLI's credential file changes or its identity cannot be verified. A routine credential
+  refresh preserves the account's quota history.
+- **Default login storage:** The CLI normally chooses its own storage and may use the system keychain.
+  In this mode every request starts fresh, without automatic same-account retry or CLI session reuse.
+  Round-robin and least-used routing still prefer the default account for a matching follow-up while
+  it remains eligible. The new CLI session receives the full conversation history.
+  To use file storage, set `OPENCODEX_AGY_DEFAULT_FILE_STORAGE=1` for both the proxy and
+  `ocx account agy login default`. Restart the proxy and sign in using that setting. A keychain-only
+  login is unavailable in file mode. If sign-in was interrupted while saving the new login, sign in again.
+  A failed default sign-in also clears prior quota history because the CLI may already have changed logins.
   To keep every turn on one account, choose `pinned`. Use only accounts that belong to you: Google's terms prohibit
   sharing, pooling or reselling an individual entitlement across users.
 - **Google account use:** Google's terms permit running the unmodified Antigravity CLI through its supported interfaces, including wrapping it in an ACP client, calling it as a tool or subagent from another harness, and headless mode. They prohibit using Antigravity entitlements or credentials outside the official Antigravity runtime, modifying or bypassing that runtime, repurposing the harness as a raw model proxy for an external agent loop or inference backend, and sharing, pooling or reselling an individual entitlement across users. To connect a third-party coding agent directly to Gemini models outside Antigravity, Google's FAQ points to a Gemini API key from Google AI Studio or Gemini Enterprise Agent Platform. [Antigravity terms, section 6](https://antigravity.google/terms/) · [Google FAQ](https://antigravity.google/docs/faq/).
@@ -1397,6 +1409,13 @@ Each tool call accepts arguments up to 2 MiB of serialized UTF-8, 64 levels deep
   one, as described above.
   A follow-up can reuse a CLI session while the same WebSocket connection and conversation remain active, or, over HTTP,
   when the request carries the same current OpenCodex API key and nonblank `thread-id` header as the earlier turn.
+  When the CLI requests several tools, send all their results together. In a retained session, OpenCodex
+  ignores identical duplicate results in that batch and tries the same login first even if another request
+  has hit its quota. Without a retained session, OpenCodex forwards every result as supplied.
+  A new quota refusal before output can move the complete history, including results, to another account.
+  OpenCodex keeps the child live for up to 150 seconds after a tool handoff. Set
+  `OPENCODEX_AGY_TOOL_WAIT_MS` on the proxy to shorten this wait (whole milliseconds from 1 to 150000).
+  A later result can still resume the session in a new child. Ordinary completed turns retain their 15-minute idle limit.
   Keyless HTTP requests, reconnects, and explicit branches start a fresh session with the history supplied in the request,
   subject to the text limit. `agy` stores session databases under its own CLI data
   directory (`~/.gemini/antigravity-cli/conversations/` for the default login or
@@ -1432,13 +1451,13 @@ the `mistral` API preset: Vibe owns its sign-in, and OpenCodex never gives the a
 - **Model:** the only model is `vibe`; each turn uses the model configured in Vibe itself.
 - **Delegation is open by default.** After an upgrade, admitted remote and Hub callers, subagents, combos,
   routing profiles, memory tasks and automatic compaction can use your Vibe sign-in. To allow only local
-  interactive turns, set `restrictToLocalInteractive` to `true` on the provider row or send
-  `{"restrictToLocalInteractive":true}` to `PUT /api/vibe-acp/settings` for all Vibe profiles.
+  interactive turns, set `restrictToLocalInteractive` to `true` on the provider row or run
+  `ocx account vibe-acp settings --restrict-to-local-interactive on` for all Vibe profiles.
   Start the proxy with `OCX_VIBE_ACP_DELEGATION=0` to force the restriction or
   `OCX_VIBE_ACP_DELEGATION=1` to allow delegation. Unset it to use saved settings.
   Restricted turns receive HTTP 403 with `vibe_acp_interactive_only` or `vibe_acp_local_only`.
-- **Profiles.** On the proxy host, send `{"action":"add"}` to `POST /api/vibe-acp/accounts` and run the returned
-  sign-in command. An optional `label` names the profile. Blank labels start at `account-2`.
+- **Profiles.** On the proxy host, run `ocx account vibe-acp add` and then the sign-in command it prints.
+  An optional `--label` names the profile. Without one the names start at `account-2`.
   The default `sticky-cache` strategy keeps using the selected profile while available. A rate limit can switch
   the turn once to another signed-in profile before output or tool activity. A pinned profile stays fixed.
   OpenCodex never retries the turn on the Mistral API.

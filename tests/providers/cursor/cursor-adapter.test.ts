@@ -145,10 +145,6 @@ describe("Cursor adapter live transport", () => {
     expect(inputs[0]?.fetch).toBe(pacedFetch);
   });
 
-  // #1527: the envelope rejection is raised locally while building the request, so it surfaces
-  // through the same terminal catch as a transport fault. Review found the class was flattened to
-  // a bare message there, losing the stable code a caller needs to tell "this conversation cannot
-  // be sent" from a transient upstream error — and the message carried a doubled prefix.
   test("a local envelope rejection surfaces as a typed 400, not a bare message", async () => {
     // Raised from the transport seam because that is where it actually originates: encoding
     // happens inside the live transport (`prepareCursorRunRequest` in live-transport.ts), which a

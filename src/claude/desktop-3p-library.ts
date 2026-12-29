@@ -9,14 +9,8 @@ export interface Desktop3pConfigLibraryOptions {
   homeDir?: string;
 }
 
-/**
- * Resolve the config library from the same user-data root Claude Desktop uses. Keeping this in one
- * helper prevents the writer and dashboard status probe from agreeing on a path Desktop never reads.
- *
- * The resolution itself lives in `./desktop-3p-paths`, which ports Claude Desktop's own `GE()`
- * branch for branch — including the `-3p` suffix the app appends to its userData root. Dropping
- * that suffix points us at a directory Desktop never reads (GitHub #539).
- */
+// Resolve the config library from the same user-data root Claude Desktop uses. Keeping this in one
+// helper prevents the writer and dashboard status probe from agreeing on a path Desktop never reads.
 export function resolveDesktop3pConfigLibraryPath(
   options: Desktop3pConfigLibraryOptions = {},
 ): string {
@@ -133,7 +127,6 @@ export function readOptionalDesktopLibraryBytes(path: string): Buffer | undefine
   }
 }
 
-/** Read optional verified metadata; a present file must contain an entries array. */
 export function parseMetadata(path: string): Desktop3pMetadata {
   const bytes = readOptionalDesktopLibraryBytes(path);
   if (bytes === undefined) return { entries: [] };
@@ -172,7 +165,6 @@ export const OPENCODEX_DESKTOP_PROFILE_KEYS = new Set([
 ]);
 
 export interface DesktopProfileSnapshot {
-  /** Verified bytes of the existing profile; undefined only when the entry is absent. */
   bytes?: Buffer;
   foreign: Record<string, unknown>;
 }

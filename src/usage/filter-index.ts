@@ -1,53 +1,4 @@
-/**
- * Derived candidate index for filtered usage queries (#7846).
- *
- * `usage.jsonl` stays the only authority. This module maintains a rebuildable SQLite
- * projection that records, per complete ledger row, its byte offset and the few fields a
- * filtered `GET /api/usage` selects on: timestamp, API-key id, client/surface/admission
- * labels, and one row per provider/model attribution the row can match. A filtered query
- * asks the index which rows qualify, then re-reads and normalizes only those rows.
- *
- * The alternative was a per-filter full scan: 143k rows cost roughly 25 seconds each time a
- * new provider/model/key/window combination is requested, and the work was repeated for
- * every distinct filter. Here the expensive pass happens once -- the initial build, and
- * again only when the ledger is replaced -- and every later query, including a brand-new
- * filter, reads a bounded candidate set.
- *
- * Crash and multi-process contract:
- * - Rows belong to a generation. Meta names the one published generation; readers only ever
- *   select rows of that generation, bounded by the published byte offset.
- * - A rebuild stages a fresh generation and publishes it in one short transaction that
- *   re-checks the generation it started from. Nothing deletes another writer's staged rows
- *   while it is still ingesting; only a successful publish prunes other generations. An
- *   interrupted rebuild therefore leaves the previously published generation intact, so a
- *   crash can never turn a complete projection into a complete-looking zero.
- * - An append writes into the published generation and publishes its new offset, digest,
- *   counts and span in the same transaction. A crash mid-append leaves rows beyond the
- *   published offset, which readers ignore and the next append replays idempotently.
- * - Two writers that stage concurrently get distinct generations, so neither can mix the
- *   other's rows. The loser's publish is fenced out and it retries against the winner.
- * - Metadata is written by one transaction; there is no window where the cursor, digest,
- *   counts and span describe different scans.
- *
- * Bounds and identity:
- * - Ingest reuses `scanUsageLedgerCooperatively`, so the 1 MiB row ceiling, the 1 MiB
- *   chunk, the cooperative yield, the opened-EOF snapshot boundary, and the
- *   path/dev/inode/birthtime identity with its 64 KiB boundary digest all stay owned by the
- *   ledger scanner rather than being re-implemented here.
- * - A replaced, truncated, or same-size rewritten ledger rebuilds the projection. Rows are
- *   only ever appended to the projection; the ledger is never truncated or rewritten.
- * - An index that disagrees with the ledger (a recorded offset no longer frames a complete
- *   row) is discarded and rebuilt rather than served partially.
- * - A file at the index path that is not this projection is never modified, and a passive
- *   management read never creates, writes or registers anything.
- *
- * Rebuild cost: the initial build normalizes every row once. It is cooperative, so the
- * event loop yields between chunks, and it is persisted, so a restart does not repeat it.
- * The projection stores offsets and keys, not row bodies, which keeps it far smaller than
- * the ledger it indexes. A nonselective filter (no provider/model/key, `client=all`,
- * `device=all`) still has to normalize every row in its window; the index makes the
- * selection exact, not sublinear.
- */
+/** Derived candidate index for filtered usage queries. */
 import {
   BATCH_BUSY_RETRIES,
   BATCH_BUSY_RETRY_MS,
@@ -252,11 +203,7 @@ function tableNames(db: Database): string[] {
   return rows.map(row => row.name);
 }
 
-/**
- * `fresh` is an empty database, `ours` carries this projection's meta table, anything else is
- * foreign. Contention is not an answer: a lock held by another writer rethrows, so the caller
- * retries instead of classifying a projection it simply could not read yet as someone else's.
- */
+/** `fresh` is an empty database, `ours` carries this projection's meta table, anything else is foreign. */
 function classifyDatabase(db: Database): "fresh" | "ours" | "foreign" {
   let names: string[];
   try {
@@ -273,14 +220,7 @@ function classifyDatabase(db: Database): "fresh" | "ours" | "foreign" {
   return ours ? "ours" : "foreign";
 }
 
-/**
- * Create the schema in one transaction, deciding under the write lock.
- *
- * Two processes can both see the empty file. Created table by table, the second could observe the
- * meta table without the data tables and classify a half-built projection as foreign, giving up
- * the index for that request. One transaction makes the schema appear whole, and re-reading the
- * table list under the lock adopts a schema another process finished first.
- */
+/** Create the schema in one transaction, deciding under the write lock. */
 function createSchema(db: Database): void {
   db.exec("BEGIN IMMEDIATE");
   try {
@@ -300,14 +240,7 @@ function createSchema(db: Database): void {
   }
 }
 
-/**
- * Recreate the projection's own tables. Only called for a database already classified as
- * ours, so a file this module did not create is never dropped.
- *
- * `onlyIfStale` re-reads the schema under the write lock first: two processes that both saw an
- * outdated schema must not have the second drop the tables (and any staged rows) the first just
- * recreated.
- */
+/** Recreate the projection's own tables. */
 function recreateSchema(db: Database, options: { onlyIfStale?: boolean } = {}): void {
   db.exec("BEGIN IMMEDIATE");
   try {
@@ -374,16 +307,7 @@ function keepWalSidecars(db: Database): void {
   db.exec(`PRAGMA journal_size_limit = ${RETAINED_WAL_LIMIT_BYTES}`);
 }
 
-/**
- * Register the WAL sidecars that now persist beside this projection.
- *
- * Creation registers the sidecar names up front, but an existing file skips that: a 0-byte
- * projection left by a crash between the private create and the first open, or one whose names
- * were never recorded. Its sidecars now persist and would otherwise survive uninstall. Called only
- * after the file classified as this projection and WAL mode is on, so every sidecar present is
- * this database's own. Sidecars appear only once SQLite has used the WAL, so the path is
- * remembered only when both exist and were offered for registration; until then each open checks.
- */
+/** Register the WAL sidecars that now persist beside this projection. */
 function registerKeptSidecars(dir: string, path: string): void {
   if (sidecarOwnershipChecked.has(path)) return;
   // The same crash leaves the projection file itself unrecorded; it is this projection now.
@@ -444,10 +368,8 @@ function openIndexForRead(path: string): Database {
   try {
     return new Database(path, { readonly: true });
   } catch (error) {
-    // A WAL left without its index (a crash, or a writer that exited abruptly) cannot be
-    // opened read-only; the read-write handle recovers it on open. Never create a database
-    // that vanished: a missing file means the projection is gone, not that it should be
-    // recreated without the private-path and ownership checks.
+    // A WAL left without its index (a crash, or a writer that exited abruptly) cannot be opened
+    // read-only; the read-write handle recovers it on open.
     if (!existsSync(path)) throw error;
     const db = new Database(path, { create: false });
     try {
@@ -518,14 +440,7 @@ async function ingest(
       }
     }
   };
-  /**
-   * Commit one batch under `BEGIN IMMEDIATE`.
-   *
-   * A deferred `BEGIN` that later upgrades can fail with SQLITE_BUSY without consulting the
-   * busy handler, which is exactly the shape two concurrent rebuilds produce. Taking the write
-   * lock up front makes the handler apply, and the short synchronous retry rides out a batch
-   * another process is committing.
-   */
+  /** Commit one batch under `BEGIN IMMEDIATE`. */
   const commit = (batch: Array<{ offset: number; entry: PersistedUsageEntry }>): void => {
     for (let attempt = 0; ; attempt += 1) {
       db.exec("BEGIN IMMEDIATE");
@@ -645,13 +560,6 @@ function processAlive(pid: number): boolean {
   return holderPidMayBeAlive(pid);
 }
 
-/**
- * Record the writer that owns a staging generation.
- *
- * The lease is written before the first staged row and removed with the rows, so a generation
- * with rows but no lease cannot belong to a live writer. Reclamation uses the recorded pid as
- * owner evidence; a timestamp alone never deletes a generation whose writer is alive.
- */
 function beginStaging(db: Database, path: string, generation: string): void {
   // Registry and lease must become visible together: a reclaimer that saw the registry row
   // without the lease would treat a live writer's generation as abandoned.
@@ -680,15 +588,6 @@ function endLease(db: Database, generation: string): void {
   db.query("DELETE FROM usage_filter_index_writers WHERE generation = ?").run(generation);
 }
 
-/**
- * Remove staging generations left behind by writers that are gone.
- *
- * Every staging generation writes its lease before its first row and removes it with the rows,
- * so the lease table is the complete set of in-flight generations. A generation is reclaimed
- * only when it is not published and its recorded writer pid is dead; a live writer's staging is
- * never touched, which is what keeps this from repeating the multi-writer row loss it cleans up
- * after. The published generation never has a lease and is never a candidate.
- */
 function reclaimAbandonedStaging(db: Database, path: string, published: string): void {
   // Cheap pre-check without the write lock: most refreshes have nothing to reclaim.
   const generations = db.query(
@@ -740,15 +639,7 @@ interface PublishFence {
   indexedOffset: number;
 }
 
-/**
- * Publish one consistent meta snapshot, fenced on the watermark the writer started from.
- *
- * The fence covers the generation and its cursor: a stale append that started at an older offset
- * must not publish over a newer one, because that would regress the cursor and hide the rows in
- * between until the next read. Returns false when another writer moved the watermark first; the
- * caller then discards its staging set and retries. Pruning other generations happens here,
- * inside the fence, and never while they may still be the rows another writer is ingesting.
- */
+/** Publish one consistent meta snapshot, fenced on the watermark the writer started from. */
 function publish(
   db: Database,
   fence: PublishFence,
@@ -887,10 +778,8 @@ async function append(
   return snapshotFrom(next, result.rows, ingestPassesFor(path));
 }
 
-/**
- * Verify that the live ledger at `meta.revision` still matches the persisted 64 KiB boundary
- * digest before accepting a macOS/APFS reboot `st_dev` change.
- */
+// Verify that the live ledger at `meta.revision` still matches the persisted 64 KiB boundary digest
+// before accepting a macOS/APFS reboot `st_dev` change.
 function verifyDriftedBoundaryMatches(
   meta: IndexMeta,
   options: { requireExactRevision?: boolean } = {},
@@ -921,13 +810,7 @@ function verifyDriftedBoundaryMatches(
   }
 }
 
-/**
- * Bring the projection up to the ledger's current EOF, appending only new complete rows.
- *
- * A same-size file whose revision metadata moved is a rewrite or replacement, not an append,
- * so it rebuilds. An append is verified by the scanner's boundary digest before any of its
- * rows are retained. Returns null when another writer won the publish race.
- */
+/** Bring the projection up to the ledger's current EOF, appending only new complete rows. */
 async function refreshOnce(
   db: Database,
   dir: string,
@@ -1083,17 +966,7 @@ interface CandidateBranch {
   values: Array<string | number>;
 }
 
-/**
- * One branch of the candidate select. `paged` adds the keyset bound `byte_offset > ?`; the caller
- * appends the cursor value at the end of each branch's values.
- *
- * Every branch is served by an index whose key order is `(generation, <equality prefix>,
- * byte_offset, ...)`, so `ORDER BY byteOffset` walks the index and the `LIMIT` stops the scan.
- * That is the whole point of the split: a compound `UNION` cannot keep that order, because
- * SQLite sorts each compound operand, so the previous single-statement pager re-materialized and
- * sorted the entire candidate range on every page. The branches are merged in JS by offset
- * instead, which keeps the one ascending-order contract the accumulator and the tests rely on.
- */
+/** One branch of the candidate select. */
 function candidateBranches(
   query: UsageFilterIndexQuery,
   snapshot: UsageFilterIndexSnapshot,
@@ -1130,12 +1003,7 @@ function candidateBranches(
     }
   }
   const client = query.sourceFilter?.client;
-  // Each alternative is its own index-friendly predicate. Keeping the Codex and unknown
-  // expansions as an OR inside one scan made SQLite walk the whole generation; as separate
-  // branches each one searches the client index. The Codex roster is expanded one label per
-  // branch for the same reason a pager needs it: `client IN (...)` matches across several key
-  // values, so SQLite cannot also deliver ascending `byte_offset` from the index and sorts the
-  // whole match set on every page. Separate equalities keep each branch a single ordered seek.
+  // Each alternative is its own index-friendly predicate.
   const clientAlternatives: Array<{ clauses: string[]; values: Array<string | number> }> = [];
   if (client === "codex") {
     for (const label of USAGE_CODEX_CLIENT_LABELS) {
@@ -1190,10 +1058,8 @@ function candidateBranches(
       };
     });
   }
-  // Drive from the attribution index rather than scanning the row range: SQLite's default
-  // estimate otherwise prefers the row primary key, which examines every row in the ledger.
-  // A provider+model equality pair uses the tight `(provider, model, byte_offset)` index; a lone
-  // provider or model still needs an offset-ordered index or the page would sort every match.
+  // Drive from the attribution index rather than scanning the row range: SQLite's default estimate
+  // otherwise prefers the row primary key, which examines every row in the ledger.
   const attrIndex = query.provider !== null && query.model !== null
     ? "idx_usage_attr_provider"
     : query.provider !== null
@@ -1232,22 +1098,16 @@ function rowAccessIndexWithoutClient(query: UsageFilterIndexQuery): string | nul
   const device = query.sourceFilter?.device;
   if (device?.kind === "no-key" || device?.kind === "key") return "idx_usage_rows_key";
   if (device?.kind === "unconfigured") return "idx_usage_rows_admission";
-  // The window is a residual predicate over a byte-offset-ordered index rather than a seek into
-  // a timestamp-ordered one. A timestamp prefix cannot also deliver ascending `byte_offset`
-  // without sorting, so the choice is a sort of every match on every page or one monotonic pass
-  // over the generation's index entries; the latter is what a streaming scan would cost anyway.
+  // The window is a residual predicate over a byte-offset-ordered index rather than a seek into a
+  // timestamp-ordered one.
   if (query.window) return "idx_usage_rows_window";
   return null;
 }
 
 export const CANDIDATE_PAGE_SIZE = 2_000;
 
-/**
- * The page statements behind the candidate pager: each branch seeks from the page cursor and
- * stops at the page size, so a late page reads at most `CANDIDATE_PAGE_SIZE` rows per branch and
- * never sorts. The pager merges the branch pages by offset; the cursor value is appended at the
- * end of each branch's values, followed by the page size, when the statement runs.
- */
+// The page statements behind the candidate pager: each branch seeks from the page cursor and stops at the
+// page size, so a late page reads at most `CANDIDATE_PAGE_SIZE` rows per branch and never sorts.
 function candidatePageStatements(
   query: UsageFilterIndexQuery,
   snapshot: UsageFilterIndexSnapshot,
@@ -1259,17 +1119,7 @@ function candidatePageStatements(
   }));
 }
 
-/**
- * Keyset pager over the candidate select: bounded pages, each validated in its own transaction.
- *
- * Each branch is its own statement so its index order supplies `ORDER BY byteOffset`, and each
- * keeps its own fetch cursor plus the rows it fetched but the last page did not need. Those rows
- * are carried into the next page instead of being fetched again: the whole read therefore touches
- * each candidate about once, bounded by one page of surplus per branch, and never grows with the
- * number of pages already served. Merging the branch heads yields one ascending, de-duplicated
- * page; an offset that appears in two branches is emitted once because every head at that value is
- * consumed together.
- */
+/** Keyset pager over the candidate select: bounded pages, each validated in its own transaction. */
 function candidatePager(
   db: Database,
   snapshot: UsageFilterIndexSnapshot,
@@ -1291,10 +1141,8 @@ function candidatePager(
   let cursor = startCursor;
   const pager = {
     candidateRows: 0,
-    /**
-     * Returns the next bounded page of ascending offsets, re-validating schema and generation
-     * inside its own transaction; a changed generation throws `UsageLedgerRebuildRequiredError`.
-     */
+    // Returns the next bounded page of ascending offsets, re-validating schema and generation inside its
+    // own transaction; a changed generation throws `UsageLedgerRebuildRequiredError`.
     nextPage(): number[] {
       try {
         db.exec("BEGIN");
@@ -1372,10 +1220,7 @@ interface PublishedProjection {
   snapshot: UsageFilterIndexSnapshot;
 }
 
-/**
- * Refreshes the projection, then opens the published generation. Throws
- * `UsageLedgerRebuildRequiredError` when the published meta moved under the open.
- */
+/** Refreshes the projection, then opens the published generation. */
 async function openActive(dir: string, path: string): Promise<PublishedProjection> {
   const refreshed = await refreshUsageFilterIndex(dir, path);
   testHooks?.afterRefresh?.({ dbPath: path });
@@ -1431,24 +1276,15 @@ function candidateReader(
   }
 }
 
-/**
- * Refresh the projection, then select the candidate offsets for one filter.
- *
- * Returns null when the projection cannot be used -- a foreign file at its path, an unsafe or
- * unwritable path, a full disk, or sustained write contention -- so the caller falls back to
- * the streaming read. A failure to read `usage.jsonl` itself is rethrown: that is the
- * authoritative source failing, not the acceleration.
- */
+/** Refresh the projection, then select the candidate offsets for one filter. */
 export async function readUsageFilterCandidates(
   query: UsageFilterIndexQuery,
 ): Promise<UsageFilterCandidateRead | null> {
   return withActiveProjection(projection => candidateReader(projection, query));
 }
 
-/**
- * Refresh and open the published projection, retrying a moved publish or brief contention, then
- * hand it to `use`, which owns the handle. Returns null when the projection cannot be used.
- */
+// Refresh and open the published projection, retrying a moved publish or brief contention, then hand it
+// to `use`, which owns the handle.
 async function withActiveProjection<T>(
   use: (projection: PublishedProjection) => T | Promise<T>,
 ): Promise<T | null> {
@@ -1465,10 +1301,9 @@ async function withActiveProjection<T>(
       if (error instanceof UsageFilterIndexHomeChangedError) {
         return null;
       }
-      // A foreign classification or unsafe-path flag can still be a transient view: the file at
-      // this path can be replaced mid-flight, or a sidecar appears or vanishes mid-stat while
-      // another writer transacts. Give them the short re-check schedule before degrading, exactly
-      // like a moved publish.
+      // A foreign classification or unsafe-path flag can still be a transient view: the file at this path
+      // can be replaced mid-flight, or a sidecar appears or vanishes mid-stat while another writer
+      // transacts.
       if (error instanceof UsageLedgerRebuildRequiredError
         || error instanceof UsageFilterIndexForeignError
         || error instanceof UnsafeSqlitePathError) {
@@ -1517,19 +1352,7 @@ export const USAGE_SOURCE_GROUP_SLICE_BYTES = 32 * 1024 * 1024;
 /** More distinct combinations than this means the projection is not the right tool; stream. */
 export const MAX_USAGE_SOURCE_GROUPS = 65_536;
 
-/**
- * Count rows per (client, surface, API key, admission) combination inside `window`.
- *
- * The source picker needs counts for every app and device option at once; selecting candidate
- * offsets and re-reading the ledger would normalize every row in the window. These four columns
- * are exactly what `matchesUsageSource` reads, so grouping by them in the projection gives the
- * caller the same answer without touching `usage.jsonl`. The fold walks the published generation
- * in byte-offset slices of the primary key, re-checks the generation in every slice and yields
- * between slices, so a large ledger never holds the event loop for one long statement.
- *
- * Returns null when the projection cannot serve the read (see `readUsageFilterCandidates`) or the
- * window holds more than `MAX_USAGE_SOURCE_GROUPS` combinations; the caller then streams.
- */
+/** Count rows per (client, surface, API key, admission) combination inside `window`. */
 export async function readUsageSourceGroups(window: UsageTimeWindow): Promise<UsageSourceGroupRead | null> {
   return withActiveProjection(async ({ db, snapshot }) => {
     try {
@@ -1638,13 +1461,7 @@ export async function readUsageApiKeyRollupGroups(configuredIds: string[], cutof
   });
 }
 
-/**
- * Read the projection without writing anything, for a passive management read.
- *
- * Returns a published prefix projection when its boundary is still valid, even if the ledger has
- * grown past it. The caller validates and streams the unindexed suffix. No database, WAL or
- * ownership write happens here.
- */
+/** Read the projection without writing anything, for a passive management read. */
 export async function readUsageFilterCandidatesPassive(
   query: UsageFilterIndexQuery,
 ): Promise<UsageFilterCandidateRead | null> {
@@ -1724,13 +1541,7 @@ export async function readUsageFilterCandidatesPassive(
   }
 }
 
-/**
- * Test seam: the SQLite plan for one filter's candidate statements, one labeled block per branch.
- * `paged` explains the statement the pager actually runs, including its keyset bound and `LIMIT`;
- * the unpaged form is the same branch without the cursor. Neither form may sort: an index-ordered
- * branch is the contract that keeps a page proportional to its page size rather than to the
- * candidate set.
- */
+/** Test seam: the SQLite plan for one filter's candidate statements, one labeled block per branch. */
 export function usageFilterCandidatePlan(
   query: UsageFilterIndexQuery,
   options: { paged?: boolean } = {},
@@ -1757,20 +1568,11 @@ export function usageFilterCandidatePlan(
   }
 }
 
-/** Test seam: simulate a crash or a competing writer at the publish boundary. */
 export function setUsageFilterIndexTestHooksForTests(hooks: UsageFilterIndexTestHooks | null): void {
   testHooks = hooks;
 }
 
-/**
- * What a passive read would find at the projection path, read without writing anything.
- *
- * `current` reports how far the ledger has grown past the published offset: a passive read
- * streams that suffix once per keyed caller. `stale` covers everything a passive read cannot use
- * at all -- another schema version, nothing published, a replaced ledger, unresolved diagnostics or
- * an unreadable file -- and only an active refresh repairs it. `busy` means another writer held
- * the file; the caller simply tries later.
- */
+/** What a passive read would find at the projection path, read without writing anything. */
 export type UsageFilterIndexHealth =
   | { state: "missing"; ledgerBytes: number }
   | { state: "foreign" }
@@ -1881,9 +1683,7 @@ export function inspectUsageFilterIndexHealth(): UsageFilterIndexHealth {
 
 /**
  * The Home's own refresh of its projection, for its maintenance loop: rebuilds a stale or missing
- * projection and appends a lagging one. Joins a refresh already in flight, which keeps running for
- * its own caller; `signal` aborts only a refresh this call started, before it publishes. Refuses to
- * run inside a passive read, which must never write (#6959).
+ * projection and appends a lagging one.
  */
 export async function refreshUsageFilterIndexForHome(
   options: { signal?: AbortSignal; rebuild?: boolean } = {},

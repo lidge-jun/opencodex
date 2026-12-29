@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { resolve } from "node:path";
 import { act } from "react";
 import type { Root } from "react-dom/client";
@@ -10,9 +11,8 @@ import Usage from "../src/pages/Usage";
 import { tokenTotalOrUnknown, dayDetail } from "../src/components/v2-usage/usage-model";
 import { chooseOption, selectTrigger } from "./helpers/custom-select";
 
-const globals = ["document", "window", "navigator", "localStorage", "sessionStorage", "ResizeObserver", "IS_REACT_ACT_ENVIRONMENT"] as const;
 const originalFetch = globalThis.fetch;
-let previousGlobals: Record<(typeof globals)[number], PropertyDescriptor | undefined>;
+let dom: DomHarness;
 let testWindow: Window;
 let root: Root | undefined;
 let container: HTMLElement;
@@ -22,40 +22,30 @@ type RequestGate = { url: string; resolve: (response: Response) => void };
 let requests: RequestGate[];
 
 beforeEach(() => {
-  previousGlobals = Object.fromEntries(globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)])) as typeof previousGlobals;
   clearClientResourceStoresForTests();
-  testWindow = new Window({ url: "http://localhost/" });
-  testWindow.localStorage.setItem("ocx-lang", "en");
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    sessionStorage: { configurable: true, value: testWindow.sessionStorage },
-    ResizeObserver: { configurable: true, value: testWindow.ResizeObserver },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
-  // The page also has a held memory cache: each test gets a distinct report identity.
+  dom = installDom({ lang: "en", windowGlobals: ["sessionStorage", "ResizeObserver"], saveGlobals: ["fetch"] });
+  testWindow = dom.window;
   apiBase = `http://usage-custom-${++sequence}`;
   requests = [];
-  globalThis.fetch = ((input: RequestInfo | URL) => {
-    const url = String(input);
-    if (url.includes("/api/usage/source-facets")) return Promise.resolve(new Response(null, { status: 503 }));
-    if (url.includes("/api/usage/devices")) return Promise.resolve(Response.json({ devices: [] }));
-    return new Promise<Response>(resolve => { requests.push({ url, resolve }); });
-  }) as typeof fetch;
+  dom.setFetch(((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/usage/source-facets")) return Promise.resolve(new Response(null, { status: 503 }));
+      if (url.includes("/api/usage/devices")) return Promise.resolve(Response.json({ devices: [] }));
+      return new Promise<Response>(resolve => { requests.push({ url, resolve }); });
+    }) as typeof fetch);
 });
 
 afterEach(async () => {
-  if (root) await act(async () => { root!.unmount(); });
-  root = undefined;
-  globalThis.fetch = originalFetch;
-  clearClientResourceStoresForTests();
-  testWindow.close();
-  for (const key of globals) {
-    const descriptor = previousGlobals[key];
-    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-    else Reflect.deleteProperty(globalThis, key);
+  try {
+    await dom.unmount(root);
+  } finally {
+    try {
+      root = undefined;
+      globalThis.fetch = originalFetch;
+      clearClientResourceStoresForTests();
+    } finally {
+      await dom.teardown();
+    }
   }
 });
 

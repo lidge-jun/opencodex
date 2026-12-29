@@ -69,7 +69,6 @@ describe("codex-app-server multi-CODEX_HOME profiles", () => {
     const untouched = JSON.parse(readFileSync(join(fakeDefaultCodexHome, "auth.json"), "utf8"));
     expect(untouched.tokens.access_token).toBe("default-home-token");
 
-    // Named profile starts with no auth.json written by opencodex
     expect(readProfileAuthKind(profile.codexHome)).toBe("none");
   });
 
@@ -99,7 +98,15 @@ describe("codex-app-server multi-CODEX_HOME profiles", () => {
     mkdirSync(profilesRoot, { recursive: true, mode: 0o700 });
     const symlinkTarget = join(rootTmp, "outside-target");
     mkdirSync(symlinkTarget, { recursive: true, mode: 0o700 });
-    symlinkSync(symlinkTarget, join(profilesRoot, "linked"));
+    const link = join(profilesRoot, "linked");
+    // A Windows junction needs no privilege and meets the same directory link guard.
+    try {
+      symlinkSync(symlinkTarget, link, "dir");
+    } catch (error) {
+      if (process.platform !== "win32" || (error as NodeJS.ErrnoException).code !== "EPERM") throw error;
+      symlinkSync(symlinkTarget, link, "junction");
+    }
+    expect(lstatSync(link).isSymbolicLink()).toBe(true);
 
     expect(() =>
       getCodexAppServerProfile("linked", { configDir, defaultCodexHome: fakeDefaultCodexHome }),

@@ -28,7 +28,6 @@ for (const code of codes) for (const status of [400, 503]) for (const retryable 
     expect(response.headers.get("x-should-retry")).toBe("false");
     expect(response.headers.get("retry-after")).toBeNull();
     expect(isAutomaticReplayBlocked(response)).toBe(true);
-    // A wire code chooses the client contract; it does not invent transport provenance.
     expect(isReplayRefusalResponse(response)).toBe(false);
     expect(isNonReplayableResponse(response)).toBe(false);
     const text = await response.text();
@@ -168,7 +167,6 @@ test("a collector mismatch cannot borrow the previous delivered refusal verdict"
   await response.body?.cancel();
 });
 
-// #10028: the direct fold answers a declared client refusal like the translated path does.
 test("the agy-acp forced tool choice refusal keeps its 400 and its text on the direct fold", async () => {
   const response = await foldAnthropicMessage((async function* () {
     yield { type: "error", status: 400, errorType: "invalid_request_error", code: "agy_acp_tool_catalog", message: AGY_FORCED_TOOL_CHOICE_MESSAGE } as const;

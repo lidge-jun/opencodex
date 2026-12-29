@@ -523,7 +523,6 @@ test("a legacy split sheds duplicate raw input before dropping a child at the tu
   append("after-restart");
   expect(readFileSync(file("earlier"))).toEqual(data);
   const reduced = readFileSync(file(child.id));
-  // Deleting only this child would report success but recreate its turn on restart.
   expect(deleteCapturedSession(child.id)).toBe(false);
   expect(readFileSync(file(child.id))).toEqual(reduced);
   expect(readFileSync(file("earlier"))).toEqual(data);
@@ -1178,7 +1177,6 @@ for (const persistToDisk of [false, true]) {
     expect(saved("B").session.turns.some(t => t.id === "moving")).toBe(!persistToDisk);
     expect(deleteCapturedSession("B")).toBe(true);
     expect(existsSync(file("B"))).toBe(false);
-    // An explicit durable trim already expired the destination's receipt.
     expect(existsSync(file("A"))).toBe(persistToDisk);
     if (!persistToDisk) {
       resetSessionInspectorForTests();

@@ -23,8 +23,6 @@ const search = (id: string, names: string[]) => [
   { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: names.map(tool_name => ({ type: "tool_reference", tool_name })) }] },
 ];
 const request = (names: string[], messages: unknown[] = []) => ({ model, metadata: { user_id: "synthetic-cache-test" }, system: "Synthetic test instructions", tools: [tool("ToolSearch"), ...names.map(n => tool(n, true))], messages: [{ role: "user", content: "Use the available tools." }, ...messages], max_tokens: 100 });
-// Exercise the pure projection with metadata/selector prerequisites. The HTTP tests below cover
-// the actual physical-adapter decision, late fallback, and combo refusal.
 const translate = (raw: ReturnType<typeof request>, config: any = enabled) => {
   const { body, cacheKeySource } = anthropicToResponsesTranslation(raw, config);
   const selected = cacheKeySource === "metadata" && toolLoadingModelMatches(config?.appendOnlyToolLoadingModels, body.model as string);

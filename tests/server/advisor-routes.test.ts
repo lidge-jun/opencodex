@@ -125,7 +125,6 @@ describe("PUT /api/advisor/settings", () => {
     expect(body.runnable).toBe(false);
     expect(body.warning).toBe("advisor_context_sharing_consent_required");
     expect(saved).toHaveLength(1);
-    // In-memory and persisted state agree.
     expect((config as { advisor?: { model?: string } }).advisor?.model).toBe("expert/gpt-6-astra");
   });
 
@@ -217,11 +216,9 @@ describe("parseAdvisorSettingsPatch (strict validation)", () => {
       runnable: boolean;
       warning?: string;
     };
-    // Clearing the model is a supported state, not a validation failure.
     expect(body.settings.model).toBe("");
     expect(body.settings.enabled).toBe(true);
     expect(body.runnable).toBe(false);
-    // Enabled without a model is the state the GUI shows a warning for.
     expect(body.warning).toBe("advisor_enabled_without_model");
     expect(saved).toHaveLength(1);
     expect((config as { advisor?: { model?: string } }).advisor?.model).toBe("");
@@ -246,7 +243,6 @@ describe("parseAdvisorSettingsPatch (strict validation)", () => {
     expect(response!.status).toBe(400);
     const body = await response!.json() as { error: { code: string; message: string } };
     expect(body.error.code).toBe("invalid_model");
-    // The message now describes the real contract (string + trimmed bound; empty clears).
     expect(body.error.message).toContain("empty value clears");
     expect(saved).toHaveLength(0);
     // Exactly 200 trimmed characters is still accepted.
@@ -662,7 +658,6 @@ describe("POST /api/advisor/consult and MCP tool helper", () => {
     const ocxDir = join(fakeHome, ".opencodex");
     const env = {};
     try {
-      // Seed WorkBuddy existing MCP + unrelated hook
       mkdirSync(join(fakeHome, ".workbuddy"), { recursive: true });
       writeFileSync(join(fakeHome, ".workbuddy", "mcp.json"), JSON.stringify({
         mcpServers: { existing: { command: "echo" } },
@@ -686,7 +681,6 @@ describe("POST /api/advisor/consult and MCP tool helper", () => {
         opId: "op-qoder-1",
       }, integrationsDir(ocxDir));
 
-      // Seed WorkBuddy as routed too
       writeRecord({
         clientId: "workbuddy",
         configPath: join(fakeHome, ".workbuddy", "models.json"),
@@ -697,7 +691,6 @@ describe("POST /api/advisor/consult and MCP tool helper", () => {
         opId: "op-wb-1",
       }, integrationsDir(ocxDir));
 
-      // Seed Cline
       mkdirSync(join(fakeHome, ".cline", "data", "settings"), { recursive: true });
 
       const cfg = baseConfig();
@@ -742,7 +735,6 @@ describe("POST /api/advisor/consult and MCP tool helper", () => {
       const updatedRecord = readRecords(integrationsDir(ocxDir))["qoder-cn"];
       expect(updatedRecord?.fileFingerprint).toBe(fingerprint(qoderUpdatedText));
 
-      // Explicit selection: mount cline & claude, automatically unmounting workbuddy & qoder-cn
       (cfg as { advisor?: unknown }).advisor = {
         enabled: true,
         model: "xai/grok-4.7",
@@ -787,7 +779,6 @@ describe("POST /api/advisor/consult and MCP tool helper", () => {
       expect(wbSettingsAfter.hooks.UserPromptSubmit).toHaveLength(1);
       expect(wbSettingsAfter.hooks.UserPromptSubmit[0].hooks[0].command).toBe("/other/hook");
 
-      // Direct mount/unmount helper sanity
       expect(mountAdvisorMcpForClient("commandcode", { homeDir: fakeHome, configDir: ocxDir, env }).ok).toBe(true);
       expect(existsSync(join(fakeHome, ".commandcode", "mcp.json"))).toBe(true);
       expect(unmountAdvisorMcpForClient("commandcode", { homeDir: fakeHome, configDir: ocxDir, env }).changed).toBe(true);
@@ -1145,7 +1136,6 @@ describe("POST /api/advisor/consult and MCP tool helper", () => {
     const homeDir = mkdtempSync(join(tmpdir(), "ocx-mcp-hardening-"));
     const configDir = join(homeDir, ".opencodex");
     try {
-      // Seed Qoder shared settings.json with a sibling UserPromptSubmit hook in the same group.
       const qoderDir = join(homeDir, ".qoder");
       mkdirSync(qoderDir, { recursive: true });
       const qoderPath = join(qoderDir, "settings.json");
@@ -1193,7 +1183,6 @@ describe("POST /api/advisor/consult and MCP tool helper", () => {
         priorRecord: null,
       }, intDir);
 
-      // Mount Advisor MCP: sibling user hook + matcher must survive; journal Undo stays valid.
       const mountRes = mountAdvisorMcpForClient("qoder", { homeDir, configDir, env: {} });
       expect(mountRes.ok).toBe(true);
       const afterMountText = readFileSync(qoderPath, "utf8");

@@ -1,7 +1,4 @@
-/**
- * DNS-free endpoint fingerprint for routing-time route subject construction.
- * Mirrors the snapshot fields hashed in `createLabDestination` without resolution.
- */
+/** DNS-free endpoint fingerprint for routing-time route subject construction. */
 import { localFingerprint } from "../../lab/digest";
 
 function normalizeBasePath(pathname: string): string {

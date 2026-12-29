@@ -1,18 +1,4 @@
-/**
- * Live Cursor model discovery via the `GetUsableModels` Connect-unary protobuf RPC.
- * HTTP/2 remains the default; an explicit HTTP/1.1 provider pin uses Bun fetch instead.
- *
- * Returns the account's actually-usable model ids (the full effort-suffixed variants Cursor offers
- * for THIS plan), so the routed catalog reflects reality instead of a static superset. Failures are
- * classified so callers can surface the reason before applying their existing degradation policy.
- *
- * Protocol notes (hard-won, see devlog 350.110):
- * - content-type `application/proto` + `connect-protocol-version: 1` (NOT `application/connect+proto`,
- *   which the endpoint rejects with 415).
- * - The request body is the EMPTY `GetUsableModelsRequest` → 0 bytes. It MUST be sent with `req.end()`
- *   and NO argument; `req.end(Buffer.alloc(0))` triggers `NGHTTP2_FRAME_SIZE_ERROR` on Bun, and a
- *   5-byte gRPC/Connect frame makes the server mis-parse it ("illegal tag: field no 0").
- */
+/** Live Cursor model discovery via the `GetUsableModels` Connect-unary protobuf RPC. */
 import { createHash } from "node:crypto";
 import http2 from "node:http2";
 import { cursorH2Pool } from "./h2-pool";
@@ -56,13 +42,7 @@ const RETRYABLE_DISCOVERY_ERRORS = new Set(["timeout", "transport"]);
 const DISCOVERY_RETRY_TIMEOUT_MS = 3_000;
 const CURSOR_MAX_DISCOVERED_MODELS = 500;
 
-/**
- * Live discovery with ONE bounded retry for transient pre-response failures (a fresh transport
- * attempt each time). Completed non-2xx responses ("http"), auth, decode, and empty are
- * deterministic and never retried. The retry attempt's deadline is capped so a cache-miss
- * catalog poll cannot stall much past the primary timeout (~11.5s worst case, accepted in
- * devlog 260723_cursor_context_continuity/030).
- */
+/** Live discovery with ONE bounded retry for transient pre-response failures (a fresh transport attempt each time). */
 export async function fetchCursorUsableModels(opts: CursorUsableModelsOptions): Promise<CursorUsableModelsResult> {
   if (cursorUsableModelsFetcherForTests) return cursorUsableModelsFetcherForTests(opts);
   const resolved = resolveCursorDiscoveryBaseUrl(opts.baseUrl ?? "https://api2.cursor.sh");
@@ -129,7 +109,7 @@ function decodeCursorUsableModels(bytes: Uint8Array): CursorUsableModelsResult {
       if (!isValidModelDiscoveryModelId(id) || seenIds.has(id)) continue;
       seenIds.add(id);
       ids.push(id);
-      // Preserve Max-Mode capability for ultra/big-context auto-detection (devlog 260826 070).
+      // Preserve Max-Mode capability for ultra/big-context auto-detection.
       if ((model as { maxMode?: boolean }).maxMode === true) maxModeIds.push(id);
       if (ids.length >= CURSOR_MAX_DISCOVERED_MODELS) break;
     }

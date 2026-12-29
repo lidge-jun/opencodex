@@ -4,13 +4,6 @@ import { hasResponseMediaType } from "../../lib/http-response-semantics";
 import { readDisplaySafeErrorText } from "./core-errors";
 import { isNativePassthroughSseResponse } from "../relay";
 
-/**
- * How long a streaming combo may spend choosing a child before the client gets a response head
- * (#8326). Below it nothing changes: the selected child's own head is returned, zero-output
- * failover stays invisible and an all-targets failure keeps its real HTTP status. Once it passes,
- * a 200 SSE head is committed so an idle-limited intermediary sees bytes, and the eventual
- * outcome is delivered inside that stream. It matches the native reset-selection heartbeat.
- */
 export const COMBO_SELECTION_KEEPALIVE_THRESHOLD_MS = 15_000;
 /** Gap between keepalive comments while selection continues behind a committed head. */
 export const COMBO_SELECTION_KEEPALIVE_INTERVAL_MS = 15_000;
@@ -23,7 +16,6 @@ const THROWN_SELECTION_MESSAGE = "opencodex could not complete this combo reques
 export type ComboSelectionKeepaliveClock = NonNullable<NonNullable<HandleResponsesOptions["comboSelectionKeepalive"]>["clock"]>;
 
 export interface ComboSelectionKeepaliveHooks {
-  /** The request's abort signal, also aborted when the client cancels the committed stream. */
   signal: AbortSignal;
   /** True once the keepalive head has been handed to the client. */
   headCommitted(): boolean;
@@ -34,11 +26,6 @@ const systemClock: ComboSelectionKeepaliveClock = {
   clearTimeout: handle => clearTimeout(handle as ReturnType<typeof setTimeout>),
 };
 
-/**
- * Only a streaming Responses turn from the HTTP ingress opts in. WebSocket frames carry their own
- * status, Chat and Messages ingresses consume a different failure vocabulary, and internal
- * decision calls read the HTTP status themselves.
- */
 export function comboSelectionKeepaliveApplies(
   rawBody: unknown,
   options: Pick<HandleResponsesOptions, "comboSelectionKeepalive" | "inboundTransport" | "inboundWire" | "internalDecisionCall">,
@@ -110,11 +97,6 @@ async function failureFromResponse(response: Response, signal: AbortSignal): Pro
   return { ...(type ? { type } : {}), code, message };
 }
 
-/**
- * Run combo selection and return its response, or a keepalive SSE response once selection has
- * waited past the threshold. Behind the keepalive head, an accepted SSE child is streamed as is and
- * any other outcome becomes one `response.failed` with the same error code.
- */
 export function selectComboWithKeepalive(
   select: (hooks: ComboSelectionKeepaliveHooks) => Promise<Response>,
   context: { model: string; logCtx: RequestLogContext; signal?: AbortSignal; clock?: ComboSelectionKeepaliveClock },

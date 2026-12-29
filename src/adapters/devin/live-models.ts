@@ -1,20 +1,9 @@
-/**
- * Live Devin / Cognition model discovery via GetCascadeModelConfigs.
- *
- * The live catalog is the source of truth for the model roster. The endpoint
- * returns one row per variant (e.g. `gpt-5-6-sol-high`), grouped into families;
- * the picker shows one id per family and the adapter picks the family member
- * for the requested effort at request time. `DEVIN_STATIC_MODELS` is only a degraded-mode
- * fallback for when there is no API key or discovery fails.
- */
+/** Live Devin / Cognition model discovery via GetCascadeModelConfigs. */
 import { getCachedCatalog, type CacheEntry, type ModelCatalogEntry } from "./cloud-direct";
 
 const DEFAULT_HOST = "https://server.codeium.com";
 
-/**
- * Degraded-mode fallback shown when there is no API key or live discovery
- * fails. The live catalog overrides this whenever discovery succeeds.
- */
+/** Degraded-mode fallback shown when there is no API key or live discovery fails. */
 export const DEVIN_STATIC_MODELS = [
   // 261125: SWE-2.1 (cognition.com/blog/swe-2-1); uid swe-2-1 read from the live catalog.
   "swe-2-1",
@@ -47,23 +36,7 @@ export const DEVIN_STATIC_MODELS = [
   "grok-4-7",
 ] as const;
 
-/**
- * Degraded-mode context windows, used only when live discovery cannot run.
- *
- * Every number here was read from a live `GetCascadeModelConfigs` response
- * (`ClientModelConfig` field #18) rather than from documentation, because
- * Cognition publishes none: the Devin CLI and Desktop model pages, the SWE-2
- * and SWE-1.7 announcements, and the Windsurf model reference all state model
- * names without a context window. The only published numbers are long-context
- * pricing thresholds, which are a different quantity and were not used.
- *
- * The previous copy of this table was wrong for nine of its eleven rows — the
- * three Claude models were listed at 200k against an actual 1M, `grok-4-5` at
- * 256k against 500k, and the GPT rows at 1.05M against 1M — because it was
- * assembled from each model's upstream vendor window instead of what Cognition
- * actually serves. Measure the catalog when updating this; do not carry a
- * number over from the model's original vendor.
- */
+/** Degraded-mode context windows, used only when live discovery cannot run. */
 export const DEVIN_MODEL_CONTEXT_WINDOWS: Record<string, number> = {
   // 261125: live catalog context_window 262_144 on every swe-2-1 row, Ultrafast included.
   "swe-2-1": 262_144,
@@ -111,15 +84,11 @@ export const DEVIN_MODEL_CONTEXT_WINDOWS: Record<string, number> = {
   "gemini-3-8-flash": 1_048_576,
   "grok-4-5": 500_000,
   "grok-4-6": 500_000,
-  // Live Devin catalog context_length, 2026-09-23:
-  // devlog/_fin/260923_grok47_parity/010_probe-evidence.md.
+  // Live Devin catalog context_length, 2026-09-23:md.
   "grok-4-7": 500_000,
 };
 
-/**
- * Trailing tokens that the Cognition catalog appends as effort/variant
- * suffixes. Stripped to collapse suffixed UIDs to their base id.
- */
+/** Trailing tokens that the Cognition catalog appends as effort/variant suffixes. */
 export const EFFORT_TOKENS = new Set([
   "low", "medium", "high", "xhigh", "max", "none", "fast", "priority", "1m",
 ]);
@@ -133,23 +102,10 @@ export function collapseDevinModelUid(uid: string): string {
   return parts.join("-");
 }
 
-/**
- * The subset of catalog suffix tokens that are reasoning rungs.
- *
- * `fast`, `priority` and `1m` are service tiers and context variants, not effort.
- * Offering them on a reasoning control would name a setting that does something
- * else, so the collapse keeps stripping them while the ladder ignores them.
- */
+/** The subset of catalog suffix tokens that are reasoning rungs. */
 const REASONING_RUNG_TOKENS = new Set(["none", "minimal", "low", "medium", "high", "xhigh", "max"]);
 
-/**
- * The reasoning rungs a catalog UID carries, in ladder order.
- *
- * Cognition spells effort as a suffix on the model id, so the variants an account
- * actually has ARE its ladder — and collapseDevinModelUid() was throwing exactly
- * that evidence away. Reading it back is what lets every model advertise the rungs
- * it can really run instead of inheriting the generic six-rung default.
- */
+/** The reasoning rungs a catalog UID carries, in ladder order. */
 export function devinReasoningRungsOf(uid: string): string[] {
   const parts = uid.split("-");
   const rungs: string[] = [];
@@ -166,11 +122,7 @@ export function sortDevinRungs(rungs: Iterable<string>): string[] {
   return [...new Set(rungs)].sort((a, b) => RUNG_ORDER.indexOf(a) - RUNG_ORDER.indexOf(b));
 }
 
-/**
- * Effort rungs a catalog family axis can name, in ladder order.
- * The catalog spells `Minimal` (Gemini Flash) and `No Thinking` (GLM), which
- * resolution and the picker place alongside the usual Codex rungs.
- */
+/** Effort rungs a catalog family axis can name, in ladder order. */
 const FAMILY_EFFORT_LADDER = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 const EFFORT_AXES = ["Effort", "Reasoning Effort"];
 const FAST_AXIS = "Fast Mode";
@@ -201,11 +153,7 @@ export function devinFamilyEffortOf(entry: ModelCatalogEntry): string | undefine
 
 const familyCache = new WeakMap<CacheEntry, Map<string, ModelCatalogEntry[]>>();
 
-/**
- * Group catalog rows by family, keyed by the family's picker id. Only rows
- * that carry family metadata take part; legacy `MODEL_*` rows are internal
- * enum names and never form a picker family.
- */
+/** Group catalog rows by family, keyed by the family's picker id. */
 export function devinFamiliesOf(catalog: CacheEntry): Map<string, ModelCatalogEntry[]> {
   let families = familyCache.get(catalog);
   if (families) return families;
@@ -253,20 +201,8 @@ function axisMismatchCount(
   return mismatches;
 }
 
-/**
- * The member closest to `targets` on the non-effort axes, then the lowest rung
- * at or above `effort`, falling back to the highest rung below it. A missing
- * rung never quietly turns reasoning down: `high` on SWE-1.7 (Medium, Max)
- * selects Max, `xhigh` on SWE-2 selects Max, and `medium` on Kimi K3 (Low,
- * High, Max) selects High.
- *
- * Not lowering a requested effort outranks the non-effort axes: in a family
- * whose Fast rows stop at Medium, `high` plus Fast selects the regular High row
- * rather than dropping to Medium to keep Fast. A member with no effort rung
- * cannot prove it is not lower, so it ranks behind any rung at or above the
- * request. `none` (the bottom of the ladder) is never "lowered", which leaves
- * the Thinking-off target in charge of that request.
- */
+// The member closest to `targets` on the non-effort axes, then the lowest rung at or above `effort`,
+// falling back to the highest rung below it.
 function closestMember(
   members: ModelCatalogEntry[],
   targets: Record<string, number>,
@@ -296,17 +232,7 @@ function closestMember(
   return best;
 }
 
-/**
- * Pick the family member for a request. Axes the caller did not ask about
- * (`Fast Mode`, `1M Context`, `Thinking`, `Prompt Cache Retention`, ...) stay
- * where the anchor has them; the anchor is the member the caller named, else
- * the family's catalog default, else the neutral member (every toggle off,
- * effort nearest Medium) for the few families that mark no default. Disabled
- * members are passed over while any enabled one remains, so the pre-flight
- * only reports a tier refusal when the whole family is refused. `includeDisabled`
- * ranks every member, which tells a caller whether a disabled row is itself the
- * best match for the request.
- */
+/** Pick the family member for a request. */
 export function selectDevinFamilyMember(
   members: ModelCatalogEntry[],
   request: DevinVariantRequest,
@@ -330,28 +256,20 @@ export function selectDevinFamilyMember(
 }
 
 /**
- * Degraded-mode ladders, used only before the account catalog is readable.
- *
- * Only measured entries belong here. SWE-2 ships exactly three native lanes and
- * SWE-2.1 five (see SWE_EFFORT_LANES in src/adapters/devin.ts); inventing ladders for the rest
- * would advertise rungs nobody verified, and the live catalog replaces this
- * table as soon as a credential is present.
+ * Degraded-mode ladders, used only before the account catalog is readable. SWE-2 ships exactly three
+ * native lanes and SWE-2.1 five (see SWE_EFFORT_LANES in src/adapters/devin.ts); inventing ladders
+ * for the rest would advertise rungs nobody verified, and the live catalog replaces this table as
+ * soon as a credential is present.
  */
 export const DEVIN_MODEL_EFFORTS: Record<string, string[]> = {
   "swe-2": ["medium", "high", "max"],
   // Live Devin catalog, 2026-11-25: Low, Medium (family default), High, XHigh, Max.
   "swe-2-1": ["low", "medium", "high", "xhigh", "max"],
-  // Live Devin catalog, 2026-09-23:
-  // devlog/_fin/260923_grok47_parity/010_probe-evidence.md.
+  // Live Devin catalog, 2026-09-23:md.
   "grok-4-7": ["low", "medium", "high", "xhigh", "max"],
 };
 
-/**
- * Provider-level fallback ladder. No `ultra`: Cognition has no such lane, and
- * the Codex catalog re-adds its own top rungs anyway (src/codex/catalog/effort.ts).
- * Clients that key an effort control off this list — the Pi-shaped exports — get
- * a control instead of none.
- */
+/** Provider-level fallback ladder. */
 export const DEVIN_DEFAULT_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 
 export type DevinUsableModelsResult =
@@ -366,13 +284,7 @@ export type DevinUsableModelsResult =
     }
   | { ok: false; error: "auth" | "http" | "empty" | "unknown"; detail?: string };
 
-/**
- * Fetch the live model roster from Cognition's `GetCascadeModelConfigs` and
- * collapse variants to base ids. Rows that carry family metadata collapse to
- * their family and read their effort from the family's effort axis; only rows
- * without it (older catalogs) fall back to reading suffixes off the uid. The
- * returned list is the authoritative model roster for the signed-in account.
- */
+/** Fetch the live model roster from Cognition's `GetCascadeModelConfigs` and collapse variants to base ids. */
 export async function fetchDevinUsableModels(opts: {
   apiKey: string;
   baseUrl?: string;
@@ -406,12 +318,8 @@ export async function fetchDevinUsableModels(opts: {
         for (const rung of found) set.add(rung);
       }
       if (entry.contextWindow && entry.contextWindow > 0) {
-        // Variants of one base can disagree: the opt-in `-1m` rows report a
-        // larger window than the plain row of the same base, and both collapse
-        // here because `1m` is an effort token. Keep the smallest, because the
-        // base id routes to the plain variant — advertising the long-context
-        // number would promise a window the request the picker actually sends
-        // cannot use.
+        // Variants of one base can disagree: the opt-in `-1m` rows report a larger window than the plain
+        // row of the same base, and both collapse here because `1m` is an effort token.
         const seen = contextWindows[base];
         contextWindows[base] = seen === undefined ? entry.contextWindow : Math.min(seen, entry.contextWindow);
       }
@@ -439,16 +347,9 @@ export async function fetchDevinUsableModels(opts: {
       const rung = selected && devinFamilyEffortOf(selected);
       if (rung && efforts[base]?.includes(rung)) defaultEfforts[base] = rung;
     }
-    // supportsImages arrives tri-state per catalog row, so the collapse votes:
-    // a row that never asserted field #5 abstains, which keeps an unsuffixed
-    // unknown row from poisoning a base whose effort variants were measured
-    // image-capable. Unanimous measured rows advertise; measured disagreement
-    // advertises nothing, because a single measured false is not outvoted by
-    // its siblings. One accepted mismatch, only for rows without family
-    // metadata: resolveWireModelUid prefers the plain UID when the catalog
-    // lists it, so a base advertised
-    // ["text","image"] on variant evidence can still route a no-effort request
-    // to a plain row that never asserted the field.
+    // supportsImages arrives tri-state per catalog row, so the collapse votes: a row that never asserted
+    // field #5 abstains, which keeps an unsuffixed unknown row from poisoning a base whose effort
+    // variants were measured image-capable.
     const inputModalities: Record<string, string[]> = {};
     for (const [base, votes] of imageVotes) {
       if (votes.sawTrue && votes.sawFalse) continue;

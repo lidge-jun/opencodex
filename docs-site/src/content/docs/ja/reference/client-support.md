@@ -48,6 +48,7 @@ opencodex は、AI コーディングツールとモデルをつなぐ 1 つの�
 | T3 Code | — | JSON | はい | Anthropic Messages | test-covered ([テスト](https://github.com/lidge-jun/opencodex/blob/dev/tests/clients/t3code-client.test.ts)) | — | ローカルリスナーのみ。設定ファイル横のロックファイルで書き込みを調整します。適用前にクライアント固有のチェックを実行し、拒否することがあります。 |
 | GitHub Copilot Desktop App | — | JSON | はい | Responses | test-covered ([テスト](https://github.com/lidge-jun/opencodex/blob/dev/tests/clients/desktop-copilot-client.test.ts)) | — | ローカルリスナーのみ。設定ファイル横のロックファイルで書き込みを調整します。適用前にクライアント固有のチェックを実行し、拒否することがあります。 [ガイド](/ja/guides/github-copilot-app/) |
 | GitHub Copilot CLI | — | JSON | はい | OpenAI 互換（エンドポイントはクライアントが選択） | test-covered ([テスト](https://github.com/lidge-jun/opencodex/blob/dev/tests/clients/copilot-cli-client.test.ts)) | — | ローカルリスナーのみ。設定ファイル横のロックファイルで書き込みを調整します。適用前にクライアント固有のチェックを実行し、拒否することがあります。 |
+| Gemini CLI | — | DOTENV | はい | Gemini-compatible (GenAI) | test-covered ([テスト](https://github.com/lidge-jun/opencodex/blob/dev/tests/clients/gemini-cli-client.test.ts)) | — | ローカルリスナーのみ。設定ファイル横のロックファイルで書き込みを調整します。 |
 
 ## ゲートウェイクライアント
 

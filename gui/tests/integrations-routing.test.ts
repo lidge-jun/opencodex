@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import {
   hashBelongsToPage,
   readPageFromHash,
@@ -144,23 +145,14 @@ describe("two-plane integration call routing", () => {
 
 describe("history semantics", () => {
   let win: Window;
-  let previous: Record<string, unknown>;
-  const keys = ["window", "document"] as const;
+  let dom: DomHarness;
 
   beforeEach(() => {
-    previous = Object.fromEntries(keys.map(key => [key, Reflect.get(globalThis, key)]));
-    win = new Window({ url: "http://localhost/#api" });
-    Object.defineProperties(globalThis, {
-      window: { configurable: true, value: win },
-      document: { configurable: true, value: win.document },
-    });
+    dom = installDom({ url: "http://localhost/#api", omit: ["navigator", "localStorage"], reactActEnvironment: false });
+    win = dom.window;
   });
 
-  afterEach(() => {
-    for (const key of keys) {
-      Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] });
-    }
-  });
+  afterEach(() => { dom.restore(); });
 
   test("correcting an old bookmark adds no history entry", () => {
     /*

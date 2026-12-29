@@ -1,5 +1,5 @@
 /** Public, allowlisted browser boundary for the existing native-main API. */
-export interface NativeMainProfile {
+interface NativeMainProfile {
   id: string;
   label: string;
   identityHint: string;
@@ -26,7 +26,7 @@ export interface NativeMainSnapshot {
 export type NativeMainAction =
   | { kind: "switch"; target: string; label: string }
   | { kind: "recover"; rollback: boolean };
-export interface NativeMainResult {
+interface NativeMainResult {
   effectiveCodexHome: string;
   restartRequired: boolean;
   recovered?: boolean;

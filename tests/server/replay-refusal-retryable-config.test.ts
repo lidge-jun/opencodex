@@ -262,8 +262,6 @@ test.each(["unrelated", "explicit"])("an unpublished %s write preserves the acti
   }
 });
 
-// The save completed before bookkeeping failed. A temporarily unavailable snapshot
-// cannot roll back that committed decision or record a deletion for the next save.
 test.each([false, true])("published retryable=%s remains live when the config snapshot disappears", async next => {
   const old = process.env.OPENCODEX_HOME;
   const home = mkdtempSync(join(tmpdir(), "ocx-replay-refusal-published-"));
@@ -274,7 +272,7 @@ test.each([false, true])("published retryable=%s remains live when the config sn
     saveConfig(config);
     setReplayRefusalRetryable(!next);
     const url = new URL("http://127.0.0.1:10100/api/settings");
-    await expect(handleManagementAPI(new ManagementRequest(url, {
+    const response = await handleManagementAPI(new ManagementRequest(url, {
       method: "PUT", headers: { "content-type": "application/json" },
       body: JSON.stringify({ replayRefusalRetryable: next }),
     }), url, config, {
@@ -283,7 +281,9 @@ test.each([false, true])("published retryable=%s remains live when the config sn
         renameSync(join(home, "config.json"), join(home, "published.json"));
         throw failure;
       },
-    })).rejects.toBe(failure);
+    });
+    expect(response?.status).toBe(500);
+    expect(await response!.json()).toMatchObject({ published: true, bookkeepingError: { code: "config_bookkeeping_failed" } });
     const published = JSON.parse(readFileSync(join(home, "published.json"), "utf8")) as OcxConfig;
     expect(published.replayRefusalRetryable).toBe(next);
     expect(config.replayRefusalRetryable).toBe(next);

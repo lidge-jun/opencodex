@@ -1,16 +1,4 @@
-/**
- * Canonical 4-way Grok / xAI provider separation contract and `cursor-acp` migration metadata.
- *
- * OpenCodex keeps all four Grok/xAI surfaces completely separate with distinct account types so
- * credentials, quotas, and wire transports never collide:
- * 1. `grok-acp`          — Grok Build (ACP), multi-profile local CLI transport (`grok`)
- * 2. `cursor`            — Grok Build (Cursor OAuth), existing Connect/protobuf transport
- * 3. `grok-legacy-oauth` — xAI Grok (Legacy OAuth), `auth.x.ai` RFC 8628 Device Flow + credits billing
- * 4. `xai`               — xAI Grok (API Key), existing public xAI API-key transport
- *
- * `cursor-acp` is intentionally preserved in this foundation phase so parallel UI/config PRs face
- * zero conflicts; downstream migration flows consume {@link CURSOR_ACP_MIGRATION_METADATA}.
- */
+/** Canonical 4-way Grok / xAI provider separation contract and `cursor-acp` migration metadata. */
 
 export const GROK_ACP_PROVIDER_ID = "grok-acp" as const;
 export const GROK_ACP_DISPLAY_NAME = "Grok Build (ACP)" as const;
@@ -87,11 +75,7 @@ export interface CursorAcpMigrationMetadata {
   readonly notes: string;
 }
 
-/**
- * Clean migration metadata for `cursor-acp` without deleting `src/adapters/cursor-acp/`.
- * Downstream config migrators and the multi-tab provider modal can inspect this contract to
- * steer unified Grok Build installs to `grok-acp` and Cursor accounts to `cursor`.
- */
+/** Clean migration metadata for `cursor-acp` without deleting `src/adapters/cursor-acp/`. */
 export const CURSOR_ACP_MIGRATION_METADATA: CursorAcpMigrationMetadata = {
   legacyProviderId: "cursor-acp",
   deprecatedInPhase: "phase3-grok-acp-foundation",

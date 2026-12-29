@@ -6,11 +6,6 @@ import { setAnthropicAccountPriorityForInstance } from "../../oauth/store";
 import { jsonResponse } from "../auth-cors";
 import { readManagementJsonBodyOr } from "./body";
 
-/**
- * Selection order for one Anthropic OAuth account. Same value contract as the Codex route
- * (`PUT /api/codex-auth/accounts/priority`): an integer in range, or null to reset. The order
- * lives on the account row, so the write shares the auth-store lock with the threshold override.
- */
 export async function handleAnthropicAccountPriority(req: Request, config: OcxConfig): Promise<Response> {
   const body = await readManagementJsonBodyOr(req, {});
   if (!body || typeof body !== "object" || Array.isArray(body)) return jsonResponse({ error: "body must be an object" }, 400);

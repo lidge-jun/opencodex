@@ -1,8 +1,3 @@
-/**
- * The featured roster follows the sixteen-model spawn_agent window of Codex 0.171 and later.
- * A roster of up to five models keeps the priorities it always published; a longer one must still
- * sort ahead of every routed row nobody featured.
- */
 import { describe, expect, test } from "bun:test";
 import { AGENT_ROUTING_CAPABILITIES } from "../../src/cli/capabilities-agents-routing";
 import { buildCatalogEntriesFromObservedState, mergeCatalogEntriesFromObservedState, orderForModelPicker } from "../../src/codex/catalog/build-entries";
@@ -77,7 +72,6 @@ describe("featured roster window", () => {
 
   test("the routed picker projection keeps a long roster together", () => {
     const featured = lastSlugs(8);
-    // One listed row turns the ordering on; it goes to the display band behind the natural ranks.
     const ordered = orderForModelPicker(models as never, [slugs[0]!], featured).map(model => `fixture/${model.id}`);
     expect(ordered.slice(0, 8)).toEqual(featured);
     expect(ordered.at(-1)).toBe(slugs[0]);
@@ -91,11 +85,9 @@ describe("featured roster window", () => {
     for (const row of rows) expect(row.details!.join(" ")).toContain(`At most ${MAX_SUBAGENT_MODELS} models;`);
   });
 
-  test("both dashboards offer the slots the proxy keeps", async () => {
-    for (const path of ["gui/src", "gui/classic/src"]) {
-      const source = await Bun.file(repoPath(`${path}/components/subagents-workspace/SubagentsWorkspace.tsx`)).text();
-      expect(source).toContain(`export const FEATURED_MAX = ${MAX_SUBAGENT_MODELS};`);
-    }
+  test("the dashboard offers the slots the proxy keeps", async () => {
+    const source = await Bun.file(repoPath("gui/src/components/subagents-workspace/SubagentsWorkspace.tsx")).text();
+    expect(source).toContain(`export const FEATURED_MAX = ${MAX_SUBAGENT_MODELS};`);
   });
 });
 

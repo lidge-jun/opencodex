@@ -24,8 +24,8 @@ import {
   sameHolder, writeHomeLeaseDescriptor, type HomeLeaseDescriptor, type HomeLeaseHolder, type HomeLeaseRole,
 } from "./home-lease-descriptor";
 import {
-  claimNextEpoch, FENCE_DATABASE_FILENAME, fenceSignature, holdFence, isSqliteBusy, raiseFenceInTransaction, readFence, readFenceInTransaction,
-  readFenceWithoutLock, readWithoutLock,
+  claimNextEpoch, configTransactionOpen, FENCE_DATABASE_FILENAME, fenceSignature, holdFence, isSqliteBusy, raiseFenceInTransaction, readFence,
+  readFenceInTransaction, readFenceWithoutLock, readWithoutLock,
   type FenceReading,
 } from "./writer-epoch";
 
@@ -92,10 +92,14 @@ interface WriteAuthority {
   readonly home: Home;
   readonly writerEpoch: number;
   readonly lease: ActiveLease | null;
+  /** The last config transaction this process opened for a write beside a server, which may have ended. */
+  transaction?: Database;
 }
 
 const activeLeases = new Map<string, ActiveLease>();
 const joinedWrites: WriteAuthority[] = [];
+/** Homes this process has locked for a check. No epoch was claimed there, so no write that needs one may run. */
+const checkedHomes: Home[] = [];
 let cliWritesTakeLease = false;
 let warnedUnsupported = false;
 
@@ -153,12 +157,20 @@ function prepareLeaseFiles(configDir: string): { home: Home; path: string } {
 
 type LockAttempt = { kind: "locked"; database: Database } | { kind: "busy" } | { kind: "unsupported" };
 
-function tryLock(path: string): LockAttempt {
+/**
+ * Either role keeps every other claimant out. An owner also refuses readers, see {@link lockAdmitsReaders}. A
+ * check admits them, so it stays out of EXCLUSIVE locking mode. It leaves the journal mode for the next owner.
+ */
+function tryLock(path: string, role: "owner" | "check" = "owner"): LockAttempt {
   let database: Database | undefined;
   try {
     assertPrivateSqliteEntryOrMissing(path);
     assertPrivateSqliteSidecars(path);
     database = new Database(path, { create: true });
+    if (role === "check") {
+      database.exec("PRAGMA busy_timeout = 0; BEGIN IMMEDIATE");
+      return { kind: "locked", database };
+    }
     // EXCLUSIVE locking mode keeps the OS lock across the commit that records the new epoch.
     database.exec("PRAGMA busy_timeout = 0; PRAGMA locking_mode = EXCLUSIVE");
     database.query("PRAGMA journal_mode = DELETE").get();
@@ -169,6 +181,25 @@ function tryLock(path: string): LockAttempt {
     if (isSqliteBusy(cause)) return { kind: "busy" };
     if (isLockUnsupported(cause)) return { kind: "unsupported" };
     throw unavailable(cause);
+  }
+}
+
+/**
+ * False when an owner's exclusive transaction refuses to let the lock file be read, or the filesystem cannot
+ * lock. Otherwise a check holds the lock, nobody does any more, or the read failed and proves no owner.
+ */
+function lockAdmitsReaders(home: Home): boolean {
+  let database: Database | undefined;
+  try {
+    // Not `readonly`, for the reason given in holdFence().
+    database = new Database(join(home.directory, HOME_LEASE_FILENAME), { readwrite: true, create: false });
+    database.exec("PRAGMA busy_timeout = 0");
+    database.query("SELECT 1 FROM sqlite_master").get();
+    return true;
+  } catch (error) {
+    return !isSqliteBusy(error) && !isLockUnsupported(error);
+  } finally {
+    try { database?.close(); } catch { /* nothing was written */ }
   }
 }
 
@@ -186,9 +217,20 @@ function busyError(home: Home): HomeLeaseError {
     "Another OpenCodex process already owns this OpenCodex home. Use a separate OPENCODEX_HOME for an independent instance.");
 }
 
+function refusalFor(kind: "writer-open" | "holder-running"): HomeLeaseError {
+  return kind === "writer-open"
+    ? new HomeLeaseError("HOME_LEASE_BUSY", "Another process is still writing this OpenCodex home's configuration. Retry when it has finished.")
+    : new HomeLeaseError("HOME_LEASE_HOLDER_RUNNING",
+      "The previous owner of this OpenCodex home is still running although its lock is gone. Stop that process, then retry.");
+}
+
 interface LeaseRecord { homeId: string | null; writerEpoch: number; holder: HomeLeaseHolder | null }
 
+/** A check can meet a lock file that nobody has claimed yet, which has no table. */
 function readLeaseRecord(database: Database): LeaseRecord {
+  if (!database.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'home_lease'").get()) {
+    return { homeId: null, writerEpoch: 0, holder: null };
+  }
   const row = database.query("SELECT home_id, writer_epoch, holder FROM home_lease WHERE singleton = 1").get() as
     { home_id: unknown; writer_epoch: unknown; holder: unknown } | null;
   let holder: HomeLeaseHolder | null = null;
@@ -210,6 +252,23 @@ function resolveHomeId(home: Home, recorded: LeaseRecord | null, descriptor: Hom
   return readManifestHomeId(home.directory) ?? recorded?.homeId ?? descriptor?.homeId ?? randomUUID();
 }
 
+/** With the lock held: what earlier owners recorded, or null when one of them is still running. */
+function readPreviousOwners(home: Home, database: Database, holder: HomeLeaseHolder) {
+  const previous = readLeaseRecord(database);
+  // A clean release clears the record and a crash leaves it. When the same process is still running, the
+  // free lock proves nothing: this filesystem lost it. A holder that cannot be observed does not block
+  // the start, or a home used by a crashed container could never be opened again.
+  if (previous.holder && !sameHolder(previous.holder, holder) && observeHolder(previous.holder) === "running") {
+    return null;
+  }
+  // A server that started while this filesystem could not lock left its claim only in the descriptor. If
+  // locks work now, it must still be gone, and its epoch still counts.
+  const unlocked = readHomeLeaseDescriptor(home.directory);
+  const unlockedClaim = unlocked?.engineSwitchBlocked ? unlocked : null;
+  if (unlockedClaim && !sameHolder(unlockedClaim, holder) && observeHolder(unlockedClaim) === "running") return null;
+  return { previous, unlocked, unlockedClaim };
+}
+
 type Claim = { kind: "claimed"; homeId: string; writerEpoch: number } | { kind: "holder-running" } | { kind: "writer-open" };
 
 /** With the lock held: check that the previous holder is gone, raise the epoch, record this process. */
@@ -217,18 +276,9 @@ function claimLease(home: Home, database: Database, holder: HomeLeaseHolder, fen
   database.exec(`CREATE TABLE IF NOT EXISTS home_lease (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
     home_id TEXT NOT NULL, writer_epoch INTEGER NOT NULL, holder TEXT)`);
-  const previous = readLeaseRecord(database);
-  // A clean release clears the record and a crash leaves it. When the same process is still running, the
-  // free lock proves nothing: this filesystem lost it. A holder that cannot be observed does not block
-  // the start, or a home used by a crashed container could never be opened again.
-  if (previous.holder && !sameHolder(previous.holder, holder) && observeHolder(previous.holder) === "running") {
-    return { kind: "holder-running" };
-  }
-  // A server that started while this filesystem could not lock left its claim only in the descriptor. If
-  // locks work now, it must still be gone, and its epoch still counts.
-  const unlocked = readHomeLeaseDescriptor(home.directory);
-  const unlockedClaim = unlocked?.engineSwitchBlocked ? unlocked : null;
-  if (unlockedClaim && !sameHolder(unlockedClaim, holder) && observeHolder(unlockedClaim) === "running") return { kind: "holder-running" };
+  const owners = readPreviousOwners(home, database, holder);
+  if (!owners) return { kind: "holder-running" };
+  const { previous, unlocked, unlockedClaim } = owners;
   const writerEpoch = claimNextEpoch(home.directory, Math.max(previous.writerEpoch, unlockedClaim?.writerEpoch ?? 0), fenceWaitMs);
   if (writerEpoch === "busy") return { kind: "writer-open" };
   const homeId = resolveHomeId(home, previous, unlocked);
@@ -324,10 +374,7 @@ export function acquireHomeLease(options: { configDir?: string; role: HomeLeaseR
         return leaseFor(active);
       }
       closeLock(attempt.database);
-      refusal = claim.kind === "writer-open"
-        ? new HomeLeaseError("HOME_LEASE_BUSY", "Another process is still writing this OpenCodex home's configuration. Retry when it has finished.")
-        : new HomeLeaseError("HOME_LEASE_HOLDER_RUNNING",
-          "The previous owner of this OpenCodex home is still running although its lock is gone. Stop that process, then retry.");
+      refusal = refusalFor(claim.kind);
     }
     const remaining = deadline - Date.now();
     if (remaining <= 0) throw refusal;
@@ -434,6 +481,7 @@ function assertAuthority(authority: WriteAuthority, fence?: FenceReading): void 
 }
 
 function authorityFor(home: Home): WriteAuthority | null {
+  if (checkedHomes.some(checked => checked.key === home.key)) throw new Error("A check of the OpenCodex home may not write to it.");
   const lease = activeLeases.get(home.key);
   if (lease) return { home, writerEpoch: lease.writerEpoch, lease };
   return joinedWrites.findLast(write => write.home.key === home.key) ?? null;
@@ -449,6 +497,7 @@ function authorityFor(home: Home): WriteAuthority | null {
 export function assertWriterEpoch(configDir = getConfigDir(), transaction?: Database): number | null {
   const authority = authorityFor(homeAt(configDir));
   if (!authority) return null;
+  if (transaction) authority.transaction = transaction;
   const fence = transaction ? readFenceInTransaction(transaction) : undefined;
   assertAuthority(authority, fence);
   // The database was damaged when the lease was taken, or replaced since.
@@ -460,14 +509,38 @@ export function assertWriterEpoch(configDir = getConfigDir(), transaction?: Data
  * {@link assertWriterEpoch} for a write outside the config transaction, right before the rename that
  * publishes it. No takeover can complete until the returned function runs, so call it as soon as the
  * rename is done.
+ *
+ * A write that joined a server already holds the config transaction here, see {@link withHomePublicationAuthority}.
  */
 export function holdWriterEpoch(configDir = getConfigDir()): () => void {
   const authority = authorityFor(homeAt(configDir));
   if (!authority) return () => {};
+  const { transaction } = authority;
+  if (transaction && transactionOpen(transaction)) {
+    assertAuthority(authority, readFenceInTransaction(transaction));
+    return () => {};
+  }
   const held = holdFence(authority.home.directory);
-  try { assertAuthority(authority, held.fence); }
+  try {
+    assertAuthority(authority, held.fence);
+    // Without a fence the config database is damaged, and no check can run on it either.
+    if (!authority.lease && held.fence !== null) throw new Error("A write beside a server must run in withHomePublicationAuthority.");
+  }
   catch (error) { held.release(); throw error; }
   return held.release;
+}
+
+function transactionOpen(database: Database): boolean {
+  try { return database.inTransaction; } catch { return false; /* closed */ }
+}
+
+/**
+ * How long this process may wait for the config transaction. A server must not block its event loop. A command
+ * waits, because the server it joined can exit at any time and a check can then hold that transaction.
+ */
+export function configTransactionWaitMs(configDir: string): number {
+  if (!cliWritesTakeLease || activeLeases.get(homeAt(configDir).key)?.holder.role === "server") return 0;
+  return HOME_LEASE_WAIT_MS;
 }
 
 /**
@@ -476,21 +549,25 @@ export function holdWriterEpoch(configDir = getConfigDir()): () => void {
  * Config writes of one engine are already ordered by `config-mutation.sqlite` and picked up by the
  * running server, so a command with no management route may still write there. Another engine offers no
  * such guarantee, and a descriptor that is unreadable or names an exited process does not say who holds
- * the lock, so neither is joined.
+ * the lock, so neither is joined. Nor is a server whose descriptor outlived it while a check holds the lock.
  */
 function joinRunningServer(home: Home): WriteAuthority | "other-engine" | null {
+  // Before the descriptor, so that a server which takes over in between is joined under its own epoch.
+  if (lockAdmitsReaders(home)) return null;
   const descriptor = readHomeLeaseDescriptor(home.directory);
   if (!descriptor || descriptor.role !== "server" || observeHolder(descriptor) === "exited") return null;
+  // Again, because that server can have exited meanwhile and a check can have locked the home.
+  if (lockAdmitsReaders(home)) return null;
   if (descriptor.engine !== "ts") return "other-engine";
   return { home, writerEpoch: descriptor.writerEpoch, lease: null };
 }
 
-function acquireWriteAuthority(configDir: string): { authority: WriteAuthority; end(): void } {
+/** `takeHome` makes one attempt at the free home. While it is busy, join its server or try again. */
+function acquireAuthority<T extends { end(): void }>(configDir: string, takeHome: () => T): T | { authority: WriteAuthority; end(): void } {
   const deadline = Date.now() + HOME_LEASE_WAIT_MS;
   for (;;) {
     try {
-      const lease = acquireHomeLease({ configDir, role: "cli", waitMs: 0 });
-      return { authority: authorityFor(homeAt(configDir))!, end: () => lease.release() };
+      return takeHome();
     } catch (error) {
       if (!(error instanceof HomeLeaseError) || (error.code !== "HOME_LEASE_BUSY" && error.code !== "HOME_LEASE_HOLDER_RUNNING")) throw error;
       const joined = error.code === "HOME_LEASE_BUSY" ? joinRunningServer(homeAt(configDir)) : null;
@@ -506,6 +583,49 @@ function acquireWriteAuthority(configDir: string): { authority: WriteAuthority; 
       Bun.sleepSync(POLL_MS);
     }
   }
+}
+
+function acquireWriteAuthority(configDir: string): { authority: WriteAuthority; end(): void } {
+  return acquireAuthority(configDir, () => {
+    const lease = acquireHomeLease({ configDir, role: "cli", waitMs: 0 });
+    return { authority: authorityFor(homeAt(configDir))!, end: () => lease.release() };
+  });
+}
+
+/**
+ * One attempt to lock a free home without claiming it. The refusals are those of {@link acquireHomeLease}.
+ * The epoch, the holder record and the descriptor stay as they are, because they order writes and a check
+ * makes none. Recording them costs three synced commits, which made a stop with 34 checks seconds slower.
+ * The lock admits readers, so a command does not mistake a descriptor left by a crash for the lock's owner.
+ */
+function lockHomeForCheck(configDir: string): { authority: null; end(): void } {
+  let prepared: { home: Home; path: string };
+  try { prepared = prepareLeaseFiles(configDir); }
+  catch (cause) { throw unavailable(cause); }
+  const { home, path } = prepared;
+  const attempt = tryLock(path, "check");
+  if (attempt.kind === "busy") throw busyError(home);
+  const holder = currentHolder("cli");
+  const database = attempt.kind === "locked" ? attempt.database : null;
+  if (database) {
+    let refusal: HomeLeaseError | null = null;
+    try {
+      if (!readPreviousOwners(home, database, holder)) refusal = refusalFor("holder-running");
+      else if (configTransactionOpen(home.directory, POLL_MS)) refusal = refusalFor("writer-open");
+    } catch (cause) { refusal = unavailable(cause); }
+    if (refusal) { closeLock(database); throw refusal; }
+  } else {
+    const previous = readHomeLeaseDescriptor(home.directory);
+    if (previous && !sameHolder(previous, holder) && observeHolder(previous) === "running") throw busyError(home);
+  }
+  checkedHomes.push(home);
+  return {
+    authority: null,
+    end: () => {
+      checkedHomes.splice(checkedHomes.lastIndexOf(home), 1);
+      if (database) closeLock(database);
+    },
+  };
 }
 
 /**
@@ -526,6 +646,45 @@ export function withHomeWriteAuthority<T>(configDir: string, write: () => T): T 
   try {
     assertAuthority(authority);
     return write();
+  } finally {
+    end();
+  }
+}
+
+/**
+ * {@link withHomeWriteAuthority} for a write that ends in a {@link holdWriterEpoch} rename.
+ *
+ * The server that a write joined can exit at any time, and a check can then lock the home. Such a write therefore
+ * holds the config transaction, which a check keeps open while it runs. It takes the transaction before `publish`
+ * takes the credential publication fence, because a config save takes the two in that order.
+ */
+export function withHomePublicationAuthority<T>(configDir: string, publish: () => T): T {
+  return withHomeWriteAuthority(configDir, () => {
+    const authority = authorityFor(homeAt(configDir));
+    if (!authority || authority.lease || (authority.transaction && transactionOpen(authority.transaction))) return publish();
+    const held = holdFence(authority.home.directory, HOME_LEASE_WAIT_MS);
+    try {
+      assertAuthority(authority, held.fence);
+      authority.transaction = held.database;
+      return publish();
+    } finally { held.release(); }
+  });
+}
+
+/**
+ * Run a check that must exclude other owners of `configDir` but makes no authoritative write itself.
+ *
+ * It waits for the same owners and open config transactions as {@link withHomeWriteAuthority}, joins the same
+ * server and has the same refusals. A CLI process only locks a free home here instead of claiming it, so
+ * `ownsEpoch` is false and a write that asks for the epoch is refused until the check ends. It waits for the
+ * publication of a joined write, see {@link withHomePublicationAuthority}.
+ */
+export function withHomeCheckAuthority<T>(configDir: string, check: (ownsEpoch: boolean) => T): T {
+  if (!cliWritesTakeLease || authorityFor(homeAt(configDir))) return withHomeWriteAuthority(configDir, () => check(true));
+  const { authority, end } = acquireAuthority(configDir, () => lockHomeForCheck(configDir));
+  try {
+    if (authority) assertAuthority(authority);
+    return check(authority !== null);
   } finally {
     end();
   }

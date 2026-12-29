@@ -1,15 +1,12 @@
+import { NATIVE_CLIENT_IDS, nativeClientsRequest, nativeSwitchRequest, type NativeClientId } from "../../../../src/integrations/client-contract";
+import type { NativeRecovery } from "../../../../src/integrations/native-recovery";
+import type { UnifiedIntegrationState } from "../../../../src/integrations/unified-state";
 import { readJsonIfOk } from "../../fetch-json";
+import { sendClientRequest } from "./client-request";
 
-/**
- * Kept in step with the server, which has accepted `codex` since the Codex
- * toggle shipped (`src/server/management/native-integration-routes.ts`).
- *
- * The GUI type lagged behind the call site that already passed `"codex"`, and
- * nothing caught it locally because GUI typecheck runs from its own tsconfig —
- * `bun x tsc --noEmit` at the repository root does not read this file. CI did.
- */
-export type NativeIntegrationClientId = "claude" | "grok" | "codex" | "claude-desktop";
-export type NativeIntegrationState = "absent" | "current" | "unsafe";
+export type NativeIntegrationClientId = NativeClientId;
+type NativeIntegrationState = "absent" | "current" | "stale" | "unsafe";
+type NativeSafetyState = "absent" | "current" | "unsafe";
 export type NativeRefusalReason =
   | "not_installed"
   | "orphaned_marker"
@@ -23,10 +20,16 @@ export type NativeRefusalReason =
 export interface NativeStatus {
   clientId: NativeIntegrationClientId;
   state: NativeIntegrationState;
+  unifiedState?: UnifiedIntegrationState;
+  safetyState?: NativeSafetyState;
   installed: boolean;
   configPath: string;
   desiredEnabled: boolean;
   disableBlocked: { reason: NativeRefusalReason; message: string } | null;
+  /** Why the state is `recovering`, and what to do about it. Render it with recoveryText. */
+  recovery?: NativeRecovery;
+  /** The same in English, for a code this page does not know. */
+  recoveryReason?: string;
 }
 
 export interface NativeStatusListEnvelope {
@@ -37,7 +40,7 @@ export interface NativeToggleEnvelope {
   ok: true;
   clientId: NativeIntegrationClientId;
   changed: boolean;
-  state: NativeIntegrationState;
+  state: NativeSafetyState;
   message: string;
   desiredEnabled: boolean;
   reason?: string;
@@ -53,7 +56,7 @@ export interface NativeRefusalEnvelope {
   residualPaths?: string[];
 }
 
-export interface NativeErrorEnvelope {
+interface NativeErrorEnvelope {
   error?: string;
   code?: string;
   clientId?: NativeIntegrationClientId;
@@ -61,11 +64,9 @@ export interface NativeErrorEnvelope {
   message?: string;
 }
 
-export type NativeErrorBody = NativeErrorEnvelope | NativeRefusalEnvelope;
+type NativeErrorBody = NativeErrorEnvelope | NativeRefusalEnvelope;
 
-// Widening the type alone would leave this guard rejecting a `codex` response at
-// runtime, so the set moves with it.
-const NATIVE_CLIENTS: ReadonlySet<string> = new Set<NativeIntegrationClientId>(["claude", "grok", "codex", "claude-desktop"]);
+const NATIVE_CLIENTS: ReadonlySet<string> = new Set(NATIVE_CLIENT_IDS);
 const NATIVE_REFUSAL_CODES: ReadonlySet<string> = new Set([
   "native_integration_refused",
   "native_integration_failed",
@@ -86,7 +87,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /** Native refusals omit the file-writer state and use their own client/code vocabulary. */
-export function isNativeRefusalEnvelope(body: unknown): body is NativeRefusalEnvelope {
+function isNativeRefusalEnvelope(body: unknown): body is NativeRefusalEnvelope {
   if (!isRecord(body)) return false;
   return typeof body.error === "string"
     && NATIVE_REFUSAL_CODES.has(String(body.code))
@@ -140,9 +141,7 @@ async function readToggleResponse(response: Response): Promise<NativeToggleEnvel
 
 /** Status probes are optional overview evidence: one failed read must not take down the grid. */
 export function loadNativeIntegrations(apiBase: string, signal?: AbortSignal) {
-  return readOptional<NativeStatusListEnvelope>(
-    fetch(`${apiBase}/api/native-integrations`, { signal }),
-  );
+  return readOptional<NativeStatusListEnvelope>(sendClientRequest(apiBase, nativeClientsRequest(), signal));
 }
 
 export async function toggleNativeIntegration(
@@ -151,12 +150,5 @@ export async function toggleNativeIntegration(
   enabled: boolean,
   signal?: AbortSignal,
 ) {
-  return readToggleResponse(
-    await fetch(`${apiBase}/api/native-integrations/${encodeURIComponent(client)}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ enabled }),
-      signal,
-    }),
-  );
+  return readToggleResponse(await sendClientRequest(apiBase, nativeSwitchRequest(client, enabled), signal));
 }

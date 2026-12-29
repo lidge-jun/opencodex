@@ -9,12 +9,6 @@ import {
 } from "../../src/codex/catalog";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
-/**
- * #2574: the subagent roster reads the persisted Codex catalog, which is only as fresh as the
- * last sync. A row written before the operator widened the native window kept its old
- * `context_window`, so a child planned and compacted against a narrower budget than its
- * parent — measured at 272,000 x 95% = 258,400 while the request path resolved 922,000.
- */
 const originalHome = process.env.OPENCODEX_HOME;
 const originalCodexHome = process.env.CODEX_HOME;
 let home: string;

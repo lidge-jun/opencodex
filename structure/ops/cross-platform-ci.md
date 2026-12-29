@@ -37,29 +37,40 @@ The [desktop membership contract](../runtime.md#codex-desktop-process-membership
 schedule trigger. By default PRs run `static`, `gates` and `test changed`. CI, harness, toolchain and
 dependency changes select the full Linux suite instead of `test changed`.
 
-`static` has the checks that need seconds: the privacy scan, `structure:check`, type checking,
-`check:arch`, `check:test-roster`, `check:i18n`, the skill surface and, for GUI changes, the GUI lint. It has
-no condition, so the first two run on every pull request, whatever its paths. The others need the `ci` scope.
-On a pull request the roster is compared with the base commit, which shows a line deleted by hand. A failed
-check does not stop the next one. `gates` has what needs minutes: release tooling, the GUI build, the
-storage-policy and api-usage tests, each in a Bun process and with a limit of its own, and last the GUI tests.
-`tests/ci-workflows/ci-static-job.test.ts` pins both.
+`static` has the checks that need seconds, executed concurrently across Track A (typechecks) and Track B
+(scanners/linters) by `scripts/ci/run-static-checks.ts` without short-circuiting: the privacy scan,
+`structure:check`, type checking, `check:arch`, `check:test-roster`, `check:i18n`, `check:state-registry`,
+the skill surface and, for GUI changes, the GUI lint, followed on `ci`-scoped runs by the JS semantics
+corpus and nine fast repo-wide `tests/`-scanning guards (`test-layout`, `file-size-ratchet`,
+`fixture-dir-uniqueness`, `ci-windows-test-set`, `ci-affected-tests`, `cold-spawn-warmup`,
+`test-home-guard`, `repo-hygiene`, `structure-ssot`). Privacy and
+structure run on every pull request regardless of paths; on a pull request the roster is compared with the
+base commit. `gates` has what needs minutes: release tooling, the full GUI build (`tsc -b && vite build`),
+the storage-policy and api-usage tests, each in a Bun process and with a limit of its own, and last the GUI
+tests (Stage 1 affected subset via `scripts/ci/affected-gui-tests.ts`; full `gui/tests` suite on Stage 2
+`ci:train`/`ci:full` and Stage 3 manual dispatches). Test shards use `gui`'s `build:bundle` (`vite build`)
+since `gates` already runs `tsc -b`. `tests/ci-workflows/ci-static-job.test.ts` and
+`tests/ci-workflows/ci-fast-stage1.test.ts` pin both.
 
 Steps that several jobs share are YAML anchors in `ci.yml`. The `ci` job runs
-`scripts/ci/assert-requested-jobs.sh`, which knows for each event which jobs it asked for.
+`scripts/ci/assert-requested-jobs.sh`, which knows for each event which jobs it asked for and verifies
+every claimed PR slice reuse fail-closed via `scripts/ci/slice-reuse.mjs verify`.
 
-While the repository variable `LIDGE_RUNNERS` is `on`, trusted runs of `static`, `gates`, `test`, `test
-changed`, `docs site build` and the Linux jobs of `rust-crates.yml` use a self-hosted pool. Trusted means a
-manual run, a branch of this repository, or a pull request by an owner, member or collaborator, from a fork too. Every other run
-uses `ubuntu-latest`. This routing is operational. The approval policy for fork pull requests is the security
-boundary, because a pull request can edit the workflow that it runs. The machines of the pool keep their home,
-tool and package caches between jobs. Docker, the credential store and the global npm install therefore
-stay on hosted runners.
+While the repository variable `LIDGE_RUNNERS` is `on`, trusted non-bot runs (excluding Dependabot and
+Renovate) of fast Stage 1 jobs (`static`, `gates`, `test changed`, `docs site build`) and the Linux jobs of
+`rust-crates.yml` (`check`, `package`) use the self-hosted `lidge` pool for same-repository PRs and
+`OWNER`/`MEMBER`/`COLLABORATOR` forks. External contributor fork PRs, Dependabot/Renovate PRs, and every run
+while `LIDGE_RUNNERS` is off stay 100% on `ubuntu-latest`. PR slice reuse is stricter still: it rejects all
+forks (including collaborator forks) and PRs authored or triggered by `dependabot*`, `renovate*`, or
+`github-actions[bot]` (other same-repo automation bots can opt out with `ci:no-reuse`). Full Linux `test`
+shards always run on `ubuntu-latest` so they never starve the 2-slot `lidge` pool. Docker, the credential
+store, the global npm install, and both parity jobs also stay on disposable hosted runners.
 
-The Linux suite has two shards. On the pool each runs four workers with batches of 48 files and 240 seconds, so
-one worker process still sees about twelve files. A hosted runner keeps one worker, twelve files and 120 seconds,
-which is why the job limit is 60 minutes. The GUI tests in `gates` follow the same rule: four workers on the pool,
-one on a hosted runner.
+The full Linux suite runs in four hosted `ubuntu-latest` shards (`test 1/4..4/4`), each with two workers,
+batches of 24 files, 240-second batch deadlines, and a 45-minute job limit. Excluding the nine repo-wide
+`tests/` guards from `TEST_FILE_SCOPE=general` (they run in `static`) keeps the four Linux shards mutually
+independent for test-file edits (while `slice-reuse.mjs` hashes explicit cross-test readers with their
+targets). The GUI tests in `gates` run four workers on `lidge` and one on hosted.
 
 When a pull request is merged or closed, `.github/workflows/pr-close-cancel.yml` cancels its unfinished
 `pull_request` runs. It never touches a manual run. A run whose name has no pull request number stays while
@@ -67,22 +78,38 @@ another open pull request has the same branch.
 
 `test changed` runs the tests closest to the change (`scripts/ci/affected-tests.ts`). A test is one step
 away when it imports a changed module, or names a changed file or its folder as data. Changed tests and the
-ratchet and layout guards always run. Direct tests are added up to 1,200 recorded seconds and more distant
+ratchet and layout guards always run. Any change under `gui/src/`, including a deletion, also runs
+`tests/cli/cli-headless-parity.test.ts` regardless of the budget because it scans that tree for endpoints.
+Direct tests are added up to 1,200 recorded seconds and more distant
 ones up to 600. The job summary counts what was deferred to the next batch run, and the log lists it. An
 edge that neither an import nor a path in a test shows, such as a script that reads a changed file as data,
 is not followed.
 
-Labels add heavier lanes to a pull request: `ci:full` (full Linux, for any path), `ci:windows` and
-`ci:macos`. `scripts/ci/pull-request-labels.sh` reads them from the API when the run starts, because a re-run
-repeats the old event. An API error fails the run. A label starts no run by itself. When one of the three
-changes, `.github/workflows/pr-ci-labels.yml` compares the time with the step that read the labels. If the
-run had read them before, it is cancelled and run again, so an older green result cannot answer a later
-request. Labels set together with a new pull request need no second run, and other labels touch nothing. A
-fork run that waits for a maintainer's approval is never started this way. GitHub starts no run again that is
-older than 30 days or had 50 attempts (the check stops one hour before the 30 days), and a run from before a change of the target branch would test the old target. Then, and when an old run without a number in its name may belong to a second
-pull request with the same branch, this check fails and asks for a new commit, so do not merge on the older green `ci`. A push in the seconds of a restart can cancel the run of the new commit. The check then fails and names that commit, and its run has to be started again by hand. The `ci` job reads the labels
-once more at the end and fails if they are not the ones the run had read. No job condition reads the draft state: the readiness gate marks a pull
-request ready with `GITHUB_TOKEN`, which starts no workflow, so a job skipped on a draft would never run.
+Labels control Stage 2 lanes and slice reuse on a pull request: `ci:train` (Stage 2 batched train: four
+hosted Linux shards, full GUI suite, and automatic Windows shards when Windows-sensitive), `ci:full` (four
+hosted Linux shards + full GUI suite for any path), `ci:windows`, `ci:macos`, and `ci:no-reuse` (opt-out
+forcing 100% fresh execution). `scripts/ci/pull-request-labels.sh` reads all five from the API when the run
+starts, because a re-run repeats the old event. An API error fails the run. A label starts no run by itself.
+When any of the five changes, `.github/workflows/pr-ci-labels.yml` compares the time with the step that read
+the labels and restarts the run if it had already read them.
+
+On same-repository pull requests excluding `dependabot*`, `renovate*`, and `github-actions[bot]` (`ci.yml`
+and `rust-crates.yml`), `scripts/ci/slice-reuse.mjs` hashes each slice's inputs (including lockfile/workflow/
+harness foundation) and skips unchanged green jobs or individual shards in 0 seconds when a direct-execution
+green witness exists on the same PR (`tests/ci-workflows/ci-slice-reuse.test.ts` pins eligibility,
+Central-Directory ZIP parsing, redirect token stripping, and fail-closed verification). Slice reuse is
+hardcoded off on all forks (including collaborator forks), `dependabot*`, `renovate*`, `github-actions[bot]`,
+`dev` pushes, `workflow_dispatch`, `schedule`, `windows-full.yml`, `service-lifecycle.yml`, and `release.yml`
+(other same-repo automation bots can opt out with `ci:no-reuse`). Stage 3 release evidence remains
+100% fresh exact-head full execution. A fork run that waits for a maintainer's approval is never started by
+label events. GitHub starts no run again that is older than 30 days or had 50 attempts (the check stops one
+hour before the 30 days), and a run from before a change of the target branch would test the old target.
+Then, and when an old run without a number in its name may belong to a second pull request with the same
+branch, this check fails and asks for a new commit, so do not merge on the older green `ci`. A push in the
+seconds of a restart can cancel the run of the new commit. The check then fails and names that commit, and
+its run has to be started again by hand. The `ci` job reads the labels once more at the end and fails if
+they are not the ones the run had read. No job condition reads the draft state: the readiness gate marks a
+pull request ready with `GITHUB_TOKEN`, which starts no workflow, so a job skipped on a draft would never run.
 
 A full `lane=all` dispatch from `dev` provides evidence for its exact source SHA; a PR green, with or without
 labels, or a narrower dispatch is not full-platform evidence. After a batch of merges, maintainers run one
@@ -124,7 +151,7 @@ request, which compares the folder with `family.lock` without the network, and c
 `family.lock` with the upstream repository. On a manual run it also refuses a
 pending patch that is older than the last stable release. `native/BUILDING.md` describes the folder. Pull requests run Linux. A manual run from `dev`
 (`gh workflow run rust-crates.yml --ref dev`) checks every crate on Linux, macOS and Windows. Run it after a
-batch that changed `native/`, because `lane=all` does not include it. It is not release evidence.
+batch that changed `native/`, because `lane=all` includes only its `netns parity` suites. It is not release evidence.
 
 The selector also checks the configured Rust version and the Clippy policy for every owned
 package on every run. Changes to the shared port rules and manual runs select both
@@ -141,7 +168,7 @@ Before selecting crates on a pull request, the workflow runs the base commit's
 `scripts/ci/check-oracle-protection.ts` against the base and the proposed merge. Changes under
 `src/` or a native crate's immediate `src/` (except the harness) must land separately from edits,
 deletions or renames of existing parity oracles or either parity checker. The protected paths under
-`native/ocx-e2e` are the vectors, verifier, compare, cases, ledger, schema and coverage directories and the files
+`native/ocx-e2e` are the vectors, verifier, compare, cases, ledger, mutate, schema and coverage directories and the files
 rules.json, ledger.json and frozen-areas.json. A port can add files, including cases that
 supersede older ones. The check uses Git paths and statuses for these oracles and compares the
 contents of the known differences list separately. It runs even when the engine
@@ -222,12 +249,51 @@ without one. Ubuntu's AppArmor keeps ordinary users from using such a namespace,
 its own machine first. It never passes `--allow-open-egress`, which is for developer machines without namespaces.
 `tests/ci-workflows/native-parity.test.ts` and `tests/ci-workflows/rust-crates-workflow.test.ts` pin this.
 
+**Network namespace suites.** The self-hosted pool refuses unprivileged user namespaces, and that isolation stays.
+The suites under `tests/e2e-style/` that need a namespace therefore skip those cases there, and so they do on a
+developer machine without namespaces. The `netns parity` job runs them where they cannot be skipped. It uses a hosted
+runner only, installs Rust for the suite that builds `ocx-child`, requires `unshare`, `setpriv`, `ip` and `openssl`,
+lifts Ubuntu's AppArmor restriction on that machine and runs `scripts/ci/netns-parity-e2e.ts`. The script
+sets `OCX_REQUIRE_NETNS=1`, with which `tests/helpers/netns.ts` turns an unavailable namespace into a failure. It then reads the
+JUnit report of each suite and fails for a skipped or todo case, for no executed case, for a report that is missing
+or contradicts itself, and for a nonzero exit code. It sets `CI=true`, with which Bun refuses `test.only`. A suite that does not use the helper is held to the same report.
+
+The script finds a suite in that folder by its source text. The file has to contain one of the words `unshare`,
+`namespaceGate`, `namespaceCommand`, `namespaceUnavailableReason`, `requireNamespace` or `isInNamespace` (`NAMESPACE_USE` in the
+script). Such a suite needs no edit there. One that reaches a namespace only through another module or program is not found, so
+check that a new suite appears in the job summary. The script requires the home swap, runner, simulator, ACP and link suites.
+The discovery test also checks for `tests/e2e-style/parity-pool-d12.test.ts`, which runs nine real-process
+cases and five controls. The test simulating a denied namespace lives in `tests/ci-workflows/parity-pool-netns.test.ts`.
+A suite that starts a child `bun test` writes the child's report to `OCX_NETNS_REPORT_DIR`, where its cases are
+counted too, as `parity-harness-home-swap.test.ts` does. A case in such a suite may not be skipped on hosted Ubuntu for any reason.
+`rust-crates.yml` starts the job for a change of `src/`, `ocx-child` or a crate it links, the harness, the suites, their helpers and fixtures or `scripts/`
+(`selectsNetnsParity`), and `rust crates` requires it. `ci.yml` has the same job for manual runs, where `ci` and the release evidence
+require it. The evidence policy pins the script and the helper. It does not pin the suites, because each change of one would then need a
+policy entry. Review and the test case roster cover those. `tests/ci-workflows/netns-parity-e2e.test.ts` covers the script, the failure and the clean skip.
+
 The twelve Responses cases in `native/ocx-e2e/cases/responses/` supply the requests, scripts and
 per-engine expectations. The verifier runs the built-in `native/ocx-e2e/sim/` listener in its own
 process and orders the client's observed deltas and gate releases on a shared monotonic timeline.
 Each engine starts with a fresh home per case. CI uses the R aliases and the exact registry below.
 Local TS/Rust comparisons can also supply a ledger of approved wording differences. The verifier
 rejects expired or unused approvals. See [Responses parity cases](../../native/BUILDING.md#responses-parity-cases).
+
+**Checks of the comparator itself.** `native/ocx-e2e/mutate/` breaks things on purpose and requires the comparator to
+notice. `trace.ts` takes two recordings of one engine, changes the second in one place at a time (values, keys, events,
+order, number spelling) and requires a report at that place. It derives the changes from the recording and fails when no
+change of a value is aimed at a compared one, or when a rule of `rules.json` covers a changed place. A rule for a new place
+fails as well until the list in `trace.ts` names it too. Rules for dashboard reads and stored state are exempt from that.
+The four negative controls are named mutations of this kind. `live.ts` runs the real TypeScript engine between two
+loopback relays, which drop, repeat or hold back data, repeat a request, or keep or delay the end of a canceled one. Other
+faults leave a child process or a file behind. The trace of each run goes through the normal recording steps. Each fault must
+produce its own mismatches and no others, and the same run with idle relays must equal a run without relays.
+`tests/e2e-style/parity-harness-live-faults.test.ts` runs a part of the faults where a network namespace is available, and
+fails without one when `OCX_REQUIRE_NETNS=1` is set. The self-check of the verifier runs all of them
+(`bun native/ocx-e2e/mutate/run-live.ts`).
+
+A trace also records what the engine left behind: an unclean shutdown, open upstream connections and the files below its
+temporary homes. Two runs of one engine must leave the same files, except for the price list that the TypeScript engine
+downloads in the background.
 
 Outputs are compared in full, apart from the run-specific values in `native/ocx-e2e/rules.json`. What `ocx-host` still does
 differently is listed in `native/ocx-e2e/known-differences.json` by scenario and fingerprint, in groups with a reason, an
@@ -238,6 +304,14 @@ oracle paths, so that a pull request which fixes the engine can remove its lines
 or a group. The trusted PR gate sees only file names, so it rejects any edit of the list next to an engine change. Two TypeScript runs may not differ at all.
 A change under `src/` can make lines stale or add new ones, so start the workflow by hand from `dev` after a batch of such changes.
 
+Three more groups of cases start real child processes below one proxy and are run as Bun tests instead:
+`cases/pool/` (Antigravity account pool), `cases/acp/` (Grok, Vibe, Codex app-server, Claude Code and Muse) and `cases/link/`
+(a Home and the compiled `ocx-child`, against the rows of `tests/fixtures/link/ocx-child-conformance.json`). The last two
+skip where no network namespace is available, unless `OCX_REQUIRE_NETNS=1` is set. Then
+they fail. `tests/e2e-style/parity-link-child.test.ts` builds `ocx-child`
+with Cargo first and never uses an older binary. A missing Cargo counts like a missing namespace. The harness's supervisor collects ended orphans while the main process runs
+(`tests/e2e-style/parity-harness-orphans.test.ts`), so an engine that waits for a process group sees it end.
+
 The npm package contains the source of `ocx-child` and the remote-workspace helper. The `packaged rust
 sources` job of the same workflow runs `tests/ci-workflows/package-native-sources.test.ts` for any change under
 `native/`: Cargo has to resolve and compile both crates offline from the packed files alone. A new path
@@ -245,7 +319,7 @@ dependency, declared target or included file of a packaged crate therefore needs
 of `package.json`. Outside that job the test does not compile.
 
 The macOS suite has four duration-weighted shards (`macos N/4`, `TEST_SHARD=N/4`), each capped
-at 30 minutes. With the widget/bundle job, `lane=all` requests at least five macOS jobs for five
+at 45 minutes. With the widget/bundle job, `lane=all` requests at least five macOS jobs for five
 runner slots; a `ci.yml` change also selects the setup-action macOS leg. The unsharded `macos
 control` runs only on a `lane=macos-control` dispatch: on `lane=all` it repeated the suite the
 four shards had already passed on the same commit, on one worker, for 50 to 60 minutes, and
@@ -255,7 +329,7 @@ does not require it.
 `.github/scripts/release-evidence-policy.json` has one approved entry per line. A `ci` entry pins the blob
 IDs of the workflow and its helpers and states the job shape they produce with `linuxShards`,
 `macosShards`, `windowsShards` and `jobSet`, the number of a job list in `release-evidence.cjs`. A published
-list never changes: set 3 is the current one, in which `changes`, `static` and `gates` took over four former jobs. A run
+list never changes. In set 3 `changes`, `static` and `gates` took over four former jobs. Set 4, the current one, adds `netns parity`. A run
 qualifies only with exactly the shards and at least the jobs of the first entry its commit matches. An
 older entry without a field means 5 Linux, 4 macOS and 11 Windows shards and job set 1. An invalid value
 stops the lookup. After a reviewed change to a pinned file,

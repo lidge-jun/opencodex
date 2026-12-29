@@ -45,8 +45,6 @@ describe("anthropic provider hardening", () => {
 
   test("refresh with a non-finite expires_in falls back to the 3600s default (3300s after skew)", async () => {
     globalThis.fetch = (async () => new Response(
-      // JSON.stringify would turn Infinity into null; hand-write 1e999 so JSON.parse
-      // yields Infinity, which would previously produce expires: NaN (never refreshing).
       '{"access_token":"at","refresh_token":"rt","expires_in":1e999}',
       { status: 200 },
     )) as typeof fetch;

@@ -116,7 +116,6 @@ describe("tool-suspended checkpoint commit (devlog 260826 050)", () => {
 
 describe("checkpoint shape (#4245 coverage question)", () => {
   test("reports counts, and pendingToolCalls is what distinguishes coverage from arrival", () => {
-    // A snapshot that knows about a suspended call.
     expect(cursorCheckpointShape(checkpointBytes)).toEqual({
       turns: 0,
       turnsOld: 0,
@@ -142,7 +141,6 @@ describe("checkpoint shape (#4245 coverage question)", () => {
   test("fails closed on absent, empty, and undecodable bytes", () => {
     expect(cursorCheckpointShape(undefined)).toBeUndefined();
     expect(cursorCheckpointShape(new Uint8Array())).toBeUndefined();
-    // Protobuf cannot parse this; a diagnostic must never throw into the request path.
     expect(cursorCheckpointShape(new Uint8Array([0xff, 0xff, 0xff, 0xff]))).toBeUndefined();
   });
 });

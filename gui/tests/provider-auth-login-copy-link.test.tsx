@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
@@ -9,7 +10,7 @@ import type { LoginHint, ProviderAuthHandlers } from "../src/components/provider
 
 /**
  * Regression guard for the workspace OAuth login wait panel.
- * The copy-link affordance lived only in the Classic providers view, whose
+ * The copy-link affordance lived only in the older providers view, whose
  * render site was torn down in fa1af1b2; the workspace panel introduced in
  * df010cf3 never ported it, leaving users with no way to obtain the
  * authorization URL when the browser failed to open.
@@ -17,8 +18,7 @@ import type { LoginHint, ProviderAuthHandlers } from "../src/components/provider
 
 const AUTH_URL = "https://auth.example.test/oauth/authorize?client_id=abc&state=xyz";
 
-const globals = ["document", "window", "navigator", "localStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let win: Window;
 let host: HTMLElement;
 let root: Root | null = null;
@@ -54,31 +54,15 @@ function installClipboard(available: boolean) {
 }
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map((k) => [k, Reflect.get(globalThis, k)])) as typeof previous;
-  win = new Window({ url: "http://localhost/" });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document },
-    window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator },
-    localStorage: { configurable: true, value: win.localStorage },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  dom = installDom({ navigatorLanguage: "en-US", createHost: true });
+  win = dom.window;
+  host = dom.host;
   installClipboard(true);
-  host = win.document.createElement("div") as unknown as HTMLElement;
-  win.document.body.appendChild(host as never);
 });
 
 afterEach(async () => {
-  if (root) {
-    const current = root;
-    await act(async () => { current.unmount(); });
-    root = null;
-  }
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] });
-  }
-  await win.happyDOM?.close?.();
+  await dom.teardown(root);
+  root = null;
 });
 
 async function mountPanel(hint: LoginHint) {

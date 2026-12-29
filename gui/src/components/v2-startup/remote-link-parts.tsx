@@ -6,17 +6,11 @@ import { useT } from "../../i18n/shared";
 import { cn } from "@/lib/utils";
 import { IconTile } from "./primitives";
 
-/*
- * Presentation pieces of the v2 Remote Link page (React Bits `settings-form-3` for the switch
- * row and the role radios, `integrations-6` for the link rows, `app-dialog-4` for the steps).
- * They hold no link state: RemoteLink.tsx owns every request and transition.
- */
-
 const homeIcon = <HugeiconsIcon icon={Home01Icon} size={18} strokeWidth={1.8} aria-hidden="true" />;
 const childIcon = <HugeiconsIcon icon={LaptopIcon} size={18} strokeWidth={1.8} aria-hidden="true" />;
 
 /** The one switch: Remote Link's own drawing (bridge.css paints it like every `.switch`). */
-export function LinkSwitch({ on, onToggle, disabled }: { on: boolean; onToggle: () => void; disabled?: boolean }) {
+function LinkSwitch({ on, onToggle, disabled }: { on: boolean; onToggle: () => void; disabled?: boolean }) {
   const t = useT();
   return <button type="button" role="switch" className="remote-link-switch shrink-0" aria-checked={on} aria-label={t("link.switch")} onClick={onToggle} disabled={disabled} />;
 }

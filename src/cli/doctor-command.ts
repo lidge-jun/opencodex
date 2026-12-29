@@ -9,6 +9,7 @@ import {
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { getConfigDir, readConfigDiagnostics } from "../config";
+import { collectCredentialExchangeChecks } from "../oauth/credential-doctor";
 import { checkPrivateFiles } from "./doctor-private-files";
 import { checkCodexUpdateJobList, checkCodexUpdateLeftovers } from "./doctor-codex-update";
 import { readPid } from "../config/process-state";
@@ -469,6 +470,8 @@ export async function runDoctor(args: string[] = []): Promise<void> {
   }
   console.log("\nCodex native-write coordinator");
   for (const line of formatCoordinatorDoctorLines(inspectCodexCoordinator())) console.log(line);
+  const recovery = (await import("../codex/change-record")).codexRecoveryReason();
+  if (recovery) console.log(`\nCodex recovery\n  !!     ${recovery}`);
   const journalEvidence = (await import("../codex/journal")).describeUnverifiedJournal(resolveCodexHomeDirImpl());
   if (journalEvidence.length) {
     console.log("\nCodex recovery journal");
@@ -585,7 +588,7 @@ export async function runDoctor(args: string[] = []): Promise<void> {
 
   // OAuth reliability: observe-only (no mutations / auto-repair).
   console.log("\nOAuth reliability");
-  for (const check of await collectOAuthDoctorChecks()) {
+  for (const check of [...await collectOAuthDoctorChecks(), ...collectCredentialExchangeChecks()]) {
     console.log(`  [${check.level}] ${check.message}`);
     // A diagnostic that always exits 0 cannot gate anything, which defeats the point of
     // running it from a script (#2697's sibling defect). FAIL is the level reserved for a

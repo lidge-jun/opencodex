@@ -30,7 +30,6 @@ describe("cache telemetry provenance", () => {
     // A positive reading is a measurement whatever carried it.
     expect(classifyCacheTelemetryProvenance({ ...zeroDetail, cacheReadInputTokens: 5 }, { wireParsed: true }))
       .toBe("observed");
-    // No detail at all is not a zero.
     expect(classifyCacheTelemetryProvenance({ inputTokens: 1000, outputTokens: 10 })).toBe("unknown");
     expect(classifyCacheTelemetryProvenance(undefined)).toBe("unknown");
   });
@@ -40,7 +39,6 @@ describe("cache telemetry provenance", () => {
       .toBe("observed");
     expect(cacheObservationFromUsage({ inputTokens: 10, outputTokens: 1 }, undefined).provenance).toBe("unknown");
     expect(cacheObservationFromUsage(undefined, undefined).provenance).toBe("unknown");
-    // A stored label cannot invent a denominator the row has no fields for.
     expect(cacheObservationFromUsage({ inputTokens: 10, outputTokens: 1 }, "observed").provenance).toBe("unknown");
   });
 });
@@ -192,8 +190,6 @@ describe("usage summary spend and cache provenance", () => {
   });
 });
 
-// The refactor must preserve the public summary API and the distinction
-// between an observed zero and absent cache telemetry.
 test("the summary cache rate uses the extracted calculator without inventing data", () => {
   expect(calculateCacheHitRate).toBe(extractedCacheHitRate);
   expect(calculateCacheHitRate(false, 100, 30)).toBeNull();

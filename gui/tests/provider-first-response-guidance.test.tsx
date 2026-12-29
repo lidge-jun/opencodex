@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, useLayoutEffect, type ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
@@ -13,17 +14,7 @@ import Providers from "../src/pages/Providers";
 import type { WorkspaceItem } from "../src/provider-workspace/catalog";
 import { acceptActionDialog, dismissActionDialog } from "./helpers/action-dialog";
 
-const globals = [
-  "document",
-  "window",
-  "navigator",
-  "localStorage",
-  "sessionStorage",
-  "HTMLElement",
-  "IS_REACT_ACT_ENVIRONMENT",
-] as const;
-
-let previous: Record<string, unknown>;
+let dom: DomHarness;
 let win: Window;
 let root: Root | undefined;
 let host: HTMLElement;
@@ -58,41 +49,31 @@ const completionOk: Extract<CompletionTestResult, { applicable: true }> = {
 };
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)]));
   clearClientResourceStoresForTests();
-  win = new Window({ url: "http://localhost/#providers" });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
-  for (const [key, value] of Object.entries({
-    window: win,
-    document: win.document,
-    navigator: win.navigator,
-    localStorage: win.localStorage,
-    sessionStorage: win.sessionStorage,
-    HTMLElement: win.HTMLElement,
-    IS_REACT_ACT_ENVIRONMENT: true,
-  })) {
-    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
-  }
-  host = document.createElement("div");
-  document.body.append(host);
+  dom = installDom({ url: "http://localhost/#providers", navigatorLanguage: "en-US", windowGlobals: ["sessionStorage", "HTMLElement"], saveGlobals: ["fetch"], createHost: true });
+  win = dom.window;
+  host = dom.host;
   requests = [];
   respondCompletion = async () => Response.json(completionOk);
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input);
-    requests.push({ url, init });
-    if (url.includes("/api/providers/test-completion")) return respondCompletion();
-    return Response.json({});
-  }) as typeof fetch;
+  dom.setFetch((async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      requests.push({ url, init });
+      if (url.includes("/api/providers/test-completion")) return respondCompletion();
+      return Response.json({});
+    }) as typeof fetch);
 });
 
 afterEach(async () => {
-  await act(async () => { root?.unmount(); });
-  root = undefined;
-  clearClientResourceStoresForTests();
-  globalThis.fetch = originalFetch;
-  win.close();
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: previous[key] });
+  try {
+    await dom.unmount(root);
+  } finally {
+    try {
+      root = undefined;
+      clearClientResourceStoresForTests();
+      globalThis.fetch = originalFetch;
+    } finally {
+      await dom.teardown();
+    }
   }
 });
 
@@ -788,7 +769,6 @@ describe("ProviderDetails raw ID disambiguation and Providers page integration",
     expect(stepState("models")).toBe("failed");
   });
 });
-
 
 test.each(["discovery", "status"] as const)("target switch hides old OAuth identity on the first commit when %s fails", async failure => {
   let releaseOld!: (response: Response) => void;

@@ -1,23 +1,3 @@
-/**
- * Anthropic OAuth on the managed native Messages lane (PF-10, behind
- * `protocols.rollout.managedMessagesNativeOAuth`).
- *
- * Credential. Shared Anthropic routing chooses the account for the session and model;
- * the same generation-fenced selection commit as the Responses transport admits it. A lost
- * commit re-evaluates routing so a concurrent manual switch or policy edit wins. Selection,
- * token resolution and affinity binding run at dispatch only, never during planning.
- *
- * Pools. Native Messages uses the OAuth owner's strategy, model allowlist, session affinity,
- * pause and cooldown admission. Pre-output refusal recovery proposes a replacement account;
- * this module admits and binds its exact generation before a rebuilt request may send.
- * A lane-change 409 remains distinct from typed local authentication/pause/cooldown refusals.
- *
- * Tool names. An OAuth request carries client tool names under the Claude OAuth prefix, as the
- * adapter sends them; the answer's `tool_use` names are mapped back here, for exactly the names
- * the builder renamed.
- *
- * No token, account id or body content is logged or returned in an error message.
- */
 import type { OAuthAccessSnapshot } from "../oauth";
 import { anthropicRoutingFor } from "../oauth/anthropic-routing";
 import { resolveAnthropicModelRouteForInstance, routeCandidates, type AnthropicRouteDecision } from "../oauth/anthropic-model-routes";
@@ -112,7 +92,6 @@ export interface NativeOAuthBindingOptions {
   model?: string;
   /** An account proposed by the shared pre-output refusal recovery policy. */
   candidateAccountId?: string;
-  /** Selection captured before asynchronous refusal classification or throttle wait. */
   expectedRecoverySelection?: Selection | null;
   expectedRecoveryRouteDecision?: AnthropicRouteDecision | null;
   /** Keep the conversation's existing eligible affinity on a single-request sibling detour. */
@@ -124,7 +103,6 @@ export function resolveNativeOAuthBinding(config: OcxConfig, options: NativeOAut
   return resolveNativeOAuthBindingForInstance("anthropic", config, options);
 }
 
-/** Resolve the shared pool selector and commit its exact credential generation for dispatch. */
 export async function resolveNativeOAuthBindingForInstance(
   instance: AnthropicInstanceId,
   config: OcxConfig,
@@ -198,10 +176,6 @@ export async function resolveNativeOAuthBindingForInstance(
   throw new NativeOAuthSelectionChangedError();
 }
 
-/**
- * Whether a binding may still be sent: a live pooled session affinity or the same committed
- * selection, plus the same usable credential generation. Checked before every physical send.
- */
 export function nativeOAuthBindingIsCurrent(binding: NativeOAuthBinding): boolean {
   const { instance } = binding;
   const routing = anthropicRoutingFor(instance);

@@ -35,12 +35,6 @@ function eventsFor(name: string): AdapterEvent[] {
   ];
 }
 
-// Codex Desktop code mode declares only the freeform `exec` shell; every nested host tool
-// (`tools.mcp__codex_app__get_usage_limits`, ...) is reachable through it but undeclared.
-// Routed models (observed: Kimi K3, GLM 5.3) sometimes call the flattened MCP name directly
-// instead of wrapping it in exec JavaScript, and the undeclared-tool guard failed those turns
-// closed — visible in the desktop client as "reconnecting N/5" banners. These pin the
-// normalization that compiles such a call into the exec body the model could have written.
 describe("code-mode direct mcp tool-call recovery", () => {
   test("recognizes only well-formed flattened mcp names", () => {
     expect(isCodeModeMcpDirectName("mcp__codex_app__get_usage_limits")).toBe(true);
@@ -56,17 +50,14 @@ describe("code-mode direct mcp tool-call recovery", () => {
     expect(normalizeDeclaredToolName(MCP_NAME, CODE_MODE)).toBe(MCP_NAME);
     expect(normalizeDeclaredToolName(`default.${MCP_NAME}`, CODE_MODE)).toBe(`default.${MCP_NAME}`);
     expect(normalizeDeclaredToolName("mcp__codex_app__get_usage_limits", new Set())).toBe("mcp__codex_app__get_usage_limits");
-    // A catalog that declares the name itself keeps the call's own identity.
     expect(normalizeDeclaredToolName(
       "mcp__codex_app__get_usage_limits",
       new Set(["exec", MCP_NAME]), undefined, CODE_MODE,
     )).toBe("mcp__codex_app__get_usage_limits");
-    // The flat-bridge shape (legacy shell names declared next to exec) is not code mode.
     expect(normalizeDeclaredToolName(
       "mcp__codex_app__get_usage_limits",
       new Set(["exec", "exec_command"]), undefined, CODE_MODE,
     )).toBe("mcp__codex_app__get_usage_limits");
-    // Malformed mcp-ish names stay undeclared.
     expect(normalizeDeclaredToolName("mcp__server", CODE_MODE, undefined, CODE_MODE)).toBe("mcp__server");
     expect(normalizeDeclaredToolName(`default.${MCP_NAME}`, new Set(["exec", `default.${MCP_NAME}`]), undefined, CODE_MODE))
       .toBe(`default.${MCP_NAME}`);
@@ -103,11 +94,9 @@ describe("code-mode direct mcp tool-call recovery", () => {
     expect(compileCodeModeHelperInput('{"limit":3}', "mcp__codex_app__list_threads")).toBe(
       'const result = await tools.mcp__codex_app__list_threads({"limit":3});\ntext(result);',
     );
-    // A hyphenated name is not one identifier: bracket access addresses the same tool.
     expect(compileCodeModeHelperInput("{}", "mcp__my-server__do_thing")).toBe(
       'const result = await tools["mcp__my-server__do_thing"]({});\ntext(result);',
     );
-    // Malformed provider text stays data; nested-tool validation rejects it, not JavaScript.
     expect(compileCodeModeHelperInput("not json", "mcp__x__y")).toBe(
       'const result = await tools.mcp__x__y("not json");\ntext(result);',
     );

@@ -42,7 +42,6 @@ test("a lock that records its owner's identity is not evicted by age while that 
 test("a lock is cleared when its owner is gone or its PID names another process", () => {
   expect(acquireDesktopRestartLock(setup({ ownerPid: HOLDER, createdAtMs: NOW - 1_000, startTime: `linux:${BOOT}:500`, ownerScope: HERE }))).toMatchObject({ acquired: true });
   expect(acquireDesktopRestartLock(setup({ ownerPid: HOLDER, createdAtMs: NOW - 1_000, ownerScope: HERE }, fails("ESRCH")))).toMatchObject({ acquired: true });
-  // A lock written by an older version keeps its age bound.
   expect(acquireDesktopRestartLock(setup({ ownerPid: HOLDER, createdAtMs: NOW - 3_600_000 }))).toMatchObject({ acquired: true });
 });
 

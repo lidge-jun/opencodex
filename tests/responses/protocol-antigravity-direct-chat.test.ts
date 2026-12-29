@@ -1,12 +1,3 @@
-/**
- * Antigravity direct lane, end to end through the Chat ingress against a fake Cloud Code Assist
- * upstream.
- *
- * With `protocols.rollout.antigravityDirect` on (the default), the same Chat request must reach Antigravity as
- * the same wire body it gets on the bridge, reach the client as the same answer, and be traced as
- * `chat -> ir -> other` both ways. The core receives only the request settings: the conversation is
- * decoded straight from the Chat body.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -130,14 +121,12 @@ async function send(direct: boolean, stream: boolean, overrides: Record<string, 
   return { status: response.status, text: await response.text(), requestId };
 }
 
-/** The wire body without the per-request random id. */
 function wire(body: string): Record<string, unknown> {
   const parsed = JSON.parse(body) as Record<string, unknown>;
   delete parsed.requestId;
   return parsed;
 }
 
-/** Client answers without their random ids and creation times. */
 function answer(text: string, stream: boolean): unknown {
   const scrub = (value: Record<string, unknown>) => ({ ...value, id: "ID", created: 0 });
   if (!stream) return scrub(JSON.parse(text) as Record<string, unknown>);
