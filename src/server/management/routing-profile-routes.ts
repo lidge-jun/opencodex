@@ -20,7 +20,8 @@ import { assemblePolicyCandidateEvidence } from "../../routing/compatibility/ass
 import { activateLab, labActivationRequired } from "../../lib/lab-activation";
 import { quotaEvidenceForCandidate } from "../../routing/quota";
 import { routedProviderConfig } from "../../router";
-import { deleteConfigTopLevelKey, saveConfigPreservingClaudeCode, getConfigDir } from "../../config";
+import { saveConfigPreservingClaudeCode, getConfigDir } from "../../config";
+import { deleteConfigObjectChildKey } from "../../config/rebase-provenance";
 import { reconcileLiveStateStores } from "../../lib/state-store-registrations";
 import { isPlainRecord } from "./shared";
 import { readManagementJsonBody, rethrowManagementBodyTooLarge } from "./body";
@@ -350,10 +351,9 @@ export async function handleRoutingProfileRoutes(ctx: ManagementContext): Promis
       return jsonResponse({ error: "unknown routing profile" }, 404, req, config);
     }
 
-    const nextProfiles = { ...(config.routingProfiles ?? {}) };
-    delete nextProfiles[id];
-    if (Object.keys(nextProfiles).length > 0) config.routingProfiles = nextProfiles;
-    else deleteConfigTopLevelKey(config, "routingProfiles");
+    config.routingProfiles = { ...config.routingProfiles };
+    // Not the whole block, even for the last one: another process may have stored a profile this one has not seen.
+    deleteConfigObjectChildKey(config, "routingProfiles", id);
     const saveConfigPreservingClaudeCodeSafe = deps.saveConfigPreservingClaudeCode ?? saveConfigPreservingClaudeCode;
     saveConfigPreservingClaudeCodeSafe(config);
     reconcileLiveStateStores();

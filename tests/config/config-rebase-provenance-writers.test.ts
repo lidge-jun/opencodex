@@ -13,8 +13,6 @@ const writerContracts: Record<string, string[]> = {
     "streamMode", "codexAutoStart", "appOwnedMemoryBudgetMb", "codexAccountNamespaces",
     "codexAccountPickerEnabled", "oauthOpenBrowser",
   ],
-  "src/server/management/combo-routes.ts": ["combos"],
-  "src/server/management/routing-profile-routes.ts": ["routingProfiles"],
   "src/providers/context-cap.ts": ["providerContextCaps"],
   "src/codex/account-priority.ts": ["codexAccountPriorities", "activeCodexAccountPinned"],
   "src/codex/account-pause.ts": ["pausedCodexAccountIds"],
@@ -26,6 +24,9 @@ const writerContracts: Record<string, string[]> = {
 
 const childWriterContracts: Record<string, string[]> = {
   "src/codex/account-auto-switch.ts": ["codexAccountAutoSwitchThresholds"],
+  // Deleting the last known entry must not take one along that another process has stored.
+  "src/server/management/combo-routes.ts": ["combos"],
+  "src/server/management/routing-profile-routes.ts": ["routingProfiles"],
 };
 
 function childDeletionFields(source: string): Set<string> {
@@ -85,7 +86,7 @@ test("child writer contracts tolerate formatting and ignore comments, strings, a
 });
 
 test("live-config writers contain no untracked direct top-level deletion", () => {
-  for (const path of Object.keys(writerContracts)) {
+  for (const path of [...Object.keys(writerContracts), ...Object.keys(childWriterContracts)]) {
     const source = readFileSync(repoPath(path), "utf8");
     expect(source.match(/delete (?:config|cfg)\.[A-Za-z_$][A-Za-z0-9_$]*[;\n]/g) ?? [], path)
       .toEqual([]);

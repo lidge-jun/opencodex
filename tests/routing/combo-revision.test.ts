@@ -283,3 +283,38 @@ test("adopting a stored combo also adopts the combo whose alias the same disk ed
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+for (const key of ["combos", "routingProfiles"] as const) {
+  test(`deleting the last known entry of ${key} keeps one another process stored`, async () => {
+    const home = mkdtempSync(join(tmpdir(), "combo-revision-"));
+    const oldHome = process.env.OPENCODEX_HOME;
+    process.env.OPENCODEX_HOME = home;
+    try {
+      const target = { provider: "fixture", model: "m" };
+      const entry = key === "combos" ? { strategy: "failover", targets: [target] } : { alias: "ocx/a", candidates: [target] };
+      const config = { port: 10100, defaultProvider: "fixture", providers: {
+        fixture: { adapter: "openai-chat", baseUrl: "https://fixture.example/v1", apiKey: "fixture", models: ["m", "n"], liveModels: false },
+      }, [key]: { a: entry } } as unknown as OcxConfig;
+      saveConfig(config);
+      armClaudeCodeBaseline(config);
+      const stored = () => Object.keys(JSON.parse(readFileSync(getConfigPath(), "utf8"))[key] ?? {});
+      const path = key === "combos" ? "combos" : "routing-profiles";
+      const remove = async (id: string) => {
+        const req = new Request(`http://localhost/api/${path}?id=${id}`, { method: "DELETE", headers: { host: "localhost" } });
+        return (await handleManagementAPI(req, new URL(req.url), config, { createManagementConvergeCodex: catalogConvergenceFactory() }))!.status;
+      };
+      const disk = structuredClone(config) as unknown as Record<string, Record<string, unknown>>;
+      disk[key]!.b = key === "combos" ? entry : { ...entry, alias: "ocx/b" };
+      saveConfig(disk as unknown as OcxConfig);
+      expect(await remove("a")).toBe(200);
+      expect(stored()).toEqual(["b"]);
+      expect(Object.keys(config[key] ?? {})).toEqual(["b"]);
+      expect(await remove("b")).toBe(200);
+      expect(stored()).toEqual([]);
+    } finally {
+      if (oldHome === undefined) delete process.env.OPENCODEX_HOME;
+      else process.env.OPENCODEX_HOME = oldHome;
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+}
