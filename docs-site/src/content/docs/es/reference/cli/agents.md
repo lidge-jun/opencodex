@@ -9,9 +9,11 @@ Estos comandos controlan la política del agente y el enrutamiento, inspeccionan
 
 ## Política del agente
 
-### `ocx agent <status|injection|effort|subagents|fallback|roles|sidecar|memory-models|compaction-routing> ...`
+### `ocx agent <status|injection|subagents|fallback|roles|sidecar|request-user-input|memory-models|compaction-routing> ...`
 
-Administre la lista de agentes múltiples sin cabeza, los límites de esfuerzo, la inyección rápida, la reserva y la configuración del sidecar. Utilice `status` para la política actual. Vea [Superficies de los subagentes](/es/guides/sub-agent-surface/) para ver cómo encajan entre sí los modos de superficie, la delegación, el esfuerzo y el comportamiento alternativo.
+Administre la lista de agentes múltiples sin cabeza, la inyección rápida, la reserva y la configuración del sidecar. Utilice `status` para la política actual. Vea [Superficies de los subagentes](/es/guides/sub-agent-surface/) para ver cómo encajan entre sí los modos de superficie, la delegación, el esfuerzo y el comportamiento alternativo.
+
+Utilice `ocx effort` para consultar o cambiar los límites de esfuerzo.
 
 ```bash
 ocx agent subagents set ark/model-a,openai/gpt-5.5
@@ -89,7 +91,7 @@ Los archivos de compactación contienen `model`, `reasoningEffort` opcional, `tr
 
 Las lecturas devuelven únicamente `{memoryModels: blockOrNull}` o `{compactionRouting: blockOrNull}`. Las escrituras añaden `catalogRefreshPending`: si es `false`, el comando termina con código 0, sin garantizar que todos los clientes hayan aplicado el cambio; si es `true`, guarda el cambio y termina con código 1. Si falta la evidencia de ese estado o está mal formada, devuelve null, `verification:"unverified"` y código 1. Vuelve a leer el estado antes de intentar recuperarlo.
 
-### `ocx effort [status|set|clear]`
+### `ocx effort [status|<level>|set|clear|model <provider/model|model>]`
 
 Inspeccione o cambie los límites del esfuerzo de razonamiento del agente principal y del subagente a través del proxy en vivo o la configuración local cuando no haya proxy disponible. Los valores máximos son `low`, `medium`, `high`, `xhigh`, `max` y `ultra`; `-` borra la tapa seleccionada. `none` y `minimal` no son niveles de límite y se rechazan antes de probar el proxy o enviar una actualización, incluso cuando otra opción en el mismo comando es válida. Siguen siendo válidos para `--injection`, que establece el esfuerzo de inyección por separado en lugar de una tapa.
 
@@ -166,7 +168,7 @@ El JSON local es `{ok, target:"local", action, changed, state, sync}` y usa el e
 
 ## Ruteo combinado
 
-### `ocx combo <list|show|set|remove|stats> ...` · `ocx route combo ...`
+### `ocx combo <list|show|set|remove|test|discover|stats> ...` · `ocx route combo ...`
 
 Gestione la conmutación por error combinada y los modelos virtuales round-robin. `ocx route combo` es el alias jerárquico; combos y perfiles de enrutamiento son recursos distintos. Los objetivos combinados usan `provider/model[:weight],provider/model[:weight]`.
 
@@ -370,7 +372,7 @@ ocx logs filter --surface claude --status errors --time-window 1h --scan-limit 2
 
 `ocx observe logs filter` es el alias equivalente. Lee una ventana reciente, filtra localmente y conserva las coincidencias más recientes en su orden original. `--scan-limit` limita las filas leídas (1-2000, por defecto 2000); `--limit` limita las filas devueltas (1-2000, por defecto 200). JSON informa `{schemaVersion:1,logs,cursor,filters,window:{scanLimit,loaded,matched,returned,limit}}`. Los recuentos describen únicamente la ventana examinada, no todo el historial. JSONL solo emite filas; una búsqueda sin coincidencias también termina correctamente. Los metadatos del cursor no son un token para reanudar la búsqueda.
 
-Los selectores incluyen `--surface all|codex|claude|grok`, `--status all|success|errors`, `--time-window all|15m|1h|24h`, `--model`, `--provider`, `--conversation` (alias `--conversationId`), `--intercepted-only`, `--min-tok-per-sec`, `--max-tok-per-sec` y `--protocol-mode all|native|translated|legacy-bridge|blocked|none`. La igualdad de modelo/proveedor se recorta y no distingue entre mayúsculas y minúsculas, incluidos los modelos resueltos/servidos y los intentos. Claude incluye Desktop; Codex significa superficie ausente. El éxito es HTTP 200-299, errores 400-599. Los límites inferiores de tiempo son inclusivos. La velocidad utiliza tok/s de valor-bueno observado, con valores mínimos y máximos inclusivos; los valores no disponibles fallan los filtros de velocidad activos. El protocolo ninguno incluye trazas ausentes o no válidas. La coincidencia de conversaciones utiliza los mismos ID de hash que los registros ordinarios. La interceptación selecciona marcadores de reescritura con valor de cadena.
+Los selectores incluyen `--surface all|codex|claude|grok`, `--status all|success|errors`, `--time-window all|15m|1h|24h`, `--model`, `--provider`, `--conversation`, `--intercepted-only`, `--min-tok-per-sec`, `--max-tok-per-sec` y `--protocol-mode all|native|translated|legacy-bridge|blocked|none`. La igualdad de modelo/proveedor se recorta y no distingue entre mayúsculas y minúsculas, incluidos los modelos resueltos/servidos y los intentos. Claude incluye Desktop; Codex significa superficie ausente. El éxito es HTTP 200-299, errores 400-599. Los límites inferiores de tiempo son inclusivos. La velocidad utiliza tok/s de valor-bueno observado, con valores mínimos y máximos inclusivos; los valores no disponibles fallan los filtros de velocidad activos. El protocolo ninguno incluye trazas ausentes o no válidas. La coincidencia de conversaciones utiliza los mismos ID de hash que los registros ordinarios. La interceptación selecciona marcadores de reescritura con valor de cadena.
 
 Las banderas desconocidas, repetidas o conflictivas, los límites inválidos y las opciones follow/events no admitidas en estos filtros se rechazan antes del descubrimiento: se escribe un error en stderr y se termina con código 2. Los fallos operativos, incluidos los del descubrimiento y las lecturas malformadas, demasiado grandes, rechazadas o fallidas por transporte, escriben un error en stderr y terminan con código 1. No se interpretan como un valor cero ni como resultados vacíos. Para reducir el tamaño de la respuesta, reduce el límite de exploración; reducir el límite de salida no cambia la consulta. Para streaming, usa los comandos de seguimiento independientes que se describen a continuación.
 
@@ -791,7 +793,7 @@ Cambiar un alias durante Aplicar o una actualización puede causar un conflicto 
 reintenta con el catálogo actual. Los alias eliminados o renombrados migran en la siguiente actualización
 correcta, que sigue rechazando ediciones ajenas. Consulta [la guía de integraciones](/es/guides/integrations/#opt-in-alias-model-names).
 
-### `ocx export --client <opencode|pi|omp|hermes|openclaw|kimi|gajae|dsh|mcode|zcode|prime|aside|raycast|omo|cline|kilo|commandcode|droid>`
+### `ocx export --client <opencode|pi|omp|hermes|openclaw|kimi|gajae|dsh|mcode|zcode|prime|aside|raycast|omo|cline|kilo|commandcode|droid|gemini-cli>`
 
 Imprima una configuración de cliente conectada al proxy en ejecución. El comando serializa el bloque del proveedor `opencodex` (URL base, lista de modelos y el marcador de posición de referencia de credenciales o loopback del cliente) en el formato nativo del cliente seleccionado.
 
@@ -802,7 +804,7 @@ Las exportaciones de OpenCode y Kilo preservan los límites efectivos del modelo
 
 | Bandera | Medidas adoptadas |
 | --- | --- |
-| `--client <opencode\|pi\|omp\|hermes\|openclaw\|kimi\|gajae\|dsh\|mcode\|zcode\|prime\|aside\|raycast\|omo\|cline\|kilo\|commandcode\|droid>` | Requerido. Selecciona el dialecto de configuración del cliente. |
+| `--client <opencode\|pi\|omp\|hermes\|openclaw\|kimi\|gajae\|dsh\|mcode\|zcode\|prime\|aside\|raycast\|omo\|cline\|kilo\|commandcode\|droid\|gemini-cli>` | Requerido. Selecciona el dialecto de configuración del cliente. |
 | `--json` | Imprima el documento generado como JSON en stdout para scripts. Esto es JSON incluso cuando el formato nativo del cliente seleccionado es YAML, TOML o JSON5. |
 | `--out <path>` | Escriba el formato de configuración nativo del cliente en `<path>`. Se niega a reemplazar un archivo existente. |
 | `--force` | Permite que `--out` reemplace un archivo existente. |
@@ -835,6 +837,9 @@ Sin `--json`, la configuración generada conduce, luego la ruta de destino canó
 | `kilo` | primero existente `kilo.jsonc`, `kilo.json`, `opencode.jsonc`, `opencode.json`, o `config.json` bajo `~/.config/kilo` (`XDG_CONFIG_HOME` reubica ese directorio); utiliza `kilo.jsonc` cuando no existe ninguno | `kilo.jsonc` | `OPENCODEX_KILO_API_KEY` |
 | `commandcode` | `~/.commandcode/providers.json` (en Windows con el inicio predeterminado: usar `HOME ?? USERPROFILE` solo si no está en blanco y Windows-absoluto, de lo contrario `homedir()`; se conserva una vivienda suministrada por separado; adjuntar `.commandcode\providers.json`) | `providers.json` | solo loopback; `apiKey: false`; no hay variable de entorno |
 | `droid` | `~/.factory/settings.json` ( `%USERPROFILE%\.factory\settings.json` en Windows) | `factory-settings.json` | loopback solamente; no hay variable de entorno |
+| `gemini-cli` | dos líneas para `~/.gemini/.env` (`GEMINI_CLI_HOME` cambia la ubicación); también requiere `security.auth.selectedType: gemini-api-key` en `settings.json` | `gemini-cli.env` | ninguna — marcador de loopback |
+
+La exportación de Gemini CLI no incluye lista de modelos e indica 0 modelos. Elige el modelo al iniciarlo con `gemini -m <provider>/<model>`. Si `~/.gemini/.env` ya tiene una `GEMINI_API_KEY`, consérvala y añade solo la otra línea. Si ese archivo no existe y `~/.env` contiene variables, copia al archivo nuevo las que Gemini CLI necesita, porque solo lee el primero que encuentra. Consulta la [sección de Gemini CLI en inglés](/guides/integrations/#gemini-cli).
 
 La exportación DSH administrada requiere DSH 0.1.0-rc.6 o más reciente y solo posee `llm-pi-ai.providers.opencodex`. DSH recarga ese proveedor; el modelo predeterminado del usuario y `deepseek-official` permanecen intactos. Esta exportación es solo loopback y no tiene credenciales reales. La importación de DSH 0.1.7 y más reciente `settings.yaml` una vez en el primer perfil que arranca y luego lo cambia el nombre, por lo que la integración del panel escribe el mismo proveedor en la fila `llm-pi-ai` del perfil de escritorio `$DSH_HOME/profiles/desktop/cordis.patch.yml` una vez que existe ese perfil.
 

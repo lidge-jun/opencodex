@@ -9,6 +9,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use tokio::io::AsyncReadExt;
 
 use crate::env::agy_acp_probe_env;
+use crate::launch::WorkspaceGuard;
 use crate::process::{LaunchSpec, ManagedChild, ReapOptions, TurnWorkspace, resolve_program};
 
 pub const AGY_ACP_MIN_VERSION: (u32, u32, u32) = (1, 5, 3);
@@ -114,10 +115,7 @@ fn parse_component(s: &str) -> Option<u32> {
 fn is_valid_semver_section(section: &str) -> bool {
     !section.is_empty()
         && section.split('.').all(|seg| {
-            !seg.is_empty()
-                && seg
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            !seg.is_empty() && seg.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
         })
 }
 
@@ -156,8 +154,11 @@ pub async fn run_version_probe(
         cwd: workspace.dir.clone(),
         env,
     };
+    let guard = WorkspaceGuard::new(workspace);
     let Ok(mut child) = ManagedChild::spawn(&spec) else {
-        let _ = workspace.remove_after_spawn_error().await;
+        if let Some(workspace) = guard.release() {
+            let _ = workspace.remove_after_spawn_error().await;
+        }
         return VersionProbeResult::Unreadable;
     };
     // Close stdin immediately so `--version` never blocks on input.
@@ -193,18 +194,20 @@ pub async fn run_version_probe(
 
     let reap_res = child.reap_process_tree(reap_opts).await;
     let output = match reap_res {
-        Ok(Some(status)) if status.success() => {
-            let _ = workspace.remove();
-            raw_output
+        Ok(Some(status)) if status.success() => raw_output,
+        Ok(_) => None,
+        Err(_) => {
+            guard.keep();
+            return VersionProbeResult::Unreadable;
         }
-        Ok(_) => {
-            let _ = workspace.remove();
-            None
-        }
-        Err(_) => return VersionProbeResult::Unreadable,
     };
+    drop(guard);
 
-    if read_executable_identity(binary).as_ref().map(|i| &i.fingerprint) != Some(&initial.fingerprint) {
+    if read_executable_identity(binary)
+        .as_ref()
+        .map(|i| &i.fingerprint)
+        != Some(&initial.fingerprint)
+    {
         return VersionProbeResult::Unreadable;
     }
 

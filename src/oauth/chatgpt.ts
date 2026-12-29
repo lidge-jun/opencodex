@@ -1,3 +1,4 @@
+import { CredentialNotDurableError, CredentialNotSentError, reportRotatedToken, sendTokenRequest, type ReportRotatedToken } from "./credential-protocol/exchange";
 import { OAuthCallbackFlow } from "./callback-server";
 import { CHATGPT_CLIENT_ID, CHATGPT_TOKEN_URL, credsFromToken, decodeJwtPayload, extractAccountId, extractEmail } from "./chatgpt-shared";
 import type { OAuthController, OAuthCredentials } from "./types";
@@ -16,7 +17,7 @@ export const CHATGPT_FETCH_TIMEOUT_MS = 30_000;
 export class ChatGptTokenRequestError extends Error {
   readonly terminal = false;
 
-  constructor(kind: "abort" | "timeout" | "transport") {
+  constructor(kind: "abort" | "timeout" | "transport", readonly requestNotSent = false) {
     super(kind === "abort" ? "ChatGPT token request cancelled"
       : kind === "timeout" ? "ChatGPT token request timed out" : "ChatGPT token request failed");
     this.name = kind === "abort" ? "AbortError" : kind === "timeout" ? "TimeoutError" : "ChatGptTokenRequestError";
@@ -30,7 +31,7 @@ const CHATGPT_SUCCESS_BODY_MAX_BYTES = 64 * 1024;
 async function chatGptTokenRequest(
   body: URLSearchParams | Record<string, string>,
   label: "ChatGPT refresh" | "ChatGPT token exchange",
-  options: { signal?: AbortSignal; timeoutMs?: number },
+  options: { signal?: AbortSignal; timeoutMs?: number; refreshFallback?: string; onRotated?: ReportRotatedToken },
 ): Promise<OAuthCredentials> {
   const controller = new AbortController();
   const onAbort = () => controller.abort(new ChatGptTokenRequestError("abort"));
@@ -42,7 +43,7 @@ async function chatGptTokenRequest(
   try {
     controller.signal.throwIfAborted();
     const isForm = body instanceof URLSearchParams;
-    const response = await fetch(TOKEN_URL, {
+    const response = await sendTokenRequest(TOKEN_URL, {
       method: "POST",
       headers: {
         "Content-Type": isForm ? "application/x-www-form-urlencoded" : "application/json",
@@ -62,11 +63,14 @@ async function chatGptTokenRequest(
       throw endpointError;
     }
     if (result.oversized) throw new ChatGptTokenRequestError("transport");
-    return credsFromToken(JSON.parse(text) as Record<string, unknown>);
+    const answer = JSON.parse(text) as Record<string, unknown>;
+    if (options.refreshFallback) await reportRotatedToken(answer?.refresh_token, options.refreshFallback, options.onRotated);
+    return credsFromToken(answer, options.refreshFallback);
   } catch (error) {
     if (controller.signal.aborted) throw controller.signal.reason;
     if (endpointError && error === endpointError) throw endpointError;
-    throw new ChatGptTokenRequestError("transport");
+    if (error instanceof CredentialNotDurableError) throw error;
+    throw new ChatGptTokenRequestError("transport", error instanceof CredentialNotSentError);
   } finally {
     clearTimeout(timer);
     options.signal?.removeEventListener("abort", onAbort);
@@ -178,11 +182,19 @@ export function inspectChatGptDomainClaim(token: string): ChatGptDomainClaim {
 }
 
 /**
- * Identity-agreement view of one token for security-sensitive bindings. `accountId` follows the
- * existing extractAccountId precedence (top-level, then namespaced, then organizations[0]).
- * `conflict` is true only when the two chatgpt_account_id encodings are both present and
- * disagree — organizations entries are workspace memberships, not identity, so they never
- * participate. Never logs token material.
+ * The workspace a token names, or undefined when it names none or names two. This is the only claim
+ * that may be paired with the token in a `ChatGPT-Account-Id` header or bound to a stored account.
+ */
+export function explicitChatGptAccountId(token: string | undefined): string | undefined {
+  const claim = token ? inspectChatGptDomainClaim(token) : undefined;
+  return claim?.kind === "valid" ? claim.accountId : undefined;
+}
+
+/**
+ * Identity-agreement view of one token for security-sensitive bindings. `accountId` is an explicit
+ * chatgpt_account_id, top-level before namespaced. `conflict` is true only when the two encodings
+ * are both present and disagree. organizations entries are workspace memberships, not identity, so
+ * they never participate. Never logs token material.
  */
 export function extractAccountIdClaims(token?: string): { accountId: string | undefined; conflict: boolean } {
   if (!token) return { accountId: undefined, conflict: false };
@@ -191,10 +203,8 @@ export function extractAccountIdClaims(token?: string): { accountId: string | un
   const top = payload.chatgpt_account_id;
   const ns = payload[CHATGPT_AUTH_NAMESPACE];
   const nested = ns && typeof ns === "object" ? (ns as Record<string, unknown>).chatgpt_account_id : undefined;
-  const orgs = payload.organizations;
-  const org = Array.isArray(orgs) ? usableAccountId(orgs[0]?.id) : undefined;
   return {
-    accountId: usableAccountId(top) ?? usableAccountId(nested) ?? org,
+    accountId: usableAccountId(top) ?? usableAccountId(nested),
     conflict: typeof top === "string" && typeof nested === "string" && top.trim() !== nested.trim(),
   };
 }
@@ -270,11 +280,11 @@ export async function loginChatGPT(
 
 export async function refreshChatGPTToken(
   refreshToken: string,
-  options: { signal?: AbortSignal; timeoutMs?: number } = {},
+  options: { signal?: AbortSignal; timeoutMs?: number; onRotated?: ReportRotatedToken } = {},
 ): Promise<OAuthCredentials> {
   return chatGptTokenRequest({
     client_id: CLIENT_ID,
     grant_type: "refresh_token",
     refresh_token: refreshToken,
-  }, "ChatGPT refresh", options);
+  }, "ChatGPT refresh", { ...options, refreshFallback: refreshToken });
 }

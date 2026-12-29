@@ -13,23 +13,32 @@
 import {
   appendOperation,
   appendTombstone,
+  beginPendingOperation,
   captureSnapshot,
   clearPruneFailure,
   countSnapshots,
   discardUncommittedSnapshot,
+  endPendingOperation,
   findOperation,
   findCommittedOperation,
+  hasOperationRow,
   listOperations,
+  listPendingOperations,
+  listUnknownPendingOperations,
   markPruneFailure,
+  mayHaveLaterOperation,
   pruneSnapshots,
   readMaintenance,
   readSnapshot,
+  setAsidePendingOperation,
   type JournalEntry,
   type JournalTombstone,
   type MaintenanceState,
+  type PendingOperation,
+  type PendingOperationFile,
   type SnapshotRef,
 } from "./journal";
-import { fileIO, type IntegrationIO } from "./config-io";
+import { fileIO, type IntegrationIO, type IntegrationTransaction } from "./config-io";
 import {
   deleteRecord,
   integrationsDir,
@@ -53,6 +62,18 @@ export interface IntegrationStateStore {
   listOperations(clientId?: IntegrationClientId, limit?: number): JournalEntry[];
   findOperation(opId: string): JournalEntry | null;
   findCommittedOperation(opId: string): JournalEntry | null;
+  /** Whether history lists the operation; the commit point recovery decides by. */
+  hasOperationRow(opId: string): boolean;
+  /** Whether an operation that ignores pending files may have changed the client since. */
+  mayHaveLaterOperation(operation: PendingOperation): boolean;
+  /** Write a change down before its client file is touched; see journal.ts `PendingOperation`. */
+  beginPendingOperation(transaction: IntegrationTransaction): void;
+  endPendingOperation(entry: Pick<JournalEntry, "clientId" | "configPath" | "opId">): void;
+  /** Changes a crash interrupted, or that another process is making now. Only a lock holder may tell. */
+  listPendingOperations(): PendingOperationFile[];
+  /** Pending files of clients only a newer version knows. They stay, and an uninstall refuses while there is one. */
+  listUnknownPendingOperations(): { path: string; clientId: string }[];
+  setAsidePendingOperation(file: PendingOperationFile): void;
   captureSnapshot(clientId: IntegrationClientId, opId: string, text: string | null): SnapshotRef;
   discardUncommittedSnapshot(clientId: IntegrationClientId, opId: string): void;
   readSnapshot(entry: JournalEntry):
@@ -93,6 +114,13 @@ export function createIntegrationStateStore(root: string = integrationsDir()): I
     listOperations: (clientId, limit) => listOperations(clientId, limit, dir),
     findOperation: opId => findOperation(opId, dir),
     findCommittedOperation: opId => findCommittedOperation(opId, dir),
+    hasOperationRow: opId => hasOperationRow(opId, dir),
+    mayHaveLaterOperation: operation => mayHaveLaterOperation(operation, dir),
+    beginPendingOperation: transaction => beginPendingOperation(transaction, dir),
+    endPendingOperation: entry => endPendingOperation(entry, dir),
+    listPendingOperations: () => listPendingOperations(dir),
+    listUnknownPendingOperations: () => listUnknownPendingOperations(dir),
+    setAsidePendingOperation: file => setAsidePendingOperation(file),
     captureSnapshot: (clientId, opId, text) => captureSnapshot(clientId, opId, text, dir),
     discardUncommittedSnapshot: (clientId, opId) => discardUncommittedSnapshot(clientId, opId, dir),
     readSnapshot: entry => readSnapshot(entry, dir),

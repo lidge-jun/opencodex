@@ -157,6 +157,9 @@
     "*": ["low,medium,high,xhigh,max"],
     "hy3": ["low,high"]
   },
+  "codex-app-server": {
+    "*": ["low,medium,high,xhigh"]
+  },
   "command-code": {
     "MiniMaxAI/MiniMax-M3": ["low,medium,high,xhigh,max"],
     "Qwen/Qwen3.6-35B-A22B": ["low,medium,high,xhigh"],

@@ -86,6 +86,61 @@ admission charges inline video by size at about 1,250 bytes per token (a clip in
 form is charged its largest possible size, since Responses passthrough still forwards it) and a fetched URL as one
 minute (6,000 tokens). The refusal names neither the URL nor the bytes.
 
+## Codex (App Server) input
+
+The `codex-app-server` provider sends images and audio in user messages to the installed Codex CLI
+as native turn input.
+
+| Input | Accepted | Limit |
+| --- | --- | --- |
+| Images | inline base64 PNG, JPEG, WebP and GIF | 3 MiB each, 16 per turn |
+| Audio | inline base64 WAV and MP3 | 4 MiB each |
+| All attachments in one turn | | 5 MiB |
+
+Sizes are decoded bytes. An image `detail` of `low` is not supported by the CLI, so the image is sent
+at the default detail. A JSON schema response format, a `fast`, `flex`, `default` or `priority`
+service tier, and hidden reasoning summaries are forwarded for the turn.
+
+These requests return HTTP 400 before the CLI starts:
+
+- `unsupported_input_modality` for remote or file-backed images, attachments outside user messages or Codex function results,
+  documents, video, local file paths, and requests over a size limit.
+- `unsupported_capability` for tools without a resumable caller identity or for unsupported declarations
+  such as hosted tools. Compaction and `tool_choice: "none"` omit tools.
+
+For a request with attachments, OpenCodex then reads the model list of the installed CLI. A listed
+model must declare the attachment's type. A model that is not in the list can receive images, and audio
+is refused. Update the Codex CLI if it is too old for an attachment or option and rejects the turn.
+OpenCodex does not resend the turn without the attachment.
+
+These later refusals are also 400 errors. A streaming request receives them as the HTTP status until the
+CLI accepts the turn, for at most 30 seconds. After that the response has started, and the error arrives
+in the stream.
+
+### Client functions
+
+Use plain function tools with automatic tool choice. The installed CLI must confirm
+`isolatedDynamicTools` or the request fails with `unsupported_capability`. Function names can use
+up to 128 letters, digits, underscores or hyphens. Built-in names and names starting with `mcp`
+are reserved. OpenCodex forwards the calls to your client for execution.
+
+For HTTP, send an OpenCodex API key and a stable `thread-id` header. Omit `previous_response_id`,
+`conversation` and `stream_id`. For WebSocket requests, stay on the same connection and thread.
+Keep the same manually selected profile, model, instructions and tool definitions.
+
+Return every call ID in the batch exactly once within 150 seconds. Responses clients send
+`function_call_output` with text or inline `input_image` data URLs under the image limits above.
+If the model lacks image support, OpenCodex returns HTTP 400 `unsupported_input_modality`.
+You can still return the batch with text results before the original deadline.
+
+Send new instructions in a separate turn after the tool exchange finishes. Mixing new messages
+with pending results returns HTTP 400 and leaves the batch available for a corrected request.
+Once a result has been accepted, the next user message can follow it directly in the history.
+Replayed function images count toward the attachment limits on a new turn.
+If another batch arrives, return its results in the next request. A partial or mismatched batch
+leaves the original calls pending until expiry. Disconnecting during delivery or resume, revoking
+the key or closing the WebSocket ends the turn.
+
 ## Checkpoint continuation after routed compaction
 
 On third-party Responses routes that support native compaction triggers, OpenCodeX keeps
@@ -1176,9 +1231,8 @@ Ultrafast row.
 Protocol v1 (newline-delimited JSON-RPC on stdio).
 **Auth:** none in OpenCodex; the CLI owns its Google sign-in.
 
-- When the desktop app starts its bundled proxy, it enables delegation only if the app inherited
-  `OCX_AGY_ACP_DELEGATION=1` at launch. A project `.env` cannot enable it. Connecting to an existing
-  proxy leaves that proxy's setting unchanged.
+- When the desktop app starts its bundled proxy, the proxy inherits `OCX_AGY_ACP_DELEGATION` from the app's own
+  environment. Connecting to an existing proxy leaves that proxy's setting unchanged.
 - `runTurn` only: drives an ACP child process (`initialize`, `session/new` or `session/resume`, `session/set_config_option`, `session/prompt`).
   When the CLI advertises `sessionCapabilities.resume`, an initialized child can stay alive for up to 15 minutes (up to 8 live processes) to serve a matched follow-up directly via `session/prompt` without re-spawning.
   The model and thinking level are selected through the options the CLI advertises; the selected Gemini model must be
@@ -1216,7 +1270,7 @@ Protocol v1 (newline-delimited JSON-RPC on stdio).
   can be far below the history Codex holds and later replays in full to another model. Usage therefore reports the larger
   of the CLI's checkpoint and an estimate of the whole request (system text, history, tool results and tool schemas) as
   the context in use (`total_tokens`). Request logs and cost keep the CLI's own input and cache counts. When that
-  history nears the window, this preset refuses Codex's automatic compaction by default. The refusal asks the user to run
+  history nears the window, Codex's automatic compaction runs on this provider unless the row is restricted. The refusal then asks the user to run
   `/compact` or to route automatic compaction to another model with `compactionRouting` (its `triggers` must include `"auto"`).
 - For replay troubleshooting, enable provider debug with `ocx debug provider on`. Every translated `session/prompt`
   emits `agy-acp:prompt-delivery` with `mode` (`"full-replay"` or `"resume-delta"`), ingress/prompt byte counts, the
@@ -1229,9 +1283,9 @@ Protocol v1 (newline-delimited JSON-RPC on stdio).
   request is kept as a priority block too, even when it looks like client metadata. `agy-acp:failure` reports a fixed
   failure code. None of these diagnostics includes prompt or child text or content hashes.
 - Permission requests are answered `cancelled`, file system and terminal requests from the CLI are not executed, and
-  errors carry fixed text: the CLI's stderr and its error messages are never returned. When client tools are staged via
-  the `opencodex` MCP server, `session/new` and `session/resume` disable `agy`'s built-in local file, command, and
-  subagent tools (while keeping `search_web` enabled) and order staged tools canonically for prompt-cache stability. If
+  errors carry fixed text: the CLI's stderr and its error messages are never returned. Every
+  `session/new` and `session/resume` disables `agy`'s built-in local file, command, and subagent tools (while keeping
+  `search_web` enabled), with or without client tools. Client tools staged via the `opencodex` MCP server are ordered canonically for prompt-cache stability. If
   a refused built-in tool permission ends with `end_turn` and empty output, OpenCodex returns `502 agy_acp_cancelled`
   instead of an empty `200` (`max_tokens` still returns a truncated result). Mid-turn RPC quota errors map to fixed
   `agy_acp_quota_exhausted` (`rate_limit_error`, with any strictly validated RFC 3339 reset timestamp), returned as HTTP
@@ -1256,17 +1310,16 @@ Protocol v1 (newline-delimited JSON-RPC on stdio).
   failure so the catalog records `provider` and falls back to the stale or configured catalog.
 - `end_turn` completes; `max_tokens` truncates the answer. A `refusal` ends a Responses stream with `response.failed` and `invalid_prompt` so Codex stops retrying.
   `max_turn_requests`, an unrequested `cancelled` and an unknown stop reason fail the turn.
-- By default, refuses subagent, spawned-thread, Codex memory and automatic compaction turns, combo members and combo decision calls, and
-  subagent-fallback routing. Chat Completions, Responses and Responses Compact return `403 agy_acp_interactive_only`
-  for labeled unattended turns. Gemini and Ollama generation routes apply the same policy and
-  return HTTP 403 in their native error format. Responses WebSocket applies the automatic compaction check to each frame. Manual
-  compaction remains available. OpenCodex determines locality from the observed connection and refuses requests carrying
-  recognized forwarding headers. A loopback relay or SSH port forward that adds none can still appear local.
-  On the public listener, declare the reverse proxy in `dashboardTrustedProxy` or keep this port out of the relay.
-  For the standalone executable, direct Bun runs and the npm or pnpm launcher, set the variable in the parent process environment before starting the proxy. A project `.env` file cannot enable delegation. Delegation stays off if the runtime cannot confirm the inherited value. Starting the proxy with `OCX_AGY_ACP_DELEGATION=1` lifts these refusals and the local-connection refusal for a
-  single user's own clients and disables the built-in `agy` local tools on every session. Config validation still
-  refuses this provider as a direct combo target or other automatic selector, though an existing redirect can resolve
-  to it.
+- Every request the proxy admits can use the provider by default. With `restrictToLocalInteractive: true` on the row, or
+  `OCX_AGY_ACP_DELEGATION=0` in the environment that starts the proxy, it refuses subagent, spawned-thread, Codex memory
+  and automatic compaction turns, combo members and combo decision calls, subagent-fallback routing, and requests that are
+  not local. Chat Completions, Responses and Responses Compact then return `403 agy_acp_interactive_only` or
+  `403 agy_acp_local_only`. Gemini and Ollama generation routes apply the same policy and return HTTP 403 in their native
+  error format. Responses WebSocket applies the automatic compaction check to each frame. Manual compaction remains
+  available. OpenCodex determines locality from the observed connection and refuses requests carrying recognized
+  forwarding headers. A loopback relay or SSH port forward that adds none can still appear local, so declare the reverse
+  proxy in `dashboardTrustedProxy` or keep this port out of the relay. `OCX_AGY_ACP_DELEGATION=1` allows requests even on a
+  restricted row, and a `1` in a project `.env` file is ignored.
   See the [API-key catalog](/guides/api-key-catalog/#antigravity-cli-acp-local).
 
 ## `azure-openai` (alias: `azure`)

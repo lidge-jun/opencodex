@@ -39,7 +39,7 @@ test("a short type scale with tabular figures", async () => {
 test("no decorative motion, gradient fills or oversized titles in v2 code", async () => {
   // Status dots do not pulse and buttons are flat fills. Page titles use text-title, so a
   // hand-sized 24px/26px heading cannot creep back in.
-  const roots = ["src/components/ui-v2", "src/pages", "src/components/v2-accounts", "src/components/v2-connect",
+  const roots = ["src/components/shared", "src/components/ui-v2", "src/pages", "src/components/v2-accounts", "src/components/v2-connect",
     "src/components/v2-logs", "src/components/v2-models", "src/components/v2-proxy", "src/components/v2-startup",
     "src/components/v2-subagents", "src/components/v2-usage"];
   const offenders: string[] = [];

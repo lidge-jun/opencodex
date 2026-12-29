@@ -33,7 +33,7 @@ bun run dev:gui
 
 **记住此设备** 默认关闭。直接 HTTPS 仪表板（或本地回环）会将管理员令牌交换为服务器签发的 HttpOnly、SameSite=Strict 设备 Cookie，以及单独存入本站 localStorage 的设备证明。HTTPS 下 Cookie 启用 Secure 且仅限本主机。Cookie 和证明都不是管理员令牌，且都不能单独使用。同一主机名的不同端口共享 Cookie；按来源隔离的证明将记住的设备绑定到本仪表板来源。仍建议使用专用主机名。管理员令牌不存入 localStorage 或 sessionStorage。浏览器存储不可用或无法保存证明时，记住设备会报告不可用。对于位于终止 TLS 的反向代理之后的独立仪表板，OpenCodex 看到的是普通 HTTP 请求，因此会拒绝为该地址记住设备；登录对话框会说明原因并关闭该选项，不勾选记住设备仍可正常登录。受信任的 Hub 管理监听器例外，仍可记住设备。例外：独立模式下配置 `dashboardTrustedProxy` 后，经由这一个代理也可以记住设备（需指定确切的 HTTPS 来源、代理的 IP 地址和要信任的请求头；详见英文指南的“Remember behind a reverse proxy”）。
 
-私有 dashboard-sessions.json 保存 Cookie、证明、管理员凭据和浏览器标识的哈希、服务器来源及固定30天有效期。重新打开 Safari 主屏幕应用时，有效设备记录可恢复短期会话。记住的会话不能批准需要同意的操作：GitHub 星标、重置额度消费、提示词层编辑、Meta Muse 登录、桌面兼容性更改或配额验证。这些操作请使用新的本地会话或已配对会话。当前登录无法使用重置时，重置对话框会禁用操作并说明原因。绑定到 `0.0.0.0` 等非回环地址的独立代理不会签发这两种会话，因此其仪表板可以显示重置，但无法使用。这种情况下，请使用支持 HTTPS 配对或 Tailscale 登录的[Hub 角色](/zh-cn/guides/remote-hub/)。在共享主机上，请勿仅为此改用回环绑定：回环绑定不检查代理 API 密钥，任何本地用户都可以使用该代理。中继、跨来源和远程明文 HTTP 不支持记住设备。过期、浏览器标识改变，或更换管理员令牌并重启服务器后需重新登录。
+私有 dashboard-sessions.json 保存 Cookie、证明、管理员凭据和浏览器标识的哈希、服务器来源及固定30天有效期。重新打开 Safari 主屏幕应用时，有效设备记录可恢复短期会话。记住的会话不能批准需要同意的操作：GitHub 星标、重置额度消费、提示词层编辑、Meta Muse 登录、桌面兼容性更改或配额验证。这些操作请使用新的本地会话或已配对会话。当前登录无法使用重置时，重置对话框会禁用操作并说明原因。监听所有接口（`0.0.0.0` 或 `::`）的独立代理不会自动启动这种会话。请在 `http://127.0.0.1:<port>` 打开仪表板（如果代理在另一台计算机上，请通过 `ssh -L <port>:127.0.0.1:<port> <server>` 连接），在该计算机的终端中运行 `ocx gui pair --origin http://127.0.0.1:<port>`，然后在重置对话框中输入代码。会话有效期为五分钟。不是来自回环地址的连接会被拒绝，包括经过容器发布端口（请使用主机网络）和反向代理的连接。绑定到单个非回环地址的代理无法签发这两种会话，请使用支持 HTTPS 配对或 Tailscale 登录的[Hub 角色](/zh-cn/guides/remote-hub/)。在共享主机上，请勿仅为此改用回环绑定：回环绑定不检查代理 API 密钥，任何本地用户都可以使用该代理。中继、跨来源和远程明文 HTTP 不支持记住设备。过期、浏览器标识改变，或更换管理员令牌并重启服务器后需重新登录。
 
 侧栏或移动操作中的 **忘记此设备** 以及退出登录成功后，会立即撤销该记录及其所有派生会话，并删除浏览器证明。退出失败时保留证明以便重试。服务器在发布更改前将记录内容同步到磁盘；崩溃后目录项的持久性为尽力保证。旧令牌存储键会直接删除，不读取或迁移。仅在可信设备启用；不会恢复 Safari 密码自动填充。
 
@@ -65,7 +65,7 @@ bun run dev:gui
 | **Codex 自动启动** | 允许已安装的 Codex launcher shim 运行 `ocx ensure`。此开关不会安装 shim 或后台服务。 |
 | **遥测** | 在 **Proxy details**（`#proxy-telemetry`）下切换**共享匿名使用统计**并查看**预览 JSON**。首次运行或更新后的同意弹窗仅在点击**继续**时保存选择（`PUT /api/telemetry`），关闭弹窗不会记录任何内容。参见[遥测与隐私](/zh-cn/guides/telemetry/)。 |
 | **Providers** | 添加、编辑、设为默认（仅已启用）、启用/禁用、删除 provider，并在支持时管理 OAuth 账号池和 API key 池。删除当前默认时，会切换到剩余的第一个已启用 provider（若存在）；否则拒绝删除并保留当前默认。Claude（Anthropic）OAuth 池中，每个已登录账号显示各自的 5 小时与周限额条（用量按凭证计）；探测失败时保留上次已知数值并标记为暂时不可用。 未选中任何 provider 时显示的 Providers 概览带有**刷新全部额度**按钮，会在服务端一次性重新读取所有已配置的 provider；上游探测失败的 provider 会保留上次已知数值，因此状态文案只表示检查已完成，而不声称每个数值都是最新的，各行自身的检查时间仍是该 provider 的新鲜度信号。 |
-| **Add provider** | 标签页上方的单个搜索框可同时搜索账号、免费、本地、付费四个标签页。搜索时选中的标签页不会跳转，结果按标签页分组并显示数量。本地运行时（Ollama、vLLM、LM Studio、oMLX、Rapid-MLX、LiteLLM）拥有独立标签页，过长的说明会截断为两行，点击即可查看全文。 |
+| **Add provider** | 标签页上方的单个搜索框可同时搜索 ACP / SDK、账号、免费 API、付费 API、本地五个标签页。搜索时选中的标签页不会跳转，结果按标签页分组并显示数量。订阅 CLI 与 ACP 预设位于 **ACP / SDK** 标签页，本地运行时（Ollama、vLLM、LM Studio、oMLX、Rapid-MLX、LiteLLM）位于末尾的 **本地** 标签页，过长的说明会截断为两行，点击即可查看全文。 |
 | **Codex Auth** | 添加 ChatGPT/Codex 池账号，选择下一 session 的账号，刷新 5h / 每周 / 30d 配额，启用或停用配额自动切换，设置其 1–100% 阈值和临时故障 failover。 |
 | **Subagents** | 在 `spawn_agent` override 列表中置顶最多 16 个原生或路由模型。 |
 | **Models** | 开关原生 GPT 与路由模型，配置 provider allowlist、上下文上限、v1/base/v2 以及 v2 thread 数量。页面会区分已保存到中心端、此客户端已获取以及已在运行中的客户端生效这三种状态。获取时间不能证明内容包含中心端的最新保存，运行时生效状态会明确显示为尚未验证。 |
@@ -151,7 +151,7 @@ Dashboard 的 **Sub-agent delegation** 选择器会保存 `injectionModel`，以
 
 ## Remote Hub 会话、密钥与用量
 
-控制台管理平面与 client→hub 的模型流量相互独立。**连接 → API 密钥** 显示待处理轮换，只显示一次替换密钥，并要求显式提交或中止。浏览器 logout 只使当前会话失效。连接时从 hub 按 `apiKeyId` 过滤用量；断开后使用本地记录，两者不会镜像。
+控制台管理平面与 client→hub 的模型流量相互独立。**路由 → API 密钥** 显示待处理轮换，只显示一次替换密钥，并要求显式提交或中止。浏览器 logout 只使当前会话失效。连接时从 hub 按 `apiKeyId` 过滤用量；断开后使用本地记录，两者不会镜像。
 
 ### 查看已保存的 API 密钥
 
@@ -160,7 +160,7 @@ Dashboard 的 **Sub-agent delegation** 选择器会保存 `injectionModel`，以
 这项仅限会话的操作。请使用现有的 Remote Hub 配对流程，或在可用时通过可信 Tailscale 身份登录。
 
 本地配对表单仅在通过 HTTP、以字面 IP 地址 `127.0.0.1` 或 `[::1]` 打开的同源独立控制台中提供。
-来源必须与服务器配置的回环 IP 绑定一致。如果通过 `localhost` 或其别名打开，请先检查服务器绑定：
+来源必须与服务器配置的回环 IP 绑定一致；如果服务器监听所有接口，则必须使用其端口。如果通过 `localhost` 或其别名打开，请先检查服务器绑定：
 绑定为 `127.0.0.1` 时重新打开 `http://127.0.0.1:<port>`，绑定为 `::1` 时重新打开
 `http://[::1]:<port>`，然后配对。hostname 配置为 `localhost` 的服务器没有符合条件的本地配对来源。
 控制台无法从别名 URL 判断实际绑定，因此只显示通用拒绝说明，不建议替代 URL。
@@ -213,6 +213,14 @@ Providers 概览会单独汇总 Pool 模式的显示专用加权容量估算，�
 下一次容量恢复。可见字段、覆盖不完整的含义以及路由边界，请参阅
 [提供商概览中的账户池容量](/zh-cn/guides/providers/#提供商概览中的账户池容量)。
 
+## 账号与额度 · 多账号认证
+
+- 在账号的「显示更多操作」中开启「使用剩余包含配额」，即可在达到切换阈值后继续使用该账号。付费额度设置保持不变。对于 Codex 桌面应用的内置登录槽位，此设置还会绕过主账号的配额锁定，切换登录账号后仍然有效。
+- 在「高级设置」中开启「保留已登录账号的配额」后，新会话会优先使用其他账号。回退请求和指定账号的请求仍可使用该配额。默认保留现有会话绑定。
+- 单独确认「解除现有绑定」后，下次请求前会解除相关会话绑定和匹配的固定选择。预览可能变化，实际以提交时的桌面账号、关联账号和固定选择为准。关闭设置不会恢复这些绑定或固定选择。
+- 已暂停的 Codex 池账号和受支持的 Anthropic OAuth 账号可选择「状态正常时恢复」。如果最新用量检查失败，界面会说明账号仍处于暂停状态的原因。你也可以手动选择「恢复」。
+- 打开已保存账号的「显示更多操作」中的「配额历史」，或展开账号池下方的「账号池窗口」，即可按需读取缓存记录。这些操作不消耗配额，比较五小时窗口也不会安排自动激活。
+
 ## 仪表盘如何与代理通信
 
 GUI 是代理 JSON 管理 API 之上的轻量客户端。常用 endpoint 包括：
@@ -233,7 +241,7 @@ GUI 是代理 JSON 管理 API 之上的轻量客户端。常用 endpoint 包括�
 | `GET /api/key-providers` · `GET /api/oauth/providers` | 读取 API key 和 OAuth provider 目录。 |
 | `POST /api/oauth/login` · `GET /api/oauth/status` | 启动 provider OAuth 流程并轮询完成状态。 |
 | `GET /api/codex-auth/accounts?refresh=1` | 列出主账号与池账号、强制刷新配额，并返回主账号的 `hasCredential` / terminal `needsReauth` 状态。 |
-| `PUT /api/codex-auth/active` · `PUT /api/codex-auth/auto-switch` · `PUT /api/codex-auth/failover` | 选择下一次请求使用的账号并配置账号池路由。 |
+| `PUT /api/codex-auth/active` · `PUT /api/codex-auth/auto-switch` · `PUT /api/pool/settings` | 选择下一次请求使用的账号并配置账号池路由。 |
 | `GET /api/codex-auth/active` · `PUT /api/codex-auth/accounts/priority` | 读取实际生效的账号（含表示是否固定的 `pinned` 和指明被固定账号的 `pinnedAccountId`），并设置单个账号的选择顺序。 |
 | `POST /api/codex-auth/login` · `GET /api/codex-auth/login-status` | 通过浏览器登录添加池账号。 |
 | `GET /api/logs?tail=50&limit=20&offset=0&provider=...&status=5xx` | 使用 tail、provider、精确状态码或状态类别筛选近期请求元数据。`limit`/`offset` 从最新一行向前分页（`offset=0` 为最新一页）。响应为 `{ timeZone, generatedAt, total, logs }`，其中 `total` 为分页前的匹配行数。 |

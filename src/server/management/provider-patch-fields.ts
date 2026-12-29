@@ -13,6 +13,7 @@ import {
   requestPacingConfigError,
   upstreamHttpVersionConfigError,
 } from "../../config";
+import { applyAgyAcpPatchFields } from "./provider-agy-acp-fields";
 import { applyProviderPinFields } from "./provider-pin-fields";
 import { applyProviderCompatPatchFields, providerOverwriteKeepsDestination, sampleProviderOverwrite } from "./provider-overwrite-carry";
 import { providerMatchesRegistryTransport } from "../../providers/registry";
@@ -172,6 +173,9 @@ export function applyProviderPatchFields(
     next.liveModels = rawBody.liveModels;
     touched = true;
   }
+  const agyAcp = applyAgyAcpPatchFields(name, next, rawBody, config);
+  if ("error" in agyAcp) return agyAcp;
+  if (agyAcp.touched) touched = true;
   if (Object.hasOwn(rawBody, "annotateEmptyToolOutputs")) {
     const value = rawBody.annotateEmptyToolOutputs;
     if (value === null) {

@@ -231,13 +231,14 @@ describe("Phase 3-A: Direct subagent execution via official AGY ACP task delegat
       );
       expect(putInjAgy?.status).toBe(200);
 
-      // PUT /api/injection-model with syncCodexSubagentDefaults: true still rejects mistral-vibe-acp/*
+      // The upstream Vibe opt-out remains independent of managed Antigravity delegation.
       const putInjVibe = await handleAgentSettingsRoutes(
-        makeCtx(new Request("http://localhost/api/injection-model", {
-          method: "PUT",
-          headers: { "content-type": "application/json" },
+        { ...makeCtx(new Request("http://localhost/api/injection-model", {
+          method: "PUT", headers: { "content-type": "application/json" },
           body: JSON.stringify({ model: "mistral-vibe-acp/vibe", syncCodexSubagentDefaults: true }),
-        })) as never,
+        })), config: { ...cfg, providers: { ...cfg.providers, "mistral-vibe-acp": {
+          ...cfg.providers["mistral-vibe-acp"]!, restrictToLocalInteractive: true,
+        } } } } as never,
       );
       expect(putInjVibe?.status).toBe(400);
 

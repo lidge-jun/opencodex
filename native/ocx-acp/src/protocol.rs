@@ -50,7 +50,9 @@ fn json_safe_i64(n: &serde_json::Number) -> Option<i64> {
         return (-MAX_SAFE_INT..=MAX_SAFE_INT).contains(&v).then_some(v);
     }
     let f = n.as_f64()?;
-    if f.is_finite() && f.fract() == 0.0 && (-MAX_SAFE_INT as f64..=MAX_SAFE_INT as f64).contains(&f)
+    if f.is_finite()
+        && f.fract() == 0.0
+        && (-MAX_SAFE_INT as f64..=MAX_SAFE_INT as f64).contains(&f)
     {
         Some(f as i64)
     } else {
@@ -123,7 +125,9 @@ pub enum AcpSystemPromptMode {
     AntigravityMeta,
 }
 
-pub fn detect_acp_system_prompt_mode(agent_capabilities: Option<&Value>) -> Option<AcpSystemPromptMode> {
+pub fn detect_acp_system_prompt_mode(
+    agent_capabilities: Option<&Value>,
+) -> Option<AcpSystemPromptMode> {
     let caps = agent_capabilities?.as_object()?;
     if caps
         .get("sessionCapabilities")
@@ -178,7 +182,10 @@ pub fn session_new_frame(
         }
     }
 
-    params.insert("_meta".to_string(), json!({ "antigravity": Value::Object(antigravity) }));
+    params.insert(
+        "_meta".to_string(),
+        json!({ "antigravity": Value::Object(antigravity) }),
+    );
     json!({
         "jsonrpc": "2.0",
         "id": id.to_value(),
@@ -483,13 +490,25 @@ impl AcpFailureCode {
     pub const fn fixed_message(self) -> &'static str {
         match self {
             Self::HarnessFailed => "The Antigravity CLI harness failed during the turn.",
-            Self::TurnLimit => "The Antigravity CLI stopped at its turn request limit before finishing the answer.",
-            Self::Cancelled => "The Antigravity CLI cancelled the turn (for example after a refused permission request).",
+            Self::TurnLimit => {
+                "The Antigravity CLI stopped at its turn request limit before finishing the answer."
+            }
+            Self::Cancelled => {
+                "The Antigravity CLI cancelled the turn (for example after a refused permission request)."
+            }
             Self::Protocol => "The Antigravity CLI ended the turn without a valid ACP answer.",
-            Self::LoginRequired => "Antigravity CLI is not signed in. Run `agy acp --login` (or `agy`) and sign in.",
-            Self::ModelUnproven => "The Antigravity CLI did not confirm the selected model, so the turn was not sent.",
-            Self::ModelSwitched => "The Antigravity CLI switched away from the selected model during the turn; the turn was cancelled.",
-            Self::UnsupportedSelection => "The Antigravity CLI did not advertise a single model selector, so a supported model cannot be selected.",
+            Self::LoginRequired => {
+                "Antigravity CLI is not signed in. Run `agy acp --login` (or `agy`) and sign in."
+            }
+            Self::ModelUnproven => {
+                "The Antigravity CLI did not confirm the selected model, so the turn was not sent."
+            }
+            Self::ModelSwitched => {
+                "The Antigravity CLI switched away from the selected model during the turn; the turn was cancelled."
+            }
+            Self::UnsupportedSelection => {
+                "The Antigravity CLI did not advertise a single model selector, so a supported model cannot be selected."
+            }
             Self::Unavailable => "The Antigravity CLI could not be started.",
         }
     }

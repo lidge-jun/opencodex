@@ -815,6 +815,7 @@ describe("compaction routing with AGY-safe GPT fallback", () => {
     const logCtx = {} as RequestLogContext;
     const response = runWithRequestPeer({ local: true }, () =>
       agyAcpPreflightResponse({
+        provider: undefined,
         adapterName: "agy-acp",
         requestHeaders: autoHeaders("auto"),
         forwardHeaders: new Headers(),

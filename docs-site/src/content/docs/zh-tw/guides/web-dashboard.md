@@ -38,7 +38,7 @@ GUI session 簽發到服務的頁面中，並在到期或代理重啟時靜默�
 
 **記住此裝置** 預設關閉。直接 HTTPS 儀表板（或本機回環）會將管理員權杖交換為伺服器簽發的 HttpOnly、SameSite=Strict 裝置 Cookie，以及另外存入本站 localStorage 的裝置證明。HTTPS 下 Cookie 使用 Secure，且僅限本主機。Cookie 和證明都不是管理員權杖，且都不能單獨使用。同一主機名稱的不同連接埠共用 Cookie；依來源隔離的證明將記住的裝置綁定至本儀表板來源。仍建議使用專用主機名稱。管理員權杖不存入 localStorage 或 sessionStorage。瀏覽器儲存空間無法使用或無法儲存證明時，記住裝置會回報無法使用。對於位於終止 TLS 的反向代理後方的獨立儀表板，OpenCodex 看到的是一般 HTTP 請求，因此會拒絕為該位址記住裝置；登入對話框會說明原因並關閉該選項，不勾選記住裝置仍可正常登入。受信任的 Hub 管理監聽器例外，仍可記住裝置。例外：獨立模式下設定 `dashboardTrustedProxy` 後，透過這一個代理也能記住裝置（需指定確切的 HTTPS 來源、代理的 IP 位址與要信任的標頭；詳見英文指南的「Remember behind a reverse proxy」）。
 
-私有 dashboard-sessions.json 儲存 Cookie、證明、管理員憑證和瀏覽器識別的雜湊、伺服器來源及固定30天有效期。重新開啟 Safari 主畫面應用程式時，有效裝置記錄可恢復短期工作階段。記住的工作階段無法核准需要同意的操作：GitHub 星號、重設額度消耗、提示詞層編輯、Meta Muse 登入、桌面相容性變更或配額驗證。這些操作請使用新的本機工作階段或已配對工作階段。目前的登入無法使用重設時，重設對話方塊會停用操作並說明原因。繫結至 `0.0.0.0` 等非迴路位址的獨立代理不會簽發這兩種工作階段，因此其儀表板可以顯示重設，但無法使用。這種情況下，請使用支援 HTTPS 配對或 Tailscale 登入的[Hub 角色](/zh-tw/guides/remote-hub/)。在共用主機上，請勿僅為此改用迴路繫結：迴路繫結不檢查代理 API 金鑰，任何本機使用者都可以使用該代理。中繼、跨來源和遠端明文 HTTP 不支援記住裝置。過期、瀏覽器識別變更，或更換管理員權杖並重新啟動伺服器後需重新登入。
+私有 dashboard-sessions.json 儲存 Cookie、證明、管理員憑證和瀏覽器識別的雜湊、伺服器來源及固定30天有效期。重新開啟 Safari 主畫面應用程式時，有效裝置記錄可恢復短期工作階段。記住的工作階段無法核准需要同意的操作：GitHub 星號、重設額度消耗、提示詞層編輯、Meta Muse 登入、桌面相容性變更或配額驗證。這些操作請使用新的本機工作階段或已配對工作階段。目前的登入無法使用重設時，重設對話方塊會停用操作並說明原因。監聽所有介面（`0.0.0.0` 或 `::`）的獨立代理不會自動啟動這種工作階段。請在 `http://127.0.0.1:<port>` 開啟儀表板（如果代理在另一台電腦上，請透過 `ssh -L <port>:127.0.0.1:<port> <server>` 連線），在該電腦的終端機中執行 `ocx gui pair --origin http://127.0.0.1:<port>`，然後在重設對話方塊中輸入代碼。工作階段有效期為五分鐘。不是來自迴路位址的連線會被拒絕，包括經過容器發布連接埠（請使用主機網路）和反向代理的連線。繫結至單一非迴路位址的代理無法簽發這兩種工作階段，請使用支援 HTTPS 配對或 Tailscale 登入的[Hub 角色](/zh-tw/guides/remote-hub/)。在共用主機上，請勿僅為此改用迴路繫結：迴路繫結不檢查代理 API 金鑰，任何本機使用者都可以使用該代理。中繼、跨來源和遠端明文 HTTP 不支援記住裝置。過期、瀏覽器識別變更，或更換管理員權杖並重新啟動伺服器後需重新登入。
 
 側欄或行動操作中的 **忘記此裝置** 以及登出成功後，會立即撤銷記錄及所有衍生工作階段，並刪除瀏覽器證明。登出失敗時保留證明以便重試。伺服器會在發布變更前將記錄內容同步至磁碟；當機後目錄項目的持久性採盡力保證。舊權杖儲存鍵會直接刪除，不讀取或移轉。僅在可信裝置啟用；不會恢復 Safari 密碼自動填入。
 
@@ -75,7 +75,7 @@ GUI session 簽發到服務的頁面中，並在到期或代理重啟時靜默�
 | **Codex 自動啟動** | 允許已安裝的 Codex launcher shim 執行 `ocx ensure`。此開關不會安裝 shim 或後臺服務。 |
 | **遙測** | 在 **Proxy details**（`#proxy-telemetry`）下切換**共享匿名使用統計**並檢視**預覽 JSON**。首次執行或更新後的同意彈窗僅在點擊**繼續**時儲存選擇（`PUT /api/telemetry`），關閉彈窗不會記錄任何內容。請參閱[遙測與隱私](/zh-tw/guides/telemetry/)。 |
 | **Providers** | 新增、編輯、啟用/停用、刪除 provider，並在支援時管理 OAuth 帳號池和 API key 池。額度重新整理會略過暫停的 OAuth 帳號與停用的 API key；這些被略過的列即使沒有快取讀值，仍會顯示不可用，但不影響重新整理結果。當未暫停的 OAuth 帳號或已啟用且支援額度讀取的 API key 讀值不可用時，重新整理會回報失敗。 |
-| **Add provider** | 分頁上方的單一搜尋框可同時搜尋帳號、免費、本機、付費四個分頁。搜尋時選取的分頁不會跳轉，結果依分頁分組並顯示數量。本機執行環境（Ollama、vLLM、LM Studio、oMLX、Rapid-MLX、LiteLLM）有專屬分頁，過長的說明會截斷為兩行，點擊即可查看全文。 |
+| **Add provider** | 分頁上方的單一搜尋框可同時搜尋 ACP / SDK、帳號、免費 API、付費 API、本機五個分頁。搜尋時選取的分頁不會跳轉，結果依分頁分組並顯示數量。訂閱 CLI 與 ACP 預設位於 **ACP / SDK** 分頁，本機執行環境（Ollama、vLLM、LM Studio、oMLX、Rapid-MLX、LiteLLM）位於最後的 **本機** 分頁，過長的說明會截斷為兩行，點擊即可查看全文。 |
 | **Codex Auth** | 新增 ChatGPT/Codex 池帳號，選擇下一 session 的帳號，重新整理 5h / 每週 / 30d 配額，啟用或停用配額自動切換，設定其 1–100% 閾值和臨時故障 failover。 |
 | **Subagents** | 在 `spawn_agent` override 列表中置頂最多 16 個原生或路由模型。 |
 | **Models** | 開關原生 GPT 與路由模型，設定 provider allowlist、上下文上限、v1/base/v2 以及 v2 thread 數量。頁面會區分已儲存至中樞端、此用戶端已取得，以及已在執行中的用戶端生效這三種狀態。取得時間無法證明內容包含中樞端最新儲存，執行階段生效狀態會明確顯示為尚未驗證。 |
@@ -155,7 +155,7 @@ Dashboard 的 **Sub-agent delegation** 選擇器會儲存 `injectionModel`，以
 
 ## Remote Hub 工作階段、金鑰與用量
 
-儀表板管理平面與 client→hub 模型流量彼此獨立。**連線 → API 金鑰** 顯示待處理輪替，只顯示一次替代金鑰，並要求明確提交或中止。瀏覽器 logout 只會使目前工作階段失效。連線時從 hub 依 `apiKeyId` 篩選用量；中斷後使用本機記錄，兩者不會鏡像。
+儀表板管理平面與 client→hub 模型流量彼此獨立。**路由 → API 金鑰** 顯示待處理輪替，只顯示一次替代金鑰，並要求明確提交或中止。瀏覽器 logout 只會使目前工作階段失效。連線時從 hub 依 `apiKeyId` 篩選用量；中斷後使用本機記錄，兩者不會鏡像。
 
 ### 查看已儲存的 API 金鑰
 
@@ -164,7 +164,7 @@ Dashboard 的 **Sub-agent delegation** 選擇器會儲存 `injectionModel`，以
 這項僅限工作階段的操作。請使用既有的 Remote Hub 配對流程，或在可用時透過受信任的 Tailscale 身分登入。
 
 本機配對表單僅提供於透過 HTTP、以明確的 IP 位址 `127.0.0.1` 或 `[::1]` 開啟的同源獨立儀表板。
-來源必須與伺服器設定的回環 IP 綁定位址一致。如果透過 `localhost` 或其別名開啟，請先檢查伺服器綁定：
+來源必須與伺服器設定的回環 IP 綁定位址一致；如果伺服器監聽所有介面，則必須使用其連接埠。如果透過 `localhost` 或其別名開啟，請先檢查伺服器綁定：
 綁定為 `127.0.0.1` 時重新開啟 `http://127.0.0.1:<port>`，綁定為 `::1` 時重新開啟
 `http://[::1]:<port>`，然後配對。hostname 設為 `localhost` 的伺服器沒有符合條件的本機配對來源。
 儀表板無法從別名 URL 判斷實際綁定，因此只顯示一般拒絕說明，不建議替代 URL。
@@ -193,6 +193,14 @@ Dashboard 的 **Sub-agent delegation** 選擇器會儲存 `injectionModel`，以
   評分；Go/Free 計劃只使用 30d 視窗。
 - **Refresh quotas** 會立即重新讀取帳號 usage，使路由邏輯與頁面上的帳號卡片使用同一份資料。
 - 池帳號的請求日誌使用 `p3fa91c` 這類不透明標籤，不會記錄帳號郵箱。
+
+## 帳號與額度 · 多帳號認證
+
+- 在帳號的「顯示更多操作」中開啟「使用剩餘包含配額」，即可在達到切換門檻後繼續使用該帳號。付費額度設定維持不變。對於 Codex 桌面應用程式的內建登入位置，此設定也會略過主帳號的配額鎖定，切換登入帳號後仍然有效。
+- 在「進階設定」中開啟「保留已登入帳號的配額」後，新工作階段會優先使用其他帳號。備援請求和指定帳號的請求仍可使用該配額。預設會保留現有的工作階段綁定。
+- 另外確認「解除現有綁定」後，系統會在下次請求前解除相關工作階段綁定和相符的釘選。預覽可能變動，實際以送出時的桌面帳號、連結帳號和釘選為準。關閉設定不會復原這些綁定或釘選。
+- 已暫停的 Codex 集區帳號和支援的 Anthropic OAuth 帳號可選擇「狀態正常時恢復」。如果最新用量檢查失敗，畫面會說明帳號仍維持暫停的原因。你也可以手動選擇「恢復」。
+- 開啟已儲存帳號的「顯示更多操作」中的「配額歷史」，或展開帳號池下方的「帳號池視窗」，即可按需讀取快取紀錄。這些操作不消耗配額，比較五小時時段也不會安排自動啟用。
 
 ## 星標是你的決定，不是 agent 的
 
@@ -233,7 +241,7 @@ GUI 是代理 JSON 管理 API 之上的輕量用戶端。常用 endpoint 包括�
 | `GET /api/key-providers` · `GET /api/oauth/providers` | 讀取 API key 和 OAuth provider 目錄。 |
 | `POST /api/oauth/login` · `GET /api/oauth/status` | 啟動 provider OAuth 流程並輪詢完成狀態。 |
 | `GET /api/codex-auth/accounts?refresh=1` | 列出主帳號與池帳號、強制重新整理配額，並回傳主帳號的 `hasCredential` / terminal `needsReauth` 狀態。 |
-| `PUT /api/codex-auth/active` · `PUT /api/codex-auth/auto-switch` · `PUT /api/codex-auth/failover` | 選擇下一次請求使用的帳號並設定帳號池路由。 |
+| `PUT /api/codex-auth/active` · `PUT /api/codex-auth/auto-switch` · `PUT /api/pool/settings` | 選擇下一次請求使用的帳號並設定帳號池路由。 |
 | `POST /api/codex-auth/login` · `GET /api/codex-auth/login-status` | 透過瀏覽器登入新增池帳號。 |
 | `GET /api/logs?tail=50&provider=...&status=5xx` | 使用 tail、provider、精確狀態碼或狀態類別篩選近期請求後設資料。 |
 | `GET` / `PUT /api/subagent-models` | 讀取或設定 16 個置頂的 `spawn_agent` override 模型。 |

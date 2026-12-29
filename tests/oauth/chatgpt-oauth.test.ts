@@ -43,6 +43,8 @@ describe("ChatGPT OAuth JWT helpers", () => {
       organizations: [{ id: "org_789" }],
     });
     expect(extractAccountId(jwt)).toBe("org_789");
+    // Two memberships name no account, not even for display.
+    expect(extractAccountId(fakeJwt({ organizations: [{ id: "org_789" }, { id: "org_790" }] }))).toBeUndefined();
   });
 
   test("extractAccountId prefers id_token over access_token", () => {
@@ -86,8 +88,9 @@ describe("ChatGPT OAuth JWT helpers", () => {
       organizations: [{ id: "org_member" }, { id: "org_other" }],
     });
     expect(extractAccountIdClaims(jwt)).toEqual({ accountId: "acct_main", conflict: false });
-    const orgOnly = fakeJwt({ organizations: [{ id: "org_fallback" }, { id: "org_second" }] });
-    expect(extractAccountIdClaims(orgOnly)).toEqual({ accountId: "org_fallback", conflict: false });
+    for (const organizations of [[{ id: "org_only" }], [{ id: "org_first" }, { id: "org_second" }]]) {
+      expect(extractAccountIdClaims(fakeJwt({ organizations }))).toEqual({ accountId: undefined, conflict: false });
+    }
   });
 
   test("extractAccountIdClaims reads nothing from a claim-free or malformed token", () => {
@@ -159,19 +162,19 @@ describe("ChatGPT OAuth constants", () => {
 
 describe("codex-account-store constants sync", () => {
   test("uses same auth.openai.com endpoint as chatgpt.ts", async () => {
-    const source = await Bun.file("src/codex/account-store.ts").text();
-    expect(source).toContain("auth.openai.com/oauth/token");
+    const source = await Bun.file("src/codex/pool-token-exchange.ts").text();
+    expect(source).toContain("codexAccountFetch(id)(CHATGPT_TOKEN_URL");
     expect(source).not.toContain("auth0.openai.com");
   });
 
   test("uses same client_id as chatgpt.ts", async () => {
-    const source = await Bun.file("src/codex/account-store.ts").text();
-    expect(source).toContain("app_EMoamEEZ73f0CkXaXp7hrann");
+    const source = await Bun.file("src/codex/pool-token-exchange.ts").text();
+    expect(source).toContain("client_id: CHATGPT_CLIENT_ID");
     expect(source).not.toContain("DRivsnm2Mu42T3KOpqdtwB3NYviHYzwD");
   });
 
   test("uses official JSON contract for pool and main refresh", async () => {
-    const source = await Bun.file("src/codex/account-store.ts").text();
+    const source = await Bun.file("src/codex/pool-token-exchange.ts").text();
     const mainSource = await Bun.file("src/codex/main-account.ts").text();
     expect(source).toContain('"Content-Type": "application/json"');
     expect(mainSource).toContain('"Content-Type": "application/json"');

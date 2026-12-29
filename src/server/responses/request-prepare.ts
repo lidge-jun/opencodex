@@ -1,8 +1,10 @@
+import { providerCapabilityRefusal } from "../provider-capability-refusal";
+import { ProviderCapabilityError } from "../../providers/registry";
 import { CodexDaybreakGrantError } from "../../codex/daybreak-model-choice";
 import { applyJevQuotaPacing } from "./jev-quota-pacing-apply";
 import { blueAccountSelection, prepareCodexDaybreakWire, prepareDaybreakSelection } from "./codex-daybreak-wire";
 import { reconcileMainCodexAccountRuntimeState } from "../../codex/account-lifecycle";
-import { acpResumeOwner, httpAcpResumeOwner, selectResponseReplayOwner } from "./replay-owner";
+import { acpResumeOwner, expandRequestHistory, httpAcpResumeOwner, selectResponseReplayOwner } from "./replay-owner";
 import { isPlaintextV2AgentMessagesEnabled } from "../../config/multi-agent-surface";
 import { attributePhysicalAttempt } from "../request-log-failure-attribution";
 import { failLinkTurnExpansion, markLinkTurnMissing, observeLinkTurnExpansion } from "../link-turn";
@@ -63,6 +65,7 @@ import {
   shouldInterceptShadowCall,
 } from "../../lib/shadow-call";
 import { sanitizeLogMetadataString } from "../../lib/redact";
+import { disabledRouteResponse } from "./vibe-acp-preflight";
 import { markFollowedShadowRoute, rememberConversationProvider, refreshConversationProvider, resolveConversationRoutingContext, shadowCallTargetModel } from "./shadow-follow-conversation";
 import {
   hasUnreadableEncryptedAgentTask,
@@ -81,7 +84,6 @@ import {
 } from "../../codex/auth-context";
 import {
   copyPreviousResponseReplayProvenance,
-  expandPreviousResponseInput,
   previousResponseRestoredPrefixLength,
   previousResponseReplayFailure,
   markBodyNonPersistable,
@@ -126,10 +128,7 @@ import {
 } from "../../codex/subagent-model-fallback";
 import { codexAccountSelectionForTurn } from "../lifecycle";
 import { isNativeMainTrafficBlocked } from "../../codex/native-profile-startup";
-import type {
-  SubagentPoolAccountPreview,
-  SubagentModelEligibleAccountIds,
-} from "../../codex/subagent-model-fallback";
+import type { SubagentPoolAccountPreview, SubagentModelEligibleAccountIds } from "../../codex/subagent-model-fallback";
 import {
   codexRouteCredentialDomainHeaders,
   codexRouteCredentialOwnership,
@@ -441,7 +440,7 @@ export async function prepareResponsesRequest(
   if (options.comboReplaySnapshot) {
     copyPreviousResponseReplayProvenance(options.comboReplaySnapshot.sourceBody, body);
   } else {
-    body = expandPreviousResponseInput(body, replayThreadId, replayOwnerKey);
+    body = expandRequestHistory(req, body, replayThreadId, replayOwnerKey);
     const replayFailure = previousResponseReplayFailure(body);
     if (replayFailure?.reason === "scope_mismatch") {
       // Bounded and content-free: no task scope and nothing about the retained entry.
@@ -1027,6 +1026,7 @@ export async function prepareResponsesRequest(
     logCtx.routeDecision = route.routeDecision;
     logCtx.policyEligibility = route.policyEligibility;
   } catch (err) {
+    if (err instanceof ProviderCapabilityError) return providerCapabilityRefusal(err);
     if (err instanceof AnthropicSecondaryInstanceUnavailableError) {
       return markProxyError(formatErrorResponse(401, "authentication_error", err.message));
     }
@@ -1034,9 +1034,7 @@ export async function prepareResponsesRequest(
     if (policyRefusal) return policyRefusal;
     if (err instanceof AdmissionModelDeniedError) return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(err, logCtx));
     if (err instanceof ModelDeniedError) return modelDeniedResponse(projectModelDeniedLog(err, logCtx, clientFacingModelText(inboundSelector)));
-    if (err instanceof NoAvailableComboTargetsError) {
-      return comboUnavailable(err.comboId, undefined, err.exclusion);
-    }
+    if (err instanceof NoAvailableComboTargetsError) return comboUnavailable(err.comboId, undefined, err.exclusion);
     if (err instanceof ComboRouteRefusal) return err.response();
     if (err instanceof NoEligiblePolicyCandidateError) {
       // Persist the evaluation trace (per-candidate exclusions + the
@@ -1165,6 +1163,7 @@ export async function prepareResponsesRequest(
   });
 
   try {
+    const switchedOff = disabledRouteResponse(route, logCtx); if (switchedOff) return switchedOff; // Before a fallback can pick another provider.
     if (
       threadSpawn
       && route.codexAccountId === undefined
@@ -1278,7 +1277,7 @@ export async function prepareResponsesRequest(
   } finally {
     previewSelectionAdmission?.release();
   }
-
+  const switchedOff = disabledRouteResponse(route, logCtx); if (switchedOff) return switchedOff; // The fallback's own route, before recovery sends anything.
   let recoveryFailureReason: AgentTaskRecoveryFailureReason | undefined;
   let recoveryAttempts: PersistedUsageAttempt[] | undefined;
   // Native fallback and explicitly trusted direct Responses routes can consume ciphertext,

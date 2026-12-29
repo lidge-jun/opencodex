@@ -106,8 +106,8 @@ test("renders independent guidance and native-default controls with editable sel
   expect(model.disabled).toBe(false);
   expect(effort.disabled).toBe(false);
   expect(defaults.disabled).toBe(false);
-  expect(defaults.getAttribute("aria-pressed")).toBe("true");
-  expect(guidance.getAttribute("aria-pressed")).toBe("false");
+  expect(defaults.getAttribute("aria-checked")).toBe("true");
+  expect(guidance.getAttribute("aria-checked")).toBe("false");
   expect(host.textContent).not.toContain("Guidance active");
 });
 

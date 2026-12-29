@@ -1,0 +1,55 @@
+/* The version-mismatch banner stays in view while the page scrolls: it explains why a change was
+   refused and holds the only action that helps. Neutral surface; the icon carries the warning. */
+.runtime-banner {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky);
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 40px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: var(--text-control);
+  line-height: var(--leading-body);
+}
+.runtime-banner > svg {
+  flex-shrink: 0;
+  width: var(--icon-md);
+  height: var(--icon-md);
+  margin-top: 3px;
+  color: var(--amber);
+}
+.runtime-banner-text { flex: 1 1 auto; min-width: 0; }
+.runtime-banner-text p { margin: 0; max-width: 120ch; color: var(--muted); }
+.runtime-banner-text .runtime-banner-blocked { color: var(--text); font-weight: var(--weight-medium); }
+.runtime-banner-refresh { flex-shrink: 0; align-self: center; }
+
+.chunk-load-notice { max-width: 720px; padding: var(--space-6); }
+.chunk-load-notice h2 { margin: 0 0 var(--space-2); font-size: var(--text-title); }
+.chunk-load-notice p { margin: 0 0 var(--space-5); max-width: var(--prose-measure); }
+.chunk-load-notice-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+
+.brand .ver--mismatch, .sidebar-version-pair { color: var(--amber); }
+/* The footer row beside "GitHub" fits one version; two of them get a line of their own. */
+.sidebar-version-pair {
+  padding: 0 10px 4px 35px;
+  font-size: var(--text-micro);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 760px) {
+  /* On a phone it would cover a quarter of the screen, so it scrolls away with the page and pins only
+     after a refused change. Pinned below the sticky top bar (44px controls, 4px padding, 1px border). */
+  .runtime-banner { position: static; flex-wrap: wrap; padding: 10px 16px; }
+  .runtime-banner--blocked { position: sticky; top: 53px; }
+  .runtime-banner-text { flex-basis: calc(100% - 40px); }
+  .btn.runtime-banner-refresh { margin-left: 26px; min-height: 44px; }
+}
+
+/* Here the macOS bar puts its actions on a second row (app-titlebar.css): another 44px and the 2px gap. */
+@media (max-width: 320px) {
+  .app--macos .runtime-banner--blocked { top: 99px; }
+}

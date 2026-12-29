@@ -350,7 +350,7 @@ async function drivePoolTurn(params: {
   requestedEffort?: AgyDelegationEffort;
   cliVersion: string;
   clientVersion: string;
-  timeoutMs: number;
+  remainingBudget: () => number;
   suppressFalseRestartNotice: boolean;
   signal?: AbortSignal;
   onProgress?: (info: { phase: string; toolCallsObserved: number }) => void;
@@ -370,7 +370,7 @@ async function drivePoolTurn(params: {
     requestedEffort,
     cliVersion,
     clientVersion,
-    timeoutMs,
+    remainingBudget,
     suppressFalseRestartNotice,
     signal,
     onProgress,
@@ -539,6 +539,7 @@ async function drivePoolTurn(params: {
     beginCancel("cancelled", "agy_delegation_cancelled", "The delegated task was cancelled.");
   };
 
+  const onDeadline = () => beginCancel("timed_out", "agy_delegation_timeout", "The delegated task exceeded its timeout budget.");
   const sendPrompt = (): void => {
     if (settled || cancelPending || signal?.aborted || !sessionId) return;
     if (Buffer.byteLength(promptText, "utf8") > MAX_ACP_PROMPT_BYTES) {
@@ -550,6 +551,7 @@ async function drivePoolTurn(params: {
       finish("invalid_request", "agy_prompt_too_large", "The delegated task prompt exceeds the ACP frame limit.");
       return;
     }
+    if (remainingBudget() <= 0) return onDeadline();
     try {
       beforePrompt?.();
     } catch {
@@ -1033,9 +1035,7 @@ async function drivePoolTurn(params: {
     }
   };
 
-  turnTimer = setTimeout(() => {
-    beginCancel("timed_out", "agy_delegation_timeout", `The delegated task exceeded the ${timeoutMs} ms timeout.`);
-  }, timeoutMs);
+  turnTimer = setTimeout(onDeadline, Math.max(1, remainingBudget()));
 
   signal?.addEventListener("abort", onCallerAbort, { once: true });
   child.on("error", onChildError);
@@ -1731,7 +1731,7 @@ export function createAgyDelegationSessionPool(poolOptions: {
         requestedEffort: existing ? existing.reasoningEffort : request.reasoningEffort,
         cliVersion,
         clientVersion,
-        timeoutMs: Math.max(1, remainingBudget()),
+        remainingBudget,
         suppressFalseRestartNotice: mode === "resume_followup" && Boolean(existing?.reclaimedIdle),
         signal: turnSignal,
         onProgress: options.onProgress,

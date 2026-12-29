@@ -2,7 +2,7 @@
 name = "opencodex-child"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.90"
+rust-version = "1.95"
 license = "MIT"
 publish = false
 
@@ -26,9 +26,11 @@ link-ws-test-gate = []
 [dependencies]
 base64 = "=0.22.1"
 hmac = "=0.12.1"
+ocx-acp = { path = "../ocx-acp" }
 serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = "=1.0.151"
+serde_json = { version = "=1.0.151", features = ["float_roundtrip"] }
 sha2 = "=0.10.9"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
 toml_edit = { version = "=0.25.17", default-features = false, features = ["parse"] }
 
 [profile.dev]
@@ -44,3 +46,6 @@ strip = "symbols"
 
 [profile.release.build-override]
 strip = false
+
+[lints.clippy]
+disallowed_methods = "deny"

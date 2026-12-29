@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { canDisconnectClient, fileClientState } from "../../../../src/integrations/client-contract";
 import { useDataSurface } from "../../data-surface";
 import { DataSurfaceSkeleton } from "../../components/data-surface";
+import { InlineEmptyState, RetryNotice } from "../../components/shared/FeedbackBanner";
 import { useT, type TKey } from "../../i18n/shared";
 import { Notice, Switch } from "../../ui";
 import type { AdvisorDto } from "../Advisor";
@@ -9,7 +11,7 @@ import ClientMark from "../../components/ClientMark";
 import { markFor } from "../../components/integration-marks";
 import IntegrationStateBadge from "./IntegrationStateBadge";
 import ConsequenceDialog, { type ConsequenceCopy } from "./ConsequenceDialog";
-import RestoreDialog from "./RestoreDialog";
+import RestoreDialog, { type RestorableOperation } from "./RestoreDialog";
 import RaycastPlanNotice from "./RaycastPlanNotice";
 import DroidReasoningDefaultsPanel from "./DroidReasoningDefaultsPanel";
 import { RollbackHistory } from "./RollbackHistory";
@@ -20,14 +22,15 @@ import {
   loadIntegrationJournal,
   loadIntegrationState,
   previewIntegrationMutation,
-  canDisableKiloWithCandidateIssue,
   toggleIntegration,
+  recoverIntegration,
   bindingFor,
   IntegrationApiError,
   deleteJournalEntry,
   isMissingJournalEntry,
   type FileIntegrationClientId,
   type IntegrationJournalRow,
+  type IntegrationRecoveryResult,
   type IntegrationStatus,
   type IntegrationMutationPlan,
   type IntegrationPlanOperation,
@@ -99,6 +102,7 @@ const SEMANTICS_KEY: Record<FileIntegrationClientId, TKey> = {
   t3code: "integrations.semantics.t3code",
   "github-copilot-app": "integrations.semantics.githubCopilotApp",
   "github-copilot": "integrations.semantics.githubCopilot",
+  "gemini-cli": "integrations.semantics.geminiCli",
 };
 
 const TAB_LABEL_KEY: Record<FileIntegrationClientId, TKey> = {
@@ -128,6 +132,7 @@ const TAB_LABEL_KEY: Record<FileIntegrationClientId, TKey> = {
   t3code: "integrations.tab.t3code",
   "github-copilot-app": "integrations.tab.githubCopilotApp",
   "github-copilot": "integrations.tab.githubCopilot",
+  "gemini-cli": "integrations.tab.geminiCli",
 };
 
 type FileIntegrationPageProps = {
@@ -204,7 +209,7 @@ function FileIntegrationControls({
         entry: advisorDto.mcpClients?.find(item => item.clientId === client),
       }
     : null;
-  const [restoring, setRestoring] = useState<IntegrationJournalRow | null>(null);
+  const [restoring, setRestoring] = useState<RestorableOperation | null>(null);
   /* The row awaiting delete confirmation. */
   const [deleting, setDeleting] = useState<IntegrationJournalRow | null>(null);
   const [plannedMutation, setPlannedMutation] = useState<{
@@ -217,11 +222,25 @@ function FileIntegrationControls({
   } | null>(null);
   const previewAbortRef = useRef<AbortController | null>(null);
   const previewGenerationRef = useRef(0);
+  const recoveryAbortRef = useRef<AbortController | null>(null);
 
-  useEffect(() => () => {
-    previewGenerationRef.current += 1;
-    previewAbortRef.current?.abort();
-  }, []);
+  // A visited tab stays mounted. Leaving it, like unmounting, drops what is still loading, so nothing opens over another
+  // page or after the user came back. An already loaded confirmation is modal and cannot be left this way.
+  useEffect(() => {
+    if (!active) return undefined;
+    return () => {
+      previewGenerationRef.current += 1;
+      previewAbortRef.current?.abort();
+      previewAbortRef.current = null;
+      setPlannedMutation(current => current?.loading ? null : current);
+      // The server finishes a recovery it has begun. Only the wait ends here, or one without an answer would lock the page.
+      if (recoveryAbortRef.current) {
+        recoveryAbortRef.current.abort();
+        recoveryAbortRef.current = null;
+        setPending(false);
+      }
+    };
+  }, [active]);
 
   const fetchState = useCallback(
     (signal: AbortSignal) => loadIntegrationState(apiBase, client, signal, profileId, hermesProfile),
@@ -305,6 +324,38 @@ function FileIntegrationControls({
         failure: recovery === null ? t("integrations.preview.failed") : null,
       });
     }
+  };
+
+  /*
+   * Retry after an interrupted change.
+   *
+   * The server settles it first. Until then a preview describes half-changed files, and Cline's is refused outright.
+   * When the operation never took effect, its ordinary dialog opens, so the user confirms it against the settled file.
+   */
+  const recoverInterrupted = async () => {
+    if (pending) return;
+    // Leaving the page or its tab moves the generation, and the answer must not open a dialog for it afterwards.
+    const generation = previewGenerationRef.current;
+    const controller = new AbortController();
+    recoveryAbortRef.current = controller;
+    setPending(true);
+    setFailure(null);
+    let resume: IntegrationRecoveryResult["resume"];
+    try {
+      ({ resume } = await recoverIntegration(apiBase, client, { profileId, hermesProfile, signal: controller.signal }));
+    } catch (error) {
+      if (!controller.signal.aborted) setFailure(describeRefusal(t, error));
+    } finally {
+      // After leaving, "pending" can already belong to a newer action.
+      if (!controller.signal.aborted) {
+        recoveryAbortRef.current = null;
+        setPending(false);
+      }
+      refresh();
+    }
+    if (!resume || generation !== previewGenerationRef.current) return;
+    if (resume.operation !== "restore") await requestMutation(resume.operation);
+    else if (resume.opId) setRestoring({ opId: resume.opId, clientId: client });
   };
 
   /*
@@ -398,23 +449,27 @@ function FileIntegrationControls({
       <section className="integration-client-page">
         {stateResource.state.showError
           ? (
-            <Notice tone="err">{t("integrations.error.load")}
-              <button type="button" className="btn btn-ghost btn-sm" onClick={refresh} disabled={stateResource.state.refreshing}>{t("common.retry")}</button>
-            </Notice>
+            <RetryNotice
+              message={t("integrations.error.load")}
+              onRetry={refresh}
+              retryDisabled={stateResource.state.refreshing}
+            />
           )
           : <p className="page-sub">{t("common.loading")}</p>}
       </section>
     );
   }
 
-  const removableKiloIssue = canDisableKiloWithCandidateIssue(status);
-  const applied = status.state === "current" || status.state === "stale" || removableKiloIssue;
+  const canDisconnect = canDisconnectClient(status);
+  const unifiedState = fileClientState(status);
+  const applied = unifiedState === "on" || unifiedState === "modified" || canDisconnect;
   const enabled = profileId !== undefined ? status.enabled === true : applied;
   const profileUnavailable = profileId !== undefined && (stateResource.state.showError || stateResource.state.refreshing);
   // A profile may stop future sync even when its file cannot be changed; the
   // writer still refuses unsafe deletion and reports the actual state separately.
-  const locked = (!status.installed || ((status.state === "conflict" || status.state === "unsafe") && !removableKiloIssue))
-    && !(profileId !== undefined && enabled);
+  const locked = (!status.installed || unifiedState === "recovering"
+    || ((unifiedState === "conflict" || unifiedState === "unavailable") && !canDisconnect))
+    && !(profileId !== undefined && enabled && unifiedState !== "recovering");
 
   return (
     <section className="integration-client-page">
@@ -422,7 +477,7 @@ function FileIntegrationControls({
         <ClientMark src={markFor(client)} label={t(TAB_LABEL_KEY[client])} size={24} />
         <h3>{profileLabel ?? t(TAB_LABEL_KEY[client])}</h3>
         <IntegrationStateBadge
-          state={status.state}
+          state={unifiedState}
           installed={status.installed}
           id={`integration-state-${client}${profileId === undefined ? "" : `-${profileId}`}${hermesProfile === undefined ? "" : `-${hermesProfile}`}`}
         />
@@ -432,19 +487,26 @@ function FileIntegrationControls({
           disabled={locked || pending || profileUnavailable}
           label={enabled ? t("integrations.action.disable") : t("integrations.action.apply")}
         />
+        {unifiedState === "recovering" && (
+          <button type="button" className="btn btn-ghost" onClick={() => void recoverInterrupted()} disabled={pending || profileUnavailable}>
+            {t("common.retry")}
+          </button>
+        )}
       </div>
 
       {profileId !== undefined && stateResource.state.showError && (
-        <Notice tone="err">{t("integrations.aside.loadError")}
-          <button type="button" className="btn btn-ghost btn-sm" onClick={refresh} disabled={pending || stateResource.state.refreshing}>{t("common.retry")}</button>
-        </Notice>
+        <RetryNotice
+          message={t("integrations.aside.loadError")}
+          onRetry={refresh}
+          retryDisabled={pending || stateResource.state.refreshing}
+        />
       )}
       {/*
         Updating a stale block is its own action. Folding it into the switch
         made "off" mean "refresh", which is the opposite of what the control
         said it would do.
       */}
-      {status.state === "stale" && enabled && (
+      {unifiedState === "modified" && enabled && (
         <button
           type="button"
           className="btn btn-ghost"
@@ -461,7 +523,7 @@ function FileIntegrationControls({
           defaults={droidReasoningDraft?.scopeKey === scopeKey
             ? droidReasoningDraft.values
             : status.droidReasoning.defaults}
-          disabled={pending || plannedMutation !== null}
+          disabled={pending || plannedMutation !== null || unifiedState === "recovering"}
           onChange={values => setDroidReasoningDraft({ scopeKey, values })}
           onReview={() => void requestMutation("apply")}
         />
@@ -474,7 +536,7 @@ function FileIntegrationControls({
         and this is the way past an overwriteable conflict, behind a dialog
         that names the file and says what is lost.
       */}
-      {status.installed && status.state === "conflict" && status.reason !== "candidate-conflict" && (
+      {status.installed && unifiedState === "conflict" && status.reason !== "candidate-conflict" && (
         <button
           type="button"
           className="btn btn-danger"
@@ -552,14 +614,12 @@ function FileIntegrationControls({
       ) : historyResource.state.showSkeleton ? (
         <DataSurfaceSkeleton label={t("integrations.rollback.title")} rows={2} />
       ) : historyResource.state.kind === "failed-cold" ? (
-        <Notice tone="err">
-          {t("integrations.rollback.failed")}{" "}
-          <button type="button" className="btn btn-ghost btn-sm" onClick={() => void historyResource.refresh()}>
-            {t("common.retry")}
-          </button>
-        </Notice>
+        <RetryNotice
+          message={t("integrations.rollback.failed")}
+          onRetry={() => void historyResource.refresh()}
+        />
       ) : history.length === 0 ? (
-        <p className="page-sub">{t("integrations.rollback.empty")}</p>
+        <InlineEmptyState variant="legacy-sub">{t("integrations.rollback.empty")}</InlineEmptyState>
       ) : (
         <RollbackHistory rows={history} onRestore={setRestoring} onDelete={setDeleting} />
       )}

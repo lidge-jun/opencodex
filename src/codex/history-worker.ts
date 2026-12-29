@@ -25,6 +25,7 @@
  */
 import { withHistoryWriteSerialization } from "./history-lock";
 import { loadConfig } from "../config";
+import { allowReadOnlyViewOfNewerConfig } from "../config/newer-version";
 import { shouldSyncCodexOnStart } from "./desired-state";
 import { stopRestoreWriteGuard, type RestoreOwnershipRefusal } from "../client/restore-ownership";
 import {
@@ -231,6 +232,8 @@ declare const self: Worker;
 // Guarded so the module can be imported directly by tests without a Worker host.
 if (typeof self !== "undefined" && typeof (self as { onmessage?: unknown }) === "object") {
   self.onmessage = (event: MessageEvent<unknown>) => {
+    // The process that started this job was allowed to run it, and a Worker does not share that state.
+    allowReadOnlyViewOfNewerConfig();
     if (!isHistoryWorkerRunMessage(event.data)) return;
     const message = event.data;
     try {

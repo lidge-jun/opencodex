@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { saveConfig } from "../../src/config";
 import { flushConfigDirHardening, flushConfigDirHardeningForTests, hardenConfigDir } from "../../src/config/paths";
 import * as windowsAcl from "../../src/lib/windows-secret-acl";
@@ -96,7 +96,15 @@ test("server.stop(true) waits for the config-dir ACL flight the startup loadConf
 
 test("server.stop(true) waits for a timed-out ACL child to exit before home removal", async () => {
   const server = startServer(0);
-  await flushConfigDirHardening(testDir);
+  // The started server reads its config again in the background, and that read can start a second flight right
+  // after the first. A flight that is still running on the real clock and runner would make the hardenConfigDir()
+  // below a no-op, and the child this case holds would never start. So wait until no permission work is left in
+  // the temporary homes, and do not yield between that check and hardenConfigDir().
+  const homes = dirname(testDir);
+  do {
+    await windowsAcl.flushWindowsSecretAclReapsBeforeRemoval(homes);
+    await flushConfigDirHardeningForTests();
+  } while (windowsAcl.windowsSecretAclReapPendingAtOrBelow(homes));
   windowsAcl.resetHardenedStateForTests();
   windowsAcl.setPlatformForTests("win32");
   windowsPrincipal.setAsyncWindowsPrincipalRunnerForTests(async () => ({
@@ -104,9 +112,10 @@ test("server.stop(true) waits for a timed-out ACL child to exit before home remo
   }));
   let now = 0;
   windowsAcl.setNowForTests(() => now);
-  let fireBelt = () => { throw new Error("ACL deadline was not armed"); };
+  // Background work can arm a deadline too, so the last one is not always the held child's.
+  const belts: (() => void)[] = [];
   windowsAcl.setAsyncIcaclsBeltSchedulerForTests(callback => {
-    fireBelt = callback;
+    belts.push(callback);
     return () => {};
   });
   let started!: () => void;
@@ -121,7 +130,8 @@ test("server.stop(true) waits for a timed-out ACL child to exit before home remo
     hardenConfigDir();
     await childStarted;
     now = 60_001;
-    fireBelt();
+    expect(belts.length).toBeGreaterThan(0);
+    for (const fireBelt of belts.splice(0)) fireBelt();
     await flushConfigDirHardening(testDir);
     expect(windowsAcl.windowsSecretAclReapPendingAtOrBelow(testDir)).toBe(true);
 

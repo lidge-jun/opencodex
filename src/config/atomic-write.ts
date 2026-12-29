@@ -105,6 +105,8 @@ export interface AtomicWriteIO {
 export interface AtomicWriteHooks {
   /** Flush the private file before a locked replacement and attempt directory sync afterwards. */
   syncBeforeRename?: boolean;
+  /** Publishes the finished private file instead of the ordinary rename. */
+  rename?: (tempPath: string, targetPath: string) => void;
   afterTempWrite?: (tempPath: string, targetPath: string) => void;
   beforeRename?: (tempPath: string, targetPath: string) => void;
   validateBeforeRename?: (targetPath: string) => void;
@@ -376,7 +378,7 @@ function atomicWriteFileToTarget(
       }
       try { chmodSync(tempPath, 0o600); } catch { /* platform may ignore chmod */ }
     },
-    rename: (source, destination) => renameAtomicFile(source, destination, undefined, "config", hooks),
+    rename: hooks.rename ?? ((source, destination) => renameAtomicFile(source, destination, undefined, "config", hooks)),
     truncate: tempPath => truncateSync(tempPath, 0),
     unlink: unlinkSync,
   };
@@ -549,7 +551,13 @@ export async function atomicWriteFileAsync<T extends string | Uint8Array = strin
   path: string,
   content: T,
   io?: AtomicWriteAsyncIO<T>,
-  options?: AtomicWriteAsyncTestSeam & { scopedTemp?: boolean },
+  options?: AtomicWriteAsyncTestSeam & {
+    scopedTemp?: boolean;
+    /** Runs right before every rename attempt. Throwing abandons the write and removes the temporary file. */
+    validateBeforeRename?: (targetPath: string) => void;
+    /** Runs right after the rename, before other queued work. It must not throw. */
+    afterRename?: (targetPath: string) => void;
+  },
 ): Promise<void> {
   let ownsTemp = false;
   let cleanupHarden = false;
@@ -565,7 +573,7 @@ export async function atomicWriteFileAsync<T extends string | Uint8Array = strin
     },
     // The read-only catalog repair (#8358) is wired only into the sync writer; no async
     // caller writes the Codex catalog today. Route one through publishWithReadOnlyRepair too.
-    rename: renameAtomicFileAsync,
+    rename: (source, destination) => renameAtomicFileAsync(source, destination, "config", { validateBeforeRename: options?.validateBeforeRename, afterRename: options?.afterRename }),
     truncate: target => truncateSync(target, 0),
     unlink: unlinkSync,
   };
@@ -584,7 +592,9 @@ export async function atomicWriteFileAsync<T extends string | Uint8Array = strin
     await options?.afterTempWrite?.(tmp);
     await effective.harden(tmp);
     hardened = true;
+    if (io) options?.validateBeforeRename?.(target);
     await effective.rename(tmp, target);
+    if (io) options?.afterRename?.(target);
     forgetEphemeralSecretPath(tmp);
   } catch (cause) {
     if (!ownsTemp) throw cause;

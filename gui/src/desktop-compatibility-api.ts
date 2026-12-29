@@ -1,4 +1,4 @@
-import { fetchApiSessionValidation, fetchDesktopSession } from "./api";
+import { fetchApiSessionValidation, fetchDesktopSession, isUnsentWrite } from "./api";
 import { discardResponseBody, withFetchDeadline } from "./bounded-fetch";
 import { PairingError } from "./connect-pairing-transport";
 export type CertificateState = "missing" | "invalid" | "expired" | "renewal-required" | "prepared" | "trusted" | "unknown";
@@ -23,7 +23,9 @@ const ROOT = "/api/codex/desktop-compatibility/";
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 export class CompatibilityApiError extends Error {
   readonly code: string;
-  constructor(code: string) { super(code); this.code = code; }
+  /** The dashboard refused the action before sending any part of it, so nothing changed and nothing needs a readback. */
+  readonly unsent: boolean;
+  constructor(code: string, unsent = false) { super(code); this.code = code; this.unsent = unsent; }
 }
 /**
  * Setup stopped after the startup preferences were saved. They stay saved and apply at the next proxy
@@ -40,9 +42,10 @@ async function reply(response: Response): Promise<Record<string, unknown>> {
   let value: unknown; try { value = await response.json(); } catch { throw new CompatibilityApiError("invalid_response"); }
   if (!object(value)) throw new CompatibilityApiError("invalid_response");
   if (!response.ok || value.ok !== true) {
-    const candidate = value.error ?? (object(value.activation) ? value.activation.reason : undefined)
+    const unsent = isUnsentWrite(response);
+    const candidate = (unsent ? value.code : undefined) ?? value.error ?? (object(value.activation) ? value.activation.reason : undefined)
       ?? (object(value.launch) ? value.launch.reason : undefined);
-    throw new CompatibilityApiError(typeof candidate === "string" && /^[a-z][a-z_-]{0,79}$/.test(candidate) ? candidate : "operation_unconfirmed");
+    throw new CompatibilityApiError(typeof candidate === "string" && /^[a-z][a-z_-]{0,79}$/.test(candidate) ? candidate : "operation_unconfirmed", unsent);
   }
   return value;
 }
@@ -151,6 +154,13 @@ export async function runCompatibilityAction(apiBase: string, action: Compatibil
   }));
 }
 
+/** An earlier step was sent, so refusing this one does not prove that the action changed nothing. */
+async function laterStep<T>(step: Promise<T>): Promise<T> {
+  try { return await step; } catch (cause) {
+    throw cause instanceof CompatibilityApiError && cause.unsent ? new CompatibilityApiError(cause.code) : cause;
+  }
+}
+
 /** Puts the runtime in the routed policy (or back to observation) when it is running in the other mode. */
 export async function syncRoutedRuntime(apiBase: string, routed: boolean, signal: AbortSignal): Promise<CompatibilityRuntime> {
   const runtime = await readCompatibilityRuntime(apiBase, signal);
@@ -159,7 +169,8 @@ export async function syncRoutedRuntime(apiBase: string, routed: boolean, signal
   // Activation is accepted only from observation, so a running 3-minute trial is ended first.
   if (routed && mode !== "routed") {
     if (mode === "apply") await runCompatibilityAction(apiBase, { target: "runtime", action: "observe" }, signal);
-    await runCompatibilityAction(apiBase, { target: "runtime", action: "routed" }, signal);
+    const activation = runCompatibilityAction(apiBase, { target: "runtime", action: "routed" }, signal);
+    await (mode === "apply" ? laterStep(activation) : activation);
   } else if (!routed && mode === "routed") await runCompatibilityAction(apiBase, { target: "runtime", action: "observe" }, signal);
   else return runtime;
   return readCompatibilityRuntime(apiBase, signal);
@@ -177,25 +188,32 @@ export async function syncRoutedRuntime(apiBase: string, routed: boolean, signal
 export async function runCompatibilitySetup(apiBase: string, signal: AbortSignal, confirmedFingerprint?: string): Promise<CompatibilityStartupSettings> {
   let certificate = await readCompatibilityCertificate(apiBase, signal);
   let expected = confirmedFingerprint;
+  let sent = false;
+  const step = async <T,>(work: Promise<T>): Promise<T> => {
+    const result = await (sent ? laterStep(work) : work);
+    sent = true;
+    return result;
+  };
   if (certificate.state === "missing") {
-    await runCompatibilityAction(apiBase, { target: "certificate", action: "prepare" }, signal);
+    await step(runCompatibilityAction(apiBase, { target: "certificate", action: "prepare" }, signal));
     certificate = await readCompatibilityCertificate(apiBase, signal);
     expected = certificate.fingerprint;
   }
   if (certificate.state === "prepared") {
     if (!expected || certificate.fingerprint !== expected) throw new CompatibilityApiError("certificate_changed");
-    await runCompatibilityAction(apiBase, { target: "certificate", action: "trust", fingerprint: expected }, signal);
+    await step(runCompatibilityAction(apiBase, { target: "certificate", action: "trust", fingerprint: expected }, signal));
   }
   const runtime = await readCompatibilityRuntime(apiBase, signal);
   if (runtime.phase === "running" && runtime.contextFailure) throw new CompatibilityApiError(runtime.contextFailure);
-  if (runtime.phase === "off") await runCompatibilityAction(apiBase, { target: "runtime", action: "start" }, signal);
+  if (runtime.phase === "off") await step(runCompatibilityAction(apiBase, { target: "runtime", action: "start" }, signal));
   let settings = await readCompatibilityStartupSettings(apiBase, signal);
-  if (!settings.startOnProxyStart || !settings.routedProviderUnlock) settings = await saveCompatibilityStartupSettings(apiBase, settings, true, signal, true);
+  if (!settings.startOnProxyStart || !settings.routedProviderUnlock) settings = await step(saveCompatibilityStartupSettings(apiBase, settings, true, signal, true));
   let code: string | null;
   try {
     const final = await syncRoutedRuntime(apiBase, true, signal);
     code = final.contextFailure ?? (final.phase !== "running" || final.usage?.mode !== "routed" ? "setup_incomplete" : null);
   } catch (cause) {
+    if (!sent && cause instanceof CompatibilityApiError && cause.unsent) throw cause;
     code = cause instanceof CompatibilityApiError ? cause.code : "connection_unconfirmed";
   }
   // A rejected or unconfirmed activation leaves the runtime in whatever mode it reached: read it, never replay.

@@ -7,6 +7,8 @@ import type {
 } from "../types";
 
 export const DESKTOP_FAMILIES = ["opus", "fable", "sonnet", "haiku"] as const;
+export const DESKTOP_PROFILE_KEYS = ["version", "assignments", "defaults", "appliedFingerprint", "appliedAt"] as const;
+export const DESKTOP_ASSIGNMENT_KEYS = ["family", "alias"] as const;
 export type DesktopFamily = OcxClaudeDesktopFamily;
 export type DesktopProfile = OcxClaudeDesktopProfile;
 
@@ -182,7 +184,7 @@ export function parseDesktopProfile(value: unknown): DesktopProfile {
   // `appliedFingerprint`/`appliedAt` are written back by the apply route once a profile
   // reaches Claude Desktop (see server/management/agent-settings-routes.ts). Rejecting them
   // here made every reload after the first apply fail with `unknown field`.
-  assertExactKeys(value, ["version", "assignments", "defaults", "appliedFingerprint", "appliedAt"], "profile");
+  assertExactKeys(value, DESKTOP_PROFILE_KEYS, "profile");
   if (value.version !== 1) throw new DesktopProfileError("version must be 1", "profile.version");
   if (!isPlainObject(value.assignments)) throw new DesktopProfileError("must be an object", "profile.assignments");
   if (!isPlainObject(value.defaults)) throw new DesktopProfileError("must be an object", "profile.defaults");
@@ -197,7 +199,7 @@ export function parseDesktopProfile(value: unknown): DesktopProfile {
   for (const [route, raw] of Object.entries(value.assignments)) {
     if (!route.trim() || !route.includes("/")) throw new DesktopProfileError("route must be provider/model", `profile.assignments.${route || "<empty>"}`);
     if (!isPlainObject(raw)) throw new DesktopProfileError("must be an object", `profile.assignments.${route}`);
-    assertExactKeys(raw, ["family", "alias"], `profile.assignments.${route}`);
+    assertExactKeys(raw, DESKTOP_ASSIGNMENT_KEYS, `profile.assignments.${route}`);
     if (!isFamily(raw.family)) throw new DesktopProfileError("unknown family", `profile.assignments.${route}.family`);
     if (typeof raw.alias !== "string" || !raw.alias) throw new DesktopProfileError("must be a non-empty string", `profile.assignments.${route}.alias`);
     if (isRealAnthropicRoute(route)) {

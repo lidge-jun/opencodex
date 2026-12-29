@@ -79,7 +79,10 @@ try {
   if ($UpdaterSignature -and $env:TAURI_SIGNING_PRIVATE_KEY) {
     Push-Location -LiteralPath $TauriDirectory
     try {
-      & bunx tauri signer sign "$staged"
+      # The desktop app refuses an update whose signature does not name its version, as "tauri build" records it.
+      $version = (Get-Content -Raw -LiteralPath "src-tauri/tauri.conf.json" | ConvertFrom-Json).version
+      if (-not $version) { throw "tauri.conf.json names no version to sign" }
+      & bunx tauri signer sign --app-version "$version" "$staged"
       if ($LASTEXITCODE -ne 0) { throw "tauri signer sign failed (exit code $LASTEXITCODE)" }
     } finally {
       Pop-Location

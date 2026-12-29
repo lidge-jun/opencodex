@@ -158,6 +158,10 @@ function config(): OcxConfig {
       openrouter: { adapter: "openai-chat", baseUrl: "https://openrouter.ai/api/v1", apiKey: "fixture-openrouter-key", liveModels: false, models: ["openrouter/auto"] },
       // Canonical OpenAI: the sidecar reads then ask whether native main may be used.
       openai: { adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex", authMode: "forward" },
+      "openai-apikey": {
+        adapter: "openai-responses", baseUrl: "https://api.openai.com/v1", authMode: "key", apiKey: "fixture-openai-api-key",
+        liveModels: false, models: ["gpt-6-sol"], headers: { "OpenAI-Organization": "org-fixture-home" },
+      },
     },
     // A Codex pool account whose token has expired: reading its quota would refresh the token first.
     codexAccounts: [{ id: "pool-expired", email: "pool-expired@example.test", plan: "plus", isMain: false }],
@@ -210,7 +214,7 @@ async function startRelayFixture(): Promise<void> {
     accessToken: "access-pool-expired", refreshToken: "refresh-pool-expired",
     expiresAt: Date.now() - 60_000, chatgptAccountId: "acct-pool-expired",
   });
-  // A malformed, loosely permitted OAuth store: a Home load backs it up and tightens it.
+  // A malformed, loosely permitted OAuth store: a Home load tightens permissions without making a backup.
   writeFileSync(home.path("auth.json"), "{ not json", { mode: 0o644 });
   const { saveConfig } = await import("../../src/config");
   writeLinkStore(linkStorePath(), {
@@ -558,6 +562,26 @@ describe("Remote Link management relay on the Home", () => {
     expect(passiveEffects).toEqual([]);
   });
 
+  test("linked and Hub quota reads omit the OpenAI organization the Home itself can see", async () => {
+    const homeBase = `http://127.0.0.1:${server!.url.port}`;
+    const link = await linkBase();
+    for (const path of ["/api/provider-quotas", "/api/unified-quotas"]) {
+      const own = await get(homeBase, path, ADMIN_KEY);
+      expect(own.status).toBe(200);
+      expect(await own.text()).toContain("org-fixture-home");
+      const linked = await get(link, `/v1/link-management${path}`, LINKED_KEY);
+      expect(linked.status).toBe(200);
+      const text = await linked.text();
+      expect(text).toContain("openaiPrepaidBalance");
+      expect(text).not.toContain("org-fixture-home");
+    }
+    const hub = await get(homeBase, "/api/hub-relay/read/api/provider-quotas", ADMIN_KEY);
+    expect(hub.status).toBe(200);
+    const text = await hub.text();
+    expect(text).toContain("openaiPrepaidBalance");
+    expect(text).not.toContain("org-fixture-home");
+  });
+
   test("the linked account list omits the Anthropic organization name", async () => {
     writeFileSync(home.path("auth.json"), JSON.stringify({ anthropic: {
       activeAccountId: "fixture-row",
@@ -566,11 +590,13 @@ describe("Remote Link management relay on the Home", () => {
         organizationName: "Synthetic Workspace",
       } }],
     } }), { mode: 0o600 });
-    const response = await get(await linkBase(), "/v1/link-management/api/oauth/accounts?provider=anthropic", LINKED_KEY);
+    const response = await get(await linkBase(), "/v1/link-management/api/oauth/accounts?provider=anthropic", LINKED_KEY,
+      { headers: { "X-OpenCodex-Pool-Circuits": "1" } });
     expect(response.status).toBe(200);
     const body = await response.json() as { accounts: Array<{ id: string }> };
     expect(body.accounts.map(account => account.id)).toEqual(["fixture-row"]);
     expect(body.accounts[0]).not.toHaveProperty("organizationName");
+    expect(body).not.toHaveProperty("pool");
   });
 
   test("new source filters stay bound to the admitted link key for GET and HEAD", async () => {
@@ -726,6 +752,9 @@ describe("Remote Link management relay on the Home", () => {
     const base = await linkBase();
     const refused: Array<[string, string]> = [
       ["PUT", "/v1/link-management/api/settings"],
+      ["PUT", "/v1/link-management/api/pool/settings"],
+      ["GET", "/v1/link-management/api/pool/settings?provider=openai"],
+      ["PUT", "/v1/link-management/api/codex-auth/active"],
       ["POST", "/v1/link-management/api/providers"],
       ["DELETE", "/v1/link-management/api/providers"],
       ["GET", "/v1/link-management/api/logs"],
@@ -821,10 +850,19 @@ describe("Remote Link management relay on the Home", () => {
     const backups = () => readdirSync(home.root).filter(name => name.startsWith("auth.json.invalid-")).length;
     const backupsBefore = backups();
     await homeRead("/api/oauth/accounts?provider=anthropic");
-    expect(backups()).toBeGreaterThan(backupsBefore);
+    expect(backups()).toBe(backupsBefore);
+    expect(readFileSync(home.path("auth.json"), "utf8")).toBe("{ not json");
+    if (process.platform !== "win32") expect(fs.statSync(home.path("auth.json")).mode & 0o777).toBe(0o600);
     externalCalls = [];
     await homeRead("/api/provider-quotas");
     expect(externalCalls.some(url => url.includes("openrouter.ai"))).toBe(true);
+    // The reads above may have used up the stored refresh token against the failing upstream.
+    saveCodexAccountCredential("pool-expired", {
+      accessToken: "access-pool-expired", refreshToken: "refresh-pool-expired-2",
+      expiresAt: Date.now() - 60_000, chatgptAccountId: "acct-pool-expired",
+    });
+    // The damaged auth.json could hold the same ChatGPT token, and no token is sent before every such file can be read.
+    writeFileSync(home.path("auth.json"), "{}", { mode: 0o600 });
     externalCalls = [];
     await homeRead("/api/codex-auth/accounts");
     expect(externalCalls.length).toBeGreaterThan(0);

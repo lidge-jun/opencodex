@@ -12,17 +12,17 @@
  * is NOT "not applied", and it is counted in neither summary number.
  */
 
+import { canDisconnectClient, cursorClientState, fileClientState, nativeClientState } from "../../../../src/integrations/client-contract";
 import type { TKey } from "../../i18n/shared";
 import type { VisualIntegrationState } from "./IntegrationStateBadge";
 import {
   FILE_INTEGRATION_CLIENTS,
-  canDisableKiloWithCandidateIssue,
   type FileIntegrationClientId,
   type IntegrationJournalRow,
   type IntegrationStatus,
 } from "./integration-api";
 import type { NativeIntegrationClientId, NativeStatus } from "./native-api";
-import { CURSOR_SEEN_WINDOW_MS, type CursorIntegrationStatus } from "./cursor-api";
+import type { CursorIntegrationStatus } from "./cursor-api";
 
 export type OverviewClientId =
   | "codex"
@@ -89,6 +89,14 @@ export interface OverviewRow {
   toggle: OverviewClientId | NativeIntegrationClientId | null;
   /** A read-time refusal that disables the switch before a doomed mutation. */
   toggleBlocked: NativeStatus["disableBlocked"];
+  /**
+   * Codex and Claude Code settle an interrupted or foreign state in the same request that switches them, so their
+   * switch stays usable in it. Every other client is locked until the state is resolved.
+   */
+  settlesOnToggle?: true;
+  /** Why a client is recovering. It replaces the detail line. Render it with recoveryText. */
+  recovery?: NativeStatus["recovery"];
+  recoveryReason?: string;
   /** Live native path used by the consequence dialog and localized refusals. */
   togglePath: string | null;
   /** Set only for a file client whose live status is still needed by the card. */
@@ -167,6 +175,7 @@ const FILE_LABEL_KEY: Record<FileIntegrationClientId, TKey> = {
   t3code: "integrations.tab.t3code",
   "github-copilot-app": "integrations.tab.githubCopilotApp",
   "github-copilot": "integrations.tab.githubCopilot",
+  "gemini-cli": "integrations.tab.geminiCli",
 };
 
 /** A file client's block is in the file for both `current` and `stale`. */
@@ -191,58 +200,35 @@ export const JOURNAL_KIND_KEY: Record<IntegrationJournalRow["kind"], TKey> = {
 };
 
 export function isAppliedState(state: VisualIntegrationState): boolean {
-  return state === "current" || state === "stale";
+  return state === "on" || state === "modified";
 }
 
 /**
  * Codex CLI.
  *
- * The native status owns the desired switch state, install detection, and the
- * real Codex config path. The startup-health payload owns observed routing:
- * `routingInjected` — server-derived as `routingKind === "opencodex-local"` —
- * answers whether opencodex is in Codex's path right now. Keeping those facts
- * separate lets the card show a disabled switch while the observed state still
- * reports what Codex is actually using.
+ * The native status owns the badge, desired switch state, install detection,
+ * and the real Codex config path. The startup-health payload supplies detail
+ * text about observed routing, but it cannot calculate a competing badge.
  */
 function codexRow(
   payload: CodexRoutingPayload | null,
   native: NativeStatus | undefined,
-  nativeSettled: boolean | undefined,
+  nativeSettled: boolean,
 ): OverviewRow {
   const base = {
     id: "codex" as const,
     hash: "integrations/codex",
     labelKey: "integrations.tab.codex" as TKey,
     toggle: "codex" as const,
+    settlesOnToggle: true as const,
+    recovery: native?.recovery,
+    recoveryReason: native?.recoveryReason,
     toggleBlocked: native?.disableBlocked ?? null,
     togglePath: native?.configPath ?? null,
     status: null,
     detail: null,
     detailVars: null,
   };
-
-  // Compatibility for callers written before native status joined the
-  // overview. The live page always passes nativeSettled explicitly.
-  if (nativeSettled === undefined) {
-    if (!payload) return { ...base, state: "unknown", installed: false, applied: false, detailKey: null };
-    if (payload.routingInjected !== true) {
-      return {
-        ...base,
-        state: "absent",
-        installed: true,
-        applied: false,
-        detail: payload.recommendedCommand ?? null,
-        detailKey: payload.recommendedCommand ? null : "integrations.detail.codexAbsent",
-      };
-    }
-    return {
-      ...base,
-      state: payload.status === "error" ? "stale" : "current",
-      installed: true,
-      applied: true,
-      detailKey: "integrations.detail.codexRouted",
-    };
-  }
 
   if (!nativeSettled) {
     return { ...base, state: "unknown", installed: false, applied: false, detailKey: null };
@@ -252,16 +238,18 @@ function codexRow(
   }
 
   const toggleOn = native.desiredEnabled;
+  const nativeState = nativeClientState(native);
+  const applied = payload?.routingInjected === true && isAppliedState(nativeState);
   if (!payload) {
-    return { ...base, state: "unknown", installed: native.installed, applied: false, toggleOn, detailKey: null };
+    return { ...base, state: nativeState, installed: native.installed, applied, toggleOn, detailKey: null };
   }
 
   if (payload.routingInjected !== true) {
     return {
       ...base,
-      state: "absent",
+      state: nativeState,
       installed: native.installed,
-      applied: false,
+      applied,
       toggleOn,
       // The command that would fix it beats a restatement of the badge.
       detail: payload.recommendedCommand ?? null,
@@ -270,9 +258,9 @@ function codexRow(
   }
   return {
     ...base,
-    state: payload.status === "error" ? "stale" : "current",
+    state: nativeState,
     installed: native.installed,
-    applied: true,
+    applied,
     toggleOn,
     detailKey: "integrations.detail.codexRouted",
   };
@@ -320,13 +308,16 @@ function claudeDetailKey(payload: ClaudeCodePayload | null): TKey | null {
 function claudeRow(
   payload: ClaudeCodePayload | null,
   native: NativeStatus | undefined,
-  nativeSettled: boolean | undefined,
+  nativeSettled: boolean,
 ): OverviewRow {
   const base = {
     id: "claude" as const,
     hash: "claude/code",
     labelKey: "integrations.tab.claude" as TKey,
     toggle: "claude" as const,
+    settlesOnToggle: true as const,
+    recovery: native?.recovery,
+    recoveryReason: native?.recoveryReason,
     toggleBlocked: native?.disableBlocked ?? null,
     togglePath: native?.configPath ?? null,
     status: null,
@@ -334,24 +325,19 @@ function claudeRow(
     detailVars: null,
   };
   const detailKey = claudeDetailKey(payload);
-  // Compatibility for non-overview callers written before the native source
-  // existed. The live page always passes nativeSettled explicitly.
-  if (nativeSettled === undefined) {
-    if (!payload) return { ...base, state: "unknown", installed: false, applied: false, detailKey };
-    const enabled = payload.enabled === true;
-    return { ...base, state: enabled ? "current" : "absent", installed: true, applied: enabled, detailKey };
-  }
   if (!nativeSettled) {
     return { ...base, state: "unknown", installed: false, applied: false, detailKey };
   }
   if (!native) {
     return { ...base, toggle: null, state: "unknown", installed: false, applied: false, detailKey };
   }
+  const state = nativeClientState(native);
   return {
     ...base,
-    state: native.state,
+    state,
     installed: native.installed,
-    applied: native.state === "current",
+    applied: isAppliedState(state),
+    toggleOn: native.desiredEnabled,
     detailKey,
   };
 }
@@ -359,12 +345,11 @@ function claudeRow(
 /**
  * Claude Desktop.
  *
- * `activeProfile === false` is a real applied-but-not-in-effect state: our
+ * `activeProfile === false` is a real applied-but-not-in-effect detail: our
  * profile exists in the config library while Desktop serves a different one.
- * It folds into `stale` — the amber badge already means "our block is there
- * but is not what it should be" — rather than claiming a green connection
- * Desktop is not honoring. `null` is undeterminable and must not downgrade a
- * healthy `current`.
+ * The native endpoint owns the badge, while this payload keeps the detail
+ * sentence that explains why an otherwise healthy native state needs attention.
+ * `null` is undeterminable and must not change that badge.
  */
 function claudeDesktopRow(
   payload: ClaudeDesktopPayload | null,
@@ -387,6 +372,9 @@ function claudeDesktopRow(
     return { ...base, toggle: null, state: "unknown", installed: false, applied: false, detailKey: null };
   }
   const toggleOn = payload.desiredEnabled;
+  const nativeState = nativeClientState(native);
+  const applied = isAppliedState(nativeState);
+  const detailDrifted = payload.stale === true || payload.activeProfile === false;
   // Desired OFF keeps the switch off, but a still-selected gateway is not
   // "absent": Desktop is still routing through OpenCodex until cleanup lands.
   if (!toggleOn) {
@@ -395,18 +383,18 @@ function claudeDesktopRow(
     if (gatewayStillSelected) {
       return {
         ...base,
-        state: "stale",
-        installed: payload.installed === true,
-        applied: true,
+        state: nativeState === "on" && detailDrifted ? "modified" : nativeState,
+        installed: native.installed,
+        applied,
         toggleOn: false,
         detailKey: "integrations.detail.desktopDesiredOffCleanupPending",
       };
     }
     return {
       ...base,
-      state: "absent",
-      installed: payload.installed === true,
-      applied: false,
+      state: nativeState === "on" && detailDrifted ? "modified" : nativeState,
+      installed: native.installed,
+      applied,
       toggleOn: false,
       detailKey: "integrations.detail.desktopDesiredOff",
     };
@@ -414,9 +402,9 @@ function claudeDesktopRow(
   if (payload.applied !== true) {
     return {
       ...base,
-      state: "absent",
-      installed: payload.installed === true,
-      applied: false,
+      state: nativeState === "on" && detailDrifted ? "modified" : nativeState,
+      installed: native.installed,
+      applied,
       toggleOn,
       detailKey: "integrations.detail.desktopDesiredOnNotApplied",
     };
@@ -424,9 +412,9 @@ function claudeDesktopRow(
   const drifted = payload.stale === true || payload.activeProfile === false;
   return {
     ...base,
-    state: drifted ? "stale" : "current",
-    installed: true,
-    applied: true,
+    state: nativeState === "on" && detailDrifted ? "modified" : nativeState,
+    installed: native.installed,
+    applied,
     toggleOn,
     // Separate sentences: a drifted file and a profile Desktop is not serving
     // are different problems with different fixes.
@@ -458,7 +446,7 @@ function grokDetail(payload: GrokPayload | null): Pick<OverviewRow, "detailKey" 
 function grokRow(
   payload: GrokPayload | null,
   native: NativeStatus | undefined,
-  nativeSettled: boolean | undefined,
+  nativeSettled: boolean,
 ): OverviewRow {
   const base = {
     id: "grok" as const,
@@ -471,24 +459,15 @@ function grokRow(
     detail: null,
   };
   const detail = grokDetail(payload);
-  if (nativeSettled === undefined) {
-    if (!payload) return { ...base, state: "unknown", installed: false, applied: false, ...detail };
-    const present = payload.present === true;
-    return { ...base, state: present ? "current" : "absent", installed: present, applied: present, ...detail };
-  }
   if (!nativeSettled) {
     return { ...base, state: "unknown", installed: false, applied: false, ...detail };
   }
   if (!native) {
     return { ...base, toggle: null, state: "unknown", installed: false, applied: false, ...detail };
   }
-  return {
-    ...base,
-    state: native.state,
-    installed: native.installed,
-    applied: native.state === "current",
-    ...detail,
-  };
+  const state = nativeClientState(native);
+  // "Modified" is a block that stayed after Grok was turned off. It counts as applied, so the switch removes it.
+  return { ...base, state, installed: native.installed, applied: isAppliedState(state), ...detail };
 }
 
 
@@ -496,7 +475,7 @@ function grokRow(
  * Cursor has no switch: its gateway is configured inside Cursor, and this proxy never
  * writes there. "Applied" therefore means a Cursor client actually called us recently.
  */
-function cursorRow(payload: CursorIntegrationStatus | null, now = Date.now()): OverviewRow {
+function cursorRow(payload: CursorIntegrationStatus | null): OverviewRow {
   const base = {
     id: "cursor" as const,
     hash: "integrations/cursor",
@@ -509,29 +488,30 @@ function cursorRow(payload: CursorIntegrationStatus | null, now = Date.now()): O
     detailVars: null,
   };
   if (!payload) return { ...base, state: "unknown", installed: false, applied: false, detailKey: null };
+  const state = cursorClientState(payload);
   if (!payload.privateInference.installed) {
-    return { ...base, state: "not-installed", installed: false, applied: false, detailKey: "integrations.detail.cursorAbsent" };
+    return { ...base, state, installed: false, applied: false, detailKey: "integrations.detail.cursorAbsent" };
   }
-  const seenRecently = payload.lastSeen !== null && now - payload.lastSeen.at < CURSOR_SEEN_WINDOW_MS;
   return {
     ...base,
-    state: seenRecently ? "current" : "absent",
+    state,
     installed: true,
-    applied: seenRecently,
-    detailKey: seenRecently ? "integrations.detail.cursorSeen" : "integrations.detail.cursorNeverSeen",
+    applied: state === "on" || state === "modified",
+    detailKey: state === "on" ? "integrations.detail.cursorSeen" : "integrations.detail.cursorNeverSeen",
   };
 }
 
 function fileRow(status: IntegrationStatus): OverviewRow {
+  const state = fileClientState(status);
   return {
     id: status.clientId,
     hash: `integrations/${status.clientId}`,
     labelKey: FILE_LABEL_KEY[status.clientId],
     // The badge collapses an uninstalled client to "not installed" regardless
     // of its file state; do the same here so the grid and the count agree.
-    state: status.installed ? status.state : "not-installed",
+    state,
     installed: status.installed,
-    applied: status.installed && (isAppliedState(status.state) || canDisableKiloWithCandidateIssue(status)),
+    applied: status.installed && (isAppliedState(state) || canDisconnectClient(status)),
     detail: status.configPath,
     detailKey: null,
     detailVars: null,
@@ -605,7 +585,7 @@ export function countOverviewRows(rows: readonly OverviewRow[]): OverviewCounts 
   return {
     detected: rows.filter(row => row.installed).length,
     applied: rows.filter(row => row.applied).length,
-    stale: rows.filter(row => row.state === "stale").length,
+    stale: rows.filter(row => row.state === "modified").length,
     unknown: rows.filter(row => row.state === "unknown").length,
   };
 }

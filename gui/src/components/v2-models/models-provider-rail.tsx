@@ -58,7 +58,7 @@ function RailRow({ provider, label, meta, ratio, current, onClick }: {
       aria-current={current ? "true" : undefined}
     >
       {provider ? <ProviderMark name={provider} /> : <span aria-hidden="true" className="models-rail-all-mark" />}
-      <span className="models-workspace-rail-name">{label}</span>
+      <span className="models-workspace-rail-name" title={label}>{label}</span>
       <span className="models-workspace-rail-meta">{meta}</span>
       <span aria-hidden="true" className="models-rail-meter">
         <span style={{ width: `${Math.round(ratio * 100)}%` }} />

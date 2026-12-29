@@ -81,7 +81,7 @@ function seedPoolAccount(config: OcxConfig, id: string, plan?: string): void {
   saveCodexAccountCredential(id, {
     accessToken: `access-${id}`,
     refreshToken: `refresh-${id}`,
-    expiresAt: Date.now() + 5 * 60_000,
+    expiresAt: Date.now() + 60 * 60_000,
     chatgptAccountId: `acct-${id}`,
   });
 }
@@ -286,7 +286,7 @@ describe("primeCodexPoolQuotas", () => {
       expect(tokens).toHaveLength(1);
       // Replacing the credential starts a new generation, which is not bound by the old failure.
       saveCodexAccountCredential("p1", { accessToken: "access-p1-next", refreshToken: "refresh-p1-next",
-        expiresAt: Date.now() + 5 * 60_000, chatgptAccountId: "acct-p1" });
+        expiresAt: Date.now() + 60 * 60_000, chatgptAccountId: "acct-p1" });
       await primeCodexPoolQuotas(config, "credit-renewal");
       expect(tokens).toEqual(["Bearer access-p1", "Bearer access-p1-next"]);
       expect(isCodexAccountHeldForCredits(config, "p1", getAccountQuota("p1"), "plus", Date.now())).toBe(true);
@@ -984,7 +984,7 @@ describe("primeCodexPoolQuotas", () => {
       saveCodexAccountCredential("p1", {
         accessToken: "access-p1-renewed",
         refreshToken: "refresh-p1-renewed",
-        expiresAt: Date.now() + 5 * 60_000,
+        expiresAt: Date.now() + 60 * 60_000,
         chatgptAccountId: "acct-p1",
       });
       clearCodexQuotaPrimeSingleFlightForTests();

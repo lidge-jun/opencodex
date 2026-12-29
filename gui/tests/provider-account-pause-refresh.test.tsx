@@ -185,7 +185,7 @@ test.each(["active", "delete", "reset"] as const)("late %s debt remains reset-on
     await act(async () => { root!.render(null); });
     await act(async () => { root!.render(<Harness />); });
     respond = async (url, init) => {
-      if (url.endsWith("/affinity-reset")) { resets.push(JSON.parse(String(init?.body))); return Response.json({ affinityResetConfirmed: true }); }
+      if (url.endsWith("/affinity-reset")) { resets.push(JSON.parse(String(init?.body))); return Response.json({ ok: true, provider: "fixture", affinityResetConfirmed: true }); }
       return init?.method === "PUT" ? Response.json({ ok: true, activeAccountId: "a" })
         : Response.json({ activeAccountId: "a", accounts: [row("a", true)] });
     };
@@ -210,10 +210,10 @@ test("reset success does not announce completion for debt discovered after it st
   respond = async () => new Promise(resolve => { settle = resolve; });
   await act(async () => { pending = pools.retryAffinityReset("fixture"); });
   await act(async () => { late(undefined, false, { kind: "unpersisted", accountId: "gone" }); });
-  await act(async () => { settle(Response.json({ affinityResetConfirmed: true })); await pending; });
+  await act(async () => { settle(Response.json({ ok: true, provider: "fixture", affinityResetConfirmed: true })); await pending; });
   expect(pools.pendingAffinityResets.fixture).toEqual({ kind: "reset", accountId: "gone" });
   expect(notices.at(-1)).toEqual({ key: "prov.affinityResetPending", ok: false });
-  respond = async () => Response.json({ affinityResetConfirmed: true });
+  respond = async () => Response.json({ ok: true, provider: "fixture", affinityResetConfirmed: true });
   await act(async () => { await pools.retryAffinityReset("fixture"); });
   expect(pools.pendingAffinityResets.fixture).toBeUndefined();
   expect(notices.at(-1)).toEqual({ key: "prov.affinityResetComplete", ok: true });
@@ -226,7 +226,7 @@ test("reset confirmation after unmount clears its receipt without notifying the 
   respond = async () => new Promise(resolve => { settle = resolve; });
   await act(async () => { old = pools.retryAffinityReset("fixture"); });
   await act(async () => { root!.unmount(); root = null; });
-  await act(async () => { settle(Response.json({ affinityResetConfirmed: true })); await old; });
+  await act(async () => { settle(Response.json({ ok: true, provider: "fixture", affinityResetConfirmed: true })); await old; });
   expect(affinityResetRetries("/pause-hook").fixture).toBeUndefined();
   expect(notices).toEqual([]);
 });
@@ -247,7 +247,7 @@ test("an affinity-reset retry reconciles an overtaken roster read when it settle
   await act(async () => { retry = pools.retryAffinityReset("fixture"); });
   await act(async () => { finishRead(Response.json({ activeAccountId: "a", accounts: [row("a", true)] })); expect(await read).toBe(false); });
   expect(pools.accountLoadStates.fixture).toBe("loading");
-  await act(async () => { finishRetry(Response.json({ affinityResetConfirmed: true })); await retry; });
+  await act(async () => { finishRetry(Response.json({ ok: true, provider: "fixture", affinityResetConfirmed: true })); await retry; });
   await act(async () => { await Promise.resolve(); });
   expect(pools.accountLoadStates.fixture).toBe("ready");
   expect(pools.accountSets.fixture.accounts.find(account => account.active)?.id).toBe("b");
@@ -403,7 +403,7 @@ test.each(["active", "pause"] as const)("%s retry survives unavailable rosters a
   expect(resets).toEqual([{ provider: "fixture" }]);
   respond = async (_url, init) => {
     if (init?.method === "PUT") resets.push(JSON.parse(String(init.body)));
-    return Response.json({ ok: true, affinityResetConfirmed: true });
+    return Response.json({ ok: true, provider: "fixture", affinityResetConfirmed: true });
   };
   await act(async () => { await pools.retryAffinityReset("fixture"); });
   expect(resets).toEqual([{ provider: "fixture" }, { provider: "fixture" }]);
@@ -423,7 +423,7 @@ test.each(["partial", "legacy", "empty", "confirmed"] as const)("delete %s ackno
     }
     if (init?.method === "PUT") {
       writes.push({ method: "PUT", url, body: JSON.parse(String(init.body)) });
-      if (url.endsWith("/affinity-reset")) return resetSucceeds ? Response.json({ ok: true, affinityResetConfirmed: true })
+      if (url.endsWith("/affinity-reset")) return resetSucceeds ? Response.json({ ok: true, provider: "fixture", affinityResetConfirmed: true })
         : Response.json({ code: "affinity_reset_not_persisted", retryable: true }, { status: 503 });
       return Response.json({ code: "affinity_reset_not_persisted", retryable: true, pauseCommitted: true, activeAccountId: "b" }, { status: 503 });
     }
@@ -475,7 +475,7 @@ test.each(["selection", "pause", "reset", "threshold"] as const)("deletion waits
     expect(deletes).toBe(0);
   } finally {
     await act(async () => {
-      settle(Response.json({ ok: true, activeAccountId: "a", activeAccountChanged: false, affinityResetConfirmed: true,
+      settle(Response.json({ ok: true, provider: "fixture", activeAccountId: "a", activeAccountChanged: false, affinityResetConfirmed: true,
         autoSwitchThresholdOverride: 50, autoSwitchThreshold: 70, effectiveAutoSwitchThreshold: 50 }));
       await pending;
     });
@@ -500,7 +500,7 @@ test("in-flight deletion owns its provider until the committed receipt is retain
     if (init?.method === "PUT") {
       const provider = JSON.parse(String(init.body)).provider;
       writes.push(`PUT:${provider}`);
-      return Response.json({ ok: true, activeAccountId: "a", activeAccountChanged: false, affinityResetConfirmed: true });
+      return Response.json({ ok: true, provider, activeAccountId: "a", activeAccountChanged: false, affinityResetConfirmed: true });
     }
     return Response.json({ activeAccountId: "a", accounts: [row("a", true)] });
   };
@@ -633,7 +633,7 @@ test("late global reset confirmation cannot clear a newer pending intent", async
     await act(async () => { pending = pools.retryAffinityReset("fixture"); });
     await act(async () => { rememberAffinityResetRetry("/pause-hook", "fixture", { kind: "pause", accountId: "a", paused: true }); });
   } finally {
-    await act(async () => { settle(Response.json({ ok: true, affinityResetConfirmed: true })); await pending; });
+    await act(async () => { settle(Response.json({ ok: true, provider: "fixture", affinityResetConfirmed: true })); await pending; });
   }
   expect(pools.pendingAffinityResets.fixture).toEqual({ kind: "pause", accountId: "a", paused: true });
   expect(pools.switchingAccounts).toEqual({});
@@ -898,4 +898,82 @@ test("pauseApiKey pauses active key with ring-order fallback and refreshes roste
   expect(notices).toContainEqual({ key: "codexAuth.pauseSucceeded", ok: true });
   expect(configRefreshes).toBe(1);
   expect(quotaRefreshes).toEqual([true]);
+});
+
+test("guarded OAuth resume distinguishes refusal, no-op and committed affinity debt without replay", async () => {
+  const writes: unknown[] = [];
+  let response = Response.json({ code: "resume_refused", reason: "needs_reauth" }, { status: 409 });
+  respond = async (url, init) => {
+    if (init?.method !== "PUT") return Response.json({ activeAccountId: "a", accounts: [row("b", false, writes.length < 2)] });
+    writes.push([url, JSON.parse(String(init.body))]);
+    return response;
+  };
+  const resume = () => act(async () => { await pools.pauseAccount("fixture", row("b", false, true), false, "ifHealthy"); });
+  await resume();
+  expect(writes).toEqual([["/pause-hook/api/oauth/accounts/pause", { provider: "fixture", accountId: "b", paused: false, ifHealthy: true }]]);
+  expect(notices).toContainEqual({ key: "accountsV2.signIn", ok: false });
+  const result = { provider: "fixture", accountId: "b", paused: false, activeAccountId: "a", activeAccountChanged: false };
+  response = Response.json({ ...result, ok: true, unchanged: true });
+  await resume();
+  expect(notices).toContainEqual({ key: "accountsV2.unchanged", ok: true });
+  response = Response.json({ ...result, code: "affinity_reset_not_persisted", pauseCommitted: true, retryable: true }, { status: 503 });
+  await resume();
+  expect(pools.pendingAffinityResets.fixture).toEqual({ kind: "reset", accountId: "b" });
+  expect(notices).toContainEqual({ key: "prov.affinityResetPending", ok: false });
+  expect(pools.accountSets.fixture.accounts[0]?.paused).toBe(false);
+  response = Response.json({ ok: true, provider: "fixture", affinityResetConfirmed: true });
+  await act(async () => { await pools.retryAffinityReset("fixture"); });
+  expect(writes.slice(3)).toEqual([["/pause-hook/api/oauth/accounts/affinity-reset", { provider: "fixture" }]]);
+  expect(pools.pendingAffinityResets.fixture).toBeUndefined();
+});
+
+test.each([
+  { ok: true, provider: "other" }, { ok: true }, { provider: "fixture" }, { ok: false, provider: "fixture" },
+])("an ambiguous reset receipt keeps provider debt pending (%j)", async fields => {
+  await act(async () => { rememberAffinityResetRetry("/pause-hook", "fixture", { kind: "reset", accountId: "b" }); });
+  respond = async (_url, init) => init?.method === "PUT"
+    ? Response.json({ ...fields, affinityResetConfirmed: true })
+    : Response.json({ activeAccountId: "a", accounts: [row("a", true)] });
+  await act(async () => { await pools.retryAffinityReset("fixture"); });
+  expect(pools.pendingAffinityResets.fixture).toEqual({ kind: "reset", accountId: "b" });
+  expect(notices.at(-1)).toEqual({ key: "prov.affinityResetPending", ok: false });
+});
+
+test("a guarded Anthropic no-op preserves an outstanding pause repair across a new pause", async () => {
+  const pending = { kind: "pause", accountId: "b", paused: true } as const;
+  await act(async () => { rememberAffinityResetRetry("/pause-hook", "anthropic", pending); });
+  const writes: unknown[] = [];
+  respond = async (_url, init) => {
+    if (init?.method !== "PUT") return Response.json({ activeAccountId: "a", accounts: [row("a", true), row("b", false, true)] });
+    writes.push(JSON.parse(String(init.body)));
+    return Response.json({ ok: true, provider: "anthropic", accountId: "b", activeAccountChanged: false,
+      ...(writes.length === 1 ? { paused: false, unchanged: true } : { paused: true }) });
+  };
+  try {
+    await act(async () => { await pools.pauseAccount("anthropic", row("b", false, true), false, "ifHealthy"); });
+    expect(pools.pendingAffinityResets.anthropic).toEqual(pending);
+    await act(async () => { await pools.retryAffinityReset("anthropic"); });
+    expect(writes).toEqual([
+      { provider: "anthropic", accountId: "b", paused: false, ifHealthy: true },
+      { provider: "anthropic", accountId: "b", paused: true, retryAffinityReset: true },
+    ]);
+  } finally {
+    await act(async () => clearAffinityResetRetry("/pause-hook", "anthropic"));
+  }
+});
+
+test("a guarded Anthropic no-op keeps pause details and evidence when the roster refresh fails", async () => {
+  const account = { ...row("b", false, true), pauseDetails: { reason: "subscription_expired", pausedAt: 42 },
+    pauseEvidence: { statusCode: 403 } };
+  respond = async () => Response.json({ activeAccountId: "a", accounts: [row("a", true), account] });
+  await act(async () => { await pools.fetchAccountSets(["anthropic"]); });
+  respond = async (_url, init) => init?.method === "PUT"
+    ? Response.json({ ok: true, provider: "anthropic", accountId: "b", paused: false, unchanged: true,
+      activeAccountId: "b", activeAccountChanged: false })
+    : new Response(null, { status: 503 });
+  await act(async () => { await pools.pauseAccount("anthropic", account, false, "ifHealthy"); });
+  expect(pools.accountSets.anthropic.accounts[1]).toMatchObject(account);
+  expect(pools.accountSets.anthropic.activeAccountId).toBe("a");
+  expect(notices).toContainEqual({ key: "accountsV2.unchanged", ok: true });
+  expect(notices.at(-1)).toEqual({ key: "pws.accountsLoadFailed", ok: false });
 });

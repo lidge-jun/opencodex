@@ -1,4 +1,5 @@
-import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from "node:child_process";
+import { createChildShutdownHooks, spawnOwnedCli } from "../../runtime/owned-processes";
+import type { ChildProcess, SpawnOptions } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, win32 } from "node:path";
@@ -55,6 +56,9 @@ export interface CodingAgentDeps {
   clearTimeout?: typeof clearTimeout;
 }
 
+/** Ends the group of every CLI that still runs when this process exits, where no event of the CLI arrives any more. */
+const shutdownHooks = createChildShutdownHooks();
+
 const DEFAULT_TIMEOUT_MS = 300_000;
 const DEFAULT_KILL_GRACE_MS = 2_000;
 /** Bound captured stderr so an error message can never carry an unbounded (or secret) payload. */
@@ -102,6 +106,25 @@ export function redactSecrets(text: string, tokenEnv: string | undefined, creden
     .replace(/\b(sk-[A-Za-z0-9_-]{6,})\b/g, "[redacted]");
 }
 
+/** How long a turn waits for the rest of the output after its CLI has exited. A helper outside of the CLI's group can hold it open. */
+export const EXIT_DRAIN_MS = 1_000;
+
+/**
+ * End what is left in the process group of a CLI that has just exited. As long as a helper is in the group, the
+ * system gives the leader's pid to no other process. A process that has it now means that the group ended and its
+ * id was used again, so nothing there belongs to this turn. A signal to a group cannot be tied to its owner, so
+ * this is a check and no proof: a new owner of the id that has itself ended and left a helper would not be seen.
+ */
+export function killOrphanedGroup(leaderPid: number): void {
+  try {
+    process.kill(leaderPid, 0);
+    return;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ESRCH") return;
+  }
+  try { process.kill(-leaderPid, "SIGKILL"); } catch { /* usually nothing is left */ }
+}
+
 export type CodingAgentFailure = {
   profile: CodingAgentProviderProfile;
   error: Extract<AdapterEvent, { type: "error" }>;
@@ -120,6 +143,10 @@ export interface CodingAgentTurnInput {
   emit: (event: AdapterEvent) => void;
   /** Observes accepted CLI result/stderr failures, before client-side error decoration. */
   onCliOutputError?: (message: string, rateLimitResetAt?: number) => void;
+  /** Observes in-band `rate_limit_event` frames emitted by the CLI during a stateless turn. */
+  onRateLimitEvent?: (frame: Record<string, unknown>) => void;
+  /** Observes the started CLI process, which can outlive the turn when it is slow to close. */
+  onChildSpawned?: (child: ChildProcess) => void;
   /** Family-specific headless argument builder (tools disabled, model, reasoning, system prompt). */
   buildArgs: (profile: CodingAgentProviderProfile, parsed: OcxParsedRequest, provider: OcxProviderConfig) => string[];
   /** Family-specific scoped env builder (credential + region switch on top of baseScopedEnv). */
@@ -185,7 +212,7 @@ export function codeBuddyMcpInvocation(serverModulePath: string, catalogPath: st
  */
 export async function runCodingAgentTurn(input: CodingAgentTurnInput): Promise<void> {
   const { profiles, provider, parsed, incoming, emit, buildArgs, buildEnv, deps } = input;
-  const spawnFn = deps.spawn ?? nodeSpawn;
+  const spawnFn = deps.spawn ?? spawnOwnedCli;
   const timeoutMs = deps.timeoutMs ?? provider.turnTimeoutMs ?? DEFAULT_TIMEOUT_MS;
   const killGraceMs = deps.killGraceMs ?? DEFAULT_KILL_GRACE_MS;
   const reapTimeoutMs = deps.reapTimeoutMs ?? (killGraceMs * 2 + 250);
@@ -373,15 +400,21 @@ export async function runCodingAgentTurn(input: CodingAgentTurnInput): Promise<v
     return;
   }
 
+  if (!deps.spawn) shutdownHooks.track(child);
+  input.onChildSpawned?.(child);
+
   // `spawn()` reports launch failures such as ENOENT asynchronously through `error`; they are not
   // reliably thrown by the call above. Subscribe immediately and create the lifecycle promise now,
   // before stdout can end, so neither a fast close nor a launch failure can be missed by the reap step.
   let childProcessError: Error | undefined;
   let childClosed = false;
+  let exitTimer: ReturnType<typeof setTimeout> | undefined;
+  let outputCutOff = false;
   const processLifecycle = new Promise<void>(resolve => {
     const settle = (): void => {
       if (childClosed) return;
       childClosed = true;
+      if (exitTimer !== undefined) clearTimeoutFn(exitTimer);
       resolve();
     };
     child.once("error", err => {
@@ -391,6 +424,19 @@ export async function runCodingAgentTurn(input: CodingAgentTurnInput): Promise<v
     });
     child.once("close", settle);
     if (child.exitCode !== null) settle();
+  });
+  // A helper of the CLI stays in its process group and can outlive it, also when it ignored the SIGTERM below.
+  // An injected spawn may report a made-up pid, so it is left alone.
+  let leaderExited = false;
+  child.once("exit", () => {
+    leaderExited = true;
+    if (detached && !deps.spawn && child.pid !== undefined) killOrphanedGroup(child.pid);
+    if (childClosed) return;
+    exitTimer = setTimeoutFn(() => {
+      outputCutOff = true;
+      try { child.stdout?.destroy(); } catch { /* already closed */ }
+      try { child.stderr?.destroy(); } catch { /* already closed */ }
+    }, EXIT_DRAIN_MS);
   });
 
   let terminalEmitted = false;
@@ -414,14 +460,16 @@ export async function runCodingAgentTurn(input: CodingAgentTurnInput): Promise<v
   let killTimer: ReturnType<typeof setTimeout> | undefined;
   const signalChild = (signal: "SIGTERM" | "SIGKILL"): void => {
     // Signal the POSIX process group first so grandchildren (capture MCP server, wrappers) cannot
-    // survive as orphans. Guard on `!childClosed` so a delayed signal never hits a recycled PGID.
-    if (detached && !childClosed && typeof child.pid === "number" && child.pid > 0) {
+    // survive as orphans. Once the leader has exited, a delayed signal could hit a recycled PGID, and `close` can
+    // come much later than `exit` while another process holds a pipe.
+    if (detached && !leaderExited && !childClosed && typeof child.pid === "number" && child.pid > 0) {
       try { process.kill(-child.pid, signal); } catch { /* group already gone or not leader */ }
     }
     try { child.kill(signal); } catch { /* already gone */ }
   };
   const kill = (): void => {
-    if (killed || child.killed) return;
+    // The pid and the group id of a CLI that has exited may belong to somebody else by now.
+    if (killed || child.killed || leaderExited) return;
     killed = true;
     if (platform === "win32" && child.pid !== undefined) {
       try {
@@ -531,6 +579,9 @@ export async function runCodingAgentTurn(input: CodingAgentTurnInput): Promise<v
       let initValidated = false;
       for await (const message of readJsonLines(stdout)) {
         if (incoming.abortSignal?.aborted) break;
+        if (message.type === "rate_limit_event") {
+          try { input.onRateLimitEvent?.(message); } catch { /* observer errors must not break the stream */ }
+        }
         if (toolBridge) {
           const initError = toolBridgeInitError(message, toolBridge.serverName);
           if (initError) {
@@ -756,7 +807,8 @@ export async function runCodingAgentTurn(input: CodingAgentTurnInput): Promise<v
       }
     } catch (err) {
       kill();
-      streamProtocolError = err instanceof Error ? err.message : String(err);
+      // Output that was cut off after the CLI's exit is no protocol error. The exit itself is reported below.
+      if (!outputCutOff || isTranslatorBudgetExceededError(err)) streamProtocolError = err instanceof Error ? err.message : String(err);
       if (isTranslatorBudgetExceededError(err)) streamProtocolCode = err.code;
     }
   } catch (err) {
@@ -780,7 +832,7 @@ export async function runCodingAgentTurn(input: CodingAgentTurnInput): Promise<v
   clearTimeoutFn(graceTimer);
   if (reapTimer) clearTimeoutFn(reapTimer);
   if (killTimer) clearTimeoutFn(killTimer);
-  if (!childClosed) {
+  if (!childClosed && !leaderExited) {
     if (platform === "win32" && child.pid !== undefined) {
       try { (deps.killWindowsProcessTree ?? killWindowsProcessTree)(child.pid); } catch { signalChild("SIGKILL"); }
     } else {

@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { classifyFrame } from "../../src/adapters/agy-acp/acp";
 import { errorCode, parsed, run, script, terminal } from "../fixtures/agy-acp/harness";
+import { useAgyDefaultHome } from "../helpers/agy-default-home";
+
+useAgyDefaultHome();
 
 describe("headless authentication", () => {
   test("sanitizes error frames and recognizes only the bounded auth prefix", () => {

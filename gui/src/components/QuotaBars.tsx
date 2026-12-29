@@ -4,6 +4,16 @@ import { useI18n } from "../i18n/shared";
 import { IconAlert } from "../icons";
 import { formatRemainingTime } from "../intl-formatters";
 import { type AccountQuota, normalizeQuotaForPlan } from "../codex-quota-utils";
+import {
+  bcp47ForLocale,
+  classifyQuotaTier,
+  formatQuotaSharePercent,
+  isModelQuotaWindow,
+  isQuotaPercentExhausted,
+  normalizeResetEpochMs,
+  unifiedBarWidthPercent,
+  type UnifiedQuotaDisplayMode,
+} from "../quota/unified-model";
 
 /* Helpers are co-located with QuotaBars for overview sorting / stacked layout. */
 /* eslint-disable react-refresh/only-export-components */
@@ -14,6 +24,7 @@ export type QuotaBarRow = {
   windowKey?: QuotaWindowKey;
   creditPair?: { used: number; limit: number };
   customLabel?: string;
+  modelScoped?: boolean;
   label: string;
   /** Presentation-only text; identity stays in customLabel. */
   displayLabel?: string;
@@ -117,15 +128,18 @@ export function buildQuotaRows(quota: AccountQuota | null, plan: string | null |
     });
   }
   for (const w of displayQuota.customWindows ?? []) {
-    const customLabel = canonicalCustomWindowLabel(w.label);
-    const localized = localizeCustomQuotaLabel(customLabel, t);
-    const creditPair = customLabel === "Bonus credits" ? displayQuota.kiroCreditPools?.bonus
+    const modelScoped = isModelQuotaWindow(w);
+    const customLabel = modelScoped ? w.label : canonicalCustomWindowLabel(w.label);
+    const localized = modelScoped ? w.label : localizeCustomQuotaLabel(customLabel, t);
+    const creditPair = modelScoped ? undefined
+      : customLabel === "Bonus credits" ? displayQuota.kiroCreditPools?.bonus
       : customLabel === "Free trial" ? displayQuota.kiroCreditPools?.trial : undefined;
     ranked.push({
       rank: rawCustomWindowRank(customLabel),
       row: {
         id: JSON.stringify([w.modelId ?? null, w.label, w.resetAt ?? null]),
         customLabel,
+        ...(modelScoped ? { modelScoped: true } : {}),
         label: localized,
         ...(creditPair ? { creditPair } : {}),
         ...(typeof w.displayLabel === "string" && w.displayLabel.trim() ? { displayLabel: w.displayLabel } : {}),
@@ -138,7 +152,8 @@ export function buildQuotaRows(quota: AccountQuota | null, plan: string | null |
   }
   // Display-only limits (not in effect upstream) follow the routed rows they sit beside.
   for (const w of displayQuota.displayWindows ?? []) {
-    const session = w.label === "5h";
+    const modelScoped = isModelQuotaWindow(w);
+    const session = !modelScoped && w.label === "5h";
     // A measured 5h reading from response headers supersedes the display-only one.
     if (session && typeof displayQuota.fiveHourPercent === "number") continue;
     ranked.push({
@@ -146,6 +161,7 @@ export function buildQuotaRows(quota: AccountQuota | null, plan: string | null |
       row: {
         id: JSON.stringify(["display", w.label, w.resetAt ?? null]),
         customLabel: w.label,
+        ...(modelScoped ? { modelScoped: true } : {}),
         label: session ? t("codexAuth.fiveHour") : w.label,
         limitLabel: session ? t("quota.fiveHourLimit") : w.label,
         percent: w.percent,
@@ -157,7 +173,7 @@ export function buildQuotaRows(quota: AccountQuota | null, plan: string | null |
   }
   if (displayQuota.creditsUsd && typeof displayQuota.creditsUsd.percent === "number") {
     const hasSubscriptionCreditsCustom = displayQuota.customWindows?.some(
-      w => w.modelId === undefined && canonicalCustomWindowLabel(w.label) === SUBSCRIPTION_CREDITS_LABEL,
+      w => !isModelQuotaWindow(w) && canonicalCustomWindowLabel(w.label) === SUBSCRIPTION_CREDITS_LABEL,
     );
     if (!hasSubscriptionCreditsCustom) {
       const localized = localizeCustomQuotaLabel(SUBSCRIPTION_CREDITS_LABEL, t);
@@ -188,11 +204,11 @@ export function maxQuotaUtilisation(quota: AccountQuota | null): number {
   const vals = [quota.fiveHourPercent, quota.weeklyPercent, quota.monthlyPercent]
     .filter((n): n is number => typeof n === "number");
   for (const w of quota.customWindows ?? []) {
-    if (w.modelId !== undefined) continue;
+    if (isModelQuotaWindow(w)) continue;
     if (typeof w.percent === "number") vals.push(w.percent);
   }
   const hasSubscriptionCreditsCustom = quota.customWindows?.some(
-    w => w.modelId === undefined && canonicalCustomWindowLabel(w.label) === SUBSCRIPTION_CREDITS_LABEL,
+    w => !isModelQuotaWindow(w) && canonicalCustomWindowLabel(w.label) === SUBSCRIPTION_CREDITS_LABEL,
   );
   if (!hasSubscriptionCreditsCustom && typeof quota.creditsUsd?.percent === "number") {
     vals.push(quota.creditsUsd.percent);
@@ -201,41 +217,12 @@ export function maxQuotaUtilisation(quota: AccountQuota | null): number {
 }
 
 function bcp47(locale: Locale): string {
-  switch (locale) {
-    case "en":
-      return "en-GB";
-    case "de":
-      return "de-DE";
-    case "fr":
-      return "fr-FR";
-    case "es":
-      return "es-ES";
-    case "ko":
-      return "ko-KR";
-    case "zh":
-      return "zh-CN";
-    case "zh-TW":
-      return "zh-TW";
-    case "ru":
-      return "ru-RU";
-    case "ja":
-      return "ja-JP";
-    case "tr":
-      return "tr-TR";
-    case "vi":
-      return "vi-VN";
-    case "pt":
-      return "pt-BR";
-    default: {
-      const _exhaustive: never = locale;
-      return _exhaustive;
-    }
-  }
+  return bcp47ForLocale(locale);
 }
 
 /** Display-only exhaustion cutoff (adopted with rationale: rounding shows 100%). */
 export function isQuotaExhausted(percent: number): boolean {
-  return percent >= 99.5;
+  return isQuotaPercentExhausted(percent);
 }
 
 /**
@@ -255,13 +242,21 @@ export function quotaBarTone(percent: number, threshold: number): "bar-green" | 
 
 /** Tiny usage still shows a visible bar (min ~4%) so 0–2% isn't invisible; 0 stays 0. */
 export function barWidth(percent: number): number {
-  const clamped = Math.max(0, Math.min(100, percent));
-  if (clamped <= 0) return 0;
-  return Math.max(4, Math.round(clamped));
+  return unifiedBarWidthPercent(percent, "used");
 }
 
-function barFillStyle(percent: number): CSSProperties {
-  return { ["--bar-scale" as string]: String(barWidth(percent) / 100) };
+function barFillStyle(percent: number, displayMode: UnifiedQuotaDisplayMode): CSSProperties {
+  return { ["--bar-scale" as string]: String(unifiedBarWidthPercent(percent, displayMode) / 100) };
+}
+
+/**
+ * Warn state of one bar, always judged on the consumed share. The account's threshold can be
+ * switched off or set near 100%, which would leave a nearly empty remaining bar green, so that
+ * display also warns from the shared critical cutoff on.
+ */
+function isRowWarn(percent: number, threshold: number, displayMode: UnifiedQuotaDisplayMode): boolean {
+  if (displayMode === "used") return isQuotaWarn(percent, threshold);
+  return classifyQuotaTier(percent, { warnThreshold: threshold }) !== "normal";
 }
 
 /**
@@ -293,13 +288,14 @@ export default function QuotaBars({
   incompleteCustomWindowLabels,
   observedAt,
   afterWeekly,
+  displayMode = "used",
 }: {
   quota: AccountQuota | null;
   plan?: string | null;
   threshold: number;
   t: TFn;
   className?: string;
-  /** compact = classic one-line rows; stacked = overview cards with clear reset copy */
+  /** compact = one-line rows; stacked = overview cards with clear reset copy */
   layout?: "compact" | "stacked";
   /**
    * When quota is still null (soft /accounts before WHAM), reserve the compact
@@ -320,6 +316,8 @@ export default function QuotaBars({
   observedAt?: number;
   /** Compact-only slot after Week, or after the last row when Week is absent. */
   afterWeekly?: ReactNode;
+  /** Label and fill show the consumed share (default) or what is left; severity never changes. */
+  displayMode?: UnifiedQuotaDisplayMode;
 }) {
   const { locale } = useI18n();
   const rows = buildQuotaRows(quota, plan, t);
@@ -398,6 +396,7 @@ export default function QuotaBars({
             key={row.id}
             row={row}
             threshold={threshold}
+            displayMode={displayMode}
             t={t}
             locale={locale}
             incomplete={row.windowKey
@@ -410,17 +409,20 @@ export default function QuotaBars({
     );
   }
   return (
-    <div className={`codex-account-quota-slot quota-compact${className ? ` ${className}` : ""}`}>
+    <div className={`codex-account-quota-slot quota-compact${displayMode === "remaining" ? " quota-compact--remaining" : ""}${className ? ` ${className}` : ""}`}>
       {observedLine}
       {rows.map(row => (
         <Fragment key={row.id}>
           <QuotaRow
-            credits={row.customLabel === SUBSCRIPTION_CREDITS_LABEL}
+            credits={!row.modelScoped && row.customLabel === SUBSCRIPTION_CREDITS_LABEL}
             hint={quotaRowNotes(row, t).join(" · ")}
-            label={row.displayLabel ?? row.label}
+            label={row.modelScoped && !row.notInEffect
+              ? `${t("pws.col.model")} · ${row.displayLabel ?? row.label}`
+              : row.displayLabel ?? row.label}
             percent={row.percent}
             resetAt={row.resetAt}
             threshold={threshold}
+            displayMode={displayMode}
             t={t}
             locale={locale}
           />
@@ -436,6 +438,7 @@ export default function QuotaBars({
 /** The weekly share and the not-in-effect state, in display order; empty for an ordinary window. */
 function quotaRowNotes(row: QuotaBarRow, t: TFn): string[] {
   return [
+    ...(row.modelScoped && row.notInEffect ? [t("pws.col.model")] : []),
     ...(row.weeklyAllowancePercent !== undefined ? [weeklyShareText(row.weeklyAllowancePercent, t)] : []),
     ...(row.notInEffect ? [t("quota.notInEffect")] : []),
   ];
@@ -445,7 +448,7 @@ function weeklyShareText(allowance: number, t: TFn): string {
   return t("quota.weeklyShare", { pct: Math.round(allowance) });
 }
 
-function QuotaRow({ credits, hint, label, percent, resetAt, threshold, t, locale }: {
+function QuotaRow({ credits, hint, label, percent, resetAt, threshold, displayMode, t, locale }: {
   credits?: boolean;
   /** Extra context for the label tooltip, such as a model family's weekly share. */
   hint?: string;
@@ -453,52 +456,58 @@ function QuotaRow({ credits, hint, label, percent, resetAt, threshold, t, locale
   percent: number;
   resetAt?: number;
   threshold: number;
+  displayMode: UnifiedQuotaDisplayMode;
   t: TFn;
   locale: Locale;
 }) {
   const exhausted = isQuotaExhausted(percent);
-  const warn = isQuotaWarn(percent, threshold);
-  const color = quotaBarTone(percent, threshold);
+  const warn = isRowWarn(percent, threshold, displayMode);
+  const color = warn ? "bar-warn" : quotaBarTone(percent, threshold);
   const reset = formatResetAt(resetAt, t, locale);
   const resetTitle = reset.day || reset.time
     ? `${t("codexAuth.resets")} ${reset.day} ${reset.time}`.replace(/\s+/g, " ").trim()
     : undefined;
   const hasReset = reset.day !== "" || reset.time !== "";
+  const remainingText = displayMode === "remaining"
+    ? t("quota.remainingPercent", { pct: formatQuotaSharePercent(percent, { mode: "remaining" }) ?? 0 })
+    : null;
   return (
     <div className={`quota-row${credits ? " quota-row--credits" : ""}${warn ? " quota-row--warn" : ""}${exhausted ? " quota-row--exhausted" : ""}`}>
       <span className="quota-label" title={[hint, resetTitle].filter(Boolean).join(" · ") || undefined}>{label}</span>
       <span className="quota-reset-label">{hasReset ? t("codexAuth.resets") : ""}</span>
       <span className="quota-reset-day">{reset.day}</span>
       <span className="quota-reset-time">{reset.time}</span>
-      <div className="bar" title={resetTitle}><div className={`bar-fill ${color}`} style={barFillStyle(percent)} /></div>
+      <div className="bar" title={resetTitle}><div className={`bar-fill ${color}`} style={barFillStyle(percent, displayMode)} /></div>
       <span
         className={`quota-val${warn ? " quota-val--warn" : ""}`}
         title={exhausted ? t("quota.limitReached") : resetTitle}
-        aria-label={resetTitle}
+        aria-label={remainingText === null ? resetTitle : undefined}
       >
         {warn && <IconAlert width={12} height={12} aria-hidden="true" />}
-        {Math.round(percent)}%
+        {remainingText ?? `${Math.round(percent)}%`}
         {exhausted ? ` · ${t("quota.limitReached")}` : ""}
       </span>
     </div>
   );
 }
 
-function StackedQuotaRow({ row, threshold, t, locale, incomplete }: {
+function StackedQuotaRow({ row, threshold, displayMode, t, locale, incomplete }: {
   row: QuotaBarRow;
   threshold: number;
+  displayMode: UnifiedQuotaDisplayMode;
   t: TFn;
   locale: Locale;
   incomplete: boolean;
 }) {
   const exhausted = isQuotaExhausted(row.percent);
-  const warn = isQuotaWarn(row.percent, threshold);
-  const color = quotaBarTone(row.percent, threshold);
+  const warn = isRowWarn(row.percent, threshold, displayMode);
+  const color = warn ? "bar-warn" : quotaBarTone(row.percent, threshold);
   const resetText = formatResetFuture(row.resetAt, t, locale);
   return (
     <div className={`quota-stacked-row${warn ? " quota-stacked-row--warn" : ""}${exhausted ? " quota-stacked-row--exhausted" : ""}`}>
       <div className="quota-stacked-head">
         <span className="quota-stacked-limit-group">
+          {row.modelScoped && <span className="muted">{t("pws.col.model")}</span>}
           <span className="quota-stacked-limit">{row.displayLabel ?? row.limitLabel}</span>
           {incomplete && (
             <span
@@ -523,10 +532,12 @@ function StackedQuotaRow({ row, threshold, t, locale, incomplete }: {
       )}
       <div className="quota-stacked-bar-row">
         <div className="bar quota-stacked-bar">
-          <div className={`bar-fill ${color}`} style={barFillStyle(row.percent)} />
+          <div className={`bar-fill ${color}`} style={barFillStyle(row.percent, displayMode)} />
         </div>
         <span className={`quota-stacked-used${warn ? " quota-stacked-used--warn" : ""}`}>
-          {t("quota.usedPercent", { pct: Math.round(row.percent) })}
+          {displayMode === "remaining"
+            ? t("quota.remainingPercent", { pct: formatQuotaSharePercent(row.percent, { mode: "remaining" }) ?? 0 })
+            : t("quota.usedPercent", { pct: Math.round(row.percent) })}
           {row.creditPair && <span className="kiro-credit-pair">
             {" · "}{row.creditPair.used.toLocaleString(locale, { maximumFractionDigits: 4 })}
             {" / "}{row.creditPair.limit.toLocaleString(locale, { maximumFractionDigits: 4 })}
@@ -546,11 +557,9 @@ function StackedQuotaRow({ row, threshold, t, locale, incomplete }: {
 
 /** Normalize seconds-or-milliseconds epochs and reject values outside JavaScript Date's range. */
 function resetDate(resetAt: number | undefined): { date: Date; ms: number } | null {
-  if (typeof resetAt !== "number" || !Number.isFinite(resetAt)) return null;
-  const ms = resetAt < 10_000_000_000 ? resetAt * 1000 : resetAt;
-  const date = new Date(ms);
-  if (!Number.isFinite(date.getTime())) return null;
-  return { date, ms };
+  const ms = normalizeResetEpochMs(resetAt);
+  if (ms === null) return null;
+  return { date: new Date(ms), ms };
 }
 
 function formatResetAt(resetAt: number | undefined, t: TFn, locale: Locale): { day: string; time: string } {

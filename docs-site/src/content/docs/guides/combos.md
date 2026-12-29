@@ -15,6 +15,25 @@ This is useful when you want either:
 Combos sit in front of normal provider routing. Read [Model Routing](/guides/model-routing/) first
 if `provider/model` selectors are new to you.
 
+## Advanced routing in the dashboard
+
+Open **Models → Combos**, select or create a combo, and expand **Advanced routing** under
+**Config**. **Reset all advanced routing settings** clears the overrides in this section.
+Save the combo to apply your changes.
+
+- The catalog shows shared capabilities and the smallest context window by default.
+  To advertise the largest window, choose **Supported by any target (union)** and **Largest window**.
+  [Union capabilities](#union-capabilities-capabilitypolicy) also affect which targets can serve a request.
+- To allow one retry pass when every eligible target is cooling down, turn on the retry switch.
+  Leave the interval blank for 300,000 ms or enter a whole number from 1,000 to 86,400,000 ms.
+  Turn the switch off to clear the override.
+- With **JEV**, choose whether JEV decides reasoning effort or uses the client and combo settings.
+  You can require confirmed subscription exhaustion before paid API targets become eligible.
+  Paid-call consent still applies separately.
+- To share advisory quota levels with JEV, enable quota signals. Thresholds are percentages
+  used, in increasing order from 0 to 100. **Reset thresholds** removes the optional moderate
+  level and restores the limited and nearly exhausted thresholds to 70% and 90%.
+
 ## Fallback when quota runs out
 
 In **Models → Combos**, choose **OpenAI first** or **Claude first** when both subscription and API
@@ -406,7 +425,7 @@ serialization; an ordinary oversized decision still fails open.
 the switch. `--decision-quota-tiers -` clears overrides, restoring defaults. API `null` clears;
 API `false` disables the switch. Omitted fields survive JEV updates, target replacement and
 rename, including saves through the existing editor. Switching away from JEV removes both
-quota settings. No new editor controls or background quota work are enabled.
+quota settings. See [Advanced routing in the dashboard](#advanced-routing-in-the-dashboard).
 
 <a id="subscription-fallback-and-quota-pacing-for-jev"></a>
 

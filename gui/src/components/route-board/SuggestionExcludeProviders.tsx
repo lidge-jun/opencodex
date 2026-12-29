@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useT } from "../../i18n/shared";
 import { formatProviderDisplayName } from "../../provider-icons";
-import { ProviderIcon } from "../provider-workspace/ProviderRail";
+import { ProviderBadge } from "../shared/ProviderBadge";
 
 /**
  * "Exclude a provider…" under the suggestions' title, after Magpie's 排除供应商 on its found
@@ -22,6 +22,8 @@ export function SuggestionExcludeProviders({
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const panelId = useId();
+  const toggleRef = useRef<HTMLButtonElement>(null);
   // An excluded provider that was since removed still lists, so it can be restored.
   const known = new Set(providers);
   const excludedNames = new Set(excluded);
@@ -37,11 +39,23 @@ export function SuggestionExcludeProviders({
   };
 
   return (
-    <div className="rb-suggest-exclude">
+    <div
+      className="rb-suggest-exclude"
+      onKeyDown={event => {
+        if (open && event.key === "Escape" && !event.nativeEvent.isComposing) {
+          event.preventDefault();
+          event.stopPropagation();
+          setOpen(false);
+          toggleRef.current?.focus();
+        }
+      }}
+    >
       <button
+        ref={toggleRef}
         type="button"
         className="btn btn-ghost btn-sm rb-suggest-exclude-toggle"
         aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
         onClick={() => setOpen((value) => !value)}
       >
         {excluded.length > 0
@@ -49,7 +63,7 @@ export function SuggestionExcludeProviders({
           : t("comboSuggest.exclude.button")}
       </button>
       {open && (
-        <fieldset className="rb-suggest-exclude-panel" disabled={busy}>
+        <fieldset id={panelId} className="rb-suggest-exclude-panel" disabled={busy}>
           <legend>{t("comboSuggest.exclude.head")}</legend>
           <p className="rb-suggest-hint">{t("comboSuggest.exclude.hint")}</p>
           <ul>
@@ -59,8 +73,7 @@ export function SuggestionExcludeProviders({
                 <li key={name}>
                   <label>
                     <input type="checkbox" checked={on} onChange={(event) => void toggle(name, event.target.checked)} />
-                    <ProviderIcon name={name} cls="provider-icon provider-icon-sm" />
-                    <span>{label(name)}</span>
+                    <ProviderBadge provider={name} size={16} />
                   </label>
                 </li>
               );

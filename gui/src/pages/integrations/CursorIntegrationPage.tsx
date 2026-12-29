@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { CURSOR_SEEN_WINDOW_MS } from "../../../../src/integrations/client-contract";
 import { useDataSurface } from "../../data-surface";
 import { DataSurfaceSkeleton } from "../../components/data-surface";
+import { StatusPill } from "../../components/shared/StatusPill";
 import { formatTokens } from "../../format-tokens";
 import { navigateHash } from "../../hash-routing";
 import { useI18n, useT, type TKey } from "../../i18n/shared";
 import { Notice } from "../../ui";
 import { formatRelativeTime, relativeTimeLabelsFromT } from "../../provider-workspace/usage";
-import { CURSOR_SEEN_WINDOW_MS, loadCursorIntegrationStatus, loadCursorLocalInstaller, type CursorIntegrationStatus, type CursorLocalInstaller } from "./cursor-api";
+import { loadCursorIntegrationStatus, loadCursorLocalInstaller, type CursorIntegrationStatus, type CursorLocalInstaller } from "./cursor-api";
 
 /**
  * The Cursor tab is a read-only companion, not a switch.
@@ -41,6 +43,9 @@ function CopyValue({ value, label }: { value: string; label: string }) {
       <button type="button" className="btn btn-ghost btn-sm" onClick={() => void copy()} aria-label={`${t("integrations.cursor.copy")} ${label}`}>
         {t(copied ? "integrations.cursor.copied" : "integrations.cursor.copy")}
       </button>
+      <span className="sr-only" role="status" aria-live="polite">
+        {copied ? t("integrations.cursor.copied") : ""}
+      </span>
     </div>
   );
 }
@@ -50,9 +55,9 @@ function DetectionRow({ labelKey, installed, path, version }: { labelKey: TKey; 
   return (
     <div className="cursor-detect-row" data-installed={installed ? "true" : "false"}>
       <span className="cursor-detect-name">{t(labelKey)}</span>
-      <span className={`badge ${installed ? "badge-green" : "badge-muted"}`}>
+      <StatusPill surface="legacy" tone={installed ? "ok" : "muted"}>
         {t(installed ? "integrations.cursor.detected" : "integrations.cursor.notFound")}
-      </span>
+      </StatusPill>
       {installed && path && (
         <span className="cursor-detect-path muted">{version ? `${version} · ` : ""}{path}</span>
       )}
@@ -181,9 +186,9 @@ export default function CursorIntegrationPage({ apiBase, active }: { apiBase: st
             {status.lastSeen
               ? (
                 <p>
-                  <span className={`badge ${sampledAt - status.lastSeen.at < CURSOR_SEEN_WINDOW_MS ? "badge-green" : "badge-muted"}`}>
+                  <StatusPill surface="legacy" tone={sampledAt - status.lastSeen.at < CURSOR_SEEN_WINDOW_MS ? "ok" : "muted"}>
                     {t("integrations.cursor.seen", { time: formatRelativeTime(status.lastSeen.at, labels, sampledAt), ua: status.lastSeen.userAgent })}
-                  </span>
+                  </StatusPill>
                 </p>
               )
               : <p className="muted">{t("integrations.cursor.neverSeen")}</p>}
@@ -216,6 +221,7 @@ export default function CursorIntegrationPage({ apiBase, active }: { apiBase: st
                         : (
                           <>
                             <span
+                              role="note"
                               className="cursor-no-control"
                               title={t("integrations.cursor.noControlTitle")}
                               aria-label={t("integrations.cursor.noControlTitle")}

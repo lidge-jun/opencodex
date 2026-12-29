@@ -33,6 +33,8 @@ const EXPECTED_ADAPTER_NAMES = {
   "claude-cli": "claude-cli",
   "step-cli": "step-cli",
   "dsh-account": "dsh-account",
+  "codex-app-server": "codex-app-server",
+  "grok-acp": "grok-acp",
 } as const;
 
 function provider(adapter: string): OcxProviderConfig {

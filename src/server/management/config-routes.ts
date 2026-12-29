@@ -1,3 +1,5 @@
+import { checkEngineSetting, putEngineSetting } from "./engine-settings";
+import { assertPersistedConfigNotNewer } from "../../config/persisted-mutation";
 import { autoSpeedSchema, autoSpeedSettings } from "../../config/schema/auto-speed";
 import { readConfigForAdmittedMutation } from "../../config/persisted-mutation";
 import { adoptPersistedCompactionRecovery } from "../../config/live-reconcile";
@@ -365,7 +367,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
       // Full alternative discovery so newerAvailable warnings work, served stale-while-
       // revalidate: the sync resolver ran `codex --version` per candidate on this request and
       // froze the whole proxy for ~0.6s every memo expiry while the dashboard polled here.
-      resolved = getCodexRuntimeSnapshot();
+      resolved = getCodexRuntimeSnapshot("settings");
     } catch {
       resolved = {
         runtime: { command: "codex", version: null, source: "fallback" },
@@ -436,7 +438,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
       codexReserveEnabled: isCodexReserveEnabled(config),
       // Absent keeps Design B remote compaction; true selects the dedicated provider identity.
       codexClientCompaction: config.codexClientCompaction === true,
-      codexDesktopSwitches: describeCodexDesktopSwitches(config, await observedCodexDesktopSwitchApply()),
+      codexDesktopSwitches: describeCodexDesktopSwitches(config, await observedCodexDesktopSwitchApply(config)),
       compactionRouting: config.compactionRouting ?? null,
       compactionAdditionalInstructions: typeof config.compactionAdditionalInstructions === "string" && config.compactionAdditionalInstructions.trim()
         ? config.compactionAdditionalInstructions.replace(/\r\n?/g, "\n")
@@ -529,9 +531,16 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
     let parsedBody: unknown;
     try { parsedBody = await readManagementJsonBody(req); } catch (error) { rethrowManagementBodyTooLarge(error); return jsonResponse({ error: "invalid JSON body" }, 400); }
     if (!isPlainRecord(parsedBody)) return jsonResponse({ error: "settings body must be an object" }, 400);
+    if (Object.hasOwn(parsedBody, "engine")) {
+      // A hardening timeout must not mask a validation error or a structured engine refusal.
+      const checked = checkEngineSetting(parsedBody);
+      if (checked instanceof Response) return checked;
+      return settleConfigRoot(configRoot(), () => putEngineSetting(config, parsedBody));
+    }
     if (Object.hasOwn(parsedBody, MAIN_HARD_LOCK_UNLOCK_KEY) || Object.hasOwn(parsedBody, MAIN_HARD_LOCK_RESUME_KEY)) {
       return handleMainHardLockUnlockRequest(parsedBody, config, req.signal);
     }
+    assertPersistedConfigNotNewer();
     const body = parsedBody as {
       codexAutoStart?: unknown;
       replayRefusalRetryable?: unknown;
@@ -976,9 +985,17 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
     // point at a catalog that has already settled. And it runs here rather than inside the save
     // because coordinated Codex writes acquire the Codex write lock N before the config mutation
     // lock C — awaiting N while still holding C would invert that order.
-    const desktopSwitchApply: CodexDesktopSwitchApply = desktopSwitchesChanged
+    let desktopSwitchApply: CodexDesktopSwitchApply = desktopSwitchesChanged
       ? await applyCodexConfigInjection(config)
-      : await observedCodexDesktopSwitchApply();
+      : await observedCodexDesktopSwitchApply(config);
+    // A previous save may have committed the preference but deferred the native write.
+    // Only a deliberate switch PUT retries it. GET and unrelated saves stay passive.
+    if (!desktopSwitchApply.applied && desktopSwitchApply.reason === "native_config_pending"
+      && (body.codexDesktopAuthless !== undefined || body.codexClientCompaction !== undefined)
+      && (body.codexDesktopAuthless === undefined || body.codexDesktopAuthless === (config.codexDesktopAuthless === true))
+      && (body.codexClientCompaction === undefined || body.codexClientCompaction === (config.codexClientCompaction === true))) {
+      desktopSwitchApply = await applyCodexConfigInjection(config);
+    }
     const codexDesktopSwitches = describeCodexDesktopSwitches(config, desktopSwitchApply);
     const catalogRefreshPending = catalogRefresh
       ? catalogRefreshIsPending(catalogRefresh)
@@ -1037,7 +1054,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
     // decision. A toggle may have persisted while this process was gathering.
     const runtime = readRuntimePort(process.pid);
     const config = loadConfig();
-    const result = await syncModelsToCodex(runtime?.port, config, null);
+    const result = await syncModelsToCodex(runtime?.port, config, null, undefined, { explicitConnect: true });
     // A sync used to stop here, so a Grok fence or a Desktop profile kept whatever
     // context windows it was written with while the Codex catalog moved on. The
     // startup path already fans out to every enabled client; this is the same fan-out

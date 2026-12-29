@@ -18,6 +18,8 @@ import { clearCodingAgentBinaryCache, type CodingAgentProviderProfile } from "..
  */
 export interface ClaudeCliProfile extends CodingAgentProviderProfile {
   family: "claude";
+  /** First-class display name for management & UI surfaces. */
+  displayName: string;
 }
 
 export const CLAUDE_CLI_PROFILE: ClaudeCliProfile = {
@@ -27,6 +29,7 @@ export const CLAUDE_CLI_PROFILE: ClaudeCliProfile = {
   // carries the neutral value. The profile stays the single authority either way.
   region: "global",
   label: "Claude Code",
+  displayName: "Claude Code (SDK)",
   canonicalBaseUrl: "https://api.anthropic.com",
   binaryCandidates: ["claude"],
   installHint: "npm install -g @anthropic-ai/claude-code",

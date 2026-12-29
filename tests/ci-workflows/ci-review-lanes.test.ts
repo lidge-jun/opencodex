@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fixtureGitEnv } from "../helpers/git-fixture";
+import { ciAggregateScript } from "../helpers/ci-aggregate";
 import { repoPath } from "../helpers/repo-root";
 import { spawnTestChild } from "../helpers/spawn-test-child";
 import { SPAWN_BUDGET_MS } from "../helpers/test-budget";
@@ -139,6 +140,7 @@ describe("CI review lanes", () => {
       "desktop/**",
       "docker/**",
       "gui/**",
+      "native/ocx-e2e/vectors/**",
       "package.json",
       "readme/**",
       "scripts/**",
@@ -186,12 +188,12 @@ describe("CI review lanes", () => {
     const scopedCondition = "github.event_name != 'pull_request' || needs.changes.outputs.ci == 'true'";
     // platform-macos is native-gated and pinned to the native condition above,
     // so it must not be read against this ci-only condition.
-    for (const jobName of ["storage-policy", "gates"]) {
+    for (const jobName of ["gates"]) {
       const job = ci.jobs?.[jobName] as { needs?: string; if?: string } | undefined;
       expect(`${jobName}:${job?.needs}`).toBe(`${jobName}:changes`);
       expect(`${jobName}:${job?.if}`).toBe(`${jobName}:${scopedCondition}`);
     }
-    // The pull-request fast lane swaps the five full shards for `test changed`; every
+    // The pull-request fast lane swaps the two full shards for `test changed`; every
     // other event keeps the shards, and `fast` is only ever true on a pull request.
     const shards = ci.jobs?.test as { needs?: string; if?: string } | undefined;
     expect(shards?.needs).toBe("changes");
@@ -246,10 +248,12 @@ describe("CI review lanes", () => {
       // must not opt into a diagnostic suite when more choices are introduced.
       ["workflow_dispatch", "future-lane", false, false],
     ] as const) {
-      expect(enabled("select-windows-runner", event, lane)).toBe(true);
+      expect(enabled("changes", event, lane)).toBe(true);
+      // `static` has no scope, so a documentation change is scanned like any other.
+      for (const scope of ["true", "false"]) expect(enabled("static", event, lane, scope)).toBe(true);
       expect(enabled("platform-windows", event, lane)).toBe(windows);
       expect(enabled("macos-control", event, lane)).toBe(control);
-      for (const job of ["test", "gates", "storage-policy", "api-usage", "keyring-smoke", "docker-smoke"]) {
+      for (const job of ["test", "gates", "keyring-smoke", "docker-smoke"]) {
         expect(enabled(job, event, lane)).toBe(true);
         expect(enabled(job, event, lane, "false")).toBe(event !== "pull_request");
       }
@@ -258,7 +262,7 @@ describe("CI review lanes", () => {
       for (const job of ["keyring-smoke", "docker-smoke"]) {
         expect(enabled(job, event, lane, "true", "true", "true", "false", "false")).toBe(event !== "pull_request");
       }
-      for (const job of ["test", "gates", "storage-policy", "api-usage"]) {
+      for (const job of ["test", "gates"]) {
         expect(enabled(job, event, lane, "true", "true", "true", "false", "false")).toBe(true);
       }
       // Without the fast lane `test changed` never runs; the shards cover every event.
@@ -303,12 +307,11 @@ describe("CI review lanes", () => {
     expect(labelled("platform-windows", "workflow_dispatch", { want_windows: "true" }, "true", "release-gates")).toBe(false);
     expect(enabled("platform-windows", "schedule", "", "false", "false", "false")).toBe(true);
     expect(enabled("macos-control", "schedule", "", "false", "false", "false")).toBe(true);
-    expect(ci.jobs["select-windows-runner"]!.if).toBeUndefined();
-    expect(ci.jobs["platform-windows"]!.needs).toEqual(["changes", "select-windows-runner"]);
+    expect(ci.jobs["platform-windows"]!.needs).toBe("changes");
     expect(ci.jobs.ci!.if).toBe("always() && (github.event_name != 'workflow_dispatch' || github.event.inputs.lane != 'windows-native-claim')");
     expect(ci.jobs.ci!.needs).toEqual(expect.arrayContaining([
-      "changes", "select-windows-runner",
-      "test", "platform-macos", "gates", "storage-policy", "api-usage",
+      "changes", "static",
+      "test", "platform-macos", "gates",
       "keyring-smoke", "docker-smoke", "npm-global-smoke", "platform-windows", "macos-control",
     ]));
   });
@@ -337,8 +340,6 @@ describe("CI review lanes", () => {
     results["test-changed"] = { result: "skipped" };
     results["macos-control"] = { result: "skipped" };
     results["docs-site-build"] = { result: "skipped" };
-    results["structure-gate"] = { result: "skipped" };
-    results["privacy-gate"] = { result: "skipped" };
     results["setup-action"] = { result: "skipped" };
     results["remote-helper"] = { result: "skipped" };
     const run = async (value: typeof results, packaging = "true") => {
@@ -348,7 +349,7 @@ describe("CI review lanes", () => {
           ...process.env, RESULTS: JSON.stringify(value),
           EVENT_NAME: "workflow_dispatch", LANE: "release-gates",
           CHANGES_CI: "true", CHANGES_NATIVE: "true", CHANGES_PACKAGING: packaging,
-          CHANGES_DOCS: "false", CHANGES_STRUCTURE: "false",
+          CHANGES_DOCS: "false",
           CHANGES_SETUP_ACTION: "false", CHANGES_REMOTE_HELPER: "false",
           CHANGES_DOCKER: "true", CHANGES_KEYRING: "true",
         },
@@ -382,10 +383,10 @@ describe("CI review lanes", () => {
       expect(result.stdout).toContain(producer);
     }, SPAWN_BUDGET_MS);
     test.each(["timed_out", "unexpected-status"])("rejects selector result %s", async status => {
-      const result = await run({ ...results, "select-windows-runner": { result: status } });
+      // The `changes` job selects the runner. The verdict line is asserted, because RESULTS is printed too.
+      const result = await run({ ...results, changes: { result: status } });
       expect(result.exitCode).toBe(1);
-      expect(result.stdout).toContain("select-windows-runner");
-      expect(result.stdout).toContain(status);
+      expect(result.stdout).toContain("::error::changes was requested by workflow_dispatch but reported '" + status + "'");
     }, SPAWN_BUDGET_MS);
   });
 });
@@ -435,7 +436,7 @@ describe("Windows and nightly CI contracts", () => {
         checkouts += 1;
       }
     }
-    expect(checkouts).toBe(19);
+    expect(checkouts).toBe(17);
     expect(diagnosticCheckouts).toBe(1);
   });
 
@@ -452,7 +453,7 @@ describe("Windows and nightly CI contracts", () => {
     expect(step?.env?.WANT_WINDOWS).toBe("${{ needs.changes.outputs.want_windows }}");
     // Execute only the expectation block (as ci-scope-reduction.test.ts does): the
     // leg count after it calls the Actions API, which a test must not reach.
-    const script = step!.run!;
+    const script = ciAggregateScript();
     const start = script.indexOf("scoped=requested");
     const first = script.indexOf("RESULTS_EOF");
     const last = script.indexOf("RESULTS_EOF", first + "RESULTS_EOF".length);
@@ -473,7 +474,7 @@ describe("Windows and nightly CI contracts", () => {
       const env: Record<string, string> = {
         PATH: process.env.PATH ?? "/usr/bin:/bin", EVENT_NAME: event, LANE: lane, RESULTS: "{}",
         CHANGES_CI: "true", CHANGES_NATIVE: "true", CHANGES_PACKAGING: "true",
-        CHANGES_DESKTOP: "false", CHANGES_DOCS: "false", CHANGES_STRUCTURE: "false",
+        CHANGES_DESKTOP: "false", CHANGES_DOCS: "false",
         CHANGES_SETUP_ACTION: "false", CHANGES_REMOTE_HELPER: "false",
         CHANGES_DOCKER: "false", CHANGES_KEYRING: "false",
         ...(windows === undefined ? {} : { WANT_WINDOWS: windows }),

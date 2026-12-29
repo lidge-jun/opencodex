@@ -15,14 +15,20 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
 
+use crate::acp_quota::AcpQuotaAdvertPayload;
 use crate::platform::{hex_decode_lower, hex_encode};
 use crate::relay_auth::{is_valid_hex64, is_valid_key_id, is_valid_link_id, relay_proof_matches};
 
 pub const LINK_RELAY_WS_STATE_HEADER: &str = "x-opencodex-link-ws-state";
 pub const LINK_RELAY_WS_STATE_PROOF_HEADER: &str = "x-opencodex-link-ws-proof";
+pub const LINK_RELAY_ACP_QUOTA_HEADER: &str = "x-opencodex-link-acp-quota";
+pub const LINK_RELAY_ACP_QUOTA_PROOF_HEADER: &str = "x-opencodex-link-acp-quota-proof";
+pub const MAX_ACP_QUOTA_ADVERT_BYTES: usize = 4096;
 
 const MAX_LINKS: usize = 8;
 const MAX_WATERMARKS: usize = 1_024;
@@ -33,7 +39,7 @@ const MAX_WATERMARKS: usize = 1_024;
 pub fn gate_open() -> bool {
     #[cfg(feature = "link-ws-test-gate")]
     {
-        std::env::var("OCX_CHILD_TEST_LINK_WS_READY").as_deref() == Ok("1")
+        crate::config::var("OCX_CHILD_TEST_LINK_WS_READY").as_deref() == Ok("1")
     }
     #[cfg(not(feature = "link-ws-test-gate"))]
     {
@@ -75,7 +81,7 @@ pub fn ws_state_proof(
     Some(hex_encode(&mac.finalize().into_bytes()))
 }
 
-fn only<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
+pub(crate) fn only<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
     let mut found = headers.iter().filter(|(k, _)| k.eq_ignore_ascii_case(name));
     let first = found.next()?;
     if found.next().is_some() {
@@ -153,6 +159,108 @@ pub fn advertised(link_id: &str) -> bool {
     guard
         .as_ref()
         .is_some_and(|b| b.links.iter().any(|(id, _, on)| id == link_id && *on))
+}
+
+/// Encode a validated 0-turn ACP quota advertisement as unpadded base64url compact JSON,
+/// strictly bounded to `MAX_ACP_QUOTA_ADVERT_BYTES` of single-line ASCII.
+pub fn encode_acp_quota_header(payload: &AcpQuotaAdvertPayload) -> Option<String> {
+    if !payload.validate() {
+        return None;
+    }
+    let json = serde_json::to_vec(payload).ok()?;
+    let encoded = URL_SAFE_NO_PAD.encode(json);
+    if encoded.is_empty()
+        || encoded.len() > MAX_ACP_QUOTA_ADVERT_BYTES
+        || !encoded
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return None;
+    }
+    Some(encoded)
+}
+
+/// Decode and validate a base64url-encoded ACP quota advertisement header value.
+pub fn decode_acp_quota_header(encoded: &str) -> Option<AcpQuotaAdvertPayload> {
+    if encoded.is_empty()
+        || encoded.len() > MAX_ACP_QUOTA_ADVERT_BYTES
+        || !encoded
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return None;
+    }
+    let bytes = URL_SAFE_NO_PAD.decode(encoded).ok()?;
+    let payload: AcpQuotaAdvertPayload = serde_json::from_slice(&bytes).ok()?;
+    payload.validate().then_some(payload)
+}
+
+/// HMAC-SHA256 under the 32 bytes decoded from the hex fingerprint, over
+/// "opencodex-link-acp-quota-v1" NUL keyId NUL linkId NUL nonce NUL encoded_quota.
+pub fn acp_quota_proof(
+    fingerprint_hex: &str,
+    key_id: &str,
+    link_id: &str,
+    nonce: &str,
+    encoded_quota: &str,
+) -> Option<String> {
+    if !is_valid_hex64(fingerprint_hex)
+        || !is_valid_key_id(key_id)
+        || !is_valid_link_id(link_id)
+        || !is_valid_hex64(nonce)
+        || encoded_quota.is_empty()
+        || encoded_quota.len() > MAX_ACP_QUOTA_ADVERT_BYTES
+        || !encoded_quota
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return None;
+    }
+    let key = hex_decode_lower(fingerprint_hex)?;
+    let mut mac = Hmac::<Sha256>::new_from_slice(&key).ok()?;
+    mac.update(b"opencodex-link-acp-quota-v1\0");
+    mac.update(key_id.as_bytes());
+    mac.update(b"\0");
+    mac.update(link_id.as_bytes());
+    mac.update(b"\0");
+    mac.update(nonce.as_bytes());
+    mac.update(b"\0");
+    mac.update(encoded_quota.as_bytes());
+    Some(hex_encode(&mac.finalize().into_bytes()))
+}
+
+/// Format the preflight HTTP header lines carrying an authenticated ACP quota advertisement.
+pub fn format_acp_quota_preflight_headers(
+    fingerprint_hex: &str,
+    key_id: &str,
+    link_id: &str,
+    nonce: &str,
+    payload: &AcpQuotaAdvertPayload,
+) -> Option<String> {
+    let encoded = encode_acp_quota_header(payload)?;
+    let proof = acp_quota_proof(fingerprint_hex, key_id, link_id, nonce, &encoded)?;
+    Some(format!(
+        "{LINK_RELAY_ACP_QUOTA_HEADER}: {encoded}\r\n{LINK_RELAY_ACP_QUOTA_PROOF_HEADER}: {proof}\r\n"
+    ))
+}
+
+/// Verify and decode an ACP quota advertisement carried in Remote Link preflight headers.
+pub fn verify_acp_quota_headers(
+    headers: &[(String, String)],
+    fingerprint_hex: &str,
+    key_id: &str,
+    link_id: &str,
+    nonce: &str,
+) -> Option<AcpQuotaAdvertPayload> {
+    let encoded = only(headers, LINK_RELAY_ACP_QUOTA_HEADER)?;
+    let expected = acp_quota_proof(fingerprint_hex, key_id, link_id, nonce, encoded);
+    if !relay_proof_matches(
+        only(headers, LINK_RELAY_ACP_QUOTA_PROOF_HEADER),
+        expected.as_deref(),
+    ) {
+        return None;
+    }
+    decode_acp_quota_header(encoded)
 }
 
 #[cfg(test)]

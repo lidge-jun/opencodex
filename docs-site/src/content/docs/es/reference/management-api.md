@@ -122,11 +122,11 @@ Un intento es reclamado de manera duradera antes de la redención. Solo una resp
 
 Una vez que quien llama suministra un `operationId`, toda respuesta que no pueda demostrar que la operación ha quedado resuelta lleva ese `operationId` en el nivel superior y mantiene a quien llama aferrado a él: `attempt_unresolved`, `attempt_in_progress`, `attempt_reconcile_failed`, `operation_state_changed`, `operation_token_mismatch`, `attempt_mark_failed`, `ledger_unavailable` y `capacity` del libro mayor (el libro mayor completo no puede reservar el ID, así que una solicitud anterior que lo retiene todavía podría abrirlo más tarde). Esto incluye los rechazos anteriores a la apertura del libro mayor: un `tokenId` mal formado, una cuenta desconocida o una consulta de cuenta fallida bajo un ID suministrado devuelven 409 `attempt_in_progress` con ese ID, porque otra solicitud puede estar reteniendo ya esa operación. Un rechazo de autenticación definitivo se registra de forma atómica como una operación `failed` vinculada al cupón solicitado, de modo que un reintento la reproduce; una operación existente para un cupón distinto nunca se reproduce. Una lista de reinicios restantes fallida resuelve una operación no reclamada como `fetch_resets_failed`. Una respuesta de canje solo cuenta como confirmada cuando su tramado gRPC-Web está completo y cada `grpc-status` que lleva tiene el mismo valor válido; estados en conflicto o bytes posteriores al tráiler devuelven 502 `attempt_unresolved` y dejan la operación en `attempted`.
 
-Un canje no confirmado devuelve HTTP 502 con `error.code: "attempt_unresolved"` y el `operationId` efectivo. Conserve ese ID; un ID de reemplazo iniciaría una operación distinta. El CLI crea el ID antes de enviar e imprime la guía `--operation-id` si la entrega o la respuesta es incierta. Los registros heredados `open` de la versión 1 y los registros `redeem_failed` no confirmados se ponen en cuarentena como inciertos; nunca autorizan otra redención.
+Un canje no confirmado devuelve HTTP 502 con `error.code: "attempt_unresolved"` y el `operationId` efectivo. Conserve ese ID; un ID de reemplazo iniciaría una operación distinta. Los registros heredados `open` de la versión 1 y los registros `redeem_failed` no confirmados se ponen en cuarentena como inciertos; nunca autorizan otra redención.
 
 El panel de control en **Prestadores xAI Grok** enumera los cupones restantes y sus ventanas de validez de la insignia de boleto de cada cuenta. Envía un `operationId` acuñado por el cliente. Después de una entrega incierta o una respuesta de resultado desconocido, el panel retiene ese intento para la sesión de pestaña del navegador, incluso en el cuadro de diálogo cerrar / volver a abrir, navegación de página y recarga. La retención se escribe antes de que la solicitud se envíe y se borre solo mediante una respuesta definitiva para el mismo `operationId`. Disponibilidad actualiza el problema GET solamente y nunca autorizar otro consumir POST. `ocx account grok-reset-coupons` permite consultar el inventario con un token de administrador; los cupones solo se canjean en el panel.
 
-Los restablecimientos de uso de Claude funcionan de la misma manera en **Providers > Anthropic > Accounts**. Cada cuenta iniciada muestra una insignia con los restablecimientos restantes y el diálogo consume uno tras una segunda confirmación. Las concesiones difieren en vencimiento y en los límites que restablecen: el diálogo preselecciona la concesión utilizable que vence antes, muestra deshabilitadas las concesiones que no se pueden usar en ese momento, junto con el motivo y confirma la concesión elegida, su vencimiento y sus límites antes de enviar el `grantId`. El servidor vuelve a comprobarla y rechaza una concesión inutilizable con `409 grant_not_usable`. El restablecimiento rellena los límites cubiertos por esa concesión (normalmente los de 5 horas y semanales), sin cambiar el día de reinicio semanal. Si una reclamación no responde, el diálogo conserva su `operationId` y ofrece reintentar con el mismo ID durante diez minutos, como hace el cliente Claude Code; hasta entonces se rechaza una nueva operación en esa cuenta para cualquier concesión. El consumo solo está disponible en el dashboard: el token de administración por sí solo recibe `403 session_required`. Los tres diálogos de restablecimiento leen primero `sessionCanSpend`, de modo que un inicio de sesión que no puede usarlos ve el botón desactivado y el motivo.
+Los restablecimientos de uso de Claude funcionan de la misma manera en **Providers > Anthropic > Accounts**. Cada cuenta iniciada muestra una insignia con los restablecimientos restantes y el diálogo consume uno tras una segunda confirmación. Las concesiones difieren en vencimiento y en los límites que restablecen: el diálogo preselecciona la concesión utilizable que vence antes, muestra deshabilitadas las concesiones que no se pueden usar en ese momento, junto con el motivo y confirma la concesión elegida, su vencimiento y sus límites antes de enviar el `grantId`. El servidor vuelve a comprobarla y rechaza una concesión inutilizable con `409 grant_not_usable`. El restablecimiento rellena los límites cubiertos por esa concesión (normalmente los de 5 horas y semanales), sin cambiar el día de reinicio semanal. Si una reclamación no responde, el diálogo conserva su `operationId` y ofrece reintentar con el mismo ID durante diez minutos, como hace el cliente Claude Code; hasta entonces se rechaza una nueva operación en esa cuenta para cualquier concesión. El consumo solo está disponible en el dashboard: el token de administración por sí solo recibe `403 session_required`. Los tres diálogos de restablecimiento leen primero `sessionCanSpend`, de modo que un inicio de sesión que no puede usarlos ve el botón desactivado y el motivo. Cuando `sessionCanSpend` es false, las tres lecturas devuelven también `sessionPairing: { state, origin }`: `here` (empareja en esta página), `open` (abre primero el dashboard en `origin`), `not-local` (la conexión no llega desde loopback, incluye cabeceras de proxy inverso o viene de una dirección de `dashboardTrustedProxy`) o `unavailable` (ninguna dirección de este proxy se puede emparejar).
 
 Para ver los conceptos detrás de la lista de modelos y el comportamiento cifrado de la tarea del trabajador, consulte [Superficie del subagente](/es/guides/sub-agent-surface/).
 
@@ -256,7 +256,7 @@ Vea [Codex capas de solicitud](/es/guides/codex-prompt/) para el modelo de capa 
 | --- | --- | --- |
 | `GET /api/config` | Devolver el DTO de configuración redactado y seguro para la administración | — |
 | `PUT /api/config` | Deshabilitado protector de reemplazo de configuración completa | 405; use endpoints enfocados en su lugar |
-| `GET, PUT /api/settings` | Lea la configuración de tiempo de ejecución/arranque o actualice el inicio automático, el modo de transmisión, el presupuesto de memoria propiedad de la aplicación y `codexAccountPickerEnabled` | 400 actualización no válida, no objeto o vacía |
+| `GET, PUT /api/settings` | Lea la configuración de tiempo de ejecución/arranque o actualice el inicio automático, el modo de transmisión, el presupuesto de memoria propiedad de la aplicación y `codexAccountPickerEnabled`. Consulta [Vigencia de la versión de la CLI](#cli-version-freshness). | 400 actualización no válida, no objeto o vacía |
 | `GET, PUT /api/native-reasoning-retention` | Leer resuelto booleanos modelo/cuenta razonamiento-retención; PUT parcial conserva campos omitidos, JSON `null` restaura valores predeterminados. Véase [Retención de razonamiento nativo](/es/reference/configuration/server/#native-reasoning-retention). | 400 campo desconocido, tipo no válido o cuerpo no-objeto/no-nulo |
 | `GET, PUT /api/workflow-budget/settings` | Leer los límites efectivos por tarea, sus valores predeterminados y rangos permitidos; un PUT parcial conserva los campos omitidos y JSON `null` restaura los predeterminados. Consulta [Límites del flujo de trabajo](/es/reference/configuration/server/#workflow-limits). | 400 campo desconocido, valor no entero o fuera de rango, o cuerpo que no sea objeto ni null |
 | `GET /api/startup-health` | Leer servicio en caché/salud de inicio de shim | — |
@@ -269,6 +269,48 @@ Vea [Codex capas de solicitud](/es/guides/codex-prompt/) para el modelo de capa 
 | `GET /api/update/status` | Consultar periódicamente un trabajo de actualización por su id | 404 trabajo desconocido |
 | `GET, PUT /api/sidecar-settings` | Lea o actualice la configuración del modelo/backend del sidecar de la visión y la búsqueda web | 400 forma inválida, backend o límite |
 | `GET, PUT /api/shadow-call-settings` | Leer o actualizar la interceptación de llamadas de sombra, incluidos `sourceModels` y el mapa proveedor → modelo auxiliar `followConversation` (`null` lo borra); GET también devuelve el inventario `sourceModelOptions` del entorno | 400 forma o valor inválido, incluidos prefijos vacíos, duplicados, con espacios o proveedor, más de 32 prefijos o más de 128 caracteres por prefijo; los fallos de lista llevan `code: shadow_call_source_invalid` y los conflictos de destino `code: shadow_call_target_invalid`, y una entrada `followConversation` inválida `code: shadow_call_follow_invalid` |
+
+<a id="cli-version-freshness"></a>
+
+### Vigencia de la versión de la CLI
+
+Mientras no cambie la CLI seleccionada, `GET /api/settings` reutiliza una versión conocida
+durante cinco minutos. Para una versión desconocida, el intervalo es de 15 segundos. La primera
+lectura activa posterior a cualquiera de esos intervalos inicia una actualización asíncrona y
+todavía puede devolver el valor anterior. Las lecturas pasivas no inician ninguna comprobación.
+Cambiar la selección o actualizar correctamente la CLI desde el panel invalida la versión en caché.
+Si reemplazas el ejecutable externamente en la misma ruta, es posible que la versión nueva
+solo aparezca cuando termine la siguiente actualización de la caché.
+
+Cuando abrir Codex Desktop sin iniciar sesión o usar la compactación del lado del cliente afectaría
+a conversaciones paginadas de OpenAI ya existentes, OpenCodex comprueba por separado la CLI
+seleccionada. Su versión debe tener menos de 15 segundos de antigüedad, contados desde la
+comprobación de esa misma CLI. El tiempo dedicado a comprobar otras instalaciones cuenta para ese
+límite. Una versión en caché en la página de configuración no puede ampliarlo.
+
+<a id="desktop-settings-saved-but-not-applied"></a>
+
+### Ajustes de Desktop guardados pero no aplicados
+
+Un `PUT /api/settings` correcto puede guardar una preferencia antes de que Codex la aplique.
+Comprueba `codexDesktopSwitches.apply` en la respuesta. Los interruptores de nivel superior
+muestran las preferencias guardadas.
+
+- `history_version_unverified` significa que OpenCodex no pudo confirmar la versión de la CLI
+  seleccionada durante toda la escritura. También puede ocurrir si una conversación pasa a ser
+  paginada mientras se aplica la compactación del lado del cliente. La configuración y el historial
+  existentes se conservan.
+- `write_lock_busy` significa que otro proceso de escritura bloqueó el cambio. Espera a que termine.
+- `native_config_pending` significa que el proveedor activo o su ajuste de inicio de sesión no
+  coincide con la preferencia guardada. Esto incluye desactivar el último interruptor si el
+  enrutamiento nativo sigue activo. Es seguro mantener una tabla de proveedor inactiva que se
+  conserva para las conversaciones existentes.
+
+Mientras el cambio está pendiente, `effective` y `authSource.presentsCodexAccount` son `null`.
+Cuando desaparezca el bloqueo, vuelve a enviar el mismo valor (incluido `false`) o ejecuta `ocx sync`.
+El reintento sigue comprobando la compatibilidad de las conversaciones. Una versión cuya
+incompatibilidad se haya confirmado puede hacer que se rechace el cambio. Guardar un ajuste no
+relacionado no reintenta aplicar el interruptor.
 
 <a id="logs-usage-and-storage"></a>
 
@@ -517,8 +559,7 @@ OAuth filas de cuenta siempre incluyen `plan`: una etiqueta de suscripción vali
 | `DELETE /api/oauth/accounts` | Eliminar una cuenta | 400 proveedor/identificador no válido; 404 falta la cuenta; `oauth_mutation_busy` |
 | `PUT /api/oauth/accounts/active` | Selecciona la cuenta OAuth activa | 400 proveedor/cuenta inválidos; 404 cuenta ausente; 409 cuenta pausada; `oauth_mutation_busy`; 503 `affinity_reset_not_persisted` en Anthropic con `selectionCommitted: true`, `retryable: true`: el cambio se guardó; repite la misma solicitud aunque ya esté activa |
 | `PUT /api/oauth/accounts/pause` | Pausa o reanuda una cuenta Anthropic o genérica OAuth. Cuerpo `{ provider, accountId, paused }`; pausar la activa selecciona la siguiente utilizable cuando existe. Es durable e independiente del pool; reanudar conserva salud y credenciales | 400 proveedor o cuerpo inválidos; 404 cuenta ausente; `oauth_mutation_busy`; 503 `affinity_reset_not_persisted` en Anthropic con `pauseCommitted: true`, `retryable: true`: conserva cuenta y pausa, añade `retryAffinityReset: true` y reintenta confirmar el reset incluso después de reiniciar |
-| `GET, PUT, PATCH /api/pool/settings` | Leer o actualizar la política del grupo para cualquier tipo (Codex, Anthropic, genérico); responde con las mismas claves para los tres y declara en `supported` que la clase honra; `inert` es verdadero para un grupo genérico mientras `pool.kernel` está desactivado, cuando sus `strategy`, `stickyLimit` y `autoSwitchThreshold` guardados no se aplican; siempre es falso para Codex y Anthropic y nunca describe `enabled` | 400 proveedor desconocido, un campo que el tipo no admite, o un valor no válido |
-| `GET, PUT, PATCH /api/oauth/accounts/pool` | Política heredada por grupo para Anthropic y proveedores genéricos OAuth; reemplazada por `/api/pool/settings` y mantenida para clientes existentes | 400 proveedor de Codex o de clave API, o política inválida |
+| `GET /api/pool/settings?provider=<id>`, `PUT /api/pool/settings` | Consulte la política de un proveedor. PUT recibe `provider` y los campos que se van a modificar en el cuerpo JSON, por ejemplo `{"provider":"openai","upstreamFailoverThreshold":3}`. En Codex, `upstreamFailoverThreshold` admite 0–20 (3 de forma predeterminada, 0 lo desactiva). Consulte `supported` para los demás campos. PUT puede devolver 409 si otro proceso elimina el proveedor o cambia el tipo de grupo antes de guardar, o si no se puede confirmar el guardado en Anthropic. Recargue la configuración y compruebe con GET el proveedor, el tipo de grupo y los valores actuales antes de ajustar y reenviar la solicitud. | 400, 409 |
 | `POST /api/oauth/accounts/clear-cooldown` | Borrar el enfriamiento de ejecución de una cuenta OAuth | 400 proveedor/cuenta no válido |
 | `PUT /api/oauth/accounts/alias` | Establecer o borrar un alias de cuenta OAuth | 400 proveedor/cuenta/alias no válido |
 | `GET, POST, DELETE /api/providers/keys` | Enumerar las claves de proveedor enmascaradas, agregar/activar una o eliminar una | 400 entrada no válida; 404 falta el proveedor o la clave |
@@ -530,7 +571,7 @@ OAuth filas de cuenta siempre incluyen `plan`: una etiqueta de suscripción vali
 
 `POST /api/oauth/login/cancel` también puede descartar el intento de inicio de sesión fallido establecido seleccionado. Deja intactas las credenciales almacenadas y los resultados de inicio de sesión exitosos; el estado luego informa el flujo restante o inactivo. La cancelación de un intento en curso aún registra su resultado cancelado. Para xAI, un `flowId` desconocido, completado correctamente o de otro proveedor devuelve `{ok:true,cancelled:false}` sin afectar a otro intento; un ID que no sea una cadena o supere 128 caracteres devuelve 404. Si se omite, se selecciona el intento más reciente.
 
-Para Anthropic, `routes` es una matriz ordenada de `{name, match, accounts, fallback?}` reglas en ambos puntos finales de configuración. Los ecos GET y de escritura incluyen `routes` (`null` cuando están ausentes); los DTO unificados exponen `routes: null` para otros tipos. Se rechaza un `routes` suministrado de otro tipo. La omisión preserva las reglas, `[]` no coincide con nada, y `null` las limpia. Los valores `accounts` se almacenan ID; los ID eliminados siguen siendo válidos en una regla, por lo que volver a agregar una cuenta puede restaurar el enrutamiento. Las respuestas de gestión conservan nombres configurados válidos; los registros de solicitudes identifican una coincidencia solo como `route:#<n>` (posición de lista basada en 1). Si una regla almacenada editada a mano no es válida, ambos ajustes GET devuelven `routes: null` y un diagnóstico `routesError` en lugar de presentar esa regla como válida; el valor almacenado permanece disponible para corrección. Reglas válidas o ausentes omiten `routesError`.
+Para Anthropic, `routes` es una matriz ordenada de `{name, match, accounts, fallback?}` reglas en `/api/pool/settings`. Las respuestas de GET y PUT incluyen `routes` (`null` cuando están ausentes); los DTO unificados exponen `routes: null` para otros tipos. Se rechaza un `routes` suministrado de otro tipo. La omisión preserva las reglas, `[]` no coincide con nada, y `null` las limpia. Los valores `accounts` se almacenan ID; los ID eliminados siguen siendo válidos en una regla, por lo que volver a agregar una cuenta puede restaurar el enrutamiento. Las respuestas de gestión conservan nombres configurados válidos; los registros de solicitudes identifican una coincidencia solo como `route:#<n>` (posición de lista basada en 1). Si una regla almacenada editada a mano no es válida, `GET /api/pool/settings?provider=anthropic` (o `provider=anthropic2`) devuelve `routes: null` y un diagnóstico `routesError` en lugar de presentar esa regla como válida; el valor almacenado permanece disponible para corrección. Reglas válidas o ausentes omiten `routesError`.
 
 Las respuestas de la lista de credenciales se enmascaran deliberadamente. Los tokens de acceso OAuth y las claves completas del proveedor API no se devuelven a los clientes del panel de control.
 
@@ -678,7 +719,7 @@ El despachador de administración raíz delega cada solicitud `/api/codex-auth/*
 
 | Método y ruta | Finalidad | Errores notables |
 | --- | --- | --- |
-| `GET, POST, DELETE /api/codex-auth/accounts` | Listar/actualizar o eliminar cuentas Codex. POST se mantiene como un punto final de compatibilidad deshabilitado; las respuestas de DELETE exitosas incluyen `catalogRefreshPending`. | POST siempre devuelve 403 `manual_import_disabled`; 400 entrada de DELETE inválida |
+| `GET, DELETE /api/codex-auth/accounts` | Listar/actualizar o eliminar cuentas Codex. DELETE → `catalogRefreshPending` | 400 (DELETE) |
 | `PUT /api/codex-auth/accounts/alias` | Establecer o borrar un alias de cuenta | 400 cuenta/alias inválidas |
 | `PUT /api/codex-auth/accounts/pause` | Pausa o reanuda manualmente una cuenta y sus entradas principales/de grupo coincidentes existentes; devuelve `affectedAccountIds` | 400 cuenta/estado no válido; 404 Cuenta perdida 503 identidad principal ocupada o ilegible |
 | `PUT /api/codex-auth/accounts/pause-exhausted` | Pausa las cuentas cuya cuota se ha agotado | Los fallos de bloqueo de mutación se convierten en 503 |
@@ -689,9 +730,6 @@ El despachador de administración raíz delega cada solicitud `/api/codex-auth/*
 | `PUT /api/codex-auth/auto-switch` | Establezca el umbral de cuota global con `{ threshold }`, o una anulación de cuenta con `{ id, threshold }`; `null` restaura la herencia global, y `__main__` selecciona el inicio de sesión del escritorio | 400 identificación inválida/umbral; 404 falta la cuenta |
 | `GET /api/codex-auth/preserve-signed-in` | Lea la política, actual `affectedAccountIds`, `identityKnown`, `nextAccountId`, `nextUsesSignedInQuota` (próxima opción real, incluso cuando está desactivado), `pinnedAccountId`, `bindings`, `priorityFailbackEnabled` y `fallbackConsumesSignedInQuota` | 503 perfil nativo ocupado/ilegible |
 | `PUT /api/codex-auth/preserve-signed-in` | Estricto `{ enabled: boolean, applyToBound?: boolean }`; explícito `applyToBound: true` requiere habilitado, libera fijaciones afectadas/pin para la próxima solicitud; informes `releasedPin` | 400 cuerpos inválidos; 503 perfil nativo ocupado/ilegible |
-| `PUT, PATCH /api/codex-auth/pool-strategy` | Actualizar la estrategia de selección de grupos de cuentas Codex | 400 estrategia/configuración no válida |
-| `PUT /api/codex-auth/failover` | Establecer el umbral de conmutación por error de la cuenta | 400 umbral inválido |
-| `GET /api/codex-auth/quota` | Leer el estado de la cuota en caché por cuenta | — |
 | `GET /api/codex-auth/low-quota-events?limit=20` | Lea solo los últimos eventos de registro/aviso y pausa-guardar de 0-100 cuotas bajas de este servidor (por defecto 20); incluye el ID de cuenta y el estado (`logged` para la alerta de solo registro predeterminada o un host sin un notificador compatible); `delivered` cuando el notificador del sistema operativo aceptado aceptó la notificación; `failed` cuando falló o se agotó el tiempo; `cancelled` cuando su episodio terminó primero; `succeeded` para una reserva de pausa completada) | 400 límite no válido; se requiere autenticación de administración |
 | `GET /api/codex-auth/reset-credits` | Consulta los créditos de una cuenta. Añade `confirmAccount=1` para solicitar un `accountReceipt` opaco correspondiente a ese inventario. `sessionCanSpend` indica si la sesión que hizo esta lectura también puede consumir un crédito. | 400 si falta el ID de cuenta; se propagan los errores del servicio de origen; 500 si falla la consulta |
 | `POST /api/codex-auth/reset-credits/consume` | Consume un crédito de reinicio elegible; el servidor elige cuál. Opcional `operationId` (UUIDv4) hace que la redención sea idempotente: el mismo id reproduce un resultado duradero en lugar de gastar un segundo crédito. Requiere una sesión activa del panel. | 403 `session_required`; 400 identificación de cuenta faltante o inválida `operationId`; 409 `identity_mismatch` cuando el id pertenece a otra cuenta; 409 `target_mismatch` o `target_conflict` (ver abajo); paso de estado ascendente; 503 `server_busy`, `capacity`, o `unavailable`; 500 consumen fracaso |
@@ -872,6 +910,18 @@ El panel de control advierte sobre versiones antiguas o desconocidas de CLI, obj
 `responsesCustomTools` admite booleano o null para heredar del proveedor. El dashboard no tiene un control para este eje: Restaurar borra contexto, modalidades y razonamiento, pero lo conserva. Bórralo con `responsesCustomTools: null` o `ocx models set <provider/model> --reset`, que restablece todos los ejes. En false, la compactación Responses nativa también rebaja el historial de herramientas custom; si no puede representarlo de forma segura, devuelve HTTP 400 con `invalid_request_error` antes de enviar al proveedor.
 
 El dashboard conserva la advertencia de reset de afinidad no confirmado aunque desaparezca la cuenta guardada. Si la carga falla o la cuenta sigue pausada o bloqueada por reautenticación, conserva el reintento con su resultado. Una lista cargada que confirma ausencia permite usar el endpoint de reset de proveedor y solo borra la advertencia tras confirmar éxito. Elimina todos los vínculos, incluidos los creados tras el primer fallo, sin seleccionar ni reanudar cuentas y con lista vacía. Una eliminación con reset pendiente envía `retryAffinityReset=true`; un fallo devuelve 503 con `affinity_reset_not_persisted`, `deletionCommitted: true` y `retryable: true`: la cuenta ya se eliminó; reintenta el reset, no la eliminación. Una eliminación normal conserva afinidad de cuentas supervivientes. La limpieza solo se admite en instancias Anthropic OAuth registradas y mantiene las comprobaciones de autenticación y origen.
+
+### Cuentas de Claude Code
+
+Estas rutas gestionan el grupo de cuentas del proveedor `claude-cli`. Consulta [Varias cuentas de Claude](/es/guides/api-key-catalog/#varias-cuentas-de-claude) para ver cómo funciona el grupo. Solo responden a solicitudes hechas en el equipo que ejecuta OpenCodex. Las demás reciben 403 `local_only`. Las direcciones de correo de las respuestas aparecen enmascaradas salvo que `privacy.maskEmails` sea `false`.
+
+| Método y ruta | Propósito | Errores destacados |
+| --- | --- | --- |
+| `GET /api/claude-cli/accounts` | Lista los perfiles con su identidad, última cuota registrada y enfriamientos, además de la cuenta seleccionada y los ajustes del grupo | — |
+| `POST /api/claude-cli/accounts` | Ejecuta una `action`: `add` (`name` y `label` opcionales; responde 201 con `created` y `loginCommand`), `select`, `delete`, `refresh-quota` o `settings` | 400 `invalid_request`; 404 `unknown_profile`; 409 `profile_exists`, `profile_in_use`, `profile_pinned`, `keychain_cleanup_failed` |
+| `DELETE /api/claude-cli/accounts?name=...` | Elimina un perfil con nombre y su inicio de sesión. El perfil `default` no se puede eliminar | 400 `invalid_request`; 409 `profile_in_use`, `profile_pinned`, `keychain_cleanup_failed` |
+| `PUT /api/claude-cli/accounts/settings` | Cambia `strategy`, `delegationMode`, `autoQuotaProbe` o `profileLabels` (un mapa de nombre de perfil a etiqueta, o `null` para borrarla) | 400 `invalid_strategy`, `invalid_delegation_mode`, `invalid_auto_quota_probe`, `invalid_profile_labels`, `invalid_profile_name`; 409 `profile_in_use` |
+| `POST /api/claude-cli/accounts/refresh-quota` | Lee la identidad y la cuota de un `name`, o de todos los perfiles si no se indica. No envía ninguna solicitud a un modelo | 404 `unknown_profile` |
 
 ### Cuota observada de Claude CLI
 

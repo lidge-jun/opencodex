@@ -4,9 +4,22 @@
 // Probe rows confer no update authority. Child rows retain only their own child.
 import { orchestratedChildReview } from "./update-review-orchestrated-child";
 import { orchestratedEntryReview } from "./update-review-orchestrated-entry";
+import { npmPrepareReview } from "./update-review-npm-prepare";
+import { rollbackReview } from "./update-review-rollback";
+import { selectorReview } from "./update-review-selector";
 import { signedSupplyReview } from "./update-review-signed-supply";
 
 const basePrimitiveAllowlist: readonly (readonly [string, string])[] = [
+  ["src/update/state-snapshot.mjs:pruneSnapshots:rmSync", "retention cleanup removes only retired attempts and, under the update lease, attempts that never swapped"],
+  ["src/update/state-snapshot.mjs:pruneSnapshots:rmdirSync", "under the update lease, removes only an empty attempt directory; rmdir refuses any other"],
+  ["src/update/state-snapshot.mjs:createStateSnapshot:rmSync", "snapshot failure cleanup removes only the attempt directory it created, or the copies inside it"],
+  ["src/update/directory-identity.mjs:windowsIdentities:probeSpawnSync", "read-only: bounded FILE_ID_INFO query of two directories through the trusted system PowerShell"],
+  ["src/update/credential-drain.mjs:<module>:import { copyFileSync, existsSync, mkdtempSync, readdirSync, rmSync } from \"node:fs\";", "credential drain: copies its one program into its own new temporary directory and removes that directory"],
+  ["src/update/credential-drain.mjs:drainForDowngrade:mkdtempSync", "credential drain: creates its own temporary directory"],
+  ["src/update/credential-drain.mjs:drainForDowngrade:copyFileSync(DRAIN, program)", "credential drain: copies its one program into its own temporary directory"],
+  ["src/update/credential-drain.mjs:drainForDowngrade:rmSync(directory, { recursive: true, force: true })", "credential drain: removes its own temporary directory"],
+  ["bin/ocx.mjs:runPackageManagerSelfUpdate:probeHomeDowngrade(probeSpawnSync, resolveBun({ allowInstall: false, allowMissing: true })?.path, join(here, \"..\", \"src\", \"update\", \"home-downgrade-probe-entry.ts\"), from, to, updateHomeProbeEnvironment(process.env, { codexHome: process.env.CODEX_HOME ?? \"\", opencodexHome: configDir() }))", "read-only: bounded Home downgrade guard probe before a plain update stops or installs anything"],
+  ["src/update/home-downgrade-probe-entry.ts:<module>:import.meta.main", "direct probe entry detection only"],
   ["src/update/update-failure-guidance.mjs:knownPackageSpec:PACKAGE_SPEC.exec", "read-only: RegExp.exec on a constant pattern splits a package name from its version; it starts no process"],
   ["src/update/config-preflight.ts:<module>:import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from \"node:fs\";", "read-only config preflight: open with O_RDONLY | O_NONBLOCK, inspect and read the fd, then close it"],
   ["src/update/config-preflight.ts:runConfigPreflight:openSync", "read-only config preflight default opener; called with O_RDONLY | O_NONBLOCK"],
@@ -15,10 +28,10 @@ const basePrimitiveAllowlist: readonly (readonly [string, string])[] = [
   ["src/update/install-dir-access.mjs:probeInstallDirectoryWritable:openSync", "pre-mutation install-dir write probe default exclusive opener"],
   ["src/update/install-dir-access.mjs:probeInstallDirectoryWritable:closeSync", "pre-mutation install-dir write probe default descriptor closer"],
   ["src/update/install-dir-access.mjs:probeInstallDirectoryWritable:unlinkSync", "pre-mutation install-dir write probe default cleanup of its own exclusive temp file"],
-  ["bin/ocx.mjs:runPackageManagerSelfUpdate:probeSpawnSync(bun.path, [\"--no-env-file\", join(here, \"../src/update/orchestrated-identity-probe-entry.ts\"), \"__update-orchestrated-identity\"], { encoding: \"utf8\", timeout: 8000, maxBuffer: 8192, windowsHide: true, stdio: [\"ignore\", \"pipe\", \"ignore\"], env: { ...updateHomeProbeEnvironment(process.env, { codexHome: process.env.CODEX_HOME ?? \"\", opencodexHome: configDir() }), OCX_IDENTITY_CLI_ROOT: resolve(here, \"..\"), OCX_IDENTITY_INSTALLER: manager, OCX_IDENTITY_TARGET: child.version }, })","read-only: verify child identity before mutation"],
-  ["bin/ocx.mjs:<module>:probeSpawnSync(bun.path, [\"--no-env-file\", join(here, \"../src/update/orchestrated-identity-probe-entry.ts\"), process.argv[2]], { stdio: \"inherit\", timeout: 8000, windowsHide: true, env: { ...process.env, OCX_IDENTITY_CLI_ROOT: resolve(here, \"..\"), OCX_IDENTITY_INSTALLER: \"\", OCX_IDENTITY_TARGET: \"\" }, })","read-only: identity probe before launcher mutation"],
-  ["bin/ocx.mjs:<module>:probeSpawnSync(bun.path, [\"--no-env-file\", cliPath, \"update\", \"--plan\", \"--json\", ...(version ? [\"--version\", version] : tag ? [\"--tag\", tag] : []), ...(allowDowngrade ? [\"--allow-downgrade\"] : [])], { encoding: \"utf8\", maxBuffer: 65536, timeout: 60000, windowsHide: true, stdio: [\"ignore\", \"pipe\", 2], env: process.env })","read-only: orchestrated plan probe"],
-  ["bin/ocx.mjs:<module>:probeSpawnSync(bun.path, [\"--no-env-file\", join(here, \"../src/update/orchestrated-identity-probe-entry.ts\"), \"__update-orchestrated-identity\"], { encoding: \"utf8\", maxBuffer: 8192, timeout: 8000, windowsHide: true, stdio: [\"ignore\", \"pipe\", 2], env: { ...updateHomeProbeEnvironment(process.env, { codexHome: process.env.CODEX_HOME ?? \"\", opencodexHome: configDir() }), OCX_IDENTITY_CLI_ROOT: resolve(here, \"..\"), OCX_IDENTITY_INSTALLER: \"\", OCX_IDENTITY_TARGET: \"\" }, })","read-only: orchestrated identity probe"],
+  ["bin/ocx.mjs:runPackageManagerSelfUpdate:probeSpawnSync(bun.path, [...bunProbeFlags(), join(here, \"../src/update/orchestrated-identity-probe-entry.ts\"), \"__update-orchestrated-identity\"], { encoding: \"utf8\", timeout: 8000, maxBuffer: 8192, windowsHide: true, stdio: [\"ignore\", \"pipe\", \"ignore\"], ...probeOptions({ ...updateHomeProbeEnvironment(process.env, { codexHome: process.env.CODEX_HOME ?? \"\", opencodexHome: configDir() }), OCX_IDENTITY_CLI_ROOT: resolve(here, \"..\"), OCX_IDENTITY_INSTALLER: manager, OCX_IDENTITY_TARGET: child.version }), })","read-only: verify child identity before mutation"],
+  ["bin/ocx.mjs:<module>:probeSpawnSync(bun.path, [...bunProbeFlags(), join(here, \"../src/update/orchestrated-identity-probe-entry.ts\"), process.argv[2]], { stdio: \"inherit\", timeout: 8000, windowsHide: true, ...probeOptions({ ...process.env, OCX_IDENTITY_CLI_ROOT: resolve(here, \"..\"), OCX_IDENTITY_INSTALLER: \"\", OCX_IDENTITY_TARGET: \"\" }), })","read-only: identity probe before launcher mutation"],
+  ["bin/ocx.mjs:<module>:probeSpawnSync(bun.path, [...bunProbeFlags(), cliPath, \"update\", \"--plan\", \"--json\", ...(version ? [\"--version\", version] : tag ? [\"--tag\", tag] : []), ...(allowDowngrade ? [\"--allow-downgrade\"] : [])], { encoding: \"utf8\", maxBuffer: 65536, timeout: 60000, windowsHide: true, stdio: [\"ignore\", \"pipe\", 2], ...probeOptions() })","read-only: orchestrated plan probe"],
+  ["bin/ocx.mjs:<module>:probeSpawnSync(bun.path, [...bunProbeFlags(), join(here, \"../src/update/orchestrated-identity-probe-entry.ts\"), \"__update-orchestrated-identity\"], { encoding: \"utf8\", maxBuffer: 8192, timeout: 8000, windowsHide: true, stdio: [\"ignore\", \"pipe\", 2], ...probeOptions({ ...updateHomeProbeEnvironment(process.env, { codexHome: process.env.CODEX_HOME ?? \"\", opencodexHome: configDir() }), OCX_IDENTITY_CLI_ROOT: resolve(here, \"..\"), OCX_IDENTITY_INSTALLER: \"\", OCX_IDENTITY_TARGET: \"\" }), })","read-only: orchestrated identity probe"],
   ["bin/ocx.mjs:<module>:probeSpawnSync(invocation.file, invocation.args, { stdio: capture ? \"pipe\" : \"ignore\", encoding: \"utf8\", timeout: 20000, windowsHide: true, cwd, env: pnpmReadEnvironment(unprivilegedOwnershipMutationEnvironment(invocation.env ?? process.env)), ...invocation.options })","read-only: pnpm ownership query"],
   ["bin/ocx.mjs:<module>:spawn: probeSpawn","pre-mutation: orchestrator spawns an independently admitted update child"],
   ["src/update/index.ts:runPnpmCandidate:probeSpawn(invocation.file, invocation.args, { stdio: capture ? \"pipe\" : \"ignore\", encoding: \"utf8\", timeout: 20_000, windowsHide: true, cwd, env: pnpmReadEnvironment(unprivilegedOwnershipMutationEnvironment(owner ? pnpmOwnerEnvironment(owner, probeEnv) : probeEnv)), ...invocation.options, })","read-only: pass probe to pnpm ownership or registry inspection"],
@@ -68,12 +81,12 @@ const basePrimitiveAllowlist: readonly (readonly [string, string])[] = [
   ["src/update/transactional-install.mjs:createOwnedStage:mkdir = deps.mkdir ?? mkdirSync", "private stage mkdir alias; only the two exact stage paths below"],
   ["src/update/transactional-install.mjs:createOwnedStage:mkdir(stageRoot)", "exclusive new randomly named private stage; existing directory fails"],
   ["src/update/transactional-install.mjs:createOwnedStage:mkdir(join(stageRoot, \"lib\"))", "npm layout inside the exclusively owned stage"],
-  ["src/update/transactional-install.mjs:npmUpdateTransaction:mkdirSync(backupRoot, { recursive: true })", "empty backup container only; moving live package into it is separately guarded"],
+  ["src/update/transactional-install.mjs:createBackupRoot:mkdirSync(candidate)", "exclusive creation of an empty backup container only; moving the live package into it is separately guarded"],
   ["src/update/transactional-install.mjs:removeOwnedStage:rm = deps.rm", "injected private-stage removal forwarded only to ownedArtifactRm"],
   ["src/update/transactional-install.mjs:bootRestoreProbe:rename = deps.rename", "injected boot-recovery rename forwarded only to guardedRenameSync"],
   ["src/update/transactional-install.mjs:npmUpdateTransaction:rename = deps.rename", "injected package rename forwarded only to guardedRenameSync"],
   [
-    "bin/ocx.mjs:readNodeUpdateHome:probeUpdateServiceHome(probeSpawnSync, bun.path, [\"--no-env-file\", join(dirname(launcherPath), \"..\", \"src\", \"update\", \"service-home-probe-entry.ts\")], { env })",
+    "bin/ocx.mjs:readNodeUpdateHome:probeUpdateServiceHome(probeSpawnSync, bun.path, [entry], { env, requireLegacy })",
     "bounded probe or ordinary launcher; no update control"
   ],
   [
@@ -89,15 +102,15 @@ const basePrimitiveAllowlist: readonly (readonly [string, string])[] = [
     "bounded probe or ordinary launcher; no update control"
   ],
   [
-    "bin/ocx.mjs:readServiceInstalledFromStatus:probeSpawnSync(process.execPath, [launcherPath, \"status\", \"--json\"], { encoding: \"utf8\", timeout: UPDATED_STATUS_PROBE_MS, windowsHide: true, })",
+    "src/update/launcher-service-flow.mjs:readServiceInstalledFromStatus:probeSpawnSync(process.execPath, [launcherPath, \"status\", \"--json\"], { encoding: \"utf8\", ...statusProbeOptions(launcherPath), timeout: UPDATED_STATUS_PROBE_MS, windowsHide: true, })",
     "bounded probe or ordinary launcher; no update control"
   ],
   [
-    "bin/ocx.mjs:refreshBackgroundServiceOrStartDirect:probeSpawnSync(process.execPath, [postUpdateLauncher, \"status\", \"--json\"], { encoding: \"utf8\", timeout: UPDATED_STATUS_PROBE_MS, windowsHide: true, })",
+    "src/update/launcher-service-flow.mjs:refreshBackgroundServiceOrStartDirect:probeSpawnSync(process.execPath, [postUpdateLauncher, \"status\", \"--json\"], { encoding: \"utf8\", ...statusProbeOptions(postUpdateLauncher), timeout: UPDATED_STATUS_PROBE_MS, windowsHide: true, })",
     "bounded probe or ordinary launcher; no update control"
   ],
   [
-    "bin/ocx.mjs:restoreCertifiedStoppedService:probeSpawnSync(process.execPath, [postUpdateLauncher, \"status\", \"--json\"], { encoding: \"utf8\", timeout: UPDATED_STATUS_PROBE_MS, windowsHide: true, })",
+    "bin/ocx.mjs:restoreCertifiedStoppedService:probeSpawnSync(process.execPath, [postUpdateLauncher, \"status\", \"--json\"], { encoding: \"utf8\", ...statusProbeOptions(postUpdateLauncher), timeout: UPDATED_STATUS_PROBE_MS, windowsHide: true, })",
     "bounded probe or ordinary launcher; no update control"
   ],
   [
@@ -197,7 +210,7 @@ const basePrimitiveAllowlist: readonly (readonly [string, string])[] = [
     "bounded probe or ordinary launcher; no update control"
   ],
   [
-    "src/update/npm-cache-preflight.mjs:runPreflightWorker:probeSpawn( options.execPath ?? process.execPath, workerArgs, { encoding: \"utf8\", timeout: options.timeoutMs ?? WORKER_TIMEOUT_MS, windowsHide: true, env: options.env ?? process.env, }, )",
+    "src/update/npm-cache-preflight.mjs:runPreflightWorker:probeSpawn( options.execPath ?? process.execPath, workerArgs, { encoding: \"utf8\", cwd: bun ? BUN_PROBE_CWD : undefined, timeout: options.timeoutMs ?? WORKER_TIMEOUT_MS, windowsHide: true, env: options.env ?? process.env, }, )",
     "bounded probe or ordinary launcher; no update control"
   ],
   [
@@ -205,7 +218,7 @@ const basePrimitiveAllowlist: readonly (readonly [string, string])[] = [
     "only this function's exact returned child / ordinary signal relay"
   ],
   [
-    "src/update/proxy-liveness-probe.mjs:probeProxyEndpoint:probeSpawnSync( process.execPath, [\"-e\", script, host, String(port), String(timeoutMs)], { encoding: \"utf8\", timeout: timeoutMs + 1500, windowsHide: true }, )",
+    "src/update/proxy-liveness-probe.mjs:probeProxyEndpoint:probeSpawnSync( process.execPath, [...(selfProbeUsesBun ? bunProbeFlags() : []), \"-e\", script, host, String(port), String(timeoutMs)], { cwd: selfProbeUsesBun ? BUN_PROBE_CWD : undefined, encoding: \"utf8\", timeout: timeoutMs + 1500, windowsHide: true }, )",
     "bounded probe or ordinary launcher; no update control"
   ],
   [
@@ -226,12 +239,18 @@ const basePrimitiveAllowlist: readonly (readonly [string, string])[] = [
   ["src/update/pnpm-read-policy.mjs:withPnpmCommandCwd:writeFileSync(join(cwd, files[0]), \"packages: []\\nignorePnpmfile: true\\n\", { flag: \"wx\", mode: 0o600 })","exclusive private workspace files or identity-checked empty directory"],
   ["src/update/pnpm-read-policy.mjs:withPnpmCommandCwd:writeFileSync(join(cwd, files[1]), \"ignore-pnpmfile=true\\n\", { flag: \"wx\", mode: 0o600 })","exclusive private workspace files or identity-checked empty directory"],
   ["src/update/pnpm-read-policy.mjs:withPnpmCommandCwd:rmdirSync(cwd)","exclusive private workspace files or identity-checked empty directory"],
-  ["src/update/transactional-install.mjs:<module>:import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync, writeFileSync } from \"node:fs\";","private workspace, stage marker and committed-transaction recovery marker writes below only"],
+  ["src/update/transactional-install.mjs:<module>:import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync, writeFileSync } from \"node:fs\";","private workspace, stage marker and committed-transaction recovery marker writes below only"],
   ["src/update/transactional-install.mjs:createOwnedStage:writeFileSync(join(stageRoot, UPDATE_OWNER_MARKER), JSON.stringify({ schema: 1, kind: \"staging\", pkgName, pid: process.pid, createdAt: (deps.now ?? Date.now)(), }), { flag: \"wx\" })","exclusive private staging marker"],
-  ["src/update/transactional-install.mjs:npmUpdateTransaction:writeFileSync(recoveryMarkerPath(scopeDir), JSON.stringify({ at: new Date().toISOString(), backup: backupPackage, live: packageDir, restore: 'move \"' + backupPackage + '\" back to \"' + packageDir + '\"', error: String(error?.message ?? error), rollbackError: String(rollbackError?.message ?? rollbackError), }, null, 2))","recovery marker for this already committed package transaction"],
-  ["src/update/transactional-install.mjs:npmUpdateTransaction:writeFileSync(recoveryMarkerPath(scopeDir), JSON.stringify({ at: new Date().toISOString(), backup: backupPackage, live: packageDir, restore: 'move \"' + backupPackage + '\" back to \"' + packageDir + '\"', error: \"post-swap verification failed: \" + liveCheck.failures.join(\"; \"), rollbackError: String(rollbackError?.message ?? rollbackError), }, null, 2))","recovery marker for this already committed package transaction"],
+  ["src/update/transactional-install.mjs:writeRecoveryMarker:writeFileSync(path, JSON.stringify({ at: new Date().toISOString(), backup, live: packageDir, restore: 'move \"' + backup + '\" back to \"' + packageDir + '\"', error, rollbackError: String(rollbackError?.message ?? rollbackError), }, null, 2))","recovery marker for an already committed package transaction"],
+  ["src/update/transactional-install.mjs:writeRecordDurably:openSync(path, \"wx\")","exclusive create of the version record or the closed marker in a backup container"],
+  ["src/update/transactional-install.mjs:writeRecordDurably:writeFileSync(fd, text)","record or marker through the descriptor just created"],
+  ["src/update/transactional-install.mjs:writeRecordDurably:fsyncSync(fd)","flush the record before the renames, or the marker before its backup is removed"],
+  ["src/update/transactional-install.mjs:writeRecordDurably:closeSync(fd)","close the descriptor this function opened"],
+  ["src/update/transactional-install.mjs:writeRecordDurably:openSync(directory, \"r\")","open the container or its parent read-only, to flush its entries"],
+  ["src/update/transactional-install.mjs:writeRecordDurably:fsyncSync(handle)","flush the directory entries of the record and its container"],
+  ["src/update/transactional-install.mjs:writeRecordDurably:closeSync(handle)","close the directory descriptor this function opened"],
   ["src/update/npm-cache-preflight.mjs:<module>:process.stdout.write(JSON.stringify({ protocol: PROTOCOL_VERSION, ...result }))","bounded helper protocol output; no successful update publication"],
   ["src/update/npm-install.mjs:runNpmInstall:process.stderr.write(chunk)","bounded helper protocol output; no successful update publication"],
   ["src/update/refresh-scheduler.ts:createRefreshScheduler:deps.write(tag, latest, deps.now())","version badge cache only; no runtime or install authority"]
 ];
-export const updatePrimitiveAllowlist: readonly (readonly [string, string])[] = [...basePrimitiveAllowlist, ...orchestratedEntryReview.primitive, ...orchestratedChildReview.primitive, ...signedSupplyReview.primitive];
+export const updatePrimitiveAllowlist: readonly (readonly [string, string])[] = [...basePrimitiveAllowlist, ...orchestratedEntryReview.primitive, ...orchestratedChildReview.primitive, ...signedSupplyReview.primitive, ...rollbackReview.primitive, ...selectorReview.primitive, ...npmPrepareReview.primitive];

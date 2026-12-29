@@ -1,3 +1,4 @@
+import { launcherServiceFunction } from "../helpers/launcher-service-source";
 import { guardedUpdateIo, guardedTrayIo } from "../helpers/update-guarded-io.mjs";
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -24,7 +25,7 @@ async function execute(code: string, deps: object): Promise<any> {
     .replaceAll('await import("../service")', "await moduleIo.service()")
     .replaceAll('await import("./guarded-port-reclaim")', "await moduleIo.reclaim()");
   const js = new Bun.Transpiler({ loader: "ts" }).transformSync(`async function run(){${code}}`);
-  return new Function("deps", `with(deps){${js};return run();}`)({ ...deps, guardedTrayIo, ...guardedUpdateIo(deps) });
+  return new Function("deps", `with(deps){${js};return run();}`)({ activationJournal: null, launcherState: deps, ...deps, guardedTrayIo, ...guardedUpdateIo(deps) });
 }
 const quiet = { log() {}, warn() {}, error() {} };
 
@@ -37,12 +38,12 @@ for (const lane of ["Node", "Bun"]) for (const phase of ["shim", "tray"]) {
       const homePolicy = createUpdateServiceHomePolicy(() => home, () => refusals++);
       const code = lane === "Node"
         ? section(node, "function repairCodexShimIfNeeded(", "\nfunction trayInstallState()")
-          + section(node, "  const postInstallPlan =", "\n  if (trayBeforeUpdate.restoreOnFailure && postUpdateLauncherUsable")
+          + section(node, "  const postInstallPlan =", "\n  if (trayOwed && postUpdateLauncherUsable")
         : section(bun, "  if (r.status === 0) {", "  } else {\n    if (stopAttempted && trayWasRunning") + "}";
       const result = await execute(code, {
         homePolicy, planUpdateRuntimeHandling, readOwnership: () => ({ ownership: null }), serviceWasInstalled: false,
         observeSupervision: () => false, postInstallPlan: planUpdateRuntimeHandling({ ownership: null, serviceInstalled: false }),
-        r: { status: 0 }, res: { status: 0 }, latest: "2.0.0", authorityLauncher: "old", postUpdateLauncher: "fixture",
+        r: { status: 0 }, res: { status: 0 }, latestStateSnapshot: null, latest: "2.0.0", authorityLauncher: "old", postUpdateLauncher: "fixture",
         postUpdateLauncherUsable: true, trayBeforeUpdate: { refreshAfterReplacement: true, installArgs: ["tray", "install", "--no-start"] },
         trayWasInstalled: true, trayWasRunning: false, stopAttempted: false, existsSync: () => true,
         bakePort: 19001, capturedListen: { port: 19001 }, console: quiet,
@@ -139,10 +140,10 @@ for (const lane of ["Node", "Bun"]) test(`${lane} manager ownership veto is succ
     let reads = 0, repairs = 0, restarts = 0;
     let home: UpdateServiceHomeAuthority = { kind: "same" };
     const manager = lane === "Node"
-      ? section(node, "  function restartThroughServiceManager()", '  /**\n   * Returns "unsupervised"')
+      ? launcherServiceFunction("restartThroughServiceManager")
       : section(bun, "  const restartThroughServiceManager = async", "  /** Direct start as the last resort");
     const caller = lane === "Node"
-      ? section(node, "  function refreshBackgroundServiceOrStartDirect()", "  let updateLease =") + "return refreshBackgroundServiceOrStartDirect();"
+      ? launcherServiceFunction("refreshBackgroundServiceOrStartDirect") + "return refreshBackgroundServiceOrStartDirect();"
       : section(bun, "    if (postInstallPlan.mayRestoreService) {", "    } else if (postInstallPlan.mayStopRuntime) {") + "}";
     const ownership = () => {
       const veto = ++reads === (lane === "Node" ? 3 : 4);

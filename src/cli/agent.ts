@@ -28,7 +28,6 @@ const USAGE = `Usage:
   ocx agent injection <status|set> [--model <id|->] [--effort <level|->]
       [--prompt <text|->] [--guidance <on|off>] [--any-model <on|off>] [--sync-codex-defaults <on|off>] [--json]
   ocx agent injection suggest <work description> [--model <id>] [--apply] [--json]
-  ocx agent effort <status|set> [--main <level|->] [--subagent <level|->] [--json]
   ocx agent subagents <status|set|clear> [model,model...] [--json]
   ocx agent subagents force <model|-> [--json]
   ocx agent fallback <status|set|clear> [model,model...] [--poll-ms <5000-600000>] [--json]
@@ -144,28 +143,6 @@ async function injection(argv: string[], deps: RuntimeApiDeps): Promise<void> {
   if (Object.keys(body).length === 0) throw new CliUsageError("at least one injection option is required", USAGE);
   const result = await runtimeRequest("/api/injection-model", { method: "PUT", body: JSON.stringify(body) }, deps);
   printData(result, wantsJson, ["Agent injection settings updated."]);
-}
-
-async function effort(argv: string[], deps: RuntimeApiDeps): Promise<void> {
-  const args = [...argv];
-  const action = (args.shift() ?? "status").toLowerCase();
-  const wantsJson = takeFlag(args, "--json");
-  if (action === "status") {
-    rejectArgs(args, USAGE);
-    const result = await runtimeRequest("/api/effort-caps", {}, deps);
-    printData(result, wantsJson, summaryLines(result));
-    return;
-  }
-  if (action !== "set") throw new CliUsageError(`unknown effort action ${action}`, USAGE);
-  const main = clearable(takeOption(args, "--main"));
-  const subagent = clearable(takeOption(args, "--subagent"));
-  rejectArgs(args, USAGE);
-  const body: Record<string, unknown> = {};
-  if (main !== undefined) body.effortCap = main;
-  if (subagent !== undefined) body.subagentEffortCap = subagent;
-  if (Object.keys(body).length === 0) throw new CliUsageError("--main and/or --subagent is required", USAGE);
-  const result = await runtimeRequest("/api/effort-caps", { method: "PUT", body: JSON.stringify(body) }, deps);
-  printData(result, wantsJson, ["Agent effort caps updated."]);
 }
 
 async function subagents(argv: string[], deps: RuntimeApiDeps): Promise<void> {
@@ -483,7 +460,6 @@ export async function handleAgentCommand(argv: string[], deps: RuntimeApiDeps = 
     const [sub = "status", ...rest] = argv;
     if (sub === "status") await status(rest, deps);
     else if (sub === "injection" || sub === "guidance") await injection(rest, deps);
-    else if (sub === "effort") await effort(rest, deps);
     else if (sub === "subagents" || sub === "roster") await subagents(rest, deps);
     else if (sub === "fallback") await fallback(rest, deps);
     else if (sub === "roles") await roles(rest, deps);

@@ -1,3 +1,4 @@
+import { ProviderCapabilityError } from "../providers/registry";
 import { rethrowRequestContainerCapacity } from "./request-container-budget";
 import { createTranslatedMessagesRequest } from "./claude-internal-request";
 import { withActiveMessagesTools } from "../claude/active-tools";
@@ -20,7 +21,7 @@ import { transferNativeReplayToBody, translationBufferMessage } from "../claude/
 import { MessagesSseFrameContext } from "../lib/messages-sse-error-presentation";
 import { createMessagesSseErrorFilter } from "./messages-sse-error-filter";
 import { normalizeMessagesProxyRefusal, ownedAnthropicErrorPayload, ownedAnthropicErrorResponse, boundedMessagesDisplayCount, messagesOverflowPresentation, messagesRelayedOverflowPresentation } from "../lib/messages-error-body";
-import { CLAUDE_CONTEXT_OVERFLOW_MESSAGE, isProxyError, markProxyError, carryProxyError, attachComboFailureEvidence, comboFailureEvidence, messagesLimitHeadersOf } from "../lib/client-error-body";
+import { CLAUDE_CONTEXT_OVERFLOW_MESSAGE, proxyErrorCode, isProxyError, markProxyError, carryProxyError, attachComboFailureEvidence, comboFailureEvidence, messagesLimitHeadersOf } from "../lib/client-error-body";
 import { collectedMessagesErrorStatus, collectedMessagesHeaders, type MessagesFailureVerdictSink } from "../claude/failure-verdict";
 import { clientFacingModelLabel, clientFacingModelText } from "../lib/error-destination";
 import { classifyUpstreamCondition } from "../lib/upstream-condition";
@@ -108,6 +109,7 @@ import {
   responsesJsonToAnthropicMessage,
   responsesSseToAnthropicSse,
 } from "../claude/outbound";
+import { EMPTY_REASONING_LOOP_CODE } from "../claude/empty-reasoning-guard";
 import { clearableDeadline, idleDeadline } from "../lib/abort";
 import { isLocalUpstream } from "../lib/local-upstream";
 import { resolveConnectTimeoutMs } from "../stall-timeout";
@@ -802,6 +804,10 @@ async function handleClaudeMessagesWithBudget(
       if (ladder !== undefined && ladder.length === 0) delete internalBody.reasoning;
     }
   } catch (err) {
+    if (err instanceof ProviderCapabilityError) {
+      if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, 400, { closeReason: "non_stream" });
+      return anthropicErrorResponse(400, err.message, "invalid_request_error", err.code);
+    }
     if (err instanceof AdmissionModelDeniedError) {
       logCtx.requestedModel = requestedModel;
       projectAdmissionModelDeniedLog(err, logCtx);
@@ -857,8 +863,12 @@ async function handleClaudeMessagesWithBudget(
     const parsed = parseRequest(internalBody);
     let openAiSidecar: import("../providers/openai-sidecar").ResolvedOpenAiForwardSidecar | undefined;
     if (shouldResolveOpenAiWebSearchSidecar(replayConfig, parsed, false)) {
-      const { listOpenAiForwardSidecarCandidates, captureExplicitOpenAiCallerAuth, resolveFirstUsableOpenAiSidecar } = await import("../providers/openai-sidecar");
-      const candidates = listOpenAiForwardSidecarCandidates(replayConfig);
+      const { selectOpenAiForwardSidecar, captureExplicitOpenAiCallerAuth, resolveFirstUsableOpenAiSidecar } = await import("../providers/openai-sidecar");
+      const { forwardCandidates: candidates, unsupported } = selectOpenAiForwardSidecar(replayConfig);
+      if (unsupported) {
+        if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, 400, { closeReason: "non_stream" });
+        return anthropicErrorResponse(400, unsupported.message, "invalid_request_error", unsupported.code);
+      }
       const headers = new Headers();
       for (const name of FORWARD_HEADERS) {
         if (name === "authorization" || name === "chatgpt-account-id") continue;
@@ -1255,7 +1265,11 @@ async function handleClaudeMessagesWithBudget(
     else if (transient) outHeaders.set("Retry-After", "2");
     for (const [name, value] of Object.entries(messagesLimitHeadersOf(response))) outHeaders.set(name, value);
     if (replayRefusal || explicitVeto) applyReplayRefusalClientHeaders(outHeaders, refusalCode, explicitVeto);
-    const decidedCode = refusalCode ?? (contextError ? "context_length_exceeded" : catalogRefusal ? UNDECLARED_TOOL_CALL_ERROR_CODE : localComboUnavailable ? originalCode : undefined);
+    const localCapability = response.status === 400 && originalCode === "provider_capability_unsupported"
+      && proxyErrorCode(response) === originalCode;
+    const decidedCode = refusalCode ?? (contextError ? "context_length_exceeded"
+      : catalogRefusal ? UNDECLARED_TOOL_CALL_ERROR_CODE
+      : localComboUnavailable || localCapability ? originalCode : undefined);
     const legacy = anthropicErrorBody(outStatus, message, undefined, decidedCode);
     const legacyBody = JSON.stringify(legacy);
     const out = new Response(JSON.stringify(ownedAnthropicErrorPayload({
@@ -1279,7 +1293,10 @@ async function handleClaudeMessagesWithBudget(
     // #9692: count visible text where it is enqueued for an SSE client; a collected body is JSON by design.
     const onTextDelta = stream ? startClientTextDelivery(logCtx, logIds?.start ?? Date.now()) : undefined;
     if (!stream) markClientJsonDelivery(logCtx);
-    const onSettled = stream && logIds ? deferFinalRequestLogUntilTranslated(logIds, logCtx) : undefined;
+    const settleLog = logIds ? deferFinalRequestLogUntilTranslated(logIds, logCtx) : undefined;
+    let emptyReasoningLoop = false;
+    const onSettled = settleLog && (() => settleLog(emptyReasoningLoop
+      ? { status: 502, meta: { terminalStatus: "failed", closeReason: "terminal" } } : undefined));
     let anthropicSse: ReadableStream<Uint8Array>;
     try {
       anthropicSse = responsesSseToAnthropicSse(response.body, clientFacingModelText(clientModelLabel), {
@@ -1292,6 +1309,7 @@ async function handleClaudeMessagesWithBudget(
       inputTokenFloor: claudeRequestTokenFloor(),
       ...(onTextDelta ? { onTextDelta } : {}),
       ...(onSettled ? { onSettled } : {}),
+      onEmptyReasoningLoop: () => { emptyReasoningLoop = true; logCtx.errorCode = EMPTY_REASONING_LOOP_CODE; },
       });
     } catch (error) {
       // No translator will settle, so release the held row before the error leaves this path.

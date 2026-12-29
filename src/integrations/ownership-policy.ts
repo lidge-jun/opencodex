@@ -13,6 +13,7 @@ import {
   type ManagedFragment,
 } from "../clients/config-export";
 import { canonicalContribution, fingerprint, semanticContribution, type OwnershipRecord } from "./ownership";
+import type { IntegrationClientId } from "./registry";
 import { readPath } from "./merge";
 import { serializeDocument } from "./serialize";
 
@@ -50,6 +51,64 @@ export function isHermesAffinityUpgrade(
   return fingerprint(canonicalContribution(predecessor)) === record.blockFingerprint
     || (typeof record.semanticBlockFingerprint === "string"
       && fingerprint(semanticContribution(predecessor)) === record.semanticBlockFingerprint);
+}
+
+/**
+ * Clients whose fragments are single settings instead of one block. A setting the user changed while connected is
+ * theirs, and the others are still ours to take out.
+ */
+const SINGLE_SETTING_CLIENTS: ReadonlySet<IntegrationClientId> = new Set(["gemini-cli"]);
+
+const fragmentFingerprint = (clientId: IntegrationClientId, fragment: ManagedFragment): string =>
+  fingerprint(semanticContribution({ clientId, fragments: [fragment] }));
+
+export function fragmentFingerprintsOf({ clientId, fragments }: ManagedContribution): Pick<OwnershipRecord, "fragmentFingerprints"> {
+  return SINGLE_SETTING_CLIENTS.has(clientId)
+    ? { fragmentFingerprints: fragments.map(fragment => fragmentFingerprint(clientId, fragment)) } : {};
+}
+
+/** The record for the paths that pass, as if only they had been written. Null when none does. */
+function narrowRecord(
+  record: OwnershipRecord,
+  document: unknown,
+  keeps: (fragment: ManagedFragment, index: number) => boolean,
+): OwnershipRecord | null {
+  const fragments = record.fragmentPaths.map(path => ({ path, value: readPath(document, path) }))
+    .filter((fragment, index) => fragment.value !== undefined && keeps(fragment, index));
+  if (fragments.length === record.fragmentPaths.length) return record;
+  if (fragments.length === 0) return null;
+  const contribution: ManagedContribution = { clientId: record.clientId, fragments };
+  return {
+    ...record,
+    fragmentPaths: fragments.map(({ path }) => path),
+    blockFingerprint: fingerprint(canonicalContribution(contribution)),
+    semanticBlockFingerprint: fingerprint(semanticContribution(contribution)),
+    ...fragmentFingerprintsOf(contribution),
+  };
+}
+
+/** What is left of a record whose settings can be told apart, once the ones the user changed, and any in "released", are theirs. */
+export function ownedRemainder(
+  record: OwnershipRecord,
+  document: unknown,
+  released: readonly (readonly string[])[] = [],
+): OwnershipRecord | null {
+  const { clientId, fragmentFingerprints } = record;
+  const theirs = new Set(released.map(path => path.join("\u0000")));
+  return narrowRecord(record, document, (fragment, index) => !theirs.has(fragment.path.join("\u0000"))
+    && (fragmentFingerprints === undefined || fragmentFingerprints[index] === fragmentFingerprint(clientId, fragment)));
+}
+
+/** Whether "part" is "whole" after {@link ownedRemainder} took settings out of it. */
+export function isRemainderOf(part: OwnershipRecord | null, whole: OwnershipRecord | null): boolean {
+  if (!part?.fragmentFingerprints || !whole?.fragmentFingerprints) return false;
+  const settings = ({ fragmentPaths, fragmentFingerprints }: OwnershipRecord) =>
+    fragmentPaths.map((path, index) => JSON.stringify([path, fragmentFingerprints?.[index]]));
+  const rest = (record: OwnershipRecord) => ({
+    ...record, fragmentPaths: [], fragmentFingerprints: [], blockFingerprint: "", semanticBlockFingerprint: "",
+  });
+  const all = settings(whole);
+  return settings(part).every(setting => all.includes(setting)) && Bun.deepEquals(rest(part), rest(whole));
 }
 
 function removeDroidNormalizationFields(row: Record<string, unknown>): boolean {

@@ -120,7 +120,8 @@ export function ConnectPairingForm({
           : error === "cloudflare-challenge" ? "connection.pairing.cloudflareChallenge"
           : error === "remote-link-unauthorized" || error === "remote-link-forbidden" ? "connection.pairing.sessionNotAuthorized"
           : error === "client-state-changed" ? "connection.clientStateChanged"
-          : error === "invalid-response" ? "connection.pairing.responseError" : "connection.pairing.error")}
+          : error === "invalid-response" ? "connection.pairing.responseError"
+          : local ? "connection.pairing.localError" : "connection.pairing.error")}
         </p>}
       </form>
       {target.transport === "relay" && <p className="m-0 text-fg-subtle">{t("connection.pairing.relayWarning")}</p>}

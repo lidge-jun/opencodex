@@ -933,11 +933,10 @@ export interface OcxProviderConfig {
     /** Opt-in process-local conversation ownership; requires proactive enablement. */
     sessionAffinity?: "conversation" | "none";
     /**
-     * Generic OAuth pool selection strategy (#695). Persisted through the pool-settings
-     * contract. Consumed by the selector only while `pool.kernel` is on; with the flag off
-     * it is still merely persisted, so omitted and set behave the same.
+     * Generic OAuth pool selection strategy (#695). Active by default unless `pool.kernel`
+     * is explicitly set to `false`.
      */
-    strategy?: "quota" | "round-robin" | "fill-first" | "reset-first" | "least-loaded";
+    strategy?: "quota" | "round-robin" | "fill-first" | "reset-first" | "least-loaded" | "sticky-cache";
     /**
      * 0-100 usage percent at which fill-first advances off the active account (#695).
      * Read only under `pool.kernel` with `strategy: "fill-first"`; 80 when unset, matching
@@ -1417,4 +1416,20 @@ export interface OcxProviderConfig {
    * loopback-origin or origin-less callers.
    */
   nativeLocalExec?: "off" | "codex-sandbox" | "on";
+  /**
+   * Antigravity ACP adapter only: limit the provider to local, user-directed turns and refuse
+   * subagent, memory, automatic compaction, combo, fallback and remote requests. Default false.
+   * `OCX_AGY_ACP_DELEGATION` set to 0 or 1 in the proxy environment overrides it.
+   */
+  restrictToLocalInteractive?: boolean;
+  /**
+   * Antigravity ACP adapter only: read each account's quota from the CLI on its own while the
+   * dashboard or account selection needs it. Default true. When false only a manual refresh reads it.
+   */
+  quotaPolling?: boolean;
+  /**
+   * Antigravity ACP adapter only: which signed-in account serves a turn. Default `sticky-cache`,
+   * which stays on one account until its quota runs out (src/providers/account-pool/selector.ts).
+   */
+  accountPoolStrategy?: import("../providers/account-pool/selector").AccountPoolStrategy;
 }

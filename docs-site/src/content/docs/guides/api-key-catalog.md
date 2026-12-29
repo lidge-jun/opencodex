@@ -9,7 +9,7 @@ stay on that page.
 
 For subscription account rotation, see [`reset-near-weighted`](/reference/configuration/providers/#reset-near-weighted) for the Codex and Anthropic OAuth pools. API-key pools use their own [key selection settings](/reference/configuration/providers/).
 
-opencodex ships 129 built-in presets: 105 key-based, 18 OAuth, five local, and one default
+opencodex ships 132 built-in presets: 107 key-based, 19 OAuth, five local, and one default
 ChatGPT-forward preset. The dashboard's **Add provider** picker opens a key provider's dashboard,
 validates the key where the provider can check one, and stores it. Notable entries:
 
@@ -793,13 +793,17 @@ material off it. Muse Spark is also reachable through resellers, with a narrower
 **Meta Muse Code (`meta-muse`).** A plain macOS login first tries the API key already
 stored by `muse login`. With no local credential, or on another platform, it starts the
 browser device-approval flow. Add-account and reauthentication skip local import to avoid
-reusing the account being replaced. OpenCodex never launches the Muse CLI. If device login
+reusing the account being replaced. The login flow never launches the Muse CLI. If device login
 fails without cancellation, an available manual-input surface can accept a pasted key;
 that key faces the same format and Model API validation as an imported key. On macOS,
 approve the Keychain prompt on the proxy host within 120 seconds. Import refusals
 show the failure reason and offer an existing-key paste field without starting another
 login. Add account on an already configured provider bypasses local import. See
 [Platform support](/reference/platform-support/) for the full per-platform picture.
+
+An explicit unified quota refresh can run the local `muse` CLI to list models and read usage without
+sending a prompt. Its quota appears under **Muse CLI**, even without a stored OAuth account.
+Clearing an OAuth account’s cooldown lets routing try it again until a new limit is reported.
 
 Starting any Meta Muse login through the management API requires a dashboard session,
 including add-account and reauthentication. A raw admin token or forged GUI headers receive
@@ -991,7 +995,7 @@ OpenCodex provides official adapter support for Tencent Cloud's CodeBuddy Code C
   - Global: [CodeBuddy Global API Keys](https://www.codebuddy.ai/profile/keys)
   - CN: [CodeBuddy CN API Keys](https://copilot.tencent.com/profile/keys)
 - **Region Isolation:** `codebuddy` and `codebuddy-cn` use separate canonical endpoints (`https://www.codebuddy.ai` and `https://www.codebuddy.cn`) and isolated child environments (`CODEBUDDY_INTERNET_ENVIRONMENT=public` vs `internal`). Credentials are strictly region-scoped and never exchanged across environments. Overriding the canonical base URL fails closed.
-- **Model Discovery:** the proxy requests the CodeBuddy product configuration (`GET {baseUrl}/v3/config`) with the configured key as the `X-API-Key` header, and the roster in that answer is the authoritative roster of discovered models: it is the key's own account configuration, so it is proven to belong to the key — a different or wrong key answers the anonymous envelope with no roster instead of another account's models. The authenticated roster is the same list the CLI prints for `--model` (the "Currently supported" line of a signed-in CLI), can differ from the static manifest bundled with the CLI, and the vendor default selectors (`default` for CN, `default-model` for Global) never appear in it but remain callable: the catalog retains them during live discovery and on every fallback path. On start/sync the proxy binds the cached roster to an irreversible fingerprint of the configured key, so a key switch never observes a roster cached for the previous key, and degrades to the stale provider/key-fingerprint-scoped cache, then to the static seed in `src/providers/codebuddy-models.ts`, when the key does not authenticate or the request fails. Discovery failure logs contain only a category and HTTP status, without the gateway's message or a raw transport exception.
+- **Model Discovery:** the proxy requests the CodeBuddy product configuration (`GET {baseUrl}/v3/config`) with the configured key as the `X-API-Key` header, and the roster in that answer is the authoritative roster of discovered models: it is the key's own account configuration, so it is proven to belong to the key — a different or wrong key answers the anonymous envelope with no roster instead of another account's models. The authenticated roster is the same list the CLI prints for `--model` (the "Currently supported" line of a signed-in CLI), can differ from the static manifest bundled with the CLI, and the vendor default selectors (`default` for CN, `default-model` for Global) never appear in it but remain callable: the catalog retains them during live discovery and on every fallback path. On start/sync the proxy binds the cached roster to an irreversible fingerprint of the configured key, so a key switch never observes a roster cached for the previous key, and degrades to the stale provider/key-fingerprint-scoped cache, then to the static seed in `data/providers/registry.v1.json`, when the key does not authenticate or the request fails. Discovery failure logs contain only a category and HTTP status, without the gateway's message or a raw transport exception.
   The credentialed discovery request does not follow redirects; a 3xx response degrades the roster without forwarding the key to another origin.
 - **Tool Ownership and the Tool Bridge:** The CLI is always spawned with `--tools ""` and `--strict-mcp-config`, so it has no built-in or user-configured tools of its own. When a request carries a Codex tool catalog, the provider arms a capture-only MCP bridge: the validated catalog and MCP config are written to a private temp dir, the CLI is launched with `--mcp-config` and an exact `--allowedTools` list, and the `system/init` frame must report exactly that bridge server as connected or the turn fails closed. The bridge advertises the Codex tools and captures proposed calls but never executes anything: a completed tool-call batch is returned as `function_call` items (names mapped back to the request's wire names, at most 16 calls per assistant message), the process tree is terminated at `message_stop`, and the external Codex client alone performs approval, sandboxing, and execution. Parallel tool-use blocks are buffered and returned as complete calls even when their fragments interleave or CodeBuddy reuses a content-block index. A block left open at turn end, a same-index replacement before complete JSON arguments, or an argument fragment that cannot be attributed to an open block fails the turn instead of forwarding a partial or empty call. Tool results come back as the next request's input, and the conversation continues. Requests without tools keep the plain text-and-reasoning shape. If the CLI writes an unquoted `calls` control line followed by a named invoke control line into text or reasoning, in either DSML (`<｜｜DSML｜｜ calls>` / `<｜｜DSML｜｜ invoke name="…">`) or DeepSeek's native markup (`<｜tool▁calls｜>` / `<｜tool▁invoke name="…">`), OpenCodex refuses the turn instead of forwarding the scaffold or interpreting it as an executable call. Printed markup never reaches the tool bridge. Only markers that start at column zero outside a fenced code block match, so an example of either grammar stays ordinary answer text when it is written inline, quoted, indented, or placed in a fenced code block (the fence itself may be indented up to three spaces). An unindented, unfenced example of the two lines is refused even when prose introduces it.
 - **Tool Choice Enforcement:** When a request specifies `tool_choice: "required"` or selects a specific named tool, the bridge expects a tool call from the model. If the CLI completes the turn with plain text instead of capturing a tool call, OpenCodex fails closed with a 502 `tool_call_required` error rather than returning an invalid text completion.
@@ -1067,7 +1071,7 @@ without an active conversation owner, and persistent/resumable sessions with `--
   Classification follows the same fact: the preset is a keyless key row (`keyOptional`), so it needs
   no API key and no key field is offered for it. An API key saved on this row by other means is never
   handed to the harness — key billing belongs to the `anthropic-apikey` preset.
-- **In the dashboard:** the Add provider picker lists this preset under **Paid**, with the API rows,
+- **In the dashboard:** the Add provider picker lists this preset under **ACP / SDK**,
   and marks it with a **Subscription CLI** badge instead of **Free** — keyless here means the CLI
   owns the account, not that the traffic is free. Selecting it shows a warning in place of the key
   field: this is not an API-key path, it drives the signed-in CLI (`claude -p`) and bills that
@@ -1075,10 +1079,12 @@ without an active conversation owner, and persistent/resumable sessions with `--
   it as paid and shows **Subscription CLI** as its auth mode. Any provider with
   `"adapter": "claude-cli"` is treated the same way, including a renamed or hand-written row: the
   dashboard lists it as ready without a key and never prompts for one.
-- **One sign-in serves the whole proxy:** the harness reads the Claude Code sign-in of the user
-  OpenCodex runs as, so every request routed through this row — from any client of the proxy —
-  spends that one Claude account. There is no per-client account, no pooling and no multiplexing;
-  giving several people their own Claude usage needs one proxy user per sign-in.
+- **Accounts are shared by the whole proxy:** by default the harness reads the Claude Code sign-in of
+  the user OpenCodex runs as, and every request routed through this row, from any client of the proxy,
+  spends that account. You can add more accounts to form a pool
+  ([Several Claude accounts](#several-claude-accounts)). Every client draws from the same pool. No
+  client gets an account of its own, so giving several people their own Claude usage still needs one
+  proxy user per person.
 - **Subscription usage:** the Providers workspace shows the plan's 5-hour, weekly and model-scoped
   windows from the last usage check OpenCodex recorded before a turn, for the account Claude Code is
   signed in to now. Opening the page never probes or launches the CLI, and **Refresh all quotas**
@@ -1188,6 +1194,57 @@ without an active conversation owner, and persistent/resumable sessions with `--
 > Anthropic. OpenCodex does not convert the login into an API key and does not reproduce the CLI's
 > HTTP identity.
 
+### Several Claude accounts
+
+Each additional account is a profile with its own Claude Code directory under
+`~/.opencodex/claude-cli-profiles/`. The existing sign-in is the `default` profile and OpenCodex never
+changes it. Manage profiles with [`ocx account claude-cli`](/reference/cli/providers-accounts/#accounts-of-cli-backed-providers)
+or the [management API](/reference/management-api/#claude-code-accounts) on the machine that runs OpenCodex.
+There is no dashboard page for them yet.
+
+1. Run `ocx account claude-cli add`. You may add a name or `--label`. Without them the profile is called
+   `account-2`, `account-3` and so on.
+2. Run the sign-in command it prints. It is written for PowerShell on Windows and for a POSIX shell elsewhere.
+3. Run `ocx account claude-cli refresh-quota account-2` to read the account's email, plan and quota. This
+   sends no model request.
+
+The pool strategy decides which account serves a request. Set it with
+`ocx account claude-cli settings --strategy <name>`:
+
+| Strategy | Behavior |
+| --- | --- |
+| `sticky-cache` (default) | Stays on the last account that worked, which keeps Anthropic's prompt cache useful. It starts with the selected account and moves when that account is unavailable. |
+| `round-robin` | Takes the available accounts in turn. |
+| `least-used` | Prefers the account with the lowest recorded usage for the requested model. Accounts without a reading come last. |
+| `pinned` | Uses only the selected account. If it is missing, requests fail with `claude_cli_account_unavailable`. |
+
+Select an account with `ocx account claude-cli use account-2`.
+
+- **Switching accounts during a request:** when an account reports a usage limit or a sign-in error
+  before any output, OpenCodex can repeat the request on the next available account. Once output has
+  started, the error goes to the client. A limit for one model family leaves the account available for
+  other models.
+- **Tool calls:** the result of a tool call goes back to the profile that issued the call. OpenCodex
+  remembers the profile of the last 1,024 calls for up to 24 hours. If you have more than one profile, it
+  remembers them across restarts too. If the profile has been removed since then, the request fails with
+  HTTP 409 `claude_cli_account_unavailable` and you need to start a new conversation. A call without a
+  known profile, for example one from another provider, is served by the pool. If you sign a profile in to
+  another account, its open tool calls continue there.
+- **Subagents, combos and remote devices:** they may use this provider by default. To allow only local
+  interactive requests, run `ocx account claude-cli settings --delegation-mode local-interactive-only` or start OpenCodex with
+  `OCX_CLAUDE_CLI_DELEGATION=0`. The environment variable overrides the saved setting, and `1` allows
+  every request.
+- **Removing an account:** run `ocx account claude-cli remove account-2 --yes`. OpenCodex waits up to 10
+  seconds for running requests and answers HTTP 409 `profile_in_use` if they are still going. The selected
+  account of a `pinned` pool cannot be removed (HTTP 409 `profile_pinned`), so select another one first. While a
+  removal runs, pinning the pool to that account answers HTTP 409 `profile_in_use`. Removal
+  deletes the profile directory, including its Claude Code transcripts, and on macOS its Keychain item. If
+  the Keychain item cannot be deleted, the profile stays and the answer is HTTP 409
+  `keychain_cleanup_failed`.
+
+Turn automatic usage checks off with `ocx account claude-cli settings --auto-quota-probe off`. Limits that the CLI reports itself
+still apply.
+
 ## Antigravity CLI (ACP, local)
 
 OpenCodex can use a Google Antigravity subscription through Google's own CLI instead of replaying an
@@ -1208,7 +1265,7 @@ turns on the same live WebSocket can reuse the retained CLI process:
 
 In an interactive Codex chat, Gemini can request tools advertised by that chat, including project tools and connected apps. Codex executes the call with its usual approvals and returns the result in the same chat. Inline attachments and images returned by tools such as `view_image` require image input in both the selected Codex model entry and the ACP session.
 
-The quota dashboard can show the selected Antigravity CLI account’s usage windows. This requires `agy` 1.5.20 or later; update an older CLI with `agy update`.
+The quota dashboard shows the 5-hour and weekly quota left on the selected Antigravity CLI account, and **Accounts** shows it for each account. OpenCodex reads it with the CLI's own `agy usage --json` command, which sends no model turn. This requires `agy` 1.5.20 or later; update an older CLI with `agy update`. A reading is renewed at most once a minute while the dashboard needs it. To read it only when you choose **Refresh**, turn off **Check account quota automatically** in the provider settings, or set `"quotaPolling": false` on the provider row.
 
 Each tool call accepts arguments up to 2 MiB of serialized UTF-8, 64 levels deep and 10,000 JSON values. A call that exceeds a limit ends the current turn with `agy_acp_protocol`.
 
@@ -1233,50 +1290,85 @@ Each tool call accepts arguments up to 2 MiB of serialized UTF-8, 64 levels deep
 - **Manual account selection (macOS and Linux, agy 1.5.18+):** On the machine that runs the proxy, use
   `ocx account agy add personal` and `ocx account agy add work`. Complete Google's terminal sign-in
   for each label. In the local dashboard, open **Providers → Antigravity ACP → Accounts** to select a login.
-  On macOS, enter a label and choose **Add account** to start Google sign-in in Terminal. Return to the list and select the new account.
+  On macOS, choose **Add account** to start Google sign-in in Terminal, then return to the list and select the new account.
+  The nickname is optional there and in `ocx account agy add`. Without one, OpenCodex uses the next free name, such as `account-2`.
+  When a login expires, choose **Re-login** on that account, or run `ocx account agy login work`. This also works for a healthy
+  account and for `default`. The account keeps its name, its place in the pool and its CLI data, and a named account's old login
+  stays in use until the new one is complete. Where the dashboard cannot open Terminal, the card shows the command to run.
   Choose **Delete** beside a named account and confirm to remove its local login and CLI data, or run
   `ocx account agy remove work`. Removing the selected account restores the default CLI account for new requests.
   List them with `ocx account agy list` and select one with `ocx account agy use work`.
-  Selection applies to subsequent ACP turns, including turns in an existing chat. An in-flight turn
-  keeps its original login. Use `ocx account agy use default` to return to the host CLI sign-in.
+  An in-flight turn keeps its original login. Use `ocx account agy use default` to return to the host CLI sign-in.
   Each named login has a private, separate agy settings and file-token directory under
   `~/.gemini/opencodex-acp-profiles/`. OpenCodex stores only the selected label in its own home.
-  Switching is local and manual. Quota and request failures never change the selection.
+- **Several accounts:** with more than one signed-in account, `accountPoolStrategy` on the provider row, or **Account
+  strategy** under **Accounts**, decides which one serves a turn:
+  - `sticky-cache` (default) starts on the selected account and stays there until its quota runs out, which keeps the
+    prompt cache.
+  - `round-robin` gives each new conversation the next account.
+  - `least-used` gives each new conversation the account with the most quota left.
+  - `pinned` uses the selected account only.
+
+  Accounts without quota for the requested model, signed out or not eligible are skipped. Gemini models and Claude and GPT
+  models have separate quotas. If an account runs out before any output reached you, OpenCodex repeats the turn on the next
+  account. Once output has started, the turn ends with the quota error. The saved selection never changes by itself.
+  Before output starts, a transient transport error or a 503 overload from the CLI can retry on the same
+  account, up to three sends including the first, subject to the request budget. OpenCodex stops
+  retrying if the CLI's credential file changes or its identity cannot be verified. A routine credential
+  refresh preserves the account's quota history.
+- **Default login storage:** The CLI normally chooses its own storage and may use the system keychain.
+  In this mode every request starts fresh, without automatic same-account retry or CLI session reuse.
+  Round-robin and least-used routing still prefer the default account for a matching follow-up while
+  it remains eligible. The new CLI session receives the full conversation history.
+  To use file storage, set `OPENCODEX_AGY_DEFAULT_FILE_STORAGE=1` for both the proxy and
+  `ocx account agy login default`. Restart the proxy and sign in using that setting. A keychain-only
+  login is unavailable in file mode. If sign-in was interrupted while saving the new login, sign in again.
+  A failed default sign-in also clears prior quota history because the CLI may already have changed logins.
+  To keep every turn on one account, choose `pinned`. Use only accounts that belong to you: Google's terms prohibit
+  sharing, pooling or reselling an individual entitlement across users.
 - **Google account use:** Google's terms permit running the unmodified Antigravity CLI through its supported interfaces, including wrapping it in an ACP client, calling it as a tool or subagent from another harness, and headless mode. They prohibit using Antigravity entitlements or credentials outside the official Antigravity runtime, modifying or bypassing that runtime, repurposing the harness as a raw model proxy for an external agent loop or inference backend, and sharing, pooling or reselling an individual entitlement across users. To connect a third-party coding agent directly to Gemini models outside Antigravity, Google's FAQ points to a Gemini API key from Google AI Studio or Gemini Enterprise Agent Platform. [Antigravity terms, section 6](https://antigravity.google/terms/) · [Google FAQ](https://antigravity.google/docs/faq/).
-- **OpenCodex preset:** OpenCodex limits this provider to interactive, user-directed turns. It refuses a Codex subagent turn
-  (`x-codex-parent-thread-id`), a turn Codex labels as a spawned thread or as its memory pipeline, a combo member, a
-  combo's internal decision call and a route chosen by subagent fallback with HTTP 403 `agy_acp_interactive_only`, and
-  configuration refuses this provider as a combo target, a combo's `decisionModel`, a subagent fallback, a
+- **Who can use it:** by default, every request that the proxy's authentication and admission accept can use this
+  provider. That includes Codex subagent and spawned-thread turns, memory turns, automatic compaction, combo members
+  and a combo's `decisionModel`, subagent fallback, the `shadowCallIntercept` target, and requests from a hub link or
+  another remote connection. Authentication, admission and quotas are unchanged.
+  **Warning:** every client the proxy admits, including hub links and holders of a proxy API key, can spend the quota on
+  your Google account. This setting does not change Google's terms. Keep the provider to one person's own clients, and do
+  not use it to share, pool or resell an entitlement across users.
+- **Restrict it to local, interactive turns:** turn on **Allow only local, interactive requests** in the provider settings, or
+  set `restrictToLocalInteractive` on the provider row:
+
+  ```json
+  {
+    "providers": {
+      "antigravity-acp": {
+        "adapter": "agy-acp",
+        "baseUrl": "https://antigravity.google/docs/cli/acp",
+        "restrictToLocalInteractive": true
+      }
+    }
+  }
+  ```
+
+  A restricted provider refuses a subagent turn (`x-codex-parent-thread-id`), a turn Codex labels as a spawned thread,
+  its memory pipeline or automatic compaction, a combo member, a combo's internal decision call and a route chosen by
+  subagent fallback with HTTP 403 `agy_acp_interactive_only`. Manual compaction still runs. It refuses LAN connections,
+  hub links and the hub management listener with HTTP 403 `agy_acp_local_only`. Recognized forwarding headers such as
+  `Forwarded`, `X-Forwarded-For`, `X-Real-IP`, `Via`, `CF-Connecting-IP` and `Tailscale-User-Login` also cause refusal,
+  and so do connections to the public listener from addresses in `dashboardTrustedProxy.proxyAddresses`. An undeclared
+  loopback relay or SSH port forward that passes no recognized header can still appear local, so declare the reverse
+  proxy or keep the port out of the relay.
+  Configuration then also refuses the provider as a combo target, a combo's `decisionModel`, a subagent fallback, a
   managed subagent default, an automatic compaction target, a `memoryModels` phase or the `shadowCallIntercept` target.
-  Manual compaction can still use ACP.
-- **Local connections on the proxy host:** OpenCodex uses the observed peer and listener to determine locality.
-  LAN connections, hub links and the hub management listener are refused with HTTP 403 `agy_acp_local_only`.
-  Recognized forwarding headers such as `Forwarded`, `X-Forwarded-For`, `X-Real-IP`, `Via`,
-  `CF-Connecting-IP` and `Tailscale-User-Login` also cause refusal. On the public listener only,
-  OpenCodex also refuses connections from addresses listed in `dashboardTrustedProxy.proxyAddresses`.
-  An undeclared loopback relay or SSH port forward can appear local when it passes no recognized forwarding headers.
-  Declare the reverse proxy for the public listener or keep this port out of the relay. Keep the other local listeners
-  out of relays, since the declared-proxy setting applies only to the public listener.
-- For the standalone executable, direct Bun runs and the npm or pnpm launcher, set the variable in the parent process environment before starting the proxy. A project `.env` file cannot enable delegation. Delegation stays off if the runtime cannot confirm the inherited value. Starting the proxy with `OCX_AGY_ACP_DELEGATION=1` lifts both request refusals above (`agy_acp_interactive_only`
-  and `agy_acp_local_only`), for a single user's own authorized clients. Every request that the proxy's
-  authentication and admission accept and whose route resolves to this provider then runs, including Codex subagent
-  and spawned-thread turns, memory and automatic compaction turns and requests from a hub link or another remote
-  connection. A direct or hub-linked Codex subagent that names this provider can therefore reach it. The opt-in adds
-  no selector or route of its own, but an unqualified model ID that routing already maps to this provider reaches it
-  too. Config validation still refuses this provider in each configuration role listed above, including a direct
-  combo target or `decisionModel`, and config loads still ignore those selectors. An existing redirect, such as an
-  alias or route that resolves to this provider, can still reach it. A hand-edited combo that targets this provider
-  or names it as `decisionModel` is dropped whole with a warning when the config loads, and a routing profile that
-  references that combo can be dropped with it. With the opt-in, every new and resumed session also disables the
-  built-in `agy` file, command and subagent tools, even when no client tools are staged. Authentication, admission
-  and quotas are unchanged. The proxy reads the variable once at startup, and any other value keeps the default
-  behavior.
-  **Warning:** with this set, every client the proxy admits, including hub links and holders of a proxy API key, can
-  use the quota on the selected Google account. The setting does not change Google's terms. Keep it to one person's
-  own clients, and do not use it to share or pool the account or to serve another agent loop or inference backend.
-  To opt back out, stop the proxy and start it again from an environment without the variable. `ocx restart` can
-  carry the earlier environment forward, so it is not enough on its own. The two refusals return, and saved
-  configuration needs no change.
+  The dashboard refuses to turn the restriction on while one of these still names the provider. If you edit the file by
+  hand instead, the next load ignores those selectors and drops a combo that names the provider, with a warning.
+- **Environment override:** `OCX_AGY_ACP_DELEGATION=0` at proxy startup restricts requests the same way without changing
+  saved configuration, and `OCX_AGY_ACP_DELEGATION=1` allows them even when the row is restricted. Any other value leaves
+  the decision to the row. Set the variable in the environment of the process that starts the proxy. A project `.env` file
+  can restrict the provider, but a `1` there is ignored. The proxy reads the variable once at startup, and `ocx restart`
+  can carry the earlier environment forward, so stop and start the proxy to change it. An OpenCodex version that
+  predates this default set the variable to `0` for itself, so stop and start the proxy once after updating.
+- **Built-in CLI tools:** every new and resumed session disables the built-in `agy` file, command and subagent tools, even
+  when the request carries no client tools. No setting turns them back on for model routing.
 - **Outbound proxy and CA trust:** Offline `agy --version` probes run on the minimal scoped environment allowlist.
   Networked `agy acp --sandbox` subprocesses (inference turns and live model discovery) always inherit custom CA trust
   variables (`SSL_CERT_FILE`, `SSL_CERT_DIR`, `AGY_CA_CERT`, `NODE_EXTRA_CA_CERTS`) while excluding OpenCodex credentials and unrelated host
@@ -1313,9 +1405,17 @@ Each tool call accepts arguments up to 2 MiB of serialized UTF-8, 64 levels deep
   process and that stop fails, the follow-up returns an error. Repeated failures can leave multiple workspaces.
 - **Quota errors and CLI conversation history:** When Antigravity CLI reports an upstream quota-exhausted error as a
   standalone `⚠` warning banner on `end_turn`, OpenCodex returns HTTP 429 `agy_acp_quota_exhausted` (`rate_limit_error`)
-  with fixed text rather than streaming the warning as a normal assistant reply, and never switches accounts automatically.
+  with fixed text rather than streaming the warning as a normal assistant reply. With several accounts it first tries another
+  one, as described above.
   A follow-up can reuse a CLI session while the same WebSocket connection and conversation remain active, or, over HTTP,
   when the request carries the same current OpenCodex API key and nonblank `thread-id` header as the earlier turn.
+  When the CLI requests several tools, send all their results together. In a retained session, OpenCodex
+  ignores identical duplicate results in that batch and tries the same login first even if another request
+  has hit its quota. Without a retained session, OpenCodex forwards every result as supplied.
+  A new quota refusal before output can move the complete history, including results, to another account.
+  OpenCodex keeps the child live for up to 150 seconds after a tool handoff. Set
+  `OPENCODEX_AGY_TOOL_WAIT_MS` on the proxy to shorten this wait (whole milliseconds from 1 to 150000).
+  A later result can still resume the session in a new child. Ordinary completed turns retain their 15-minute idle limit.
   Keyless HTTP requests, reconnects, and explicit branches start a fresh session with the history supplied in the request,
   subject to the text limit. `agy` stores session databases under its own CLI data
   directory (`~/.gemini/antigravity-cli/conversations/` for the default login or
@@ -1328,7 +1428,7 @@ Each tool call accepts arguments up to 2 MiB of serialized UTF-8, 64 levels deep
 
 ## Mistral Vibe (ACP, local)
 
-The `mistral-vibe-acp` preset runs your local Mistral Vibe agent (`vibe-acp`) for interactive turns. It is separate from
+The `mistral-vibe-acp` preset runs your local Mistral Vibe agent (`vibe-acp`) on the proxy host. It is separate from
 the `mistral` API preset: Vibe owns its sign-in, and OpenCodex never gives the agent a Mistral API key.
 
 ```json
@@ -1349,14 +1449,20 @@ the `mistral` API preset: Vibe owns its sign-in, and OpenCodex never gives the a
   `ocx login mistral-vibe-acp` prints the sign-in instruction. `MISTRAL_API_KEY` in the proxy's environment is never
   passed to the agent, so a Vibe turn cannot switch to API billing.
 - **Model:** the only model is `vibe`; each turn uses the model configured in Vibe itself.
-- **No fallback:** a missing `vibe-acp` (`vibe_acp_unavailable`), a signed-out Vibe (`vibe_acp_auth_required`) or an
-  exhausted allowance (`vibe_acp_allowance_exhausted`) ends the turn with that reason. It is never retried on the
-  Mistral API. To use API billing, select the `mistral` preset in a separate conversation.
-- **Interactive only:** subagent, memory, automatic compaction, combo, routing-profile and fallback requests are
-  refused with `vibe_acp_interactive_only`, and remote callers with `vibe_acp_local_only`.
-- **Tools:** each turn runs in an empty private workspace, and OpenCodex declines every permission request Vibe sends.
-  That is not a sandbox. Vibe runs as your user, so tools your Vibe approval policy runs without asking (file edits
-  by default, everything under auto-approve) and MCP servers configured in Vibe still act.
+- **Delegation is open by default.** After an upgrade, admitted remote and Hub callers, subagents, combos,
+  routing profiles, memory tasks and automatic compaction can use your Vibe sign-in. To allow only local
+  interactive turns, set `restrictToLocalInteractive` to `true` on the provider row or run
+  `ocx account vibe-acp settings --restrict-to-local-interactive on` for all Vibe profiles.
+  Start the proxy with `OCX_VIBE_ACP_DELEGATION=0` to force the restriction or
+  `OCX_VIBE_ACP_DELEGATION=1` to allow delegation. Unset it to use saved settings.
+  Restricted turns receive HTTP 403 with `vibe_acp_interactive_only` or `vibe_acp_local_only`.
+- **Profiles.** On the proxy host, run `ocx account vibe-acp add` and then the sign-in command it prints.
+  An optional `--label` names the profile. Without one the names start at `account-2`.
+  The default `sticky-cache` strategy keeps using the selected profile while available. A rate limit can switch
+  the turn once to another signed-in profile before output or tool activity. A pinned profile stays fixed.
+  OpenCodex never retries the turn on the Mistral API.
+- **Tools.** OpenCodex requests that Vibe disable built-in tools, connectors and MCP servers, declines permission
+  requests and uses a private workspace. Vibe still runs as your OS user without a sandbox.
 
 ## A6API credit quota
 

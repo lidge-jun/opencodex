@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { createHash } from "node:crypto";
-import { resolveCodexSqliteHome } from "../codex/paths";
+import { resolveCodexSqliteHome, type CodexSqliteHomeDeps } from "../codex/paths";
 import { inspectNativeCodexOwnership, type OwnershipDeps } from "../integrations/native/ownership-preflight";
 import { compareServicePathToInstall, currentServiceHomes, inspectServiceStateEvidence, resolveServiceState, serviceStatePaths } from "../service/state";
 
@@ -9,7 +9,7 @@ export type UpdateServiceHomeAuthority = import("./service-home-policy.mjs").Upd
 export type UpdateServiceHomeInspector = () => UpdateServiceHomeAuthority;
 
 /** Automatic restart authority, distinct from the interactive guard's fail-open policy. */
-export function inspectUpdateServiceHome(deps: OwnershipDeps = {}): UpdateServiceHomeAuthority {
+export function inspectUpdateServiceHome(deps: OwnershipDeps & Pick<CodexSqliteHomeDeps, "cwd" | "driveCwd"> = {}): UpdateServiceHomeAuthority {
   try {
     const paths = deps.statePaths ?? serviceStatePaths();
     const homes = deps.currentHomes ?? currentServiceHomes();
@@ -20,8 +20,8 @@ export function inspectUpdateServiceHome(deps: OwnershipDeps = {}): UpdateServic
     // 'owned' alone includes no record and no registration. Preserve that absence.
     let kind: UpdateServiceHomeAuthority["kind"] = ownership.ownership === "foreign" ? "foreign" : before.kind === "none" ? "absent" : "same";
     if (kind === "same" && before.kind === "state" && before.state.codexSqliteHome !== undefined) {
-      const sqlite = compareServicePathToInstall(before.state.codexSqliteHome,
-        resolveCodexSqliteHome({ codexHome: homes.codexHome }), { realpathSync: deps.realpathSync });
+      const current = resolveCodexSqliteHome({ codexHome: homes.codexHome, cwd: deps.cwd, driveCwd: deps.driveCwd });
+      const sqlite = compareServicePathToInstall(before.state.codexSqliteHome, current, { realpathSync: deps.realpathSync });
       if (sqlite !== "same") kind = sqlite === "different" ? "foreign" : "unknown";
     }
     const after = resolveServiceState(inspectServiceStateEvidence(paths));

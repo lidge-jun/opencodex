@@ -6,10 +6,8 @@
     "scope": "Terminal help and capability metadata, management-client output and the generated operating reference.",
     "documents": [
       "src/cli/",
-      "src/providers/cc-switch-import-bytes.ts",
-      "src/providers/cc-switch-import-source.ts",
-      "src/providers/cc-switch-import.ts",
-      "scripts/generate-ocx-skill-surface.ts",
+      "src/providers/",
+      "scripts/",
       "skills/ocx/"
     ]
   },
@@ -25,7 +23,6 @@
       "src/lib/",
       "src/server/",
       "src/usage/",
-      "src/usage/timeline.ts",
       "src/vision/"
     ]
   },
@@ -47,9 +44,20 @@
     "scope": "Opt-in local session prompt/context capture, wire-order parsing, cache breakpoint and prefix divergence analysis, and the Sessions dashboard tab.",
     "documents": [
       "src/session-inspector/",
-      "src/server/management/session-inspector-routes.ts",
-      "gui/src/pages/Sessions.tsx",
+      "src/server/management/",
+      "gui/src/pages/",
       "gui/src/components/session-inspector/"
+    ]
+  },
+  {
+    "path": "dashboard-version-mismatch.md",
+    "tier": 5,
+    "title": "Dashboard Version Mismatch",
+    "scope": "Comparison of the loaded dashboard with the running server, the management write guard, and automatic reloads.",
+    "documents": [
+      "gui/",
+      "src/protocols/",
+      "src/server/"
     ]
   },
   {
@@ -72,18 +80,10 @@
     "title": "Usage Ledger Storage",
     "scope": "How usage.jsonl is stored: the single reader, compressed parts, crash safety, the size limit and the way back to one plain file.",
     "documents": [
-      "src/usage/ledger-file.ts",
-      "src/usage/ledger-layout.ts",
-      "src/usage/ledger-part.ts",
-      "src/usage/ledger-row.ts",
-      "src/usage/ledger-compaction.ts",
-      "src/usage/ledger-compaction-worker.ts",
-      "src/usage/ledger-outgoing.ts",
-      "src/usage/ledger-retention.ts",
-      "src/usage/ledger-status.ts",
-      "src/lib/durable-sync.ts",
-      "src/server/usage-ledger-compaction.ts",
-      "src/cli/storage-ledger.ts"
+      "src/usage/",
+      "src/lib/",
+      "src/server/",
+      "src/cli/"
     ]
   },
   {
@@ -93,10 +93,9 @@
     "scope": "The derived routing-history.sqlite projection: row storage, rebuilds, integrity checks and file removal.",
     "documents": [
       "src/routing/history/",
-      "src/usage/ledger-lines.ts",
-      "src/server/request-history-maintenance.ts",
-      "src/server/management/history-response.ts",
-      "src/server/management/request-history-routes.ts"
+      "src/usage/",
+      "src/server/",
+      "src/server/management/"
     ]
   },
   {
@@ -105,17 +104,12 @@
     "title": "Usage Client Attribution",
     "scope": "Privacy-bounded client labels carried from request ingress into usage records.",
     "documents": [
-      "src/usage/client.ts",
-      "src/usage/source-filter.ts",
-      "src/usage/summary.ts",
-      "src/server/request-log.ts",
+      "src/usage/",
+      "src/server/",
       "src/server/index/",
-      "src/server/management/logs-usage-routes.ts",
-      "src/server/management/usage-aggregate-cache.ts",
-      "src/server/hub-usage.ts",
-      "src/client/link-management-relay.ts",
-      "src/remote/hub-usage.ts",
-      "src/client/hub-client.ts"
+      "src/server/management/",
+      "src/client/",
+      "src/remote/"
     ]
   },
   {
@@ -125,34 +119,16 @@
     "scope": "Disabled and expired data-plane keys, per-key budgets enforced through the admission scope, the durable budget store and its history import, and the policy surfaces.",
     "documents": [
       "src/server/api-key-budgets/",
-      "src/types/api-key-policy.ts",
-      "src/config/schema/leaf-validators.ts",
-      "src/providers/provider-id-rewrite.ts",
-      "src/providers/model-rename-migration.ts",
-      "src/providers/model-rename-startup.ts",
-      "src/providers/alibaba-region-startup.ts",
-      "src/providers/devin-provider-merge-migration.ts",
-      "src/server/admission-model-scope.ts",
-      "src/server/auth-cors.ts",
-      "src/lib/local-destinations.ts",
-      "src/server/request-log.ts",
-      "src/server/request-log-usage-row.ts",
-      "src/server/gemini-inbound.ts",
-      "src/server/ollama-inbound.ts",
-      "src/server/hub-usage-windows.ts",
-      "src/server/index/key-scoped-reads.ts",
-      "src/server/index/websocket-handler.ts",
-      "src/server/index/live-sideband-admission.ts",
-      "src/server/index/optional-listeners.ts",
-      "src/server/hub-relay-auth.ts",
-      "src/server/capture-admission-policy.ts",
-      "src/server/index/chat-listener-admission-policy.ts",
-      "src/types/admission-policy.ts",
-      "src/server/management/codex-role-auto-assign.ts",
-      "src/server/management/provider-key-routes.ts",
-      "src/cli/access.ts",
+      "src/types/",
+      "src/config/schema/",
+      "src/providers/",
+      "src/server/",
+      "src/lib/",
+      "src/server/index/",
+      "src/server/management/",
+      "src/cli/",
       "gui/src/components/apikeys-workspace/",
-      "gui/src/api-access-models.ts"
+      "gui/src/"
     ]
   },
   {
@@ -162,7 +138,20 @@
     "scope": "The passive GET /api/quota-pool read GOAT consumes (ocx.quota-pool/1): sources, window mapping, absent-not-zero, and the install identity behind homeId and accountRef.",
     "documents": [
       "src/quota-pool/",
-      "src/server/management/quota-pool-routes.ts"
+      "src/server/management/"
+    ]
+  },
+  {
+    "path": "unified-quota.md",
+    "tier": 5,
+    "title": "Unified Quota Projection And Shared UI",
+    "scope": "The GET /api/unified-quotas projection (ocx.unified-quotas/1), server-side Meta Muse 429 observation, OpenAI API prepaid balance state, shared frontend quota model/clock/cadence, and unified component family.",
+    "documents": [
+      "src/providers/quota-unified/",
+      "src/server/management/",
+      "gui/src/quota/",
+      "gui/src/components/quota/",
+      "gui/src/i18n/"
     ]
   },
   {
@@ -171,22 +160,13 @@
     "title": "Model Price Overrides",
     "scope": "User price policies, prompt-length rate selection, provider pricing registrations, automatic price catalog tiers, relay multiplier, credit-billing bounds and provenance, persistence and estimate cache invalidation.",
     "documents": [
-      "src/config/live-reconcile.ts",
-      "src/cli/models-runtime.ts",
-      "src/types/provider.ts",
-      "src/config/schema/leaf-validators.ts",
-      "src/server/management/model-routes.ts",
-      "src/usage/cost.ts",
-      "src/usage/credit-billing.ts",
-      "src/usage/user-cost-overlays.ts",
-      "src/usage/user-cost-validation.ts",
-      "src/usage/price-catalog.ts",
-      "src/usage/price-catalog-version.ts",
-      "src/usage/price-reference-snapshot.ts",
-      "src/usage/provider-pricing.ts",
-      "src/usage/provider-cost.ts",
-      "src/server/management/model-row-price.ts",
-      "gui/src/components/ModelPriceDialog.tsx"
+      "src/config/",
+      "src/cli/",
+      "src/types/",
+      "src/config/schema/",
+      "src/server/management/",
+      "src/usage/",
+      "gui/src/components/"
     ]
   },
   {
@@ -195,7 +175,7 @@
     "title": "Client Export Model Names",
     "scope": "Per-connection naming policy, router-proven aliases and passive export previews.",
     "documents": [
-      "src/clients/config-export.ts",
+      "src/clients/",
       "src/clients/config-export/",
       "src/integrations/",
       "src/cli/",
@@ -208,10 +188,9 @@
     "title": "omo Client Export Dialect",
     "scope": "Opt-in Responses dialect for the managed Pi-based omo export and its refresh lifecycle.",
     "documents": [
-      "src/clients/config-export.ts",
-      "src/types/config.ts",
-      "src/config/schema/leaf-validators.ts",
-      "src/config/schema/config-schema.ts"
+      "src/clients/",
+      "src/types/",
+      "src/config/schema/"
     ]
   },
   {
@@ -227,14 +206,44 @@
     ]
   },
   {
+    "path": "clients/integration-writer-lock.md",
+    "tier": 5,
+    "title": "Integration Writer Lock",
+    "scope": "Cross-process lock on client configuration files: file format, holder identity, abandoned locks, takeover and lock order.",
+    "documents": [
+      "src/integrations/"
+    ]
+  },
+  {
+    "path": "clients/integration-recovery.md",
+    "tier": 5,
+    "title": "Integration Crash Recovery",
+    "scope": "Interrupted client configuration changes: pending file format, settlement rules, entry points and the torn history row.",
+    "documents": [
+      "src/cli/",
+      "src/integrations/"
+    ]
+  },
+  {
+    "path": "clients/client-contract.md",
+    "tier": 5,
+    "title": "Client Contract",
+    "scope": "Requests, state projection and profile selectors that the dashboard and ocx client share, with the output and exit codes of ocx client.",
+    "documents": [
+      "src/cli/",
+      "src/integrations/",
+      "gui/src/pages/integrations/"
+    ]
+  },
+  {
     "path": "clients/orca.md",
     "tier": 5,
     "title": "Local Orca Launch",
     "scope": "Dashboard-only Windows launch, process-scoped Codex routing and pooled usage display.",
     "documents": [
       "src/clients/orca/",
-      "src/server/management/orca-routes.ts",
-      "gui/src/pages/integrations/OrcaRoute.tsx"
+      "src/server/management/",
+      "gui/src/pages/integrations/"
     ]
   },
   {
@@ -322,8 +331,8 @@
     "scope": "One-click connect and disconnect of the Antigravity app and agy CLI to the OpenCodex gateway: files written, stash and restore, override precedence, refusal rules.",
     "documents": [
       "src/integrations/gateway-clients/",
-      "src/server/management/gateway-client-routes.ts",
-      "src/cli/gateway-client-command.ts"
+      "src/server/management/",
+      "src/cli/"
     ]
   },
   {
@@ -380,6 +389,16 @@
     ]
   },
   {
+    "path": "clients/gemini-cli.md",
+    "tier": 5,
+    "title": "Gemini CLI Client Integration",
+    "scope": "Gemini CLI's .env and settings.json as one target, single-setting ownership and apply refusals.",
+    "documents": [
+      "src/clients/",
+      "src/integrations/"
+    ]
+  },
+  {
     "path": "clients/github-copilot.md",
     "tier": 5,
     "title": "GitHub Copilot CLI Client Integration",
@@ -416,12 +435,11 @@
     "scope": "Anonymous daily usage telemetry contract, consent state, install identity, ledger aggregation, scheduler, management API, CLI, and Cloudflare Worker collector.",
     "documents": [
       "src/telemetry/",
-      "src/types/telemetry.ts",
-      "src/server/management/telemetry-routes.ts",
-      "src/cli/telemetry.ts",
-      "src/config/telemetry-carry.ts",
-      "src/server/management/consent-session.ts",
-      "src/server/background-lifecycle.ts",
+      "src/types/",
+      "src/server/management/",
+      "src/cli/",
+      "src/config/",
+      "src/server/",
       "services/telemetry-collector/"
     ]
   }

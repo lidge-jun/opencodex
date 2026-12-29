@@ -9,8 +9,7 @@ import { useSidebarUpdateBadge } from "./components/use-sidebar-update-badge";
 import { SidebarRailFoot } from "./components/sidebar-rail-foot";
 import { DesktopStarOnboarding } from "./components/desktop-star-onboarding";
 import { TelemetryConsentCard } from "./components/telemetry-consent-card";
-import { IconMenu, IconGlobe, IconPower, IconX, IconRefresh, IconHistory } from "./icons";
-import { switchDashboardEdition } from "./lib/dashboard-edition";
+import { IconMenu, IconGlobe, IconPower, IconX, IconRefresh } from "./icons";
 import { groupForPage, visibleGroupPages } from "./nav-groups";
 import { SidebarNav } from "./components/sidebar-nav";
 import { SectionSwitcher } from "./components/SectionSwitcher";
@@ -38,6 +37,10 @@ import { ThemeSwitch, type ThemeMode } from "./components/theme-switch";
 import { ProxyControls } from "./components/ui-v2/proxy-controls";
 import { BrandMark } from "./components/ui-v2/brand-mark";
 import { MainTopStrip, SidebarTopStrip } from "./components/app-titlebar";
+import { RuntimeCompatibilityBanner } from "./components/runtime-compatibility-banner";
+import { installRuntimeWriteGuard } from "./runtime-compatibility";
+import { runtimeVersionLabel } from "./runtime-version-label";
+import { useRuntimeCompatibility } from "./use-runtime-compatibility";
 import { watchMacTitlebarMetrics, windowChromeHandlers } from "./lib/window-chrome";
 import { installHostVisibilityAttribute } from "./host-visibility";
 
@@ -69,6 +72,7 @@ const API_BASE = import.meta.env.VITE_API_BASE || "";
 const INITIAL_TARGETS = standaloneApiTargets(API_BASE);
 configureApiTargets(INITIAL_TARGETS);
 installApiAuthFetch();
+installRuntimeWriteGuard();
 const THEME_KEY = "ocx-theme";
 
 const Dashboard = retryableLazy(() => import("./pages/Dashboard"));
@@ -346,7 +350,14 @@ export default function App() {
   const updateBadgeLabel = updateBadge.updateAvailable && updateBadge.latestVersion
     ? t("sidebar.updateAvailable", { version: updateBadge.latestVersion })
     : undefined;
-  const displayedVersion: string = healthPoll.data?.version ?? __APP_VERSION__;
+  const healthVersion = healthPoll.data?.version ?? null;
+  const compatibility = useRuntimeCompatibility({
+    enabled: targetsSettled,
+    hubKey: targets.connected && targets.shared.transport === "direct" ? sharedTarget.key : null,
+    hubReady: sharedSessionReady,
+    healthVersion,
+  });
+  const version = runtimeVersionLabel(compatibility, healthVersion, t);
   // The sidebar status follows the health check: a failed or missing health route is "Offline",
   // never a default "Online". Before the first answer it stays Online, as the page itself
   // loaded from this proxy.
@@ -465,7 +476,7 @@ export default function App() {
     >
       <BrandMark className="ui-v2 brand-logo-v2 h-[24px] w-[27px]" label={t("app.logoAria")} />
       <span className="name">opencodex</span>
-      <span className="ver" title={displayedVersion}>v{displayedVersion}</span>
+      <span className={version.mismatch ? "ver ver--mismatch" : "ver"} title={version.title}>{version.text}</span>
     </button>
   );
   // The wide-screen strip carries the wordmark beside the collapse toggle; the version moves
@@ -545,14 +556,11 @@ export default function App() {
             style={{ flex: 1, minWidth: 0, width: "100%" }}
           />
         </div>
-        <button type="button" className="sidebar-orb" onClick={() => switchDashboardEdition("classic")}
-          aria-label={t("shellV2.uiClassic")} title={t("shellV2.uiClassicHint")}>
-          <IconHistory />
-        </button>
         {themeSwitch}
       </div>
       <SidebarGithubRow
         apiBase={sharedBase}
+        updateBadge={updateBadge}
         onOpenUpdate={() => {
           setNavOpen(false);
           if (openDesktopUpdatePage()) return;
@@ -562,8 +570,9 @@ export default function App() {
           setNavOpen(false);
           openDesktopCliPage();
         }}
-        version={<span className="sidebar-version" title={displayedVersion}>v{displayedVersion}</span>}
+        version={!version.mismatch && <span className="sidebar-version" title={version.title}>{version.text}</span>}
       />
+      {version.mismatch && <div className="sidebar-version-pair" title={version.title}>{version.text}</div>}
       {zoomManaged && (
         <div className="sidebar-meta-row">
           <DesktopZoomControl percent={desktopZoom.percent} canZoomIn={desktopZoom.canZoomIn}
@@ -687,6 +696,8 @@ export default function App() {
             exists even while the bar inside it does not. The browser dashboard keeps the
             bar as it was: no strip, no reserved row. */}
         {desktopShell ? <MainTopStrip>{quotaSummary}</MainTopStrip> : quotaSummary}
+        {/* Outside .main-inner, so a page change never remounts it. */}
+        <RuntimeCompatibilityBanner compatibility={compatibility} />
         {/*
           Combos is full-bleed, unlike every other surface, and it is reachable only as
           a Models tab. `.main-inner` is App's element, so App is the only place that

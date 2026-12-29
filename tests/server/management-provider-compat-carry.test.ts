@@ -12,7 +12,7 @@
  * management-provider-reasoning-lists.test.ts.
  */
 import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildOpenAIChatPassthroughRequest, createOpenAIChatAdapter } from "../../src/adapters/openai-chat";
@@ -84,6 +84,31 @@ function send(url: URL, path: string, method: "PATCH" | "POST", body: unknown): 
     body: JSON.stringify(body),
   });
 }
+
+test("a running server keeps working beside blocks another build made unreadable, and a deleted key is gone", async () => {
+  const relay = { adapter: "openai-chat", baseUrl: BASE_URL, apiKey: "sk-relay" };
+  await withServer({ relay: { ...relay, requestPacing: { enabled: true, minIntervalMs: 1 }, modelDiscovery: { skipInvalidRows: true }, retryOnReset: { enabled: true, replacements: 1 } } }, async url => {
+    const path = join(home, "config.json");
+    const disk = (): Record<string, any> => JSON.parse(readFileSync(path, "utf8")) as Record<string, any>;
+    const created = await send(url, "/api/keys", "POST", { name: "ci" });
+    expect(created.status).toBeLessThan(300);
+    const { id } = await created.json() as { id: string };
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const outside = disk();
+      for (const field of ["requestPacing", "modelDiscovery", "retryOnReset"]) outside.providers.relay[field].futureField = 1;
+      outside.apiKeys.find((key: { id: string }) => key.id === id).budgets = [{ id: "b1", metric: "tokens", limit: 5, period: "day", futureField: 1 }];
+      writeFileSync(path, JSON.stringify(outside));
+      const removed = await fetch(new URL("/api/keys", url), { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ id }) });
+      expect([removed.status, (disk().apiKeys ?? []).some((key: { id: string }) => key.id === id)]).toEqual([200, false]);
+      for (const note of ["one", "two"]) {
+        const saved = await send(url, "/api/providers", "POST", { name: "relay", provider: { ...relay, note } });
+        expect([saved.status, disk().providers.relay.note]).toEqual([200, note]);
+      }
+      for (const field of ["requestPacing", "modelDiscovery", "retryOnReset"]) expect(disk().providers.relay[field]).toEqual(outside.providers.relay[field]);
+    } finally { warn.mockRestore(); }
+  });
+});
 
 test("the Fast switch follows a renamed official Anthropic API destination", async () => {
   const official: OcxProviderConfig = { adapter: "anthropic", authMode: "key", baseUrl: "https://api.anthropic.com", liveModels: false };
@@ -797,5 +822,30 @@ describe("PATCH and POST validate the settings they name", () => {
       }
       expect(loadConfig().providers.relay).toBeUndefined();
     });
+  });
+});
+
+test("fields of a later build survive a form save and a PATCH, and do not follow the provider to a new address", async () => {
+  const future = { mode: "later", list: [1] };
+  const stored = {
+    adapter: "openai-chat", baseUrl: BASE_URL, apiKey: "relay-key", models: [MODEL],
+    futureProviderField: future, requestPacing: { enabled: true, minIntervalMs: 5, futurePacing: future },
+  } as unknown as OcxProviderConfig;
+  await withServer({ relay: { adapter: "openai-chat", baseUrl: BASE_URL, apiKey: "relay-key" } }, async url => {
+    const path = join(home, "config.json");
+    const disk = () => JSON.parse(readFileSync(path, "utf8")) as { providers: Record<string, Record<string, unknown>> };
+    const document = disk();
+    document.providers.relay = stored as unknown as Record<string, unknown>;
+    writeFileSync(path, JSON.stringify(document));
+    const send = async (method: string, target: string, body: unknown) => {
+      const response = await fetch(new URL(target, url), { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      expect(response.status).toBe(200);
+    };
+    await send("PATCH", "/api/providers?name=relay", { note: "edited" });
+    expect(disk().providers.relay).toMatchObject({ note: "edited", futureProviderField: future, requestPacing: { futurePacing: future } });
+    await send("POST", "/api/providers", { name: "relay", provider: { adapter: "openai-chat", baseUrl: BASE_URL, models: [MODEL, "second"] } });
+    expect(disk().providers.relay).toMatchObject({ models: [MODEL, "second"], futureProviderField: future });
+    await send("POST", "/api/providers", { name: "relay", provider: { adapter: "openai-chat", baseUrl: "https://elsewhere.example/v1", apiKey: "other", models: [MODEL] } });
+    expect(disk().providers.relay).not.toHaveProperty("futureProviderField");
   });
 });

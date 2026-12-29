@@ -5,18 +5,13 @@
     "title": "Routed Compaction Protection",
     "scope": "Opt-in outbound history budgeting and bounded rapid-compaction protection without editing canonical replay.",
     "documents": [
-      "src/responses/compaction-history-budget.ts",
-      "src/server/responses/compaction-loop-guard.ts",
-      "src/server/responses/compaction-protection.ts",
-      "src/server/responses/core-pipeline.ts",
-      "src/adapters/openai-responses/passthrough.ts",
-      "src/config/schema/compaction-protection.ts",
-      "src/config/schema/config-schema.ts",
-      "src/config/diagnostics.ts",
-      "src/config/load-degrade.ts",
-      "src/lib/client-error-body.ts",
-      "src/types/config.ts",
-      "src/types/request.ts"
+      "src/responses/",
+      "src/server/responses/",
+      "src/adapters/openai-responses/",
+      "src/config/schema/",
+      "src/config/",
+      "src/lib/",
+      "src/types/"
     ]
   },
   {
@@ -26,16 +21,14 @@
     "scope": "Local header and JSON body deadlines, cancellation and optional OpenCode timeout export.",
     "documents": [
       "src/stall-timeout.ts",
-      "src/lib/abort.ts",
-      "src/lib/local-upstream.ts",
-      "src/lib/bounded-body.ts",
-      "src/server/responses/compact-response-body.ts",
+      "src/lib/",
+      "src/server/responses/",
       "src/server/",
-      "src/web-search/header-deadline.ts",
-      "src/clients/config-export.ts",
-      "src/clients/config-export/opencode.ts",
-      "src/config/schema/leaf-validators.ts",
-      "src/types/config.ts"
+      "src/web-search/",
+      "src/clients/",
+      "src/clients/config-export/",
+      "src/config/schema/",
+      "src/types/"
     ]
   },
   {
@@ -78,10 +71,18 @@
     "title": "Request Container Budget",
     "scope": "The shared limit on JSON objects and arrays of large client requests in progress, its owner, release and refusal.",
     "documents": [
-      "src/server/request-container-budget.ts",
-      "src/server/admitted-http-turn.ts",
-      "src/server/index/websocket-handler.ts",
-      "src/lib/json-container-count.ts"
+      "src/server/",
+      "src/server/index/",
+      "src/lib/"
+    ]
+  },
+  {
+    "path": "transports/settled-request-reclaim.md",
+    "tier": 3,
+    "title": "Settled Request Reclaim",
+    "scope": "The collection that runs once finished turns carried enough request body, even while other turns are active, and the request copies a running turn still holds.",
+    "documents": [
+      "src/server/"
     ]
   },
   {
@@ -90,11 +91,9 @@
     "title": "Anthropic Thinking-Signature Recovery",
     "scope": "One-shot exact signature-binding recovery before output, and successful-retry memo boundaries.",
     "documents": [
-      "src/server/responses/anthropic-thinking-recovery.ts",
-      "src/adapters/anthropic-rejection-memo.ts",
-      "src/adapters/anthropic-replay.ts",
-      "src/adapters/anthropic-tool-catalog.ts",
-      "src/responses/reasoning-replay-cache.ts"
+      "src/server/responses/",
+      "src/adapters/",
+      "src/responses/"
     ]
   },
   {
@@ -103,14 +102,10 @@
     "title": "Structural Response Turn Membership",
     "scope": "Embedding-owned signing material, dedicated authenticated caller/own-thread scope and pre-parser structural normalization.",
     "documents": [
-      "src/responses/turn-membership.ts",
-      "src/server/responses/turn-membership.ts",
-      "src/bridge/sse.ts",
-      "src/server/responses/adapter-delivery.ts",
-      "src/server/responses/adapter-dispatch.ts",
-      "src/server/responses/request-transport.ts",
-      "src/server/auth-cors.ts",
-      "src/server/responses/request-prepare.ts"
+      "src/responses/",
+      "src/server/responses/",
+      "src/bridge/",
+      "src/server/"
     ]
   },
   {
@@ -129,13 +124,10 @@
     "title": "Opt-in Responses Text Completion",
     "scope": "Default-off translated Responses text-only token-limit completion and exclusions.",
     "documents": [
-      "src/bridge/max-output-completion.ts",
-      "src/bridge/sse.ts",
-      "src/bridge/response-json.ts",
-      "src/config/schema/config-schema.ts",
-      "src/types/config.ts",
-      "src/server/responses/adapter-delivery.ts",
-      "src/server/responses/run-turn-execution.ts"
+      "src/bridge/",
+      "src/config/schema/",
+      "src/types/",
+      "src/server/responses/"
     ]
   },
   {
@@ -156,30 +148,24 @@
     "title": "Responses Continuation Cache Persistence",
     "scope": "Global memory-only persistence mode and incremental continuation state persistence.",
     "documents": [
-      "src/responses/state.ts",
-      "src/responses/state/persistence-mode.ts",
-      "src/responses/state/delta-journal.ts",
-      "src/responses/state/persist-writer.ts",
-      "src/responses/state/snapshot-codec.ts",
-      "src/responses/state/snapshot-select.ts",
-      "src/responses/state/spill-inspect.ts",
-      "src/responses/state/temp-recovery.ts",
-      "src/responses/state/spill-queue.ts",
-      "src/lib/state-store-registrations.ts",
-      "src/server/management/system-routes.ts"
+      "src/responses/",
+      "src/responses/state/",
+      "src/lib/",
+      "src/server/management/"
     ]
   },
   {
     "path": "transports/native-reasoning-retention.md",
     "tier": 3,
     "title": "Native Reasoning Retention",
-    "scope": "Optional native reasoning ciphertext forwarding on model/account switches, configuration and management controls.",
+    "scope": "Optional native reasoning ciphertext forwarding on model/account switches, configuration and management controls; the empty reasoning run limit on translated Messages.",
     "documents": [
       "src/config/",
       "src/types/",
       "src/responses/",
       "src/server/",
       "src/adapters/",
+      "src/claude/",
       "gui/"
     ]
   },
@@ -189,9 +175,8 @@
     "title": "Replayed URL Citations",
     "scope": "Destination-gated citation repair for ordinary Responses and every native compact send.",
     "documents": [
-      "src/adapters/openai-responses/request-strips.ts",
-      "src/adapters/openai-responses/passthrough.ts",
-      "src/server/responses/compact.ts"
+      "src/adapters/openai-responses/",
+      "src/server/responses/"
     ]
   },
   {
@@ -224,8 +209,7 @@
     "title": "Combo Streaming Boundaries",
     "scope": "Combo preflight output commitment, turn lease lifetime, and bounded hop warnings. Reasoning-effort diagnostic limits for repair and fallback. Original client labels on terminal envelopes and failed-turn request identities.",
     "documents": [
-      "src/providers/reasoning-metadata.ts",
-      "src/providers/reasoning-effort-diagnostic.ts",
+      "src/providers/",
       "src/server/"
     ]
   },
@@ -254,7 +238,7 @@
     "scope": "Heartbeat and stall deadlines, plus the opt-in WebSocket transport.",
     "documents": [
       "src/server/",
-      "src/lib/sse-idle-keepalive.ts"
+      "src/lib/"
     ]
   },
   {
@@ -288,11 +272,10 @@
     "scope": "OpenAI-compatible POST /v1/embeddings, embeddingModels, and chat exclusion.",
     "documents": [
       "src/server/",
-      "src/adapters/registry.ts",
-      "src/codex/catalog/provider-models.ts",
-      "src/codex/catalog/model-visibility.ts",
-      "src/config/schema/leaf-validators.ts",
-      "src/lib/destination-policy.ts"
+      "src/adapters/",
+      "src/codex/catalog/",
+      "src/config/schema/",
+      "src/lib/"
     ]
   },
   {
@@ -321,7 +304,7 @@
     "documents": [
       "src/claude/",
       "src/server/responses/",
-      "src/types/claude-tool-loading.ts"
+      "src/types/"
     ]
   },
   {
@@ -330,11 +313,8 @@
     "title": "Native Gemini Inbound",
     "scope": "Opt-in source-preserving Gemini requests over Antigravity OAuth within the shared Gemini ingress.",
     "documents": [
-      "src/server/gemini-native.ts",
-      "src/server/gemini-native-wire.ts",
-      "src/server/gemini-native-catalog.ts",
-      "src/server/gemini-native-log.ts",
-      "src/server/index/gemini-routes.ts"
+      "src/server/",
+      "src/server/index/"
     ]
   },
   {
@@ -343,13 +323,9 @@
     "title": "Ollama-Compatible Inbound",
     "scope": "Ollama-shaped version/tags/show/chat/generate routes translated onto Chat Completions, their admission, native error shape and final request-log ownership.",
     "documents": [
-      "src/server/ollama-inbound.ts",
-      "src/server/ollama-native-paths.ts",
-      "src/server/ollama-route-policy.ts",
-      "src/server/native-final-log.ts",
-      "src/server/admitted-http-turn.ts",
-      "src/server/index/ollama-routes.ts",
-      "src/protocols/codecs/ollama.ts"
+      "src/server/",
+      "src/server/index/",
+      "src/protocols/codecs/"
     ]
   },
   {
@@ -358,14 +334,9 @@
     "title": "Gemini-Compatible Inbound",
     "scope": "Gemini-shaped models/generateContent/streamGenerateContent and Interactions API routes translated onto Chat Completions, the x-goog-api-key and ?key= credential move, the native error shape, SSE and JSON-array streaming, the Interactions SSE vocabulary, and the Chat bridge shared with the Ollama inbound.",
     "documents": [
-      "src/server/gemini-inbound.ts",
-      "src/server/gemini-interactions-inbound.ts",
-      "src/protocols/codecs/gemini-interactions.ts",
-      "src/server/gemini-interactions-store.ts",
-      "src/server/gemini-native-paths.ts",
-      "src/server/native-chat-bridge.ts",
-      "src/server/index/gemini-routes.ts",
-      "src/protocols/codecs/gemini.ts"
+      "src/server/",
+      "src/protocols/codecs/",
+      "src/server/index/"
     ]
   },
   {
@@ -374,38 +345,16 @@
     "title": "Proxy-Owned Error Detail",
     "scope": "Closed error codes, upstream condition classification, numeric quota reset, closed failure detail, service tier and model identity bounds on request-log rows; response metadata header normalization and the client Retry-After format. Chat client error envelopes, literal tables, proxy-authored message provenance, collector verdicts and internal evidence channels; fixed undeclared-tool refusals, producer-owned incomplete-event origins and constructor-bounded destination labels, branded original client selectors, bounded combo exclusions and fixed retry-evidence diagnostics. Original model labels on synthetic terminal envelopes and compact/Messages ingress handoffs. Messages error envelopes, construction-registered fixed local-refusal guidance, sliced outcome comparisons and baseline client recovery outcomes across special codes and catch returns, non-2xx passthrough envelopes and unchanged 2xx passthrough bodies and original collector evidence and error-event identity, overflow/native-stream golden parity and normalized Anthropic response headers with full-fraction reset dates and success media types.",
     "documents": [
-      "src/usage/error-detail.ts",
-      "src/lib/upstream-condition.ts",
-      "src/lib/client-retry-after.ts",
-      "src/lib/failure-detail.ts",
-      "src/lib/upstream-validation-detail.ts",
-      "src/lib/response-service-tier.ts",
-      "src/lib/model-identity.ts",
-      "src/server/safe-response-headers.ts",
-      "src/server/request-log-failure-detail.ts",
-      "src/lib/client-error-body.ts",
-      "src/lib/error-destination.ts",
-      "src/combos/resolve.ts",
-      "src/lib/upstream-retry.ts",
-      "src/server/admission-model-scope.ts",
-      "src/server/responses/input-admission.ts",
-      "src/oauth/generic-account-failover.ts",
-      "src/chat/failure-verdict.ts",
-      "src/lib/messages-error-body.ts",
-      "src/claude/failure-verdict.ts",
-      "src/server/anthropic-rate-limit-headers.ts",
-      "src/server/messages-response-headers.ts",
-      "src/server/index/startup-warnings.ts",
-      "src/server/claude-messages.ts",
-      "src/server/messages-native.ts",
-      "src/claude/outbound.ts",
-      "src/protocols/encoders/messages.ts",
-      "src/protocols/encoders/adapter-events.ts",
-      "src/lib/messages-sse-error-presentation.ts",
-      "src/server/messages-sse-error-filter.ts",
-      "src/server/messages-native-tool-guard.ts",
-      "src/server/messages-shared.ts",
-      "src/server/sse-payload-rewrite.ts"
+      "src/usage/",
+      "src/lib/",
+      "src/server/",
+      "src/combos/",
+      "src/server/responses/",
+      "src/oauth/",
+      "src/chat/",
+      "src/claude/",
+      "src/server/index/",
+      "src/protocols/encoders/"
     ]
   },
   {
@@ -414,12 +363,9 @@
     "title": "Replay Refusals",
     "scope": "Terminal replay verdicts, fixed HTTP and SSE projection, transport provenance, quota evidence and image-summary accounting across recovery boundaries.",
     "documents": [
-      "src/lib/upstream-retry.ts",
-      "src/client/link-relay.ts",
-      "src/server/responses/fetch-helpers.ts",
-      "src/server/responses/native-terminal-replay.ts",
-      "src/server/responses/non-replayable-error.ts",
-      "src/server/responses/image-context-recovery.ts"
+      "src/lib/",
+      "src/client/",
+      "src/server/responses/"
     ]
   },
   {
@@ -428,8 +374,8 @@
     "title": "Provider Signatures on the Chat Wire",
     "scope": "The reasoning_details carrier that lets Chat Completions clients round-trip signed Anthropic thinking across tool steps (#7429), and the extra_content carrier for Gemini thought signatures on tool calls, including the native Chat decline for non-Google destinations.",
     "documents": [
-      "src/chat/reasoning-details.ts",
-      "src/server/chat-native-eligibility.ts"
+      "src/chat/",
+      "src/server/"
     ]
   },
   {
@@ -447,28 +393,11 @@
     "title": "Codex Installation Identity",
     "scope": "Per-account Pool wire installation identity, private secret, existence gates and fail-closed delivery.",
     "documents": [
-      "src/codex/installation-id.ts",
-      "src/codex/auth-context.ts",
-      "src/codex/auth-context-provider.ts",
-      "src/codex/forward-transport-headers.ts",
-      "src/adapters/openai-responses/transport.ts",
-      "src/adapters/openai-responses/passthrough.ts",
-      "src/server/ws-bridge.ts",
-      "src/server/responses/codex-ws-request.ts",
-      "src/server/responses/codex-ws-pool.ts",
-      "src/server/responses/compact.ts",
-      "src/server/responses/passthrough-build-error.ts",
-      "src/server/context-history.ts",
-      "src/server/search.ts",
-      "src/server/images.ts",
-      "src/server/live.ts",
-      "src/server/audio-live.ts",
-      "src/server/audio-dictation.ts",
-      "src/server/index/serve-options.ts",
-      "src/server/index/websocket-handler.ts",
-      "src/server/index/live-sideband.ts",
-      "src/server/claude-messages.ts",
-      "src/codex/affinity-debug.ts"
+      "src/codex/",
+      "src/adapters/openai-responses/",
+      "src/server/",
+      "src/server/responses/",
+      "src/server/index/"
     ]
   },
   {
@@ -477,9 +406,7 @@
     "title": "Codex Request-Owned Affinity",
     "scope": "Opt-in conversation affinity for a caller's own ChatGPT bearer in Pool mode, honest selection-time affinity labels, and the persistence exclusion contract.",
     "documents": [
-      "src/codex/request-owned-affinity.ts",
-      "src/codex/request-owned-main-pin.ts",
-      "src/codex/auth-context.ts"
+      "src/codex/"
     ]
   },
   {
@@ -488,8 +415,7 @@
     "title": "Native-Main Login Retention",
     "scope": "Retention of the last complete native-main login while Codex rewrites its login file, and the events that end it.",
     "documents": [
-      "src/codex/native-main-credentials.ts",
-      "src/codex/main-account.ts"
+      "src/codex/"
     ]
   },
   {
@@ -526,45 +452,16 @@
     "scope": "SSH machine linking, tunnel and link storage, pairing, and connected-client management relay.",
     "documents": [
       "src/link/",
-      "src/client/hub-relay.ts",
-      "src/client/hub-session.ts",
-      "src/remote/hub-management-relay.ts",
-      "src/server/hub-relay-auth.ts",
-      "src/server/index/passive-management-read.ts",
-      "src/client/machine-listener.ts",
-      "src/client/link-home.ts",
-      "src/client/link-parity-reporter.ts",
-      "src/client/runtime-recycle.ts",
-      "src/client/runtime-restart.ts",
-      "src/client/runtime-rollback.ts",
-      "src/cli/link-apply-restart.ts",
-      "src/cli/status-codex-settings.ts",
-      "src/cli/status-link.ts",
-      "src/client/link-connection.ts",
+      "src/client/",
+      "src/remote/",
+      "src/server/",
+      "src/server/index/",
+      "src/cli/",
       "src/local-credentials/",
-      "src/server/index/link-management.ts",
-      "src/server/index/link-websocket.ts",
-      "src/server/index/link-websocket-limits.ts",
-      "src/server/link-turn.ts",
-      "src/usage/link-log-fields.ts",
-      "src/server/management/link-routes.ts",
-      "src/server/management/link-child-ops-routes.ts",
-      "src/cli/link-child-ops.ts",
-      "src/cli/link-routes.ts",
-      "src/server/management/link-route-edit.ts",
-      "src/cli/link-status-child.ts",
-      "src/server/index/local-control-listener.ts",
-      "src/lib/local-control-socket.ts",
-      "src/cli/link-local-control.ts",
-      "src/server/management/link-enrollment.ts",
-      "src/server/management/link-recover-route.ts",
-      "src/cli/link-recover.ts",
-      "src/cli/link-ephemeral.ts",
-      "src/server/management/link-ephemeral-routes.ts",
-      "native/ocx-child/",
-      "src/lib/gui-pair-intent.ts",
-      "src/lib/windows-owner-acl.ts",
-      "src/server/gui-pair-delivery.ts"
+      "src/usage/",
+      "src/server/management/",
+      "src/lib/",
+      "native/ocx-child/"
     ]
   },
   {
@@ -573,17 +470,21 @@
     "title": "Optional Codex Upload Reduction",
     "scope": "Opt-in lossy historical image/tool slimming and acknowledged native WS input-prefix deltas.",
     "documents": [
-      "src/server/responses/history-slim.ts",
-      "src/server/responses/codex-ws-incremental.ts",
-      "src/server/responses/ws-upstream.ts",
-      "src/server/responses/codex-ws-exchange.ts",
-      "src/server/responses/codex-ws-pool.ts",
-      "src/server/responses/codex-ws-session.ts",
-      "src/server/responses/codex-ws-request.ts",
-      "src/server/responses/fetch-helpers.ts",
+      "src/server/responses/",
       "src/config/",
-      "src/lib/state-store-registrations.ts",
-      "src/server/management/system-routes.ts"
+      "src/lib/",
+      "src/server/management/"
+    ]
+  },
+  {
+    "path": "ocx-wasm-bridge.md",
+    "tier": 3,
+    "title": "Pure Core WASM Brain and TypeScript Bridge",
+    "scope": "Zero-I/O Rust core (ocx-protocol, quota parser, pool selector, circuit breaker, credential generation), JSON ABI, optional WASM/TS parity bridge, and shared answer vectors.",
+    "documents": [
+      "native/ocx-core-wasm/",
+      "native/ocx-e2e/vectors/",
+      "src/lib/"
     ]
   }
 ]

@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { z } from "zod";
-import { queueMcpRpc } from "../../src/messaging/mcp-queue-rpc";
+import { QUEUE_RPC_TIMEOUT_MS, queueMcpRpc } from "../../src/messaging/mcp-queue-rpc";
 import { queueMcpSend, queueMcpThreads, queueMessageInput } from "../../src/messaging/mcp-queue-tools";
 import { QUEUE_MCP_TARGET, queueMcpFixture } from "../helpers/messaging-mcp-queue";
+import { isolationBudgetMs } from "../helpers/ci-watchdog";
 
 describe.skipIf(process.platform === "win32")("opt-in stored-thread MCP queue", () => {
   test("correlated queue request uses stdin, explicit home and no lifecycle RPCs", async () => {
@@ -74,10 +75,14 @@ describe.skipIf(process.platform === "win32")("opt-in stored-thread MCP queue", 
     } finally { abort.abort(); await f.close(); }
   });
 
+  test("the shipped helper deadline is 12 seconds", () => {
+    expect(QUEUE_RPC_TIMEOUT_MS).toBe(12_000);
+  });
+
   test("deadline after queue write is unknown without resubmission", async () => {
     const f = queueMcpFixture("hang");
     try {
-      expect((await queueMcpSend(f.options, { threadId: QUEUE_MCP_TARGET, message: "fixture" })).status).toBe("unknown");
+      expect((await queueMcpSend(f.options, { threadId: QUEUE_MCP_TARGET, message: "fixture" }, undefined, isolationBudgetMs(3_000))).status).toBe("unknown");
       expect(f.calls().filter(c => c.frame.method === "thread/queue/add")).toHaveLength(1);
     } finally { await f.close(); }
   }, 15000);

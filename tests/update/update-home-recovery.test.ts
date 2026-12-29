@@ -85,14 +85,15 @@ test("Bun direct recovery reacquires its own lease and checks homes again before
 
 test("Bun manager boundary releases first, refuses changed homes, and skips stable foreign jobs", async () => {
   for (const initial of [{ kind: "same" }, foreign, { kind: "absent" }] as const) {
-    for (const changed of [undefined, { kind: "unknown" }, { kind: "foreign", subject: "b".repeat(64) }] as const) {
+    for (const changed of [undefined, { kind: "unknown" }, { kind: "foreign", subject: "b".repeat(64) }, "unfinished state restore"] as const) {
       let home: UpdateServiceHomeAuthority = initial;
       const events: string[] = [];
       const homePolicy = createUpdateServiceHomePolicy(() => home, () => events.push("refuse"));
-      const result = await manager({ homePolicy, hasRestartableServiceManager: () => true,
+      const result = await manager({ homePolicy, hasRestartableServiceManager: () => true, getConfigDir: () => "/fixture",
+        interruptedRestoreRefusal: () => changed === "unfinished state restore" ? changed : null,
         resolvedRuntimeOwnership: async () => ({ ownership: null }), sameOwner: () => true,
         planUpdateRuntimeHandling, observeSupervision: () => false,
-        mutation: { release() { events.push("release"); if (changed) home = changed; } },
+        mutation: { release() { events.push("release"); if (typeof changed === "object") home = changed; } },
         console: { log() {}, warn() {} },
         readUpdateRuntimeTarget: () => ({ kind: "absent" }), getRuntimePortPath: () => "fixture",
         capturedListen: { port: 12345 },
@@ -100,7 +101,8 @@ test("Bun manager boundary releases first, refuses changed homes, and skips stab
       });
       expect(events[0]).toBe("release");
       expect(events.filter(event => event === "manager").length).toBe(!changed && initial.kind === "same" ? 1 : 0);
-      expect(result).toBe(changed ? "refused" : "failed");
+      // Without a service of its own home there is nothing to restart, whatever the restore says.
+      expect(result).toBe(typeof changed === "object" || changed && initial.kind === "same" ? "refused" : "failed");
     }
   }
 });

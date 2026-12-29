@@ -1,3 +1,4 @@
+import { isConfigWriteRefusal } from "../../config/write-refusal";
 import { MODEL_DISCOVERY_MAX_MODELS } from "../../providers/model-discovery-limits";
 import { sanitizeModelPriceReferencesForDisplay } from "../../config/schema/leaf-validators";
 import { randomUUID } from "node:crypto";
@@ -734,9 +735,9 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
       if (!(error instanceof ClientPathError)) throw error;
       return jsonResponse({ error: error.message }, 400, req, config);
     }
-    if ((requested === "t3code" || requested === "github-copilot-app" || requested === "github-copilot" || requested === "raycast" || requested === "droid" || requested === "qoder" || requested === "qoder-cn" || requested === "workbuddy" || requested === "workbuddy-ai") && shouldInjectApiAuthHeader(config)) {
+    if ((requested === "t3code" || requested === "github-copilot-app" || requested === "github-copilot" || requested === "gemini-cli" || requested === "raycast" || requested === "droid" || requested === "qoder" || requested === "qoder-cn" || requested === "workbuddy" || requested === "workbuddy-ai") && shouldInjectApiAuthHeader(config)) {
       return jsonResponse({
-        error: `${requested === "github-copilot-app" ? "GitHub Copilot Desktop App" : requested === "github-copilot" ? "GitHub Copilot CLI" : requested === "t3code" ? "T3 Code" : requested === "droid" ? "Factory Droid" : requested.startsWith("qoder") ? "Qoder" : requested.startsWith("workbuddy") ? "WorkBuddy" : "Raycast"} export requires an unauthenticated loopback destination; this listener requires an admission header the client cannot supply.`,
+        error: `${requested === "github-copilot-app" ? "GitHub Copilot Desktop App" : requested === "github-copilot" ? "GitHub Copilot CLI" : requested === "gemini-cli" ? "Gemini CLI" : requested === "t3code" ? "T3 Code" : requested === "droid" ? "Factory Droid" : requested.startsWith("qoder") ? "Qoder" : requested.startsWith("workbuddy") ? "WorkBuddy" : "Raycast"} export requires an unauthenticated loopback destination; this listener requires an admission header the client cannot supply.`,
         reason: "non_loopback",
       }, 400, req, config);
     }
@@ -1164,6 +1165,7 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
     try {
       commitProviderPatch(config, () => { config.providers[provider] = providerConfig; }, persistConfig);
     } catch (error) {
+      if (isConfigWriteRefusal(error)) throw error;
       if (!(error instanceof ConfigWritePublishedError)) {
         return jsonResponse({ error: "model settings could not be saved" }, 500);
       }

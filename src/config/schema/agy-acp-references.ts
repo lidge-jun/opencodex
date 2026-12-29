@@ -21,7 +21,7 @@ type ProviderLike = {
   defaultAliases?: unknown;
   adapter?: unknown; apiKey?: unknown; apiKeyPool?: unknown; authMode?: unknown; models?: unknown; defaultModel?: unknown;
   modelAliases?: unknown; alias?: unknown; aliasTemplate?: unknown; oauthAccountFailover?: unknown;
-  anthropicAccountPool?: unknown; codexAccountMode?: unknown;
+  anthropicAccountPool?: unknown; codexAccountMode?: unknown; restrictToLocalInteractive?: unknown;
 };
 type ComboLike = { alias?: unknown; targets?: unknown; decisionModel?: unknown };
 export interface ConfigLike {
@@ -229,7 +229,7 @@ export function agyAcpConfigIssues(config: ConfigLike): AgyAcpConfigIssue[] {
   return issues.concat(localAcpComboIssues(config, acp, AGY_LABEL, { allowTargets: true }), agyAcpUnattendedTargetIssues(config));
 }
 
-/** Selectors the adapter refuses for unattended helpers and subagents. */
+/** Selectors unsupported by Antigravity task routing, independent of the raw adapter setting. */
 export function agyAcpUnattendedTargetIssues(config: ConfigLike): AgyAcpConfigIssue[] {
   const allowManagedSubagentDefault = isRecord(config.agyDelegation) && config.agyDelegation.enabled === true;
   return localAcpUnattendedTargetIssues(config, isAgyAcpProvider, AGY_LABEL, {

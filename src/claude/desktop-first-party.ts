@@ -38,6 +38,8 @@ import {
   type ClaudeInterceptSettingsState,
   type ClaudeInterceptSettingsWrite,
 } from "./intercept/settings";
+import { claudeSettingsFree } from "./intercept/settings-change";
+import { clientWriteRefusal } from "../features/kill-switches";
 
 export const CLAUDE_DESKTOP_MODES = ["first-party", "gateway"] as const;
 export type ClaudeDesktopMode = typeof CLAUDE_DESKTOP_MODES[number];
@@ -235,11 +237,12 @@ function secretFailureCause(error: unknown): InterceptSecretDiagnostic["cause"] 
 }
 export type DesktopFirstPartyApplyResult =
   | { ok: true; changed: boolean; path: string; env: ClaudeInterceptEnv; proxyPort: number }
-  | { ok: false; reason: "intercept_disabled" | "ca_unavailable" | "unreadable" | "foreign_env"; path: string; diagnostic?: InterceptSecretDiagnostic };
+  | { ok: false; reason: "intercept_disabled" | "ca_unavailable" | "busy" | "unreadable" | "foreign_env" | "client_writers_disabled"; path: string; diagnostic?: InterceptSecretDiagnostic };
 
-/** Async apply/reconcile boundaries translate admission timeout into the existing refusal. */
+/** Async apply/reconcile boundaries wait for another writer of Claude's settings, and translate admission timeout into the existing refusal. */
 export async function withFirstPartySecretsSettled<T>(configDir: string, prepare: () => T):
   Promise<T | Extract<DesktopFirstPartyApplyResult, { ok: false }>> {
+  await claudeSettingsFree(claudeConfigDir());
   try { return await withConfigDirHardeningSettled(configDir, prepare); }
   catch (error) {
     if (!(error instanceof WindowsSecretAclSettleTimeoutError)) throw error;
@@ -254,6 +257,7 @@ export async function withFirstPartySecretsSettled<T>(configDir: string, prepare
  * "rollback did not complete" response instead of escaping into a generic error path.
  */
 export async function rollbackDesktopFirstPartySettled(configDir: string, rollback: () => boolean): Promise<boolean> {
+  await claudeSettingsFree(claudeConfigDir());
   try { return await withConfigDirHardeningSettled(configDir, rollback); }
   catch (error) {
     if (!(error instanceof WindowsSecretAclSettleTimeoutError)) throw error;
@@ -269,6 +273,7 @@ export function applyDesktopFirstParty(
   config: Pick<OcxConfig, "claudeCode" | "port" | "runtimeRole" | "client">,
   options: DesktopFirstPartyOptions = {},
 ): DesktopFirstPartyApplyResult {
+  if (clientWriteRefusal() !== null) return { ok: false, reason: "client_writers_disabled", path: "" };
   const opencodexConfigDir = options.opencodexConfigDir ?? getConfigDir();
   if (!claudeInterceptEnabled(config)) return { ok: false, reason: "intercept_disabled", path: "" };
   let target: DesktopFirstPartyTarget;
@@ -282,6 +287,8 @@ export function applyDesktopFirstParty(
     console.warn(`[claude-intercept] secret preparation failed: stage=${diagnostic.stage} cause=${diagnostic.cause}`);
     return { ok: false, reason: "ca_unavailable", path: claudeInterceptCaCertPath(opencodexConfigDir), diagnostic };
   }
+  // Again, because creating the certificate can take a while.
+  if (clientWriteRefusal() !== null) return { ok: false, reason: "client_writers_disabled", path: "" };
   const written = applyClaudeInterceptSettings(target.env, options.claudeConfigDir);
   if (!written.ok) return { ok: false, reason: written.reason, path: written.path };
   return { ok: true, changed: written.changed, path: written.path, env: target.env, proxyPort: target.proxyPort };
@@ -312,6 +319,7 @@ export async function removeDesktopFirstPartySettled(
   remove: typeof removeDesktopFirstParty = removeDesktopFirstParty,
 ): Promise<ReturnType<typeof removeDesktopFirstParty>> {
   const dir = options.claudeConfigDir ?? claudeConfigDir();
+  await claudeSettingsFree(dir);
   try { return await withConfigDirHardeningSettled(dir, () => remove(readConfig(), options)); }
   catch { return { ok: false, reason: "unreadable", path: join(dir, "settings.json") }; }
 }

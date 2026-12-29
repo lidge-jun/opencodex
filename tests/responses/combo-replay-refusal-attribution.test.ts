@@ -92,7 +92,7 @@ async function turn(ingress: "HTTP" | "WebSocket", pool: boolean, reset: boolean
   } as OcxConfig;
   if (pool) {
     saveCodexAccountCredential("fixture-pool", { accessToken: "synthetic-access", refreshToken: "synthetic-refresh",
-      expiresAt: Date.now() + 300_000, chatgptAccountId: "fixture-chatgpt" });
+      expiresAt: Date.now() + 60 * 60_000, chatgptAccountId: "fixture-chatgpt" });
     updateAccountQuota("fixture-pool", 10);
   }
   let sends = 0;

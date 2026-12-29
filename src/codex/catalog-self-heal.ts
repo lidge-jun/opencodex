@@ -10,6 +10,7 @@ import { inspectCodexHomeOwner } from "./codex-home-owner";
 import { shouldSyncCodexOnStart } from "./desired-state";
 import { JOURNAL_PATH, journalOwner } from "./journal";
 import { CODEX_CONFIG_PATH, CODEX_HOME, DEFAULT_CATALOG_PATH, resolveCodexCatalogPath } from "./paths";
+import { automaticCodexWriteSkip } from "./change-record";
 import { siblingOfLivePort } from "./sibling-start";
 
 export type { CatalogObservation } from "./catalog/heal-observation";
@@ -19,7 +20,7 @@ export const CATALOG_HEAL_WINDOW_MS = 60 * 60_000;
 export const CATALOG_HEAL_MAX_ATTEMPTS = 6;
 export const CATALOG_HEAL_MAX_HEALS = 3;
 
-export type CatalogSelfHealGate = "sibling" | "exiting" | "idle" | "runtime-record" | "config-unavailable" | "codex-off" | "not-owner" | "client";
+export type CatalogSelfHealGate = "sibling" | "exiting" | "idle" | "runtime-record" | "config-unavailable" | "codex-off" | "not-owner" | "client" | "recovery-pending";
 export interface CatalogSelfHealGates {
   siblingOfLivePort(): number | null;
   exiting(): boolean;
@@ -86,6 +87,7 @@ export function evaluateCatalogSelfHealGates(gates: CatalogSelfHealGates):
   if (!shouldSyncCodexOnStart(config)) return { open: false, gate: "codex-off" };
   if (gates.clientConnected() || gates.clientJournalOwner()) return { open: false, gate: "client" };
   if (!gates.ownsCodexHome()) return { open: false, gate: "not-owner" };
+  if (automaticCodexWriteSkip()) return { open: false, gate: "recovery-pending" };
   return { open: true, config };
 }
 

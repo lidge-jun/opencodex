@@ -1,3 +1,4 @@
+import { assertPersistedConfigNotNewer } from "../../config/persisted-mutation";
 import { ensureManagementClaudeIntercept, interceptStartRefusal } from "./claude-intercept-routes";
 /**
  * Claude Desktop picker mode over the management API, and the transition helpers every Desktop
@@ -9,6 +10,7 @@ import { ensureManagementClaudeIntercept, interceptStartRefusal } from "./claude
  * leftover picker artifacts, and enabling reports `proxy_unavailable`.
  */
 import type { OcxConfig } from "../../types";
+import { afterClaudeModeChange } from "../../claude/mode-change-queue";
 import type { DesktopPickerController, DesktopPickerOps, DesktopPickerStatus } from "../../claude/desktop-picker";
 import { loadConfig } from "../../config";
 import { jsonResponse } from "../auth-cors";
@@ -29,13 +31,13 @@ export async function pickerStatusFor(config: OcxConfig): Promise<DesktopPickerS
   return offlinePickerStatus(config);
 }
 
-/** Run a Desktop mode change under the picker lock (or with offline ops when no controller runs). */
+/** Run a Desktop mode change under the picker lock (or with offline ops when no controller runs), after every other mode change. */
 export async function runPickerTransition<T>(config: OcxConfig, fn: (ops: DesktopPickerOps) => Promise<T>): Promise<T> {
   const [controller, { runDesktopTransition }] = await Promise.all([
     currentPickerController(),
     import("../../claude/desktop-picker"),
   ]);
-  return runDesktopTransition(controller, fn, { config });
+  return afterClaudeModeChange(() => runDesktopTransition(controller, fn, { config }));
 }
 
 /** First-party turns the picker on unless the operator said `claudeCode.intercept.picker: false`. */
@@ -77,6 +79,8 @@ export async function handleClaudeDesktopPickerRoutes(ctx: ManagementContext): P
     }
     const body = parsePickerBody(raw);
     if (typeof body === "string") return jsonResponse({ error: body }, 400);
+    // Without persist, turning the picker off is local cleanup and does not need the file.
+    if (body.persist) assertPersistedConfigNotNewer();
     if (body.enabled) {
       const refusal = interceptStartRefusal(ctx);
       if (refusal) return refusal;

@@ -264,7 +264,8 @@
     padding: 0 var(--space-2) var(--space-2);
   }
 }
-@container (max-width: 560px) {
+/* Below this the controls would leave the account name a column one word wide. */
+@container (max-width: 760px) {
   .aqt-row > .aqt-actions-cell { grid-area: auto; grid-column: 1 / -1; }
 }
 }

@@ -1,4 +1,5 @@
 import { remoteWorkspaceEnabled } from "../remote-control/workspace-activation";
+import { automaticCodexWriteSkip } from "../codex/change-record";
 import { scheduleDesktopCompatibilityStartup } from "./index/desktop-compatibility-startup";
 import { AuxiliaryListenerBindError } from "./ports";
 import { normalizeBindHostname } from "./bind-host";
@@ -22,7 +23,7 @@ import type { Server, ServerWebSocket } from "bun";
 import {
   applyProxyEnv,
   armClaudeCodeBaseline,
-  loadConfig,
+  loadConfig, oneTimeConfigMigrationsAllowed,
   saveConfig,
   getConfigDir,
   loopbackCompanionBindError,
@@ -34,12 +35,12 @@ import { migrateStartupHelperModels, migrateStartupSubagentModels } from "./suba
 import { migrateStartupReserveCapability } from "./reserve-capability-startup";
 import { migrateStartupXaiResponses } from "./xai-responses-startup";
 import { migrateStartupZaiResponses } from "./zai-responses-startup";
-import { reconcileOAuthProviders } from "../oauth";
+import { reconcileOAuthProviders, startCredentialRecovery } from "../oauth";
 import { coolComboTargetForCommittedTerminal } from "../combos";
 import { withCatalogWriteSerialization } from "../codex/catalog-write-serialization";
 import { invalidateCodexModelsCacheWithPermit } from "../codex/catalog/sync";
 import { currentServiceHomes, serviceStatePathsForOpenCodexHome } from "../service";
-import { shouldSyncCodexOnStart } from "../codex/desired-state";
+import { codexSyncConfigured, shouldSyncCodexOnStart } from "../codex/desired-state";
 import { effectiveLoopbackListenerPort } from "../codex/loopback-target";
 import {
   createWindowsTaskListingCache,
@@ -174,7 +175,7 @@ export {
   safeConfigDTO,
 } from "./auth-cors";
 export { disableResponsesRequestTimeout, linkAbortSignal } from "./responses";
-import { runClaudeAuthModeMigration } from "../claude/auth-mode-migration";
+import { runClaudeAuthModeStartupMigration } from "../claude/auth-mode-migration";
 import {
   bindNativeMainStartupLifecycle,
   blockNativeMainStartupForUnownedServiceHome,
@@ -225,17 +226,18 @@ function startServerWithSpendLedgerOwner(port: number | undefined, deps: StartSe
   // Captured before loadConfig() starts the optional ACL flight so stop() drains the same dir
   // even if OPENCODEX_HOME changes underneath a long-lived process.
   const startupConfigDir = getConfigDir();
-  const startupConfig = migrateStartupReserveCapability(migrateStartupHelperModels(migrateStartupSubagentModels(
+  const loadedConfig = loadConfig(), migrate = oneTimeConfigMigrationsAllowed();
+  const startupConfig = !migrate ? loadedConfig : migrateStartupReserveCapability(migrateStartupHelperModels(migrateStartupSubagentModels(
     runModelRenameStartupMigration(
       runDevinProviderMergeStartupMigration(
-        runAlibabaRegionStartupMigration(runOpenAiTierStartupMigration(loadConfig())),
+        runAlibabaRegionStartupMigration(runOpenAiTierStartupMigration(loadedConfig)),
       ),
     ),
   )));
   // Reconcile disk-backed presets first: it replaces provider rows and must not undo
   // an in-memory wire upgrade when that upgrade's persistence is temporarily unavailable.
-  reconcileOAuthProviders(startupConfig);
-  const config = migrateStartupZaiResponses(migrateStartupXaiResponses(startupConfig));
+  reconcileOAuthProviders(startupConfig); startCredentialRecovery(startupConfig);
+  const config = migrate ? migrateStartupZaiResponses(migrateStartupXaiResponses(startupConfig)) : startupConfig;
   warnPlaintextV2AgentMessagesStartup(config);
   warnAgentTaskRecoveryStartup(config);
   setLiveStateStoreConfig(config);
@@ -253,7 +255,7 @@ function startServerWithSpendLedgerOwner(port: number | undefined, deps: StartSe
   // choosing Subscription DELETED the key, so a pre-upgrade block with no authMode is
   // indistinguishable from "never chose". Pin those to subscription once so an upgrade
   // never silently moves a deliberate subscriber onto proxy.
-  if (runClaudeAuthModeMigration(config)) saveConfig(config);
+  if (migrate) runClaudeAuthModeStartupMigration(config, () => saveConfig(config));
   // Resolve unattended service-home authority before any Codex lock, cache, owner,
   // journal, or credential path. Both positive foreign evidence and an unprovable
   // ownership state are non-authority.
@@ -282,14 +284,14 @@ function startServerWithSpendLedgerOwner(port: number | undefined, deps: StartSe
   // Check OFF before taking K: on Windows K resolves SID + LocalAppData through PowerShell,
   // and run 35093667426 exceeded healthy controls by 33.8 s against that 30 s child budget.
   // The permit callback still re-reads intent under K to close a concurrent disable race.
-  if (startupCacheOwnership?.ownership === "owned" && startupOwnershipHomes !== null) {
+  if (startupCacheOwnership?.ownership === "owned" && startupOwnershipHomes !== null && !automaticCodexWriteSkip()) {
     try {
       const startupCodexHome = startupOwnershipHomes.codexHome;
       // #1046: record whether this actually rewrote the cache. `handleStart` ORs this
       // with the later startup sync and warns ONCE about stale app-servers; warning
       // here instead would read a catalog mtime the sync is about to move.
       const outcome = withCatalogWriteSerialization(startupCodexHome, permit =>
-        invalidateCodexModelsCacheWithPermit(permit, startupCodexHome), { intent: "cache", writer: "startup-cache" });
+        invalidateCodexModelsCacheWithPermit(permit, startupCodexHome, { automatic: true }), { intent: "cache", writer: "startup-cache" });
       // A refused permit is not a write; only a completed run that returned true is.
       setStartupCacheInvalidationWrite(outcome.kind === "completed" && outcome.value === true);
     } catch { /* no readable Codex home: nothing to invalidate */ }
@@ -537,7 +539,7 @@ function startServerWithSpendLedgerOwner(port: number | undefined, deps: StartSe
   // clients; no Codex request can use this lifecycle in that state.
   // Re-probe here instead of trusting the earlier cache decision: startup work
   // between the two sites must not widen the service-install race.
-  const nativeOwnership = shouldSyncCodexOnStart(config) ? inspectStartupOwnership(
+  const nativeOwnership = codexSyncConfigured(config) ? inspectStartupOwnership(
     deps,
     startupOwnershipHomes,
     startupOwnershipStatePaths,

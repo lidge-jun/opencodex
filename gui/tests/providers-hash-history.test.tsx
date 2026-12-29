@@ -4,7 +4,7 @@ import { normalizeHashPath, replaceHash, navigateHash } from "../src/hash-routin
 import { hashBelongsToPage, readPageFromHash, resolveAppHashChange } from "../src/app-routing";
 
 /**
- * Hash routing contract after WP5 removed the Classic/Workspace split.
+ * Hash routing contract after WP5 removed the dual-layout split.
  *
  * The cases that survived from the dual-layout era are the ones that were never about
  * the preference: the generic helpers, history semantics, and passive normalization.

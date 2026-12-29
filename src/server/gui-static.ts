@@ -199,16 +199,20 @@ export function serveGuiFile(
   runtimeRole?: string,
   managementAuthRequired?: boolean,
 ): Response | null {
+  if (pathname === "/classic" || pathname.startsWith("/classic/")) {
+    return new Response(null, {
+      status: 302,
+      headers: { Location: "/" },
+    });
+  }
   if (!guiDist) return null;
   const filePath = resolveGuiFilePath(guiDist, pathname);
   if (!filePath) return null;
 
   if (!isFile(filePath)) {
     if (!extname(pathname)) {
-      // A directory with its own index.html is a separate app (the classic dashboard at
-      // /classic/); every other extensionless path is the main dashboard's SPA fallback.
-      const nestedIndex = join(filePath, "index.html");
-      const indexPath = isFile(nestedIndex) ? nestedIndex : join(guiDist, "index.html");
+      // Every extensionless path is the main dashboard's SPA fallback.
+      const indexPath = join(guiDist, "index.html");
       if (isFile(indexPath)) {
         return htmlResponse(indexPath, session, runtimeRole, managementAuthRequired);
       }

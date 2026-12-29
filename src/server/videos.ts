@@ -1,3 +1,4 @@
+import { providerCapabilityRefusal } from "./provider-capability-refusal";
 /**
  * Public OpenAI Videos API routes (#9110): `POST /v1/videos`, `GET /v1/videos/{id}` and
  * `GET /v1/videos/{id}/content`.
@@ -59,6 +60,7 @@ function invalid(message: string): Response {
 function videoRow(config: OcxConfig, providerName: string): { auth: VideoProviderAuth } | Response {
   const selection = resolveVideoProviderRow(config, providerName, `video provider "${providerName}"`);
   if (!selection.ok) {
+    if (selection.unsupported) return providerCapabilityRefusal(selection.unsupported);
     return /is paused/.test(selection.error)
       ? formatErrorResponse(403, "permission_error", selection.error)
       : invalid(selection.error);

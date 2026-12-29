@@ -1,0 +1,33 @@
+{
+  "format": 1,
+  "files": {
+    "native/goat2/crates/goat2-secret-redaction/src/identifiers_tests.rs": [
+      "19eb0052d75d450db9892410046d3ae93abbad719098ec48e479ec4d2067ec39",
+      "f3cd5f1f0eeaed3dd25fb9c94ccc49c2fb81cda790f2af59ad649a9ce243e103"
+    ],
+    "native/goat2/crates/goat2-secret-redaction/src/argv.rs": [
+      "c1991e4fd6b72d76be99daa4973de20c2bccdba0f6f0d7ef917e9a675cf068a6"
+    ],
+    "native/goat2/crates/goat2-secret-redaction/src/span_tests.rs": [
+      "041f8136da01578a5aca9948f9c3be87f2fa10a15ef8871502e1c019f2c66be1"
+    ],
+    "native/goat2/crates/goat2-secret-redaction/src/tests.rs": [
+      "29ee1b2810afa0856d321a18dfaa0e1730461fa05f9b356fd7772df020d11fae",
+      "6c3afd0d839be88c177b8a14f6144bf6022e01c77331f65d4744545fbbd13190"
+    ],
+    "native/goat2/crates/goat2-secret-redaction/tests/fixtures/identifiers.json": [
+      "f3cd5f1f0eeaed3dd25fb9c94ccc49c2fb81cda790f2af59ad649a9ce243e103"
+    ],
+    "native/goat2/packages/secret-redaction/fixtures.json": [
+      "3de132cd98be7bf26b6f08e81c31c799a891bc32046b61f0b6fe3671ca2e44b5",
+      "4528f0bd2a4c8a9d1a513fb329f87b2fa0d489e277508f3044039cf432c4512b",
+      "4df445b4da8facb173327e535981a8c2bdca5ae1afa18bcb573f0625edcbae20",
+      "6c3afd0d839be88c177b8a14f6144bf6022e01c77331f65d4744545fbbd13190",
+      "743b6ca35386b82949f447004af2d629f0d2cd21fa1279c6e630db97ed8a46a9",
+      "990318b4441168ef11a523d680a11c09bb1fd978c60ed375a485de7a56e51d61",
+      "9b085dbe353c4e666cbcc36ef9f0904d6686563041e93f17ad12553657629016",
+      "b0bb3ce2d8e8df9734b98d9a02e33bddd41c5a36f87a8d7ae724c84d97312700",
+      "e6711ca47765a828f024402474fe3178213235079d7b0b8ee0309f48d87f1da6"
+    ]
+  }
+}

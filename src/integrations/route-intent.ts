@@ -32,7 +32,7 @@ async function writeClient(input: RouteIntentApplyInput, bound: IntegrationWrite
   if (!intent.enabled && !bound.store?.readRecords()[bound.clientId]) {
     return { client: bound.clientId, outcome: "current", target: state.configPath };
   }
-  if (!intent.enabled && input.recoverConflicts && state.state === "conflict") {
+  if (!intent.enabled && input.recoverConflicts && state.safetyState === "conflict") {
     // A durable record is mandatory above; this cannot adopt an unowned foreign block.
     // Overwrite snapshots the edited preimage through the existing private journal. Unsafe
     // paths, blocked containers and unrepresentable contributions retain their ordinary refusal.
@@ -41,7 +41,7 @@ async function writeClient(input: RouteIntentApplyInput, bound: IntegrationWrite
   }
   const operation = !intent.enabled ? disableIntegrationCoordinated
     : input.overwriteConflict ? overwriteIntegrationCoordinated
-    : state.state === "absent" ? applyIntegrationCoordinated : refreshIntegrationCoordinated;
+    : state.safetyState === "absent" ? applyIntegrationCoordinated : refreshIntegrationCoordinated;
   const result = await operation(bound, { guard: () => { input.beforeWrite?.(); return null; } });
   // A refresh of a deleted owned block returns absent. Intent is still on, so that is stale.
   const outcome = project(bound.clientId, result, state.configPath);
@@ -194,7 +194,7 @@ async function restoreStandaloneClient(input: RouteIntentApplyInput, client: Rou
   const bound: IntegrationWriteInput = { clientId: client, config: input.config, port: input.config.port, models: input.models,
     env: input.env, home: input.home, store: input.store, modelNames };
   const state = readIntegrationState(bound);
-  if (input.store?.readRecords()[client] || state.state !== "absent") return { client, outcome: "current", target: state.configPath };
+  if (input.store?.readRecords()[client] || state.safetyState !== "absent") return { client, outcome: "current", target: state.configPath };
   const result = await applyIntegrationCoordinated(bound, { guard: () => { input.beforeWrite?.(); return null; } });
   return result.ok || result.reason === "not_installed" ? { client, outcome: "current", target: state.configPath } : project(client, result, state.configPath);
 }

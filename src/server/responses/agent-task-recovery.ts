@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
-import { decodeJwtPayload, extractAccountId } from "../../oauth/chatgpt";
+import { decodeJwtPayload, explicitChatGptAccountId } from "../../oauth/chatgpt";
 import type { OcxConfig } from "../../types";
 import { boundedBodyDecodeFailure, readBoundedResponseBody } from "../../lib/bounded-body";
 import { isTransientUpstreamStatus, retryBackoffDelayMs, sleepWithAbort } from "../../lib/upstream-retry";
@@ -302,7 +302,7 @@ function recoveryAdmission(req: Request, config: OcxConfig): RecoveryAdmission |
   const token = match[1]!;
   if (isProxyAdmissionSecret(token, config)) return null;
   if (!isNativeChatGptAccessToken(token)) return null;
-  const accountId = extractAccountId(undefined, token);
+  const accountId = explicitChatGptAccountId(token);
   const explicitAccountId = req.headers.get("chatgpt-account-id")?.trim();
   if (!accountId || !explicitAccountId || accountId !== explicitAccountId) return null;
 

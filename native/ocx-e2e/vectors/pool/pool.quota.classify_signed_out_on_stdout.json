@@ -1,0 +1,25 @@
+{
+  "v": 1,
+  "id": "pool.quota.classify_signed_out_on_stdout",
+  "kernel": "quota.classify_usage_failure",
+  "origin": {
+    "kind": "contract",
+    "refs": [
+      "src/lib/ocx-wasm-bridge.ts#classifyAntigravityUsageFailure",
+      "src/adapters/agy-acp/usage.ts#classifyAgyUsage"
+    ],
+    "license": "MIT"
+  },
+  "now": "2026-12-27T00:00:00Z",
+  "random": [],
+  "input": {
+    "stdout": "PLEASE SIGN IN",
+    "stderr": ""
+  },
+  "expect": {
+    "ok": true,
+    "data": {
+      "status": "needs_login"
+    }
+  }
+}

@@ -1121,7 +1121,10 @@ describe("AGY session pool per-prompt admission", () => {
     await pool.closeAll();
   });
 
-  test("a denied beforePrompt hook sends no prompt and reaps the child", async () => {
+  test.each(["admission refused", "deadline expired during session/new"])("%s sends no prompt and reaps the child", async scenario => {
+    const expired = scenario === "deadline expired during session/new";
+    let time = 100_000;
+    let admissions = 0;
     const root = createTestRoot("ocx-agy-before-prompt-");
     const workspace = join(root, "workspace");
     const configDir = join(root, "config");
@@ -1144,20 +1147,23 @@ describe("AGY session pool per-prompt admission", () => {
         if (frame.method === "initialize") {
           child.emitFrame({ jsonrpc: "2.0", id: frame.id, result: { protocolVersion: 1, agentCapabilities: {} } });
         } else if (frame.method === "session/new") {
+          if (expired) time += 5_000;
           child.emitFrame({ jsonrpc: "2.0", id: frame.id, result: { sessionId: "session-denied", configOptions: [] } });
+        } else if (frame.method === "session/prompt") {
+          child.emitFrame({ jsonrpc: "2.0", id: frame.id, result: { stopReason: "end_turn" } });
         }
       }
     });
 
     let reaped = 0;
     let workspaceRemoved = false;
-    const pool = createAgyDelegationSessionPool({ guards: createAgyDelegationGuards({ consecutiveFailureThreshold: 1 }) });
+    const pool = createAgyDelegationSessionPool({ now: () => time, guards: createAgyDelegationGuards({ consecutiveFailureThreshold: 1 }) });
     const result = await pool.runTurn(
-      { task: "Do not send this", workspace },
+      { task: "Do not send this", workspace, timeoutMs: 5_000 },
       {
         config: resolveAgyDelegationConfig({ enabled: true, allowedWorkspaces: [workspace] }),
         configDir,
-        beforePrompt: () => { throw new Error("send admission denied"); },
+        beforePrompt: () => { admissions++; if (!expired) throw new Error("send admission denied"); },
       },
       {
         resolveBinary: () => process.execPath,
@@ -1175,9 +1181,10 @@ describe("AGY session pool per-prompt admission", () => {
     );
 
     expect(methods).toEqual(["initialize", "session/new"]);
-    expect(result.status).toBe("failed");
-    expect(result.diagnostics.code).toBe("agy_send_admission_refused");
-    expect(pool.checkAdmission().allowed).toBe(true);
+    expect(admissions).toBe(expired ? 0 : 1);
+    expect(result.status).toBe(expired ? "timed_out" : "failed");
+    expect(result.diagnostics.code).toBe(expired ? "agy_delegation_timeout" : "agy_send_admission_refused");
+    if (!expired) expect(pool.checkAdmission().allowed).toBe(true);
     expect(reaped).toBe(1);
     expect(workspaceRemoved).toBe(true);
   });

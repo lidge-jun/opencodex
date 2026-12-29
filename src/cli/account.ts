@@ -2,7 +2,10 @@
 import { apiKeyQuotaText, quotaUnknownReasonText } from "./account-key-quota";
 import { redactSecretArgs } from "./secret-args";
 import { cellWidth, padCell } from "./table-cells";
-import { emptyAccountNextAction, recoveryAccountLabel } from "./account-next-actions";
+import { emptyAccountNextAction, projectListPool, recoveryAccountLabel } from "./account-next-actions";
+import { accountJsonFailure, accountUsage, reportAccountSelectorError } from "./account-usage";
+import { CliUsageError } from "./runtime-api";
+import { isValidProviderName } from "../config/provider-name";
 import { loadConfig } from "../config";
 import { codexUsageLimitResetAt } from "../codex/account-credit-use";
 import { isThirtyDayOnlyCodexPlan } from "../codex/plan";
@@ -21,9 +24,7 @@ import {
   cmdPriority,
   cmdRefresh,
   cmdRemove,
-  cmdSticky,
   cmdRoutes,
-  cmdStrategy,
 } from "./account-extended";
 import { accountClassificationConfig, apiError, apiJson, cachedStatusQuota, classifyAccount, fetchRows, proxyUnreachable, resolveBaseUrl, type AccountDeps, type AccountRow, type AccountType, type ApiResult }
   from "./account-api";
@@ -49,16 +50,25 @@ const MAIN_CODEX_ID = "__main__";
 const REPLACEMENT_STYLE_OAUTH = new Set<string>();
 
 const ACCOUNT_USAGE = `Usage:
-  ocx account agy list | add <name> | use <name|default>
+  ocx account agy [status|list] [--provider <id>] [--refresh] [--json] | add [name] | login <name|default> | use <name|default> | remove <name>
+  ocx account codex-app-server [list] | add <name> [--label <text>] | use <name> | label <name> <text|-> | remove <name> --yes | quota [name]   (each with [--json])
+  ocx account grok-acp [list] | add <name> [--label <text>] | use <name|default> | label <name|default> <text|-> | remove <name> --yes | quota [name|default]   (each with [--json])
+  ocx account grok-legacy-oauth [status] [--flow <flow-id>] | login [--id <account-id>] [--add-account on|off] [--no-wait] | cancel [--flow <flow-id>] | quota [--id <account-id>] [--no-monthly-fallback]   (each with [--json])
+  ocx account claude-cli [list] | add [name] [--label <text>] | use <name|default> | label <name|default> <text|-> | remove <name> --yes | refresh-quota [name|default] | settings [--strategy <name>] [--delegation-mode <mode>] [--auto-quota-probe on|off]   (each with [--json])
+  ocx account vibe-acp [list] | add [--label <text>] | use <name|default> | label <name|default> <text|-> | clear-cooldown <name|default> | remove <name> --yes | settings [--strategy <name>] [--pinned-profile <name|default|->] [--restrict-to-local-interactive on|off]   (each with [--json])
   ocx account list [provider] [--json] [--all] [--quota [--refresh]]
   ocx account history openai <pool-account-id> [--limit <1-200>] [--json]
   ocx account history openai --pool-windows [--json]
+  ocx account low-quota-events [--limit N] [--json]
+  ocx account quota [provider] [--refresh] [--json]
+  ocx account diagnostics <provider> [--json]
+  ocx account failover openai [status|<0-20>] [--json]
+  ocx account auto-switch <provider> <on|off|status|threshold <0-100>> [--json]
   ocx account current <provider> [--json]
   ocx account use <provider> <account-or-key-id|alias|main|auto> [--json]
   ocx account clear <provider> [--json]
   ocx account refresh <provider> [--json]
-  ocx account auto-switch <provider> <on|off|status|threshold <0-100>> [--json]
-  ocx account auto-switch <anthropic|anthropic2> <on|off|status|inherit|threshold <0-100>> --account <id> [--json]
+  ocx account auto-switch <openai|anthropic|anthropic2> <on|off|status|inherit|threshold <0-100>> --account <id> [--json]
   ocx account alias <provider> <account-or-key-id|alias> <display-name|-> [--json]
   ocx account preserve-signed-in openai [on|off|status] [--apply-to-bound] [--json]
   ocx account priority <provider> <account-id|alias|main> [<-100..100|first|earlier|normal|later|last|reset>] [--json]
@@ -66,8 +76,6 @@ const ACCOUNT_USAGE = `Usage:
   ocx account resume <provider> <account-id|alias|main> [--if-healthy] [--json]
   ocx account reset-affinity <anthropic|anthropic2> [--json]
   ocx account pause-exhausted <provider> [--json]
-  ocx account strategy <provider> [<quota|round-robin|fill-first|reset-near-weighted|least-loaded|reset-first|preserve-long-quota>] [--json]
-  ocx account sticky <provider> [<1-100>] [--json]
   ocx account routes <anthropic|anthropic2> [--file <json-file>|--clear] [--json]
   ocx account remove <provider> <account-or-key-id|alias|main> --yes [--json]
   ocx account clear-cooldown <provider> <account-id|alias|main> [--json]
@@ -76,7 +84,8 @@ const ACCOUNT_USAGE = `Usage:
   ocx account import <provider> --format <format> (--file <path>|--stdin) [--json]
   ocx account import-orca --source <orca-data-directory> --registry <orca-data.json> [--apply] [--json]
   ocx account login <provider> [--id <account-id>] [--reauth] [--open-browser on|off] [--add-account on|off] [--code -] [--no-wait] [--json]
-  ocx account pool <provider> [--enabled on|off] [--threshold N] [--strategy NAME] [--sticky N] [--quota-window W] [--json]
+  ocx account reauth <provider> [--id <account-id>] [--device] [--code -] [--no-wait] [--open-browser <on|off>] [--json]
+  ocx account pool <provider> [--enabled on|off] [--threshold N] [--strategy NAME] [--sticky N] [--quota-window W] [--native-messages on|off] [--max-concurrent-per-account 1-100|clear] [--cache-affinity auto|session|turn|off] [--failover-threshold 0-20] [--json]
   ocx account credits openai <ID on|off|--all on|off> [--json]
   ocx account use-remaining openai <ID|main> <on|off|status> [--json]
   ocx account quota-activation openai ID --window fiveHour|weekly <on|off> [--json]
@@ -88,7 +97,6 @@ const ACCOUNT_USAGE = `Usage:
   ocx account main <doctor|list|register|add|reauth|switch|recover> ...
 
 Reset credits and coupons: inspect here; redeem in the OCX dashboard.
-The legacy --consume --yes flags cannot authorize redemption.
 
 List and switch provider accounts and API-key pools (masked output only).
 'main' selects the Codex App login for the openai account pool; 'auto' clears the
@@ -253,6 +261,8 @@ function quotaText(row: AccountRow): string {
 
 export function formatAccountTable(rows: AccountRow[], withQuota = false, now = Date.now()): string {
   const header = ["PROVIDER", "TYPE", "ID", "PLAN/LABEL", "PRIORITY", "STATUS"];
+  const showCircuit = rows.some(row => row.circuitState !== undefined);
+  if (showCircuit) header.push("CIRCUIT");
   if (withQuota) header.push("QUOTA");
   const data = rows.map(r => {
     const keyLabel = r.masked && r.label !== r.masked ? `${r.masked} (${r.label})` : r.masked;
@@ -264,6 +274,7 @@ export function formatAccountTable(rows: AccountRow[], withQuota = false, now = 
       priorityText(r),
       statusText(r, now),
     ];
+    if (showCircuit) cols.push(r.circuitState ?? "-");
     if (withQuota) cols.push(quotaText(r));
     return cols;
   });
@@ -274,6 +285,7 @@ export function formatAccountTable(rows: AccountRow[], withQuota = false, now = 
 }
 
 async function cmdList(rest: string[], deps: AccountDeps): Promise<number> {
+  const usage = accountUsage("list", rest, ACCOUNT_USAGE);
   const wantsJson = consumeFlag(rest, "--json");
   const showAll = consumeFlag(rest, "--all");
   // Opt-in: the server probes the upstream once per stored credential, so the default listing
@@ -284,27 +296,21 @@ async function cmdList(rest: string[], deps: AccountDeps): Promise<number> {
   // credential option keeps its operand redacted.
   const name = rest[0]?.startsWith("-") ? undefined : rest.shift();
   const leftover = leftoverArgsError(rest);
-  if (leftover) {
-    console.error(leftover);
-    console.error(ACCOUNT_USAGE);
-    return 1;
-  }
+  if (leftover) return usage(leftover);
   const classification = await accountClassificationConfig(deps, deps.loadConfigImpl?.() ?? loadConfig());
   if ("error" in classification) {
+    if (wantsJson) return accountJsonFailure(null);
     console.error(`Error: ${classification.error}`);
     return 1;
   }
   const config = classification.config;
   const baseUrl = await resolveBaseUrl(deps);
-  if (!baseUrl) return proxyUnreachable();
+  if (!baseUrl) return wantsJson ? accountJsonFailure(null) : proxyUnreachable();
 
   const targets: { name: string; type: AccountType; provenance: TargetProvenance }[] = [];
   if (name) {
     const c = classifyAccount(config, name);
-    if ("error" in c) {
-      console.error(`Error: ${c.error}. Known candidates: ${candidateNames(config)}`);
-      return 1;
-    }
+    if ("error" in c) return reportAccountSelectorError("invalid", `${c.error}. Known candidates: ${candidateNames(config)}`, wantsJson);
     targets.push({ name, type: c.type, provenance: "config" });
   } else {
     const seen = new Set<string>();
@@ -317,23 +323,29 @@ async function cmdList(rest: string[], deps: AccountDeps): Promise<number> {
     };
     push("openai", "codex");
     const providersRes = await apiJson(deps, baseUrl, "GET", "/api/oauth/providers");
-    if (providersRes.status === 0) return proxyUnreachable(providersRes.transportError);
-    if (providersRes.status !== 200) return apiError(providersRes.json, "failed to list OAuth providers", providersRes.status);
-    if (Array.isArray(providersRes.json.providers)) {
-      for (const p of providersRes.json.providers) {
-        if (typeof p === "string") push(p, "live-oauth-list");
-      }
+    if (providersRes.status === 0) return wantsJson ? accountJsonFailure(null) : proxyUnreachable(providersRes.transportError);
+    if (providersRes.status !== 200) return wantsJson ? accountJsonFailure(providersRes.status) : apiError(providersRes.json, "failed to list OAuth providers", providersRes.status);
+    const providers = providersRes.json?.providers;
+    if (!Array.isArray(providers) || providers.some(p => typeof p !== "string" || !isValidProviderName(p))) {
+      return wantsJson ? accountJsonFailure(null) : apiError({}, "Malformed OAuth provider list.", providersRes.status);
     }
+    for (const p of providers) push(p, "live-oauth-list");
     for (const n of Object.keys(config.providers ?? {})) push(n, "config");
   }
 
   const rows: AccountRow[] = [];
+  const pools = [];
+  const listDeps = { ...deps, includePoolCircuits: true };
   const notes: string[] = [];
   for (const t of targets) {
-    const r = await fetchRows(deps, baseUrl, t.name, t.type, wantsQuota ? { refresh: refreshQuota } : undefined);
-    if (r.networkDown) return proxyUnreachable(r.transportError);
+    const r = await fetchRows(listDeps, baseUrl, t.name, t.type, wantsQuota ? { refresh: refreshQuota } : undefined);
+    if (r.networkDown) return wantsJson ? accountJsonFailure(null) : proxyUnreachable(r.transportError);
     if (r.errorJson) {
-      if (name) return apiError(r.errorJson, `failed to list ${t.name}`, r.status);
+      const failure = () => wantsJson
+        ? accountJsonFailure(r.status === 200 ? null : r.status, r.status === 200 && t.type === "api-key"
+          ? "Malformed or unverified API-key quota response." : undefined)
+        : apiError(r.errorJson!, `failed to list ${t.name}`, r.status);
+      if (name) return failure();
 
       const errorText = typeof r.errorJson.error === "string" ? r.errorJson.error : "";
       const skipUnknownKey = t.type === "api-key"
@@ -344,12 +356,14 @@ async function cmdList(rest: string[], deps: AccountDeps): Promise<number> {
         && r.status === 400
         && errorText.includes("unknown oauth provider");
       if (skipUnknownKey || skipConfigOAuth) continue;
-      return apiError(r.errorJson, `failed to list ${t.name}`, r.status);
+      return failure();
     }
     if (r.rows.length === 0) {
       if (showAll || name) notes.push(`${t.name}: no stored accounts or keys`, emptyAccountNextAction(t.name, t.type));
       continue;
     }
+    const pool = projectListPool(t.name, t.type, r.rows, r.pool);
+    if (pool) pools.push(pool);
     rows.push(...r.rows);
     if (t.type === "codex") {
       if (r.activeId === null) notes.push("openai: auto (no pin — lowest-usage account is selected per request)");
@@ -364,26 +378,24 @@ async function cmdList(rest: string[], deps: AccountDeps): Promise<number> {
 
   if (rows.length === 0 && !name) notes.push("No stored accounts or keys.", emptyAccountNextAction());
   if (wantsJson) {
-    console.log(JSON.stringify({ accounts: rows, notes }, null, 2));
+    console.log(JSON.stringify({ accounts: rows, notes, ...(pools.length ? { pools } : {}) }, null, 2));
     return 0;
   }
   if (rows.length > 0) console.log(formatAccountTable(rows, wantsQuota));
+  for (const pool of pools) console.log(`${pool.provider}: pool circuit ${pool.circuitState}`);
   for (const n of notes) console.log(n);
   if (rows.length === 0 && notes.length === 0) console.log("No stored accounts or keys.");
   return 0;
 }
 
 async function cmdCurrent(rest: string[], deps: AccountDeps): Promise<number> {
+  const usage = accountUsage("current", rest, ACCOUNT_USAGE);
   const wantsJson = consumeFlag(rest, "--json");
   // An option-shaped token is never the provider: leave it for the leftover check so a
   // credential option keeps its operand redacted.
   const name = rest[0]?.startsWith("-") ? undefined : rest.shift();
   const leftover = leftoverArgsError(rest);
-  if (!name || leftover) {
-    if (leftover) console.error(leftover);
-    console.error(ACCOUNT_USAGE);
-    return 1;
-  }
+  if (!name || leftover) return usage(leftover ?? undefined);
   const classification = await accountClassificationConfig(deps, deps.loadConfigImpl?.() ?? loadConfig());
   if ("error" in classification) {
     console.error(`Error: ${classification.error}`);
@@ -391,10 +403,7 @@ async function cmdCurrent(rest: string[], deps: AccountDeps): Promise<number> {
   }
   const config = classification.config;
   const c = classifyAccount(config, name);
-  if ("error" in c) {
-    console.error(`Error: ${c.error}. Known candidates: ${candidateNames(config)}`);
-    return 1;
-  }
+  if ("error" in c) return reportAccountSelectorError("invalid", `${c.error}. Known candidates: ${candidateNames(config)}`, wantsJson);
   const baseUrl = await resolveBaseUrl(deps);
   if (!baseUrl) return proxyUnreachable();
   const r = await fetchRows(deps, baseUrl, name, c.type);
@@ -423,15 +432,12 @@ async function cmdCurrent(rest: string[], deps: AccountDeps): Promise<number> {
 }
 
 async function cmdUse(rest: string[], deps: AccountDeps): Promise<number> {
+  const usage = accountUsage("use", rest, ACCOUNT_USAGE);
   const wantsJson = consumeFlag(rest, "--json");
   const name = rest.shift();
   const id = rest.shift();
   const leftover = leftoverArgsError(rest);
-  if (!name || !id || leftover) {
-    if (leftover) console.error(leftover);
-    console.error(ACCOUNT_USAGE);
-    return 1;
-  }
+  if (!name || !id || leftover) return usage(leftover ?? undefined);
   // #6957: an account change on a link Child is refused before any Home read.
   if (!deps.baseUrl) {
     const refusal = (await import("./link-child")).linkChildProviderChangeRefusal("ocx account use");
@@ -447,10 +453,7 @@ async function cmdUse(rest: string[], deps: AccountDeps): Promise<number> {
   }
   const config = classification.config;
   const c = classifyAccount(config, name);
-  if ("error" in c) {
-    console.error(`Error: ${c.error}. Known candidates: ${candidateNames(config)}`);
-    return 1;
-  }
+  if ("error" in c) return reportAccountSelectorError("invalid", `${c.error}. Known candidates: ${candidateNames(config)}`, wantsJson);
   const baseUrl = await resolveBaseUrl(deps);
   if (!baseUrl) return proxyUnreachable();
 
@@ -459,7 +462,7 @@ async function cmdUse(rest: string[], deps: AccountDeps): Promise<number> {
   if (c.type === "codex") {
     const target = await resolveCodexUseTarget(deps, baseUrl, id);
     if ("networkDown" in target) return proxyUnreachable(target.transportError);
-    if ("error" in target) return reportCodexAccountTargetError(target);
+    if ("error" in target) return reportCodexAccountTargetError(target, wantsJson);
     activeId = target.accountId;
     res = await apiJson(deps, baseUrl, "PUT", "/api/codex-auth/active", { accountId: activeId });
   } else if (c.type === "oauth") {
@@ -495,16 +498,13 @@ async function cmdUse(rest: string[], deps: AccountDeps): Promise<number> {
 /** `ocx account clear` never resolves its argument as an account id, so an account literally
  * named `auto` cannot shadow the verb that returns the pool to automatic selection. */
 async function cmdClear(rest: string[], deps: AccountDeps): Promise<number> {
+  const usage = accountUsage("clear", rest, ACCOUNT_USAGE);
   const wantsJson = consumeFlag(rest, "--json");
   // An option-shaped token is never the provider: leave it for the leftover check so a
   // credential option keeps its operand redacted.
   const name = rest[0]?.startsWith("-") ? undefined : rest.shift();
   const leftover = leftoverArgsError(rest);
-  if (!name || leftover) {
-    if (leftover) console.error(leftover);
-    console.error(ACCOUNT_USAGE);
-    return 1;
-  }
+  if (!name || leftover) return usage(leftover ?? undefined);
   // #6957: an account change on a link Child is refused before any Home read.
   if (!deps.baseUrl) {
     const refusal = (await import("./link-child")).linkChildProviderChangeRefusal("ocx account clear");
@@ -520,13 +520,9 @@ async function cmdClear(rest: string[], deps: AccountDeps): Promise<number> {
   }
   const config = classification.config;
   const c = classifyAccount(config, name);
-  if ("error" in c) {
-    console.error(`Error: ${c.error}. Known candidates: ${candidateNames(config)}`);
-    return 1;
-  }
+  if ("error" in c) return reportAccountSelectorError("invalid", `${c.error}. Known candidates: ${candidateNames(config)}`, wantsJson);
   if (c.type !== "codex") {
-    console.error(`Error: ${name} has no automatic-selection pin to clear; clear applies to Codex account pools`);
-    return 1;
+    return reportAccountSelectorError("invalid", `${name} has no automatic-selection pin to clear; clear applies to Codex account pools`, wantsJson);
   }
   const baseUrl = await resolveBaseUrl(deps);
   if (!baseUrl) return proxyUnreachable();
@@ -550,12 +546,16 @@ export async function cmdAccount(args: string[], deps: AccountDeps = {}): Promis
   const [sub, ...rest] = args;
   try {
     if (["pool", "credits", "quota-activation", "anthropic-reset-grants", "use-remaining"].includes(sub ?? "")
-      || (sub === "auto-switch" && rest[0]?.trim().toLowerCase() === "openai"
+      || (sub === "auto-switch" && rest.find(arg => arg !== "--json")?.trim().toLowerCase() === "openai"
         && rest.some(arg => arg === "--account" || arg.startsWith("--account=")))) {
       const { handleAccountPolicyCommand } = await import("./account-policy");
       return handleAccountPolicyCommand(sub as "pool" | "auto-switch" | "credits" | "quota-activation" | "anthropic-reset-grants" | "use-remaining", rest, deps);
     }
     if (sub === "list") return await cmdList(rest, deps);
+    if (sub === "low-quota-events" || sub === "quota" || sub === "diagnostics") {
+      return (await import("./account-observations")).cmdAccountObservation(sub, rest, deps);
+    }
+    if (sub === "failover") return (await import("./account-policy")).cmdPoolThreshold(sub, rest, deps);
     if (sub === "history") {
       const { cmdAccountHistory } = await import("./account-history");
       return await cmdAccountHistory(rest, deps);
@@ -580,8 +580,6 @@ export async function cmdAccount(args: string[], deps: AccountDeps = {}): Promis
       return await cmdResetAffinity(rest, deps);
     }
     if (sub === "pause-exhausted") return await cmdPauseExhausted(rest, deps);
-    if (sub === "strategy") return await cmdStrategy(rest, deps);
-    if (sub === "sticky") return await cmdSticky(rest, deps);
     if (sub === "routes") return await cmdRoutes(rest, deps);
     if (sub === "remove") return await cmdRemove(rest, deps);
     if (sub === "clear-cooldown") return await cmdClearCooldown(rest, deps);
@@ -591,7 +589,12 @@ export async function cmdAccount(args: string[], deps: AccountDeps = {}): Promis
     }
     if (sub === "add-key") return await cmdAddKey(rest, deps);
     if (sub === "import") return await cmdImport(rest, deps);
-    if (sub === "agy") return (await import("./account-agy")).cmdAgyAccount(rest);
+    if (sub === "agy") return await (await import("./account-agy")).cmdAgyAccount(rest, deps);
+    if (sub === "codex-app-server") return await (await import("./account-acp-profiles")).cmdCodexAppServerAccounts(rest, deps);
+    if (sub === "grok-acp") return await (await import("./account-acp-profiles")).cmdGrokAcpAccounts(rest, deps);
+    if (sub === "grok-legacy-oauth") return await (await import("./account-grok-legacy")).cmdGrokLegacyAccounts(rest, deps);
+    if (sub === "claude-cli") return await (await import("./account-claude-cli")).cmdClaudeCliAccounts(rest, deps);
+    if (sub === "vibe-acp") return await (await import("./account-vibe-acp")).cmdVibeAcpAccounts(rest, deps);
     if (sub === "import-orca") {
       const { cmdOrcaImport } = await import("./account-orca-import");
       return await cmdOrcaImport(rest);
@@ -604,9 +607,13 @@ export async function cmdAccount(args: string[], deps: AccountDeps = {}): Promis
       const { handleAccountAuthCommand } = await import("./account-auth");
       return await handleAccountAuthCommand(sub!, rest, deps) ?? 1;
     }
-    console.error(ACCOUNT_USAGE);
-    return 1;
+    return accountUsage("<subcommand>", args, ACCOUNT_USAGE)(
+      sub === undefined || sub.startsWith("-") ? "An account subcommand is required." : `Unknown account subcommand: ${sub}`,
+      { usage: "ocx account <subcommand> ... (see ocx help account)" });
   } catch (err) {
+    // A bounded stdin or option helper can refuse input from inside any handler.
+    if (err instanceof CliUsageError) return reportAccountSelectorError("invalid", err.message, args.includes("--json"));
+    if (sub === "list" && args.includes("--json")) return accountJsonFailure(null);
     console.error(`account: ${err instanceof Error ? err.message : String(err)}`);
     return 1;
   }

@@ -342,7 +342,6 @@ describe("management route registry reconciliation", () => {
         module: "server/management/hermes-profile-routes",
         mutates: false,
         mechanism: "path-constant",
-        exempt: { reason: "gui-only" },
       });
   });
 
@@ -565,9 +564,9 @@ describe("management route registry reconciliation", () => {
   });
 
   test("a multi-method disjunction expands into one route per method", () => {
-    // `PUT || PATCH` on one guard is two routes. A count keyed on line hits saw one.
-    const poolStrategy = MANAGEMENT_ROUTES.filter(r => r.path === "/api/codex-auth/pool-strategy");
-    expect(poolStrategy.map(r => r.method).sort()).toEqual(["PATCH", "PUT"]);
+    // `GET || PUT` on one guard is two routes. A count keyed on line hits saw one.
+    const poolSettings = MANAGEMENT_ROUTES.filter(r => r.path === "/api/pool/settings");
+    expect(poolSettings.map(r => r.method).sort()).toEqual(["GET", "PUT"]);
   });
 
   test("the negated-guard routes are declared, and the dead duplicate is GONE", () => {
@@ -648,11 +647,12 @@ describe("route exemptions stay honest", () => {
     }
   });
 
-  test("no lab route is exempted as local-transport while mutating", () => {
-    const wrong = MANAGEMENT_ROUTES
+  test("only commands that run the same action in process exempt a mutating route as local-transport", () => {
+    // Lab stays out: a local SQLite read cannot start or change an automation run.
+    const mutating = MANAGEMENT_ROUTES
       .filter(r => r.mutates && r.exempt?.reason === "local-transport")
       .map(r => key(r.method, r.path));
-    expect(wrong).toEqual([]);
+    expect(mutating.sort()).toEqual(["POST /api/antigravity-acp/accounts", "POST /api/windows-tray", "PUT /api/feature-safety"]);
   });
 });
 

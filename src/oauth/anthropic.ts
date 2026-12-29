@@ -4,6 +4,7 @@ import { bindAnthropicIdentity, bindAnthropicOrganizationScope, normalizeAnthrop
   normalizeAnthropicOrganizationUuid, resolveAnthropicAccountIdentity } from "./anthropic-identity";
 import { generatePKCE } from "./pkce";
 import type { LocalTokenImportMode, OAuthController, OAuthCredentials } from "./types";
+import { reportRotatedToken, type ReportRotatedToken } from "./credential-protocol/exchange";
 import { outboundProxyConfigured, startupOutboundProxyConfigured } from "../lib/proxy-env";
 import type { AnthropicInstanceId } from "../providers/anthropic-instance-id";
 import { AnthropicLocalCliImportError } from "./store-anthropic-instance";
@@ -80,13 +81,13 @@ function connectionRefusedBeforeSend(error: unknown, url: string): boolean {
   return "syscall" in error && error.syscall === "connect";
 }
 
-async function postJson(url: string, body: Record<string, string | number>): Promise<string> {
+async function postJson(url: string, body: Record<string, string | number>, signal?: AbortSignal): Promise<string> {
   const direct = !startupOutboundProxyConfigured && !outboundProxyConfigured();
   const init: RequestInit & { protocol: "http1.1" } = {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json" },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(30_000),
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000),
     // Pinned Bun 1.4.0: one HTTP/1.1 attempt, no keep-alive reuse or redirect following.
     // Only without an outbound proxy can token-host DNS failure prove no request was sent.
     redirect: "manual",
@@ -268,6 +269,8 @@ export async function loginAnthropic(
     const local = await detectClaudeCodeTokenAsync();
     ctrl.signal?.throwIfAborted();
     if (local) {
+      const { exchangeDetachedLogin, releaseReplacedCliTokens } = await import("./detached-exchange");
+      await releaseReplacedCliTokens("anthropic", local.refresh);
       ctrl.onProgress?.("Found Claude Code token, importing automatically");
       if (local.expires >= Date.now() + 60_000) {
         const identity = await resolveAnthropicAccountIdentity(local.access, ctrl.signal);
@@ -277,7 +280,9 @@ export async function loginAnthropic(
           organizationName: identity.organizationName ?? null } : {}) };
       }
       try {
-        return { ...(await refreshAnthropicToken(local.refresh)), source: "local-cli" };
+        const fresh = await exchangeDetachedLogin("anthropic", local.refresh, "cli",
+          (refresh, attempt) => refreshAnthropicToken(refresh, attempt.signal, undefined, undefined, attempt.rotated), ctrl.signal);
+        return { ...fresh, source: "local-cli" };
       } catch (error) {
         if (importLocal === "only") {
           throw new Error(`Claude Code token expired and could not be refreshed: ${error instanceof Error ? error.message : String(error)}`);
@@ -294,13 +299,17 @@ export async function loginAnthropic(
   return new AnthropicOAuthFlow(ctrl, { codeMode: opts?.codeMode === true }).login();
 }
 
-export async function refreshAnthropicToken(refreshToken: string): Promise<OAuthCredentials> {
+export async function refreshAnthropicToken(
+  refreshToken: string, signal?: AbortSignal, _credential?: OAuthCredentials, _accountId?: string, onRotated?: ReportRotatedToken,
+): Promise<OAuthCredentials> {
   const responseBody = await postJson(TOKEN_URL, {
     grant_type: "refresh_token",
     client_id: CLIENT_ID,
     refresh_token: refreshToken,
-  });
+  }, signal);
+  const answer = parseTokenResponse(responseBody);
+  await reportRotatedToken(answer?.refresh_token, refreshToken, onRotated);
   // Refresh can sit on a request path, so the profile enrichment gets a short deadline. A
   // missed read leaves plan unobserved and the stored label survives through mergeOAuthPlan.
-  return withAccountProfile(parseTokenResponse(responseBody), AbortSignal.timeout(REFRESH_PROFILE_TIMEOUT_MS), refreshToken);
+  return withAccountProfile(answer, AbortSignal.timeout(REFRESH_PROFILE_TIMEOUT_MS), refreshToken);
 }

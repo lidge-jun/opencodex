@@ -21,7 +21,7 @@ ocx init
 
 `ocx init` walks you through:
 
-1. **Pick a provider** — choose one of the 128 selectable built-in presets or `custom` to type a base
+1. **Pick a provider** — choose one of the 130 selectable built-in presets or `custom` to type a base
    URL and adapter.
 2. **API key** — paste a key, or reference an environment variable like `${ANTHROPIC_API_KEY}`.
 3. **Default model** — for key, local, and custom providers, accept the preset or enter a model id.
@@ -125,7 +125,7 @@ providers and models.
 
 If you accepted the Codex prompt in step 1, Codex now talks to opencodex transparently. If you
 declined it, or setup exited because a config already existed, turn on the Codex switch on the
-dashboard's **Connect** page before running Codex. [Codex Integration](/guides/codex-integration/)
+dashboard's **Route** page before running Codex. [Codex Integration](/guides/codex-integration/)
 explains what it changes and how to restore.
 
 ```bash
@@ -175,7 +175,7 @@ After you add providers or models, run `ocx ensure` or restart the proxy so Grok
 ### Other tools
 
 Tools with a managed integration (OpenCode, Pi, Qoder, WorkBuddy, Kilo, Cline, T3 Code and more) are
-connected from the dashboard's **Connect** page or with:
+connected from the dashboard's **Route** page or with:
 
 ```bash
 ocx integration client enable --client <id>

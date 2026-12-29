@@ -29,10 +29,19 @@ async fn p0_sec_1_rejects_non_loopback_bind_and_normalizes_localhost() {
     let home = TestHome::new("p0_sec_1");
     let state = HostState::new(HostConfig::default(), home.dir.clone(), "tok".to_owned(), 0);
     for bad in ["0.0.0.0", "::", "192.168.1.10", "example.com"] {
-        let err = start_server(Arc::clone(&state), bad, 0).await.err().expect("must fail");
-        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput, "bad host {bad}");
+        let err = start_server(Arc::clone(&state), bad, 0)
+            .await
+            .err()
+            .expect("must fail");
+        assert_eq!(
+            err.kind(),
+            std::io::ErrorKind::InvalidInput,
+            "bad host {bad}"
+        );
     }
-    let srv = start_server(Arc::clone(&state), "localhost", 0).await.unwrap();
+    let srv = start_server(Arc::clone(&state), "localhost", 0)
+        .await
+        .unwrap();
     assert!(srv.addr.ip().is_loopback());
     assert_eq!(srv.base_url(), format!("http://127.0.0.1:{}", srv.port()));
     srv.shutdown().await;
@@ -59,7 +68,10 @@ fn p1_sec_2_admin_token_rejects_symlink_and_oversized_file() {
 
     let created = load_or_create_admin_token(&home.dir, None).unwrap();
     assert_eq!(created.len(), 64);
-    assert_eq!(load_or_create_admin_token(&home.dir, None).unwrap(), created);
+    assert_eq!(
+        load_or_create_admin_token(&home.dir, None).unwrap(),
+        created
+    );
 }
 
 #[tokio::test]
@@ -111,7 +123,9 @@ async fn p1_sec_3_ssrf_default_deny_blocks_loopback_when_allow_private_omitted()
         Method::POST,
         "/v1/responses",
         None,
-        Some(Bytes::from(json!({"model":"p1/m1","input":"ssrf"}).to_string())),
+        Some(Bytes::from(
+            json!({"model":"p1/m1","input":"ssrf"}).to_string(),
+        )),
     )
     .await;
     assert_eq!(st, StatusCode::BAD_GATEWAY);
@@ -143,12 +157,16 @@ async fn p1_sec_1_and_4_api_preauth_csrf_host_origin_and_content_type() {
     assert_eq!(st, StatusCode::NOT_FOUND);
 
     // P1-SEC-4: Non-loopback Host header rejected with 403.
-    let send_custom = |host: String, origin: Option<&'static str>, ct: &'static str, path: &'static str, method: Method| async move {
+    let send_custom = |host: String,
+                       origin: Option<&'static str>,
+                       ct: &'static str,
+                       path: &'static str,
+                       method: Method| async move {
         let stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
         let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
             .await
             .unwrap();
-        tokio::spawn(async move {
+        common::spawn_fixture(async move {
             let _ = conn.await;
         });
         let mut b = Request::builder()
@@ -167,15 +185,36 @@ async fn p1_sec_1_and_4_api_preauth_csrf_host_origin_and_content_type() {
     };
 
     assert_eq!(
-        send_custom("evil.com:8080".into(), None, "application/json", "/healthz", Method::GET).await,
+        send_custom(
+            "evil.com:8080".into(),
+            None,
+            "application/json",
+            "/healthz",
+            Method::GET
+        )
+        .await,
         StatusCode::FORBIDDEN
     );
     assert_eq!(
-        send_custom(format!("127.0.0.1:{port}"), Some("https://evil.com"), "application/json", "/v1/responses", Method::POST).await,
+        send_custom(
+            format!("127.0.0.1:{port}"),
+            Some("https://evil.com"),
+            "application/json",
+            "/v1/responses",
+            Method::POST
+        )
+        .await,
         StatusCode::FORBIDDEN
     );
     assert_eq!(
-        send_custom(format!("127.0.0.1:{port}"), None, "text/plain", "/v1/responses", Method::POST).await,
+        send_custom(
+            format!("127.0.0.1:{port}"),
+            None,
+            "text/plain",
+            "/v1/responses",
+            Method::POST
+        )
+        .await,
         StatusCode::UNSUPPORTED_MEDIA_TYPE
     );
     // Multi-Origin header bypass must be rejected with 403.
@@ -184,7 +223,7 @@ async fn p1_sec_1_and_4_api_preauth_csrf_host_origin_and_content_type() {
         let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
             .await
             .unwrap();
-        tokio::spawn(async move {
+        common::spawn_fixture(async move {
             let _ = conn.await;
         });
         let req = Request::builder()
@@ -226,7 +265,13 @@ async fn p1_host_1_lingering_upstream_after_completed_exits_promptly() {
     let body = Bytes::from(json!({"model":"p1/m1","stream":true,"input":"linger"}).to_string());
     let (status, _, bytes) = tokio::time::timeout(
         Duration::from_secs(2),
-        send_http(server.port(), Method::POST, "/v1/responses", None, Some(body)),
+        send_http(
+            server.port(),
+            Method::POST,
+            "/v1/responses",
+            None,
+            Some(body),
+        ),
     )
     .await
     .expect("must finish promptly once response.completed arrives");
@@ -268,8 +313,16 @@ async fn p1_host_2_bare_error_followed_by_tcp_reset_preserves_bare_verdict() {
     .await;
 
     let server = spawn_host(&home, make_host_config(p1, p1)).await;
-    let body = Bytes::from(json!({"model":"p1/m1","stream":true,"input":"reset-after-bare"}).to_string());
-    let (status, _, bytes) = send_http(server.port(), Method::POST, "/v1/responses", None, Some(body)).await;
+    let body =
+        Bytes::from(json!({"model":"p1/m1","stream":true,"input":"reset-after-bare"}).to_string());
+    let (status, _, bytes) = send_http(
+        server.port(),
+        Method::POST,
+        "/v1/responses",
+        None,
+        Some(body),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     let text = String::from_utf8(bytes.to_vec()).unwrap();
     assert!(text.contains("server_is_overloaded"));
@@ -310,8 +363,16 @@ async fn p1_host_6_non_sse_200_body_reset_seals_without_p2_failover() {
     .await;
 
     let server = spawn_host(&home, make_host_config(p1, p2)).await;
-    let body = Bytes::from(json!({"model":"combo/fast","stream":false,"input":"no-replay"}).to_string());
-    let (st, _, _) = send_http(server.port(), Method::POST, "/v1/responses", None, Some(body)).await;
+    let body =
+        Bytes::from(json!({"model":"combo/fast","stream":false,"input":"no-replay"}).to_string());
+    let (st, _, _) = send_http(
+        server.port(),
+        Method::POST,
+        "/v1/responses",
+        None,
+        Some(body),
+    )
+    .await;
     assert_eq!(st, StatusCode::BAD_GATEWAY);
     assert_eq!(p2_hits.load(Ordering::SeqCst), 0);
 
@@ -351,8 +412,17 @@ async fn retryable_503_with_truncated_body_still_fails_over_to_p2() {
     .await;
 
     let server = spawn_host(&home, make_host_config(p1, p2)).await;
-    let body = Bytes::from(json!({"model":"combo/fast","stream":false,"input":"failover-503"}).to_string());
-    let (st, _, _) = send_http(server.port(), Method::POST, "/v1/responses", None, Some(body)).await;
+    let body = Bytes::from(
+        json!({"model":"combo/fast","stream":false,"input":"failover-503"}).to_string(),
+    );
+    let (st, _, _) = send_http(
+        server.port(),
+        Method::POST,
+        "/v1/responses",
+        None,
+        Some(body),
+    )
+    .await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(p2_hits.load(Ordering::SeqCst), 1);
     server.shutdown().await;
@@ -366,11 +436,23 @@ fn p1_host_3_and_4_flat_error_type_and_terminal_status_classification() {
     assert_eq!(bare.status, 503);
 
     assert_eq!(
-        status_for_terminal(TerminalKind::Incomplete, None, None, None, Some("max_output_tokens")),
+        status_for_terminal(
+            TerminalKind::Incomplete,
+            None,
+            None,
+            None,
+            Some("max_output_tokens")
+        ),
         200
     );
     assert_eq!(
-        status_for_terminal(TerminalKind::Incomplete, None, None, None, Some("adapter_eof")),
+        status_for_terminal(
+            TerminalKind::Incomplete,
+            None,
+            None,
+            None,
+            Some("adapter_eof")
+        ),
         502
     );
     assert_eq!(
@@ -378,19 +460,43 @@ fn p1_host_3_and_4_flat_error_type_and_terminal_status_classification() {
         502
     );
     assert_eq!(
-        status_for_terminal(TerminalKind::Failed, None, Some("invalid_request_error"), None, None),
+        status_for_terminal(
+            TerminalKind::Failed,
+            None,
+            Some("invalid_request_error"),
+            None,
+            None
+        ),
         400
     );
     assert_eq!(
-        status_for_terminal(TerminalKind::Failed, None, Some("authentication_error"), None, None),
+        status_for_terminal(
+            TerminalKind::Failed,
+            None,
+            Some("authentication_error"),
+            None,
+            None
+        ),
         401
     );
     assert_eq!(
-        status_for_terminal(TerminalKind::Failed, None, None, Some("permission_denied"), None),
+        status_for_terminal(
+            TerminalKind::Failed,
+            None,
+            None,
+            Some("permission_denied"),
+            None
+        ),
         403
     );
     assert_eq!(
-        status_for_terminal(TerminalKind::Failed, None, None, Some("rate_limit_exceeded"), None),
+        status_for_terminal(
+            TerminalKind::Failed,
+            None,
+            None,
+            Some("rate_limit_exceeded"),
+            None
+        ),
         429
     );
 
@@ -463,7 +569,9 @@ async fn p1_host_4_and_5_incomplete_status_and_gate_reset_across_failover() {
         Method::POST,
         "/v1/responses",
         None,
-        Some(Bytes::from(json!({"model":"combo/fast","stream":true,"input":"max-tok"}).to_string())),
+        Some(Bytes::from(
+            json!({"model":"combo/fast","stream":true,"input":"max-tok"}).to_string(),
+        )),
     )
     .await;
     assert_eq!(s1, StatusCode::OK);
@@ -474,7 +582,9 @@ async fn p1_host_4_and_5_incomplete_status_and_gate_reset_across_failover() {
         Method::POST,
         "/v1/responses",
         None,
-        Some(Bytes::from(json!({"model":"p2/m2","stream":true,"input":"bad-req"}).to_string())),
+        Some(Bytes::from(
+            json!({"model":"p2/m2","stream":true,"input":"bad-req"}).to_string(),
+        )),
     )
     .await;
     assert_eq!(s2, StatusCode::OK);

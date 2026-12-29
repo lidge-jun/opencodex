@@ -4,6 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { repoPath } from "../helpers/repo-root";
+import { copyUpdateRuntime } from "../helpers/update-runtime-tree";
 import { encodeOrchestratedExpect, issueOrchestratedResultCapability } from "../../src/update/orchestrated-session.mjs";
 import { createUpdatePlanToken } from "../../src/update/orchestrated-token.mjs";
 import { inspectUpdateMarker, inspectUpdateSyncMutex } from "../../src/update/sync-update-mutex.mjs";
@@ -33,7 +34,7 @@ test.skipIf(process.platform === "win32")("pnpm child reports unchanged active t
   const pkg = join(group, "node_modules/@bitkyc08/opencodex"), result = join(root, "result.json"), log = join(root, "pnpm.log");
   mkdirSync(home); mkdirSync(bin); mkdirSync(pkg, { recursive: true }); mkdirSync(store, { recursive: true });
   try {
-    cpSync(repoPath("src"), join(pkg, "src"), { recursive: true }); cpSync(repoPath("bin"), join(pkg, "bin"), { recursive: true });
+    copyUpdateRuntime(pkg);
     const launcher = join(pkg, "bin/ocx.mjs"), launcherSource = readFileSync(launcher, "utf8");
     const instrumented = launcherSource.replace('import { existsSync, readFileSync, readdirSync } from "node:fs";',
       'import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";').replace('    // Never replace package files under a live proxy',
@@ -126,5 +127,12 @@ test.skipIf(process.platform === "win32")("pnpm child reports unchanged active t
     const parentApplied = parent();
     expect({ status: parentApplied.status, stderr: parentApplied.stderr }).toMatchObject({ status: 0 });
     expect(JSON.parse(parentApplied.stdout)).toMatchObject({ applied: true, toVersion: "2.1.0" });
+    expireFixtureFence(home);
+    // Killed right after pnpm had installed the newest version: the next update has nothing to install, but closes the attempt.
+    const journal = join(home, "update/journal.json"), { activeRoot: _activeRoot, ...committed } = JSON.parse(readFileSync(journal, "utf8"));
+    writeFileSync(journal, JSON.stringify({ ...committed, phase: "pre_spawn" }));
+    const current = spawnSync(node, [join(pkg, "bin/ocx.mjs"), "update"], { cwd: root, env: parentEnv, encoding: "utf8", timeout: 30000 });
+    expect({ status: current.status, stdout: current.stdout, stderr: current.stderr }).toMatchObject({ status: 0, stdout: expect.stringContaining("Already on the latest") });
+    expect(JSON.parse(readFileSync(journal, "utf8"))).toMatchObject({ attempt: committed.attempt, phase: "recovery_required" });
   } finally { rmSync(root, { recursive: true, force: true }); }
 }, 90000);

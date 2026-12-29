@@ -52,11 +52,15 @@ rl.on("line", (line: string) => {
     let rt_same = AcpRuntime::new(env.config_with_binary(&bin_same));
     let (cancel_tx, cancel_rx) = watch::channel(false);
     let err = rt_same
-        .run_turn(interactive_request("same-read", None), Some(cancel_rx), |ev| {
-            if matches!(ev, TurnEvent::TextDelta(_)) {
-                let _ = cancel_tx.send(true);
-            }
-        })
+        .run_turn(
+            interactive_request("same-read", None),
+            Some(cancel_rx),
+            |ev| {
+                if matches!(ev, TurnEvent::TextDelta(_)) {
+                    let _ = cancel_tx.send(true);
+                }
+            },
+        )
         .await
         .expect_err("cancel between frames in same read must return Cancelled");
     assert!(matches!(err, AcpError::Cancelled { .. }), "got {err:?}");
@@ -108,7 +112,13 @@ setInterval(() => {}, 10000);
         .await
         .expect_err("fatal stderr during blocked stdin write must fail with HarnessFailed");
     assert!(
-        matches!(err_block, AcpError::Failure { code: AcpFailureCode::HarnessFailed, .. }),
+        matches!(
+            err_block,
+            AcpError::Failure {
+                code: AcpFailureCode::HarnessFailed,
+                ..
+            }
+        ),
         "expected HarnessFailed, got {err_block:?}"
     );
 
@@ -157,7 +167,7 @@ setInterval(() => {}, 10000);
     );
     let rt_sw = AcpRuntime::new(env.config_with_binary(&bin_sw));
     let (sw_cancel_tx, sw_cancel_rx) = watch::channel(false);
-    tokio::spawn(async move {
+    common::spawn_fixture(async move {
         tokio::time::sleep(Duration::from_millis(80)).await;
         let _ = sw_cancel_tx.send(true);
     });
@@ -165,7 +175,10 @@ setInterval(() => {}, 10000);
         .run_turn(interactive_request("sw", None), Some(sw_cancel_rx), |_| {})
         .await
         .expect_err("cancel during model-switch write must return Cancelled");
-    assert!(matches!(err_sw, AcpError::Cancelled { .. }), "got {err_sw:?}");
+    assert!(
+        matches!(err_sw, AcpError::Cancelled { .. }),
+        "got {err_sw:?}"
+    );
 }
 
 #[tokio::test]
@@ -215,16 +228,23 @@ setInterval(() => {}, 10000);
     // #5 & #11: Cancelling reclaim_idle_live mid-reap still completes cleanup via independent owner.
     let rt_reclaim = std::sync::Arc::new(AcpRuntime::new(env.config_with_binary(&bin_slow)));
     let out1 = rt_reclaim
-        .run_turn(interactive_request("hello", Some("reclaim-cancel-owner")), None, |_| {})
+        .run_turn(
+            interactive_request("hello", Some("reclaim-cancel-owner")),
+            None,
+            |_| {},
+        )
         .await
         .expect("turn 1");
     let pid1 = out1.child_pid;
     let rt_bg = std::sync::Arc::clone(&rt_reclaim);
-    let reclaim_task = tokio::spawn(async move { rt_bg.reclaim_idle_live(true).await });
+    let reclaim_task = common::spawn_fixture(async move { rt_bg.reclaim_idle_live(true).await });
     tokio::time::sleep(Duration::from_millis(25)).await;
     reclaim_task.abort();
     tokio::time::sleep(Duration::from_millis(400)).await;
-    assert!(!is_pid_alive(pid1), "child PID {pid1} must be reaped despite caller abort");
+    assert!(
+        !is_pid_alive(pid1),
+        "child PID {pid1} must be reaped despite caller abort"
+    );
     let mut req2 = interactive_request("follow", Some("reclaim-cancel-owner"));
     req2.messages = vec![
         ChatMessage::user("hello"),
@@ -252,7 +272,11 @@ setInterval(() => {}, 10000);
     cfg_swap.pool_limits.live_idle_ttl = Duration::from_millis(5);
     let rt_swap = AcpRuntime::new(cfg_swap);
     let swap1 = rt_swap
-        .run_turn(interactive_request("swap1", Some("swap-owner")), None, |_| {})
+        .run_turn(
+            interactive_request("swap1", Some("swap-owner")),
+            None,
+            |_| {},
+        )
         .await
         .unwrap();
     let ws_swap = swap1.workspace_dir.clone();
@@ -261,7 +285,7 @@ setInterval(() => {}, 10000);
     tokio::time::sleep(Duration::from_millis(20)).await;
     // Mutate binary while step 1 is reaping the stale child -> hits step 5 fingerprint mismatch!
     let bin_swap_bg = bin_swap.clone();
-    tokio::spawn(async move {
+    common::spawn_fixture(async move {
         tokio::time::sleep(Duration::from_millis(40)).await;
         let mut content = fs::read_to_string(&bin_swap_bg).unwrap_or_default();
         content.push_str("# mutated-during-startup\n");
@@ -278,7 +302,13 @@ setInterval(() => {}, 10000);
         .await
         .expect_err("binary mutated during startup must fail fingerprint check");
     assert!(
-        matches!(err_swap2, AcpError::Failure { code: AcpFailureCode::Unavailable, .. }),
+        matches!(
+            err_swap2,
+            AcpError::Failure {
+                code: AcpFailureCode::Unavailable,
+                ..
+            }
+        ),
         "expected Unavailable, got {err_swap2:?}"
     );
     assert!(
@@ -308,7 +338,13 @@ setInterval(() => {}, 10000);
             .await
             .expect_err("shutdown FailAndRetire during keep must fail turn with HarnessFailed");
         assert!(
-            matches!(err, AcpError::Failure { code: AcpFailureCode::HarnessFailed, .. }),
+            matches!(
+                err,
+                AcpError::Failure {
+                    code: AcpFailureCode::HarnessFailed,
+                    ..
+                }
+            ),
             "limits=({max_kept},{max_live}) expected HarnessFailed, got {err:?}"
         );
         rt.shutdown().await;

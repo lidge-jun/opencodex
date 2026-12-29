@@ -1,7 +1,9 @@
 import { readManagementJsonBody, rethrowManagementBodyTooLarge } from "../server/management/body";
 import { mutatePersistedConfig } from "../config";
-import { readConfigDiagnostics } from "../config/diagnostics";
+import { throwNewerVersionRefusal } from "../config/persisted-mutation";
+import { readConfigDiagnostics, readConfigFileSnapshot } from "../config/diagnostics";
 import { adoptPersistedTelemetry } from "../config/live-reconcile";
+import { ConfigWritePublishedError } from "../config/persist-unlocked";
 import { getConfigDir, withConfigDirHardeningSettled } from "../config/paths";
 import { jsonResponse } from "../server/auth-cors";
 import { hasHumanDashboardSession } from "../server/management/consent-session";
@@ -144,20 +146,44 @@ export async function handlePutTelemetryRoute(ctx: ManagementContext): Promise<R
   const decision: OcxTelemetryDecision = rawDecision;
   const nowIso = new Date().toISOString();
   let committed: OcxTelemetryConfig | undefined;
-  const outcome = await withConfigDirHardeningSettled(getConfigDir(), () =>
-    mutatePersistedConfig(fresh => {
-      const prev = fresh.telemetry;
-      const next: OcxTelemetryConfig = {
-        decision,
-        decidedAt: nowIso,
-        noticeShownAt: prev?.noticeShownAt ?? nowIso,
-      };
-      const changed = JSON.stringify(prev) !== JSON.stringify(next);
-      fresh.telemetry = next;
-      committed = structuredClone(next);
-      return { changed, value: next };
-    }),
-  );
+  let outcome: ReturnType<typeof mutatePersistedConfig<OcxTelemetryConfig>>;
+  try {
+    outcome = await withConfigDirHardeningSettled(getConfigDir(), () =>
+      mutatePersistedConfig(fresh => {
+        const prev = fresh.telemetry;
+        const next: OcxTelemetryConfig = {
+          decision,
+          decidedAt: nowIso,
+          noticeShownAt: prev?.noticeShownAt ?? nowIso,
+        };
+        const changed = JSON.stringify(prev) !== JSON.stringify(next);
+        fresh.telemetry = next;
+        committed = structuredClone(next);
+        return { changed, value: next };
+      }),
+    );
+  } catch (error) {
+    if (!(error instanceof ConfigWritePublishedError)) throw error;
+    // The file decides what the running config says, also when another process saved a decision meanwhile.
+    const snapshot = readConfigFileSnapshot();
+    // A file that cannot be read leaves only the decision that was just published.
+    const durable = snapshot.diagnostics.source === "file" ? snapshot.diagnostics.config.telemetry : committed;
+    if (decision === "accepted" && (snapshot.diagnostics.source !== "file" || durable?.decision !== "accepted")) throw error;
+    adoptPersistedTelemetry(ctx.config, structuredClone(durable));
+    // A decline cleans up whatever the file says by now, and no step may keep the next one from running.
+    const cleanup = [clearPendingTelemetryDecision, ...(decision === "declined" ? [deleteTelemetryInstallId] : []), nudgeTelemetryScheduler];
+    for (const step of cleanup) {
+      try { step(); } catch { /* best effort: the published decision stands */ }
+    }
+    return jsonResponse({
+      ok: false,
+      success: false,
+      published: true,
+      warning: "config_bookkeeping_failed",
+      bookkeepingError: { code: "config_bookkeeping_failed" },
+    }, 500, ctx.req, ctx.config);
+  }
+  throwNewerVersionRefusal(outcome);
   if (outcome.status === "unavailable" && outcome.reason === "missing") {
     // A fresh install's first-run popup can answer before any config.json exists; hold the
     // decision so creating a config here does not make `ocx init` skip setup.

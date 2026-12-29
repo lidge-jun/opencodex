@@ -28,6 +28,7 @@ import { findLiveProxy, isPackageTreeFencedHealthz, probeEndpointLiveness } from
 import { inspectGuardedManagerTarget, observeGuardedManagerStopped } from "../service/guarded-manager-target";
 import { assertServiceEnvironmentMatchesInstall } from "../service/guards";
 import { installedServiceListenPort } from "../service/health";
+import { windowsStopDeadlineAt } from "../service/windows-stop-deadline";
 import type { StartExitTeardown } from "./dispatch";
 import type { StopOutcome, StopSharedTeardownFailure, StopSharedTeardownReason } from "./stop-report";
 
@@ -461,7 +462,7 @@ export async function preflightConnectedClientStop(
         const { terminateAttestedClient } = await import("./stop-client-process");
         const guard = stopRestoreWriteGuard(connection.value);
         const verify = () => {
-          try { guard.run(() => {
+          try { guard.check(() => {
             checkRuntime();
             if (loadConfig().port !== identity.port) throw new Error("client_route_port_changed");
           }); }
@@ -532,6 +533,15 @@ export function notOwnedTeardownIsAcceptable(state: ClientConnectionState, stopp
   return stoppingSibling || state.kind !== "connected" || state.value.transport !== "link";
 }
 
+/** Half of the 3 s the checked Windows stop reserves for its last steps (windows-stop-budget.ts). */
+const BOUNDARY_LOCK_RETRY_BUDGET_MS = 1_500;
+const BOUNDARY_LOCK_RETRY_FIRST_DELAY_MS = 25;
+const BOUNDARY_LOCK_RETRY_MAX_DELAY_MS = 250;
+
+function isClientLifecycleBusy(error: unknown): boolean {
+  return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "client_lifecycle_busy";
+}
+
 /**
  * Re-read connection ownership at the parent restore boundary (#7736). A hub connection
  * committed while the stop was in flight owns Codex routing, the catalog and Grok, so the
@@ -539,16 +549,32 @@ export function notOwnedTeardownIsAcceptable(state: ClientConnectionState, stopp
  * under the client lifecycle lock (L), so this early read takes L. Each subsequent write
  * repeats the check under C via stopRestoreWriteGuard; the early read grants no write authority.
  * A busy or failing lock proves nothing either way.
+ *
+ * L belongs to the OS user and is acquired without waiting, so any command that holds it for a
+ * moment would fail a stop whose proxy is already down. Only that contention is retried, here
+ * and not in the lock: other callers rely on its immediate answer. The stop holds neither N nor
+ * C at this point, and each attempt reads the state again. No retry starts once the budget is
+ * spent or, on Windows, once the stop's own deadline has passed.
  */
 export function restoreBoundaryOwnership(deps: {
   read?: typeof readClientConnectionState;
   withLifecycle?: typeof withClientLifecycleSync;
+  now?: () => number;
+  sleep?: (milliseconds: number) => void;
+  deadlineAt?: number;
 } = {}): RestoreBoundaryOwnership {
   const read = deps.read ?? readClientConnectionState;
-  try {
-    return (deps.withLifecycle ?? withClientLifecycleSync)(() => inspectStopRestoreOwnership(read));
-  } catch {
-    return "unproven";
+  const now = deps.now ?? (() => performance.now());
+  const stopDeadlineAt = deps.deadlineAt ?? (process.platform === "win32" ? windowsStopDeadlineAt() : Number.POSITIVE_INFINITY);
+  const giveUpAt = Math.min(now() + BOUNDARY_LOCK_RETRY_BUDGET_MS, stopDeadlineAt);
+  for (let delay = BOUNDARY_LOCK_RETRY_FIRST_DELAY_MS; ; delay = Math.min(delay * 2, BOUNDARY_LOCK_RETRY_MAX_DELAY_MS)) {
+    try {
+      return (deps.withLifecycle ?? withClientLifecycleSync)(() => inspectStopRestoreOwnership(read));
+    } catch (error) {
+      if (!isClientLifecycleBusy(error) || now() + delay >= giveUpAt) return "unproven";
+      (deps.sleep ?? Bun.sleepSync)(delay);
+      if (now() >= giveUpAt) return "unproven"; // The sleep can wake late.
+    }
   }
 }
 
@@ -577,7 +603,7 @@ export interface SharedTeardownRestoreDeps {
   readConnection?: typeof readClientConnectionState;
   hasLinkEvidence?: () => Promise<boolean>;
   restoreLink?: (connection: Extract<ClientConnectionState, { kind: "connected" }>["value"]) => Promise<boolean>;
-  createGuard?: typeof stopRestoreWriteGuard;
+  createGuard?: () => Pick<ReturnType<typeof stopRestoreWriteGuard>, "boundary" | "run">;
   restoreCodex?: typeof restoreNativeCodexAsync;
   stripGrok?: typeof stripGrokConfig;
 }

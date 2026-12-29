@@ -25,12 +25,12 @@ These answer in the CLI head and never reach the proxy, so they work with nothin
 
 | Chapter | Declared capabilities |
 |---|---|
-| [lifecycle](01_surface_lifecycle.md) | 21 |
-| [providers-models](01_surface_providers-models.md) | 61 |
-| [accounts](01_surface_accounts.md) | 45 |
+| [lifecycle](01_surface_lifecycle.md) | 25 |
+| [providers-models](01_surface_providers-models.md) | 62 |
+| [accounts](01_surface_accounts.md) | 80 |
 | [agents-routing](01_surface_agents-routing.md) | 80 |
-| [integrations](01_surface_integrations.md) | 48 |
-| [observe-system](01_surface_observe-system.md) | 101 |
+| [integrations](01_surface_integrations.md) | 56 |
+| [observe-system](01_surface_observe-system.md) | 103 |
 | [access-remote](01_surface_access-remote.md) | 57 |
 | [lab](01_surface_lab.md) | 21 |
 
@@ -151,6 +151,10 @@ Original invocation order. These headings preserve links to the previous single-
 
 [State-changing task](01_surface_access-remote.md#ocx-connect-rotate)
 
+### `ocx restart`
+
+[State-changing task](01_surface_lifecycle.md#ocx-restart)
+
 ### `ocx update`
 
 [State-changing task](01_surface_observe-system.md#ocx-update)
@@ -175,69 +179,9 @@ Original invocation order. These headings preserve links to the previous single-
 
 [State-changing task](01_surface_observe-system.md#ocx-companion)
 
-### `ocx account login`
-
-[State-changing task](01_surface_accounts.md#ocx-account-login)
-
-### `ocx account history`
-
-[Read-oriented task](01_surface_accounts.md#ocx-account-history)
-
-### `ocx account main reauth`
-
-[State-changing task](01_surface_accounts.md#ocx-account-main-reauth)
-
-### `ocx account list`
-
-[Read-oriented task](01_surface_accounts.md#ocx-account-list)
-
-### `ocx account agy`
-
-[State-changing task](01_surface_accounts.md#ocx-account-agy)
-
-### `ocx account import-orca`
-
-[State-changing task](01_surface_accounts.md#ocx-account-import-orca)
-
-### `ocx account refresh`
-
-[State-changing task](01_surface_accounts.md#ocx-account-refresh)
-
-### `ocx account grok-reset-coupons`
-
-[State-changing task](01_surface_accounts.md#ocx-account-grok-reset-coupons)
-
 ### `ocx usage`
 
 [Read-oriented task](01_surface_observe-system.md#ocx-usage)
-
-### `ocx account pause`
-
-[State-changing task](01_surface_accounts.md#ocx-account-pause)
-
-### `ocx account resume`
-
-[State-changing task](01_surface_accounts.md#ocx-account-resume)
-
-### `ocx account pause-exhausted`
-
-[State-changing task](01_surface_accounts.md#ocx-account-pause-exhausted)
-
-### `ocx account strategy`
-
-[State-changing task](01_surface_accounts.md#ocx-account-strategy)
-
-### `ocx account sticky`
-
-[State-changing task](01_surface_accounts.md#ocx-account-sticky)
-
-### `ocx account routes`
-
-[State-changing task](01_surface_accounts.md#ocx-account-routes)
-
-### `ocx account auto-switch`
-
-[State-changing task](01_surface_accounts.md#ocx-account-auto-switch)
 
 ### `ocx logs`
 
@@ -327,10 +271,6 @@ Original invocation order. These headings preserve links to the previous single-
 
 [State-changing task](01_surface_observe-system.md#ocx-system-codex-restart)
 
-### `ocx claude config`
-
-[State-changing task](01_surface_integrations.md#ocx-claude-config)
-
 ### `ocx claude intercept start`
 
 [State-changing task](01_surface_integrations.md#ocx-claude-intercept-start)
@@ -375,22 +315,6 @@ Original invocation order. These headings preserve links to the previous single-
 
 [State-changing task](01_surface_lifecycle.md#ocx-sync)
 
-### `ocx agent subagents force`
-
-[State-changing task](01_surface_agents-routing.md#ocx-agent-subagents-force)
-
-### `ocx agent request-user-input`
-
-[State-changing task](01_surface_agents-routing.md#ocx-agent-request-user-input)
-
-### `ocx agent roles`
-
-[State-changing task](01_surface_agents-routing.md#ocx-agent-roles)
-
-### `ocx agent injection`
-
-[State-changing task](01_surface_agents-routing.md#ocx-agent-injection)
-
 ### `ocx api protocols`
 
 [Read-oriented task](01_surface_access-remote.md#ocx-api-protocols)
@@ -406,6 +330,106 @@ Original invocation order. These headings preserve links to the previous single-
 ### `ocx api explain`
 
 [Read-oriented task](01_surface_access-remote.md#ocx-api-explain)
+
+### `ocx account login`
+
+[State-changing task](01_surface_accounts.md#ocx-account-login)
+
+### `ocx account low-quota-events`
+
+[Read-oriented task](01_surface_accounts.md#ocx-account-low-quota-events)
+
+### `ocx account history`
+
+[Read-oriented task](01_surface_accounts.md#ocx-account-history)
+
+### `ocx account main reauth`
+
+[State-changing task](01_surface_accounts.md#ocx-account-main-reauth)
+
+### `ocx account list`
+
+[Read-oriented task](01_surface_accounts.md#ocx-account-list)
+
+### `ocx account agy`
+
+[State-changing task](01_surface_accounts.md#ocx-account-agy)
+
+### `ocx account agy status`
+
+[Read-oriented task](01_surface_accounts.md#ocx-account-agy-status)
+
+### `ocx account agy list`
+
+[Read-oriented task](01_surface_accounts.md#ocx-account-agy-list)
+
+### `ocx account quota`
+
+[Read-oriented task](01_surface_accounts.md#ocx-account-quota)
+
+### `ocx account diagnostics`
+
+[Read-oriented task](01_surface_accounts.md#ocx-account-diagnostics)
+
+### `ocx account failover`
+
+[State-changing task](01_surface_accounts.md#ocx-account-failover)
+
+### `ocx account import-orca`
+
+[State-changing task](01_surface_accounts.md#ocx-account-import-orca)
+
+### `ocx account refresh`
+
+[State-changing task](01_surface_accounts.md#ocx-account-refresh)
+
+### `ocx account grok-reset-coupons`
+
+[Read-oriented task](01_surface_accounts.md#ocx-account-grok-reset-coupons)
+
+### `ocx account pause`
+
+[State-changing task](01_surface_accounts.md#ocx-account-pause)
+
+### `ocx account resume`
+
+[State-changing task](01_surface_accounts.md#ocx-account-resume)
+
+### `ocx account pause-exhausted`
+
+[State-changing task](01_surface_accounts.md#ocx-account-pause-exhausted)
+
+### `ocx account routes`
+
+[State-changing task](01_surface_accounts.md#ocx-account-routes)
+
+### `ocx account auto-switch`
+
+[State-changing task](01_surface_accounts.md#ocx-account-auto-switch)
+
+### `ocx claude config`
+
+[State-changing task](01_surface_integrations.md#ocx-claude-config)
+
+### `ocx claude config tier-defaults`
+
+[State-changing task](01_surface_integrations.md#ocx-claude-config-tier-defaults)
+
+### `ocx agent subagents force`
+
+[State-changing task](01_surface_agents-routing.md#ocx-agent-subagents-force)
+
+### `ocx agent request-user-input`
+
+[State-changing task](01_surface_agents-routing.md#ocx-agent-request-user-input)
+
+### `ocx agent roles`
+
+[State-changing task](01_surface_agents-routing.md#ocx-agent-roles)
+
+### `ocx agent injection`
+
+[State-changing task](01_surface_agents-routing.md#ocx-agent-injection)
 
 ### `ocx api policy`
 
@@ -538,6 +562,10 @@ Original invocation order. These headings preserve links to the previous single-
 ### `ocx models new-arrivals`
 
 [Read-oriented task](01_surface_providers-models.md#ocx-models-new-arrivals)
+
+### `ocx models acknowledge`
+
+[State-changing task](01_surface_providers-models.md#ocx-models-acknowledge)
 
 ### `ocx models discover`
 
@@ -697,7 +725,7 @@ Original invocation order. These headings preserve links to the previous single-
 
 ### `ocx account reset-credits`
 
-[State-changing task](01_surface_accounts.md#ocx-account-reset-credits)
+[Read-oriented task](01_surface_accounts.md#ocx-account-reset-credits)
 
 ### `ocx account main doctor`
 
@@ -750,6 +778,126 @@ Original invocation order. These headings preserve links to the previous single-
 ### `ocx account anthropic-reset-grants`
 
 [Read-oriented task](01_surface_accounts.md#ocx-account-anthropic-reset-grants)
+
+### `ocx account codex-app-server list`
+
+[Read-oriented task](01_surface_accounts.md#ocx-account-codex-app-server-list)
+
+### `ocx account codex-app-server add`
+
+[State-changing task](01_surface_accounts.md#ocx-account-codex-app-server-add)
+
+### `ocx account codex-app-server use`
+
+[State-changing task](01_surface_accounts.md#ocx-account-codex-app-server-use)
+
+### `ocx account codex-app-server label`
+
+[State-changing task](01_surface_accounts.md#ocx-account-codex-app-server-label)
+
+### `ocx account codex-app-server remove`
+
+[State-changing task](01_surface_accounts.md#ocx-account-codex-app-server-remove)
+
+### `ocx account codex-app-server quota`
+
+[Read-oriented task](01_surface_accounts.md#ocx-account-codex-app-server-quota)
+
+### `ocx account grok-acp list`
+
+[Read-oriented task](01_surface_accounts.md#ocx-account-grok-acp-list)
+
+### `ocx account grok-acp add`
+
+[State-changing task](01_surface_accounts.md#ocx-account-grok-acp-add)
+
+### `ocx account grok-acp use`
+
+[State-changing task](01_surface_accounts.md#ocx-account-grok-acp-use)
+
+### `ocx account grok-acp label`
+
+[State-changing task](01_surface_accounts.md#ocx-account-grok-acp-label)
+
+### `ocx account grok-acp remove`
+
+[State-changing task](01_surface_accounts.md#ocx-account-grok-acp-remove)
+
+### `ocx account grok-acp quota`
+
+[Read-oriented task](01_surface_accounts.md#ocx-account-grok-acp-quota)
+
+### `ocx account grok-legacy-oauth status`
+
+[Read-oriented task](01_surface_accounts.md#ocx-account-grok-legacy-oauth-status)
+
+### `ocx account grok-legacy-oauth login`
+
+[State-changing task](01_surface_accounts.md#ocx-account-grok-legacy-oauth-login)
+
+### `ocx account grok-legacy-oauth cancel`
+
+[State-changing task](01_surface_accounts.md#ocx-account-grok-legacy-oauth-cancel)
+
+### `ocx account grok-legacy-oauth quota`
+
+[Read-oriented task](01_surface_accounts.md#ocx-account-grok-legacy-oauth-quota)
+
+### `ocx account claude-cli list`
+
+[Read-oriented task](01_surface_accounts.md#ocx-account-claude-cli-list)
+
+### `ocx account claude-cli add`
+
+[State-changing task](01_surface_accounts.md#ocx-account-claude-cli-add)
+
+### `ocx account claude-cli use`
+
+[State-changing task](01_surface_accounts.md#ocx-account-claude-cli-use)
+
+### `ocx account claude-cli label`
+
+[State-changing task](01_surface_accounts.md#ocx-account-claude-cli-label)
+
+### `ocx account claude-cli remove`
+
+[State-changing task](01_surface_accounts.md#ocx-account-claude-cli-remove)
+
+### `ocx account claude-cli refresh-quota`
+
+[State-changing task](01_surface_accounts.md#ocx-account-claude-cli-refresh-quota)
+
+### `ocx account claude-cli settings`
+
+[State-changing task](01_surface_accounts.md#ocx-account-claude-cli-settings)
+
+### `ocx account vibe-acp list`
+
+[Read-oriented task](01_surface_accounts.md#ocx-account-vibe-acp-list)
+
+### `ocx account vibe-acp add`
+
+[State-changing task](01_surface_accounts.md#ocx-account-vibe-acp-add)
+
+### `ocx account vibe-acp use`
+
+[State-changing task](01_surface_accounts.md#ocx-account-vibe-acp-use)
+
+### `ocx account vibe-acp label`
+
+[State-changing task](01_surface_accounts.md#ocx-account-vibe-acp-label)
+
+### `ocx account vibe-acp clear-cooldown`
+
+[State-changing task](01_surface_accounts.md#ocx-account-vibe-acp-clear-cooldown)
+
+### `ocx account vibe-acp remove`
+
+[State-changing task](01_surface_accounts.md#ocx-account-vibe-acp-remove)
+
+### `ocx account vibe-acp settings`
+
+[State-changing task](01_surface_accounts.md#ocx-account-vibe-acp-settings)
 
 ### `ocx media mcp`
 
@@ -846,14 +994,6 @@ Original invocation order. These headings preserve links to the previous single-
 ### `ocx agent status`
 
 [Read-oriented task](01_surface_agents-routing.md#ocx-agent-status)
-
-### `ocx agent effort`
-
-[Read-oriented task](01_surface_agents-routing.md#ocx-agent-effort)
-
-### `ocx agent effort set`
-
-[State-changing task](01_surface_agents-routing.md#ocx-agent-effort-set)
 
 ### `ocx agent subagents`
 
@@ -1395,6 +1535,10 @@ Original invocation order. These headings preserve links to the previous single-
 
 [Read-oriented task](01_surface_observe-system.md#ocx-system-diagnostics)
 
+### `ocx system diagnostics windows-replace-retries`
+
+[Read-oriented task](01_surface_observe-system.md#ocx-system-diagnostics-windows-replace-retries)
+
 ### `ocx system sync`
 
 [State-changing task](01_surface_observe-system.md#ocx-system-sync)
@@ -1530,6 +1674,18 @@ Original invocation order. These headings preserve links to the previous single-
 ### `ocx companion timeline`
 
 [Read-oriented task](01_surface_observe-system.md#ocx-companion-timeline)
+
+### `ocx safety status`
+
+[Read-oriented task](01_surface_lifecycle.md#ocx-safety-status)
+
+### `ocx safety disable`
+
+[State-changing task](01_surface_lifecycle.md#ocx-safety-disable)
+
+### `ocx safety enable`
+
+[State-changing task](01_surface_lifecycle.md#ocx-safety-enable)
 
 ### `ocx telemetry status`
 
@@ -1783,8 +1939,52 @@ Original invocation order. These headings preserve links to the previous single-
 
 [State-changing task](01_surface_agents-routing.md#ocx-route-to-sync)
 
+### `ocx quota`
+
+[Read-oriented task](01_surface_accounts.md#ocx-quota)
+
+### `ocx budget status`
+
+[Read-oriented task](01_surface_agents-routing.md#ocx-budget-status)
+
+### `ocx budget clear`
+
+[State-changing task](01_surface_agents-routing.md#ocx-budget-clear)
+
+### `ocx inspect accounts`
+
+[Read-oriented task](01_surface_observe-system.md#ocx-inspect-accounts)
+
+### `ocx integration connections`
+
+[Read-oriented task](01_surface_integrations.md#ocx-integration-connections)
+
+### `ocx integration client list`
+
+[Read-oriented task](01_surface_integrations.md#ocx-integration-client-list)
+
+### `ocx integration client on`
+
+[State-changing task](01_surface_integrations.md#ocx-integration-client-on)
+
+### `ocx integration client off`
+
+[State-changing task](01_surface_integrations.md#ocx-integration-client-off)
+
+### `ocx integration client doctor`
+
+[State-changing task](01_surface_integrations.md#ocx-integration-client-doctor)
+
+### `ocx integration client recover`
+
+[State-changing task](01_surface_integrations.md#ocx-integration-client-recover)
+
+### `ocx integration client profiles`
+
+[Read-oriented task](01_surface_integrations.md#ocx-integration-client-profiles)
+
 ## Counts
 
-- declared capabilities: 434
-- of those, state-changing: 271
+- declared capabilities: 484
+- of those, state-changing: 299
 - head-resolved invocations: 2

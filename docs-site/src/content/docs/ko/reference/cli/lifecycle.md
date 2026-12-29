@@ -141,6 +141,10 @@ dedicated-provider history도 포함됩니다. 상태를 백업하고 이 전체
 설정 디렉터리 안에서 상위 디렉터리가 링크(심볼릭 링크 또는 정션)인 기록된 항목은 그대로 두고 남은 경로로 표시하며,
 실행은 부분 제거로 끝납니다. 그 링크를 실제 디렉터리로 바꾸거나 제거한 뒤 `ocx uninstall`을 다시 실행하면 마무리됩니다.
 
+클라이언트 설정 변경이 중단되었고 처리할 수 없으면(예: 클라이언트 디렉터리가 없거나 더 새로운 opencodex 버전이 변경한 경우)
+제거 명령은 설정 디렉터리를 남겨 두고 클라이언트와 이유를 알려 줍니다. 상황별로 안전하게 마무리하는 방법은
+[중단된 변경](/ko/guides/integrations/#interrupted-changes)을 참조하십시오.
+
 ## 상태 및 헬스
 
 ### `ocx status [--json]`
@@ -574,7 +578,7 @@ ocx update
 
 ## Remote Hub 클라이언트 라이프사이클
 
-`ocx connect <url> --pairing-code-stdin`, `ocx connect status`, `ocx sync`, `ocx connect rotate --pairing-code-stdin`을 사용합니다. `ocx disconnect`는 오프라인에서도 로컬 상태를 복원하지만 허브 키는 폐기하지 않습니다. 연결 중에는 `ocx connect revoke --admin-token-stdin`으로 저장된 `apiKeyId`를 폐기할 수 있고, 연결을 끊은 뒤에는 허브의 **연결 → API 키**를 사용해야 합니다. 비밀값은 stdin으로만 전달하고 argv에 넣지 마세요.
+`ocx connect <url> --pairing-code-stdin`, `ocx connect status`, `ocx sync`, `ocx connect rotate --pairing-code-stdin`을 사용합니다. `ocx disconnect`는 오프라인에서도 로컬 상태를 복원하지만 허브 키는 폐기하지 않습니다. 연결 중에는 `ocx connect revoke --admin-token-stdin`으로 저장된 `apiKeyId`를 폐기할 수 있고, 연결을 끊은 뒤에는 허브의 **라우트 → API 키**를 사용해야 합니다. 비밀값은 stdin으로만 전달하고 argv에 넣지 마세요.
 
 ## Setup port validation
 

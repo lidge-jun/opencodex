@@ -1,5 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { invalidateClientResource, setClientResourceData } from "../../client-resource";
+import { InlineEmptyState, RetryNotice } from "../../components/shared/FeedbackBanner";
+import { buildModelSelectOptions } from "../../components/shared/model-picker-options";
 import { useDataSurface } from "../../data-surface";
 import { readJsonOrThrow } from "../../fetch-json";
 import { useT, type TKey } from "../../i18n/shared";
@@ -165,22 +167,20 @@ export default function LazyCodexRoleModels({ apiBase, active }: { apiBase: stri
     }
   };
 
-  const optionsFor = (row: RoleRow, draft: string): SelectOption[] => {
-    const values = [...new Set([...(row.model ? [row.model] : []), ...(data?.available ?? [])])];
-    return [
-      ...(draft === "" ? [{ value: "", label: t("integrations.lazycodexRoles.choose") }] : []),
-      ...values.map(value => ({ value, label: value })),
-    ];
-  };
+  const optionsFor = (row: RoleRow, draft: string): SelectOption[] => buildModelSelectOptions(data?.available, {
+    unsetLabel: draft === "" ? t("integrations.lazycodexRoles.choose") : undefined,
+    current: row.model ?? undefined,
+    formatLabel: value => value,
+    formatStale: value => value,
+    stalePlacement: "prepend",
+  });
 
   if (resource.state.kind === "failed-cold") {
     return (
-      <Notice tone="err">
-        {t("integrations.lazycodexRoles.loadFailed")}{" "}
-        <button type="button" className="btn btn-ghost btn-sm" onClick={() => void resource.refresh()}>
-          {t("common.retry")}
-        </button>
-      </Notice>
+      <RetryNotice
+        message={t("integrations.lazycodexRoles.loadFailed")}
+        onRetry={() => void resource.refresh()}
+      />
     );
   }
   if (!data?.detected) return null;
@@ -197,7 +197,7 @@ export default function LazyCodexRoleModels({ apiBase, active }: { apiBase: stri
       {data.omoJsonc?.state === "comments" && <Notice tone="warn">{t("integrations.lazycodexRoles.omoCommentsState")}</Notice>}
       {result && <Notice tone={result.tone}>{result.text}</Notice>}
       {data.roles.length === 0 ? (
-        <p className="page-sub">{t("integrations.lazycodexRoles.empty")}</p>
+        <InlineEmptyState variant="legacy-sub">{t("integrations.lazycodexRoles.empty")}</InlineEmptyState>
       ) : (
         <>
         <LazyCodexRoleAutoAssign

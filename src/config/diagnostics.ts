@@ -34,6 +34,8 @@ import { UPSTREAM_HOST_CIRCUIT_MAX_THRESHOLD } from "../codex/upstream-host-heal
 import { MAX_APP_OWNED_MEMORY_BUDGET_MB, MIN_APP_OWNED_MEMORY_BUDGET_MB } from "../lib/app-owned-memory";
 import { isMissingPathError } from "./atomic-write";
 import { getConfigDir, getConfigPath } from "./paths";
+import { newerConfigVersion, newerConfigVersionReason, type NewerConfigVersion } from "./newer-version";
+import { ignoreUnknownConfigFields } from "./unknown-config-fields";
 import { getDefaultConfig } from "./proxy-env";
 import { salvageConfigCandidate } from "./salvage";
 import { projectRemovedOpenCodeFreeSnapshot } from "./removed-opencode-free-backup";
@@ -115,6 +117,10 @@ export type ConfigDiagnostics = {
   error: string | null;
   /** Non-fatal config concerns; absent when there are no warnings. */
   warnings?: string[];
+  /** Set when a later build wrote the file. `config` then holds no setting of the user. */
+  newerVersion?: NewerConfigVersion;
+  /** Entries left out so the rest could load, as `section.id`. `config` is then the user's own. */
+  salvaged?: readonly string[];
 };
 
 function rawPoolAliasesError(value: unknown): string | undefined {
@@ -853,6 +859,8 @@ function agyDelegationConfigError(value: unknown): string | null {
 
 export function validateConfigCandidate(value: unknown): { ok: true; config: OcxConfig } | { ok: false; error: string } {
   // The read schema tolerates hand-edited settings. A write must not silently erase them.
+  const engine = rawConfigRecord(value)?.engine;
+  if (engine !== undefined && typeof engine !== "string") return { ok: false, error: "engine must be a string" };
   const autoSpeed = rawConfigRecord(value)?.autoSpeed;
   if (autoSpeed !== undefined) {
     const result = autoSpeedSchema.safeParse(autoSpeed);
@@ -974,6 +982,10 @@ function configDiagnosticsFromText(raw: string, file?: { path: string; bytes: Ui
       (warn ?? console.warn)(`⚠️  config.json ${message}`);
     };
     const parsed = JSON.parse(raw.replace(/^\uFEFF/, ""));
+    const newer = newerConfigVersion(parsed);
+    // `config` is only a placeholder here. Loading throws, and every write path refuses this file.
+    if (newer) return { config: getDefaultConfig(), source: "fallback", error: newerConfigVersionReason(newer), newerVersion: newer };
+    ignoreUnknownConfigFields(parsed, warn);
     const rawAllowlist = rawConfigRecord(parsed)?.ultraFastAccountIds;
     if (!ultraFastAccountIdsSchema.safeParse(rawAllowlist).success
       || JSON.stringify(rawAllowlist) !== JSON.stringify(salvageUltraFastAccountIds(rawAllowlist))) {
@@ -1031,6 +1043,7 @@ function configDiagnosticsFromText(raw: string, file?: { path: string; bytes: Ui
         config,
         source: "fallback",
         error: schemaDiagnosticsError(result.error),
+        salvaged: salvaged.dropped,
         ...(warnings.length > 0 ? { warnings } : {}),
       };
     }

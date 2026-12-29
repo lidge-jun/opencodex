@@ -29,7 +29,8 @@ function positivePid(value) {
 function defaultRun(file, args, authorizeMutation = () => true) {
   // An armed test process must never reach the developer's real launchd or systemd job;
   // same refusal as `assertLiveServiceManagerAllowed` for the TypeScript service layer.
-  if (process.env.OCX_TEST_HOME_GUARD === "1") {
+  // `ps` only reads the process table, and no manager is asked.
+  if (process.env.OCX_TEST_HOME_GUARD === "1" && file !== "ps") {
     return { ok: false, stdout: "", stderr: `refusing to run ${file} from an armed test process` };
   }
   // A bare SSH session has no user-bus address; systemd's user manager still lives at the

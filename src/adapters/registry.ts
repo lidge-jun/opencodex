@@ -8,11 +8,13 @@ import { createClaudeCliAdapter } from "./claude-cli/adapter";
 import { withClinePassDeepSeekV4ToolReplayCompatibility } from "./cline-pass-deepseek-v4-tool-replay";
 import { withUniqueToolCallIds } from "./unique-tool-call-ids";
 import { createCodeBuddyAdapter } from "./codebuddy/adapter";
+import { createCodexAppServerAdapter } from "./codex-app-server/index";
 import { createQoderAdapter } from "./qoder/adapter";
 import { createStepCliAdapter } from "./step-cli/adapter";
 import { createCommandCodeAdapter } from "./command-code";
 import { createCursorAdapter } from "./cursor";
 import { createCursorAcpAdapter } from "./cursor-acp/adapter";
+import { createGrokAcpAdapter } from "./grok-acp/index";
 import { createVibeAcpAdapter } from "./vibe-acp/adapter";
 import { createDevinAdapter } from "./devin";
 import { createGoogleAdapter } from "./google";
@@ -28,6 +30,7 @@ import { createAdapterTierMetadata } from "../providers/fastwire";
 import { withInputMediaGuard } from "./input-media-guard";
 import { withCommandCodeDecisionModelGuard } from "./command-code-decision-guard";
 import { withEmbeddingModelGuard } from "./embedding-model-guard";
+import { withProviderKillSwitch } from "../features/provider-kill-switch";
 
 export type AdapterCacheRetention = "none" | "short" | "long";
 
@@ -57,6 +60,8 @@ export type AdapterWire =
   | "kiro"
   | "cursor"
   | "cursor-acp"
+  | "codex-app-server"
+  | "grok-acp"
   | "devin"
   | "zed"
   | "agy-acp"
@@ -209,6 +214,21 @@ export const ADAPTER_REGISTRY = {
     contractParent: "anthropic",
     create: (provider: OcxProviderConfig, context: AdapterFactoryContext) => createDshAccountAdapter(provider, context),
   },
+  "codex-app-server": {
+    // Official `codex app-server` JSON-RPC over stdio as a standalone provider separate from
+    // `openai` (Codex OAuth): isolated named CODEX_HOME profiles, D8 SIWC no-rotation guard,
+    // and runTurn-only dispatch (#10316).
+    wire: "codex-app-server",
+    mutation: "codex-owned",
+    create: (provider: OcxProviderConfig, _context: AdapterFactoryContext) => createCodexAppServerAdapter(provider),
+  },
+  "grok-acp": {
+    // Official Grok Build CLI (`grok`) over ACP v1 stdio with multi-profile GROK_HOME isolation,
+    // parked/live session reuse, and runTurn-only dispatch (#10320).
+    wire: "grok-acp",
+    mutation: "codex-owned",
+    create: (provider: OcxProviderConfig, _context: AdapterFactoryContext) => createGrokAcpAdapter(provider),
+  },
 } as const satisfies Record<string, AdapterDefinition>;
 
 export type AdapterId = keyof typeof ADAPTER_REGISTRY;
@@ -258,6 +278,7 @@ export function createRegisteredAdapter(
   }
   withCommandCodeDecisionModelGuard(adapter, provider);
   withEmbeddingModelGuard(adapter, provider);
+  withProviderKillSwitch(adapter, provider.adapter);
   const buildRequest = adapter.buildRequest.bind(adapter);
   adapter.buildRequest = (parsed, incoming) => {
     const attachTierMetadata = (request: Awaited<ReturnType<ProviderAdapter["buildRequest"]>>) => {

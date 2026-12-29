@@ -1,0 +1,146 @@
+/*
+ * Copy for the OpenAI API prepaid balance (#10201). One row per key, columns in the order of
+ * `locales`. Spread into the catalogs through `shellV2Copy(locale)`, so `check:i18n` validates
+ * every key without editing the per-locale files.
+ */
+type Locale = "en" | "ko" | "de" | "fr" | "zh" | "zh-TW" | "ru" | "ja" | "tr" | "vi" | "pt" | "es";
+const locales: readonly Locale[] = ["en", "ko", "de", "fr", "zh", "zh-TW", "ru", "ja", "tr", "vi", "pt", "es"];
+type Row = readonly [string, string, string, string, string, string, string, string, string, string, string, string];
+
+const rows = {
+  "openaiBalance.remaining": [
+    "{amount} remaining",
+    "{amount} 남음",
+    "{amount} verbleibend",
+    "{amount} restants",
+    "剩余 {amount}",
+    "剩餘 {amount}",
+    "Осталось {amount}",
+    "残り {amount}",
+    "{amount} kaldı",
+    "Còn lại {amount}",
+    "{amount} restantes",
+    "Quedan {amount}",
+  ],
+  "openaiBalance.updated": [
+    "Updated {time}",
+    "{time} 업데이트됨",
+    "Aktualisiert {time}",
+    "Mis à jour {time}",
+    "更新于 {time}",
+    "更新於 {time}",
+    "Обновлено {time}",
+    "{time}に更新",
+    "Güncellendi: {time}",
+    "Cập nhật {time}",
+    "Atualizado {time}",
+    "Actualizado {time}",
+  ],
+  "openaiBalance.unavailable": [
+    "Balance unavailable",
+    "잔액을 확인할 수 없음",
+    "Guthaben nicht verfügbar",
+    "Solde indisponible",
+    "无法获取余额",
+    "無法取得餘額",
+    "Баланс недоступен",
+    "残高を取得できません",
+    "Bakiye bilgisi alınamıyor",
+    "Không có thông tin số dư",
+    "Saldo indisponível",
+    "Saldo no disponible",
+  ],
+  "openaiBalance.reasonNoSource": [
+    "OpenAI does not provide the prepaid balance through its API.",
+    "OpenAI는 API로 선불 잔액을 제공하지 않아요.",
+    "OpenAI stellt das Prepaid-Guthaben nicht über die API bereit.",
+    "OpenAI ne fournit pas le solde prépayé via son API.",
+    "OpenAI 不通过 API 提供预付余额。",
+    "OpenAI 不透過 API 提供預付餘額。",
+    "OpenAI не предоставляет предоплаченный баланс через API.",
+    "OpenAI は API でプリペイド残高を提供していません。",
+    "OpenAI, ön ödemeli bakiyeyi API üzerinden sunmuyor.",
+    "OpenAI không cung cấp số dư trả trước qua API.",
+    "A OpenAI não fornece o saldo pré-pago pela API.",
+    "OpenAI no ofrece el saldo prepago a través de su API.",
+  ],
+  "openaiBalance.reasonNotReported": [
+    "No balance was reported for this API key.",
+    "이 API 키에 대해 보고된 잔액이 없어요.",
+    "Für diesen API-Schlüssel wurde kein Guthaben gemeldet.",
+    "Aucun solde n’a été communiqué pour cette clé API.",
+    "此 API 密钥没有返回余额信息。",
+    "此 API 金鑰沒有回報餘額資訊。",
+    "Для этого API-ключа баланс не был получен.",
+    "この API キーの残高は報告されていません。",
+    "Bu API anahtarı için bakiye bildirilmedi.",
+    "Không có số dư nào được báo cáo cho khóa API này.",
+    "Nenhum saldo foi informado para esta chave de API.",
+    "No se informó ningún saldo para esta clave de API.",
+  ],
+  "openaiBalance.organization": [
+    "Organization {id}",
+    "조직 {id}",
+    "Organisation {id}",
+    "Organisation : {id}",
+    "组织 {id}",
+    "組織 {id}",
+    "Организация {id}",
+    "組織 {id}",
+    "Kuruluş {id}",
+    "Tổ chức {id}",
+    "Organização {id}",
+    "Organización {id}",
+  ],
+  "openaiBalance.organizationShared": [
+    "Organization {id}, one balance shared by {count} keys",
+    "조직 {id}, 키 {count}개가 같은 잔액을 공유해요",
+    "Organisation {id}, {count} Schlüssel teilen sich ein Guthaben",
+    "Organisation : {id}, un seul solde partagé par {count} clés",
+    "组织 {id}，{count} 个密钥共用同一余额",
+    "組織 {id}，{count} 個金鑰共用同一餘額",
+    "Организация {id}, общий баланс для ключей: {count}",
+    "組織 {id}、{count} 個のキーが同じ残高を共有",
+    "Kuruluş {id}, {count} anahtar aynı bakiyeyi paylaşıyor",
+    "Tổ chức {id}, {count} khóa dùng chung một số dư",
+    "Organização {id}, um saldo compartilhado por {count} chaves",
+    "Organización {id}, un saldo compartido por {count} claves",
+  ],
+  "openaiBalance.viewBilling": [
+    "View billing",
+    "결제 보기",
+    "Abrechnung anzeigen",
+    "Voir la facturation",
+    "查看账单",
+    "查看帳單",
+    "Открыть биллинг",
+    "請求情報を見る",
+    "Faturalandırmayı görüntüle",
+    "Xem thanh toán",
+    "Ver faturamento",
+    "Ver facturación",
+  ],
+  "openaiBalance.viewInBilling": [
+    "View balance in OpenAI Billing",
+    "OpenAI 결제 페이지에서 잔액 보기",
+    "Guthaben in der OpenAI-Abrechnung anzeigen",
+    "Voir le solde dans la facturation OpenAI",
+    "在 OpenAI 账单页面查看余额",
+    "在 OpenAI 帳單頁面查看餘額",
+    "Посмотреть баланс в биллинге OpenAI",
+    "OpenAI の請求ページで残高を見る",
+    "Bakiyeyi OpenAI Faturalandırma’da görüntüle",
+    "Xem số dư trong trang thanh toán OpenAI",
+    "Ver saldo no faturamento da OpenAI",
+    "Ver el saldo en la facturación de OpenAI",
+  ],
+} satisfies Record<string, Row>;
+
+export type OpenAiBalanceKey = keyof typeof rows;
+
+export function openAiBalanceCopy(locale: Locale): Record<OpenAiBalanceKey, string> {
+  const index = locales.indexOf(locale);
+  return Object.fromEntries(
+    Object.entries(rows).map(([key, row]) => [key, row[index]!]),
+  ) as Record<OpenAiBalanceKey, string>;
+}

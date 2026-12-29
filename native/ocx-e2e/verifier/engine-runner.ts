@@ -1,42 +1,38 @@
+import { isBrokenUpload } from "./types";
+import { findSecrets } from "../compare/secrets";
+import { M1_SCENARIOS, modelProbe, scenario as lookup, type M1Case } from "../sim/cases";
+import { localSimulator, startUpstreamServer } from "../sim/server";
+import { driveTurns } from "./turns";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import http from "node:http";
-import https from "node:https";
+import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import net from "node:net";
-import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { normalizeMediaType } from "./comparator";
-import { createSseSpecParser } from "./sse-spec-parser";
-import { collectDashboardProbe, R10_SECRET_SENTINELS } from "./wave2-dashboard";
+import { dirname, join, relative, resolve } from "node:path";
+import { assertSafePort, createIsolatedHomes, removeTemporaryFolder } from "../drive/guards";
+import { assertCleanTeardown, errorText, launchIsolated, stopAfter, TeardownError, type IsolatedProcess } from "../drive/launch";
+import { allocateLoopbackPort } from "../drive/loopback";
+import { assertEgressBlocked } from "../drive/network";
+import { teardownProblems, type ProcessExit, type TeardownReport } from "../drive/protocol";
+import { collectDashboardProbe } from "./wave2-dashboard";
 import type {
-  DashboardProbe,
   EngineKind,
+  EngineRemains,
   ManagementSnapshot,
   NormalizedLogRow,
   ScenarioId,
   ScenarioTrace,
-  SseEvent,
-  TurnTrace,
   UpstreamInspectResponse,
   UsageTotalsSnapshot,
 } from "./types";
 
-const PROXY_ENV_KEYS = [
-  "HTTP_PROXY",
-  "HTTPS_PROXY",
-  "ALL_PROXY",
-  "NO_PROXY",
-  "http_proxy",
-  "https_proxy",
-  "all_proxy",
-  "no_proxy",
-] as const;
+import { httpRequestJson } from "./client";
+export { httpRequestJson, releaseUpstreamGate, sendResponsesRequest } from "./client";
 
 export const REPO_ROOT = resolve(dirname(import.meta.path), "..", "..", "..");
 
 export interface UpstreamHandle {
   baseUrl: string;
-  stop: () => Promise<void>;
+  /** Rejects when a process ignored SIGTERM or ended early. undefined when the harness did not start the upstream. */
+  stop: () => Promise<TeardownReport | undefined>;
 }
 
 export interface EngineHandle {
@@ -47,13 +43,18 @@ export interface EngineHandle {
   homeDir: string;
   buildSha: string | null;
   buildDirty: boolean | null;
-  stop: () => Promise<void>;
+  /** Rejects when a process of the engine ignored SIGTERM, or when the engine ended before this call. */
+  stop: () => Promise<TeardownReport | undefined>;
+  /** Known once stop() has ended, also when it failed. null when the supervisor was lost. */
+  remains: () => Omit<EngineRemains, "upstreamSockets"> | null;
 }
 
 export interface UpstreamLaunchOptions {
   upstreamUrl?: string;
   upstreamScript?: string;
   upstreamCmd?: string;
+  /** Start the fixture even though it could reach the public network. */
+  allowOpenEgress?: boolean;
 }
 
 export interface EngineLaunchOptions {
@@ -61,41 +62,17 @@ export interface EngineLaunchOptions {
   upstreamBaseUrl: string;
   rustBin?: string;
   startupTimeoutMs?: number;
-  /** "r10-dashboard" adds the secret-bearing provider p3 that R10 reads back through the dashboard. */
-  configVariant?: EngineConfigVariant;
-}
-
-export type EngineConfigVariant = "r10-dashboard";
-
-export function allocateLoopbackPort(): Promise<number> {
-  return new Promise((resolvePort, reject) => {
-    const srv = net.createServer();
-    srv.unref();
-    srv.on("error", reject);
-    srv.listen(0, "127.0.0.1", () => {
-      const addr = srv.address();
-      if (!addr || typeof addr === "string") {
-        srv.close(() => reject(new Error("failed to allocate loopback port")));
-        return;
-      }
-      const port = addr.port;
-      srv.close((err) => {
-        if (err) reject(err);
-        else resolvePort(port);
-      });
-    });
-  });
-}
-
-function cleanChildEnv(extra: Record<string, string>): Record<string, string> {
-  const env: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env)) {
-    if (v === undefined) continue;
-    if ((PROXY_ENV_KEYS as readonly string[]).includes(k)) continue;
-    if (k === "OPENCODEX_HOME" || k === "OPENCODEX_ADMIN_AUTH_TOKEN" || k === "CODEX_HOME") continue;
-    env[k] = v;
-  }
-  return { ...env, ...extra };
+  /** How long the engine may take to end after SIGTERM. */
+  graceMs?: number;
+  /** The port to listen on. Without it the engine gets a free one. The user's own port is refused. */
+  port?: number;
+  /** Where the engine's temporary homes are created: the system's temporary folder or a folder inside it. */
+  homesParent?: string;
+  /** Start the engine even though it could reach the public network. */
+  allowOpenEgress?: boolean;
+  fixture?: M1Case;
+  /** A program with its first arguments that gets the engine's command line appended and must end up executing it. */
+  launcher?: readonly string[];
 }
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
@@ -122,130 +99,39 @@ export function validateLoopbackUpstreamUrl(rawUrl: string): string {
       `Upstream fixture URL must target loopback (127.0.0.1, localhost, or [::1]), got ${JSON.stringify(rawUrl)}`,
     );
   }
+  assertSafePort(Number(parsed.port || 80));
   return rawUrl.replace(/\/+$/, "");
 }
 
-export function httpRequestJson(
-  urlStr: string,
-  opts: { method?: string; headers?: Record<string, string>; body?: unknown; timeoutMs?: number } = {},
-): Promise<{ status: number; headers: Record<string, string>; text: string; json: unknown }> {
-  const url = new URL(urlStr);
-  if (url.protocol !== "http:" && url.protocol !== "https:") {
-    return Promise.reject(new Error(`Unsupported URL scheme ${JSON.stringify(url.protocol)} for ${urlStr}`));
+/**
+ * Ends the process tree and removes its files. When either fails, the error names every problem and still
+ * carries the report. `anyExit` is for a process whose early exit is already reported as a start failure.
+ */
+async function endIsolated(
+  label: string, proc: IsolatedProcess, root: string, anyExit = false, beforeRemoval?: (report: TeardownReport) => void,
+): Promise<TeardownReport> {
+  const problems: string[] = [];
+  let report: TeardownReport | null = null;
+  try {
+    report = await proc.stop();
+    beforeRemoval?.(report);
+    assertCleanTeardown(label, report, anyExit);
+  } catch (err) {
+    problems.push(errorText(err));
   }
-  const isHttps = url.protocol === "https:";
-  const transport = isHttps ? https : http;
-  const defaultPort = isHttps ? 443 : 80;
-  const timeoutMs = Math.max(1, opts.timeoutMs ?? 15_000);
-  const bodyStr = opts.body !== undefined ? JSON.stringify(opts.body) : undefined;
-  const reqHeaders: Record<string, string> = { ...(opts.headers ?? {}) };
-  if (bodyStr !== undefined) {
-    reqHeaders["content-type"] = "application/json";
-    reqHeaders["content-length"] = String(Buffer.byteLength(bodyStr));
+  try {
+    removeTemporaryFolder(root);
+  } catch (err) {
+    problems.push(`${label} left a temporary folder that could not be removed: ${errorText(err)}`);
   }
-
-  return new Promise((resolveRes, reject) => {
-    let settled = false;
-    let resEnded = false;
-    let activeRes: http.IncomingMessage | null = null;
-    let deadlineTimer: ReturnType<typeof setTimeout> | null = null;
-
-    const cleanup = () => {
-      if (deadlineTimer) {
-        clearTimeout(deadlineTimer);
-        deadlineTimer = null;
-      }
-    };
-    const settleResolve = (val: { status: number; headers: Record<string, string>; text: string; json: unknown }) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      resolveRes(val);
-    };
-    const settleReject = (err: Error) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      reject(err);
-    };
-
-    const req = transport.request(
-      {
-        hostname: url.hostname,
-        port: Number(url.port || defaultPort),
-        path: url.pathname + url.search,
-        method: opts.method ?? "GET",
-        headers: reqHeaders,
-        timeout: timeoutMs,
-      },
-      (res) => {
-        activeRes = res;
-        const chunks: Buffer[] = [];
-        res.on("data", (chunk: Buffer | string) => {
-          chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
-        });
-        res.on("end", () => {
-          resEnded = true;
-          const text = Buffer.concat(chunks).toString("utf8");
-          let json: unknown = null;
-          try {
-            json = text ? JSON.parse(text) : null;
-          } catch {
-            json = null;
-          }
-          const headers: Record<string, string> = {};
-          for (const [k, v] of Object.entries(res.headers)) {
-            if (typeof v === "string") headers[k.toLowerCase()] = v;
-            else if (Array.isArray(v)) headers[k.toLowerCase()] = v.join(", ");
-          }
-          settleResolve({ status: res.statusCode ?? 0, headers, text, json });
-        });
-        res.on("close", () => {
-          if (!resEnded && !settled) {
-            settleReject(new Error(`HTTP response closed prematurely on ${opts.method ?? "GET"} ${urlStr}`));
-          }
-        });
-        res.on("error", (err) => settleReject(err));
-      },
-    );
-
-    deadlineTimer = setTimeout(() => {
-      const err = new Error(`HTTP deadline exceeded (${timeoutMs}ms) on ${opts.method ?? "GET"} ${urlStr}`);
-      activeRes?.destroy(err);
-      req.destroy(err);
-      settleReject(err);
-    }, timeoutMs);
-
-    req.on("timeout", () => {
-      const err = new Error(`HTTP timeout on ${opts.method ?? "GET"} ${urlStr}`);
-      activeRes?.destroy(err);
-      req.destroy(err);
-      settleReject(err);
-    });
-    req.on("error", (err) => settleReject(err));
-    if (bodyStr !== undefined) req.write(bodyStr);
-    req.end();
-  });
+  if (report === null) throw new Error(problems.join("\n"));
+  if (problems.length > 0) throw new TeardownError(problems.join("\n"), report);
+  return report;
 }
 
-async function waitForProcessExit(proc: ReturnType<typeof Bun.spawn>, graceMs = 3_000): Promise<void> {
-  try {
-    proc.kill("SIGTERM");
-  } catch {
-    return;
-  }
-  const exited = await Promise.race([
-    proc.exited.then(() => true),
-    new Promise<boolean>((r) => setTimeout(() => r(false), graceMs)),
-  ]);
-  if (!exited) {
-    try {
-      proc.kill("SIGKILL");
-    } catch {
-      /* ignore */
-    }
-    await proc.exited.catch(() => undefined);
-  }
+/** Stops a process that never became ready, without hiding why. */
+async function abandonIsolated(label: string, proc: IsolatedProcess, root: string, failure: unknown): Promise<void> {
+  await stopAfter(() => endIsolated(label, proc, root, true), failure);
 }
 
 async function assertNotListening(baseUrl: string, timeoutMs = 2_000): Promise<void> {
@@ -284,8 +170,12 @@ export async function startUpstream(options: UpstreamLaunchOptions): Promise<Ups
   }
 
   let argv: string[];
+  let cwd: string | undefined;
   if (options.upstreamCmd) {
-    argv = ["sh", "-lc", options.upstreamCmd];
+    // The command is written for the repository root, as on the run's own command line.
+    cwd = REPO_ROOT;
+    // Not a login shell: that would read profile files, which can export the user's secrets.
+    argv = ["sh", "-c", options.upstreamCmd];
   } else if (options.upstreamScript) {
     const scriptPath = resolve(REPO_ROOT, options.upstreamScript);
     if (!existsSync(scriptPath)) {
@@ -293,17 +183,24 @@ export async function startUpstream(options: UpstreamLaunchOptions): Promise<Ups
     }
     argv = [process.execPath, scriptPath, "--port", "0"];
   } else {
-    throw new Error("One of --upstream-url, --upstream-script, or --upstream-cmd is required");
+    const simulator = await startUpstreamServer({ controls: false });
+    return { baseUrl: simulator.baseUrl, stop: async () => { await simulator.close(); return undefined; } };
   }
 
-  const proc = Bun.spawn(argv, {
-    cwd: REPO_ROOT,
-    env: cleanChildEnv({}),
-    stdout: "pipe",
-    stderr: "pipe",
-  });
+  const { allowOpenEgress = false } = options;
+  if (!allowOpenEgress) await assertEgressBlocked();
+  const homes = createIsolatedHomes("ocx-e2e-upstream");
+  let proc: IsolatedProcess;
+  try {
+    proc = await launchIsolated({ argv, cwd, homes, listenPort: null, allowOpenEgress });
+  } catch (err) {
+    removeTemporaryFolder(homes.root);
+    throw err;
+  }
 
   const stderrChunks: string[] = [];
+  // The supervisor keeps the pipes open after the fixture ends. Stopping it then lets the reads below finish.
+  proc.exited.then(() => proc.stop()).catch(() => undefined);
   const stderrReader = proc.stderr.getReader();
   const stderrDecoder = new TextDecoder();
   (async () => {
@@ -375,15 +272,20 @@ export async function startUpstream(options: UpstreamLaunchOptions): Promise<Ups
       throw new Error(`Upstream health check failed: HTTP ${health.status}`);
     }
   } catch (err) {
-    await waitForProcessExit(proc);
+    await abandonIsolated("The upstream fixture", proc, homes.root, err);
     throw err;
   }
 
   return {
     baseUrl,
     stop: async () => {
-      await waitForProcessExit(proc);
-      await assertNotListening(baseUrl);
+      const report = await endIsolated("The upstream fixture", proc, homes.root);
+      try {
+        await assertNotListening(baseUrl);
+      } catch (err) {
+        throw new TeardownError(errorText(err), report);
+      }
+      return report;
     },
   };
 }
@@ -391,74 +293,20 @@ export async function startUpstream(options: UpstreamLaunchOptions): Promise<Ups
 export function buildIsolatedConfig(
   port: number,
   upstreamBaseUrl: string,
-  variant?: EngineConfigVariant,
+  fixture = lookup(M1_SCENARIOS[0]!),
 ): Record<string, unknown> {
-  const config: Record<string, unknown> & { providers: Record<string, unknown> } = {
-    hostname: "127.0.0.1",
-    port,
-    defaultProvider: "p1",
-    providers: {
-      p1: {
-        adapter: "openai-responses",
-        baseUrl: `${upstreamBaseUrl}/p1/v1`,
-        authMode: "key",
-        apiKey: "synth-key",
-        allowPrivateNetwork: true,
-        upstreamWebsocket: false,
-        transientRetryOn5xx: {
-          enabled: true,
-          attempts: 1,
-        },
-      },
-      p2: {
-        adapter: "openai-responses",
-        baseUrl: `${upstreamBaseUrl}/p2/v1`,
-        authMode: "key",
-        apiKey: "synth-key",
-        allowPrivateNetwork: true,
-        upstreamWebsocket: false,
-        transientRetryOn5xx: {
-          enabled: true,
-          attempts: 1,
-        },
-      },
-    },
-    combos: {
-      ov: {
-        strategy: "failover",
-        waitForCooldownMs: 0,
-        targets: [
-          { provider: "p1", model: "m-combo-fail" },
-          { provider: "p2", model: "m2" },
-        ],
-      },
-      cd: {
-        strategy: "failover",
-        waitForCooldownMs: 0,
-        targets: [
-          { provider: "p1", model: "m-r09-a" },
-          { provider: "p2", model: "m-r09-b" },
-        ],
-      },
-    },
-  };
-  if (variant === "r10-dashboard") {
-    // Never dispatched: R10 only reads it back and checks that its key stays hidden.
-    config.providers.p3 = {
-      adapter: "openai-responses",
-      baseUrl: `${upstreamBaseUrl}/p3/v1`,
-      authMode: "key",
-      apiKey: R10_SECRET_SENTINELS[0],
-      allowPrivateNetwork: true,
-      upstreamWebsocket: false,
-      // A native id with its own slash: TS advertises it as routedSlug "p3/org-r10-model".
-      models: ["m-r10", "org/r10-model"],
-    };
-    // Set but empty: /api/config echoes the stored field as written.
-    (config.providers.p1 as Record<string, unknown>).models = [];
-  }
-  return config;
+  assertSafePort(port);
+  const config = structuredClone(fixture.config);
+  const base = validateLoopbackUpstreamUrl(upstreamBaseUrl);
+  for (const provider of Object.values(config.providers)) provider.baseUrl = base + new URL(provider.baseUrl).pathname;
+  return { ...config, port };
 }
+
+/**
+ * The TypeScript engine otherwise sets up the local Codex before it is ready. For that it takes locks in
+ * /tmp/opencodex-runtime-v1-<uid>, a fixed path that the user's own OpenCodex shares. The Rust engine has no such step.
+ */
+export const TS_CONFIG_ADDITIONS = { clientIntegrations: { codex: false } } as const;
 
 export function createEngineAdminToken(): string {
   return randomBytes(32).toString("hex");
@@ -474,48 +322,48 @@ export function formatEngineStartupLogs(logs: StartupLogs, adminToken: string): 
     .join("\n");
 }
 
+function listFiles(root: string): string[] {
+  return readdirSync(root, { recursive: true, withFileTypes: true }).filter((entry) => !entry.isDirectory())
+    .map((entry) => relative(root, join(entry.parentPath, entry.name)).replaceAll("\\", "/")).sort();
+}
+
 export async function startEngine(options: EngineLaunchOptions): Promise<EngineHandle> {
-  const adminToken = createEngineAdminToken();
-  const port = await allocateLoopbackPort();
-  const baseUrl = `http://127.0.0.1:${port}`;
-  const rootDir = mkdtempSync(join(tmpdir(), `ocx-e2e-${options.kind}-`));
-  const ocxHome = join(rootDir, "ocx-home");
-  const fakeHome = join(rootDir, "home");
-  const codexHome = join(rootDir, "codex-home");
-  mkdirSync(ocxHome, { recursive: true, mode: 0o700 });
-  mkdirSync(fakeHome, { recursive: true, mode: 0o700 });
-  mkdirSync(codexHome, { recursive: true, mode: 0o700 });
-
-  const config = buildIsolatedConfig(port, options.upstreamBaseUrl, options.configVariant);
-  writeFileSync(join(ocxHome, "config.json"), `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
-
-  let argv: string[];
+  if (options.port !== undefined) assertSafePort(options.port);
+  let command: string[];
   if (options.kind === "ts") {
-    argv = [process.execPath, "run", "src/cli/index.ts", "start", "--port", String(port)];
+    command = [process.execPath, "run", join(REPO_ROOT, "src", "cli", "index.ts"), "start"];
   } else {
     if (!options.rustBin || !existsSync(options.rustBin)) {
-      rmSync(rootDir, { recursive: true, force: true });
       throw new Error(`BLOCKED: rust binary not found at ${options.rustBin ?? "<unset>"}`);
     }
-    argv = [options.rustBin, "--port", String(port)];
+    command = [resolve(options.rustBin)];
   }
-
-  const proc = Bun.spawn(argv, {
-    cwd: REPO_ROOT,
-    env: cleanChildEnv({
-      HOME: fakeHome,
-      OPENCODEX_HOME: ocxHome,
-      CODEX_HOME: codexHome,
-      OPENCODEX_ADMIN_AUTH_TOKEN: adminToken,
-      OCX_TELEMETRY: "0",
-      NO_COLOR: "1",
-      // Usage day windows follow the local zone in TS and UTC in Rust; pin both so a
-      // run's /api/usage windows do not depend on the host machine's zone.
-      TZ: "UTC",
-    }),
-    stdout: "pipe",
-    stderr: "pipe",
-  });
+  command.unshift(...(options.launcher ?? []));
+  const label = `The ${options.kind} engine`;
+  const adminToken = createEngineAdminToken();
+  const { allowOpenEgress = false } = options;
+  if (!allowOpenEgress) await assertEgressBlocked();
+  const port = options.port ?? (await allocateLoopbackPort());
+  // Nothing is awaited between here and the start of the guard, which removes the folder if the harness is killed.
+  const homes = createIsolatedHomes(`ocx-e2e-${options.kind}`, options.homesParent);
+  let proc: IsolatedProcess;
+  try {
+    const config = buildIsolatedConfig(port, options.upstreamBaseUrl, options.fixture);
+    if (options.kind === "ts") Object.assign(config, TS_CONFIG_ADDITIONS);
+    writeFileSync(join(homes.ocxHome, "config.json"), `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
+    proc = await launchIsolated({
+      argv: [...command, "--port", String(port)],
+      homes,
+      env: { OPENCODEX_ADMIN_AUTH_TOKEN: adminToken },
+      listenPort: port,
+      allowOpenEgress,
+      graceMs: options.graceMs,
+    });
+  } catch (err) {
+    removeTemporaryFolder(homes.root);
+    throw err;
+  }
+  const baseUrl = `http://127.0.0.1:${port}`;
 
   const logs: StartupLogs = { stdout: [], stderr: [] };
   const startupLogs = () => formatEngineStartupLogs(logs, adminToken);
@@ -539,23 +387,21 @@ export async function startEngine(options: EngineLaunchOptions): Promise<EngineH
 
   const startupTimeoutMs = options.startupTimeoutMs ?? 45_000;
   const deadline = Date.now() + startupTimeoutMs;
-  let exitedEarly = false;
-  let exitCode: number | null = null;
-  void proc.exited.then((code) => {
-    exitedEarly = true;
-    exitCode = code;
-  });
+  const early: { exit: ProcessExit | null } = { exit: null };
+  // The promise rejects when the supervisor is lost. stop() reports that.
+  void proc.exited.then((exit) => { early.exit = exit; }, () => undefined);
 
   let healthOk = false;
   let readyOk = false;
   let buildSha: string | null = null;
   let buildDirty: boolean | null = null;
   while (Date.now() < deadline) {
-    if (exitedEarly) {
-      rmSync(rootDir, { recursive: true, force: true });
-      throw new Error(
-        `${options.kind} engine exited early (code=${exitCode}) before /readyz.\n${startupLogs()}`,
+    if (early.exit) {
+      const failure = new Error(
+        `${options.kind} engine exited early (code=${early.exit.code}, signal=${early.exit.signal}) before /readyz.\n${startupLogs()}`,
       );
+      await abandonIsolated(label, proc, homes.root, failure);
+      throw failure;
     }
     try {
       if (!healthOk) {
@@ -592,29 +438,33 @@ export async function startEngine(options: EngineLaunchOptions): Promise<EngineH
   }
 
   if (!healthOk || !readyOk) {
-    await waitForProcessExit(proc);
-    rmSync(rootDir, { recursive: true, force: true });
-    throw new Error(
+    const failure = new Error(
       `${options.kind} engine did not become ready (healthOk=${healthOk}, readyOk=${readyOk}) within ${startupTimeoutMs}ms.\n${startupLogs()}`,
     );
+    await abandonIsolated(label, proc, homes.root, failure);
+    throw failure;
   }
 
+  let remains: ReturnType<EngineHandle["remains"]> = null;
   return {
     kind: options.kind,
     port,
     baseUrl,
     adminToken,
-    homeDir: rootDir,
+    homeDir: homes.root,
     buildSha,
     buildDirty,
-    stop: async () => {
-      await waitForProcessExit(proc);
-      rmSync(rootDir, { recursive: true, force: true });
-    },
+    stop: () => endIsolated(label, proc, homes.root, false, (report) => {
+      // A second call reports the same end, but the files are gone by then.
+      remains ??= { shutdownProblems: teardownProblems(report), homeFiles: listFiles(homes.root) };
+    }),
+    remains: () => remains,
   };
 }
 
 export async function resetUpstream(upstreamBaseUrl: string, scenario: ScenarioId): Promise<void> {
+  const local = localSimulator(upstreamBaseUrl);
+  if (local) return local.reset(scenario);
   const res = await httpRequestJson(`${upstreamBaseUrl}/control/reset`, {
     method: "POST",
     body: { scenario },
@@ -625,206 +475,17 @@ export async function resetUpstream(upstreamBaseUrl: string, scenario: ScenarioI
   }
 }
 
-export type UpstreamGate = "r01_completion" | "r07c_rst";
-
-export async function releaseUpstreamGate(upstreamBaseUrl: string, gate: UpstreamGate = "r01_completion"): Promise<void> {
-  const res = await httpRequestJson(`${upstreamBaseUrl}/control/release`, {
-    method: "POST",
-    body: { gate },
-    timeoutMs: 5_000,
-  });
-  if (res.status !== 200) {
-    throw new Error(`POST /control/release(${gate}) failed: HTTP ${res.status} ${res.text}`);
-  }
-}
-
 export async function inspectUpstream(
   upstreamBaseUrl: string,
   timeoutMs = 5_000,
 ): Promise<UpstreamInspectResponse> {
+  const local = localSimulator(upstreamBaseUrl);
+  if (local) return local.settled();
   const res = await httpRequestJson(`${upstreamBaseUrl}/control/inspect`, { timeoutMs });
   if (res.status !== 200 || !res.json || typeof res.json !== "object") {
     throw new Error(`GET /control/inspect failed: HTTP ${res.status} ${res.text}`);
   }
   return res.json as UpstreamInspectResponse;
-}
-
-interface StreamingRequestOptions {
-  engineBaseUrl: string;
-  body: Record<string, unknown>;
-  turnIndex: number;
-  model: string;
-  timeoutMs?: number;
-  /** Called synchronously as each SSE event is parsed during live streaming. */
-  onEvent?: (ev: SseEvent, controls: { abortClient: () => void }) => void;
-  /** Optional safety release timer for R01 if the engine buffers and never delivers first delta. */
-  fallbackReleaseAfterMs?: { ms: number; onTimeout: (controls: { abortClient: () => void }) => Promise<void> };
-}
-
-export function sendResponsesRequest(opts: StreamingRequestOptions): Promise<TurnTrace> {
-  const url = new URL(`${opts.engineBaseUrl}/v1/responses`);
-  if (url.protocol !== "http:" && url.protocol !== "https:") {
-    return Promise.reject(new Error(`Unsupported engine URL scheme ${JSON.stringify(url.protocol)}`));
-  }
-  const isHttps = url.protocol === "https:";
-  const transport = isHttps ? https : http;
-  const defaultPort = isHttps ? 443 : 80;
-  const timeoutMs = Math.max(1, opts.timeoutMs ?? 20_000);
-  const payloadStr = JSON.stringify(opts.body);
-  const startedAt = Date.now();
-
-  return new Promise((resolveTrace) => {
-    let status = 0;
-    let contentType: string | null = null;
-    let headers: Record<string, string> = {};
-    let isSse = false;
-    let abortedByClient = false;
-    let clientAbortedAtMs: number | null = null;
-    let networkError: string | null = null;
-    let settled = false;
-    let releaseTimer: ReturnType<typeof setTimeout> | null = null;
-    let deadlineTimer: ReturnType<typeof setTimeout> | null = null;
-    let activeRes: http.IncomingMessage | null = null;
-
-    const sseParser = createSseSpecParser();
-    const rawChunks: Buffer[] = [];
-
-    const finishTrace = () => {
-      if (settled) return;
-      settled = true;
-      if (releaseTimer) {
-        clearTimeout(releaseTimer);
-        releaseTimer = null;
-      }
-      if (deadlineTimer) {
-        clearTimeout(deadlineTimer);
-        deadlineTimer = null;
-      }
-      const rawBodyText = Buffer.concat(rawChunks).toString("utf8");
-      let jsonBody: Record<string, unknown> | null = null;
-      if (!isSse && rawBodyText.trim().length > 0) {
-        try {
-          const parsed: unknown = JSON.parse(rawBodyText);
-          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-            jsonBody = parsed as Record<string, unknown>;
-          }
-        } catch {
-          jsonBody = null;
-        }
-      }
-      resolveTrace({
-        turnIndex: opts.turnIndex,
-        model: opts.model,
-        status,
-        contentType,
-        headers,
-        sse: isSse ? sseParser.finish() : null,
-        jsonBody,
-        rawBodyText,
-        firstDeltaBeforeRelease: null,
-        abortedByClient,
-        clientAbortedAtMs,
-        abortPropagationMs: null,
-        networkError,
-        elapsedMs: Date.now() - startedAt,
-      });
-    };
-
-    let req!: http.ClientRequest;
-    const abortClient = () => {
-      if (abortedByClient) return;
-      abortedByClient = true;
-      clientAbortedAtMs = Date.now();
-      activeRes?.destroy();
-      req.destroy();
-      finishTrace();
-    };
-
-    req = transport.request(
-      {
-        hostname: url.hostname,
-        port: Number(url.port || defaultPort),
-        path: url.pathname,
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          accept: "text/event-stream",
-          "content-length": String(Buffer.byteLength(payloadStr)),
-        },
-        timeout: timeoutMs,
-      },
-      (res) => {
-        activeRes = res;
-        status = res.statusCode ?? 0;
-        headers = {};
-        for (const [k, v] of Object.entries(res.headers)) {
-          if (typeof v === "string") headers[k.toLowerCase()] = v;
-          else if (Array.isArray(v)) headers[k.toLowerCase()] = v.join(", ");
-        }
-        contentType = headers["content-type"] ?? null;
-        isSse = normalizeMediaType(contentType) === "text/event-stream";
-
-        res.on("data", (chunk: Buffer | string) => {
-          if (settled) return;
-          const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
-          rawChunks.push(buf);
-          if (isSse) {
-            sseParser.push(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength), (ev) => {
-              opts.onEvent?.(ev, { abortClient });
-              if (abortedByClient || settled) return false;
-            });
-          }
-        });
-
-        res.on("end", () => {
-          finishTrace();
-        });
-
-        res.on("close", () => {
-          finishTrace();
-        });
-
-        res.on("error", (err) => {
-          if (!abortedByClient) {
-            networkError = err.message;
-          }
-          finishTrace();
-        });
-      },
-    );
-
-    deadlineTimer = setTimeout(() => {
-      if (settled) return;
-      networkError = `request deadline exceeded after ${timeoutMs}ms`;
-      activeRes?.destroy();
-      req.destroy();
-      finishTrace();
-    }, timeoutMs);
-
-    if (opts.fallbackReleaseAfterMs) {
-      releaseTimer = setTimeout(() => {
-        void opts.fallbackReleaseAfterMs?.onTimeout({ abortClient }).catch(() => undefined);
-      }, opts.fallbackReleaseAfterMs.ms);
-    }
-
-    req.on("timeout", () => {
-      if (settled) return;
-      networkError = `request timeout after ${timeoutMs}ms`;
-      activeRes?.destroy();
-      req.destroy();
-      finishTrace();
-    });
-
-    req.on("error", (err) => {
-      if (!abortedByClient && networkError === null) {
-        networkError = err.message;
-      }
-      finishTrace();
-    });
-
-    req.write(payloadStr);
-    req.end();
-  });
 }
 
 function asNumberOrNull(v: unknown): number | null {
@@ -1030,417 +691,103 @@ async function pollUpstreamAborted(upstreamBaseUrl: string, timeoutMs = 3_000): 
   return latest;
 }
 
-/** The R07C pre-RST text the client must hold before the upstream may inject the RST. */
-export const R07C_RST_SENTINEL = "before-rst";
-
-/**
- * Fires once, on the event whose accumulated output_text deltas first contain `sentinel`.
- * An empty or partial delta does not fire, and a sentinel split across deltas fires on its
- * completing piece. Only a tail as long as the sentinel is kept between events.
- */
-export function createDeltaSentinelWatch(sentinel: string): (ev: SseEvent) => boolean {
-  let fired = false;
-  let tail = "";
-  return (ev) => {
-    if (fired || ev.effectiveType !== "response.output_text.delta") return false;
-    const delta = ev.json?.delta;
-    if (typeof delta !== "string" || delta.length === 0) return false;
-    const text = tail + delta;
-    if (text.includes(sentinel)) {
-      fired = true;
-      return true;
+/** Before the client starts, only empty model-list probes to configured providers are expected.
+ * The dashboard fixture also has a third, read-only provider. Its key belongs only on its own probe. */
+export function checkStartup(upstream: UpstreamInspectResponse, fixture: M1Case, adminToken: string) {
+  if (upstream.receivedRequests || upstream.dispatches.length || upstream.activeResponses) {
+    throw new Error("Unexpected Responses dispatch during engine startup");
+  }
+  const providers = Object.entries(fixture.config.providers);
+  for (const request of upstream.otherRequests) {
+    const provider = modelProbe(fixture, request);
+    if (!provider) {
+      throw new Error("Unexpected upstream request during engine startup");
     }
-    tail = text.slice(-Math.max(0, sentinel.length - 1));
-    return false;
-  };
+    const secrets = [
+      { name: "admin token", text: adminToken },
+      ...providers.filter(([, config]) => config.apiKey !== fixture.config.providers[provider]!.apiKey)
+        .map(([, config]) => ({ name: "another provider key", text: config.apiKey })),
+    ];
+    if (findSecrets(secrets, [{ name: "model list", text: JSON.stringify(request.rawHeaders) }]).length) {
+      throw new Error("Unexpected credential during engine startup");
+    }
+  }
 }
 
-/**
- * Releases one upstream gate once, retrying the control call up to three times. A failed
- * release aborts the client stream so the scenario ends instead of waiting for the deadline.
- */
-/** The release control the scenario wiring drives; `createGateReleaser` is the live one. */
-export interface GateRelease {
-  state: { attempted: boolean; acked: boolean; error: string | null };
-  trigger: (abortClient: () => void) => Promise<void>;
-  isIdle: () => boolean;
-}
+/** A normal run breaks off at the first failed check. A fault run collects them, so that the comparator judges the whole trace. */
+export type OnFailedCheck = (error: unknown) => void;
+const breakOff: OnFailedCheck = (error) => { throw error; };
 
-/**
- * R07C client-side wiring: release `gate` on the event whose deltas complete `sentinel`
- * (recording firstDeltaBeforeRelease), or from the fallback timer without that record.
- */
-export function createSentinelGateRelease(gate: GateRelease, sentinel: string, fallbackMs = 3_000) {
-  const sentinelComplete = createDeltaSentinelWatch(sentinel);
-  let firstDeltaBeforeRelease = false;
-  return {
-    onEvent: (ev: SseEvent, { abortClient }: { abortClient: () => void }): void => {
-      if (!gate.state.attempted && sentinelComplete(ev)) {
-        firstDeltaBeforeRelease = true;
-        void gate.trigger(abortClient);
-      }
-    },
-    fallbackReleaseAfterMs: {
-      ms: fallbackMs,
-      onTimeout: async ({ abortClient }: { abortClient: () => void }): Promise<void> => {
-        if (gate.isIdle()) {
-          await gate.trigger(abortClient);
-        }
-      },
-    },
-    firstDeltaBeforeRelease: (): boolean => firstDeltaBeforeRelease,
-  };
-}
-
-function createGateReleaser(upstreamBaseUrl: string, gate: UpstreamGate) {
-  const state = { attempted: false, acked: false, error: null as string | null };
-  let inFlight: Promise<void> | null = null;
-  const trigger = (abortClient: () => void): Promise<void> => {
-    if (state.acked) return Promise.resolve();
-    if (inFlight) return inFlight;
-    state.attempted = true;
-    const task = (async () => {
-      let lastErr: unknown = null;
-      for (let attempt = 0; attempt < 3; attempt++) {
-        try {
-          await releaseUpstreamGate(upstreamBaseUrl, gate);
-          state.acked = true;
-          state.error = null;
-          return;
-        } catch (err) {
-          lastErr = err;
-          if (attempt < 2) {
-            await new Promise((r) => setTimeout(r, 50 * (attempt + 1)));
-          }
-        }
-      }
-      state.error = lastErr instanceof Error ? lastErr.message : String(lastErr);
-      abortClient();
-    })().finally(() => {
-      if (inFlight === task) {
-        inFlight = null;
-      }
-    });
-    inFlight = task;
-    return task;
-  };
-  const settle = async (): Promise<void> => {
-    if (inFlight) await inFlight;
-  };
-  const isIdle = (): boolean => !state.acked && inFlight === null;
-  return { state, trigger, settle, isIdle };
+function checked(check: () => void, onFailedCheck: OnFailedCheck): void {
+  try {
+    check();
+  } catch (error) {
+    onFailedCheck(error);
+  }
 }
 
 export async function executeScenario(
-  engine: EngineHandle,
-  upstreamBaseUrl: string,
-  scenario: ScenarioId,
+  engine: EngineHandle, upstreamBaseUrl: string, scenario: ScenarioId, onFailedCheck: OnFailedCheck = breakOff,
 ): Promise<ScenarioTrace> {
-  const beforeLogs = await fetchManagementSnapshot(engine, { pollTimeoutMs: 1_500 });
-  const beforeLogCount = beforeLogs.logs.length;
-  await resetUpstream(upstreamBaseUrl, scenario);
-  const turns: TurnTrace[] = [];
-  let r10TurnWindow: { startedAtMs: number; finishedAtMs: number } | null = null;
-
-  if (scenario === "R01") {
-    const gate = createGateReleaser(upstreamBaseUrl, "r01_completion");
-    let firstDeltaBeforeRelease = false;
-
-    const trace = await sendResponsesRequest({
-      engineBaseUrl: engine.baseUrl,
-      turnIndex: 0,
-      model: "p1/m1",
-      body: {
-        model: "p1/m1",
-        stream: true,
-        input: [{ role: "user", content: "r01-gated-stream" }],
-      },
-      onEvent: (ev, { abortClient }) => {
-        if (!gate.state.attempted && ev.effectiveType === "response.output_text.delta") {
-          firstDeltaBeforeRelease = true;
-          void gate.trigger(abortClient);
-        }
-      },
-      fallbackReleaseAfterMs: {
-        ms: 3_000,
-        onTimeout: async ({ abortClient }) => {
-          if (gate.isIdle()) {
-            await gate.trigger(abortClient);
-          }
-        },
-      },
-    });
-    await gate.settle();
-    trace.firstDeltaBeforeRelease = firstDeltaBeforeRelease;
-    if (gate.state.error !== null) {
-      throw new Error(`R01 /control/release failed (firstDeltaBeforeRelease=${firstDeltaBeforeRelease}): ${gate.state.error}`);
-    }
-    turns.push(trace);
-  } else if (scenario === "R02") {
-    const trace = await sendResponsesRequest({
-      engineBaseUrl: engine.baseUrl,
-      turnIndex: 0,
-      model: "p1/m1",
-      body: {
-        model: "p1/m1",
-        stream: true,
-        input: [{ role: "user", content: "r02-utf8-framing" }],
-      },
-    });
-    turns.push(trace);
-  } else if (scenario === "R03") {
-    const turn1 = await sendResponsesRequest({
-      engineBaseUrl: engine.baseUrl,
-      turnIndex: 0,
-      model: "p1/m1",
-      body: {
-        model: "p1/m1",
-        stream: true,
-        input: [{ role: "user", content: "r03-turn-1" }],
-        tools: [
-          {
-            type: "function",
-            name: "probe",
-            description: "synthetic probe tool",
-            parameters: {
-              type: "object",
-              properties: { q: { type: "string" } },
-              required: ["q"],
-            },
-          },
-        ],
-      },
-    });
-    turns.push(turn1);
-
-    const fn = turn1.sse?.functionCalls[0];
-    const callId = fn?.callId ?? "call_r03_missing";
-    const fnName = fn?.name ?? "probe";
-    const fnArgs = fn?.arguments || '{"q":"ok"}';
-    const turn2 = await sendResponsesRequest({
-      engineBaseUrl: engine.baseUrl,
-      turnIndex: 1,
-      model: "p1/m1",
-      body: {
-        model: "p1/m1",
-        stream: true,
-        input: [
-          { role: "user", content: "r03-turn-1" },
-          {
-            type: "function_call",
-            call_id: callId,
-            name: fnName,
-            arguments: fnArgs,
-          },
-          {
-            type: "function_call_output",
-            call_id: callId,
-            output: '{"status":"probe-ok"}',
-          },
-        ],
-      },
-    });
-    turns.push(turn2);
-  } else if (scenario === "R04") {
-    const trace = await sendResponsesRequest({
-      engineBaseUrl: engine.baseUrl,
-      turnIndex: 0,
-      model: "combo/ov",
-      body: {
-        model: "combo/ov",
-        stream: true,
-        input: [{ role: "user", content: "r04-cancel-after-output" }],
-      },
-      onEvent: (ev, { abortClient }) => {
-        if (ev.effectiveType === "response.output_text.delta") {
-          abortClient();
-        }
-      },
-    });
-    turns.push(trace);
-  } else if (scenario === "R05") {
-    const trace = await sendResponsesRequest({
-      engineBaseUrl: engine.baseUrl,
-      turnIndex: 0,
-      model: "combo/ov",
-      body: {
-        model: "combo/ov",
-        stream: true,
-        input: [{ role: "user", content: "r05-pre-output-failover" }],
-      },
-    });
-    turns.push(trace);
-  } else if (scenario === "R06") {
-    const trace = await sendResponsesRequest({
-      engineBaseUrl: engine.baseUrl,
-      turnIndex: 0,
-      model: "combo/ov",
-      body: {
-        model: "combo/ov",
-        stream: true,
-        input: [{ role: "user", content: "r06-post-output-no-failover" }],
-      },
-    });
-    turns.push(trace);
-  } else if (scenario === "R07A") {
-    const trace = await sendResponsesRequest({
-      engineBaseUrl: engine.baseUrl,
-      turnIndex: 0,
-      model: "p1/m1",
-      body: {
-        model: "p1/m1",
-        stream: true,
-        input: [{ role: "user", content: "r07a-tcp-reset" }],
-      },
-    });
-    turns.push(trace);
-  } else if (scenario === "R07B") {
-    const trace = await sendResponsesRequest({
-      engineBaseUrl: engine.baseUrl,
-      turnIndex: 0,
-      model: "p1/m1",
-      body: {
-        model: "p1/m1",
-        stream: true,
-        input: [{ role: "user", content: "r07b-truncated-eof" }],
-      },
-    });
-    turns.push(trace);
-  } else if (scenario === "R07C") {
-    // The upstream holds the RST until this client has received the pre-RST delta through
-    // the engine, so the engine has read those bytes before the RST can discard them. A
-    // fallback release keeps a buffering engine from hanging; its trace then fails the
-    // firstDeltaBeforeRelease invariant.
-    const gate = createGateReleaser(upstreamBaseUrl, "r07c_rst");
-    const release = createSentinelGateRelease(gate, R07C_RST_SENTINEL);
-    const trace = await sendResponsesRequest({
-      engineBaseUrl: engine.baseUrl,
-      turnIndex: 0,
-      model: "p1/m1",
-      body: {
-        model: "p1/m1",
-        stream: true,
-        input: [{ role: "user", content: "r07c-tcp-rst" }],
-      },
-      onEvent: release.onEvent,
-      fallbackReleaseAfterMs: release.fallbackReleaseAfterMs,
-    });
-    await gate.settle();
-    const firstDeltaBeforeRelease = release.firstDeltaBeforeRelease();
-    trace.firstDeltaBeforeRelease = firstDeltaBeforeRelease;
-    if (gate.state.error !== null) {
-      throw new Error(`R07C /control/release failed (firstDeltaBeforeRelease=${firstDeltaBeforeRelease}): ${gate.state.error}`);
-    }
-    turns.push(trace);
-  } else if (scenario === "R09") {
-    // Turn 1: p1 fails, p2 serves. Turn 2: p1 is cooling, p2 only. Turn 3: p2 fails too.
-    // Turn 4: every target is cooling, so nothing is sent and the combo is unavailable.
-    for (let i = 0; i < 4; i++) {
-      turns.push(
-        await sendResponsesRequest({
-          engineBaseUrl: engine.baseUrl,
-          turnIndex: i,
-          model: "combo/cd",
-          body: {
-            model: "combo/cd",
-            stream: true,
-            input: [{ role: "user", content: `r09-t${i + 1}` }],
-          },
-        }),
-      );
-    }
-  } else if (scenario === "R10") {
-    r10TurnWindow = { startedAtMs: Date.now(), finishedAtMs: 0 };
-    turns.push(
-      await sendResponsesRequest({
-        engineBaseUrl: engine.baseUrl,
-        turnIndex: 0,
-        model: "p2/m2",
-        body: { model: "p2/m2", stream: true, input: [{ role: "user", content: "r10-usage-row" }] },
-      }),
-    );
-    r10TurnWindow.finishedAtMs = Date.now();
-  } else if (scenario === "R08") {
-    turns.push(
-      await sendResponsesRequest({
-        engineBaseUrl: engine.baseUrl,
-        turnIndex: 0,
-        model: "p1/m1",
-        body: {
-          model: "p1/m1",
-          stream: true,
-          input: [{ role: "user", content: "r08-turn-1-ok" }],
-        },
-      }),
-    );
-    turns.push(
-      await sendResponsesRequest({
-        engineBaseUrl: engine.baseUrl,
-        turnIndex: 1,
-        model: "p1/m-fail",
-        body: {
-          model: "p1/m-fail",
-          stream: true,
-          input: [{ role: "user", content: "r08-turn-2-400" }],
-        },
-      }),
-    );
-    turns.push(
-      await sendResponsesRequest({
-        engineBaseUrl: engine.baseUrl,
-        turnIndex: 2,
-        model: "combo/ov",
-        body: {
-          model: "combo/ov",
-          stream: true,
-          input: [{ role: "user", content: "r08-turn-3-failover" }],
-        },
-      }),
-    );
+  const spec = lookup(scenario);
+  const before = await fetchManagementSnapshot(engine, { pollTimeoutMs: 1500 });
+  // The suite reset the upstream before starting the engine. Keep that epoch through shutdown.
+  const startup = await inspectUpstream(upstreamBaseUrl);
+  if (startup.scenario !== scenario) throw new Error("Wrong upstream scenario at startup");
+  checkStartup(startup, spec, engine.adminToken);
+  const startedAtMs = Date.now();
+  const turns = await driveTurns(engine.baseUrl, upstreamBaseUrl, spec, undefined, onFailedCheck !== breakOff);
+  const finishedAtMs = Date.now();
+  const aborted = turns.find(t => t.abortedByClient);
+  if (aborted) await pollUpstreamAborted(upstreamBaseUrl);
+  const management = await fetchManagementSnapshot(engine, {
+    beforeLogCount: before.logs.length, expectActiveZero: true, expectLogCount: turns.length,
+    expectLog499: !!aborted, expectUsageRequests: spec.checks.settleUsage ? turns.length : undefined,
+    pollTimeoutMs: 5000,
+  });
+  // A detached retry may fire even after the 499 row and active turn count have settled.
+  if (aborted) await Bun.sleep(500);
+  const dashboard = spec.checks.dashboard ? await collectDashboardProbe(engine, spec, { startedAtMs, finishedAtMs }) : null;
+  const upstream = await inspectUpstream(upstreamBaseUrl);
+  if (aborted && aborted.clientAbortedAtMs !== null) {
+    const events = localSimulator(upstreamBaseUrl)?.timeline.events;
+    const cancel = events?.find(e => e.name === "t" + (aborted.turnIndex + 1) + ".abort");
+    const closed = events?.find(e => e.name === spec.value.expect.dispatches[0]?.id + ".closed");
+    const at = upstream.dispatches[0]?.abortedAtMs;
+    if (cancel && closed) aborted.abortPropagationMs = (closed.tMonoNs - cancel.tMonoNs) / 1e6;
+    else if (at != null) aborted.abortPropagationMs = at - aborted.clientAbortedAtMs;
   }
+  checked(() => localSimulator(upstreamBaseUrl)?.timeline.check(spec.value.expect.happensBefore), onFailedCheck);
+  checked(() => checkRequests(upstream), onFailedCheck);
+  return { engine: engine.kind, scenario, turns, upstream, management, ...(dashboard ? { dashboard } : {}) };
+}
 
-  let upstream: UpstreamInspectResponse;
-  let management: ManagementSnapshot;
+/**
+ * Completes a trace once the engine has ended: with the requests it made while it shut down, also on an external
+ * diagnostic upstream, and with what it left behind. engine.stop() must have returned or failed before.
+ */
+export async function concludeScenario(
+  engine: EngineHandle, trace: ScenarioTrace, upstreamBaseUrl: string, assigned: NonNullable<ScenarioTrace["assigned"]>,
+  onFailedCheck: OnFailedCheck = breakOff,
+): Promise<ScenarioTrace> {
+  const simulator = localSimulator(upstreamBaseUrl);
+  const upstreamSockets = simulator ? await simulator.drain() : null;
+  checked(() => {
+    if (upstreamSockets) throw new Error("Engine left " + upstreamSockets + " upstream sockets open");
+  }, onFailedCheck);
+  const upstream = await inspectUpstream(upstreamBaseUrl);
+  checked(() => checkRequests(upstream), onFailedCheck);
+  checked(() => {
+    if (upstream.scenario !== trace.scenario || upstream.receivedRequests !== trace.upstream.receivedRequests ||
+      upstream.dispatches.length !== trace.upstream.dispatches.length) throw new Error("Unexpected dispatch during shutdown");
+  }, onFailedCheck);
+  const remains = engine.remains();
+  return { ...trace, upstream, assigned, ...(remains ? { remains: { ...remains, upstreamSockets } } : {}) };
+}
 
-  if (scenario === "R04") {
-    const firstAbortInspect = await pollUpstreamAborted(upstreamBaseUrl, 3_000);
-    management = await fetchManagementSnapshot(engine, {
-      beforeLogCount,
-      expectActiveZero: true,
-      expectLogCount: 1,
-      expectLog499: true,
-      pollTimeoutMs: 5_000,
-    });
-    // Stabilization wait after activeTurnCount===0 & 499 log to catch any detached
-    // backoff/failover task firing a late p2 dispatch post-abort.
-    await new Promise((r) => setTimeout(r, 500));
-    upstream = await inspectUpstream(upstreamBaseUrl);
-
-    const turn0 = turns[0];
-    const upstreamAbortedAtMs =
-      upstream.dispatches[0]?.abortedAtMs ?? firstAbortInspect.dispatches[0]?.abortedAtMs ?? null;
-    if (turn0 && turn0.clientAbortedAtMs !== null && upstreamAbortedAtMs !== null) {
-      turn0.abortPropagationMs = Math.max(0, upstreamAbortedAtMs - turn0.clientAbortedAtMs);
-    }
-  } else {
-    management = await fetchManagementSnapshot(engine, {
-      beforeLogCount,
-      expectActiveZero: true,
-      expectLogCount: scenario === "R09" ? 4 : scenario === "R08" ? 3 : scenario === "R03" ? 2 : 1,
-      expectUsageRequests: scenario === "R09" ? 4 : scenario === "R08" ? 3 : undefined,
-      pollTimeoutMs: scenario === "R08" || scenario === "R09" ? 5_000 : 2_000,
-    });
-    upstream = await inspectUpstream(upstreamBaseUrl);
-  }
-
-  const dashboard: DashboardProbe | null = scenario === "R10" ? await collectDashboardProbe(engine, r10TurnWindow) : null;
-
-  return {
-    engine: engine.kind,
-    scenario,
-    turns,
-    upstream,
-    management,
-    ...(dashboard ? { dashboard } : {}),
-  };
+export function checkRequests(upstream: UpstreamInspectResponse) {
+  if (upstream.activeResponses) throw new Error("Upstream response still active after the turn");
+  if (upstream.dispatches.some(d => d.path !== "/" + d.target + "/v1/responses")) throw new Error("Unscripted dispatch path");
+  const fixture = lookup(upstream.scenario);
+  if (upstream.otherRequests.some(request => !modelProbe(fixture, request) && !isBrokenUpload(request))) throw new Error("Unexpected unscripted upstream request");
 }

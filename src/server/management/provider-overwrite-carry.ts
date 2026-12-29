@@ -6,8 +6,10 @@ import {
 } from "../../config/load-degrade";
 import { providerTimeoutOverrideConfigError } from "../../config/schema/leaf-validators";
 import type { OcxProviderConfig } from "../../types";
+import { AGY_ACP_CARRY_FIELDS } from "./provider-agy-acp-fields";
 import { providerModelDiscoveryConfigError } from "../../providers/model-discovery-config";
 import { isConcreteCodexDaybreakModelId } from "../../providers/model-discovery-limits";
+import { PROVIDER_MODEL_RENAME_ROLES } from "../../providers/model-rename-fields";
 
 const TIMEOUT_OVERRIDE_FIELDS = ["connectTimeoutMs", "stallTimeoutSec", "turnTimeoutMs"] as const;
 
@@ -93,6 +95,8 @@ export const PROVIDER_DISPLAY_CARRY_FIELDS = [
   "perMessageEffort",
   // The dashboard form omits these operator-configured transport budgets.
   ...TIMEOUT_OVERRIDE_FIELDS,
+  // Dropping the Antigravity ACP restriction on an unrelated save would reopen the provider.
+  ...AGY_ACP_CARRY_FIELDS,
 ] as const satisfies readonly (keyof OcxProviderConfig)[];
 
 /** Display policies that are plain booleans and can share one validation/patch branch. */
@@ -180,9 +184,9 @@ export function providerOverwriteKeepsDestination(
 }
 
 /**
- * Carry omitted operator settings on every overwrite, then the omitted compatibility settings
- * only when the destination is unchanged. `live` must be the row read after
- * the route's DNS await, so a PATCH that saved one of them during the wait is kept.
+ * Carry omitted operator settings on every overwrite, then the omitted compatibility settings and
+ * the fields of a later build only when the destination is unchanged. `live` must be the row read
+ * after the route's DNS await, so a PATCH that saved one of them during the wait is kept.
  */
 export function carryProviderCompatFields(
   candidate: OcxProviderConfig,
@@ -209,6 +213,11 @@ export function carryProviderCompatFields(
       : stored !== null && typeof stored === "object"
         ? structuredClone(stored)
         : stored;
+  }
+  // A field this build does not know was written by a later one. The form cannot have cleared it.
+  for (const [field, stored] of Object.entries(live)) {
+    if (Object.hasOwn(PROVIDER_MODEL_RENAME_ROLES, field) || Object.hasOwn(target, field) || (sample.submitted as ReadonlySet<string>).has(field)) continue;
+    if (field !== "__proto__" && typeof stored !== "function") target[field] = structuredClone(stored);
   }
 }
 

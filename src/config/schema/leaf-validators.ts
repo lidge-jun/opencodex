@@ -1,3 +1,4 @@
+import { ACCOUNT_POOL_STRATEGIES } from "../../providers/account-pool/selector";
 import * as z from "zod/v4";
 import { isConcreteCodexDaybreakModelId } from "../../providers/model-discovery-limits";
 import { ROUTE_CLIENT_IDS } from "../../clients/client-ids";
@@ -405,6 +406,9 @@ export const providerConfigSchema = z.object({
   aliasTemplate: z.string().optional(),
   modelDisplayNames: modelDisplayNamesSchema.optional(),
   defaultAliases: z.boolean().optional(),
+  restrictToLocalInteractive: z.boolean().optional(),
+  quotaPolling: z.boolean().optional(),
+  accountPoolStrategy: z.enum(ACCOUNT_POOL_STRATEGIES).optional(),
   initialModelSelection: z.object({
     version: z.literal(1),
     registrationId: z.uuid(),
@@ -595,6 +599,8 @@ export function providerModelCostsConfigError(value: unknown, field = "modelCost
   return null;
 }
 
+export const MODEL_PRICE_REFERENCE_KEYS = ["provider", "modelId"] as const;
+
 /** Validate `providers.<name>.modelPriceReferences`: exact model id -> `{ provider, modelId }`. */
 export function providerModelPriceReferencesConfigError(value: unknown, field = "modelPriceReferences"): string | null {
   if (value === undefined) return null;
@@ -614,7 +620,7 @@ export function providerModelPriceReferencesConfigError(value: unknown, field = 
     if (typeof ref.modelId !== "string" || !ref.modelId.trim()) {
       return `${field}.${safeModelId}.modelId must be a nonblank string`;
     }
-    const extraKeys = Object.keys(ref).filter(key => key !== "provider" && key !== "modelId");
+    const extraKeys = Object.keys(ref).filter(key => !(MODEL_PRICE_REFERENCE_KEYS as readonly string[]).includes(key));
     if (extraKeys.length > 0) {
       return `${field}.${safeModelId} has unexpected fields ${JSON.stringify(extraKeys.map(redactSecretString).join(", "))} — only provider and modelId are allowed`;
     }

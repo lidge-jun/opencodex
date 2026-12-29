@@ -24,8 +24,9 @@ import {
   journaledAgyTaskMcp,
   journaledOwnedCatalogBinding,
   journaledReplacedRootWebSearch,
+  type InjectedJournalOwnership,
 } from "../journal";
-import { preserveAdvisorTableEol, REALTIME_WS_BASE_URL_KEY, stripJournaledOpenaiBaseUrl } from "../injected-marker";
+import { preserveAdvisorTableEol, REALTIME_WS_BASE_URL_KEY, rootTomlString, stripJournaledOpenaiBaseUrl } from "../injected-marker";
 import { CODEX_CONFIG_PATH, CODEX_PROFILE_PATH, codexCatalogBindingForPath, resolveCodexStateDbPath } from "../paths";
 import { transformManagedSubagentDefaults, type WrittenSubagentDefaults } from "../subagent-defaults";
 import type { OcxConfig } from "../../types";
@@ -54,7 +55,8 @@ import {
   usesProviderTable,
   type CodexRoutingTarget,
 } from "./routing-target";
-import { applyPaginatedOpenaiCompat, codexLocksResumeProvider } from "./paginated-openai-compat";
+import { observeCodexRuntimeForHistory } from "../runtime";
+import { applyPaginatedOpenaiCompat, codexLocksResumeProvider, HISTORY_VERSION_UNVERIFIED } from "./paginated-openai-compat";
 import { transformManagedAgyTaskMcpServer } from "../../agy-delegation/subagent-bridge";
 
 /** Everything the plan needs that is not the config.toml input text. */
@@ -66,7 +68,7 @@ export interface CodexInjectionPlanContext {
   /** Journal reads stay read-only while a client guard owns the write channel. */
   readonly journalReadOnly: boolean;
   /**
-   * The resolved Codex version from a passive read, or null when unknown. From 0.166 a paginated
+   * Confirmed at admission only for a paginated provider transition. From 0.166 a paginated
    * openai-tagged row can no longer resume under opencodex, so the table transition is refused
    * instead of retaining the root override (#8191).
    */
@@ -114,6 +116,38 @@ export interface CodexInjectionPlanOk {
   candidate: CodexWriteCandidate;
 }
 
+/** What the journal has to say is ours once this plan is written. */
+export function injectedOwnershipOf(plan: CodexInjectionPlanOk): InjectedJournalOwnership {
+  return {
+    // A root override is ours whenever we wrote one and no user-owned value won. That is
+    // loopback Design B, the client-compaction form, and a table form that retained the
+    // root line for paginated history. Journaling it matters because the marker comment
+    // is not durable: the Codex app can reserialize config.toml and drop comments, and
+    // restore then has only the journaled value to distinguish our line from a user's.
+    // Other table forms record null.
+    injectedOpenaiBaseUrl: (plan.providerTableMode && !plan.keepRootOverrideAlongsideTable) || plan.keptUserBaseUrl
+      ? null
+      : rootTomlString(plan.content, "openai_base_url"),
+    // The sideband override is ours only when we wrote it this pass (never in legacy mode,
+    // never when the user owns either key).
+    injectedRealtimeWsBaseUrl: plan.providerTableMode || plan.keptUserBaseUrl || plan.keptUserRealtimeWsBaseUrl
+      ? null
+      : rootTomlString(plan.content, REALTIME_WS_BASE_URL_KEY),
+    // The web-search pair follows the sidecar's master switch, and it is the one root value we
+    // REPLACE rather than only add: the operator's own mode has to leave the file while the
+    // switch is off. Both halves are recorded here — the value we wrote (the marker comment is
+    // not durable) and the line we removed (so re-enabling the sidecar can return it).
+    injectedRootWebSearch: plan.injectedRootWebSearch,
+    replacedRootWebSearch: plan.replacedRootWebSearch,
+    injectedSubagentDefaults: plan.injectedSubagentDefaults,
+    injectedAgyTaskMcp: plan.injectedAgyTaskMcp,
+    // This is the catalog artifact selected for this injection, even when config.toml
+    // already points at that path and therefore needs no textual rewrite.
+    injectedCatalogPath: plan.catalogPath,
+    injectedCatalogBinding: plan.injectedCatalogBinding,
+  };
+}
+
 export type CodexInjectionPlan =
   | {
       kind: "refused";
@@ -133,6 +167,20 @@ function websocketsForRoutingTarget(
   return (routingTarget as CodexRoutingTarget & { link?: boolean }).link === true
     ? false
     : websocketsEnabled(config ?? {});
+}
+
+/** Resolve only for a switch that would otherwise rely on an unverified version.
+ * All asynchronous discovery finishes before the caller takes the write lock. */
+export async function prepareCodexInjectionPlan(source: string, context: Omit<CodexInjectionPlanContext, "codexVersion">) {
+  const plan = deriveCodexInjectionPlan(source, context);
+  if (plan.kind === "refused" && plan.historyPreflightFailureReason === HISTORY_VERSION_UNVERIFIED) {
+    const observed = await observeCodexRuntimeForHistory().catch(() => null);
+    if (observed) {
+      const confirmed = { ...context, codexVersion: observed.version };
+      return { plan: deriveCodexInjectionPlan(source, confirmed), context: confirmed, runtime: observed };
+    }
+  }
+  return { plan, context, runtime: undefined };
 }
 
 export function deriveCodexInjectionPlan(
@@ -364,11 +412,21 @@ export function deriveCodexInjectionPlan(
   // are repairable above and must not make this read-only preflight throw.
   const historyPreflight = (): string | null => {
     try {
-      return preflightCodexHistoryInjection(
+      const dbPath = resolveCodexStateDbPath({ readConfig: () => content });
+      const refusal = preflightCodexHistoryInjection(
         preflightTableMode,
         config?.syncResumeHistory !== false && !compactionOnly,
-        resolveCodexStateDbPath({ readConfig: () => content }),
+        dbPath,
       );
+      // Compaction skips relabeling but changes the default provider too. Check again
+      // at commit so a newly paginated home cannot slip past the admission check.
+      if (!refusal && compactionOnly && config?.syncResumeHistory !== false
+        && (!ctx.codexVersion || codexLocksResumeProvider(ctx.codexVersion))) {
+        const paginated = hasPaginatedOpenaiThreads(dbPath);
+        if (paginated === null) return "history_injection_preflight_unavailable";
+        if (paginated) return HISTORY_PAGINATED_OPENAI_NEEDS_ROOT_OVERRIDE;
+      }
+      return refusal;
     } catch {
       return "history_injection_preflight_unavailable";
     }
@@ -392,16 +450,7 @@ export function deriveCodexInjectionPlan(
    * existing provider references resolvable. Existing provider definitions are retained
    * before the witness; no post-commit compensation may overwrite a newer native write.
    */
-  // Client compaction relabels nothing, so its preflight scans no rows, yet it still makes
-  // `opencodex` the default provider. On a Codex that locks resume to the creating provider
-  // (#8191), probe the store read-only so the same refusal applies; older or unknown versions
-  // keep the retained override and add no read.
-  let preflight = historyPreflight();
-  if (preflight === null && compactionOnly && preflightTableMode && config?.syncResumeHistory !== false
-    && codexLocksResumeProvider(ctx.codexVersion)
-    && hasPaginatedOpenaiThreads(resolveCodexStateDbPath({ readConfig: () => content })) === true) {
-    preflight = HISTORY_PAGINATED_OPENAI_NEEDS_ROOT_OVERRIDE;
-  }
+  const preflight = historyPreflight();
   const compat = applyPaginatedOpenaiCompat(preflight, routingTarget, content, eol, ctx.codexVersion);
   content = compat.content;
   keepRootOverrideAlongsideTable ||= compat.retainedRootOverride;
@@ -448,7 +497,13 @@ export function deriveCodexInjectionPlan(
     nativeSubagentDefaultsWarning,
     managedDefaultsMessage,
     historyRelabelRefusal: observedHistoryRefusal,
-    historyPreflight,
+    historyPreflight() {
+      const observed = historyPreflight();
+      // Compaction may first encounter paginated rows under the write lock.
+      // A new admission must obtain the version outside that lock.
+      return compactionOnly && !ctx.codexVersion && observed === HISTORY_PAGINATED_OPENAI_NEEDS_ROOT_OVERRIDE
+        ? HISTORY_VERSION_UNVERIFIED : observed;
+    },
     candidate: {
       configBytes: content,
       profileBytes: profileContent,

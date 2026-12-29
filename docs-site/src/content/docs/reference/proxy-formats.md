@@ -1145,6 +1145,9 @@ request returns HTTP 400 with `error.type: "invalid_request_error"` before
 routing, account selection, credential refresh, or upstream dispatch. This
 caller validation error does not trigger upstream retries or record a failure
 against a pooled Codex account.
+A well-formed envelope from a newer OpenCodex version is not malformed. OpenCodex
+cannot read its summary, so it handles the item like native encrypted state from
+a provider.
 
 If the native compact endpoint returns HTTP 404, OpenCodex retries compaction through a regular
 Responses turn with the same model selector and session headers. Canonical ChatGPT fallback

@@ -1,6 +1,9 @@
 import { useCallback, useId, useState } from "react";
+import { gatewayClientState, type GatewayClientId } from "../../../../src/integrations/client-contract";
+import type { UnifiedIntegrationState } from "../../../../src/integrations/unified-state";
 import { useDataSurface } from "../../data-surface";
 import { DataSurfaceSkeleton } from "../../components/data-surface";
+import { StatusPill, type StatusPillTone } from "../../components/shared/StatusPill";
 import { useT, type TKey } from "../../i18n/shared";
 import { Notice } from "../../ui";
 import {
@@ -8,8 +11,6 @@ import {
   runGatewayClientAction,
   type GatewayClientAction,
   type GatewayClientActionOutcome,
-  type GatewayClientId,
-  type GatewayClientState,
   type GatewayClientStatus,
   type GatewayNoteCode,
   type GatewayOverrideCode,
@@ -22,10 +23,10 @@ import {
  */
 
 /** Badge per state, in the words of the buttons next to it rather than the file tabs' "Applied". */
-const BADGE: Record<GatewayClientState, { key: TKey; className: string }> = {
-  connected: { key: "gatewayClients.connected", className: "badge badge-green" },
-  disconnected: { key: "gatewayClients.notConnected", className: "badge badge-muted" },
-  drifted: { key: "integrations.state.stale", className: "badge badge-amber" },
+const BADGE: Record<UnifiedIntegrationState, { key: TKey; tone: StatusPillTone }> = {
+  on: { key: "gatewayClients.connected", tone: "ok" }, off: { key: "gatewayClients.notConnected", tone: "muted" },
+  modified: { key: "integrations.state.modified", tone: "warn" }, conflict: { key: "integrations.state.conflict", tone: "warn" },
+  recovering: { key: "integrations.state.recovering", tone: "warn" }, unavailable: { key: "integrations.state.unavailable", tone: "muted" },
 };
 
 const OVERRIDE_KEYS: Record<GatewayOverrideCode, TKey> = {
@@ -102,7 +103,8 @@ function GatewayClientCard({
   const [result, setResult] = useState<OutcomeView | null>(null);
   const modelId = useId();
   const hintId = useId();
-  const badge = BADGE[client.state];
+  const unifiedState = gatewayClientState(client);
+  const badge = BADGE[unifiedState];
   const notes = client.notes.flatMap(note => {
     const key = NOTE_KEYS[note.code];
     return key ? [{ code: note.code, key }] : [];
@@ -122,7 +124,9 @@ function GatewayClientCard({
     <div className="cursor-card" data-gateway-client={client.id}>
       <h4>
         {client.label}{" "}
-        <span className={badge.className} data-gateway-state={client.state}>{t(badge.key)}</span>
+        <StatusPill surface="legacy" tone={badge.tone} dataAttrs={{ "data-gateway-state": unifiedState }}>
+          {t(badge.key)}
+        </StatusPill>
       </h4>
 
       {client.overrides.map(override => (
@@ -162,13 +166,21 @@ function GatewayClientCard({
       )}
 
       <div className="row">
-        <button type="button" className="btn btn-primary btn-sm" disabled={pending !== null} onClick={() => void run("connect")}>
+        <button
+          type="button"
+          className="btn btn-primary btn-sm"
+          // An interrupted write is finished by connecting again, or undone by disconnecting.
+          disabled={pending !== null}
+          aria-label={`${client.label} — ${t(pending === "connect" ? "gatewayClients.working" : "gatewayClients.connect")}`}
+          onClick={() => void run("connect")}
+        >
           {t(pending === "connect" ? "gatewayClients.working" : "gatewayClients.connect")}
         </button>
         <button
           type="button"
           className="btn btn-ghost btn-sm"
-          disabled={pending !== null || client.state === "disconnected"}
+          disabled={pending !== null || unifiedState === "off"}
+          aria-label={`${client.label} — ${t(pending === "disconnect" ? "gatewayClients.working" : "gatewayClients.disconnect")}`}
           onClick={() => void run("disconnect")}
         >
           {t(pending === "disconnect" ? "gatewayClients.working" : "gatewayClients.disconnect")}

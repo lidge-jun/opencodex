@@ -1,5 +1,8 @@
 * text=auto eol=lf
 
+# Unchanged copies of upstream files: their bytes have to match the object IDs in family.lock.
+native/goat2/** -text
+
 *.png binary
 *.jpg binary
 *.jpeg binary
@@ -8,3 +11,6 @@
 *.ico binary
 *.zip binary
 *.gz binary
+
+# Captured OpenCodex homes are compared by SHA-256, so git must not change their line endings.
+tests/fixtures/homes/** -text

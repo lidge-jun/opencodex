@@ -5,7 +5,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use ocx_acp::{AcpClientConfig, ChatMessage, PolicySignals, SessionOwnerKey, TurnRequest};
+use ocx_acp::{
+    AGY_ACP_DELEGATION_ENV, AcpClientConfig, ChatMessage, PolicySignals, SessionOwnerKey,
+    TurnRequest, current_host_env,
+};
 use serde_json::Value;
 
 static DIR_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -34,6 +37,15 @@ pub fn fake_agy_fixture_path() -> PathBuf {
 }
 
 pub fn resolve_bun_binary() -> PathBuf {
+    // resolve_program leaves a bare name to the operating system on Windows, where the file is bun.exe.
+    #[cfg(windows)]
+    if let Some(found) = std::env::var_os("PATH").and_then(|path| {
+        std::env::split_paths(&path)
+            .map(|dir| dir.join("bun.exe"))
+            .find(|candidate| candidate.is_absolute() && candidate.is_file())
+    }) {
+        return found;
+    }
     if let Ok(resolved) =
         ocx_acp::resolve_program(Path::new("bun"), std::env::var_os("PATH").as_deref(), None)
         && resolved.is_absolute()
@@ -161,6 +173,10 @@ impl TestEnv {
 
     pub fn config_with_binary(&self, binary: &Path) -> AcpClientConfig {
         let mut cfg = AcpClientConfig::new(binary, &self.opencodex_home);
+        // A developer shell may carry the opt-out; tests set the admission mode themselves.
+        let mut host_env = current_host_env();
+        host_env.remove(AGY_ACP_DELEGATION_ENV);
+        cfg.host_env_override = Some(host_env);
         cfg.temp_root = Some(self.temp_root.clone());
         cfg.turn_timeout = Duration::from_secs(20);
         cfg.version_timeout = Duration::from_secs(10);
@@ -206,5 +222,58 @@ pub fn interactive_request(prompt: &str, owner: Option<&str>) -> TurnRequest {
         messages: vec![ChatMessage::user(prompt)],
         policy: PolicySignals::local_interactive(),
         session_owner: owner.and_then(|o| SessionOwnerKey::http(o, Some("thread-1"))),
+    }
+}
+
+/// Wait for a script to write its complete PID line.
+pub async fn wait_for_pid(file: &Path) -> u32 {
+    for _ in 0..1000 {
+        if let Ok(text) = fs::read_to_string(file)
+            && text.ends_with('\n')
+        {
+            return text.trim().parse().expect("a PID");
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("no PID in {}", file.display());
+}
+
+pub async fn wait_until_gone(pid: u32) {
+    for _ in 0..500 {
+        if !ocx_acp::is_pid_alive(pid) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("process {pid} is still running");
+}
+
+/// The per-test Tokio runtime tears down outstanding loopback and cancellation fixtures.
+#[expect(clippy::disallowed_methods, reason = "Test runtime owns fixture tasks")]
+pub fn spawn_fixture<F>(future: F) -> tokio::task::JoinHandle<F::Output>
+where
+    F: std::future::Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    tokio::spawn(future)
+}
+
+pub mod process {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Launch integration test subprocesses"
+    )]
+    pub fn command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+        std::process::Command::new(program)
+    }
+}
+
+pub mod config {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Read the process fixture configuration"
+    )]
+    pub fn var(key: &str) -> Result<String, std::env::VarError> {
+        std::env::var(key)
     }
 }

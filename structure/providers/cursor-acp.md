@@ -1,9 +1,13 @@
 # Cursor CLI (ACP) Provider
 
 `src/adapters/cursor-acp/` drives the official Cursor CLI (`cursor-agent --disable-auto-update acp`)
-over the Agent Client Protocol (ACP v1) as the separate `cursor-acp` provider preset
-(`src/providers/registry/cursor-acp-models.ts`), leaving the existing Connect/protobuf
-`src/adapters/cursor/` adapter untouched.
+over the Agent Client Protocol (ACP v1) as the legacy `cursor-acp` provider preset
+(`data/providers/registry.v1.json`), leaving the existing Connect/protobuf
+`src/adapters/cursor/` adapter untouched. The preset stores its `deprecated` text directly in
+`data/providers/registry.v1.json`. `CURSOR_ACP_MIGRATION_METADATA` in
+`src/adapters/grok-acp/metadata.ts` describes the migration separately. New installs select
+`grok-acp` (unified Grok Build ACP) or `cursor` (Cursor OAuth) while saved `cursor-acp` configs
+continue resolving and routing without breakage.
 
 ## Launch, Environment, and Grok Build Refusal
 
@@ -56,5 +60,7 @@ over the Agent Client Protocol (ACP v1) as the separate `cursor-acp` provider pr
   subdirectories only when a fresh process stages client tools), reap detached POSIX process groups
   (`-pid`) and Windows process trees (`taskkill /PID <pid> /T /F`), and register async teardown plus
   synchronous fallback in `src/lib/optional-shutdown-hooks.ts`.
+  On Windows the release of a kept session ends the input after the tree kill, because `taskkill` needs a live leader.
+  A `cursor-agent.cmd` starts as described under [Windows batch launchers](../home-lease.md#windows-batch-launchers).
 
 Tests: `tests/adapters/cursor-acp-protocol.test.ts`, `tests/adapters/cursor-acp-adapter.test.ts`.

@@ -93,16 +93,17 @@ describe("new system settings use exact fields and observed results", () => {
       expect(json().catalogRefreshPending).toBe(pending === undefined ? null : true);
     }
   });
-  test("mixed native switches preserve stored/effective and deferred apply without private detail", async () => {
-    const f = fixture(call => ({ ok: true, ...call.body, catalogRefreshPending: false,
-      codexDesktopSwitches: { codexDesktopAuthless: { stored: true, effective: null },
-        apply: { applied: false, reason: "ownership_undetermined", retryable: false, detail: "fixture-private-value" } } }));
-    expect(await handleSystemCommand(["settings", "--show-codex-credits", "on", "--desktop-authless", "on", "--json"], f.deps)).toBe(1);
-    expect(f.calls[0]?.body).toEqual({ showCodexCredits: true, codexDesktopAuthless: true });
-    expect(json().desktop.codexDesktopAuthless).toEqual({ stored: true, effective: null });
-    expect(json().desktop.apply).not.toHaveProperty("detail");
-    expect(output.mock.calls.flat().join(" ")).not.toContain("fixture-private-value");
-  });
+  test.each(["ownership_undetermined", "history_version_unverified", "native_config_pending"])(
+    "mixed native switches preserve %s without private detail", async reason => {
+      const f = fixture(call => ({ ok: true, ...call.body, catalogRefreshPending: false,
+        codexDesktopSwitches: { codexDesktopAuthless: { stored: true, effective: null },
+          apply: { applied: false, reason, retryable: true, detail: "fixture-private-value" } } }));
+      expect(await handleSystemCommand(["settings", "--show-codex-credits", "on", "--desktop-authless", "on", "--json"], f.deps)).toBe(1);
+      expect(f.calls[0]?.body).toEqual({ showCodexCredits: true, codexDesktopAuthless: true });
+      expect(json().desktop.codexDesktopAuthless).toEqual({ stored: true, effective: null });
+      expect(json().desktop.apply).toEqual({ applied: false, reason, retryable: true });
+      expect(output.mock.calls.flat().join(" ")).not.toContain("fixture-private-value");
+    });
   test.each([
     ["--fast-rows", "on", "--fast-rows", "off"], ["--show-codex-credits", "fixture-private-value"],
     ["--main-account-hard-lock", "off", "--unknown", "fixture-private-value"],

@@ -124,19 +124,19 @@ function carriesVideoUnderstanding(item: RecordValue): boolean {
  */
 export function untranslatedResponsesInputMedia(
   body: unknown,
-  options: { allowAudio?: boolean; describeToolOutputAudio?: boolean } = {},
+  options: { allowUserAudio?: boolean; allowToolOutputAudio?: boolean; describeToolOutputAudio?: boolean } = {},
 ): UntranslatedInputMedia | undefined {
   if (!isRecord(body) || !Array.isArray(body.input)) return undefined;
   for (const item of body.input) {
     if (!isRecord(item)) continue;
-    const direct = mediaKind(item, "flattened", options.allowAudio === true);
+    const direct = mediaKind(item, "flattened", false);
     if (direct) return direct;
     if (carriesVideoUnderstanding(item)) return "video";
     if (item.type === "function_call_output" || item.type === "custom_tool_call_output") {
       const kind = contentMedia(
         item.output,
         "tool-output",
-        options.allowAudio === true,
+        options.allowToolOutputAudio === true,
         options.describeToolOutputAudio === true,
       );
       if (kind) return kind;
@@ -149,7 +149,7 @@ export function untranslatedResponsesInputMedia(
         role === "user" ? "user-content"
           : role === "developer" ? "developer-content"
           : "flattened",
-        options.allowAudio === true,
+        options.allowUserAudio === true,
       );
       if (kind) return kind;
     }
@@ -158,7 +158,10 @@ export function untranslatedResponsesInputMedia(
 }
 
 /** Used only when Chat is actually projected, not on the native Chat fast path. */
-export function untranslatedChatInputMedia(body: unknown, allowInlineAudio = false): UntranslatedInputMedia | undefined {
+export function untranslatedChatInputMedia(
+  body: unknown,
+  options: { allowUserAudio?: boolean } = {},
+): UntranslatedInputMedia | undefined {
   if (!isRecord(body) || !Array.isArray(body.messages)) return undefined;
   for (const message of body.messages) {
     if (!isRecord(message)) continue;
@@ -167,7 +170,7 @@ export function untranslatedChatInputMedia(body: unknown, allowInlineAudio = fal
     if (!Array.isArray(message.content)) continue;
     const user = message.role === "user";
     for (const part of message.content) {
-      if (user && allowInlineAudio && isRecord(part) && chatAudioToResponsesPart(part)) continue;
+      if (user && options.allowUserAudio === true && isRecord(part) && chatAudioToResponsesPart(part)) continue;
       const kind = mediaKind(part, user ? "user-content" : "flattened", false);
       if (kind) return kind;
     }

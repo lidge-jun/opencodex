@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act, useLayoutEffect, useRef } from "react";
 import type { Root } from "react-dom/client";
-import { configureApiTargets } from "../src/api";
+import { configureApiTargets, resetApiAuthFetchForTests } from "../src/api";
 import { standaloneApiTargets } from "../src/api-targets";
 import { useProviderAccountPools } from "../src/hooks/useProviderAccountPools";
 import * as dialogs from "../src/action-dialogs";
@@ -81,6 +81,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => { root?.unmount(); });
   root = null;
+  resetApiAuthFetchForTests();
   for (const key of globals) {
     const descriptor = previous[key];
     if (descriptor) Object.defineProperty(globalThis, key, descriptor);

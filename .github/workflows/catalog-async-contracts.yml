@@ -2,8 +2,48 @@ name: Catalog async contracts
 
 on:
   pull_request:
+    # The source modules that the contracts load and what those import directly. The whole import graph
+    # behind them is a third of src/, which the suite covers. ci-catalog-contract-paths.test.ts compares
+    # this list with the imports, so a new one has to be added here.
     paths:
-      - src/**
+      - src/codex/*.ts
+      - src/codex/catalog/**
+      - src/codex/data/upstream-models.json
+      - src/server/relay*.ts
+      - src/server/sse-*.ts
+      - src/server/responses/core-lifetime.ts
+      - src/server/responses/policy-request-scope.ts
+      - src/server/responses/response-tool-ownership.ts
+      - src/lib/bounded-subprocess.ts
+      - src/lib/client-error-body.ts
+      - src/lib/config-ownership.ts
+      - src/lib/destination-policy.ts
+      - src/lib/errors.ts
+      - src/lib/paced-stream.ts
+      - src/lib/passive-read.ts
+      - src/lib/plain-data.ts
+      - src/lib/redact.ts
+      - src/lib/test-home-guard.ts
+      - src/lib/translator-budget.ts
+      - src/lib/upstream-retry.ts
+      - src/adapters/cursor/discovery.ts
+      - src/adapters/cursor/live-models.ts
+      - src/adapters/identity.ts
+      - src/bridge/errors.ts
+      - src/cli/codex-launch-ownership.ts
+      - src/clients/config-export/reasoning-metadata.ts
+      - src/combos/index.ts
+      - src/config.ts
+      - src/generated/model-metadata.ts
+      - src/oauth/index.ts
+      - src/providers/auto-compact-budget.ts
+      - src/providers/context-cap.ts
+      - src/providers/derive.ts
+      - src/providers/openai-tiers.ts
+      - src/providers/registry.ts
+      - src/providers/slug-codec.ts
+      - src/reasoning-effort.ts
+      - src/types.ts
       - scripts/diagnostics/windows-version-control/**
       - .github/actions/setup-project-bun/**
       - .github/workflows/catalog-async-contracts.yml
@@ -19,9 +59,15 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  validate-source:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+  contracts:
+    name: Catalog async contracts (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # Pull requests run the ubuntu leg only; macos and windows run on manual dispatch.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest","windows-latest"]') }}
     steps:
       - name: Validate dispatch source
         shell: bash
@@ -33,18 +79,6 @@ jobs:
             echo '::error::manual catalog contracts must run from dev'
             exit 1
           fi
-
-  contracts:
-    needs: validate-source
-    name: Catalog async contracts (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        # Pull requests run the ubuntu leg only; macos and windows run on manual dispatch.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest","windows-latest"]') }}
-    steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
           persist-credentials: false

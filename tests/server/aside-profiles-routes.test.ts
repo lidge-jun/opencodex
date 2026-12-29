@@ -349,7 +349,7 @@ test("a bound undo follows the copy resolution actually chose", async () => {
   // The undo is journalled in the profile's own store as a restore row, rather than inferred from
   // a substring of two files concatenated together.
   const profileRows = readFileSync(join(profileStore, "journal.jsonl"), "utf8")
-    .trim().split("\n").map(line => JSON.parse(line) as { kind: string; opId: string });
+    .split("\n").filter(Boolean).map(line => JSON.parse(line) as { kind: string; opId: string });
   expect(profileRows.filter(row => row.kind === "restore")).toEqual([
     expect.objectContaining({ kind: "restore", opId: result.opId }),
   ]);
@@ -656,6 +656,6 @@ test("a target edited after the history copy is still not rewritten by the old c
   expect(readFileSync(path(1), "utf8")).toBe(edited);
   // The copied history and the saved preference may remain; what must not is a restore row.
   const profileRows = readFileSync(join(profileStore, "journal.jsonl"), "utf8")
-    .trim().split("\n").map(line => JSON.parse(line) as { kind: string });
+    .split("\n").filter(Boolean).map(line => JSON.parse(line) as { kind: string });
   expect(profileRows.some(row => row.kind === "restore")).toBe(false);
 });

@@ -19,10 +19,13 @@ use crate::platform::{
     FileLock, SecretBytes, constant_time_eq, format_iso8601_utc, now_epoch_ms, random_hex,
 };
 use crate::relay_auth::{
-    LINK_RELAY_AUTH_PATH, LINK_RELAY_AUTH_VERSION, LINK_RELAY_CONNECTION_HEADER,
-    LINK_RELAY_CONNECTION_PROOF_HEADER, LINK_RELAY_PROBE_HEADER, LINK_RELAY_PROOF_HEADER,
-    LINK_RELAY_SESSION_HEADER, compute_child_shutdown_proof, compute_connection_proof,
-    create_relay_challenge, is_valid_connection_generation, relay_proof_matches,
+    LINK_RELAY_AUTH_PATH, LINK_RELAY_AUTH_VERSION, LINK_RELAY_PROBE_HEADER,
+    LINK_RELAY_SESSION_HEADER, compute_child_shutdown_proof, create_relay_challenge,
+};
+mod capabilities;
+use crate::relay_exchange::{
+    ExchangeFailure, REQUEST_ID_HEADER, exchange_heads, write_home_unreachable,
+    write_lost_exchange, write_refused_response,
 };
 use crate::routes::{RelayAuthKind, RouteDecision, classify_child_ingress};
 use crate::state::{ChildPaths, StateReadOutcome, read_child_state, read_verified_link_key};
@@ -42,6 +45,8 @@ const CONTROL_DEADLINE: Duration = Duration::from_secs(2);
 /// cancellation only once connected, so this bounds how long shutdown can wait on a connect.
 const CANCELLABLE_CONNECT_TIMEOUT: Duration = Duration::from_secs(1);
 const HEADER_AND_SSE_TIMEOUT: Duration = Duration::from_secs(300);
+/// Wait for the answer of a Home that stopped reading the request body.
+const EARLY_ANSWER_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_CONCURRENT_WORKERS: usize = 32;
 const MAX_CONTROL_CONNECTIONS: usize = 256;
 const PEER_FEATURES: &str = "relay-auth/2,link-management-relay,link-peer-report/1";
@@ -50,6 +55,7 @@ const PEER_FEATURES: &str = "relay-auth/2,link-management-relay,link-peer-report
 pub enum UpstreamError {
     HomeUnreachable(String),
     RelayAuthFailed(String),
+    UnsupportedRequired,
     ResponseHeadersTooLarge,
     ResponseBodyTooLarge,
     BadUpstreamResponse(String),
@@ -60,6 +66,12 @@ pub struct RelayCredentials {
     pub link_id: String,
     pub token_fingerprint: String,
     pub raw_token: SecretBytes,
+}
+
+impl RelayCredentials {
+    pub(crate) fn requirement_refused(&self) -> bool {
+        capabilities::refused(&self.link_id, &self.api_key_id)
+    }
 }
 
 /// Upstream socket reader that enforces an optional whole-request deadline: each read is
@@ -220,6 +232,8 @@ pub struct AuthenticatedUpstream {
     pub connection_generation: Option<String>,
     /// Whether this very answer named the link WebSocket as on (verified; link_ws_advert).
     pub link_ws_on: bool,
+    /// Locally supported mechanism eligible after the mandatory v2 proof.
+    pub negotiated_auth: &'static str,
 }
 
 fn url_encode_component(s: &str) -> String {
@@ -268,6 +282,7 @@ fn open_authenticated_upstream_with(
     probe_only: bool,
     limits: RequestLimits<'_>,
 ) -> Result<AuthenticatedUpstream, UpstreamError> {
+    let attempt = capabilities::Attempt::new(&creds.link_id);
     let addr = SocketAddr::from(([127, 0, 0, 1], tunnel_port));
     let connect_cap = if limits.cancel.is_some() {
         CANCELLABLE_CONNECT_TIMEOUT
@@ -290,8 +305,7 @@ fn open_authenticated_upstream_with(
     let challenge =
         create_relay_challenge(&creds.token_fingerprint, &creds.api_key_id, &creds.link_id)
             .map_err(UpstreamError::RelayAuthFailed)?;
-    // Taken before the preflight is written: it orders this answer's link WebSocket state.
-    let preflight_seq = crate::link_ws_advert::next_preflight();
+    let offer = capabilities::AUTH.join(",");
 
     let target = format!(
         "{LINK_RELAY_AUTH_PATH}?version={LINK_RELAY_AUTH_VERSION}&key={}&link={}&nonce={}&proof={}",
@@ -302,11 +316,12 @@ fn open_authenticated_upstream_with(
     );
     let conn_hdr = if probe_only { "close" } else { "keep-alive" };
     let mut preflight = format!(
-        "GET {target} HTTP/1.1\r\nHost: 127.0.0.1:{tunnel_port}\r\nAccept-Encoding: identity\r\nConnection: {conn_hdr}\r\nx-opencodex-link-peer-version: {OCX_PROTOCOL_COMPAT_VERSION}\r\nx-opencodex-link-peer-features: {PEER_FEATURES}\r\n"
+        "GET {target} HTTP/1.1\r\nHost: 127.0.0.1:{tunnel_port}\r\nAccept-Encoding: identity\r\nConnection: {conn_hdr}\r\nx-opencodex-link-offer: {offer}\r\nx-opencodex-link-peer-version: {OCX_PROTOCOL_COMPAT_VERSION}\r\nx-opencodex-link-peer-features: {PEER_FEATURES}\r\n"
     );
     if probe_only {
         preflight.push_str(&format!("{LINK_RELAY_PROBE_HEADER}: 1\r\n"));
     }
+    crate::acp_quota::append_preflight(&mut preflight, creds, &challenge.nonce);
     preflight.push_str("\r\n");
     // With a whole-request deadline every write call gets only the time left; without one, as before.
     match limits.deadline {
@@ -348,40 +363,8 @@ fn open_authenticated_upstream_with(
             "preflight 204 carried transfer-encoding".to_owned(),
         ));
     }
-    if !relay_proof_matches(
-        resp.header(LINK_RELAY_PROOF_HEADER),
-        Some(&challenge.expected_listener_proof),
-    ) {
-        return Err(UpstreamError::RelayAuthFailed(
-            "listener HMAC proof mismatch".to_owned(),
-        ));
-    }
-
-    let mut verified_gen = None;
-    if let (Some(gen_val), Some(gen_proof)) = (
-        resp.header(LINK_RELAY_CONNECTION_HEADER),
-        resp.header(LINK_RELAY_CONNECTION_PROOF_HEADER),
-    ) && is_valid_connection_generation(gen_val)
-    {
-        let expected_conn = compute_connection_proof(
-            &creds.token_fingerprint,
-            &creds.api_key_id,
-            &creds.link_id,
-            &challenge.nonce,
-            gen_val,
-        );
-        if relay_proof_matches(Some(gen_proof), expected_conn.as_deref()) {
-            verified_gen = Some(gen_val.to_owned());
-        }
-    }
-    let link_ws_on = crate::link_ws_advert::answer_is_on(
-        &resp.headers,
-        &creds.token_fingerprint,
-        &creds.api_key_id,
-        &creds.link_id,
-        &challenge.nonce,
-    );
-    crate::link_ws_advert::apply(&creds.link_id, preflight_seq, link_ws_on);
+    let (verified_gen, link_ws_on, negotiated_auth) =
+        attempt.verify(&resp.headers, creds, &challenge)?;
 
     Ok(AuthenticatedUpstream {
         reader,
@@ -389,6 +372,7 @@ fn open_authenticated_upstream_with(
         nonce: challenge.nonce,
         connection_generation: verified_gen,
         link_ws_on,
+        negotiated_auth,
     })
 }
 
@@ -496,6 +480,9 @@ fn fetch_home_inner(
     }
     after.push_str("\r\n");
     let head = token_request_head(&before, auth_kind, creds.raw_token.as_slice(), &after);
+    if creds.requirement_refused() {
+        return Err(UpstreamError::UnsupportedRequired);
+    }
     upstream
         .writer
         .write_all(head.as_slice())
@@ -664,6 +651,10 @@ pub fn spawn_commit_watcher(generation: String) -> Arc<AtomicBool> {
             flag.store(true, Ordering::SeqCst);
             return;
         }
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "Only the watcher can terminate an uncommitted generation on parent EOF"
+        )]
         std::process::exit(3);
     });
     committed
@@ -741,6 +732,7 @@ fn serve_foreground_inner(
 
     let parity_shared = Arc::clone(&shared);
     let parity_handle = thread::spawn(move || run_parity_loop(parity_shared));
+    let acp_quota = crate::acp_quota::start_collector(&shared.paths.opencodex_home);
     let sem = Arc::new((Mutex::new(0usize), Condvar::new()));
     let control_active = Arc::new(AtomicUsize::new(0));
 
@@ -798,6 +790,7 @@ fn serve_foreground_inner(
     }
 
     shared.signal_shutdown();
+    acp_quota.stop();
     // Link WebSocket sockets close (1001, best effort) and are shut down within the close bound.
     crate::link_ws::stop_all();
     let _ = parity_handle.join();
@@ -1039,7 +1032,9 @@ fn handle_client_connection(
                     let body = format!(r#"{{"error":"child_busy","relayInFlight":{in_flight}}}"#);
                     return write_json_response(&mut writer, 409, "Conflict", &[], body.as_bytes());
                 }
-                let _ = write_json_response(&mut writer, 200, "OK", &[], br#"{"ok":true}"#);
+                if !crate::test_hooks::lose_shutdown_reply() {
+                    let _ = write_json_response(&mut writer, 200, "OK", &[], br#"{"ok":true}"#);
+                }
                 shared.signal_shutdown();
                 return Ok(());
             }
@@ -1075,17 +1070,22 @@ fn handle_client_connection(
             br#"{"error":{"message":"cross-origin data-plane request blocked","type":"invalid_request_error","code":"origin_rejected"}}"#,
         ),
         RouteDecision::Reject426Websocket => {
-            // The link WebSocket is tried only with ocx-child's gate open and the Home's "on" applied for
-            // the current link; otherwise today's 426, with no network I/O.
-            if crate::link_ws_advert::gate_open()
-                && let StateReadOutcome::Valid(st) = read_child_state(&shared.paths.state_file)
-                && let Ok(creds) = shared.load_live_creds()
-                && crate::link_ws_advert::advertised(&creds.link_id)
-            {
-                let Some(_turn) = shared.admit_relay() else {
-                    return write_draining(&mut writer);
-                };
-                return crate::link_ws::serve(&mut reader, &mut writer, &req, st.tunnel_port, creds);
+            if let StateReadOutcome::Valid(st) = read_child_state(&shared.paths.state_file) {
+                let refused = capabilities::refused(&st.link_id, &st.api_key_id);
+                // Recheck a known refusal on a fresh preflight even after WS off. A closed
+                // gate never opens a socket and must not invite HTTP fallback on refusal.
+                if crate::link_ws_advert::gate_open()
+                    && let Ok(creds) = shared.load_live_creds()
+                    && (refused || crate::link_ws_advert::advertised(&creds.link_id))
+                {
+                    let Some(_turn) = shared.admit_relay() else {
+                        return write_draining(&mut writer);
+                    };
+                    return crate::link_ws::serve(&mut reader, &mut writer, &req, st.tunnel_port, creds);
+                }
+                if refused {
+                    return write_required_refusal(&mut writer);
+                }
             }
             crate::link_ws::write_upgrade_required(&mut writer)
         }
@@ -1195,6 +1195,8 @@ fn handle_local_readyz<W: Write>(
         }
         Err(err) => {
             let reason = match err {
+                _ if creds.requirement_refused() => capabilities::REASON,
+                UpstreamError::UnsupportedRequired => capabilities::REASON,
                 UpstreamError::RelayAuthFailed(_) => "link_auth_failed",
                 _ => "home_unreachable",
             };
@@ -1219,6 +1221,16 @@ fn handle_local_readyz<W: Write>(
             )
         }
     }
+}
+
+pub(crate) fn write_required_refusal(writer: &mut TcpStream) -> std::io::Result<()> {
+    write_json_response(
+        writer,
+        503,
+        "Service Unavailable",
+        &[],
+        br#"{"error":"unsupported required link capability","code":"link_relay_auth_failed"}"#,
+    )
 }
 
 fn relay_data_request(
@@ -1302,29 +1314,25 @@ fn relay_data_request(
     let req_id = random_hex(16).unwrap_or_else(|_| "00000000000000000000000000000000".to_owned());
     let mut upstream = match open_authenticated_upstream(st.tunnel_port, &creds, false) {
         Ok(u) => u,
-        Err(UpstreamError::RelayAuthFailed(_)) => {
+        Err(UpstreamError::RelayAuthFailed(_) | UpstreamError::UnsupportedRequired) => {
             return write_json_response(
                 client_writer,
                 503,
                 "Service Unavailable",
-                &[
-                    ("Retry-After", "1"),
-                    ("x-opencodex-link-request-id", &req_id),
-                ],
+                &[("Retry-After", "1"), (REQUEST_ID_HEADER, &req_id)],
                 br#"{"error":"link relay authentication failed","code":"link_relay_auth_failed"}"#,
             );
         }
-        Err(_) => {
-            return write_json_response(
-                client_writer,
-                503,
-                "Service Unavailable",
-                &[
-                    ("Retry-After", "1"),
-                    ("x-opencodex-link-request-id", &req_id),
-                ],
-                br#"{"error":"Home is unreachable over Remote Link","code":"home_unreachable","message":"Home is unreachable over Remote Link"}"#,
-            );
+        Err(err) => {
+            // Only an authenticated answer can clear the refusal. A failed recheck
+            // must not run this turn locally or advertise it as eligible for fallback.
+            if creds.requirement_refused() {
+                return write_required_refusal(client_writer);
+            }
+            if crate::acp_fallback::try_err(&err, client_writer, req, &req_body, &shared.paths)? {
+                return Ok(());
+            }
+            return write_home_unreachable(client_writer, &req_id);
         }
     };
 
@@ -1368,54 +1376,49 @@ fn relay_data_request(
     after.push_str("\r\n");
     let out_head = token_request_head(&before, auth_kind, creds.raw_token.as_slice(), &after);
 
-    if upstream.writer.write_all(out_head.as_slice()).is_err()
-        || (!req_body.is_empty() && upstream.writer.write_all(&req_body).is_err())
-        || upstream.writer.flush().is_err()
-    {
-        return write_json_response(
-            client_writer,
-            503,
-            "Service Unavailable",
-            &[
-                ("Retry-After", "1"),
-                ("x-opencodex-link-request-id", &req_id),
-            ],
-            br#"{"error":"Home is unreachable over Remote Link","code":"home_unreachable","message":"Home is unreachable over Remote Link"}"#,
-        );
+    if creds.requirement_refused() {
+        return write_required_refusal(client_writer);
     }
-
-    let resp_head = match read_response_head(&mut upstream.reader) {
+    let upstream_writer = upstream.writer.try_clone();
+    let exchanged = exchange_heads(
+        &mut upstream.writer,
+        &mut upstream.reader,
+        out_head.as_slice(),
+        &req_body,
+        || {
+            if let Ok(socket) = upstream_writer {
+                let _ = socket.set_read_timeout(Some(EARLY_ANSWER_TIMEOUT));
+            }
+        },
+    );
+    // An early answer's body gets the usual wait again.
+    let _ = upstream
+        .writer
+        .set_read_timeout(Some(HEADER_AND_SSE_TIMEOUT));
+    // Past `NotSent` the Home can have the request, so no failure may read as "not sent": neither a
+    // retryable answer nor the local fallback above.
+    let resp_head = match exchanged {
         Ok(h) => h,
-        Err(FramingError::HeadersTooLarge) => {
-            return write_json_response(
-                client_writer,
-                502,
-                "Bad Gateway",
-                &[],
-                br#"{"error":"link relay response headers too large"}"#,
-            );
+        Err(ExchangeFailure::NotSent) => return write_home_unreachable(client_writer, &req_id),
+        Err(ExchangeFailure::Lost) => {
+            return write_lost_exchange(client_writer, &req.method, &req_id);
         }
-        Err(_) => {
-            return write_json_response(
+        Err(ExchangeFailure::HeadTooLarge) => {
+            return write_refused_response(
                 client_writer,
-                503,
-                "Service Unavailable",
-                &[
-                    ("Retry-After", "1"),
-                    ("x-opencodex-link-request-id", &req_id),
-                ],
-                br#"{"error":"Home is unreachable over Remote Link","code":"home_unreachable","message":"Home is unreachable over Remote Link"}"#,
+                &req.method,
+                &req_id,
+                "link relay response headers too large",
             );
         }
     };
 
     let Ok(up_framing) = response_framing(resp_head.status, &req.method, &resp_head.headers) else {
-        return write_json_response(
+        return write_refused_response(
             client_writer,
-            502,
-            "Bad Gateway",
-            &[],
-            br#"{"error":"invalid upstream framing"}"#,
+            &req.method,
+            &req_id,
+            "invalid upstream framing",
         );
     };
 
@@ -1424,12 +1427,11 @@ fn relay_data_request(
         && let BodyFraming::ContentLength(len) = up_framing
         && len > LINK_RELAY_BODY_MAX_BYTES
     {
-        return write_json_response(
+        return write_refused_response(
             client_writer,
-            502,
-            "Bad Gateway",
-            &[],
-            br#"{"error":"link relay response body too large"}"#,
+            &req.method,
+            &req_id,
+            "link relay response body too large",
         );
     }
 

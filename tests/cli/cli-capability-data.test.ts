@@ -5,10 +5,16 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import * as facade from "../../src/cli/capabilities";
 import * as base from "../../src/cli/capabilities-base";
+import { ACCOUNT_PROFILE_CAPABILITIES } from "../../src/cli/capabilities-account-profiles";
+import { SETTINGS_CAPABILITIES } from "../../src/cli/capabilities-settings";
 import { PROVIDER_MODEL_CAPABILITIES } from "../../src/cli/capabilities-provider-models";
 import { ACCOUNT_CAPABILITIES } from "../../src/cli/capabilities-accounts";
+import { PROVIDER_ACCOUNT_CAPABILITIES } from "../../src/cli/capabilities-provider-accounts";
 import { AGENT_ROUTING_CAPABILITIES } from "../../src/cli/capabilities-agents-routing";
 import { ROUTE_TO_CAPABILITIES } from "../../src/cli/capabilities-route-to";
+import { QUOTA_BUDGET_CAPABILITIES } from "../../src/cli/capabilities-quota-budget";
+import { CONNECTION_CAPABILITIES } from "../../src/cli/capabilities-connections";
+import { CLIENT_CAPABILITIES } from "../../src/cli/capabilities-client";
 import { INTEGRATION_CAPABILITIES } from "../../src/cli/capabilities-integrations";
 import { OBSERVE_SYSTEM_CAPABILITIES } from "../../src/cli/capabilities-observe-system";
 import { ACCESS_REMOTE_CAPABILITIES } from "../../src/cli/capabilities-access-remote";
@@ -311,14 +317,20 @@ describe("capability facade and optional usage consumers", () => {
     base.CAPABILITIES.forEach((row, index) => expect(facade.CAPABILITIES[index]).toBe(row));
     expect(new Set(facade.CAPABILITIES.map(row => row.command.join(" "))).size).toBe(facade.CAPABILITIES.length);
     expect(facade.CAPABILITIES.slice(base.CAPABILITIES.length)).toEqual([
+      ...ACCOUNT_PROFILE_CAPABILITIES,
+      ...SETTINGS_CAPABILITIES,
       ...PROVIDER_MODEL_CAPABILITIES,
       ...ACCOUNT_CAPABILITIES,
+      ...PROVIDER_ACCOUNT_CAPABILITIES,
       ...AGENT_ROUTING_CAPABILITIES,
       ...INTEGRATION_CAPABILITIES,
       ...OBSERVE_SYSTEM_CAPABILITIES,
       ...ACCESS_REMOTE_CAPABILITIES,
       ...LAB_CAPABILITIES,
       ...ROUTE_TO_CAPABILITIES,
+      ...QUOTA_BUDGET_CAPABILITIES,
+      ...CONNECTION_CAPABILITIES,
+      ...CLIENT_CAPABILITIES,
     ]);
     expect(facade.HEAD_CAPABILITIES).toBe(base.HEAD_CAPABILITIES);
     const matches = facade.capabilitiesForRoute("/api/providers/{provider}/model-costs");

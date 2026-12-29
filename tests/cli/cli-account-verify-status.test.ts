@@ -375,16 +375,16 @@ describe("ocx account listing health and next actions", () => {
     expect(rows.map(row => column(row, "account-"))).toEqual([column(header!, "IDENTITY"), column(header!, "IDENTITY")]);
   });
 
-  test("empty native profile list names the add flow without assuming an existing native login", async () => {
+  test("empty native profile list names the register step that add needs first", async () => {
     const h = listingHarness();
     const human = await h.run(["main", "list"]);
     expect(human.code).toBe(0);
-    expect(human.stdout).toBe("No native main login profiles registered.\nNext: ocx account main add <label>");
+    expect(human.stdout).toBe("No native main login profiles registered.\nNext: ocx account main register, then ocx account main add for another login");
     const json = await h.run(["main", "list", "--json"]);
     expect(json.code).toBe(0);
     expect(JSON.parse(json.stdout)).toEqual({
       effectiveCodexHome: "/sandbox/codex", activeProfileId: null, profiles: [],
-      notes: ["No native main login profiles registered.", "Next: ocx account main add <label>"],
+      notes: ["No native main login profiles registered.", "Next: ocx account main register, then ocx account main add for another login"],
     });
     expect(h.methods.every(method => method === "GET")).toBe(true);
   });

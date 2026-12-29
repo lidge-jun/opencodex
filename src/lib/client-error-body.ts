@@ -3,6 +3,7 @@ import { classifyUpstreamCondition, upstreamConditionMessage, type UpstreamCondi
 import { REPLAY_REFUSAL_MESSAGE } from "./upstream-retry";
 import { isDeveloperRoleRejection } from "./developer-role-rejection";
 import { AGY_FORCED_TOOL_CHOICE_MESSAGE } from "../adapters/agy-acp/messages";
+import { DISABLED_PROVIDER_MESSAGES } from "../features/provider-kill-switch";
 import { COMMAND_CODE_DECISION_MODEL_MESSAGE } from "../providers/command-code-decision-models";
 
 const openaiTypes = ["invalid_request_error", "authentication_error", "permission_error", "not_found_error", "rate_limit_error", "server_error", "upstream_error", "insufficient_quota", "client_cancelled", "cyber_policy", "model_not_allowed_for_key", "api_error", "overloaded_error"] as const;
@@ -14,7 +15,7 @@ const openaiCodes = [
   "usage_limit_reached", "slow_down", "misalignment_policy_violation", "invalid_prompt", "bio_policy", "model_not_in_plan",
   "upstream_reset_replay_refused", "upstream_response_refused", "upstream_no_response", "upstream_closed_before_response", "claude_subscription_cooldown",
   "model_not_found", "model_not_allowed_for_key", "undeclared_tool_call", "required_tool_contract_unsatisfied",
-  "structured_output_not_conforming", "structured_output_schema_invalid", "compaction_loop_detected",
+  "structured_output_not_conforming", "structured_output_schema_invalid", "compaction_loop_detected", "empty_reasoning_loop_detected",
   "translation_buffer_limit", "invalid_refusal", "unsupported_feature", "agent_assertion_unsupported", "upstream_error",
   "upstream_sse_truncated", "upstream_sse_error", "upstream_sse_unterminated", "upstream_sse_invalid", "upstream_stream_incomplete", "upstream_stream_error", "upstream_stall_timeout",
   "upstream_incomplete", "server_busy", "outbound_body_too_large", "codex_no_account", "memory_model_target_unavailable", "intercept_target_unavailable",
@@ -34,6 +35,7 @@ export const CLAUDE_CONTEXT_OVERFLOW_MESSAGE = "prompt is too long: The request 
 export const CLIENT_ERROR_CONTRACTS = {
   compaction_loop_detected: "Automatic compaction stopped after repeated rapid attempts for this task. The original session is unchanged. Review the history budget, then send a new instruction in this conversation or run one manual /compact; retrying this automatic request unchanged will not succeed.",
   context_overflow: "The request exceeds the model's context window.",
+  empty_reasoning_loop_detected: "OpenCodex stopped this turn because the provider kept sending hidden reasoning without any text or tool call. Send a new message to continue. If it happens again, switch to another model with /model.",
   cyber_policy: CYBER_POLICY_FALLBACK_MESSAGE,
   invalid_prompt: "The provider refused this request.",
   misalignment_policy_violation: "The provider refused this request under its policy.",
@@ -86,6 +88,7 @@ export function isPausedTurn(context: object | undefined): boolean {
 }
 const CODE_MESSAGES: ReadonlyMap<string, string> = new Map([
   ["compaction_loop_detected", CLIENT_ERROR_CONTRACTS.compaction_loop_detected],
+  ["empty_reasoning_loop_detected", CLIENT_ERROR_CONTRACTS.empty_reasoning_loop_detected],
   ["context_length_exceeded", CLIENT_ERROR_CONTRACTS.context_overflow],
   ["upstream_incomplete", CLIENT_ERROR_CONTRACTS.stream_incomplete],
   ["upstream_stream_incomplete", CLIENT_ERROR_CONTRACTS.stream_incomplete],
@@ -262,7 +265,8 @@ const PROXY_FIXED_MESSAGES: ReadonlyMap<string, string> = literalMap([
   "upstream stream ended before a terminal frame (truncated response)",
   COMMAND_CODE_DECISION_MODEL_MESSAGE,
   AGY_FORCED_TOOL_CHOICE_MESSAGE,
-] as const);
+  ...DISABLED_PROVIDER_MESSAGES,
+]);
 export function fixedProxyErrorMessage(message: unknown): string | undefined {
   return typeof message === "string" ? PROXY_FIXED_MESSAGES.get(message) : undefined;
 }

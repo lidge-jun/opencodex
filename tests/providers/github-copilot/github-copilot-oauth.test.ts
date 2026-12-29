@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import {
   buildGithubDeviceVerifyUrl,
   githubCopilotEndpoints,
@@ -15,8 +15,11 @@ import {
 import type { OAuthController } from "../../../src/oauth/types";
 
 const realFetch = globalThis.fetch;
+let timerSpy: { mockRestore(): void } | undefined;
 afterEach(() => {
   globalThis.fetch = realFetch;
+  timerSpy?.mockRestore();
+  timerSpy = undefined;
 });
 
 const GH_ACCESS = "gho_fixture_access_DO_NOT_LEAK";
@@ -31,6 +34,21 @@ function routeFetch(handler: (url: string, init?: RequestInit) => Response | Pro
     return handler(url, init);
   }) as typeof fetch;
   return { calls };
+}
+
+/**
+ * Record each poll wait and let it elapse at once. The device flow only waits through setTimeout, so
+ * the exact cadence is asserted from the recorded lengths instead of from real seconds.
+ */
+function recordPollWaits(): number[] {
+  const waits: number[] = [];
+  const realSetTimeout = globalThis.setTimeout;
+  timerSpy = spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number) => {
+    if (ms === undefined || ms < 1_000) return realSetTimeout(run, ms);
+    waits.push(ms);
+    return realSetTimeout(run, 0);
+  }) as typeof setTimeout);
+  return waits;
 }
 
 function expectNoSecretLeak(err: Error): void {
@@ -78,7 +96,15 @@ describe("github-copilot URL allowlists", () => {
 });
 
 describe("github-copilot login + refresh", () => {
+  test("a login cancelled between two polls says so", async () => {
+    const cancel = new AbortController();
+    routeFetch(() => new Response(JSON.stringify({ user_code: "ABCD-1234", device_code: "device_code_secret", expires_in: 900, interval: 1 }), { status: 200 }));
+    const login = loginGithubCopilot({ signal: cancel.signal, onAuth: () => { setTimeout(() => cancel.abort(), 20); } });
+    await expect(login).rejects.toThrow("Login cancelled");
+  });
+
   test("device flow exchanges for a Copilot token and stores allowlisted apiBaseUrl", async () => {
+    const waits = recordPollWaits();
     let poll = 0;
     routeFetch((url) => {
       if (url.includes("/login/device/code")) {
@@ -128,9 +154,11 @@ describe("github-copilot login + refresh", () => {
     expect(cred.apiBaseUrl).toBe("https://api.githubcopilot.com");
     expect(cred.accountId).toBe("1");
     expect(cred.email).toBeUndefined();
+    expect(waits).toEqual([1_000, 1_000]);
   });
 
   test("honors slow_down without failing the device flow", async () => {
+    const waits = recordPollWaits();
     let poll = 0;
     routeFetch((url) => {
       if (url.includes("/login/device/code")) {
@@ -161,7 +189,8 @@ describe("github-copilot login + refresh", () => {
     const cred = await loginGithubCopilot({});
     expect(poll).toBeGreaterThanOrEqual(2);
     expect(cred.access).toBe(COPILOT_TOKEN);
-  }, 15000); // RFC 8628 cadence: slow_down adds a real +5s to the poll interval
+    expect(waits).toEqual([1_000, 6_000]); // RFC 8628 cadence: slow_down adds 5 s to the poll interval
+  }, 15000);
 
   test("refresh re-exchanges without leaking tokens on failure", async () => {
     routeFetch((url) => {
@@ -185,6 +214,7 @@ describe("github-copilot login + refresh", () => {
   });
 
   test("login cancel aborts the poll loop", async () => {
+    const waits = recordPollWaits();
     const ac = new AbortController();
     routeFetch((url) => {
       if (url.includes("/login/device/code")) {
@@ -202,7 +232,8 @@ describe("github-copilot login + refresh", () => {
       return new Response("no", { status: 404 });
     });
     await expect(loginGithubCopilot({ signal: ac.signal })).rejects.toThrow("Login cancelled");
-  }, 15000); // wait-before-poll cadence: the 5s interval elapses before the aborting poll
+    expect(waits).toEqual([5_000]); // wait-before-poll cadence: the 5 s interval precedes the aborting poll
+  }, 15000);
 
   test("rejects SSRF endpoints.api and falls back to default host", async () => {
     routeFetch((url) => {
@@ -226,6 +257,7 @@ describe("github-copilot login + refresh", () => {
 
 describe("github-copilot security repairs (absorb hardening)", () => {
   test("access-token-only device flow succeeds and stores the gho_ token as durable grant", async () => {
+    recordPollWaits();
     routeFetch((url) => {
       if (url.includes("/login/device/code")) {
         return new Response(JSON.stringify({
@@ -417,6 +449,7 @@ describe("github-copilot enterprise data-residency hosts", () => {
   });
 
   test("device login uses tenant sign-in, token exchange, and identity endpoints", async () => {
+    recordPollWaits();
     let poll = 0;
     const calls: string[] = [];
     routeFetch((url) => {

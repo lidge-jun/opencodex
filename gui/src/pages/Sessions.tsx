@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n/shared";
+import { confirmAction } from "../action-dialogs";
 import { IconChevron, IconFilter, IconRefresh } from "../icons";
 import { Notice, Switch } from "../ui";
 import { cn } from "@/lib/utils";
@@ -86,7 +87,7 @@ function defaultCollapsedForTurn(turn: CapturedTurn): Set<string> {
 }
 
 export default function Sessions({ apiBase }: { apiBase: string }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [formatting, updateFormatting] = useSessionFormatting();
   const [sessionsRailCollapsed, setSessionsRailCollapsed] = useState<boolean>(() => loadSessionsRailCollapsed());
   const [settingsState, setSettingsState] = useState<SessionInspectorSettingsState | null>(null);
@@ -141,6 +142,13 @@ export default function Sessions({ apiBase }: { apiBase: string }) {
       : null,
   );
   const flashTimerRef = useRef<number | null>(null);
+  const confirmControllerRef = useRef<AbortController | null>(null);
+  const confirmPendingRef = useRef(false);
+
+  useEffect(() => () => {
+    confirmControllerRef.current?.abort();
+    confirmControllerRef.current = null;
+  }, [apiBase]);
 
   useEffect(() => { sessionIdRef.current = selectedSessionId; }, [selectedSessionId]);
   useEffect(() => { turnRef.current = selectedTurn; }, [selectedTurn]);
@@ -446,7 +454,33 @@ export default function Sessions({ apiBase }: { apiBase: string }) {
     }
   };
 
+  const confirmDestructive = async (message: string, confirmLabel: string): Promise<boolean> => {
+    if (confirmPendingRef.current) return false;
+    confirmPendingRef.current = true;
+    confirmControllerRef.current?.abort();
+    const controller = new AbortController();
+    confirmControllerRef.current = controller;
+    try {
+      return await confirmAction({
+        message,
+        confirmLabel,
+        tone: "danger",
+        signal: controller.signal,
+        locale,
+      });
+    } finally {
+      if (confirmControllerRef.current === controller) confirmControllerRef.current = null;
+      confirmPendingRef.current = false;
+    }
+  };
+
   const handleDeleteSession = async (sessionId: string) => {
+    const title = sessions.find(s => s.id === sessionId)?.title?.trim() || sessionId.slice(0, 12);
+    const consented = await confirmDestructive(
+      t("sessions.deleteConfirm", { title }),
+      t("sessions.deleteSession"),
+    );
+    if (!consented) return;
     setSettingsBusy(true);
     try {
       const res = await deleteSessionById(apiBase, sessionId);
@@ -462,6 +496,11 @@ export default function Sessions({ apiBase }: { apiBase: string }) {
   };
 
   const handleClearAll = async () => {
+    const consented = await confirmDestructive(
+      t("sessions.clearAllConfirm"),
+      t("sessions.clearAll"),
+    );
+    if (!consented) return;
     setSettingsBusy(true);
     try {
       const res = await clearAllSessions(apiBase);

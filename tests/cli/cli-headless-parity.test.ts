@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { handleAccessCommand } from "../../src/cli/access";
+import { handleEffortCommand } from "../../src/cli/effort";
 import { handleAgentCommand } from "../../src/cli/agent";
 import { handleComboCommand } from "../../src/cli/combo";
 import { handleConfigCommand } from "../../src/cli/config-command";
@@ -561,7 +562,8 @@ describe("headless GUI parity CLI", () => {
   test("every GUI management endpoint belongs to a documented CLI resource", () => {
     const guiRoot = repoPath("gui", "src");
     const endpoints = new Set<string>();
-    for (const path of sourceFiles(guiRoot)) {
+    // The dashboard's client requests are built in the contract it shares with ocx client.
+    for (const path of [...sourceFiles(guiRoot), repoPath("src", "integrations", "client-contract.ts")]) {
       const source = readFileSync(path, "utf8");
       for (const match of source.matchAll(/\/api\/[A-Za-z0-9_./-]+/g)) {
         endpoints.add(match[0].replace(/\.+$/, "").replace(/\/$/, ""));
@@ -584,11 +586,7 @@ describe("headless GUI parity CLI", () => {
       ["/api/antigravity-acp/accounts", "ocx account agy"],
       ["/api/oauth/accounts/probe", "ocx account probe"],
       ["/api/oauth", "ocx account"],
-      // The unified pool-settings route (#695 wp5c). One path answers for every pool
-      // kind, and `ocx account strategy` / `ocx account sticky` / `ocx account auto-switch`
-      // are what drive it headlessly — they declare it in src/cli/capabilities.ts rather
-      // than the retired per-namespace paths.
-      ["/api/pool/settings", "ocx account strategy/sticky/auto-switch"],
+      ["/api/pool/settings", "ocx account pool"],
       ["/api/accounts/events", "(none — dashboard invalidation; ocx account reads current selection)"],
       ["/api/providers/keys", "ocx account"],
       ["/api/providers", "ocx provider"],
@@ -602,7 +600,7 @@ describe("headless GUI parity CLI", () => {
       ["/api/pricing/refresh", "(none — GUI price-list refresh; CLI verb deferred in the route registry)"],
       ["/api/combos", "ocx combo"],
       ["/api/client-config", "ocx export"],
-      ["/api/client-integrations", "ocx integration client"],
+      ["/api/client-integrations", "ocx client"],
       // Antigravity app and agy CLI: status, connect and disconnect are
       // `ocx connect antigravity|agy [status]` and `ocx disconnect antigravity|agy`.
       ["/api/gateway-clients", "ocx connect/disconnect antigravity|agy"],
@@ -612,21 +610,16 @@ describe("headless GUI parity CLI", () => {
       // under /api/providers/:name/alias, already covered by the /api/providers prefix.
       ["/api/aliases", "ocx alias"],
       ["/api/default-aliases", "ocx alias defaults"],
-      // GUI-only for now: the overview card switches for Claude Code and Grok.
-      // Their effect is already reachable from the CLI by other names —
-      // `ocx grok apply` regenerates the fence and `ocx stop` strips it, and
-      // the Claude flag flips through `ocx claude config` — so a dedicated
-      // `ocx integration native` verb would duplicate existing commands rather
-      // than add a capability. Listed so the sweep stays exhaustive.
       ["/api/claude-intercept/start", "ocx claude intercept start"],
-      ["/api/native-integrations", "(none — GUI-only)"],
+      // The overview card switches for Claude, Claude Desktop, Codex and Grok.
+      ["/api/native-integrations", "ocx integration native"],
       // #3417: the dashboard's native main login disclosure reads and writes the same
       // routes as `ocx account main` — list/doctor, register, switch and recover — so the
       // GUI surface adds no endpoint the headless CLI cannot already reach.
       ["/api/native-main-profiles", "ocx account main"],
       ["/api/debug", "ocx debug/observe"],
       ["/api/diagnostics", "ocx system"],
-      ["/api/effort", "ocx agent"],
+      ["/api/effort", "ocx effort"],
       ["/api/grok", "ocx grok"],
       ["/api/injection", "ocx agent"],
       ["/api/keys", "ocx access"],
@@ -636,6 +629,7 @@ describe("headless GUI parity CLI", () => {
       ["/api/session/logout", "(none — GUI current-session logout)"],
       ["/api/session/remember", "(none — GUI remembered-device exchange; the CLI holds no browser cookie jar)"],
       ["/api/logs", "ocx observe"],
+      ["/api/request-history", "ocx logs history/get/explain"],
       ["/api/lab", "ocx lab"],
       ["/api/config", "ocx config"],
       ["/api/advisor", "ocx advisor"],
@@ -665,13 +659,11 @@ describe("headless GUI parity CLI", () => {
       ["/api/native-reasoning-retention", "(none — dedicated live CLI deferred; local policy via ocx config)"],
       ["/api/workflow-budget/settings", "(none — dedicated live CLI deferred; local ceilings via ocx config)"],
       // Routing Intelligence (RI-04..RI-10): profiles + dry-run are mirrored by
-      // `ocx route policy`. Analytics is GUI-first for now; the same request
-      // history remains available through observe/index tooling.
+      // `ocx route policy`, and `ocx inspect routing-analytics` reads the analytics.
       ["/api/routing-profiles", "ocx route policy"],
       ["/api/fallback", "ocx fallback"],
-      ["/api/routing-analytics", "(none — GUI analytics surface; history via ocx observe/logs)"],
-      // Catch-up 010: the read-only Connections view; its CLI verb is a deferred-verb owned by 020.
-      ["/api/connections", "(none — read-only Connections view; CLI verb deferred in clients/connections.md)"],
+      ["/api/routing-analytics", "ocx inspect routing-analytics"],
+      ["/api/connections", "ocx integration connections"],
       // Remote Workspace is one product family in both surfaces. The current CLI owns
       // executor pairing, presence, and local status; Hub/device/session inspection is
       // intentionally dashboard-only until the deferred Hub-status verbs documented in
@@ -694,6 +686,7 @@ describe("headless GUI parity CLI", () => {
       // Telemetry: status, enable and disable are `ocx telemetry`. The GUI's consent
       // write (`PUT /api/telemetry`) is dashboard-session-only by design (an agent must not answer).
       ["/api/telemetry", "ocx telemetry"],
+      ["/api/unified-quotas", "ocx quota"],
       ["/api/update", "ocx system update"],
       ["/api/usage", "ocx observe usage"],
       ["/api/v2", "ocx v2/agent"],
@@ -762,9 +755,9 @@ describe("headless GUI parity CLI", () => {
     const runtime = fakeRuntime(() => ({ accounts: [{ id: "acct1", alias: "work" }, { id: "acct2", alias: "Work" }] }));
     const errors = spyOn(console, "error").mockImplementation(() => {});
     try {
-      expect(await cmdAccount(["probe", "anthropic"], runtime.deps)).toBe(1);
+      expect(await cmdAccount(["probe", "anthropic"], runtime.deps)).toBe(2);
       expect(runtime.requests).toEqual([]);
-      expect(await cmdAccount(["probe", "google-antigravity", "work"], runtime.deps)).toBe(1);
+      expect(await cmdAccount(["probe", "google-antigravity", "work"], runtime.deps)).toBe(2);
       expect(runtime.requests.map(request => request.method)).toEqual(["GET"]);
     } finally { errors.mockRestore(); }
   });
@@ -1126,11 +1119,15 @@ describe("headless GUI parity CLI", () => {
 
   test("agent effort and roster use the same live mutation routes as GUI", async () => {
     const runtime = fakeRuntime();
-    expect(await handleAgentCommand(["effort", "set", "--main", "high", "--subagent", "medium", "--json"], runtime.deps)).toBe(0);
+    expect(await handleEffortCommand(["set", "--main", "high", "--subagent", "medium", "--json"], { ...runtime.deps, findLiveProxy: async () => null })).toBe(0);
     expect(await handleAgentCommand(["subagents", "set", "a/model,b/model", "--json"], runtime.deps)).toBe(0);
-    expect(runtime.requests.map(row => [row.path, row.body])).toEqual([
-      ["/api/effort-caps", { effortCap: "high", subagentEffortCap: "medium" }],
-      ["/api/subagent-models", { models: ["a/model", "b/model"] }],
+    expect(runtime.requests[0]).toEqual({ method: "PUT", path: "/api/effort-caps", body: { effortCap: "high", subagentEffortCap: "medium" } });
+    // The two status reads run concurrently.
+    expect(runtime.requests.slice(1, 3).map(row => [row.method, row.path]).sort()).toEqual([
+      ["GET", "/api/effort-caps"], ["GET", "/api/injection-model"],
+    ]);
+    expect(runtime.requests.slice(3)).toEqual([
+      { method: "PUT", path: "/api/subagent-models", body: { models: ["a/model", "b/model"] } },
     ]);
   });
 

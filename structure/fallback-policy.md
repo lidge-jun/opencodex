@@ -50,6 +50,9 @@ Missing evidence for the selected wire model in a still-running window keeps Aut
 An unavailable speed cannot enable a paid fallback. If a queued Auto upgrade loses its grant,
 the local refusal stops that send without cooling the Combo target or authorizing a hop.
 
+A provider turned off by its [kill switch](feature-kill-switches.md#no-other-provider-takes-over) refuses its turns, and no hop follows
+even where this policy allows one.
+
 ## Configuration and precedence
 
 `fallback` in config.json (`src/types/fallback.ts`, read schema `src/config/schema/fallback-policy.ts`):

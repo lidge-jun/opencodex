@@ -48,7 +48,7 @@ import {
 import { anthropicProvenWindowFailoverLimit as computeAnthropicProvenWindowFailoverLimit } from "../../oauth/anthropic-rate-limit-policy";
 import {
   OAuthAccountPausedError,
-  OAuthTokenRefreshBusyError,
+  isRetryableOAuthRefreshRefusal,
   getValidAccessSnapshotForAccount,
   forceRefreshOAuthAccessSnapshot,
   getValidAccessTokenSnapshot,
@@ -223,7 +223,7 @@ export async function prepareResponsesTransport(
   const kiroCap = typeof rawKiroCap === "number" && Number.isInteger(rawKiroCap)
     && rawKiroCap >= 1 && rawKiroCap <= 100 ? rawKiroCap : undefined;
   const kiroLoadEnabled = route.providerName === "kiro" && route.provider.authMode === "oauth"
-    && (kiroCap !== undefined || (config.pool?.kernel === true
+    && (kiroCap !== undefined || (config.pool?.kernel !== false
       && config.providers.kiro?.oauthAccountFailover?.strategy === "least-loaded"
       && isProactivePreferenceEnabled(config, "kiro", Date.now())));
   const capacityResponse = () => markProxyError(new Response(JSON.stringify({ error: {
@@ -235,6 +235,7 @@ export async function prepareResponsesTransport(
   // existing openai-chat / anthropic adapters authenticate with no change.
   const isOAuth401ReplayProvider = (
     route.providerName === "xai"
+    || route.providerName === "grok-legacy-oauth"
     || route.providerName === "github-copilot"
     || route.providerName === "kiro"
     || route.providerName === "google-antigravity"
@@ -1639,9 +1640,9 @@ export async function prepareResponsesTransport(
           `${redactSecretString(err.message)}. Remove or reconfigure provider '${safeProviderName}' in the OpenCodex configuration.`,
         ), "config");
       }
-      if (err instanceof OAuthTokenRefreshBusyError) {
+      if (isRetryableOAuthRefreshRefusal(err, route.providerName)) {
         return options.abortSignal?.aborted || req.signal.aborted ? clientCancelledResponse()
-          : markProxyError(formatErrorResponse(503, "server_error", err.message, { retryAfter: "1" }));
+          : markProxyError(formatErrorResponse(503, "server_error", publicOAuthAuthenticationErrorMessage(err), { retryAfter: "1" }));
       }
       if (err instanceof OAuthAccountPausedError) {
         return markProxyError(formatErrorResponse(403, "permission_error", publicOAuthAuthenticationErrorMessage(err)), publicOAuthErrorPresentation(err));
@@ -1698,6 +1699,8 @@ export async function prepareResponsesTransport(
     if ((options.abortSignal ?? req.signal).aborted) return clientCancelledResponse();
     const refusal = copilotRefusalResponse(error);
     if (refusal) return refusal;
+    if (isRetryableOAuthRefreshRefusal(error, route.providerName))
+      return markProxyError(formatErrorResponse(503, "server_error", publicOAuthAuthenticationErrorMessage(error), { retryAfter: "1" }));
     return markProxyError(formatErrorResponse(502, "provider_error", "GitHub Copilot Auto negotiation failed; retry or check your Copilot account permissions."));
   }
   let adapterProvider = resolveWireProtocolOverride(route.providerName, route.modelId, route.provider, inboundWire, route.staticPolicy);

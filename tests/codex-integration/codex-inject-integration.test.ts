@@ -10,6 +10,7 @@ import {
   MANAGED_SUBAGENT_DEFAULT_MARKER,
 } from "../../src/codex/subagent-defaults";
 import { OCX_ROUTING_MARKER_LINE } from "../../src/codex/injected-marker";
+import { buildProfileFile } from "../../src/codex/inject/config-toml";
 import { SPAWN_BUDGET_MS } from "../helpers/test-budget";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
@@ -39,16 +40,20 @@ function runInject(
   codexHome: string,
   ocxHome: string,
   configJson = "{}",
+  runtimeVersion?: string,
 ): { stdout: string; stderr: string; status: number } {
   const script = `
     const { injectCodexConfig } = require("./src/codex/inject");
+    if (process.env.TEST_RUNTIME_VERSION) require("./src/codex/runtime").setCodexRuntimeResolveCacheForTests({
+      runtime: { command: "codex", source: "installed", version: process.env.TEST_RUNTIME_VERSION }, failures: [],
+    });
     injectCodexConfig(10100, JSON.parse(process.env.TEST_OCX_CONFIG)).then(r => {
       console.log(JSON.stringify(r));
     });
   `;
   const result = spawnSync(process.execPath, ["--eval", script], {
     cwd: repoRoot,
-    env: { ...process.env, CODEX_HOME: codexHome, OPENCODEX_HOME: ocxHome, TEST_OCX_CONFIG: configJson },
+    env: { ...process.env, CODEX_HOME: codexHome, OPENCODEX_HOME: ocxHome, TEST_OCX_CONFIG: configJson, TEST_RUNTIME_VERSION: runtimeVersion ?? "" },
     encoding: "utf8",
     timeout: SPAWN_BUDGET_MS - 5_000,
   });
@@ -463,7 +468,8 @@ describe("injectCodexConfig integration (Design B)", () => {
         const beforeState = readState();
         if (${JSON.stringify(path)} === "journal") writeJournal();
         const routed = 'model_provider="opencodex"\\n[model_providers.opencodex]\\nname="OpenCodex"\\nbase_url="http://127.0.0.1:10100/v1"\\nwire_api="responses"\\n';
-        const profile = ${JSON.stringify(kind === "legacy-uncoordinated" ? "[invalid profile\n" : "# generated profile\n")};
+        const profile = ${JSON.stringify(path === "fallback" ? buildProfileFile(10100) : kind === "legacy-uncoordinated" ? "[invalid profile\n" : "# generated profile\n")};
+        if (${JSON.stringify(path === "fallback" && kind === "legacy-uncoordinated")}) fs.writeFileSync(join(home, "opencodex-catalog.json"), "{ broken"); // Keeps the home uncoordinated.
         fs.writeFileSync(configPath, routed);
         fs.writeFileSync(profilePath, profile);
         if (${JSON.stringify(path)} === "journal") markJournalInjectedState(routed, profile, {
@@ -656,7 +662,7 @@ describe("injectCodexConfig integration (Design B)", () => {
       'value = "preserve"',
       "",
     ].join("\n"));
-    writeFileSync(profilePath, "# generated profile\n");
+    writeFileSync(profilePath, buildProfileFile(10100));
     writeFileSync(catalogPath, '{"models":[]}\n');
     const rolloutBytes = JSON.stringify({
       ordinal: 0,
@@ -804,7 +810,7 @@ describe("injectCodexConfig integration (Design B)", () => {
     db.run("INSERT INTO threads VALUES ('fixture', ?, 'openai', 'paginated')", rollout);
     db.close();
 
-    const result = runInject(codexHome, ocxHome, JSON.stringify({ codexDesktopAuthless: true }));
+    const result = runInject(codexHome, ocxHome, JSON.stringify({ codexDesktopAuthless: true }), "0.165.0");
     expect(result.status, result.stderr).toBe(0);
     expect(JSON.parse(result.stdout)).toMatchObject({
       success: true,

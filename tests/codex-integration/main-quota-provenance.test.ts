@@ -452,7 +452,7 @@ describe("main policy quota durability and lifecycle", () => {
           paused: config.pausedCodexAccountIds }));
       `;
       const child = Bun.spawnSync({ cmd: [process.execPath, "--eval", script], cwd: repoRoot(), env: process.env,
-        timeout: process.env.OCX_TEST_CLAIM_REGRESSION === "timeout" ? 15_000 : process.platform === "win32" ? SPAWN_BUDGET_MS - INTERNAL_DEADLINE_MS : 10_000 });
+        timeout: process.env.OCX_TEST_CLAIM_REGRESSION === "timeout" ? (process.platform === "win32" ? 15_000 : 10_000) : process.platform === "win32" ? SPAWN_BUDGET_MS - INTERNAL_DEADLINE_MS : 10_000 });
       const diagnostics = formatClaimDiagnostics(readFileSync(diagnosticsPath, "utf8"));
       if (process.env.OCX_TEST_CLAIM_REGRESSION === "timeout") expect(child.exitedDueToTimeout).toBe(true);
       expect(child.exitCode, `claim diagnostics: ${diagnostics}`).toBe(0);

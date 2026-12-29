@@ -25,6 +25,7 @@ import { effectiveBlockedSkillNames, resolveInboundModel } from "./inbound";
 import { AnthropicRequestError } from "./inbound-records";
 import { siblingOfLivePort } from "../codex/sibling-start";
 import { PERSISTENT_REASONING_EFFORT } from "../reasoning-effort";
+import { clientWriteRefusal } from "../features/kill-switches";
 
 export interface ClaudeAgentDef {
   file: string;
@@ -271,6 +272,7 @@ export function injectClaudeAgentDefs(
     // construction: there is nothing to build.
     return syncClaudeAgentDefs([], configDir);
   }
+  if (clientWriteRefusal() !== null) return null;
   return syncClaudeAgentDefs(buildClaudeAgentDefs(config, windows, configDir, rosterOverride), configDir);
 }
 /**

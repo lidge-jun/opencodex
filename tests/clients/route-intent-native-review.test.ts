@@ -299,3 +299,36 @@ test('connected Child keeps the first-party conflict for a device-specific Deskt
   expect(loadConfig().claudeCode.desktopMode).toBe('first-party');
 `), SPAWN_BUDGET_MS);
 
+test("client-writers turned on during a route sync: Desktop stays unwritten and the receipt says why", () => scenario(`
+  const {readRouteIntentReceiptStrict}=await import('./src/integrations/route-intent-state');
+  const {desktopApplyStoppedMessage}=await import('./src/features/kill-switches');
+  const {claudeDesktopIntegrationEnabledNow,setIntegrationEnabled}=await import('./src/codex/desired-state');
+  const switches=join(getConfigDir(),'feature-safety.json');
+  const turnOff=()=>writeFileSync(switches,JSON.stringify({version:1,disabled:['client-writers']}));
+  const before=readdirSync(library);
+  const check=row=>{
+    expect(row).toMatchObject({outcome:'failed',message:desktopApplyStoppedMessage()});
+    expect(row.message).toContain('ocx safety enable client-writers');
+    expect(readRouteIntentReceiptStrict().outcomes.find(saved=>saved.client==='claude-desktop').message).toBe(row.message);
+    expect(readdirSync(library)).toEqual(before);
+  };
+  connect();
+  const generate=desktop.generateDesktop3pModels;
+  const linked=spyOn(desktop,'generateDesktop3pModels').mockImplementation((...args)=>{turnOff();return generate(...args);});
+  check(await reconcile());
+  expect(linked).toHaveBeenCalled();linked.mockRestore();
+  writeFileSync(switches,JSON.stringify({version:1,disabled:[]}));
+  const c=loadConfig();delete c.client;c.runtimeRole='standalone';saveConfig(c);
+  // Another process also turns the integration off, so the message must not claim that it is on.
+  const write=desktop.writeDesktop3pConfig;
+  const late=spyOn(desktop,'writeDesktop3pConfig').mockImplementation((...args)=>{
+    turnOff();expect(setIntegrationEnabled('claude-desktop',false).ok).toBe(true);return write(...args);});
+  const row=await reconcile();
+  expect(late).toHaveBeenCalled();late.mockRestore();
+  check(row);
+  expect(claudeDesktopIntegrationEnabledNow()).toBe(false);
+  expect(row.message).not.toMatch(/enabled|stays/);
+  process.env.OCX_DISABLE_FEATURES='client-writers';
+  expect(desktopApplyStoppedMessage()).toContain('OCX_DISABLE_FEATURES');
+  expect(desktopApplyStoppedMessage().length).toBeLessThanOrEqual(256);
+`), SPAWN_BUDGET_MS);

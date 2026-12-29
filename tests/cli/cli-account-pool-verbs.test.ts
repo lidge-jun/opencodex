@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { cmdClearCooldown, cmdPause, cmdPauseExhausted, cmdStrategy, cmdSticky, cmdRoutes } from "../../src/cli/account-extended";
+import { cmdClearCooldown, cmdPause, cmdPauseExhausted, cmdRoutes } from "../../src/cli/account-extended";
 import type { AccountDeps } from "../../src/cli/account-api";
 
 /**
- * #2702: pause, resume, pause-exhausted, strategy, and sticky existed as server routes with
+ * #2702: pause, resume, and pause-exhausted existed as server routes with
  * no CLI caller, so steering the account pool was dashboard-only.
  *
  * The requests are asserted, not just the output. A verb that prints the right sentence while
@@ -93,7 +93,7 @@ describe("ocx account reset-affinity", () => {
     const calls: Captured[] = [];
     const out = capture();
     try {
-      expect(await cmdAccount(["reset-affinity", ...args, "--json"], deps(() => ({ json: {} }), calls))).toBe(1);
+      expect(await cmdAccount(["reset-affinity", ...args, "--json"], deps(() => ({ json: {} }), calls))).toBe(2);
       expect(calls).toHaveLength(0);
       expect(JSON.parse(out.lines.join(""))).toMatchObject({ ok: false, code: "invalid_arguments" });
     } finally { out.restore(); }
@@ -113,7 +113,7 @@ describe("ocx account pause / resume", () => {
       }) as typeof fetch,
     };
     try {
-      expect(await cmdPause(["anthropic", "reserve"], d, true)).toBe(1);
+      expect(await cmdPause(["anthropic", "reserve"], d, true)).toBe(2);
       expect(writes).toEqual([]);
       expect(await cmdPause(["anthropic", "a"], d, true)).toBe(0);
       expect(writes).toEqual([{ provider: "anthropic", accountId: "a", paused: true }]);
@@ -287,7 +287,7 @@ describe("ocx account clear-cooldown", () => {
         fetchImpl: (async () => { calls.push({ method: "GET", path: "unexpected", body: undefined }); return Response.json({}); }) as typeof fetch,
       });
     } finally { out.restore(); }
-    expect(code).toBe(1);
+    expect(code).toBe(2);
     expect(calls).toHaveLength(0);
     expect(out.errors.join("\n")).toContain("no operator-clearable account cooldown");
   });
@@ -344,168 +344,15 @@ describe("ocx account pause-exhausted", () => {
   });
 });
 
-describe("ocx account strategy / sticky", () => {
-  test("a bare invocation READS and never writes", async () => {
-    const calls: Captured[] = [];
-    const out = capture();
-    try {
-      await cmdStrategy(["openai"], deps(() => ({
-        json: { strategy: "round-robin", stickyLimit: 4 },
-      }), calls));
-    } finally { out.restore(); }
-    expect(calls.every(call => call.method === "GET")).toBe(true);
-    expect(out.lines.join("\n")).toContain("round-robin");
-  });
-
-  test("strategy and sticky share one write route", async () => {
-    const strategyCalls: Captured[] = [];
-    const stickyCalls: Captured[] = [];
-    const out = capture();
-    try {
-      await cmdStrategy(["openai", "fill-first"], deps(() => ({ json: { strategy: "fill-first", stickyLimit: 1 } }), strategyCalls));
-      await cmdSticky(["openai", "7"], deps(() => ({ json: { strategy: "fill-first", stickyLimit: 7 } }), stickyCalls));
-    } finally { out.restore(); }
-    expect(strategyCalls[0]?.path).toBe("/api/pool/settings");
-    expect(stickyCalls[0]?.path).toBe("/api/pool/settings");
-    // Every kind now carries `provider`, including Codex. The bare-field body was the other
-    // half of the asymmetry the unified route removes.
-    expect(strategyCalls[0]?.body).toEqual({ provider: "openai", strategy: "fill-first" });
-    // Sent as a number so the server sees the type it validates.
-    expect(stickyCalls[0]?.body).toEqual({ provider: "openai", stickyLimit: 7 });
-  });
-
-  test("the APPLIED value is echoed, not the requested one", async () => {
-    // The server normalizes. Printing the request would hide a normalization the operator
-    // should see.
-    const out = capture();
-    try {
-      await cmdSticky(["openai", "9"], deps(() => ({ json: { strategy: "quota", stickyLimit: 3 } }), []));
-    } finally { out.restore(); }
-    expect(out.lines.join("\n")).toContain("3");
-    expect(out.lines.join("\n")).not.toContain("9");
-  });
-
-  test("an invalid value is NOT rejected client-side; the server's 400 is surfaced", async () => {
-    // The server owns the 1-100 contract. A duplicated bound is a second thing to keep in
-    // sync, and its 400 is actionable now that the CLI prints `reason`.
-    const calls: Captured[] = [];
-    const out = capture();
-    let code: number;
-    try {
-      code = await cmdSticky(["openai", "9999"], deps(() => ({ status: 400, json: { error: "stickyLimit must be an integer 1-100" } }), calls));
-    } finally { out.restore(); }
-    expect(calls).toHaveLength(1);
-    expect(code).not.toBe(0);
-    expect(out.errors.join("\n")).toContain("1-100");
-  });
-});
-
-/**
- * The sibling gap the plan named: `/api/oauth/accounts/pool` is the SAME capability for the
- * Anthropic pool and had no verb either. A CLI that can steer one pool and not the other is a
- * trap, so the decision recorded here is one verb pair over both pools rather than a second
- * `provider-strategy`/`provider-sticky` pair.
- *
- * The route is genuinely different, and each difference gets an assertion: its own read path,
- * unprefixed response keys, and a MANDATORY `provider` in the write body without which it
- * answers 400 (`oauth-account-routes.ts:344`).
- */
-describe("ocx account strategy / sticky on the anthropic pool", () => {
-  function anthropicDeps(
-    respond: (captured: Captured) => { status?: number; json: unknown },
-    calls: Captured[],
-  ): AccountDeps {
-    return {
-      baseUrl: "http://127.0.0.1:10100",
-      // No `adapter: "codex"`: anthropic classifies as a public OAuth provider, which is what
-      // routes it to the other pool.
-      loadConfigImpl: () => ({ providers: { anthropic: {} } }) as never,
-      fetchImpl: (async (url: string | URL | Request, init?: RequestInit) => {
-        const parsed = new URL(String(url));
-        const captured: Captured = {
-          method: init?.method ?? "GET",
-          path: parsed.pathname + parsed.search,
-          body: init?.body === undefined ? undefined : JSON.parse(String(init.body)),
-        };
-        calls.push(captured);
-        const { status = 200, json } = respond(captured);
-        return new Response(JSON.stringify(json), { status });
-      }) as unknown as typeof fetch,
-    };
-  }
-
-  test("a bare read uses the pool route with provider in the query, not the codex active route", async () => {
-    const calls: Captured[] = [];
-    const out = capture();
-    try {
-      await cmdStrategy(["anthropic"], anthropicDeps(() => ({ json: { strategy: "round-robin", stickyLimit: 5 } }), calls));
-    } finally { out.restore(); }
-    expect(calls[0]?.method).toBe("GET");
-    expect(calls[0]?.path).toBe("/api/pool/settings?provider=anthropic");
-    // Unprefixed keys: this route spells the same settings without `accountPool`.
-    expect(out.lines.join("\n")).toContain("round-robin");
-  });
-
-  test("a write carries the MANDATORY provider key alongside the field", async () => {
-    const calls: Captured[] = [];
-    const out = capture();
-    try {
-      await cmdSticky(["anthropic", "6"], anthropicDeps(() => ({ json: { ok: true, strategy: "quota", stickyLimit: 6 } }), calls));
-    } finally { out.restore(); }
-    expect(calls[0]?.method).toBe("PUT");
-    expect(calls[0]?.path).toBe("/api/pool/settings");
-    // Omitting `provider` here earns a 400 from the real route, so it is asserted exactly.
-    expect(calls[0]?.body).toEqual({ provider: "anthropic", stickyLimit: 6 });
-    expect(out.lines.join("\n")).toContain("6");
-  });
-
-  test("--json uses pool-neutral key names so a consumer need not branch on which pool answered", async () => {
-    const out = capture();
-    try {
-      await cmdStrategy(["anthropic", "--json"], anthropicDeps(() => ({ json: { strategy: "fill-first", stickyLimit: 2 } }), []));
-    } finally { out.restore(); }
-    expect(JSON.parse(out.lines.join("\n"))).toMatchObject({ provider: "anthropic", strategy: "fill-first", stickyLimit: 2 });
-  });
-
-  test("the codex pool keeps its own prefixed keys mapped onto the same neutral output", async () => {
-    const out = capture();
-    try {
-      await cmdStrategy(["openai", "--json"], deps(() => ({ json: { strategy: "quota", stickyLimit: 1 } }), []));
-    } finally { out.restore(); }
-    expect(JSON.parse(out.lines.join("\n"))).toMatchObject({ provider: "openai", strategy: "quota", stickyLimit: 1 });
-  });
-
-  test("a provider without an OAuth pool is refused WITHOUT a round-trip", async () => {
-    const calls: Captured[] = [];
-    const out = capture();
-    let code: number;
-    try {
-      code = await cmdStrategy(["gemini"], {
-        baseUrl: "http://127.0.0.1:10100",
-        loadConfigImpl: () => ({ providers: { gemini: {} } }) as never,
-        fetchImpl: (async (url: string | URL | Request, init?: RequestInit) => {
-          calls.push({ method: init?.method ?? "GET", path: new URL(String(url)).pathname, body: undefined });
-          return new Response("{}", { status: 200 });
-        }) as unknown as typeof fetch,
-      });
-    } finally { out.restore(); }
-    expect(code).not.toBe(0);
-    // The route would answer 400; spending the request to learn that is the thing avoided.
-    expect(calls).toHaveLength(0);
-    expect(out.errors.join("\n")).toContain("pool settings apply to OAuth account pools");
-  });
-});
-
 describe("generic OAuth pool-settings contract (#695)", () => {
   const { cmdAutoSwitch } = require("../../src/cli/account-extended") as typeof import("../../src/cli/account-extended");
   function genericDeps(
     respond: (captured: Captured) => { status?: number; json: unknown },
     calls: Captured[],
-    providers: Record<string, unknown> = { "google-antigravity": { authMode: "oauth" } },
   ): AccountDeps {
     return {
       baseUrl: "http://127.0.0.1:10100",
-      loadConfigImpl: () => ({ providers }) as never,
+      loadConfigImpl: () => { throw new Error("pool selection must be live"); },
       fetchImpl: (async (url: string | URL | Request, init?: RequestInit) => {
         const parsed = new URL(String(url));
         const captured: Captured = {
@@ -515,19 +362,13 @@ describe("generic OAuth pool-settings contract (#695)", () => {
         };
         calls.push(captured);
         const { status = 200, json } = respond(captured);
-        return new Response(JSON.stringify(json), { status });
+        const dto = { provider: "google-antigravity", kind: "generic", supported: ["autoSwitchThreshold"],
+          enabled: null, enabledEffective: false, strategy: null, stickyLimit: null, autoSwitchThreshold: null,
+          maxConcurrentPerAccount: null, quotaWindow: null, routes: null };
+        return Response.json(json && typeof json === "object" && !Array.isArray(json) ? { ...dto, ...json } : json, { status });
       }) as unknown as typeof fetch,
     };
   }
-
-  test("strategy on google-antigravity goes to the shared pool route with the provider key", async () => {
-    const calls: Captured[] = [];
-    const out = capture();
-    try {
-      await cmdStrategy(["google-antigravity", "round-robin"], genericDeps(() => ({ json: { ok: true, strategy: "round-robin", stickyLimit: null } }), calls));
-    } finally { out.restore(); }
-    expect(calls[0]).toMatchObject({ method: "PUT", path: "/api/pool/settings", body: { provider: "google-antigravity", strategy: "round-robin" } });
-  });
 
   test("auto-switch on a generic provider writes autoSwitchThreshold through the pool route", async () => {
     const calls: Captured[] = [];
@@ -535,7 +376,8 @@ describe("generic OAuth pool-settings contract (#695)", () => {
     try {
       expect(await cmdAutoSwitch(["google-antigravity", "threshold", "90"], genericDeps(() => ({ json: { ok: true, autoSwitchThreshold: 90, enabled: true, inert: true } }), calls))).toBe(0);
     } finally { out.restore(); }
-    expect(calls[0]).toMatchObject({ method: "PUT", path: "/api/oauth/accounts/pool", body: { provider: "google-antigravity", autoSwitchThreshold: 90 } });
+    expect(calls.map(c => c.method)).toEqual(["GET", "PUT", "GET"]);
+    expect(calls[1]).toMatchObject({ method: "PUT", path: "/api/pool/settings", body: { provider: "google-antigravity", autoSwitchThreshold: 90 } });
     expect(out.lines.join("\n")).toContain("stored threshold 90%");
     expect(out.lines.join("\n")).toContain("inactive");
     expect(out.lines.join("\n")).not.toContain("auto-switch: on");
@@ -551,38 +393,35 @@ describe("generic OAuth pool-settings contract (#695)", () => {
         }), calls))).toBe(0);
       } finally { out.restore(); }
       expect(calls).toHaveLength(1);
-      expect(calls[0]).toMatchObject({ method: "GET", path: "/api/oauth/accounts/pool?provider=google-antigravity" });
+      expect(calls[0]).toMatchObject({ method: "GET", path: "/api/pool/settings?provider=google-antigravity" });
       expect(JSON.parse(out.lines.join("\n"))).toEqual({
         provider: "google-antigravity", autoSwitchThreshold: 90, enabled: false, poolEnabled, inert: true,
       });
     }
   });
 
-  test("generic writes report the confirmed DTO, not the requested threshold", async () => {
+  test("generic writes refuse a threshold the server did not confirm", async () => {
     const calls: Captured[] = [];
     const out = capture();
     try {
       expect(await cmdAutoSwitch(["google-antigravity", "on", "--json"], genericDeps(() => ({
-        json: { ok: true, enabled: null, autoSwitchThreshold: null, inert: true },
-      }), calls))).toBe(0);
+        json: { enabled: null, autoSwitchThreshold: null, inert: true },
+      }), calls))).toBe(1);
     } finally { out.restore(); }
-    expect(calls).toHaveLength(1);
-    expect(calls[0]?.body).toEqual({ provider: "google-antigravity", autoSwitchThreshold: 80 });
-    expect(JSON.parse(out.lines.join("\n"))).toEqual({
-      provider: "google-antigravity", autoSwitchThreshold: null, enabled: false, poolEnabled: null, inert: true,
-    });
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.body).toEqual({ provider: "google-antigravity", autoSwitchThreshold: 80 });
+    expect(JSON.parse(out.lines.join("\n"))).toMatchObject({ ok: false, reason: "unconfirmed" });
   });
 
   test("generic missing or malformed capability stays unknown rather than enabled", async () => {
-    for (const json of [null, [], {}, { enabled: "true", autoSwitchThreshold: "90", inert: "false" },
+    for (const json of [null, [], { enabled: "true", autoSwitchThreshold: "90", inert: "false" },
       { enabled: true, autoSwitchThreshold: 90 }, { enabled: true, autoSwitchThreshold: 101, inert: false }]) {
       const out = capture();
+      const absent = !!json && "autoSwitchThreshold" in json && json.autoSwitchThreshold === 90;
       try {
-        expect(await cmdAutoSwitch(["google-antigravity", "status", "--json"], genericDeps(() => ({ json }), []))).toBe(0);
+        expect(await cmdAutoSwitch(["google-antigravity", "status", "--json"], genericDeps(() => ({ json }), []))).toBe(absent ? 0 : 1);
       } finally { out.restore(); }
-      const result = JSON.parse(out.lines.join("\n"));
-      expect(result.enabled).toBe(false);
-      expect(result.autoSwitchThreshold === null || result.autoSwitchThreshold === 90).toBe(true);
+      expect(JSON.parse(out.lines.join("\n"))).toMatchObject(absent ? { enabled: false, inert: null } : { ok: false });
     }
   });
 
@@ -641,17 +480,15 @@ describe("generic OAuth pool-settings contract (#695)", () => {
     expect(human.lines.join("\n")).toContain("auto-switch: off (stored threshold 0%; usage-based switching disabled)");
   });
 
-  test("a successful generic write with a null body reports unknown settings", async () => {
+  test("a generic write with a null receipt is unconfirmed", async () => {
     const calls: Captured[] = [];
     const out = capture();
     try {
-      expect(await cmdAutoSwitch(["google-antigravity", "off", "--json"], genericDeps(() => ({ json: null }), calls))).toBe(0);
+      expect(await cmdAutoSwitch(["google-antigravity", "off", "--json"], genericDeps(c => ({ json: c.method === "GET" ? {} : null }), calls))).toBe(1);
     } finally { out.restore(); }
-    expect(calls).toHaveLength(1);
-    expect(calls[0]?.body).toEqual({ provider: "google-antigravity", autoSwitchThreshold: 0 });
-    expect(JSON.parse(out.lines.join("\n"))).toEqual({
-      provider: "google-antigravity", autoSwitchThreshold: null, enabled: false, poolEnabled: null, inert: null,
-    });
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.body).toEqual({ provider: "google-antigravity", autoSwitchThreshold: 0 });
+    expect(JSON.parse(out.lines.join("\n"))).toMatchObject({ ok: false, reason: "unconfirmed" });
   });
 
   test("an inert zero threshold remains distinct from an unset threshold", async () => {
@@ -666,17 +503,7 @@ describe("generic OAuth pool-settings contract (#695)", () => {
     }
   });
 
-  test("api-key providers are still refused before any request", async () => {
-    const calls: Captured[] = [];
-    const out = capture();
-    try {
-      expect(await cmdStrategy(["deepseek", "quota"], genericDeps(() => ({ json: {} }), calls, { deepseek: { apiKey: "x" } }))).not.toBe(0);
-    } finally { out.restore(); }
-    expect(calls).toHaveLength(0);
-    expect(out.errors.join("\n")).toContain("API-key provider");
-  });
 });
-
 
 describe("ocx account routes anthropic", () => {
   test("reads, writes and clears through unified settings", async () => {
@@ -698,7 +525,7 @@ describe("ocx account routes anthropic", () => {
       expect(calls[1]?.body).toEqual({ provider: "anthropic", routes });
       expect(calls[2]?.body).toEqual({ provider: "anthropic", routes: null });
       writeFileSync(file, "not-json");
-      expect(await cmdRoutes(["anthropic", "--file", file], d)).toBe(1);
+      expect(await cmdRoutes(["anthropic", "--file", file], d)).toBe(2);
       expect(calls).toHaveLength(3);
       // PowerShell 5.1 and Notepad save "UTF-8" with a byte-order mark.
       writeFileSync(file, `\uFEFF${JSON.stringify(routes)}`);

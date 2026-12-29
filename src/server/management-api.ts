@@ -1,3 +1,4 @@
+import { assertConfigWriteAllowed, withConfigRefusalBoundary } from "./management/config-refusal-boundary";
 import { remoteWorkspaceEnabled } from "../remote-control/workspace-activation";
 import { randomUUID } from "node:crypto";
 import type { CatalogModel } from "../codex/catalog";
@@ -73,10 +74,29 @@ import { siblingOfLivePort, siblingSkipMessage } from "../codex/sibling-start";
 import { packageVersion } from "../lib/package-version";
 import { isLocalAccountSwitchPath } from "../lib/local-account-switch-capability";
 import { readVerifiedAccountSwitchBody } from "./local-account-switch-auth";
+import { ConfigWritePublishedError } from "../config/persist-unlocked";
+import { notifyLiveConfigObservers } from "../lib/state-store-registrations";
+import { adoptPublishedWrite } from "../config/live-reconcile";
 
 // installed npm version instead of a stale hardcode.
 const MANAGEMENT_VERSION_FALLBACK = "0.0.0";
 export const VERSION = packageVersion(MANAGEMENT_VERSION_FALLBACK);
+
+const CONFIG_BOOKKEEPING_WARNING = "config_bookkeeping_failed" as const;
+
+function publishedConfigWriteResponse(req: Request, config: OcxConfig, error: ConfigWritePublishedError): Response {
+  // The response remains explicitly published and unverified, also when nothing can be adopted.
+  adoptPublishedWrite(config, error);
+  notifyLiveConfigObservers(config);
+  return jsonResponse({
+    ok: false,
+    success: false,
+    published: true,
+    error: "Configuration was published, but post-publication bookkeeping failed",
+    warning: CONFIG_BOOKKEEPING_WARNING,
+    bookkeepingError: { code: CONFIG_BOOKKEEPING_WARNING },
+  }, 500, req, config);
+}
 
 const managementConvergenceBindings = new WeakMap<object, Readonly<{
   factory: (config: Readonly<OcxConfig>) => ConvergeCodex;
@@ -140,6 +160,13 @@ async function handleQuotaPoolRoutesOnDemand(ctx: ManagementContext): Promise<Re
   if (!pathInManagementNamespace(ctx.url.pathname, "/api/quota-pool", false)) return null;
   const { handleQuotaPoolRoutes } = await import("./management/quota-pool-routes");
   return handleQuotaPoolRoutes(ctx);
+}
+
+/** Lazy for the same reason: unified quota projection aggregates all quota caches on demand. */
+async function handleUnifiedQuotaRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
+  if (!pathInManagementNamespace(ctx.url.pathname, "/api/unified-quotas", false)) return null;
+  const { handleUnifiedQuotaRoutes } = await import("./management/unified-quota-routes");
+  return handleUnifiedQuotaRoutes(ctx);
 }
 
 /** Lazy: the OCX-11 fallback state view and its write live off the dashboard's common path. */
@@ -230,11 +257,53 @@ async function handleTelemetryRoutesOnDemand(ctx: ManagementContext): Promise<Re
   return handleTelemetryRoutes(ctx);
 }
 
+/** Lazy: feature kill switches. */
+async function handleFeatureSafetyRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
+  if (!pathInManagementNamespace(ctx.url.pathname, "/api/feature-safety")) return null;
+  const { handleFeatureSafetyRoutes } = await import("./management/feature-safety-routes");
+  return handleFeatureSafetyRoutes(ctx);
+}
+
 /** Lazy: Antigravity CLI named-account listing, selection, login launch and removal. */
 async function handleAgyAccountRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
   if (!pathInManagementNamespace(ctx.url.pathname, "/api/antigravity-acp/accounts", false)) return null;
   const { handleAgyAccountRoutes } = await import("./management/agy-account-routes");
   return handleAgyAccountRoutes(ctx);
+}
+
+/** Lazy: standalone Codex (App Server) isolated profiles, D8 SIWC guard, and 0-turn quota routes. */
+async function handleCodexAppServerRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
+  if (!pathInManagementNamespace(ctx.url.pathname, "/api/codex-app-server")) return null;
+  const { handleCodexAppServerRoutes } = await import("./management/codex-app-server-routes");
+  return handleCodexAppServerRoutes(ctx);
+}
+
+/** Lazy: Grok Build (ACP) multi-profile management and 0-turn quota routes. */
+async function handleGrokAcpRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
+  if (!pathInManagementNamespace(ctx.url.pathname, "/api/grok-acp")) return null;
+  const { handleGrokAcpRoutes } = await import("./management/grok-acp-routes");
+  return handleGrokAcpRoutes(ctx);
+}
+
+/** Lazy: xAI Grok (Legacy OAuth) RFC 8628 device login and billing-credits quota routes. */
+async function handleGrokLegacyOAuthRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
+  if (!pathInManagementNamespace(ctx.url.pathname, "/api/grok-legacy-oauth")) return null;
+  const { handleGrokLegacyOAuthRoutes } = await import("./management/grok-legacy-oauth-routes");
+  return handleGrokLegacyOAuthRoutes(ctx);
+}
+
+/** Lazy: Claude Code (SDK) multi-account profiles, quota refresh and delegation settings. */
+async function handleClaudeCliAccountRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
+  if (!pathInManagementNamespace(ctx.url.pathname, "/api/claude-cli/accounts")) return null;
+  const { handleClaudeCliAccountRoutes } = await import("./management/claude-cli-account-routes");
+  return handleClaudeCliAccountRoutes(ctx);
+}
+
+/** Lazy: Mistral Vibe (ACP) multi-profile store, D7 delegation toggle, and pool settings. */
+async function handleVibeAcpRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
+  if (!pathInManagementNamespace(ctx.url.pathname, "/api/vibe-acp")) return null;
+  const { handleVibeAcpRoutes } = await import("./management/vibe-acp-routes");
+  return handleVibeAcpRoutes(ctx);
 }
 
 /** Lazy: the Connections projections read Codex and Claude state no other request needs. */
@@ -258,7 +327,19 @@ async function handleClaudeRemoteRoutesOnDemand(ctx: ManagementContext): Promise
   return handleClaudeRemoteRoutes(ctx);
 }
 
-export async function handleManagementAPI(
+export function handleManagementAPI(...args: Parameters<typeof routeManagementRequest>): Promise<Response | null> {
+  const [req, , config, , principal] = args;
+  return withConfigRefusalBoundary(req, config, principal, async () => {
+    try {
+      return await routeManagementRequest(...args);
+    } catch (error) {
+      if (error instanceof ConfigWritePublishedError) return publishedConfigWriteResponse(req, config, error);
+      throw error;
+    }
+  });
+}
+
+async function routeManagementRequest(
   req: Request,
   url: URL,
   config: OcxConfig,
@@ -375,6 +456,7 @@ export async function handleManagementAPI(
   if (siblingRefusesManagementRequest(req.method, url.pathname)) {
     return jsonResponse({ error: siblingSkipMessage(), code: "sibling_instance" }, 409, req, config);
   }
+  assertConfigWriteAllowed(req.method, url.pathname, principal);
   let routed: Response | null | undefined;
   try {
     const routes = await import("./management/route-handlers");
@@ -392,6 +474,7 @@ export async function handleManagementAPI(
     ??     (await handleQuotaResetRoutesOnDemand(ctx))
     ??     (await handleLowQuotaRoutesOnDemand(ctx))
     ??     (await handleQuotaPoolRoutesOnDemand(ctx))
+    ??     (await handleUnifiedQuotaRoutesOnDemand(ctx))
     ??     (await handleFallbackRoutesOnDemand(ctx))
     ??     (await handleAccountDiagnosticsRoutesOnDemand(ctx))
     ??     (await handleRouteToRoutesOnDemand(ctx))
@@ -404,6 +487,11 @@ export async function handleManagementAPI(
     ??     (await routes.handleRoutingAnalyticsRoutes(ctx))
     ??     (await handleRoutingProfileRoutesOnDemand(ctx))
     ??     (await handleAgyAccountRoutesOnDemand(ctx))
+    ??     (await handleCodexAppServerRoutesOnDemand(ctx))
+    ??     (await handleGrokAcpRoutesOnDemand(ctx))
+    ??     (await handleGrokLegacyOAuthRoutesOnDemand(ctx))
+    ??     (await handleClaudeCliAccountRoutesOnDemand(ctx))
+    ??     (await handleVibeAcpRoutesOnDemand(ctx))
     ??     (await routes.handleProviderRoutes(ctx))
     ??     (await routes.handleModelRoutes(ctx))
     ??     (await routes.handleIntegrationRoutes(ctx))
@@ -423,6 +511,7 @@ export async function handleManagementAPI(
     ??     (await routes.handleSystemRoutes(ctx))
     ??     (await handleLabRoutesOnDemand(ctx))
       ?? (await handleTelemetryRoutesOnDemand(ctx))
+      ?? (await handleFeatureSafetyRoutesOnDemand(ctx))
       ?? (await routes.handleUsageTimelineRoutes(ctx))
       ?? (await routes.handleCompanionRoutes(ctx))
       ?? (await routes.handleSidebarRoutes(ctx));
@@ -591,7 +680,7 @@ export async function handleManagementAPI(
     const { ConfigMutationLockError } = await import("../config");
     const { CodexCredentialRefreshLockTimeoutError } = await import("../codex/account-store");
     try {
-      return await handleCodexAuthAPI(req, url, config, convergeCodexCatalog, principal, ctx.guiSessionIssuance);
+      return await handleCodexAuthAPI(req, url, config, convergeCodexCatalog, principal, ctx.guiSessionIssuance, deps);
     } catch (error) {
       const tooLarge = managementBodyTooLargeResponse(error, req, config);
       if (tooLarge) return tooLarge;

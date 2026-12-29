@@ -2,16 +2,39 @@
 name = "ocx-acp"
 version = "0.0.0"
 edition = "2024"
-rust-version = "1.90"
+rust-version = "1.95"
 license = "MIT"
 publish = false
 
+[[bin]]
+name = "ocx-acp-capture-mcp"
+path = "src/bin/ocx-acp-capture-mcp.rs"
+
+[[bin]]
+name = "ocx-acp-probe"
+path = "src/bin/ocx-acp-probe.rs"
+
 [dependencies]
+base64 = "0.22"
+futures = { version = "0.3", default-features = false, features = ["std"] }
+# Without the default features, which fetch remote schema references.
+jsonschema = { version = "0.67", default-features = false }
+# An unchanged upstream crate. native/BUILDING.md says how to update it.
+goat2-secret-redaction = { path = "../goat2/crates/goat2-secret-redaction" }
+goat2-usage = { path = "../goat2/crates/goat2-usage" }
+regex = { version = "1", default-features = false, features = ["std", "unicode-perl"] }
+# The same release and TLS stack as the desktop shell. Both root stores are loaded, so the
+# request works behind a company certificate and in a container without a system store.
+reqwest = { version = "=0.12.24", default-features = false, features = ["rustls-tls-native-roots", "rustls-tls-webpki-roots", "socks", "stream"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["float_roundtrip"] }
+serde_json = { version = "1", features = ["float_roundtrip", "raw_value"] }
 sha2 = "0.10"
-tokio = { version = "1", features = ["io-util", "macros", "process", "rt-multi-thread", "sync", "time"] }
+tokio = { version = "1", features = ["fs", "io-util", "macros", "process", "rt-multi-thread", "signal", "sync", "time"] }
 url = "2"
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["net"] }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["fs", "process"] }
@@ -26,3 +49,15 @@ unsafe_code = "forbid"
 # Tests inherit this profile. Avoid debug bundles and incremental state per worktree.
 debug = false
 incremental = false
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+opt-level = "s"
+strip = "symbols"
+
+[profile.release.build-override]
+strip = false
+
+[lints.clippy]
+disallowed_methods = "deny"

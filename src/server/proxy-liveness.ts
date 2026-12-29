@@ -9,6 +9,7 @@
  *
  * Lives outside cli.ts (which dispatches argv at module top level) so tests can import it.
  */
+import { isBuildSha, type RuntimeIdentity } from "../protocols/runtime-capabilities";
 import { loadConfig } from "../config";
 import { isLoopbackHostname, isWildcardHostname } from "../codex/loopback-target";
 import { normalizeBindHostname } from "./bind-host";
@@ -30,6 +31,9 @@ import { directLocalHttpFetch, isConnectPhaseTimeout } from "./direct-local-http
 import { recordedPidIsForeign, type PidEvidenceIo } from "./recorded-pid-identity";
 
 export interface HealthzIdentity {
+  engine?: unknown;
+  bootId?: unknown;
+  buildSha?: unknown;
   service?: unknown;
   status?: unknown;
   version?: unknown;
@@ -221,7 +225,17 @@ type LivenessFetch = (
   init?: RequestInit,
 ) => Promise<Response>;
 
-export interface LiveProxy {
+type RuntimeMarkers = Pick<RuntimeIdentity, "engine" | "bootId" | "buildSha">;
+
+export function runtimeMarkers(body: HealthzIdentity): RuntimeMarkers {
+  return {
+    ...(typeof body.engine === "string" ? { engine: body.engine } : {}),
+    ...(typeof body.bootId === "string" ? { bootId: body.bootId } : {}),
+    ...(isBuildSha(body.buildSha) ? { buildSha: body.buildSha } : {}),
+  };
+}
+
+export interface LiveProxy extends RuntimeMarkers {
   pid: number | null;
   port: number;
   /** Candidate bind scope, with the default loopback made explicit; never a probe alias. */
@@ -536,7 +550,7 @@ export async function proxyIdentityAt(
   port: number,
   opts: { hostname?: string; expectedPid?: number } = {},
   io: LivenessIo = {},
-): Promise<{ pid: number | null; version?: string; role?: string; packageTreeFenced?: true } | null> {
+): Promise<RuntimeMarkers & { pid: number | null; version?: string; role?: string; packageTreeFenced?: true } | null> {
   return proxyIdentityAtObserved(port, opts, io);
 }
 
@@ -583,6 +597,7 @@ async function proxyIdentityAtObserved(
         const fencedVersion = isHealthzVersion(fenced?.version) ? fenced!.version as string : undefined;
         return {
           pid: fencedPid,
+          ...runtimeMarkers(fenced!),
           ...(fencedVersion === undefined ? {} : { version: fencedVersion }),
           packageTreeFenced: true,
         };
@@ -600,6 +615,7 @@ async function proxyIdentityAtObserved(
       const role = typeof body?.role === "string" ? body.role : undefined;
       return {
         pid,
+        ...runtimeMarkers(body!),
         ...(version === undefined ? {} : { version }),
         ...(role === undefined ? {} : { role }),
       };
@@ -888,6 +904,7 @@ async function discoverLiveProxy(io: LivenessIo, observer?: {
           hostname: identity.hostname,
           ...(identity.probeHostname === undefined ? {} : { probeHostname: identity.probeHostname }),
           source: "runtime",
+          ...runtimeMarkers(identity),
           ...(identity.version === undefined ? {} : { version: identity.version }),
           ...(identity.role === undefined ? {} : { role: identity.role }),
           ...(identity.packageTreeFenced ? { packageTreeFenced: true as const } : {}),
@@ -915,6 +932,7 @@ async function discoverLiveProxy(io: LivenessIo, observer?: {
         hostname: identity.hostname,
         ...(identity.probeHostname === undefined ? {} : { probeHostname: identity.probeHostname }),
         source: "runtime",
+        ...runtimeMarkers(identity),
         ...(identity.version === undefined ? {} : { version: identity.version }),
         ...(identity.role === undefined ? {} : { role: identity.role }),
         ...(identity.packageTreeFenced ? { packageTreeFenced: true as const } : {}),
@@ -935,6 +953,7 @@ async function discoverLiveProxy(io: LivenessIo, observer?: {
       hostname: identity.hostname,
       ...(identity.probeHostname === undefined ? {} : { probeHostname: identity.probeHostname }),
       source: "config",
+      ...runtimeMarkers(identity),
       ...(identity.version === undefined ? {} : { version: identity.version }),
       ...(identity.role === undefined ? {} : { role: identity.role }),
       ...(identity.packageTreeFenced ? { packageTreeFenced: true as const } : {}),

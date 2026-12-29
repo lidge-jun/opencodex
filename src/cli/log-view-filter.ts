@@ -44,10 +44,7 @@ function parseOptions(argv: string[]) {
   const minTokPerSec = numberOption(args, "--min-tok-per-sec");
   const maxTokPerSec = numberOption(args, "--max-tok-per-sec");
   const interceptedOnly = takeFlag(args, "--intercepted-only");
-  const conversation = takeOptionWithSyntax(args, "--conversation")?.value;
-  const alias = takeOptionWithSyntax(args, "--conversationId")?.value;
-  if (conversation !== undefined && alias !== undefined) throw new CliUsageError("Use only one conversation option");
-  const rawConversation = conversation ?? alias;
+  const rawConversation = takeOptionWithSyntax(args, "--conversation")?.value;
   if (rawConversation !== undefined && (rawConversation.length > LOG_CONVERSATION_ID_INPUT_MAX
     || /[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(rawConversation) || !normalizeLogConversationId(rawConversation))) {
     throw new CliUsageError("Conversation must be a nonempty, control-free identifier of at most 4096 characters");

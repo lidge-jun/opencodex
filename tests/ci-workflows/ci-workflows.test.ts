@@ -113,21 +113,21 @@ describe("GitHub Actions hardening", () => {
     // Job-scoped: a global count still passes if values are swapped between jobs.
     // Pin ownership explicitly. The Windows leg is sharded like the Linux ones
     // since 8034cd7c0 — a single leg reached 30m on a green suite and was killed
-    // in cleanup. Linux shards hold 20m: hosted runners were cancelled at 15m in
-    // their last batches with no failing tests (#8651). Far longer is wedged.
-    expect(ci.jobs?.["select-windows-runner"]?.["timeout-minutes"]).toBe(2);
-    expect(ci.jobs?.test?.["timeout-minutes"]).toBe(30);
+    // in cleanup. Linux shards hold 60m for the hosted fallback, whose two serial
+    // shards need up to 50m. Shards were cancelled at 15m without a failing test (#8651).
+    expect(ci.jobs?.static?.["timeout-minutes"]).toBe(5);
+    expect(ci.jobs?.test?.["timeout-minutes"]).toBe(60);
     expect(ci.jobs?.gates?.["timeout-minutes"]).toBe(15);
-    // 30 with four shards: run 43508374033 cancelled all four at the 20-minute
-    // wall with no failing tests, and no fifth macOS slot exists for another
+    // 45 with four shards: run 52227922968 cancelled three of them at the 30-minute
+    // wall close to their last batch, and no fifth macOS slot exists for another
     // shard. See the rationale in ci.yml.
-    expect(ci.jobs?.["platform-macos"]?.["timeout-minutes"]).toBe(30);
+    expect(ci.jobs?.["platform-macos"]?.["timeout-minutes"]).toBe(45);
     // 75, not 30: the unsharded control measured 50m39s for a complete run and had
     // therefore never finished inside 30. See the rationale in ci.yml and #4905.
     expect(ci.jobs?.["macos-control"]?.["timeout-minutes"]).toBe(75);
-    // Higher than the Linux shards on purpose: at 15 the Windows leg cancelled a
-    // shard mid-suite, which reports as neither pass nor fail (#2152).
-    expect(ci.jobs?.["platform-windows"]?.["timeout-minutes"]).toBe(45);
+    // At 15 the Windows leg cancelled a shard mid-suite, which reports as neither
+    // pass nor fail (#2152). A passing shard has since taken 41 minutes.
+    expect(ci.jobs?.["platform-windows"]?.["timeout-minutes"]).toBe(60);
     expect(ci.jobs?.["keyring-smoke"]?.["timeout-minutes"]).toBe(8);
     // Same lesson as the Windows shards above, one job later: at 8 the Windows leg
     // spent ~7 minutes installing dependencies and was cancelled at the wall before
@@ -169,7 +169,6 @@ describe("GitHub Actions hardening", () => {
     expect(await readText(".github/actions/setup-project-bun/action.yml"))
       .toContain("oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6");
     expect(workflow).toContain("actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e");
-    expect(workflow).toContain("bun test --isolate tests");
     expect(workflow).not.toMatch(/uses:\s+\S+@(?:v\d+|main|master)\b/);
 
     // Sharding is only safe while the shards tile the suite exactly. If the
@@ -177,7 +176,7 @@ describe("GitHub Actions hardening", () => {
     // green — the worst failure available here. Pin them to each other.
     const linuxShards = (ci.jobs?.test as { strategy?: { matrix?: { shard?: number[] } } })
       ?.strategy?.matrix?.shard ?? [];
-    expect(linuxShards).toEqual([1, 2, 3, 4, 5]);
+    expect(linuxShards).toEqual([1, 2]);
     // The Linux shards pass their divisor through TEST_SHARD to the batch runner. Before
     // Windows sharded differently, this assertion matched the Windows step's --shard
     // literal by coincidence; pin the Linux env line so it observes the Linux job.
@@ -226,7 +225,7 @@ describe("GitHub Actions hardening", () => {
     expect(windowsTest?.env?.OCX_TEST_NO_QUEUE).toBe("1");
     expect(windowsTest?.run).toBe('bash scripts/ci/run-bun-test-batches.sh "$TEST_SHARD"');
     expect(ci.jobs?.["platform-windows"]?.name).toBe(`windows \${{ matrix.shard }}/${windowsShards.length}`);
-    expect(workflow).toContain(`shards=${windowsShards.length}`);
+    expect(await readText("scripts/ci/assert-requested-jobs.sh")).toContain(`shards=${windowsShards.length}`);
 
     // The aggregate must always run for ordinary events and cover every job
     // except the standalone diagnostic, whose condition is independently pinned.
@@ -248,7 +247,8 @@ describe("GitHub Actions hardening", () => {
     // replace the repository-wide strict typecheck: doing so made the aggregate
     // CI check green while most of src/ was no longer typechecked by Actions.
     const gatesSteps = (ci.jobs?.gates as { steps?: { name?: string; run?: string }[] })?.steps ?? [];
-    const gatesTypecheck = gatesSteps.find(step => step.name === "Typecheck")?.run ?? "";
+    const staticSteps = (ci.jobs?.static as { steps?: { name?: string; run?: string }[] })?.steps ?? [];
+    const gatesTypecheck = staticSteps.find(step => step.name === "Typecheck")?.run ?? "";
     const rootTypecheck = "bun x tsc --noEmit";
     const doctorContractTypecheck =
       "bun x tsc --noEmit -p tests/tsconfig.doctor-service-memory-contract.json";
@@ -263,8 +263,8 @@ describe("GitHub Actions hardening", () => {
     // files shared one realm. Pin isolation to the GATES job specifically — a
     // broad workflow search would pass because macOS already uses --isolate.
     const gatesGuiRun = gatesSteps.find(step => step.name === "GUI tests")?.run ?? "";
-    expect(hasExactShellCommand(gatesGuiRun, "cd gui && bun test --isolate tests")).toBe(true);
-    expect(hasExactShellCommand(gatesGuiRun, "cd gui && bun test tests")).toBe(false);
+    expect(hasExactShellCommand(gatesGuiRun, 'cd gui && bun test --isolate "--parallel=$GUI_TEST_WORKERS" tests')).toBe(true);
+    expect(gatesGuiRun.trim().split("\n")).toHaveLength(1);
 
     // macOS shards cover every CI-relevant change that can reach the native
     // surface. They may skip when the shared path filter puts the whole
@@ -430,7 +430,7 @@ describe("GitHub Actions hardening", () => {
     expect(execution?.if).toBeUndefined();
     expect(execution?.["continue-on-error"]).toBeUndefined();
     expect(ci.jobs?.ci?.needs).toContain("docker-smoke");
-    const typecheck = ci.jobs?.gates?.steps?.find(step => step.name === "Typecheck");
+    const typecheck = ci.jobs?.static?.steps?.find(step => step.name === "Typecheck");
     expect(hasExactShellCommand(typecheck?.run,
       "bun x tsc --ignoreConfig --noEmit --strict --target ESNext --module ESNext --moduleResolution bundler --types bun-types --skipLibCheck scripts/ci/docker-smoke.ts",
     )).toBe(true);
@@ -448,18 +448,18 @@ describe("GitHub Actions hardening", () => {
 
     // Presence is no longer enough. After area scoping, a step conditioned on a
     // filter that never fires is a dropped gate wearing the step's name — the
-    // same outcome #97 hit, reached a different way. Pin the condition to the
-    // filter output, and pin the filter to patterns that can actually match.
+    // same outcome #97 hit, reached a different way. Pin the lint condition and
+    // the filter to patterns that can match. The build has no condition at all.
     const ci = Bun.YAML.parse(workflow) as {
       jobs?: Record<string, Record<string, unknown> | undefined>;
     };
-    const gateSteps = (ci.jobs?.gates as {
-      steps?: { name?: string; if?: string }[];
-    })?.steps ?? [];
-    for (const stepName of ["GUI lint", "GUI build"]) {
-      const step = gateSteps.find(candidate => candidate.name === stepName);
+    for (const [job, stepName, condition] of [
+      ["static", "GUI lint", "${{ !cancelled() && steps.install.outcome == 'success' && needs.changes.outputs.gui == 'true' }}"],
+      ["gates", "GUI build", undefined],
+    ] as const) {
+      const step = (ci.jobs?.[job] as { steps?: { name?: string; if?: string }[] })?.steps?.find(candidate => candidate.name === stepName);
       expect(`${stepName}:${step === undefined}`).toBe(`${stepName}:false`);
-      expect(step?.if).toBe("needs.changes.outputs.gui == 'true'");
+      expect(step?.if).toBe(condition);
     }
 
     const filterStep = (ci.jobs?.changes as {
@@ -928,7 +928,7 @@ describe("GitHub Actions hardening", () => {
     // one. `enforce-target` is not privileged here; it is just the one whose
     // script body the behavioural tests read.
     const allSteps = jobs.flatMap(([, job]) => job?.steps ?? []);
-    const scriptStep = steps!.find(step => typeof step.with?.script === "string");
+    const scriptStep = steps!.find(step => step.name === "Enforce PR target and description");
     expect(scriptStep).toBeDefined();
     const script = stripComments(String(scriptStep!.with!.script));
     return { workflow, triggers: caller.on, jobs, steps: steps!, allSteps, script };
@@ -1113,10 +1113,8 @@ describe("GitHub Actions hardening", () => {
     // mutations with GITHUB_TOKEN (#626: "Resource not accessible by integration"
     // when contents was unset). Asserting the whole object pins both presence
     // and the absence of anything broader (write-all, contents alone, …).
-    expect(workflow.permissions).toEqual({
-      contents: "write",
-      "pull-requests": "write",
-    });
+    // `issues: write` creates a missing label for the label and hygiene steps.
+    expect(workflow.permissions).toEqual({ contents: "write", issues: "write", "pull-requests": "write" });
 
     expect(workflow.concurrency).toBeUndefined();
 
@@ -1139,27 +1137,17 @@ describe("GitHub Actions hardening", () => {
     expect(String(resolver?.["if"] ?? "")).toContain("github.event.sender.login == 'coderabbitai[bot]'");
     expect(String(resolver?.["if"] ?? "")).toContain("github.event.sender.id == 136622811");
     // Every label that can clear or reinstate a hygiene failure must wake the
-    // gate (#7651). Derive the list from HYGIENE_GATE_LABELS instead of
-    // restating it, so a label added there without a wake condition fails here.
+    // gate (#7651). The checked-in condition is evaluated for each of them.
     const { HYGIENE_GATE_LABELS } = createRequire(import.meta.url)(
       join(repoRoot(), ".github", "scripts", "pr-hygiene.cjs"),
     ) as { HYGIENE_GATE_LABELS: string[] };
-    const wakeLabels = [
-      ...String(resolver?.["if"] ?? "").matchAll(/github\.event\.label\.name == '([^']+)'/g),
-    ].map(match => match[1]);
-    expect(new Set(wakeLabels).size).toBe(wakeLabels.length);
-    expect([...wakeLabels].sort()).toEqual([...HYGIENE_GATE_LABELS, "gui-screenshot-waived"].sort());
-
-    // The shared comment lock sits on the hygiene job (#7654): it exists only when
-    // pr-gates.yml runs hygiene, so a skipped event never enters the group.
-    const hygieneWorkflow = Bun.YAML.parse(
-      await readText(".github/workflows/pr-hygiene.yml"),
-    ) as { concurrency?: unknown; jobs?: { hygiene?: { concurrency?: { group?: string; "cancel-in-progress"?: boolean } } } };
-    expect(hygieneWorkflow.concurrency).toBeUndefined();
-    expect(hygieneWorkflow.jobs?.hygiene?.concurrency?.group).toBe(
-      "pr-gate-comment-${{ github.event.pull_request.number }}",
-    );
-    expect(hygieneWorkflow.jobs?.hygiene?.concurrency?.["cancel-in-progress"]).toBe(false);
+    const wakes = (event_name: string, action?: string, label?: string, number = "") => Boolean(new Function("cancelled", "github", "needs",
+      `return (${String(workflow.jobs?.["enforce-target"]?.["if"]).replace("needs.resolve-pr.outputs.pull-number", "needs")});`)(() => false, { event_name, event: { action, label: { name: label } } },
+      number));
+    for (const label of [...HYGIENE_GATE_LABELS, "gui-screenshot-waived", "bug"]) for (const action of ["labeled", "unlabeled"]) {
+      expect(`${action} ${label}:${wakes("pull_request_target", action, label)}`).toBe(`${action} ${label}:true`);
+    }
+    expect([wakes("pull_request_target", "closed"), wakes("status"), wakes("status", undefined, undefined, "42")]).toEqual([false, false, true]);
 
     expect(jobs.map(([name]) => name)).toEqual(["resolve-pr", "enforce-target"]);
 
@@ -1172,24 +1160,26 @@ describe("GitHub Actions hardening", () => {
       "permissions",
       "runs-on",
       "steps",
+      "timeout-minutes",
     ]);
     expect(job?.["runs-on"]).toBe("ubuntu-latest");
     expect(job?.permissions).toEqual({
       contents: "write",
+      issues: "write",
       "pull-requests": "write",
     });
     expect(job?.needs).toBe("resolve-pr");
-    expect(job?.["if"]).toBe("needs.resolve-pr.outputs.pull-number != ''");
     expect(job?.concurrency).toEqual({
-      group: "pr-gate-comment-${{ needs.resolve-pr.outputs.pull-number }}",
+      group: "pr-gate-comment-${{ github.event.pull_request.number || needs.resolve-pr.outputs.pull-number }}",
       "cancel-in-progress": false,
     });
 
     // Checkout trusted scripts, then run the gate. Anything more is an extra
     // privileged action nobody reviewed.
-    expect(steps).toHaveLength(2);
-    const [checkout, scriptStep] = steps as [WorkflowStep, WorkflowStep];
-    expect(Object.keys(checkout).sort()).toEqual(["name", "uses", "with"]);
+    expect(steps.map(step => step.name)).toEqual(["Checkout trusted PR-quality scripts", "Apply type label from PR title",
+      "Enforce deterministic PR hygiene", "Enforce PR target and description"]);
+    const [checkout, , , scriptStep] = steps as [WorkflowStep, WorkflowStep, WorkflowStep, WorkflowStep];
+    expect(Object.keys(checkout).sort()).toEqual(["id", "name", "uses", "with"]);
     expect(checkout.uses).toBe(
       "actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0",
     );
@@ -1210,12 +1200,12 @@ describe("GitHub Actions hardening", () => {
       "persist-credentials": false,
       // MAINTAINERS.md rides along so the completion ping reads the canonical
       // maintainer list from the same trusted base revision as the scripts.
-      "sparse-checkout": ".github/scripts\nMAINTAINERS.md\n",
+      "sparse-checkout": ".github/scripts\nMAINTAINERS.md\nscripts/ci\n",
     });
 
-    expect(Object.keys(scriptStep).sort()).toEqual(["env", "name", "uses", "with"]);
+    expect(Object.keys(scriptStep).sort()).toEqual(["env", "if", "name", "uses", "with"]);
     expect(scriptStep.env).toEqual({
-      RESOLVED_PULL_NUMBER: "${{ needs.resolve-pr.outputs.pull-number }}",
+      RESOLVED_PULL_NUMBER: "${{ github.event.pull_request.number || needs.resolve-pr.outputs.pull-number }}",
     });
 
     // `github-script` is the action, pinned to a 40-hex commit SHA: this
@@ -1253,9 +1243,10 @@ describe("GitHub Actions hardening", () => {
     // `edited` is what catches a retarget; `ready_for_review` is what re-applies
     // the draft when someone undoes it by hand. Dropping either silently makes
     // the gate one-shot.
+    // `closed` runs no gate. It only stops the pull request's CI.
     const types = workflow.on?.pull_request_target?.types ?? [];
     expect([...types].sort()).toEqual([
-      "edited",
+      "closed", "edited",
       "labeled",
       "opened",
       "ready_for_review",
@@ -2984,6 +2975,7 @@ describe("GitHub Actions hardening", () => {
 
       expect(result.warnings.some((w) => w.startsWith("setFailed:") && w.includes("screenshot"))).toBe(true);
       expect(lastEnforcerCommentBody(result)).toContain("UI screenshot required");
+      expect(lastEnforcerCommentBody(result)).toContain("incomplete_file_list");
     });
 
     test("gui in the body without a screenshot fails when gui/ changed", async () => {
@@ -5508,6 +5500,7 @@ test.skipIf(process.platform === "win32")("release shell recovers only unverifie
     for (const path of [output, summary, calls]) writeFileSync(path, "");
     const prelude = String.raw`
       node() { echo "@fixture/renamed"; }
+      git() { :; }; bun() { :; } # The promotion check has its own tests (release-promotion-check.test.ts).
       npm() {
         echo "$*" >> "$CALLS"
         case "$1" in

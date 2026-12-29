@@ -13,6 +13,7 @@ import {
   type CodexAuthPolicyConfig,
 } from "../codex/auth-context";
 import { isCodexAccountGenerationLive, poolQuotaHistoryIdentity } from "../codex/account-store";
+import { noteCodexBearerAccepted, noteCodexBearerRejected, requestRejection } from "../codex/refresh-grant-state";
 import { currentManualSelectionRevision, consumeManualPreference } from "../codex/routing/active-account";
 import { codexPoolKeyForScope, codexQuotaScopeForModel } from "../codex/routing/health-store";
 import { settleSearchQuotaProbe } from "../codex/routing/probe-lease";
@@ -29,7 +30,7 @@ import {
   OPENAI_API_PROVIDER_ID,
   OPENAI_CODEX_PROVIDER_ID,
 } from "./openai-tiers";
-import { getProviderRegistryEntry, providerCodexAccountMode } from "./registry";
+import { getProviderRegistryEntry, providerCapabilityError, providerCodexAccountMode, type ProviderCapabilityError } from "./registry";
 
 export interface OpenAiForwardSidecarCandidate {
   providerName: typeof OPENAI_CODEX_PROVIDER_ID;
@@ -64,31 +65,39 @@ export interface OpenAiImagesProviderSelection {
     provider: OcxProviderConfig;
     apiKey: string;
   };
+  unsupported?: ProviderCapabilityError;
   paused?: boolean;
   error?: string;
 }
 
 export function listOpenAiForwardSidecarCandidates(config: OcxConfig): OpenAiForwardSidecarCandidate[] {
+  return selectOpenAiForwardSidecar(config).forwardCandidates;
+}
+
+/** Distinguish an absent forward route from a configured but unsupported one before fallback. */
+export function selectOpenAiForwardSidecar(config: OcxConfig): OpenAiImagesProviderSelection {
   const provider = config.providers[OPENAI_CODEX_PROVIDER_ID];
-  if (!provider || provider.disabled === true) return [];
+  if (!provider || provider.disabled === true) return { forwardCandidates: [] };
   // The built-in registry defaults an omitted authMode to forward. Normalize only that
   // missing field before the strict adapter/destination check; explicit key mode and
   // noncanonical destinations remain ineligible for ChatGPT credential injection.
   const canonicalProvider = provider.authMode === undefined
     ? { ...provider, authMode: "forward" as const }
     : provider;
-  if (!isCanonicalOpenAiForwardProvider(canonicalProvider)) return [];
+  if (!isCanonicalOpenAiForwardProvider(canonicalProvider)) return { forwardCandidates: [] };
+  const unsupported = providerCapabilityError(OPENAI_CODEX_PROVIDER_ID, canonicalProvider);
+  if (unsupported) return unsupportedSelection(unsupported);
   // The predicate accepts harmless trailing-slash variants. Pin the provider returned
   // to credential-bearing sidecars so every consumer builds one exact ChatGPT path
   // instead of independently concatenating the operator's equivalent spelling.
   const pinnedProvider = canonicalProvider.baseUrl === CODEX_FORWARD_BASE_URL
     ? canonicalProvider
     : { ...canonicalProvider, baseUrl: CODEX_FORWARD_BASE_URL };
-  return [{
+  return { forwardCandidates: [{
     providerName: OPENAI_CODEX_PROVIDER_ID,
     provider: pinnedProvider,
     accountMode: providerCodexAccountMode(OPENAI_CODEX_PROVIDER_ID, pinnedProvider) ?? "pool",
-  }];
+  }] };
 }
 
 /** An explicit caller bearer/account pair for canonical OpenAI destinations; never persist. */
@@ -169,6 +178,7 @@ function recordSidecarOutcome(
   context: Extract<CodexAuthContext, { kind: "pool" | "main-pool" }>,
   config: OcxConfig, outcome: CodexUpstreamOutcome, search: boolean, namedAccountLimit: boolean, meta: Parameters<typeof recordCodexUpstreamOutcome>[3],
 ): void {
+  if (context.kind === "pool") meta = { ...meta, rejection: requestRejection(context) };
   if (!search) {
     recordCodexUpstreamOutcome(config, context.accountId, outcome, meta);
     return;
@@ -178,6 +188,9 @@ function recordSidecarOutcome(
     : context.mainQuotaDispatch && isMainHealthDispatchLive(context.mainQuotaDispatch);
   if (!currentCredential) {
     const success = typeof outcome === "number" && outcome >= 200 && outcome < 300;
+    // The credential may differ only in its grant. The token that was sent has proved itself in any case.
+    if (success && context.kind === "pool") noteCodexBearerAccepted(context.accountId, context.generation);
+    if (outcome === 401 && context.kind === "pool") noteCodexBearerRejected(context.accountId, context.generation, meta?.rejection);
     const sameLogin = context.kind === "pool"
       ? context.poolQuotaWriter && context.poolQuotaWriter.historyIdentity === poolQuotaHistoryIdentity(context.accountId)
       : context.mainQuotaDispatch && isMainSearchQuotaLoginLive(context.mainQuotaDispatch);
@@ -344,10 +357,14 @@ export async function resolveFirstUsableOpenAiSidecar(
   return undefined;
 }
 
-export function selectOpenAiImagesProvider(config: OcxConfig, allowPausedActiveRecovery = false): OpenAiImagesProviderSelection {
-  const selection: OpenAiImagesProviderSelection = {
-    forwardCandidates: listOpenAiForwardSidecarCandidates(config),
-  };
+function unsupportedSelection(unsupported: ProviderCapabilityError): OpenAiImagesProviderSelection {
+  return { forwardCandidates: [], error: unsupported.message, unsupported };
+}
+
+export function selectOpenAiImagesProvider(config: OcxConfig, allowPausedActiveRecovery = false, onlyProvider?: string): OpenAiImagesProviderSelection {
+  const selection: OpenAiImagesProviderSelection = !onlyProvider || onlyProvider === OPENAI_CODEX_PROVIDER_ID
+    ? selectOpenAiForwardSidecar(config) : { forwardCandidates: [] };
+  if (selection.unsupported || (onlyProvider && onlyProvider !== OPENAI_API_PROVIDER_ID)) return selection;
   const provider = config.providers[OPENAI_API_PROVIDER_ID];
   if (
     provider
@@ -356,6 +373,8 @@ export function selectOpenAiImagesProvider(config: OcxConfig, allowPausedActiveR
     && provider.authMode !== "forward"
     && provider.baseUrl.replace(/\/+$/, "") === "https://api.openai.com/v1"
   ) {
+    const unsupported = providerCapabilityError(OPENAI_API_PROVIDER_ID, provider);
+    if (unsupported) return selection.forwardCandidates.length ? { ...selection, unsupported } : unsupportedSelection(unsupported);
     const canRecover = allowPausedActiveRecovery && provider.apiKeyPool?.some(entry => !entry.disabled);
     if (isProviderApiKeyPaused(provider) && !canRecover) {
       if (allowPausedActiveRecovery) {
@@ -379,6 +398,8 @@ export function selectImagesProvider(config: OcxConfig): OpenAiImagesProviderSel
   }
   const providerName = configuredProvider.trim();
 
+  const unsupported = providerCapabilityError(providerName, config.providers[providerName]);
+  if (unsupported) return unsupportedSelection(unsupported);
   if (getProviderRegistryEntry(providerName)) {
     return {
       forwardCandidates: [],

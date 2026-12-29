@@ -362,7 +362,7 @@ ocx account pool openai --json
 ocx account pool anthropic --json
 ```
 
-Estas son las lecturas de gestión en vivo. La respuesta incluye `provider`, `kind`, `supported`, la política almacenada nullable, `enabledEffective` y opcional `inert`. Sólo los campos nombrados por `supported` se pueden escribir; nulo no es falso, y una política inerte no es agrupación activa. Los umbrales cero y `enabled:false` son independientes. Utilice `--enabled on|off`, `--threshold 0..100`, `--strategy`, `--sticky 1..100` y `--quota-window` solo donde sea compatible. OpenAI no admite escrituras de agrupación/ventana habilitadas; `reset-first` es para OpenAI y grupos OAuth genéricos (nunca Anthropic), `reset-near-weighted` solo para los grupos de Codex y Anthropic, `preserve-long-quota` solo para Codex, `least-loaded` solo para Kiro, y las ventanas de Anthropic son `five-hour`, `weekly`, `max-utilization`. Los campos omitidos permanecen sin cambios. Los campos de lectura DTO como rutas, concurrencia por cuenta o Anthropic `nativeMessages` no implican un setter en este comando; use solo las opciones CLI enumeradas. Un guardado que devuelve `warning: "config_bookkeeping_failed"` se persistió, pero necesita una lectura nueva para confirmar el estado en vivo.
+Estas son las lecturas de gestión en vivo. La respuesta incluye `provider`, `kind`, `supported`, la política almacenada nullable, `enabledEffective` y opcional `inert`. Consulte `supported` y, para Codex, el valor numérico de `upstreamFailoverThreshold`; nulo no es falso, y una política inerte no es agrupación activa. Los umbrales cero y `enabled:false` son independientes. Utilice `--enabled on|off`, `--threshold 0..100`, `--strategy`, `--sticky 1..100` y `--quota-window` solo donde sea compatible. OpenAI no admite escrituras de agrupación/ventana habilitadas; `reset-first` es para OpenAI y grupos OAuth genéricos (nunca Anthropic), `reset-near-weighted` solo para los grupos de Codex y Anthropic, `preserve-long-quota` solo para Codex, `least-loaded` solo para Kiro, y las ventanas de Anthropic son `five-hour`, `weekly`, `max-utilization`. Los campos omitidos permanecen sin cambios. Use `--native-messages on|off` para Anthropic, `--max-concurrent-per-account 1–100|clear` para Kiro, `--cache-affinity auto|session|turn|off` para claves API y `--failover-threshold 0–20` para Codex. Un guardado que devuelve `warning: "config_bookkeeping_failed"` se persistió, pero necesita una lectura nueva para confirmar el estado en vivo.
 
 Para activar la [rotación ponderada por la próxima renovación](/es/reference/configuration/providers/#reset-near-weighted), ejecuta `ocx account pool openai --strategy reset-near-weighted` o `ocx account pool anthropic --strategy reset-near-weighted`.
 
@@ -456,23 +456,26 @@ El selector prefiere los metadatos de reserva reales. Cuando no se ha observado 
 Haga una lista y cambie de cuentas de proveedores y grupos de claves API a través del proxy en ejecución. La superficie de ayuda enviada es:
 
 ```text
-Usage: ocx account <list|history|current|use|clear|refresh|auto-switch|alias|priority|pause|resume|reset-affinity|pause-exhausted|strategy|sticky|remove|clear-cooldown|add-key|import|import-orca|login|reauth|code|cancel|reset-credits|grok-reset-coupons|main> ...
+Usage: ocx account <list|history|low-quota-events|quota|diagnostics|failover|current|use|clear|refresh|auto-switch|alias|preserve-signed-in|priority|pause|resume|pause-exhausted|reset-affinity|routes|pool|credits|use-remaining|quota-activation|login|reauth|code|cancel|remove|clear-cooldown|probe|add-key|import|import-orca|agy|reset-credits|grok-reset-coupons|anthropic-reset-grants|main> ...
 
 list [provider]     Codex account pool, OAuth accounts and API keys (identifiers shown masked as the API returns them).
-history openai <pool-account-id> [--limit <1-200>]  Recent routing decisions for one Codex pool account.
+history openai <pool-account-id> [--limit <1-200>]  Recent quota observations for one Codex pool account.
+low-quota-events [--limit N]  Recent notices and pause saves.
+quota [provider] [--refresh]  Refresh provider reports globally before filtering when requested.
+diagnostics <provider>  OAuth eligibility and cooldowns.
+failover openai [status|<0-20>]  Read or set the transient-failure threshold.
+pool <provider> [--strategy NAME] [--sticky N]  Read or edit pool settings.
 current <provider>  Show the active account or key.
 use <provider> <id|alias|main|auto> Switch the active credential; 'main' selects the Codex App login, 'auto' clears the selection unless an account carries that id.
 clear <provider>  Clear the manual Codex account selection unconditionally.
 refresh <provider>  Force-refresh Codex or provider quota reports.
-auto-switch <provider> <on|off|status|threshold N>  Control the Codex pool threshold.
+auto-switch <provider> <on|off|status|threshold N>  Control the Codex or generic OAuth pool threshold.
 alias <provider> <id|alias> <display-name|->  Set or clear an account's display name; '-' clears it.
 pause <provider> <id|alias|main>  Hold an account out of automatic selection.
 resume <provider> <id|alias|main>  Return a paused account to automatic selection.
 pause-exhausted <provider>  Pause every account whose quota is spent.
 clear-cooldown <openai|anthropic> <id|alias|main>  Drop a cooldown the proxy set after an upstream failure.
 reset-affinity <anthropic|anthropic2> [--json]  Confirm all session bindings are cleared, even with no accounts; selection and pause state stay unchanged. Run on the Home; a Remote Link Child names the Home and sends no request.
-strategy <provider> [<quota|round-robin|fill-first|reset-near-weighted|least-loaded|reset-first|preserve-long-quota>]  Pool placement strategy; least-loaded is Kiro-only.
-sticky <provider> [<1-100>]  Requests a bound thread keeps on one account; omit the value to read it.
 priority <provider> <id|alias|main> [first|earlier|normal|later|last|-100..100|reset]  Selection order; omit the value to read it.
 remove <provider> <id|alias|main> --yes  Remove a stored account or key after an existence check.
 add-key <provider> [--label <label>]  Add a key read only from piped stdin.
@@ -486,7 +489,7 @@ Switching the active account takes effect immediately; running threads move on t
 A selection-order change applies from the next unbound request and never moves a bound thread.
 ```
 
-Los subcomandos de cuenta requieren que el proxy se ejecute y resuelvan automáticamente su puerto de entorno de ejecución registrado, excepto `import-orca`: la vista previa es solo local, y `import-orca --apply` requiere que el proxy esté detenido. Las operaciones exitosas salen con 0. El uso no válido, un proveedor o id de cuenta/clave desconocido, un proxy inalcanzable o un fallo de la API salen normalmente con 1. Para `reset-affinity`, HTTP 404 sale con 4 y HTTP 409 sale con 5; los demás fallos de la API y los resultados no confirmados salen con 1. Los campos de credenciales se muestran exactamente como los devuelve la API de gestión (incluido su enmascaramiento); las claves API sin procesar y los tokens OAuth nunca se devuelven. Las comodidades de visualización se sintetizan en el cliente, igual que en el panel: `main` es el alias de la CLI para el inicio de sesión de Codex App en el grupo de cuentas `openai`, las cuentas OAuth sin correo electrónico aparecen como `Account N`, y la columna de plan/etiqueta recurre al plan, al correo electrónico enmascarado, a la etiqueta y a la clave enmascarada.
+Los subcomandos de cuenta requieren que el proxy se ejecute y resuelvan automáticamente su puerto de entorno de ejecución registrado, excepto `import-orca`: la vista previa es solo local, y `import-orca --apply` requiere que el proxy esté detenido. Los comandos `agy` gestionan perfiles locales y no necesitan un proxy en ejecución, salvo `agy status`. Las operaciones exitosas salen con 0. En todos los subcomandos, el uso no válido o un proveedor desconocido salen con 2; con `--json`, el rechazo es un único objeto JSON en stdout. Un id de cuenta o clave desconocido sale con 4, y un proxy inalcanzable o un fallo de la API salen normalmente con 1. Para `reset-affinity`, HTTP 404 sale con 4 y HTTP 409 sale con 5; los demás fallos de la API y los resultados no confirmados salen con 1. Los campos de credenciales se muestran exactamente como los devuelve la API de gestión (incluido su enmascaramiento); las claves API sin procesar y los tokens OAuth nunca se devuelven. Las comodidades de visualización se sintetizan en el cliente, igual que en el panel: `main` es el alias de la CLI para el inicio de sesión de Codex App en el grupo de cuentas `openai`, las cuentas OAuth sin correo electrónico aparecen como `Account N`, y la columna de plan/etiqueta recurre al plan, al correo electrónico enmascarado, a la etiqueta y a la clave enmascarada.
 
 Las filas de la cuenta `--json` usan esta forma común (los campos opcionales se omiten cuando no están disponibles):
 
@@ -586,7 +589,7 @@ Muestra la cuenta o clave activa. Un grupo Codex sin anclaje manual informa de l
 
 `auto` borra la selección manual para que el grupo vuelva a colocar el trabajo según su propia estrategia, a menos que una cuenta Codex lleve literalmente el id `auto`, que gana por precedencia de id exacto; `ocx account clear <provider>` siempre restaura la selección automática. Cualquier cuenta Codex puede nombrarse por el alias establecido con `ocx account alias` en lugar de por su id; eso también vale para `priority`, `pause`, `resume`, `clear-cooldown`, `remove` y `alias`. Para las cuentas Codex, `auto`, `main` y `__main__` están reservados sin distinguir mayúsculas y minúsculas y no se pueden asignar como alias. Los nombres de visualización de OAuth y de clave API mantienen sus reglas existentes.
 
-Selecciona una cuenta Codex, una cuenta OAuth o una clave API existente. Para `openai`, `main` selecciona el inicio de sesión de Codex App. Una selección de Pool Codex borra la afinidad y se aplica a la siguiente solicitud, incluida la de una tarea visible existente. Los vínculos de las solicitudes con un id de sesión (incluidos los turnos normales de Codex CLI y App y de los subagentes), o de las solicitudes sin sesión ancladas a su padre inmediato, pueden sobrevivir a un reinicio ordenado del proxy, durante hasta 24 horas de inactividad, cuando el guardado final de afinidad al apagar tiene éxito. Las cadenas sin sesión más profundas y los vínculos con el inicio de sesión principal de Codex App solo viven en memoria y se reasignan tras el reinicio; la expulsión, la eliminación de la cuenta, un nuevo inicio de sesión, un cierre inesperado o un restablecimiento de afinidad pueden dejar una tarea sin vínculo, mientras que las solicitudes en curso conservan la cuenta que capturaron. Esto controla solo el enrutamiento de Pool; el modo Direct sigue usando la credencial principal nativa o propiedad del llamante. La conmutación proactiva basada en el uso, la reautenticación 401/403, los enfriamientos 429/retry-after, la exclusión y la recuperación de fallos 429/402 previos a la salida pueden seleccionar más tarde otra cuenta Pool elegible. Esas rutas de recuperación siguen activas cuando la conmutación basada en el uso está desactivada. OpenCodex reproduce la conversación tras un cambio de cuenta, pero la caché de prompts del lado del proveedor puede estar fría. Los proveedores o ids desconocidos salen con 1. En un **401/403**, el inicio de sesión de App borra la afinidad local al proceso de esa cuenta y exige reautenticación. En un **429**, opencodex respeta `Retry-After`, inicia el enfriamiento de la cuenta, borra la afinidad y puede rotar la solicitud a otra cuenta Pool elegible. Estas transiciones de fallo siguen activas con `autoSwitchThreshold: 0`; esa configuración desactiva solo la conmutación proactiva basada en el uso. `--json` devuelve:
+Selecciona una cuenta Codex, una cuenta OAuth o una clave API existente. Para `openai`, `main` selecciona el inicio de sesión de Codex App. Una selección de Pool Codex borra la afinidad y se aplica a la siguiente solicitud, incluida la de una tarea visible existente. Los vínculos de las solicitudes con un id de sesión (incluidos los turnos normales de Codex CLI y App y de los subagentes), o de las solicitudes sin sesión ancladas a su padre inmediato, pueden sobrevivir a un reinicio ordenado del proxy, durante hasta 24 horas de inactividad, cuando el guardado final de afinidad al apagar tiene éxito. Las cadenas sin sesión más profundas y los vínculos con el inicio de sesión principal de Codex App solo viven en memoria y se reasignan tras el reinicio; la expulsión, la eliminación de la cuenta, un nuevo inicio de sesión, un cierre inesperado o un restablecimiento de afinidad pueden dejar una tarea sin vínculo, mientras que las solicitudes en curso conservan la cuenta que capturaron. Esto controla solo el enrutamiento de Pool; el modo Direct sigue usando la credencial principal nativa o propiedad del llamante. La conmutación proactiva basada en el uso, la reautenticación 401/403, los enfriamientos 429/retry-after, la exclusión y la recuperación de fallos 429/402 previos a la salida pueden seleccionar más tarde otra cuenta Pool elegible. Esas rutas de recuperación siguen activas cuando la conmutación basada en el uso está desactivada. OpenCodex reproduce la conversación tras un cambio de cuenta, pero la caché de prompts del lado del proveedor puede estar fría. Un proveedor desconocido sale con 2 y un id desconocido con 4. En un **401/403**, el inicio de sesión de App borra la afinidad local al proceso de esa cuenta y exige reautenticación. En un **429**, opencodex respeta `Retry-After`, inicia el enfriamiento de la cuenta, borra la afinidad y puede rotar la solicitud a otra cuenta Pool elegible. Estas transiciones de fallo siguen activas con `autoSwitchThreshold: 0`; esa configuración desactiva solo la conmutación proactiva basada en el uso. `--json` devuelve:
 
 ```text
 { ok: true, provider, type, activeId }
@@ -632,7 +635,7 @@ El comando reporta el éxito incluso cuando no hay tiempo de reutilización acti
 
 Para el grupo Codex, use `ocx account refresh openai [--json]`. Se actualiza a la fuerza las cuotas de cuenta e imprime los porcentajes semanales / mensuales disponibles y los tiempos de reinicio; los datos de cuotas faltantes se informan como desconocidos, no como 0%. Su envolvente JSON es `{ accounts: AccountRow[] }`, con `quota` en cada fila Codex.
 
-Para proveedores OAuth y de clave API, esto fuerza la actualización del punto final de informes de cuota del proveedor; no es un nuevo inicio de sesión de token ni una simple relectura de la lista de cuentas. `--json` devuelve `{ provider, report: ProviderQuotaReport | null }`. Un proveedor sin un informe de cuota compatible imprime `no quota report available for <provider>` y sale con 0. Los proveedores desconocidos y los fallos de la API de gestión salen con 1; una sonda de cuota ascendente que falla o expira se degrada a un informe nulo o desactualizado (código de salida 0), lo que coincide con las barras de cuota del panel.
+Para proveedores OAuth y de clave API, esto fuerza la actualización del punto final de informes de cuota del proveedor; no es un nuevo inicio de sesión de token ni una simple relectura de la lista de cuentas. `--json` devuelve `{ provider, report: ProviderQuotaReport | null }`. Un proveedor sin un informe de cuota compatible imprime `no quota report available for <provider>` y sale con 0. Un proveedor desconocido sale con 2 y los fallos de la API de gestión con 1; una sonda de cuota ascendente que falla o expira se degrada a un informe nulo o desactualizado (código de salida 0), lo que coincide con las barras de cuota del panel.
 
 ### `ocx account probe google-antigravity [id|alias] [--json]`
 
@@ -692,7 +695,7 @@ Para **Nunca use esta identidad a través del grupo.**, use `ocx account pause o
 
 ### `ocx account priority <provider> <account-id|alias|main> [<-100..100|first|earlier|normal|later|last|reset>] [--json]`
 
-Lee o establece el orden de selección de una cuenta del grupo Codex: **un valor más alto se usa antes**, el predeterminado es `0` y el rango va de `-100` a `100`. Se ordenan el grupo Codex `openai` y los grupos OAuth de Anthropic (`anthropic`, `anthropic2`); otros proveedores salen con 1. Los párrafos siguientes describen el grupo Codex. En un grupo de Anthropic el comando acepta un id de cuenta o un alias, y, mientras el grupo está activado, el orden se aplica a las sesiones nuevas y a la recuperación: una sesión ya vinculada a una cuenta, una selección manual y una ruta de modelo estricta no se ven afectadas, y no se libera ningún pin. `main` apunta al inicio de sesión de Codex Desktop, que se ordena como cualquier otra cuenta del grupo. `ocx account priority openai main last` solo baja esa entrada; use `preserve-signed-in` (arriba) para reservar también sus entradas ordinarias correspondientes del grupo.
+Lee o establece el orden de selección de una cuenta del grupo Codex: **un valor más alto se usa antes**, el predeterminado es `0` y el rango va de `-100` a `100`. Se ordenan el grupo Codex `openai` y los grupos OAuth de Anthropic (`anthropic`, `anthropic2`); otros proveedores salen con 2. Los párrafos siguientes describen el grupo Codex. En un grupo de Anthropic el comando acepta un id de cuenta o un alias, y, mientras el grupo está activado, el orden se aplica a las sesiones nuevas y a la recuperación: una sesión ya vinculada a una cuenta, una selección manual y una ruta de modelo estricta no se ven afectadas, y no se libera ningún pin. `main` apunta al inicio de sesión de Codex Desktop, que se ordena como cualquier otra cuenta del grupo. `ocx account priority openai main last` solo baja esa entrada; use `preserve-signed-in` (arriba) para reservar también sus entradas ordinarias correspondientes del grupo.
 
 Las palabras preestablecidas representan números enteros pequeños: `first` es `+2`, `earlier` es `+1`, `normal` es `0`, `later` es `-1` y `last` es `-2`. `reset` devuelve la cuenta al valor predeterminado y elimina su entrada almacenada. **Omitir el valor leído** el orden actual en lugar de escribir uno.
 
@@ -737,19 +740,20 @@ El dashboard no ofrece así la concesión de dispositivo del proveedor. En el mo
 
 ### `ocx account remove <provider> <id|alias|main> --yes [--json]`
 
-Esta eliminación protegida y no interactiva requiere `--yes`. Antes de eliminar, verifica que el id exista; un id ausente sale con 1 sin enviar DELETE. El inicio de sesión principal de Codex App no se puede eliminar, por lo que
+Esta eliminación protegida y no interactiva requiere `--yes`. Antes de eliminar, verifica que el id exista; un id ausente sale con 4 sin enviar DELETE. El inicio de sesión principal de Codex App no se puede eliminar, por lo que
 `remove openai main --yes` se rechaza. Tras la eliminación, la familia se vuelve a leer: eliminar la cuenta Codex anclada borra el anclaje y vuelve a la selección automática; OAuth promueve la primera cuenta restante o informa de que no queda ninguna; los grupos de claves API promueven la primera clave restante o informan de que no queda ninguna. Las formas de éxito y fallo de `--json` son:
 
 ```text
 { ok: true, provider, id, removedActive: boolean, promotedActiveId: string | null, catalogRefreshPending?: boolean }
 { error: string } // stderr, exit 1
+{ ok: false, code: "invalid_arguments" | "account_not_found", error: string } // stdout, exit 2 / 4
 ```
 
 `catalogRefreshPending` solo está presente en eliminaciones de Codex. Cuando es `true`, la eliminación de la cuenta ya está guardada; la salida humana imprime la guía de recuperación genérica de `ocx sync` en stderr y aun así sale con 0. Los sobres de eliminación de cuentas OAuth y de claves API no incluyen este campo.
 
 ### `ocx account add-key <provider> [--label <label>] [--json]`
 
-Añade y activa una clave para un proveedor de clave API. La clave se lee solo desde stdin canalizado/redirigido que no sea TTY; la entrada TTY interactiva, la entrada vacía, los proveedores OAuth/Codex y los fallos de la API salen con 1. La clave nunca se repite, incluso cuando aparece dentro de una etiqueta. Prefiera un gestor de secretos o un here-string:
+Añade y activa una clave para un proveedor de clave API. La clave se lee solo desde stdin canalizado/redirigido que no sea TTY; la entrada TTY interactiva, la entrada vacía y los proveedores OAuth/Codex salen con 2, y los fallos de la API con 1. La clave nunca se repite, incluso cuando aparece dentro de una etiqueta. Prefiera un gestor de secretos o un here-string:
 
 ```bash
 ocx account add-key openrouter --label personal <<< "$OPENROUTER_API_KEY"
@@ -760,7 +764,7 @@ security find-generic-password -w openrouter | ocx account add-key openrouter --
 
 ### `ocx account reset-credits <id|main> [--confirm-account] [--json]`
 
-Consulta los créditos de reinicio de Codex. Puedes consultar el inventario con un token de administrador. Las opciones antiguas `--consume --yes` no autorizan el canje.
+Consulta los créditos de reinicio de Codex. Puedes consultar el inventario con un token de administrador.
 
 ```bash
 ocx account reset-credits main --confirm-account --json
@@ -772,7 +776,7 @@ Después de un reinicio confirmado, actualiza el uso para comprobar la disponibi
 
 ### `ocx account grok-reset-coupons [<account-id>] [--json]`
 
-Consulta los cupones de reinicio de Grok. Puedes consultar el inventario con un token de administrador. Las opciones antiguas `--consume --yes` no autorizan el canje.
+Consulta los cupones de reinicio de Grok. Puedes consultar el inventario con un token de administrador.
 
 ```bash
 ocx account grok-reset-coupons
@@ -788,8 +792,8 @@ Gestione los perfiles de inicio de sesión principal nativos con nombre Codex si
 ```text
 ocx account main doctor [--json]
 ocx account main list [--json]
-ocx account main register <label> [--json]
-ocx account main add <label>
+ocx account main register [label] [--json]
+ocx account main add [label]
 ocx account main reauth --device [--no-wait] [--json]
 ocx account main reauth status --flow <id> [--json]
 ocx account main reauth cancel --flow <id> [--json]
@@ -797,7 +801,7 @@ ocx account main switch <profile-id-or-label> --yes [--json]
 ocx account main recover [--rollback --yes] [--json]
 ```
 
-Una lista de perfil nativo vacía sugiere `ocx account main add <label>` en salida humana y JSON `notes`; no asume que esté disponible un inicio de sesión nativo existente.
+Una lista de perfil nativo vacía sugiere `ocx account main register` en salida humana y JSON `notes`, porque `add` necesita que el inicio de sesión actual esté registrado.
 
 `ocx account main reauth --device --no-wait --json` escribe un objeto JSON a stdout en caso de éxito, sin la línea `follow up:` legible por humanos. Utilice su `flowId` con `ocx account main reauth status --flow <id> --json` para comprobar el progreso.
 

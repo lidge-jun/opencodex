@@ -290,7 +290,8 @@ impl ExecutionBudget {
         {
             return Err(BudgetDenial::TargetTransitionExhausted);
         }
-        if charges_alternate && self.alternate_target_sends >= self.policy.max_alternate_target_sends
+        if charges_alternate
+            && self.alternate_target_sends >= self.policy.max_alternate_target_sends
         {
             return Err(BudgetDenial::AlternateTargetExhausted);
         }
@@ -435,9 +436,7 @@ impl ExecutionBudget {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        BudgetDenial, DispatchIntent, ExecutionBudget, ExecutionBudgetPolicy, SendClass,
-    };
+    use super::{BudgetDenial, DispatchIntent, ExecutionBudget, ExecutionBudgetPolicy, SendClass};
     use crate::turn_state::TurnReplaySeal;
 
     #[test]

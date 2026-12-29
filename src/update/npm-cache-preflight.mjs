@@ -1,3 +1,4 @@
+import { BUN_PROBE_CWD, bunProbeFlags, selfProbeUsesBun } from "./bun-probe-policy.mjs";
 import { lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { probeSpawnSync } from "./mutation-guard.mjs";
 import { homedir } from "node:os";
@@ -273,12 +274,15 @@ function runPreflightWorker(options) {
   const workerArgs = [fileURLToPath(import.meta.url), WORKER_ARG];
   if ((options.platform ?? process.platform) === "win32") workerArgs.push(ROOT_ONLY_ARG);
   if (options.cachePath !== undefined) workerArgs.push(options.cachePath);
+  const bun = selfProbeUsesBun && (!options.execPath || options.execPath === process.execPath);
+  if (bun) workerArgs.unshift(...bunProbeFlags());
   const probeSpawn = options.spawnSyncFn ?? probeSpawnSync;
   const result = probeSpawn(
     options.execPath ?? process.execPath,
     workerArgs,
     {
       encoding: "utf8",
+      cwd: bun ? BUN_PROBE_CWD : undefined,
       timeout: options.timeoutMs ?? WORKER_TIMEOUT_MS,
       windowsHide: true,
       env: options.env ?? process.env,

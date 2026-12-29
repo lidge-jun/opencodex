@@ -40,7 +40,11 @@ fn p1_proto_5_mid_stream_reset_flushes_buffered_unterminated_terminal() {
         .unwrap();
     let (p_out, p_close) = policy_b.on_mid_stream_reset();
     assert_eq!(p_out.len(), 2);
-    assert!(std::str::from_utf8(&p_out[0].block).unwrap().contains("response.failed"));
+    assert!(
+        std::str::from_utf8(&p_out[0].block)
+            .unwrap()
+            .contains("response.failed")
+    );
     assert_eq!(p_out[1].block, b"data: [DONE]");
     assert_eq!(
         p_close,

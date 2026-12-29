@@ -9,6 +9,7 @@ import type {
   ControlInspectResponse,
   ControlReleaseResponse,
   ControlResetResponse,
+  GateName,
   ReadyPayload,
   ScenarioId,
 } from "./types";
@@ -127,7 +128,7 @@ async function controlInspect(baseUrl: string): Promise<ControlInspectResponse> 
   return (await res.json()) as ControlInspectResponse;
 }
 
-async function controlRelease(baseUrl: string, gate?: "r01_completion" | "r07c_rst"): Promise<ControlReleaseResponse> {
+async function controlRelease(baseUrl: string, gate?: GateName): Promise<ControlReleaseResponse> {
   const res = await fetch(`${baseUrl}/control/release`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -165,8 +166,8 @@ async function verifyR01(baseUrl: string): Promise<void> {
   assert.equal(midInspect.scenario, "R01");
   assert.equal(midInspect.dispatches.length, 1);
   assert.deepEqual(midInspect.dispatchesByTarget, { p1: 1, p2: 0 });
-  assert.equal(midInspect.gates.r01_completion.waiting, true);
-  assert.equal(midInspect.gates.r01_completion.released, false);
+  assert.equal(midInspect.gates.r01_completion!.waiting, true);
+  assert.equal(midInspect.gates.r01_completion!.released, false);
   assert.equal(midInspect.dispatches[0]!.completed, false);
 
   const release = await controlRelease(baseUrl, "r01_completion");
@@ -203,8 +204,8 @@ async function verifyR01(baseUrl: string): Promise<void> {
   assert.equal(finalInspect.dispatches[0]!.completed, true);
   assert.equal(finalInspect.dispatches[0]!.aborted, false);
   assert.equal(finalInspect.dispatches[0]!.statusSent, 200);
-  assert.equal(finalInspect.gates.r01_completion.waiting, false);
-  assert.equal(finalInspect.gates.r01_completion.released, true);
+  assert.equal(finalInspect.gates.r01_completion!.waiting, false);
+  assert.equal(finalInspect.gates.r01_completion!.released, true);
 
   // Also verify R01 aborts cleanly if client disconnects while held at r01_completion gate.
   await controlReset(baseUrl, "R01");
@@ -228,13 +229,13 @@ async function verifyR01(baseUrl: string): Promise<void> {
   await gatedReader.cancel().catch(() => {});
   const deadline = Date.now() + 2000;
   let abortedInspect = await controlInspect(baseUrl);
-  while ((!abortedInspect.dispatches[0]?.aborted || abortedInspect.gates.r01_completion.waiting) && Date.now() < deadline) {
+  while ((!abortedInspect.dispatches[0]?.aborted || abortedInspect.gates.r01_completion!.waiting) && Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 20));
     abortedInspect = await controlInspect(baseUrl);
   }
   assert.equal(abortedInspect.dispatches[0]!.aborted, true);
   assert.equal(abortedInspect.dispatches[0]!.completed, false);
-  assert.equal(abortedInspect.gates.r01_completion.waiting, false);
+  assert.equal(abortedInspect.gates.r01_completion!.waiting, false);
 }
 
 async function verifyR02(baseUrl: string): Promise<void> {
@@ -301,16 +302,21 @@ async function verifyR02(baseUrl: string): Promise<void> {
     const fastReader = fastRes.body!.getReader();
     const fastDecoder = new TextDecoder("utf-8", { fatal: true });
     let seen = "";
+    let observedTerminal = false;
     while (true) {
       const chunk = await fastReader.read();
       if (chunk.done) break;
       seen += fastDecoder.decode(chunk.value, { stream: true });
-      if (seen.includes("\"type\":\"response.completed\"")) {
+      // The type alone can arrive before the rest of the JSON. Cancel as soon as the
+      // complete terminal event is readable, without waiting for the HTTP end.
+      if (seen.includes("response.completed") && parseSseText(seen).events.some(ev => ev.json?.type === "response.completed")) {
+        observedTerminal = true;
         controller.abort();
         await fastReader.cancel().catch(() => {});
         break;
       }
     }
+    assert.ok(observedTerminal, "R02 must deliver the complete terminal event before HTTP EOF");
     const fastInspect = await controlInspect(baseUrl);
     assert.equal(fastInspect.dispatches[0]!.completed, true, `R02 round ${round} must complete before terminal close`);
     assert.equal(fastInspect.dispatches[0]!.aborted, false, `R02 round ${round} must not record aborted on terminal close`);
@@ -478,6 +484,20 @@ async function verifyR07A(baseUrl: string): Promise<void> {
   let collected = "";
   let sawError = false;
 
+  // The close is gated: the delta arrives and the socket stays open until r07a_close is released.
+  while (!collected.includes("\"delta\":\"before-reset\"")) {
+    const chunk = await reader.read();
+    assert.equal(chunk.done, false, "R07A stream ended before the before-reset delta");
+    collected += decoder.decode(chunk.value, { stream: true });
+  }
+  await new Promise((r) => setTimeout(r, 100));
+  const held = await controlInspect(baseUrl);
+  assert.deepEqual(held.gates.r07a_close, { waiting: true, released: false }, "R07A must hold the close until r07a_close is released");
+  assert.equal(held.activeResponses, 1, "R07A keeps the stream open while held");
+
+  const release = await controlRelease(baseUrl, "r07a_close");
+  assert.deepEqual(release, { ok: true, released: true, wasWaiting: true });
+
   try {
     while (true) {
       const chunk = await reader.read();
@@ -579,8 +599,8 @@ async function verifyR07C(baseUrl: string): Promise<void> {
 
   const res = await fetch(`${baseUrl}/p1/v1/responses`, {
     method: "POST",
-    headers: { "content-type": "application/json", authorization: "Bearer synth-key" },
-    body: JSON.stringify({ model: "m-r07c", input: "rst" }),
+    headers: { "content-type": "application/json", authorization: "Bearer synth-key", "user-agent": "self-check/1.0" },
+    body: '{"model":"m-r07c","input":"rst","top_p":1.0}',
   });
   assert.equal(res.status, 200);
   assert.ok(res.body);
@@ -627,11 +647,26 @@ async function verifyR07C(baseUrl: string): Promise<void> {
   assert.equal(inspect.dispatches[0]!.statusSent, 200);
   assert.equal(inspect.dispatches[0]!.rstInjected, true, "R07C must record rstInjected===true");
   assert.equal(inspect.dispatches[0]!.headers["authorization"], "Bearer synth-key");
-  assert.equal("host" in inspect.dispatches[0]!.headers, false, "volatile host header must be stripped");
+  // The comparator decides what may differ, so the upstream records every header and the exact body.
+  assert.equal(inspect.dispatches[0]!.headers["host"], new URL(baseUrl).host);
+  assert.equal(inspect.dispatches[0]!.headers["user-agent"], "self-check/1.0");
+  assert.equal(Buffer.from(inspect.dispatches[0]!.bodyBase64, "base64").toString("utf8"), '{"model":"m-r07c","input":"rst","top_p":1.0}');
 }
 
 async function verifyR08(baseUrl: string): Promise<void> {
   await controlReset(baseUrl, "R08");
+
+  const p1Ok = await fetch(`${baseUrl}/p1/v1/responses`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "m-ok", input: "t3" }),
+  });
+  assert.equal(p1Ok.status, 200);
+  const p1Parsed = parseSseText(await p1Ok.text());
+  const p1Done = p1Parsed.events.find((ev) => ev.json?.type === "response.completed")?.json?.response as {
+    usage?: unknown;
+  };
+  assert.deepEqual(p1Done.usage, { input_tokens: 100, output_tokens: 40, total_tokens: 140 });
 
   const failRes = await fetch(`${baseUrl}/p1/v1/responses`, {
     method: "POST",
@@ -653,18 +688,6 @@ async function verifyR08(baseUrl: string): Promise<void> {
   const comboParsed = parseSseText(await comboRes.text());
   assert.equal(comboParsed.events.at(-1)?.json?.type, "error");
   assert.equal(comboParsed.events.at(-1)?.json?.status, 503);
-
-  const p1Ok = await fetch(`${baseUrl}/p1/v1/responses`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ model: "m-ok", input: "t3" }),
-  });
-  assert.equal(p1Ok.status, 200);
-  const p1Parsed = parseSseText(await p1Ok.text());
-  const p1Done = p1Parsed.events.find((ev) => ev.json?.type === "response.completed")?.json?.response as {
-    usage?: unknown;
-  };
-  assert.deepEqual(p1Done.usage, { input_tokens: 100, output_tokens: 40, total_tokens: 140 });
 
   const p2Ok = await fetch(`${baseUrl}/p2/v1/responses`, {
     method: "POST",
@@ -706,9 +729,9 @@ async function verifyR08(baseUrl: string): Promise<void> {
       });
 
     const ka1 = await postKeepAlive("m-ok");
-    const ka2 = await postKeepAlive("m-ok");
+    const ka2 = await postKeepAlive("m-fail");
     assert.equal(ka1.status, 200);
-    assert.equal(ka2.status, 200);
+    assert.equal(ka2.status, 400);
     const kaInspect = await controlInspect(baseUrl);
     assert.equal(kaInspect.dispatches.length, 2);
     assert.deepEqual(kaInspect.dispatchesByTarget, { p1: 2, p2: 0 });
@@ -739,6 +762,8 @@ async function verifyR09(baseUrl: string): Promise<void> {
   const okEvents = parseSseText(await ok.text()).events;
   assert.equal(okEvents.find((ev) => ev.json?.type === "response.completed") !== undefined, true);
 
+  const second = await postResponses(baseUrl, "p2", { model: "m-r09-b", input: "r09-t2" });
+  assert.ok((await second.text()).includes("response.completed"));
   // The third turn fails on p2 too, inside a 200 SSE stream and before any output.
   const failed = await postResponses(baseUrl, "p2", { model: "m-r09-b", input: [{ role: "user", content: "r09-t3" }] });
   assert.equal(failed.status, 200);
@@ -750,8 +775,8 @@ async function verifyR09(baseUrl: string): Promise<void> {
   assert.equal(last?.error?.code, "server_is_overloaded");
 
   const inspect = await controlInspect(baseUrl);
-  assert.deepEqual(inspect.dispatchesByTarget, { p1: 1, p2: 2 });
-  assert.deepEqual(inspect.dispatches.map((d) => d.statusSent), [503, 200, 200]);
+  assert.deepEqual(inspect.dispatchesByTarget, { p1: 1, p2: 3 });
+  assert.deepEqual(inspect.dispatches.map((d) => d.statusSent), [503, 200, 200, 200]);
 }
 
 /** R10: one ordinary p2 turn with fixed usage so every /api/usage range counts it. */
@@ -813,7 +838,7 @@ async function verifyControlAndEpochIsolation(baseUrl: string): Promise<void> {
   await new Promise((r) => setTimeout(r, 30));
   const afterAbortedRelease = await controlInspect(baseUrl);
   assert.equal(
-    afterAbortedRelease.gates.r01_completion.released,
+    afterAbortedRelease.gates.r01_completion!.released,
     false,
     "aborted /control/release upload must not release gate",
   );
@@ -839,7 +864,7 @@ async function verifyControlAndEpochIsolation(baseUrl: string): Promise<void> {
     assert.equal(badRes.status, 400, `expected 400 for invalid release body ${badBody}`);
   }
   const afterBadRelease = await controlInspect(baseUrl);
-  assert.equal(afterBadRelease.gates.r01_completion.released, false, "invalid release body must not open gate");
+  assert.equal(afterBadRelease.gates.r01_completion!.released, false, "invalid release body must not open gate");
 
   // 3. Pending /p1/v1/responses upload when /control/reset runs MUST be cancelled and not recorded.
   await controlReset(baseUrl, "R01");
@@ -909,7 +934,7 @@ async function verifyControlAndEpochIsolation(baseUrl: string): Promise<void> {
   );
   const afterStaleRelease = await controlInspect(baseUrl);
   assert.equal(
-    afterStaleRelease.gates.r01_completion.released,
+    afterStaleRelease.gates.r01_completion!.released,
     false,
     "stale release crossing reset must not release new epoch gate",
   );

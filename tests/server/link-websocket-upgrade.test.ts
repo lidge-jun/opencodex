@@ -210,6 +210,31 @@ describe("link Responses WebSocket switched off (characterization)", () => {
     expect(upstreamRequests).toHaveLength(0);
   });
 
+  test("the link-ws kill switch turns the next upgrade away while the open socket and HTTP keep their turns", async () => {
+    const port = await startHome();
+    const open = await openSocket(port);
+    await runTurn(open);
+    let answered = false;
+    upstreamBody = () => {
+      // The switch is turned on while this turn is running.
+      if (!answered) writeFileSync(join(testHome, "feature-safety.json"), JSON.stringify({ version: 1, disabled: ["link-ws"] }));
+      answered = true;
+      return COMPLETED;
+    };
+    await runTurn(open);
+    expect(answered).toBe(true);
+    const wire = await client(port);
+    const { nonce, head } = await wire.challenge(identityA);
+    expect(head.headers.has("x-opencodex-link-ws-state")).toBe(false);
+    expect((await wire.upgrade({ nonce, bearer: KEY_A })).status).toBe(404);
+    const sends = upstreamRequests.length;
+    const http = await fetch(new URL("/v1/responses", server!.url), {
+      method: "POST", headers: { authorization: "Bearer " + KEY_A, "content-type": "application/json" }, body: JSON.stringify({ model: "fixture/fixture", input: "hello", stream: false }),
+    });
+    expect(http.status).toBe(200);
+    expect(upstreamRequests).toHaveLength(sends + 1);
+  });
+
   test("switch on, but the build's release gate closed: today's 404 and no WebSocket state (R1-02)", async () => {
     setLinkWebsocketTransportReadyForTests(false);
     const port = await startHome();
@@ -474,7 +499,7 @@ describe("link Responses WebSocket switched on", () => {
 });
 
 describe("a link create reaches the pipeline once (#8600)", () => {
-  test("the pipeline takes the frame the socket parsed instead of reading it back from a request body; a local socket still reads one", async () => {
+  test("the pipeline takes the frame the socket parsed instead of reading it back from a request body, on a link and on a local socket (#10279)", async () => {
     const port = await startHome();
     const read = spyOn(requestDecompress, "readJsonRequestBody");
     try {
@@ -486,7 +511,7 @@ describe("a link create reaches the pipeline once (#8600)", () => {
       const done = new Promise<void>(resolve => { local.onmessage = event => { if (String(event.data).includes("response.completed")) resolve(); }; });
       local.send(JSON.stringify(create("from the local socket")));
       await done;
-      expect(read).toHaveBeenCalledTimes(1);
+      expect(read).not.toHaveBeenCalled();
       local.close();
     } finally { read.mockRestore(); }
     // Both turns reached the upstream with their own input.

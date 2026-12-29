@@ -29,6 +29,7 @@ import { InvalidRetainedCompactionSummary, prepareCompactionRetention } from "./
 import { responsesHasInstructionImage } from "../../adapters/claude-cli/instruction-images";
 import { markResponseNonReplayable } from "../../lib/upstream-retry";
 import { localAcpPreflightResponse } from "./vibe-acp-preflight";
+import { codexAppServerInputRefusal } from "./codex-app-server-refusal";
 import { commandCodeDecisionRouteRefusal } from "./command-code-decision-refusal";
 import { runTurnAdapterSseResponses } from "./core-lifetime";
 import { wrapSessionInspectorResponse } from "../../session-inspector/request-log-hook";
@@ -93,7 +94,7 @@ export async function handleResponsesInner(
     });
     if (compactionProtection.refusal) return compactionProtection.refusal;
     const agyAcpRefusal = localAcpPreflightResponse({
-      adapterName: transportState.runTurnAdapter.name, requestHeaders: req.headers,
+      adapterName: transportState.runTurnAdapter.name, provider: requestState.route.provider, requestHeaders: req.headers,
       forwardHeaders: requestState.selectedForwardHeaders, body: requestState.parsed._rawBody, comboAttempt: options.comboAttempt === true,
       internalDecisionCall: options.internalDecisionCall === true, subagentFallback: requestState.subagentFallbackSelected,
       inboundTransport: options.inboundTransport, unattendedHttpTurn: options.agyAcpUnattendedHttpTurn, logCtx,
@@ -101,6 +102,10 @@ export async function handleResponsesInner(
       policyRoute: requestState.route.routeKind === "policy" || options.policyFallbackCandidate !== undefined,
     });
     if (agyAcpRefusal) return agyAcpRefusal;
+    if (transportState.runTurnAdapter.name === "codex-app-server") {
+      const inputRefusal = codexAppServerInputRefusal(requestState.parsed, requestState.route.provider, logCtx);
+      if (inputRefusal) return inputRefusal;
+    }
     const hostedAdvisorRefusal = initialHostedAdvisorSpendRefusal(requestContext, requestState, transportState);
     if (hostedAdvisorRefusal) return hostedAdvisorRefusal;
     if (transportState.runTurnAdapter.name === "claude-cli") {
@@ -209,6 +214,8 @@ export async function handleResponsesInner(
     if (response.ok) compactionProtection.accepted();
     const delivered = retention ? retention.deliver(safeResponse) : safeResponse;
     const wrapped = wrapSessionInspectorResponse(logCtx, delivered, "openai-responses");
+    // Vibe owns same-turn recovery within its profile pool. Never hand a failed turn to a paid combo or policy target.
+    if (!wrapped.ok && transportState.runTurnAdapter.name === "vibe-acp") markResponseNonReplayable(wrapped);
     if (wrapped !== delivered && runTurnAdapterSseResponses.has(delivered)) runTurnAdapterSseResponses.add(wrapped);
     return wrapped;
   } catch (error) {

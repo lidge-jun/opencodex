@@ -1,3 +1,6 @@
+import { assertPersistedConfigNotNewer } from "../../config/persisted-mutation";
+import { isConfigWriteRefusal } from "../../config/write-refusal";
+import { codexAccountCircuitState, type PoolCircuitState } from "../../providers/account-pool/circuit-state";
 import { cachedCodexUltraFastModelsByAccount } from "../model-entitlements";
 import { getMainAccountExternalUsageWarning, type MainAccountExternalUsageWarning } from "../main-account-external-usage";
 import { codexCreditsDtoField, hasCodexCreditsObservation, pruneCodexCredits } from "../credits";
@@ -14,6 +17,7 @@ import { codexAccountUsesRemainingQuota } from "../account-use-remaining";
 import { getCodexAccountPriority } from "../account-priority";
 import { getCodexAccountAutoSwitchThresholdOverride } from "../account-auto-switch";
 import { clearThreadAccountMapForAccount, isCodexAccountPlanExcluded, reconcileCodexActiveAfterExclusion } from "../routing";
+import { persistRoutingSelection } from "../routing/active-account";
 import { codexPlanValue, isThirtyDayOnlyCodexPlan } from "../plan";
 import { isAccountNeedsReauth, markAccountNeedsReauth } from "../account-runtime-state";
 import { getValidMainAccountToken, isMainAccountRefreshGrantRejected, MAIN_CODEX_ACCOUNT_ID } from "../main-account";
@@ -196,6 +200,7 @@ export function poolAccountDto(
     } : {}),
     hasCredential,
     ...(quotaResult.quotaProbeSkipped ? { quotaProbeSkipped: true as const } : {}),
+    circuitState: codexAccountCircuitState(account.id),
     ...oauthAccountHealthFields("codex", account.id, health),
   };
 }
@@ -238,6 +243,7 @@ export interface CodexAuthAccountDto {
   selectionExcludedAction?: string;
   selectionExcludedPlan?: string;
   hasCredential: boolean;
+  circuitState: PoolCircuitState;
   health: OAuthAccountHealth;
   healthLabel: OAuthHealthLabel;
   healthSummary: string;
@@ -511,6 +517,7 @@ export async function listCodexAuthAccountsSnapshot(
         ? quotaForPlan(mainQuotaWithCarriedResetCredits(mainInfo.quota), mainInfo.plan)
         : null,
       ...codexCreditsDtoField(runtimeConfig, MAIN_CODEX_ACCOUNT_ID, getObservedMainCodexCollisionIdentity()?.accountId ?? null),
+      circuitState: codexAccountCircuitState(MAIN_CODEX_ACCOUNT_ID),
       ...oauthAccountHealthFields("codex", MAIN_CODEX_ACCOUNT_ID, mainHealth),
     };
     const observedUltraFast = cachedCodexUltraFastModelsByAccount(runtimeConfig);
@@ -562,7 +569,9 @@ export async function refreshCodexQuotaForActivation(config: OcxConfig, accountI
   if (!account) return;
   const writerGeneration = captureConfigGeneration();
   const result = await fetchPoolAccountQuota(accountId, true, account.plan);
-  if (result.needsReauth && result.credentialGeneration !== undefined) {
+  // The probe has marked the account already. Repeat it only while the store says the same: another
+  // request may have proved the token good since.
+  if (result.needsReauth && result.credentialGeneration !== undefined && readCodexAccountRecord(accountId)?.lastCodexValidationTerminal === true) {
     markAccountNeedsReauth(accountId, writerGeneration, result.credentialGeneration);
   }
 }
@@ -581,8 +590,29 @@ export interface PauseExhaustedResult {
   failedAccountCount: number;
 }
 
-export function selectFallbackAfterPause(config: OcxConfig, pausedActiveId: string): void {
-  reconcileCodexActiveAfterExclusion(config, pausedActiveId);
+/**
+ * Save the pause of `accountIds`, already set in `config`, and only then act on it: release their threads and
+ * pick a fallback. Both change routing state in memory that a refused save could not take back, and the
+ * fallback can save the config itself. Any other error can follow a published write, so the pause still counts.
+ */
+export function commitAccountPause(config: OcxConfig, accountIds: readonly string[], save: () => void): void {
+  let failure: { error: unknown } | undefined;
+  try {
+    save();
+  } catch (error) {
+    if (isConfigWriteRefusal(error)) throw error;
+    failure = { error };
+  }
+  for (const id of accountIds) clearThreadAccountMapForAccount(id);
+  const selection = () => JSON.stringify([config.activeCodexAccountId, config.activeCodexAccountPinned]);
+  const saved = selection();
+  try {
+    for (const id of accountIds) reconcileCodexActiveAfterExclusion(config, id);
+    if (!failure && selection() !== saved) persistRoutingSelection(config);
+  } catch (error) {
+    failure ??= { error };
+  }
+  if (failure) throw failure.error;
 }
 
 export async function pauseExhaustedCodexAccounts(
@@ -649,11 +679,9 @@ export async function pauseExhaustedCodexAccounts(
         }
       }
 
-      for (const id of exhaustedIds) {
-        setCodexAccountPaused(config, id, true);
-        clearThreadAccountMapForAccount(id);
-      }
-      for (const id of exhaustedIds) selectFallbackAfterPause(config, id);
+      // Before the pause, which ends a retained main login at once.
+      if (exhaustedIds.length > 0) assertPersistedConfigNotNewer();
+      for (const id of exhaustedIds) setCodexAccountPaused(config, id, true);
       const result = {
         pausedAccountIds: exhaustedIds,
         checkedAccountCount,
@@ -661,7 +689,7 @@ export async function pauseExhaustedCodexAccounts(
       };
       // Persist while both the in-process admission and cross-process shared
       // claim still own the physical-main identity used for the decision.
-      if (result.pausedAccountIds.length > 0) persistPausedAccounts();
+      if (result.pausedAccountIds.length > 0) commitAccountPause(config, result.pausedAccountIds, persistPausedAccounts);
       return result;
     };
 

@@ -1,3 +1,5 @@
+import { rebaseAdoptedKeys } from "../../config/live-reconcile";
+import { throwNewerVersionRefusal } from "../../config/persisted-mutation";
 import { canonicalAutoReviewModelKey, carryModelCapabilityProbes, contextTierRecordConfigError, dropPatchedModelCapabilityProbes, mergeModelCapabilities, modelCapabilitiesConfigError } from "../../config/provider-validation";
 import { preserveOmittedLiveProviderFields } from "./provider-omitted-fields";
 import { carryUserReasoningLadders, markChangedEditorReasoningLadders } from "../../providers/user-reasoning-ladders";
@@ -42,6 +44,7 @@ import {
   upsertOAuthProvider,
 } from "../../oauth";
 import { commitProviderPatch } from "./provider-patch-transaction";
+import { agyAcpProviderFields } from "./provider-agy-acp-fields";
 import { applyProviderPatchFields } from "./provider-patch-fields";
 import { applyProviderPinFields } from "./provider-pin-fields";
 import { releaseRemovedProviderCredentials } from "./provider-credential-release";
@@ -87,6 +90,9 @@ import { routedSlug, slugEquals } from "../../providers/slug-codec";
 import { isXaiGrokOAuth, readXaiLegacyPrivacyError, XAI_LEGACY_PRIVACY_MESSAGE } from "../../providers/xai-privacy-mode";
 import { clearAccountQuotaCache, clearProviderQuotaCache, fetchProviderQuotaReports } from "../../providers/quota";
 import { clearPassiveKeyLimits, listPassiveKeyLimits, passiveProviderOwnership } from "../../providers/passive-key-observation";
+import { deriveServerMuseLimitObservation, MUSE_PROVIDER_ID } from "../../providers/quota-unified/muse-observation";
+import { isPassiveRead } from "../../lib/passive-read";
+import { projectOpenAiPrepaidBalance } from "../../providers/quota-unified/openai-prepaid-projection";
 import { providerRoutingQuota } from "./provider-routing-quota";
 import { probeJevDecisionProvider } from "../../combos/jev";
 import { comboDependsOnProviderRoute } from "./decision-model-validation";
@@ -105,7 +111,7 @@ import { readUsageEntries } from "../../usage/log";
 import { getUsageDebugLogEntries } from "../../usage/debug";
 import { parseRange, parseUsageSurface, summarizeUsage } from "../../usage/summary";
 import { stripCodexRuntimeProviderFields } from "../../codex/auth-context";
-import { getProviderRegistryEntry } from "../../providers/registry";
+import { getProviderRegistryEntry, providerCapabilityError, unavailableProviders } from "../../providers/registry";
 import { providerFastOptInEntry } from "../../providers/fast-opt-in";
 import { getDebugLogEntries } from "../../lib/debug-log-buffer";
 import { getInjectionDebugLogEntries } from "../../lib/injection-debug-log";
@@ -267,6 +273,17 @@ function providerEditorCandidate(
     }
     const namespaceCollision = codexAccountNamespaceProviderCollisionError(candidate.codexAccountNamespaces, name);
     if (namespaceCollision) return { ok: false, status: 409, error: namespaceCollision, code: "provider_namespace_conflict" };
+    // An exact editor round trip must preserve hidden credentials and
+    // operator fields. Both preview and commit verify the full baseline.
+    const existing = persisted.providers[name];
+    const unavailable = existing && providerCapabilityError(name, existing);
+    if (unavailable) {
+      if (!isDeepStrictEqual(publicProvider, baseline.providers[name])) {
+        return { ok: false, status: 400, error: unavailable.message, code: unavailable.code };
+      }
+      providers[name] = structuredClone(existing);
+      continue;
+    }
     const merged = mergeProviderEditorRow(persisted.providers[name], baseline.providers[name], publicProvider);
     markChangedEditorReasoningLadders(merged, persisted.providers[name]);
     dropStaleEditorProbeProvenance(merged, persisted.providers[name]);
@@ -292,6 +309,10 @@ function providerEditorCandidate(
     return { ok: false, status: 400, error: "defaultProvider cannot be disabled", code: "default_provider_disabled" };
   }
 
+  if (defaultProvider !== persisted.defaultProvider) {
+    const unavailable = providerCapabilityError(defaultProvider, selectedDefault);
+    if (unavailable) return { ok: false, status: 400, error: unavailable.message, code: unavailable.code };
+  }
   candidate.defaultProvider = defaultProvider;
   candidate.providers = providers;
   for (const name of removedProviders) {
@@ -303,6 +324,7 @@ function providerEditorCandidate(
     return { ok: false, status: 400, error: validated.error, code: "invalid_provider_editor_config" };
   }
   for (const [name, provider] of Object.entries(candidate.providers)) {
+    if (providerCapabilityError(name, provider)) continue;
     if (provider.modelPinnedReasoningEfforts !== undefined) {
       provider.modelPinnedReasoningEfforts = validated.config.providers[name]!.modelPinnedReasoningEfforts;
     }
@@ -337,6 +359,7 @@ function adoptProviderEditorCandidate(live: OcxConfig, persisted: OcxConfig): vo
   else live.disabledModels = [...persisted.disabledModels];
   if (persisted.modelDiscovery === undefined) delete live.modelDiscovery;
   else live.modelDiscovery = structuredClone(persisted.modelDiscovery);
+  rebaseAdoptedKeys(live, ["defaultProvider", "providers", "customModels", "providerContextCaps", "providerContextCapValues", "disabledModels", "modelDiscovery"]);
 }
 
 /** Validate the canonical OpenAI soft-budget overlay against a fresh registry seed. */
@@ -369,10 +392,19 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
     const forceRefresh = url.searchParams.get("refresh") === "1" || url.searchParams.get("refresh") === "true";
     const snapshot = await fetchProviderQuotaReports(config, forceRefresh);
     const now = Date.now();
+    const reports = snapshot.reports.some(report => report.provider === MUSE_PROVIDER_ID)
+      ? snapshot.reports
+      : (() => {
+          const muse = deriveServerMuseLimitObservation(config, getRequestLogEntries(), now);
+          return muse ? [...snapshot.reports, muse.report] : snapshot.reports;
+        })();
+    // Remote Link and Hub reads arrive passively, and another device never learns the organization.
+    const openaiPrepaidBalance = projectOpenAiPrepaidBalance(config, snapshot.reports, { withholdOrganization: isPassiveRead() });
     return jsonResponse({
       ...snapshot,
       passiveKeyLimits: listPassiveKeyLimits(config),
-      reports: snapshot.reports.map(report => ({
+      ...(openaiPrepaidBalance ? { openaiPrepaidBalance } : {}),
+      reports: reports.map(report => ({
         ...report,
         routingQuota: providerRoutingQuota(config, report.provider, now),
       })),
@@ -387,7 +419,8 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
     return jsonResponse(Object.entries(config.providers).map(([name, p]) => ({
       name, adapter: p.adapter, baseUrl: publicProviderBaseUrl(p.baseUrl), defaultModel: p.defaultModel,
       hasApiKey: providerHasStoredApiKey(p),
-      // Presence only (#959 review): header names and values never leave the process.
+      // Presence only (#959 review): header names and values never leave the process. The one exception is
+      // an `org-` identifier from OpenAI-Organization, shown on this device only (openai-prepaid-projection.ts).
       hasHeaders: !!p.headers && Object.keys(p.headers).length > 0,
       allowPrivateNetwork: p.allowPrivateNetwork === true,
       ...(p.videoApi ? { videoApi: p.videoApi } : {}),
@@ -420,6 +453,7 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
         ? { nativeOnlyCompaction: true }
         : {}),
       ...codexDaybreakProviderSummary(name, p),
+      ...agyAcpProviderFields(name, p),
       ...(name === "xai" ? { xaiResponsesOptInState: xaiResponsesOptInState(p) } : {}),
       // Only opt-in Fast lanes (Anthropic fast mode bills usage credits) get a dashboard switch.
       ...(providerFastOptInEntry(name, p) ? { fastOptIn: { enabled: p.fastEnabled === true } } : {}),
@@ -547,6 +581,7 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
     // synchronous check against a fresh snapshot and rejects a changed baseline, so this awaited
     // phase can never authorize a stale provider set.
     for (const [name, provider] of Object.entries(preview.config.providers)) {
+      if (providerCapabilityError(name, provider)) continue; // unchanged saved row only
       const allowBenchmarkAddresses = name === "openai" && isCanonicalOpenAiForwardProvider(provider);
       const resolvedError = await providerDestinationResolvedError(name, provider, { allowBenchmarkAddresses });
       if (resolvedError) return jsonResponse({ error: resolvedError, code: "invalid_provider_destination" }, 400);
@@ -593,6 +628,7 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
         },
       };
     });
+    throwNewerVersionRefusal(outcome);
     if (outcome.status === "unavailable") {
       const code = outcome.reason === "conflict" ? "provider_config_conflict" : "provider_config_unavailable";
       return jsonResponse({ error: "provider config changed before it could be saved", code }, 409);
@@ -942,6 +978,8 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
       if (keys.length !== 1 || rawBody.setDefault !== true) {
         return jsonResponse({ error: "setDefault must be true and cannot be combined with other patch fields" }, 400);
       }
+      const unavailable = providerCapabilityError(name, config.providers[name]);
+      if (unavailable) return jsonResponse({ error: unavailable.message, code: unavailable.code }, 400);
       if (config.providers[name]!.disabled) {
         return jsonResponse({ error: "cannot set a disabled provider as default", code: "default_provider_disabled" }, 400);
       }
@@ -1116,6 +1154,8 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
       return jsonResponse({ error: "unknown provider" }, 404);
     }
     const prov = { ...config.providers[name]! };
+    const unavailable = providerCapabilityError(name, prov);
+    if (unavailable) return jsonResponse({ ok: false, error: unavailable.message, code: unavailable.code, latencyMs: 0 });
     const authorizedTarget = captureModelsOAuthTarget(name, prov);
     if (prov.disabled) {
       return jsonResponse({ ok: false, error: "Provider is disabled", latencyMs: 0 });
@@ -1134,6 +1174,26 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
         return jsonResponse({ applicable: false, reason: "retargeted_decision_service", latencyMs: 0 });
       }
       return jsonResponse(await probeJevDecisionProvider(config, name, { signal: req.signal }));
+    }
+    if (prov.adapter === "codex-app-server") {
+      const { resolveCodexAppServerBinary, readCodexAppServerExecutable, getSelectedCodexAppServerProfile, listCodexAppServerProfiles, CODEX_APP_SERVER_INSTALL_HINT } = await import("../../adapters/codex-app-server/index");
+      const binary = resolveCodexAppServerBinary();
+      const executable = binary ? readCodexAppServerExecutable(binary) : undefined;
+      if (!executable) return jsonResponse({ ok: false, latencyMs: 0, error: CODEX_APP_SERVER_INSTALL_HINT });
+      const selected = getSelectedCodexAppServerProfile();
+      const profiles = listCodexAppServerProfiles();
+      if (!selected) {
+        return jsonResponse({ ok: false, latencyMs: 0, error: "Select a named isolated Codex (App Server) profile before sending turns.", profiles: profiles.length });
+      }
+      return jsonResponse({ ok: true, latencyMs: 0, selectedProfile: selected, profiles: profiles.length });
+    }
+    if (prov.adapter === "grok-acp") {
+      const { resolveGrokBinary, readGrokExecutable, grokProfileStore, GROK_ACP_INSTALL_HINT } = await import("../../adapters/grok-acp/index");
+      const binary = resolveGrokBinary();
+      const executable = binary ? readGrokExecutable(binary) : undefined;
+      if (!executable) return jsonResponse({ ok: false, latencyMs: 0, error: GROK_ACP_INSTALL_HINT });
+      const selected = grokProfileStore.selectedName();
+      return jsonResponse({ ok: true, latencyMs: 0, selectedProfile: selected, profiles: grokProfileStore.listProfiles().length + 1 });
     }
     if (prov.liveModels === false || prov.adapter === "vibe-acp") {
       // No live discovery endpoint. Only Vertex ADC still has a credential to verify; every other
@@ -1335,7 +1395,7 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
     // documented configuration order and is stable through JSON persistence.
     const fallbackDefault = name === config.defaultProvider
       ? Object.entries(config.providers)
-        .find(([provider, providerConfig]) => provider !== name && providerConfig.disabled !== true)
+        .find(([provider, providerConfig]) => provider !== name && providerConfig.disabled !== true && !providerCapabilityError(provider, providerConfig))
         ?.[0]
       : undefined;
     if (name === config.defaultProvider && !fallbackDefault) {
@@ -1486,7 +1546,9 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
 
   // The standalone Vite GUI consumes these canonical registry presets through the API.
   if (url.pathname === "/api/provider-presets" && req.method === "GET") {
-    return jsonResponse({ providers: deriveProviderPresets() });
+    return jsonResponse({ providers: deriveProviderPresets(),
+      ...(unavailableProviders.size ? { unavailable: [...unavailableProviders.values()].map(({ providerId, code }) => ({ id: providerId, code })) } : {}),
+    });
   }
   return null;
 }

@@ -5,7 +5,7 @@ description: Delegación local opcional de tareas desde Codex hacia la CLI ofici
 
 OpenCodex puede delegar tareas completas de ingeniería local desde Codex hacia la Antigravity CLI oficial sin modificar (`agy acp --sandbox`). Antigravity se ejecuta como un agente independiente dentro de un espacio de trabajo o worktree autorizado usando su propio razonamiento, herramientas, inicio de sesión y motor de permisos, y devuelve un resumen estructurado junto con cambios de git observados de forma independiente para que Codex los revise.
 
-Este flujo es **independiente del proveedor de enrutamiento de modelos `antigravity-acp`**. Las restricciones existentes de OpenCodex para `antigravity-acp` (`agy_acp_interactive_only` y `agy_acp_local_only`) permanecen sin cambios.
+Este flujo es **independiente del proveedor de enrutamiento de modelos `antigravity-acp`**. El ajuste `restrictToLocalInteractive` de `antigravity-acp` no lo afecta.
 
 ## Requisitos previos y política
 
@@ -42,7 +42,7 @@ En un chat de Codex, pide a Codex que delegue una tarea acotada:
 
 > "Usa `delegate_antigravity_task` en `/path/to/your/worktree` para corregir el error del parser y ejecutar sus pruebas unitarias, y luego revisa los archivos cambiados y la evidencia de pruebas."
 
-Codex invoca `delegate_antigravity_task` con `{ task, workspace, constraints?, acceptanceCriteria?, model?, reasoningEffort?, timeoutMs?, mode? }`. OpenCodex valida la solicitud, inicia `agy acp --sandbox` en ese espacio de trabajo canónico y devuelve:
+Codex invoca `delegate_antigravity_task` con `{ task, workspace, constraints?, acceptanceCriteria?, model?, reasoningEffort?, timeoutMs?, mode? }`. Esta llamada ejecuta una sola tarea y no devuelve un identificador reutilizable. Para continuar una sesi?n que pas? a AGY, inicia la tarea con `delegate_task_combo`. OpenCodex valida la solicitud, inicia `agy acp --sandbox` en ese espacio de trabajo canónico y devuelve:
 
 - `status`: `completed`, `partial`, `failed`, `cancelled`, `timed_out`, `permission_refused`, `unavailable`, `login_required`, `quota_exhausted`, `invalid_request` o `busy`
 - `changedFiles` y `observed`: cambios relativos al espacio de trabajo capturados antes y después desde `HEAD`, blobs en el índice y resúmenes SHA-256 de archivos en el árbol (`attribution: "workspace_delta_not_process_isolated"`, `verificationExecutedByOpenCodex: false`)
