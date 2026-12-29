@@ -61,11 +61,7 @@ export function systemEnvMarkerMode(config: OcxConfig, deps: SystemEnvDeps = {})
   })).markerMode;
 }
 
-// ---------------------------------------------------------------------------
-// Shell-hook env file: written on inject, sourced by the shell hook in .zshrc.
-// This works for ALL new shells immediately, unlike launchctl setenv which only
-// reaches processes launched directly by launchd (not Terminal.app children).
-// ---------------------------------------------------------------------------
+// Sourced by the .zshrc hook, so it reaches every new shell. launchctl setenv only reaches what launchd starts itself.
 
 export function getShellEnvFilePath(): string {
   return join(getConfigDir(), "claude-env.sh");
@@ -152,10 +148,6 @@ export function removeShellEnvFile(): void {
   try { unlinkSync(getShellEnvFilePath()); } catch { /* already gone */ }
 }
 
-// ---------------------------------------------------------------------------
-// .zshrc hook auto-install: adds a one-liner that sources claude-env.sh.
-// Idempotent — skips if the hook line already exists.
-// ---------------------------------------------------------------------------
 
 const SHELL_HOOK_MARKER = "# opencodex claude-env hook";
 const SHELL_HOOK_LINE = `${SHELL_HOOK_MARKER}\n[ -f ~/.opencodex/claude-env.sh ] && source ~/.opencodex/claude-env.sh`;
@@ -188,10 +180,7 @@ export function uninstallShellHook(): { removed: boolean; reason?: string } {
   try {
     const content = readFileSync(zshrcPath, ZSHRC_BYTES);
     if (!content.includes(SHELL_HOOK_MARKER)) return { removed: false, reason: "not installed" };
-    // Match CR?LF, not LF alone. A .zshrc with CRLF line endings — ordinary on a home
-    // directory an editor or another OS has touched — did not match, so the file was
-    // rewritten unchanged and the caller was told the hook was removed. Reporting success
-    // while the hook still sources on every new shell is the worse of the two failures.
+    // CR?LF, because a .zshrc with CRLF line endings would otherwise stay unchanged while the caller is told that the hook is gone.
     const cleaned = content.replace(/\r?\n?# opencodex claude-env hook\r?\n\[.*claude-env\.sh.*(?:\r?\n)?/g, "\n");
     // Verify instead of assuming: if the marker survives, the block is shaped in a way this
     // pattern does not own, and the honest answer is failure rather than a silent no-op.

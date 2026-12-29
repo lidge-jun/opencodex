@@ -88,11 +88,7 @@ export function grokManagedBlockPresent(grokHome?: string): boolean {
   }
 }
 
-/**
- * A TOML key segment as it may be spelled in a table header: bare, basic string, or literal
- * string. All three spellings of the same key address the SAME table, so both segments of a
- * `[model.<alias>]` header must be canonicalized before comparison.
- */
+/** A key may be bare, a basic string or a literal string. All three address the same table, so headers are compared canonically. */
 const KEY_SEGMENT = String.raw`(?:[A-Za-z0-9_-]+|"(?:[^"\\]|\\.)*"|'[^']*')`;
 const DOTTED_KEY = String.raw`${KEY_SEGMENT}(?:[ \t]*\.[ \t]*${KEY_SEGMENT})*`;
 const TABLE_HEADER_LINE = new RegExp(
@@ -265,10 +261,7 @@ function tomlContainerDepthAfterLine(line: string, initialDepth: number): number
   return depth;
 }
 
-/**
- * Find real table headers and assignment-eligible lines while excluding arrays, inline tables,
- * comments, and multi-line strings. Offsets remain exact because `view` is length-preserving.
- */
+/** Skips arrays, inline tables, comments and multi-line strings. Offsets stay exact because `view` keeps the length. */
 function analyzeTomlStructure(content: string): TomlStructure {
   const view = tomlStructuralView(content);
   const headers: TomlTableHeader[] = [];

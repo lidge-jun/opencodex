@@ -77,11 +77,7 @@ function readConfigText(configPath?: string): string | null {
   }
 }
 
-/**
- * One edit's answer: either the replacement content or a refusal. `next` equal
- * to the input is a no-change result — the helper compares before writing, so
- * an edit never has to spell "unchanged" differently.
- */
+/** `next` equal to the input means no change: the helper compares before it writes. */
 type TomlEditOutcome = { next: string } | { error: string };
 
 // Previously every writer in this file read outside any lock and renamed over the whole file — a
@@ -242,10 +238,7 @@ export function isDefaultModeRequestUserInputEnabled(configPath?: string): boole
   return tomlBoolInBody(features, DEFAULT_MODE_REQUEST_USER_INPUT_FEATURE_KEY) === true;
 }
 
-/**
- * Whether either spelling of the [agents] limit is present, including invalid
- * values. Keep the exported compatibility name; migrations must remove both.
- */
+/** Either spelling of the [agents] limit, invalid values included: a migration must remove both. */
 export function hasAgentsMaxThreads(configPath?: string): boolean {
   const content = readConfigText(configPath);
   if (content === null) return false;
@@ -346,11 +339,7 @@ export function v1ChildLimitToV2TotalLimit(childLimit: number): number {
   return childLimit + 1;
 }
 
-/**
- * Inverse of `v1ChildLimitToV2TotalLimit`. A V2 total of 1 means "root only, no
- * children", which has no representable legacy child count >= 1, so it clamps to 1
- * rather than writing 0 and tripping upstream's `>= 1` validation.
- */
+/** A V2 total of 1 means root only, which no legacy child count >= 1 can say. It clamps to 1, because upstream rejects 0. */
 export function v2TotalLimitToV1ChildLimit(totalLimit: number): number {
   if (!isTranslatableV2TotalLimit(totalLimit)) {
     throw new RangeError(`v2 total limit out of translatable range: ${totalLimit}`);
@@ -524,11 +513,7 @@ function getV2StringField(key: string, configPath?: string): string | null {
   return decodeTomlStringToken(features.slice(entry.valueStart, entry.valueEnd).trim());
 }
 
-/**
- * A table body scanner that skips complete TOML values before recognizing the
- * next header. Unlike the legacy line scanner, bracket-shaped prose inside a
- * multi-line string cannot truncate the table.
- */
+/** Skips complete TOML values before the next header, so bracket-shaped prose in a multi-line string cannot truncate the table. */
 function tomlTableBodyForStringFields(content: string, header: string): string | null {
   const escaped = escapeRegExp(header);
   const match = new RegExp(`^\\s*\\[${escaped}\\]\\s*(?:#.*)?$`, "m").exec(content);
