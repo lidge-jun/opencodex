@@ -42,7 +42,6 @@ export function serviceInstallHealthMs(
   return platform === "win32" ? SERVICE_INSTALL_HEALTH_WINDOWS_MS : SERVICE_INSTALL_HEALTH_MS;
 }
 
-/** One identity read of a proxy: the pid its healthz reports, or null when it reports none. */
 export type ServingIdentity = (port: number, hostname: string) => Promise<{ pid: number | null } | null>;
 
 const defaultIdentify: ServingIdentity = async (port, hostname) => {
@@ -139,10 +138,6 @@ export async function confirmServiceServing(
     await sleep(500);
     waited = true;
   }
-  // The probe that ran last started before the deadline, so a service that binds
-  // during it is reported as dead (#3009). Knock once more after a short grace
-  // before calling it a failure. A zero budget means the caller asked not to
-  // wait, so it gets exactly the single probe it asked for and nothing more.
   if (waited) {
     await sleep(500);
     if (await probe(port, hostname)) return serving();

@@ -26,10 +26,6 @@ export type ResetSessionCapability =
 
 const UNAVAILABLE: ResetSessionPairing = { state: "unavailable", origin: null };
 
-/**
- * What the reset dialogs show before a confirmation. It is advice: every consume route enforces
- * `hasHumanDashboardSession` again, and pairing has its own admission checks.
- */
 export function resetSessionCapability(
   ctx: Pick<ManagementContext, "req" | "config" | "principal" | "guiSessionIssuance"> & Partial<Pick<ManagementContext, "deps">>,
 ): ResetSessionCapability {

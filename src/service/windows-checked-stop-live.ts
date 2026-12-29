@@ -86,7 +86,6 @@ export interface WindowsStopCommandControl {
   onMutation?: () => void;
 }
 
-/** One spawned helper; tests inject it, production runs execFile with a hard timeout. */
 export type WindowsStopCommandRunner = (
   program: "schtasks" | "sc" | "powershell",
   args: string[],
@@ -392,7 +391,6 @@ export function windowsCheckedStopLiveDeps(options: WindowsCheckedStopLiveOption
       return unknown;
     },
     async probeWinsw(timeoutMs) {
-      // One cap covers both reads: the ownership query gets only what the state query left.
       const started = Date.now();
       const state = await scQuery(timeoutMs);
       const status = winswStatusFromScState(state);
@@ -486,19 +484,11 @@ export function windowsCheckedStopLiveDeps(options: WindowsCheckedStopLiveOption
   };
 }
 
-/** One listener scan, bounded by the caller's timeout; a scan that misses it is unreadable. */
 export type WindowsStopPortScan = (port: number, timeoutMs: number) => ListenPidScan | Promise<ListenPidScan>;
 
 const WINDOWS_STOP_SCAN_MAX_BUFFER = 4 * 1024 * 1024;
 
-/**
- * The production listener scan: netstat -ano through execFile with the caller's timeout.
- *
- * `netstat -ano` is asked directly rather than through `cmd /c chcp 437`: the locale-safe
- * wildcard-foreign rule in parseListenEntriesFromNetstat already recognizes a listen row, and
- * running the program itself means the timeout terminates the only helper spawned. The table
- * is read from the trusted System32 path — SystemRoot is caller-controlled.
- */
+/** The production listener scan: netstat -ano through execFile with the caller's timeout. */
 export function scanWindowsStopListenPids(port: number, timeoutMs: number): Promise<ListenPidScan> {
   const whole = wholeTimeoutMs(timeoutMs);
   if (whole === null) return Promise.resolve({ ok: false, error: "no positive timeout to sample with" });
@@ -527,15 +517,9 @@ export function scanWindowsStopListenPids(port: number, timeoutMs: number): Prom
   });
 }
 
-/**
- * One port sample, capped by `timeoutMs`. A listener whose owner has exited is cleared like
- * reclaimListenPort does.
- *
- * A scan that does not answer within the budget is "unknown": Part B's closing sample is
- * bounded (030 "Time budget"), and a synchronous scan both ignored that cap and could stall
- * the stop for the helper's own 5 s. The timeout is floored and a value below 1 ms samples
- * nothing, because execFile reads 0 as unlimited — the same rule as the command runner.
- */
+// A scan that does not answer within the budget is "unknown": Part B's closing sample is bounded
+// (030 "Time budget"), and a synchronous scan both ignored that cap and could stall the stop for the
+// helper's own 5 s.
 export async function sampleWindowsStopPort(
   port: number,
   timeoutMs: number,
@@ -556,8 +540,6 @@ export async function sampleWindowsStopPort(
   const alive = io.alive ?? isProcessAlive;
   const live = pids.filter(pid => alive(pid));
   if (live.length === 0) {
-    // Clear only the ghost rows the exited PID(s) left: a program that took the port after
-    // the scan owns its rows, and resetting them would break a connection this stop does not own.
     try {
       (io.drop ?? ((target: number, owners: readonly number[]) => dropWindowsTcpRowsForLocalPort(target, undefined, owners)))(port, pids);
     } catch { /* the next sample decides */ }

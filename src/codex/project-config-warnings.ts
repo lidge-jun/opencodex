@@ -115,14 +115,6 @@ function multilineCloseIndex(
   return index;
 }
 
-/**
- * Find a multiline TOML string that starts outside a comment or single-line string.
- *
- * This parser intentionally understands only the root/table subset needed by Codex
- * diagnostics. It still has to skip multiline string bodies lexically: prose in
- * `developer_instructions` can contain key-shaped examples or `[table]` snippets, and
- * treating those examples as configuration changes the diagnostic's meaning.
- */
 function multilineStateAfterLine(
   line: string,
   active: TomlMultilineDelimiter | null,
@@ -202,8 +194,6 @@ export function parseTomlDocument(content: string): TomlDocument {
       current = section;
       continue;
     }
-    // A single-line inline table without nesting (the provider table's capabilities line) is one value;
-    // quoted keys and strings inside it, including ones holding '#', stay part of the value.
     const kv = line.match(/^\s*([A-Za-z0-9_.-]+)\s*=\s*("(?:\\.|[^"\\])*"|'[^']*'|\{(?:[^{}#"']|"(?:\\.|[^"\\])*"|'[^']*')*\}|[^\s#]+)\s*(?:#.*)?$/);
     if (kv) current[kv[1]!] = parseTomlString(kv[2]!);
   }
@@ -242,7 +232,6 @@ export interface EffectiveProjectModelRouting {
   via: "profile" | "root" | null;
 }
 
-/** Resolve the provider Codex would actually use from a project .codex/config.toml. */
 export function resolveEffectiveProjectModelProvider(content: string): EffectiveProjectModelRouting {
   const { root, sections } = parseTomlDocument(content);
   const rootProfile = root.profile ?? null;

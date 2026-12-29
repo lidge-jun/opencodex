@@ -1,4 +1,3 @@
-/** Strip credentials and non-routing URL components before displaying a provider URL. */
 export function publicProviderBaseUrl(baseUrl: string): string {
   try {
     const parsed = new URL(baseUrl.trim());

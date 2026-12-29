@@ -39,19 +39,11 @@ interface ActiveOwner {
 
 let activeOwner: ActiveOwner | null = null;
 let boundLedgerHome: string | null = null;
-/**
- * Identity of the current ownership, not just of the home it covers.
- *
- * A home name alone cannot tell "still the lease I was built under" from "the same directory,
- * owned again since". A ledger that only checked the home therefore came back to life across a
- * release and a reacquire, writing totals it had accumulated before another writer owned the
- * journal. Every acquisition that actually takes the lock mints a new value.
- */
+/** Identity of the current ownership, not just of the home it covers. */
 let ownerGeneration = 0;
 const releaseHooks: Array<() => void> = [];
 const acquiredHooks: Array<(home: string) => void> = [];
 
-/** Run once after each new ownership generation is acquired. */
 export function onSpendLedgerOwnerAcquired(hook: (home: string) => void): void {
   acquiredHooks.push(hook);
   // The container image takes the lock before it loads the server (docker/prepare-state.ts).
@@ -62,7 +54,6 @@ export function onSpendLedgerOwnerAcquired(hook: (home: string) => void): void {
 const releasingHooks: Array<() => void> = [];
 let releasing = false;
 
-/** Run before the final lease is released, while existing storage tokens remain valid. */
 export function onSpendLedgerOwnerReleasing(hook: () => void): void {
   releasingHooks.push(hook);
 }
@@ -74,14 +65,7 @@ function assertNotReleasing(): void {
   );
 }
 
-/**
- * Run when the last lease on a state directory goes away.
- *
- * The ledger singleton is bound to the home it was built for, so it has to go when ownership
- * does; otherwise a process that starts a second server against a different state directory
- * either writes the old home's journal or is refused for a conflict it no longer has. The
- * journal on disk is the durable record and construction replays it, so nothing is lost.
- */
+/** The journal on disk is the durable record and construction replays it, so nothing is lost. */
 export function onSpendLedgerOwnerReleased(hook: () => void): void {
   releaseHooks.push(hook);
 }
@@ -151,12 +135,10 @@ function restartHandoffWaitMs(): number {
   return markedParent === String(process.ppid) ? SPEND_LEDGER_RESTART_WAIT_MS : 0;
 }
 
-/** Whether this process replaces its still-exiting parent. Reading it here leaves the marker for the acquisition. */
 export function spendLedgerRestartHandoffPending(): boolean {
   return process.env[SPEND_LEDGER_RESTART_PARENT_ENV] === String(process.ppid);
 }
 
-/** Mark only a parent-exit restart child for bounded lease acquisition. */
 export function spendLedgerRestartEnvironment(
   source: NodeJS.ProcessEnv,
   parentPid?: number,
@@ -167,15 +149,7 @@ export function spendLedgerRestartEnvironment(
   return env;
 }
 
-/**
- * Hold one SQLite write transaction until the final in-process reference releases it.
- * SQLite and the OS release a crashed process; no PID, timestamp, TTL or lock-file unlink
- * can evict a live owner or mistake a reused process identity for this lease.
- *
- * A server takes the home lease first (src/runtime/home-lease.ts) and this lock second. This is the
- * only lock releases without the home lease know, so holding both excludes them in either start order.
- * `lockUnsupported` carries that lease's finding that the filesystem cannot lock at all.
- */
+/** Hold one SQLite write transaction until the final in-process reference releases it. */
 export function acquireSpendLedgerOwner(
   configDir = getConfigDir(),
   options: { lockUnsupported?: boolean } = {},
@@ -287,17 +261,8 @@ export function currentSpendLedgerOwnerGeneration(): number {
   return ownerGeneration;
 }
 
-/**
- * Permission to touch one file under the owned state directory, for as long as this exact
- * ownership lasts.
- *
- * A callback supplied by the caller cannot be this proof: the caller can pass one that does
- * nothing, which is how a "required guard" still allowed an unowned write. A marker carried ON
- * the object is not proof either, because an object spread copies it: `{ ...minted, path:
- * elsewhere, assert() {} }` would look minted while pointing somewhere else. So the token
- * carries nothing. The path and the ownership it was minted under live in a table only this
- * module can read, keyed by the token's identity, and a copy is simply not that key.
- */
+// Permission to touch one file under the owned state directory, for as long as this exact ownership
+// lasts.
 export interface SpendLedgerStorage {
   readonly __spendLedgerStorage: unique symbol;
 }
@@ -415,8 +380,6 @@ export function assertSpendLedgerOwnerHeld(configDir = getConfigDir()): void {
       "Spend-ledger ownership is required before the shared ledger can be used.",
     );
   }
-  // Every journal, salt and affinity access passes here, so an owner that slept through a takeover of
-  // the home is refused before it writes.
   try { assertWriterEpoch(configDir); }
   catch (cause) { throw takenOverError(cause); }
 }

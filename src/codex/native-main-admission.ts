@@ -17,14 +17,6 @@ export interface NativeMainTurnClaimDeps {
   claimTurn?: typeof tryClaimLifecycleNativeMainProfileForTurn;
 }
 
-/**
- * Admit a physical native-main credential read on an existing turn.
- *
- * Lifecycle admission owns the scoped switch/shutdown fence while the startup
- * gate owns retained journal/manual recovery. Keep their composition here so
- * low-level server lifecycle code does not import NativeProfileManager through
- * native-profile-startup and create a fragile dependency cycle.
- */
 export function tryClaimNativeMainProfileForTurn(
   lease?: AdmissionLease,
   deps: NativeMainTurnClaimDeps = {},
@@ -61,28 +53,6 @@ const NO_EXCLUDED_ACCOUNT_IDS: ReadonlySet<string> = new Set();
 const NATIVE_MAIN_EXCLUDED_ACCOUNT_IDS: ReadonlySet<string> = new Set([MAIN_CODEX_ACCOUNT_ID]);
 const RELEASE_NOTHING = () => {};
 
-/**
- * Run credential-backed work inside the native-main lifecycle fence.
- *
- * The lease keeps startup recovery and profile drains from owning the physical
- * credential while the operation reads it. Cross-process ownership of the file
- * itself is already coordinated inside the refresh path's exclusive claim, so
- * this fence deliberately does not take the shared claim: holding it across an
- * operation that may refresh would ask for exclusive ownership against our own
- * shared lock, and holding it across the upstream work that follows would
- * stall an unrelated credential commit behind a network fetch.
- *
- * The fence covers only the credential read. The operation must invoke
- * `releaseMainLease` as soon as the native-main credential settles — on both
- * the success and the credential-error path — and before any upstream model
- * listing, so a profile drain never waits on a network fetch while this turn
- * is still counted. The wrapper releases on settle regardless, so an
- * operation without a fenced credential phase may ignore the callback.
- *
- * When the gate refuses, or the credential cannot be read because another
- * lifecycle owns it, the operation reruns with main excluded so independent
- * Pool work is never suppressed by main's unavailability.
- */
 export async function withNativeMainCredentialAdmission<T>(
   operation: (
     excludeAccountIds: ReadonlySet<string>,
@@ -111,15 +81,6 @@ export async function withNativeMainCredentialAdmission<T>(
   }
 }
 
-/**
- * The credential-ownership failures that make main unavailable for one
- * operation: a foreign exclusive holder or an unsupported claim filesystem
- * (NATIVE_MAIN_CLAIM_BUSY / NATIVE_MAIN_CLAIM_UNAVAILABLE), a writer that moved
- * auth.json mid-refresh, or a grant that no longer refreshes. Like a Pool
- * credential failure, none of them may suppress independent Pool discovery.
- * Any other NativeProfileError — MAIN_REQUESTS_ACTIVE, VAULT_INVALID,
- * INTERNAL_ERROR — is not a credential-ownership failure and propagates.
- */
 export function isNativeMainCredentialUnavailableError(error: unknown): boolean {
   if (error instanceof NativeProfileError) {
     return error.code === "NATIVE_MAIN_CLAIM_BUSY"

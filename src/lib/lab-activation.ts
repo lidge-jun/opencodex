@@ -1,28 +1,3 @@
-/**
- * Compatibility Lab activation.
- *
- * The proxy core does not import Lab. This module is the seam that does, and the startup
- * composition root calls it only when the install actually uses Lab, so a user with no
- * routing profile and no automation executes no Lab code and starts no Lab timer.
- *
- * Activation is SYNCHRONOUS by design. Three audit rounds established that a deferred
- * activation window is unpatchable: `routeModelInternal` is sync, and so is the
- * subagent-fallback chain that calls `routeModel`, so those callers have nowhere to await.
- * During such a window a policy alias would be silently dropped from a fallback chain and
- * the subagent would run on a different model than the operator configured. Registration
- * therefore completes before `startServer` returns, inside the same synchronous turn as
- * `Bun.serve`, so no request can observe an unregistered slot.
- *
- * See devlog/_fin/260814_lab_core_decoupling/080_activation_is_synchronous.md
- *
- * Startup degrades, explicit operator action reports. This asymmetry is deliberate: an
- * invalid automation config disables automation with a warning here, but the management
- * API and CLI paths that start a scheduler leave `LabAutomationError` to surface (the
- * management route maps it to a 400). Someone who just toggled automation should see the
- * validation error; someone merely starting the proxy should not lose unrelated traffic.
- *
- * @internal host integration only
- */
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { labAutomationPolicyPath } from "../lab/paths";
@@ -64,14 +39,7 @@ function readJsonIfPresent(path: string): unknown {
   }
 }
 
-/**
- * True when Lab automation is enabled on disk.
- *
- * Mirrors `loadLabAutomationConfig` precedence deliberately: the current authority is the
- * combined `automation-config.json`, with `automation-policy.json` as the legacy fallback.
- * Reading only the legacy file would miss every install that enabled automation through
- * the current dashboard.
- */
+/** True when Lab automation is enabled on disk. */
 export function labAutomationEnabledOnDisk(configDir?: string): boolean {
   const legacyPath = labAutomationPolicyPath(configDir);
   const combined = readJsonIfPresent(join(dirname(legacyPath), "automation-config.json"));

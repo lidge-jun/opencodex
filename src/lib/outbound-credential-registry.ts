@@ -196,13 +196,6 @@ export function createSentValueMask(
   };
 }
 
-/**
- * Replace every span of text a secret covers: the whole text when it equals a whole-only value, and
- * every occurrence of each substring value. Coverage is marked on the original text before anything
- * is replaced, so overlapping values are replaced as one union and no part of either survives
- * between them. Pass a {@link SecretIndex} built once when the same secrets mask many strings: the
- * work per call is then linear in that string, independent of how many secrets there are.
- */
 export function maskSecretSpans(text: string, replacement: string, substrings: Iterable<string> | SecretIndex, wholeOnly: Iterable<string> = []): string {
   for (const value of wholeOnly) if (value && text === value) return replacement;
   const covered = markSubstringSpans(text, substrings instanceof SecretIndex ? substrings : new SecretIndex(substrings), undefined);
@@ -336,18 +329,12 @@ export function containsIndexedSecret(text: string, index: SecretIndex): boolean
   return false;
 }
 
-/**
- * How many leading characters of secret match text at at (the index already matched the first 8):
- * secret.length exactly when the whole secret occurs there. A candidate is charged this plus one,
- * the comparison work it actually cost.
- */
 function matchedLength(text: string, at: number, secret: string): number {
   let i = CREDENTIAL_SUBSTRING_MIN_LENGTH;
   while (i < secret.length && text.charCodeAt(at + i) === secret.charCodeAt(i)) i++;
   return i;
 }
 
-/** Whether a proper prefix of the secret is also its suffix, so two occurrences can overlap. */
 function hasBorder(secret: string): boolean {
   return borderTable(secret)[secret.length - 1]! > 0;
 }
@@ -363,11 +350,6 @@ function borderTable(secret: string): Int32Array {
   return fail;
 }
 
-/**
- * Mark every occurrence of secret at or after from, overlapping ones included, in one
- * Knuth-Morris-Pratt pass: linear in the text even when a long repetitive secret overlaps itself at
- * every position (restarting a search one character after each match would recheck it there).
- */
 function markOverlappingOccurrences(text: string, secret: string, from: number, covered: Uint8Array): void {
   const m = secret.length;
   const fail = borderTable(secret);
@@ -540,7 +522,6 @@ class BoundedValueSet {
   }
 
   matches(value: string, minLength: number): boolean {
-    // Each set is always matched with the same minLength; the index is rebuilt after the set changes.
     this.index ??= credentialContainmentIndex(this.values.keys(), minLength);
     return credentialSetMatches(this.values.keys(), candidate => this.values.has(candidate), value, minLength, this.index);
   }
@@ -560,11 +541,6 @@ export class OutboundCredentialRegistry {
     this.observed = new BoundedValueSet(entries, bytes, valueBytes);
   }
 
-  /**
-   * Record the components of every value in headers that are about to be sent. A component too
-   * large to keep, credential-named or not, marks the registry incomplete: no bounded record can
-   * recognize every excerpt of it, so every caller fails closed instead.
-   */
   remember(headers: HeadersInit | Headers | undefined): void {
     if (!headers) return;
     new Headers(headers).forEach((value, name) => {

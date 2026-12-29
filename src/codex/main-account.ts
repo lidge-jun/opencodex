@@ -156,19 +156,8 @@ export class MainAccountTokenRefreshError extends Error {
   get terminal(): boolean { return this.reason === "reauth"; }
 }
 
-/**
- * The native-main refresh, posted here rather than through `refreshChatGPTToken` so the token
- * endpoint's structured `error` code survives to {@link classifyChatgptRefreshFailure}.
- *
- * `refreshChatGPTToken` collapses the refusal into one display string, and classifying a grant
- * from that string is what let `refresh_token_reused` pass as transient -- the grant never
- * retired, every request re-earning its own 401 -- while a 5xx whose description merely read
- * "session expired" passed as proof and would have retired a live grant.
- *
- * Same endpoint, client id and grant type as every other ChatGPT refresh, and the success path
- * is `credsFromToken` itself, so only the failure branch differs: it classifies by code, exactly
- * as the stored-pool refresh does.
- */
+// The native-main refresh, posted here rather than through `refreshChatGPTToken` so the token
+// endpoint's structured `error` code survives to `classifyChatgptRefreshFailure`.
 async function refreshNativeMainGrant(
   refreshToken: string,
   options: CredentialExchangeAttempt,
@@ -263,11 +252,6 @@ interface MainAuthJsonReadOptions {
   retainWith?: NativeMainObservationTicket | false;
 }
 
-/**
- * The native-main login, through {@link observeNativeMainAuthFile} (#7345). Missing, no-login and
- * unreadable observations end retention; only an incomplete one may be answered from it, and only
- * when the caller asks and the owner, file identity and credential epoch are unchanged.
- */
 function readMainAuthJsonCredential(options: MainAuthJsonReadOptions = {}): MainAuthJsonCredential | null {
   const codexHome = resolveCodexHomeDir();
   const path = resolveWriteTarget(join(codexHome, "auth.json"));
@@ -323,7 +307,6 @@ function readMainAuthJsonCredential(options: MainAuthJsonReadOptions = {}): Main
   return { ...retained, retained: true };
 }
 
-/** Read only when a new login is retained or a retained one is about to be served. */
 function configuredRefreshOwner(): string {
   return configuredNativeMainRefreshMode(loadConfig());
 }
@@ -352,7 +335,6 @@ export interface MainAccountCredentialStatus {
   usable: boolean;
 }
 
-/** One owned physical observation; no credential material escapes this view. */
 export function getMainAccountCredentialStatus(now = Date.now()): MainAccountCredentialStatus {
   let current = readMainAuthJsonCredential({ serveRetained: true });
   // A retained login is usable only while its bearer is fresh: an expired one goes to the refresh
@@ -527,14 +509,9 @@ export class NativeMainReauthIdentityMismatchError extends Error {
   }
 }
 
-/**
- * The reauth twin of persistRefreshedMainAuthJson (#3898). That function
- * spreads expected.tokens and never writes id_token, which would keep the
- * OLD identity token beside the new grant; this sibling sets all four
- * credential fields together and overwrites any prior id_token. Everything
- * else — allowed root metadata, the pre-rename snapshot guards, the
- * mutation epoch — follows the refresh path exactly.
- */
+// The reauth twin of persistRefreshedMainAuthJson. That function spreads expected.tokens and never
+// writes id_token, which would keep the OLD identity token beside the new grant; this sibling sets
+// all four credential fields together and overwrites any prior id_token.
 function persistNativeMainReauthTokens(
   expected: MainAuthJsonCredential,
   tokens: NativeMainReauthTokens,
@@ -645,7 +622,6 @@ function codexHomeProvenMissing(codexHome: string): boolean {
   }
 }
 
-/** Resolve the main account access token from the owned auth.json read, refreshing through the token endpoint when needed, or return null when no usable credential exists. */
 async function resolveMainAccountToken(
   dependencies: NativeMainRefreshDependencies = {},
   rejectedAccessToken?: string,
@@ -662,9 +638,6 @@ async function resolveMainAccountToken(
   } else if (initial?.retained && !mainAccessTokenFresh(initial.accessToken, Date.now(), MAIN_TOKEN_REFRESH_SKEW_MS)) {
     initial = null;
   }
-  // Every skip below ends a forced refresh WITHOUT asking the token endpoint anything, which from
-  // the outside is indistinguishable from a refusal: same failed request, no write, no verdict.
-  // A forced refresh is the only caller that passes `rejectedAccessToken`, so only it reports.
   if (!initial) {
     const refreshMode = await resolveNativeMainRefreshMode(loadConfig());
     if (refreshMode.mode === "codex") {
@@ -786,7 +759,6 @@ async function resolveMainAccountToken(
 }
 
 const MAX_NATIVE_REFRESH_ROUNDS = 3;
-/** Starts after every wait for a lock: stopping Codex while it has sent the token can lose the login. */
 const CODEX_REFRESH_TIMEOUT_MS = 30_000;
 const nativeRow = (rows: CredentialRow[]): CredentialRow | undefined => rows.find(row => row.store === "native");
 
@@ -800,7 +772,6 @@ interface NativeMainExchangeAttempt {
   signal: AbortSignal;
 }
 
-/** Send the refresh token of the native login. The caller holds the native-main claim. */
 async function exchangeNativeMainLogin(
   { locked, ticket, stores, dependencies, signal }: NativeMainExchangeAttempt,
 ): Promise<{ kind: "done"; value: MainAccountToken } | { kind: "changed" } | { kind: "held" }> {
@@ -855,10 +826,6 @@ async function exchangeNativeMainLogin(
   return { kind: "done", value };
 }
 
-/**
- * Codex wrote a refresh token into its login that OpenCodex had already used. Another stored login of
- * the same account may hold the token that followed; then the native login gets it too.
- */
 function adoptStoredSuccessor(
   locked: NativeMainExchangeAttempt["locked"], stores: CredentialStores, rejectedAccessToken: string | undefined,
 ): MainAccountToken | undefined {
@@ -986,11 +953,6 @@ export function forceRefreshMainAccountToken(
   return resolveMainAccountToken(dependencies, rejectedAccessToken);
 }
 
-/**
- * Main account plan (e.g. "plus", "go", "free", "team"), populated from the WHAM usage
- * fetch. Used by the rotation usage-score so go/free main accounts score on monthly
- * percent, matching pool-account behavior.
- */
 export function getMainAccountPlan(): string | undefined {
   const stored = storedMainAccountPlan();
   if (stored) return stored;
@@ -1009,7 +971,6 @@ export function observedMainAccountPlan(): string | undefined {
   return storedMainAccountPlan() || undefined;
 }
 
-/** Read-only main account token from ~/.codex/auth.json, or null when not logged in. */
 export function getMainAccountToken(): { accessToken: string; chatgptAccountId: string } | null {
   const tokens = readCodexTokens();
   if (!tokens?.access_token) return null;
@@ -1029,15 +990,8 @@ export function isMainAccountTokenLive(now = Date.now()): boolean {
   return exp === undefined || exp > now;
 }
 
-/**
- * Strict liveness for auth-terminality decisions: true only when the access-token JWT
- * carries a decodable `exp` that is still in the future.
- *
- * Unlike {@link isMainAccountTokenLive}, an undecodable `exp` counts as NOT live here.
- * This gate decides whether a bare WHAM 401 is downgraded to a transient failure; if an
- * undecodable token could vouch for itself, a genuinely dead credential would keep every
- * 401 "transient" and needsReauth could never flip.
- */
+// Strict liveness for auth-terminality decisions: true only when the access-token JWT carries a
+// decodable `exp` that is still in the future.
 export function isMainAccountTokenVerifiablyLive(now = Date.now()): boolean {
   const tokens = readCodexTokens();
   if (!tokens?.access_token) return false;

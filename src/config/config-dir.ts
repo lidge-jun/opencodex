@@ -1,10 +1,6 @@
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
-/**
- * Expand a leading `~` in user-supplied paths without interpreting shell
- * variables or `~user` forms that belong to the caller's shell.
- */
 export function expandUserPath(raw: string): string {
   if (raw === "~") return homedir();
   if (raw.startsWith("~/") || raw.startsWith("~\\")) return join(homedir(), raw.slice(2));

@@ -226,7 +226,6 @@ export interface HandleNativeChatOptions {
   translatorBudget: TranslatorBudget;
 }
 
-/** Records the outcome on whichever final row owns this attempt; the first call wins. */
 export type NativeChatFinishLog = (
   status: number,
   message?: string,
@@ -236,13 +235,6 @@ export type NativeChatFinishLog = (
 export interface NativeChatExecution extends HandleNativeChatOptions {
   comboSpeedTiers?: readonly OcxComboSpeedTier[];
   finishLog: NativeChatFinishLog;
-  /**
-   * A combo child's per-target budget (PF-07). With it the attempt opens no spend tracker of its
-   * own: the combo's hop reservation already booked the first send on the request's shared
-   * counter, and every later physical send is reported to that counter, whose observer is the
-   * request's one spend tracker. A second tracker would book each send twice and, merged into
-   * the parent row, replace the one the final log settles.
-   */
   sendBudget?: RequestExecutionBudget;
   comboDispatchPermit?: SingleUseDispatchPermit;
   /** The shared observer records a Combo child's refusal on its parent's context. */
@@ -250,22 +242,14 @@ export interface NativeChatExecution extends HandleNativeChatOptions {
   onWireSend?: () => void;
   /** Replaces the request-relative first-output mark; a combo child records its own. */
   onFirstOutput?: () => void;
-  /** The lease a streamed body holds; defaults to `logIds.turnAdmissionLease`. */
   turnAdmissionLease?: AdmissionLease;
-  /**
-   * The request's resolved data-plane admission, when the caller carries it without `logIds`.
-   * A combo child runs on the parent's log row, so it receives the admitted identity here or
-   * its reasoning replay scope can never establish a caller principal (PF-07).
-   */
+  // The request's resolved data-plane admission, when the caller carries it without `logIds`. A
+  // combo child runs on the parent's log row, so it receives the admitted identity here or its
+  // reasoning replay scope can never establish a caller principal.
   admission?: DataPlaneAdmission;
 }
 
-/**
- * The native Chat ingress: opens the attempt on the request's log context and owns the
- * request's final log row, then runs the attempt.
- */
 export function handleNativeChatCompletions(options: HandleNativeChatOptions): Promise<Response> {
-  // One replay seal for every send of this logical request (src/lib/turn-replay-gate.ts).
   return runInTurnReplayIngress(() => handleNativeChatCompletionsInTurn(options));
 }
 
@@ -289,10 +273,6 @@ async function handleNativeChatCompletionsInTurn(options: HandleNativeChatOption
   return runNativeChatAttempt({ ...options, finishLog }, attemptHandle);
 }
 
-/**
- * The Chat source a combo hands its native children (PF-07). A child runs on the attempt the
- * combo opened and reports through the combo's callbacks, so the final row stays the parent's.
- */
 export function createNativeChatComboSource(input: {
   req: Request;
   config: OcxConfig;
@@ -301,7 +281,6 @@ export function createNativeChatComboSource(input: {
   requestedStream: boolean;
   translatorBudget: TranslatorBudget;
   workflowRefusalContext?: Pick<RequestLogContext, "localTerminalReason">;
-  /** The request's data-plane admission; native children inherit it for replay scope. */
   admission?: DataPlaneAdmission;
 }): ComboProtocolSource {
   return {
@@ -329,11 +308,6 @@ export function createNativeChatComboSource(input: {
   };
 }
 
-/**
- * One native Chat attempt on an already-open attempt row: effort normalization, the send
- * loop with key failover and 429 replay, relay and usage. Every outcome is reported through
- * `execution.finishLog`, so the caller decides which final row it lands on.
- */
 export async function runNativeChatAttempt(
   execution: NativeChatExecution,
   attemptHandle: InferenceAttempt,
@@ -389,7 +363,6 @@ export async function runNativeChatAttempt(
     streamTurnRegistered = false;
     unregisterTurn(upstream);
   };
-  // Set only at the final send boundary; queued refresh can replace the destination.
   let localUpstream = false;
   // Native chat is its own entry path -- chat-completions.ts routes here directly and never
   // through the Responses core -- so the pre-dispatch key preference is applied again here
@@ -510,15 +483,8 @@ export async function runNativeChatAttempt(
   );
   const transientSendAvailable = (): boolean => remainingTransientSends() > 0;
 
-  /**
-   * The operator's replacement grant for THIS logical request, read per leg because
-   * `activeProvider` is reassigned by credential rotation inside the send loop.
-   *
-   * A combo child already holds the request's send ledger, so the grant comes from it and every
-   * ambiguous stage of the request draws on the same counter. A direct Chat request opens no such
-   * ledger -- it accounts through a spend tracker instead -- so it keeps the single grant locally,
-   * which is the same ceiling for the same one attempt.
-   */
+  // The operator's replacement grant for THIS logical request, read per leg because `activeProvider`
+  // is reassigned by credential rotation inside the send loop.
   const requestIsSelfContained = (() => {
     let memo: boolean | undefined;
     return (): boolean => memo ??= selfContainedChatBody(execution.chatBody);

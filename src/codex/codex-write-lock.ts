@@ -83,26 +83,13 @@ export interface CodexWriteLockOptions {
   codexHome?: string;
   timeoutMs: number;
   signal?: AbortSignal;
-  /**
-   * Read-only witness obtained before any namespace creation.
-   *
-   * Typed by what the lock actually uses — one comparable id — rather than by
-   * `AdmissionSnapshot`, so a caller that coordinates a write WITHOUT gating on
-   * admission can hold the lock honestly. `AdmissionSnapshot` satisfies this
-   * structurally through its `authoritySnapshotId`, so existing callers are
-   * unchanged; see `write-coordination.ts` for why the two are not the same
-   * claim.
-   */
+  // Typed by what the lock actually uses — one comparable id — rather than by `AdmissionSnapshot`,
+  // so a caller that coordinates a write WITHOUT gating on admission can hold the lock honestly.
   admitted: CodexWriteWitness;
   /** Authoritative synchronous re-read while N and C are both held. */
   readAdmissionUnderLock(): CodexWriteWitness;
   /** Positively authorized migration of an already-routed pre-substrate home. */
   adoption?: { readonly direction: "apply" | "remove" };
-  /**
-   * Synchronous filesystem compensation if publication or commit fails after the callback
-   * returns. Runs under N and C, before the coordinator transaction rolls back. Callers that
-   * need no compensation retain the existing commit boundary.
-   */
   onPostCallbackFailure?: (error: unknown) => void;
 }
 
@@ -128,15 +115,6 @@ export interface CodexWriteCommitContext {
   readonly lockId: string;
   readonly admission: CodexWriteWitness;
   readonly expectation: CommitExpectation;
-  /**
-   * The `currentTxId` the coordinator row holds RIGHT NOW.
-   *
-   * `CommitExpectation` carries the generation pair and the NEW txId, but the
-   * conditional row update also matches on the existing one. Without this the
-   * caller has to guess it — and guessing `null` works only on a row nobody has
-   * ever transitioned, so the guess passes on a fresh machine and fails on a
-   * real one.
-   */
   readonly currentTxId: string | null;
   /** Opaque authority over the ALREADY-OPEN transaction. Not SQLite. */
   readonly coordinator: CodexCoordinatorTransaction;
@@ -282,16 +260,7 @@ export async function withCodexWriteLock<T>(
       `timeoutMs must be an integer between 0 and ${CODEX_WRITE_LOCK_MAX_TIMEOUT_MS}.`);
   }
 
-  /*
-   * The ambient home is resolved ONCE, and an explicit home must equal it.
-   *
-   * `classifyNativeRoutedResidue` — the guard that decides whether the
-   * coordinator row may be created — resolves its own home from the ambient
-   * environment, while the lock path keys on the home WE were given. Forwarding a
-   * different explicit home would lock one directory while a different one was
-   * safety-checked. Until that guard takes the target as a parameter (WP12), the
-   * only honest answer is to refuse the mismatch.
-   */
+  // The ambient home is resolved ONCE, and an explicit home must equal it.
   const ambient = canonicalizeCodexHome(getCodexHome());
   if (!ambient.ok) return refuse(ambient.reason, ambient.message);
 

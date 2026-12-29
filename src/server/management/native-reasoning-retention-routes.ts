@@ -22,7 +22,6 @@ export async function handleNativeReasoningRetentionRoutes(ctx: ManagementContex
     if (parsed !== null && !parsed.success) {
       return jsonResponse({ error: "body must be null or an object containing only boolean modelSwitch and accountSwitch fields" }, 400, req, config);
     }
-    // Resolve the saver before changing the live object: no await may interleave mutation/save.
     const persist = ctx.deps.saveConfigPreservingClaudeCode
       ?? (await import("../../config")).saveConfigPreservingClaudeCode;
     const restore = captureConfigTopLevelRollback(config, ["nativeReasoningRetention"]);

@@ -23,11 +23,9 @@
 
 /** Which replayed reasoning blocks and fields a wire's local prompt estimate counts. */
 export interface ClaudeThinkingProjection {
-  /** Count `thinking.thinking`, the model's own replayed text. */
   text: boolean;
   /** Count `thinking.signature`, the provider's opaque replay token. */
   signature: boolean;
-  /** Count a `redacted_thinking` block, whose `data` is an opaque provider blob. */
   redacted: boolean;
 }
 
@@ -63,15 +61,7 @@ function projectBlock(block: unknown, thinking: ClaudeThinkingProjection): unkno
   return rest;
 }
 
-/**
- * A copy of `raw` retaining only the replayed thinking this route counts in its estimate.
- *
- * Pure and idempotent; the input is never mutated. Blocks are dropped only inside array-valued
- * message `content`, which is the sole protocol position a replayed thinking block occupies.
- * A message whose content array empties out is left as an empty array rather than deleted: the
- * adapter's own "nothing left to send" rule is keyed on text, tool calls and reasoning together,
- * and re-deriving it here would be a second copy of that rule to keep in sync.
- */
+/** A copy of `raw` retaining only the replayed thinking this route counts in its estimate. */
 export function projectClaudeRequest(
   raw: ProjectableBody,
   thinking: ClaudeThinkingProjection,

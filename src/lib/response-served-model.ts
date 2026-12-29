@@ -1,14 +1,5 @@
-/**
- * The model an upstream reported for one response, handed from an adapter parser to the request
- * log without widening `AdapterEvent`.
- *
- * An adapter that reads a real `model` field from the upstream body (Anthropic's
- * `message_start.message.model` and non-streaming `model`) reports it here, keyed by the
- * response its parse was handed. The transport that owns the request's log context registers a
- * sink for that response and decides what to record: the report is an observation, not a
- * verdict, so `recordObservedServedModel` still applies its known-id and client-selector-echo
- * filters. A parse nobody observes (a lab harness, a unit test) reports into the void.
- */
+// The model an upstream reported for one response, handed from an adapter parser to the request log
+// without widening `AdapterEvent`.
 type ServedModelSink = (model: unknown) => void;
 const sinks = new WeakMap<object, ServedModelSink>();
 

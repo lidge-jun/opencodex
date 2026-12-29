@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import { constants, lstatSync, openSync, fstatSync, readFileSync, closeSync, type BigIntStats } from "node:fs";
 import { join } from "node:path";
 
-/** Read an existing single-owner salt without creating or hardening any file. */
 export function readExistingSpendSalt(home: string): string | undefined {
   let fd: number | undefined;
   let salt: string | undefined;

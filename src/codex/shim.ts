@@ -221,13 +221,6 @@ function backupPathFor(path: string): string {
   return legacyShimBackupPath(path);
 }
 
-/**
- * Why auto-restore refused, in the operator's own terms. Auto-restore used to
- * return a bare `{ status: "ineligible" }`, and the CLI warns only when a
- * message is present, so `ocx start`, `ocx ensure`, and `ocx service repair` all
- * reported success while routing quietly stayed native (#2412, the cause behind
- * the misleading green status in #2411).
- */
 function destroyedShimMessage(file: ShimFileState): string {
   const wrapper = existsSync(file.wrapperPath)
     ? stableShimPathProbe(file.wrapperPath)?.prefix.includes(SHIM_MARKER) ? "present but unusable" : "present but not an opencodex shim"
@@ -1049,7 +1042,6 @@ function autoRestoreWindowsCodexShim(options: RuntimePreflightDeps & {
   enabled: () => boolean;
   env?: Readonly<Record<string, string | undefined>>;
   stabilitySleep?: (ms: number) => void;
-  /** Narrow deterministic seam used to hold the interprocess lock in tests. */
   afterRestoreLockAcquired?: () => void;
   /** Narrow deterministic seam for stale-lock compare-and-delete tests. */
   beforeStaleRestoreLockDelete?: () => void;

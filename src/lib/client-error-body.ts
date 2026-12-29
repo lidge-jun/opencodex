@@ -72,15 +72,7 @@ export function carryProxyIncompleteContext<T extends object>(source: object, ta
   proxyIncompletes.set(target, reasons);
   return target;
 }
-/**
- * A translated `done` whose adapter stop reason was Anthropic's `pause_turn`.
- *
- * The bridge still reports that turn to the client as `incomplete/max_output_tokens`, the reason the
- * wire has always carried there, so the wire cannot distinguish a paused long-running turn the client
- * is expected to continue from an exhausted output budget. This request-scoped fact carries the
- * difference without adding or changing a client-visible field: combo stream preflight reads it so a
- * paused turn is neither replayed on another target nor read as a zero-output token limit.
- */
+/** A translated `done` whose adapter stop reason was Anthropic's `pause_turn`. */
 const pausedTurns = new WeakSet<object>();
 export function rememberPausedTurn(context: object): void { pausedTurns.add(context); }
 export function isPausedTurn(context: object | undefined): boolean {
@@ -131,10 +123,6 @@ export function ownedChatErrorPayload(options: OwnedChatErrorOptions) {
     ?? upstreamConditionMessage(classifyUpstreamCondition(evidence) ?? "upstream_failed", options.providerId);
   return { error: { message, type, param: null, code } };
 }
-/**
- * Provider refusals the user acts on by changing the request (model or plan). The key is the exact
- * token; the value is the proxy's own message, which carries the proxy's copy of that token.
- */
 const ACTIONABLE_REFUSALS: ReadonlyMap<string, string> = new Map([
   ["MODEL_NOT_IN_PLAN", CLIENT_ERROR_CONTRACTS.model_not_in_plan],
 ]);

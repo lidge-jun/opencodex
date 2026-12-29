@@ -11,7 +11,6 @@ import { sessionLaneIdFromRequest } from "./request-log-conversation";
 import { admitHttpWorkflowTurn, workflowDecisionRefusalResponse, type WorkflowRefusalLog } from "./workflow-refusal";
 
 export interface AdmittedHttpTurnOptions {
-  /** Polling or downloading a previously created job uses listener capacity without starting model work. */
   existingJobRead?: boolean;
   /** Only for completed provider work with a separate reservation covering buffered delivery. */
   releaseAdmissionOnResponse?: boolean;
@@ -19,7 +18,6 @@ export interface AdmittedHttpTurnOptions {
   onAdmissionError?: (error: unknown) => Response;
 }
 
-/** Read a body and answer from it alone, without a turn. A large body is charged until the answer is ready. */
 export async function runAdmittedBodyRead(
   req: Request,
   policy: RequestPolicyView,
@@ -52,7 +50,6 @@ export function createAdmittedHttpTurn(
     options?: AdmittedHttpTurnOptions,
   ): Promise<Response> {
     const map = (response: Response) => options?.mapRefusal ? options.mapRefusal(response) : response;
-    // The row carries the size and encoding of the body this turn's handler reads from `req` (#3023).
     if (refusalLog) refusalLog.logCtx.requestBodyHolder ??= requestBodyFactsHolder(req);
     const lease = tryAdmitTurn(sessionLaneIdFromRequest(req.headers), req.signal);
     if (!lease) {
@@ -72,7 +69,6 @@ export function createAdmittedHttpTurn(
     // The lease ends with the turn, streamed or not. The holder is captured, never the Request and its body.
     const bodyHolder = requestBodyFactsHolder(req);
     lease.attach({ release: () => noteSettledRequestBytes(handledRequestBytes(bodyHolder)) });
-    // Set once the request is accepted. Until then its child thread is only counted provisionally.
     let accepted = false;
     try {
       const response = await runAdmittedBodyWork(req, policy, configuredLimit(), () => { accepted = true; return work(lease); }, refusalLog,
@@ -95,7 +91,6 @@ export function createAdmittedHttpTurn(
     } catch (error) {
       lease.release();
       if (error instanceof RequestContainerCapacityError) {
-        // The handler's reader charges the body before it parses it, so no provider was contacted.
         accepted = false;
         return requestContainerCapacityResponse(error, req, policy, refusalLog, options?.mapRefusal);
       }

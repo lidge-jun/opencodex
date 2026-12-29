@@ -1,13 +1,3 @@
-/**
- * Durable per-key consumption buckets for API-key budgets (`api-key-budgets.sqlite`).
- *
- * `usage.jsonl` can be compacted and every index derived from it is rebuildable, so a budget
- * computed from them could fall back to zero. This file is the budget's own ledger: one row per
- * key, UTC day, provider and model, incremented as requests finalize. A bucket keeps the provider
- * and model it was recorded under; a budget's aliases say what else it counts as for that budget
- * once a migration re-pointed it. An imported bucket whose provider is ambiguous is kept apart from
- * the observed one under the same name. See structure/api-key-policies.md.
- */
 import { constants as sqliteConstants, Database } from "bun:sqlite";
 import { chmodSync, existsSync } from "node:fs";
 import { recordOwnedConfigPath } from "../../lib/config-ownership";
@@ -29,28 +19,18 @@ export interface KeyUsageTotals {
   unpricedRequests: number;
 }
 
-/**
- * Consumption recorded under one provider and model. Both are budget keys. `ambiguous` marks history
- * whose logged provider may be a Codex account namespace or a provider of that name.
- */
 export interface KeyUsageBucket extends KeyUsageTotals {
   provider: string;
   model: string;
   ambiguous: boolean;
 }
 
-/** One request's contribution to one bucket. */
 export interface KeyUsageIncrement extends Omit<KeyUsageBucket, "ambiguous"> {
   keyId: string;
   day: string;
   ambiguous?: true;
 }
 
-/**
- * One key's buckets counted under another identity by one budget, since a migration re-pointed
- * that budget. Provider and model are budget keys. `from` selects the buckets (absent means any);
- * `to` replaces the fields it names, which `from` names too with a different value.
- */
 export interface KeyUsageAlias {
   keyId: string;
   budgetId: string;
@@ -101,7 +81,6 @@ type BucketTable = "usage_days" | "import_days";
 /** How long the ids of written held requests are kept, so a held request replayed late is still skipped. */
 const HELD_WRITTEN_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
-/** One request's consumption, held after a failed write until it can be written once. */
 export interface HeldRequestUsage {
   requestId: string;
   increments: readonly KeyUsageIncrement[];
@@ -144,11 +123,6 @@ export class ApiKeyBudgetStore {
     process.once("exit", () => { for (const store of openStores) store.close(); });
   }
 
-  /**
-   * Open the store at `path`. Without `create`, a missing file answers null so a process can ask
-   * whether budgets were ever enabled without creating anything. A store in a newer format throws
-   * `StateStoreForwardFormatError` before anything opens it for writing.
-   */
   static open(configDir: string, path: string, options: { create: boolean }): ApiKeyBudgetStore | null {
     const existed = existsSync(path);
     if (!existed && !options.create) return null;
@@ -212,10 +186,6 @@ export class ApiKeyBudgetStore {
     }
   }
 
-  /**
-   * Every read and write checks the version in its own transaction: a newer build can upgrade the
-   * store in place while this connection is open.
-   */
   private read<T>(run: () => T): T {
     return this.db.transaction(() => { assertSchemaSupported(this.db); return run(); })();
   }
@@ -235,11 +205,6 @@ export class ApiKeyBudgetStore {
     });
   }
 
-  /**
-   * Add increments to the live buckets, or to the staging table an import merges at the end.
-   * `heldRequestIds` names the held requests these increments belong to, recorded as written in the
-   * same transaction (`addHeldOnce`).
-   */
   add(increments: readonly KeyUsageIncrement[], table: BucketTable = "usage_days", heldRequestIds: readonly string[] = []): void {
     if (increments.length === 0 && heldRequestIds.length === 0) return;
     assertPrivateSqliteSidecars(this.path);
@@ -261,11 +226,6 @@ export class ApiKeyBudgetStore {
     });
   }
 
-  /**
-   * Write held requests in one transaction, each once: a request this store already recorded as
-   * written is skipped. A write retried after a crash, or replayed from `usage.jsonl` after a
-   * restart, therefore counts nothing twice.
-   */
   addHeldOnce(requests: readonly HeldRequestUsage[]): void {
     if (requests.length === 0) return;
     const written = this.db.query<{ one: number }, [string]>("SELECT 1 AS one FROM held_written WHERE request_id = ?");
@@ -275,11 +235,6 @@ export class ApiKeyBudgetStore {
     });
   }
 
-  /**
-   * A key's consumption since `sinceDay` (null for every day), summed per recorded provider and
-   * model, ambiguous history apart. Every budget of the key over the same period reads it, and the
-   * runtime decides which of these a budget counts.
-   */
   buckets(keyId: string, sinceDay: string | null): KeyUsageBucket[] {
     return this.read(() => this.db.query<Omit<KeyUsageBucket, "ambiguous"> & { ambiguous: number }, [string, string]>(`
       SELECT provider, model, ambiguous, SUM(requests) AS requests, SUM(tokens) AS tokens,
@@ -290,7 +245,6 @@ export class ApiKeyBudgetStore {
       .map(bucket => ({ ...bucket, ambiguous: bucket.ambiguous === 1 }));
   }
 
-  /** Every alias recorded for a key's budgets. */
   aliases(keyId: string): KeyUsageAlias[] {
     const rows = this.read(() => this.db.query<{
       budgetId: string; fromProvider: string | null; fromModel: string | null; toProvider: string | null; toModel: string | null;

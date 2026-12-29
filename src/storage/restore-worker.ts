@@ -1,7 +1,3 @@
-/**
- * Worker-thread entry for trash restore runs.
- * Keeps file moves and SQLite reconcile off the proxy event loop.
- */
 import { restoreTrashEntry, type RestoreResult, type RestoreTestHooks } from "./cleanup";
 
 interface RunMessage {

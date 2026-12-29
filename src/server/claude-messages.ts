@@ -28,14 +28,6 @@ import { classifyUpstreamCondition } from "../lib/upstream-condition";
 import { CodexInstallationIdUnavailableError } from "../codex/installation-id";
 import { recordLocalFailureDetail, type FailureDetail } from "./request-log-failure-detail";
 import { rememberSessionInspectorIngress } from "../session-inspector/request-log-hook";
-/**
- * Anthropic Messages inbound (/v1/messages + /v1/messages/count_tokens) for Claude Code.
- *
- * Translate-and-replay (devlog/260711_claude_inbound/010): the Anthropic request is
- * converted to a /v1/responses body and replayed through handleResponses on an
- * internal Request, so routing/OAuth/account-pool/failover/sidecars are inherited
- * unchanged. The Responses output (SSE or JSON) is converted back to Anthropic shape.
- */
 import { FORWARD_HEADERS } from "../adapters/openai-responses";
 import { copyInternalSessionAffinityHeaders } from "../providers/command-code-session";
 import { resolveClaudeBridgePoolSession } from "./claude-bridge-pool-session";
@@ -190,14 +182,8 @@ export interface ClaudeIngressOptions {
   claudeIntercept?: boolean;
 }
 
-/**
- * Decode a Claude selector that may carry the fast marker.
- *
- * The exact form is tried first, so a real model whose alias genuinely ends in the marker
- * keeps winning. Only then is the marker treated as synthetic and the bare base decoded:
- * a Desktop 3P alias is a HASH registered WITHOUT the marker, so an exact lookup can never
- * resolve a synthetic one.
- */
+// Only then is the marker treated as synthetic and the bare base decoded: a Desktop 3P alias is a
+// HASH registered WITHOUT the marker, so an exact lookup can never resolve a synthetic one.
 function decodeClaudeFastSelector(raw: string, cc?: OcxConfig["claudeCode"]): string {
   const model = stripOneMillionMarker(raw);
   const exact = resolveInboundModel(model, cc);
@@ -213,7 +199,6 @@ function decodeClaudeFastSelector(raw: string, cc?: OcxConfig["claudeCode"]): st
   return decodedBase === bare ? exact : `${decodedBase}--fast`;
 }
 
-/** Restore reversible native Claude picker aliases before Anthropic passthrough checks. */
 function decodeNativeClaudePickerAlias(raw: string, cc?: OcxConfig["claudeCode"]): string {
   const decoded = resolveInboundModel(raw, cc);
   if (!decoded.startsWith("claude-")) return raw;
@@ -231,7 +216,6 @@ function desktopMappingUnavailableResponse(error: DesktopModelMappingUnavailable
   return response;
 }
 
-/** Resolve Claude-only sidecar overrides without mutating the shared server config. */
 export function buildClaudeReplayConfig(config: OcxConfig): OcxConfig {
   return {
     ...config,
@@ -328,7 +312,6 @@ function tooManyContainersResponse(error: TooManyJsonContainersError): Response 
   return anthropicErrorResponse(413, error.message, "request_too_large", "inbound_body_too_large");
 }
 
-/** The client answer for a Messages body the translation (or the direct decode) refused. */
 function translationFailure(err: unknown, logCtx: RequestLogContext, logIds: { requestId: string; start: number } | undefined, budget: TranslatorBudget): Response {
   rethrowRequestContainerCapacity(err);
   const overflow = isTranslatorBudgetExceededError(err);
@@ -449,10 +432,6 @@ async function handleClaudeMessagesWithBudget(
     }
     if (isRec(anthropicBody) && typeof anthropicBody.model === "string") {
       requestedModel = anthropicBody.model;
-      // Decode for Fast only. A Claude alias is `claude-ocx-<provider>--<model>`, so it
-      // already uses `--` as its own separator: stripping the marker off the RAW alias would
-      // turn `claude-ocx-p--foo--fast` into `claude-ocx-p--foo` and route a DIFFERENT model.
-      // Effort parsing keeps the raw selector, so its behaviour is untouched.
       ({ fastRow, effortRow } = parseSyntheticRowId(
         requestedModel,
         config,
@@ -683,15 +662,8 @@ async function handleClaudeMessagesWithBudget(
 
   if (!requestedModel) requestedModel = (anthropicBody as Rec).model as string;
   const stream = internalBody.stream === true;
-  /**
-   * This proxy's count of the prompt it is about to forward, computed at most once per wire.
-   *
-   * Two readers want it and they want it under different rules. The usage log takes it as a
-   * floor only for estimated-usage adapters, because its merge is `max(reported, estimate)` and
-   * would otherwise overwrite real usage. `message_start` takes it whenever the upstream sent
-   * no confirmed usage before the first frame, where nothing is merged and the terminal
-   * `message_delta` still corrects it (#4857).
-   */
+  // The usage log takes it as a floor only for estimated-usage adapters, because its merge is
+  // `max(reported, estimate)` and would otherwise overwrite real usage.
   let requestTokenFloor: number | undefined;
   /**
    * The `text|signature|redacted` triple `requestTokenFloor` was measured under.
@@ -850,7 +822,6 @@ async function handleClaudeMessagesWithBudget(
   const nativeSelector: NativeMessagesSelector = {
     effortRow: !!effortRow, fastRow: !!fastRow, routeSelector: String(internalBody.model ?? ""), claudeCode: cc,
     clientUserAgent: req.headers.get("user-agent"),
-    // PF-10: a stored second OAuth account turns on the bridge's rotation, so it stays there.
     ...(settledRoute?.provider.authMode === "oauth" && settledInstance
       ? { oauthFailoverQuorum: anthropicRoutingFor(settledInstance).hasAnthropicFailoverQuorum() } : {}),
   };
@@ -963,7 +934,6 @@ async function handleClaudeMessagesWithBudget(
       features: messagesFeatures,
     });
   }
-  // Combo and policy children are judged per candidate (PF-07); an unknown model has no route.
   if (envelope && resolveProtocolSettings(config).unrepresentable === "reject"
     && settledRoute && !settledRoute.combo && settledRoute.routeKind !== "policy") {
     const verdict = checkRepresentable({
@@ -1035,10 +1005,6 @@ async function handleClaudeMessagesWithBudget(
     const value = req.headers.get(name);
     if (value) headers.set(name, value);
   }
-  // Routed replays need main ChatGPT auth so OpenAI-backed sidecars remain reachable;
-  // native replays have no caller ChatGPT credential. This enrichment is optional:
-  // auth-context later rejects a real physical-main selection, while routed/pool
-  // traffic continues without reading native credentials during a fence/recovery.
   if (tryClaimNativeMainProfileForTurn(logIds?.turnAdmissionLease)) {
     const { getMainAccountToken } = await import("../codex/main-account");
     const token = getMainAccountToken();
@@ -1085,10 +1051,6 @@ async function handleClaudeMessagesWithBudget(
     return anthropicErrorResponse(413, translationBufferMessage(translatorBudget), "request_too_large", "translation_buffer_limit");
   }
 
-  // Request-log wiring mirrors the /v1/responses route: native passthrough finalizes
-  // via the terminal callbacks; routed streams get the Responses-vocabulary log tap
-  // BEFORE translation (the translated Anthropic stream has no response.completed
-  // frame, so tapping it records a bogus 502 with no usage/cache detail).
   const finalizeNativeLog = createFinalRequestLog(logIds, logCtx).finish;
   // Translation never carries `safeguards`; a native combo source reports per candidate instead.
   if (requestsAutoModeReview(req.headers.get("anthropic-beta"), anthropicBody) && !(nativeComboSource && envelope && settledRoute?.combo)) {
@@ -1290,7 +1252,6 @@ async function handleClaudeMessagesWithBudget(
   const contentType = response.headers.get("content-type") ?? "";
   if (contentType.includes("text/event-stream") && response.body) {
     const failureVerdictSink: MessagesFailureVerdictSink = {};
-    // #9692: count visible text where it is enqueued for an SSE client; a collected body is JSON by design.
     const onTextDelta = stream ? startClientTextDelivery(logCtx, logIds?.start ?? Date.now()) : undefined;
     if (!stream) markClientJsonDelivery(logCtx);
     const settleLog = logIds ? deferFinalRequestLogUntilTranslated(logIds, logCtx) : undefined;
@@ -1440,31 +1401,13 @@ async function handleClaudeMessagesWithBudget(
   }
 }
 
-/**
- * The projection for a route that has already settled.
- *
- * Responses excludes opaque replay from the estimate without removing it from the send.
- * Chat estimates the replay it can serialize; an unknown route keeps the full estimate.
- */
 function thinkingProjectionForRoute(route: RouteResult | undefined): ClaudeThinkingProjection {
   if (route?.provider.adapter === "openai-responses") return CLAUDE_RESPONSES_THINKING;
   if (route?.provider.adapter !== "openai-chat") return CLAUDE_NATIVE_THINKING;
   return openAIChatSerializesThinking(route.provider, route.modelId);
 }
 
-/**
- * The projection for the wire that will physically carry the request.
- *
- * The ingress route is not the last word on that wire. A combo re-picks its child at dispatch,
- * and a retry can rotate the adapter mid-turn, so the ingress pick can name a different provider
- * — and therefore a different body — than the one that is sent. `logCtx.activeAttempt` is the
- * send that actually happened (`sealRequestAttemptIdentity` keeps its adapter current), so it
- * wins once it exists; before the first send the ingress route is the only authority there is.
- *
- * A Chat identity is re-derived through `routedProviderConfig`, not read off the raw config row:
- * `preserveReasoningContentModels` is registry-merged, so a row that omits it would otherwise
- * price a preserve-listed model as if the wire dropped its reasoning.
- */
+/** The projection for the wire that will physically carry the request. */
 function thinkingProjectionForDispatch(
   config: OcxConfig,
   route: RouteResult | undefined,
@@ -1494,18 +1437,7 @@ function thinkingProjectionForDispatch(
   }
 }
 
-/**
- * The projection for a route resolved only to MEASURE a body this handler never sends.
- *
- * `previewRouteModel` is the read-only resolver: it advances no combo round-robin state, so a
- * count request cannot steer where the next real turn goes. An unresolvable model keeps the
- * full body, matching the old behavior for models routing cannot place.
- *
- * The wire is settled exactly as the turn path settles it. Routing fills in the provider's
- * registry adapter, and a per-model `modelAdapters` override or a pinned wire is applied later by
- * `resolveWireProtocolOverride` — so skipping it here would price the count against a body the
- * routed adapter never sends.
- */
+/** The projection for a route resolved only to MEASURE a body this handler never sends. */
 function thinkingProjectionForPreview(config: OcxConfig, modelId: string): ClaudeThinkingProjection {
   try {
     const route = previewRouteModel(config, modelId);
@@ -1601,7 +1533,6 @@ async function handleClaudeCountTokensInner(
     if (!thinkingDisabled && (countEffort ?? effortFromOutputConfig(raw.output_config)) === PERSISTENT_REASONING_EFFORT) {
       applyPersistentModeToSystem(raw, resolvedModel, config, Date.now());
     }
-    // PF-08: an eligible managed-key route counts the body the native lane would send.
     const nativeCountBody = (await import("./messages-native")).nativeMessagesCountBody(
       config, cc, raw, { fastRow: countFastRow !== null }, captureAnthropicClientIdentity(req.headers),
       req.headers.get("anthropic-beta"),

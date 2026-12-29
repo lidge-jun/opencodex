@@ -41,7 +41,6 @@ import { getConfigDir } from "./paths";
 let atomicSequence = 0;
 const aclDestinations = new Map<string, Set<string>>();
 
-/** Track overlapping writes, refusing only children retained past their timeout belt. */
 function admitAtomicAclWork(target: string, temp: string, enabled: boolean): (() => void) | undefined {
   if (!enabled || !windowsHardeningApplies()) return undefined;
   const destination = join(realpathSync(dirname(target)), basename(target));
@@ -470,15 +469,7 @@ export function atomicWriteFile(
   atomicWriteFileToTarget(path, content, resolveWriteTarget(path), io, hooks);
 }
 
-/**
- * Atomically replace a file with bytes produced straight into the temporary descriptor.
- *
- * Same publication contract as {@link atomicWriteFile}: an exclusively created private temp, the
- * identity assertions around the write, `hooks.validateBeforeRename` immediately before the
- * rename, the platform-aware replace, and the residual cleanup on any failure. A custom
- * {@link AtomicWriteIO} is not accepted, because the point of this form is that the default
- * writer owns the descriptor.
- */
+/** Atomically replace a file with bytes produced straight into the temporary descriptor. */
 export function atomicWriteFileStreamed(
   path: string,
   write: (descriptor: number) => void,
@@ -516,12 +507,8 @@ export function atomicWriteFileNoFollowStreamed(
   atomicWriteFileToTarget(path, write, join(resolveWriteTarget(dirname(path)), basename(path)), undefined, hooks);
 }
 
-/**
- * The no-follow replacement above, for rewriting a file whose uninstall ownership must stay as
- * it was: it does not record the path in the owner manifest. Used to rewrite the OAuth downgrade
- * backup, which a pre-registration install may have left deliberately unclaimed; claiming it
- * here would let a later uninstall delete recovery data it never owned.
- */
+// The no-follow replacement above, for rewriting a file whose uninstall ownership must stay as it
+// was: it does not record the path in the owner manifest.
 export function atomicWriteFileNoFollowUnclaimed(path: string, content: string, hooks: AtomicWriteHooks = {}): void {
   atomicWriteFileToTarget(path, content, join(resolveWriteTarget(dirname(path)), basename(path)), undefined, hooks, false);
 }
@@ -539,7 +526,6 @@ export interface AtomicWriteAsyncTestSeam {
   afterTempWrite?: (tempPath: string) => void | Promise<void>;
 }
 
-/** A shared home can span machines or containers whose PIDs mean different things. */
 export function atomicTempScope(): string | undefined {
   const scope = provableOwnerScope();
   if (!scope) return undefined;
@@ -553,7 +539,6 @@ export async function atomicWriteFileAsync<T extends string | Uint8Array = strin
   io?: AtomicWriteAsyncIO<T>,
   options?: AtomicWriteAsyncTestSeam & {
     scopedTemp?: boolean;
-    /** Runs right before every rename attempt. Throwing abandons the write and removes the temporary file. */
     validateBeforeRename?: (targetPath: string) => void;
     /** Runs right after the rename, before other queued work. It must not throw. */
     afterRename?: (targetPath: string) => void;

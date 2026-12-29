@@ -123,12 +123,6 @@ export function describeCodexDesktopSwitches(
   };
 }
 
-/**
- * The apply record for a report that attempted no rewrite. `not_requested` alone would have
- * the report claiming OpenCodex's stored-versus-effective state as live, so the read path
- * consults the same ownership predicate the injector does and reports external ownership
- * instead — a settings GET and a switch-free PUT then agree with an attempted apply.
- */
 export async function observedCodexDesktopSwitchApply(config?: OcxConfig): Promise<CodexDesktopSwitchApply> {
   // Same lazy boundary as applyCodexConfigInjection: the ownership predicate lives in the
   // injection graph, which the settings read path must not pull in at module scope. This
@@ -180,14 +174,8 @@ async function observedOwnershipApply(): Promise<CodexDesktopSwitchApply | null>
     : null;
 }
 
-/**
- * Re-run the Codex config injection so a setting that lives in `~/.codex/config.toml` follows the
- * stored config NOW rather than at the next `ocx sync`.
- *
- * Shared by the Desktop switches (`codexDesktopAuthless`, `codexClientCompaction`) and the
- * web-search sidecar's Codex-side key. Both write through the same artifact transaction, so the
- * failure vocabulary — and the "run 'ocx sync' to retry" advice that reads it — has to be one thing.
- */
+// Re-run the Codex config injection so a setting that lives in `~/.codex/config.toml` follows the
+// stored config NOW rather than at the next `ocx sync`.
 export async function applyCodexConfigInjection(
   config: OcxConfig,
 ): Promise<CodexDesktopSwitchApply> {

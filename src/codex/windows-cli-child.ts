@@ -251,8 +251,6 @@ export function startWindowsCliChildWithNative(invocation: WindowsCliChildInvoca
     const executable = wide(invocation.executable), command = wide([invocation.executable, ...invocation.args].map(quoteWindowsChildArg).join(" "));
     const cwd = wide(invocation.cwd), env = environmentBlock(invocation.env, native);
     if (command.length > 65534) throw new Error("command_length");
-    // CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW.
-    // All buffers above remain strongly reachable through CreateProcessW and attribute deletion.
     if (!k.CreateProcessW!(ptr(executable), ptr(command), null, null, 1, 0x08080404, ptr(env), ptr(cwd), ptr(startup), ptr(info))) {
       throw new Error(`create_process_${k.GetLastError!()}`);
     }

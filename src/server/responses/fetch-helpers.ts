@@ -96,26 +96,15 @@ export function physicalSendObserverInit(observer: AccountAutoPauseObserver | un
 export function physicalSendGuardInit(guard: (destination: string, headers: Headers) => void): Record<symbol, unknown> {
   return { [PHYSICAL_SEND_GUARD]: guard };
 }
-// One WS attempt and its HTTP fallback are one logical physical-send receipt.
 const WS_FALLBACK_RECEIPT = Symbol.for("opencodex.ws-fallback-receipt");
 
-/**
- * Announce once, per provider, that an explicit egress route moved this provider off the
- * WebSocket fast lane.
- *
- * The WebSocket upstream selects its proxy from the process environment when it dials, so it
- * cannot carry a per-provider route. Serving the turn over HTTP/SSE honours the operator's
- * egress choice, which is the one that has to win — but a transport change the operator did
- * not ask for is exactly the kind of substitution this batch refuses to make silently, so it
- * is stated rather than merely done.
- */
+// Announce once, per provider, that an explicit egress route moved this provider off the WebSocket
+// fast lane.
 function warnEgressWebsocketDowngradeOnce(providerName: string, egress: string): void {
   if (egressWebsocketDowngradeWarned.has(providerName)) return;
   if (egressWebsocketDowngradeWarned.size >= EGRESS_DOWNGRADE_NOTICE_LIMIT) return;
   egressWebsocketDowngradeWarned.add(providerName);
   console.warn(
-    // The name is caller-controlled and can be token-shaped, so it is redacted and JSON-escaped
-    // before it reaches a log, exactly as at the management error boundary.
     `[opencodex] provider ${JSON.stringify(redactSecretString(providerName))} declares egress ${egress}; the WebSocket upstream `
     + "selects its proxy from the process environment and cannot carry a per-provider route, "
     + "so these turns are served over HTTP/SSE.",
@@ -158,10 +147,6 @@ export function safeOriginLabel(url: string): string {
   }
 }
 
-/**
- * Check whether a target host should bypass Bun's keep-alive pool reuse.
- * Configured via the `OCX_FRESH_CONNECTION_HOSTS` environment variable (comma-separated).
- */
 export function wantsFreshConnection(
   input: Parameters<typeof globalThis.fetch>[0],
   hostsEnv = process.env.OCX_FRESH_CONNECTION_HOSTS,
@@ -199,20 +184,7 @@ const upstreamSession = typeof Bun.FetchSession === "function"
   ? new Bun.FetchSession({ keepAlive: { idleTimeout: 30 } })
   : undefined;
 
-/**
- * Apply the physical-send connection policy to whichever fetch actually performs the send.
- *
- * The executor `providerFetch` builds is not the only physical boundary. A `dispatchOverride`
- * that revalidates credentials re-reads `route.provider.fetch` at send time -- reselection can
- * install a different provider transport after this wrapper was constructed -- and then calls
- * that fetch directly instead of the supplied executor. Keeping the policy inside the executor
- * alone therefore left every provider-scoped transport reusing a pooled socket for a host the
- * operator had named in `OCX_FRESH_CONNECTION_HOSTS` (#4992). The policy belongs around the
- * selected fetch so it follows the selection rather than the construction.
- *
- * Idempotent on purpose: an override that hands the send back to the supplied executor passes
- * through here twice, and both passes derive the same headers from the same wire URL.
- */
+/** Apply the physical-send connection policy to whichever fetch actually performs the send. */
 export function sendWithConnectionPolicy(
   physicalFetch: typeof globalThis.fetch,
   rawInput: Parameters<typeof globalThis.fetch>[0],
@@ -242,24 +214,12 @@ export function sendWithConnectionPolicy(
     headers.set("Connection", "close");
   }
   // Decided here, against the destination this send is actually going to, and around whichever
-  // executor was just selected. A `dispatchOverride` that rebuilds a queued request can change
-  // both the upstream host and the provider transport after the wrapper was constructed, so a
-  // route resolved at construction could be applied to a different host than it was decided for.
-  // These calls nest: an override decides with its own binding and then hands the send to the
-  // executor `providerFetch` supplied, which is another one of these. The outermost caller holds
-  // the reselected provider and the rebuilt destination, so it decides and marks the init; the
-  // inner pass honours that mark rather than recomputing from a stale closure.
+  // executor was just selected.
   const alreadyDecided = (init as Record<symbol, unknown> | undefined)?.[EGRESS_DECIDED] === true;
   const decide = egress !== undefined && !alreadyDecided && !redirectedToLoopback;
   const egressInit = redirectedToLoopback
     ? { proxy: false as const }
     : decide ? providerEgressSendInit(egress, physicalFetch, input) : {};
-  // Bun can reset large native Codex string uploads before receiving headers while
-  // the identical UTF-8 buffer succeeds. Convert only at the final HTTP send so
-  // WebSocket selection still sees the serialized string and no retry is added.
-  // Opt-in compression (#7247) takes precedence at the same boundary and also yields bytes. Every
-  // retry and HTTP fallback re-enters here with the caller's original string, so each send derives
-  // its own coded bytes; `headers` is already this send's private copy.
   const target = input instanceof Request ? input.url : String(input);
   const classicalTlsHosts = process.env.OCX_TLS_CLASSICAL_GROUPS_HOSTS;
   const classicalTls = classicalTlsHosts && wantsFreshConnection(input, classicalTlsHosts)
@@ -387,14 +347,12 @@ export interface ProviderFetchOptions {
   nativeControl?: NativeResponseControl;
   providerName?: string;
   modelId?: string;
-  /** One pacing slot was acquired immediately before this fetch wrapper was created. */
   pacingSlotAcquired?: boolean;
   pacingSlot?: ProviderRequestSlot;
   /** A runTurn transport holds one concurrency lease across overlapping physical sends. */
   turnScopedPacing?: boolean;
   /** Captured selected-account observer, attached before the native WS send. */
   onCodexWsQuota?: CodexWsQuotaObserver;
-  /** Synchronous admission at actual credential dispatch, after pacing/backoff. */
   beforeDispatch?: PhysicalHeaderGuard;
   /** One-shot receipt after final local HTTP admission, immediately before executor entry. */
   onPhysicalDispatch?: (body?: BodyInit | null) => void;
@@ -408,17 +366,8 @@ export interface ProviderFetchOptions {
    * restores the projection afterwards (restoreCodexWsPreOutputRefusal) may set it.
    */
   preOutputRefusalHold?: CodexWsPreOutputRefusalHold;
-  /**
-   * Trusted admitted caller for a Codex WebSocket send (codexWsCallerKey). Pooled sockets and
-   * incremental prefixes are scoped to it; absent means no caller may continue a prefix.
-   */
   codexWsCaller?: string;
-  /**
-   * The pool account serving this request, read at each physical send (and for the WebSocket
-   * route decision), so a request that failover moves to another account takes that account's route.
-   */
   account?: () => PoolAccountRoute | undefined;
-  /** One logical submission's frozen transport decisions, shared by internal retries. */
   codexWsCooldown?: CodexWsCooldownTurn;
   /** Revalidate/rebuild a queued request at its physical send boundary, after pacing. */
   dispatchOverride?: (input: Parameters<typeof globalThis.fetch>[0], init: RequestInit, execute: typeof globalThis.fetch,
@@ -433,8 +382,6 @@ export function providerFetch(
 ): ProviderFetch {
   const providerName = options.providerName ?? "<unnamed provider>";
   const customExecutor = (provider as OcxProviderConfig & { fetch?: typeof globalThis.fetch }).fetch;
-  // The route is applied at the physical send (see `sendWithConnectionPolicy`). This binding is
-  // only what that boundary needs to decide it.
   const egressBinding: ProviderEgressBinding = { providerName, provider, ...(options.account ? { account: options.account } : {}) };
   // Resolved per request, not once per wrapper: `providers.<name>.noProxy` is evaluated against
   // the destination, so two requests through the same executor can legitimately take different
@@ -464,14 +411,6 @@ export function providerFetch(
     if (transport === base) base.preconnect?.(...args);
   };
   // Rebuilt dispatches must use the same physical-send boundary as ordinary HTTP sends.
-  // Return the original 3xx so the response owner retains its retry/health/relay contract.
-  //
-  // Marked transparent because it forwards its init to a transport that honours the proxy
-  // option. Leaving it unmarked would make an ordinary configured provider refuse its own route
-  // on every overridden path, after the attempt had already been recorded — an override selects
-  // `provider.fetch ?? execute`, and `execute` is this wrapper. It still carries the binding, so
-  // an override that simply calls it gets the route decided rather than dropped; an override
-  // that decided for itself has already marked the init and this pass defers to that decision.
   const dispatch = markEgressTransparentExecutor(Object.assign(
     (input: Parameters<typeof globalThis.fetch>[0], init?: RequestInit) =>
       sendWithConnectionPolicy(transport, input, init, egressBinding),
@@ -504,17 +443,7 @@ export function providerFetch(
       reacquirePacing?: (provider: OcxProviderConfig, modelId?: string) => Promise<void>,
       // False only for the HTTP fallback of a WS send the override already wrapped: one logical send.
       override: ProviderFetchOptions["dispatchOverride"] | null = options.dispatchOverride) => {
-      // Refuse before any dispatch side effect where that is sound. `beforeDispatch` commits
-      // attempt accounting and consumes admission state, so a refusal firing after it would
-      // charge an attempt for a send that never happens, and a throwing hook would mask the
-      // egress error with an unrelated one.
-      //
-      // With no override, this input and `base` ARE the final destination and executor, so the
-      // full decision can be made now. With an override, only the configured value is checked:
-      // the override may rebuild against a different host and select a different transport, and
-      // refusing on this destination would reject a request whose real route is fine.
-      // The NO_PROXY exemption is asked early only when this URL is final: a plugin rewrite may
-      // still move it, and is then decided at the physical send, before its receipt.
+      // Refuse before any dispatch side effect where that is sound.
       if (override) egressFor(input);
       else providerEgressSendInit(egressBinding, transport, input, { exemption: !hasUpstreamRewriters() });
       // The hook inspects the outgoing headers and refuses the send by throwing; it is not a
@@ -634,11 +563,6 @@ export function providerFetch(
           turn: cooldownTurn,
         } : undefined),
         { provider, http: markEgressTransparentExecutor(fallback) });
-      // A WS frame is a physical send like any other, so it runs the same override: that is where a
-      // key-auth send is committed to its attempt row and the send budget is rebound to the
-      // credential that left. Without it a key-auth WS turn logged `sendCount: 0`.
-      // A reselected provider can bypass wsSend and enter the HTTP physical boundary directly.
-      // Share the same one-shot notification with that boundary and the WS/HTTP fallback.
       if (!options.dispatchOverride) return wsSend(input, init);
       const dispatchInit = { ...init, ...httpObservation(init), [PHYSICAL_DISPATCH]: notifyOnce };
       return options.dispatchOverride(input, dispatchInit, wsSend, reacquirePacing);
@@ -730,19 +654,7 @@ export function providerFetch(
 }
 
 
-
-/**
- * Wrap a provider fetch so `onDispatch` fires immediately before the send, not before pacing.
- *
- * `fetchWithHeaderTimeout` awaits `waitForPacing` and only then calls the executor, so a caller
- * that signals at the call site records a dispatch even when a rejected pacing wait means nothing
- * reached the network. That matters when the signal bounds later recovery: the request would lose
- * its fallback on the strength of a send that never happened.
- *
- * The pacing surface is preserved deliberately. `waitForPacing` and `unpacedFetch` are read off
- * the executor by `fetchWithHeaderTimeout`, so a plain function wrapper would silently drop
- * provider pacing and double-send the slot.
- */
+/** Wrap a provider fetch so `onDispatch` fires immediately before the send, not before pacing. */
 export function storedPoolReplayDispatchNotifier(
   executor: ProviderFetch,
   onDispatch: (() => void) | undefined,
@@ -786,10 +698,6 @@ export function storedPoolReplayDispatchNotifier(
   return inheritAdapterSupportExecutor(notifying, executor);
 }
 
-/**
- * Fetch through the header deadline with redirects always manual.
- * @param _manualRedirect Ignored; retained for call compatibility. Even false uses manual.
- */
 export async function fetchWithHeaderTimeout(
   url: string,
   init: Omit<RequestInit, "signal">,

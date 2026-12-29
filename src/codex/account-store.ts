@@ -119,7 +119,6 @@ function isCredentialRecord(value: unknown): value is CodexAccountCredentialReco
     && (value.lastCodexValidationTerminal === undefined || typeof value.lastCodexValidationTerminal === "boolean");
 }
 
-/** The lock of releases before OCP1 for the refresh of one token. */
 export function codexTokenLockPath(refreshToken: string): string {
   const digest = createHash("sha256").update(refreshGrantFingerprintForToken(refreshToken)).digest("hex").slice(0, 32);
   return join(getConfigDir(), "codex-refresh-" + digest + ".lock");
@@ -149,16 +148,11 @@ function normalizeRecord(value: unknown): CodexAccountCredentialRecord | undefin
   return undefined;
 }
 
-/**
- * Observe-only read for the JEV quota activation owner: the same normalization as the loader,
- * without hardening, invalid-file backup or slot notification. Absent or invalid stores read as empty.
- */
 export function peekCodexAccountRecordStore(): Record<string, CodexAccountCredentialRecord> {
   try { return normalizePoolStore(readCredentialDocument("codex-accounts", codexAccountsPath(), "read"), normalizeRecord, false); }
   catch { return {}; }
 }
 
-/** Read the Codex account record store with hardened permissions and publish it when Auto speed or JEV quota signals are active. */
 function loadCodexAccountRecordStore(access: CredentialStoreAccess = "read"): CodexAccountStore {
   const result = loadCodexAccountRecordStoreResult(access);
   return result.status === "ok" ? result.records : {};
@@ -309,7 +303,6 @@ export function saveCodexAccountCredential(
 
 export { markCodexAccountValidated } from "./refresh-grant-state";
 
-/** Returns whether the verdict was actually persisted (false when the fence declined it). */
 export function markCodexAccountValidationFailed(id: string, reason: string, options: ValidationFailure = {}): boolean {
   return withCredentialMutationLockSync(() => {
     const store = loadCodexAccountRecordStore("write");
@@ -350,12 +343,6 @@ export interface ExchangedCodexCredentialUpdate {
   needsLogin?: boolean;
 }
 
-/**
- * Store the result of one token exchange in every account that held the token, in one write. Each
- * account keeps its own identity and moves to its own next generation. Changed and deleted accounts
- * are skipped. The config lock answers "busy" at once, and the caller repeats the call. Returns the
- * accounts that were written.
- */
 export function commitExchangedCodexCredentials(updates: readonly ExchangedCodexCredentialUpdate[]): ExchangedCodexCredentialUpdate[] {
   return withCredentialMutationLockSync(() => {
     const store = loadCodexAccountRecordStore("write");
@@ -386,10 +373,6 @@ export function commitExchangedCodexCredentials(updates: readonly ExchangedCodex
   });
 }
 
-/**
- * Store an exchange and tell this process about it. Every account that received the credential keeps
- * its affinities and gets its plan from the new token, no matter which login ran the exchange.
- */
 export async function storeExchangedCodexCredentials(updates: readonly ExchangedCodexCredentialUpdate[]): Promise<void> {
   const written = commitExchangedCodexCredentials(updates);
   const refused = written.filter(update => update.needsLogin && update.accessToken === "");
@@ -398,10 +381,6 @@ export async function storeExchangedCodexCredentials(updates: readonly Exchanged
   await markAccountsForLogin(refused.map(update => ({ id: update.id, generation: update.expectedGeneration + 1 })));
 }
 
-/**
- * Whatever this process keeps about an account by generation moves with it. The refresh may have no waiting caller
- * left (#2892), and an account that shares the token has the same access token, so its plan is known as well (#2933).
- */
 async function followExchange(accounts: readonly { id: string; generation: number }[], accessToken: string): Promise<void> {
   for (const { id, generation } of accounts) dispatchRefreshGenerationHandoffs(id, generation - 1, generation);
   if (accessToken) for (const { id, generation } of accounts) await notePlanFromRefreshedAccessToken(id, accessToken, generation);
@@ -414,11 +393,6 @@ async function markAccountsForLogin(accounts: readonly { id: string; generation:
   for (const { id, generation } of accounts) markAccountNeedsReauth(id, undefined, generation);
 }
 
-/**
- * Store the refusal of a refresh token in every account that holds it. The first attempt has ended when this returns
- * its promise, and a busy lock is waited for. False: it could not be stored, so only this process and the credential
- * record keep the token from being sent again.
- */
 export function recordRefusedGrant(
   refreshToken: string, failure: RefreshGrantFailure = usedGrant(), holders = gatherGrantEvidence(refreshGrantFingerprintForToken(refreshToken)),
 ): Promise<boolean> {
@@ -450,19 +424,6 @@ export function readCodexAccountRecord(id: string): CodexAccountCredentialRecord
   return loadCodexAccountRecordStore()[id] ?? null;
 }
 
-/**
- * One store load, every record, for a caller that resolves MANY ids in a single synchronous pass.
- *
- * `readCodexAccountRecord` reloads, reparses and renormalizes the whole file per id. That is the
- * right shape for one lookup and the wrong shape for a loop: the entitlement denial reader holds
- * up to 64 accounts with four client versions each, so scoring one warm flagship request could
- * perform up to 256 full-store reads on the request path.
- *
- * These are the same normalized records `readCodexAccountRecord` hands out, tombstones included,
- * so the caller keeps its own `deletedAt` and `generation` checks instead of trusting a filtered
- * view. That is the difference from `loadCodexAccountStore`, which drops both and cannot answer a
- * question about credential generation.
- */
 export function loadCodexAccountRecordSnapshot(): Readonly<Record<string, CodexAccountCredentialRecord>> {
   return loadCodexAccountRecordStore();
 }
@@ -526,7 +487,6 @@ export function poolQuotaHistoryIdentityOf(record: CodexAccountCredentialRecord 
     ? record.quotaHistoryIdentity : undefined;
 }
 
-/** One id out of {@link loadCodexAccountRecordSnapshot}; an invalid id or an inherited key is no record. */
 export function codexAccountRecordFromSnapshot(records: Readonly<Record<string, CodexAccountCredentialRecord>>, accountId: string): CodexAccountCredentialRecord | null {
   return isValidCodexAccountId(accountId) && Object.hasOwn(records, accountId) ? records[accountId]! : null;
 }
@@ -554,15 +514,7 @@ export function isCodexAccountGenerationLive(id: string, generation: number): bo
 export type CodexAccountGenerationLiveCheck = ((id: string, generation: number) => boolean)
   & { readonly snapshotStatus: "ok" | "failed" };
 
-/**
- * The same verdict as {@link isCodexAccountGenerationLive}, over ONE store load.
- *
- * `readCodexAccountRecord` is `loadCodexAccountRecordStore()[id]`, so asking it per row
- * reloads, reparses and renormalizes the whole file per row — the exact shape
- * {@link loadCodexAccountRecordSnapshot} was added to avoid. The denial reader resolves
- * several accounts in one synchronous pass on the request path, so it opens one checker and
- * closes over the snapshot instead.
- */
+/** The same verdict as {@link isCodexAccountGenerationLive}, over ONE store load. */
 export function beginCodexAccountGenerationLiveCheck(): CodexAccountGenerationLiveCheck {
   let result: CodexAccountRecordStoreResult;
   try { result = loadCodexAccountRecordStoreResult(); }
@@ -606,7 +558,6 @@ export function saveCodexAccountCredentialIfGeneration(
   });
 }
 
-/** The record after a refresh. The same login goes on, so its history and validation stay. */
 function withRotatedCredential(store: CodexAccountStore, prior: CodexAccountCredentialRecord, cred: CodexAccountCredentials): CodexAccountCredentialRecord {
   return {
     credential: { ...cred }, generation: prior.generation + 1,
@@ -778,7 +729,6 @@ function updateAccountRecords<T>(attempt: (store: CodexAccountStore) => { value:
 
 type CodexTokenResult = {
   accessToken: string; chatgptAccountId: string; generation: number;
-  /** Set when the refresh failed and this is the old token, which may be sent until then. */
   graceUntilMs?: number;
   /** The last counted 401 round of this token when it was handed out. */
   bearerRound?: string | null;
@@ -792,7 +742,6 @@ function refreshHandoffs(): Set<CodexRefreshGenerationHandoff> {
   return refreshGenerationHandoffs ??= new Set();
 }
 
-/** Register process-local state that must follow a credential refresh generation. */
 export function registerCodexRefreshGenerationHandoff(handoff: CodexRefreshGenerationHandoff): () => void {
   const set = refreshHandoffs();
   set.add(handoff);
@@ -826,39 +775,12 @@ type CodexRefreshResult = CodexTokenResult & {
    * every plan in one place rather than the commit doing its own (#2933).
    */
   propagatedAliases?: { id: string; generation: number }[];
-  /**
-   * Grant the returned credential actually belongs to.
-   *
-   * Flights are keyed by refresh grant and shared across every account holding that
-   * grant, but a flight can resolve to a credential from a DIFFERENT grant: the
-   * owner's credential may be externally replaced while it waits for the file lock,
-   * and the grant-mismatch branch then hands back that replacement. A joiner that
-   * only checks its own current grant would CAS-write another account's access and
-   * refresh tokens onto itself. The result therefore carries its own provenance.
-   */
   resolvedGrantFingerprint?: string;
-  /**
-   * True when this call's own CAS write produced `generation` — the credential is a
-   * refresh of the one the caller was holding, not somebody else's replacement.
-   */
   selfRefreshed?: boolean;
-  /**
-   * Three-way form of {@link selfRefreshed}, kept alongside it so existing callers are
-   * unaffected (#3019). `selfRefreshed` is `provenance === "self-refresh"`.
-   */
   provenance?: CodexRefreshProvenance;
 };
 
-/**
- * How THIS caller arrived at the credential it is returning (#3019).
- *
- * `selfRefreshed` is a boolean, and a boolean cannot carry three cases. Its `false` means
- * both "somebody else replaced the credential" and "I joined an in-flight refresh of the
- * same grant and adopted its result" — and a recovery budget has to treat those opposite
- * ways. Joining is the same lineage getting its one refresh; replacement is a NEW lineage
- * that has not had one yet, and charging it for somebody else's attempt would deny the
- * fresh credential the recovery this exists to grant.
- */
+/** How THIS caller arrived at the credential it is returning. */
 export type CodexRefreshProvenance = "self-refresh" | "joined-lineage" | "external-replacement";
 
 /** Terminal outcome of one forced refresh, as seen by the caller that requested it. */
@@ -878,7 +800,6 @@ const CODEX_REFRESH_FLIGHT_STALE_MS = 120_000;
 interface RefreshFlight {
   ownerId: string;
   promise: Promise<CodexRefreshResult>;
-  /** Settles with the refresh, or before it when only the save of a refusal is left. Callers wait for this. */
   usable: Promise<CodexRefreshResult>;
   startedAt: number;
   abort: AbortController;
@@ -976,14 +897,8 @@ function forcedFenceSuperseded(recordGeneration: number, forced: ForcedRefreshFe
   return forced !== undefined && recordGeneration !== forced.rejectedGeneration;
 }
 
-/**
- * Wait for a SHARED promise while honoring only the calling request's cancellation.
- *
- * The awaited work is not the caller's to cancel — other requests are waiting on the
- * same promise — so an aborted caller stops waiting and the work continues to
- * completion for them (#2892 gap 2). The rejection handler prevents an unhandled
- * rejection from the promise this caller walked away from.
- */
+// The rejection handler prevents an unhandled rejection from the promise this caller walked away
+// from.
 function awaitOwnCancellation<T>(work: Promise<T>, callerSignal?: AbortSignal): Promise<T> {
   if (!callerSignal) return work;
   if (callerSignal.aborted) {
@@ -1003,17 +918,8 @@ function awaitOwnCancellation<T>(work: Promise<T>, callerSignal?: AbortSignal): 
   });
 }
 
-/**
- * One caller's terms: a deadline, set by its first wait and kept when it has to wait for a second
- * refresh, and how long before expiry a token counts as due for a refresh.
- */
 type RefreshWait = { deadlineAt?: number; leadMs?: number };
 
-/**
- * Wait for shared refresh work until the caller's deadline.
- *
- * The deadline ends this wait only.
- */
 async function awaitRefresh<T>(work: Promise<T>, callerSignal?: AbortSignal, wait: RefreshWait = {}): Promise<T> {
   wait.deadlineAt ??= performance.now() + credentialWaits().callerWaitMs;
   const deadline = new AbortController();
@@ -1031,37 +937,15 @@ async function awaitRefresh<T>(work: Promise<T>, callerSignal?: AbortSignal, wai
   }
 }
 
-/**
- * Refresh a stored pool credential that upstream rejected with a 401, even though its
- * `expiresAt` still looks valid. Ordinary callers must keep using
- * {@link getValidCodexToken}: only a proven rejection justifies spending a refresh.
- *
- * `rotated` is false when the resolved token is byte-identical to the rejected one,
- * which means replaying would earn the same 401 and the caller must not try. That can
- * happen even on a SUCCESSFUL token response: upstream may rotate the refresh grant
- * while returning the same access token. The generation has moved by then, so
- * `generation` reports where the credential actually is — a caller that quarantines
- * on `rotated === false` must fence on the returned value, not on the one it rejected.
- */
+// Refresh a stored pool credential that upstream rejected with a 401, even though its `expiresAt`
+// still looks valid.
 export async function forceRefreshCodexPoolToken(
   id: string,
   options: {
     rejectedGeneration: number;
     rejectedAccessToken: string;
     signal?: AbortSignal;
-    /**
-     * Fires with THIS caller's classified outcome, regardless of `signal` (#3019).
-     *
-     * Cancellation rejects what the caller awaits; the shared flight keeps running and
-     * commits. A recovery budget claimed before the refresh therefore has no one left to
-     * settle it — the claim expires and the already-refreshed lineage gets a second
-     * refresh, which is the loop the budget exists to close. This callback is attached to
-     * the resolution itself, so it fires with no waiter present.
-     *
-     * It is called exactly once per call, for both success and failure, and its own
-     * failures are swallowed: settlement bookkeeping must never reject a credential the
-     * caller successfully obtained, nor disturb another waiter on the same flight.
-     */
+    /** Fires with THIS caller's classified outcome, regardless of `signal`. */
     onSettled?: (outcome: ForcedRefreshOutcome) => void | Promise<void>;
     /** Asked right before the request: true when the token has been accepted and no refresh is needed. */
     refuted?: () => boolean;
@@ -1075,22 +959,9 @@ export async function forceRefreshCodexPoolToken(
     try { void Promise.resolve(options.onSettled?.(outcome)).catch(() => {}); } catch { /* ignore */ }
   };
   const classify = (result: CodexRefreshResult): CodexRefreshProvenance =>
-    // Default to the conservative reading. A path that did not classify itself is not
-    // assumed to be this caller's own lineage: charging a replacement for somebody else's
-    // attempt is the failure mode, so an unlabelled path leaves the returned lineage its
-    // own budget.
     result.provenance ?? (result.selfRefreshed === true ? "self-refresh" : "external-replacement");
 
   // The completion is NOT the caller's await.
-  //
-  // `options.signal` cancels what this function returns, while the shared flight keeps
-  // running and commits. Settling from the cancelled await therefore reported "failed" for
-  // a refresh that was about to succeed — releasing the budget, and letting the newly
-  // refreshed lineage claim again moments later. So the settlement rides an uncancelled
-  // resolution and the caller's cancellation is layered on top of it.
-  // A caller that is already gone must not start work. `resolveCodexToken` is called
-  // without the caller signal below, which bypasses its own pre-abort guard, so a
-  // pre-aborted request would otherwise rotate a credential nobody is waiting for.
   if (options.signal?.aborted) {
     settle({ kind: "failed", error: options.signal.reason });
     throw options.signal.reason;
@@ -1314,10 +1185,6 @@ async function resolveCodexToken(
   const refusedGrant = failedGrant(store, refreshGrantFingerprint, id) ?? terminalVerdict(record);
   if (refusedGrant) throw refusedGrantError(id, refusedGrant, record.generation);
 
-  // The freshness shortcut is exactly what makes a 401 on a time-valid token
-  // unrecoverable, so a forced caller skips it — but only while the stored credential
-  // is still the one that was rejected. Once it has been replaced, the shortcut is
-  // correct again and refreshing would burn a rotation for nothing.
   const forcedTargetsStoredCredential = forced !== undefined && !forcedFenceSuperseded(record.generation, forced);
   if (cred.expiresAt > Date.now() + leadMs && !forcedTargetsStoredCredential) {
     // The freshness shortcut: nothing was refreshed and nothing was adopted. A forced
@@ -1406,13 +1273,6 @@ async function resolveCodexToken(
             accessToken: currentCred.accessToken,
             chatgptAccountId: currentCred.chatgptAccountId,
             generation: current.generation,
-            // Adopted the stored result of a flight this caller joined: same grant, same
-            // lineage. Not a replacement — that distinction is the whole point of #3019.
-            //
-            // Only `external-replacement` is inherited. The flight's own success is tagged
-            // `self-refresh` for the caller that performed the CAS, and copying that here
-            // would tell a caller that did no CAS that the credential is its own lineage.
-            // Everything this branch adopts is, by definition, a join.
             provenance: refreshed.provenance === "external-replacement" ? "external-replacement" : "joined-lineage",
           };
         }

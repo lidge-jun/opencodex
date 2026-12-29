@@ -1,12 +1,3 @@
-/**
- * Repeat a write of the pool account store until the config lock is free.
- *
- * The lock answers "busy" at once by design, so giving up on the first answer would lose what upstream said about an
- * account. A new token does not depend on this: the credential protocol keeps it on disk before the store is written.
- *
- * Nothing here takes an abort signal. Callers bound their own wait, and the write goes on until it settles.
- */
-
 import { didRunOptionalShutdownHooks, registerAsyncOptionalShutdownHook } from "../lib/optional-shutdown-hooks";
 import { CREDENTIAL_SAVE_WAIT_MS } from "../oauth/credential-protocol/timing";
 
@@ -46,14 +37,7 @@ function pauseUntilRetry(ms: number, background: boolean): Promise<void> {
   });
 }
 
-/**
- * Run a synchronous store commit, retrying for as long as the lock is busy.
- *
- * `attempt` must reload the store and recheck its generation under the lock every time. That is
- * what lets a retry follow another account's refresh, or a new login, without overwriting either.
- *
- * `onOverdue` runs once when the wait budget is spent; the retries continue at a slower pace.
- */
+/** `attempt` must reload the store and recheck its generation under the lock every time. */
 export async function commitWhenUnlocked<T>(
   attempt: () => T,
   isContention: (error: unknown) => boolean,
@@ -90,12 +74,6 @@ async function settleRefreshes(): Promise<void> {
   while (unsettledRefreshes.size > 0) await Promise.allSettled([...unsettledRefreshes]);
 }
 
-/**
- * Let shutdown wait for a refresh, within the deadline the hook registry already enforces.
- *
- * Tracked from the start of the refresh: its response can arrive after shutdown has taken its
- * snapshot of the registered hooks, which is too late to register one.
- */
 export function settleBeforeShutdown(refresh: Promise<unknown>): void {
   registerAsyncOptionalShutdownHook("codex-credential-refreshes", settleRefreshes);
   unsettledRefreshes.add(refresh);
