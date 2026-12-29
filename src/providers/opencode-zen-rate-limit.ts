@@ -36,7 +36,7 @@ export function isOpenCodeZenRateLimitProvider(opts: {
  * Same-key `retryOn429` only applies on key-authenticated HTTP paths — not
  * keyless traffic and not custom `runTurn` transports.
  */
-export function supportsOpenCodeZenRetryOn429Guidance(opts: {
+function supportsOpenCodeZenRetryOn429Guidance(opts: {
   authMode?: string;
   hasApiKey?: boolean;
   supportsHttpSameKeyRetry?: boolean;
@@ -105,7 +105,7 @@ export function enrichOpenCodeZenUpstreamMessage(
 }
 
 /** The effective HTTP endpoint, never the configured row name, identifies Console. */
-export function isConsoleGoDestination(outboundUrl: string | undefined): boolean {
+function isConsoleGoDestination(outboundUrl: string | undefined): boolean {
   if (!outboundUrl) return false;
   try {
     const url = new URL(outboundUrl);

@@ -3,7 +3,7 @@ import { parseHttpDate } from "../lib/http-date";
 import type { OcxConfig } from "../types";
 import type { AdvisorSettings } from "./settings";
 
-export const ADVISOR_FAILURE_BACKOFF_MS = 60 * 60_000;
+const ADVISOR_FAILURE_BACKOFF_MS = 60 * 60_000;
 const MAX_FAILURES = 512;
 
 /** The proxy can supply a two-second client retry hint even on an unhinted provider 429. */

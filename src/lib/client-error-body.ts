@@ -107,7 +107,7 @@ export const LOCAL_CHAT_ERROR_MESSAGES: ReadonlyMap<string, string> = new Map([
   ["workflow_pool_history_unresolved", "Provider pool spending history must be resolved before sending."],
   ["workflow_spend_undurable", "The proxy cannot record the token reservation. Restore spend-ledger storage before retrying."],
 ]);
-export interface OwnedChatErrorOptions {
+interface OwnedChatErrorOptions {
   status: number; type?: string; code?: string | null; evidence: UpstreamConditionEvidence;
   contract?: ClientErrorContract; providerId?: string; localReason?: string;
 }
@@ -200,7 +200,7 @@ export function carryProxyError<T extends object>(source: object, target: T): T 
   return isProxyError(source) ? carryProxyErrorPresentation(source, markProxyError(target, undefined, code)) : target;
 }
 /** The tool guard records only messages it constructs for this response's request context. */
-export interface ProxyErrorMessageFields { type?: string; code?: string | null; presentation?: ProxyErrorPresentation }
+interface ProxyErrorMessageFields { type?: string; code?: string | null; presentation?: ProxyErrorPresentation }
 const proxyMessages = new WeakMap<object, Map<string, Set<string>>>();
 const proxyMessagePresentations = new WeakMap<object, Map<string, Map<string, ProxyErrorPresentation>>>();
 const errorFields = (fields: ProxyErrorMessageFields) => JSON.stringify([fields.type ?? null, fields.code ?? null]);

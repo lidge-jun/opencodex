@@ -1,4 +1,4 @@
-export interface VideoModelCapabilities {
+interface VideoModelCapabilities {
   resolutions: readonly string[];
   aspectRatios: readonly string[];
   firstFrame: boolean;

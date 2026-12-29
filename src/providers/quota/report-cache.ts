@@ -48,7 +48,7 @@ function reportOwnerCurrent(report: ProviderQuotaReport, provider: OcxProviderCo
 export const observedQuotaFor = new WeakMap<ProviderQuotaReport, ProviderQuota>();
 export const routingEvidence = new WeakMap<ProviderQuotaReport, ProviderQuotaRoutingEvidence>();
 /** Inference-only quota carried by a key report, even when no provider-wide routing binding exists. */
-export const inferenceQuotaFor = new WeakMap<ProviderQuotaReport, ProviderQuota>();
+const inferenceQuotaFor = new WeakMap<ProviderQuotaReport, ProviderQuota>();
 /**
  * Credential identity captured by a probe that opted into binding; never serialized with the
  * report. Only producers whose report must not outlive its credential register here (#8290),

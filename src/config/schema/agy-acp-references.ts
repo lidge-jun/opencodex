@@ -6,7 +6,7 @@ import { effectiveModelAliases } from "../../providers/default-aliases";
 import { COMBO_NAMESPACE, preservesPhysicalComboProvider } from "../../combos/identifiers";
 
 export const AGY_ACP_PROVIDER_ID = "antigravity-acp";
-export const AGY_ACP_ADAPTER = "agy-acp";
+const AGY_ACP_ADAPTER = "agy-acp";
 
 type ProviderLike = {
   disabled?: unknown;

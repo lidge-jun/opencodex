@@ -24,39 +24,39 @@ import type { OcxConfig } from "../types";
 import { opencodeProxyStartEnv } from "./opencode";
 import { withoutSiblingMarker } from "../codex/sibling-start";
 
-export interface MinimaxLaunchEnv {
+interface MinimaxLaunchEnv {
   [key: string]: string | undefined;
 }
 
-export interface MmxTextBridge {
+interface MmxTextBridge {
   baseUrl: string;
   port: number;
   stop(): Promise<void>;
 }
 
-export interface MmxTextBridgeOptions {
+interface MmxTextBridgeOptions {
   /** Optional outer guard; production delegates timeout policy to `/v1/messages`. */
   headerTimeoutMs?: number;
 }
 
-export interface MmxTerminationTarget {
+interface MmxTerminationTarget {
   pid?: number;
   exitCode: number | null;
   signalCode: NodeJS.Signals | null;
   kill(signal?: NodeJS.Signals | number): boolean;
 }
 
-export interface MmxTerminationDeps {
+interface MmxTerminationDeps {
   platform?: NodeJS.Platform;
   killWindowsTree?: (pid: number) => void;
 }
 
-export interface MmxSignalHost {
+interface MmxSignalHost {
   on(signal: "SIGINT" | "SIGTERM", listener: () => void): unknown;
   off(signal: "SIGINT" | "SIGTERM", listener: () => void): unknown;
 }
 
-export interface MmxTerminationHandlersOptions {
+interface MmxTerminationHandlersOptions {
   getChild: () => MmxTerminationTarget | null;
   cleanup: () => Promise<void>;
   host?: MmxSignalHost;

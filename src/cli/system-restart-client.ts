@@ -35,10 +35,10 @@ import { computeVersionSkew } from "./version-skew";
 import { readUpdateRestartHome } from "./update-restart-home";
 import { UpdateRestartRequired } from "./update-restart-candidate";
 
-export const SYSTEM_RESTART_REQUEST_TIMEOUT_MS = 5_000;
-export const SYSTEM_RESTART_ATTESTATION_TIMEOUT_MS = 4_000;
+const SYSTEM_RESTART_REQUEST_TIMEOUT_MS = 5_000;
+const SYSTEM_RESTART_ATTESTATION_TIMEOUT_MS = 4_000;
 
-export interface BoundSystemRestartDeps {
+interface BoundSystemRestartDeps {
   fetchImpl?: typeof fetch;
   readRuntime?: typeof readRuntimePort;
   findLive?: typeof findLiveProxy;

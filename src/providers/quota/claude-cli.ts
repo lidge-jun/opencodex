@@ -11,7 +11,6 @@ import {
   activeModelRefusals,
   claudeSignedInIdentity,
   listClaudeProfileUsageObservations,
-  peekClaudeProfileUsageObservation,
   peekClaudeUsageObservation,
   type ClaudeProfileUsageObservation,
   type ClaudeUsageObservation,
@@ -21,7 +20,7 @@ import type {
   ProviderQuotaReport,
 } from "./report-cache";
 
-export interface ClaudeCliQuotaReportPrimitives {
+interface ClaudeCliQuotaReportPrimitives {
   report: (provider: string, source: string, quota: ProviderQuota) => ProviderQuotaReport | null;
   accountReportCurrent: WeakMap<ProviderQuotaReport, () => boolean>;
   AUTHORITATIVE_EMPTY_QUOTA: Extract<ProviderQuotaProbeResult, symbol>;
@@ -113,15 +112,7 @@ export function readClaudeCliProfileQuotaMap(
   return listClaudeProfileUsageObservations(deps);
 }
 
-/** Read-only quota observation for a single named or default profile. */
-export function readClaudeCliProfileQuota(
-  profileName: string,
-  deps: { statePath?: string } = {},
-): ClaudeProfileUsageObservation | null {
-  return peekClaudeProfileUsageObservation(profileName, deps);
-}
-
-export interface ClaudeNamedProfileReading {
+interface ClaudeNamedProfileReading {
   name: string;
   label?: string;
   observation: ClaudeProfileUsageObservation;

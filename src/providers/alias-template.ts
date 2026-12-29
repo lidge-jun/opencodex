@@ -5,8 +5,8 @@ export const MODEL_ALIAS_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const PLACEHOLDER = /\{([^{}]*)\}/g;
 const KNOWN = new Set(["providerAlias", "modelBasename"]);
 /** The same reserved prefixes the config loader refuses for manual model aliases. */
-export const RESERVED_ALIAS_PREFIX = /^(?:gpt-|o1-|o3-|o4-|codex-)/i;
-export const MAX_ALIAS_TEMPLATE_LENGTH = 128;
+const RESERVED_ALIAS_PREFIX = /^(?:gpt-|o1-|o3-|o4-|codex-)/i;
+const MAX_ALIAS_TEMPLATE_LENGTH = 128;
 
 export type AliasTemplateSkip = "no_provider_alias" | "invalid_alias" | "reserved_prefix";
 

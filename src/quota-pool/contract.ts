@@ -8,10 +8,10 @@
 
 export const QUOTA_POOL_SCHEMA = "ocx.quota-pool/1" as const;
 
-export type QuotaPoolWindowKind = "burst_5h" | "daily" | "weekly" | "monthly" | "credits" | "custom";
+type QuotaPoolWindowKind = "burst_5h" | "daily" | "weekly" | "monthly" | "credits" | "custom";
 /** measured: a usage probe body; header: response rate-limit headers; estimated: derived by OpenCodex. */
 export type QuotaPoolSource = "measured" | "header" | "estimated";
-export type QuotaPoolUnit = "requests" | "tokens" | "credits" | "usd";
+type QuotaPoolUnit = "requests" | "tokens" | "credits" | "usd";
 export type QuotaPoolAccountState = "available" | "exhausted" | "paused" | "reauth" | "unknown";
 export type QuotaPoolRole = "standalone" | "hub" | "client";
 

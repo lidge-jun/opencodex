@@ -9,7 +9,7 @@ import { windowsOwnerAclTimedOut, withWindowsOwnerAclTimeouts } from "../lib/win
 const LOCK = ".ocx-codex-cli-apply.lock", RECORDS = "codex-cli-update-recovery";
 const MAX_FILES = 16_384, MAX_RECORDS = 256;
 
-export interface CodexUpdateLeftovers {
+interface CodexUpdateLeftovers {
   readonly lines: string[];
   /** True when something of an unfinished update can refuse the next update or a settings change. */
   readonly failed: boolean;

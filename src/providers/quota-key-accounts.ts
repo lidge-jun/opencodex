@@ -10,7 +10,7 @@ const MAX_ENTRIES = 256;
 const LAST_GOOD_MS = 30 * 60_000;
 /** `unread` marks a synthesized row: no read happened, so `ts` is not a read time. */
 type Entry = { ts: number; quota: ProviderQuota | null; inferenceQuota?: ProviderQuota; unavailable?: true; unread?: true };
-export type KeyQuotaProbeOutcome =
+type KeyQuotaProbeOutcome =
   | { kind: "quota"; quota: ProviderQuota; inferenceQuota?: ProviderQuota }
   | { kind: "empty" | "terminal" | "unavailable" };
 export interface ProviderApiKeyQuota {

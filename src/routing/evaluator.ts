@@ -23,9 +23,9 @@ import { COMPATIBILITY_WEIGHT, type CandidateCompatibilityEvidence } from "./com
 import type { RouteCompatibilityEvidence } from "./trace";
 
 /** Unknown health under "penalize": a low-but-not-zero deterministic floor. */
-export const HEALTH_UNKNOWN_PENALTY_SCORE = 0.3;
+const HEALTH_UNKNOWN_PENALTY_SCORE = 0.3;
 /** Unknown health under "allow": neutral midpoint of the [0,1] health scale. */
-export const HEALTH_UNKNOWN_NEUTRAL_SCORE = 0.5;
+const HEALTH_UNKNOWN_NEUTRAL_SCORE = 0.5;
 /** Unknown quota under "penalize": deterministic low floor. */
 export const QUOTA_UNKNOWN_PENALTY_SCORE = 0.3;
 /** Unknown cost under "penalize": deterministic low floor. */
@@ -57,7 +57,7 @@ export interface PolicyCandidateEvidence {
   compatibility?: CandidateCompatibilityEvidence;
 }
 
-export interface PolicyEvaluationCandidate {
+interface PolicyEvaluationCandidate {
   provider: string;
   model: string;
   accountRef?: string;
@@ -72,7 +72,7 @@ export interface PolicyEvaluationCandidate {
   score?: RouteScoreEvidence;
 }
 
-export interface PolicyEvaluationResult {
+interface PolicyEvaluationResult {
   profileId: string;
   profileRevision: string;
   candidates: PolicyEvaluationCandidate[];

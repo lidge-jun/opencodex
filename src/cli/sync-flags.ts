@@ -1,7 +1,7 @@
 import { isRouteClientId, type RouteClientId } from "../link/route-intent";
 import type { ChildRestartRequest } from "../link/ssh-argv";
 
-export type SyncFanoutFlags = {
+type SyncFanoutFlags = {
   ok: true; localOnly: boolean; json: boolean;
   overwriteClient?: RouteClientId;
   /** null: every link (today's behaviour). Otherwise the deduplicated ids given with --child. */

@@ -41,7 +41,7 @@ export interface ContainedWindowsAdvisoryChild {
   reapUnstarted(): boolean;
 }
 
-export interface ForegroundAdvisoryDeps {
+interface ForegroundAdvisoryDeps {
   /** Probe launcher override for tests, including on Windows. */
   launch?: () => ReturnType<typeof spawn>;
   /**
@@ -59,7 +59,7 @@ export interface ForegroundAdvisoryDeps {
   platform?: NodeJS.Platform;
 }
 
-export type StopForegroundAdvisory = (sync?: boolean) => void;
+type StopForegroundAdvisory = (sync?: boolean) => void;
 
 /** True only for an eligible interactive foreground owner after readiness. */
 export function shouldStartForegroundAdvisory(state: ForegroundAdvisoryEligibility): boolean {

@@ -42,7 +42,7 @@ import { codexTokenArgsAreSafe, codexTokenEnvironmentIsSafe } from "./codex-laun
 import { codexTokenWithheldDiagnostic, type CodexTokenRefusal, type CodexTokenRefusalReporter } from "./codex-launch-diagnostics";
 import { withoutSupervisorMarkers } from "../lib/supervisor-markers";
 
-export interface CodexLaunchEnv {
+interface CodexLaunchEnv {
   [key: string]: string | undefined;
 }
 
@@ -60,7 +60,7 @@ export const CODEX_ROUTING_CUSTOM_LOCAL_NOTICE =
 export const CODEX_ROUTING_CUSTOM_REMOTE_NOTICE =
   "⚠️ Codex routes through a remote gateway. OpenCodex does not own that route; launching `codex` unchanged.";
 
-export type CodexLaunchPlan =
+type CodexLaunchPlan =
   | { kind: "routed" }
   | { kind: "passthrough"; notice?: string; ensureProxy: boolean };
 
@@ -98,7 +98,7 @@ export function codexProxyStartEnv(base: CodexLaunchEnv = process.env): CodexLau
   return withoutSupervisorMarkers({ ...withTokenFile, OCX_SERVICE: "1" }) as CodexLaunchEnv;
 }
 
-export type CodexProxyEnsureDeps = {
+type CodexProxyEnsureDeps = {
   findLiveProxy?: typeof findLiveProxy;
 };
 
@@ -213,13 +213,13 @@ export function codexNotFoundHint(
   return platform === "win32" && code === 9009 && !signal ? CODEX_INSTALL_HINT : null;
 }
 
-export type CodexLaunchCommandDeps = {
+type CodexLaunchCommandDeps = {
   findOnPath?: (name: string) => string | null;
   inspectShim?: typeof inspectCodexShimBackingForCommand;
   verifyBypass?: typeof codexCommandCanBypass;
 };
 
-export type CodexLaunchCommand = { command: string; env: CodexLaunchEnv };
+type CodexLaunchCommand = { command: string; env: CodexLaunchEnv };
 
 /**
  * The launcher has already made the ensure decision, so the generated autostart shim
