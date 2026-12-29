@@ -615,6 +615,7 @@
 1	Desktop authorization preserves an existing local pairing's independent privileges
 1	Desktop explicit overwrite snapshots edited owned fields and consent is operation scoped
 1	Desktop grants are purpose/origin bound, one use, and cannot mint a general pairing session
+1	Desktop keeps all selection pins until a late version child is recovered once
 1	Desktop library reads accept the byte boundary and refuse a larger file
 1	Desktop library reads bound growth after descriptor validation
 1	Desktop library reads refuse a path removed after descriptor validation
@@ -26409,6 +26410,7 @@
 1	keeps genuine credential failures classified as authentication errors
 1	maps local ACL hardening failures to 503 server errors
 # Windows CLI update job store backend
+1	Desktop record pins tolerate identical metadata rewrites but reject durable changes
 1	HTTP apply advertises retry on a leftover lock and status reads the same durable record
 1	a competing begin preserves ownership while running publication is pending
 1	a config path that is a file refuses before any write

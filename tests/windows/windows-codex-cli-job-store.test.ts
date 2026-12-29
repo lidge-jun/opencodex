@@ -352,6 +352,35 @@ describe("Windows CLI update job store backend", () => {
       expect(await withWindowsAutostartRecord(configDir, async () => ++calls)).toBeUndefined();
       expect(calls).toBe(1);
     }), 180_000);
+  test.skipIf(!winOnly)("Desktop record pins tolerate identical metadata rewrites but reject durable changes",
+    () => withOwnedFixture("ocx-shim-pins-", async ({ configDir }) => {
+      mkdirSync(configDir);
+      await hardenSecretDirAsync(configDir, { required: true });
+      const path = join(configDir, "codex-shim.json");
+      writeFileSync(path, "{}");
+      const read = () => withWindowsAutostartRecord(configDir, async (_bytes, binding) => binding);
+      const first = await read();
+      expect(first).toMatch(/^[a-f0-9]{64}$/);
+      // Set and restore the same DOS attributes while the read pin denies data writes.
+      const held = await withWindowsAutostartRecord(configDir, async (_bytes, binding) => {
+        const before = fs.statSync(path, { bigint: true });
+        try { fs.chmodSync(path, 0o444); } finally { fs.chmodSync(path, 0o666); }
+        const after = fs.statSync(path, { bigint: true });
+        expect(after.mtimeNs).toBe(before.mtimeNs);
+        expect(after.ctimeNs).not.toBe(before.ctimeNs);
+        return binding;
+      });
+      expect(held).toBe(first);
+      expect(await read()).toBe(first);
+      await expect(withWindowsAutostartRecord(configDir, async () => {
+        const then = new Date("2025-01-02T03:04:05Z");
+        fs.utimesSync(path, then, then);
+      })).rejects.toThrow("unsafe_store");
+      expect(await read()).not.toBe(first);
+      writeFileSync(path + ":extra", "data");
+      expect(await read()).toBeUndefined();
+    }), 30_000);
+
   test("job-store fixture allocation stays inside the OS temp directory", async () => {
     let requested = "";
     const allocation = spyOn(fs, "mkdtempSync").mockImplementation(prefix => {

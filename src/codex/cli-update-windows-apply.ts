@@ -9,6 +9,7 @@ import { holdWindowsCodexCliPlanToolchain, windowsCodexCliPlanEvidence, windowsC
 import { openWindowsCliApplyAuthority, WindowsCliToolchainCleanupError, type WindowsApplyAcquisition } from "./cli-update-job-store-windows";
 import { windowsOwnerAclTimedOut, withWindowsOwnerAclTimeouts } from "../lib/windows-owner-acl";
 import { flushWindowsSecretAclReapsBeforeRemoval } from "../lib/windows-secret-acl";
+import { retainDesktopSelection } from "./cli-update-windows-desktop";
 import { verifyWindowsCodexCliLayout, matchesWindowsCodexCliLayout } from "./cli-update-windows-layout";
 import { desktopLayoutFiles, installDesktopPackages, publishedPackagesMatch } from "./cli-update-windows-publish";
 import { observeWindowsInstall, sameWindowsInstall, onlyWindowsImageChangeTime, sameWindowsPreservedEntries, windowsCodexOwnedPath,
@@ -67,6 +68,7 @@ async function applyUpdate(planId: string, deps: CodexCliApplyDeps): Promise<Cod
   let ownerRegistrationPending = false;
   let installationWindowHeld = false;
   let preserveStage = false;
+  let releaseSelection: (() => Promise<void>) | undefined;
   let pinned: ReturnType<Authority["pinVersionImage"]> | undefined;
   // A non-terminal child, an unverified cleanup or a partial reversal keeps
   // ownership. Only the original publication can authorize one reverse move set.
@@ -194,6 +196,8 @@ async function applyUpdate(planId: string, deps: CodexCliApplyDeps): Promise<Cod
         if (preserveStage && !await restorePublication()) return false;
         await owner.authority.verify();
         await observeWindowsInstall(evidence.prefix); await inspect();
+        // Never unlock after a failed post-callback record or launcher check.
+        if (releaseSelection) { await releaseSelection(); releaseSelection = undefined; }
         if (installationWindowHeld) { deps.commitWindow!.exit(); installationWindowHeld = false; }
         await flushWindowsSecretAclReapsBeforeRemoval(owner.staging);
         await owner.authority.removeStaging();
@@ -368,7 +372,12 @@ async function applyUpdate(planId: string, deps: CodexCliApplyDeps): Promise<Cod
         const version = await run({ executable: evidence.node, args: [win32.join(evidence.prefix, layout.mainRoot, "bin/codex.js"), "--version"],
           cwd: owner.staging, env, policy: "version" });
         verificationPid = version.terminal ? null : owner.child?.pid ?? null;
-        if (!version.terminal) return finish("ambiguous", "version_process_state_unknown");
+        if (!version.terminal) {
+          if (preserveStage && deps.inspectionDeps?.windowsDesktop) {
+            releaseSelection = retainDesktopSelection(deps.inspectionDeps);
+          }
+          return finish("ambiguous", "version_process_state_unknown");
+        }
         if (cleanupPending) return finish("ambiguous", "child_cleanup_unverified");
         if (!version.failed && version.exitCode !== 0) explain("version", "version_exit_" + version.exitCode);
         if (version.failed || version.overflow || version.exitCode !== 0 || version.stdout.trim() !== `codex-cli ${targetVersion}`) {

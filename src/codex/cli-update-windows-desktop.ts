@@ -18,7 +18,17 @@ export interface WindowsDesktopSelection {
   readonly node: string;
   readonly binding: string;
 }
-const held = new WeakSet<WindowsDesktopSelection>();
+type FinishSelection = () => Promise<void>;
+const held = new WeakMap<WindowsDesktopSelection, () => FinishSelection>();
+
+/** Only the current callback can extend its exact handle set. No fresh path lookup
+ * can replace it, and releasing waits for both final observations to pass. */
+export function retainDesktopSelection(deps: CodexCliInstallProvenanceDeps): FinishSelection {
+  const target = heldDesktopSelection(deps);
+  if (!target) throw new Error("desktop_selection_expired");
+  return held.get(target)!();
+}
+
 export function heldDesktopSelection(deps: CodexCliInstallProvenanceDeps): WindowsDesktopSelection | undefined {
   const target = deps.windowsDesktop;
   return target && held.has(target) && deps.configDir === target.config
@@ -49,7 +59,7 @@ function backupName(path: string): string {
 export async function withWindowsDesktopSelection<T>(
   run: (deps: CodexCliInstallProvenanceDeps) => Promise<T>,
 ): Promise<T | undefined> {
-  if (process.platform !== "win32" || process.arch !== "x64" || win32.basename(process.execPath).toLowerCase() !== "ocx.exe"
+  if (process.platform !== "win32" || process.arch !== "x64"
     || process.env.CODEX_CLI_PATH || process.env.NODE_PATH
     || CODEX_CLI_VERSION_MANAGER_ROOT_ENV_SLOTS.some(name => process.env[name])) return;
   const { windowsDesktopNpmRoots } = await import("./windows-local-appdata");
@@ -66,7 +76,10 @@ export async function withWindowsDesktopSelection<T>(
     ...wrappers.map(path => ({ path: backupName(path), maxBytes: 4 * 1024, installationDigest: true })),
   ];
   const { withWindowsAutostartRecord } = await import("./cli-update-job-store-windows");
-  return withWindowsAutostartRecord(config, async (record, binding) => {
+  // A deferred version check must be able to return its ambiguous result while
+  // the original worker keeps the record, six launchers and selection pinned.
+  const early = Promise.withResolvers<T>();
+  const completion: Promise<T | undefined> = withWindowsAutostartRecord(config, async (record, binding) => {
     if (!desktopShimRecordMatches(record, prefix)) return;
     let started = false, result: T | undefined, failure: { cause: unknown } | undefined;
     const read = await inspectWindowsInstallationFiles(requests.map(r => ({ ...r, requireCanonicalPath: true })), async files => {
@@ -81,12 +94,18 @@ export async function withWindowsDesktopSelection<T>(
       });
       if (started) throw new Error("desktop_selection_reentry");
       started = true;
-      held.add(selection);
+      let release: PromiseWithResolvers<void> | undefined;
+      held.set(selection, () => {
+        if (release) throw new Error("desktop_selection_already_retained");
+        const pin = release = Promise.withResolvers<void>();
+        return async () => { pin.resolve(); await completion; };
+      });
       try {
         result = await run({
           configDir: config, arch: "x64", selectionAttested: true, windowsDesktop: selection,
           env: { PATH: nodeDir, PATHEXT: ".EXE;.CMD" }, windowsStandaloneBinDir: null,
         });
+        if (release) { early.resolve(result); await release.promise; }
       } catch (cause) { failure = { cause }; return false; }
       finally { held.delete(selection); }
       return true;
@@ -97,4 +116,5 @@ export async function withWindowsDesktopSelection<T>(
     if (started && read.kind !== "observed") throw new Error("desktop_selection_changed");
     return result;
   });
+  return Promise.race([completion, early.promise]);
 }

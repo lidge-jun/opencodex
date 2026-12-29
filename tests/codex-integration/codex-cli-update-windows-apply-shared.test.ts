@@ -7,7 +7,12 @@ import { createWorkerCommitWindow, createCodexCliUpdateFence, allocateCodexCliUp
 import { installDesktopPackages } from "../../src/codex/cli-update-windows-publish";
 import { verifyWindowsCodexCliLayout } from "../../src/codex/cli-update-windows-layout";
 import { mkdirSync, readFileSync, writeFileSync, existsSync, symlinkSync, unlinkSync, linkSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
+import { CODEX_CLI_VERSION_MANAGER_ROOT_ENV_SLOTS } from "../../src/update/codex-cli-update-launch-policy.mjs";
+import * as folders from "../../src/codex/windows-local-appdata";
+import { windowsShimContent } from "../../src/codex/shim-wrapper-write";
+import { withWindowsDesktopSelection } from "../../src/codex/cli-update-windows-desktop";
+import { recoverWindowsCodexCliInstallations } from "../../src/codex/cli-update-windows-apply";
 import { applyCodexCliUpdate } from "../../src/codex/cli-update-apply";
 import { inspectCodexCliInstall } from "../../src/codex/cli-install-provenance";
 import { windowsImageTransition } from "../../src/codex/cli-windows-plan-provenance";
@@ -20,6 +25,84 @@ import { windowsInstallNamespaceSupported } from "../../src/codex/cli-update-win
 import { artifacts, createWindowsApplyFixtures, native, WINDOWS_APPLY_BUDGET_MS, WINDOWS_APPLY_CHILD_BUDGET_MS, mainRoot, backingRoot, write } from "../helpers/codex-cli-windows-apply-fixture";
 
 const { roots, liveFixtureRoots, fixture, approved } = createWindowsApplyFixtures();
+
+native("Desktop keeps all selection pins until a late version child is recovered once", async () => {
+  const f = await fixture(), { configDir, env } = f.deps.inspectionDeps;
+  mkdirSync(configDir);
+  const prior = new Map(["OPENCODEX_HOME", "CODEX_CLI_PATH", "NODE_PATH", ...CODEX_CLI_VERSION_MANAGER_ROOT_ENV_SLOTS]
+    .map(name => [name, process.env[name]] as const));
+  // Only substitute the sidecar's known folders. Exercise real file handles, the
+  // selection WeakMap and the plan's private provenance on both sides of apply.
+  const paths = spyOn(folders, "windowsDesktopNpmRoots").mockReturnValue({ prefix: f.prefix, nodeDir: env.PATH });
+  const gate = new SharedArrayBuffer(8), fence = createCodexCliUpdateFence();
+  let installs = 0, probes = 0, waits = 0, terminal = false;
+  try {
+    for (const name of prior.keys()) delete process.env[name];
+    process.env.OPENCODEX_HOME = configDir;
+    const wrappers = ["codex", "codex.cmd", "codex.ps1"].map(name => {
+      const wrapperPath = join(f.prefix, name), backupPath = join(f.prefix, name.replace(/^codex/, "codex.opencodex-real"));
+      writeFileSync(backupPath, readFileSync(wrapperPath));
+      writeFileSync(wrapperPath, windowsShimContent(wrapperPath, backupPath,
+        { path: process.execPath, source: "standalone", overrideEnv: "OPENCODEX_BUN_PATH" }));
+      return { wrapperPath, backupPath, originalPath: wrapperPath };
+    });
+    const state = join(configDir, "codex-shim.json"), names = [state, ...wrappers.flatMap(w => [w.wrapperPath, w.backupPath])];
+    writeFileSync(state, JSON.stringify({ platform: "win32", ...wrappers[0], wrappers }));
+    const original = names.map(name => readFileSync(name));
+    const plan = await withWindowsDesktopSelection(inspectionDeps => createCodexCliUpdatePlan({ ...f.deps, inspectionDeps }));
+    expect(paths).toHaveBeenCalledTimes(1);
+    expect(plan).toMatchObject({ applicable: true, refusal: null });
+    liveFixtureRoots.add(f.root);
+    const pending = await withWindowsDesktopSelection(inspectionDeps => applyCodexCliUpdate(plan!.planId!, {
+      ...f.deps, inspectionDeps,
+      commitWindow: createWorkerCommitWindow({ gate, fence, owner: allocateCodexCliUpdateGateOwner(gate) }),
+      install: async command => {
+        installs++;
+        const stage = command.args[command.args.indexOf("--prefix") + 1]!;
+        if (stage !== join(f.prefix, ".ocx-codex-cli-apply.lock", "stage", "payload")) throw new Error("wrong prefix");
+        for (const [path, bytes] of Object.entries(f.target.mainFiles)) write(join(stage, mainRoot, path), bytes);
+        for (const [path, bytes] of Object.entries(f.target.backingFiles)) write(join(stage, backingRoot, path), bytes);
+        for (const item of wrappers) write(join(stage, basename(item.wrapperPath)), readFileSync(item.backupPath));
+        return { terminal: true, exitCode: 0 };
+      },
+      startWindowsChild: command => {
+        const child = startWindowsCliChild(command);
+        if (command.policy !== "version") return child;
+        probes++;
+        const wait = child.wait.bind(child), observe = child.observe.bind(child);
+        child.observe = () => terminal ? observe() : { terminal: false, exitCode: null, unknown: false };
+        child.wait = async () => ++waits > 1 ? wait() : { terminal: false, exitCode: null, failed: false,
+          cleanupComplete: false, stdout: "", overflow: false, reason: null, observerFailure: null };
+        return child;
+      },
+    }));
+    if (!pending?.leaseRetained) liveFixtureRoots.delete(f.root);
+    expect(pending).toMatchObject({ outcome: "ambiguous", reason: "version_process_state_unknown", leaseRetained: true });
+    expect(await recoverWindowsCodexCliInstallations()).toBe(0);
+    expect(Atomics.load(new Int32Array(gate), 0)).not.toBe(0);
+    for (const name of names) expect(() => fs.closeSync(fs.openSync(name, "r+"))).toThrow();
+    terminal = true;
+    let recovered = 0;
+    for (let attempt = 0; !recovered && attempt < 100; attempt++) {
+      recovered = await recoverWindowsCodexCliInstallations();
+      if (!recovered) await Bun.sleep(50);
+    }
+    if (recovered) liveFixtureRoots.delete(f.root);
+    expect([recovered, await recoverWindowsCodexCliInstallations(), installs, probes, waits]).toEqual([1, 0, 1, 1, 2]);
+    expect(Atomics.load(new Int32Array(gate), 0)).toBe(0);
+    expect(existsSync(join(f.prefix, ".ocx-codex-cli-apply.lock"))).toBe(false);
+    expect(names.map(name => readFileSync(name))).toEqual(original);
+    for (const name of names) fs.closeSync(fs.openSync(name, "r+"));
+    for (const path of [mainRoot, backingRoot]) {
+      expect(JSON.parse(readFileSync(join(f.prefix, path, "package.json"), "utf8")).version).toBe("1.0.0");
+    }
+  } finally {
+    paths.mockRestore();
+    for (const [name, value] of prior) {
+      if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    }
+  }
+}, WINDOWS_APPLY_BUDGET_MS);
 
 for (const wrongVersion of [true, false]) {
   native("Desktop keeps the original npm shims and releases the gate after " +

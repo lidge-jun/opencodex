@@ -772,6 +772,17 @@ async function runRecoveryStoreStepsAsync<T>(steps: RecoveryStoreSteps<T>): Prom
   }
   return step.value;
 }
+/** Read the owner, group and DACL from the same pinned file as its only data stream. */
+function pinnedFileSecurity(ctx: Ctx, file: bigint, size: number): Buffer {
+  const stream = info(ctx, file, 7, 4096); // FileStreamInfo. Require only the unnamed data stream.
+  if (stream.readUInt32LE(0) !== 0 || stream.readUInt32LE(4) !== 14
+    || stream.toString("utf16le", 24, 38) !== "::$DATA" || stream.readBigInt64LE(8) !== BigInt(size)) throw unsafe();
+  const descriptor = Buffer.alloc(65536), count = Buffer.alloc(4);
+  if (ctx.nt.symbols.NtQuerySecurityObject!(file, 7, ctx.ffi.ptr(descriptor), descriptor.length, ctx.ffi.ptr(count)) !== 0
+    || !count.readUInt32LE() || count.readUInt32LE() > descriptor.length) throw unsafe();
+  return descriptor.subarray(0, count.readUInt32LE());
+}
+
 /** The recovery journal is a sibling of the autostart record. Pin the directory
  * against replacement but allow updates to siblings, just as the ledger does.
  * Only the fixed shim record is read, with neither write nor delete sharing. */
@@ -785,7 +796,7 @@ export async function withWindowsAutostartRecord<T>(
     const parent = chain.at(-1);
     if (!parent) throw unsafe();
     const name = "codex-shim.json", path = join(config, name);
-    const file = relOpen(ctx, parent.handle, name, false, ACCESS_READ, SHARE_LEAF);
+    const file = relOpen(ctx, parent.handle, name, false, ACCESS_READ | 0x20000, SHARE_LEAF); // READ_CONTROL
     const observe = () => {
       for (const entry of chain) {
         if (!sameIdentity(entry.inspection, inspect(ctx, entry.handle, true))) throw unsafe();
@@ -795,8 +806,12 @@ export async function withWindowsAutostartRecord<T>(
       const identity = inspect(ctx, file, false);
       if (identity.links !== 1 || !identity.size || identity.size > 16 * 1024) throw unsafe();
       const bytes = readAll(ctx, file, identity.size), basic = info(ctx, file, 0, 40);
-      const binding = createHash("sha256").update(JSON.stringify(identity))
-        .update(basic.subarray(0, 8)).update(basic.subarray(16, 36)).update(bytes).digest("hex");
+      // Reapplying identical permissions or DOS attributes can advance ChangeTime.
+      // Bind the actual descriptor and stream instead, both here and across plan/apply.
+      const security = createHash("sha256").update(pinnedFileSecurity(ctx, file, identity.size)).digest();
+      const binding = createHash("sha256").update("desktop-record-v2\0").update(JSON.stringify(identity))
+        .update(basic.subarray(0, 8)).update(basic.subarray(16, 24)).update(basic.subarray(32, 36))
+        .update(security).update(bytes).digest("hex");
       return { bytes, binding };
     };
     const entries: WindowsAclEntry[] = chain.map((entry, index) => ({
@@ -985,13 +1000,7 @@ function pinVersionImage(ctx: Ctx, scope: bigint, scopePath: string, handles: bi
     const identity = inspect(ctx, file, false);
     if (identity.links !== 1) throw unsafe();
     const basic = info(ctx, file, 0, 40);
-    const stream = info(ctx, file, 7, 4096); // FileStreamInfo. Require only the unnamed data stream.
-    if (stream.readUInt32LE(0) !== 0 || stream.readUInt32LE(4) !== 14
-      || stream.toString("utf16le", 24, 38) !== "::$DATA" || stream.readBigInt64LE(8) !== BigInt(identity.size)) throw unsafe();
-    const descriptor = Buffer.alloc(65536), count = Buffer.alloc(4);
-    if (ctx.nt.symbols.NtQuerySecurityObject!(file, 7, ctx.ffi.ptr(descriptor), descriptor.length, ctx.ffi.ptr(count)) !== 0
-      || !count.readUInt32LE() || count.readUInt32LE() > descriptor.length) throw unsafe();
-    const stable = createHash("sha256").update(descriptor.subarray(0, count.readUInt32LE()))
+    const stable = createHash("sha256").update(pinnedFileSecurity(ctx, file, identity.size))
       .update(basic.subarray(0, 8)).update(basic.subarray(32, 36)).digest("hex");
     return { stable, identity: JSON.stringify({ volumeSerial: identity.volumeSerial, fileId: identity.fileId,
       size: identity.size, lastWriteTime: basic.readBigInt64LE(16).toString(), changeTime: basic.readBigInt64LE(24).toString() }) };

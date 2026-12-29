@@ -90,6 +90,7 @@ export function resolveWindowsLocalAppData(
 
 /** Default x64 Desktop layout only. No PATH or dotenv lookup and no resolution of redirected shares. */
 export function windowsDesktopNpmRoots(): { prefix: string; nodeDir: string } | null {
+  if (win32.basename(process.execPath).toLowerCase() !== "ocx.exe") return null;
   const read = loadNativeLookup();
   if (!read) return null;
   const dontVerify = 0x4000; // KF_FLAG_DONT_VERIFY
