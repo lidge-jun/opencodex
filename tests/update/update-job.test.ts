@@ -22,6 +22,7 @@ import {
   updateJobPath,
   type UpdateJobState,
 } from "../../src/update/job";
+import { summarizeCommandOutput as extractedCommandSummary } from "../../src/update/job-command-summary";
 import { checkUpdatePackageIntegrity, updateCommand, updateCommandStr } from "../../src/update/index";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { HOST_FREE_RECOVERY_IO, withoutHostProcesses } from "../helpers/update-recovery-host-free";
@@ -44,6 +45,15 @@ afterEach(() => {
   if (prevHome === undefined) delete process.env.OPENCODEX_HOME;
   else process.env.OPENCODEX_HOME = prevHome;
   removeTreeWithRetry(dir);
+});
+
+test("updater uses the extracted command-summary implementation", () => {
+  expect(summarizeCommandOutput).toBe(extractedCommandSummary);
+  const diagnostic = "npm error code EACCES\nnpm error syscall mkdir\nnpm error path /tmp/fixture-private";
+  const summary = summarizeCommandOutput("", diagnostic, 1, null);
+  expect(summary).toContain("code: EACCES");
+  expect(summary).toContain("syscall: mkdir");
+  expect(summary).not.toContain("fixture-private");
 });
 
 describe("pinned-start child cleanup", () => {
