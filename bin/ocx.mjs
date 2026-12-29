@@ -74,7 +74,7 @@ import {
 } from "../src/update/npm-cache-preflight.mjs";
 import { handoffWindowsTrayForUpdate, planWindowsTrayUpdate, windowsTrayStopConfirmed } from "../src/update/tray-update-plan.mjs";
 import { launcherUsableAfterNpmUpdate, transactionalNpmUpdate as transactionalNpmUpdateSync, transactionalNpmUpdateAsync } from "../src/update/transactional-install.mjs";
-import { openManagedActivation } from "../src/update/managed-activation.mjs";
+import { openManagedActivation, settleManagedActivation } from "../src/update/managed-activation.mjs";
 import { openLauncherActivation, restorePending, runLauncherUpdateStartup, updateContention } from "../src/update/launcher-update-flow.mjs";
 import { settleFailedStart } from "../src/update/update-rollback.mjs";
 import { createNpmStateSnapshotIfAllowed, interruptedRestoreRefusal, markStateSnapshotSwapped, npmRollbackFailure, startAuthorizer } from "../src/update/npm-state-snapshot.mjs";
@@ -361,6 +361,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
     if (shadow.shadowed && shadow.warning) console.warn(`opencodex: WARNING — ${shadow.warning}`);
   }
   if (latest && latest === current) {
+    if (manager === "pnpm") settleManagedActivation({ home: configDir(), packageDir: resolve(here, ".."), manager, owner, currentVersion: current });
     console.log(`Already on the latest ${tag} version (v${latest}).`);
     process.exit(0);
   }
@@ -571,7 +572,10 @@ async function runPackageManagerSelfUpdate(manager, child) {
         if (rollback.phase === "double-fault") postUpdateLauncherUsable = false;
         if (failure.childOutcome) childOutcome = failure.childOutcome;
         keep(failure.reason, failure.advice);
-        if (failure.restart && (serviceWasInstalled || trayBeforeUpdate.refreshAfterReplacement)) startInstalledVersion();
+        if (failure.restart && (serviceWasInstalled || trayBeforeUpdate.refreshAfterReplacement)) {
+          activationJournal.allowStart();
+          startInstalledVersion();
+        }
         return;
       }
       childOutcome = { phase: "failed", rollbackPerformed: true };

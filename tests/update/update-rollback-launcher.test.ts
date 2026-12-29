@@ -348,6 +348,9 @@ async function rollBackManaged(over: Record<string, unknown> = {}) {
       if (typeof over.journalRollback === "function") return over.journalRollback({ mayReplacePackage });
       if (!mayReplacePackage()) return { ok: false, phase: "authorize", error: "not authorized" };
       events.push("swap"); restored = true; return { ok: true, phase: "done" };
+    }, allowStart: () => {
+      events.push("allow-start");
+      if (over.startRefused) throw new Error("the record could not be written");
     } },
     windowsTrayStopConfirmed, trayInstallState: () => ({ running: false }),
     repairCodexShimIfNeeded: () => events.push("shim"), refreshBackgroundServiceOrStartDirect: () => events.push("service"),
@@ -408,11 +411,15 @@ test("a refusal after the service was stopped starts it again on the installed v
   // The endpoint is dead when the rollback begins, and taken when the swap is authorized.
   const endpoints = ["dead", "foreign"], refusedTray: string[] = [];
   const taken = await rollBackManaged({ probeProxyEndpoint: () => endpoints.shift() ?? "foreign" });
-  expect(taken.events).toEqual(["lease", stopThroughPrevious, "release", "service", "release"]);
+  expect(taken.events).toEqual(["lease", stopThroughPrevious, "allow-start", "release", "service", "release"]);
   expect(taken.output).toContain("not authorized");
   const locked = await rollBackManaged({ journalRollback: () => ({ ok: false, phase: "swap", error: "locked" }) });
-  expect(locked.events).toContain("service");
+  // The rollback is ended in the journal first, because the version that starts may write user state.
+  expect(locked.events.slice(locked.events.indexOf("allow-start"))).toEqual(["allow-start", "release", "service", "release"]);
   expect(locked.state.childOutcome.phase).toBe("installed");
+  const unrecorded = await rollBackManaged({ startRefused: true, journalRollback: () => ({ ok: false, phase: "swap", error: "locked" }) });
+  expect(unrecorded.events).not.toContain("service");
+  expect(unrecorded.output).toContain("the record could not be written");
   const stateRefused = await rollBackManaged({ journalRollback: () => ({ ok: false, phase: "state-restore", error: "authority changed" }) });
   expect(stateRefused.events).not.toContain("service");
   expect(stateRefused.events).not.toContain("shim");

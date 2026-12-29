@@ -8,7 +8,7 @@ import { dirname, join, relative, resolve } from "node:path";
 // Comments, strings, templates and regular expressions, whichever starts first.
 const TOKENS = /\/\*[\s\S]*?\*\/|\/\/[^\n]*|"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'|`(?:\\[\s\S]|[^`\\])*`|(?<=(?:^|[(,=:[!&|?{};+*%~^<>\n-]|\breturn|=>)[ \t]*)\/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n[*])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n[])*\/[a-z]*/g;
 // Whole import and export statements, at the start of a line or after another statement on it.
-const STATIC_IMPORT = /(?:^|(?<=[;}]))[ \t]*(?:(?:import|export)\s[^"';]*?\bfrom\s*|import\s*)["'](\.{1,2}\/[^"'\n]+)["']/gm;
+const STATIC_IMPORT = /(?:^|(?<=[;}]))[ \t]*(?:(?:import|export)(?=[\s{*])[^"';]*?\bfrom\s*|import\s*)["'](\.{1,2}\/[^"'\n]+)["']/gm;
 /** The code without comments, templates and regular expressions. A string keeps its text only as the name of a module. */
 function bare(source) {
   let code = "", end = 0;

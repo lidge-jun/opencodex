@@ -99,7 +99,15 @@ describe("codex-app-server multi-CODEX_HOME profiles", () => {
     mkdirSync(profilesRoot, { recursive: true, mode: 0o700 });
     const symlinkTarget = join(rootTmp, "outside-target");
     mkdirSync(symlinkTarget, { recursive: true, mode: 0o700 });
-    symlinkSync(symlinkTarget, join(profilesRoot, "linked"));
+    const link = join(profilesRoot, "linked");
+    // A Windows junction needs no privilege and meets the same directory link guard.
+    try {
+      symlinkSync(symlinkTarget, link, "dir");
+    } catch (error) {
+      if (process.platform !== "win32" || (error as NodeJS.ErrnoException).code !== "EPERM") throw error;
+      symlinkSync(symlinkTarget, link, "junction");
+    }
+    expect(lstatSync(link).isSymbolicLink()).toBe(true);
 
     expect(() =>
       getCodexAppServerProfile("linked", { configDir, defaultCodexHome: fakeDefaultCodexHome }),

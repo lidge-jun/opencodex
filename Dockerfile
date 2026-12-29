@@ -97,6 +97,9 @@ COPY --from=build --chown=bun:bun /home/bun/app/data/providers ./data/providers
 COPY --from=build --chown=bun:bun /home/bun/app/scripts/model-metadata.source.json ./scripts/model-metadata.source.json
 COPY --from=build --chown=bun:bun /home/bun/app/docker ./docker
 COPY --from=build --chown=bun:bun /home/bun/app/gui/dist ./gui/dist
+# Identifies the image to docker/state.ts. BuildKit reuses this step only if nothing above and no line of
+# this Dockerfile changed, so every other image gets another id.
+RUN --mount=type=bind,source=Dockerfile,target=/tmp/Dockerfile ["cp", "/proc/sys/kernel/random/uuid", "docker/image-id"]
 
 USER bun
 RUN ["bun", "docker/verify-compatibility.ts"]
@@ -104,7 +107,9 @@ RUN ["bun", "-e", "import { readOpenCodexCompatibilityVersion } from './src/rout
 VOLUME ["/home/bun/.opencodex", "/home/bun/.codex"]
 EXPOSE 10100
 
+# Healthy means that this proxy answers. Docker only reports the result: a restart runs the same image again.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD ["bun", "-e", "const r=await fetch('http://127.0.0.1:10100/healthz');if(!r.ok)process.exit(1)"]
+  CMD ["bun", "-e", "const r=await fetch('http://127.0.0.1:10100/healthz');const b=await r.json();if(!r.ok||b.status!=='ok'||b.service!=='opencodex')process.exit(1)"]
 
-CMD ["bun", "run", "src/cli/index.ts", "start", "--port", "10100"]
+# The preload saves the state volume before the first start of a new image and refuses state it cannot read.
+CMD ["bun", "--preload", "./docker/prepare-state.ts", "src/cli/index.ts", "start", "--port", "10100"]

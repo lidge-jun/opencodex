@@ -4,6 +4,8 @@ import { basename, dirname, join, relative } from "node:path";
 import { createTempHome, type TempHome } from "../helpers/temp-home";
 import { confirmServingActivation, openLauncherActivation, runLauncherUpdateStartup } from "../../src/update/launcher-update-flow.mjs";
 import { createNpmStateSnapshot, markStateSnapshotSwapped, npmRollbackFailure, settleActivationSnapshot } from "../../src/update/npm-state-snapshot.mjs";
+import { openManagedActivation } from "../../src/update/managed-activation.mjs";
+import { createLegacyUpdateSession } from "../../src/update/orchestrated-session.mjs";
 import { launcherModules } from "../../src/update/launcher-modules.mjs";
 import { copyUpdateRuntime } from "../helpers/update-runtime-tree";
 import { transactionalNpmUpdate, verifyInstallTree } from "../../src/update/transactional-install.mjs";
@@ -426,13 +428,116 @@ describe.skipIf(process.platform === "win32")("a rollback of an attempt that has
     expect(existsSync(read().from.root)).toBe(true);
     expect(JSON.parse(readFileSync(join(snapshot.path, "update-snapshot-fence.json"), "utf8")).state).toBe("failed");
     expect(childStart()).toEqual({ action: "fenced", reason: "state-restore-pending" });
-    writeFileSync(journal, JSON.stringify({ ...read(), step: "package-kept" }));
-    expect(childStart()).toEqual({ action: "fenced", reason: "recovery-failed" });
     expect(start()).toEqual({ action: "fenced", reason: "state-restore-unreadable" });
     writeFileSync(manifest, intact);
     expect(runLauncherUpdateStartup({ home, packageDir, roots: { "codex-home": undefined, "user-home": undefined }, argv: ["node", "ocx", "start"], warn() {} }).action).toBe("startup");
     expect(version()).toBe("1.0.0");
     expect(read().phase).toBe("closed");
+  });
+
+  test("the previous version never returns to state that the new one wrote after a failed rollback", async () => {
+    writeFileSync(join(home, "config.json"), '{"from":"old"}');
+    const { active, snapshot } = swapped(), kept = active.record.from.root;
+    const fs = (await import("node:fs")).default;
+    const { syncBuiltinESMExports } = await import("node:module");
+    const native = fs.renameSync;
+    try {
+      active.probation();
+      fs.renameSync = ((from: string, to: string) => {
+        if (from === packageDir) throw Object.assign(new Error("locked"), { code: "EXDEV" });
+        native(from, to);
+      }) as typeof fs.renameSync;
+      syncBuiltinESMExports();
+      expect(active.rollback(() => true)).toMatchObject({ ok: false, phase: "swap" });
+      active.allowStart();
+    } finally { fs.renameSync = native; syncBuiltinESMExports(); active.release(); }
+    writeFileSync(join(home, "config.json"), '{"from":"new"}');
+    expect(start().action).toBe("startup");
+    expect(version()).toBe("2.0.0");
+    expect(readFileSync(join(home, "config.json"), "utf8")).toBe('{"from":"new"}');
+    expect(existsSync(kept)).toBe(true);
+    expect(JSON.parse(readFileSync(join(snapshot.path, "update-snapshot-complete.json"), "utf8")).activationOutcome).toBe("recovery_required");
+  });
+
+  test.each([["ended with the new version in place", "recovery_required", "2.0.0"], ["put the previous version back", "closed", "1.0.0"]])(
+    "the bookkeeping of the snapshot does not keep a version from starting after a rollback that %s", async (_name, phase, live) => {
+    const { active, snapshot } = swapped();
+    const fs = (await import("node:fs")).default;
+    const { syncBuiltinESMExports } = await import("node:module");
+    const native = fs.renameSync, marker = join(snapshot.path, "update-snapshot-complete.json");
+    const outcome = () => JSON.parse(readFileSync(marker, "utf8")).activationOutcome;
+    let failed = 0;
+    try {
+      active.probation();
+      fs.renameSync = ((from: string, to: string) => {
+        if (from === packageDir && phase !== "closed") throw Object.assign(new Error("locked"), { code: "EXDEV" });
+        if (to === marker && read().phase === phase) { failed++; throw Object.assign(new Error("disk full"), { code: "ENOSPC" }); }
+        native(from, to);
+      }) as typeof fs.renameSync;
+      syncBuiltinESMExports();
+      expect(active.rollback(() => true)).toMatchObject({ ok: phase === "closed" });
+      active.allowStart();
+      expect(failed).toBeGreaterThan(0);
+      expect(childStart()).toEqual({ action: "startup" });
+      active.release();
+      // An update would replace the record, and nothing could settle the snapshot any more.
+      expect(() => openLauncherActivation({ home, packageDir, currentVersion: live, targetVersion: "3.0.0", snapshotRequired: false })).toThrow("disk full");
+      expect(start().action).toBe("startup");
+    } finally { fs.renameSync = native; syncBuiltinESMExports(); active.release(); }
+    expect([version(), read().phase, outcome()]).toEqual([live, phase, "pending"]);
+    expect(start().action).toBe("startup");
+    expect(outcome()).toBe(phase === "closed" ? "rolled_back" : phase);
+  });
+
+  test.each(["the same", "another npm", "a Bun"])("an update of %s installation settles the snapshot of the attempt before it, or does not begin", async who => {
+    const { active, snapshot } = swapped();
+    active.release();
+    const other = fixture.path("elsewhere/node_modules/opencodex"), session = createLegacyUpdateSession({ home });
+    if (who !== "the same") {
+      tree(other, "2.0.0");
+      writeFileSync(journal, JSON.stringify({ ...read(), phase: "cancelled" }));
+      expect(session.start().ok).toBe(true);
+      expect((await session.enterMutation()).ok).toBe(true);
+    }
+    const fs = (await import("node:fs")).default;
+    const { syncBuiltinESMExports } = await import("node:module");
+    const native = fs.renameSync, marker = join(snapshot.path, "update-snapshot-complete.json");
+    const update = () => who === "a Bun"
+      ? openManagedActivation({ home, packageDir: other, manager: "bun", currentVersion: "2.0.0", targetVersion: "3.0.0" })
+      : openLauncherActivation({ home, packageDir: who === "the same" ? packageDir : other, currentVersion: "2.0.0", targetVersion: "3.0.0", snapshotRequired: false });
+    try {
+      fs.renameSync = ((from: string, to: string) => {
+        if (to === marker) throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
+        native(from, to);
+      }) as typeof fs.renameSync;
+      syncBuiltinESMExports();
+      expect(update).toThrow("disk full");
+      expect(read()).toMatchObject({ attempt: active.record.attempt, phase: "cancelled" });
+    } finally { fs.renameSync = native; syncBuiltinESMExports(); }
+    update().release();
+    if (who !== "the same") session.finish({ phase: "failed" });
+    expect(JSON.parse(readFileSync(marker, "utf8")).activationOutcome).toBe("cancelled");
+  });
+
+  test("a start finishes an interrupted commit, also when its bookkeeping fails", async () => {
+    const { active, snapshot } = swapped();
+    active.probation();
+    active.release();
+    writeFileSync(journal, JSON.stringify({ ...read(), phase: "verified_committed" }));
+    const fs = (await import("node:fs")).default;
+    const { syncBuiltinESMExports } = await import("node:module");
+    const native = fs.renameSync, marker = join(snapshot.path, "update-snapshot-complete.json");
+    try {
+      fs.renameSync = ((from: string, to: string) => {
+        if (to === marker) throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
+        native(from, to);
+      }) as typeof fs.renameSync;
+      syncBuiltinESMExports();
+      expect(start().action).toBe("startup");
+      expect(read().phase).toBe("committed");
+    } finally { fs.renameSync = native; syncBuiltinESMExports(); }
+    expect(start().action).toBe("startup");
+    expect(JSON.parse(readFileSync(marker, "utf8")).activationOutcome).toBe("committed");
   });
 
   test("a package that vanished after the swap comes back only after its state did", () => {
@@ -740,6 +845,20 @@ describe("records that a start has to settle", () => {
       expect(done.result.action).not.toBe("fenced");
       expect(existsSync(journal)).toBe(false);
     });
+    test.skipIf(process.platform === "win32")("a home that other accounts can change does not start on half-restored files", () => {
+      const start = (findInterrupted: () => string | null, options = {}) => runLauncherUpdateStartup({ home, packageDir, argv: ["node", "ocx", "start"], warn() {}, findInterrupted, ...options });
+      const updating = { updaterIsRunning: () => "update", recoveryOwner: () => true };
+      for (const mode of [0o755, 0o777]) {
+        chmodSync(home, mode);
+        expect(start(() => "backups/update-x", updating)).toEqual({ action: "fenced", reason: "state-restore-pending" });
+        expect(start(() => { throw new Error("snapshot fence is missing"); }, updating)).toEqual({ action: "fenced", reason: "state-restore-unreadable" });
+        expect(start(() => null, updating)).toEqual({ action: "startup" });
+        expect(start(() => null, { ...updating, recoveryOwner: () => false })).toEqual({ action: "fenced", reason: "update-in-flight" });
+      }
+      expect(start(() => "backups/update-x")).toEqual({ action: "fenced", reason: "state-restore-pending" });
+      expect(start(() => { throw new Error("snapshot fence is missing"); })).toEqual({ action: "fenced", reason: "state-restore-unreadable" });
+      expect(start(() => null).action).not.toBe("fenced");
+    });
     test.each([[["status"]], [["service", "status"]]])("%j finishes the restore as well, and still answers when that is not possible", command => {
       expect(go(command).restored).toEqual(["backups/update-x"]);
       expect(go(command, { ok: false }).result).toEqual({ action: "startup" });
@@ -876,7 +995,7 @@ const childStart = () => runLauncherUpdateStartup({ home, packageDir, argv: ["no
 describe("a rollback that may not or cannot happen", () => {
   const version = (dir: string) => JSON.parse(readFileSync(join(dir, "package.json"), "utf8")).version;
   /** Roll back while renames for which "blocked" is true fail. */
-  const rollback = async (blocked: (from: string, to: string) => boolean, authorize = () => true, before: (kept: string) => void = () => {}) => {
+  const rollback = async (blocked: (from: string, to: string) => boolean, authorize = () => true, before: (kept: string) => void = () => {}, after: (active: ReturnType<typeof open>) => void = () => {}) => {
     const active = open();
     const fs = (await import("node:fs")).default;
     const { syncBuiltinESMExports } = await import("node:module");
@@ -891,7 +1010,9 @@ describe("a rollback that may not or cannot happen", () => {
         native(source, dest);
       }) as typeof fs.renameSync;
       syncBuiltinESMExports();
-      return { result: active.rollback(authorize), kept: from.root };
+      const result = active.rollback(authorize);
+      after(active);
+      return { result, kept: from.root };
     } finally { fs.renameSync = native; syncBuiltinESMExports(); active.release(); }
   };
   test.each([
@@ -925,18 +1046,57 @@ describe("a rollback that may not or cannot happen", () => {
     ["only the previous version is locked", (from: string) => from.includes(".ocx-lkg-"), () => {}],
     ["the folder to put back cannot be named", () => false, (kept: string) => mkdirSync(join(dirname(kept), ".ocx-restore"))],
   ] as [string, (from: string) => boolean, (kept: string) => void][])("the updater may start the kept version when %s, but nothing starts during the rollback", async (_name, blocked, before) => {
-    expect((await rollback(blocked, undefined, before)).result).toMatchObject({ ok: false, phase: "swap" });
-    expect(npmRollbackFailure({ ok: false, phase: "swap" })).toMatchObject({ restart: true });
-    expect(version(packageDir)).toBe("2.0.0");
-    expect(childStart()).toEqual({ action: "startup" });
+    const { result, kept } = await rollback(blocked, undefined, before, active => {
+      const settled = read();
+      for (const step of ["restore-state", "before-park", "parked", "package-kept"]) {
+        writeFileSync(journal, JSON.stringify({ ...settled, step }));
+        expect(childStart(), step).toEqual({ action: "fenced", reason: "state-restore-pending" });
+      }
+      writeFileSync(journal, JSON.stringify(settled));
+      // Another installation with the same home would write into the state that is being put back.
+      const other = fixture.path("elsewhere/opencodex");
+      tree(other, "2.0.0");
+      const startOther = () => runLauncherUpdateStartup({ home, packageDir: other, argv: ["node", "ocx", "start"], updaterIsRunning: () => "update", recoveryOwner: () => true, warn() {} });
+      expect(startOther()).toEqual({ action: "fenced", reason: "state-restore-pending" });
+      active.allowStart();
+      expect(childStart()).toEqual({ action: "startup" });
+      expect(startOther()).toEqual({ action: "startup" });
+    });
+    expect(result).toMatchObject({ ok: false, phase: "swap" });
+    expect(npmRollbackFailure(result)).toMatchObject({ restart: true });
+    // The new version may have written user state since then, so no later start puts the previous one back.
     const settled = read();
-    for (const step of ["restore-state", "before-park", "parked"]) {
-      writeFileSync(journal, JSON.stringify({ ...settled, step }));
-      expect(childStart(), step).toEqual({ action: "fenced", reason: "state-restore-pending" });
-    }
-    writeFileSync(journal, JSON.stringify(settled));
-    truncateSync(join(packageDir, "bin/ocx.mjs"), 1);
-    expect(childStart()).toEqual({ action: "fenced", reason: "state-restore-pending" });
+    expect(settled.phase).toBe("recovery_required");
+    expect(start().action).toBe("startup");
+    expect(read()).toEqual(settled);
+    expect([version(packageDir), version(kept)]).toEqual(["2.0.0", "1.0.0"]);
+    // The next update takes over the kept version.
+    const next = openLauncherActivation({ home, packageDir, currentVersion: "2.0.0", targetVersion: "3.0.0", snapshotRequired: false });
+    expect(next.record.previousTrees).toEqual([expect.objectContaining({ root: kept, version: "1.0.0" })]);
+    next.release();
+  });
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a record that cannot be read does not count as no rollback", async () => {
+    await rollback(from => from === packageDir, undefined, undefined, () => {
+      chmodSync(journal, 0);
+      try { expect(childStart()).toEqual({ action: "fenced", reason: "journal-inspection-failed" }); } finally { chmodSync(journal, 0o600); }
+    });
+  });
+  test("the updater starts no damaged version, and an unfinished rollback stays open", async () => {
+    await rollback(from => from === packageDir, undefined, undefined, active => {
+      truncateSync(join(packageDir, "bin/ocx.mjs"), 1);
+      expect(() => active.allowStart()).toThrow("may not start");
+      expect(read()).toMatchObject({ phase: "rolling_back", step: "package-kept" });
+      expect(childStart()).toEqual({ action: "fenced", reason: "state-restore-pending" });
+    });
+  });
+  test("the updater closes a rollback that got the previous version in after all", async () => {
+    let failed = false;
+    await rollback((_from, to) => to === packageDir && !failed && (failed = true), undefined, () => truncateSync(join(packageDir, "bin/ocx.mjs"), 1), active => {
+      expect(version(packageDir)).toBe("1.0.0");
+      active.allowStart();
+      expect(read().phase).toBe("closed");
+      expect(childStart()).toEqual({ action: "startup" });
+    });
   });
   test("a copy of the same version that was written over the new one by hand stays", async () => {
     const manifest = join(packageDir, "package.json");
@@ -1023,8 +1183,9 @@ describe("the files that the launcher needs to start", () => {
     mkdirSync(join(dir, "bin"), { recursive: true });
     writeFileSync(join(dir, "bin/ocx.mjs"), ["/*", 'import "./block.mjs";', "*/", "const help = `", 'import "./template.mjs";', "`;",
       "const quote = /[\"'`/]/g, half = 4 / 2; // it's", 'import "./real.mjs";', "/* one */ ", 'export * from "./last.mjs";',
-      "const note = 'text; import \"./quoted.mjs\";'; const more = \"} import './quoted2.mjs';\";", '  import "./indented.mjs";', '/* note */ import "./noted.mjs";', 'const one = 1; import "./after.mjs"; export { one }; import "./braces.mjs";', ""].join("\n"));
-    expect(launcherModules(dir).missing.sort()).toEqual(["after", "braces", "indented", "last", "noted", "real"].map(name => join("bin", name + ".mjs")));
+      "const note = 'text; import \"./quoted.mjs\";'; const more = \"} import './quoted2.mjs';\";", '  import "./indented.mjs";', '/* note */ import "./noted.mjs";', 'const one = 1; import "./after.mjs"; export { one }; import "./braces.mjs";',
+      'import{one}from"./compact.mjs";', 'import*as all from "./star.mjs";export*from"./star2.mjs";', 'const importer = { from: "./property.mjs" };', ""].join("\n"));
+    expect(launcherModules(dir).missing.sort()).toEqual(["after", "braces", "compact", "indented", "last", "noted", "real", "star", "star2"].map(name => join("bin", name + ".mjs")));
   });
   test("the found imports are those that a parser finds", () => {
     const parser = new Bun.Transpiler({ loader: "js" });

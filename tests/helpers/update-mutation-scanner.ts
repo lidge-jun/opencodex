@@ -60,7 +60,7 @@ function stateCallAllowed(node: ts.CallExpression, file: string): boolean {
     "src/update/state-snapshot.mjs": {
       chmodSync: new Set(["writeExclusiveDurable", "writeReplaceDurable"]),
       closeSync: new Set(["syncDirectory", "writeExclusiveDurable", "writeReplaceDurable"]),
-      existsSync: new Set(["createStateSnapshot"]),
+      existsSync: new Set(["createStateSnapshot", "settleRecordedSnapshot"]),
       fsyncSync: new Set(["syncDirectory", "writeExclusiveDurable", "writeReplaceDurable"]),
       lstatSync: new Set(["ensureRegular", "safeJoin", "applyWindowsPrivateAcl", "createStateSnapshot"]),
       mkdirSync: new Set(["createStateSnapshot"]),
@@ -95,16 +95,16 @@ function stateCallAllowed(node: ts.CallExpression, file: string): boolean {
   const line = node.getSourceFile().getLineAndCharacterOfPosition(node.getStart()).line + 1;
   const allowedLines = {
     "src/update/state-snapshot.mjs": {
-      chmodSync: [95, 107], closeSync: [76, 98, 108], existsSync: [373], fsyncSync: [72, 96, 107],
-      lstatSync: [41, 54, 58, 188, 370], mkdirSync: [374, 402], openSync: [71, 91, 106],
-      readFileSync: [172, 173, 248, 257, 486, 487, 488], readdirSync: [157, 256, 295],
-      renameSync: [100, 109], rmSync: [275, 277, 278, 379, 451], rmdirSync: [305], statSync: [216],
+      chmodSync: [95, 107], closeSync: [76, 98, 108], existsSync: [374, 578], fsyncSync: [72, 96, 107],
+      lstatSync: [41, 54, 58, 188, 371], mkdirSync: [375, 403], openSync: [71, 91, 106],
+      readFileSync: [172, 173, 248, 257, 487, 488, 489], readdirSync: [157, 256, 295],
+      renameSync: [100, 109], rmSync: [275, 277, 278, 380, 452], rmdirSync: [305], statSync: [216],
       writeFileSync: [94, 107], spawnSync: [195, 202, 209],
     },
     "src/update/state-restore.mjs": {
       chmodSync: [164], closeSync: [102, 167], existsSync: [531], fsyncSync: [100, 166],
-      lstatSync: [80, 84, 121, 178, 1145], readdirSync: [1146, 1161], mkdirSync: [158], openSync: [100, 161], readFileSync: [184],
-      renameSync: [168], statSync: [149], unlinkSync: [1096], writeFileSync: [165],
+      lstatSync: [80, 84, 121, 178, 1171], readdirSync: [1172, 1187], mkdirSync: [158], openSync: [100, 161], readFileSync: [184],
+      renameSync: [168], statSync: [149], unlinkSync: [1121], writeFileSync: [165],
       spawnSync: [128, 135, 142],
     },
   }[file]?.[name] ?? [];

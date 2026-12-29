@@ -72,6 +72,13 @@ test.skipIf(process.platform === "win32").each(["package-fail", "package-unverif
   expect(result.trace.at(-1)).toMatchObject({ reacquired: true, parentToken: false });
 }, 30_000);
 
+test.skipIf(process.platform === "win32")("a pnpm package that could not be accepted never repairs the service through the previous launcher", async () => {
+  const result = await run("pnpm-unaccepted");
+  expect(result.exit, result.log).toBe(73);
+  expect(result.trace.map(row => row.phase), result.log).toEqual(["stop", "thrown", "after"]);
+  expect(result.log).toContain("runtime recovery requires manual review");
+}, 30_000);
+
 test.skipIf(process.platform === "win32").each(["foreign-owner", "unknown-runtime"])("%s refuses automatic recovery", async scenario => {
   const result = await run(scenario);
   expect(result.exit, result.log).not.toBe(0);

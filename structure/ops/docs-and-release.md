@@ -175,7 +175,7 @@ read-only build context before source copy and again in the copied runtime tree.
 missing/mismatched entries, and extra source files.
 The required roots are `package.json`, `bun.lock`, `scripts/model-metadata.source.json` and the registry, schema and capability map under `data/providers/`. The build context also admits the canonical generator.
 Operators must still prove liveness, readiness, authenticated
-catalog access, and a real routed response before promotion.
+catalog access, and a real routed response before promotion. A new image first saves [its state volume](container-state.md).
 
 An official image would create a larger release surface requiring maintained base-image digest
 updates, vulnerability scanning, SBOM, signing, registry provenance, rollback, and support policy.

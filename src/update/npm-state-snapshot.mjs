@@ -7,7 +7,7 @@ import { inspectStateRestore, previousVersionReadsState } from "./state-restore.
 import { SNAPSHOT_FENCE_FILENAME, SNAPSHOT_MANIFEST_FILENAME } from "./state-snapshot-registry.mjs";
 import { stateRestoreRecoverySteps } from "./update-failure-guidance.mjs";
 export { interruptedSnapshot } from "./state-restore.mjs";
-export { settleActivationSnapshot } from "./state-snapshot.mjs";
+export { settleActivationSnapshot, settleRecordedSnapshot, UNMOVED } from "./state-snapshot.mjs";
 
 function currentRoots() {
   return { "codex-home": effectiveCodexHome(), "user-home": homedir() };
@@ -156,9 +156,10 @@ export function previousPackageMayReturn(snapshotDir) {
  * Why this command may not run now, or null. While a state restore is unfinished, some stores hold the
  * state from before the update and others the state after it, so no version may start on them, and an
  * update may not take its snapshot of them. The Node launcher asks this, and src/cli/root.ts asks it
- * again for every start, also for the services and helpers that do not pass that launcher.
+ * again for every start, also for the services and helpers that do not pass that launcher. `resumed` names the
+ * folder of a restore that the caller is about to finish.
  */
-export function interruptedRestoreRefusal(args, home) {
+export function interruptedRestoreRefusal(args, home, resumed) {
   if (!mayStartProxy(args)) return null;
   const backups = join(canonicalHome(home), "backups");
   let names;
@@ -167,7 +168,7 @@ export function interruptedRestoreRefusal(args, home) {
     if (error?.code === "ENOTDIR" || error?.code === "ENOENT" && absent(backups)) return null;
     return `opencodex: the update backups in ${backups} cannot be read (${error?.code ?? "unknown error"}), so an unfinished state restore cannot be ruled out. Nothing was started or updated.`;
   }
-  const found = names.filter(name => name.startsWith("update-")).map(name => join(backups, name))
+  const found = names.filter(name => name.startsWith("update-") && name !== resumed).map(name => join(backups, name))
     .map(path => ({ dir: path, state: unfinishedRestore(path) })).filter(({ state }) => state);
   const { dir, state } = found.find(entry => entry.state === "interrupted") ?? found[0] ?? {};
   if (!dir) return null;

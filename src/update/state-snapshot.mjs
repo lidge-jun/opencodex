@@ -361,6 +361,7 @@ export function createStateSnapshot(options) {
     readerContract,
     readerContractPath,
     readerVersion,
+    prune = true, // false for a caller without the update lease; its attempts are cleaned up when one is settled
     now = () => new Date().toISOString(),
   } = options ?? {};
   if (typeof attemptId !== "string" || !SAFE_ID.test(attemptId)) fail("invalid update attempt id");
@@ -387,7 +388,7 @@ export function createStateSnapshot(options) {
     // Before the first copy, so that an attempt killed halfway is recognized and removed later.
     writeExclusiveDurable(join(attemptDir, SNAPSHOT_FENCE_FILENAME), canonicalJson({ schema: 1, attemptId, state: "creating" }), 0o600);
     const sequence = nextSequence(backupsDir);
-    pruneSnapshots(backupsDir, attemptId, "creating");
+    if (prune) pruneSnapshots(backupsDir, attemptId, "creating");
     const reader = readReaderEvidence({ readerContract, readerContractPath, readerVersion });
     for (const candidate of candidates.values()) {
       const sourceRoot = rootPaths[candidate.root];
@@ -561,4 +562,28 @@ export function settleActivationSnapshot({ home, attempt, outcome, packagesUnmov
   const retired = outcome === "committed" || outcome === "cancelled";
   recordInMarker({ path }, { activationOutcome: outcome, retired });
   if (outcome !== "recovery_required") pruneSnapshots(dirname(path), attempt, outcome);
+}
+
+/** The `step` of a cancelled record whose first package rename cannot have happened. */
+export const UNMOVED = "before-first-rename";
+const FINAL_OUTCOME = Object.freeze({ closed: "rolled_back", committed: "committed", cancelled: "cancelled", recovery_required: "recovery_required" });
+
+/**
+ * Carry out what a final journal record decided about its snapshot. Whoever replaces the record does this first, also
+ * for another installation, because nothing could settle the snapshot afterwards. An npm update goes without a snapshot
+ * only when it has no permission over the home. Then its record names none, and all others stay as they are.
+ */
+export function settleRecordedSnapshot({ home, record }) {
+  const outcome = FINAL_OUTCOME[record.phase];
+  if (!outcome || !record.snapshot || !existsSync(record.snapshot)) return;
+  settleActivationSnapshot({ home, attempt: record.attempt, outcome, packagesUnmoved: record.phase === "cancelled" && record.step === UNMOVED });
+}
+
+/**
+ * Retire a snapshot that belongs to no activation journal, as a container image takes them. Only earlier retired
+ * attempts go with it. The copy of a rolled back update stays until a journal supersedes it.
+ */
+export function retireStateSnapshot(snapshot) {
+  recordInMarker(snapshot, { retired: true });
+  pruneSnapshots(dirname(snapshot.path));
 }

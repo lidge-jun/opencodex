@@ -5,7 +5,7 @@ import { manualUpdateFailureGuidance, updateAdmissionFailure } from "./update-fa
 import { STOP_HISTORY_INCOMPLETE_EXIT_CODE } from "./stop-contract.mjs";
 import { proxyIdentityAt } from "../server/proxy-liveness";
 import { probeProxyEndpoint, probeProxyLiveness } from "./proxy-liveness-probe.mjs";
-import { openManagedActivation } from "./managed-activation.mjs";
+import { openManagedActivation, settleManagedActivation } from "./managed-activation.mjs";
 import { updateContention } from "./launcher-update-flow.mjs";
 import { decidePostStopUpdate, readStopSettlement, canRecoverServiceAfterStop, stopFailedWithProxyDown, stoppedProxyGuidance } from "./stop-decision.mjs";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
@@ -547,6 +547,8 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
   const owner = ownerResult?.ok ? ownerResult.owner : undefined;
   const latest = child?.version ?? latestVersion(tag, installer, owner);
   if (latest && latest === current) {
+    if (installer !== "npm") settleManagedActivation({ home: getConfigDir(), packageDir: packageRoot(), currentVersion: current,
+      ...(installer === "bun" ? { manager: installer } : { manager: installer, owner: owner! }) });
     console.log(`Already on the latest ${tag} version (v${latest}).`);
     if (child) process.exitCode = 1;
     return;
@@ -1126,6 +1128,8 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
       session?.retainInstallerFence();
     }
     installerUncertain = !update.ok && update.processTreeExited === false;
+    // Until the active package was accepted, no launcher is known that may repair a service or start the proxy.
+    postUpdateLauncherUsable = false;
     installedRoot = managed!.finishPnpm(update);
     if (update.ok) {
       postUpdateLauncher = join(update.path, "bin", "ocx.mjs");
