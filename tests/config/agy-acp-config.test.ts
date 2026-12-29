@@ -377,6 +377,7 @@ describe("antigravity-acp configuration", () => {
     expect(source.match(/^\s*import\b[^\n]*/gm)?.map(line => line.trim())).toEqual([
       'import { AGY_ACP_DEFAULT_MODEL, AGY_ACP_SEED_MODELS } from "../../providers/registry/agy-acp-models";',
       'import { aliasTemplateError, expandAliasTemplate } from "../../providers/alias-template";',
+      'import { codexAccountNamespaceForModel } from "../../codex/account-namespace-match";',
       'import { isBareOpenAiFamilyModel } from "../../codex/control-plane-models";',
       'import { OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers-destination";',
       'import { effectiveModelAliases } from "../../providers/default-aliases";',
