@@ -196,9 +196,7 @@ function clampPercent(value: number): number {
   return Math.max(0, Math.min(100, value));
 }
 
-function remainingFromUsed(usedPercent: number): number {
-  return remainingPercentFromUsed(usedPercent) ?? 0;
-}
+function remainingFromUsed(usedPercent: number): number { return remainingPercentFromUsed(usedPercent) ?? 0; }
 
 function classifyAntigravityFamily(label: string, modelId?: string): AntigravityModelFamilyId {
   const haystack = `${label} ${modelId ?? ""}`;

@@ -54,12 +54,7 @@ afterEach(async () => {
   try {
     await dom.unmount(root);
   } finally {
-    try {
-      globalThis.fetch = originalFetch;
-      resetApiAuthFetchForTests();
-    } finally {
-      await dom.teardown();
-    }
+    try { globalThis.fetch = originalFetch; resetApiAuthFetchForTests(); } finally { await dom.teardown(); }
   }
 });
 async function mount(props: { connected?: boolean; apiKeyId?: string; topology?: "home" | "hub" | "link" | "unknown" } = {}, apiBase = `http://picker-${++serial}`) {
