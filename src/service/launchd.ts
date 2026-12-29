@@ -16,6 +16,7 @@ import { SERVICE_MANAGED_ENV, LABEL, cliEntry, filterTransientServicePath, logPa
 import { writeServiceDefinitionFile } from "./windows-ops";
 import { readTextOrNull } from "./windows-taskxml";
 import { encodePlistString, plistKeyedString } from "./plist-xml";
+import { publishServiceSelector, serviceSelector, withStartupSelector, type ServiceSelector } from "./startup-selector";
 
 /** Encode a plist value; `field` names it if it holds a character XML cannot carry. */
 const plistString = encodePlistString;
@@ -36,7 +37,7 @@ function unlinkLaunchdOwnedFile(path: string): void {
  */
 export function buildPlist(
   proxyEnv: { name: string; value: string }[] = resolvedProxyEnv(),
-  deps: { runtime?: DurableBunRuntime; launcher?: string | null; homes?: LaunchdPinnedHomes } = {},
+  deps: { runtime?: DurableBunRuntime; launcher?: string | null; homes?: LaunchdPinnedHomes; selector?: ServiceSelector | null } = {},
 ): string {
   const runtime = deps.runtime ?? durableBunRuntime();
   const { bun, bunRuntimeSource, cli } = cliEntry(runtime);
@@ -61,7 +62,9 @@ export function buildPlist(
     ...proxyEnv.map(({ name, value }) =>
       `    <key>${name}</key><string>${plistString(value, name)}</string>`),
   ].filter((line): line is string => Boolean(line)).join("\n");
-  const command = launchdServiceCommand(runtime, resolveServiceListenPort(), homes);
+  // launchdJobMatchesPlist looks for the launch line inside the loaded one, so the selector in front changes no comparison.
+  const command = withStartupSelector(launchdServiceCommand(runtime, resolveServiceListenPort(), homes),
+    deps.selector === undefined ? serviceSelector({ bun, cli }) : deps.selector);
   // This agent serves interactive Codex/GUI requests. launchd's default class
   // throttles CPU and I/O under load; Adaptive requires XPC transactions we do not use.
   return `<?xml version="1.0" encoding="UTF-8"?>
@@ -689,6 +692,7 @@ export function installLaunchd(deps: {
   // A rotated data token only reaches the job through a restart, so it is part of "is this
   // repair a no-op?" — the plist `cat`s this file at launch.
   const tokenUnchanged = readTextOrNull(tokenFile) === previousToken;
+  publishServiceSelector(serviceSelector(cliEntry()));
 
   if (!needsDefinitionConfirmation && tokenUnchanged && verdict.state === "loaded-current") {
     // The plist is not rewritten and launchd is not touched; only the owner-only mode

@@ -464,24 +464,6 @@ export function liftGrantFence(store: RecordStore, fingerprint: string): void {
   }
 }
 
-/**
- * Keep the new grant of a refresh whose access token names another workspace.
- *
- * The old grant is spent, so the new one must be saved. Its access token must not be: the account's
- * requests carry this workspace's header, and the pair would not match. The account and its aliases in
- * the same workspace keep the grant without a token and are terminal until a new login. The grant itself
- * was not refused: an account of another workspace may hold it too, so it gets no fence.
- *
- * Returns the changed accounts at their new generations; none when the account was replaced meanwhile.
- */
-export function holdMismatchedGrant(
-  store: RecordStore, id: string, generation: number, refreshToken: string,
-): { id: string; generation: number }[] {
-  const owner = store[id];
-  if (!ownsCredential(owner) || owner.generation !== generation) return [];
-  return holdWorkspaceGrant(store, recordGrantFingerprint(owner), owner.credential.chatgptAccountId, refreshToken);
-}
-
 interface PendingRotation {
   next: CodexAccountCredentials | { refreshToken: string };
 }
@@ -562,6 +544,28 @@ export function keepMismatchedGrant(
   return held;
 }
 
+/**
+ * An account after a refresh whose access token names another workspace.
+ *
+ * The old grant is spent, so the new one must be saved. Its access token must not be: the account's
+ * requests carry this workspace's header, and the pair would not match. The account and its aliases in
+ * the same workspace keep the grant without a token and are terminal until a new login. The grant itself
+ * was not refused: an account of another workspace may hold it too, so it gets no fence.
+ */
+export function heldWithoutAccessToken(record: CodexAccountCredentialRecord, refreshToken: string): CodexAccountCredentialRecord {
+  const { sameBearer401State: _state, accessTokenGeneration: _introduced, ...rest } = record;
+  return {
+    ...rest,
+    credential: { ...record.credential!, accessToken: "", refreshToken, expiresAt: 0 },
+    generation: record.generation + 1,
+    refreshGrantFingerprint: refreshGrantFingerprintForToken(refreshToken),
+    lastCodexValidationStatus: "failed",
+    lastCodexValidationError: "refresh_revoked",
+    lastCodexValidationCode: "workspace_mismatch",
+    lastCodexValidationTerminal: true,
+  };
+}
+
 function holdWorkspaceGrant(
   store: RecordStore, spentGrant: string | undefined, workspace: string, refreshToken: string,
   targets?: ReadonlyMap<string, number>, remaining?: ReadonlySet<string>,
@@ -571,17 +575,7 @@ function holdWorkspaceGrant(
     if (remaining && !remaining.has(heldId)) continue;
     if (targets && targets.get(heldId) !== record.generation) continue;
     if (!ownsCredential(record) || recordGrantFingerprint(record) !== spentGrant || record.credential.chatgptAccountId !== workspace) continue;
-    const { sameBearer401State: _state, accessTokenGeneration: _introduced, ...rest } = record;
-    store[heldId] = {
-      ...rest,
-      credential: { ...record.credential, accessToken: "", refreshToken, expiresAt: 0 },
-      generation: record.generation + 1,
-      refreshGrantFingerprint: refreshGrantFingerprintForToken(refreshToken),
-      lastCodexValidationStatus: "failed",
-      lastCodexValidationError: "refresh_revoked",
-      lastCodexValidationCode: "workspace_mismatch",
-      lastCodexValidationTerminal: true,
-    };
+    store[heldId] = heldWithoutAccessToken(record, refreshToken);
     held.push({ id: heldId, generation: record.generation + 1 });
   }
   return held;

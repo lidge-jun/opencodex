@@ -8,6 +8,7 @@ readonly BATCH_KILL_GRACE_SECONDS="${BUN_TEST_BATCH_KILL_GRACE_SECONDS:-15}"
 # The time this shard may use, from its job limit in ci.yml. 0 means no limit, as in local use.
 readonly SHARD_LIMIT_SECONDS="${BUN_TEST_SHARD_LIMIT_SECONDS:-0}"
 readonly MAX_REPEATED_BATCHES=3
+readonly CR=$'\r'
 readonly TEST_FILE_SCOPE="${BUN_TEST_FILE_SCOPE:-general}"
 readonly TEST_PARALLEL="${BUN_TEST_PARALLEL:-}"
 readonly PARALLEL_ARG="${TEST_PARALLEL:+--parallel=$TEST_PARALLEL}"
@@ -179,8 +180,9 @@ name_failed_files() {
   (( status == 1 )) || return 0
   names="$("$BUN_BIN" "$batch_script_dir/batch-failures.ts" "$report" "$@")" || return 0
   while IFS= read -r file; do
-    [[ -z "$file" ]] || LAST_FAILED_FILES+=("${file%$'\r'}")
-  done <<< "$names"
+    file="${file%"$CR"}"
+    [[ -z "$file" ]] || LAST_FAILED_FILES+=("$file")
+  done < <(printf '%s\n' "$names")
 }
 
 run_test_once() {
@@ -317,6 +319,7 @@ serial_manifest="$("$BUN_BIN" -e 'import { serialFullSuiteBatchManifest } from "
 SERIAL_FILES=()
 SERIAL_TIMEOUT_SECONDS=()
 while IFS= read -r row; do
+  row="${row%"$CR"}"
   file="${row%%$'\t'*}"
   serial_timeout=0
   if [[ "$row" != "$file" ]]; then
@@ -331,7 +334,7 @@ while IFS= read -r row; do
   done
   SERIAL_FILES+=("$file")
   SERIAL_TIMEOUT_SECONDS+=("$serial_timeout")
-done <<< "$serial_manifest"
+done < <(printf '%s\n' "$serial_manifest")
 
 is_serial_test_file() {
   local entry
@@ -387,11 +390,14 @@ for path in "${ALL_TEST_FILES[@]}"; do
 done
 if [[ "$TEST_FILE_SCOPE" == "windows" ]]; then
   # A failed or empty selection must stop the shard. It never means that nothing is left to test.
+  # Avoid `<<<` here-strings: Git Bash 5.2 (MSYS2) deadlocks on its 64 KiB pipe buffer in the
+  # 65,536..65,663 byte window because the parent shell blocks writing before reading.
   windows_files="$(printf '%s\n' "${GENERAL_FILES[@]}" | "$BUN_BIN" "$batch_script_dir/windows-test-set.ts")"
   GENERAL_FILES=()
   while IFS= read -r path; do
-    [[ -z "$path" ]] || GENERAL_FILES+=("${path%$'\r'}")
-  done <<< "$windows_files"
+    path="${path%"$CR"}"
+    [[ -z "$path" ]] || GENERAL_FILES+=("$path")
+  done < <(printf '%s\n' "$windows_files")
 fi
 if (( ${#GENERAL_FILES[@]} == 0 )); then
   echo "No tests selected for shard ${SHARD_SPEC}." >&2
@@ -605,9 +611,13 @@ for ((index = 0; index < ${#FAILED_BATCHES[@]}; index += 1)); do
 
   if run_test_once "$batch_number" "repeat" "${batch[@]}"; then
     while IFS= read -r file; do
+      file="${file%"$CR"}"
+      if [[ -z "$file" ]]; then
+        continue
+      fi
       echo "::warning title=Flaky test::${file} failed once and passed when shard ${SHARD_SPEC} batch ${batch_number} was repeated."
       summarize "- flaky: \`${file}\` passed when batch ${batch_number} was repeated"
-    done <<< "${FAILED_FILES[$index]}"
+    done < <(printf '%s\n' "${FAILED_FILES[$index]}")
     continue
   else
     status=$?

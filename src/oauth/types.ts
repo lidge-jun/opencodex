@@ -134,6 +134,8 @@ export interface ProviderAccount {
   /** What convicted an automatic pause; a sibling of `pauseDetails`, never present without it. */
   pauseEvidence?: import("../types/account-auto-pause").AccountPauseEvidence;
   pauseRevision?: string;
+  /** Older versions must not send the refresh token with this digest (used-token-pause.ts). */
+  usedTokenPause?: { token: string; at: number };
   /** Anthropic-only usage-switch override; absent inherits its pool default, zero disables it. */
   autoSwitchThresholdOverride?: number;
   /**

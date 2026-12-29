@@ -37,6 +37,8 @@ Usage:
   ocx restore back            Re-point codex at the running proxy (undo restore)
   ocx restore --remove-codex-provider-table
                               Also drop [model_providers.opencodex] that a paginated restore kept
+  ocx restore --set-aside-interrupted
+                              Back up and clear an interrupted Codex change that cannot be finished
   ocx recover-history --legacy-openai --yes
                                Force all user-message opencodex rows to OpenAI (legacy recovery)
   ocx recover-history --ocx-compaction <thread-id> --yes

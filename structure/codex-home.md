@@ -4,7 +4,7 @@ Quota activation restores deadlines from OpenCodex settings; its retry backoff r
 
 Catalog HTTP acquisition follows the [proxy-routing contract](catalog.md#remote-catalog-http-proxy-routing).
 
-A lock in the Codex credential store is governed by [descriptor identity and age](catalog.md#accounts-namespaces-and-pool-rotation), so the mere presence of its filename is neither acquisition nor release authority. Failed path-identity probes leave the lock for stale recovery and preserve the refresh callback outcome. Cooperating lock metadata changes serialize through the existing SQLite mutation transaction; release keeps the descriptor open through identity comparison and any unlink, then closes it. Failed metadata writes remove only a matching owned path after successful coordination; unknown identity, failed probes or unavailable coordination retain the path for stale recovery. Async refresh work holds no metadata transaction.
+The native login in the Codex home is refreshed under the native-main claim and the [credential refresh protocol](providers/credential-refresh.md), which also gives it a token that a Codex pool account sharing its login received.
 
 CLI installation inspection reason codes, including Windows deferral, follow the [runtime inspection contract](runtime.md#lifecycle).
 Launcher credentials require a parsed managed provider transport matching the installation's loopback target or persisted local client connection; provider names and injection comments are not destination authority. Default profiles, project layers and destination-changing arguments suppress automatic token loading.
@@ -296,7 +296,7 @@ rename replaces the destination. Handled publication failures retain the previou
 directory syncing remains best-effort. This does not make a partial permanent purge reversible:
 restore still fails closed when a recorded logical entry has no surviving file.
 
-OpenCodex config writers share `config.toml.ocx-write.lock`: feature scalar and CLI-toggle
+OpenCodex config writers share `config.toml.lock`, the [writer lock](clients/integration-writer-lock.md) of every client integration, and through 2.101 also the older `config.toml.ocx-write.lock` after it. Feature scalar and CLI-toggle
 batches, injection, journal replay, removal, and restore/compensation read and write while
 holding it. Parent stop adds [connection validation under C](runtime.md#remote-hub-hardening-ownership). Injection and coordinated restore take config before SQLite N; prompt writes
 take prompt-store before config. Nested writers receive an explicit live handle for the
@@ -348,7 +348,7 @@ MachineGuid through trusted System32 reg.exe with argv, no shell, a three-second
 strict registry-key, REG_SZ and UUID parsing. Executable resolution uses the same OS system-directory
 resolver as trusted PowerShell and ignores PATH, SystemRoot and WINDIR. macOS retains its
 one-second sysctl boot-session lookup. If host discovery fails, a free lock can still be acquired,
-but its hostless record is unsafe for every later contender and requires deliberate removal.
+but its hostless record is unsafe for later contenders and requires deliberate removal, unless, on Linux, they are hostless too and share its recorded boot ID and PID namespace.
 This process's start identity is cached where available; on Windows it is unknown without spawning.
 Another PID's start lookup runs only for a dead-owner takeover decision when the record has start
 evidence, with a one-second command timeout; Windows retains trusted PowerShell for that lookup.

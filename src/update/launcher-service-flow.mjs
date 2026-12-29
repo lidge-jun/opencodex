@@ -174,6 +174,7 @@ export function createLauncherServiceFlow(launcherState) {
       windowsHide: true,
       env,
     });
+    launcherState.startedPid = child.pid ?? null;
     child.on("error", error => {
       console.error(`opencodex: direct proxy restart failed: ${error.message}`);
     });

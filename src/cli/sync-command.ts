@@ -60,7 +60,7 @@ export async function runSyncCommand(deps: CliDispatchDeps): Promise<number> {
     if (expectation || clientState.kind === "connected") {
       try {
         const { syncConnectedClient } = await import("../client/connect");
-        const result = await syncConnectedClient({ restartCodex, ...(expectation ? { expect: expectation } : {}),
+        const result = await syncConnectedClient({ restartCodex, ...(expectation ? { expect: expectation } : { explicitConnect: true }),
           ...(syncArgs.includes("--overwrite-conflict") ? { overwriteConflict: true, ...(flags.overwriteClient ? { overwriteClient: flags.overwriteClient } : {}) } : {}) });
         if (expectation) {
           // The root preflight skipped the shim repair for a pinned sync; the identity held, so
@@ -168,7 +168,7 @@ export async function runSyncCommand(deps: CliDispatchDeps): Promise<number> {
       undefined,
       undefined,
       undefined,
-      { catalogEvenWhenNotInjected: true },
+      { catalogEvenWhenNotInjected: true, explicitConnect: true },
     );
     let code = 0;
     state = synced.status === "skipped" ? "skipped" : synced.ok ? "synced" : "failed";
@@ -193,9 +193,10 @@ export async function runSyncCommand(deps: CliDispatchDeps): Promise<number> {
     // so a sync can fail (`ok: false`) after the catalog was already rewritten — which is
     // exactly when a long-lived app-server is holding the stale list.
     // A configuration-only change also needs a reload, but only when explicitly
-    // requested. A successful no-op or refused write is never restart authority.
+    // requested. A no-op or refused write is never restart authority. A sync that stops early can have
+    // taken an interrupted connection out of config.toml already, and says so.
     const requestedConfigRestart = (restartScope.appServers || restartScope.desktopApp)
-      && synced.ok && synced.configChanged === true;
+      && synced.configChanged === true;
     if (synced.catalogWritten || synced.cacheSynced || requestedConfigRestart) {
       const restart = await handleRestartScopeAfterWrite(restartScope, console);
       if (restart.restartIncomplete) code = 1;

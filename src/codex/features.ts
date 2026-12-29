@@ -39,6 +39,7 @@ import { homedir } from "node:os";
 import { AtomicWriteResidualTempError, AtomicWriteSecretResidualError, atomicWriteFile, getConfigDir } from "../config";
 import { atomicWriteFileNoFollowUnclaimed } from "../config/atomic-write";
 import { ConfigWriteContentChanged, ConfigWriteDestinationChanged, assertNativeConfigWriteDestination, runConfigWriteChild, withConfigWriteRecovery, publishConfigWrite, configWriteLockFailureMessage, withConfigWriteLock, withConfigWriteLockHeld, type LockHandle } from "./config-write-lock";
+import { settleCodexChangeBeforeEdit } from "./change-record";
 import { codexHomeIsAbsent } from "./codex-home-owner";
 import { forgetEphemeralSecretPath } from "../lib/windows-secret-acl";
 import { resolveCodexHomeDir } from "./home";
@@ -137,11 +138,13 @@ function editCodexConfigToml(
 ): ConfigEditResult {
   if (codexHomeIsAbsent(dirname(path))) return { ok: false, error: `config.toml not readable at ${path}` };
   const locked = withConfigWriteLockHeld(path, heldConfigWriteLock, (held): ConfigEditResult => {
+    const unsettled = settleCodexChangeBeforeEdit(held);
     const content = readConfigText(path);
     if (content === null) return { ok: false, error: `config.toml not readable at ${path}` };
     const outcome = edit(content);
     if ("error" in outcome) return { ok: false, error: outcome.error };
     if (outcome.next === content) return { ok: true, changed: false };
+    if (unsettled) return { ok: false, error: unsettled };
     // Checked under the lock, which can take a while to get. Taking a setting back is always allowed.
     const off = removing ? null : clientWriteRefusal();
     if (off) return { ok: false, error: off, retryable: false };
@@ -1330,6 +1333,8 @@ export function transitionMultiAgentV2(
   const path = options.configPath ?? activeCodexConfigPath();
   if (codexHomeIsAbsent(dirname(path))) return { ok: false, error: `config.toml not readable at ${path}` };
   const runTransition = (held: LockHandle): MultiAgentV2TransitionResult => {
+  const unsettled = settleCodexChangeBeforeEdit(held);
+  if (unsettled) return { ok: false, error: unsettled };
   const original = readConfigText(path);
   if (original === null) return { ok: false, error: `config.toml not readable at ${path}` };
   const preflightError = transitionConfigError(original, options.threadLimit !== undefined);

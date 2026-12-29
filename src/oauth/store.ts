@@ -49,28 +49,20 @@ import {
 import {
   errorCode,
   createOAuthFileLock,
-  type OAuthFileLockOptions,
+  type OAuthFileLockGuard, type OAuthFileLockOptions,
 } from "./refresh-intent";
 export {
   getAuthRefreshIntentLockPath,
   getAuthRefreshIntentPath,
   readOAuthRefreshIntent,
   peekOAuthRefreshIntent,
-  writeOAuthRefreshIntent,
-  markOAuthRefreshIntentCleanupPending,
-  clearOAuthRefreshIntentIfMatch,
-  markOAuthRefreshIntentStaleOwner,
-  clearOAuthRefreshIntent,
   createOAuthFileLock,
   OAUTH_REFRESH_LOCK_WAIT_MS,
   createOAuthRefreshIntentLock,
   OAuthFileLockError,
-  OAuthRefreshIntentIOError,
 } from "./refresh-intent";
 export type {
-  OAuthRefreshIntentCleanupPending,
   OAuthRefreshIntent,
-  OAuthRefreshIntentMutationHooks,
   OAuthFileLockOptions,
   OAuthFileLockGuard,
 } from "./refresh-intent";
@@ -101,6 +93,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, constants as fsConstants, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { getConfigDir, atomicWriteFile, hardenConfigDir, hardenExistingSecret, withConfigMutationLockSync, loadConfig } from "../config";
+import { usedTokenDigest, withoutUsedTokenPause } from "./used-token-pause";
 import { atomicWriteFileNoFollowUnclaimed } from "../config/atomic-write";
 import { assertNotRealHomeUnderTest } from "../lib/test-home-guard";
 import { recordOwnedConfigPath, registerOwnedConfigPath, type OwnedPathRegistration } from "../lib/config-ownership";
@@ -113,6 +106,11 @@ import {
 import { normalizeGithubCopilotHost, validateCopilotApiBaseUrl } from "./github-copilot-host";
 import { validateDevinApiBaseUrl } from "./devin/api-base";
 import { REFRESH_SKEW_MS } from "./refresh-policy";
+import { withCredentialPublicationFenceAsync } from "../local-credentials/publication-fence";
+import { mustNotSend } from "./credential-protocol/blocked";
+import { isOlderOwnerGone } from "./credential-protocol/older-owner";
+import { credentialGrant } from "./credential-protocol/grant";
+import { credentialProviderPolicy } from "./credential-protocol/provider-class";
 import { parseAnthropicAccountThreshold } from "./anthropic-account-threshold";
 import { DEFAULT_ACCOUNT_PRIORITY, parseAccountPriority } from "./pool-kernel";
 import type { OAuthAccountSelection, OAuthCredentialSource, OAuthCredentials, ProviderAccount, ProviderAccountSet } from "./types";
@@ -223,7 +221,7 @@ export function peekAuthStore(): AuthStore {
 }
 
 /** Atomically write the auth store with owner-only permissions, then hand it to the opt-in decision-quota slot. */
-function persist(store: AuthStore, document: CredentialDocument, fields: OAuthStoreFields): void {
+function persist(store: AuthStore, document: CredentialDocument, fields: OAuthStoreFields, guard: OAuthFileLockGuard): void {
   const dir = getConfigDir();
   assertNotRealHomeUnderTest(dir);
   if (!existsSync(dir)) {
@@ -236,7 +234,10 @@ function persist(store: AuthStore, document: CredentialDocument, fields: OAuthSt
   let releaseEpoch: (() => void) | undefined;
   try {
     withHomePublicationAuthority(dir, () => publishCredentialSync(() => atomicWriteFile(getAuthStorePath(), JSON.stringify(disk, null, 2) + "\n", undefined, {
-      beforeRename: () => { releaseEpoch = holdWriterEpoch(dir); },
+      beforeRename: () => {
+        if (!guard.isMine()) throw new OAuthMutationBusyError("auth.json was changed by another process meanwhile, try again");
+        releaseEpoch = holdWriterEpoch(dir);
+      },
       validateBeforeRename: document.validateBeforeRename,
       afterRename: () => { releaseEpoch?.(); },
     })));
@@ -500,11 +501,13 @@ function distinctAccountId(cred: OAuthCredentials, accounts: readonly ProviderAc
 
 function normalizeAccount(value: unknown): ProviderAccount | null {
   if (!value || typeof value !== "object") return null;
-  const candidate = value as Partial<ProviderAccount>;
-  if (typeof candidate.id !== "string" || candidate.id.length === 0) return null;
-  const credential = normalizeCredential(candidate.credential);
+  const entry = value as Partial<ProviderAccount>;
+  if (typeof entry.id !== "string" || entry.id.length === 0) return null;
+  const credential = normalizeCredential(entry.credential);
   if (!credential) return null;
-  const account: ProviderAccount = { id: candidate.id, credential };
+  const candidate = withoutUsedTokenPause(entry, credential.refresh);
+  const account: ProviderAccount = { id: entry.id, credential };
+  if (candidate.usedTokenPause) account.usedTokenPause = candidate.usedTokenPause;
   if (typeof candidate.alias === "string" && candidate.alias.trim()) account.alias = candidate.alias.trim();
   if (candidate.needsReauth === true) account.needsReauth = true;
   if (candidate.refreshAttentionGeneration === credentialGeneration(credential)) {
@@ -540,6 +543,9 @@ function normalizeAccount(value: unknown): ProviderAccount | null {
   if (candidate.loginOrigin === "kiro-device") account.loginOrigin = candidate.loginOrigin;
   return account;
 }
+
+/** Whether this version reads an entry of "accounts". It leaves the others out and keeps them in the file. */
+export const isReadableAccount = (entry: unknown): boolean => normalizeAccount(entry) !== null;
 
 function normalizeAccountSet(raw: unknown): { set: ProviderAccountSet | null; wasLegacy: boolean; parsed?: (ProviderAccount | null)[] } {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { set: null, wasLegacy: false };
@@ -734,6 +740,55 @@ function serializeMutation<T>(work: () => Promise<T>, retainedValues: readonly u
 }
 /** `now` and `sleep` are test seams. */
 export type OAuthStoreLockOptions = Pick<OAuthFileLockOptions, "waitTimeoutMs" | "now" | "sleep">;
+const accountTokenKey = (provider: string, account: ProviderAccount): string => JSON.stringify([provider, account.id, account.credential.refresh]);
+const accountTokenKeys = (store: AuthStore): string[] => Object.entries(store).flatMap(([provider, set]) => set.accounts.map(account => accountTokenKey(provider, account)));
+
+/**
+ * A login can bring a token that is used up or on its way right now. The write that stores it also blocks it for
+ * older versions, which know nothing about that. The end of the exchange, or the next start, lifts a needless block.
+ */
+function blockNewUsedTokens(store: AuthStore, known: ReadonlySet<string>): void {
+  for (const [provider, set] of Object.entries(store)) {
+    const policy = credentialProviderPolicy(provider);
+    if (policy.class === "durable") continue;
+    for (const account of set.accounts) {
+      const { refresh } = account.credential;
+      if (refresh === "" || account.usedTokenPause?.token === usedTokenDigest(refresh) || known.has(accountTokenKey(provider, account))) continue;
+      if (mustNotSend(credentialGrant(policy.issuer, refresh))) account.usedTokenPause = { token: usedTokenDigest(refresh), at: Date.now() };
+    }
+  }
+}
+
+/**
+ * The lock of auth.json. A writer of this version whose lock looks abandoned can still be suspended. It checks its
+ * lock inside the publication fence before it replaces the file, and whoever takes a lock passes the fence once
+ * before it reads. So such a writer is either finished by then or never publishes its old copy. Older versions check
+ * nothing, so their lock is taken over only when their process is gone.
+ */
+async function lockAuthStore(options?: OAuthStoreLockOptions): Promise<OAuthFileLockGuard> {
+  const alive = new Map<string, number>();
+  const guard = await createOAuthFileLock({
+    ...options, path: getAuthStoreLockPath(), staleAfterMs: AUTH_STORE_LOCK_STALE_MS, mark: { fenced: 1 },
+    async mayRemove(bytes) {
+      let content: { pid?: unknown; fenced?: unknown } = {};
+      try { content = JSON.parse(bytes) ?? {}; } catch { /* half written: its owner had not read the file */ }
+      if (content.fenced === 1) return true;
+      if ((alive.get(bytes) ?? 0) > performance.now()) return false;
+      const gone = isOlderOwnerGone(content);
+      if (!gone) alive.set(bytes, performance.now() + 5_000);
+      return gone;
+    },
+  }).acquire();
+  try { await withCredentialPublicationFenceAsync(getConfigDir(), async () => {}); }
+  catch (error) { guard.release(); throw error; }
+  return guard;
+}
+
+/** Returns once every write of auth.json that began before has ended or can no longer publish. */
+export async function waitForAuthStoreWrites(): Promise<void> {
+  (await lockAuthStore({ waitTimeoutMs: REFRESHED_TOKEN_COMMIT_WAIT_MS })).release();
+}
+
 interface MutationOptions<T> {
   waitMs?: number;
   assertBeforePersist?: () => void;
@@ -757,7 +812,7 @@ function mutateAuthDocument<T>(
   explicitLogin = false,
 ): Promise<T> {
   return serializeMutation(async () => {
-    const guard = await createOAuthFileLock({ ...options?.lock, path: getAuthStoreLockPath(), staleAfterMs: AUTH_STORE_LOCK_STALE_MS }).acquire();
+    const guard = await lockAuthStore(options?.lock);
     try {
       const document = readAuthDocument(explicitLogin ? "login" : "write");
       const fields = new OAuthStoreFields();
@@ -774,7 +829,9 @@ function mutateAuthDocument<T>(
           revision: account.credentialRevision && { ...account.credentialRevision },
         }])) : undefined,
       }]));
+      const knownTokens = new Set(accountTokenKeys(store));
       const result = await fn(store, fields);
+      blockNewUsedTokens(store, knownTokens);
       // Only providers whose credentials this mutation actually removed leave the downgrade
       // backup; a no-op removal names none. The result decides, so it is read here.
       const scrubbedProviders = options?.scrubLegacyBackup?.(result) ?? [];
@@ -823,7 +880,7 @@ function mutateAuthDocument<T>(
       // Receipt-producing mutations need the revision assigned by the bookkeeping above, not the
       // provisional value visible inside their callback. Finalization cannot await or mutate disk.
       options?.finalizeResult?.(result, store);
-      const publish = () => { if (options?.withConfigLock) options.assertBeforePersist?.(); persist(store, document, fields); };
+      const publish = () => { if (options?.withConfigLock) options.assertBeforePersist?.(); persist(store, document, fields, guard); };
       if (options?.withConfigLock) withConfigMutationLockSync(publish); else publish();
       if (scrubbedProviders.length > 0) scrubLegacyBackup(scrubbedProviders);
       // A committed observer may establish ordering before the generic selection
@@ -1779,6 +1836,57 @@ export async function mergeAccountCredential(
   }, [provider, accountId, safe, opts.expectedGeneration], opts.refreshedToken
     ? { assertBeforePersist: opts.assertBeforePersist, waitMs: REFRESHED_TOKEN_COMMIT_WAIT_MS, lock: { waitTimeoutMs: REFRESHED_TOKEN_COMMIT_WAIT_MS, ...opts.storeLock } }
     : { lock: opts.storeLock });
+}
+export interface ExchangedCredentialUpdate {
+  provider: string;
+  accountId: string;
+  loginId?: string;
+  expectedGeneration: string;
+  /** Builds the new credential from the stored one. Undefined if the account changed in a way that no generation shows. */
+  credential(stored: OAuthCredentials): OAuthCredentials | undefined;
+  /** No access token yet: the account keeps its marks. */
+  partial: boolean;
+  /** A mark from before the exchange is answered by it. A newer mark stays, and so does a verification hold. */
+  clearMark: boolean;
+  /** The provider ended the session together with this answer. */
+  needsLogin?: boolean;
+}
+
+/** Store the result of one token exchange in every account that held the token, in one write. */
+/** Pause accounts for older versions, or lift that pause. An account that changed since is left alone. */
+export async function setUsedTokenPauses(changes: readonly { provider: string; accountId: string; generation: string; paused: boolean }[]): Promise<void> {
+  await mutateStore(store => {
+    for (const change of changes) {
+      const account = store[oauthCredentialSlot(change.provider)]?.accounts.find(entry => entry.id === change.accountId);
+      if (!account || credentialGeneration(account.credential) !== change.generation) continue;
+      if (change.paused) account.usedTokenPause = { token: usedTokenDigest(account.credential.refresh), at: Date.now() };
+      else delete account.usedTokenPause;
+    }
+  });
+}
+
+export async function commitExchangedCredentials(updates: readonly ExchangedCredentialUpdate[]): Promise<void> {
+  await mutateStore(store => {
+    for (const update of updates) {
+      const provider = oauthCredentialSlot(update.provider);
+      const account = store[provider]?.accounts.find(entry => entry.id === update.accountId);
+      if (!account || account.loginId !== update.loginId || credentialGeneration(account.credential) !== update.expectedGeneration) continue;
+      const updated = update.credential(account.credential);
+      if (!updated) continue;
+      const credential = normalizeCredential(updated);
+      if (!credential) throw new Error("Refusing to persist invalid OAuth credential");
+      if (isAnthropicInstanceId(provider)) assertAnthropicCredentialSource(provider, credential);
+      // The provider kept the refresh token, so it may be sent again.
+      if (credential.refresh === account.credential.refresh) delete account.usedTokenPause;
+      account.credential = credential;
+      delete account.refreshAttentionGeneration;
+      if (update.clearMark && !update.partial && account.needsReauthReason !== "verify_account") {
+        delete account.needsReauth;
+        delete account.needsReauthReason;
+      }
+      if (update.needsLogin) account.needsReauth = true;
+    }
+  }, [], { waitMs: REFRESHED_TOKEN_COMMIT_WAIT_MS, lock: { waitTimeoutMs: REFRESHED_TOKEN_COMMIT_WAIT_MS } });
 }
 // A late refresh failure must not change an operator-paused account's health. Check under
 // the mutation lock, not before awaiting it, so a concurrent pause cannot be overwritten.

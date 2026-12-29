@@ -1,6 +1,10 @@
 import { describe, expect, test } from "bun:test";
+import { copyFileSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { namespaceCommand } from "../../native/ocx-e2e/drive/network";
 import { namespaceGate } from "../helpers/netns";
+import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { repoPath } from "../helpers/repo-root";
 
 const reason = namespaceGate();
@@ -33,3 +37,30 @@ describe.skipIf(reason !== null)("D12 real pool processes", () => {
   test("reads complete rows while a simulator is still writing one", run("unfinished-row"), 120_000);
   test("rejects a row still unfinished after the simulator has ended", run("truncated-ledger"), 120_000);
 });
+
+test("a D12 simulator answers its prompt while another one is still writing a row", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "ocx-d12-ledger-"));
+  try {
+    copyFileSync(repoPath("native/ocx-e2e/sim/acp-child.ts"), join(folder, "agy.ts"));
+    writeFileSync(join(folder, "script.json"), JSON.stringify({ actions: ["answer"] }));
+    writeFileSync(join(folder, "ready-0"), "");
+    // The simulator counts the prompts right after it has recorded its own, so the other row has to begin in between.
+    writeFileSync(join(folder, "writer.ts"), [
+      'import fs from "node:fs";',
+      'import { syncBuiltinESMExports } from "node:module";',
+      "const append = fs.appendFileSync;",
+      "fs.appendFileSync = (path, row, options) => {",
+      "  append(path, row, options);",
+      '  if (row.includes("session/prompt")) append(path, \'{"kind":"stdin","li\');',
+      "};",
+      "syncBuiltinESMExports();",
+    ].join("\n"));
+    const prompt = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "session/prompt", params: {} }) + "\n";
+    const simulator = Bun.spawn([process.execPath, "--preload", join(folder, "writer.ts"), join(folder, "agy.ts"), "acp"], { stdin: Buffer.from(prompt), stdout: "pipe", stderr: "pipe" });
+    const [code, stdout, stderr] = await Promise.all([simulator.exited, new Response(simulator.stdout).text(), new Response(simulator.stderr).text()]);
+    expect([code, stderr]).toEqual([0, ""]);
+    expect(stdout.trim().split("\n").map(line => JSON.parse(line)).at(-1)).toEqual({ jsonrpc: "2.0", id: 1, result: { stopReason: "end_turn" } });
+  } finally {
+    removeTreeWithRetry(folder);
+  }
+}, 20_000);

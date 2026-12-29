@@ -183,17 +183,35 @@ describe("#5624 update failure at each step keeps the previous install and servi
       deps: { rename: renameAt(2, "throw-after", packageDir) },
     });
     expect(tx.phase).toBe("double-fault");
+    expect(tx.error).toContain(".ocx-lkg-1.0.0");
     expect(existsSync(join(scopeDir, ".ocx-recovery.json"))).toBe(true);
     expect(recoveryFor(tx)).toEqual({ action: "manual", reason: "launcher-unavailable" });
     const guidance = npmUpdateFailureGuidance({ ...tx, pkgName: PKG, version: "2.0.0", tag: "latest" });
     expect(guidance.previousVersionKept).toBe(false);
     const text = guidance.lines.join(" ");
     expect(text).toContain(".ocx-recovery.json");
+    expect(text).toContain("kept folder named in the error above");
     expect(text).toContain("'ocx status'");
     expect(text).toContain("'ocx stop'");
     expect(text).toContain("npm install -g");
     expect(text.indexOf("'ocx status'")).toBeLessThan(text.indexOf("npm install -g"));
     expect(text.indexOf("'ocx stop'")).toBeLessThan(text.indexOf("npm install -g"));
+  });
+
+  test("double fault without recovery marker: error still names the kept folder and guidance points to it", () => {
+    mkdirSync(join(scopeDir, ".ocx-recovery.json"));
+    const tx = journaledNpmUpdate({
+      packageDir, stateHome: packageDir + "-home", pkgName: PKG, targetVersion: "2.0.0", tag: "latest",
+      runNpm: stagingNpm("2.0.0"),
+      deps: { rename: renameAt(2, "throw-after", packageDir) },
+    });
+    expect(tx.phase).toBe("double-fault");
+    expect(tx.error).toContain(".ocx-lkg-1.0.0");
+    const guidance = npmUpdateFailureGuidance({ ...tx, pkgName: PKG, version: "2.0.0", tag: "latest" });
+    expect(guidance.previousVersionKept).toBe(false);
+    const text = guidance.lines.join(" ");
+    expect(text).toContain(".ocx-recovery.json");
+    expect(text).toContain("kept folder named in the error above");
   });
 });
 

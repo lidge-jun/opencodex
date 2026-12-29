@@ -21,9 +21,9 @@ export function updateSourceFunction(...args: string[]) {
     const { mayStart } = guardedUpdateIo(deps);
     const npmRollbackFailure = deps.npmRollbackFailure ?? describeFailure;
     const markStateSnapshotSwapped = deps.markStateSnapshotSwapped ?? recordSwap;
-    const execute = new Function(...args.slice(0, -1), "createNpmStateSnapshotIfAllowed", "interruptedRestoreRefusal", "mayStart", "markStateSnapshotSwapped", "npmRollbackFailure", args.at(-1)!);
+    const execute = new Function(...args.slice(0, -1), "createNpmStateSnapshotIfAllowed", "interruptedRestoreRefusal", "mayStart", "markStateSnapshotSwapped", "npmRollbackFailure", "selectorRepairHint", args.at(-1)!);
     // Rollback evidence of the npm lane; own bindings, so an extracted body cannot leak them as globals.
     return execute({ activationJournal: null, get launcherState() { return this; }, failedStart: null, npmBackup: null, latestStateSnapshot: null, stopAttempted: false, ...deps, ...guardedUpdateIo(deps) },
-      createNpmStateSnapshotIfAllowed, interruptedRestoreRefusal, mayStart, markStateSnapshotSwapped, npmRollbackFailure);
+      createNpmStateSnapshotIfAllowed, interruptedRestoreRefusal, mayStart, markStateSnapshotSwapped, npmRollbackFailure, deps.selectorRepairHint ?? (() => "fixture repair hint"));
   };
 }

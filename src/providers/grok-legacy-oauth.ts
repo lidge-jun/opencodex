@@ -14,6 +14,7 @@
  *    Mode 403 (`[WKE=privacy-mode:legacy]`) terminal detection and clean `needs_login` / `not_eligible`
  *    classification.
  */
+import { CredentialNotSentError, provenNotSent, reportRotatedToken, type ReportRotatedToken } from "../oauth/credential-protocol/exchange";
 import { abortError, sleepWithAbort } from "../lib/upstream-retry";
 import { XAI_OAUTH_CLIENT_ID, XAI_OAUTH_SCOPE } from "../oauth/xai";
 import type { OAuthController, OAuthCredentials } from "../oauth/types";
@@ -578,7 +579,7 @@ function jitterDelay(attempt: number, random: () => number): number {
  */
 export async function refreshGrokLegacyOAuthToken(
   refreshToken: string,
-  deps: GrokLegacyFetchDeps & { maxAttempts?: number } = {},
+  deps: GrokLegacyFetchDeps & { maxAttempts?: number; onRotated?: ReportRotatedToken } = {},
 ): Promise<OAuthCredentials> {
   if (!refreshToken.trim()) {
     throw new GrokLegacyOAuthError("needs_login", "xAI Grok (Legacy OAuth) credentials have no refresh token");
@@ -589,7 +590,10 @@ export async function refreshGrokLegacyOAuthToken(
   const sleep = deps.sleep ?? ((ms: number) => sleepWithAbort(ms, deps.signal));
   const maxAttempts = deps.maxAttempts ?? 3;
 
-  const endpoints = await discoverGrokLegacyOAuthEndpoints({ fetch: fetchFn, signal: deps.signal });
+  const endpoints = await discoverGrokLegacyOAuthEndpoints({ fetch: fetchFn, signal: deps.signal }).catch((cause: unknown) => {
+    // Nothing carried the refresh token yet.
+    throw cause instanceof Error ? Object.assign(cause, { requestNotSent: true }) : cause;
+  });
 
   for (let attempt = 1; ; attempt++) {
     let response: Response;
@@ -613,6 +617,7 @@ export async function refreshGrokLegacyOAuthToken(
       if (isRedirectRefusal(error)) throw new GrokLegacyOAuthRedirectError();
       const name = (error as { name?: string } | undefined)?.name;
       if (name === "AbortError" || name === "TimeoutError") throw error;
+      if (provenNotSent(error, endpoints.tokenEndpoint)) throw new CredentialNotSentError("xAI token endpoint could not be reached", { cause: error });
       throw new GrokLegacyOAuthError(
         "provider_unreachable",
         "xAI token refresh failed: network error",
@@ -628,6 +633,7 @@ export async function refreshGrokLegacyOAuthToken(
       if (!payload) {
         throw new GrokLegacyOAuthError("invalid_response", "xAI OAuth endpoint returned an invalid token payload");
       }
+      await reportRotatedToken(payload.refresh_token, refreshToken, deps.onRotated);
       return credentialsFromPayload(payload, now(), refreshToken);
     }
 

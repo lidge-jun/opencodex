@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { errorText, runAll } from "../../drive/launch";
 import { assertEgressBlocked, requireNamespace } from "../../drive/network";
 import { assertRelayed, Child, defaults, Home, MODEL, type Files, type Settings } from "./pair";
 import { capabilityProof, connectionProof, fingerprintOf, relayProof, send, sendAsChild, UnprovenHome, valuesOf, type Head } from "./wire";
@@ -62,39 +63,28 @@ async function play(group: Group, id: string, check: () => void | Promise<void>)
   try {
     await check();
   } catch (error) {
-    throw new Error(group + "/" + id, { cause: error });
+    throw new Error(group + "/" + id + ": " + errorText(error), { cause: error });
   }
   played.add(group + "/" + id);
 }
 
 async function withHome(use: (home: Home) => Promise<void>, settings?: Settings) {
   const home = new Home();
-  try {
+  await runAll([async () => {
     await home.start(settings);
     await use(home);
-  } finally {
-    await home.end();
-  }
+  }, () => home.end()]);
 }
 /** A linked Child. It is detached at the end, unless the case has done so, and must leave nothing. */
 async function withChild(home: Home, use: (child: Child) => Promise<void>, before?: Files) {
   const child = new Child(home, binary, before);
-  let failure: unknown;
-  try {
+  await runAll([async () => {
     assert.equal(await child.attach("box-" + crypto.randomUUID().slice(0, 8)), 0, child.refusal);
     child.tunnel.requests();
     await use(child);
     if (child.relayRuns()) assert.equal((await child.run("disconnect")).code, 0);
     assert(!child.relayRuns(), "the relay outlived the detach");
-  } catch (error) {
-    failure = error;
-  }
-  try {
-    await child.end();
-  } catch (error) {
-    failure ??= error;
-  }
-  if (failure !== undefined) throw failure;
+  }, () => child.end()]);
 }
 
 const authHeaders = ["authorization", "x-opencodex-api-key"];
@@ -308,9 +298,8 @@ async function roundtrip(home: Home, row: Suite["journalRoundtripCases"][number]
   const child = new Child(home, binary, { config: row.preAttachToml, catalog: row.preAttachCatalog });
   const refused = row.expectedDetachOutcome === "refuse_conflict";
   const local = (text: string | null) => text?.replaceAll(FIXTURE_PORT, String(child.port)) ?? null;
-  let failure: unknown;
   let served = "";
-  try {
+  await runAll([async () => {
     const code = await child.attach("box-" + crypto.randomUUID().slice(0, 8));
     assert.equal(code === 0, row.expectedAttachOk, child.refusal);
     if (code !== 0) assert(child.refusal.includes("child_external_provider_conflict"), child.refusal);
@@ -348,15 +337,7 @@ async function roundtrip(home: Home, row: Suite["journalRoundtripCases"][number]
     if (row.midSessionMutation.kind !== "tamper_catalog") assert.equal(files.config, local(row.expectedFinalToml));
     // A real Home writes its catalog anew for each answer, without the line break at the end of the fixture's copy.
     assert.equal(files.catalog, row.expectedFinalCatalog === HOME_CATALOG ? served : row.expectedFinalCatalog);
-  } catch (error) {
-    failure = error;
-  }
-  try {
-    await child.end(refused && child.relayRuns());
-  } catch (error) {
-    failure ??= error;
-  }
-  if (failure !== undefined) throw failure;
+  }, () => child.end(refused && child.relayRuns())]);
 }
 
 /** One Home for all rows of a case. "use" starts it again if it has other settings, "forget" says that it may have. */
@@ -369,11 +350,7 @@ async function withSettings(body: (home: Home, use: (settings: Settings) => Prom
     await home.start(settings);
     current = JSON.stringify(settings);
   };
-  try {
-    await body(home, use, () => { current = ""; });
-  } finally {
-    await home.end();
-  }
+  await runAll([() => body(home, use, () => { current = ""; }), () => home.end()]);
 }
 
 const settings = () => withSettings(async (home, use) => {

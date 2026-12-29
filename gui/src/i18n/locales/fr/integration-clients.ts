@@ -98,6 +98,7 @@ export const integrationClients: Record<keyof typeof source, string> = {
   "integrations.native.error.notInstalled": "Grok Build n’est pas installé ; il n’y a donc rien à modifier.",
   "integrations.native.error.configBusy": "La configuration est en cours d’enregistrement ailleurs et n’a pas pu être modifiée. Réessayez dans un instant.",
   "integrations.native.error.desktopUnsafeMetadata": "Les métadonnées de Claude Desktop dans {path} n’ont pas pu être lues en toute sécurité ; sa bibliothèque n’a donc pas été modifiée.",
+  "integrations.native.error.claudeUnsafeMetadata": "Une modification interrompue des paramètres de Claude Code n’a pas pu être terminée ; les paramètres sont restés tels quels.",
   "integrations.native.error.desktopCleanupIncomplete": "Claude Desktop pointe vers le mode standard, mais d’anciens fichiers d’identifiants opencodex subsistent ici : {paths}.",
   "integrations.native.msg.desktopDisabled": "Intégration Claude Desktop désactivée.",
   "integrations.native.msg.desktopEnabled": "Intégration Claude Desktop activée.",

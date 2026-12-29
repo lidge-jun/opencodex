@@ -98,6 +98,7 @@ export const integrationClients: Record<keyof typeof source, string> = {
   "integrations.native.error.notInstalled": "Grok Build がインストールされていないため、変更できません。",
   "integrations.native.error.configBusy": "別の場所で設定を保存中のため、変更できませんでした。しばらくしてから再試行してください。",
   "integrations.native.error.desktopUnsafeMetadata": "{path} の Claude Desktop メタデータを安全に読み取れなかったため、ライブラリは変更されませんでした。",
+  "integrations.native.error.claudeUnsafeMetadata": "中断された Claude Code の設定変更を完了できなかったため、設定はそのまま残しました。",
   "integrations.native.error.desktopCleanupIncomplete": "Claude Desktop は標準モードを指していますが、古い opencodex 認証情報ファイルが残っています: {paths}。",
   "integrations.native.msg.desktopDisabled": "Claude Desktop 連携を無効にしました。",
   "integrations.native.msg.desktopEnabled": "Claude Desktop 連携を有効にしました。",

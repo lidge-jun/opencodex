@@ -7,6 +7,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 
+import { codexConfigProgress, keepCodexChange } from "./change-record";
 import { publishCodexArtifact, publishCodexConfigIfUnchanged, replaceIfUnchanged } from "./inject/config-write-section";
 import { ConfigWriteContentChanged, configDigest, publishedCodexProfile, publishedConfigDigest, withConfigWriteLockHeld, type LockHandle } from "./config-write-lock";
 import type { CodexWriteLockResult, CodexWriteLockSkipReason } from "./codex-write-lock";
@@ -438,12 +439,15 @@ export function restoreCodexPreImages(
         continue;
       }
       publishCodexArtifact(path, held, replaceIfUnchanged(decided, bytes));
+      // The config.toml that this injection made is gone again, and its record has to say so.
+      if (name === "config" && bytes === null) codexConfigProgress(held, "")?.landed();
     } catch {
       unrestored.push(name);
     }
   }
   return { complete: unrestored.length === 0, unrestored };
   });
+  if (!locked.ok || !locked.value.complete) keepCodexChange(heldConfigWriteLock);
   if (locked.ok) return locked.value;
   // The section can no longer publish (its destination changed). Name only what still differs
   // from its preimage; a surface already holding it was not left partial.
@@ -508,7 +512,7 @@ export function recomputeInjectWitness(options: {
 /** Project a non-acquired lock result into the injection result shape. */
 export function codexInjectLockOutcome(
   result: Exclude<CodexWriteLockResult<unknown>, { status: "acquired" }>,
-): { success: false; message: string; retryable: boolean } | {
+): { success: false; message: string; retryable: boolean; routedWithoutRow?: boolean } | {
   success: true; status: "skipped"; skippedReason: CodexWriteLockSkipReason; message: string;
 } {
   if (result.status === "skipped") {
@@ -540,5 +544,6 @@ export function codexInjectLockOutcome(
     success: false,
     retryable: false,
     message: `Codex configuration was not written: ${result.message}`,
+    ...(result.routedWithoutRow ? { routedWithoutRow: true } : {}),
   };
 }

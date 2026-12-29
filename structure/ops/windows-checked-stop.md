@@ -171,10 +171,29 @@ terminate, the exit watch, the Part B port sampler and the listener identity.
 For Scheduler registration, Part A queries the exact root task with `schtasks /query /tn` and
 `/hresult`. On Windows x64 it prepares native exit-code capture during executable lookup,
 then reads the full exit code from the spawned process handle. Only
-`0x80070002` establishes absence. Bun's truncated process status cannot prove that result.
-Where a full exit code is unavailable, the local Scheduler COM API can still confirm the task
-or report `ERROR_FILE_NOT_FOUND` from `GetTask` within the remainder of the same 2 s budget.
-Denied access, incomplete evidence, and late answers keep the registration unknown.
+`0x80070002` establishes absence of the task itself. Bun's truncated process status cannot prove that
+result. Because `\opencodex-proxy` is a fixed machine-wide task name, existence alone does not prove
+the task belongs to this `OPENCODEX_HOME`. When the direct query finds the root task, Part A reads
+its XML with `schtasks /query /tn \opencodex-proxy /xml` within the remainder of the same 2 s
+registration-probe budget (and within any outer cap/signal) and classifies ownership with
+`classifyWindowsTaskXmlOwnership` (`src/service/windows-taskxml.ts`). A recognized OpenCodex task
+XML (interactive, legacy, or non-service-account headless, enabled or disabled, single unprefixed
+`Actions`/`Exec` running `wscript.exe /b /nologo "<launcher>"` with no non-empty working directory,
+restricted principal children rejecting service/built-in/localized-authority accounts, exact legacy
+or three-recovery-trigger scope parity, valid settings, no `Data` block, prefixed tags, or numeric
+XML character references) whose launcher matches this home (lexical, local realpath/junction/`subst`,
+or `#3064` console-lossy match) is `present`. Only a positively verified foreign home's valid
+OpenCodex task XML — an absolute local path with no traversal, trailing-dot/space, or ADS segments,
+no console non-ASCII/substitution ambiguity, no local realpath/junction/`subst` or Windows 8.3
+short-name alias ambiguity with this home, and a canonical `opencodex-service-launcher.vbs`/`.js`
+basename outside this home — maps to `absent`, so Part A skips `endTask()` and never touches another
+home's task. If console `schtasks /query /xml` did not match this home while either path involves
+non-ASCII or substitution characters (`?`, U+FFFD, OEMCP/1252 mojibake, or `WideCharToMultiByte`
+best-fit mapping), or where a full x64 exit code is unavailable, the local `Schedule.Service` COM
+API runs within the remainder of the same 2 s budget and either reports `ERROR_FILE_NOT_FOUND` from
+`GetTask` (`absent`) or returns base64 UTF-8 `$task.Xml` for the same strict lossless ownership
+check. Denied access, empty/truncated/malformed/tampered XML, ambiguous paths, and late answers keep
+the registration `unknown`.
 `src/service/windows-task-instance-stop.ts` keeps the root registration and its running instances
 in one Task Scheduler COM session. It passes the registered XML and the helper's current account as
 base64 UTF-8 to preserve Unicode through the console. The live adapter checks the recognized task

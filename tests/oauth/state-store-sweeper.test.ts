@@ -137,7 +137,6 @@ describe("state-store sweeper", () => {
       "anthropic-family-quota",
       "anthropic-rate-pauses",
       "anthropic-cooldown-generations",
-      "xai-refresh-verdicts",
       // #3019: the WHAM 401 recovery budget. Registered here deliberately — the inventory
       // is hand-maintained so a new store cannot be added without someone deciding it has
       // an owner and a sweep policy.
@@ -598,7 +597,8 @@ describe("state-store sweeper", () => {
       await saveCredential("anthropic", {
         access: "late-quota-token",
         refresh: "late-quota-refresh",
-        expires: Date.now() + 60_000,
+        // Fresh beyond the refresh skew, so that the first request is the quota request.
+        expires: Date.now() + 3_600_000,
         accountId: "late-quota-account",
       });
       const accountId = getAccountSet("anthropic")!.activeAccountId;
@@ -606,11 +606,15 @@ describe("state-store sweeper", () => {
       let started!: () => void;
       const startedPromise = new Promise<void>(resolve => { started = resolve; });
       const gate = new Promise<void>(resolve => { release = resolve; });
-      let calls = 0;
-      globalThis.fetch = (async () => {
-        calls += 1;
+      const calls: string[] = [];
+      let deleted = false;
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const { pathname } = new URL(input instanceof Request ? input.url : String(input));
+        calls.push(pathname);
+        // Only a cached row could still show the quota of the deleted provider.
+        if (deleted || pathname !== "/api/oauth/usage") return new Response("{}", { status: 503 });
         started();
-        if (calls === 1) await gate;
+        await gate;
         return new Response(JSON.stringify({
           five_hour: { utilization: 12 },
           seven_day: { utilization: 34 },
@@ -627,15 +631,16 @@ describe("state-store sweeper", () => {
       registerStateStore(quotaRegistration);
 
       const late = fetchProviderQuotaReports(config, true);
-      await startedPromise;
+      await Promise.race([startedPromise, late.then(() => { throw new Error("no quota request was made"); })]);
+      expect(calls).toEqual(["/api/oauth/usage"]);
       delete config.providers.anthropic;
       reconcileStateGeneration(context(0));
       release();
       await late;
+      deleted = true;
 
       expect(getCachedProviderAccountQuota("anthropic", accountId)).toBeNull();
       expect((await fetchProviderQuotaReports(staleConfig, false)).reports).toEqual([]);
-      expect(calls).toBe(1);
     } finally {
       globalThis.fetch = originalFetch;
       clearAccountQuotaCache();

@@ -1,8 +1,9 @@
+import { refreshAccessToken } from "../helpers/refresh-stored-account";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { getLoginStatus, OAUTH_PROVIDERS, refreshAnthropicAccountWithLock } from "../../src/oauth";
+import { getLoginStatus, OAUTH_PROVIDERS, } from "../../src/oauth";
 import { loginAnthropic, refreshAnthropicToken, AnthropicOAuthFlow } from "../../src/oauth/anthropic";
 import { bindAnthropicIdentity, mergeAnthropicIdentity, resolveAnthropicAccountIdentity } from "../../src/oauth/anthropic-identity";
 import { newerClaudeCredential } from "../../src/oauth/anthropic-continuity";
@@ -129,7 +130,7 @@ test("refresh updates observed tier and clears an observed unknown", async () =>
   for (const [organization, expected] of [[{ organization_type: "claude_pro" }, "pro"], [{}, null]] as const) {
     anthropicFetch(organization);
     const stored = getAccountCredential("anthropic", id)!;
-    await refreshAnthropicAccountWithLock("anthropic", id, def, stored);
+    await refreshAccessToken("anthropic", id, def, stored);
     expect(getLoginStatus("anthropic").accounts![0]!.plan).toBe(expected);
   }
 });

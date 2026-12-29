@@ -25,7 +25,7 @@ setDefaultTimeout(SPAWN_BUDGET_MS);
 
 const original = '# original config\nmodel_provider = "openai"\n';
 const injected = '# modified\nmodel_provider = "opencodex"\n';
-const profile = '# generated profile\nmodel_provider = "opencodex"\n';
+const profile = '# OpenCodex proxy profile — use with: codex --profile opencodex\nmodel_provider = "opencodex"\n';
 const deadPid = 1234567;
 const incompleteWarning = "Codex journal recovery was incomplete; the journal was preserved — check the Codex files.";
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -436,6 +436,38 @@ describe("codex-journal recovery diagnostics", () => {
     expect(result.status, result.stderr).toBe(0);
     expect(JSON.parse(result.stdout)).toMatchObject({ link: true, out: { complete: false, profileRestoreFailed: true } });
     expect(readFileSync(join(testDir, "config.toml"), "utf8")).toBe(injected);
+    expect(readFileSync(join(testDir, "opencodex-journal.json"), "utf8")).toBe(journal);
+  });
+  test("profile compensation clears rewrite flags once the profile write lands even if a post-rename hook throws", () => {
+    const journal = seed("process", injected, true);
+    const result = runScript(testDir, `
+      const { spyOn } = require("bun:test");
+      const journalFile = require("./src/codex/journal-file");
+      const lock = require("./src/codex/config-write-lock");
+      const originalPublish = lock.publishConfigWriteTarget;
+      let profileCalls = 0;
+      const removeSpy = spyOn(journalFile, "removeJournal").mockImplementation(() => {});
+      const publishSpy = spyOn(lock, "publishConfigWriteTarget").mockImplementation((configPath, held, target, write) => {
+        if (String(target).endsWith("opencodex.config.toml") && ++profileCalls === 2) {
+          return originalPublish(configPath, held, target, (destination, hooks) => write(destination, {
+            ...hooks,
+            afterRename: renamed => { hooks.afterRename?.(renamed); throw new Error("post-rename check failed"); },
+          }));
+        }
+        return originalPublish(configPath, held, target, write);
+      });
+      let out;
+      try { out = require("./src/codex/journal").restoreJournalState(); }
+      finally { publishSpy.mockRestore(); removeSpy.mockRestore(); }
+      console.log(JSON.stringify({ profileCalls, out }));
+    `);
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      profileCalls: 2,
+      out: { complete: false, journalRetained: true, configRewritten: false, configRestored: false, profileRewritten: false, profileRestored: false },
+    });
+    expect(readFileSync(join(testDir, "config.toml"), "utf8")).toBe(injected);
+    expect(readFileSync(join(testDir, "opencodex.config.toml"), "utf8")).toBe(profile);
     expect(readFileSync(join(testDir, "opencodex-journal.json"), "utf8")).toBe(journal);
   });
 });

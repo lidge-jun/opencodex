@@ -98,6 +98,7 @@ export const integrationClients: Record<keyof typeof source, string> = {
   "integrations.native.error.notInstalled": "尚未安裝 Grok Build，因此沒有可變更的內容。",
   "integrations.native.error.configBusy": "設定正在其他地方儲存中，無法變更。請稍後再試。",
   "integrations.native.error.desktopUnsafeMetadata": "無法安全讀取 {path} 中的 Claude Desktop 中繼資料，因此未變更其設定庫。",
+  "integrations.native.error.claudeUnsafeMetadata": "無法完成一次中斷的 Claude Code 設定變更，因此設定維持原樣。",
   "integrations.native.error.desktopCleanupIncomplete": "Claude Desktop 已指向標準模式，但仍有舊的 opencodex 憑證檔案殘留於：{paths}。",
   "integrations.native.msg.desktopDisabled": "Claude Desktop 整合已停用。",
   "integrations.native.msg.desktopEnabled": "Claude Desktop 整合已啟用。",

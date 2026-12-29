@@ -8,8 +8,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { chmodSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep, toNamespacedPath } from "node:path";
 import { homedir } from "node:os";
+import { icaclsNamesPath } from "../lib/icacls-output.mjs";
 import { trustedWindowsSystemDirectory } from "../service/desktop-supervision.mjs";
 import { parseUpdateContract } from "./state-compatibility.mjs";
 import { PRE_CONTRACT_READS } from "./pre-contract-stores.mjs";
@@ -180,6 +181,7 @@ function readReaderEvidence({ readerContract, readerContractPath, readerVersion 
 
 function applyWindowsPrivateAcl(path, aclDeadline = Date.now() + 10_000) {
   if (process.platform !== "win32") return;
+  const targetPath = toNamespacedPath(resolve(path));
   const trustedSystem32 = realpathSync(resolve(trustedWindowsSystemDirectory()));
   if (basename(trustedSystem32).toLowerCase() !== "system32") fail("Windows system directory is not trusted", "EACL");
   const executable = name => {
@@ -189,32 +191,41 @@ function applyWindowsPrivateAcl(path, aclDeadline = Date.now() + 10_000) {
     if (!stat?.isFile() || stat.isSymbolicLink()) fail(`Windows ACL tool is not a regular file: ${name}`, "EACL");
     return target;
   };
-  const run = (name, args) => {
+  const statusDetail = result => {
+    const parts = [];
+    if (Number.isInteger(result.status)) parts.push(`exit ${result.status}`);
+    if (typeof result.signal === "string" && /^[A-Z0-9_]+$/.test(result.signal)) parts.push(`signal ${result.signal}`);
+    const code = typeof result.error?.code === "string" && /^[A-Z0-9_]+$/.test(result.error.code) ? result.error.code : null;
+    if (code) parts.push(`error ${code}`);
+    else if (result.error) parts.push("spawn error");
+    return parts.length ? ` (${parts.join(", ")})` : "";
+  };
+  const run = (name, args, label = name) => {
     const remaining = aclDeadline - Date.now();
     if (remaining <= 0) fail("Windows ACL operation exceeded its deadline", "EACL");
     const result = spawnSync(executable(name), args, { encoding: "utf8", timeout: remaining, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
-    if (result.error || result.status !== 0) fail(`Windows ACL command failed: ${name}`, "EACL");
+    if (result.error || result.status !== 0) fail(`Windows ACL command failed: ${label}${statusDetail(result)}`, "EACL");
     return String(result.stdout ?? "");
   };
   const findSid = sid => {
     const remaining = aclDeadline - Date.now();
     if (remaining <= 0) fail("Windows ACL operation exceeded its deadline", "EACL");
-    const result = spawnSync(executable("icacls.exe"), [path, "/findsid", `*${sid}`], { encoding: "utf8", timeout: remaining, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
-    if (result.error || result.status !== 0) fail("Windows ACL SID verification failed", "EACL");
-    return String(result.stdout ?? "").includes(path);
+    const result = spawnSync(executable("icacls.exe"), [targetPath, "/findsid", `*${sid}`], { encoding: "utf8", timeout: remaining, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    if (result.error || result.status !== 0) fail(`Windows ACL SID verification failed${statusDetail(result)}`, "EACL");
+    return icaclsNamesPath(String(result.stdout ?? ""), targetPath);
   };
   const removeSid = sid => {
     const remaining = aclDeadline - Date.now();
     if (remaining <= 0) fail("Windows ACL operation exceeded its deadline", "EACL");
-    const result = spawnSync(executable("icacls.exe"), [path, "/remove:g", `*${sid}`], { encoding: "utf8", timeout: remaining, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
-    if (result.error || result.status === null) fail("Windows ACL removal failed", "EACL");
-    if (result.status !== 0 && findSid(sid)) fail("Windows ACL broad grant remains", "EACL");
+    const result = spawnSync(executable("icacls.exe"), [targetPath, "/remove:g", `*${sid}`], { encoding: "utf8", timeout: remaining, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    if (result.error || !Number.isInteger(result.status)) fail(`Windows ACL removal failed${statusDetail(result)}`, "EACL");
+    if (result.status !== 0 && findSid(sid)) fail(`Windows ACL broad grant remains${statusDetail(result)}`, "EACL");
   };
   const identity = run("whoami.exe", ["/user", "/fo", "csv", "/nh"]).match(/S-\d-\d+(?:-\d+)+/i)?.[0];
   if (!identity) fail("Windows user SID is unavailable", "EACL");
-  run("icacls.exe", [path, "/inheritance:r"]);
-  const grant = statSync(path).isDirectory() ? `*${identity}:(OI)(CI)(F)` : `*${identity}:(F)`;
-  run("icacls.exe", [path, "/grant:r", grant]);
+  run("icacls.exe", [targetPath, "/inheritance:r"], "icacls.exe /inheritance:r");
+  const grant = statSync(targetPath).isDirectory() ? `*${identity}:(OI)(CI)(F)` : `*${identity}:(F)`;
+  run("icacls.exe", [targetPath, "/grant:r", grant], "icacls.exe /grant:r");
   for (const sid of ["S-1-1-0", "S-1-5-32-545", "S-1-5-11"]) removeSid(sid);
   if (!findSid(identity)) fail("Windows ACL owner grant could not be verified", "EACL");
   if (["S-1-1-0", "S-1-5-32-545", "S-1-5-11"].some(findSid)) fail("Windows ACL broad grant remains", "EACL");

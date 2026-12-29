@@ -19,6 +19,7 @@ import { Database } from "bun:sqlite";
 import { getConfigDir } from "../config";
 import { catalogHasRoutedEntries, parseCatalogJson } from "./catalog/parsing";
 import { hasOcxRoutedAuthorship } from "./catalog/ownership";
+import { journalIsBlank } from "./journal-file";
 import { codexHistoryBackupId, legacyCodexHistoryBackupId, validateCodexHistoryBackupManifest } from "./history-manifest";
 import {
   hasInjectedCodexRouting,
@@ -385,6 +386,7 @@ function classifyJournal(path: string): NativeRoutedResidueResult {
   const read = readRegularFile(path);
   if (read.kind === "absent") return { kind: "clean" };
   if (read.kind === "indeterminate") return indeterminate("journal", path, read.reason);
+  if (journalIsBlank(path)) return { kind: "clean" };
   let parsed: unknown;
   try {
     parsed = JSON.parse(read.content);

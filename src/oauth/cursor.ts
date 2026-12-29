@@ -7,6 +7,7 @@
  * is sent only to /auth/poll. Tokens and the verifier are never logged — thrown errors and progress
  * messages are status/string only.
  */
+import { CredentialNotSentError, OAuthTokenEndpointError, reportRotatedToken, sendTokenRequest, type ReportRotatedToken } from "./credential-protocol/exchange";
 import { generatePKCE } from "./pkce";
 import type { OAuthController, OAuthCredentials } from "./types";
 
@@ -21,7 +22,7 @@ const POLL_BACKOFF = 1.2;
 const EXPIRY_SKEW_MS = 5 * 60 * 1000;
 const FALLBACK_TTL_MS = 60 * 60 * 1000;
 
-const REFRESH_TIMEOUT_MS = 15_000;
+const REFRESH_TIMEOUT_MS = 30_000;
 const REFRESH_ATTEMPTS = 3;
 const REFRESH_RETRY_BASE_MS = 300;
 
@@ -226,19 +227,21 @@ function refreshTimeoutSignal(parent: AbortSignal | undefined): AbortSignal {
  * {@link CursorRefreshAmbiguousError}). 400/401/403 name a dead grant so the caller can ask for a
  * new login. Errors never include the token value.
  */
-export async function refreshCursorToken(refresh: string, signal?: AbortSignal): Promise<OAuthCredentials> {
+export async function refreshCursorToken(
+  refresh: string, signal?: AbortSignal, _credential?: OAuthCredentials, _accountId?: string, onRotated?: ReportRotatedToken,
+): Promise<OAuthCredentials> {
   for (let attempt = 0; ; attempt++) {
     if (signal?.aborted) throw signal.reason ?? new Error("Cursor token refresh aborted");
     let response: Response;
     try {
-      response = await fetch(CURSOR_REFRESH_URL, {
+      response = await sendTokenRequest(CURSOR_REFRESH_URL, {
         method: "POST",
         headers: { Authorization: `Bearer ${refresh}`, "Content-Type": "application/json" },
         body: "{}",
         signal: refreshTimeoutSignal(signal),
       });
     } catch (err) {
-      if (signal?.aborted) throw err;
+      if (signal?.aborted || err instanceof CredentialNotSentError) throw err;
       throw new CursorRefreshAmbiguousError("no response", { cause: err });
     }
     if (response.ok) {
@@ -250,8 +253,11 @@ export async function refreshCursorToken(refresh: string, signal?: AbortSignal):
         throw new CursorRefreshAmbiguousError("unreadable response", { cause: err });
       }
       if (data.shouldLogout === true) {
-        throw new Error("Cursor token refresh failed: session logged out (invalid_grant)");
+        // The account asks for a new login below, but the only valid token must not be lost before that.
+        if (typeof data.refreshToken === "string" && data.refreshToken !== "" && data.refreshToken !== refresh) await onRotated?.(data.refreshToken, { needsLogin: true });
+        throw new OAuthTokenEndpointError(401, "invalid_grant", "Cursor token refresh failed: session logged out (invalid_grant)");
       }
+      await reportRotatedToken(data.refreshToken, refresh, onRotated);
       if (!data.accessToken) throw new Error("Cursor refresh response missing access token");
       return credentialsFromCursorTokens(data.accessToken, data.refreshToken || refresh);
     }
@@ -262,9 +268,9 @@ export async function refreshCursorToken(refresh: string, signal?: AbortSignal):
     }
     if (response.status >= 500) throw new CursorRefreshAmbiguousError(String(response.status), { status: response.status });
     if (response.status === 400 || response.status === 401 || response.status === 403) {
-      throw new Error(`Cursor token refresh failed: ${response.status} (invalid_grant)`);
+      throw new OAuthTokenEndpointError(response.status, "invalid_grant", `Cursor token refresh failed: ${response.status} (invalid_grant)`);
     }
-    throw new Error(`Cursor token refresh failed: ${response.status}`);
+    throw new OAuthTokenEndpointError(response.status, undefined, `Cursor token refresh failed: ${response.status}`);
   }
 }
 

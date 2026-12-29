@@ -377,7 +377,7 @@ async function exercisePreStop(lane: "Bun" | "Node", evidence: SupervisionEviden
       console: { log() {}, error(notice: string) { expect(notice).toBe(desktopNotice); } },
       process: { execPath: "fixture", exit() { throw exit; } },
       selfLaunchArgv: () => [], launcher: "fixture", mutation: { controlEnvironment: () => ({}) },
-      mutationChildEnvironment: () => ({}), releaseUpdateLease() {}, updateChildStdio: () => "ignore",
+      mutationChildEnvironment: () => ({}), closeActivationBestEffort() {}, releaseUpdateLease() {}, updateChildStdio: () => "ignore",
       spawnSync: () => { counts[0]++; return { status: 0 }; },
       packageMutation: () => { counts[1]++; }, serviceMutation: () => { counts[2]++; },
     });

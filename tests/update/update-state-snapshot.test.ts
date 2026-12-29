@@ -3,7 +3,10 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve, toNamespacedPath } from "node:path";
+import { pathToFileURL } from "node:url";
+import { trustedWindowsSystemDirectory } from "../../src/service/desktop-supervision.mjs";
+import { icaclsNamesPath } from "../../src/lib/icacls-output.mjs";
 import { codexFastPathReason } from "../../src/cli/codex-launcher";
 import { commandNames } from "../../src/cli/registry";
 import { parseCliHead } from "../../src/cli/root";
@@ -882,4 +885,185 @@ describe("U-06 Node state snapshots", () => {
     const rows = [...source.matchAll(/restorable\("([^"]+)",\s*"([^"]+)",/g)].map(match => [match[1], match[2]]);
     expect(RESTORABLE_STATE_STORES.map(row => [row.id, row.filename])).toEqual(rows);
   });
+
+  test.skipIf(process.platform !== "win32")("hardens Windows ACLs for >260-char snapshot and restore paths", () => {
+    const longBase = mkdtempSync(join(tmpdir(), "ocx-state-long-"));
+    // Three 80-char segments keep snapshot/restore targets >260/>300 chars even when tmpdir() is short (e.g. D:\a\_temp or C:\Temp).
+    const longHome = join(longBase, "a".repeat(80), "b".repeat(80), "c".repeat(80));
+    try {
+      mkdirSync(longHome, { recursive: true, mode: 0o700 });
+      write(join(longHome, "config.json"), {
+        providers: { mine: { adapter: "openai", baseUrl: "https://old.example", apiKey: "old" } },
+        apiKeys: [{ id: "old", key: "old" }],
+        userPreference: "before",
+      });
+      write(join(longHome, "state-manifest.json"), manifestWith());
+
+      const snapshot = createStateSnapshot({ home: longHome, roots: {}, readerContract: contract, attemptId: "attempt-long-0001" });
+      const snapshotConfig = join(snapshot.path, "files/opencodex-home/config.json");
+      expect(snapshot.path.length).toBeGreaterThan(260);
+      expect(snapshotConfig.length).toBeGreaterThan(300);
+      expect(readSnapshotManifest(snapshot.path).attemptId).toBe("attempt-long-0001");
+
+      const system32 = trustedWindowsSystemDirectory();
+      const whoami = spawnSync(join(system32, "whoami.exe"), ["/user", "/fo", "csv", "/nh"], { encoding: "utf8", windowsHide: true });
+      const ownerSid = String(whoami.stdout ?? "").match(/S-\d-\d+(?:-\d+)+/i)?.[0];
+      expect(ownerSid).toBeTruthy();
+      const hasSid = (target: string, sid: string) => {
+        const namespaced = toNamespacedPath(resolve(target));
+        const res = spawnSync(join(system32, "icacls.exe"), [namespaced, "/findsid", `*${sid}`], { encoding: "utf8", windowsHide: true });
+        expect(res.status, res.stderr).toBe(0);
+        return icaclsNamesPath(String(res.stdout ?? ""), namespaced);
+      };
+      const assertPrivateAcl = (target: string) => {
+        expect(hasSid(target, ownerSid!)).toBe(true);
+        for (const broad of ["S-1-1-0", "S-1-5-32-545", "S-1-5-11"]) expect(hasSid(target, broad)).toBe(false);
+      };
+      assertPrivateAcl(snapshot.path);
+      assertPrivateAcl(snapshotConfig);
+
+      write(join(longHome, "state-manifest.json"), manifestWith({ config: { format: 3, minReader: 3, kind: "authoritative", rollback: "keep" } }));
+      write(join(longHome, "config.json"), {
+        providers: { mine: { adapter: "openai", baseUrl: "https://old.example", apiKey: "rotated" } },
+        apiKeys: [{ id: "new", key: "new" }],
+        userPreference: "edited-by-N",
+      });
+      const restored = restoreState({ home: longHome, roots: {}, snapshotDir: snapshot.path });
+      expect(restored).toMatchObject({ ok: true, attemptId: "attempt-long-0001" });
+      expect(JSON.parse(readFileSync(join(longHome, "config.json"), "utf8"))).toMatchObject({
+        userPreference: "before",
+        providers: { mine: { apiKey: "rotated" } },
+        apiKeys: [{ id: "new", key: "new" }],
+      });
+      const liveConfig = join(snapshot.path, "live/opencodex-home/config.json");
+      expect(liveConfig.length).toBeGreaterThan(300);
+      expect(existsSync(liveConfig)).toBe(true);
+      assertPrivateAcl(join(longHome, "config.json"));
+      assertPrivateAcl(liveConfig);
+    } finally {
+      rmSync(toNamespacedPath(longBase), { recursive: true, force: true });
+    }
+    expect(existsSync(toNamespacedPath(longBase))).toBe(false);
+  }, 30_000);
+
+  test.skipIf(process.platform !== "win32")("works in a home directory whose name icacls does not print in UTF-8", () => {
+    home = join(root, "\uD64D\uAE38\uB3D9 \u00FC", "\uC624\uD508");
+    seed();
+    const snapshot = createStateSnapshot({ home, roots: {}, readerContract: contract, attemptId: "attempt-name-0001" });
+    write(join(home, "state-manifest.json"), manifestWith({ config: { format: 3, minReader: 3, kind: "authoritative", rollback: "keep" } }));
+    expect(restoreState({ home, roots: {}, snapshotDir: snapshot.path })).toMatchObject({ ok: true, attemptId: "attempt-name-0001" });
+    // A grant to everybody is still noticed there, also on a path that ends in such a name.
+    const icacls = (...args: string[]) => String(spawnSync(join(trustedWindowsSystemDirectory(), "icacls.exe"), [home, ...args], { encoding: "utf8", windowsHide: true }).stdout);
+    expect(icaclsNamesPath(icacls("/findsid", "*S-1-1-0"), home)).toBe(false);
+    icacls("/grant", "*S-1-1-0:(R)");
+    expect(icaclsNamesPath(icacls("/findsid", "*S-1-1-0"), home)).toBe(true);
+    icacls("/remove:g", "*S-1-1-0");
+    expect(icaclsNamesPath(icacls("/findsid", "*S-1-1-0"), home)).toBe(false);
+  }, 30_000);
+
+  test.skipIf(process.platform !== "win32")("preserves non-secret icacls exit and error diagnostics for snapshot and restore failures", () => {
+    seed();
+    const valid = createStateSnapshot({ home, roots: roots(), readerContract: contract, attemptId: "attempt-diag-base" });
+    write(join(home, "state-manifest.json"), manifestWith({ config: { format: 3, minReader: 3, kind: "authoritative", rollback: "keep" } }));
+    write(join(home, "config.json"), {
+      providers: { mine: { adapter: "openai", baseUrl: "https://old.example", apiKey: "rotated" } },
+      apiKeys: [{ id: "new", key: "new" }],
+      userPreference: "edited-by-N",
+    });
+    const preload = join(root, "mock-icacls.cjs");
+    writeFileSync(preload, `
+const cp = require("node:child_process");
+const realSpawnSync = cp.spawnSync;
+globalThis.__icaclsTargets = [];
+cp.spawnSync = (file, args, options) => {
+  if (typeof file === "string" && file.toLowerCase().endsWith("icacls.exe")) {
+    globalThis.__icaclsTargets.push(args?.[0]);
+    const mode = process.env.OCX_TEST_ICACLS_MODE;
+    if (mode === "exit3") {
+      return { status: 3, signal: null, error: undefined, stdout: "", stderr: "C:\\\\Users\\\\secret-operator\\\\ocx\\\\config.json: The system cannot find the path specified.\\r\\n" };
+    }
+    if (mode === "timeout") {
+      return { status: null, signal: "SIGTERM", error: Object.assign(new Error("spawnSync C:\\\\Users\\\\secret-operator\\\\icacls.exe ETIMEDOUT"), { code: "ETIMEDOUT" }), stdout: "", stderr: "" };
+    }
+    if (mode === "findsid5" && Array.isArray(args) && args.includes("/findsid")) {
+      return { status: 5, signal: null, error: undefined, stdout: "", stderr: "C:\\\\Users\\\\secret-operator\\\\denied" };
+    }
+  }
+  return realSpawnSync(file, args, options);
+};
+require("node:module").syncBuiltinESMExports();
+`);
+    const snapUrl = pathToFileURL(repoPath("src/update/state-snapshot.mjs")).href;
+    const restoreUrl = pathToFileURL(repoPath("src/update/state-restore.mjs")).href;
+    const runProbe = (mode: string, body: string) => {
+      const res = spawnSync("node.exe", ["--require", preload, "--input-type=module", "-e", body], {
+        encoding: "utf8",
+        windowsHide: true,
+        env: { ...process.env, OCX_TEST_ICACLS_MODE: mode },
+      });
+      expect(res.status, res.stderr).toBe(0);
+      return JSON.parse(res.stdout.trim());
+    };
+
+    const snapExit3 = runProbe("exit3", `
+      import { createStateSnapshot } from ${JSON.stringify(snapUrl)};
+      try {
+        createStateSnapshot({ home: ${JSON.stringify(home)}, roots: {}, attemptId: "attempt-diag-exit3" });
+        process.exit(2);
+      } catch (err) {
+        console.log(JSON.stringify({ code: err.code, message: err.message, targets: globalThis.__icaclsTargets }));
+      }
+    `);
+    expect(snapExit3.code).toBe("EACL");
+    expect(snapExit3.message).toContain("icacls.exe /inheritance:r");
+    expect(snapExit3.message).toContain("(exit 3)");
+    expect(snapExit3.message).not.toContain("secret-operator");
+    expect(snapExit3.targets.length).toBeGreaterThan(0);
+    expect(snapExit3.targets.every((t: string) => t.startsWith("\\\\?\\"))).toBe(true);
+
+    const snapTimeout = runProbe("timeout", `
+      import { createStateSnapshot } from ${JSON.stringify(snapUrl)};
+      try {
+        createStateSnapshot({ home: ${JSON.stringify(home)}, roots: {}, attemptId: "attempt-diag-timeout" });
+        process.exit(2);
+      } catch (err) {
+        console.log(JSON.stringify({ code: err.code, message: err.message }));
+      }
+    `);
+    expect(snapTimeout.code).toBe("EACL");
+    expect(snapTimeout.message).toContain("icacls.exe /inheritance:r");
+    expect(snapTimeout.message).toContain("(signal SIGTERM, error ETIMEDOUT)");
+    expect(snapTimeout.message).not.toContain("secret-operator");
+
+    const snapFindSid = runProbe("findsid5", `
+      import { createStateSnapshot } from ${JSON.stringify(snapUrl)};
+      try {
+        createStateSnapshot({ home: ${JSON.stringify(home)}, roots: {}, attemptId: "attempt-diag-findsid" });
+        process.exit(2);
+      } catch (err) {
+        console.log(JSON.stringify({ code: err.code, message: err.message }));
+      }
+    `);
+    expect(snapFindSid.code).toBe("EACL");
+    expect(snapFindSid.message).toBe("Windows ACL SID verification failed (exit 5)");
+    expect(snapFindSid.message).not.toContain("secret-operator");
+
+    const restoreExit3 = runProbe("exit3", `
+      import { restoreState } from ${JSON.stringify(restoreUrl)};
+      const res = restoreState({ home: ${JSON.stringify(home)}, roots: ${JSON.stringify(roots())}, snapshotDir: ${JSON.stringify(valid.path)} });
+      console.log(JSON.stringify({ ok: res.ok, error: res.error, targets: globalThis.__icaclsTargets }));
+    `);
+    expect(restoreExit3.ok).toBe(false);
+    expect(restoreExit3.error).toContain("icacls.exe /inheritance:r");
+    expect(restoreExit3.error).toContain("(exit 3)");
+    expect(restoreExit3.error).not.toContain("secret-operator");
+    expect(restoreExit3.targets.length).toBeGreaterThan(0);
+    expect(restoreExit3.targets.every((t: string) => t.startsWith("\\\\?\\"))).toBe(true);
+    for (const file of ["update-snapshot-fence.json", "update-snapshot-receipt.json"]) {
+      const persisted = readFileSync(join(valid.path, file), "utf8");
+      expect(persisted).toContain("icacls.exe /inheritance:r");
+      expect(persisted).toContain("(exit 3)");
+      expect(persisted).not.toContain("secret-operator");
+    }
+  }, 30_000);
 });

@@ -14,8 +14,8 @@ tokens and profile fields are absent from error messages.
 
 The shared OAuth store retains access/refresh tokens and private `workbuddy` metadata
 (`uid`, domain, optional enterprise id and refresh expiry). Personal and enterprise identities
-have distinct account slots. No desktop credential file is read or changed. Shared refresh locks
-serialize renewal and persist rotation; the default refresh policy is lazy-only. Request snapshots
+have distinct account slots. No desktop credential file is read or changed. The [credential refresh protocol](credential-refresh.md)
+serializes renewal and persists rotation; the default refresh policy is lazy-only. Request snapshots
 carry metadata from the same credential as the bearer, including the one-shot 401 refresh and
 generic account-rotation paths. Management account summaries do not expose that metadata.
 

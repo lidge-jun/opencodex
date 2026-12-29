@@ -63,13 +63,14 @@ wrapper is outside the package. Before the first rename the updater writes the n
 into `.ocx-restore` beside the package, and it removes that file once a package is live again. When the package folder is
 missing, the wrapper waits five seconds, renames the folder with exactly that name, which fails if a package came back,
 and removes the file. It runs nothing from it, because the wrapper holds the service token, so this also works for an
-adopted older version. Without the file nothing was interrupted, and an uninstalled package does not come back. A wrapper
-that an older version registered knows only `.ocx-backup-*` and cannot repair this interval. The next `ocx service
-install` or `ocx service repair` replaces it. An update does that only when it manages the service, so the older wrapper
+adopted older version. Without the file nothing was interrupted, and an uninstalled package does not come back. Nothing is
+put back while a state restore in the home is unfinished or cannot be ruled out. A wrapper that an older version registered
+knows only `.ocx-backup-*` and cannot repair this interval. The next `ocx service install` or `repair` replaces it. An update does that only when it manages the service, so the older wrapper
 stays after an update of the package alone or by hand, and after one that stopped early. With a journal present the
 wrapper never uses a `.ocx-backup-*` folder. The wrapper of a Desktop runtime has no package and keeps the exact text of
-v2.100.38, by which `src/service-manager-probe.ts` recognizes an installed one. On other platforms U-07b supplies such an
-entry. Until then the user reinstalls with npm. The next start then cancels the attempt and keeps that installation.
+v2.100.38, by which `src/service-manager-probe.ts` recognizes an installed one. A
+service installed or repaired since then first runs its [startup selector](update-startup-selector.md), which repairs the
+same interval on every platform. Without one the `repair` command that the updater prints does it. After a reinstallation with npm the next start cancels the attempt and keeps that installation.
 
 The launcher has to load before it can repair anything. `src/update/launcher-modules.mjs` follows its static imports, and
 a package that lacks one of those files, or has an empty one, is never swapped in. They are flushed before the first
@@ -84,8 +85,8 @@ A new `ocx update` that finds an abandoned, complete `swapped`, `probation` or `
 records `recovery_required` and keeps its evidence before it starts its own. A `swapped` attempt without a start is
 `cancelled` instead, because it changed no user state. `snapshot` is fixed when the attempt is admitted and is always
 `backups/update-<attempt>` in the same home. An attempt without permission over user state records `snapshotPolicy:
-"not-required"`. `startAttempts` holds `{ id, at, slot }` entries, the first and the latest 31. `rollbackPrepared` is
-reserved for U-08b and holds an owner epoch.
+"not-required"`. `startAttempts` holds `{ id, at, slot }` entries, the first and the latest 31, so its length is no count.
+`rollbackPrepared` holds an owner epoch. The [startup selector](update-startup-selector.md) explains both.
 
 `runLauncherUpdateStartup` runs in `bin/ocx.mjs` before Bun is resolved. `start` and `service install|repair|start` settle
 an abandoned attempt and may enter probation. All other commands do neither and move or remove no package. Children of a
@@ -105,8 +106,7 @@ install methods. `ocx system codex-cli-update` repairs nothing and refuses. A ve
 restore still finishes. A command that the npm launcher hands to a configured Desktop CLI follows the same rule before the
 handoff. The npm package is left alone then.
 
-launchd, systemd and the Windows service wrapper can start Bun without `bin/ocx.mjs`. These starts do not run this check.
-The selector of U-07b covers them. U-08b resumes a rollback killed between its steps on those paths.
+Services can start Bun without `bin/ocx.mjs`. The [startup selector](update-startup-selector.md) covers those that have one.
 
 Bun and pnpm replace their own package trees, so their records admit, exclude and record an update but keep no previous
 package. Their `from.root` equals `to.root`, `manager` names the package manager, and `activeRoot` names the verified
@@ -232,10 +232,10 @@ the previous package is still needed.
   in `src/update/state-compatibility.mjs` and follows the
   [update contract](../state-formats.md#update-contract). A data store added after the contract
   that the staged version does not know stops the swap only past format 1. The check runs before any code of the staged version
-  and before a rename. A refusal is the `compatibility` phase: the stage is removed, the live package
-  and the home are unchanged, the stopped proxy is recovered, and the output names the stores and
+  and before the proxy stops, and again before the swap. A refusal is the `compatibility` phase: the stage is removed, the live package
+  and the home are unchanged, a stopped proxy is recovered, and the output names the stores and
   formats without offering an install command.
-- **Staged check.** Before the swap the staged version must answer its own service-home probe when it
+- **Staged check.** Before the proxy stops the staged version must answer its own service-home probe when it
   declares one. After the swap that probe authorizes every restart, and one refusal is final, so a
   broken Bun or module tree could otherwise be neither started nor rolled back.
 - **Rollback.** When the updater's own direct start of the new version misses its deadline,

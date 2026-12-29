@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { connect, createServer as createTcpServer, type AddressInfo, type Socket } from "node:net";
@@ -6,7 +6,7 @@ import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { checkCustomCa, customCaProblem } from "../../native/ocx-e2e/drive/custom-ca";
 import { assertTemporaryHome, buildIsolatedEnv, createIsolatedHomes, createTemporaryFolder, removeTemporaryFolder, type IsolatedHomes } from "../../native/ocx-e2e/drive/guards";
-import { assertCleanTeardown, launchIsolated, stopAfter, TeardownError } from "../../native/ocx-e2e/drive/launch";
+import { assertCleanTeardown, launchIsolated, runAll, stopAfter, TeardownError } from "../../native/ocx-e2e/drive/launch";
 import { routeDevices } from "../../native/ocx-e2e/drive/loopback";
 import { allRefusedByKernel, namespaceCommand } from "../../native/ocx-e2e/drive/network";
 import {
@@ -19,7 +19,7 @@ import {
   readPsTable,
   signalProcess,
 } from "../../native/ocx-e2e/drive/process-table";
-import type { TeardownReport } from "../../native/ocx-e2e/drive/protocol";
+import type { GuardEvent, ProcessNote, TeardownReport } from "../../native/ocx-e2e/drive/protocol";
 import { runProbe } from "../../native/ocx-e2e/drive/run-probe";
 import { rawBytesSchema, recordEventSchema } from "../../native/ocx-e2e/schema";
 import { buildIsolatedConfig, inspectUpstream, releaseUpstreamGate, resetUpstream, sendResponsesRequest, startEngine, startUpstream, validateLoopbackUpstreamUrl } from "../../native/ocx-e2e/verifier/engine-runner";
@@ -605,27 +605,59 @@ describe.skipIf(!LINUX)("process tree teardown", () => {
 });
 
 test.skipIf(!LINUX).each(["SIGKILL", "SIGSTOP"] as const)("a connection probe whose guard is lost to %s has ended before its folder is removed", async (signal) => {
-  // It accepts the connection and never answers, so the probe is still waiting when its guard is killed.
+  // It accepts the connection and never answers, so the probe cannot end by itself.
   const server = createTcpServer(() => undefined).listen(0, "127.0.0.1");
   await new Promise((resolve) => server.once("listening", resolve));
   const url = "https://127.0.0.1:" + (server.address() as AddressInfo).port + "/";
+  // Not looked up by its arguments, because /proc shows none for a moment after a start.
+  let probe: ProcessNote | undefined;
+  const presence = () => probe && presenceOf(probe, readProcess(probe.pid));
+  let folder = "", before: unknown[] = [];
+  const spawn = Bun.spawn;
+  const spawning = spyOn(Bun, "spawn").mockImplementation(((argv: string[], options: { ipc(event: GuardEvent): void }) => {
+    const guard = spawn(argv, { ...options, ipc(event: GuardEvent) {
+      if (event.type === "started") {
+        // Done on the message itself, so neither the start is still open nor the limit of the probe is running yet.
+        folder = argv.at(-1)!;
+        probe = event.process;
+        before = [existsSync(folder), presence()];
+        // A stopped process cannot act on SIGTERM, so the shutdown takes its whole limit.
+        process.kill(probe.pid, "SIGSTOP");
+        guard.kill(signal);
+      }
+      options.ipc(event);
+    } });
+    return guard;
+  }) as typeof Bun.spawn);
   try {
-    const failure = failureOf(runProbe([{ type: "https", url }], {}, 1_000));
-    await waitFor(() => processesWith(url).length === 1);
-    const probe = processesWith(url)[0]!;
-    const guard = readProcess(readProcess(probe)!.parentPid)!.parentPid;
-    const folder = readFileSync("/proc/" + guard + "/cmdline", "utf8").split("\0").find((argument) => argument.includes("ocx-e2e-probe-"))!;
-    expect(existsSync(folder)).toBe(true);
-    // A stopped process cannot act on SIGTERM, so the shutdown takes its whole limit.
-    process.kill(probe, "SIGSTOP");
-    process.kill(guard, signal);
-    expect(await failure).toContain(signal === "SIGKILL" ? "ended unexpectedly" : "The connection probe took longer than 1000 ms");
-    expect(processesWith(url)).toEqual([]);
+    expect(await failureOf(runProbe([{ type: "https", url }], {}, 1_000))).toContain(signal === "SIGKILL" ? "ended unexpectedly" : "The connection probe took longer than 1000 ms");
+    expect(folder).toContain("ocx-e2e-probe-");
+    expect(before).toEqual([true, "running"]);
+    expect(presence()).not.toBe("running");
     expect(existsSync(folder)).toBe(false);
   } finally {
+    spawning.mockRestore();
     server.close();
   }
 }, 60_000);
+
+test("a case and every teardown around it are told, and each one runs", async () => {
+  const ran: string[] = [];
+  const failing = (name: string) => async () => { ran.push(name); throw new Error(name + " failed"); };
+  const inner = () => runAll([failing("case"), failing("child")]);
+  expect(await failureOf(runAll([inner, failing("home")]))).toBe("case failed\nStopping failed as well. child failed\nStopping failed as well. home failed");
+  expect(ran).toEqual(["case", "child", "home"]);
+});
+
+test("two failures with the same text are both told, and one that is passed on is told once", async () => {
+  const lost = () => new Error("the guard is lost");
+  expect(await failureOf(runAll([() => { throw lost(); }, () => { throw lost(); }]))).toBe("the guard is lost\nStopping failed as well. the guard is lost");
+  const [first, later] = [lost(), new Error("later")];
+  const steps = [first, later, later].map((error) => () => { throw error; });
+  expect(await failureOf(runAll(steps, first))).toBe("the guard is lost\nStopping failed as well. later");
+  // The text of a cause is not part of the message, so it is not told yet.
+  expect(await failureOf(runAll([() => { throw later; }], new Error("case", { cause: later })))).toBe("case\nStopping failed as well. later");
+});
 
 test("a stop failure does not hide the failure before it", async () => {
   const stop = () => Promise.reject(new Error("still running"));
@@ -996,19 +1028,32 @@ describe.skipIf(!LINUX)("public network", () => {
   }, 60_000);
 
   test.skipIf(!PORT_CHOICE || !Bun.which("openssl"))("a certificate check that loses its probe fails the run and keeps the comparison", async () => {
-    const folder = mkdtempSync(join(scratch, "certificate-"));
+    // Without links, as the harness names its folders.
+    const folder = realpathSync.native(mkdtempSync(join(scratch, "certificate-")));
     const out = join(folder, "rows.jsonl");
-    const args = ["--engine-a", "ts", "--engine-b", "ts", "--cases", "R01", "--allow-open-egress", "--out-jsonl", out];
-    const run = Bun.spawn([...OFFLINE, process.execPath, repoPath("native/ocx-e2e/verifier/run-m1.ts"), ...args], { env: { ...process.env, TMPDIR: folder }, stdout: "ignore", stderr: "inherit" });
-    // Outside of a marked namespace the certificate check is the first to start a probe.
-    const guards = () => processesWith(join(folder, "ocx-e2e-probe-")).filter((pid) => readProcess(pid)?.parentPid === run.pid);
-    await waitFor(() => guards().length > 0);
-    for (const guard of guards()) process.kill(guard, "SIGKILL");
+    // R02 has no gate that opens at a fixed time, so a slow computer cannot fail the comparison itself.
+    const args = ["--engine-a", "ts", "--engine-b", "ts", "--cases", "R02", "--allow-open-egress", "--out-jsonl", out];
+    // Loaded into the run, because a probe is over too soon to be found from here. The run asks a guard for its report
+    // only after it has heard that the probe has started, so a guard that is killed on that message never gives one.
+    const killer = writeProgram([
+      "const spawn = Bun.spawn;",
+      "Bun.spawn = (argv, options) => {",
+      "  if (!argv.at(-1).startsWith(" + JSON.stringify(join(folder, "ocx-e2e-probe-")) + ")) return spawn(argv, options);",
+      "  const guard = spawn(argv, { ...options, ipc(event) {",
+      '    if (event.type === "started") guard.kill("SIGKILL");',
+      "    options.ipc(event);",
+      "  } });",
+      "  return guard;",
+      "};",
+    ].join("\n"));
+    const run = Bun.spawn([...OFFLINE, process.execPath, "--preload", killer, repoPath("native/ocx-e2e/verifier/run-m1.ts"), ...args], { env: { ...process.env, TMPDIR: folder }, stdout: "ignore", stderr: "inherit", timeout: 420_000 });
     expect(await run.exited).toBe(1);
     const row = JSON.parse(readFileSync(out, "utf8"));
     expect(row).toMatchObject({ ts: "PASS", diff: "PASS", verdict: "FAIL", isolation: { customCa: { available: false } } });
     expect(row.evidence).toContain("The certificate check failed: The guard of");
-  }, 60_000);
+    // The harness's own limits for one probe, the upstream and two engines add up to about 6 minutes. They say what was slow,
+    // so they come first. Then the run is ended, and its guards clean up.
+  }, 450_000);
 
   test("only a refused certificate shows that the authority made the difference", () => {
     const refusal = "UNABLE_TO_VERIFY_LEAF_SIGNATURE";
