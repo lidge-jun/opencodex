@@ -728,7 +728,6 @@
         "R10 state.diff|/dashboard/reads/GET ~1api~1combos (admin)/body/combos/1/targets/1/metered|missing",
         "R10 state.diff|/dashboard/reads/GET ~1api~1combos (admin)/body/combos/1/targets/1/weight|missing",
         "R10 state.diff|/dashboard/reads/GET ~1api~1combos (admin)/body/providerBilling|missing",
-        "R10 state.diff|/dashboard/reads/GET ~1api~1combos (admin)/body/writeFence|missing",
         "R10 state.diff|/dashboard/reads/GET ~1api~1config (admin)/body/codexAutoStart|missing",
         "R10 state.diff|/dashboard/reads/GET ~1api~1config (admin)/body/oauthOpenBrowser|missing",
         "R10 state.diff|/dashboard/reads/GET ~1api~1config (admin)/body/showCodexCredits|missing",
