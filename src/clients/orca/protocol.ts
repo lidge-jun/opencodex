@@ -32,7 +32,7 @@ export function projectUsage(line: string, id: string | number, capacity: CodexC
       const mins = window.windowDurationMins;
       const w = mins === 10080 ? capacity.weekly : mins === 300 ? capacity.fiveHour : undefined;
       if (!fresh(w, now)) continue;
-      // Match formatQuotaPercent in the dashboard, including its exhaustion cutoff.
+      // Orca reads an integer usedPercent. Keep the dashboard's exhaustion cutoff.
       window.usedPercent = w.usedPercent >= 99.5 ? 100 : Math.floor(w.usedPercent);
       window.resetsAt = null;
       changed = true;
