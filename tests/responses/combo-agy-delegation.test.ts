@@ -108,6 +108,7 @@ function makeFakePool(overrides: {
         return { ...result, status: "failed", diagnostics: { ...result.diagnostics, code: "agy_send_admission_refused", message: "fixture refused", retryable: false } };
       }
       calls.push(req);
+      for (const text of ["", "first", "second"]) opts.onEvent?.({ type: "text_delta", text });
       const res = overrides.onRunTurn
         ? await overrides.onRunTurn(req, opts.signal)
         : completedResult(`agy:${req.task}`, req.sessionId ?? "sess-agy-1", req.model ?? "gemini-3.8-flash");
@@ -168,6 +169,15 @@ describe("ACP client-tool and trailing-batch boundaries", () => {
       .toMatchObject({ allowed: true });
     expect(evaluateComboAgySwitchBoundary({ body: { input }, headers: new Headers() }))
       .toMatchObject({ allowed: false, reason: "uncertain_tool_outcome" });
+  });
+
+  test("blocks a new instruction after a pending Chat tool call", () => {
+    const messages = [
+      { role: "user", content: "Edit" },
+      { role: "assistant", tool_calls: [{ id: "call-1", type: "function", function: { name: "edit", arguments: "{}" } }] },
+      { role: "user", content: "Continue" },
+    ];
+    expect(evaluateComboAgySwitchBoundary({ body: { messages }, headers: new Headers() })).toMatchObject({ allowed: false });
   });
 
   test("blocks additional tools before a confirmed handoff batch", () => {
@@ -460,6 +470,7 @@ describe("AGY tool handoff confirmation", () => {
       output: [{ type: "input_text", text: "Script completed\nWall time 0.2 seconds\nOutput:\n" + payload }],
     }] });
     expect(run('{"output":"timeout handling test passed","exit_code":0}')).toEqual(confirmed);
+    expect(run('{"output":"Process running with session ID 123","exit_code":0}')).toMatchObject(blocked);
     expect(run('{"output":"partial","exit_code":1}')).toMatchObject(blocked);
     expect(run('{"output":"starting","session_id":123}')).toMatchObject(blocked);
     expect(run("")).toMatchObject(blocked);
@@ -681,6 +692,28 @@ describe("Phase 2: AGY inside standard Responses Combos", () => {
       admission: { kind: "configured", keyId: "fixture", source: "dedicated" },
     });
     expect(gate.keyRemoved()).toBe(true);
+  });
+
+  test("reports first output once per new and retained AGY turn", async () => {
+    const ws = makeTempDir("ocx-agy-first-output-");
+    const cfg = makeConfig(ws, {
+      combos: { mix: { strategy: "failover", targets: [{ provider: "antigravity-acp", model: "gemini-3.8-flash" }] } },
+    });
+    setComboAgySessionPoolForTests(makeFakePool().pool);
+    let outputs = 0;
+    let previous_response_id: string | undefined;
+    for (const task of ["initial task", "continue"]) {
+      const response = await executeComboResponsesLocal(
+        new Request("http://localhost/v1/responses", { method: "POST", headers: { "session-id": "first-output" } }),
+        { model: "combo/mix", metadata: { cwd: ws }, input: [{ role: "user", content: task }], previous_response_id },
+        "mix", cfg, { model: "combo/mix", provider: "combo" },
+        { translatorBudget: createTranslatorBudget(), replayPrincipal: { clientPrincipalId: "owner" }, onFirstOutput: () => { outputs++; } },
+        { handleResponses: async () => new Response("unexpected", { status: 500 }) } as never,
+      );
+      expect(response.status).toBe(200);
+      expect(outputs).toBe(previous_response_id ? 2 : 1);
+      previous_response_id = (await response.json() as { id: string }).id;
+    }
   });
 
   test.each([false, true])("live key removal refuses AGY before prompting (active follow-up: %s)", async reuse => {

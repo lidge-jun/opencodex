@@ -397,6 +397,20 @@ export async function loadExternalGptQuotaSnapshot(
 }
 
 /** Evaluate whether one GPT target currently has quota headroom for a new delegated task. */
+export function externalQuotaForDestination(
+  snapshot: ExternalGptQuotaSnapshot,
+  providerName: string,
+  provider: OcxConfig["providers"][string],
+  accountId?: string,
+  requestedProvider = providerName,
+) {
+  if (accountId) return snapshot[`codexAccount:${accountId}`];
+  if (providerName === "openai" && providerCodexAccountMode(providerName, provider) === "direct") {
+    return snapshot[`codexAccount:${MAIN_CODEX_ACCOUNT_ID}`];
+  }
+  return snapshot[requestedProvider] ?? snapshot[providerName];
+}
+
 export function evaluateGptTargetQuota(
   config: OcxConfig,
   target: OcxTaskDelegationGptTarget,
@@ -441,14 +455,8 @@ export function evaluateGptTargetQuota(
   }
 
   if (signal.tier === "unknown" && deps.externalSnapshot) {
-    const providerExt = deps.externalSnapshot[target.provider] ?? deps.externalSnapshot[resolved.providerName];
-    const directCodex = resolved.providerName === "openai"
-      && providerCodexAccountMode(resolved.providerName, resolved.provider) === "direct";
-    const ext = resolved.codexAccountId
-      ? deps.externalSnapshot[`codexAccount:${resolved.codexAccountId}`]
-      : directCodex
-        ? deps.externalSnapshot[`codexAccount:${MAIN_CODEX_ACCOUNT_ID}`]
-        : providerExt;
+    const ext = externalQuotaForDestination(deps.externalSnapshot, resolved.providerName,
+      resolved.provider, resolved.codexAccountId, target.provider);
     if (ext) {
       if (ext.exhausted) {
         return {

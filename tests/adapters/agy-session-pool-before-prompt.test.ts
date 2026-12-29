@@ -11,7 +11,18 @@ import { createAgyDelegationLimiter } from "../../src/agy-delegation/runner";
 import { resolveAgyDelegationConfig } from "../../src/agy-delegation/config";
 import { createAgyDelegationSessionPool } from "../../src/task-delegation-combo/agy-session-pool";
 
+test("preflight failure uses the pool clock", async () => {
+  let time = 1000;
+  const pool = createAgyDelegationSessionPool({ now: () => time++ });
+  const result = await pool.runTurn({ task: "Disabled", workspace: tmpdir() }, {
+    config: resolveAgyDelegationConfig({ enabled: false }), configDir: tmpdir(),
+  });
+  expect(result.diagnostics.code).toBe("delegation_disabled");
+  expect(result.durationMs).toBe(1);
+});
+
 test("classifies structured ACP HTTP status data for 401, 403, and 429", () => {
+  expect(classifyAgyGuardError({ code: -32603, message: "Rate limit for unauthenticated requests", data: { status: 429 } }).kind).toBe("rate_limit_429");
   expect(classifyAgyGuardError({ code: -32603, message: "Request failed", data: { status: 401 } }).kind).toBe("auth_401");
   expect(classifyAgyGuardError({ code: -32603, message: "Request failed", data: { status: 403 } }).kind).toBe("forbidden_403");
   expect(classifyAgyGuardError({ code: -32603, message: "Request failed", data: { status: 429 } }).kind).toBe("rate_limit_429");
@@ -528,7 +539,11 @@ describe("AGY session pool per-prompt admission", () => {
       spawn: (() => child as unknown as AgyAcpChild) as AgyAcpSpawn, reap: async () => child.finishExit(), runGit: async () => null,
     };
     try {
-      const first = await pool.runTurn({ task: "Use ACP default", workspace }, options, deps);
+      const admitted: Array<string | undefined> = [];
+      const first = await pool.runTurn({ task: "Use ACP default", workspace }, {
+        ...options, beforePrompt: model => { admitted.push(model); },
+      }, deps);
+      expect(admitted).toEqual(["gemini-2.5-pro"]);
       const followup = await pool.runTurn({ task: "Continue", workspace, sessionId: first.sessionId, model: "gemini-2.5-pro" }, options, deps);
       expect(first.status).toBe("completed");
       expect(followup.status).toBe("completed");
@@ -1252,7 +1267,7 @@ describe("AGY session pool per-prompt admission", () => {
     }
   });
 
-  test("a model excluded during ACP initialization refuses before committing send admission", async () => {
+  test.each([true, false])("a model excluded during ACP initialization refuses before send (explicit: %s)", async explicit => {
     const root = createTestRoot("ocx-agy-model-exclusion-race-");
     const workspace = join(root, "workspace");
     const configDir = join(root, "config");
@@ -1285,7 +1300,7 @@ describe("AGY session pool per-prompt admission", () => {
     let admissionCommitted = false;
     try {
       const result = await pool.runTurn(
-        { task: "Refuse excluded model", workspace, model },
+        { task: "Refuse excluded model", workspace, model: explicit ? model : undefined },
         {
           config: resolveAgyDelegationConfig({ enabled: true, allowedWorkspaces: [workspace] }),
           configDir,

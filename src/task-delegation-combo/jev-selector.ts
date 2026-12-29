@@ -14,7 +14,8 @@ import { jevQuotaSignalForTarget } from "../combos/jev-quota";
 import { AGY_ACP_PROVIDER_ID } from "../config/schema/agy-acp-references";
 import { isAgyOrchestratorModel } from "../agy-delegation/orchestrator-model";
 import type { AgyDelegationEffort } from "../agy-delegation/types";
-import { resolveComboJevDecisionSafe } from "./combo-agy-delegation";
+import { isDecisionModelQuotaExhausted, resolveComboJevDecisionSafe } from "./combo-agy-delegation";
+import type { ExternalGptQuotaSnapshot } from "./gpt-quota";
 import type { OcxTaskDelegationAgyTarget, OcxTaskDelegationComboConfig, TaskDelegationComboRequest } from "./types";
 
 const DEFAULT_AGY_EFFORTS: readonly AgyDelegationEffort[] = ["low", "medium", "high"];
@@ -76,6 +77,7 @@ export interface SelectAgyTargetOptions {
   signal?: AbortSignal;
   resolveDecision?: (options: ResolveJevComboDecisionOptions) => Promise<JevDecision>;
   now?: () => number;
+  externalSnapshot?: ExternalGptQuotaSnapshot;
 }
 
 export class NoEligibleAgyModelsError extends Error {
@@ -166,6 +168,8 @@ export async function selectAgyTargetWithJev(
   const decision = await resolveComboJevDecisionSafe({
     combo: { decisionProvider: combo.decisionProvider, decisionModel },
     resolveDecision: options.resolveDecision,
+    isDecisionModelExhausted: (cfg, model, ts) =>
+      isDecisionModelQuotaExhausted(cfg, model, ts, { externalSnapshot: options.externalSnapshot }),
     body: buildCleanTaskStateBody(request),
     candidates,
     fallback,

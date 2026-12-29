@@ -25,6 +25,7 @@ import { isAgyOrchestratorModel } from "../agy-delegation/orchestrator-model";
 import type { AgyDelegationEffort, AgyDelegationExecutionMode, AgyDelegationTaskResult } from "../agy-delegation/types";
 import { validateAuthorizedWorkspace } from "../agy-delegation/workspace";
 import { getConfigDir } from "../config/paths";
+import { externalQuotaForDestination, type ExternalGptQuotaSnapshot } from "./gpt-quota";
 import { markProxyError } from "../lib/client-error-body";
 import { markResponseNonReplayable } from "../lib/upstream-retry";
 import { isDeclaredReasoningEffort } from "../reasoning-effort";
@@ -102,6 +103,7 @@ export function isDecisionModelQuotaExhausted(
   decisionModel: string | Pick<NormalizedComboTarget, "provider" | "model">,
   now = Date.now(),
   deps: {
+    externalSnapshot?: ExternalGptQuotaSnapshot;
     isDestinationQuotaExhausted?: (cfg: OcxConfig, target: { provider: string; model: string }, ts: number) => boolean;
     readQuotaSignal?: (cfg: OcxConfig, provider: string, model: string, ts: number, fixedCodexAccountId?: string) => { tier: string; usedPercent?: number };
   } = {},
@@ -120,8 +122,15 @@ export function isDecisionModelQuotaExhausted(
     const route = typeof decisionModel === "string"
       ? routeConcreteModel(config, trimmed)
       : routeComboTargetModel(config, decisionModel);
-    if (checkExhausted(config, { provider: route.providerName, model: route.modelId }, now)) return true;
+    if (checkExhausted(config, { provider: route.codexAccountNamespace ?? route.providerName, model: route.modelId }, now)) return true;
     const signal = readSignal(config, route.providerName, route.modelId, now, route.codexAccountId);
+    if (signal.tier === "unknown" && deps.externalSnapshot) {
+      const requestedProvider = typeof decisionModel === "string"
+        ? trimmed.includes("/") ? trimmed.slice(0, trimmed.indexOf("/")) : route.providerName
+        : decisionModel.provider;
+      const ext = externalQuotaForDestination(deps.externalSnapshot, route.providerName, route.provider, route.codexAccountId, requestedProvider);
+      if (ext?.exhausted || (ext?.usedPercent ?? 0) >= DECISION_QUOTA_EXHAUSTED_PERCENT) return true;
+    }
     return signal.tier === "nearly_exhausted"
       || (typeof signal.usedPercent === "number" && signal.usedPercent >= DECISION_QUOTA_EXHAUSTED_PERCENT);
   } catch {
@@ -542,6 +551,7 @@ export interface ExecuteComboAgyDelegationParams {
   dispatchPermit?: SingleUseDispatchPermit;
   sendBudget?: RequestExecutionBudget;
   onPrompt?: () => void;
+  onFirstOutput?: () => void;
 }
 
 export type ComboAgyDelegationOutcome =
@@ -671,6 +681,7 @@ export async function executeComboAgyDelegation(
   const conflict = () => errorResponse(409, "invalid_request_error", "agy_lane_conflict",
     "The Antigravity session has changed or another prompt is pending. No task was sent.");
   let promptAdmitted = false;
+  let outputSeen = false;
   let releaseLane: ((keepTurn?: boolean) => void) | undefined;
   const run = async () => {
     const prior = params.replacing;
@@ -692,6 +703,11 @@ export async function executeComboAgyDelegation(
       config: auth.resolvedDelegationConfig,
       configDir: params.configDir,
       signal: params.abortSignal,
+      onEvent: event => {
+        if (outputSeen || event.type !== "text_delta" || !event.text) return;
+        outputSeen = true;
+        params.onFirstOutput?.();
+      },
       beforePrompt: () => {
         sendAdmission.assert();
         promptRefusal = remoteRefusal() ?? params.sendRefusal?.();
@@ -814,6 +830,7 @@ export async function tryComboAgyActiveFollowup(params: {
   targetEligible?: (target: NormalizedComboTarget) => boolean;
   onNewTask?: (active: ComboAgyLaneEntry) => void;
   onPrompt?: (target: NormalizedComboTarget, route: Pick<RouteResult, "providerName" | "modelId">) => void;
+  onFirstOutput?: () => void;
   resolveTarget?: (target: NormalizedComboTarget) => RouteResult | null;
   sendRefusal?: (target: NormalizedComboTarget, route: RouteResult) => Response | undefined;
   sendBudget?: RequestExecutionBudget;
@@ -887,6 +904,7 @@ export async function tryComboAgyActiveFollowup(params: {
     platform: params.platform,
     onSuccess: params.onSuccess,
     onPrompt: () => params.onPrompt?.(member, route ?? { providerName: active.provider, modelId: active.model }),
+    onFirstOutput: params.onFirstOutput,
     sendRefusal: route ? () => params.sendRefusal?.(member, route) : undefined,
     sendBudget: params.sendBudget,
   });

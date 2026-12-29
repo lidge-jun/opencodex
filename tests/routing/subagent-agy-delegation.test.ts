@@ -103,7 +103,7 @@ function makeFakePool(beforePrompt?: () => void): { pool: AgyDelegationSessionPo
     guards: {} as AgyDelegationSessionPool["guards"],
     runTurn: async (req, opts) => {
       beforePrompt?.();
-      try { opts.beforePrompt?.(); } catch {
+      try { opts.beforePrompt?.(req.model); } catch {
         const result = completedResult("");
         return { ...result, status: "failed", diagnostics: { ...result.diagnostics, code: "agy_send_admission_refused", message: "fixture refused", retryable: false } };
       }
@@ -287,10 +287,12 @@ describe("Phase 3-A: Direct subagent execution via official AGY ACP task delegat
     );
     try {
       const allowed = await dispatch("allowed-scope");
+      await allowed.text();
       expect(allowed.status).toBe(200);
       expect(calls).toHaveLength(1);
       narrow = true;
       const denied = await dispatch("narrowed-scope");
+      await denied.text();
       expect(denied.status).toBe(403);
       expect(calls).toHaveLength(1);
       expect(cfg.apiKeys![0]!.id).toBe("scope-fixture");
@@ -406,6 +408,7 @@ describe("Phase 3-A: Direct subagent execution via official AGY ACP task delegat
         { model: "", provider: "" },
         { replayPrincipal: { clientPrincipalId: "u1" } },
       );
+      await followRes.text();
       expect(followRes.status).toBe(200);
       expect(calls[1]?.sessionId).toBe("sess-sub-1");
       expect(calls[1]?.task).toBe("Add regression test");
@@ -425,6 +428,7 @@ describe("Phase 3-A: Direct subagent execution via official AGY ACP task delegat
         { model: "", provider: "" },
         { replayPrincipal: { clientPrincipalId: "u1" } },
       );
+      await missingCwd.text();
       expect(missingCwd.status).toBe(403);
 
       // Outside allowedWorkspaces -> 403
@@ -443,6 +447,7 @@ describe("Phase 3-A: Direct subagent execution via official AGY ACP task delegat
         { model: "", provider: "" },
         { replayPrincipal: { clientPrincipalId: "u1" } },
       );
+      await outsideRes.text();
       expect(outsideRes.status).toBe(403);
 
       // Opt-out must stop before transport, even with the legacy adapter opt-in.
@@ -477,7 +482,7 @@ describe("Phase 3-A: Direct subagent execution via official AGY ACP task delegat
     }
   });
 
-  test("isThreadSpawnRequest + subagentModelFallback and AGY combo execute via ACP session pool with zero raw proxy calls", async () => {
+  test.each(["antigravity-acp", "open-agy", "custom-alias"])("subagent fallback through %s and AGY combo use the session pool without raw proxy calls", async selector => {
     const root = makeTempDir("ocx-sub-fb-");
     const ws = join(root, "repo");
     const ocxHome = join(root, "ocx-home");
@@ -498,7 +503,7 @@ describe("Phase 3-A: Direct subagent execution via official AGY ACP task delegat
 
     try {
       const cfg = makeConfig(ws, {
-        subagentModelFallback: ["antigravity-acp/gemini-3.8-flash"],
+        subagentModelFallback: [selector === "custom-alias" ? selector : `${selector}/gemini-3.8-flash`],
         combos: {
           "sub-mix": {
             strategy: "failover",
@@ -509,7 +514,7 @@ describe("Phase 3-A: Direct subagent execution via official AGY ACP task delegat
           },
         },
       });
-      // Mark openai/gpt-6.1-sol unhealthy so subagentModelFallback switches to antigravity-acp.
+      cfg.providers["open-agy"] = { ...cfg.providers["antigravity-acp"]!, modelAliases: { "gemini-3.8-flash": "custom-alias" } };
       noteSubagentModelFailure("gpt-6.1-sol", "429", cfg);
       noteSubagentModelFailure("openai/gpt-6.1-sol", "429", cfg);
 
@@ -528,8 +533,10 @@ describe("Phase 3-A: Direct subagent execution via official AGY ACP task delegat
         { model: "", provider: "" },
         { replayPrincipal: { clientPrincipalId: "u1" } },
       );
+      await fbRes.text();
       expect(fbRes.status).toBe(200);
       expect(calls[0]?.task).toBe("Fallback delegated task");
+      expect(calls[0]?.model).toBe("gemini-3.8-flash");
 
       const comboRes = await handleResponsesLocal(
         new Request("http://localhost/v1/responses", {
@@ -546,6 +553,7 @@ describe("Phase 3-A: Direct subagent execution via official AGY ACP task delegat
         { model: "", provider: "" },
         { replayPrincipal: { clientPrincipalId: "u1" } },
       );
+      await comboRes.text();
       expect(comboRes.status).toBe(200);
       expect(calls[1]?.task).toBe("Combo delegated task");
       const disabled = { ...cfg, agyDelegation: { ...cfg.agyDelegation, enabled: false } };

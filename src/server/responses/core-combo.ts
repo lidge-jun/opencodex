@@ -547,6 +547,12 @@ export async function executeComboResponses(
       ownerPrincipal: replayPrincipal.clientPrincipalId ?? "anonymous", admission: options.admission, abortSignal: options.abortSignal,
       targetEligible, resolveTarget: target => denial.route(target.provider, target.model), sendRefusal: agySendRefusal,
       sendBudget: comboSendScope, onNewTask: active => { replacing = active; },
+      onFirstOutput: () => {
+        if (logCtx.activeAttempt && logCtx.activeAttemptStartedAt !== undefined) {
+          logCtx.activeAttempt.firstOutputMs = Math.max(0, Date.now() - logCtx.activeAttemptStartedAt);
+        }
+        options.onFirstOutput?.();
+      },
       onPrompt: (target, route) => {
         const attempts = logCtx.attempts ??= [];
         const attempt = beginRequestAttempt(attempts.length + 1, route.providerName, route.modelId, "agy-acp");
@@ -1386,6 +1392,10 @@ export async function executeComboResponses(
         ownerPrincipal: replayPrincipal.clientPrincipalId ?? "anonymous", admission: options.admission, effort: jevEffortApplies ? turnEffort?.effort : combo.defaultEffort,
         abortSignal: options.abortSignal, replacing,
         sendRefusal: () => agySendRefusal(pick!.target, targetRoute), dispatchPermit: initialSend?.permit, onPrompt: () => noteAttemptSend(attempt, undefined),
+        onFirstOutput: () => {
+          attempt.firstOutputMs = Math.max(0, Date.now() - segmentStartedAt());
+          options.onFirstOutput?.();
+        },
         onSuccess: info => { settleServingSuccess(); if (!overrideRoute) { rememberComboForLane(toolLoopLane, comboId, completedTarget, info.model, writerGeneration, jevEffortApplies ? turnEffort : undefined, combo.quotaOnlyFallback ? comboToolLoopRouteIdentity(targetRoute) : undefined, targetRoute.modelId); jevPin?.complete(targetKey(completedTarget), failedPinEffortDecision ? undefined : initialJevDecision, writerGeneration); } },
       });
       if (agyOutcome.ok) {

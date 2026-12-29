@@ -26,6 +26,7 @@ type ProviderLike = {
 };
 type ComboLike = { alias?: unknown; targets?: unknown; decisionModel?: unknown };
 export interface ConfigLike {
+  routingProfiles?: unknown;
   providers?: Record<string, unknown>;
   defaultProvider?: unknown;
   defaultModelAliases?: unknown;
@@ -100,6 +101,13 @@ export function selectorCandidateProviders(config: ConfigLike, selector: string)
   const out = new Set<string>();
   const raw = selector.trim();
   if (!raw) return out;
+  if (isRecord(config.routingProfiles)) {
+    for (const [id, profile] of Object.entries(config.routingProfiles)) {
+      if (!isRecord(profile) || (raw !== `policy/${id}` && profile.alias !== raw)) continue;
+      for (const provider of comboTargetProviders({ targets: profile.candidates })) out.add(provider);
+      return out;
+    }
+  }
   const providers = providerEntries(config);
   const combos = comboEntries(config);
   const physicalCombo = preservesPhysicalComboProvider({

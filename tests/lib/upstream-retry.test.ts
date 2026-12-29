@@ -6,6 +6,7 @@ import {
   fetchWithTransientRetry,
   isConnectionResetError,
   isNonReplayableResponse,
+  trackDeferredReplayRefusal, carryDeferredReplayRefusal, markLocalRefusalNonReplayable,
   carryReplayRefusal, hasClientReplayVeto, isAutomaticReplayBlocked,
   isReplayRefusalResponse,
   replayRefusalDetail,
@@ -42,6 +43,14 @@ function silenceWarn(): void {
 
 afterEach(() => {
   for (const spy of warnSpies.splice(0)) spy.mockRestore();
+});
+
+test("a late local refusal blocks replay of an existing wrapper", () => {
+  const source = trackDeferredReplayRefusal(new Response());
+  const wrapper = carryDeferredReplayRefusal(source, new Response());
+  expect(isNonReplayableResponse(wrapper)).toBe(false);
+  markLocalRefusalNonReplayable(source);
+  expect(isNonReplayableResponse(wrapper)).toBe(true);
 });
 
 describe("isConnectionResetError", () => {

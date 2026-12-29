@@ -17,6 +17,7 @@ import { createAgyDelegationSessionPool } from "../../src/task-delegation-combo/
 import { resolveTaskDelegationCombosConfig, taskDelegationCombosConfigError } from "../../src/task-delegation-combo/config";
 import { evaluateGptTargetQuota, loadExternalGptQuotaSnapshot } from "../../src/task-delegation-combo/gpt-quota";
 import { selectAgyTargetWithJev } from "../../src/task-delegation-combo/jev-selector";
+import { isDecisionModelQuotaExhausted } from "../../src/task-delegation-combo/combo-agy-delegation";
 import { buildCodexExecArgs, runLocalCodexGptTask, runTaskDelegationCombo } from "../../src/task-delegation-combo/runner";
 import type { OcxConfig } from "../../src/types";
 
@@ -1961,6 +1962,14 @@ describe("audit hardening guards", () => {
       { id: "acct-1", email: "a1@example.com", accessToken: "tok", refreshToken: "ref", accountId: "acct-1" },
     ] as never;
     cfg.codexAccountNamespaces = { acct1: "acct-1" };
+
+    const exhausted = { usedPercent: 99, exhausted: true, source: "disk_cache" } as const;
+    const decisionExhausted = (externalSnapshot: Record<string, typeof exhausted>) =>
+      isDecisionModelQuotaExhausted(cfg, "acct1/gpt-6.1-sol", Date.now(), {
+        externalSnapshot, isDestinationQuotaExhausted: () => false, readQuotaSignal: () => ({ tier: "unknown" }),
+      });
+    expect(decisionExhausted({ openai: exhausted })).toBe(false);
+    expect(decisionExhausted({ "codexAccount:acct-1": exhausted })).toBe(true);
 
     const result = evaluateGptTargetQuota(
       cfg,

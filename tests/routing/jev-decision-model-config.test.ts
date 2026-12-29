@@ -35,6 +35,22 @@ test("decision Combo keeps healthy members and skips exhausted ones", () => {
   expect(isDecisionModelQuotaExhausted(cfg, "combo/decider", 0, deps)).toBe(true);
 });
 
+test("decision quota uses the requested provider alias for external snapshots", () => {
+  const cfg = config();
+  cfg.providers.a!.alias = "alias-a";
+  const deps = {
+    isDestinationQuotaExhausted: () => false,
+    readQuotaSignal: () => ({ tier: "unknown" }),
+    externalSnapshot: {
+      "alias-a": { exhausted: true, usedPercent: 99, source: "disk_cache" as const },
+      a: { exhausted: false, usedPercent: 10, source: "disk_cache" as const },
+    },
+  };
+  expect(isDecisionModelQuotaExhausted(cfg, "alias-a/m1", 0, deps)).toBe(true);
+  expect(isDecisionModelQuotaExhausted(cfg, { provider: "alias-a", model: "m1" }, 0, deps)).toBe(true);
+  expect(isDecisionModelQuotaExhausted(cfg, "a/m1", 0, deps)).toBe(false);
+});
+
 async function withHome(run: () => Promise<void>): Promise<void> {
   const oldHome = process.env.OPENCODEX_HOME;
   const oldClaude = process.env.CLAUDE_CONFIG_DIR;

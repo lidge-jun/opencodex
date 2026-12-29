@@ -161,6 +161,7 @@ function uncertainText(text: string, zeroExit = false): boolean {
   // Code Mode can finish successfully while the helper it printed failed.
   const payload = text.replace(/^Script completed\r?\n(?:Wall time[^\n]*\n)?Output:\r?\n/i, "").trim();
   if (!payload && text.trim()) return true;
+  if (UNCONFIRMED_RESULT_RE.test(payload)) return true;
   if (payload.startsWith("{")) {
     try {
       const parsed = asRecord(JSON.parse(payload));
@@ -366,6 +367,7 @@ function currentTaskStart(input: unknown[], afterTools: boolean): number {
     if (!item || isBatchContext(item)) continue;
     // An unphased progress message immediately before a call is not a terminal answer.
     if (!lookingForTask && item.role === "assistant" && item.status !== "incomplete"
+      && !item.function_call && !(Array.isArray(item.tool_calls) && item.tool_calls.length)
       && !(beforeCall && item.phase == null)) return i + 1;
     beforeCall = isToolCallItem(item);
     if (userInstruction(item)) lookingForTask = false;

@@ -965,6 +965,7 @@ export async function runTaskDelegationCombo(
         ...(deps.invokeJevModel ? { invokeModel: deps.invokeJevModel } : {}),
         signal: jevAbortController ? jevAbortController.signal : options.signal,
         resolveDecision: deps.resolveJevDecision,
+        externalSnapshot: effectiveQuotaDeps.externalSnapshot,
         now,
       });
     } catch (error) {

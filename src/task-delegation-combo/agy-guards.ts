@@ -137,6 +137,10 @@ export function classifyAgyGuardError(
     ? dataStatus
     : undefined;
   const lower = `${collectSafeLowerText(rawError)} ${(fallbackCode ?? "").toLowerCase()}`;
+  if (statusCode === 429 || numCode === 429) {
+    const resetAtMs = parseResetAtMs(rawError.recovery?.resetAt);
+    return { kind: "rate_limit_429", ...(resetAtMs !== undefined ? { resetAtMs } : {}) };
+  }
 
   if (
     rawError.signInRequired === true
@@ -172,9 +176,7 @@ export function classifyAgyGuardError(
   }
 
   if (
-    numCode === 429
-    || statusCode === 429
-    || rawError.recovery?.kind === "quota_exhausted"
+    rawError.recovery?.kind === "quota_exhausted"
     || lower.includes("resource_exhausted")
     || lower.includes("quota_exhausted")
     || lower.includes("rate_limit")

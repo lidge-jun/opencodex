@@ -579,3 +579,10 @@ describe("mistral-vibe-acp configuration (#9569)", () => {
     }
   });
 });
+
+test("policy selectors use candidates instead of the default provider", () => {
+  const routingProfiles = { route: { alias: "route-alias", candidates: [{ provider: "antigravity-acp" }] } };
+  for (const selector of ["policy/route", "route-alias"]) {
+    expect([...selectorCandidateProviders({ routingProfiles, defaultProvider: "google" }, selector)]).toEqual(["antigravity-acp"]);
+  }
+});

@@ -68,6 +68,8 @@ export function markResponseNonReplayable(response: Response): void {
  */
 export function markLocalRefusalNonReplayable(response: Response): void {
   nonReplayableResponses.add(response);
+  const verdict = deferredRefusals.get(response);
+  if (verdict) verdict.refused = true;
 }
 
 /**
