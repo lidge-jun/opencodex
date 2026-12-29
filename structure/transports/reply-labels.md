@@ -49,11 +49,12 @@ appends one Markdown suffix consistently to the delta stream and snapshots. Tool
 content, commentary, subagents and native WebSocket delivery have no suffix. Copies and saved history
 include the text.
 
-The terminal confirms a streamed reply with its own copy of the message or with an explicitly empty
-`output`. A missing or null `output`, or one without the message, suppresses the label. When the finished
-item states an output index, it must be a non-negative integer and the copy must sit there. With an empty
-`output` the message must have a single part, and its deltas, exactly one text closure, exactly one part
-closure and the finished item must agree with each other. In a streamed multipart message every earlier
+The terminal confirms a streamed reply in one of two ways. A nonempty `output` must contain a copy of the
+message, at the output index the finished item states if it states one. An explicitly empty `output`
+carries no copy. The message must then have a single part, and its deltas, exactly one text closure,
+exactly one part closure and the finished item must agree with each other. A missing or null `output`,
+or a nonempty one without the message, suppresses the label. In both cases an output index that the
+finished item states must be a non-negative integer. In a streamed multipart message every earlier
 part must also have streamed its finished text and closed it with exactly one text closure and one part
 closure. Its deltas and closures must name the finished item and its output index. When the next part
 starts, the earlier part's held closures pass the same identity, decision, sequence and event-type checks
