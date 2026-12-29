@@ -436,5 +436,6 @@ describe("OCX_AGY_ACP_DELEGATION startup override", () => {
     expect(stock.repaired.compactionRouting).toBeUndefined();
     const on = run("1");
     expect({ ...on, runtime: [], frames: [], taskFrame: false }).toEqual({ ...stock, runtime: [], frames: [], taskFrame: false });
+    expect({ ...run("0"), runtime: [] }).toEqual({ ...stock, runtime: [] });
   });
 });

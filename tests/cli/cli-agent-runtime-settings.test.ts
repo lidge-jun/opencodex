@@ -139,7 +139,7 @@ describe("injection defaults and sidecar parity fields", () => {
       port: 15600, defaultProvider: "fixture",
       providers: {
         fixture: { adapter: "openai-chat", baseUrl: "https://fixture.invalid/v1" },
-        "mistral-vibe-acp": { adapter: "vibe-acp", baseUrl: "http://127.0.0.1:1" },
+        "mistral-vibe-acp": { adapter: "vibe-acp", baseUrl: "http://127.0.0.1:1", restrictToLocalInteractive: true },
       },
     };
     const before = structuredClone(config);
