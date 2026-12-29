@@ -15,9 +15,8 @@ export function routeMode(value: string | undefined): OrcaMode | undefined {
 export function nativeCodex(appData: string): string | undefined {
   if (!isAbsolute(appData) || appData.includes(";")) return;
   const scope = join(appData, "npm", "node_modules", "@openai");
-  // npm can hoist the optional platform package alongside Codex. Match its
-  // nested-first lookup without walking any further up the directory tree.
-  for (const root of [join(scope, "codex", "node_modules", "@openai"), scope]) {
+  const nested = join(scope, "codex", "node_modules", "@openai");
+  for (const root of [nested, scope]) {
     const exe = join(root, "codex-win32-x64", "vendor", "x86_64-pc-windows-msvc", "bin", "codex.exe");
     try {
       if (lstatSync(exe, { throwIfNoEntry: false })?.isFile()) return exe;

@@ -220,10 +220,8 @@ export function UsageSourcePicker({ apiBase, filter, onClient, onDevice, deviceL
   const devices: SourceDevice[] = deviceLocked ? (filter ? [filter.device] : []) : selectedDevice && !available.some(item => sameDevice(item, selectedDevice)) ? [...available, selectedDevice] : available;
   const visibleClients = SOURCE_CLIENTS.filter(client => visible(`${clientLabel(client)} ${appDetail(client)}`));
   const visibleDevices = devices.filter(device => visible(deviceLabel(device)));
-  // An inventory response can precede the first valid app counts. Sending an
-  // unadvertised filter at that point can also break the next facets request.
-  const knownUnsupported = roster.identity === identity ? roster.unsupportedApps : undefined;
-  const unsupportedApps = facetsAllowed ? knownUnsupported ?? rosterDependentApps : undefined;
+  const unsupportedByRoster = roster.identity === identity ? roster.unsupportedApps : undefined;
+  const unsupportedApps = facetsAllowed ? unsupportedByRoster ?? rosterDependentApps : undefined;
   const focusClient = filter && visibleClients.includes(filter.client)
     ? filter.client : visibleClients.find(client => !unsupportedApps?.has(client));
   const selectedDeviceVisible = !!filter && visibleDevices.some(item => sameDevice(filter.device, item));
