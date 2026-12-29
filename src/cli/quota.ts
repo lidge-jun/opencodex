@@ -6,7 +6,7 @@ import { readLinkChildContext } from "./link-child";
 import { quotaLines } from "./quota-table";
 import { CliUsageError, printData, rejectArgs, runCliAction, runtimeBaseUrl, runtimeRequest, takeFlag, takeOption, type RuntimeApiDeps } from "./runtime-api";
 
-export const QUOTA_USAGE = "Usage: ocx quota [--provider <id>] [--refresh] [--json]";
+const QUOTA_USAGE = "Usage: ocx quota [--provider <id>] [--refresh] [--json]";
 
 // Validate the wire contract before either renderer. Print the original object so
 // a newer proxy's additional fields survive the JSON round trip.

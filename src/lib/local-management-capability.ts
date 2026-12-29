@@ -30,7 +30,7 @@ export type LocalManagementReadPath =
 const BASE64URL_256 = /^[A-Za-z0-9_-]{43}$/;
 const LOCAL_READ_METHOD = "GET";
 
-export type ExpectedLocalManagementPid =
+type ExpectedLocalManagementPid =
   | { kind: "absent" }
   | { kind: "invalid" }
   | { kind: "present"; pid: number };

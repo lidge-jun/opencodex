@@ -11,7 +11,7 @@ import { normalizeProxyAddress, parseDashboardTrustedProxy } from "../config/das
  * Antigravity ACP provider, plan 080). A turn with no recorded scope is not local: internal or
  * context-free calls fail closed.
  */
-export interface RequestPeerSnapshot { readonly local: boolean }
+interface RequestPeerSnapshot { readonly local: boolean }
 
 const scope = new AsyncLocalStorage<RequestPeerSnapshot>();
 

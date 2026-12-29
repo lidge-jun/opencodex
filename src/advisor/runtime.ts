@@ -63,8 +63,6 @@ import type { AdmissionModelScope } from "../server/admission-model-scope";
  */
 const sharedPreflightLedger = createAdvisorPreflightLedger();
 
-export const ADVISOR_SHARED_LEDGER = sharedPreflightLedger;
-
 export interface AdvisorRuntimeDeps {
   config: Pick<OcxConfig, "advisor" | "port" | "hostname" | "apiKeys" | "unauthenticatedLoopbackListener">;
   /** Routed worker identity for logs and the advisor payload, e.g. "deepseek-chat (provider deepseek)". */
@@ -91,7 +89,7 @@ export interface AdvisorRuntimeDeps {
   afterPreflightClaim?: () => void;
 }
 
-export interface AdvisorRuntimePlan extends AdvisorPlan {
+interface AdvisorRuntimePlan extends AdvisorPlan {
   readonly policy: AdvisorPolicy;
   readonly toolEnabled: boolean;
   readonly tool: import("../types").OcxTool;

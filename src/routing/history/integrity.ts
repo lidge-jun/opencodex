@@ -3,8 +3,8 @@
 import { statSync } from "node:fs";
 import { RebuildWorkerJob } from "./rebuild-job";
 
-export const REQUEST_HISTORY_INTEGRITY_INTERVAL_MS = 5 * 60_000;
-export const REQUEST_HISTORY_INTEGRITY_FAILURE_COOLDOWN_MS = 30_000;
+const REQUEST_HISTORY_INTEGRITY_INTERVAL_MS = 5 * 60_000;
+const REQUEST_HISTORY_INTEGRITY_FAILURE_COOLDOWN_MS = 30_000;
 export const REQUEST_HISTORY_INTEGRITY_CHECK_TIMEOUT_MS = 30_000;
 export const REQUEST_HISTORY_INTEGRITY_CHECK_MAX_TIMEOUT_MS = 15 * 60_000;
 /** quick_check reads every index page, so its cost scales with file size. */
@@ -41,7 +41,7 @@ export interface RequestHistoryIntegrityOptions {
   scheduleTimeout?: (callback: () => void, ms: number) => () => void;
 }
 
-export type RequestHistoryIntegrityState =
+type RequestHistoryIntegrityState =
   | { state: "ready" }
   | { state: "corrupt" }
   | { state: "unavailable"; error: unknown }

@@ -22,7 +22,7 @@ import type { SidecarCandidate } from "../sidecar/candidates";
 import { getAccountSet } from "../oauth/store";
 import type { WebSearchBackendId } from "./index";
 
-export interface WebSearchBackendDescriptor {
+interface WebSearchBackendDescriptor {
   backend: WebSearchBackendId;
   /** Liveness signal for this backend (auth presence for the shipped two). */
   isActive(auth: SidecarAuthState, config: OcxConfig): boolean;

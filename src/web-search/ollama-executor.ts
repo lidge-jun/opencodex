@@ -24,7 +24,7 @@ import { safePrefix } from "./format-result";
 import type { SidecarOutcome } from "./executor";
 
 /** Documented ceiling for the API's own `max_results`; a larger value is rejected upstream. */
-export const OLLAMA_WEB_SEARCH_MAX_RESULTS = 5;
+const OLLAMA_WEB_SEARCH_MAX_RESULTS = 5;
 const OLLAMA_SNIPPET_CHARS = 1000;
 
 function isRec(value: unknown): value is Record<string, unknown> {
@@ -125,4 +125,3 @@ export function mapOllamaSearchResponse(payload: unknown): SidecarOutcome {
   if (lines.length === 0) return { text: "", sources: [], error: "ollama web-search returned no results" };
   return { text: `Search results:\n${lines.join("\n")}`, sources };
 }
-

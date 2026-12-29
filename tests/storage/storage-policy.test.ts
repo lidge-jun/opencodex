@@ -22,13 +22,9 @@ import {
   selectReduceToBytes,
   selectPolicyPreview,
 } from "../../src/storage/policy";
-import {
-  listArchivedCandidates,
-  selectOldestPercent,
-  type ArchivedCandidate,
-  type CleanupResult,
-  type ExecuteCleanupOptions,
-} from "../../src/storage/cleanup";
+import { listArchivedCandidates, selectOldestPercent } from "../../src/storage/cleanup/preview";
+import type { ExecuteCleanupOptions } from "../../src/storage/cleanup/execute";
+import type { ArchivedCandidate, CleanupResult } from "../../src/storage/cleanup/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 // seedHome() writes real files plus a sqlite fixture for every case it backs.

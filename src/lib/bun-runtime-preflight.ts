@@ -6,7 +6,7 @@ import { machineDesktopRuntimePath, type DurableBunRuntime } from "./bun-runtime
 
 export type RuntimePreflightReason = "spawn" | "timeout" | "create" | "remove" | "protocol";
 export const RUNTIME_PREFLIGHT_TIMEOUT_MS = 5_000;
-export const RUNTIME_PREFLIGHT_GUIDANCE = "The selected Bun runtime could not create and remove a directory in the OpenCodex config directory. "
+const RUNTIME_PREFLIGHT_GUIDANCE = "The selected Bun runtime could not create and remove a directory in the OpenCodex config directory. "
   + "Windows application policy may deny writes from this executable location. "
   + "Set OPENCODEX_BUN_PATH to a trusted Bun executable allowed by your policy before launching ocx, "
   + "or reinstall opencodex with npm install -g --allow-scripts=bun @bitkyc08/opencodex, then retry. No alternate runtime was selected.";

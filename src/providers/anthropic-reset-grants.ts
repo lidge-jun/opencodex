@@ -6,29 +6,29 @@
  */
 import { CLAUDE_CLI_USER_AGENT } from "./claude-cli-identity";
 
-export const ANTHROPIC_API_ORIGIN = "https://api.anthropic.com";
-export const ANTHROPIC_RESET_GRANT_PROGRAM = "cedar_ember";
-export const ANTHROPIC_RESET_GRANT_STATUS_PATH = "/api/oauth/usage?cedar_ember=1&skip_spend=1";
-export const ANTHROPIC_PROFILE_PATH = "/api/oauth/profile";
+const ANTHROPIC_API_ORIGIN = "https://api.anthropic.com";
+const ANTHROPIC_RESET_GRANT_PROGRAM = "cedar_ember";
+const ANTHROPIC_RESET_GRANT_STATUS_PATH = "/api/oauth/usage?cedar_ember=1&skip_spend=1";
+const ANTHROPIC_PROFILE_PATH = "/api/oauth/profile";
 /** Same bound the Claude Code client uses for the claim. */
-export const ANTHROPIC_RESET_GRANT_REDEEM_TIMEOUT_MS = 25_000;
+const ANTHROPIC_RESET_GRANT_REDEEM_TIMEOUT_MS = 25_000;
 const READ_TIMEOUT_MS = 12_000;
 
 export const ANTHROPIC_RESET_GRANT_ID_RE = /^[a-z0-9_-]{1,40}$/;
-export const ANTHROPIC_RESET_REQUEST_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const ANTHROPIC_RESET_REQUEST_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const ORGANIZATION_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Usage windows a grant can clear. Others upstream may add are dropped. */
-export const ANTHROPIC_RESET_WINDOWS = ["five_hour", "seven_day", "seven_day_overage_included"] as const;
-export type AnthropicResetWindow = typeof ANTHROPIC_RESET_WINDOWS[number];
+const ANTHROPIC_RESET_WINDOWS = ["five_hour", "seven_day", "seven_day_overage_included"] as const;
+type AnthropicResetWindow = typeof ANTHROPIC_RESET_WINDOWS[number];
 
 /** Terminal answers the claim endpoint can give. */
-export const ANTHROPIC_RESET_RESULTS = ["reset", "already_used", "not_limited", "cooldown", "ineligible", "unavailable"] as const;
-export type AnthropicResetUpstreamResult = typeof ANTHROPIC_RESET_RESULTS[number];
+const ANTHROPIC_RESET_RESULTS = ["reset", "already_used", "not_limited", "cooldown", "ineligible", "unavailable"] as const;
+type AnthropicResetUpstreamResult = typeof ANTHROPIC_RESET_RESULTS[number];
 /** Upstream results plus the two HTTP refusals that prove nothing was spent. */
-export type AnthropicResetSettledCode = AnthropicResetUpstreamResult | "rate_limited" | "auth_error";
+type AnthropicResetSettledCode = AnthropicResetUpstreamResult | "rate_limited" | "auth_error";
 
-export interface AnthropicResetGrant {
+interface AnthropicResetGrant {
   id: string;
   label: string;
   resetsTotal: number;
@@ -42,7 +42,7 @@ export interface AnthropicResetGrant {
   percentUsed: Partial<Record<AnthropicResetWindow, number>>;
 }
 
-export interface AnthropicResetGrantStatus {
+interface AnthropicResetGrantStatus {
   eligible: boolean;
   ineligibleReason: string | null;
   atLimit: boolean;
@@ -52,7 +52,7 @@ export interface AnthropicResetGrantStatus {
   cooldownUntil: string | null;
 }
 
-export type AnthropicResetGrantErrorCode = "auth" | "upstream" | "malformed";
+type AnthropicResetGrantErrorCode = "auth" | "upstream" | "malformed";
 
 /** A read failure. `message` is fixed text; upstream detail is never attached. */
 export class AnthropicResetGrantError extends Error {
@@ -193,7 +193,7 @@ export function anthropicResetGrantBlocker(
   return null;
 }
 
-export interface AnthropicAccountRequestOptions {
+interface AnthropicAccountRequestOptions {
   accessToken: string;
   fetchFn?: typeof globalThis.fetch;
   signal?: AbortSignal;
@@ -255,13 +255,13 @@ export async function fetchAnthropicOrganizationUuid(options: AnthropicAccountRe
   return uuid.toLowerCase();
 }
 
-export interface AnthropicResetClaimOptions extends AnthropicAccountRequestOptions {
+interface AnthropicResetClaimOptions extends AnthropicAccountRequestOptions {
   organizationUuid: string;
   grantId: string;
   requestId: string;
 }
 
-export interface AnthropicResetClaimAnswer {
+interface AnthropicResetClaimAnswer {
   code: AnthropicResetSettledCode;
   resetsLeft: number | null;
   cleared: AnthropicResetWindow[];

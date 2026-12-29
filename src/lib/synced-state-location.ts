@@ -15,7 +15,7 @@ const { join, resolve } = posix;
  * synced folder turns ordinary requests into intermittent 502s (#6314). This only answers
  * "is it likely synced"; the guard itself stays strict.
  */
-export type SyncedStateLocation =
+type SyncedStateLocation =
   | "icloud-drive"
   | "file-provider"
   | "icloud-desktop-documents"

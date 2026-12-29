@@ -84,12 +84,12 @@ export const DEFAULT_HEALTH_SENTINEL_TIMING: Readonly<HealthSentinelTiming> = Ob
   maxEvidenceAgeMs: 5_000,
 });
 
-export type HealthSentinelDecision =
+type HealthSentinelDecision =
   | { action: "continue"; note?: string }
   | { action: "recover"; reason: string; consecutiveTimeouts: number; unhealthyMs: number }
   | { action: "stand_down"; reason: string };
 
-export type HealthSentinelPolicyState = {
+type HealthSentinelPolicyState = {
   readonly armed: boolean;
   readonly consecutiveTimeouts: number;
   readonly firstFailureStartedAt: number | null;
@@ -97,7 +97,7 @@ export type HealthSentinelPolicyState = {
   readonly stoodDown: string | null;
 };
 
-export type HealthSentinelPolicy = {
+type HealthSentinelPolicy = {
   observe(outcome: HealthProbeOutcome): HealthSentinelDecision;
   state(): HealthSentinelPolicyState;
   /** Minimum unhealthy span currently required, after backoff. */
@@ -232,4 +232,3 @@ export function createHealthSentinelPolicy(input: {
     nextDelayMs: () => (streak > 0 ? timing.failureIntervalMs : timing.intervalMs),
   };
 }
-

@@ -29,7 +29,7 @@ export type ParentProcessHandle = {
   close(): void;
 };
 
-export type ParentHandleResult =
+type ParentHandleResult =
   | { ok: true; handle: ParentProcessHandle }
   | { ok: false; reason: string };
 

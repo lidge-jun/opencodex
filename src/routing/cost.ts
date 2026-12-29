@@ -6,9 +6,9 @@ import { estimateRequestCost, type ServiceTierInput } from "../usage/cost";
 import type { RouteCostEvidence } from "./trace";
 
 /** Reference cost (USD) for the relative cost score when no limit is set. */
-export const COST_SCORE_REFERENCE_USD = 1.0;
+const COST_SCORE_REFERENCE_USD = 1.0;
 
-export interface CostEvidenceInput {
+interface CostEvidenceInput {
   provider: string;
   model: string;
   usage?: OcxUsage;

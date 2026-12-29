@@ -14,7 +14,7 @@ export interface LinkCleanupDeps {
   knownHostsFile?: string;
 }
 
-export interface LinkCleanupEntry {
+interface LinkCleanupEntry {
   linkId: string;
   alias: string;
   direction: LinkStore["links"][number]["direction"];
@@ -23,7 +23,7 @@ export interface LinkCleanupEntry {
   recovery: string[];
 }
 
-export function windowsChildRecovery(linkId: string, alias: string): string[] {
+function windowsChildRecovery(linkId: string, alias: string): string[] {
   return [
     // The bound disconnect (#8662) acts only while the machine is connected to this link; an older ocx refuses the flag before it
     // acts on the link, and then the check comes first. The revoke runs as printed: --yes belongs to --force, which skips cleanup.

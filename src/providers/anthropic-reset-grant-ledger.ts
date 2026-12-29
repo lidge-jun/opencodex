@@ -12,7 +12,7 @@ export const ANTHROPIC_RESET_RETRY_WINDOW_MS = 600_000;
 const RETENTION_MS = 30 * 24 * 60 * 60_000;
 const MAX_OPERATIONS = 256;
 
-export type AnthropicResetLedgerErrorCode = "busy" | "unavailable" | "write_failed";
+type AnthropicResetLedgerErrorCode = "busy" | "unavailable" | "write_failed";
 
 export class AnthropicResetLedgerError extends Error {
   constructor(readonly code: AnthropicResetLedgerErrorCode) {
@@ -41,14 +41,14 @@ interface Journal {
   operations: Record<string, OperationRecord>;
 }
 
-export interface AnthropicResetOperationIdentity {
+interface AnthropicResetOperationIdentity {
   operationId: string;
   accountId: string;
   grantId: string;
   orgDigest: string;
 }
 
-export type AnthropicResetBegin =
+type AnthropicResetBegin =
   | { kind: "execute"; attempt: number }
   | { kind: "replay"; code: string; resetsLeft: number | null; settledAt: number; claimedAt: number; cleared: string[] }
   | { kind: "identity-mismatch" }
@@ -57,7 +57,7 @@ export type AnthropicResetBegin =
   | { kind: "unresolved-prior"; operationId: string }
   | { kind: "capacity" };
 
-export interface AnthropicResetPendingOperation {
+interface AnthropicResetPendingOperation {
   operationId: string;
   grantId: string;
   createdAt: number;
@@ -69,17 +69,12 @@ export function anthropicOrgDigest(organizationUuid: string): string {
   return createHash("sha256").update(`opencodex-anthropic-reset-org\0${organizationUuid.toLowerCase()}`).digest("hex");
 }
 
-export function anthropicResetJournalPath(customDir?: string): string {
+function anthropicResetJournalPath(customDir?: string): string {
   return anthropicResetJournalPathForInstance("anthropic", customDir);
 }
 
 export function anthropicResetJournalPathForInstance(instance: AnthropicInstanceId, customDir?: string): string {
   return join(customDir ?? getConfigDir(), `${instance}-reset-grant-ledger.json`);
-}
-
-/** Namespace is in the path; A's version-1 journal bytes and record schema stay unchanged. */
-export function anthropicResetLedgerOptionsForInstance(instance: AnthropicInstanceId, customDir?: string): AnthropicResetLedgerOptions {
-  return { journalPath: anthropicResetJournalPathForInstance(instance, customDir) };
 }
 
 function isRecordShape(value: unknown): value is OperationRecord {
@@ -151,7 +146,7 @@ function withJournalLock<T>(filePath: string, fn: () => T): T {
   }
 }
 
-export interface AnthropicResetLedgerOptions {
+interface AnthropicResetLedgerOptions {
   now?: number;
   journalPath?: string;
 }
@@ -218,7 +213,7 @@ export function beginAnthropicResetOperation(
   });
 }
 
-export interface AnthropicResetSettlement {
+interface AnthropicResetSettlement {
   code: string;
   resetsLeft: number | null;
   /** When the canonical (first) settlement was journaled, not when this caller arrived. */

@@ -31,7 +31,7 @@ const INBOUND_AFFINITY_HEADERS = [
  * and Command Code Responses auth rebuilds when the client did not send a canonical `FORWARD_HEADERS`
  * session header.
  */
-export const INTERNAL_SESSION_AFFINITY_HEADERS = [
+const INTERNAL_SESSION_AFFINITY_HEADERS = [
   "commandcode-session-id",
   "x-session-affinity",
   "x-session-id",

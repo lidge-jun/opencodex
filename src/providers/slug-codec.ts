@@ -1,7 +1,7 @@
 /** Codex-facing slug codec for routed models whose NATIVE ids contain "/". */
 
 /** Separator standing in for "/" inside the model-id portion of a Codex-facing slug. */
-export const SLUG_ALIAS_SEPARATOR = "-";
+const SLUG_ALIAS_SEPARATOR = "-";
 
 /** Native model id -> Codex-facing alias id. No-op for ids without "/". */
 export function encodeRoutedModelId(id: string): string {
@@ -77,7 +77,7 @@ export function slugsEquivalent(a: string, b: string): boolean {
 }
 
 /** Resolve one config selection against a provider's known native ids. */
-export interface SlugSelectionMatch {
+interface SlugSelectionMatch {
   /** Native ids this selection admits. */
   readonly matched: readonly string[];
   /** The id whose raw form the selection names exactly, when one exists. */
