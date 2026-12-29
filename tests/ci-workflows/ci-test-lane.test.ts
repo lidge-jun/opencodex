@@ -1,7 +1,7 @@
 /**
  * The pull-request test lane (scripts/ci/select-test-lane.sh).
  *
- * A fast-lane pull request runs `gates` plus `test changed` instead of the four
+ * A fast-lane pull request runs `gates` plus `test changed` instead of the two
  * full Ubuntu shards. The selector must keep the full lane for every other
  * event, an out-of-scope pull request, the `ci:full` label, and any diff that
  * touches an input the import graph cannot follow.
@@ -134,5 +134,11 @@ describe.skipIf(process.platform === "win32")("pull-request test lane", () => {
     });
     const run = ci.jobs["test-changed"]?.steps?.map(step => step.run ?? "").join("\n") ?? "";
     expect(run).toContain("bash scripts/ci/run-changed-tests.sh");
+    const batches = ci.jobs.test?.steps?.find(step => step.env?.TEST_SHARD)?.env;
+    expect(batches?.BUN_TEST_PARALLEL).toBe(
+      "${{ runner.environment == 'self-hosted' && '4' || runner.environment == 'github-hosted' && github.event_name == 'pull_request' && '2' || '' }}",
+    );
+    expect(batches?.BUN_TEST_BATCH_SIZE).toBe("${{ runner.environment == 'self-hosted' && '48' || '12' }}");
+    expect(batches?.BUN_TEST_BATCH_TIMEOUT_SECONDS).toBe("${{ runner.environment == 'self-hosted' && '240' || '120' }}");
   });
 });
