@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import CodexAccountPool from "../src/components/CodexAccountPool";
 import { LanguageProvider } from "../src/i18n/provider";
 import { acceptActionDialog, actionDialogOpen, dismissActionDialog } from "./helpers/action-dialog";
 
-const globals = ["window", "document", "localStorage", "navigator", "HTMLElement", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let restore: () => void;
+let dom: DomHarness;
 let win: Window;
 let root: Root;
 let host: HTMLElement;
@@ -45,10 +45,9 @@ async function openMore(main = false) {
   return details;
 }
 beforeEach(async () => {
-  const previous = globals.map(key => Object.getOwnPropertyDescriptor(globalThis, key));
-  restore = () => globals.forEach((key, i) => previous[i] ? Object.defineProperty(globalThis, key, previous[i]!) : Reflect.deleteProperty(globalThis, key));
-  win = new Window({ url: "http://localhost/" });
-  win.localStorage.setItem("ocx-lang", "en");
+  dom = installDom({ lang: "en", windowGlobals: ["HTMLElement"], saveGlobals: ["fetch"], createHost: true });
+  win = dom.window;
+  host = dom.host;
   calls = [];
   identity = { upstreamAccountKey: "one", email: "Team" };
   paused = true;
@@ -69,20 +68,12 @@ beforeEach(async () => {
     if (body) expect(init?.method).toBe("PUT");
     return reply(path, body);
   }
-  Object.defineProperties(globalThis, Object.fromEntries(Object.entries({ window: win, document: win.document,
-    navigator: win.navigator, localStorage: win.localStorage, HTMLElement: win.HTMLElement,
-    fetch: fetchFixture, IS_REACT_ACT_ENVIRONMENT: true }).map(([k, value]) => [k, { configurable: true, value }])));
-  host = document.createElement("div");
-  document.body.append(host);
+  dom.setFetch(fetchFixture as typeof fetch);
   root = createRoot(host);
   await render();
 });
 
-afterEach(async () => {
-  await act(async () => root.unmount());
-  await win.happyDOM.close();
-  restore();
-});
+afterEach(async () => { await dom.teardown(root); });
 
 test("only supported paused rows offer a guarded resume, with refusal, success and no unconditional retry", async () => {
   expect(host.textContent?.match(/Resume if healthy/g)).toHaveLength(1);
@@ -191,7 +182,7 @@ test("history and pool windows are lazy reads with conflict recovery and empty s
   expect(details.textContent).toContain("No recorded quota readings");
   reply = () => Response.json(usage(63));
   await click(button("Refresh", details));
-  expect(details.textContent).toContain("63% used");
+  expect(details.textContent).toContain("37% left");
   reply = () => Response.json({ rows: [], generatedAt: Date.now(), coverage: { configured: 0, comparable: 0 },
     observed: { cyclicGapsMinutes: [] }, hypothetical: { kind: "hypothetical", executes: false, activationSemantics: "unverified", suggestedAdjacentGapMinutes: null } });
   await click(button("Pool windows"));
@@ -210,8 +201,8 @@ test("a new roster with the same id retires in-flight quota history", async () =
   reply = () => Response.json(usage(12));
   await click(host.querySelector(".codex-auth-actions-row button:last-child")!);
   await act(async () => { finish(Response.json(usage(76))); });
-  expect(details.textContent).toContain("12% used");
-  expect(details.textContent).not.toContain("76% used");
+  expect(details.textContent).toContain("88% left");
+  expect(details.textContent).not.toContain("24% left");
 });
 
 test("a conflicting or inconsistent policy never becomes an off switch or a confirmed save", async () => {
@@ -236,7 +227,7 @@ test("pool diagnostics separate comparable observations and hypothetical spacing
   reply = () => Response.json(payload);
   await click(button("Pool windows"));
   expect(host.textContent).toContain("2 of 2 accounts");
-  expect(host.textContent).toContain("53% used");
+  expect(host.textContent).toContain("47% left");
   expect(host.textContent).toContain("90, 210");
   expect(host.textContent).toContain("Hypothetical spacing: 150 min. No activation is scheduled.");
   payload.hypothetical.executes = true;

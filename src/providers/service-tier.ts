@@ -64,10 +64,7 @@ function cloneRegistryWireDefaults(
   return Object.freeze(clone);
 }
 
-/**
- * Capture every registry-owned input before an asynchronous catalog flight begins.
- * The resolver itself is pure and never reads the live provider registry.
- */
+/** Capture every registry-owned input before an asynchronous catalog flight begins. */
 function buildFastPolicyAuthority(
   providerName: string,
   provider: ServiceTierCapabilityProvider,
@@ -211,10 +208,7 @@ export function fastPolicyForModel(
   );
 }
 
-/**
- * Resolve the declared provider/model capability without applying wire availability.
- * Kept as a public compatibility helper for callers that need the pure tri-state.
- */
+/** Resolve the declared provider/model capability without applying wire availability. */
 export function supportsServiceTierForModel(
   provider: Pick<OcxProviderConfig, "supportsServiceTier" | "modelSupportsServiceTier">,
   modelId: string,
@@ -264,10 +258,7 @@ export function canForwardServiceTierForModel(
   return serviceTierSupportForModel(provider, modelId, providerName, inbound) === true;
 }
 
-/**
- * Compatibility projection for catalog, routing, and fingerprint consumers. The new
- * resolver carries richer eligibility internally while preserving the old tri-state bytes.
- */
+/** Compatibility projection for catalog, routing, and fingerprint consumers. */
 export function serviceTierSupportForModel(
   provider: ServiceTierCapabilityProvider,
   modelId: string,
@@ -284,10 +275,8 @@ export function serviceTierSupportFromPolicy(
 ): boolean | undefined {
   if (policy.eligibility === "eligible") return true;
   if (policy.eligibility === "unclassified") {
-    // An unclassified route that cannot forward a caller tier has definitive negative
-    // evidence even when its adapter can normally serialize service_tier. This covers both
-    // Chat routes without chatServiceTier and a registry default that explicitly closes a
-    // subscription gateway. Generic unclassified Responses routes still project unknown.
+    // An unclassified route that cannot forward a caller tier has definitive negative evidence even when
+    // its adapter can normally serialize service_tier.
     if (!policy.forwardCallerTier) return false;
     return undefined;
   }

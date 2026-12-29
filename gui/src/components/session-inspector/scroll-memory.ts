@@ -1,12 +1,12 @@
 import type { CapturedTurn, PromptBlock } from "./api";
 
-export interface ScrollSnapshot {
+interface ScrollSnapshot {
   scrollTop: number;
   anchorId: string | null;
   anchorOffsetTop: number;
 }
 
-export interface SavedSessionViewState extends ScrollSnapshot {
+interface SavedSessionViewState extends ScrollSnapshot {
   selectedTurnId: string | null;
   followLatestTurn: boolean;
   collapsedBlocks: string[];
@@ -131,7 +131,7 @@ export function captureScrollAnchor(container: HTMLElement | null): ScrollSnapsh
 }
 
 /** Map an anchor ID (`blk-4`, `blk-4-h-1`, `resp-0`, `si-response-section`) to its prompt block index. */
-export function blockIndexFromAnchorId(anchorId: string | null, inputBlockCount: number): number | null {
+function blockIndexFromAnchorId(anchorId: string | null, inputBlockCount: number): number | null {
   if (!anchorId) return null;
   const blk = /^blk-(\d+)(?:-|$)/.exec(anchorId);
   if (blk) return Number.parseInt(blk[1]!, 10);
@@ -166,10 +166,6 @@ function isSubstantialBlockChange(prev: PromptBlock, next: PromptBlock): boolean
   return changedChars >= 24 || changedChars / maxLen >= 0.08;
 }
 
-/**
- * Decide whether switching from `prevTurn` to `nextTurn` should keep the current reading position
- * or jump upward to a significant context change that occurred before the user's scroll position.
- */
 export function decideTurnSwitchScroll(
   prevTurn: CapturedTurn | null,
   nextTurn: CapturedTurn,

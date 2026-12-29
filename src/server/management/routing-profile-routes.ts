@@ -1,13 +1,3 @@
-/**
- * Routing-profile management API (RI-04).
- *
- * - `GET    /api/routing-profiles` - normalized profiles with revisions
- * - `PUT    /api/routing-profiles` - create or replace one validated profile
- * - `DELETE /api/routing-profiles?id=<id>` - remove one profile
- * - `POST   /api/routing-profiles/dry-run` - deterministic dry-run evaluation
- *   (never dispatches an upstream request)
- */
-
 import {
   getRoutingProfile,
   listRoutingProfileIds,
@@ -383,8 +373,6 @@ export async function handleRoutingProfileRoutes(ctx: ManagementContext): Promis
     if (!ok) {
       return jsonResponse({ error: { code: "invalid_evidence", message: "evidence must be an object" } }, 400, req, config);
     }
-    // One clock read for both assembly and evaluation keeps freshness, health,
-    // and trace timestamps mutually consistent with the production router.
     const now = Date.now();
     // R3-1: dry-run assembles candidate evidence independently of the startup gate, so an
     // operator preview on a process started without profiles would silently omit

@@ -1,5 +1,3 @@
-/* Imported by its component, so it sits in the `legacy` cascade layer itself (ADR 0006):
-   unlayered CSS would outrank design/bridge.css and every Tailwind utility. */
 @layer legacy {
 :is(.rb-suggest, .rb-suggest-policy):has(~ .combos-workspace-root[data-detail]) {
   display: none;

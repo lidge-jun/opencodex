@@ -264,8 +264,6 @@ test.each(["/v1/live", "/backend-api/codex/live"])("POST %s relays to an OpenAI 
     expect(response.headers.get("location")).toBe("/v1/live/rtc_api");
 
     expect(captured).toHaveLength(1);
-    // Frameless API shape posts to {base}/live without the AVAS query
-    // (openai/codex RealtimeCallClient, realtime_call.rs).
     expect(captured[0].path).toBe("/v1/live");
     expect(captured[0].url).not.toContain("intent=");
     expect(captured[0].url).not.toContain("architecture=");
@@ -1018,7 +1016,6 @@ test("buildLiveSidebandUpstreamWsUrl maps Frameless and Realtime join shapes", a
 test("parseLiveSidebandTarget recognizes standalone realtime sessions", async () => {
   const { parseLiveSidebandTarget } = await import("../../src/server/live");
 
-  // Desktop voice since codex 0.147.x: standalone WebSocket transport, no call_id.
   expect(
     parseLiveSidebandTarget(
       "/v1/realtime",
@@ -1026,7 +1023,6 @@ test("parseLiveSidebandTarget recognizes standalone realtime sessions", async ()
       "intent=quicksilver&model=gpt-realtime-1.5",
     ),
   ).toEqual({ style: "realtime-standalone", query: "intent=quicksilver&model=gpt-realtime-1.5" });
-  // RealtimeV2 standalone carries no intent.
   expect(
     parseLiveSidebandTarget("/v1/realtime", new URLSearchParams("model=gpt-realtime-1.5"), "model=gpt-realtime-1.5"),
   ).toEqual({ style: "realtime-standalone", query: "model=gpt-realtime-1.5" });
@@ -1034,7 +1030,6 @@ test("parseLiveSidebandTarget recognizes standalone realtime sessions", async ()
     style: "realtime-standalone",
     query: "",
   });
-  // Trailing slash forms.
   expect(
     parseLiveSidebandTarget("/v1/realtime/", new URLSearchParams("model=m"), "model=m"),
   ).toEqual({ style: "realtime-standalone", query: "model=m" });
@@ -1052,7 +1047,6 @@ test("parseLiveSidebandTarget recognizes standalone realtime sessions", async ()
   expect(
     parseLiveSidebandTarget("/v1/realtime", new URLSearchParams("call_id=bad id!"), "call_id=bad%20id!"),
   ).toBeNull();
-  // Bare /v1/realtime/calls is the call-create HTTP path, not a WS target.
   expect(parseLiveSidebandTarget("/v1/realtime/calls", new URLSearchParams(), "")).toBeNull();
   // A malformed percent escape in a keyed join must read as "no target" (JSON 404), never
   // let decodeURIComponent throw out of the router as a 500.
@@ -1062,7 +1056,6 @@ test("parseLiveSidebandTarget recognizes standalone realtime sessions", async ()
     style: "frameless-path",
     callId: "rtc_ok",
   });
-  // Valid join shapes keep working.
   expect(
     parseLiveSidebandTarget("/v1/realtime", new URLSearchParams("call_id=rtc_2"), "call_id=rtc_2"),
   ).toEqual({ style: "realtime-query", callId: "rtc_2" });
@@ -1071,7 +1064,6 @@ test("parseLiveSidebandTarget recognizes standalone realtime sessions", async ()
 test("standalone realtime query relay drops credential-shaped keys and keeps raw bytes", async () => {
   const { parseLiveSidebandTarget, sanitizeStandaloneRealtimeQuery } = await import("../../src/server/live");
 
-  // Noncanonical encodings and bare keys survive byte-for-byte.
   expect(sanitizeStandaloneRealtimeQuery("model=a%2fb&flag&x=%20~")).toBe("model=a%2fb&flag&x=%20~");
   // Credential-shaped params never reach the upstream (case-folded, raw + decoded).
   expect(sanitizeStandaloneRealtimeQuery("access_token=abc&model=m")).toBe("model=m");
@@ -1081,13 +1073,11 @@ test("standalone realtime query relay drops credential-shaped keys and keeps raw
   expect(sanitizeStandaloneRealtimeQuery("%61ccess_token=abc&model=m")).toBe("model=m");
   // Bare credential key is dropped too.
   expect(sanitizeStandaloneRealtimeQuery("api_key&model=m")).toBe("model=m");
-  // Duplicates and protocol params pass through.
   expect(sanitizeStandaloneRealtimeQuery("model=a&model=b&intent=quicksilver")).toBe(
     "model=a&model=b&intent=quicksilver",
   );
   expect(sanitizeStandaloneRealtimeQuery("")).toBe("");
 
-  // Parser applies the same policy.
   expect(
     parseLiveSidebandTarget(
       "/v1/realtime",
@@ -1115,7 +1105,6 @@ test("buildLiveSidebandUpstreamWsUrl maps standalone realtime session shapes", a
   expect(buildLiveSidebandUpstreamWsUrl({ style: "frameless-standalone", query: "" })).toBe(
     "wss://api.openai.com/v1/live",
   );
-  // Override honored for standalone too.
   expect(
     buildLiveSidebandUpstreamWsUrl(
       { style: "realtime-standalone", query: "model=m" },
@@ -1135,12 +1124,9 @@ test("sideband URL policy: override precedence, normalization, and fail-closed b
   const frameless = { style: "frameless-path", callId: "rtc_1" } as const;
   const realtime = { style: "realtime-query", callId: "rtc 2" } as const;
 
-  // Override wins for every target style.
   expect(buildLiveSidebandUpstreamWsUrl(frameless, "https://realtime.example.test/v1")).toBe("wss://realtime.example.test/v1/live/rtc_1");
   expect(buildLiveSidebandUpstreamWsUrl(realtime, "https://realtime.example.test/v1")).toBe("wss://realtime.example.test/v1/realtime?intent=quicksilver&call_id=rtc%202");
 
-  // Normalization: query/fragment dropped, exactly one /v1, path prefix preserved,
-  // recognized endpoint forms stripped back to the root (upstream methods.rs:994).
   expect(buildLiveSidebandUpstreamWsUrl(frameless, "https://example.test/api/v1/?foo=bar#frag")).toBe("wss://example.test/api/v1/live/rtc_1");
   expect(buildLiveSidebandUpstreamWsUrl(frameless, "https://example.test/v1/realtime")).toBe("wss://example.test/v1/live/rtc_1");
   expect(buildLiveSidebandUpstreamWsUrl(frameless, "https://example.test/v1/realtime/calls/abc")).toBe("wss://example.test/v1/live/rtc_1");
@@ -1370,7 +1356,6 @@ test("sideband frame log preserves delivery without recording damaged or clean t
     expect(received).toContain(FFFD_TEXT);
     expect(c2uClean).toBeDefined();
     expect(c2uClean.fffd).toBe(false);
-    // Nothing here may persist as diagnostic context, lifecycle rows included (see #4721).
     for (const line of lines) {
       expect(Object.keys(line).sort()).toEqual(line.stage ? ["stage", "ts"] : ["bytes", "dir", "fffd", "kind", "ts"]);
       expect(JSON.stringify(line)).not.toContain("clean-frame");
@@ -1388,7 +1373,6 @@ test("sideband frame log preserves delivery without recording damaged or clean t
   }
 });
 
-// ── /readyz: per-server readiness gate ────────────────────────────────────────
 // /healthz remains the immediate liveness signal (with only bounded capability
 // metadata); /readyz is the stricter gate that reflects the post-startup Codex sync
 // outcome. It is exact-GET
@@ -1453,7 +1437,6 @@ describe("GET /readyz", () => {
       expect(typeof readyzBody.pid).toBe("number");
       expect(typeof readyzBody.port).toBe("number");
       expectReadyProtocolMetadata(readyzBody, new URL(base).origin);
-      // Sanitization: the body must never carry sync diagnostics, paths, or warnings.
       expect(Object.keys(readyzBody).sort()).toEqual([
         "features", "managementUrl", "minimumClientProtocol", "pid", "port", "protocol", "service", "status", "uptime", "version",
       ]);
@@ -1602,7 +1585,6 @@ describe("GET /readyz", () => {
   });
 });
 
-// ── /readyz per-server gate isolation ─────────────────────────────────────────
 // Two simultaneous startServer invocations in the same process get INDEPENDENT
 // gates. Marking one ready cannot flip the other; a second server whose bind
 // fails cannot mutate the first server's gate; the first stays ready while the
@@ -1746,13 +1728,6 @@ describe("GET /readyz while draining", () => {
   });
 });
 
-/**
- * A sideband join must not report 101 unless the upstream handshake actually
- * succeeded. A 101 followed by a close is read by codex-rs as `TransportLost`,
- * which it recovers from by rejoining the same call id indefinitely; a failed
- * upgrade is a connect error instead, and that is the only outcome that ends the
- * loop. These cases pin the handshake result and its client-visible consequence.
- */
 class FakeUpstreamSocket {
   private readonly listeners = new Map<string, Array<(event: { code?: number; data?: unknown; reason?: string }) => void>>();
   closed = false;
@@ -2123,8 +2098,6 @@ test("a failed pre-upgrade handoff retains admission until its CLOSING upstream 
 }, { timeout: 10_000 });
 
 test("a sideband join whose upstream handshake fails never opens the client socket", async () => {
-  // An upstream that refuses the upgrade: the shape OpenAI returns for a call id it
-  // no longer knows (`404 call_id_not_found`).
   const upstream = Bun.serve({
     port: 0,
     fetch(req) {

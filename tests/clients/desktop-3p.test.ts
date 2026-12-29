@@ -151,7 +151,6 @@ describe("Claude Desktop 3P models", () => {
       platform: "darwin",
       homeDir: "/Users/test",
     })).toBe("/custom/library");
-    // CLAUDE_USER_DATA_DIR is the one branch where Desktop drops the suffix entirely.
     expect(resolveDesktop3pConfigLibraryPath({
       env: { CLAUDE_USER_DATA_DIR: "/profiles/claude" },
       platform: "darwin",
@@ -192,7 +191,6 @@ describe("Claude Desktop 3P models", () => {
     expect(legacyDesktop3pAlias("native", "gpt-5.6-sol")).toBe("claude-opus-4-ncb");
     // Real Anthropic ids pass through untouched (dateless canonical form).
     expect(desktop3pAlias("anthropic", "claude-opus-4-8")).toBe("claude-opus-4-8");
-    // Letter-first suffix: can never equal a bare real id or a numeric date suffix.
     expect(desktop3pAlias("native", "gpt-5.6-sol")).toMatch(/^claude-opus-4-8-[a-z][0-9a-z]{2}$/);
   });
 
@@ -216,11 +214,6 @@ describe("Claude Desktop 3P models", () => {
   });
 
   test("an openai context cap reaches the Desktop writer, not just the dashboard", () => {
-    // Sol's default window is 272k: no 1M. A 1M provider cap opts it into its 922k
-    // ceiling, a long window, so the written config now offers and prefers 1M; an
-    // overflow comes back as `prompt is too long`, which Claude compacts on (261009 020).
-    // A 272k cap has to take the same path as the default (#854's effective-window
-    // contract).
     const uncapped = generateDesktop3pModels(["gpt-5.6-sol"], []);
     expect(uncapped[0]!.supports1m).toBeUndefined();
     expect(uncapped[0]!.prefer1m).toBeUndefined();
@@ -249,7 +242,6 @@ describe("Claude Desktop 3P models", () => {
     ]);
     expect(resolveDesktop3pAlias("claude-opus-4-8")).toBeNull();
     expect(resolveDesktop3pAlias("claude-fable-5")).toBeNull();
-    // resolveInboundModel stays identity → wantsNativePassthrough keeps firing.
     expect(resolveInboundModel("claude-opus-4-8")).toBe("claude-opus-4-8");
     expect(resolveInboundModel("claude-fable-5")).toBe("claude-fable-5");
   });
@@ -266,7 +258,6 @@ describe("Claude Desktop 3P models", () => {
     );
     expect(registry.get("claude-opus-4-8-ncb")).toBe("native/gpt-5.6-sol");
     expect(resolveDesktop3pAlias("claude-opus-4-8-yrf")).toBe("opencode-go/glm-5.2");
-    // Legacy pre-rename aliases still decode (stale Desktop configs).
     expect(resolveDesktop3pAlias("claude-opus-4-ncb")).toBe("native/gpt-5.6-sol");
     expect(resolveDesktop3pAlias("claude-opus-4-yrf")).toBe("opencode-go/glm-5.2");
     expect(resolveDesktop3pAlias("claude-opus-4-8-unknown")).toBeNull();
@@ -534,14 +525,6 @@ describe("Claude Desktop 3P models", () => {
     }
   });
 
-  /**
-   * Claude Desktop is a LOCAL client (#4236): the gateway base URL it is given must be the
-   * unauthenticated loopback listener when one is enabled, because on a hub bound to a tailnet
-   * address `127.0.0.1:<public port>` is a closed port — and with NO listener it must be the
-   * bind address, which is the case the first round of this change still wrote as loopback.
-   * Resolved inside `writeDesktop3pConfig` from the config it already re-reads, so every caller
-   * gets the same answer.
-   */
   test("the written gateway base URL follows the unauthenticated loopback listener", () => {
     const cases = [
       { listener: { enabled: true, port: 10104 }, expected: "http://127.0.0.1:10104" },
@@ -576,8 +559,6 @@ describe("Claude Desktop 3P models", () => {
           ? profile.inferenceGatewayBaseUrl
           : applied?.inferenceGatewayBaseUrl;
         expect({ listener, baseUrl }).toEqual({ listener, baseUrl: expected });
-        // The exported profile carries the DATA-PLANE key it was handed and nothing more: a
-        // management credential must never enter a client configuration (review on #4236).
         const apiKey = typeof profile.inferenceGatewayApiKey === "string"
           ? profile.inferenceGatewayApiKey
           : applied?.inferenceGatewayApiKey;

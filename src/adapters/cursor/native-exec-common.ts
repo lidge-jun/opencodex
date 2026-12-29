@@ -33,12 +33,7 @@ export function execBytes<K extends ExecClientMessage["message"]["case"]>(
   });
 }
 
-/**
- * Exec-channel stream close acknowledgement (`execClientControlMessage.streamClose`). Cursor keeps
- * a streamed exec (e.g. `shellStreamArgs`) — and with it the whole turn — pending until the client
- * closes the exec stream; stream deltas and even the `exit` event alone are not treated as
- * completion. Mirrors jawcode `sendExecClientStreamClose`.
- */
+/** Exec-channel stream close acknowledgement (`execClientControlMessage.streamClose`). */
 export function execStreamCloseBytes(execMsg: ExecServerMessage): Uint8Array {
   return clientBytes({
     message: {

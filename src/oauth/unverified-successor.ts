@@ -1,10 +1,3 @@
-/**
- * A new token whose account is not known yet (Anthropic).
- *
- * The provider returned it for a proven account, and the refresh ended before a second request showed that it belongs
- * to the same one. It waits in its record. The next refresh repeats the check, with the access token of the record while
- * that is valid, and otherwise with a new exchange.
- */
 import { resolveAnthropicAccountIdentity, type AnthropicIdentityResolver } from "./anthropic-identity";
 import { credentialGrant, credentialIdentity } from "./credential-protocol/grant";
 import { acquireCredentialLease } from "./credential-protocol/lease";
@@ -54,10 +47,6 @@ export function unverifiedSuccessor(issuer: string, stored: string): UnverifiedS
   }
 }
 
-/**
- * Check the recorded credential without sending its refresh token. False if its access token is no longer valid. After
- * true the record is settled: the stored account has the credential, or it belongs to another account and nobody gets it.
- */
 export async function checkUnverifiedSuccessor(
   issuer: string, waiting: UnverifiedSuccessor, now: number, resolve: AnthropicIdentityResolver = resolveAnthropicAccountIdentity,
 ): Promise<boolean> {

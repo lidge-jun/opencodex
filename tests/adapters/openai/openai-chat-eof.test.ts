@@ -11,9 +11,6 @@ const provider = { adapter: "openai-chat", baseUrl: "https://example.test/v1", a
 
 async function collect(gen: AsyncGenerator<AdapterEvent>): Promise<AdapterEvent[]> {
   const out: AdapterEvent[] = [];
-  // Heartbeats are invisible downstream: the bridge consumes them to re-arm its stall
-  // watchdog and emits nothing. Dropping them here keeps these assertions about the wire
-  // the client actually sees (#2156).
   for await (const e of gen) if (e.type !== "heartbeat") out.push(e);
   return out;
 }
@@ -371,10 +368,6 @@ describe("openai-chat unnamed tool calls fail closed (#1514)", () => {
     expect(errorMessage(events)).toContain("invalid tool calls");
   });
 
-  // The streamed tool-call shape is upstream JSON behind a TypeScript cast, so a truthy
-  // non-string name reaches the accumulator unvalidated. Before ingest validation it was
-  // stored and then thrown on at flush time as `call.name.trim is not a function` — an
-  // uncatchable-looking TypeError instead of the #1325 terminal error.
   test("a non-string function name terminates instead of throwing", async () => {
     const response = new Response([
       'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_x","function":{"name":123,"arguments":"{}"}}]}}]}\n\n',

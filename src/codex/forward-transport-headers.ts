@@ -8,11 +8,6 @@ export const CODEX_INSTALLATION_ID_HEADER = "x-codex-installation-id";
 export const CODEX_TURN_METADATA_HEADER = "x-codex-turn-metadata";
 export const CODEX_TURN_STATE_HEADER = "x-codex-turn-state";
 export const CODEX_ATTESTATION_HEADER = "x-oai-attestation";
-/**
- * Codex's stream-exclusion requests (openai/codex 8ecb4c9d0f, ae6c0c8ac1, a4ee1058d9, 98f8a3311b):
- * the backend omits the echoed tool catalog, per-item usage attribution, delta sequence numbers and
- * preliminary reasoning ciphertext. No canonical-path consumer here reads those fields.
- */
 export const CODEX_EXCLUDE_HEADER = "x-codex-exclude";
 export const CODEX_EXCLUDE_STREAM_FIELDS_HEADER = "x-codex-exclude-stream-fields";
 
@@ -30,8 +25,6 @@ export const FORWARD_HEADERS = [
 const MAX_ROUTING_MODEL_BYTES = 256;
 const MAX_ROUTING_TIER_BYTES = 64;
 const MAX_TURN_METADATA_BYTES = 32 * 1024;
-// Each escaped code unit (U+007F+) becomes 6 ASCII bytes: at most 3x the UTF-8 size of
-// non-ASCII text (DEL alone grows 6x), so 96 KiB holds any DEL-free canonical value.
 const MAX_ESCAPED_TURN_METADATA_BYTES = 3 * MAX_TURN_METADATA_BYTES;
 
 /** Compatibility export: caller values never contribute to the selected account identity. */
@@ -39,21 +32,7 @@ export function deriveCodexAccountInstallationId(chatgptAccountId: string, _call
   return codexInstallationIdForAccount(chatgptAccountId);
 }
 
-/**
- * Rewrites the `installation_id` inside Codex turn metadata while preserving all other fields.
- *
- * Structure contract: JSON with a nonblank string installation_id is returned as printable ASCII — every code unit outside
- * U+0020–U+007E is escaped (JSON.stringify already escapes U+0000–U+001F, with short forms
- * such as `\\n`; U+007F and above become `\\uXXXX` here). Both consumers of rewritten turn metadata (the
- * `x-codex-turn-metadata` HTTP header and the embedded `client_metadata` value)
- * receive this ASCII-safe form, so header setters never see literal Unicode.
- *
- * The 32 KiB bound applies to the canonical (unescaped UTF-8) rewritten JSON, and the escaped
- * result is capped at 96 KiB. Feeding an accepted result back in is therefore a no-op: it
- * parses to the same canonical JSON, so repeated isolation passes cannot refuse it.
- * Invalid JSON, non-objects, and objects without a nonblank string installation_id pass
- * through unchanged up to 32 KiB; their original bytes are not guaranteed header-safe.
- */
+/** Rewrites the `installation_id` inside Codex turn metadata while preserving all other fields. */
 export function rewriteTurnMetadataInstallationId(rawMetadata: string, chatgptAccountId: string): string {
   if (!chatgptAccountId.trim()) throw new CodexInstallationIdUnavailableError();
   // A size bound must refuse the Pool send, never bypass identity projection.
@@ -133,7 +112,6 @@ export function applyCodexRoutingHint(headers: Headers, body: unknown): void {
     `model=${record.model}${tier === undefined || tier === "default" ? "" : `;tier=${tier}`}`);
 }
 
-/** Selected identity is authoritative after provider-header merges, including deletions. */
 export function mergeCodexSelectedHeaders(configured: HeadersInit | undefined, selected: Headers): Headers {
   const headers = new Headers(configured);
   for (const name of [CODEX_INSTALLATION_ID_HEADER, CODEX_TURN_METADATA_HEADER, CODEX_ATTESTATION_HEADER, "x-openai-account-routing-override"]) headers.delete(name);

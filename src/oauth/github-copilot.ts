@@ -129,10 +129,6 @@ export function buildGithubDeviceVerifyUrl(
   return `${githubCopilotEndpoints(host).signInOrigin}${GITHUB_DEVICE_VERIFY_PATH}?user_code=${encodeURIComponent(code)}`;
 }
 
-/**
- * Allowlist for browser-open URLs. Prefer {@link buildGithubDeviceVerifyUrl}; this rejects
- * phishing redirects if a caller still passes a server-supplied verification URI.
- */
 export function isAllowedGithubDeviceVerifyUrl(
   url: string,
   host: string = GITHUB_COPILOT_DEFAULT_HOST,
@@ -392,12 +388,6 @@ async function fetchGithubIdentity(host: string, githubAccessToken: string, sign
   return identity;
 }
 
-/**
- * The credential `refresh` field carries the DURABLE GitHub grant:
- * - `ghr_…` refresh token (expiring-token apps) → renewed via the refresh grant;
- * - `gho_…` access token (classic apps, no refresh token) → re-exchanged directly.
- * The `access` field always holds the short-lived Copilot API token.
- */
 async function credentialsFromGithubAccess(
   host: string,
   githubAccess: string,

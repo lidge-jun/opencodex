@@ -37,7 +37,6 @@ const request = (loaded: string[], messages: unknown[] = []) => ({
 
 const parse = (raw: ReturnType<typeof request>) => parseRequest(anthropicToResponsesTranslation(raw, {}).body as any);
 
-/** The actual upstream Chat body the openai-chat adapter would send. */
 async function chatBody(raw: ReturnType<typeof request>, dispatch = true): Promise<{ tools: any[]; messages: any[] }> {
   const parsed = parse(raw);
   const projected = dispatch ? projectChatToolDispatch(parsed, raw as any)?.parsed ?? parsed : parsed;
@@ -78,7 +77,6 @@ describe("Chat-wire dispatcher for ToolSearch-loaded tools", () => {
     const a = await chatBody(afterLoad);
     expect(JSON.stringify(a.tools)).toBe(JSON.stringify(b.tools));
     expect(JSON.stringify(a.messages.slice(0, b.messages.length))).toBe(JSON.stringify(b.messages));
-    // Without the dispatcher the same load rewrites the catalog: the defect this fixes.
     const plainBefore = await chatBody(before, false);
     const plainAfter = await chatBody(afterLoad, false);
     expect(JSON.stringify(plainAfter.tools)).not.toBe(JSON.stringify(plainBefore.tools));
@@ -146,7 +144,6 @@ describe("Chat-wire dispatcher for ToolSearch-loaded tools", () => {
     const raw = request(["WebFetch", "NotebookEdit"], search("call_search", ["WebFetch"]));
     const projection = projectChatToolDispatch(parse(raw), raw as any)!;
     expect([...projection.loaded]).toEqual(["WebFetch"]);
-    // Both deferred tools stay out of the catalog; only the discovered one has its definition.
     expect(projection.parsed.context.tools!.map(t => t.name)).toEqual(["ToolSearch", "Bash", CHAT_TOOL_DISPATCH_NAME]);
   });
 
@@ -190,8 +187,6 @@ describe("dispatcher response rewrite", () => {
   });
 
   test("every well-formed dispatch is rewritten to the tool it names, loaded or not", async () => {
-    // A deferred tool that was never loaded, an undeclared name and a visible tool all reach the
-    // client by their real name, so Claude Code runs or rejects each exactly as a direct call.
     for (const name of ["NotebookEdit", "Nope", "Bash", "WebFetch"]) {
       expect(await collect(dispatchCall("c5", JSON.stringify({ name, arguments: { q: "x" } })))).toEqual([
         { type: "tool_call_start", id: "c5", name },
@@ -316,7 +311,6 @@ describe("dispatcher at the actual Messages HTTP boundary", () => {
       expect(captured).toHaveLength(1);
       const names = captured[0].tools.map((t: any) => t.function.name);
       expect(names).toEqual(selected ? ["ToolSearch", "Bash", CHAT_TOOL_DISPATCH_NAME] : ["ToolSearch", "Bash", "WebFetch"]);
-      // The client always sees its own tool name and arguments.
       expect(sse).toContain('"name":"WebFetch"');
       expect(sse).not.toContain(CHAT_TOOL_DISPATCH_NAME);
       expect(sse).toContain('\\"q\\":\\"https://x\\"');

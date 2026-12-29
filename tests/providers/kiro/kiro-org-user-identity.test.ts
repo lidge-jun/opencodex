@@ -13,9 +13,6 @@ import type { OcxConfig } from "../../../src/types";
 import { refreshAccessToken } from "../../helpers/refresh-stored-account";
 import { removeTreeWithRetry } from "../../helpers/remove-tree";
 
-// Issue #6641: users of one Kiro organization (IAM Identity Center) profile share its profile
-// ARN, so account identity must also carry the user that same-session whoami reports.
-// Real SQLite create/inspect cycles are slow on cold Windows runners (see kiro-oauth.test.ts).
 setDefaultTimeout(30_000);
 
 const ENV_KEYS = [
@@ -216,8 +213,6 @@ describe("Kiro organization users (#6641)", () => {
     expect(rows()[0]!.credential).toMatchObject({ access: "aoa-me-2", email: "me@personal.test" });
     expect(rows()[0]!.credential.accountId).toBeUndefined();
 
-    // Builder ID reports no user and no account profile: an ordinary import keeps replacing the
-    // active identity-less slot in place, as before this change.
     await saveCredential("kiro", { access: "aoa-x", refresh: "rt-x", expires: Date.now() + 60_000, source: "local-cli" }, { preserveIdentityless: true });
     seedSession("aoa-builder", "rt-builder", null);
     const first = await dashboardLogin(cli.runner);
@@ -255,7 +250,6 @@ describe("Kiro organization users (#6641)", () => {
     expect(message).toContain("did not report which user is signed in");
     expect(message).not.toContain("alice");
     expect(getAccountSet("kiro")).toEqual(before);
-    // The forced login switched kiro-cli; the refused write rolls the CLI back to Alice's session.
     expect(readKiroCliSqliteCredential()).toMatchObject({ access: "aoa-alice", refresh: "rt-alice" });
     expect(cli.calls.map(args => args[0])).toEqual(["whoami", "logout", "login", "whoami"]);
   });
@@ -363,7 +357,6 @@ describe("Kiro organization users (#6641)", () => {
       await dashboardLogin(cli.runner, true);
 
       expect(rows()).toHaveLength(2);
-      // Only the user is recorded; the stored tokens, plan and routing stay untouched.
       expect(getAccountCredential("kiro", legacy.id)).toEqual({ ...legacy.credential, email: "alice@org.test" });
 
       // Alice later signs in again with a new session: her slot is found, not duplicated.

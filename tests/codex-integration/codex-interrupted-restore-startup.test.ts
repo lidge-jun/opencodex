@@ -38,7 +38,6 @@ test("a server start does not rewrite the models cache while a restore is unclea
   const serve = () => run('const s = require("./src/server").startServer(0); await s.stop(true); print({}); process.exit(0);');
   writeFileSync(cache, native);
   serve();
-  // Control: a healthy connected home gets its cache rewritten here.
   expect(read(cache)).not.toBe(native);
   dieInRestore("after config");
   writeFileSync(cache, native);
@@ -146,7 +145,6 @@ test("ocx restore --set-aside-interrupted --json answers with the envelope of ev
   const aside = cli("--set-aside-interrupted");
   expect(aside.exitCode, aside.stderr.toString()).toBe(0);
   const answer = JSON.parse(aside.stdout.toString()) as { success: boolean; message: string; backup: string; artifacts: object };
-  // Before toMatchObject, which puts its matcher in the place of the text.
   expect(answer.message).not.toContain("ocx sync");
   expect(answer).toMatchObject({ success: true, message: expect.stringContaining("ocx restore back"),
     artifacts: { config: { state: "skipped", changed: false }, catalog: { state: "skipped" }, history: { state: "skipped" } } });

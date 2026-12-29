@@ -1,11 +1,3 @@
-/**
- * `providers.<name>.modelDiscovery` (#7910) at the config and management boundaries: the loader
- * keeps a valid block and degrades a malformed one to absent, the management API validates what it
- * writes, PATCH sets and clears it, a POST overwrite carries it only while the destination is
- * unchanged, and a hand edit on disk reaches the live config through reconciliation.
- *
- * The provider-level field is unrelated to the top-level `modelDiscovery` discovery state.
- */
 import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

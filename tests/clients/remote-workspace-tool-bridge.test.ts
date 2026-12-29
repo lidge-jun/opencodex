@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { RemoteWorkspaceCoordinator, startRemoteWorkspaceToolBridge } from "../../src/remote-control";
+import { RemoteWorkspaceCoordinator } from "../../src/remote-control/workspace-coordinator";
+import { startRemoteWorkspaceToolBridge } from "../../src/remote-control/workspace-tool-bridge";
 import { REMOTE_WORKSPACE_MAX_TOOL_RESULT_BYTES } from "../../src/remote-control/workspace-tools";
 
 test("bridge and MCP report bounded result failures with matching status", async () => {

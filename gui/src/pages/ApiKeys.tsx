@@ -37,10 +37,6 @@ import {
 } from "./api-keys-utils";
 
 interface KeysResponse extends UsageReadMetadata {
-  // `usage` is optional on the wire only so a malformed payload lands in
-  // fetchKeys' validator rather than at the type boundary. A row without it is
-  // rejected, not defaulted: zeroes would assert "never used" about data we
-  // could not read.
   keys?: Array<Omit<ApiKeyEntry, "usage"> & { usage?: ApiKeyEntry["usage"] }>;
   attributionSince?: string;
   historyTruncated?: boolean;
@@ -83,9 +79,6 @@ type CachedKeysShape = UsageReadMetadata & {
 
 const EMPTY_MODELS: ExternalModelRow[] = [];
 
-/** Delete and rename hold the detail pane's navigation lock while in flight,
- *  so they cannot be allowed to hang forever. Generous enough that a slow but
- *  live proxy still lands, short enough that a dead socket gives the UI back. */
 const MUTATION_TIMEOUT_MS = 15_000;
 
 /** How often the key list is read again while the server counts earlier usage into new budgets. */
@@ -130,13 +123,6 @@ function validPendingRotation(value: ApiKeyEntry["pendingRotation"] | unknown): 
     && typeof pending.expiresAt === "string" && !Number.isNaN(Date.parse(pending.expiresAt));
 }
 
-/**
- * A key after the server accepted a PATCH. Only the fields that PATCH sent take the server's answer,
- * a field the answer omits being cleared. Every other field stays as last read: sections save
- * concurrently, so an older answer must not undo a field another section saved since. For the same
- * reason `status` is derived from the merged `disabled` and `expiresAt`, never copied from an answer
- * that may predate the other lifecycle save.
- */
 function withSavedPolicy(entry: ApiKeyEntry, saved: Partial<ApiKeyEntry>, sent: { id: string; name?: string } & ApiKeyPolicyPatch): ApiKeyEntry {
   const fields = Object.keys(sent).filter(field => field !== "id");
   const next = { ...entry } as unknown as Record<string, unknown>;
@@ -151,12 +137,6 @@ function withSavedPolicy(entry: ApiKeyEntry, saved: Partial<ApiKeyEntry>, sent: 
   return { ...merged, status: merged.disabled === true ? "disabled" : expired ? "expired" : "active" };
 }
 
-/**
- * `active` gates both resources. As one panel of the Integrations tab strip
- * this stays mounted while hidden — which is what preserves in-progress key
- * drafts — so without the gate a hidden panel would keep polling the catalog
- * behind whatever tab the user is actually looking at.
- */
 export default function ApiKeys({ apiBase, active = true }: { apiBase: string; active?: boolean }) {
   const { t, locale } = useI18n();
   const localeTag = LOCALES.find(l => l.code === locale)?.htmlLang;
@@ -361,10 +341,6 @@ export default function ApiKeys({ apiBase, active = true }: { apiBase: string; a
     }
   };
 
-  /** Resolves true only when the key is really gone, so the pane can stay put
-   *  until then instead of navigating away from a failure. Bounded: this call
-   *  holds the detail pane's navigation lock, so a connection that never
-   *  answers would otherwise strand the rail, Back, and Overview for good. */
   const handleDelete = async (id: string): Promise<boolean> => {
     setActionError(null);
     const bounded = createBoundedFetch(MUTATION_TIMEOUT_MS);
@@ -387,10 +363,6 @@ export default function ApiKeys({ apiBase, active = true }: { apiBase: string; a
     }
   };
 
-  /** The full key for one row. Read-only, but bounded like the mutations so a
-   *  stalled connection releases the cell's pending state. The 401/403 standing
-   *  refusal is reported apart from transient failures so the list can offer
-   *  the remedy — pairing — instead of a bare "try again". */
   const handleReveal = async (id: string): Promise<RevealKeyResult> => {
     const bounded = createBoundedFetch(MUTATION_TIMEOUT_MS);
     try {
@@ -414,9 +386,6 @@ export default function ApiKeys({ apiBase, active = true }: { apiBase: string; a
     }
   };
 
-  /** Pessimistic: the name changes on screen only after the server accepts it,
-   *  and a failure keeps the draft rather than discarding what was typed.
-   *  Bounded for the same reason as delete — it holds the same lock. */
   const handleRename = async (id: string, name: string): Promise<ApiKeyPolicySaveResult> => {
     return handlePatch({ id, name });
   };
@@ -444,10 +413,6 @@ export default function ApiKeys({ apiBase, active = true }: { apiBase: string; a
         return { ok: false, kind: "rejected", ...(typeof refusal?.error === "string" && refusal.error ? { reason: refusal.error } : {}) };
       }
       if (!res.ok) return { ok: false, kind: "failed" };
-      // Publish the server's answer before the save resolves. An editor that builds its next
-      // change from the whole list (budgets) must never start from the list before this save, so an
-      // answer whose body cannot be read is replaced by a read of the committed list, and the save
-      // only resolves once one of them supplied it.
       const answer = await readJsonIfOk<Partial<ApiKeyEntry>>(res).catch(() => null);
       const answered = answer?.id === body.id && typeof answer.name === "string" ? answer : null;
       const reread = answered ? null : await fetchKeys(bounded.signal).catch(() => null);
@@ -458,10 +423,6 @@ export default function ApiKeys({ apiBase, active = true }: { apiBase: string; a
       }
       if (!answered && !reread) return { ok: false, kind: "failed" };
       const current = latestKeysData.current;
-      // Either way only the fields this PATCH sent are taken: the read may predate a save another
-      // section made since, and publishing its whole list would undo that save on screen. A read can
-      // turn the history import's polling on, never off: it publishes no figures, so the read that
-      // ends the import has to be a full one.
       const saved = answered ?? reread?.keys.find(key => key.id === body.id);
       const next = current && saved
         ? {
@@ -718,11 +679,6 @@ export default function ApiKeys({ apiBase, active = true }: { apiBase: string; a
         onUpdatePolicy={handleUpdatePolicy}
         budgetHistory={keysData?.budgetHistory}
         {...(isConnectedRuntime() ? {
-          // Key rotation is a connected-client operation: it swaps the data key this
-          // machine uses against its hub, with a commit/abort handshake the hub arbitrates.
-          // A standalone install has no hub to rotate against, so offering the control
-          // there advertises remote hub to someone who never enabled it — and the buttons
-          // would drive a handshake with nothing on the other end.
           onRotationStart: handleRotationStart,
           onRotationCommit: (id: string, rotationId: string) => finishRotation(id, rotationId, "commit"),
           onRotationAbort: (id: string, rotationId: string) => finishRotation(id, rotationId, "abort"),

@@ -33,15 +33,9 @@ import { trackBackgroundWork } from "../../lib/background-work";
 
 let primeInFlight: Promise<void> | null = null;
 let lastPriorityFailbackPrimeAt: number | undefined;
-/**
- * Last prime attempt per pool account. A failed WHAM lookup stores no quota, so
- * without this the account stays "unknown" and every later prime trigger re-selects
- * it as stale and repeats the same failing request. Successful lookups are already
- * throttled by their stored updatedAt; this gives failures the same TTL backoff.
- *
- * Keyed by credential generation so a re-authentication, refresh, or account removal
- * retries immediately instead of waiting out a backoff earned by the old credential.
- */
+// Last prime attempt per pool account. A failed WHAM lookup stores no quota, so without this the
+// account stays "unknown" and every later prime trigger re-selects it as stale and repeats the same
+// failing request.
 const poolQuotaPrimeAttemptedAt = new Map<string, { generation: number; at: number }>();
 let cooldownRecoveryInFlight: Promise<void> | null = null;
 
@@ -130,11 +124,6 @@ export function clearStaleNonCreditMainRecoveryBackoff(): void {
   }
 }
 
-/**
- * After turning credits-after-limit ON for `__main__`, clear any non-credit hard-lock backoff and
- * kick one best-effort passive WHAM refresh when main is already at/above its limit without fresh
- * spendable credits. Shares `main-usage-read-flight` so an immediate incoming request joins it.
- */
 export function kickMainCreditsRefreshAfterPolicyChange(config: OcxConfig): void {
   clearStaleNonCreditMainRecoveryBackoff();
   if (!codexAccountUsesCreditsAfterLimit(config, MAIN_CODEX_ACCOUNT_ID)
@@ -208,7 +197,6 @@ export async function runMainAccountHardLockRecovery(config: OcxConfig, options:
   // A kick never touches the stored login before the lock status says a read is wanted, exactly
   // like the sweep: until startup has bound the main identity there is no visible reading at all.
   if (options.immediate && isNativeMainTrafficBlocked()) return;
-  /** Schedule a real credit observation while leaving actual-time admission unchanged. */
   const creditRecoveryNeeded = (): boolean => {
     const now = Date.now();
     const quota = getMainPolicyQuota();
@@ -396,21 +384,8 @@ export function tryAcquireNativeMainPrimeLease(): AdmissionLease | null {
   return tryAcquireNativeMainProfileClaim();
 }
 
-/**
- * Best-effort prime of pool-account (and main) quota so the rotation engine has
- * real usage scores instead of leaving every account at the unknown sentinel.
- *
- * Quota is otherwise populated only from live upstream headers (an idle pool
- * account never serves traffic, so it never gets scored) or from the dashboard
- * WHAM fetch (a CLI-only user never opens it). Without priming, every account
- * stays unknown and auto-switch cannot move (see Phase 10). This runs at startup
- * and lazily before routing when the active account is unknown.
- *
- * Single-flight: concurrent callers share one pass instead of stampeding N WHAM
- * fetches. Per-fetch 8s timeouts and the 5-minute POOL_CACHE_TTL already bound
- * cost, so the worst case is one WHAM call per account per TTL window. Failures
- * are swallowed: a blocked WSL network must never crash startup or a request.
- */
+// Best-effort prime of pool-account (and main) quota so the rotation engine has real usage scores
+// instead of leaving every account at the unknown sentinel.
 export async function primeCodexPoolQuotas(
   config: OcxConfig,
   reason: string,

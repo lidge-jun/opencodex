@@ -84,11 +84,6 @@ function mergeTargets(previous: ComboTarget[], draft: ComboTarget[], remote: Com
   return { targets, conflict, orderConflict };
 }
 
-/**
- * Resolve only a target-order conflict in favor of the saved order: targets that also exist on
- * the server take its order, while draft-only targets keep their slots and every target keeps
- * its merged fields.
- */
 export function applySavedTargetOrder(current: ComboTarget[], saved: ComboTarget[]): ComboTarget[] {
   const rank = new Map<string, number>();
   for (const key of saved.map(identity)) if (!rank.has(key)) rank.set(key, rank.size);

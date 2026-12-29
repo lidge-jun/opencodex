@@ -1,11 +1,6 @@
-/**
- * Routing analytics on the Routing Profiles tab.
- *
- * It loads on its own, because the first read after an upgrade can take a while: the proxy then
- * answers with the progress of its history index, and the panel asks again until it is ready.
- */
 import { useEffect, useState } from "react";
 import { useT } from "../i18n/shared";
+import { formatOptionalPct } from "../intl-formatters";
 
 type Analytics = {
   totalRequests: number;
@@ -47,10 +42,6 @@ function fmtMs(value: number | undefined, unavailable: string): string {
   return value === undefined ? unavailable : `${Math.round(value)}ms`;
 }
 
-function fmtRate(value: number | null | undefined, unavailable: string): string {
-  return value === null || value === undefined ? unavailable : `${Math.round(value * 100)}%`;
-}
-
 export function RoutingAnalyticsPanel({ apiBase, active, reloadToken, pollMs = BUILDING_POLL_MS }: {
   apiBase: string;
   /** False while the tab is hidden: no request starts and a running one is cancelled. */
@@ -89,8 +80,8 @@ export function RoutingAnalyticsPanel({ apiBase, active, reloadToken, pollMs = B
         <>
           <div className="card-badges">
             <span className="badge badge-muted">{t("routing.analyticsTotal")}: {analytics.totalRequests}</span>
-            <span className="badge badge-muted">{t("routing.analyticsSuccessRate")}: {fmtRate(analytics.successRate, unavailable)}</span>
-            <span className="badge badge-muted">{t("routing.analyticsFallbackRate")}: {fmtRate(analytics.fallbackRate, unavailable)}</span>
+            <span className="badge badge-muted">{t("routing.analyticsSuccessRate")}: {formatOptionalPct(analytics.successRate, unavailable)}</span>
+            <span className="badge badge-muted">{t("routing.analyticsFallbackRate")}: {formatOptionalPct(analytics.fallbackRate, unavailable)}</span>
             <span className="badge badge-muted">{t("routing.analyticsP50")}: {fmtMs(analytics.durationMs.p50, unavailable)}</span>
             <span className="badge badge-muted">{t("routing.analyticsP95")}: {fmtMs(analytics.durationMs.p95, unavailable)}</span>
             <span className="badge badge-muted">{t("routing.analyticsP99")}: {fmtMs(analytics.durationMs.p99, unavailable)}</span>
@@ -112,7 +103,7 @@ export function RoutingAnalyticsPanel({ apiBase, active, reloadToken, pollMs = B
                 <tr key={`${row.provider}/${row.model}`}>
                   <td>{row.provider}/{row.model}</td>
                   <td>{row.requests}</td>
-                  <td>{fmtRate(row.successRate, unavailable)}</td>
+                  <td>{formatOptionalPct(row.successRate, unavailable)}</td>
                   <td>{fmtMs(row.p50DurationMs, unavailable)}</td>
                 </tr>
               ))}

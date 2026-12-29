@@ -50,7 +50,6 @@ describe("pool credential refresh refusal attribution", () => {
     const error = await errorPayload(response);
     expect(error.message).toContain("Codex pool account team");
     expect(error.message).toContain("sign in to that account again");
-    // The selector the operator typed wins over the derived label: it is the name they can act on.
     expect(error.message).not.toContain(LOG_LABEL);
   });
 
@@ -83,7 +82,6 @@ describe("pool credential refresh refusal attribution", () => {
       config: { codexAccounts: [] },
     });
     const error = await errorPayload(response);
-    // An unresolvable account still gets the actionable half of the sentence.
     expect(error.message).toContain("the selected Codex pool account");
     expect(error.message).toContain("sign in to that account again");
     expect(error.message).not.toContain(ACCOUNT_ID);

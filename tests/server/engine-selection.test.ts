@@ -90,7 +90,6 @@ test("blocked settings refuse the whole patch and CLI set and import leave the s
     expect((await cli("config", "import", input, "--yes", "--json")).code).not.toBe(0);
     expect(bytes()).toBe(before);
   }
-  // The management write is PUT /api/settings. A subpath cannot override it.
   expect((await api("/api/settings/engine", { engine: "rust" })).ok).toBe(false);
   expect((await api("/api/settings", { engine: 1 })).status).toBe(400);
   expect(bytes()).toBe(before);

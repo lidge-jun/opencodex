@@ -157,7 +157,6 @@ describe("management API pinned reasoning effort configuration", () => {
     expect(wsRes?.status).toBe(200);
     expect(config.providers.custom.modelPinnedReasoningEfforts).toEqual({ "model-a": "max", "model-b": "low", "model-c": "medium" });
 
-    // Clearing a model pinned effort with whitespace key
     const wsClearReq = new Request("http://localhost/api/providers?name=custom", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -169,7 +168,6 @@ describe("management API pinned reasoning effort configuration", () => {
     expect(wsClearRes?.status).toBe(200);
     expect(config.providers.custom.modelPinnedReasoningEfforts).toEqual({ "model-a": "max", "model-b": "low" });
 
-    // Clearing a model pinned effort
     const clearReq = new Request("http://localhost/api/providers?name=custom", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -438,7 +436,6 @@ describe("operator pins on the actual request wire", () => {
   test("native Chat without pins caps spawned children and preserves unqualified caller spelling", async () => {
     const c = config({ reasoningEfforts: ["low"], reasoningEffortMap: { max: "enabled" } }, { effortCap: "low", subagentEffortCap: "low" });
     expect((await request(c, "chat", { reasoning_effort: "ultra" }, { "x-openai-subagent": "collab_spawn" })).reasoning_effort).toBe("low");
-    // `ultra` is never a Chat wire value: it folds like the translated path, here through the max alias (#8254).
     expect((await request(c, "chat", { reasoning_effort: "ultra" })).reasoning_effort).toBe("enabled");
     expect((await request(c, "chat", { reasoning_effort: "high" })).reasoning_effort).toBe("high");
     expect(Object.hasOwn(await request(c, "chat", { reasoning_effort: undefined }), "reasoning_effort")).toBe(false);

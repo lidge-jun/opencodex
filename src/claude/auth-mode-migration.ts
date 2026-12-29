@@ -1,19 +1,6 @@
-/**
- * One-time authMode migration (devlog/_plan/260726_claude_auth_auto/015).
- *
- * Before auto existed, choosing "Subscription" in the GUI DELETED the key. So on disk
- * an explicit subscription choice and "never chose anything" are byte-identical, and
- * reading both as auto would flip a deliberate subscriber into proxy mode the moment
- * their credentials are undetectable. This migration preserves the old EFFECTIVE
- * behaviour for configs that already had a claudeCode block, and leaves genuinely
- * untouched configs on auto.
- */
 import { isLockUnsupported } from "../runtime/home-lease";
 import type { OcxConfig } from "../types";
 
-/**
- * @returns true when the config changed and the caller should persist it.
- */
 export function runClaudeAuthModeMigration(config: OcxConfig, now = new Date()): boolean {
   const claudeCode = config.claudeCode;
   // No block at all = a fresh or Claude-untouched install: auto is the right default,

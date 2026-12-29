@@ -24,7 +24,6 @@ let codexHome: ReturnType<typeof installIsolatedCodexHome>;
 let oldHome: string | undefined;
 
 beforeEach(() => {
-  // Several comments fit before the stall; sse-idle-keepalive.test.ts pins the shipped interval.
   setSseIdleKeepaliveMsForTests(500);
   oldHome = process.env.OPENCODEX_HOME;
   codexHome = installIsolatedCodexHome("ocx-idle-routes-");
@@ -42,7 +41,6 @@ afterEach(async () => {
   removeTreeWithRetry(dir);
 });
 
-/** A 200 SSE head, optionally one event, then nothing. */
 function silentStream(created: boolean): Response {
   return new Response(new ReadableStream<Uint8Array>({ start(controller) {
     if (created) controller.enqueue(enc.encode("event: response.created\ndata: " + JSON.stringify(CREATED) + "\n\n"));

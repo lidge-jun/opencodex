@@ -1,4 +1,3 @@
-/** Restore the caller label while retaining JEV's forced effort and later child transitions. */
 export function comboRequestedEffortLabel(
   originalRequestedEffort: string | undefined,
   childRequestedEffort: string | undefined,

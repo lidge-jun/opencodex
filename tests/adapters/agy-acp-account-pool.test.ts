@@ -85,7 +85,6 @@ describe.skipIf(process.platform === "win32")("account choice", () => {
     noteAgyQuotaRefusal(context(), "one", "gemini-4-argon");
     expect(choose(undefined)).toBe("two");
     expect(agyPoolStatus(context())).toMatchObject({ strategy: "sticky-cache", current: ["two", "one"], cooldowns: { one: expect.any(Number) } });
-    // The cooldown is over, but the conversation cache now lives on the new account.
     expect(choose(undefined, "gemini-4-argon", { now: Date.now() + 10 * 60_000 })).toBe("two");
     selectProfile("one", config, profiles);
     expect(choose(undefined, "gemini-4-argon", { now: Date.now() + 10 * 60_000 })).toBe("one");

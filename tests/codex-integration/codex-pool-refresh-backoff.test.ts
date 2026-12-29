@@ -20,12 +20,6 @@ import {
   isTerminalCodexPoolRefreshFailure,
 } from "../../src/codex/account-store";
 
-/**
- * #4546: a pool account whose forced refresh failed answered every subsequent request with a
- * retryable 503 whose body asked the client to retry, so the loop sustained the very condition
- * it was waiting out while six healthy siblings sat idle. Reproduced live: five sequential
- * probes, five 503s, and not one line in the service log.
- */
 describe("codex pool refresh failure backoff", () => {
   beforeEach(() => {
     resetCodexPoolRefreshFailureBackoffForTests();
@@ -113,9 +107,6 @@ describe("codex pool refresh failure backoff", () => {
 
 describe("terminal has one definition", () => {
   test("a missing credential or grant fingerprint is terminal, not retryable", () => {
-    // This is the case that made the live incident unrecoverable: it was thrown as a bare
-    // Error, classified transient, and answered with a 503 asking the client to keep retrying
-    // a request that could never succeed.
     expect(isTerminalCodexPoolRefreshFailure(new CodexCredentialUnavailableError())).toBe(true);
   });
 

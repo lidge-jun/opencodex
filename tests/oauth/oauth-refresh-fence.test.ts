@@ -74,7 +74,6 @@ async function rotate(provider: Provider) {
   expect(await resolve()).toBe("fresh");
   expect(readFileSync(auth)).toEqual(before);
   expect(listCredentialRecords()).toMatchObject([{ record: { state: "rotated", next: { refresh: "second" } } }]);
-  // Older versions still wait for it as well.
   expect(existsSync(lock)).toBe(true);
   return { id, seen, resolve, lock };
 }

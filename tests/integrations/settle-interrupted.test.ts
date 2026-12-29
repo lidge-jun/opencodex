@@ -1,8 +1,3 @@
-/**
- * Settling an interrupted change on request: what Retry in the dashboard asks for.
- *
- * It finishes or undoes what is already on disk, and never starts a change or edits a preference of its own.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

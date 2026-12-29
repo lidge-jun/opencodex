@@ -192,9 +192,6 @@ describe("policy scope through real request preparation", () => {
   test.each(["model", "model-mini"])("a declined policy shadow target does not scope the %s request", async selector => {
     const config = configFor(["a", "b"]);
     config.providers.a!.models = ["model", "model-mini"];
-    // The source prefix resolves on provider a and policy/daily selects a/model, so the targets
-    // intersect and interception is declined. "model-mini" also sits outside the profile's
-    // eligibility, which the probe used to capture and then refuse with a 409.
     config.shadowCallIntercept = { enabled: true, model: "policy/daily", sourceModels: ["model"] };
     const result = await execute(config, { selector, failures: 0 });
     expect(result.response.status).toBe(200);
@@ -377,7 +374,6 @@ describe("policy scope through real request preparation", () => {
     const rows: RequestLogEntry[] = [];
     addFinalRequestLog("policy-skipped-candidate", Date.now(), log, response.status, undefined, row => rows.push(row));
     expect(settled).toEqual([lastUsage]);
-    // The row totals every physical attempt (10/1 + 20/2), not only the last one.
     expect(rows[0]).toMatchObject({ provider: expected.at(-1), model: `served-${expected.at(-1)}`,
       usage: expected.length === 1 ? lastUsage : { inputTokens: 30, outputTokens: 3 }, status: response.status, spend: { sends: expected.length, settled: expected.length, unresolved: 0 },
     });

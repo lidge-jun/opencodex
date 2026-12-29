@@ -21,11 +21,7 @@ function digest(provider: string, list: PolicyList, count: number, values: reado
   return createHash("sha256").update(JSON.stringify(input)).digest("hex");
 }
 
-/**
- * Only the provider-local suffix appended by this policy is eligible for retirement.
- * A missing receipt, a legacy file, or an edited list makes every existing entry
- * an operator choice. Never infer ownership from a name or an arrival timestamp.
- */
+/** Only the provider-local suffix appended by this policy is eligible for retirement. */
 export function extendPolicyChoices(
   provider: string,
   list: PolicyList,

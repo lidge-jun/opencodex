@@ -18,8 +18,6 @@ import { buildCodexModelList } from "../../src/server/codex-model-list";
 import { createTempHome, type TempHome } from "../helpers/temp-home";
 import { removeTreeAfterBackgroundWork } from "../helpers/remove-tree";
 
-// #6872: operator defaults for routed catalog rows sit above the inherited native template and
-// below concrete provider/model declarations; provider verbosity limits always win.
 const FIELDS = [
   ["includeSkillsUsageInstructions", "include_skills_usage_instructions"],
   ["includeAppsUsageInstructions", "include_apps_usage_instructions"],
@@ -94,7 +92,6 @@ describe("routed row derivation with routedCatalogDefaults", () => {
       }
       const all = row(build(template, [plain], ALL_TRUE), "gateway/task-model");
       for (const [, serialized] of FIELDS) expect(all[serialized]).toBe(true);
-      // Verbosity support is never an operator default: a restrictive template keeps it off.
       expect(all.support_verbosity).toBe(template === null);
       expect(all.default_verbosity).toBe(template === null ? "high" : undefined);
     }

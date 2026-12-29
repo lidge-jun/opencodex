@@ -34,10 +34,6 @@ export default function DesktopCompatibilityStartupSetting({ apiBase, active, au
     };
     window.addEventListener(SESSION_CHANGED_EVENT, expire);
     return () => { window.removeEventListener(SESSION_CHANGED_EVENT, expire); owned.alive = false; invalidate(); }; }, []);
-  /**
-   * `routed` saves the routed preference too and moves a running service into (or out of) that policy now.
-   * `runtimeOnly` retries just that runtime step after a saved preference; the settings POST is never replayed.
-   */
   async function run(toggle: boolean, routed?: boolean, runtimeOnly = false) {
     const owner = ownership.current;
     if (!owner.alive || owner.pending || (toggle && !runtimeOnly && (owner.refreshRequired || !resource.data || !authorized))
@@ -100,10 +96,10 @@ export default function DesktopCompatibilityStartupSetting({ apiBase, active, au
       <legend>{t("desktopCompat.routedUnlock")}</legend>
       <InlineBanner tone="warn">{t("desktopCompat.routedRisk")}</InlineBanner>
       <label className="row"><input type="checkbox" checked={acknowledged} onChange={event => setAcknowledged(event.target.checked)} />{t("desktopCompat.acknowledge")}</label>
-      <div className="row" style={{ gap: "var(--space-2)" }}>
+      <div className="row" style={{ gap: "var(--space-2)", width: "100%", justifyContent: "flex-end", flexWrap: "wrap" }}>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setConfirmRouted(false); setAcknowledged(false); }}>{t("common.cancel")}</button>
         <button type="button" className="btn btn-primary btn-sm" disabled={!acknowledged || busy || !authorized}
           onClick={() => void run(true, true, routedOn && runtimeRetry === true)}>{t("desktopCompat.confirm")}</button>
-        <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setConfirmRouted(false); setAcknowledged(false); }}>{t("common.cancel")}</button>
       </div>
     </fieldset>}
     {(error || readError) && <InlineBanner tone="err" role="alert">{t(notSent ? "runtimeCompat.blocked" : "desktopCompat.error")} <code>{error ?? readError}</code></InlineBanner>}

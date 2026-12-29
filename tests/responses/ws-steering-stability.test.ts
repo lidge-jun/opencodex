@@ -167,7 +167,6 @@ const output = [
   { id: "tool", type: "function_call", call_id: "saved-call", name: "read", arguments: "{}" },
   { id: "message", type: "message", role: "assistant", content: [{ type: "output_text", text: "done", annotations: [] }] },
 ];
-/** Replay assertions inspect committed cache inputs, not just server events on the wire. */
 function replayFixture() {
   const stored: Frame[] = [];
   const replay = new NativeSteeringReplay("initial", (input, response) => stored.push(structuredClone({ input, response })));

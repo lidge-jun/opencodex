@@ -1,7 +1,3 @@
-/**
- * Claude Desktop picker candidates use the gateway's profile order and labels, while
- * publishing aliases that the first-party Messages ingress can resolve.
- */
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { withConfigDirHardeningSettled } from "../../config/paths";
@@ -19,7 +15,6 @@ export interface PickerRouteInput {
   routedModels: Desktop3pRoutedModel[];
   profile?: OcxClaudeDesktopProfile;
   nativeContextCap?: NativeContextLimitsInput;
-  /** resolveAutoContext(config.claudeCode); only its contextAccounting "200k" opt-in matters here. */
   auto?: AutoContextMode;
 }
 
@@ -50,11 +45,6 @@ function splitRoute(route: string): { provider: string; id: string } {
   return { provider: route.slice(0, slash), id: route.slice(slash + 1) };
 }
 
-/**
- * Desktop runners do not inherit the proxy's compaction env, so a long window (>= the default
- * compact window) is marked on the strength of the `prompt is too long` recovery instead
- * (devlog/_plan/261009_claude_1m_default/020). Real Anthropic models need a genuine 1M.
- */
 function pickerSelector(alias: string, contextWindow: number | undefined, provider: string, id: string, auto?: AutoContextMode): string {
   const mode = auto?.accounting200k ? auto : isAnthropicClaudeRoute(provider, id) ? AUTO_CONTEXT_OFF : UNPAIRED_AUTO_CONTEXT;
   return withOneMillionMarker(alias, contextWindow === undefined ? {} : { [alias]: contextWindow }, mode)!;

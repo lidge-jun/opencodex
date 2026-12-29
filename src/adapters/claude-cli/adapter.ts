@@ -150,14 +150,7 @@ export function findClaudeCliBinary(
   return onPath;
 }
 
-/**
- * Quiet the CLI's own outbound traffic.
- *
- * The spawned turn is infrastructure, not somebody's editor: nobody reads its usage metrics, its
- * crash reports describe a process the operator never launched by hand, and an auto-updater
- * swapping the binary underneath a running proxy is skew rather than a feature. The shared scoped
- * env inherits none of these keys, so these values are the ones the turn runs with.
- */
+/** Quiet the CLI's own outbound traffic. */
 export const CLAUDE_CLI_QUIET_ENV: Readonly<Record<string, string>> = {
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
   CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY: "1",
@@ -172,15 +165,10 @@ export const CLAUDE_CLI_QUIET_ENV: Readonly<Record<string, string>> = {
 };
 
 /**
- * Build the scoped child-process environment for one Claude Code turn.
- *
- * No credential is layered here on purpose. Claude Code reads the operator's own sign-in (the
- * macOS Keychain entry for `"default"`, or `<CLAUDE_CONFIG_DIR>/.credentials.json` for named
- * profiles), so tokens never enter OpenCodex's config, store, or child environment.
- *
- * The shared base env drops every inherited `ANTHROPIC_*` variable, keeping a `claude` pointed
- * at this proxy from looping back into it. `USER` and `CLAUDE_CONFIG_DIR` (pinned to the active
- * named profile when selected) are added back.
+ * Build the scoped child-process environment for one Claude Code turn. No credential is layered here
+ * on purpose. Claude Code reads the operator's own sign-in (the macOS Keychain entry for `"default"`,
+ * or `<CLAUDE_CONFIG_DIR>/.credentials.json` for named profiles), so tokens never enter OpenCodex's
+ * config, store, or child environment.
  */
 export function buildChildEnv(
   _profile: ClaudeCliProfile,
@@ -281,9 +269,7 @@ export function buildArgs(
   return args;
 }
 
-/**
- * Turn the CLI's unauthenticated turn into the one action a subscription user can take.
- */
+/** Turn the CLI's unauthenticated turn into the one action a subscription user can take. */
 export function withClaudeLoginHint(
   emit: (event: AdapterEvent) => void,
   accountProfile?: Pick<ClaudeCliAccountProfile, "name" | "isDefault" | "configDir">,
@@ -329,11 +315,9 @@ function classifyClaudeFailure(failure: CodingAgentFailure): Extract<AdapterEven
   return error;
 }
 
-/**
- * Adapt `IncomingMeta.sendBudget` for a failover leg AFTER at least one real physical dispatch
- * has occurred: uses a live `Proxy` (never copying getters with `Object.assign`) to charge
- * `"auth-recovery"` with an unchanged `targetKey`, matching `request-send-budget.ts` roster rules.
- */
+// Adapt `IncomingMeta.sendBudget` for a failover leg AFTER at least one real physical dispatch has
+// occurred: uses a live `Proxy` (never copying getters with `Object.assign`) to charge `"auth-recovery"`
+// with an unchanged `targetKey`, matching `request-send-budget.ts` roster rules.
 function buildAttemptIncomingMeta(
   incoming: IncomingMeta,
   realDispatchCount: number,
@@ -585,10 +569,7 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
           return;
         }
 
-        // Limits this turn reports belong to the account it starts under. Once another account is
-        // signed in, they are dropped, because they would otherwise be saved over that account's. A profile
-        // without an account id is known by its refresh token, so a renewed token looks like a switch.
-        // That costs one more refused launch, whose limit is then recorded under the new token.
+        // Limits this turn reports belong to the account it starts under.
         const dispatchedAccountKey = await currentClaudeIdentityKey(false, candidate) ?? undefined;
         const accountUnchanged = (): boolean =>
           (readLiveClaudeAccountKey(candidate) ?? dispatchedAccountKey) === dispatchedAccountKey;

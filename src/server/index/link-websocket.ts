@@ -36,16 +36,10 @@ export interface LinkSessionGrant {
   release: () => void;
 }
 
-/** handled: false leaves the request on today's path (the hub-link route table refuses it with 404). */
 export type LinkUpgradeOutcome = { handled: false } | { handled: true; response: Response | undefined };
 
 type LeaseState = "reserved" | "upgrading" | "upgraded" | "released" | "closed";
 
-/**
- * The single owner of every lease one link upgrade holds (design 2.3). Leases are released in
- * reverse order, exactly once: by a refusal, abort, throw or failed upgrade before the socket
- * exists, or by the socket's close callback after it does. Nothing else releases them.
- */
 export class LinkUpgradeLeases {
   private current: LeaseState = "reserved";
   private readonly releases: Array<() => void>;
@@ -89,7 +83,6 @@ export class LinkUpgradeLeases {
   }
 }
 
-/** Design 2.3 step 1: exactly a Codex Responses upgrade, with nothing a browser or an extension adds. */
 export function linkResponsesUpgradeShape(req: Request): boolean {
   if (req.method !== "GET") return false;
   let url: URL;
@@ -148,16 +141,9 @@ interface SocketState {
   unsubscribe: () => void;
   /** HMAC of the socket's own thread id; undefined until known, null when it has none. */
   threadHash: string | null | undefined;
-  /** Closed by revocation: such a close leaves no hold (design 5). */
   revoked: boolean;
   /** Turns that entered the pipeline on this socket; the first one is logged as continuation full, reason first. */
   turnsSeen: number;
-  /**
-   * One entry per turn that entered the pipeline, keyed by the handler's turn id and written and
-   * cleared only by that turn's own observer and cleanup: "pending" until expansion, then its
-   * fingerprint, or "unknown" when expansion or hashing failed or Codex sent no turn id, and "done"
-   * once its own terminal arrived (no longer cut work). The turn's cleanup removes the entry.
-   */
   captures: Map<number, FingerprintMark | "pending" | "unknown" | "done">;
 }
 
@@ -255,7 +241,6 @@ export function createLinkWebsocketGate(deps: LinkWebsocketGateDeps) {
   const admitted = new Map<string, number>();
   let admittedTotal = 0;
   let reservedBytes = 0;
-  // Open sockets, by link, for the revocation hooks and the sweep.
   const sockets = new Map<string, Set<ServerWebSocket<WsData>>>();
   let sweepHandle: unknown;
   // False from last-link close() until the next bind: a session reserved before close() must not
@@ -338,10 +323,6 @@ export function createLinkWebsocketGate(deps: LinkWebsocketGateDeps) {
     settle(ws, state, false);
   };
 
-  /**
-   * The drain rule for one frame on a draining socket (design 2.5). Only a create is decided here;
-   * anything else goes to the shared handler as usual. Parses only while draining.
-   */
   const admitWhileDraining = (ws: ServerWebSocket<WsData>, state: SocketState, raw: string | Buffer): boolean => {
     if (exceedsJsonContainerLimit(raw)) return true; // the shared handler refuses it unparsed
     let frame: Record<string, unknown> | null = null;
@@ -442,10 +423,6 @@ export function createLinkWebsocketGate(deps: LinkWebsocketGateDeps) {
   };
 
   return {
-    /**
-     * Called by link-relay-sessions.ts right after it consumed and verified a session, for a request
-     * that carries an Upgrade header. Synchronous: no await between the checks and server.upgrade.
-     */
     upgrade<T>(req: Request, server: Server<T>, grant: LinkSessionGrant): LinkUpgradeOutcome {
       if (!linkResponsesUpgradeShape(req)) return { handled: false };
       let on = false;
@@ -533,7 +510,6 @@ export function createLinkWebsocketGate(deps: LinkWebsocketGateDeps) {
           if (deps.holds) {
             const holds = deps.holds;
             const linkId = link.linkId;
-            // One observer per turn, created when the turn enters the pipeline (websocket-handler.ts).
             ws.data.linkTurnObserver = (turnId: number): LinkTurnObserver => {
               state.captures.set(turnId, "pending");
               const ordinal = ++state.turnsSeen;
@@ -552,13 +528,11 @@ export function createLinkWebsocketGate(deps: LinkWebsocketGateDeps) {
                 logFields: body => ({ transport: "websocket", first: ordinal === 1,
                   ...linkLogRefs(holds, linkId, ws.data.headers?.get("thread-id")?.trim() ?? "", body) }),
                 terminal(status, source) {
-                  // The turn's own entry ends with its own terminal, superseded or not.
                   own("done");
                   if (resent.length && state.threadHash && upstreamCompleted(status, source)) holds.releaseMarks(linkId, state.threadHash, resent);
                 },
               };
             };
-            // The turn's cleanup (websocket-handler.ts): its entry goes, whether or not a terminal came.
             ws.data.linkTurnEnded = (turnId: number): void => { state.captures.delete(turnId); };
           }
           // Codex sends its own thread id on the handshake; a socket without it may name one in its
@@ -599,7 +573,6 @@ export function createLinkWebsocketGate(deps: LinkWebsocketGateDeps) {
         },
         message(ws, raw) {
           const link = ws.data.link;
-          // Every message that reached the Home counts, as the Child counts every write that completed, fenced or not.
           link?.traffic?.toHome(typeof raw === "string" ? Buffer.byteLength(raw) : raw.byteLength);
           if (!link || link.fenced) return;
           // S3: every message, of any type, before the shared handler can admit a turn.
@@ -630,7 +603,6 @@ export function createLinkWebsocketGate(deps: LinkWebsocketGateDeps) {
             if (link) {
               pending.delete(link);
               untrack(ws, link.linkId);
-              // Counted only for a link still known: a removed link's counters are not recreated by its last closes.
               const entry = tally(link.linkId, false);
               const why: LinkWsCloseReason = fencedBy.get(link) ?? (code === 1000 || code === 1001 ? "client" : code === 1006 ? "dropped" : "other");
               if (entry) entry.closes[why] = (entry.closes[why] ?? 0) + 1;

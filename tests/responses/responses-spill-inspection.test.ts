@@ -119,8 +119,6 @@ describe("response spill directory inspection", () => {
   });
 
   test("scan cap marks the report truncated through the injected directory seam", () => {
-    // The injected seam lets the cap be proven without materializing thousands of
-    // files: an endless name stream stops exactly at the scan bound.
     setSpillIoForTest({ readdirEntry: () => "endless.spill.json" });
     const result = inspectResponseSpillDir(new Set(), responseSpillDirectory(home));
     expect(result.scanned).toBe(RESPONSE_SPILL_SCAN_MAX);

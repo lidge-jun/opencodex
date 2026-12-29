@@ -141,41 +141,14 @@ async function maybeFetchProviderQuota(
   }
 }
 
-/**
- * Hand freshly committed provider reports to the optional quota-reset observer.
- *
- * Lazy import on purpose: this module is statically reachable from
- * src/server/responses/core.ts (via oauth/anthropic-routing.ts), so a static edge would put
- * the observer and its sink registry on every install's request path.
- *
- * No previous snapshot is passed. The observer keeps its own persisted last-seen map,
- * because `previous` here is bound only when `cache.key === key` and the key digest at
- * cacheKeyWithAggregationState includes quota values and their freshness — so it is empty
- * exactly when a reset happened.
- *
- * Account identity is resolved SYNCHRONOUSLY, before any await. Two reasons, both observed:
- * pool failover rewrites `activeAccountId` during request routing
- * (promoteAnthropicActiveAccount -> setActiveAccount), so a 429 between this commit and a
- * later async read would attribute this report to a different account and overwrite that
- * account's baseline with these numbers. fetchAnthropicQuota already captures
- * `probedAccountId` before awaiting for exactly this reason; the observer must not be
- * sloppier than the cache it observes.
- *
- * Observations are serialized through a module-level promise chain for the same reason as
- * the codex seam: Bun does not resolve concurrent import() calls in call order, and an
- * out-of-order baseline swap manufactures false resets that then burn the durable
- * idempotence key.
- */
+/** Hand freshly committed provider reports to the optional quota-reset observer. */
 let pendingProviderObservation: Promise<void> = Promise.resolve();
 
 /**
- * Stable per-account observation key for one provider report.
- *
- * OAuth providers key by active account id. A probe-bound key report instead carries the
- * full digest of the credential it actually sent (report-cache), because the 8-character
- * apiKeyPoolEntryId is a cache discriminator, not an identity: two distinct keys can share
- * it, and that collision must not hand one key's baseline to another. Providers without
- * that binding keep the legacy id byte for byte, so their persisted baselines survive.
+ * Stable per-account observation key for one provider report. A probe-bound key report instead
+ * carries the full digest of the credential it actually sent (report-cache), because the 8-character
+ * apiKeyPoolEntryId is a cache discriminator, not an identity: two distinct keys can share it, and
+ * that collision must not hand one key's baseline to another.
  */
 function providerObservationAccountKey(provider: string, config: OcxConfig, report?: ProviderQuotaReport): string {
   const oauthAccountId = getAccountSet(provider)?.activeAccountId;
@@ -245,12 +218,8 @@ export async function fetchProviderQuotaReports(config: OcxConfig, forceRefresh 
   const claudeSignIn = forceRefresh ? undefined : refreshClaudeCliSignIn(config);
   if (claudeSignIn) await claudeSignIn;
   const now = Date.now();
-  // The cache fast path must not extend a preserved last-good row past its 30-minute bound:
-  // a row preserved at age 29:59 plus a full 5-minute TTL would otherwise serve until ~35min.
-  // An OBSERVED row is exempt: it carries the observation time, which is older than the bound
-  // by construction and never becomes fresher on its own. Without the exemption a single
-  // configured passive provider makes this predicate permanently false, so every dashboard
-  // poll re-probes every OTHER provider upstream instead of serving the 5-minute cache.
+  // The cache fast path must not extend a preserved last-good row past its 30-minute bound: a row
+  // preserved at age 29:59 plus a full 5-minute TTL would otherwise serve until ~35min.
   const currentCache = getProviderQuotaReportCache();
   // The cache key is a cheap discriminator, not an identity: the stored response is
   // re-validated against this caller's configuration before it is served.
@@ -291,11 +260,8 @@ export async function fetchProviderQuotaReports(config: OcxConfig, forceRefresh 
     const terminalFailures = new Set(Object.keys(config.providers).filter((_, index) => (
       probeResults[index] === TERMINAL_QUOTA_FAILURE || probeResults[index] === AUTHORITATIVE_EMPTY_QUOTA
     )));
-    // Keep bounded last-good rows when a probe fails transiently; terminal-invalid provider
-    // responses explicitly suppress their old row. Never re-stamp preserved timestamps.
-    // Note: the cache key encodes the provider set (name/adapter/authMode/disabled/baseUrl),
-    // so previous rows always correspond to currently configured, enabled providers — a
-    // disabled or removed provider changes the key and starts from an empty previous set.
+    // Keep bounded last-good rows when a probe fails transiently; terminal-invalid provider responses
+    // explicitly suppress their old row.
     const cutoff = Date.now() - LAST_GOOD_MAX_AGE_MS;
     const byProvider = new Map<string, ProviderQuotaReport>();
     const generationMismatchedProviders = new Set<string>();
@@ -493,9 +459,8 @@ async function fetchAccountQuota(
       } else {
         const token = await getTokenForAccountQuotaProbe(provider, accountId);
         if (provider === "google-antigravity") {
-          // Per-account Gem/Cla windows (#1082). The project id is part of the stored
-          // credential; without it the probe cannot be made, and that is "unavailable",
-          // never 0%.
+          // Per-account Gem/Cla windows. The project id is part of the stored credential; without it the
+          // probe cannot be made, and that is "unavailable", never 0%.
           const credential = getAccountCredential(provider, accountId);
           diagnosticIdentity = credential?.access === token ? antigravityQuotaDiagnosticIdentity(accountId, credential) : undefined;
           if (!diagnosticIdentity || !credential?.projectId) throw new Error("antigravity account unavailable");
@@ -534,10 +499,7 @@ async function fetchAccountQuota(
   accountQuotaInflight.set(flightKey, probe);
   return probe;
 }
-/**
- * Per-account quota rows for a provider's logged-in accounts. Probes run in parallel; a
- * single failing account never blocks the others.
- */
+/** Per-account quota rows for a provider's logged-in accounts. */
 export async function fetchProviderAccountQuotas(
   provider: string,
   forceRefresh = false,

@@ -59,8 +59,8 @@ export function planNativeChatReasoningReplay(
   maxSerializedBytes = Number.MAX_SAFE_INTEGER,
 ): NativeChatReasoningReplayPlan {
   const policy = chatReasoningReplayPolicy(provider, modelId);
-  // Canonical Mistral Chat rejects `reasoning_content` in history (HTTP 422), and the destination
-  // policy strips it before this plan is applied; replaying here would restore it (#8432).
+  // Canonical Mistral Chat rejects `reasoning_content` in history (HTTP 422), and the destination policy
+  // strips it before this plan is applied; replaying here would restore it.
   if (!policy.preserve || !Array.isArray(messages) || isCanonicalMistralChat(provider)
       || modelInList(provider.reasoningDetailsModels, modelId)) {
     return { serializedBytes: 0, hasChanges: false, apply: () => messages as unknown[] };

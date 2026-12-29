@@ -1,13 +1,3 @@
-/**
- * Pure catalog-ladder cases, held in a sibling file.
- *
- * Split out of codex-v2-gate.test.ts for the reason recorded in d3ca5522db and
- * #4908: that file sits at its file-size ratchet cap and the cap only ever moves
- * downward, so a case added after it was set fails the ratchet for every later
- * pull request. These two blocks were chosen because they call pure functions and
- * read no environment or module state, so moving them cannot change what they
- * assert. The cases are unchanged.
- */
 import { describe, expect, test } from "bun:test";
 import {
   CANONICAL_NATIVE_CATALOG_CONTENT_POLICY,
@@ -230,7 +220,6 @@ describe("mock-max wire clamp (nativeEffortClamp)", () => {
   });
 
   test("ultra folds to max even where the pinned ladder lists it (#7590)", () => {
-    // The ChatGPT backend accepts none..max only; ultra is the client-facing delegation choice.
     for (const slug of ["gpt-6-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-future"]) {
       expect(nativeEffortClamp(slug, "ultra")).toBe("max");
       expect(nativeEffortClamp(slug, "max")).toBe(null);
@@ -259,7 +248,6 @@ describe("mock-max wire clamp (nativeEffortClamp)", () => {
     expect(nativeEffortClamp("gpt-5.5", "high")).toBe(null);
     expect(nativeEffortClamp("gpt-5.5", undefined)).toBe(null);
     expect(nativeEffortClamp("opencode-go/glm-5.2", "max")).toBe(null);
-    // off-snapshot bare native = old low..xhigh ladder -> clamp; future 5.6 variants stay free
     expect(nativeEffortClamp("gpt-totally-unknown", "max")).toBe("xhigh");
     expect(nativeEffortClamp("gpt-5.6-future", "max")).toBe(null);
   });

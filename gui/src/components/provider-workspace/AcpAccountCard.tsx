@@ -1,14 +1,14 @@
 import { useCallback, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useI18n, type TKey } from "../../i18n/shared";
 import { formatRemainingTime } from "../../intl-formatters";
+import { classifyQuotaTier, remainingPercentFromUsed, usedPercentFromFraction } from "../../quota/unified-model";
 import { formatResetFuture } from "../QuotaBars";
 import {
-  AGY_HEALTH_LABELS, agyAccountHealth, QUOTA_WINDOW_LABELS, remainingPercent, type AgyAccount, type AgyHealth,
+  AGY_HEALTH_LABELS, agyAccountHealth, QUOTA_WINDOW_LABELS, type AgyAccount, type AgyHealth,
 } from "./agy-account-view";
 
 /** Quota groups the dashboard names itself. Any other group keeps the CLI's own name. */
 const GROUP_LABELS: Record<string, TKey> = { gemini: "acctTable.pool.gemini", "3p": "acctTable.pool.claudeGpt" };
-const LOW_PERCENT = 20;
 
 export interface AcpAccountCardProps {
   account: AgyAccount;
@@ -19,10 +19,6 @@ export interface AcpAccountCardProps {
   current: boolean;
   now: number;
   actions?: ReactNode;
-  /**
-   * Starts a new sign-in for this existing label. Without it the card has no Re-login button. The button stays busy
-   * until this settles and while `account.relogin` is `running`. A rejection shows the same message as a failed sign-in.
-   */
   onRelogin?: (label: string) => void | Promise<void>;
   /** Stops a sign-in that is still open. */
   onCancelRelogin?: (label: string) => void | Promise<void>;
@@ -89,16 +85,19 @@ function AccountQuotaGroups({ groups, now }: { groups: AgyAccount["quota"]["grou
           <section key={group.id} aria-label={groupLabel}>
             <h4>{groupLabel}</h4>
             {group.buckets.map(bucket => {
-              const left = remainingPercent(bucket.remainingFraction);
+              const used = usedPercentFromFraction(bucket.remainingFraction);
+              const left = remainingPercentFromUsed(used);
+              if (left === null) return null;
+              const tier = classifyQuotaTier(used);
               const windowKey = QUOTA_WINDOW_LABELS[bucket.window];
               const windowLabel = windowKey ? t(windowKey) : bucket.window;
               return (
                 <div key={bucket.id} className="agy-quota">
                   <span className="agy-quota-window">{windowLabel}</span>
-                  <span className="agy-quota-left">{t("agyAccounts.left", { pct: left })}</span>
+                  <span className="agy-quota-left">{t("quota.remainingPercent", { pct: left })}</span>
                   {/* The text beside it says the same, so the bar is only for the eye. */}
                   <div className="bar" aria-hidden="true">
-                    <div className={`bar-fill ${left <= LOW_PERCENT ? "bar-amber" : "bar-green"}`} style={{ "--bar-scale": left / 100 } as CSSProperties} />
+                    <div className={`bar-fill uq-fill--${tier}`} style={{ "--bar-scale": left / 100 } as CSSProperties} />
                   </div>
                   <span className="agy-quota-reset">{formatResetFuture(bucket.resetAt, t, locale, now)}</span>
                 </div>

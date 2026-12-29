@@ -74,7 +74,6 @@ export interface EmbeddingsRouteDeps {
   requestMetricsLogContext: Partial<Pick<RequestLogContext, "requestMetricsRecorder">>;
 }
 
-/** OpenAI embeddings URL: chat trailing-slash trim, then /embeddings, with userinfo, query, and hash removed. */
 export function openaiEmbeddingsUrl(baseUrl: string): string {
   const parsed = new URL(baseUrl.trim());
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {

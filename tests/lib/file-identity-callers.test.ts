@@ -10,7 +10,6 @@ const scopes: Record<string, string[]> = {
   "src/lab/public/private-file.ts": ["cleanupPublishedPrivateFileStages"],
   "src/lab/public/file-safety.ts": ["withPrivateRegularFile", "recoverPublishedPrivateFileStage"],
   "src/lab/artifacts/secure-fs.ts": ["assertOpenedPathMatchesDescriptor", "revalidateDir", "openTrustedArtifactDir"],
-  "src/lab/fabric/scratch.ts": ["revalidateScratchDir", "openAtScratch", "openTrustedScratchRoot", "openScratchRelativePath"],
   "src/codex/codex-home-owner.ts": ["readJournalText"],
   "src/codex/cli-update-artifacts.ts": ["verifyCodexCliArchive"],
   "src/codex/cli-install-provenance.ts": ["readBoundedFile", "observeHeldFileSet"],

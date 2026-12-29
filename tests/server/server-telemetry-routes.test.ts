@@ -269,7 +269,6 @@ describe("/api/telemetry management routes", () => {
   });
 
   test("PUT /api/telemetry on a fresh install holds the decision without creating config.json", async () => {
-    // A first-run popup can be answered before any config.json exists (fresh desktop install).
     unlinkSync(join(home, "config.json"));
     config = { port: 10100, defaultProvider: "openai", providers: {} } as unknown as OcxConfig;
     const declined = await call("PUT", "/api/telemetry", {

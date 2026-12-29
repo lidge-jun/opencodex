@@ -19,11 +19,6 @@ export function configuredNativeOpenAiModelIds(config: Pick<OcxConfig, "provider
   return provider.models.flatMap(id => typeof id === "string" ? [id.trim()] : []);
 }
 
-/**
- * Rebuild every process-local registry derived from a committed config: user price overlays and
- * configured/discovered native GPT models. Called wherever loaded, persisted or reconciled
- * config becomes current, so catalog registration follows the active config and OpenCodex home.
- */
 export function refreshConfigDerivedRegistries(config: OcxConfig): void {
   refreshUserCostOverlays(config);
   setConfiguredNativeOpenAiModels(configuredNativeOpenAiModelIds(config));

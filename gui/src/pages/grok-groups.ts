@@ -1,26 +1,16 @@
-/**
- * Grok page group view: partition the candidate catalog into native/routed groups and
- * order each with registered models first. Pure so the counting and ordering are
- * testable without a DOM.
- *
- * Aliases are NEVER computed here: they come from readGrokStatus() (what the writer
- * actually wrote). A switched-off or not-yet-applied model has no alias, and the page
- * shows "—" for it.
- */
-
 export interface GrokCandidate {
   id: string;
   contextWindow?: number;
   native: boolean;
 }
 
-export interface GrokGroupRow extends GrokCandidate {
+interface GrokGroupRow extends GrokCandidate {
   /** The alias from the written fence, or null when the model is not registered. */
   alias: string | null;
   enabled: boolean;
 }
 
-export interface GrokGroupView {
+interface GrokGroupView {
   rows: GrokGroupRow[];
   total: number;
   enabled: number;

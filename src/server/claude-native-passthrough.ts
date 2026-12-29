@@ -1,10 +1,3 @@
-/**
- * Native Anthropic passthrough for a Claude Code subscription credential.
- *
- * `src/server/claude-messages.ts` still owns translate-and-replay. This file owns
- * the path that forwards an unclaimed Claude model to api.anthropic.com with the
- * caller's own credential, including the bounded body read and header deadline.
- */
 import { enforceAnthropicImageLimits } from "../adapters/anthropic-image-guard";
 import { normalizeAnthropicImages } from "../adapters/anthropic-image-normalize";
 import { resolveInboundModel } from "../claude/inbound";
@@ -145,7 +138,6 @@ export function callerSubscriptionObservationKey(config: OcxConfig, headers: Hea
   return bearer ? nativeSubscriptionObservationKey(nativeAnthropicBaseUrl(config), bearer) : undefined;
 }
 
-/** Format a 32-hex cache key as a uuid-shaped session id (version/variant nibbles forced). */
 export function uuidFromHex(hex32: string): string {
   const h = (hex32 + "0".repeat(32)).slice(0, 32);
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
@@ -193,11 +185,6 @@ export async function anthropicNativePassthrough(
     // owns the 502 connection-error response and finalizes the request log identically.
     targetUrl = `${base}${pathname}${search}`;
   }
-  // Native passthrough bypasses the anthropic adapter, so the generous image pipeline
-  // (devlog/260714_image_normalization_pipeline/040) must run here: tier-normalize then
-  // guard the already-Anthropic-wire messages before serialization. Applies to
-  // count_tokens too — counts must match what the real send will contain, and the 32MB
-  // body cap applies to it equally. Non-message bodies pass through untouched.
   if (Array.isArray(body.messages)) {
     await normalizeAnthropicImages(body.messages, { abortSignal: req.signal });
     enforceAnthropicImageLimits(body.messages);
@@ -220,7 +207,6 @@ export async function anthropicNativePassthrough(
   }, fetch);
   if (pathname === "/v1/messages") {
     recordSessionInspectorPayload(logCtx, {
-      // Record the body that is actually sent: Auto speed may have removed its tier.
       body: auto?.body ?? body,
       headers,
       endpointUrl: `${base}${pathname}`,
@@ -373,12 +359,8 @@ type BoundedPassthroughBody =
   | { kind: "overflow" }
   | { kind: "client_cancel" };
 
-/**
- * Bounded replacement for `await upstream.text()` on the non-stream passthrough
- * branch: same idle-only + size-cap semantics as the SSE tap. NOTE: reader.cancel()
- * resolves a pending read as done rather than rejecting, so the stalled flag is
- * re-checked after every read settlement (audit round 3).
- */
+// Bounded replacement for `await upstream.text()` on the non-stream passthrough branch: same
+// idle-only + size-cap semantics as the SSE tap.
 export async function readBoundedPassthroughBody(
   upstream: Response,
   guard: PassthroughBodyGuard,
@@ -436,18 +418,7 @@ export async function readBoundedPassthroughBody(
   }
 }
 
-/**
- * Header-phase fetch guarded by a clearable deadline (PR #136 follow-up hardening).
- *
- * The deadline covers ONLY the wait for response headers; once `fetch` settles —
- * fulfilled OR rejected — the timer must die. The `finally` block guarantees
- * `clear()` on every path (success, upstream reject, deadline expiry), fixing the
- * timer leak where a rejected fetch left the deadline running until expiry.
- * `didExpire()` stays truthful after `clear()` (see src/lib/abort.ts), so timeout
- * classification inside the catch is unaffected by the finally cleanup.
- *
- * `makeDeadline`/`fetchImpl` are injectable for deterministic unit tests.
- */
+/** Header-phase fetch guarded by a clearable deadline. */
 export type HeaderDeadlineFetchResult =
   | { kind: "response"; upstream: Response }
   | { kind: "timeout" }

@@ -3,10 +3,7 @@ import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, writeFileSy
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  createPlatformRemoteWorkspaceCommandRunner,
-  linuxRemoteWorkspaceCommandRunnerAvailable,
-} from "../../src/remote-control";
+import { createPlatformRemoteWorkspaceCommandRunner, linuxRemoteWorkspaceCommandRunnerAvailable } from "../../src/remote-control/workspace-command-runner";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 const roots: string[] = [];

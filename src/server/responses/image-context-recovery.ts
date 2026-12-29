@@ -85,7 +85,6 @@ export async function recoverAdapterImageContext(
 // The ingress translator budget is shared by combo targets and compaction attempts.
 const recoveryAttempted = new WeakSet<TranslatorBudget>();
 
-/** One summary and one resend, using the original route, pacing, ledger and caller signal. */
 export function createAnthropicImageRecovery(
   { config, options }: Pick<ResponsesRequestContext, "config" | "options">,
   { route, translatorBudget, selectedForwardHeaders, completedToolBlocks }: Pick<PreparedResponsesRequest,

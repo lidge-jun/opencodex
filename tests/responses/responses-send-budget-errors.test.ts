@@ -28,19 +28,6 @@ import { classifyError, httpStatusFromTerminalError, SEND_BUDGET_EXHAUSTED_CODE 
 import { adapterFailureFromEvent } from "../../src/bridge/internal";
 import { SendBudgetExhaustedError, providerErrorDestinationLabel, UpstreamRetryEvidenceError } from "../../src/lib/upstream-retry";
 
-/**
- * A refusal this proxy made must not be reported as a provider failure (#4708).
- *
- * The three dispatch paths disagreed. Passthrough answered 429 and explicitly declined to blame
- * the provider; the adapter paths fell through to `describeUpstreamConnectFailure` and answered
- * 502 "Provider unreachable"; runTurn pushed an unstructured message that was inferred back to
- * 502 under HTTP 200.
- *
- * The 502 is the damaging one, and not only because it is wrong. The Codex client retries 5xx
- * and does not retry a 429, so telling it the provider broke makes it send the whole turn again
- * -- the amplification this budget exists to stop. That is why the fix is the status, and the
- * distinct code is the part that lets an operator tell the two 429s apart afterwards.
- */
 const source = (relative: string): string => readFileSync(repoPath(relative), "utf8");
 
 describe("a spent send budget is reported as this proxy's refusal", () => {
@@ -72,8 +59,6 @@ describe("a spent send budget is reported as this proxy's refusal", () => {
     expect(failure.error.type).toBe("rate_limit_error");
     expect(failure.error.code).toBe(SEND_BUDGET_EXHAUSTED_CODE);
 
-    // Without the structure, the same message is inferred from text alone and lands on the 502
-    // the client would retry. This is the control that makes the assertion above mean something.
     const unstructured = adapterFailureFromEvent({
       type: "error",
       message: "request send budget exhausted before dispatch",

@@ -2,11 +2,6 @@ import { expect, spyOn, test } from "bun:test";
 import { runClaudeAuthModeMigration, runClaudeAuthModeStartupMigration } from "../../src/claude/auth-mode-migration";
 import type { OcxConfig } from "../../src/types";
 
-/**
- * Before auto existed, "Subscription" was stored by DELETING the key. So the upgrade
- * must not read a deliberate subscriber's config as "never chose" and move them onto
- * proxy (devlog 260726_claude_auth_auto/015).
- */
 
 function config(claudeCode?: OcxConfig["claudeCode"]): OcxConfig {
   return { port: 10100, defaultProvider: "openai", providers: {}, ...(claudeCode ? { claudeCode } : {}) } as unknown as OcxConfig;
@@ -17,7 +12,6 @@ test("a pre-upgrade block without authMode is pinned to subscription", () => {
   expect(runClaudeAuthModeMigration(c)).toBe(true);
   expect(c.claudeCode!.authMode).toBe("subscription");
   expect(typeof c.claudeCode!.authModeMigratedAt).toBe("string");
-  // The sentinel is an ISO timestamp, not just any truthy value.
   expect(Number.isNaN(Date.parse(c.claudeCode!.authModeMigratedAt!))).toBe(false);
 });
 

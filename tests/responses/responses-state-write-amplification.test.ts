@@ -164,8 +164,6 @@ describe("responses-state snapshot write amplification (#2460)", () => {
   });
 
   test("the scheduled debounce stretches once the snapshot is large", async () => {
-    // Four ~800 KiB entries: each under the 2 MiB per-entry bound, so all four are
-    // persisted and the payload lands well past the 1 MiB scaling threshold.
     for (let i = 0; i < 4; i += 1) remember(`resp_amp_big_${i}`, "z".repeat(800 * 1024));
     await flushResponseState();
 
@@ -174,7 +172,6 @@ describe("responses-state snapshot write amplification (#2460)", () => {
 
     expect(delay).toBeGreaterThan(2_000);
     expect(delay).toBeLessThanOrEqual(30_000);
-    // Roughly proportional to size: ~3.2 MiB of payload is ~6 s, not ~2 s.
     expect(delay).toBeGreaterThanOrEqual(5_000);
   });
 

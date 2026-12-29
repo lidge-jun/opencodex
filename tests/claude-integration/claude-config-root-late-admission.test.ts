@@ -416,7 +416,6 @@ test.each(["api", "native"] as const)("%s late gateway fingerprint timeout keeps
     if (surface === "api") expect(result.body).toMatchObject({ applied: true, saved: false, mode: "gateway" });
     expect(JSON.stringify(result.body)).toContain("mode/profile state was not saved");
     expect(readFileSync(join(root, "config.json"), "utf8")).toBe(beforeMarker);
-    // Gateway bytes landed, but its applied fingerprint could not be saved.
     expect(inspectDesktop3pConfigLibrary().kind).toBe("gateway_drifted");
     expect(parent!.descendants).toEqual([]);
   } finally { parent?.release(); await work; }

@@ -53,9 +53,6 @@ export function chatCanPreserveMandatoryToolChoice(rawBody: unknown, provider: O
     || Array.isArray(body.input) && body.input.some(item => item && typeof item === "object"
       && (item.type === "additional_tools" || item.type === "tool_search_output")
       && Array.isArray(item.tools) && item.tools.length > 0);
-  // The parsed catalog includes additional_tools and tool_search_output. A static
-  // candidate check without it defers this decision to final request preparation.
-  // Hosted search belongs to the later sidecar injection owner.
   if (choice === "required" && hasDeclaredTools && effectiveTools !== undefined && effectiveTools.length === 0
     && !extractHostedWebSearch(Array.isArray(tools) ? tools : undefined)) return false;
   if (choice && typeof choice === "object" && !Array.isArray(choice)) {

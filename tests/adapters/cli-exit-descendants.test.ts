@@ -95,7 +95,6 @@ describe.skipIf(process.platform === "win32")("a kept Claude Code CLI that ends 
     expect(killedTrees).toEqual([]);
   }, 15_000);
 
-  // A helper in a session of its own is out of reach, but must keep neither the turn open nor the session usable.
   test.skipIf(process.platform !== "linux" || !setsid)("ends the turn when the helper that holds its stdout has left the group", async () => {
     const { child, session } = live([...startHelper("inherit", inOwnSession), "exec sleep 60"]);
     let ended = false;

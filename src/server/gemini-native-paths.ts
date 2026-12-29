@@ -1,10 +1,3 @@
-/**
- * Gemini-compatible paths served on the authenticated data-plane listener. Kept free of handler
- * imports so listener allowlists and the package-tree fence can classify a path cheaply.
- * `GET /v1/models` and every other /v1/ path belong to OpenCodex itself: `/v1/` counts here only
- * for `POST /v1/models/{model}:{method}` with a method this surface knows, and for the Interactions
- * API's stable `/v1/interactions` family, which OpenCodex does not otherwise serve.
- */
 export type GeminiMethod = "generateContent" | "streamGenerateContent" | "countTokens" | "embedContent" | "batchEmbedContents";
 
 export type GeminiNativeRoute =
@@ -61,7 +54,6 @@ export function isGeminiNativePath(pathname: string): boolean {
   return parseGeminiNativePath(pathname) !== undefined;
 }
 
-/** Whether `method` is served on the route. Stored-interaction paths answer GET and DELETE. */
 export function geminiRouteAllows(route: GeminiNativeRoute, method: string): boolean {
   return "allow" in route ? (route.allow as readonly string[]).includes(method) : method === route.httpMethod;
 }
@@ -71,10 +63,6 @@ export function geminiRouteAllowHeader(route: GeminiNativeRoute): string {
   return "allow" in route ? route.allow.join(", ") : route.httpMethod;
 }
 
-/**
- * Every route that reads a JSON body under maxInboundBodyBytes: generation, Interactions create and
- * countTokens. They take the shared raised or encoded body admission (#3023).
- */
 export function isGeminiBodyPath(pathname: string): boolean {
   const route = parseGeminiNativePath(pathname);
   return isGeminiGenerationPath(pathname) || (route?.kind === "method" && route.method === "countTokens");

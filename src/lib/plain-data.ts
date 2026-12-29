@@ -1,21 +1,3 @@
-/**
- * Copying a value the way a consumer that must not observe later edits needs it copied.
- *
- * Serializing with JSON is not a copier and using it as one is a quiet hole: it drops functions
- * without saying so, and it invokes getters and toJSON, so the object being copied gets to decide
- * what the copy contains. Every read here goes through a property descriptor instead, including
- * array elements, which an exotic array can define as accessors just as an object can.
- *
- * The contract is narrow on purpose. This copies what JSON could have produced and refuses
- * everything else rather than approximating it: an accessor, a cycle, a function, a class instance,
- * a Map, a Date, a symbol value, a bigint, a non-finite number. A caller that is refused has to
- * decide what to do about it, which is the point; a copier that silently degraded would leave the
- * caller believing it held a snapshot of something it never read.
- *
- * Symbol-keyed properties are skipped rather than refused. Process bookkeeping rides on symbols by
- * convention here, and none of it is the data a consumer is being given a copy of.
- */
-
 /** A copy, or a refusal. A union rather than a nullable value, because null is copyable data. */
 export type PlainDataCopy<T> = { readonly ok: true; readonly value: T } | { readonly ok: false };
 

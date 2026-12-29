@@ -21,7 +21,6 @@ export function usedTokenDigest(refresh: string): string {
   return createHash("sha256").update("ocx-used-token\0" + refresh).digest("hex");
 }
 
-/** The account as this version sees it. The input is one entry of the file. */
 export function withoutUsedTokenPause(entry: Partial<ProviderAccount>, refresh: string): Partial<ProviderAccount> {
   const written = typeof entry.pauseRevision === "string" ? REVISION.exec(entry.pauseRevision) : null;
   const account: Partial<ProviderAccount> = { ...entry };
@@ -39,7 +38,6 @@ export function withoutUsedTokenPause(entry: Partial<ProviderAccount>, refresh: 
   return account;
 }
 
-/** The entry for the file. A pause for a token that the account no longer holds is left out. */
 export function withUsedTokenPause(account: ProviderAccount): object {
   const { usedTokenPause: pause, ...entry } = account;
   if (!pause || pause.token !== usedTokenDigest(account.credential.refresh)) return entry;

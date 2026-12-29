@@ -1,6 +1,7 @@
 mod auth;
 mod claim;
 mod cli_command;
+mod cli_command_fs;
 #[cfg(unix)]
 mod cli_command_posix;
 mod cli_command_record;
@@ -60,6 +61,8 @@ mod runtime_stop;
 mod service_resume;
 mod sidecar;
 mod startup;
+mod startup_takeover;
+mod startup_types;
 mod supervisor;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod traffic_lights;

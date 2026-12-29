@@ -91,7 +91,6 @@ describe("PUT /api/link/{id}/overrides", () => {
 
     const off = await h.override(original.id, { codexDesktopAuthless: false });
     expect(off.body).toEqual({ linkId: original.id, overrides: { codexDesktopAuthless: false }, codexRouting: { mode: "default", digest: DEFAULT_DIGEST } });
-    // Clearing leaves the record exactly as it was before the override.
     expect(h.store.links[0]).toEqual(original);
 
     expect(injection).toHaveBeenCalledTimes(0);

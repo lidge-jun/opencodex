@@ -12,7 +12,7 @@ import type { AutoSwitchFeedback } from "../components/CodexAutoSwitchSetting";
 import { isApiTargetCaptureCurrent, targetFetch } from "../api";
 import { useRenderTargetCapture } from "../use-render-target-capture";
 
-export interface CodexAutoSwitchController {
+interface CodexAutoSwitchController {
   /** Always a number — seeded with the default so the card never waits on /active. */
   threshold: number;
   draft: string;
@@ -133,10 +133,6 @@ export function useCodexAutoSwitch(
     }
   }, [queueOrApply]);
 
-  /**
-   * Seed from a value another surface already fetched. Applies ONLY while
-   * uninitialized, so it can never disturb a draft, a pending save, or a newer read.
-   */
   const hydrateServerValue = useCallback((value: unknown) => {
     if (hydratedRef.current) return;
     if (editingRef.current || savingRef.current) return;

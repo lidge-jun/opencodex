@@ -160,12 +160,6 @@ describe("service uninstall credential ownership", () => {
   });
 });
 
-/**
- * #4236. A service boot always saw OPENCODEX_API_AUTH_TOKEN, because the launchd plist and the
- * systemd unit cat the token file into the environment before exec. A foreground `ocx start` saw
- * neither, so `assertServerAuthConfig` refused to bind a non-loopback hostname that the installed
- * service on the same machine was serving happily. These pin the precedence that closes that.
- */
 describe("startup data-plane token resolution", () => {
   const TOKEN = "a".repeat(64);
 

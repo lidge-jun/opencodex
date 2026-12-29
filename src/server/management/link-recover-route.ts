@@ -15,7 +15,6 @@ const OPERATION_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
 
 const noStore = { headers: { "cache-control": "no-store" } };
 
-/** GET /api/link/recover: the forced revokes still waiting for cleanup (no fingerprints, no routes). */
 export function handleLinkRecoverList(): Response {
   let store;
   try { store = readTombstones(tombstonesPath()); } catch {

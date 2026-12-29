@@ -457,7 +457,6 @@ describe("Vertex discovery credential parity with inference", () => {
             .toEqual({ apiKey, ambient, credential: expected });
         }
       }
-      // The matrix reaches every outcome: a key, both ADC identities, and a refusal.
       expect(await resolveVertexDiscoveryToken(vertex({ apiKey: "$VERTEX_PARITY_MARKER" }))).toBe("token-for-marker@example.test");
       expect(await resolveVertexDiscoveryToken(vertex())).toBe("token-for-svc@example.test");
       expect(await resolveVertexDiscoveryToken(vertex({ apiKey: " N/A " }))).toBe(" N/A ");

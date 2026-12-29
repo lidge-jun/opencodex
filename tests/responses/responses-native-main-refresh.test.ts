@@ -31,7 +31,6 @@ import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { setAsyncIcaclsRunnerForTests, setIcaclsRunnerForTests } from "../../src/lib/windows-secret-acl";
 import { setSyntheticWindowsPrincipalForTests } from "../../src/lib/windows-user-principal";
 
-/** Smallest complete Anthropic stream: the combo's second target has to actually answer. */
 const ANTHROPIC_SSE = [
   ["message_start", { type: "message_start", message: { id: "msg_fallback", type: "message", role: "assistant", model: "m2", content: [], stop_reason: null, usage: { input_tokens: 1, output_tokens: 0 } } }],
   ["content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }],
@@ -826,10 +825,8 @@ describe("native main 401 refresh and replay", () => {
       expect(comboLine).toContain("401");
       expect(warnings.join("\n")).not.toContain("private-upstream-body-marker");
       expect(warnings).toContain("[codex] native main refresh: reauth status=401 code=token_invalidated");
-      // The combo still serves the turn from its second target; that was never the problem.
       expect(first.status).toBe(200);
       expect(fallbackSends).toBe(1);
-      // One send, one refresh attempt, and the refusal retired the grant for good.
       expect(codexSends).toHaveLength(1);
       expect(refreshes).toEqual(["refresh-grant"]);
       expect(isAccountNeedsReauth(MAIN_CODEX_ACCOUNT_ID)).toBe(false);

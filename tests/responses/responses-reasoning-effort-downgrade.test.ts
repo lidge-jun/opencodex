@@ -21,12 +21,6 @@ import { withStubbedProviderFetch } from "../helpers/catalog-provider-fetch";
 const handleResponses: typeof dispatchResponses = (request, config, ...args) =>
   dispatchResponses(request, withStubbedProviderFetch(config), ...args);
 
-/**
- * Rejected-rung learning on the request path: a rung the catalog advertises can still be refused
- * upstream because the ladder describes the model, not this account's entitlement (max on
- * muse-spark-1.3-contributor needs an active Muse Code subscription). The pipeline must learn the
- * refusal, replay once at the next published rung, and never replay an unrelated 400.
- */
 
 const originalFetch = globalThis.fetch;
 const originalOpenCodexHome = process.env.OPENCODEX_HOME;
@@ -412,8 +406,6 @@ describe("rejected reasoning rungs", () => {
     },
   );
 
-  // The guard used to live inside the generic `recovery:` loop, so every `continue recovery`
-  // handed the turn a fresh downgrade budget and one request could walk the ladder down.
   test("downgrades at most once even when the replay is refused again", async () => {
     writeSnapshot(["low", "medium", "high", "max"]);
     const outbound: Array<Record<string, unknown>> = [];
@@ -1177,13 +1169,6 @@ describe("rejected reasoning rungs", () => {
   );
 });
 
-/**
- * Canonical effort refusals from real upstreams (#8173). Each one names reasoning effort through
- * its structured param, its prose, or both, and quotes the refused rung. The classifier used to
- * read the leading diagnostic adjective ("Unsupported parameter") or the quoted rung
- * ("Unsupported value: 'max'") as a competing field, so every one of these was terminal even
- * with a structured `param: reasoning_effort`.
- */
 const CANONICAL_EFFORT_REFUSALS = [
   [
     "openai unsupported_value for a max rung",

@@ -14,14 +14,12 @@ import { createWindowsWholeUpdates } from "../helpers/codex-cli-windows-whole-up
 const { fixture, approved } = createWindowsApplyFixtures();
 const { update, locked, installed } = createWindowsWholeUpdates(approved);
 const node = Bun.which("node")!;
-/** Makes the Node that is started with these arguments one without registerHooks, as before 22.15. */
 function asOldNode(args: readonly string[]): string[] {
   const at = args.indexOf("--import");
   if (at < 0) throw new Error("no hook in this call");
   const module = 'import m,{syncBuiltinESMExports} from "node:module";delete m.registerHooks;syncBuiltinESMExports();';
   return [...args.slice(0, at), "--import", "data:text/javascript," + encodeURIComponent(module), ...args.slice(at)];
 }
-/** An npm that says so when it runs. */
 function fakeNpm(body = 'console.log("npm ran");'): string {
   const root = mkdtempSync(join(tmpdir(), "ocx-old-node-")), bin = join(root, "npm", "bin");
   mkdirSync(bin, { recursive: true });

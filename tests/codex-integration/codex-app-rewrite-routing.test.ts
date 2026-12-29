@@ -4,11 +4,6 @@ import { ALL_LATER_EDITS_KEPT, NO_OPENCODEX_ROUTING, makeRestoreHomes, runRestor
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { SPAWN_BUDGET_MS } from "../helpers/test-budget";
 
-/**
- * The Codex app rewrites config.toml from its own model and can drop or overwrite the keys
- * OpenCodex injected. OpenCodex re-asserts only its own keys, never adopts its own earlier
- * values as the user's, and a later restore never replays stale content.
- */
 describe("Codex app rewrites of injected routing keys", () => {
   let root: string;
   beforeEach(() => { root = makeRestoreHomes("ocx-app-rewrite-"); });

@@ -87,7 +87,6 @@ describe("a forced Windows stop decides from the PID's state, not from taskkill'
     // Without a creation identity read before the stop, nothing proves reuse.
     expect(observe(["ok"], CREATED_MS + 60_000, null)).toBe("live");
     expect(observe(["EPERM"], CREATED_MS + 60_000, null)).toBe("inaccessible");
-    // An unreadable creation time is not a different one.
     expect(observe(["ok"], null)).toBe("live");
     expect(control.observeStoppedPid(0, undefined, windowsOs(["ok"]).io)).toBe("exited");
   });

@@ -1,20 +1,7 @@
 import { isConformingToolCallId, MAX_TOOL_CALL_ID_LENGTH } from "../tool-call-id";
 import type { OcxMessage } from "../../types";
 
-/**
- * Remint a tool-call id the client's history already carries.
- *
- * Some upstreams mint tool-call ids deterministically per RESPONSE rather than per call: the same
- * `call-0-0` on every turn of a conversation. Anthropic's wire requires `tool_use.id` to identify
- * one call, and a client that has already stored that id for an earlier call cannot pair the new
- * result to the new call — it drops one of them, the turn becomes an assistant message whose
- * tool call has no result, and the model re-issues the same call forever.
- *
- * The first occurrence of an id is emitted byte-identical, so prompt-cache keys, reasoning-replay
- * lookups, and every upstream that already mints unique ids stay untouched. Only a repeat — against
- * the history the caller seeded, or against a call already emitted in this response — is rewritten,
- * to the smallest unused suffix that still fits Anthropic's id bound.
- */
+/** Remint a tool-call id the client's history already carries. */
 export function createToolCallIdReminter(reservedIds: Iterable<string>): (rawId: string) => string {
   const occupied = new Set(reservedIds);
   const nextSuffixByWidthAndPrefix = new Map<string, number>();
@@ -50,14 +37,7 @@ export function createToolCallIdReminter(reservedIds: Iterable<string>): (rawId:
 
 /**
  * Tool-call ids the client's own history has already fixed: every assistant tool call it kept, plus
- * every tool result that answered one. A response repeating any of them is the collision this
- * module exists for.
- *
- * Read from the client's history rather than from earlier responses because the client is the
- * authority on uniqueness here: it is the side that drops duplicates, so the proxy cannot observe
- * the ids it discarded — a dropped id only ever exists as the absence it caused. A Messages client
- * sends the whole conversation on every turn, which is why one turn's history is a complete picture
- * of the ids that may not be reused.
+ * every tool result that answered one.
  */
 export function reservedToolCallIdsFromHistory(messages: readonly OcxMessage[]): Set<string> {
   const ids = new Set<string>();

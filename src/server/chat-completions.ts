@@ -203,8 +203,6 @@ export async function handleChatCompletions(
   logIds?: ChatCompletionsRequestOptions,
 ): Promise<Response> {
   if (logIds?.suppressProtocolTrace) suppressProtocolTrace(logCtx);
-  // Set before routing so pre-dispatch refusals stay correlated. A Hermes-only id is marked as a
-  // fallback, so a native id resolved later on the Responses bridge still replaces it.
   rememberSessionInspectorIngress(logCtx, req.headers);
   assignNativeLogConversationId(logCtx, nativeLogConversationIdFromHeaders(req.headers));
   fillHermesLogConversationFallback(logCtx, req.headers);
@@ -298,7 +296,6 @@ async function handleChatCompletionsWithBudget(
   const droidDefaultEffort = effortRow
     ? undefined
     : droidReasoningDefault(req.headers.get(DROID_DEFAULT_EFFORT_HEADER), chatBody);
-  // Read the caller's delivery choice before any generation default (Droid effort) is written.
   const rawReasoningVisible = chatRawReasoningVisible(chatBody);
   if (effortRow) chatBody.model = effortRow.baseId;
   if (fastRow) {
@@ -447,7 +444,6 @@ async function handleChatCompletionsWithBudget(
   const envelope = protocolSettings.unrepresentable === "reject" || nativeChatCombos
     ? createProtocolEnvelope({ inbound: "chat", body: chatBody, translatorBudget })
     : undefined;
-  // Combo and policy children are judged per candidate (PF-07); an unknown model has no route.
   if (envelope && settledRoute && !settledRoute.combo && settledRoute.routeKind !== "policy") {
     const verdict = checkRepresentable({
       inbound: "chat",
@@ -553,22 +549,8 @@ async function handleChatCompletionsWithBudget(
   // for non-streaming clients. Native Chat uses the caller's original stream bit.
   internalBody.stream = true;
   if (settledRoute?.provider.adapter === "openai-responses") {
-    // The proxy never wants upstream-side retention for a translated Chat turn, so
-    // store stays pinned for every Responses route.
-    //
-    // The sampling and output-cap restrictions used to be applied here too, keyed on
-    // the adapter string. That was wrong twice over. Seven providers share this
-    // adapter (openai, openai-apikey, meta-model, meta-muse, zai,
-    // zhipu-bigmodel-responses, volcengine-agent-plan), so a generic key gateway lost
-    // controls it accepts. And settledRoute is the route settled at INGRESS: a combo
-    // or policy route resolves its concrete child later in the Responses pipeline, so
-    // deciding here mutates shared intent before the real target is known — a
-    // canonical-first combo that falls back to a key gateway had already lost the
-    // caller's controls, while a non-canonical-first combo that falls back to
-    // canonical still shipped them.
-    //
-    // Canonical-backend sanitization now happens at the final outgoing body in
-    // src/adapters/openai-responses.ts, where the concrete provider is known.
+    // The proxy never wants upstream-side retention for a translated Chat turn, so store stays
+    // pinned for every Responses route.
     internalBody.store = false;
   } else if (internalBody.store === undefined) {
     internalBody.store = false;
@@ -700,7 +682,6 @@ async function handleChatCompletionsWithBudget(
     ...((settledRoute?.combo || settledRoute?.routeKind === "policy") && droidDefaultEffort
       ? { droidDefaultEffort }
       : {}),
-    // PF-07: the combo sends eligible candidates natively from this envelope.
     ...(envelope && nativeChatCombos ? {
       protocolSource: createNativeChatComboSource({
         req, config, envelope, requestedModel, requestedStream: stream, translatorBudget,
@@ -747,10 +728,7 @@ async function handleChatCompletionsWithBudget(
         ? { clientEncoder: { protocol: "chat" as const, stream, includeUsage, model: requestedModel } }
         : {}),
   });
-  // Already in the Chat wire: no conversion. A direct-encoder body (PF-09) reports its own log
-  // facts to the deferred request log. A native combo child (PF-07) carries none: its row is
-  // written by the terminal callbacks above, and the deferred log's Responses-shaped inspector
-  // would misread a Chat stream, so of those only a refusal is wrapped.
+  // Already in the Chat wire: no conversion.
   if (clientWireOf(upstream) === "chat") {
     if (!logIds || (upstream.ok && !clientWireLogOf(upstream))) return upstream;
     return responseWithDeferredRequestLog(upstream, logIds.requestId, logIds.start, logCtx);
@@ -802,11 +780,8 @@ async function handleChatCompletionsWithBudget(
           : "invalid_request_error"),
       message,
     );
-    // The same verdict the native Chat surface reads, from the same two places: the response
-    // this wrapper still holds, and the code a body kept through an intermediate formatter.
-    // Not the status -- a refusal and a real rate limit are both 429, which is the whole
-    // reason this surface used to report one as the other.
-    // A denial this proxy authored, as opposed to an upstream 403: it keeps its own identity.
+    // The same verdict the native Chat surface reads, from the same two places: the response this
+    // wrapper still holds, and the code a body kept through an intermediate formatter.
     const proxyModelDenied = upstream.status === 403 && isProxyError(upstream) && upstreamCode === MODEL_DENIED;
     const replayRefusal = refusalCode !== undefined;
     if (refusalCode !== undefined) {
@@ -848,7 +823,6 @@ async function handleChatCompletionsWithBudget(
       classified.code = upstreamCode;
       classified.type = "permission_error";
     } else if (allowCodexAppServerUserAudio && isProxyError(upstream) && isCodexAppServerRefusalCode(upstreamCode)) {
-      // The provider's own refusal: the code says whether to change the attachment or the options.
       classified.code = upstreamCode;
     } else if (upstreamCode === UNDECLARED_TOOL_CALL_ERROR_CODE) {
       // The guard's deterministic refusal keeps its wire identity — same code the

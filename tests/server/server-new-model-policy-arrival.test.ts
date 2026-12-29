@@ -74,9 +74,6 @@ const cases: Array<{
   { name: "inherited global on", global: "on", visible: true },
 ];
 
-// Discovery is driven through the real HTTP route, never by calling policy reconciliation, so the
-// assertions below check the persisted contract under test (#6260): an absorbed baseline, a
-// recorded arrival, a surviving manual block, and a manual re-enable that holds across refresh.
 test.each(cases)("new arrival before catalog convergence: $name", policy => lifecycle.run(async () => {
   let ids = [...existing];
   const discoveries: string[][] = [];

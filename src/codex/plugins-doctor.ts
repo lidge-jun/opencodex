@@ -135,7 +135,6 @@ function normalizePathForCompare(path: string): string {
   return path.replace(/[\\/]+/g, "\\").replace(/\\+$/, "").toLowerCase();
 }
 
-/** A local marketplace `source` resolves when it holds a supported manifest. */
 function sourceResolvesToManifest(source: string): boolean {
   if (!isAbsolute(source)) return false;
   if (!existsSync(source)) return false;

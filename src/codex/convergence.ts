@@ -265,12 +265,6 @@ function bindGatherPaths(
   };
 }
 
-/**
- * Prepara um candidato de catálogo para convergência sem gravá-lo em disco.
- * Clona a fonte e mescla as observações nativas, os modelos roteados e por conta,
- * aplicando a configuração, inclusive nomes nativos, e os limites de raciocínio
- * observados no runtime antes de retornar o catálogo resultante.
- */
 function prepareCatalog(
   config: Readonly<OcxConfig>,
   source: Extract<CatalogSourceForGather, { kind: "available" }>,

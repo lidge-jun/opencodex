@@ -97,7 +97,6 @@ describe("buildApiAccessEndpoints", () => {
       { requestUrl: "http://192.168.1.50:10100/api/keys" },
     )).toBe("http://192.168.1.50:10100/v1");
 
-    // And a specific bind is described as itself: a remote client cannot dial 10104 here.
     expect(resolveApiAccessBaseUrl({
       hostname: "100.76.170.81",
       port: 10100,

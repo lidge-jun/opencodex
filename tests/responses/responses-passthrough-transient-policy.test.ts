@@ -9,7 +9,6 @@ import { TRANSIENT_RETRY_MAX_ATTEMPTS } from "../../src/lib/upstream-retry";
 import type { RequestLogContext } from "../../src/server/request-log";
 import type { ResponsesRequestContext } from "../../src/server/responses/core-options";
 
-/** Whitespace-independent, so reformatting a call site cannot silently retire an assertion. */
 function dense(source: string): string {
   return source.replace(/\s+/gu, "");
 }
@@ -18,16 +17,6 @@ function occurrences(haystack: string, needle: string): number {
   return haystack.split(needle).length - 1;
 }
 
-/**
- * #4893. A provider's `transientRetryOn5xx` never reached the Responses passthrough lane.
- *
- * `createResponsesPassthroughAdapter` sets `passthrough: true`, and `core.ts` returns into
- * `executePassthroughResponse` on that flag before the three call sites that read
- * `transientRetryPolicyFor` are ever constructed. This file hard-codes nothing else: it asserts
- * that every send this lane makes takes its ladder from the provider policy, so the fix cannot
- * regress by one call site being left on the constant -- which is exactly how the defect looked,
- * with four sites in one file all passing `TRANSIENT_RETRY_MAX_ATTEMPTS`.
- */
 describe("the Responses passthrough lane reads the provider transient policy", () => {
   const source = readResponsesCoreModule("passthrough-dispatch.ts");
   const packed = dense(source);
@@ -45,14 +34,8 @@ describe("the Responses passthrough lane reads the provider transient policy", (
   });
 
   test("every transient-retry send takes its attempts from that resolver", () => {
-    // Every helper this lane sends through, not just the one it started with. The post-header
-    // replacement reaches upstream exactly like the legs above it and has to draw on the same
-    // resolver; counting only `fetchWithTransientRetry` would let a second send helper be added
-    // on the constant while this file still reported balance.
     const sites = occurrences(packed, "fetchWithTransientRetry(")
       + occurrences(packed, "refetchAfterProtocolSafeReset(");
-    // The lane's initial send plus its recovery legs. A site that stops being counted here is a
-    // site that stopped being governed by the policy.
     expect(sites).toBeGreaterThanOrEqual(4);
 
     const budgeted = occurrences(packed, "attempts:remainingTransientSendBudget(transientSendAttempts())");
@@ -72,8 +55,6 @@ describe("the Responses passthrough lane reads the provider transient policy", (
     expect(packed).toContain("=>physicalSendAccounting(transientSendReporter(permit),");
     expect(budgeted + allowanceBacked + prepaidInitial).toBe(sites);
 
-    // The rebuild leg spends a recovery allowance rather than the base budget directly, so its
-    // cap has to come from the same resolver one level up.
     expect(occurrences(packed, "recoverySendAllowance(transientSendAttempts(),")).toBe(allowanceBacked);
   });
 
@@ -100,19 +81,6 @@ function sendBudgetFor(budget: ReturnType<typeof createRequestExecutionBudget>) 
   return state;
 }
 
-/**
- * The budget half of the same issue.
- *
- * A configured `attempts` is documented as the TOTAL sends for one request including the first,
- * so the cap each leg receives is that total minus what the request has already sent. Passing the
- * configured value straight through would make it a per-leg ceiling instead, and a provider
- * configured at one send could still reach upstream again on a recovery leg.
- *
- * The result is then intersected with the request-wide base allowance by `remainingBaseSends`.
- * That intersection is the deliberate settlement the issue asked for: an operator can narrow this
- * request's sends exactly, and cannot widen the bound that exists to stop per-request
- * amplification (#4546).
- */
 describe("a configured ladder is bounded by the request budget", () => {
   test("an absent policy resolves to the constant, unchanged at every send count", () => {
     for (const used of [0, 1, 2, 3, 9]) {
@@ -122,8 +90,6 @@ describe("a configured ladder is bounded by the request budget", () => {
 
   test("a configured total is measured against what the request already sent", () => {
     expect(transientSendCapFor(1, 0)).toBe(1);
-    // The whole total is spent, so no later leg may dispatch. Passing the configured value
-    // straight through would answer 1 here and fund a second upstream send.
     expect(transientSendCapFor(1, 1)).toBe(0);
     expect(transientSendCapFor(5, 2)).toBe(3);
     expect(transientSendCapFor(5, 9)).toBe(0);
@@ -135,10 +101,7 @@ describe("a configured ladder is bounded by the request budget", () => {
 
     expect(state.sendBudgetExhausted(transientSendCapFor(1, state.sendsUsed))).toBe(false);
     budget.used = 1;
-    // Configured `attempts: 1`: one send is the whole request, so no recovery leg may dispatch.
     expect(state.sendBudgetExhausted(transientSendCapFor(1, state.sendsUsed))).toBe(true);
-    // At the constant the same request still looks fundable, which is the behaviour the reporter
-    // measured as "three sends whatever I configure".
     expect(state.sendBudgetExhausted(transientSendCapFor(undefined, state.sendsUsed))).toBe(false);
   });
 
@@ -150,7 +113,6 @@ describe("a configured ladder is bounded by the request budget", () => {
     expect(state.remainingTransientSendBudget(transientSendCapFor(10, state.sendsUsed))).toBe(3);
     budget.used = 2;
     expect(state.remainingTransientSendBudget(transientSendCapFor(10, state.sendsUsed))).toBe(1);
-    // And a narrower configured value still wins over the remaining allowance.
     expect(state.remainingTransientSendBudget(transientSendCapFor(2, state.sendsUsed))).toBe(0);
   });
 

@@ -20,11 +20,6 @@ export function comboTargetRequiresConsent(
   }
 }
 
-/**
- * Whether a Combo send that waited after admission needs paid-call consent under the live config. The live
- * target and Combo rule apply to the destination's live row and to the destination as prepared. The rule the
- * send was admitted under stays a floor, and a Combo deleted during the wait keeps the strictest rule.
- */
 export function liveComboSendRequiresConsent(
   liveConfig: OcxConfig, comboId: string, target: OcxComboTarget, admittedQuotaOnly: boolean, destination: RouteResult,
 ): boolean {
@@ -125,7 +120,6 @@ export function snapshotComboAdmission(config: OcxConfig, comboId: string) {
   };
 }
 
-/** The config with one combo's roster pinned to its request-start copy, for post-decision choices. */
 export function requestStartComboConfig(config: OcxConfig, comboId: string, rawCombo: OcxComboConfig | undefined): OcxConfig {
   return { ...config, combos: rawCombo ? { [comboId]: rawCombo } : {} };
 }

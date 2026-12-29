@@ -1,7 +1,3 @@
-/**
- * Parse a provider's relative retry hint without mistaking a unit prefix for a
- * complete unit. Kept independent of error classification and combo routing.
- */
 const UNIT_SECONDS: Readonly<Record<string, number>> = {
   ms: 0.001, msec: 0.001, msecs: 0.001, millisecond: 0.001, milliseconds: 0.001,
   s: 1, sec: 1, secs: 1, second: 1, seconds: 1,
@@ -53,14 +49,8 @@ function durationSeconds(tail: string, allowBareSeconds: boolean): number | unde
   return Number.isSafeInteger(rounded) && rounded > 0 ? rounded : undefined;
 }
 
-/**
- * Supports reset(s) in, try again in and Retry-After/retry after hints; accepts
- * compound durations, the generated Retry-After approximation marker, and
- * rounds UP once after summing all components.
- * A bare number is permitted only for header-style Retry-After hints, never
- * for "reset in 2026". When a message declares several usable lower bounds,
- * honour the longest one rather than re-entering a still-live quota window.
- */
+// Supports reset(s) in, try again in and Retry-After/retry after hints; accepts compound durations,
+// the generated Retry-After approximation marker, and rounds UP once after summing all components.
 export function parseRetryAfterFromMessage(message: string): number | undefined {
   const hints = /\b(try\s+again\s+in|retry[- ]after|resets?\s+in)\s*:?\s*/gi;
   let result: number | undefined;

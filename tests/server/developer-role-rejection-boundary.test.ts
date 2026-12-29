@@ -12,8 +12,6 @@ import { readUsageEntries, usageLogPath } from "../../src/usage/log";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
-// #8864 end to end on native /v1/chat/completions: a provider that rejects the developer role is named to the
-// client and in the live row, usage.jsonl and hydration through proxy-owned facts only.
 const DASHSCOPE = "developer is not one of ['system','assistant','user','tool','function']";
 const UNRELATED = "Invalid value for 'temperature': must be between 0 and 2";
 const saved = { home: process.env.OPENCODEX_HOME };

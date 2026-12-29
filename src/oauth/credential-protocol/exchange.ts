@@ -1,10 +1,3 @@
-/**
- * What a failed token request says about the refresh token it carried.
- *
- * Only two answers allow another send: proof that nothing was sent, or an explicit refusal. Everything
- * else may follow a rotation. Verdicts come from structured fields, never from message text, because a
- * proxy page can contain any word.
- */
 import { outboundProxyConfigured, startupOutboundProxyConfigured } from "../../lib/proxy-env";
 import type { CredentialProviderPolicy } from "./provider-class";
 
@@ -76,7 +69,6 @@ export interface RotatedTokenFacts {
 /** Called with the new refresh token as soon as the answer is parsed. Resolves when it is on disk. */
 export type ReportRotatedToken = (refreshToken: string, facts?: RotatedTokenFacts) => Promise<void>;
 
-/** Report what a successful answer says about the refresh token. An absent one means that the sent token stays valid. */
 export async function reportRotatedToken(
   answered: unknown, sent: string, report: ReportRotatedToken | undefined, facts?: RotatedTokenFacts,
 ): Promise<void> {
@@ -102,7 +94,6 @@ export function provenNotSent(error: unknown, url: string): boolean {
     && !startupOutboundProxyConfigured && !outboundProxyConfigured();
 }
 
-/** Send one request that carries a refresh token: a fresh connection, and no redirect that could repeat it. */
 export async function sendTokenRequest(url: string, init: RequestInit): Promise<Response> {
   try {
     return await fetch(url, { redirect: "manual", keepalive: false, ...init });
@@ -114,12 +105,10 @@ export async function sendTokenRequest(url: string, init: RequestInit): Promise<
 
 export interface ExchangeFailure {
   kind: "not-sent" | "refused" | "uncertain";
-  /** The provider declared this refresh token dead. */
   terminal: boolean;
   status?: number;
 }
 
-/** The token is dead. */
 const TERMINAL_CODES: ReadonlySet<string> = new Set([
   "invalid_grant", "refresh_token_reused", "refresh_token_invalidated", "refresh_token_expired", "refresh_token_revoked",
   "revoked", "revoked_token", "expired_token", "access_denied",

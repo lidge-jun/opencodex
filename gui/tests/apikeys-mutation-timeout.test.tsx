@@ -1,6 +1,7 @@
 /** @jsxImportSource react */
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
@@ -12,8 +13,7 @@ import ApiKeys from "../src/pages/ApiKeys";
 // rail, Back, and Overview disabled with no way out but a reload.
 
 const originalFetch = globalThis.fetch;
-let restoreGlobals: (() => void) | undefined;
-let previousLanguageDescriptor: PropertyDescriptor | undefined;
+let dom: DomHarness;
 let previousAbortTimeout: PropertyDescriptor | undefined;
 let testWindow: Window;
 
@@ -38,14 +38,8 @@ const KEYS_OK = {
 
 beforeEach(() => {
   clearClientResourceStoresForTests();
-  testWindow = new Window({ url: "http://localhost/" });
-  previousLanguageDescriptor = Object.getOwnPropertyDescriptor(globalThis.navigator, "language");
-  Object.defineProperty(globalThis.navigator, "language", { configurable: true, value: "en-US" });
-  // Shorten the fuse rather than the wiring. `createBoundedFetch` still runs,
-  // still builds the combined signal, and the page still has to pass it to
-  // `fetch` — waiting the real 15s would only prove the clock works, at the
-  // price of half a minute on every suite run. The timer itself is covered in
-  // tests/bounded-fetch.test.ts.
+  dom = installDom({ navigatorLanguage: "en-US" });
+  testWindow = dom.window;
   previousAbortTimeout = Object.getOwnPropertyDescriptor(AbortSignal, "timeout");
   Object.defineProperty(AbortSignal, "timeout", {
     configurable: true,
@@ -56,36 +50,19 @@ beforeEach(() => {
       return controller.signal;
     },
   });
-  const keys = ["document", "window", "localStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-  const previous = Object.fromEntries(
-    keys.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]),
-  ) as Record<(typeof keys)[number], PropertyDescriptor | undefined>;
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
-  restoreGlobals = () => {
-    for (const key of keys) {
-      const descriptor = previous[key];
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else delete (globalThis as Record<string, unknown>)[key];
-    }
-    if (previousLanguageDescriptor) {
-      Object.defineProperty(globalThis.navigator, "language", previousLanguageDescriptor);
-    } else {
-      delete (globalThis.navigator as { language?: string }).language;
-    }
-  };
 });
 
-afterEach(() => {
-  globalThis.fetch = originalFetch;
-  clearClientResourceStoresForTests();
-  restoreGlobals?.();
-  testWindow.close();
-  if (previousAbortTimeout) Object.defineProperty(AbortSignal, "timeout", previousAbortTimeout);
+afterEach(async () => {
+  try {
+    await dom.teardown();
+  } finally {
+    globalThis.fetch = originalFetch;
+    try {
+      clearClientResourceStoresForTests();
+    } finally {
+      if (previousAbortTimeout) Object.defineProperty(AbortSignal, "timeout", previousAbortTimeout);
+    }
+  }
 });
 
 async function tick(ms = 0): Promise<void> {
@@ -118,7 +95,7 @@ async function mountPage(): Promise<{ container: HTMLDivElement; root: Root }> {
   const { createRoot } = await import("react-dom/client");
   let root!: Root;
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(
       <LanguageProvider>
         <ApiKeys apiBase="http://localhost" />

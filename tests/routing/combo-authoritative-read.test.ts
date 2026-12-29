@@ -1,4 +1,3 @@
-/** "POST /api/combos/verify" adopts the file first. A combo that could not be routed afterwards does not stop the read. */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -407,4 +406,25 @@ describe("combo management API", () => {
     saveConfigPreservingClaudeCode(config);
     expect(Object.keys(loadConfig().combos ?? {})).toEqual(["free"]);
   });
+});
+
+test("deleting the last known combo or routing profile keeps one another process stored", async () => {
+  const target = { provider: "a", model: "m1" };
+  for (const [key, path, entry] of [
+    ["combos", "combos", { strategy: "failover", targets: [target] }],
+    ["routingProfiles", "routing-profiles", { alias: "ocx/known", candidates: [target] }],
+  ] as const) {
+    const config = baseConfig({ combos: undefined, [key]: { known: entry } });
+    saveConfig(config);
+    armClaudeCodeBaseline(config);
+    const remove = async (id: string) => {
+      const req = new Request(`http://localhost/api/${path}?id=${id}`, { method: "DELETE", headers: { host: "localhost" } });
+      return (await handleManagementAPI(req, new URL(req.url), config, { createManagementConvergeCodex: catalogConvergenceFactory() }))!.status;
+    };
+    writeRawConfig({ ...config, [key]: { known: entry, stored: { ...entry, ...(key === "routingProfiles" ? { alias: "ocx/stored" } : {}) } } });
+    expect(await remove("known")).toBe(200);
+    expect([key, Object.keys(loadConfig()[key] ?? {}), Object.keys(config[key] ?? {})]).toEqual([key, ["stored"], ["stored"]]);
+    expect(await remove("stored")).toBe(200);
+    expect([key, Object.keys(loadConfig()[key] ?? {})]).toEqual([key, []]);
+  }
 });

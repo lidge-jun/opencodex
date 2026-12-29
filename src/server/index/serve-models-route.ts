@@ -160,35 +160,15 @@ export async function serveDiscoveredModels(
     desktopNativeCandidates: desktopVisibleNativeSlugs(config),
   });
   const goOrdered = desktopInputs.routedModels;
-  // Claude Code / Claude Desktop gateway model discovery (GET /v1/models with
-  // Anthropic-style headers; 003 G1-G8 + devlog 131). Entries use the official
-  // ModelInfo shape incl. capabilities (effort ladder / thinking) — Desktop 3P can
-  // only learn capabilities through discovery, and Claude Code 2.1.207 strips the
-  // extra fields (backward-safe). Ids are the claude-opus-4-8-{code} Desktop
-  // aliases; legacy claude-ocx-* ids keep decoding via resolveAlias. Detection:
-  // anthropic-version header (Claude Code sends it) or explicit ?flavor=anthropic.
-  // Codex catalog (client_version) and the OpenAI list shape below stay byte-identical.
+  // Claude Code / Claude Desktop gateway model discovery (GET /v1/models with Anthropic-style
+  // headers; 003 G1-G8 + devlog 131).
   const wantsAnthropicList = wantsDesktopConfig || req.headers.get("anthropic-version") !== null
     || url.searchParams.get("flavor") === "anthropic";
-  /**
-   * Whether a NATIVE slug may carry a Fast sibling.
-   *
-   * Both halves are required. Upstream asserts the tier per model — the same
-   * `additional_speed_tiers` the Codex picker's own toggle is built from — but an
-   * operator capability override or the final wire resolution can still make the
-   * route ineligible, and `decideTier` would then drop the tier the row advertised.
-   */
   const nativeFastEligible = (metadataId: string): boolean =>
     catalogFastRowEligible(config, { provider: OPENAI_CODEX_PROVIDER_ID, id: metadataId, native: true });
 
-  /**
-   * Whether a routed catalog row may carry a Fast sibling.
-   *
-   * A combo is its own namespace with no `config.providers` entry — declaring a
-   * provider named `combo` is rejected (combos/types.ts:191) — so provider lookup
-   * cannot classify it. Its aggregated `supportsServiceTier` describes the Fast picker
-   * choice under the Combo's current policy, independently of Ultrafast.
-   */
+  // A combo is its own namespace with no `config.providers` entry — declaring a provider named
+  // `combo` is rejected (combos/types.ts:191) — so provider lookup cannot classify it.
   const catalogRowFastEligible = (m: { provider: string; id: string; supportsServiceTier?: boolean }): boolean =>
     catalogFastRowEligible(config, m);
 
@@ -208,11 +188,6 @@ export async function serveDiscoveredModels(
       suppressedBareNativeSlugs, disabledModels, roster: { snapshot: modelEntitlements, accountTargets },
     }), 200, req, policy);
   }
-  // OpenAI list shape: native gpt bare + routed models namespaced "<provider>/<id>"
-  // (pure availability list — disabled natives are omitted entirely).
-  // Cursor's local-agent runtime (Private Inference build) reads api_types + capabilities
-  // to enable its effort control; every other consumer ignores them. See
-  // src/server/models-capabilities.ts.
   const nativeLimits = nativeContextLimits(config);
   const nativeContextInput = (metadataId: string) => {
     const tier = nativeOpenAiContextTier(metadataId, nativeLimits);
@@ -240,18 +215,12 @@ export async function serveDiscoveredModels(
         inputModalities: nativeInputModalities(metadataId),
       }),
     });
-  // Resolved once per request, not per model: the global fast switch offers the fast
-  // identity to clients that have no Fast toggle of their own. Null when the switch is
-  // off, so the row mapper does no work and loads no adapter module.
   const cursorFastIdForListing = config.fastMode === true
     ? await (async () => {
       const { cursorFastIdFor } = await import("../../adapters/cursor/catalog");
       return (modelId: string, provider = "cursor") => provider === "cursor" ? cursorFastIdFor(modelId) : undefined;
     })()
     : null;
-  // Selector-active discovery follows the same complete supported set as the Codex catalog
-  // for both bare and qualified rows. Without selectors, the live catalog continues to own
-  // bare availability.
   const selectorNativeSlugs = accountSelectors.length > 0
     ? availableBareNativeSlugs.filter(slug => !disabledNatives.has(slug))
     : [];
@@ -264,16 +233,8 @@ export async function serveDiscoveredModels(
       : visibleNativeSlugs(config)
     : [];
   const visibleAccountNatives = codexAccountModelRows(accountSelectors, accountNativeSlugsBySelector, disabledNatives, disabledModels);
-  // What a scoped key may see, filtered by the same predicate that refuses
-  // it on the data plane, so the catalog and the send path cannot disagree.
-  // This is a convenience, never the boundary: hiding a row only stops a
-  // client that reads the catalog first, which is why the refusal lives on
-  // the request path and this filter reuses it rather than replacing it.
-  // Filtering happens where the resolved provider and model are still in
-  // hand -- a published id is a selector, and re-resolving one here would
-  // re-run combo selection just to render a list.
-  // Budgets stay out of the listing: a model whose budget ran out is still the key's to call
-  // after the reset, and its refusal says so. Hiding it would read as a scope change.
+  // What a scoped key may see, filtered by the same predicate that refuses it on the data plane, so
+  // the catalog and the send path cannot disagree.
   const listScope = resolveAdmissionModelScope(config, admission, { budgets: false });
   const listAllows = (providerName: string, modelId: string): boolean =>
     routeAllowedByScope(listScope, { providerName, modelId });
@@ -282,8 +243,6 @@ export async function serveDiscoveredModels(
   const effortRowsEnabled = config.cursorEffortRows === true;
   // Explicit opt-out skips policy resolution and additional rows.
   const fastRowsEnabled = config.fastRows !== false;
-  // One inventory serves both grammars; building it twice would double the work on a
-  // hot path for no benefit.
   const effortRowKnownIds = effortRowsEnabled || fastRowsEnabled
     ? knownEffortRowIds(config)
     : undefined;

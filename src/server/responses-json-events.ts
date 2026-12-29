@@ -1,19 +1,7 @@
-/**
- * Shared bounded-JSON → Responses event sequence (#875): the same pure event
- * list used by the WebSocket bridge (sendResponsesJsonAsEvents) and by the
- * HTTP SSE synthesis for models whose reliability policy forces a bounded
- * JSON upstream. One algorithm, two serializations — no duplicated drift.
- */
-
 export type ResponsesJsonEventFrame = Record<string, unknown>;
 
 export const MAX_SYNTHESIZED_OUTPUT_ITEMS = 10_000;
 
-/**
- * The canonical minimal sequence Codex commits: response.created (empty
- * output, in_progress) → one response.output_item.done per output item → a
- * status-preserving terminal (completed / failed / incomplete).
- */
 export function responsesJsonEventSequence(
   response: Record<string, unknown>,
   rewritePayload?: (payload: Record<string, unknown>) => Record<string, unknown>,
@@ -52,10 +40,6 @@ function* iterateResponsesJsonEvents(
   });
 }
 
-/**
- * Serialize the event sequence as one SSE body with exactly one
- * `data: [DONE]\n\n` trailer.
- */
 export function responsesJsonToSseBody(
   response: Record<string, unknown>,
   rewritePayload?: (payload: Record<string, unknown>) => Record<string, unknown>,

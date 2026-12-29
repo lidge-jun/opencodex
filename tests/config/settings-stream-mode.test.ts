@@ -1152,7 +1152,6 @@ describe("config.json schema resilience", () => {
     raw.streamMode = "legacy_tee"; // hand-edit typo
     writeFileSync(getConfigPath(), JSON.stringify(raw, null, 2));
     const reloaded = loadConfig();
-    // Degraded, not defaulted: providers must survive.
     expect(reloaded.streamMode).toBeUndefined();
     expect(reloaded.providers.openai).toBeDefined();
     expect(reloaded.providers.openai!.apiKey).toBe("sk-secret-value");

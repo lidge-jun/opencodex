@@ -158,8 +158,6 @@ test("the failure wording names the real reason instead of always blaming the Co
   const timeout = { kind: "failed", reason: "timeout", message: "history_worker_timeout" } as const;
   expect(describeHistoryJobFailure(timeout, "restore")).toContain("timed out");
 
-  // Callers flag failure as "not converged", which also covers these two
-  // kinds; the wording must name them rather than returning undefined.
   const skipped = { kind: "skipped" } as const;
   expect(describeHistoryJobFailure(skipped, "recover-legacy")).toContain("skipped");
   const converged = { kind: "converged", rows: 0, files: 0 } as const;
@@ -346,7 +344,6 @@ test("the synchronous restore body is gated on skipHistory", () => {
     expect(JSON.parse(skipped.stdout.trim().split("\n").filter(Boolean).pop() ?? "{}")).toEqual({ history: "skipped" });
     expect(provider()).toBe("opencodex");
 
-    // Default: the same body restores history itself.
     const restored = runRestore("{}");
     expect(restored.status).toBe(0);
     expect(JSON.parse(restored.stdout.trim().split("\n").filter(Boolean).pop() ?? "{}")).toEqual({ history: "ok" });

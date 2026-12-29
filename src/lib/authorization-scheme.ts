@@ -43,10 +43,8 @@ export function parseAuthorizationScheme(value: string | null | undefined): Auth
   return credential ? { kind: "other", credential } : { kind: "none" };
 }
 
-/**
- * The credential the legacy `replace(/^Bearer\s+/i, "").trim()` read produced, except that an
- * AgentAssertion value yields nothing. Use this wherever that replace used to be.
- */
+// The credential the legacy `replace(/^Bearer\s+/i, "").trim()` read produced, except that an
+// AgentAssertion value yields nothing.
 export function authorizationCredential(headers: Pick<Headers, "get">): string | undefined {
   const parsed = parseAuthorizationScheme(headers.get("authorization"));
   if (parsed.kind === "bearer") return parsed.token;
@@ -54,7 +52,6 @@ export function authorizationCredential(headers: Pick<Headers, "get">): string |
   return undefined;
 }
 
-/** Whether the request authenticates with `Authorization: AgentAssertion` (assertion_only). */
 export function hasAgentAssertionAuthorization(headers: Pick<Headers, "get">): boolean {
   return parseAuthorizationScheme(headers.get("authorization")).kind === "agent-assertion";
 }

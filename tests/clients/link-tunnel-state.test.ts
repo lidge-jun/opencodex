@@ -29,7 +29,6 @@ test("#8470: the Home retries a timed-out or refused-forward Child every minute,
   }
   expect(HOUR_MS / failedRetryDelayMs("auth", 3, HOME_TUNNEL_RETRY_POLICY)!).toBe(12);
   expect(failedRetryDelayMs("hostkey", 0, HOME_TUNNEL_RETRY_POLICY)).toBeUndefined();
-  // The Child's own tunnel keeps the doubling backoff.
   expect([0, 1, 2, 3].map(retries => failedRetryDelayMs("timeout", retries, CLIENT_TUNNEL_RETRY_POLICY)))
     .toEqual([60_000, 120_000, 240_000, 300_000]);
 });

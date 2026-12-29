@@ -1,9 +1,3 @@
-/**
- * Management-boundary coverage for the Anthropic thinking display policy (#8363).
- *
- * A sibling file rather than an addition to management-provider-validation.test.ts, which
- * sits at its file-size ratchet cap (the same reason recorded in d3ca5522db and #4908).
- */
 import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { managementFetch as fetch } from "../helpers/management-auth";
 import { existsSync, mkdirSync, mkdtempSync } from "node:fs";

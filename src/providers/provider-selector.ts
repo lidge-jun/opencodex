@@ -5,9 +5,7 @@ import { PROVIDER_REGISTRY } from "./registry";
 /**
  * Resolve a provider selector to its configured provider name: an exact configured key, then a
  * configured `alias` (operator override always wins), then a built-in registry alias for a provider
- * without an explicit alias that no other provider name or alias claims. Returns undefined when
- * nothing matches and throws when an alias is ambiguous. Model routing and Combo targets share it,
- * so a target written with a provider alias resolves exactly as a request for the same selector.
+ * without an explicit alias that no other provider name or alias claims.
  */
 export function resolveProviderSelectorName(
   providers: Record<string, OcxProviderConfig>,

@@ -15,9 +15,8 @@ function textBlock(value: unknown): string | undefined {
 }
 
 /**
- * Only the native first-party builder asks this, after selecting its destination. The coherent
- * handle and the two exact prefix blocks select compatibility behavior, not credential authority.
- * Returning true leaves the original system array and every cache marker untouched.
+ * Only the native first-party builder asks this, after selecting its destination. The coherent handle
+ * and the two exact prefix blocks select compatibility behavior, not credential authority.
  */
 export function shouldPreserveNativeClientPreamble(
   system: unknown,

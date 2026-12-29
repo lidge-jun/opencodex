@@ -22,7 +22,6 @@ import { addCurrentLists, addCurrentSets, reasoningSet, type ShippedSets } from 
 import shippedReasoningSets from "../../src/providers/data/shipped-reasoning-sets.json";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
-/** An invented level. A provider can add one at any time. */
 const NEW = "future";
 type Sent = { provider: string; body: Record<string, any> };
 
@@ -157,7 +156,6 @@ describe.each(["openai-responses", "openai-chat"] as const)("a level OpenCodex d
   });
 
   test("is left out when a combo falls back to a model that does not list it", async () => {
-    // Names of their own: a failed target rests for a while, also across tests.
     const [first, second] = [`first-${adapter}`, `second-${adapter}`];
     live = { [first]: { nova: ["low", NEW] }, [second]: { older: ["low", "high"] } };
     failing.add(first);
@@ -279,7 +277,6 @@ describe("a list decides, wherever the request comes from", () => {
       (concreteComboRequestBody(body, { provider: "a", model: "nova" }, "low", ["low", NEW], undefined, mode).reasoning as { effort: string }).effort;
     expect(effort("force")).toBe("low");
     expect(effort("fallback")).toBe(NEW);
-    // Without a target that lists it, the name is not known to be a level and stays as it is.
     expect(concreteComboRequestBody(body, { provider: "a", model: "nova" }, "low", ["low"], undefined, "force").reasoning).toEqual({ effort: NEW });
   });
 
@@ -415,7 +412,6 @@ describe("a new level in the live list of a model that already has a list", () =
   });
 
   test("a copy saved by an older release is not the user's either, unless the user says so", async () => {
-    // An earlier built-in list of commandcode for this model.
     const old = ["low", "medium", "high", "max"];
     const entry = PROVIDER_REGISTRY.find(row => row.id === "commandcode")!;
     const levelsOf = async (extra: Partial<OcxProviderConfig>, id = "Qwen/Qwen3.8-Flash") => {
@@ -436,7 +432,6 @@ describe("a new level in the live list of a model that already has a list", () =
     expect(await levelsOf({ modelReasoningEfforts: { "Qwen/Qwen3.8-Flash": old } }, variant)).toEqual([...old, NEW]);
     expect(await levelsOf({ modelReasoningEfforts: { "Qwen/Qwen3.8-Flash": old }, userReasoningEffortModels: ["Qwen/Qwen3.8-Flash"] }, variant)).toEqual(old);
     expect(await levelsOf({ modelReasoningEfforts: { "Qwen/Qwen3.8-Flash": ["low"], [variant]: old }, userReasoningEffortModels: ["Qwen/Qwen3.8-Flash"] }, variant)).toEqual([...old, NEW]);
-    // The mark belongs to the entry that holds the list: in any case, and not to an id without a list.
     expect(await levelsOf({ modelReasoningEfforts: { "Qwen/Qwen3.8-Flash": old }, userReasoningEffortModels: ["qwen/qwen3.8-flash"] }, variant)).toEqual(old);
     expect(await levelsOf({ modelReasoningEfforts: { "Qwen/Qwen3.8-Flash": old }, userReasoningEffortModels: [variant] }, variant)).toEqual([...old, NEW]);
   });

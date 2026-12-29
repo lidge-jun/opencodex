@@ -32,7 +32,6 @@ test("k3[1m] renders as a clean label with no bracket marker", () => {
   expect(kimi!.labelOverride).toBe("K3 1M (kimi)");
   expect(kimi!.labelOverride).not.toContain("[");
   expect(kimi!.labelOverride).not.toContain("]");
-  // The hashed name is untouched — names were never the leak.
   expect(kimi!.name).toMatch(/^claude-opus-4-8-/);
 });
 

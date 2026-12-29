@@ -3,12 +3,6 @@ import { clearResponseStateMemoryForTests, expandPreviousResponseInput, flushRes
 import { getAccountQuotaHistory } from "../../src/codex/quota";
 import { clearComboSelectionState, clearComboTargetCooldowns } from "../../src/combos";
 import { sessionLaneIdFromRequest } from "../../src/server/request-log-conversation";
-/**
- * Issue #422: a Responses-shaped wire does not imply support for Codex's private
- * `compaction_trigger` item. Only the canonical ChatGPT backend speaks that
- * contract; every other gateway has to be driven as a plain summarizer, or Codex
- * fatals on a compaction turn that came back as an ordinary message.
- */
 import { afterEach, beforeEach, describe, expect, jest, spyOn, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -108,7 +102,6 @@ describe("supportsNativeResponsesCompactEndpoint (#422)", () => {
       baseUrl: "https://gateway.example/v1",
       authMode: "key",
     } as OcxProviderConfig)).toBe(false);
-    // Right provider id, wrong destination.
     expect(supportsNativeResponsesCompactEndpoint("openai-apikey", {
       ...officialApi,
       baseUrl: "https://gateway.example/v1",
@@ -341,7 +334,6 @@ describe("native compact usage reporting", () => {
     } finally {
       globalThis.fetch = originalFetch;
       clearAccountQuota();
-      // Released before the directory holding it is removed.
       dropSpendHome();
       await removeCompactionFixture(testDir);
       if (previousOpencodexHome === undefined) delete process.env.OPENCODEX_HOME;
@@ -416,7 +408,6 @@ describe("native Codex pool compaction", () => {
     } finally {
       globalThis.fetch = originalFetch;
       clearCodexUpstreamHealth();
-      // Released before the directory holding it is removed.
       dropSpendHome();
       await removeCompactionFixture(testDir);
       if (previousOpencodexHome === undefined) delete process.env.OPENCODEX_HOME;
@@ -491,7 +482,6 @@ describe("native Codex pool compaction", () => {
       Date.now = originalNow;
       globalThis.fetch = originalFetch;
       clearCodexUpstreamHealth();
-      // Released before the directory holding it is removed.
       dropSpendHome();
       await removeCompactionFixture(testDir);
       if (previousOpencodexHome === undefined) delete process.env.OPENCODEX_HOME;
@@ -561,7 +551,6 @@ describe("native Codex pool compaction", () => {
       Date.now = originalNow;
       globalThis.fetch = originalFetch;
       clearCodexUpstreamHealth();
-      // Released before the directory holding it is removed.
       dropSpendHome();
       await removeCompactionFixture(testDir);
       if (previousOpencodexHome === undefined) delete process.env.OPENCODEX_HOME;
@@ -592,12 +581,10 @@ describe("routed compaction for key-mode openai-responses (#422)", () => {
     expect(bodies.length).toBe(1);
     const sent = bodies[0]!;
     const input = sent.input as Array<Record<string, unknown>>;
-    // The adapter builds from _rawBody, so checking parsed.context would miss this.
     expect(input.some(item => item.type === "compaction_trigger")).toBe(false);
     expect(sent.tools).toBeUndefined();
     expect(sent.tool_choice).toBeUndefined();
     expect(sent.parallel_tool_calls).toBeUndefined();
-    // The summarizer must stay prose: a surviving text.format would force schema JSON.
     expect(sent.text).toBeUndefined();
     expect(JSON.stringify(input)).toContain("CONTEXT CHECKPOINT COMPACTION");
 
@@ -626,8 +613,6 @@ describe("routed compaction for key-mode openai-responses (#422)", () => {
     );
 
     expect(bodies.length).toBe(1);
-    // The compaction turn is a prose summary; the caller's structured-output request must not
-    // constrain it (core.ts routedCompaction deletes options.textFormat).
     expect(bodies[0]!.response_format).toBeUndefined();
     expect(JSON.stringify(bodies[0]!.messages).split(marker)).toHaveLength(2);
     const json = await res.json() as { output?: Array<{ type?: string }> };
@@ -664,7 +649,6 @@ describe("routed compaction for key-mode openai-responses (#422)", () => {
       role: "user",
       content: [{ type: "input_image", image_url: "data:image/png;base64,AAAA" }],
     });
-    // Also nested inside a tool result, which the recursive strip must reach.
     (body.input as unknown[]).unshift({
       type: "function_call_output",
       output: { content: [{ type: "input_image", image_url: "data:image/png;base64,BBBB" }] },
@@ -699,7 +683,6 @@ describe("routed compaction for key-mode openai-responses (#422)", () => {
 
 describe("bare native compaction model without canonical openai (#2901)", () => {
   beforeEach(takeSpendHome);
-  /** A GitHub-Copilot-style operator: one third-party provider, no `openai` row at all. */
   function copilotOnlyConfig(): OcxConfig {
     return {
       defaultProvider: "gw",
@@ -856,7 +839,6 @@ describe("compaction terminal handling (#422)", () => {
     );
     const text = await res.text();
 
-    // A delta-only parser would emit an empty compaction and silently drop the context.
     expect(text).toContain("\"type\":\"compaction\"");
   });
 
@@ -915,7 +897,6 @@ describe("compact alternate-account attempt (#913)", () => {
       clearCodexUpstreamHealth();
       clearUpstreamHostHealth();
       clearAccountQuota();
-      // Released before the directory holding it is removed.
       dropSpendHome();
       await removeCompactionFixture(testDir);
       if (previousOpencodexHome === undefined) delete process.env.OPENCODEX_HOME;
@@ -1246,7 +1227,6 @@ describe("compact alternate-account attempt (#913)", () => {
           logCtx,
         );
 
-        // Two sends, not one and not three: the alternate ran once and did not recurse.
         expect(bearers).toEqual(["Bearer pool-a-access-token", "Bearer pool-b-access-token"]);
         expect(res.status).toBe(200);
         expect(logCtx.accountLogLabel).toBe(fallbackCodexAccountLogLabel("pool-b"));
@@ -1409,10 +1389,6 @@ describe("compact alternate-account attempt (#913)", () => {
   });
 
   test("a bound thread at 100% local quota still sends once, with no alternate attempt", async () => {
-    // The scope guard. The alternate path must trigger on an actual upstream 429/402,
-    // never on a local quota reading: a cached 100% is what the affined account looked
-    // like last time, not a rejection. If the gate ever widened to consult quota, this
-    // request would resolve an alternate and send twice.
     await withPoolEnv("ocx-compact-quota-100-", async config => {
       const affined = resolveCodexAccountForThread("compact-quota-thread", config);
       updateAccountQuota(affined, 100);
@@ -1430,7 +1406,6 @@ describe("compact alternate-account attempt (#913)", () => {
         { model: "", provider: "" },
       );
 
-      // Exactly one send, and the upstream succeeded, so nothing rotated.
       expect(bearers).toHaveLength(1);
       expect(res.status).toBe(200);
     });
@@ -1438,7 +1413,6 @@ describe("compact alternate-account attempt (#913)", () => {
 
   test("with no eligible alternate the first rejection is returned with its backoff headers", async () => {
     await withPoolEnv("ocx-compact-alt-none-", async config => {
-      // Single-account pool: nothing to fail over to.
       config.codexAccounts = [config.codexAccounts![0]];
       let sends = 0;
       globalThis.fetch = (async () => {
@@ -1483,7 +1457,6 @@ describe("compact alternate-account attempt (#913)", () => {
 
       expect(sends).toBe(2);
       expect(res.status).toBe(429);
-      // The SECOND rejection is what the client sees, headers included.
       expect(res.headers.get("retry-after")).toBe("2");
     });
   });
@@ -1502,7 +1475,6 @@ describe("compact alternate-account attempt (#913)", () => {
         { model: "", provider: "" },
       );
 
-      // Recognition is 429/402 only, matching the regular path's deliberate narrowness.
       expect(sends).toBe(1);
       expect(res.status).toBe(400);
     });
@@ -1529,10 +1501,6 @@ describe("compact alternate-account attempt (#913)", () => {
   });
 
   test("the alternate sends once even against a transient 5xx", async () => {
-    // The two-mode crux. Compact's normal send wraps fetchWithTransientRetry, which
-    // retries a 5xx up to three times. The alternate must NOT inherit that ladder:
-    // it is a last bounded try, not a second retry stack. Without the mode split this
-    // reads four sends (one from A, three from B's ladder).
     await withPoolEnv("ocx-compact-alt-single-", async config => {
       let sends = 0;
       globalThis.fetch = (async () => {
@@ -1571,7 +1539,6 @@ describe("compact alternate-account attempt (#913)", () => {
         { model: "", provider: "" },
       );
 
-      // Two sends, both to A — a 503 is not 429/402, so no alternate is involved.
       expect(sends).toBe(2);
       expect(res.status).toBe(200);
     });
@@ -1763,7 +1730,6 @@ describe("compaction combo recall after combo switch (#3891)", () => {
     const config = comboTestConfig();
     const laneHeaders = { "session_id": "lane-combo-recall" };
 
-    // Step 1: an ordinary combo turn succeeds, populating the recall map.
     const comboRes = await handleResponses(
       compactionRequest({ model: "combo/terra", stream: false, input: "hello" }, undefined, laneHeaders),
       config,
@@ -1771,7 +1737,6 @@ describe("compaction combo recall after combo switch (#3891)", () => {
     );
     expect(comboRes.status).toBe(200);
 
-    // Step 2: compaction arrives with the bare native model on the same lane.
     const logCtx: RequestLogContext = { model: "", provider: "" };
     const res = await handleResponses(
       compactionRequest(baseCompactionBody({ model: "gpt-5.6-terra" }), undefined, laneHeaders),
@@ -1829,8 +1794,6 @@ describe("compaction combo recall after combo switch (#3891)", () => {
       { model: "", provider: "" },
     );
 
-    // Compaction on lane B: the bare model should NOT be rewritten to the combo.
-    // It falls through to the compaction default-provider fallback (#2901) and lands on gw.
     const logCtx: RequestLogContext = { model: "", provider: "" };
     const res = await handleResponses(
       compactionRequest(baseCompactionBody({ model: "gpt-5.6-terra" }), undefined, { "session_id": "lane-B" }),
@@ -1915,16 +1878,11 @@ describe("compaction combo recall after combo switch (#3891)", () => {
     expect(res.status).toBe(200);
     expect(logCtx.provider).toBe("combo");
     expect(logCtx.comboId).toBe("terra");
-    // The internal combo turn goes out streaming through the combo dispatch.
     expect(bodies[1]!.stream).toBe(true);
     await res.text();
   });
 
   test("recall keeps a native-compact target on the combo /responses path", async () => {
-    // CodeRabbit review: the recalled target itself can live on a provider
-    // that supports the native /responses/compact endpoint. Without the
-    // routed identity sync, the bare model would go straight to the native
-    // compact endpoint and bypass combo dispatch entirely.
     const config = {
       defaultProvider: "openai-apikey",
       providers: {
@@ -1969,8 +1927,6 @@ describe("compaction combo recall after combo switch (#3891)", () => {
     expect(res.status).toBe(200);
     expect(logCtx.provider).toBe("combo");
     expect(logCtx.comboId).toBe("terra");
-    // Both upstream calls take the plain /responses path; the native compact
-    // endpoint (which this provider supports) must never be hit.
     expect(calls.map(call => call.url)).toEqual([
       "https://api.openai.com/v1/responses",
       "https://api.openai.com/v1/responses",
@@ -2034,7 +1990,6 @@ describe("compaction combo recall after combo switch (#3891)", () => {
         installRecallChatFixture();
         const config = comboTestConfig();
         await seedRecall(config);
-        // The default is distinct from the original target and remains usable.
         config.defaultProvider = "alt";
         if (mutation === "rename") config.combos!.renamed = config.combos!.terra!;
         if (mutation === "delete" || mutation === "rename") delete config.combos!.terra;
@@ -2052,7 +2007,6 @@ describe("compaction combo recall after combo switch (#3891)", () => {
       const config = comboTestConfig();
       await seedRecall(config);
       expect((await dispatch(config, "gpt-5.6-terra", "sibling")).comboId).toBeUndefined();
-      // Empty lane explicitly omits the header (undefined would use the helper default).
       expect((await dispatch(config, "gpt-5.6-terra", "")).comboId).toBeUndefined();
       clearComboRecallForTests();
       await seedRecall(config, "");
@@ -2146,17 +2100,6 @@ test("a no-eligible policy compact request persists the evaluation trace", async
   expect(logCtx.routeDecision!.candidates).toHaveLength(1);
 });
 
-/**
- * Issue #3259: a tool result is PAIRED by call_id. inputItemSchema's permissive catch-all
- * (schema.ts:106) accepts a tool item whose strict alternative failed only for a missing
- * call_id, and parser.ts:738 then assigns it unchecked, so a translating adapter consumes
- * `toolCallId: string` holding undefined. Anthropic is the worst case: it does not throw,
- * it sends "[tool_result without adjacent tool_use: undefined]" upstream.
- *
- * The guard cannot live in the schema. parseRequest runs before the passthrough branch, and
- * passthrough / routed compaction build from _rawBody, never reading context.messages — they
- * already degrade an unpaired output to "[tool output for unknown call]" on their own.
- */
 describe("computer screenshot output translation boundary", () => {
   beforeEach(takeSpendHome);
   const screenshot = {
@@ -2329,10 +2272,6 @@ describe("external task-input envelopes (#3735)", () => {
   });
 
   test("an empty or null call_id is task input, not a rejection (#3807 supersedes)", async () => {
-    // These two shapes were in the invalid list above until #3807 showed they are the same
-    // seed as the absent-field form: neither value can pair with a `function_call`, and a
-    // Codex desktop sub-agent seed emitted with an explicit `call_id: null` was answered
-    // 400 for a turn that is really external task input. A wrong-TYPED key stays rejected.
     const captured: Array<Record<string, unknown>> = [];
     globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
       captured.push(JSON.parse(String(init?.body)));
@@ -2375,8 +2314,6 @@ describe("external task-input envelopes (#3735)", () => {
 
 describe("established-history external task input (#3807)", () => {
   beforeEach(takeSpendHome);
-  // Synthetic complete envelope from the #3735 contract; #3807's history rendering
-  // is not a captured outbound request. Keep the real tool pair distinct from delivery.
   const deliveryText = "  Follow up on the earlier tool result.\n";
   const acknowledged = "Delivery acknowledged.";
   const continuationText = "Continue the established task.";
@@ -2429,7 +2366,6 @@ describe("established-history external task input (#3807)", () => {
     }] : [];
     expect(messages).toHaveLength(prefix.length + wireHistory.length + tail.length);
     expect(messages).toMatchObject([...prefix, ...wireHistory, ...tail]);
-    // Exactly one original pair: delivery must not acquire a synthesized tool identity.
     expect(messages.flatMap(message => message.tool_calls ?? [])).toEqual(wireHistory[1]!.tool_calls);
     expect(messages.filter(message => message.role === "tool")).toEqual([wireHistory[2]]);
     expect(JSON.stringify(sent)).not.toContain("[tool output for unknown call]");
@@ -2479,8 +2415,6 @@ describe("established-history external task input (#3807)", () => {
       expect(captured).toHaveLength(1);
       expectHistory(captured[0]!);
 
-      // Restart the reader: retained history must use the original envelope, not a
-      // synthesized namespace or user message that changes the client replay fingerprint.
       await flushResponseState();
       clearResponseStateMemoryForTests();
       const newInput = { type: "message", role: "user", content: continuationText };
@@ -2492,8 +2426,6 @@ describe("established-history external task input (#3807)", () => {
       expect(expandPreviousResponseInput(full)).toEqual(full);
       expect(replayOverlapSkipsForTests()).toBe(skips + 1);
 
-      // Both a delta and the client carrying the full original history must send
-      // exactly one delivery and one real tool pair to the provider after reload.
       for (const request of [delta, full]) {
         const res = await handleOwnedResponses(compactionRequest(request), config, { model: "", provider: "" });
         expect(res.status).toBe(200);
@@ -2584,7 +2516,6 @@ describe("unpaired tool result boundary (#3259)", () => {
     expect(json.error?.message).toBe("tool result requires a non-empty string call_id");
     expect(json.error?.type).toBe("invalid_request_error");
     expect(json.error?.code).toBe("invalid_request_error");
-    // The tool output itself must never be interpolated into a client-visible message.
     expect(JSON.stringify(json)).not.toContain("bootstrap result");
     expect(fetches).toBe(0);
   });
@@ -2638,8 +2569,6 @@ describe("unpaired tool result boundary (#3259)", () => {
   });
 
   test("the same unpaired body on a passthrough route stays 200 and self-degrades", async () => {
-    // This contrast is the core claim of the design: passthrough builds from _rawBody, is
-    // unaffected by the defect, and must not be killed by the guard.
     const bodies: string[] = [];
     globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
       bodies.push(String(init?.body ?? ""));
@@ -2689,15 +2618,11 @@ describe("unusable-call_id task-input seed (#3807)", () => {
   });
 
   test("a non-string, non-null call_id stays rejected", () => {
-    // A numeric id is malformed input, not the absent-pairing seed shape; it keeps the
-    // #3259 rejection so a wrong-typed key cannot reach a translating adapter.
     expect(externalTaskInputContent(seed({ call_id: 42 }))).toBeUndefined();
     expect(externalTaskInputContent(seed({ call_id: {} }))).toBeUndefined();
   });
 
   test("every other #3735 validation still holds with an unusable call_id", () => {
-    // The relaxation is ONLY about the pairing key. Envelope completeness, blank output,
-    // and opaque ciphertext keep their existing rejections.
     expect(externalTaskInputContent({ type: "function_call_output", call_id: null, output: "x" })).toBeUndefined();
     expect(externalTaskInputContent(seed({ call_id: null, namespace: "" }))).toBeUndefined();
     expect(externalTaskInputContent(seed({ call_id: null, output: "   " }))).toBeUndefined();

@@ -5,14 +5,6 @@ import { catalogHintsFromModelsApiItem } from "../../src/codex/catalog/provider-
 import { buildCatalogEntries, gatherRoutedModels } from "../../src/codex/catalog";
 import type { OcxConfig } from "../../src/types";
 
-/**
- * Codex parses `input_modalities` as a closed enum of text | image | audio. A single out-of-enum
- * value makes its config loader reject the WHOLE catalog file, and because that file is referenced
- * from config, the failure cascades: plugins, apps and MCP servers all stop loading.
- *
- * This actually happened — zenmux advertises "video" on meta-muse-spark-1.1, which we wrote through
- * verbatim and the Codex app reported `unknown variant 'video'` while showing zero apps.
- */
 describe("catalog input_modalities stay inside the enum Codex accepts", () => {
   test.each(["anthropic", "anthropic-apikey"])("%s registry image inputs reach the Codex catalog", async (provider) => {
     const models = await gatherRoutedModels({
@@ -57,7 +49,6 @@ describe("catalog input_modalities stay inside the enum Codex accepts", () => {
   });
 
   test("preserveExactInputModalities still cannot smuggle a rejected value through", () => {
-    // That option exists to stop us inventing a default, not to bypass the enum.
     const entry = ensureStrictCatalogFields(
       { slug: "p/exact", input_modalities: ["text", "video"] },
       { preserveExactInputModalities: true },
@@ -74,17 +65,8 @@ describe("catalog input_modalities stay inside the enum Codex accepts", () => {
   });
 });
 
-/*
- * The management API is the third ingress, and it was the one still open: the catalog writer
- * normalized on the way out, but a rejected value stored through /api/custom-models was handed
- * back to the GUI and CLI as if it were real, while the offline `ocx models add` path already
- * refused it. All three now agree.
- */
 describe("custom-model API rejects out-of-enum input modalities", () => {
   let persistCalls = 0;
-  // Shared fixture: the PUT/POST handlers mutate and persist the config object they
-  // receive, so seed requests and their follow-ups must see the SAME object (a fresh
-  // object per call would discard the seeded default before the follow-up asserts on it).
   const fixtureConfig = {
     providers: { deepseek: { adapter: "openai-chat", baseUrl: "https://example.invalid/v1" } },
     customModels: [] as Array<{ id: string; provider: string; modelId: string; inputModalities?: string[] }>,
@@ -157,7 +139,6 @@ describe("custom-model API rejects out-of-enum input modalities", () => {
     });
     expect(res?.status).toBe(400);
     const payload = await res!.json() as { error?: string };
-    // The message has to name the offending value; "invalid request" would leave the caller guessing.
     expect(payload.error).toContain("video");
     expect(persistCalls).toBe(0);
   });
@@ -203,7 +184,6 @@ describe("custom-model API rejects out-of-enum input modalities", () => {
     expect(persistCalls).toBe(0);
   });
 
-  // `ocx models edit --modalities -` sends an empty array. That must clear the field, not 400.
   test("an empty array still clears the field rather than being rejected", async () => {
     persistCalls = 0;
     // The fixture starts with ["text", "image"], so this asserts a real clear, not a no-op.
@@ -215,14 +195,6 @@ describe("custom-model API rejects out-of-enum input modalities", () => {
   });
 });
 
-/*
- * The same closed-enum argument applies to the reasoning ladder: a label outside the Codex
- * ladder (low..ultra) stored through /api/custom-models would surface in a catalog the
- * upstream never accepts, and the GUI's effort checkboxes are only as honest as the API
- * that validates them. Unlike modalities, an EMPTY ladder is meaningful here — it is the
- * explicit "no reasoning" override that hides the effort control (#883) — so `[]` is
- * stored, not cleared, and `null` is the only way a PUT restores inheritance.
- */
 describe("custom-model API validates reasoning-effort ladders", () => {
   let persistCalls = 0;
 

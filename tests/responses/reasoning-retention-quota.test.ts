@@ -169,7 +169,6 @@ describe("applyReasoningRetention archive quota", () => {
 
   test("UTF-8 text and separator bytes are charged exactly before the join exists", () => {
     const archiveDir = setup();
-    // "한"(3) + separator "\n\n---\n\n"(7) + "가"(3) = 13 bytes on disk.
     const input = [reasoningItem("한"), reasoningItem("가")];
     expect(() => applyReasoningRetention(input, { archiveDir, maxTokens: 1, archiveMaxBytes: 12 }))
       .toThrow(ReasoningArchiveQuotaError);

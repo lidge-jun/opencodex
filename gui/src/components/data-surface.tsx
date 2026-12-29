@@ -1,18 +1,5 @@
-/**
- * Shared loading indicators (WP2 / 010_loading_contract.md).
- *
- * One live region per loading transition. A skeleton owns the announcement while a surface is
- * cold; a status line owns it during revalidation, and steps down to visual-only when an error
- * notice is already announcing. Rendering two live regions for one transition makes screen
- * readers repeat themselves, which is what the per-page ad-hoc loaders used to do.
- */
-
 import type { CSSProperties, ReactNode } from "react";
 
-/**
- * Lets a page mirror its ready geometry without exposing placeholder values to assistive
- * technology. The surrounding skeleton owns the single announced sentence.
- */
 function DataSurfaceSkeletonBlock({
   className,
   style,
@@ -29,10 +16,6 @@ function DataSurfaceSkeletonBlock({
   );
 }
 
-/**
- * Keeps a cold surface non-empty from its first commit. This is the only live region for a cold
- * transition, so callers must not render a live status line beside it.
- */
 export function DataSurfaceSkeleton({
   label,
   rows = 3,
@@ -61,10 +44,6 @@ export function DataSurfaceSkeleton({
   );
 }
 
-/**
- * Announces a revalidation without replacing visible stale content. Pass `live={false}` where an
- * error notice already owns the announcement for this transition.
- */
 export function DataSurfaceStatus({
   children,
   busy = true,

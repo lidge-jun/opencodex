@@ -83,11 +83,6 @@ export function withRetainedKiroUser(incoming: OAuthCredentials, existing: OAuth
   return { ...incoming, email: existing.email };
 }
 
-/**
- * Reauth may refresh a slot only with the same profile AND, once known, the same user. A slot
- * saved before its user was known is renewable only by this explicit reauth, unless the incoming
- * user already owns another slot of the profile (then it is provably someone else).
- */
 export function kiroReauthIdentityMatches(
   existing: KiroIdentityFields,
   incoming: KiroIdentityFields,

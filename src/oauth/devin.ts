@@ -26,14 +26,9 @@ import { DEPRECATED_OAUTH_PROVIDER_ALIASES } from "./deprecated-provider-aliases
 
 export { DEVIN_DEFAULT_API_SERVER } from "./devin/api-base";
 
-/**
- * Credential slots the deprecated-alias map ties to `providerId`, in both
- * directions: a deprecated id also reads its destination's slot, and a merge
- * destination also reads every deprecated source slot pointing at it. Derived
- * from DEPRECATED_OAUTH_PROVIDER_ALIASES rather than a second "devin-cli"
- * literal so the map stays the single source of truth — a hard-coded pair here
- * would drift the day another alias is added.
- */
+// Credential slots the deprecated-alias map ties to `providerId`, in both directions: a deprecated
+// id also reads its destination's slot, and a merge destination also reads every deprecated source
+// slot pointing at it.
 function devinAliasCredentialSlots(providerId: string): string[] {
   const slots: string[] = [];
   const destination = DEPRECATED_OAUTH_PROVIDER_ALIASES[providerId];
@@ -44,22 +39,7 @@ function devinAliasCredentialSlots(providerId: string): string[] {
   return slots;
 }
 
-/**
- * The api-server host this account must talk to.
- *
- * RegisterUser hands EU and FedStart tenants a host of their own and it is kept
- * on the credential, so the signed-in account decides the destination. The
- * configured provider baseUrl is the fallback, and the US default is the last
- * resort; both are re-validated because neither is trusted more than the
- * network value.
- *
- * A stored tenant host is used only for the account that owns `apiKey`, the key
- * this request will transmit. Devin keeps several accounts per provider id and
- * the request path injects the admitted account's token, which need not be the
- * active one, while a provider-configured key, a forwarded bearer, or a test
- * token is not stored at all. Reading the active slot's host for any of those
- * would send one account's key to another account's EU or FedStart tenant.
- */
+/** The api-server host this account must talk to. */
 export function resolveDevinApiServer(configuredBaseUrl?: string, providerId = "devin", apiKey?: string): string {
   const owner = apiKey ? findDevinCredentialOwner(providerId, apiKey) : undefined;
   if (owner !== undefined) {
@@ -73,22 +53,7 @@ export function resolveDevinApiServer(configuredBaseUrl?: string, providerId = "
   return validateDevinApiBaseUrl(configuredBaseUrl) ?? DEVIN_DEFAULT_API_SERVER;
 }
 
-/**
- * The stored credential whose access token is exactly `apiKey`.
- *
- * The configured provider id is searched first and verbatim: `devin-cli` is a
- * deprecated alias for `devin`, but an unmigrated config row still owns its old
- * slot until the startup migration rekeys the row and the slot together. The
- * startup merge saves providers["devin"] synchronously but fires the credential
- * rekey detached (runDevinProviderMergeStartupMigration cannot await inside the
- * synchronous startServer window), so the alias-linked slots are searched next,
- * in both directions. Within a slot the active account is read first, then the
- * rest, because the admitted account can be any of them.
- *
- * A key refreshed between token resolution and this lookup would match nothing
- * and use the configured host for that turn. Devin keys are long-lived
- * RegisterUser API keys, so this window is not a routine refresh race.
- */
+/** The stored credential whose access token is exactly `apiKey`. */
 function findDevinCredentialOwner(providerId: string, apiKey: string): OAuthCredentials | undefined {
   for (const slot of [providerId, ...devinAliasCredentialSlots(providerId)]) {
     const active = getCredential(slot);
@@ -142,17 +107,6 @@ function credentialsFromApiKey(
   };
 }
 
-/**
- * The Windsurf sign-in URL that shows the pasteable token.
- *
- * `no_redirect=true` is load-bearing. Without it, windsurf.com's sign-in page
- * probes Devin's `/api/healthz` in the browser and, when it answers, replaces
- * itself with `app.devin.ai/auth/windsurf/continue?prompt=select_account&…`,
- * dropping `client_id`, `response_type`, and `prompt=login` on the way. That is
- * the Devin account flow, not the Windsurf token page this login reads from.
- * With `no_redirect=true` the page skips that hand-off and stays on the
- * Windsurf sign-in page (observed in a headless browser load, 2026-11-26).
- */
 export function buildSignInUrl(region: WindsurfRegion): string {
   const params = new URLSearchParams({
     response_type: "token",
@@ -165,30 +119,11 @@ export function buildSignInUrl(region: WindsurfRegion): string {
   return region.website + "/windsurf/signin?" + params.toString();
 }
 
-/**
- * Shape of the value the sign-in page hands back.
- *
- * It is not always a JWT. A live free-tier sign-in against
- * windsurf.com/windsurf/signin returns a 47-character one-time token of the
- * form `ott$<base64url>`, and RegisterUser accepts it; an earlier JWT-only
- * check here would have rejected every real login. So this is deliberately a
- * shape check for "one opaque credential-looking word" rather than a format
- * check: the point is to tell a token from a pasted URL or a sentence, not to
- * second-guess what the vendor mints.
- */
 const TOKEN_SHAPE = /^[A-Za-z0-9._$~+/=-]{20,4096}$/;
 
 const TOKEN_PARAM_NAMES = ["firebase_id_token", "access_token", "id_token", "token"] as const;
 
-/**
- * Turn whatever the user pasted into the Firebase ID token RegisterUser expects.
- *
- * The sign-in page shows a bare token, but a user who copies the address bar
- * instead hands us a callback URL whose fragment carries it. Posting that URL
- * as `firebase_id_token` produces an opaque server-side rejection, so pull the
- * token out and refuse a paste that has none rather than sending something that
- * cannot work.
- */
+/** Turn whatever the user pasted into the Firebase ID token RegisterUser expects. */
 export function parseDevinAuthPaste(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) throw new Error("No auth token pasted; cannot complete Devin sign-in.");
@@ -247,10 +182,6 @@ export async function loginDevin(
 ): Promise<OAuthCredentials> {
   if (opts?.forceLogin !== true) {
     const outcome = readDevinCliCredentialOutcome();
-    // No branch names path contents or parsed values. A Connect error can echo
-    // a request, and redactSecretString does not recognise a bare JWT or a
-    // devin-session-token — the same caution register-user.ts applies to error
-    // bodies applies to anything thrown here.
     if (outcome.kind === "unreadable") {
       // The file is there and we could not read it, so `devin auth login` is
       // the wrong instruction: it would succeed and change nothing.
@@ -277,24 +208,8 @@ export async function loginDevin(
   return loginDevinBrowser(ctrl, DEFAULT_REGION);
 }
 
-/**
- * A CLI-imported account follows the CLI: after `devin auth login` rewrites the
- * credential file, the copy stored at import time is stale while the file holds
- * a live key. The session JWT carries no expiry, so the upstream 401 is the only
- * signal, and this re-read runs only on that forced refresh.
- *
- * Adoption fails closed on identity. The session token carries only a
- * session_id, so the file key's account is established by minting a user_jwt
- * with it (GetUserJwt answers with auth_uid and email). A key Cognition refuses
- * (401/403) or whose token lacks auth_uid is refused; a mint that fails for any
- * other reason throws a non-terminal error, so the account is not flagged and
- * the next 401 retries. The minted identity must then
- * not contradict the slot's recorded accountId or email, and no other stored
- * account may own the key or that identity.
- *
- * A CLI-imported slot has no bound identity. It cannot adopt a changed key;
- * explicit `ocx login devin` is required after its first rotation.
- */
+// A CLI-imported account follows the CLI: after `devin auth login` rewrites the credential file, the
+// copy stored at import time is stale while the file holds a live key.
 /** An identity probe must not hold the per-account refresh lock for the mint's full 30s. */
 const DEVIN_IDENTITY_MINT_TIMEOUT_MS = 5_000;
 

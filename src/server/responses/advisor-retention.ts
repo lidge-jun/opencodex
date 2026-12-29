@@ -29,10 +29,6 @@ export class AdvisorRetention {
     this.shared?.chargeRetained(bytes, { kind });
   }
 
-  /**
-   * Usage can alias a terminal payload. Keep its own owner after the raw leg ends.
-   * `sent: false` marks a leg refused before any physical send, which owes no charge reading.
-   */
   usage(first: OcxUsage | undefined, second: OcxUsage | undefined, sent = true): OcxUsage | undefined {
     const hasEarlierLeg = sent && this.dispatchedLegs > 0;
     if (sent) this.dispatchedLegs++;
@@ -64,11 +60,6 @@ export class AdvisorRetention {
     }
   }
 
-  /**
-   * `counted: false` is only for non-empty text/thinking deltas: the leg's 16 KiB character
-   * caps already bound how many of those can be held, and an ordinary long answer streams
-   * thousands of them. They still consume bytes.
-   */
   retain(event: AdapterEvent, call = false, counted = true): void {
     if ((counted && this.events >= MAX_ADVISOR_RETAINED_EVENTS) || (call && this.calls >= MAX_ADVISOR_RETAINED_CALLS)) {
       throw new TranslatorBudgetExceededError("retained_collectors", TRANSLATOR_MAX_TURN_BYTES);

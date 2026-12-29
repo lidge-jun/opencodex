@@ -88,8 +88,6 @@ describe("native passthrough inbound tool catalogs", () => {
 
   for (const inboundWire of ["chat", "anthropic"] as const) {
     for (const stream of [false, true]) {
-      // Deferred-catalog wires relay an undeclared client call: the caller's own tool
-      // registry owns the full declaration boundary, not the partial translated catalog.
       test(`${inboundWire} passthrough relays an undeclared Write call (${stream ? "streaming" : "JSON"})`, async () => {
         const writeCall = { ...call, name: "Write" };
         const upstream = stream
@@ -125,8 +123,6 @@ describe("native passthrough inbound tool catalogs", () => {
         }
       });
 
-      // An explicit empty catalog is still a deny-all the caller declared; it is the one
-      // case a deferred wire cannot leave to a fuller client registry.
       test(`${inboundWire} passthrough refuses undeclared Write under tools:[] (${stream ? "streaming" : "JSON"})`, async () => {
         const writeCall = { ...call, name: "Write" };
         const upstream = stream
@@ -211,7 +207,6 @@ describe("native passthrough inbound tool catalogs", () => {
           expect(failed).toHaveLength(1);
           expect(failed[0]?.event).toBe("response.failed");
           expect(failed[0]?.payload).toMatchObject({ response: { status: "failed", error: { code: UNDECLARED_TOOL_CALL_ERROR_CODE } } });
-          // [DONE] closes a canonical failure as well; it is not a successful Responses terminal.
           expect(frames.at(-1)?.data).toBe("[DONE]");
         } else {
           expect(frames.some(item => item.data === "[DONE]")).toBe(false);
@@ -222,14 +217,12 @@ describe("native passthrough inbound tool catalogs", () => {
             expect(errors[0]?.event).toBeUndefined();
             expect(errors[0]?.payload?.type).toBeUndefined();
             expect(typeof (errors[0]?.payload?.error as { type?: unknown }).type).toBe("string");
-            // The deterministic refusal keeps its code on every translated wire.
             expect(errors[0]?.payload?.error).toMatchObject({ code: UNDECLARED_TOOL_CALL_ERROR_CODE });
             const choices = payloads.flatMap(item => Array.isArray(item.choices) ? item.choices : []);
             expect(choices.some(choice => choice.finish_reason != null)).toBe(false);
           } else {
             expect(errors[0]?.event).toBe("error");
             expect(errors[0]?.payload?.type).toBe("error");
-            // A catalog violation is api_error + its code — never a retryable overloaded_error.
             expect(errors[0]?.payload?.error).toMatchObject({
               type: "api_error",
               code: UNDECLARED_TOOL_CALL_ERROR_CODE,

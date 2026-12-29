@@ -222,11 +222,9 @@ describe("reasoning replay provider and credential identity", () => {
     });
     expect(parentThread).toBe("parent-thread");
     expect(childThread).toBe("child-thread");
-    // A caller that only carries the parent header still shares one record.
     expect(reasoningReplayConversationIdFromResponsesRequest({
       clientThreadId: "parent-thread",
     })).toBe("parent-thread");
-    // The request-log conversation id keeps preferring the parent header for both turns.
     expect(conversationIdFromResponsesRequest({
       clientThreadId: "parent-thread",
       threadIdHeader: "child-thread",

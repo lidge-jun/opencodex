@@ -41,9 +41,7 @@ export function isOwnedCodexCatalogPath(path: string): boolean {
 
 export interface CatalogReadOnlyRepair {
   readonly platform: NodeJS.Platform;
-  /** Whether the destination currently carries the read-only attribute. */
   readonly isReadOnly: (path: string) => boolean;
-  /** Clear it. Must leave the file writable for its owner. */
   readonly makeWritable: (path: string) => void;
 }
 

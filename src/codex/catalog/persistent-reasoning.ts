@@ -1,14 +1,3 @@
-/**
- * Codex Persistent mode in the model catalog.
- *
- * Codex 0.177+ lists Persistent as the `persistent` reasoning level of a catalog row and reads two
- * companion fields from that row's `model_messages`: `persistent_instructions` and
- * `persistent_turn_budget`. A row whose ladder lists `persistent` without both fields cannot run a
- * Persistent turn, so every writer that adds the level validates the fields first.
- *
- * Validation is structural. The shipped budget text and numbers change between Codex releases, so
- * comparing them byte for byte would reject a healthy row after every upstream refresh.
- */
 import { PERSISTENT_REASONING_EFFORT } from "../../reasoning-effort";
 import { UPSTREAM_NATIVE_ENTRIES } from "./metadata";
 import type { RawEntry } from "./parsing";
@@ -37,11 +26,6 @@ function positiveFinite(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value > 0;
 }
 
-/**
- * True when `value` has the shape Codex needs to schedule a Persistent turn: non-empty
- * `instructions` and `deadline_template`, a positive `budget_seconds`, and, when present, a
- * positive `refresh_interval_seconds`.
- */
 export function isValidPersistentTurnBudget(value: unknown): value is Record<string, unknown> {
   if (!isRecord(value)) return false;
   if (!nonEmptyString(value.instructions) || !nonEmptyString(value.deadline_template)) return false;
@@ -67,10 +51,6 @@ export function entryReasoningEfforts(entry: RawEntry | undefined): string[] {
   });
 }
 
-/**
- * The shipped native row for `slug` when it offers Persistent with usable metadata. Only bare
- * native slugs are looked up; callers resolve account-bound selectors to their native slug first.
- */
 export function persistentNativePin(slug: string): RawEntry | undefined {
   const pin = UPSTREAM_NATIVE_ENTRIES.get(slug);
   if (!pin || !entryReasoningEfforts(pin).includes(PERSISTENT_REASONING_EFFORT)) return undefined;

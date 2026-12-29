@@ -4,22 +4,9 @@ import { dirname, join } from "node:path";
 import { assertCodexHomeOwner, CODEX_HOME_JOURNAL_FILE, readCodexHomeJournal, readJournalText } from "./codex-home-owner";
 import { CODEX_HOME } from "./paths";
 
-/**
- * Exported so that anything reasoning ABOUT the journal points at one path.
- *
- * The Codex admission snapshot re-derived this path by hand and got it wrong in
- * both halves — wrong directory and wrong filename — so its "journal identity"
- * watched a file nothing writes. The fixture re-derived it the same wrong way,
- * agreed with the producer, and the pair stayed green. One exported constant
- * removes the opportunity. `journal.ts` re-exports it. The config write section
- * imports this file instead, because the journal writer imports that section.
- */
+/** Exported so that anything reasoning ABOUT the journal points at one path. */
 export const JOURNAL_PATH = join(CODEX_HOME, CODEX_HOME_JOURNAL_FILE);
 
-/**
- * The file is there, and empty or only zeros, which is what a crash of the machine leaves. Nobody removed that journal, so a
- * record that holds its text can put it back. A link or an oversized file is not one of ours. See readCodexHomeJournal.
- */
 export function journalIsBlank(path = JOURNAL_PATH): boolean {
   return existsSync(path) && readCodexHomeJournal(path).kind === "missing";
 }
@@ -46,10 +33,6 @@ export function removeJournal(hooks: AtomicWriteHooks = {}): void {
   hooks.afterRename?.(JOURNAL_PATH);
 }
 
-/**
- * Whether the journal can be removed. A restore asks before it writes anything: a journal that is left behind would be replayed
- * by a later start, over what the user changed in between.
- */
 export function journalCanBeRemoved(): boolean {
   try {
     // Windows decides by the file and who has it open. A rename onto itself changes nothing and needs the same access.

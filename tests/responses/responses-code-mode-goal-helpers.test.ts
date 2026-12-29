@@ -61,8 +61,6 @@ describe("code-mode goal helper recovery", () => {
       input: 'const __ocxGoal = tools.goals__update_goal ?? tools.update_goal;\nconst result = await __ocxGoal({"status":"complete"});\ntext(result);',
     }]);
     expect(undeclaredToolCallNameInResponse(restored, CODE_MODE)).toBeUndefined();
-    // The original, unrestored wire name must also pass the guard when exec is declared:
-    // this is the exact input #5495 was rejected on.
     expect(undeclaredToolCallNameInResponse(source, CODE_MODE)).toBeUndefined();
     expect(undeclaredToolCallNameInResponse(source, new Set())).toBe("default.update_goal");
   });

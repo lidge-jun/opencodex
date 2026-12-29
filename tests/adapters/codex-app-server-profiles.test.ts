@@ -69,7 +69,6 @@ describe("codex-app-server multi-CODEX_HOME profiles", () => {
     const untouched = JSON.parse(readFileSync(join(fakeDefaultCodexHome, "auth.json"), "utf8"));
     expect(untouched.tokens.access_token).toBe("default-home-token");
 
-    // Named profile starts with no auth.json written by opencodex
     expect(readProfileAuthKind(profile.codexHome)).toBe("none");
   });
 

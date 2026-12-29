@@ -1,8 +1,3 @@
-/**
- * /api/injection-model effort support (devlog/260710_injection_effort):
- * PUT validates the reasoning effort against the Codex ladder, clears it with the
- * model, and GET surfaces `{ effort, efforts }` next to the existing model picker.
- */
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync} from "node:fs";
 import { tmpdir } from "node:os";
@@ -66,7 +61,6 @@ describe("/api/injection-model reasoning effort", () => {
     const read = async (res: Response) => (await res.json() as { subagentAnyModel: boolean }).subagentAnyModel;
     expect(await read(await put(config, { subagentAnyModel: true }))).toBe(true);
     expect(loadConfig().subagentAnyModel).toBe(true);
-    // Clearing the model clears its own settings and leaves this one alone.
     expect(await read(await put(config, { model: null }))).toBe(true);
     expect((await put(config, { subagentAnyModel: "on" })).status).toBe(400);
     expect(config.subagentAnyModel).toBe(true);
@@ -90,7 +84,6 @@ describe("/api/injection-model reasoning effort", () => {
     // null clears
     await put(config, { model: "openai/gpt-5.6-sol", prompt: null });
     expect(config.injectionPrompt).toBeUndefined();
-    // non-string rejected
     const bad = await put(config, { model: "openai/gpt-5.6-sol", prompt: 42 });
     expect(bad.status).toBe(400);
   });

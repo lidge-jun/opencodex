@@ -54,17 +54,16 @@ Kenar çubuğu veya mobil işlemlerde başarılı **Bu cihazı unut** ya da baş
 
 ## Kota özeti çubuğu
 
-Başlangıç güvenliği sayfası dışındaki her sayfanın üst kısmındaki tek satırlık özet, her
-sağlayıcının geçerli kota kullanımını gösterir; örneğin
-`OpenAI 31% | Claude 54% | xAI 12% | Google 8%`. Sağlayıcı çalışma alanıyla aynı kota
+Başlangıç güvenliği sayfası dışındaki her sayfanın üst kısmında sağlayıcıların kalan kotaları
+`OpenAI %31 kaldı` ve `Claude %54 kaldı` gibi tek satırda gösterilir. Özet, sağlayıcı çalışma alanıyla aynı kota
 raporlarını okur (`GET /api/provider-quotas`, sekme görünürken 60 saniyede bir) ve hiçbir
 zaman yukarı akışta yenilemeye zorlamaz.
 
 - Her etiket, bildirilen pencereler arasında tercih edileni gösterir: önce haftalık, sonra
   aylık, sonra 5 saatlik, sonra sağlayıcı adlı bir pencere veya ön ödemeli krediler.
-- Ön ödemeli kredilerin en az %90'ı kullanılmışsa ve tercih edilen normal pencere kritik
-  değilse etikette krediler gösterilir. Normal pencere de kritikse önceliğini korur.
-- Etiket %70 kullanımda amber rengine, %90 kullanımda kırmızıya döner.
+- Ön ödemeli kredilerin %10'u veya daha azı kaldığında etikette kredi bakiyesi gösterilir.
+  Öncelikli normal dönem de kritik düzeydeyse o dönem önceliğini korur.
+- Kalan kota %30'a düştüğünde etiket kehribar rengine, %10'a düştüğünde kırmızıya döner.
 - Bildirilen tüm pencereleri okuma zamanı ve varsa sıfırlama saatiyle görmek için etiketin
   üzerine gelin veya klavyeyle odaklayın. Dokunmatik ekranda ilk dokunuş bu ayrıntıları gösterir.
 - Etikete tıklamak (dokunmatik ekranda ikinci dokunuş) Sağlayıcılar'da o sağlayıcının Hesaplar
@@ -245,7 +244,12 @@ yine de hedef katalog girdisine karşı bir spawn çabasını doğrular.
 
 ## Codex Auth ve hesap havuzları
 
-**Codex Auth** sayfası yerel ChatGPT/Codex rotasını yönetir:
+**Codex Auth** sayfası yerel ChatGPT/Codex rotasını yönetir.
+
+Her hesabın 5 saatlik ve haftalık çubukları kalan kotayı gösterir. Sıfırlamadan sonra
+çubuk tamamen doludur ve `%100 kaldı` yazar. Kullanım arttıkça çubuk kısalır ve
+`%0 kaldı` yazdığında tamamen boşalır. Sıfırlama zamanı ayrıca gösterilir. Sağlayıcının
+**Genel Bakış** ve **Kullanım** sekmeleri ile kota özeti çubuğu da kalan yüzdeyi gösterir.
 
 Pool modu ana ve eklenen Codex hesapları arasında seçim yapar; Direct yalnızca
 arayan/ana girişi kullanır. Devam eden istekler yakalanan kimlik bilgilerini
@@ -314,9 +318,9 @@ ve diğer sağlayıcılardan ayrıdır.
   için `ocx sync` çalıştırın. Hesabın veya ayarın kendisi kaydedilmiş olarak
   kalır.
 
-Sağlayıcılar genel bakışı, etkin hesabın ham kotası ve bir sonraki kapasite
-kurtarmasının yanı sıra Havuz modu kullanımını salt görüntüleme amaçlı ağırlıklı
-bir kapasite tahmini olarak ayrı ayrı özetler. Görünür alanlar, eksik kapsam
+Pool modunda sağlayıcılar genel bakışı, havuzda kalan kapasitenin ağırlıklı tahminini,
+etkin hesabın kalan kotasını ve bir sonraki kapasite yenilenmesini gösterir.
+Tahmin yalnızca bilgi amaçlıdır. Görünür alanlar, eksik kapsam
 anlamı ve yönlendirme sınırı için [Sağlayıcılar genel bakış havuz
 kapasitesi](/tr/guides/providers/#sağlayıcılar-genel-bakış-havuz-kapasitesi)
 bölümüne bakın.

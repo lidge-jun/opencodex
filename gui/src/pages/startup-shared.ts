@@ -1,7 +1,7 @@
 import type { TKey } from "../i18n/shared";
 
-export type StartupStatus = "native" | "protected" | "at-risk";
-export type StartupProtection = "service" | "desktop" | "shim" | "none";
+type StartupStatus = "native" | "protected" | "at-risk";
+type StartupProtection = "service" | "desktop" | "shim" | "none";
 export type StartupInstallAction = "install-service" | "install-shim";
 
 export interface StartupHealthData {

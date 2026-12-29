@@ -42,7 +42,6 @@ test.each([["empty", "", false], ["full of zeros", "\0".repeat(64), false], ["em
   expect(reason()).not.toBeNull();
   expect(restoreAsync()).toMatchObject({ success: true });
   expect([text(), readFileSync(profile, "utf8"), reason()]).toEqual([ORIGINAL, mine, null]);
-  // A restore after a second connection keeps the journal and releases it, with or without a crash.
   expect(readFileSync(journal, "utf8")).not.toContain("opencodexHome");
 });
 
@@ -96,7 +95,6 @@ test("a first connection that failed and took the config.toml it made away again
   expect(inject()).toMatchObject({ success: true });
 });
 
-/** ocx restore that dies when it is through with the files, before its catalog and history. */
 const dieAfterFiles = () => expect(run(`
   const record = require("./src/codex/restore-record"), original = record.noteCodexConfigRestored;
   spyOn(record, "noteCodexConfigRestored").mockImplementation(operation => { original(operation); die(); });
@@ -117,7 +115,6 @@ test("a blank journal does not come back when the restore was through with it, a
   expect(inject()).toMatchObject({ success: true });
 });
 
-/** Settled, and then blanked by a crash of the machine. A start and a restore follow. */
 function blankSettled(bytes: string): void {
   expect(run("console.log(JSON.stringify({ state: require('./src/codex/inject/config-write-section').settleInterruptedCodexChange() }));").out).toEqual({ state: "settled" });
   writeFileSync(journal, bytes);

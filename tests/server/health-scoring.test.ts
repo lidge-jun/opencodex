@@ -168,8 +168,6 @@ describe("health-aware scoring (RI-06)", () => {
       },
     });
     const penalized = evaluatePolicyProfile(penalizing, "h", {}, []);
-    // Both candidates have unknown health; penalize keeps them eligible with
-    // the penalized health floor folded into the score.
     expect(penalized.candidates.every(candidate => candidate.eligible)).toBe(true);
     expect(penalized.candidates[0]!.score!.components.health).toBe(0.3);
   });
@@ -185,12 +183,10 @@ describe("health-aware scoring (RI-06)", () => {
     const a = result.candidates[0]!;
     expect(a.score!.components.health).toBeGreaterThan(0);
     expect(a.score!.components.configuredPriority).toBe(1);
-    // Health evidence reaches the trace candidate.
     expect(result.trace.candidates[0]!.health).toBeDefined();
   });
 
   test("historical health moves selection between two eligible candidates", async () => {
-    // "a" has a bad recent streak; "b" is clean.
     for (let index = 0; index < 20; index++) appendUsageEntry(row(`afail-${index}`, 503, 4000));
     for (let index = 0; index < 20; index++) {
       appendUsageEntry({
@@ -220,7 +216,6 @@ describe("health-aware scoring (RI-06)", () => {
       { provider: "a", model: "m1", capability: { contextWindow: 200000 }, health: healthA },
       { provider: "b", model: "m2", capability: { contextWindow: 200000 }, health: healthB },
     ]);
-    // With equal priority weights, the healthier candidate wins.
     expect(result.selectedIndex).toBe(1);
   });
 
@@ -396,9 +391,6 @@ describe("health-aware scoring (RI-06)", () => {
         health: { sampleCount: 50, successRate: 1, recentLatencyMs: 100 },
       },
     ]);
-    // a (priority 1.0, unknown -> neutral 0.5) blends to 0.5; b (priority
-    // 0.5, near-perfect health) blends above it. Without the neutral blend the
-    // unknown candidate would outrank the measured one.
     expect(result.selectedIndex).toBe(1);
     expect(result.candidates[0]!.score!.components.health).toBe(0.5);
   });

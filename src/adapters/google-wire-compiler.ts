@@ -213,10 +213,7 @@ function compileToolConfig(value: unknown, toWireName: (name: string) => string)
   return Object.keys(out).length > 0 ? { functionCallingConfig: out } : undefined;
 }
 
-/**
- * Final trust boundary for every Google-family request. The adapter may build a convenient
- * Gemini-shaped object; only this compiler is allowed to decide what reaches the wire.
- */
+/** Final trust boundary for every Google-family request. */
 export function compileGoogleWireBody(
   input: unknown,
   profile: GoogleToolSchemaProfile = { endpointClass: "ai-studio" },
@@ -256,12 +253,7 @@ function functionDeclarations(root: JsonObject): JsonObject[] {
   });
 }
 
-/**
- * Upstream INVALID_ARGUMENT text blaming a tool or function declaration schema.
- *
- * Shared with the diagnostic error classifier so the repair path and the description of why a
- * request was rejected cannot drift into disagreeing about the same payload.
- */
+/** Upstream INVALID_ARGUMENT text blaming a tool or function declaration schema. */
 export function isGoogleToolSchemaErrorText(errorPayload: string): boolean {
   return /(?:input[_ ]schema|json schema|function[_ ]declarations?|x-mcp-header)/i.test(errorPayload);
 }

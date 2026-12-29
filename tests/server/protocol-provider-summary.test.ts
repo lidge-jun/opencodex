@@ -1,8 +1,3 @@
-/**
- * GET /api/protocols?provider=<name> (src/server/management/protocol-routes.ts) and its
- * builder (src/protocols/provider-summary.ts): the resolved upstream wire, who decided it,
- * bounded per-model overrides, and a bounded, non-echoing query parameter.
- */
 import { describe, expect, test } from "bun:test";
 import { isProtocolProviderSummaryV1, PROTOCOL_PROVIDER_OVERRIDE_LIMIT, type ProtocolProviderSummaryV1 } from "../../src/protocols/dto";
 import { buildProtocolProviderSummary, protocolAdapterSource } from "../../src/protocols/provider-summary";

@@ -10,14 +10,6 @@ interface LogFailureAttribution {
   resendPermission?: ResendPermission;
 }
 
-/**
- * i18n key for each shared failure cause, total by construction.
- *
- * The `satisfies` clause is the point. The recovery-kind catalog on this page drifted to nine of
- * the durable thirteen and four real causes reached the operator as "Unknown recovery reason" --
- * an absence of a label rendered as an absence of a cause. A missing member here is a typecheck
- * failure instead.
- */
 const FAILURE_CAUSE_KEYS = {
   "transport-unsent": "logs.detail.cause.transportUnsent",
   "transport-ambiguous": "logs.detail.cause.transportAmbiguous",
@@ -55,13 +47,6 @@ const RESEND_PERMISSION_KEYS = {
   "refused-futile": "logs.detail.resend.refusedFutile",
 } as const satisfies Record<ResendPermission, string>;
 
-/**
- * Localized cause, stage and resend verdict for a row that carries them.
- *
- * A stale or hand-edited row can carry a value outside the roster, so each lookup falls back to
- * the wire value rather than handing `t()` an undefined key. Showing the raw member is more
- * useful than showing nothing, which is the mistake the recovery catalog made.
- */
 export function failureAttributionLabels(
   row: LogFailureAttribution,
   t: TFn,
@@ -75,7 +60,6 @@ export function failureAttributionLabels(
     ...(row.resendPermission ? { resend: resendKey ? t(resendKey) : row.resendPermission } : {}),
   };
 }
-
 
 const nonnegativeInteger = (value: unknown): value is number =>
   typeof value === "number" && Number.isInteger(value) && value >= 0;
@@ -168,10 +152,6 @@ const VALUE_REQUIRED: ReadonlySet<FailureDetailCode> = new Set([
   "connect_timeout", "body_stall", "body_overflow", "generation_timeout", "turn_inactivity",
 ]);
 
-/**
- * Localized text for a row's failure detail. Only a closed code with valid parameters renders; free
- * text (a legacy or edited row) and malformed details render nothing.
- */
 export function failureDetailLabel(value: unknown, t: TFn): string | undefined {
   const detail = boundedFailureDetail(value);
   if (!detail) return undefined;

@@ -16,9 +16,6 @@ import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { createTempHome, type TempHome } from "../helpers/temp-home";
 
-// #8880: a 429 the Codex pool served from the MAIN account logs as `<provider>-main`, which is not a
-// `codexAccounts` entry. It used to read as unattributed, so the combo parked the whole target for
-// the upstream Retry-After (up to 24h) and answered 503 with zero attempts after main recovered.
 
 const MODEL = "gpt-6.1-terra";
 const target = { provider: "openai", model: MODEL };
@@ -42,7 +39,6 @@ function coolMain(cfg: OcxConfig, now: number): void {
   recordCodexUpstreamOutcome(cfg, MAIN_CODEX_ACCOUNT_ID, 429, { now, retryAfter: "86400", modelId: MODEL });
 }
 
-/** What the combo layer records for one 429 the main account answered, with the issue's 24h Retry-After. */
 function failOnMain(cfg: OcxConfig, now: number): void {
   const failedAccount = cooledPoolAccountLabel(cfg, "openai", MODEL, "openai-main");
   advanceComboAfterFailure(cfg, pickComboTarget(cfg, "jev", { now })!, {
@@ -175,7 +171,6 @@ describe("end to end: a combo served by the Codex pool's main account", () => {
 
   test("pool mode: main's 429 does not park the target, and a recovered main serves the next request", async () => {
     const cfg = config(undefined);
-    // The issue's sequence: the sibling is already spent, so the pool serves from main.
     recordCodexUpstreamOutcome(cfg, POOL_ACCOUNT, 429, { now: Date.now(), retryAfter: "86400", modelId: MODEL });
     const first = await post(cfg);
     expect(first.status, first.body).toBe(429);

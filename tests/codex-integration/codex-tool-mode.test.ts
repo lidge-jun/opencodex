@@ -74,7 +74,6 @@ describe("Codex tool mode configuration (#2106)", () => {
   });
 
   test("under shell mode with declared exec_command, undeclared-tool-guard allows exec_command", () => {
-    // When Codex operates under flat shell mode (tool_mode omitted), it declares exec_command on the wire:
     const wireBody = {
       tools: [
         {
@@ -220,9 +219,6 @@ describe("#2503 combo derivation preserves a member's verbosity opt-out", () => 
   };
 
   test("one member that cannot honour text.verbosity makes the combo advertise false", () => {
-    // A combo is only as capable as its least capable member: routing a turn to the xAI member
-    // would re-advertise a control the upstream accepts and ignores. Same conservative rule
-    // supportsReasoningSummaries already uses.
     const derived = deriveComboCatalogModel("mixed-combo", combo, [
       { id: "grok-4.6", provider: "xai", contextWindow: 256000, supportsVerbosity: false },
       { id: "gpt-5.6-sol", provider: "openai", contextWindow: 272000 },

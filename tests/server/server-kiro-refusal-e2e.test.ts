@@ -204,7 +204,6 @@ describe("Kiro refusal recovery through Responses", () => {
           ? { __type: "com.amazon.kiro.runtimeservice#ServiceQuotaExceededException", reason,
             message: "You have reached the limit for overages." } : { reason };
         const observed: Array<{ url: string; auth: string | null; profile: string | null }> = [];
-        // A burst 429 first retries its own account (#9307), so only a repeated one rotates.
         const refusals = reason === "USER_REQUEST_RATE_EXCEEDED" ? 2 : 1;
         globalThis.fetch = (async (input, init) => {
           const url = input instanceof Request ? input.url : String(input);
@@ -693,13 +692,6 @@ describe("Kiro refusal recovery through Responses", () => {
   }
 });
 
-/**
- * #4312: Kiro's CONTENT_FILTERED / GUARDRAIL_INTERVENED stop is an `incomplete` with
- * `retryable: false`. A Responses client must see it as a terminal `response.failed` on every
- * delivery that owns a bridge call: the adapter stream, both sidecar loops, and runTurn. No
- * runTurn adapter emits this verdict today, so that case drives the same event through a
- * `runTurn` stand-in on the Kiro registry entry.
- */
 describe("Kiro content-filter stop through Responses streaming", () => {
   const frame = (eventType: string, payload: Record<string, unknown>) => encodeMessage(
     { ":message-type": "event", ":event-type": eventType },
@@ -767,7 +759,6 @@ describe("Kiro content-filter stop through Responses streaming", () => {
         expect(failed.error.code).toBe("invalid_prompt");
         expect(failed.error.message).toContain(stopReason);
         expect(failed.retryable).toBe(false);
-        // The refusal is neither replayed on the same account nor rotated to the other one.
         expect(sends).toBe(1);
       } finally { ADAPTER_REGISTRY.kiro.create = originalCreate; await server.stop(true); }
     });
@@ -785,8 +776,6 @@ describe("Kiro content-filter stop on a tool-less turn", () => {
   const frame = (eventType: string, payload: Record<string, unknown>) => encodeMessage(
     { ":message-type": "event", ":event-type": eventType },
     new TextEncoder().encode(JSON.stringify(payload)));
-  // The captured refusal carries no content; the partial variant is the boundary where text already
-  // streamed before the filter, which must still end as a refusal rather than a normal completion.
   const filtered = (partial: string | undefined) => () => new Response(Buffer.concat([
     frame("initial-response", { conversationId: "" }),
     ...(partial === undefined ? [] : [frame("assistantResponseEvent", { content: partial })]),
@@ -829,7 +818,6 @@ describe("Kiro content-filter stop on a tool-less turn", () => {
           expect(body.type).toBe("message");
           expect(body.stop_reason).toBe("refusal");
         });
-        // Neither replayed on the same account nor rotated to the other one.
         expect(sends).toBe(1);
       });
 

@@ -12,22 +12,10 @@ export type RoutedProviderResolver = (
   provider: OcxProviderConfig,
 ) => OcxProviderConfig;
 
-/**
- * Options the core assembler needs. Provider-specific test seams (subject resolution,
- * catalog and projection loading) belong to the compatibility provider, not here -- keeping
- * them out is what stops the core assembler from naming Lab-backed contracts.
- *
- * The provider reads its own seams off the same object, so callers may still pass a
- * `LabCompatibilityProviderOptions`; that type extends this one.
- */
+/** Options the core assembler needs. */
 export type AssemblePolicyEvidenceOptions = CoreEvidenceOptions;
 
-/**
- * Assemble production policy candidate evidence including compatibility snapshots.
- * Compatibility work is completely skipped for legacy/no-requirement profiles.
- * Active compatibility profiles use one catalog snapshot and one bounded SQLite
- * read for all candidate subject IDs.
- */
+/** Assemble production policy candidate evidence including compatibility snapshots. */
 export function assemblePolicyCandidateEvidence(
   config: OcxConfig,
   profile: NormalizedRoutingProfile,
@@ -38,10 +26,7 @@ export function assemblePolicyCandidateEvidence(
   const hasCompatibilityRequirements = Boolean(
     compatibilityPolicy && compatibilityPolicy.requiredSuites.length > 0,
   );
-  // Compatibility evidence is supplied by an opt-in subsystem. With no provider registered
-  // -- every install without compatibility-gated profiles -- the evaluator sees no
-  // compatibility evidence and scores on capability, health, quota, and cost exactly as it
-  // did before compatibility policy existed.
+  // Compatibility evidence is supplied by an opt-in subsystem.
   const compatibilityProvider = hasCompatibilityRequirements && compatibilityPolicy
     ? resolveCompatibilityEvidenceProvider()
     : null;

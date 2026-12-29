@@ -28,18 +28,6 @@ export function isModelRerouted(log: Pick<ModelTitleEntry, "model" | "servedMode
   return log.servedModel !== undefined && log.servedModel !== (log.wireModel ?? log.model);
 }
 
-/**
- * #2455: the echoed tier alone does not say whether Fast was granted. The ChatGPT
- * backend answers `default` on turns it in fact scheduled as priority, so its echo is
- * marked non-authoritative and the outcome stays `assumed` (#2558) — which is the
- * honest answer, but only if the operator can see it. Qualify the echoed value with
- * how much it is worth, and name the reason when the tier was actually declined.
- *
- * The confirmation word is this proxy's own judgement about the turn, not a value the
- * upstream returned, so it is translated like any other visible string. The downgrade
- * reason stays verbatim: it is a diagnostic identifier (`response-declined`) that maps
- * to `fastDowngradeReason` in the source, and translating it would break that link.
- */
 function tierConfirmationSuffix(outcome: ModelTitleEntry["tierOutcome"], t: TFn): string {
   const confirmation = outcome?.confirmation;
   if (!confirmation) return "";

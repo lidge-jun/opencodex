@@ -1,18 +1,3 @@
-/**
- * Audit F2 (2026-09-14) — the integration boundary the helper tests do not reach.
- *
- * The original defect lived in handleChatCompletionsWithBudget, AFTER
- * chatCompletionsToResponsesBody had already produced the controls correctly. So a
- * test that calls the converter and separately calls the sanitizer proves neither:
- * the converter always preserved these fields, and the sanitizer is a pure helper.
- * Only a request that actually traverses /v1/chat/completions to a settled
- * openai-responses upstream observes what the defect broke.
- *
- * This captures the real upstream body for the same generic key Responses provider
- * reached through both ingresses and asserts they agree. The audit probe's mock is
- * reused with its expectation reversed: it asserted the Chat ingress lost the
- * controls, which is the defect.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -51,7 +36,6 @@ afterEach(() => {
   }
 });
 
-/** Minimal Responses upstream that records each request body and completes the turn. */
 function startCapturingUpstream(captured: Array<Record<string, unknown>>) {
   return Bun.serve({
     port: 0,
@@ -141,12 +125,10 @@ describe("F2 both ingresses reach a generic key Responses upstream with the same
       expect(captured.length).toBe(2);
       const [viaResponses, viaChat] = captured as [Record<string, unknown>, Record<string, unknown>];
 
-      // The Responses ingress was never affected; it is the control.
       expect(viaResponses.max_output_tokens).toBe(123);
       expect(viaResponses.temperature).toBe(0.2);
       expect(viaResponses.top_p).toBe(0.8);
 
-      // The defect: these three arrived undefined through the Chat ingress.
       expect(viaChat.max_output_tokens).toBe(123);
       expect(viaChat.temperature).toBe(0.2);
       expect(viaChat.top_p).toBe(0.8);
@@ -220,9 +202,6 @@ describe("F2 the sanitizer binds to the final provider, not to ingress order", (
       expect(viaGateway.stop).toEqual(["END"]);
       expect(viaGateway.user).toBe("u-1");
 
-      // Whole-object immutability, not a field spot-check: outBody starts as the very
-      // same object as source (stripPreviousResponseId returns its input on a no-op),
-      // so an in-place mutation of input/tools/metadata would slip past field asserts.
       expect(source).toEqual(before);
       expect(parsed._rawBody).toEqual(before);
     });
