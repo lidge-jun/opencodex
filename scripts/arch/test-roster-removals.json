@@ -1327,6 +1327,36 @@
       "name": "the self-hosted Linux pool > `${name} uses it for trusted runs only and falls back to a hosted runner`",
       "count": 1,
       "reason": "full Linux `test` shards moved from the 2-slot self-hosted `lidge` pool to 4 hosted `ubuntu-latest` shards in the CI bottleneck revamp so full shards never starve Stage 1 PR checks; `test` hosted routing is pinned in `jobs that need Docker, a credential store or a clean global prefix never use it` and `tests/ci-workflows/ci-slice-reuse.test.ts`"
+    },
+    {
+      "name": "warnIfStaleCodexAppServersAfterStartupWrite (#1046) > a defaulted read is memoized, and invalidation is what clears it",
+      "reason": "Renamed the group to describe the startup warning after the async cutover.",
+      "replacedBy": "Codex app-server startup warning (#1046) > a defaulted read is memoized, and invalidation is what clears it"
+    },
+    {
+      "name": "warnIfStaleCodexAppServersAfterStartupWrite (#1046) > a discovery failure is swallowed so startup still comes up",
+      "reason": "Renamed the group to describe the startup warning after the async cutover.",
+      "replacedBy": "Codex app-server startup warning (#1046) > a discovery failure is swallowed so startup still comes up"
+    },
+    {
+      "name": "warnIfStaleCodexAppServersAfterStartupWrite (#1046) > an unknown reading is cached far more briefly than a real one",
+      "reason": "Renamed the group to describe the startup warning after the async cutover.",
+      "replacedBy": "Codex app-server startup warning (#1046) > an unknown reading is cached far more briefly than a real one"
+    },
+    {
+      "name": "warnIfStaleCodexAppServersAfterStartupWrite (#1046) > never signals a process",
+      "reason": "Renamed the group to describe the startup warning after the async cutover.",
+      "replacedBy": "Codex app-server startup warning (#1046) > never signals a process"
+    },
+    {
+      "name": "warnIfStaleCodexAppServersAfterStartupWrite (#1046) > stays quiet for fresh, not_running, and unknown",
+      "reason": "Renamed the group to describe the startup warning after the async cutover.",
+      "replacedBy": "Codex app-server startup warning (#1046) > stays quiet for fresh, not_running, and unknown"
+    },
+    {
+      "name": "warnIfStaleCodexAppServersAfterStartupWrite (#1046) > warns when an app-server predates the catalog write",
+      "reason": "Renamed the group to describe the startup warning after the async cutover.",
+      "replacedBy": "Codex app-server startup warning (#1046) > warns when an app-server predates the catalog write"
     }
   ]
 }

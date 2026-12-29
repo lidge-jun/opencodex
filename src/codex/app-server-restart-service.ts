@@ -7,9 +7,8 @@
  * existed and already fired — but it warns on stderr, and the thing keeping an SSH
  * workspace's app-server alive is the Codex app, not a human at a terminal.
  *
- * This module is the consent boundary the startup path deliberately refuses to
- * cross (see `warnIfStaleCodexAppServersAfterStartupWrite`): a login is not consent
- * to interrupt an in-flight turn, but a dashboard click is.
+ * At startup, `warnIfStaleCodexAppServersAfterStartupWriteAsync` only warns.
+ * A dashboard click gives consent to interrupt an in-flight turn.
  *
  * The route is a thin adapter over these two functions. Decisions live here so a
  * test can drive every branch through {@link CodexRestartServiceIo} instead of

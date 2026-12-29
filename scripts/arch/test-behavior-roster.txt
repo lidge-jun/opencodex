@@ -3511,6 +3511,7 @@
 1	a journalled revoke that throws before its outcome is written does not stay registered as running
 1	a journalled revoke whose cleanup failed after its commit finishes that cleanup on repeat and settles committed
 1	a junction prefix is refused and prefix retarget attempts fail throughout the coherent observation
+3	a just-bound listener can drop the first %s probe
 1	a key cooled before a restart stays cooled until its expiry
 1	a key disabled after a live sideband handshake stops relaying its next frame and closes the call
 1	a key disabled, expired or deleted after the handshake takes no new turn on its open socket
@@ -16447,6 +16448,15 @@
 1	restartCodexAppServers skips PIDs whose identity changed before signal
 1	restartCodexAppServers skips recycled PID that matches a different Codex process
 1	restartCodexAppServers treats kill-throw on already-dead pid as stopped
+# Codex app-server startup warning (#1046)
+1	Windows startup yields during discovery and warns once for a newly stale app-server
+1	a defaulted read is memoized, and invalidation is what clears it
+1	a discovery failure is swallowed so startup still comes up
+1	an unknown reading is cached far more briefly than a real one
+1	never signals a process
+1	startup awaits the asynchronous warning after a catalog or cache write
+1	stays quiet for fresh, not_running, and unknown
+1	warns when an app-server predates the catalog write
 # Codex auth context
 1	Codex transient refresh errors are classified as retryable
 1	Desktop session and thread headers derive one opaque reconnect affinity

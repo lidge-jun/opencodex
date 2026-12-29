@@ -314,7 +314,7 @@ is entirely in process handling. Making the field optional is what allows that s
 | `src/cli/doctor.ts:1369` | WARN action collapses to `ocx sync --restart-codex` |
 | `src/codex/desktop-app-restart.ts:2` | module header rewritten: cross-platform, and why the flags merged |
 
-`warnIfStaleCodexAppServersAfterStartupWrite` (`src/codex/app-server-processes.ts:1245`)
+The startup warning in `src/codex/app-server-processes.ts`
 consumes the same hint strings but stays **warn-only** and never gains a restart
 (nit N14). Its reason for existing is that an unattended startup is not consent to
 interrupt a turn, and this unit does not touch that argument.
