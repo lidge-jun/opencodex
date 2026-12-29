@@ -12,24 +12,36 @@
 mod common;
 
 use std::path::PathBuf;
+#[cfg(unix)]
 use std::sync::Arc;
+#[cfg(unix)]
 use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(unix)]
 use std::thread;
+#[cfg(unix)]
 use std::time::{Duration, Instant};
 
 use ocx_acp::protocol::AcpUsage;
 use ocx_acp::stderr::StderrStats;
 use ocx_acp::types::{CleanupStatus, TurnOutcome, TurnStopReason};
+#[cfg(unix)]
 use ocx_child::acp_fallback::{
-    AcpFallbackAccount, AcpFallbackConfig, AcpFallbackRouter, EligibilityError, FallbackDecision,
-    FallbackDeclineReason, FallbackEndpoint, parse_fallback_request, write_fallback_http_response,
+    AcpFallbackAccount, AcpFallbackConfig, AcpFallbackRouter, FallbackDecision,
+    FallbackDeclineReason,
 };
+use ocx_child::acp_fallback::{
+    EligibilityError, FallbackEndpoint, parse_fallback_request, write_fallback_http_response,
+};
+#[cfg(unix)]
 use ocx_child::acp_quota::{AcpQuotaCollector, AcpQuotaConfig};
+#[cfg(unix)]
 use ocx_child::http_wire::HttpRequestHead;
 use serde_json::{Value, json};
 
+#[cfg(unix)]
 static SEQ: AtomicU64 = AtomicU64::new(1);
 
+#[cfg(unix)]
 fn temp_dir(label: &str) -> PathBuf {
     let n = SEQ.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!(
