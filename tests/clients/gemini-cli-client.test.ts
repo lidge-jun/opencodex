@@ -125,7 +125,6 @@ describe("gemini-cli", () => {
 
   test.each([".env", "settings.json"] as const)("leaves a %s in another encoding alone and names it", async name => {
     await connect();
-    // "원본" as a Korean Windows editor saves it. Decoded as UTF-8, it could not be written back.
     const comment = Buffer.concat([Buffer.from(name === ".env" ? "# " : "// "), Buffer.from([0xbf, 0xf8, 0xba, 0xbb]), Buffer.from("\n")]);
     const bytes = Buffer.concat([comment, readFileSync(join(geminiDir, name))]);
     writeFileSync(join(geminiDir, name), bytes);

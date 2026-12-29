@@ -382,49 +382,24 @@ describe("classifier unit behavior", () => {
     config: CONFIG,
   });
 
+  const classify = (parsed: unknown, fileText = "{}") =>
+    classifyIntegration({ fileText, fileIsRegular: true, parsed, record: null, contribution });
+
   test("a document whose container is an array is unsafe, not absent", () => {
-    const result = classifyIntegration({
-      fileText: "{}",
-      fileIsRegular: true,
-      parsed: { providers: [] },
-      record: null,
-      contribution,
-    });
-    expect(result).toEqual({ state: "unsafe", reason: "blocked-container" });
+    expect(classify({ providers: [] })).toEqual({ state: "unsafe", reason: "blocked-container" });
   });
 
   test("a scalar where a container belongs is unsafe too", () => {
-    const result = classifyIntegration({
-      fileText: "{}",
-      fileIsRegular: true,
-      parsed: { providers: "not-an-object" },
-      record: null,
-      contribution,
-    });
-    expect(result).toEqual({ state: "unsafe", reason: "blocked-container" });
+    expect(classify({ providers: "not-an-object" })).toEqual({ state: "unsafe", reason: "blocked-container" });
   });
 
   test("an ordinary empty container is still absent, not blocked", () => {
     // The guard must not turn a normal first-time apply into a refusal.
-    const result = classifyIntegration({
-      fileText: "{}",
-      fileIsRegular: true,
-      parsed: { providers: {} },
-      record: null,
-      contribution,
-    });
-    expect(result.state).toBe("absent");
+    expect(classify({ providers: {} }).state).toBe("absent");
   });
 
   test("PARSE_FAILED short-circuits before any fragment lookup", () => {
-    const result = classifyIntegration({
-      fileText: "{{{",
-      fileIsRegular: true,
-      parsed: PARSE_FAILED,
-      record: null,
-      contribution,
-    });
-    expect(result).toEqual({ state: "unsafe", reason: "unparseable" });
+    expect(classify(PARSE_FAILED, "{{{")).toEqual({ state: "unsafe", reason: "unparseable" });
   });
 
   test("parseConfig treats an empty file as an empty document, not a failure", () => {
@@ -611,7 +586,6 @@ describe("ownership is scoped to recorded fragments", () => {
     providers: { opencodex: ownedValue, freebuff: extraValue },
   };
   const originalText = "providers:\n  opencodex:\n    baseUrl: http://127.0.0.1:10100/v1\n    api: openai-chat\n";
-  const textWithExtra = `${originalText}  freebuff:\n    baseUrl: https://freebuff.invalid/v1\n    api: openai-chat\n`;
   const record: OwnershipRecord = {
     clientId: "omp",
     configPath: "/tmp/models.yml",
@@ -624,16 +598,19 @@ describe("ownership is scoped to recorded fragments", () => {
     opId: "seeded-op",
   };
 
-  test("an unrelated extra fragment remains current", () => {
-    const result = classifyIntegration({
-      fileText: textWithExtra,
-      fileIsRegular: true,
-      parsed: documentWithExtra,
-      record,
-      contribution: ownedContribution,
+  const editedDocument = {
+    providers: { opencodex: { ...ownedValue, baseUrl: "http://user-edited.invalid/v1" }, freebuff: extraValue },
+  };
+  const classify = (clientId: OwnershipRecord["clientId"], parsed: object = documentWithExtra, value: object = ownedValue) => {
+    const [{ path }] = ownedContribution.fragments as [{ path: string[] }];
+    return classifyIntegration({
+      fileText: JSON.stringify(parsed), fileIsRegular: true, parsed, contribution: { clientId, fragments: [{ path, value }] },
+      record: { ...record, clientId, blockFingerprint: fingerprint(canonicalContribution({ ...ownedContribution, clientId })) },
     });
+  };
 
-    expect(result).toEqual({ state: "current" });
+  test("an unrelated extra fragment remains current", () => {
+    expect(classify("omp")).toEqual({ state: "current" });
   });
 
   test("DSH also ignores whole-file edits outside its registry-declared fragment", () => {
@@ -667,152 +644,40 @@ describe("ownership is scoped to recorded fragments", () => {
   });
 
   test("an unrelated extra fragment remains stale when our catalog moves", () => {
-    const newerContribution = {
-      ...ownedContribution,
-      fragments: [
-        {
-          ...ownedContribution.fragments[0],
-          value: { ...ownedValue, model: "new-model" },
-        },
-      ],
-    };
-    const result = classifyIntegration({
-      fileText: textWithExtra,
-      fileIsRegular: true,
-      parsed: documentWithExtra,
-      record,
-      contribution: newerContribution,
-    });
-
-    expect(result).toEqual({ state: "stale" });
+    expect(classify("omp", documentWithExtra, { ...ownedValue, model: "new-model" })).toEqual({ state: "stale" });
   });
 
   test("modifying an owned fragment remains a conflict", () => {
-    const editedDocument = {
-      providers: {
-        opencodex: { ...ownedValue, baseUrl: "http://user-edited.invalid/v1" },
-        freebuff: extraValue,
-      },
-    };
-    const result = classifyIntegration({
-      fileText: `${JSON.stringify(editedDocument, null, 2)}\n`,
-      fileIsRegular: true,
-      parsed: editedDocument,
-      record,
-      contribution: ownedContribution,
-    });
-
-    expect(result).toEqual({ state: "conflict", reason: "foreign-edit" });
+    expect(classify("omp", editedDocument)).toEqual({ state: "conflict", reason: "foreign-edit" });
   });
 
   test("json clients report a sibling edit as stale, not conflict", () => {
-    const piContribution = { ...ownedContribution, clientId: "pi" as const };
-    const piRecord: OwnershipRecord = {
-      ...record,
-      clientId: "pi",
-      configPath: "/tmp/pi-models.json",
-      blockFingerprint: fingerprint(canonicalContribution(piContribution)),
-    };
-    const result = classifyIntegration({
-      fileText: textWithExtra,
-      fileIsRegular: true,
-      parsed: documentWithExtra,
-      record: piRecord,
-      contribution: piContribution,
-    });
-
-    expect(result).toEqual({ state: "stale" });
+    expect(classify("pi")).toEqual({ state: "stale" });
   });
 
   test("Hermes also ignores whole-file edits outside its registry-declared fragment", () => {
     // Hermes declares sourcePreservingYaml: { path: ["providers", "opencodex"] }.
-    const contribution = { ...ownedContribution, clientId: "hermes" as const };
-    const clientRecord: OwnershipRecord = {
-      ...record,
-      clientId: "hermes",
-      configPath: "/tmp/hermes-config.yaml",
-      blockFingerprint: fingerprint(canonicalContribution(contribution)),
-    };
-    const result = classifyIntegration({
-      fileText: textWithExtra,
-      fileIsRegular: true,
-      parsed: documentWithExtra,
-      record: clientRecord,
-      contribution,
-    });
-    expect(result).toEqual({ state: "current" });
+    expect(classify("hermes")).toEqual({ state: "current" });
   });
 
   test("Kimi patches its TOML tables in place, so a sibling edit is not a conflict (#9152)", () => {
-    const contribution = { ...ownedContribution, clientId: "kimi" as const };
-    const result = classifyIntegration({
-      fileText: textWithExtra,
-      fileIsRegular: true,
-      parsed: documentWithExtra,
-      record: {
-        ...record,
-        clientId: "kimi",
-        configPath: "/tmp/kimi-config.toml",
-        blockFingerprint: fingerprint(canonicalContribution(contribution)),
-      },
-      contribution,
-    });
-    expect(result).toEqual({ state: "current" });
+    expect(classify("kimi")).toEqual({ state: "current" });
   });
 
   // Re-serializing a whole document in these formats would drop any comments
   // the user keeps next to our block, so file-level drift stays a hard
   // conflict for every one of them. OpenClaw left this list when its JSON5 file
   // came to be patched in place (tests/clients/file-client-preservation.test.ts).
-  for (const { clientId, configPath } of [
-    { clientId: "gajae" as const, configPath: "/tmp/gajae-models.yaml" },
-    { clientId: "raycast" as const, configPath: "/tmp/raycast-providers.yaml" },
-  ]) {
+  for (const clientId of ["gajae", "raycast"] as const) {
     test(`${clientId} (comment-capable) still conflicts on an unrelated source edit`, () => {
-      const contribution = { ...ownedContribution, clientId };
-      const clientRecord: OwnershipRecord = {
-        ...record,
-        clientId,
-        configPath,
-        blockFingerprint: fingerprint(canonicalContribution(contribution)),
-      };
-      const result = classifyIntegration({
-        fileText: textWithExtra,
-        fileIsRegular: true,
-        parsed: documentWithExtra,
-        record: clientRecord,
-        contribution,
-      });
-
-      expect(result).toEqual({ state: "conflict", reason: "foreign-edit" });
+      expect(classify(clientId)).toEqual({ state: "conflict", reason: "foreign-edit" });
     });
   }
 
   test("a json sibling edit combined with an edit inside our block is still a conflict", () => {
     // The sibling-edit exemption must never mask tampering with an owned
     // fragment: the block check runs first.
-    const piContribution = { ...ownedContribution, clientId: "pi" as const };
-    const piRecord: OwnershipRecord = {
-      ...record,
-      clientId: "pi",
-      configPath: "/tmp/pi-models.json",
-      blockFingerprint: fingerprint(canonicalContribution(piContribution)),
-    };
-    const editedDocument = {
-      providers: {
-        opencodex: { ...ownedValue, baseUrl: "http://user-edited.invalid/v1" },
-        freebuff: extraValue,
-      },
-    };
-    const result = classifyIntegration({
-      fileText: `${JSON.stringify(editedDocument, null, 2)}\n`,
-      fileIsRegular: true,
-      parsed: editedDocument,
-      record: piRecord,
-      contribution: piContribution,
-    });
-
-    expect(result).toEqual({ state: "conflict", reason: "foreign-edit" });
+    expect(classify("pi", editedDocument)).toEqual({ state: "conflict", reason: "foreign-edit" });
   });
 });
 

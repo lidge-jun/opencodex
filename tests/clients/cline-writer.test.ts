@@ -265,7 +265,6 @@ describe("Cline journaled pair", () => {
     writeFileSync(catalog, foreign);
     expect(applyIntegration(input).ok).toBe(false);
     expect(readFileSync(catalog, "utf8")).toBe(foreign);
-    // The same with a file whose text cannot even be compared.
     const bytes = Buffer.from('{"version":1,"providers":{"\xbf\xf8\xba\xbb":{}}}', "latin1");
     writeFileSync(catalog, bytes);
     expect(applyIntegration(input)).toMatchObject({ ok: false, message: expect.stringContaining(`${catalog} is not UTF-8 text`) });
