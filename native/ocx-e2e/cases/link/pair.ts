@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createIsolatedHomes, removeTemporaryFolder } from "../../drive/guards";
-import { assertCleanTeardown, launchIsolated, stopAfter, within, type IsolatedProcess } from "../../drive/launch";
+import { assertCleanTeardown, errorText, launchIsolated, runAll, within, type IsolatedProcess } from "../../drive/launch";
 import { allocateLoopbackPort } from "../../drive/loopback";
 import { presenceOf, readProcess, type ProcessEntry } from "../../drive/process-table";
 import type { TeardownReport } from "../../drive/protocol";
@@ -89,10 +89,11 @@ export class Home {
     if (!engine) return;
     // With a Codex home there, the Home puts Codex back at its end, under a lock in the system's temporary folder. In
     // the namespace that folder has an owner without a name, so the Home refuses it and would end with an error.
-    rmSync(this.homes.codexHome, { recursive: true });
-    const report = await engine.stop();
-    assertCleanTeardown("The Home", report);
-    assert.equal(report.leftovers.length, 0, "the Home left processes behind");
+    await runAll([() => rmSync(this.homes.codexHome, { recursive: true }), async () => {
+      const report = await engine.stop();
+      assertCleanTeardown("The Home", report);
+      assert.equal(report.leftovers.length, 0, "the Home left processes behind");
+    }]);
   }
 
   async manage(method: string, path: string, body?: object) {
@@ -117,13 +118,13 @@ export class Home {
   }
 
   async end() {
-    try {
-      await this.stop();
-      assert((await Promise.all(this.outputs)).every(Boolean), "canary in the Home's output");
-    } finally {
-      await this.upstream.stop();
-      removeTemporaryFolder(this.homes.root);
-    }
+    await runAll([
+      () => this.stop(),
+      // A process that could not be stopped may hold its output open.
+      async () => assert((await within(Promise.all(this.outputs), 5_000, "The end of the Home's output")).every(Boolean), "canary in the Home's output"),
+      () => this.upstream.stop(),
+      () => removeTemporaryFolder(this.homes.root),
+    ]);
   }
 }
 
@@ -144,6 +145,8 @@ export class Child {
   daemon?: ProcessEntry;
   /** Why "attach" refused. */
   refusal = "";
+  /** How long the output of a command may take to end. A process that could not be stopped may hold it open. */
+  drainMs = 5_000;
 
   constructor(readonly home: Home, binary: string, before: Files = { config: null, catalog: null }) {
     copyFileSync(binary, join(this.homes.bin, "ocx-child"));
@@ -162,23 +165,33 @@ export class Child {
 
   /** One command that leaves nothing running. */
   async run(...args: string[]) {
+    const what = "ocx-child " + args[0];
     const command = await this.launch(args);
-    const output = Promise.all([new Response(command.stdout).text(), new Response(command.stderr).text()]);
-    let code: number | null = null;
-    let failure: unknown;
-    let report: TeardownReport;
+    // Kept as it arrives, so that it can be told also when a process that is left holds the streams open.
+    const said = { stdout: "", stderr: "" };
+    const output = Promise.all((["stdout", "stderr"] as const).map(async name => {
+      const decoder = new TextDecoder();
+      for await (const chunk of command[name]) said[name] += decoder.decode(chunk, { stream: true });
+    }));
+    let failure: unknown, problem: unknown;
+    const exit = await within(command.exited, 30_000, what).catch((error: unknown) => { failure = error; });
     try {
-      ({ code } = await within(command.exited, 30_000, "ocx-child " + args[0]));
+      const report = await command.stop();
+      assertCleanTeardown(what, report, true);
+      assert.equal(report.leftovers.length, 0, what + " left a process behind");
     } catch (error) {
-      failure = error;
-      throw error;
-    } finally {
-      report = await stopAfter(() => command.stop(), failure);
+      problem = error;
     }
-    assert.equal(report.leftovers.length, 0, "ocx-child " + args[0] + " left a process behind");
-    const [stdout, stderr] = await output;
-    assert(!(stdout + stderr).includes(this.link.key), "link key in the output of ocx-child " + args[0]);
-    return { code, stdout, stderr };
+    if (!exit || problem !== undefined) {
+      // The caller gets no result then, so what the command itself did is told, and first.
+      await within(output, this.drainMs, "The end of its output").catch(() => undefined);
+      const text = (said.stdout + said.stderr).replaceAll(this.link.key, "[link key]").trim();
+      const result = exit ? what + " ended with " + (exit.signal ?? "code " + exit.code) : errorText(failure);
+      await runAll([() => { if (problem !== undefined) throw problem; }], new Error(result + (text && ": " + text), { cause: failure }));
+    }
+    await output;
+    assert(!(said.stdout + said.stderr).includes(this.link.key), "link key in the output of " + what);
+    return { code: exit!.code, ...said };
   }
 
   /** Links the machine and starts its relay. Returns the exit code. */
@@ -212,11 +225,19 @@ export class Child {
   private async starter(args: string[], input?: string) {
     const command = await this.launch(args, input);
     this.starters.push(command);
-    this.outputs.push(...[command.stdout, command.stderr].map(async stream => {
+    const output = [command.stdout, command.stderr].map(async stream => {
       const decoder = new TextDecoder();
       for await (const chunk of stream) this.printed += decoder.decode(chunk, { stream: true });
-    }));
-    return (await within(command.exited, 30_000, "ocx-child " + args[0])).code;
+    });
+    this.outputs.push(...output);
+    const { code } = await within(command.exited, 30_000, "ocx-child " + args[0]);
+    if (code !== 0) {
+      // The exit can be known before the reason has been read, and the output ends only with the supervisor. A failure
+      // of either is told by end(), which gets the same answer.
+      await command.stop().catch(() => undefined);
+      await within(Promise.all(output), this.drainMs, "The end of its output").catch(() => undefined);
+    }
+    return code;
   }
 
   private async findRelay() {
@@ -258,20 +279,26 @@ export class Child {
     return this.daemon !== undefined && presenceOf(this.daemon, readProcess(this.daemon.pid)) === "running";
   }
 
-  /** Ends what is left of the machine. Only a relay that a refused detach has to keep may still be there. */
+  /**
+   * Ends what is left of the machine. Only a relay that a refused detach has to keep may still be there. A step
+   * that fails does not keep the others from running, so no process, tunnel or folder is left to a later case.
+   */
   async end(relayKept = false) {
-    try {
-      const reports: TeardownReport[] = [];
-      for (const command of this.starters) reports.push(await command.stop());
-      await this.tunnel?.close();
-      if (reports.length === 0) return;
-      assert.deepEqual(reports.flatMap(({ leftovers }) => leftovers.map(({ pid }) => pid)), relayKept ? [this.daemon!.pid] : [], "processes of the Child left behind");
-      for (const report of reports) assertCleanTeardown("The Child", report, true);
-      await Promise.all(this.outputs);
-      assert(!this.printed.includes(this.link.key), "link key in the output of ocx-child");
-    } finally {
-      removeTemporaryFolder(this.homes.root);
-    }
+    const reports: TeardownReport[] = [];
+    await runAll([
+      ...this.starters.map(command => async () => { reports.push(await command.stop()); }),
+      () => this.tunnel?.close(),
+      () => {
+        const left = reports.flatMap(({ leftovers }) => leftovers.map(({ pid }) => pid));
+        // Without the report of a stop that failed, nothing tells whether the kept relay was there.
+        const kept = relayKept && (reports.length === this.starters.length || left.includes(this.daemon!.pid));
+        assert.deepEqual(left, kept ? [this.daemon!.pid] : [], "processes of the Child left behind");
+      },
+      ...this.starters.map((_, at) => () => { if (reports[at]) assertCleanTeardown("The Child", reports[at], true); }),
+      () => within(Promise.all(this.outputs), this.drainMs, "The end of the Child's output"),
+      () => assert(!this.link || !this.printed.includes(this.link.key), "link key in the output of ocx-child"),
+      () => removeTemporaryFolder(this.homes.root),
+    ]);
   }
 }
 

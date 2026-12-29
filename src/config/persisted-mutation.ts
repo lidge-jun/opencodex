@@ -13,7 +13,8 @@ export type PersistedConfigMutation<T> = {
 
 export type PersistedConfigMutationOutcome<T> =
   | { status: "committed" | "unchanged"; value: T }
-  | { status: "unavailable"; reason: "missing" | "invalid" | "conflict" };
+  /** `lost`: this call read a usable file and it was gone by a later read, so it is not a first use. */
+  | { status: "unavailable"; reason: "missing" | "invalid" | "conflict"; lost?: true };
 
 /**
  * Throw the refusal the user has to read when a later build wrote the file. Also for a request that
@@ -47,6 +48,12 @@ function unavailableConfigMutationReason(snapshot: ConfigFileSnapshot): "missing
   return snapshot.diagnostics.source === "default" ? "missing" : "invalid";
 }
 
+/** A later read of a file this mutation already read once. Missing now means it was lost meanwhile. */
+function unavailableAfterRead(snapshot: ConfigFileSnapshot): PersistedConfigMutationOutcome<never> {
+  const reason = unavailableConfigMutationReason(snapshot);
+  return { status: "unavailable", reason, ...(reason === "missing" ? { lost: true as const } : {}) };
+}
+
 /**
  * Patch a schema-valid on-disk config under the shared mutation lock. Cooperating writers are
  * serialized; the callback is rerun on the newest snapshot so observed direct byte changes rebase
@@ -70,7 +77,7 @@ export function mutatePersistedConfig<T>(
     let base = readConfigFileSnapshot();
     for (let attempt = 0; attempt < CONFIG_MUTATION_MAX_REBASE_ATTEMPTS; attempt += 1) {
       if (base.diagnostics.source !== "file" || base.raw === undefined) {
-        return { status: "unavailable", reason: unavailableConfigMutationReason(base) };
+        return unavailableAfterRead(base);
       }
 
       const tentativeConfig = structuredClone(base.diagnostics.config);
@@ -83,7 +90,7 @@ export function mutatePersistedConfig<T>(
 
       const latest = readConfigFileSnapshot();
       if (latest.diagnostics.source !== "file" || latest.raw === undefined) {
-        return { status: "unavailable", reason: unavailableConfigMutationReason(latest) };
+        return unavailableAfterRead(latest);
       }
       if (latest.raw !== base.raw) {
         base = latest;
@@ -98,7 +105,7 @@ export function mutatePersistedConfig<T>(
 
       const commitBase = readConfigFileSnapshot();
       if (commitBase.diagnostics.source !== "file" || commitBase.raw === undefined) {
-        return { status: "unavailable", reason: unavailableConfigMutationReason(commitBase) };
+        return unavailableAfterRead(commitBase);
       }
       if (commitBase.raw !== latest.raw) {
         base = commitBase;

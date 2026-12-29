@@ -99,6 +99,7 @@ export const STATE_STORE_FORMATS: readonly StateStoreFormat[] = Object.freeze([
   coordination("update-snapshot-complete", "update-snapshot-complete.json", "src/update/state-snapshot.mjs"),
   coordination("update-snapshot-fence", "update-snapshot-fence.json", "src/update/state-restore.mjs"),
   coordination("update-snapshot-receipt", "update-snapshot-receipt.json", "src/update/state-restore.mjs"),
+  coordination("container-image", "container-image.json", "docker/state.ts"),
   authoritative("companion-settings", "companion.json", "src/companion/settings.ts"),
   // Kept on a rollback: an older copy could turn a feature back on that someone switched off.
   authoritative("feature-safety", "feature-safety.json", "src/features/feature-safety-store.ts"),
@@ -380,6 +381,8 @@ export const STATE_STORE_FORMATS: readonly StateStoreFormat[] = Object.freeze([
   derived("update-notice", "version.json", "src/update/notify.ts"),
   authoritative("update-job", "update-job.json", "src/update/job.ts"),
   authoritative("update-orchestrated", "update-orchestrated.json", "src/update/orchestrated-session.mjs"),
+  authoritative("update-activation-journal", "update/journal.json", "src/update/activation-journal.mjs"),
+  authoritative("engine-activation-journal", "update/engine-switch.json", "src/update/activation-journal.mjs"),
 
   // Telemetry.
   authoritative("telemetry-id", "telemetry-id.json", "src/telemetry/install-id.ts"),

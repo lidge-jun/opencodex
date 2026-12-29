@@ -14,6 +14,13 @@ const fsReads = new Set(["access", "accessSync", "constants", "existsSync", "lst
 const bunReads = new Set(["sleep", "sleepSync", "version", "revision", "which", "semver", "env"]);
 const processReads = new Set(["env", "argv", "execPath", "platform", "arch", "pid", "ppid", "versions",
   "version", "cwd", "getuid", "geteuid", "exitCode"]);
+// These two low-level leaves have exact reviewed source pins. Any change fails the
+// scanner until reviewed. All launcher and transaction callers use the ordinary inventory.
+export const standaloneUpdateCoreReview = new Map([
+  ["src/update/activation-journal.mjs", "2973e0d64e5f5ab3cf48e259f8ac5c3f79ec4b4c188a68baa0fee054949934bb"],
+  ["src/update/lkg.mjs", "11b3a9619aee14d2dd65315d694431aaf9a772b7afd8e89248f04cd8381e88bf"],
+]);
+export const standaloneUpdateCoreModules = new Set(standaloneUpdateCoreReview.keys());
 // These modules expose data/formatting/timing utilities, not runtime controls.
 const utilityModules = new Set(["path", "path/posix", "path/win32", "url", "util", "util/types",
   "buffer", "events", "assert", "assert/strict", "timers", "timers/promises", "string_decoder"]);
@@ -60,6 +67,7 @@ const unwrap = (node: ts.Expression): ts.Expression => ts.isParenthesizedExpress
   || ts.isAsExpression(node) ? unwrap(node.expression) : node;
 
 export function capabilityPolicy(source: ts.SourceFile, file = "") {
+  const standaloneCore = standaloneUpdateCoreReview.has(file);
   const context = (node: ts.Node) => {
     for (let p = node.parent; p; p = p.parent) if (ts.isFunctionDeclaration(p) && p.name) return p.name.text;
     return "<module>";
@@ -126,6 +134,7 @@ export function capabilityPolicy(source: ts.SourceFile, file = "") {
   // this propagation also makes the inventory report downstream loader aliases.
   const tainted = new Set<string>();
   const rootViolation = (node: ts.Node): boolean => {
+    if (standaloneCore) return false;
     if (ts.isMetaProperty(node)) {
       const p = node.parent;
       return !(ts.isPropertyAccessExpression(p) && p.expression === node
@@ -185,6 +194,7 @@ export function capabilityPolicy(source: ts.SourceFile, file = "") {
     }
   }
   const reason = (node: ts.Node): string | undefined => {
+    if (standaloneCore) return undefined;
     if (ts.isImportDeclaration(node) && !node.importClause?.isTypeOnly || ts.isExportDeclaration(node) && node.moduleSpecifier && !node.isTypeOnly) {
       const specifier = (node.moduleSpecifier as ts.StringLiteral).text;
       const clause = ts.isImportDeclaration(node) ? node.importClause : undefined;

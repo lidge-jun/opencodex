@@ -204,8 +204,95 @@ test.skipIf(process.platform !== "win32")("cmd restarts zero/crash exits and sto
   }
 });
 
+describe.skipIf(process.platform !== "win32")("the wrapper and a kept previous version", () => {
+  const PKG_NAME = "@bitkyc08/opencodex";
+  const setup = async () => {
+    const { copyFileSync, mkdirSync, mkdtempSync, realpathSync, renameSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { copyUpdateRuntime } = await import("../helpers/update-runtime-tree");
+    const { openLauncherActivation } = await import("../../src/update/launcher-update-flow.mjs");
+    const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "ocx-wrapper-kept-")));
+    const scope = join(dir, "scope (test)!"), pkg = join(scope, "opencodex"), home = join(dir, "home (test)!");
+    mkdirSync(home);
+    const tree = (root: string, version: string) => {
+      mkdirSync(join(root, "node_modules", "bun", "bin"), { recursive: true });
+      mkdirSync(join(root, "node_modules", "zod"), { recursive: true });
+      copyUpdateRuntime(root);
+      writeFileSync(join(root, "package.json"), JSON.stringify({ name: PKG_NAME, version, dependencies: { bun: "1", zod: "1" } }));
+      writeFileSync(join(root, "node_modules", "zod", "package.json"), "{}");
+      writeFileSync(join(root, "node_modules", "bun", "package.json"), "{}");
+      copyFileSync(process.execPath, join(root, "node_modules", "bun", "bin", "bun.exe"));
+    };
+    tree(pkg, "1.0.0");
+    const staged = join(dir, "staged");
+    tree(staged, "2.0.0");
+    const active = openLauncherActivation({ home, packageDir: pkg, currentVersion: "1.0.0", targetVersion: "2.0.0", snapshotRequired: false });
+    try {
+      active.beforeSpawn();
+      expect(active.swap({ stagedPackage: staged, beforeActivate() {}, mayReplacePackage: () => true }).ok).toBe(true);
+    } finally { active.release(); }
+    // The layout of an updater that died between the two renames.
+    const kept = join(scope, ".ocx-lkg-1.0.0");
+    renameSync(pkg, join(dir, "displaced"));
+    const mark = (name: string) => writeFileSync(join(scope, ".ocx-restore"), name + "\r\n");
+    return { dir, scope, pkg, home, kept, mark };
+  };
+  const restore = async (box: { dir: string; pkg: string; home: string }) => {
+    const { writeFileSync } = await import("node:fs");
+    const { spawnSync } = await import("node:child_process");
+    const { buildWindowsServiceScript } = await import("../../src/service/windows-taskxml");
+    const log = join(box.dir, "service.log"), file = join(box.dir, "restore.cmd");
+    const batch = buildWindowsServiceScript({ bun: join(box.pkg, "bun.cmd"), bunRuntimeSource: "bundled", cli: join(box.pkg, "src", "cli", "index.ts") }, 10100, []);
+    writeFileSync(file, ["@echo off", "setlocal EnableExtensions DisableDelayedExpansion", 'set "OCX_PKG_DIR=' + box.pkg + '"', 'set "OPENCODEX_HOME=' + box.home + '"',
+      'set "OCX_SERVICE_LOG=' + log + '"', "call :restore_backup", "exit /b 0", batch.slice(batch.indexOf("\r\n:restore_backup\r\n") + 2)].join("\r\n"));
+    const result = spawnSync("cmd.exe", ["/d", "/c", file], { timeout: 30_000, encoding: "utf8", cwd: box.dir });
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    const lines = readFileSync(log, "utf8");
+    rmSync(log);
+    return lines;
+  };
+  const version = (root: string) => { try { return JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version as string; } catch { return null; } };
+  const { existsSync, mkdirSync, rmSync, writeFileSync } = require("node:fs") as typeof import("node:fs");
+
+  test("puts back the named version without running it, and never an older backup", async () => {
+    const box = await setup();
+    try {
+      const stale = join(box.scope, ".ocx-backup-2026-12-01T00-00-00-000Z", "opencodex");
+      mkdirSync(stale, { recursive: true });
+      writeFileSync(join(stale, "package.json"), JSON.stringify({ name: PKG_NAME, version: "0.5.0" }));
+      // An older version has no code that could answer the wrapper, and a damaged one must not be asked.
+      rmSync(join(box.kept, "node_modules", "bun"), { recursive: true });
+      box.mark(".ocx-lkg-1.0.0");
+      expect(await restore(box)).toContain("restored previous install");
+      expect(version(box.pkg)).toBe("1.0.0");
+      expect(version(stale)).toBe("0.5.0");
+      expect(existsSync(join(box.scope, ".ocx-restore"))).toBe(false);
+    } finally { rmSync(box.dir, { recursive: true, force: true }); }
+  }, 120_000);
+
+  test("moves nothing without the exact name, or while a package folder exists", async () => {
+    const box = await setup();
+    try {
+      const stale = join(box.scope, ".ocx-backup-2026-12-01T00-00-00-000Z", "opencodex");
+      mkdirSync(stale, { recursive: true });
+      writeFileSync(join(stale, "package.json"), JSON.stringify({ name: PKG_NAME, version: "0.5.0" }));
+      // Without the mark the journal says that nothing was interrupted, for example after an uninstall.
+      expect(await restore(box)).toContain("no restorable backup found");
+      for (const name of [".ocx-lkg-1", "x.ocx-lkg-1.0.0", ".ocx-lkg-*", ".ocx-lkg-9.9.9", '.ocx-lkg-1.0.0" & mkdir pwned & rem "']) {
+        box.mark(name);
+        expect(await restore(box), name).toContain("no restorable backup found");
+      }
+      expect([version(box.pkg), version(box.kept), version(stale)]).toEqual([null, "1.0.0", "0.5.0"]);
+      box.mark(".ocx-lkg-1.0.0");
+      mkdirSync(box.pkg);
+      expect(await restore(box)).toContain("no restorable backup found");
+      expect([version(box.pkg), version(box.kept)]).toEqual([null, "1.0.0"]);
+    } finally { rmSync(box.dir, { recursive: true, force: true }); }
+  }, 180_000);
+});
+
 for (const date of ["Wed 09/30/2026", "2026-09-30(수)", "2026/09/30 (水)"]) {
-  for (const scenario of ["healthy", "missing bun", "missing cli", "restore bun", "restore cli", "empty backup", "standalone healthy", "standalone missing"] as const) {
+  for (const scenario of ["healthy", "missing bun", "missing cli", "restore bun", "restore cli", "incomplete folder", "empty backup", "standalone healthy", "standalone missing"] as const) {
     test.skipIf(process.platform !== "win32")(`cmd prelaunch with ${date}: ${scenario}`, async () => {
       const { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } = await import("node:fs");
       const { tmpdir } = await import("node:os");
@@ -221,10 +308,12 @@ for (const date of ["Wed 09/30/2026", "2026-09-30(수)", "2026/09/30 (水)"]) {
         const backup = join(dir, ".ocx-backup-20260930 (test)!", "opencodex");
         // Pad past the real-Bun size gate with lines cmd never reaches after `exit /b`.
         const child = '@echo off\r\necho FAKE-CHILD-STARTED\r\nexit /b 42\r\n' + "rem pad past the real-Bun size gate\r\n".repeat(40_000);
-        mkdirSync(join(pkg, "src", "cli"), { recursive: true });
-        if (scenario !== "missing bun" && scenario !== "restore bun" && scenario !== "empty backup" && scenario !== "standalone missing") writeFileSync(bun, child);
-        if (scenario !== "missing cli" && scenario !== "restore cli") writeFileSync(cli, "fixture");
-        if (scenario.startsWith("restore") || scenario === "empty backup") {
+        // An interrupted swap leaves no package folder. An incomplete one belongs to an install that still runs.
+        const restores = scenario.startsWith("restore");
+        if (!restores) mkdirSync(join(pkg, "src", "cli"), { recursive: true });
+        if (!restores && !["missing bun", "incomplete folder", "empty backup", "standalone missing"].includes(scenario)) writeFileSync(bun, child);
+        if (!restores && scenario !== "missing cli") writeFileSync(cli, "fixture");
+        if (restores || scenario === "incomplete folder" || scenario === "empty backup") {
           mkdirSync(join(backup, "src", "cli"), { recursive: true });
           if (scenario !== "empty backup") {
             writeFileSync(join(backup, "package.json"), "{}");
@@ -255,7 +344,11 @@ for (const date of ["Wed 09/30/2026", "2026-09-30(수)", "2026/09/30 (水)"]) {
           expect(output).toContain("restored previous install from transactional-update backup");
           expect(existsSync(join(pkg, "package.json"))).toBe(true);
         }
-        if (scenario === "empty backup") expect(output).toContain("no restorable backup found");
+        if (scenario === "empty backup" || scenario === "incomplete folder") expect(output).toContain("no restorable backup found");
+        if (scenario === "incomplete folder") {
+          expect(existsSync(cli)).toBe(true);
+          expect(existsSync(join(backup, "package.json"))).toBe(true);
+        }
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
@@ -368,6 +461,17 @@ test("Bun readiness guard precedes launch and preserves its retry block", async 
       'goto loop',
     ]);
   }
+});
+
+test("no backup ever replaces a package folder that is there", async () => {
+  const { buildWindowsServiceScript } = await import("../../src/service/windows-taskxml");
+  const batch = buildWindowsServiceScript({ bun: "C:\\bun.exe", bunRuntimeSource: "bundled", cli: "C:\\p\\src\\cli\\index.ts" }, 10100, []);
+  const restore = batch.slice(batch.indexOf("\r\n:restore_backup\r\n"));
+  const guard = restore.indexOf('if exist "%OCX_PKG_DIR%" goto no_backup');
+  expect(guard).toBeGreaterThan(-1);
+  expect(guard).toBeLessThan(restore.indexOf("move "));
+  expect(guard).toBeLessThan(restore.indexOf("goto restore_kept"));
+  expect(restore).not.toContain("rmdir");
 });
 
 test("backup success logging never expands a filesystem-derived backup name", async () => {

@@ -12,11 +12,14 @@ use std::path::Path;
 use std::process::{Child, Output, Stdio};
 use std::time::Duration;
 
-use ocx_child::cli::AttachRollbackSnapshot;
-use ocx_child::codex_home::{ClaimPolicy, CodexHomeGuard};
-use ocx_child::codex_settings::HomeCodexSettings;
-use ocx_child::journal::apply_attach_or_sync;
-use ocx_child::state::ChildPaths;
+#[cfg(unix)]
+use ocx_child::{
+    cli::AttachRollbackSnapshot,
+    codex_home::{ClaimPolicy, CodexHomeGuard},
+    codex_settings::HomeCodexSettings,
+    journal::apply_attach_or_sync,
+    state::ChildPaths,
+};
 
 const LINK_ID: &str = "lnk_0123456789abcdef";
 const KEY_ID: &str = "link:rust-test";
@@ -115,6 +118,7 @@ fn assert_same_files(
     assert!(differing.is_empty(), "{what}: {differing:?}");
 }
 
+#[cfg(unix)]
 fn without_owner_record(mut files: BTreeMap<String, Vec<u8>>) -> BTreeMap<String, Vec<u8>> {
     files.remove(".ocx-child-owner.json");
     files
@@ -225,6 +229,7 @@ fn two_child_homes_sharing_one_codex_home_are_serialized_and_exclusive() {
     );
 }
 
+#[cfg(unix)]
 fn swap_in_sentinel_home(codex: &Path, saved: &Path) -> BTreeMap<String, Vec<u8>> {
     fs::rename(codex, saved).unwrap();
     fs::create_dir(codex).unwrap();
@@ -240,6 +245,7 @@ fn swap_in_sentinel_home(codex: &Path, saved: &Path) -> BTreeMap<String, Vec<u8>
 
 /// An attach that crashed after its rollback snapshot and journal application: the durable
 /// snapshot is still pending and detach must recover it.
+#[cfg(unix)]
 fn crashed_attach_fixture(scratch: &Scratch) -> (ChildPaths, Vec<u8>) {
     let paths = ChildPaths::new(scratch.0.join("ocx"), scratch.0.join("codex"));
     fs::create_dir_all(&paths.opencodex_home).unwrap();
@@ -268,6 +274,7 @@ fn crashed_attach_fixture(scratch: &Scratch) -> (ChildPaths, Vec<u8>) {
     (paths, original)
 }
 
+#[cfg(unix)]
 fn detach_through_swap(
     paths: &ChildPaths,
     barrier: &Barrier,
@@ -408,6 +415,7 @@ fn offline_detach_rechecks_codex_home_identity_before_each_restore_write() {
     assert!(paths.key_file.is_file(), "link key was removed");
 }
 
+#[cfg(unix)]
 fn try_http_exchange(port: u16, raw_req: &str) -> Option<String> {
     use std::io::Read;
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
@@ -419,13 +427,16 @@ fn try_http_exchange(port: u16, raw_req: &str) -> Option<String> {
     Some(String::from_utf8_lossy(&out).into_owned())
 }
 
+#[cfg(unix)]
 fn models_request(port: u16) -> String {
     format!("GET /v1/models HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n")
 }
 
 /// Kills a leftover daemon if an assertion fails before the test cleans up.
+#[cfg(unix)]
 struct KillOnDrop(Option<u32>);
 
+#[cfg(unix)]
 impl Drop for KillOnDrop {
     fn drop(&mut self) {
         if let Some(pid) = self.0
@@ -438,6 +449,7 @@ impl Drop for KillOnDrop {
     }
 }
 
+#[cfg(unix)]
 fn read_state(ocx: &Path) -> serde_json::Value {
     serde_json::from_slice(&fs::read(ocx.join("child").join("state.json")).unwrap()).unwrap()
 }
@@ -570,6 +582,7 @@ fn attach_rollback_commits_the_restarted_prior_relay_only_after_removing_its_rec
 
 /// Starts `serve --foreground --lifecycle-start` the way a lifecycle parent does, with a
 /// start line for `generation`.
+#[cfg(unix)]
 fn spawn_lifecycle_serve(ocx: &Path, codex: &Path, port: u16, generation: &str) -> Child {
     let secret = read_state(ocx)["shutdownSecret"]
         .as_str()
@@ -601,6 +614,7 @@ fn spawn_lifecycle_serve(ocx: &Path, codex: &Path, port: u16, generation: &str) 
     child
 }
 
+#[cfg(unix)]
 fn wait_exit(child: &mut Child, timeout: Duration) -> Option<std::process::ExitStatus> {
     let mut status = None;
     wait_until(timeout, || {
@@ -614,6 +628,7 @@ fn wait_exit(child: &mut Child, timeout: Duration) -> Option<std::process::ExitS
     status
 }
 
+#[cfg(unix)]
 fn set_state_generation(ocx: &Path, generation: Option<&str>) {
     let path = ocx.join("child").join("state.json");
     let mut state = read_state(ocx);
@@ -735,6 +750,7 @@ fn lifecycle_start_requires_the_recorded_generation_and_a_commit() {
     assert!(reaper.join().unwrap().success());
 }
 
+#[cfg(unix)]
 fn spawn_foreground_relay(
     scratch: &Scratch,
     home: &MockHomeServer,
@@ -766,6 +782,7 @@ fn spawn_foreground_relay(
 
 /// Attach without a daemon, then run an operator foreground relay whose exit is reaped by a
 /// background thread (as init reaps a detached daemon).
+#[cfg(unix)]
 fn attached_foreground_relay(
     scratch: &Scratch,
     home: &MockHomeServer,
@@ -787,6 +804,7 @@ fn attached_foreground_relay(
     (ocx, codex, port, reaper)
 }
 
+#[cfg(unix)]
 fn join_within(
     reaper: std::thread::JoinHandle<std::process::ExitStatus>,
     timeout: Duration,

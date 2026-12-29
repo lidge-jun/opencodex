@@ -39,6 +39,8 @@ for `grok-acp`, `vibe-acp`, and future `agy-acp` unification:
   turn workspace creation strictly outside the OpenCodex config home, POSIX PGID (`-pid`) and
   Windows `taskkill /T /F` process-tree reaping, synchronous exit-time process registry with
   leader-exit release to avoid signalling recycled PGIDs, and `runBoundedCliCommand`.
+  `defaultAcpSpawn` is `spawnOwnedAcp` and so also starts a `grok.cmd` or `vibe-acp.cmd`
+  ([Windows batch launchers](../home-lease.md#windows-batch-launchers)).
 - `src/adapters/acp-core/profiles.ts`: reusable multi-profile store (`validAcpProfileName`,
   symlink-refusing `ensurePrivateProfileDir`, atomic selected-profile persistence under
   `withConfigMutationLockSync`, safe detach-before-delete removal, and catalog authority keys).

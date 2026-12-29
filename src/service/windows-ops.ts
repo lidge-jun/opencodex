@@ -22,6 +22,7 @@ import { writeServiceApiTokenFile } from "./guards";
 import { TASK, preferredWindowsLauncherExtension, preferredWindowsLauncherPath, windowsLauncherPaths, windowsTaskXmlPath, serviceStatePath, writeServiceInstallState, serviceSourceDir, cliEntry } from "./state";
 import { decodeSchtasksOutput, querySchtasks, schtasks, type WindowsSchedulerTaskProbe, schtasksErrorDetail, probeWindowsSchedulerTask, rollbackWindowsSchedulerTaskOwnedByAttempt } from "./windows-scheduler";
 import { buildWindowsLauncherJscript, type WindowsLauncherExtension } from "./windows-scheduler-launcher";
+import { publishServiceSelector, serviceSelector } from "./startup-selector";
 import { buildWindowsServiceScript, buildWindowsSchtasksCreateArgs, buildWindowsSchtasksCreateArgsForXml, buildWindowsLauncherVbs, resolvedWindowsTaskSid, buildWindowsTaskXmlDocument, windowsTaskRegistrationOwnedByAttempt, windowsTaskRegistrationHealthy, cachedWindowsTaskUserIds, windowsTaskLaunchMode, windowsTaskPreservedLaunchMode, windowsTaskHeadlessRewriteKeepsTriggers, WINDOWS_TASK_INTERACTIVE_MODE, type WindowsTaskLaunchMode } from "./windows-taskxml";
 
 /** The `--port <n>` baked into the Task Scheduler wrapper. Windows scheduler backend. */
@@ -122,7 +123,9 @@ export function writeWindowsSchedulerAssets(
   if (!existsSync(getConfigDir())) mkdirSync(getConfigDir(), { recursive: true });
   writeServiceApiTokenFile();
   const script = windowsServiceScriptPath();
-  writeServiceAssetWithRetry(script, buildWindowsServiceScript(cliEntry(runtime)), "utf8");
+  const entry = cliEntry(runtime);
+  publishServiceSelector(serviceSelector(entry));
+  writeServiceAssetWithRetry(script, buildWindowsServiceScript(entry), "utf8");
   // UTF-16LE + BOM: a BOM-less UTF-8 VBS mis-decodes non-ASCII (e.g. Korean) profile
   // paths on some WSH/codepage combinations — same contract as the task XML below.
   const launcher = preferredWindowsLauncherPath(extension);

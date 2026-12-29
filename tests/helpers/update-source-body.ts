@@ -19,14 +19,11 @@ export function updateSourceFunction(...args: string[]) {
     });
     const interruptedRestoreRefusal = deps.interruptedRestoreRefusal ?? (() => null);
     const { mayStart } = guardedUpdateIo(deps);
-    const restoreNpmState = deps.restoreNpmState ?? (() => ({ ok: true }));
     const npmRollbackFailure = deps.npmRollbackFailure ?? describeFailure;
     const markStateSnapshotSwapped = deps.markStateSnapshotSwapped ?? recordSwap;
-    const retireNpmStateSnapshot = deps.retireNpmStateSnapshot ?? (() => {});
-    const retireNpmStateSnapshotIfHealthy = deps.retireNpmStateSnapshotIfHealthy ?? (() => {});
-    const execute = new Function(...args.slice(0, -1), "createNpmStateSnapshotIfAllowed", "interruptedRestoreRefusal", "mayStart", "markStateSnapshotSwapped", "restoreNpmState", "npmRollbackFailure", "retireNpmStateSnapshot", "retireNpmStateSnapshotIfHealthy", args.at(-1)!);
+    const execute = new Function(...args.slice(0, -1), "createNpmStateSnapshotIfAllowed", "interruptedRestoreRefusal", "mayStart", "markStateSnapshotSwapped", "npmRollbackFailure", "selectorRepairHint", args.at(-1)!);
     // Rollback evidence of the npm lane; own bindings, so an extracted body cannot leak them as globals.
-    return execute({ failedStart: null, npmBackup: null, latestStateSnapshot: null, stopAttempted: false, ...deps, ...guardedUpdateIo(deps) },
-      createNpmStateSnapshotIfAllowed, interruptedRestoreRefusal, mayStart, markStateSnapshotSwapped, restoreNpmState, npmRollbackFailure, retireNpmStateSnapshot, retireNpmStateSnapshotIfHealthy);
+    return execute({ activationJournal: null, get launcherState() { return this; }, failedStart: null, npmBackup: null, latestStateSnapshot: null, stopAttempted: false, ...deps, ...guardedUpdateIo(deps) },
+      createNpmStateSnapshotIfAllowed, interruptedRestoreRefusal, mayStart, markStateSnapshotSwapped, npmRollbackFailure, deps.selectorRepairHint ?? (() => "fixture repair hint"));
   };
 }

@@ -238,7 +238,7 @@ The script finds a suite in that folder by its source text. The file has to cont
 script). Such a suite needs no edit there. One that reaches a namespace only through another module or program is not found, so
 check that a new suite appears in the job summary. The script requires the home swap, runner, simulator, ACP and link suites.
 The discovery test also checks for `tests/e2e-style/parity-pool-d12.test.ts`, which runs nine real-process
-cases and three controls. The test simulating a denied namespace lives in `tests/ci-workflows/parity-pool-netns.test.ts`.
+cases and five controls. The test simulating a denied namespace lives in `tests/ci-workflows/parity-pool-netns.test.ts`.
 A suite that starts a child `bun test` writes the child's report to `OCX_NETNS_REPORT_DIR`, where its cases are
 counted too, as `parity-harness-home-swap.test.ts` does. A case in such a suite may not be skipped on hosted Ubuntu for any reason.
 `rust-crates.yml` starts the job for a change of `src/`, `ocx-child` or a crate it links, the harness, the suites, their helpers and fixtures or `scripts/`
