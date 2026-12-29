@@ -15,7 +15,7 @@ import { getConfigDir, withConfigDirHardeningSettled } from "../config/paths";
 import { apiKeyTransportConfigError, modelCapabilitiesConfigError, mergeModelCapabilities } from "../config/provider-validation";
 import { githubCopilotHostConfigError, normalizeGithubCopilotHost } from "../oauth/github-copilot-host";
 import { hasHelpFlag, printSubcommandUsage } from "./help";
-import { getProviderRegistryEntry, PROVIDER_REGISTRY } from "../providers/registry";
+import { providerCapabilityError, getProviderRegistryEntry, PROVIDER_REGISTRY } from "../providers/registry";
 import { providerConfigSeed } from "../providers/derive";
 import { assertAnthropicInstanceLoginConfig } from "../oauth/store-anthropic-instance";
 import { oauthCredentialSlot } from "../oauth/credential-siblings";
@@ -163,6 +163,7 @@ function handleList(args: string[], active: boolean = localProvidersActive()): v
   const entries = configured.map(name => {
     const prov = config.providers[name];
     const registryEntry = getProviderRegistryEntry(name);
+    const unavailable = providerCapabilityError(name, prov);
     return {
       name,
       adapter: prov.adapter,
@@ -170,7 +171,8 @@ function handleList(args: string[], active: boolean = localProvidersActive()): v
       authMode: prov.authMode ?? "key",
       defaultModel: prov.defaultModel ?? null,
       isDefault: name === config.defaultProvider,
-      source: registryEntry ? "registry" : "custom",
+      source: registryEntry || unavailable ? "registry" : "custom",
+      ...(unavailable ? { unavailable: unavailable.code } : {}),
       models: prov.models ?? [],
       active,
     };
@@ -191,7 +193,8 @@ function handleList(args: string[], active: boolean = localProvidersActive()): v
     const prov = config.providers[name];
     const isDefault = name === config.defaultProvider ? " (default)" : "";
     const registryEntry = getProviderRegistryEntry(name);
-    const source = registryEntry ? "" : " [custom]";
+    const unavailable = providerCapabilityError(name, prov);
+    const source = unavailable ? ` [${unavailable.code}]` : registryEntry ? "" : " [custom]";
     const model = prov.defaultModel ? ` model=${prov.defaultModel}` : "";
     console.log(`  ${name}${isDefault}${source}  adapter=${prov.adapter}${model}`);
   }
@@ -280,6 +283,11 @@ async function handleAdd(args: string[], deps: ProviderCommandDeps): Promise<voi
       process.exit(1);
     }
 
+    const unsupported = providerCapabilityError(name);
+    if (unsupported) {
+      console.error(unsupported.message);
+      process.exit(1);
+    }
     let provConfig: OcxProviderConfig;
     const registryEntry = getProviderRegistryEntry(name);
 
@@ -397,6 +405,11 @@ async function handleAdd(args: string[], deps: ProviderCommandDeps): Promise<voi
       provConfig.modelCosts = existingProvider.modelCosts;
     }
     if (allowPrivateNetwork) provConfig.allowPrivateNetwork = true;
+    const destinationError = providerCapabilityError(name, provConfig);
+    if (destinationError) {
+      console.error(destinationError.message);
+      process.exit(1);
+    }
     // New auth/path overrides use the management owner's completed-row contract.
     // Validate overrides before registration state changes; the full candidate is
     // validated again by validateAndSave for every local save.
@@ -620,6 +633,11 @@ function handleSetDefault(args: string[]): void {
     process.exit(1);
   }
 
+  const unavailable = providerCapabilityError(name, config.providers[name]);
+  if (unavailable) {
+    console.error(unavailable.message);
+    process.exit(1);
+  }
   if (config.defaultProvider === name) {
     if (wantsJson) {
       console.log(JSON.stringify({ action: "noop", provider: name, defaultProvider: name, needsSync: false }, null, 2));

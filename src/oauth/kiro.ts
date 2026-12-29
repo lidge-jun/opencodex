@@ -8,6 +8,7 @@
  * profileArn/region/client registration are persisted per OCX account so switching the account pool
  * never combines one account's access token with another account's local Kiro profile metadata.
  */
+import { reportRotatedToken, sendTokenRequest, type ReportRotatedToken } from "./credential-protocol/exchange";
 import type { KiroOAuthMetadata, OAuthController, OAuthCredentials } from "./types";
 import {
   discardKiroCliSessionRecovery,
@@ -607,8 +608,9 @@ async function kiroTokenRefreshError(response: Response, awsSsoRefresh = false):
   return new KiroTokenRefreshError(response.status, oauthError, refreshAttention);
 }
 
-async function readTokenResponse(res: Response, oldRefresh: string): Promise<OAuthCredentials> {
+async function readTokenResponse(res: Response, oldRefresh: string, onRotated?: ReportRotatedToken): Promise<OAuthCredentials> {
   const data = (await res.json()) as { accessToken?: string; refreshToken?: string; expiresIn?: number };
+  await reportRotatedToken(data.refreshToken, oldRefresh, onRotated);
   if (!data.accessToken) throw new Error("Kiro refresh returned no accessToken");
   return {
     access: data.accessToken,
@@ -622,22 +624,23 @@ function kiroRefreshSignal(signal?: AbortSignal): AbortSignal {
   return signal ? AbortSignal.any([signal, timeout]) : timeout;
 }
 
-async function refreshKiroDesktopToken(refresh: string, signal?: AbortSignal, metadata?: KiroOAuthMetadata): Promise<OAuthCredentials> {
+async function refreshKiroDesktopToken(refresh: string, signal?: AbortSignal, metadata?: KiroOAuthMetadata, onRotated?: ReportRotatedToken): Promise<OAuthCredentials> {
   const region = resolveKiroRegion(metadata);
-  const res = await fetch(REFRESH_URL.replace("{region}", region), {
+  const res = await sendTokenRequest(REFRESH_URL.replace("{region}", region), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ refreshToken: refresh }),
     signal: kiroRefreshSignal(signal),
   });
   if (!res.ok) throw await kiroTokenRefreshError(res);
-  return readTokenResponse(res, refresh);
+  return readTokenResponse(res, refresh, onRotated);
 }
 
 async function refreshAwsSsoOidcToken(
   refresh: string,
   signal?: AbortSignal,
   credential?: OAuthCredentials,
+  onRotated?: ReportRotatedToken,
 ): Promise<OAuthCredentials> {
   let metadata = credential?.kiro;
   if (!metadata) {
@@ -658,9 +661,9 @@ async function refreshAwsSsoOidcToken(
   }
   const clientId = metadata?.clientId;
   const clientSecret = metadata?.clientSecret;
-  if (!clientId || !clientSecret) return refreshKiroDesktopToken(refresh, signal, metadata);
+  if (!clientId || !clientSecret) return refreshKiroDesktopToken(refresh, signal, metadata, onRotated);
   const region = resolveKiroRegion(metadata);
-  const run = async (refreshToken: string): Promise<Response> => fetch(OIDC_URL.replace("{region}", region), {
+  const run = async (refreshToken: string): Promise<Response> => sendTokenRequest(OIDC_URL.replace("{region}", region), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -673,7 +676,7 @@ async function refreshAwsSsoOidcToken(
   });
   const res = await run(refresh);
   if (!res.ok) throw await kiroTokenRefreshError(res, true);
-  return readTokenResponse(res, refresh);
+  return readTokenResponse(res, refresh, onRotated);
 }
 
 function matchingRotatedKiroCliCredential(
@@ -747,37 +750,26 @@ async function localKiroCliSessionBelongsToUser(
   return current !== null && (current.refresh || current.access) === (local.refresh || local.access);
 }
 
+/** One exchange of one token. The fallback to the Kiro CLI login is a second exchange, see kiroCliCredentialFor. */
 export async function refreshKiroToken(
   refresh: string,
   signal?: AbortSignal,
   credential?: OAuthCredentials,
-  options: { cliRunner?: KiroCliRunner } = {},
+  _accountId?: string,
+  onRotated?: ReportRotatedToken,
 ): Promise<OAuthCredentials> {
   if (!refresh) throw new Error("Kiro: no refresh token available (re-run `kiro-cli login`).");
-  try {
-    return await refreshAwsSsoOidcToken(refresh, signal, credential);
-  } catch (error) {
-    if (!(error instanceof KiroTokenRefreshError) || error.httpStatus !== 400) throw error;
-    if (!credential) throw error;
-    const local = matchingRotatedKiroCliCredential(refresh, credential);
-    if (!local) throw error;
-    if (!await localKiroCliSessionBelongsToUser(credential, local, options.cliRunner ?? defaultKiroCliRunner, signal)) {
-      throw error;
-    }
-    const retryMetadata = metadataForRotatedKiroCliCredential(credential, local);
-    try {
-      const fresh = await refreshAwsSsoOidcToken(local.refresh, signal, {
-        ...credential,
-        refresh: local.refresh,
-        kiro: retryMetadata,
-      });
-      return { ...fresh, kiro: retryMetadata };
-    } catch (recoveryError) {
-      // A failed CLI fallback may use the desktop endpoint. Retain the original AWS SSO
-      // attention evidence on another input rejection; transient recovery stays retryable.
-      if (error.refreshAttention && recoveryError instanceof KiroTokenRefreshError
-        && recoveryError.httpStatus === 400 && recoveryError.oauthError === undefined) throw error;
-      throw recoveryError;
-    }
-  }
+  return await refreshAwsSsoOidcToken(refresh, signal, credential, onRotated);
+}
+
+/**
+ * The Kiro CLI login that may replace a refused stored token: another token of the same profile, held by
+ * the same proven user. Undefined when there is none.
+ */
+export async function kiroCliCredentialFor(
+  credential: OAuthCredentials, options: { cliRunner?: KiroCliRunner; signal?: AbortSignal } = {},
+): Promise<OAuthCredentials | undefined> {
+  const local = matchingRotatedKiroCliCredential(credential.refresh, credential);
+  if (!local || !await localKiroCliSessionBelongsToUser(credential, local, options.cliRunner ?? defaultKiroCliRunner, options.signal)) return undefined;
+  return { ...credential, refresh: local.refresh, kiro: metadataForRotatedKiroCliCredential(credential, local) };
 }

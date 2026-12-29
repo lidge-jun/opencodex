@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { handleClientIntegrationCommand as command, handleCommandcodeCommand } from "../../src/cli/integrations";
+import { handleClientIntegrationCommand as command, handleCommandcodeCommand, handleZcodeCommand } from "../../src/cli/integrations";
 import { handleIntegrationPreviewCommand as leaf } from "../../src/cli/integration-preview";
 import { decodeIntegrationPlan, FILE_INTEGRATION_CLIENTS } from "../../src/cli/integration-plan-dto";
 import { parseIntegrationMutationPlan as guiDecode } from "../../gui/src/pages/integrations/integration-api";
@@ -128,7 +128,7 @@ describe("preview wire and failure contracts", () => {
   });
   test.each([
     ["restore", "--op", "operation-one", "--preview"],
-    ["restore", "--op-id", "operation-one", "--preview", "--client", "aside", "--profile", "2", "--confirm-drift"],
+    ["restore", "--op", "operation-one", "--preview", "--client", "aside", "--profile", "2", "--confirm-drift"],
   ])("restore preview exact scope %j", async (...args) => {
     const aside = args.includes("aside");
     const f = fixture({ ...plan, operation: "restore", ...(aside ? { clientId: "aside", profileId: 2 } : {}) });
@@ -197,6 +197,21 @@ describe("preview wire and failure contracts", () => {
       expect(hits).toBe(1); expect(out.mock.calls).toEqual([]);
     } finally { await server.stop(true); }
   });
+});
+
+test("all restore entry points refuse the retired operation flag before discovery", async () => {
+  const f = fixture();
+  for (const restore of [command, handleCommandcodeCommand, handleZcodeCommand]) {
+    for (const mode of [[], ["--preview"], ["--plan-fingerprint", token]]) {
+      for (const flags of [["--op-id", "old"], ["--op-id=old"], ["--op", "new", "--op-id", "old"]]) {
+        expect(await restore(["restore", ...flags, ...mode, "--json"], f.deps)).toBe(2);
+      }
+    }
+  }
+  expect(f.probes()).toBe(0);
+  expect(f.calls).toEqual([]);
+  expect(out).not.toHaveBeenCalled();
+  expect(err).toHaveBeenCalled();
 });
 
 const invalidArgs = [

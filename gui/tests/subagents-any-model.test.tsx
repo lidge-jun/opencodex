@@ -75,7 +75,7 @@ async function pick(label: string, option: string) {
 
 test("off by default, as the last row, beside the ordinary first-choice controls", async () => {
   await mount();
-  expect(toggle()!.getAttribute("aria-pressed")).toBe("false");
+  expect(toggle()!.getAttribute("aria-checked")).toBe("false");
   const rows = Array.from(container.querySelectorAll(".swi-delegation-row"));
   expect(rows.at(-1)!.classList.contains("swi-any-model")).toBe(true);
   expect(menu("Sub-agent delegation")).not.toBeNull();
@@ -86,7 +86,7 @@ test("turning it on swaps the two first-choice rows for one default menu", async
   await mount();
   await click(toggle()!);
   expect(puts).toEqual([{ subagentAnyModel: true }]);
-  expect(toggle()!.getAttribute("aria-pressed")).toBe("true");
+  expect(toggle()!.getAttribute("aria-checked")).toBe("true");
   expect(menu("Sub-agent delegation")).toBeNull();
   expect(container.querySelector('button[aria-label="Also save as a Codex default"]')).toBeNull();
   expect(menu("When no model is named")!.textContent).toContain("Same as the parent session");

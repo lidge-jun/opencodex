@@ -88,7 +88,11 @@ export async function issueEphemeralLink(ctx: ManagementContext, state: LinkRout
         writeStoreFor(ctx, { ...current, links: [...current.links.filter(link => link.id !== prior?.id), record] });
         return "written";
       });
-    } catch { return fail("link_issue_failed", "The link could not be issued.", 503); }
+    } catch {
+      // The write can throw after its rename, with the previous generation already gone.
+      state.listener.pruneChildAcpQuotas?.();
+      return fail("link_issue_failed", "The link could not be issued.", 503);
+    }
     if (outcome === "changed") return fail("link_changed", "The instance's link changed while this was issued; nothing was written. Try again.", 409);
     if (outcome === "removal") return removalInProgress();
     if (outcome !== "written") return fail(outcome, REFUSALS[outcome], 409);

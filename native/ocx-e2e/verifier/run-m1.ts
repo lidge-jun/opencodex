@@ -1,41 +1,68 @@
+import { ALLOW_RULES } from "../compare/allowlist";
+import { readRunLedger } from "./ledger";
+import { M1_SCENARIOS, scenario as lookup } from "../sim/cases";
 import { createHash } from "node:crypto";
-import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, posix, relative, resolve } from "node:path";
+import { checkCustomCa, type CustomCaReport } from "../drive/custom-ca";
+import { createTemporaryFolder, removeTemporaryFolder } from "../drive/guards";
+import { errorText, stopAfter, TeardownError } from "../drive/launch";
+import { isInNamespace } from "../drive/loopback";
+import { checkEgress, requireNamespace } from "../drive/network";
+import type { TeardownReport } from "../drive/protocol";
+import { checkKnownDifferences, describeKnown } from "../compare/known-differences";
 import { compareTraces, validateScenarioInvariants } from "./comparator";
-import { R09_DECLARED_PROJECTION } from "./wave2-cooldown";
+import { parseKnownDifferences, writeKnownDifferences } from "./known-registry";
+import { crossesMidnight } from "./wave2-dashboard";
 import {
+  concludeScenario,
   executeScenario,
+  checkStartup,
+  inspectUpstream,
+  resetUpstream,
   REPO_ROOT,
   startEngine,
   startUpstream,
+  TS_CONFIG_ADDITIONS,
   validateLoopbackUpstreamUrl,
   type EngineLaunchOptions,
+  type UpstreamHandle,
   type UpstreamLaunchOptions,
 } from "./engine-runner";
 import {
-  M1_SCENARIOS,
   type EngineKind,
+  type RunIsolation,
   type RunsJsonlRow,
   type ScenarioId,
   type ScenarioTrace,
   type VerdictState,
 } from "./types";
 
+export const { version: packageVersion } = JSON.parse(readFileSync(resolve(REPO_ROOT, "package.json"), "utf8")) as { version: string };
 const DEFAULT_UPSTREAM_SCRIPT = "native/ocx-e2e/upstream/server.ts";
 const UPSTREAM_DIR_REL = "native/ocx-e2e/upstream";
-const VERIFIER_DIR_REL = "native/ocx-e2e/verifier";
+/** The verifier, the code that runs the engines and the code that decides what is compared. */
+const HARNESS_DIRS_REL = ["native/ocx-e2e/sim", "native/ocx-e2e/compare", "native/ocx-e2e/drive", "native/ocx-e2e/schema", "native/ocx-e2e/mutate", "native/ocx-e2e/verifier"];
+/** What decides the result besides them. */
+const RULES_REL = "native/ocx-e2e/rules.json";
+// Hash the validated policy from which the comparator compiled its patterns. Reading the
+// file again could describe a replacement that never took effect in this process.
+const effectiveRules = JSON.stringify({ rules: ALLOW_RULES });
+const KNOWN_DIFFERENCES_REL = "native/ocx-e2e/known-differences.json";
 const KNOWN_CLI_FLAGS = new Set([
   "--engine-a",
   "--engine-b",
   "--rust-bin",
   "--allow-stale-rust-bin",
+  "--allow-open-egress",
   "--upstream-script",
   "--upstream-cmd",
   "--upstream-url",
   "--out-jsonl",
   "--cases",
+  "--ledger",
   "--run-id",
+  "--update-known-differences",
   "--help",
   "-h",
 ]);
@@ -45,12 +72,17 @@ export interface CliArgs {
   engineB: EngineKind;
   rustBin?: string;
   allowStaleRustBin: boolean;
+  /** Run without a network namespace, so the engines can reach the public network. */
+  allowOpenEgress: boolean;
   upstreamScript?: string;
   upstreamCmd?: string;
   upstreamUrl?: string;
+  ledger?: string;
   outJsonl?: string;
   cases: ScenarioId[];
   runId: string;
+  /** Rewrite known-differences.json with what this run finds. */
+  updateKnownDifferences: boolean;
   rawCommand: string;
 }
 
@@ -98,11 +130,14 @@ export function parseCliArgs(argv: string[]): CliArgs {
   let engineB: EngineKind = "ts";
   let rustBin: string | undefined;
   let allowStaleRustBin = false;
+  let allowOpenEgress = false;
   let upstreamScript: string | undefined;
   let upstreamCmd: string | undefined;
   let upstreamUrl: string | undefined;
+  let ledger: string | undefined;
   let outJsonl: string | undefined;
   let casesRaw: string | undefined;
+  let updateKnown = false;
   let runId = `m1-${new Date().toISOString().replace(/[:.]/g, "-")}`;
 
   for (let i = 0; i < argv.length; i++) {
@@ -118,6 +153,8 @@ export function parseCliArgs(argv: string[]): CliArgs {
       i++;
     } else if (arg === "--allow-stale-rust-bin") {
       allowStaleRustBin = true;
+    } else if (arg === "--allow-open-egress") {
+      allowOpenEgress = true;
     } else if (arg === "--upstream-script") {
       upstreamScript = requireOperand(argv, i, "--upstream-script");
       i++;
@@ -130,15 +167,20 @@ export function parseCliArgs(argv: string[]): CliArgs {
     } else if (arg === "--out-jsonl") {
       outJsonl = requireOperand(argv, i, "--out-jsonl");
       i++;
+    } else if (arg === "--ledger") {
+      if (ledger) throw new Error("Only one --ledger file or directory may be supplied");
+      ledger = requireOperand(argv, i++, arg);
     } else if (arg === "--cases") {
       casesRaw = requireOperand(argv, i, "--cases");
       i++;
     } else if (arg === "--run-id") {
       runId = requireOperand(argv, i, "--run-id");
       i++;
+    } else if (arg === "--update-known-differences") {
+      updateKnown = true;
     } else if (arg === "--help" || arg === "-h") {
       console.log(
-        "Usage: bun native/ocx-e2e/verifier/run-m1.ts --engine-a ts --engine-b ts|rust [--rust-bin <path>] [--upstream-script <path>|--upstream-cmd <cmd>|--upstream-url <url>] [--out-jsonl <path>] [--cases R01,R02,...] [--run-id <id>]",
+        "Usage: bun native/ocx-e2e/verifier/run-m1.ts --engine-a ts --engine-b ts|rust [--rust-bin <path>] [--allow-stale-rust-bin] [--allow-open-egress] [--upstream-script <path>|--upstream-cmd <cmd>|--upstream-url <url>] [--out-jsonl <path>] [--ledger <file-or-directory>] [--cases R01,R02,...] [--run-id <id>] [--update-known-differences]",
       );
       process.exit(0);
     } else {
@@ -153,17 +195,25 @@ export function parseCliArgs(argv: string[]): CliArgs {
     );
   }
 
+  if (ledger && (updateKnown || engineA === engineB)) throw new Error("--ledger needs a TS/Rust comparison without registry updates");
+  if (updateKnown && (engineA !== "ts" || engineB !== "rust" || casesRaw !== undefined || allowStaleRustBin || upstreamCount > 0)) {
+    throw new Error("--update-known-differences needs --engine-a ts --engine-b rust, all scenarios, a current binary and the built-in upstream");
+  }
+
   return {
     engineA,
     engineB,
     rustBin,
     allowStaleRustBin,
+    allowOpenEgress,
     upstreamScript,
     upstreamCmd,
     upstreamUrl,
+    ledger,
     outJsonl,
     cases: casesRaw !== undefined ? parseCases(casesRaw) : [...M1_SCENARIOS],
     runId,
+    updateKnownDifferences: updateKnown,
     rawCommand: ["bun", "native/ocx-e2e/verifier/run-m1.ts", ...argv.map(quoteShellArg)].join(" "),
   };
 }
@@ -197,7 +247,7 @@ export function computeFileSha256(absPath: string): string | null {
   return createHash("sha256").update(readFileSync(absPath)).digest("hex");
 }
 
-function listTsFilesSorted(dirRel: string): string[] {
+function listTsFilesSorted(dirRel: string, all = false): string[] {
   const rootAbs = resolve(REPO_ROOT, dirRel);
   if (!existsSync(rootAbs)) return [];
   const results: string[] = [];
@@ -206,7 +256,7 @@ function listTsFilesSorted(dirRel: string): string[] {
       const childAbs = resolve(currentAbs, entry.name);
       if (entry.isDirectory()) {
         walk(childAbs);
-      } else if (entry.isFile() && entry.name.endsWith(".ts")) {
+      } else if (entry.isFile() && (all || entry.name.endsWith(".ts"))) {
         const rel = relative(REPO_ROOT, childAbs).split("\\").join(posix.sep);
         results.push(rel);
       }
@@ -217,25 +267,39 @@ function listTsFilesSorted(dirRel: string): string[] {
   return results;
 }
 
-function hashFiles(relPaths: string[]): string | null {
-  if (relPaths.length === 0) return null;
-  const hash = createHash("sha256");
-  let foundAny = false;
-  for (const rel of relPaths) {
+/** File contents by path, or null for a file that does not exist. */
+type FileContents = Map<string, Buffer | null>;
+
+function readFiles(relPaths: string[]): FileContents {
+  return new Map(relPaths.map((rel) => {
     const abs = resolve(REPO_ROOT, rel);
-    hash.update(rel);
-    hash.update("\0");
-    if (existsSync(abs)) {
-      foundAny = true;
-      hash.update(readFileSync(abs));
-    }
-    hash.update("\0");
-  }
-  return foundAny ? hash.digest("hex").slice(0, 16) : null;
+    return [rel, existsSync(abs) ? readFileSync(abs) : null];
+  }));
 }
 
-export function computeHarnessHash(): string {
-  return hashFiles(listTsFilesSorted(VERIFIER_DIR_REL)) ?? createHash("sha256").digest("hex").slice(0, 16);
+function hashContents(files: FileContents): string | null {
+  if ([...files.values()].every((bytes) => bytes === null)) return null;
+  const hash = createHash("sha256");
+  for (const [rel, bytes] of files) {
+    hash.update(rel);
+    hash.update("\0");
+    if (bytes !== null) hash.update(bytes);
+    hash.update("\0");
+  }
+  return hash.digest("hex").slice(0, 16);
+}
+
+export function listHarnessFiles(): string[] {
+  return [...HARNESS_DIRS_REL.flatMap(dir => listTsFilesSorted(dir)), KNOWN_DIFFERENCES_REL, RULES_REL];
+}
+
+export function readHarnessFiles(): FileContents {
+  const files = readFiles(listHarnessFiles().filter(path => path !== RULES_REL));
+  return files.set(RULES_REL, Buffer.from(effectiveRules));
+}
+
+export function computeHarnessHash(files: FileContents = readHarnessFiles()): string {
+  return hashContents(files) ?? createHash("sha256").digest("hex").slice(0, 16);
 }
 
 type ResolvedUpstreamSource =
@@ -277,7 +341,7 @@ export function computeFixtureHash(source: ResolvedUpstreamSource): string | nul
     return hash.digest("hex").slice(0, 16);
   }
   if (source.isUpstreamDirFixture) {
-    return hashFiles(listTsFilesSorted(UPSTREAM_DIR_REL));
+    return hashContents(readFiles([...listTsFilesSorted(UPSTREAM_DIR_REL), ...listTsFilesSorted("native/ocx-e2e/cases", true)]));
   }
   const abs = resolve(REPO_ROOT, source.script);
   if (existsSync(abs)) {
@@ -323,32 +387,50 @@ function osLabel(): string {
   return process.platform;
 }
 
-/**
- * Partition requested scenarios into isolated engine sessions so:
- * - R06 always runs with zero prior combo cooldown from R05
- * - R08 always runs in a brand-new OPENCODEX_HOME with empty usage.jsonl & logs
- * - Non-interfering scenarios share one clean boot (with R04 before R05)
- */
-function buildIsolatedSessions(cases: ScenarioId[]): ScenarioId[][] {
-  const group1Order: ScenarioId[] = ["R01", "R02", "R03", "R07A", "R07B", "R07C", "R04", "R05"];
-  const requested = new Set(cases);
-  const sessions: ScenarioId[][] = [];
+/** How the processes of a run ended. */
+interface ShutdownLog {
+  teardowns: RunIsolation["teardowns"];
+  /** Failed shutdowns. The processes have ended by then, so the comparison goes on and the run fails at the end. */
+  problems: string[];
+}
 
-  const g1 = group1Order.filter((id) => requested.has(id));
-  if (g1.length > 0) sessions.push(g1);
-  if (requested.has("R06")) sessions.push(["R06"]);
-  if (requested.has("R08")) sessions.push(["R08"]);
-  // Combo cooldowns and dashboard reads each start from a fresh home.
-  if (requested.has("R09")) sessions.push(["R09"]);
-  if (requested.has("R10")) sessions.push(["R10"]);
+async function startRecorded<T>(name: RunIsolation["teardowns"][number]["process"], start: () => Promise<T>, log: ShutdownLog): Promise<T> {
+  try {
+    return await start();
+  } catch (err) {
+    if (err instanceof TeardownError) log.teardowns.push({ process: name, ...err.report });
+    throw err;
+  }
+}
 
-  return sessions;
+async function stopRecorded(
+  name: RunIsolation["teardowns"][number]["process"],
+  stop: () => Promise<TeardownReport | undefined>,
+  failure: unknown,
+  log: ShutdownLog,
+): Promise<void> {
+  try {
+    const report = await stopAfter(stop, failure);
+    if (report) log.teardowns.push({ process: name, ...report });
+  } catch (err) {
+    if (err instanceof TeardownError) log.teardowns.push({ process: name, ...err.report });
+    if (failure !== undefined) throw err;
+    log.problems.push(err instanceof Error ? err.message : String(err));
+  }
+}
+
+/** A midnight crossing may invalidate a comparison window, never a leak or a bad recording.
+ * Use the same one-engine checks and secret scan as the normal path before discarding an attempt. */
+export function assertRepeatable(trace: ScenarioTrace): void {
+  const result = compareTraces(trace, trace);
+  if (!result.ok) throw new Error(trace.scenario + ": unsafe to repeat after a failed single-engine check at midnight");
 }
 
 async function runEngineSuite(
   engineOptions: Omit<EngineLaunchOptions, "upstreamBaseUrl">,
   upstreamBaseUrl: string,
   cases: ScenarioId[],
+  log: ShutdownLog,
   provenanceCheck?: { candidateSha: string | null; allowStale: boolean },
 ): Promise<{
   traces: Map<ScenarioId, ScenarioTrace>;
@@ -357,17 +439,21 @@ async function runEngineSuite(
   staleReason: string | null;
 }> {
   const traces = new Map<ScenarioId, ScenarioTrace>();
-  const sessions = buildIsolatedSessions(cases);
+  const sessions = [...cases];
   let buildSha: string | null = null;
   let buildDirty: boolean | null = null;
 
-  for (const sessionCases of sessions) {
-    const engine = await startEngine({
+  for (let scenario = sessions.shift(); scenario; scenario = sessions.shift()) {
+    // Startup probes belong to the new engine, never to the preceding trace.
+    await resetUpstream(upstreamBaseUrl, scenario);
+    const fixture = lookup(scenario);
+    const engine = await startRecorded(engineOptions.kind, () => startEngine({
       ...engineOptions,
       upstreamBaseUrl,
-      // R10 runs alone and reads back the secret-bearing p3 it adds.
-      ...(sessionCases.includes("R10") ? { configVariant: "r10-dashboard" as const } : {}),
-    });
+      fixture,
+    }), log);
+    let trace: ScenarioTrace;
+    let failure: unknown;
     try {
       if (engineOptions.kind === "rust") {
         buildSha = engine.buildSha;
@@ -384,23 +470,48 @@ async function runEngineSuite(
           }
         }
       }
-      for (const scenario of sessionCases) {
-        const trace = await executeScenario(engine, upstreamBaseUrl, scenario);
-        traces.set(scenario, trace);
-      }
+      trace = await executeScenario(engine, upstreamBaseUrl, scenario);
+    } catch (err) {
+      failure = err;
+      throw err;
     } finally {
-      await engine.stop();
+      await stopRecorded(engineOptions.kind, engine.stop, failure, log);
     }
+    const assigned = { enginePort: engine.port, upstreamPort: Number(new URL(upstreamBaseUrl).port), adminToken: engine.adminToken, packageVersion };
+    const finished = await concludeScenario(engine, trace, upstreamBaseUrl, assigned);
+    if (finished.dashboard && crossesMidnight(finished.dashboard)) {
+      assertRepeatable(finished);
+      console.log(scenario + " of the " + engineOptions.kind + " engine ran across midnight UTC, so it is repeated with a new engine.");
+      sessions.unshift(scenario);
+      continue;
+    }
+    traces.set(scenario, finished);
   }
 
   return { traces, buildSha, buildDirty, staleReason: null };
 }
 
-function writeJsonlRows(outPath: string, rows: RunsJsonlRow[]): void {
+function writeJsonlRows(outPath: string, rows: RunsJsonlRow[], isolation?: RunIsolation): void {
   const abs = resolve(REPO_ROOT, outPath);
   mkdirSync(dirname(abs), { recursive: true });
-  const lines = rows.map((r) => JSON.stringify(r)).join("\n") + "\n";
+  const lines = rows.map((r) => JSON.stringify(isolation ? { ...r, isolation } : r)).join("\n") + "\n";
   appendFileSync(abs, lines, "utf8");
+}
+
+function printIsolation({ egress, customCa }: RunIsolation): void {
+  const network = egress.blocked
+    ? `IP connections blocked by a network namespace (${egress.probes.map((probe) => `${probe.target}: ${probe.outcome}`).join(", ")})`
+    : `OPEN (${egress.reason ?? "the probes were not refused"})`;
+  console.log(`Public network: ${network}`);
+  console.log(`Custom certificate authority: ${customCa.available ? `trusted through ${customCa.variable}` : `unavailable (${customCa.reason})`}`);
+}
+
+function printTeardowns({ teardowns }: RunIsolation): void {
+  for (const { process: name, leftovers } of teardowns) {
+    if (leftovers.length === 0) continue;
+    const list = leftovers.map((note) => `${note.executable ?? "unknown program"} (pid ${note.pid})`).join(", ");
+    console.log(`Left over after the ${name} process ended: ${list}`);
+  }
 }
 
 function printSummaryTable(args: CliArgs, rows: RunsJsonlRow[]): void {
@@ -464,9 +575,13 @@ export function computeEngineColumns(
 }
 
 export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: RunsJsonlRow[] }> {
+  const ledger = readRunLedger(args);
   const upstreamSource = resolveUpstreamSource(args);
   const headSha = getGitHeadSha();
-  const harnessHash = computeHarnessHash();
+  // The list of known differences is judged by these bytes too, so that the hash names the list that decided the run.
+  const harnessFiles = readHarnessFiles();
+  let harnessHash = computeHarnessHash(harnessFiles);
+  if (ledger) harnessHash = createHash("sha256").update(harnessHash + ledger.evidence.digest).digest("hex").slice(0, 16);
   const fixtureHash = computeFixtureHash(upstreamSource);
   const os = osLabel();
   const toolchain = `bun ${Bun.version}`;
@@ -503,6 +618,7 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
         command: args.rawCommand,
         evidence: reason,
       }));
+      if (ledger) for (const row of rows) row.ledger = ledger.evidence;
       if (args.outJsonl) writeJsonlRows(args.outJsonl, rows);
       printSummaryTable(args, rows);
       return { exitCode: 2, rows };
@@ -515,7 +631,7 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
   let stagedRustBin: string | null = null;
   let rustBinSha256: string | null = null;
   if (needsRust && resolvedRust) {
-    stagedRustDir = mkdtempSync(join(tmpdir(), "ocx-e2e-rust-bin-"));
+    stagedRustDir = createTemporaryFolder("ocx-e2e-rust-bin");
     stagedRustBin = join(stagedRustDir, basename(resolvedRust));
     copyFileSync(resolvedRust, stagedRustBin);
     chmodSync(stagedRustBin, 0o755);
@@ -537,28 +653,40 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
           `Upstream server script not found at ${scriptAbs}; pass --upstream-script, --upstream-cmd, or --upstream-url`,
         );
       }
-      upstreamOpts.upstreamScript = upstreamSource.script;
+      if (args.upstreamScript) upstreamOpts.upstreamScript = upstreamSource.script;
     }
 
-    const upstream = await startUpstream(upstreamOpts);
-    try {
+    const log: ShutdownLog = { teardowns: [], problems: [] };
+    const egress = await checkEgress();
+    const customCa = await startRecorded("certificate check", checkCustomCa, log).catch((err: unknown): CustomCaReport => {
+      const reason = "The certificate check failed: " + errorText(err);
+      log.problems.push(reason);
+      return { available: false, variable: "NODE_EXTRA_CA_CERTS", reason };
+    });
+    const isolation: RunIsolation = { egress, customCa, tsConfigAdditions: TS_CONFIG_ADDITIONS, teardowns: log.teardowns };
+    printIsolation(isolation);
+    const { allowOpenEgress } = args;
+
+    // The result is worked out after the upstream has stopped too, because an update needs a clean shutdown.
+    const compareEngines = async (upstream: UpstreamHandle): Promise<() => { exitCode: number; rows: RunsJsonlRow[] }> => {
       let rustBuildSha: string | null = null;
       let rustBuildDirty: boolean | null = null;
 
       // Fast E1 provenance preflight when Rust is requested: fail immediately with STALE (exit 3)
       // before burning a full TS run if the binary's /healthz buildSha/buildDirty fails provenance.
       if (needsRust && stagedRustBin) {
-        const probeEngine = await startEngine({
+        const rustBin = stagedRustBin;
+        await resetUpstream(upstream.baseUrl, M1_SCENARIOS[0]!);
+        const probeEngine = await startRecorded("rust", () => startEngine({
           kind: "rust",
           upstreamBaseUrl: upstream.baseUrl,
-          rustBin: stagedRustBin,
-        });
-        try {
-          rustBuildSha = probeEngine.buildSha;
-          rustBuildDirty = probeEngine.buildDirty;
-        } finally {
-          await probeEngine.stop();
-        }
+          rustBin,
+          allowOpenEgress,
+        }), log);
+        rustBuildSha = probeEngine.buildSha;
+        rustBuildDirty = probeEngine.buildDirty;
+        await stopRecorded("rust", probeEngine.stop, undefined, log);
+        checkStartup(await inspectUpstream(upstream.baseUrl), lookup(M1_SCENARIOS[0]!), probeEngine.adminToken);
         const prov = evaluateRustProvenance({
           buildSha: rustBuildSha,
           buildDirty: rustBuildDirty,
@@ -589,16 +717,15 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
             command: args.rawCommand,
             evidence: `STALE rust binary: ${prov.reason}`,
           }));
-          if (args.outJsonl) writeJsonlRows(args.outJsonl, rows);
-          printSummaryTable(args, rows);
-          return { exitCode: 3, rows };
+          return () => ({ exitCode: 3, rows });
         }
       }
 
       const suiteA = await runEngineSuite(
-        { kind: args.engineA, rustBin: stagedRustBin ?? undefined },
+        { kind: args.engineA, rustBin: stagedRustBin ?? undefined, allowOpenEgress },
         upstream.baseUrl,
         args.cases,
+        log,
         { candidateSha: headSha, allowStale: args.allowStaleRustBin },
       );
       if (suiteA.staleReason) {
@@ -625,14 +752,13 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
           command: args.rawCommand,
           evidence: `STALE rust binary: ${suiteA.staleReason}`,
         }));
-        if (args.outJsonl) writeJsonlRows(args.outJsonl, rows);
-        printSummaryTable(args, rows);
-        return { exitCode: 3, rows };
+        return () => ({ exitCode: 3, rows });
       }
       const suiteB = await runEngineSuite(
-        { kind: args.engineB, rustBin: stagedRustBin ?? undefined },
+        { kind: args.engineB, rustBin: stagedRustBin ?? undefined, allowOpenEgress },
         upstream.baseUrl,
         args.cases,
+        log,
         { candidateSha: headSha, allowStale: args.allowStaleRustBin },
       );
       if (suiteB.staleReason) {
@@ -659,9 +785,7 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
           command: args.rawCommand,
           evidence: `STALE rust binary: ${suiteB.staleReason}`,
         }));
-        if (args.outJsonl) writeJsonlRows(args.outJsonl, rows);
-        printSummaryTable(args, rows);
-        return { exitCode: 3, rows };
+        return () => ({ exitCode: 3, rows });
       }
 
       const tracesA = suiteA.traces;
@@ -674,62 +798,133 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
         rustBuildDirty = suiteA.buildDirty ?? rustBuildDirty;
       }
 
-      const rows: RunsJsonlRow[] = [];
-      let anyFail = false;
+      const comparisons = new Map(args.cases.map((id) => [id, compareTraces(tracesA.get(id)!, tracesB.get(id)!, ledger?.forCase(id))]));
+      return () => {
+        if (args.updateKnownDifferences) {
+          harnessFiles.set(KNOWN_DIFFERENCES_REL, writeKnownDifferences(resolve(REPO_ROOT, KNOWN_DIFFERENCES_REL), comparisons, log.problems));
+          harnessHash = computeHarnessHash(harnessFiles);
+        }
+        const known = args.engineA === args.engineB ? null : { list: parseKnownDifferences(harnessFiles.get(KNOWN_DIFFERENCES_REL) ?? null), now: new Date() };
+        const listedLines = new Set(known?.list.groups.flatMap(group => group.differences));
+        const rows: RunsJsonlRow[] = [];
+        let anyFail = false;
 
-      for (const id of args.cases) {
-        const traceA = tracesA.get(id)!;
-        const traceB = tracesB.get(id)!;
-        const cmp = compareTraces(traceA, traceB);
-        const errA = validateScenarioInvariants(traceA);
-        const errB = validateScenarioInvariants(traceB);
+        for (const id of args.cases) {
+          const traceA = tracesA.get(id)!;
+          const traceB = tracesB.get(id)!;
+          const cmp = comparisons.get(id)!;
+          // An accepted wording change can already be in the registry. Still verify that exact line.
+          const remaining = cmp.differences.filter(d => d.excusedBy === null || listedLines.has(describeKnown(id, d)));
+          const listed = known && !cmp.hasLeak && checkKnownDifferences(id, remaining, known);
+          const mismatches = listed ? [...cmp.problems, ...listed.problems] : cmp.mismatches;
+          const ok = mismatches.length === 0;
+          const errA = validateScenarioInvariants(traceA);
+          const errB = validateScenarioInvariants(traceB);
 
-        const statusA: VerdictState = errA.length === 0 ? "PASS" : "FAIL";
-        const statusB: VerdictState = errB.length === 0 ? "PASS" : "FAIL";
-        const diffState: VerdictState = cmp.ok ? "PASS" : "FAIL";
-        const verdict: VerdictState = cmp.ok ? "PASS" : "FAIL";
-        if (verdict !== "PASS") anyFail = true;
+          const statusA: VerdictState = errA.length === 0 ? "PASS" : "FAIL";
+          const statusB: VerdictState = errB.length === 0 ? "PASS" : "FAIL";
+          const diffState: VerdictState = ok ? "PASS" : "FAIL";
+          const verdict: VerdictState = ok ? "PASS" : "FAIL";
+          if (verdict !== "PASS") anyFail = true;
 
-        const { tsState, rustState } = computeEngineColumns(args.engineA, args.engineB, statusA, statusB);
+          const { tsState, rustState } = computeEngineColumns(args.engineA, args.engineB, statusA, statusB);
 
-        const evidence = cmp.ok
-          ? `dispatches=${JSON.stringify(traceA.upstream.dispatchesByTarget)} turns=${traceA.turns.length}${id === "R09" ? ` declared-projection: ${R09_DECLARED_PROJECTION}` : ""}`
-          : cmp.mismatches.slice(0, 4).join(" | ");
+          const evidence = ok
+            ? `dispatches=${JSON.stringify(traceA.upstream.dispatchesByTarget)} turns=${traceA.turns.length}${listed ? ` known-differences=${listed.known}` : ""}`
+            : mismatches.slice(0, 4).join(" | ");
 
-        rows.push({
-          run: args.runId,
-          scope: "M1-v1",
-          id,
-          ts_sha: headSha,
-          candidate_sha: headSha,
-          os,
-          toolchain,
-          rustcVersion,
-          rustBinSha256,
-          buildSha: rustBuildSha,
-          buildDirty: rustBuildDirty,
-          allowStaleRustBin: args.allowStaleRustBin,
-          partialRun,
-          fixture_hash: fixtureHash,
-          harness_hash: harnessHash,
-          ts: tsState,
-          rust: rustState,
-          diff: diffState,
-          verdict,
-          command: args.rawCommand,
-          evidence,
-        });
-      }
+          rows.push({
+            run: args.runId,
+            scope: "M1-v1",
+            id,
+            ts_sha: headSha,
+            candidate_sha: headSha,
+            os,
+            toolchain,
+            rustcVersion,
+            rustBinSha256,
+            buildSha: rustBuildSha,
+            buildDirty: rustBuildDirty,
+            allowStaleRustBin: args.allowStaleRustBin,
+            partialRun,
+            fixture_hash: fixtureHash,
+            harness_hash: harnessHash,
+            ts: tsState,
+            rust: rustState,
+            diff: diffState,
+            verdict,
+            ...(listed ? { knownDifferences: listed.known } : {}),
+            command: args.rawCommand,
+            evidence,
+          });
+        }
 
-      if (args.outJsonl) writeJsonlRows(args.outJsonl, rows);
+        return { exitCode: anyFail ? 1 : 0, rows };
+      };
+    };
+
+    // Called only after everything has stopped, so a failed shutdown cannot follow a passing result.
+    const finish = (exitCode: number, compared: RunsJsonlRow[]): { exitCode: number; rows: RunsJsonlRow[] } => {
+      if (ledger) for (const row of compared) row.ledger = ledger.evidence;
+      const failed = log.problems.length > 0;
+      const rows = !failed ? compared : compared.map((row): RunsJsonlRow => ({
+        ...row,
+        verdict: row.verdict === "PASS" ? "FAIL" : row.verdict,
+        evidence: [row.evidence, ...log.problems].join(" | "),
+      }));
+      // Printed first, so that a results file that cannot be written does not hide the result.
       printSummaryTable(args, rows);
-      return { exitCode: anyFail ? 1 : 0, rows };
-    } finally {
-      await upstream.stop();
+      printTeardowns(isolation);
+      if (args.outJsonl) writeJsonlRows(args.outJsonl, rows, isolation);
+      return { exitCode: failed && exitCode === 0 ? 1 : exitCode, rows };
+    };
+    let result: { exitCode: number; rows: RunsJsonlRow[] };
+    try {
+      const upstream = await startRecorded("upstream", () => startUpstream({ ...upstreamOpts, allowOpenEgress }), log);
+      let failure: unknown;
+      let judgeRun: () => { exitCode: number; rows: RunsJsonlRow[] };
+      try {
+        judgeRun = await compareEngines(upstream);
+      } catch (err) {
+        failure = err;
+        throw err;
+      } finally {
+        await stopRecorded("upstream", upstream.stop, failure, log);
+      }
+      result = judgeRun();
+    } catch (err) {
+      // The run broke off, or the list of known differences cannot be used.
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(message);
+      const rows = args.cases.map((id): RunsJsonlRow => ({
+        run: args.runId,
+        scope: "M1-v1",
+        id,
+        ts_sha: headSha,
+        candidate_sha: headSha,
+        os,
+        toolchain,
+        rustcVersion,
+        rustBinSha256,
+        buildSha: null,
+        buildDirty: null,
+        allowStaleRustBin: args.allowStaleRustBin,
+        partialRun,
+        fixture_hash: fixtureHash,
+        harness_hash: harnessHash,
+        ts: "NOT_RUN",
+        rust: "NOT_RUN",
+        diff: "NOT_RUN",
+        verdict: "FAIL",
+        command: args.rawCommand,
+        evidence: message,
+      }));
+      result = { exitCode: 1, rows };
     }
+    return finish(result.exitCode, result.rows);
   } finally {
     if (stagedRustDir) {
-      rmSync(stagedRustDir, { recursive: true, force: true });
+      removeTemporaryFolder(stagedRustDir);
     }
   }
 }
@@ -737,6 +932,12 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
 if (import.meta.main) {
   try {
     const cliArgs = parseCliArgs(process.argv.slice(2));
+    if (!cliArgs.allowOpenEgress) {
+      if (cliArgs.upstreamUrl && !isInNamespace()) {
+        throw new Error("--upstream-url names a server outside the run's network namespace. Let the run start the upstream, or pass --allow-open-egress");
+      }
+      await requireNamespace(import.meta.path, process.argv.slice(2));
+    }
     const { exitCode } = await runM1(cliArgs);
     process.exit(exitCode);
   } catch (err) {

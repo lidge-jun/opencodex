@@ -8,7 +8,7 @@ import { githubCopilotHostConfigError } from "../oauth/github-copilot-host";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { matchLeaseKey, type LeaseAdmissionKey } from "../lib/link-lease-keys";
 import { initialModelSelection } from "../providers/initial-model-selection";
-import { extractAccountId } from "../oauth/chatgpt";
+import { explicitChatGptAccountId } from "../oauth/chatgpt";
 import { formatErrorResponse } from "../bridge";
 import {
   codexAutoStartEnabled,
@@ -55,7 +55,7 @@ import { providerEgressConfigError } from "../lib/provider-egress";
 import { providerTlsProfileConfigError } from "../lib/provider-tls-profile";
 import { redactSecretString } from "../lib/redact";
 import { DECLARABLE_HOSTED_TOOL_TYPES } from "../responses/hosted-tool-policy";
-import { effectiveGoogleMode, getProviderRegistryEntry, providerCodexAccountMode, providerMatchesRegistryTransport, registryEntryForProviderDestination } from "../providers/registry";
+import { providerCapabilityError, effectiveGoogleMode, getProviderRegistryEntry, providerCodexAccountMode, providerMatchesRegistryTransport, registryEntryForProviderDestination } from "../providers/registry";
 import { providerConfigSeed } from "../providers/derive";
 import { anthropicOAuthInstanceConfigError } from "../config/schema/anthropic-account-pool";
 import { accountAutoPausePolicySchema } from "../config/schema/account-auto-pause";
@@ -347,7 +347,7 @@ export function corsHeaders(req?: Request, config?: RequestPolicyView): Record<s
 
 export function managementCorsHeaders(req?: Request, config?: OcxConfig): Record<string, string> {
   const headers = corsHeaders();
-  headers["Access-Control-Allow-Headers"] = `${STATIC_ALLOWED_REQUEST_HEADERS}, X-OpenCodex-GUI-Origin, X-OpenCodex-CSRF-Token`;
+  headers["Access-Control-Allow-Headers"] = `${STATIC_ALLOWED_REQUEST_HEADERS}, X-OpenCodex-GUI-Origin, X-OpenCodex-CSRF-Token, X-OpenCodex-Expected-Build`;
   const origin = req?.headers.get("Origin");
   if (origin && req && config && isAllowedManagementOrigin(req, config)) {
     headers["Access-Control-Allow-Origin"] = origin;
@@ -812,7 +812,7 @@ export function validateForwardAdmissionCredential(headers: Headers, config: Ocx
 export function hasForwardableCodexBearer(headers: Headers, config: OcxConfig): boolean {
   const bearer = authorizationCredential(headers);
   const accountId = headers.get("chatgpt-account-id")?.trim()
-    || (bearer ? extractAccountId(undefined, bearer) : undefined);
+    || (bearer ? explicitChatGptAccountId(bearer) : undefined);
   return !!bearer && !!accountId && !isProxyAdmissionSecret(bearer, config);
 }
 
@@ -944,6 +944,8 @@ export function providerManagementConfigError(
   if (typeof name !== "string" || !provider || typeof provider !== "object" || Array.isArray(provider)) {
     return "provider must be a plain object";
   }
+  const unsupported = providerCapabilityError(name, provider as OcxProviderConfig);
+  if (unsupported) return unsupported.message;
   const raw = provider as Record<string, unknown>;
   if (Object.hasOwn(raw, "codexDaybreakModel") && (name !== "openai" || !isConcreteCodexDaybreakModelId(raw.codexDaybreakModel))) {
     return "codexDaybreakModel requires a concrete GPT model ID on the canonical openai provider";
@@ -1532,7 +1534,8 @@ function isPlainDataRecord(value: unknown): value is Record<string, unknown> {
  */
 function providerEditorProviderDTO(name: string, provider: OcxProviderConfig): ProviderEditorProviderDTO {
   const dto = Object.fromEntries(Object.entries(provider)
-    .filter(([field]) => PROVIDER_CONFIG_FIELD_SET.has(field) && !PROVIDER_EDITOR_DENIED_FIELD_SET.has(field))
+    // A block this build cannot read loads as undefined, and an editor sends JSON back, which has no undefined.
+    .filter(([field, value]) => value !== undefined && PROVIDER_CONFIG_FIELD_SET.has(field) && !PROVIDER_EDITOR_DENIED_FIELD_SET.has(field))
     .map(([field, value]) => [field, structuredClone(value)])) as Record<string, unknown>;
   dto.baseUrl = publicProviderBaseUrl(provider.baseUrl);
   const modelCosts = sanitizeModelCostsForDisplay(provider.modelCosts);

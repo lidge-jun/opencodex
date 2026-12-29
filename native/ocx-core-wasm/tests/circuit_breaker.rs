@@ -1,10 +1,13 @@
 //! Circuit breaker state machine tests (`Closed -> Open -> HalfOpen -> Closed`).
 
+use ocx_core_wasm::PersistedCircuitBreakerSnapshot;
 use ocx_core_wasm::circuit_breaker::{
     CircuitAdmissionReason, CircuitBreakerConfig, CircuitBreakerError, CircuitBreakerSnapshot,
     CircuitOutcome, CircuitState, evaluate_admission, peek_availability, record_outcome,
 };
 use ocx_core_wasm::quota::MAX_SAFE_JS_INTEGER;
+use serde::Deserialize;
+use serde_json::{Value, json};
 
 const NOW: u64 = 1_796_000_000_000;
 
@@ -218,4 +221,123 @@ fn invalid_configs_and_unsafe_integers_are_rejected() {
         peek_availability(&snap, &cfg(1, 1, 1000, 1), MAX_SAFE_JS_INTEGER + 1),
         Err(CircuitBreakerError::UnsafeInteger)
     );
+}
+
+/// The snapshot shape earlier builds deserialized, kept to show what they did with a new field.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[allow(dead_code)]
+struct StrictSnapshot {
+    state: CircuitState,
+    consecutive_failures: u32,
+    half_open_successes: u32,
+    half_open_in_flight: u32,
+    generation: u64,
+    opened_at_ms: Option<u64>,
+    open_until_ms: Option<u64>,
+    last_transition_at_ms: Option<u64>,
+}
+
+fn open_snapshot_json() -> Value {
+    json!({
+        "state": "open",
+        "consecutiveFailures": 5,
+        "halfOpenSuccesses": 0,
+        "halfOpenInFlight": 0,
+        "generation": 2,
+        "openedAtMs": NOW,
+        "openUntilMs": NOW + 30_000,
+        "lastTransitionAtMs": NOW,
+    })
+}
+
+#[test]
+fn snapshot_from_a_newer_build_loads_and_still_blocks() {
+    let known = open_snapshot_json();
+    serde_json::from_value::<StrictSnapshot>(known.clone()).expect("known fields only");
+
+    let mut newer = known.clone();
+    newer["ewmaLatencyMs"] = json!(12.5);
+    newer["regions"] = json!({ "us": ["a", null] });
+    let error = serde_json::from_value::<StrictSnapshot>(newer.clone()).unwrap_err();
+    assert!(error.to_string().contains("unknown field"), "{error}");
+
+    let snapshot: CircuitBreakerSnapshot = serde_json::from_value(newer).unwrap();
+    assert_eq!(
+        snapshot,
+        serde_json::from_value::<CircuitBreakerSnapshot>(known).unwrap()
+    );
+    let blocked = evaluate_admission(&snapshot, &CircuitBreakerConfig::default(), NOW + 1).unwrap();
+    assert_eq!(blocked.reason, CircuitAdmissionReason::OpenCooldown);
+}
+
+#[test]
+fn known_snapshot_fields_and_the_config_stay_strict() {
+    for (field, bad) in [
+        ("state", json!("quarter_open")),
+        ("consecutiveFailures", json!("5")),
+        ("halfOpenSuccesses", json!(-1)),
+        ("halfOpenInFlight", json!(1.5)),
+        ("generation", json!(null)),
+        ("openUntilMs", json!("soon")),
+    ] {
+        let mut value = open_snapshot_json();
+        value["fromTheFuture"] = json!(true);
+        value[field] = bad;
+        assert!(
+            serde_json::from_value::<CircuitBreakerSnapshot>(value).is_err(),
+            "{field} must stay validated"
+        );
+    }
+    let mut zero_generation = open_snapshot_json();
+    zero_generation["generation"] = json!(0);
+    let snapshot: CircuitBreakerSnapshot = serde_json::from_value(zero_generation).unwrap();
+    assert_eq!(snapshot.validate(), Err(CircuitBreakerError::UnsafeInteger));
+
+    assert!(serde_json::from_value::<CircuitBreakerConfig>(json!({ "fromTheFuture": 1 })).is_err());
+}
+
+#[test]
+fn persisted_snapshot_never_carries_the_probe_count() {
+    let config = cfg(1, 2, 5_000, 1);
+    let opened = record_outcome(
+        &CircuitBreakerSnapshot::default(),
+        &config,
+        CircuitOutcome::Failure,
+        NOW,
+        None,
+    )
+    .unwrap();
+    let probing = evaluate_admission(&opened.snapshot, &config, NOW + 5_000)
+        .unwrap()
+        .snapshot;
+    assert_eq!(probing.half_open_in_flight, 1);
+
+    // Written verbatim, a probe that died with its process keeps the only slot forever.
+    let verbatim: CircuitBreakerSnapshot =
+        serde_json::from_str(&serde_json::to_string(&probing).unwrap()).unwrap();
+    let wedged = evaluate_admission(&verbatim, &config, NOW + 86_400_000).unwrap();
+    assert_eq!(wedged.reason, CircuitAdmissionReason::HalfOpenProbeLimit);
+
+    let mut stored = serde_json::to_value(PersistedCircuitBreakerSnapshot::from(&probing)).unwrap();
+    assert_eq!(stored.get("halfOpenInFlight"), None);
+
+    // A file an earlier build wrote with the count, or a newer build extended, restores the same.
+    let restored = |value: Value| -> CircuitBreakerSnapshot {
+        serde_json::from_value::<PersistedCircuitBreakerSnapshot>(value)
+            .unwrap()
+            .into()
+    };
+    let expected = CircuitBreakerSnapshot {
+        half_open_in_flight: 0,
+        ..probing.clone()
+    };
+    assert_eq!(restored(stored.clone()), expected);
+    stored["halfOpenInFlight"] = json!(1);
+    stored["fromTheFuture"] = json!([1]);
+    assert_eq!(restored(stored), expected);
+
+    let retried = evaluate_admission(&expected, &config, NOW + 5_001).unwrap();
+    assert_eq!(retried.reason, CircuitAdmissionReason::HalfOpenProbe);
+    assert_eq!(retried.snapshot.half_open_in_flight, 1);
 }

@@ -1,4 +1,5 @@
 /** xAI OAuth flow (Grok account login). Ported from jawcode oauth/xai.ts. */
+import { CredentialNotSentError, reportRotatedToken, sendTokenRequest, type ReportRotatedToken } from "./credential-protocol/exchange";
 import { abortError, sleepWithAbort } from "../lib/upstream-retry";
 import { OAuthCallbackFlow, type OAuthCallbackFlowOptions } from "./callback-server";
 import { generatePKCE } from "./pkce";
@@ -167,7 +168,11 @@ export interface XaiTokenRetryDeps { sleep?:(ms:number)=>Promise<void>; random?:
  * Fetch redirect policy. Inherited callers keep the runtime default (follow); the device poll sets
  * `error` because its body carries the RFC 8628 `device_code`, a bearer-equivalent secret that must
  * not be re-POSTed to a redirect target. A 307/308 preserves the method and body.
- */ redirect?:RequestRedirect }
+ */ redirect?:RequestRedirect; /**
+ * Default true. A refresh sets `false`: after a dropped connection, an unreadable response or an
+ * HTTP 5xx the server may already have rotated the refresh token, and sending the old one again can
+ * revoke the whole grant. HTTP 429 is an explicit refusal and is still retried.
+ */ retryAmbiguous?:boolean }
 const IMF_FIXDATE_RE = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\d{2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$/i;
 const RFC850_DATE_RE = /^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (\d{2})-(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-(\d{2}) (\d{2}):(\d{2}):(\d{2}) GMT$/i;
 const ASCTIME_DATE_RE = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) ( \d|\d{2}) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/i;
@@ -296,8 +301,8 @@ export async function postXaiToken(
   body: Record<string, string>,
   signal?: AbortSignal, deps:XaiTokenRetryDeps={},
 ): Promise<XaiTokenPayload> {
- const sleep=deps.sleep??((ms:number)=>sleepWithAbort(ms,signal)),random=deps.random??Math.random,max=deps.maxAttempts??3,redirect=deps.redirect;let last:unknown;
- for(let attempt=1;attempt<=max;attempt++){let response:Response;try{response=await fetch(tokenEndpoint, {
+ const sleep=deps.sleep??((ms:number)=>sleepWithAbort(ms,signal)),random=deps.random??Math.random,max=deps.maxAttempts??3,redirect=deps.redirect,retryAmbiguous=deps.retryAmbiguous??true;let last:unknown;
+ for(let attempt=1;attempt<=max;attempt++){let response:Response;try{response=await sendTokenRequest(tokenEndpoint, {
     method: "POST",
     headers: {
       Accept: "application/json",
@@ -307,17 +312,25 @@ export async function postXaiToken(
     ...(redirect === undefined ? {} : { redirect }),
     signal: requestSignal(signal),
   });}catch(error){
-  if(signal?.aborted)throw error;
+  if(signal?.aborted||(!retryAmbiguous&&error instanceof CredentialNotSentError))throw error;
   const name=(error as {name?:string}|undefined)?.name;
   if(name==="AbortError"||name==="TimeoutError")throw error;
   // A refused redirect is deterministic: the same body replayed reaches the same answer, and
   // the caller asked for `error` precisely so the request never leaves the approved endpoint.
   if(redirect==="error"&&isRedirectRefusal(error))throw new XaiRedirectRefusedError();
   last=error;
-  if(attempt===max)throw new XaiTokenRequestError(undefined,undefined,"xAI token request failed: network error",{cause:error});
+  if(attempt===max||!retryAmbiguous)throw new XaiTokenRequestError(undefined,undefined,"xAI token request failed: network error",{cause:error});
   await sleepAbortable(jitterDelay(attempt,random),sleep,signal);
   continue;
-  }if(response.ok)return await response.json() as XaiTokenPayload;const error=await readTokenError(response);last=error;if(!(response.status===429||response.status>=500)||attempt===max)throw error;if(signal?.aborted)throw error;const delay=retryDelay(attempt,response.headers.get("retry-after"),random);if(delay===undefined)throw error;await sleepAbortable(delay,sleep,signal);}throw last;
+  }if(response.ok){
+  if(retryAmbiguous)return await response.json() as XaiTokenPayload;
+  try{return await response.json() as XaiTokenPayload;}catch(error){
+   const name=(error as {name?:string}|undefined)?.name;
+   if(signal?.aborted||name==="AbortError"||name==="TimeoutError")throw error;
+   // No `cause`: a JSON parse error can quote the token response.
+   throw new XaiTokenRequestError(undefined,undefined,"xAI token request failed: unreadable response");
+  }
+  }const error=await readTokenError(response);last=error;if(!(response.status===429||(retryAmbiguous&&response.status>=500))||attempt===max)throw error;if(signal?.aborted)throw error;const delay=retryDelay(attempt,response.headers.get("retry-after"),random);if(delay===undefined)throw error;await sleepAbortable(delay,sleep,signal);}throw last;
 }
 
 function credentialsFromTokenPayload(payload: XaiTokenPayload, refreshFallback = ""): OAuthCredentials {
@@ -579,10 +592,13 @@ export async function loginXai(
     const { detectGrokCliToken } = await import("./local-token-detect");
     const local = detectGrokCliToken();
     if (local) {
+      const { exchangeDetachedLogin, releaseReplacedCliTokens } = await import("./detached-exchange");
+      await releaseReplacedCliTokens("xai", local.refresh);
       ctrl.onProgress?.("Found Grok CLI token, importing automatically");
       if (local.expires >= Date.now() + 60_000) return local;
       try {
-        const fresh = await refreshXaiToken(local.refresh, ctrl.signal);
+        const fresh = await exchangeDetachedLogin("xai", local.refresh, "cli",
+          (refresh, attempt) => refreshXaiToken(refresh, attempt.signal, undefined, undefined, attempt.rotated), ctrl.signal);
         ctrl.onProgress?.(XAI_LOCAL_CLI_DETACH_WARNING);
         return { ...fresh, source: "oauth" };
       } catch (error) {
@@ -600,11 +616,15 @@ export async function loginXai(
   return new XaiOAuthFlow(ctrl).login();
 }
 
-export async function refreshXaiToken(refreshToken: string, signal?: AbortSignal): Promise<OAuthCredentials> {
+export async function refreshXaiToken(
+  refreshToken: string, signal?: AbortSignal, _credential?: OAuthCredentials, _accountId?: string, onRotated?: ReportRotatedToken,
+): Promise<OAuthCredentials> {
   if (!refreshToken) {
     throw new Error("xAI credentials are expired and do not include a refresh token");
   }
-  const discovery = await discoverXaiOAuthEndpoints(signal);
+  const discovery = await discoverXaiOAuthEndpoints(signal).catch((cause: unknown) => {
+    throw new CredentialNotSentError("xAI sign-in discovery failed before the refresh", { cause });
+  });
   const tokenPayload = await postXaiToken(
     discovery.tokenEndpoint,
     {
@@ -613,6 +633,8 @@ export async function refreshXaiToken(refreshToken: string, signal?: AbortSignal
       refresh_token: refreshToken,
     },
     signal,
+    { retryAmbiguous: false },
   );
+  await reportRotatedToken(tokenPayload?.refresh_token, refreshToken, onRotated);
   return credentialsFromTokenPayload(tokenPayload, refreshToken);
 }

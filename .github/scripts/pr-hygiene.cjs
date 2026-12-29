@@ -266,6 +266,10 @@ function assessHygiene({ files = [], labels = [] }) {
  * Shared by the hygiene workflow comment and the PR quality gate actions.
  */
 const HYGIENE_FAILURE_HINTS = {
+  incomplete_file_list:
+    "The changed files could not be verified against the current head. Retry after the head settles or split an oversized pull request.",
+  mixed_parity_oracles:
+    "Separate engine changes from edits to existing parity oracles or their checker.",
   missing_regression_test:
     "Behavior changed under `src/` or `gui/src/` without a test change. Add focused coverage or obtain `test-exception-approved`.",
   generated_output:
@@ -408,6 +412,7 @@ function reconcileHeadBoundApprovals({
  */
 function collectDeterministicHygieneFailures({
   files = [],
+  filesTruncated = false,
   labels = [],
   authorHasPushPermission = false,
   prAuthorLogin = "",
@@ -426,8 +431,27 @@ function collectDeterministicHygieneFailures({
       ]),
     ),
   ];
+  // A PR can change the workflow that invokes the base checker. In that case
+  // apply the same rule here using only dev code and GitHub's file metadata.
+  // An incomplete list could omit the workflow itself.
+  const failures = assessHygiene({ files, labels });
+  if (filesTruncated) {
+    failures.push({ code: "incomplete_file_list" });
+  } else if (changedFiles.includes(".github/workflows/rust-crates.yml")) {
+    const { classifyPaths, KNOWN_DIFFERENCES } = require("../../scripts/ci/check-oracle-protection.ts");
+    const changes = files.flatMap(({ filename, previous_filename, status }) => {
+      const added = status === "added" || status === "copied" || status === "renamed";
+      const paths = [{ path: filename, added }];
+      if (previous_filename && status !== "copied") paths.push({ path: previous_filename, added: false });
+      return paths;
+    });
+    const { kind, implementationPaths } = classifyPaths(changes);
+    // An engine change may remove lines from this list, but file names do not show whether it does only that.
+    const touchesList = implementationPaths.length > 0 && changes.some(({ path }) => path === KNOWN_DIFFERENCES);
+    if (kind === "mixed" || touchesList) failures.push({ code: "mixed_parity_oracles" });
+  }
   return [
-    ...assessHygiene({ files, labels }),
+    ...failures,
     ...assessSponsoredSurface({
       authorHasPushPermission,
       changedFiles,

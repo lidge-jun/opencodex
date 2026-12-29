@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as configModule from "../../src/config";
-import { getConfigPath, loadConfig, saveConfig } from "../../src/config";
+import { armClaudeCodeBaseline, getConfigPath, loadConfig, saveConfig, saveConfigPreservingClaudeCode } from "../../src/config";
 import * as destinationPolicy from "../../src/lib/destination-policy";
 import { PROVIDER_CONFIG_DTO_DERIVED_FIELDS, withoutProviderConfigDtoDerivedFields } from "../../src/lib/provider-editor-dto-fields";
 import { providerEditorConfigDTO, safeConfigDTO } from "../../src/server/auth-cors";
@@ -227,6 +227,47 @@ describe("atomic provider editor batch", () => {
     expect(liveConfig.defaultProvider).toBe("beta");
     expect(liveConfig.providers).toEqual(persisted.providers);
     expect(catalogRefreshes).toBe(1);
+  });
+
+  test("a block another build made unreadable survives the edit and the next unrelated save", async () => {
+    const seeded = seededConfig();
+    seeded.providers.beta!.requestPacing = { enabled: true, minIntervalMs: 5 };
+    saveConfig(seeded);
+    const liveConfig = loadConfig();
+    armClaudeCodeBaseline(liveConfig);
+    const outside = JSON.parse(readFileSync(getConfigPath(), "utf8")) as OcxConfig;
+    (outside.providers.beta!.requestPacing as Record<string, unknown>).futureField = 1;
+    writeFileSync(getConfigPath(), JSON.stringify(outside));
+    const baseline = providerEditorConfigDTO(loadConfig()) as unknown as EditorConfig;
+    const next = structuredClone(baseline);
+    next.providers.alpha!.defaultModel = "alpha-new";
+    expect((await putBatch(liveConfig, { baseline, next }))?.status).toBe(200);
+    liveConfig.connectTimeoutMs = 1234;
+    saveConfigPreservingClaudeCode(liveConfig);
+    const saved = JSON.parse(readFileSync(getConfigPath(), "utf8")) as OcxConfig;
+    expect(saved).toMatchObject({ connectTimeoutMs: 1234, providers: { alpha: { defaultModel: "alpha-new" } } });
+    expect(saved.providers.beta!.requestPacing).toEqual(outside.providers.beta!.requestPacing);
+  });
+
+  test("a list someone adds to the file after the edit is adopted, also when the file had none before", async () => {
+    saveConfig({ ...seededConfig(), disabledModels: ["alpha/a"] });
+    const liveConfig = loadConfig();
+    armClaudeCodeBaseline(liveConfig);
+    const file = (change: (config: OcxConfig) => void): void => {
+      const config = JSON.parse(readFileSync(getConfigPath(), "utf8")) as OcxConfig;
+      change(config);
+      writeFileSync(getConfigPath(), JSON.stringify(config));
+    };
+    file(config => { delete config.disabledModels; });
+    const baseline = providerEditorConfigDTO(loadConfig()) as unknown as EditorConfig;
+    const next = structuredClone(baseline);
+    next.providers.alpha!.defaultModel = "alpha-new";
+    expect((await putBatch(liveConfig, { baseline, next }))?.status).toBe(200);
+    file(config => { config.disabledModels = ["alpha/b"]; });
+    liveConfig.connectTimeoutMs = 1234;
+    saveConfigPreservingClaudeCode(liveConfig);
+    expect(loadConfig()).toMatchObject({ connectTimeoutMs: 1234, disabledModels: ["alpha/b"] });
+    expect(liveConfig.disabledModels).toEqual(["alpha/b"]);
   });
 
   test("rejects one invalid row with zero persisted or live change", async () => {

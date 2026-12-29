@@ -1,5 +1,5 @@
 import { IconAlert, IconExternal, IconRefresh, IconX } from "../icons";
-import { EmptyState, Select } from "../ui";
+import { EmptyState, Select, Switch } from "../ui";
 import {
   updateReasonLabel,
   type UpdateChannel,
@@ -36,6 +36,7 @@ export function DashboardDialogs(d: Dash) {
       <dialog
         ref={updateDialogRef}
         id="dashboard-update-dialog"
+        data-draft-neutral
         className="modal-overlay"
         style={{ display: updateOpen ? "flex" : "none", border: "none", margin: 0, maxWidth: "none", maxHeight: "none", width: "100%", height: "100%" }}
         aria-labelledby="update-title"
@@ -133,15 +134,7 @@ export function DashboardDialogs(d: Dash) {
                     <div className="font-semibold">{t("dash.updateRestart")}</div>
                     <div className="muted text-label">{t("dash.updateRestartHint")}</div>
                   </div>
-                  <button
-                    type="button"
-                    className={`switch ${updateRestart ? "on" : ""}`}
-                    onClick={() => setUpdateRestart(v => !v)}
-                    aria-label={t("dash.updateRestart")}
-                    aria-pressed={updateRestart}
-                  >
-                    <span className="knob" />
-                  </button>
+                  <Switch on={updateRestart} onClick={() => setUpdateRestart(v => !v)} label={t("dash.updateRestart")} />
                 </div>
               )}
             </div>

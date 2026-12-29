@@ -515,21 +515,26 @@ test("management API maps config mutation lock contention to retryable 503", asy
       throw new Error(`${(error as Error).message}\nchild stderr: ${stderr}`);
     }
     const { handleManagementAPI } = await import("../../src/server/management-api");
-    const url = new URL("http://localhost/api/codex-auth/auto-switch");
-    const response = await handleManagementAPI(
-      new ManagementRequest(url, {
-        method: "PUT",
-        headers: managementHeaders({ "content-type": "application/json" }),
-        body: JSON.stringify({ threshold: 50 }),
-      }),
-      url,
-      config(),
-    );
-    expect(response?.status).toBe(503);
-    expect(await response!.json()).toMatchObject({
-      error: "Configuration is busy; retry shortly",
-      code: "CONFIG_MUTATION_LOCK_UNAVAILABLE",
-    });
+    for (const [path, body] of [
+      ["/api/codex-auth/auto-switch", { threshold: 50 }],
+      ["/api/pool/settings", { provider: "openai", upstreamFailoverThreshold: 5 }],
+    ] as const) {
+      const url = new URL(path, "http://localhost");
+      const response = await handleManagementAPI(
+        new ManagementRequest(url, {
+          method: "PUT",
+          headers: managementHeaders({ "content-type": "application/json" }),
+          body: JSON.stringify(body),
+        }),
+        url,
+        config(),
+      );
+      expect(response?.status).toBe(503);
+      expect(await response!.json()).toMatchObject({
+        error: "Configuration is busy; retry shortly",
+        code: "CONFIG_MUTATION_LOCK_UNAVAILABLE",
+      });
+    }
   } finally {
     writeFileSync(releasePath, "release");
     // The readiness-failure path already killed the child; expecting exit 0 here

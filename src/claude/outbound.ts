@@ -26,7 +26,7 @@ import {
   type TranslatorBudget,
 } from "../lib/translator-budget";
 import { sseFieldOffset, sseFieldValue } from "../lib/sse-decoder";
-import { decodeReasoningEnvelope, encodeReasoningEnvelope, OCX_REASONING_PREFIX } from "../responses/reasoning-envelope";
+import { decodeReasoningEnvelope, encodeReasoningEnvelope, isFutureReasoningEnvelope, OCX_REASONING_PREFIX } from "../responses/reasoning-envelope";
 import { STRUCTURED_OUTPUT_NOT_CONFORMING_REASON } from "../responses/incomplete-reason";
 import { createEmptyReasoningGuard, EMPTY_REASONING_LOOP_CODE, EmptyReasoningLoopError } from "./empty-reasoning-guard";
 
@@ -450,9 +450,10 @@ interface OpenBlock {
   reasoningNative?: { enc: string; id?: string };
 }
 
-/** A provider-minted (not ocxr1) `encrypted_content`, or `""`. */
+/** A provider-minted (not `ocxr<N>`) `encrypted_content`, or `""`. */
 function nativeEncryptedReasoning(encrypted: string): string {
-  return encrypted.length > 0 && !encrypted.startsWith(OCX_REASONING_PREFIX) ? encrypted : "";
+  return encrypted.length > 0 && !encrypted.startsWith(OCX_REASONING_PREFIX) && !isFutureReasoningEnvelope(encrypted)
+    ? encrypted : "";
 }
 
 /** Streaming: Responses SSE bytes -> Anthropic Messages SSE bytes. */
@@ -910,7 +911,9 @@ export function responsesSseToAnthropicSse(
               // A provider's own blob is the only copy of its reasoning the client can hold, so
               // it gets a thinking block even when no summary text arrived.
               const native = nativeEncryptedReasoning(encrypted);
-              if ((env?.sig || native) && open?.kind !== "thinking") {
+              // A newer build's envelope already has the spelling the signature slot carries.
+              const signature = env?.sig ?? (isFutureReasoningEnvelope(encrypted) ? encrypted : undefined);
+              if ((signature || native) && open?.kind !== "thinking") {
                 ensureBlock("thinking");
               }
               if (open?.kind === "thinking") {
@@ -923,7 +926,7 @@ export function responsesSseToAnthropicSse(
                   open.thinkingBuf = env.txt;
                   open.thinkingBufBytes = bytes;
                 }
-                if (env?.sig) open.reasoningSig = env.sig;
+                if (signature) open.reasoningSig = signature;
                 if (native) open.reasoningNative = typeof item.id === "string" && item.id.length > 0 ? { enc: native, id: item.id } : { enc: native };
                 closeOpenBlock();
               }
@@ -1199,10 +1202,11 @@ export function responsesJsonToAnthropicMessage(json: unknown, model: string, tr
         // carried in the envelope so the next request can hand it back (see inbound.ts).
         const native = nativeEncryptedReasoning(encrypted);
         const tag = native && nativeReasoningTagFor?.(native);
-        if (parts.length > 0 || env?.sig || tag) {
+        const signature = env?.sig ?? (isFutureReasoningEnvelope(encrypted) ? encrypted : undefined);
+        if (parts.length > 0 || signature || tag) {
           const text = env?.upd ? env.txt! : parts.join("\n\n");
           const nat = tag ? { enc: native, model, tag, ...(typeof raw.id === "string" && raw.id.length > 0 ? { id: raw.id } : {}) } : undefined;
-          content.push({ type: "thinking", thinking: text, signature: env?.sig ?? encodeReasoningEnvelope({ txt: text, ...(nat ? { nat } : {}) }, translatorBudget) });
+          content.push({ type: "thinking", thinking: text, signature: signature ?? encodeReasoningEnvelope({ txt: text, ...(nat ? { nat } : {}) }, translatorBudget) });
         }
         break;
       }

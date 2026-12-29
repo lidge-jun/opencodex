@@ -5,6 +5,7 @@ import {
   disconnectClient,
   revokeConnectedClientKey,
 } from "./disconnect";
+import { assertClientWritesAllowed } from "../features/kill-switches";
 export {
   assertDisconnectExpectation,
   disconnectClient,
@@ -31,6 +32,8 @@ import { hostname } from "node:os";
 import { dirname } from "node:path";
 import { atomicWriteFile, loadConfig, withConfigMutationLockSync } from "../config";
 import { getConfigDir, withConfigDirHardeningSettled } from "../config/paths";
+import { ConfigWritePublishedError } from "../config/persist-unlocked";
+import { fileBackedConfigPath } from "../config/rebase-provenance";
 import { claudeDesktopIntegrationEnabledNow } from "../codex/desired-state";
 import { siblingOfLivePort, siblingSkipMessage } from "../codex/sibling-start";
 import {
@@ -58,7 +61,10 @@ import {
   journalHandoverIncomplete,
   journalOwner,
   restoreJournalState,
+  finishInterruptedCodexConnection,
+  finishInterruptedCodexWork,
 } from "../codex/journal";
+import { automaticCodexWriteSkip, stuckCodexEvidence } from "../codex/change-record";
 import { ConfigWriteContentChanged } from "../codex/config-write-lock";
 import { readCodexHomeJournal } from "../codex/codex-home-owner";
 import { DEFAULT_CATALOG_PATH, getCodexHome } from "../codex/paths";
@@ -105,7 +111,7 @@ import {
   commitClientConnection,
   readClientConnectionState,
   isLinkConnection,
-  markClientConnectPending, clearClientConnectPending, pendingClientConnectMayOwnToken,
+  clientConfigAbsent, markClientConnectPending, clearClientConnectPending, pendingClientConnectMayOwnToken,
   assertNoClientDisconnectPending, assertClientConnectionUnchanged, sameClientConnectionOwner,
 } from "./state";
 import { catalogAdjustmentNotice, type CatalogAdjustment } from "./catalog-adjustment";
@@ -629,8 +635,13 @@ async function connectClientUnlocked(
       .filter((signal): signal is AbortSignal => signal != null);
     return rawFetch(input, { ...init, signal: AbortSignal.any(signals), redirect: "manual" });
   }, { preconnect: rawFetch.preconnect }) : rawFetch;
+  // Absent throughout is a fresh Child, seeded at the final commit. A config this attempt saw at any
+  // step, and that is gone now, was lost: defaults must not take its place.
+  let configSeen = !clientConfigAbsent();
   const assertActiveConnectingState = (fingerprint?: string) => {
     deps.signal?.throwIfAborted();
+    if (!clientConfigAbsent()) configSeen = true;
+    else if (configSeen) throw new Error("config.json disappeared during connect; restore it and retry");
     assertConnectingState(fingerprint);
   };
   let serverUrl = "";
@@ -648,10 +659,18 @@ async function connectClientUnlocked(
   let injectionCommitted = false;
   let restoreNativeIntent = false;
   let committed = false;
+  let commitStarted = false;
   let initialSelectionWritten = false;
   // Before any catalog, journal, client-state or credential write: `CODEX_HOME` is shared with the
   // live proxy a sibling instance runs beside, and connecting re-points it (`sibling-start.ts`).
   if (siblingOfLivePort() !== null) throw new Error(siblingSkipMessage());
+  assertClientWritesAllowed();
+  // The catalog is a Codex file, whichever clients are selected, and a disconnect would be refused as well.
+  const stuck = stuckCodexEvidence();
+  if (stuck) throw new Error(stuck);
+  // Without a sync nothing here finishes an interrupted restore either.
+  const unclear = options.noSync ? automaticCodexWriteSkip() : null;
+  if (unclear) throw new Error(unclear.message);
   try {
     linkMode = (options.transport ?? "hub") === "link";
     if (linkMode) {
@@ -766,15 +785,6 @@ async function connectClientUnlocked(
     let adjustment: CatalogAdjustment | undefined;
     restoreSelection = assertClientCatalogCompatible(catalog.body, deps.catalogCompatibility,
       (body, change) => { catalog.body = body; adjustment = change; });
-    writtenCatalogFingerprint = withClientLifecycleSync(() => withConfigMutationLockSync(() => {
-      assertActiveConnectingState(persisted.fingerprint);
-      mkdirSync(dirname(DEFAULT_CATALOG_PATH), { recursive: true });
-      const notice = catalogAdjustmentNotice(adjustment);
-      atomicWriteFile(DEFAULT_CATALOG_PATH, catalog.body);
-      if (notice) console.warn(notice);
-      return sha256(catalog.body);
-    }), deps.lifecycleLockDeps);
-
     const config = earlyConfig ?? loadConfig();
     const routeIntent = initialConnectRouteIntent(linkMode && linkMetadata
       ? await prepareConnectedRouteIntent({ transport: "link", link: linkMetadata, apiKeyId }, admissionToken, deps.linkHome,
@@ -792,11 +802,31 @@ async function connectClientUnlocked(
       ...(homeSettings?.kind === "fresh" ? overlayHomeCodexSettings(config, homeSettings.document.settings) : config),
       syncResumeHistory: false,
     };
+    if (fileBackedConfigPath(config) !== undefined) configSeen = true;
     const beforeCodexWrite = () => {
       assertActiveConnectingState(persisted.fingerprint);
       if (routeIntent && (!connectedRouteSelectedClients(routeIntent, options.selectedClients).includes("codex")
         || loadConfig().port !== config.port)) throw new Error("Codex route intent or runtime changed; retry connect");
     };
+    // The catalog is a Codex file, so what was interrupted is finished before it is replaced.
+    if (!options.noSync && existsSync(getCodexHome())) {
+      const unfinished = selectedClients.includes("codex") ? await finishInterruptedCodexWork(beforeCodexWrite)
+        : await finishInterruptedCodexConnection(() => assertActiveConnectingState(persisted.fingerprint));
+      if (unfinished !== null) throw new Error(unfinished);
+    }
+    writtenCatalogFingerprint = withClientLifecycleSync(() => withConfigMutationLockSync(() => {
+      assertActiveConnectingState(persisted.fingerprint);
+      assertClientWritesAllowed();
+      // A restore can have died since the checks above, or be left without a journal. Connecting Codex below finishes that.
+      const heldBack = !options.noSync && selectedClients.includes("codex") ? stuckCodexEvidence() : automaticCodexWriteSkip()?.message ?? null;
+      if (heldBack !== null) throw new Error(heldBack);
+      mkdirSync(dirname(DEFAULT_CATALOG_PATH), { recursive: true });
+      const notice = catalogAdjustmentNotice(adjustment);
+      atomicWriteFile(DEFAULT_CATALOG_PATH, catalog.body);
+      if (notice) console.warn(notice);
+      return sha256(catalog.body);
+    }), deps.lifecycleLockDeps);
+
     if (!options.noSync && routeIntent && selectedClients.includes("codex") && existsSync(getCodexHome())) {
       const { persistNativeRouteIntent } = await import("./route-intent-apply");
       // Armed before publication: the write-ahead originals record can exist even when the
@@ -807,12 +837,15 @@ async function connectClientUnlocked(
         // Home intent owns a selected installed client, including a standalone OFF. Keep
         // compensation field-scoped: a failed enrollment restores the recorded standalone
         // value, keeps a later edit by the person, and keeps disjoint config changes.
-        persistNativeRouteIntent("codex", true, beforeCodexWrite, injectConfig, true);
+        persistNativeRouteIntent("codex", true, beforeCodexWrite, injectConfig, true, !configSeen);
+        // A config that appeared during that write counts as seen before the lock is released.
+        beforeCodexWrite();
       }), deps.lifecycleLockDeps);
     }
     const preflight = !selectedClients.includes("codex") || (routeIntent && !existsSync(getCodexHome()))
       ? { success: true, message: "Codex is not selected or installed" } : await injectCodexConfig(config.port, injectConfig, {
       validateOnly: true,
+      explicitConnect: true,
       routingTarget: target,
       catalogPath: DEFAULT_CATALOG_PATH,
       journalOwner: { kind: "client", apiKeyId },
@@ -822,6 +855,7 @@ async function connectClientUnlocked(
 
     if (!options.noSync && selectedClients.includes("codex") && (!routeIntent || existsSync(getCodexHome()))) {
       const injected = await injectCodexConfig(config.port, injectConfig, {
+        explicitConnect: true,
         routingTarget: target,
         catalogPath: DEFAULT_CATALOG_PATH,
         journalOwner: { kind: "client", apiKeyId },
@@ -855,6 +889,7 @@ async function connectClientUnlocked(
       ? await provisionHubRelay(connection, cleanupCredential, issued.key, fetchImpl)
       : null;
     withClientLifecycleSync(() => withConfigMutationLockSync(() => {
+      // Also refuses a lost config, before the pending marker that lets disconnect remove the token goes.
       assertActiveConnectingState(persisted.fingerprint);
       if (linkMetadata && options.selectedClientsExplicit) {
         recordInitialRouteIntent(linkMetadata.linkId, routeIntent?.document, options.selectedClients);
@@ -862,8 +897,9 @@ async function connectClientUnlocked(
       }
       // No route apply has begun for this connection; the first one removes this proof.
       if (linkMetadata) writeRouteIntentUnappliedProof(linkMetadata.linkId, connection.connectedAt);
+      commitStarted = true;
       clearClientConnectPending(persisted.fingerprint);
-      commitClientConnection(connection);
+      commitClientConnection(connection, { seedMissing: !configSeen });
       committed = true;
       if (!linkMode) persistHubRelay(connection, relayCredential);
     }), deps.lifecycleLockDeps);
@@ -945,9 +981,28 @@ async function connectClientUnlocked(
           const fingerprint = pendingConnectFingerprint;
           try { restoreNativeIntentOriginals(() => assertConnectingState(fingerprint)); }
           catch {
+            // The restore also refuses when the config is unreadable, so the state alone cannot say whether the
+            // connection was published. Proof that it was not: the commit never started, the state reads as
+            // disconnected, or the commit was changing an existing config and did not report a published write.
+            let unpublished = !commitStarted;
+            try { unpublished ||= readClientConnectionState().kind === "disconnected" || (configSeen && !(error instanceof ConfigWritePublishedError)); }
+            catch { /* not proven */ }
+            // Unpublished and no record: no switch was displaced, so there is nothing for ocx disconnect to
+            // finish and the token goes below. Otherwise it stays, as a published connection needs it.
+            try { nativeRestoreFailed = !unpublished || readNativeIntentOriginals() !== null; }
+            catch { nativeRestoreFailed = true; }
+            // The final commit clears the marker before it can refuse. The kept token of an unpublished
+            // connection needs it back; beside a live connection it would block the runtime.
+            if (nativeRestoreFailed && unpublished) {
+              try {
+                const token = readServiceApiTokenState();
+                if (token.kind === "present" && token.fingerprint === fingerprint && !pendingClientConnectMayOwnToken()) markClientConnectPending(fingerprint);
+              } catch { rollbackFailures.push("the enrollment token's pending marker could not be restored"); }
+            }
+          }
+          if (nativeRestoreFailed) {
             // Like disconnect, keep the token (and the marker proving it is this attempt's) until the
             // standalone switches are back; ocx disconnect finishes this rollback.
-            nativeRestoreFailed = true;
             rollbackFailures.push(`Standalone native switches were not restored, so the enrollment token was kept. Repair the config or ${nativeIntentOriginalsPath()}, then run ocx disconnect to finish the rollback.`);
           }
         }
@@ -1010,6 +1065,8 @@ export interface ConnectedSyncResult {
 }
 
 export interface ConnectedSyncOptions {
+  /** A person on this machine asked for it. A periodic or Home-requested sync leaves an interrupted Codex restore alone. */
+  explicitConnect?: boolean;
   restartCodex?: boolean;
   overwriteConflict?: boolean;
   overwriteClient?: import("../link/route-intent").RouteClientId;
@@ -1049,6 +1106,7 @@ async function syncConnectedClientUnlocked(
   markChecked: () => void = () => {},
 ): Promise<ConnectedSyncResult> {
   if (siblingOfLivePort() !== null) throw new Error(siblingSkipMessage());
+  assertClientWritesAllowed();
   const initial = withClientLifecycleSync(() => withConfigMutationLockSync(() => {
     // The expectation is checked by the read that selects this path; everything after is
     // compare-and-swapped against the connection it passed (#7694).
@@ -1071,6 +1129,11 @@ async function syncConnectedClientUnlocked(
     }
     return { connection: state.value, token, assertRuntimeCurrent };
   }), deps.lifecycleLockDeps);
+  const interrupted = options.explicitConnect ? null : automaticCodexWriteSkip();
+  if (interrupted) throw new Error(interrupted.message);
+  // The injector would refuse this as well, but only after the catalog and the connection were written.
+  const stuck = stuckCodexEvidence();
+  if (stuck) throw new Error(stuck);
   let downloaded: Awaited<ReturnType<typeof downloadClientCatalog>> | undefined;
   let stale = false;
   try {
@@ -1093,17 +1156,31 @@ async function syncConnectedClientUnlocked(
   }
   let routeIntent: PreparedConnectedRouteIntent | undefined;
   let next: OcxClientConnectionConfig;
+  /** What this sync read at its start still holds, so it may write. */
+  const assertInitialCurrent = () => {
+    initial.assertRuntimeCurrent();
+    assertClientConnectionUnchanged(initial.connection);
+    const token = readServiceApiTokenState();
+    if (token.kind !== "present" || token.fingerprint !== initial.token.fingerprint) throw new Error("client_token_changed");
+  };
   try {
     routeIntent = await prepareConnectedRouteIntent(initial.connection, initial.token.token, deps.linkHome, () => {
       initial.assertRuntimeCurrent(); assertClientConnectionUnchanged(initial.connection);
     });
+    // The injector would do this too, but only after the catalog and the connection were written.
+    const connectsCodex = connectedRouteSelectedClients(routeIntent, initial.connection.selectedClients).includes("codex");
+    const unfinished = connectsCodex ? await finishInterruptedCodexWork(assertInitialCurrent, !options.explicitConnect)
+      : await finishInterruptedCodexConnection(assertInitialCurrent);
+    // Leftovers that need a person do not keep the other clients from their background sync. Unclear ones do, below.
+    if (unfinished !== null && (connectsCodex || options.explicitConnect)) throw new Error(unfinished);
     next = withClientLifecycleSync(() => withConfigMutationLockSync(() => {
-      initial.assertRuntimeCurrent();
-      assertClientConnectionUnchanged(initial.connection);
-      const token = readServiceApiTokenState();
-      if (token.kind !== "present" || token.fingerprint !== initial.token.fingerprint) throw new Error("client_token_changed");
+      assertInitialCurrent();
+      // The catalog is a Codex file, whichever clients are selected, and the download took a while.
+      const late = options.explicitConnect ? null : automaticCodexWriteSkip();
+      if (late) throw new Error(late.message);
       if (!downloaded) validLocalCatalog();
       else {
+        assertClientWritesAllowed();
         const notice = catalogAdjustmentNotice(adjustment);
         atomicWriteFile(DEFAULT_CATALOG_PATH, downloaded.body);
         if (notice) console.warn(notice);
@@ -1164,6 +1241,7 @@ async function syncConnectedClientUnlocked(
       withClientLifecycleSync(() => persistNativeRouteIntent("codex", true, beforeCodexWrite, config, true), deps.lifecycleLockDeps);
     }
     const result = await injectCodexConfig(config.port, { ...config, syncResumeHistory: false }, {
+      ...(options.explicitConnect ? { explicitConnect: true } : {}),
       routingTarget: routingTarget(next.serverUrl, isLinkConnection(next) ? config.port : undefined, config), catalogPath: DEFAULT_CATALOG_PATH,
       journalOwner: { kind: "client", apiKeyId: next.apiKeyId }, beforeClientWrite: beforeCodexWrite,
     });
@@ -1203,7 +1281,7 @@ async function syncConnectedClientUnlocked(
     // Acquire K before the guarded C commit; never acquire K from inside C.
     const owningHome = getCodexHome();
     const result = withCatalogWriteSerialization(owningHome, permit => withClientWrite(() =>
-      invalidateCodexModelsCacheWithPermit(permit, owningHome, { allowWhenDesiredDisabled: true })),
+      invalidateCodexModelsCacheWithPermit(permit, owningHome, { allowWhenDesiredDisabled: true, automatic: !options.explicitConnect })),
     { intent: "cache", writer: "cache-invalidate" });
     return result.kind === "completed" && result.value;
   }, deps.lifecycleLockDeps);

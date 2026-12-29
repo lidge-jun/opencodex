@@ -65,6 +65,9 @@ export const RESPONSES_CORE_MODULES = [
   // Reached from core-combo.ts: tool-loop continuations stay on the lane's previous target (#7298).
   "combo-tool-loop-pin.ts",
   "command-code-decision-refusal.ts",
+  // Reached from core-pipeline.ts, run-turn-execution.ts and chat-completions.ts: HTTP refusals for Codex (App Server).
+  "codex-app-server-refusal.ts",
+  "codex-tool-delivery.ts",
   // Reached from core-combo.ts: opt-in JEV session pin keeps a session on its decided target (#7525).
   "jev-session-pin.ts",
   // Reached from core-combo.ts: the JEV model backend's internal decision turn.
@@ -114,6 +117,7 @@ export const RESPONSES_CORE_MODULES = [
   "account-auto-pause-recovery.ts",
   "passthrough-execution.ts",
   "passthrough-dispatch.ts",
+  "pre-send.ts",
   "passthrough-build-error.ts",
   // Reached from passthrough-dispatch.ts: exact-URL OpenGateway empty-completion recovery.
   "passthrough-completion.ts",

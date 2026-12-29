@@ -180,6 +180,8 @@ export interface CredentialPublication {
   references?: readonly string[];
   /** After the write settles: accounts now verified absent, dropped from the registry. */
   absent?: (completed: boolean) => readonly string[];
+  /** How long to block for the fence; a caller with its own asynchronous retry passes 0. */
+  fenceWaitMs?: number;
 }
 
 /** Every instrumented credential write runs here, inside the publication fence (fails if it cannot be taken). */
@@ -198,7 +200,7 @@ export function publishCredentialSync<T>(write: () => T, publication: Credential
       try { removed = publication.absent?.(completed) ?? []; } catch { /* unverified stays counted */ }
       finish(home, ticket, removed);
     }
-  });
+  }, publication.fenceWaitMs);
 }
 export async function publishCredentialAsync<T>(write: () => Promise<T>): Promise<T> {
   const home = getConfigDir();

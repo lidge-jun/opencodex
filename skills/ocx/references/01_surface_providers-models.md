@@ -8,7 +8,7 @@
 Use these declarations to choose a task, then check its flags and authority before execution.
 Non-mutating probes may still contact providers, consume quota or refresh caches.
 
-Declared capabilities: 61.
+Declared capabilities: 62.
 
 ### `ocx models price`
 
@@ -333,7 +333,7 @@ State-changing: yes. JSON mode: `envelope`.
 
 ### `ocx provider edit`
 
-Usage: `ocx provider edit <name> [--adapter <id>] [--base-url <url>] [--default-model <id|->] [--auth-mode <key|forward|oauth|local|->] [--note <text|->] [--api-key-transport <x-api-key|bearer|->] [--headers <json|->] [--enabled <on|off>] [--live-models <on|off>] [--retain-models <id,id|->] [--model <id> --text-only] [--xai-chat <on|off>] [--allow-private-network <on|off>] [--model-context-tier <model=default|long_context>] [--github-copilot-host <hostname|->] [--upstream-http-version <http1.1|->] [--fast <on|off>] [--context-window <tokens|->] [--json]`
+Usage: `ocx provider edit <name> [--adapter <id>] [--base-url <url>] [--default-model <id|->] [--auth-mode <key|forward|oauth|local|->] [--note <text|->] [--api-key-transport <x-api-key|bearer|->] [--headers <json|->] [--enabled <on|off>] [--live-models <on|off>] [--retain-models <id,id|->] [--model <id> --text-only] [--xai-chat <on|off>] [--allow-private-network <on|off>] [--model-context-tier <model=default|long_context>] [--github-copilot-host <hostname|->] [--upstream-http-version <http1.1|->] [--fast <on|off>] [--context-window <tokens|->] [--project <id|->] [--location <region|->] [--preserve-responses-reasoning <on|off|->] [--transient-retry <json|->] [--daybreak-model <id|->] [--model-context-window <model=tokens|model=-|->] [--openrouter-routing <json|->] [--model-openrouter-routing <model=json|model=-|->] [--auto-review-model <selector|->] [--auto-review-override <model=selector|model=-|->] [--restrict-to-local-interactive <on|off|->] [--quota-polling <on|off|->] [--account-pool-strategy <sticky-cache|round-robin|least-used|pinned|->] [--json]; ocx provider edit <name> --api-key-stdin [--json]`
 
 Patch an existing provider through the running proxy.
 
@@ -342,6 +342,9 @@ State-changing: yes. JSON mode: `payload`.
 | Method | Route |
 |---|---|
 | PATCH | `/api/providers` |
+| GET | `/api/providers/keys` |
+| POST | `/api/providers/keys` |
+| DELETE | `/api/providers/keys` |
 
 | Flag | Value | Meaning |
 |---|---|---|
@@ -365,9 +368,25 @@ State-changing: yes. JSON mode: `payload`.
 | `--upstream-http-version` | string | http1.1 pins HTTP/1.1; - clears the override. |
 | `--fast` | string | on or off; false is an explicit edit. |
 | `--context-window` | string | Positive safe integer provider context limit; - clears, zero is invalid. |
+| `--project` | string | Google Cloud project ID; - clears. |
+| `--location` | string | Google Cloud location; - clears. |
+| `--api-key-stdin` | boolean | Replace the active API key with one read from piped stdin. Cannot be combined with other edits, and never takes the key as an argument. |
+| `--preserve-responses-reasoning` | string | on or off: replay plaintext reasoning to a custom Responses endpoint; - clears. |
+| `--transient-retry` | string | JSON policy with enabled, attempts, holdMaxMs or overloadBackoff. Replaces the whole policy; - clears. |
+| `--daybreak-model` | string | openai only: concrete GPT model ID for Daybreak; - returns to Automatic. |
+| `--model-context-window` | string | Repeatable model=tokens. model=- removes one model; - clears all. |
+| `--openrouter-routing` | string | JSON object with order, only or allowFallbacks. Replaces the provider rule; - clears. |
+| `--model-openrouter-routing` | string | Repeatable model=<json>. model=- removes one model; - clears all. |
+| `--auto-review-model` | string | Provider-wide reviewer selector; - clears. Not available for openai. |
+| `--auto-review-override` | string | Repeatable model=selector. model=- removes one model; - clears all. Not available for openai. |
+| `--restrict-to-local-interactive` | string | Antigravity CLI (ACP) only: on or off; - clears. |
+| `--quota-polling` | string | Antigravity CLI (ACP) only: on or off; - clears. |
+| `--account-pool-strategy` | string | Antigravity CLI (ACP) only: sticky-cache, round-robin, least-used or pinned; - clears. |
 
 - At least one edit is required; only supplied fields are patched. update is an existing alias. Use provider show only for local state, not as proof of the live write.
 - Management errors use safe fixed provider diagnostics; catalog failures retain the saved receipt and a nonzero exit.
+- A field value the CLI or the target refuses exits 2 and saves nothing.
+- --api-key-stdin uses the key pool endpoints. It activates the new key, confirms that, then removes the key that was active before; other pool keys stay. If a step after storing the key does not finish, it exits 1 and the JSON result has success:false with a problem code. It refuses environment and keychain references; use account add-key for those.
 
 ### `ocx provider test`
 
@@ -409,6 +428,7 @@ State-changing: no. JSON mode: `payload`.
 | `--json` | boolean | Emit the quota report. |
 
 - Reads quota observations without changing operator settings. Cache misses may probe upstream even without --refresh; --refresh bypasses the cache and updates observations. This GET is not the POST account-refresh operation.
+- With an openai-apikey key, openaiPrepaidBalance reports the OpenAI API prepaid balance: status available with remaining USD and updatedAt, or status unavailable with a reason and no amount. billingUrl opens OpenAI Billing. Never read unavailable as zero.
 
 ### `ocx provider daybreak-models`
 
@@ -772,6 +792,27 @@ State-changing: no. JSON mode: `payload`.
 | Flag | Value | Meaning |
 |---|---|---|
 | `--json` | boolean | Emit recentArrivals grouped by provider. |
+
+### `ocx models acknowledge`
+
+Usage: `ocx models acknowledge (<provider/model>... | --provider <name>) [--json]`
+
+Clear chosen models, or all of one provider's models, from the recent arrivals.
+
+State-changing: yes. JSON mode: `envelope`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/model-discovery` |
+| POST | `/api/model-discovery/acknowledge` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--provider` | string | Acknowledge every recent arrival of this provider; exclusive with named models. |
+| `--json` | boolean | Emit acknowledged ids, the remaining count and the catalog outcome. |
+
+- Names are the provider/model form printed by models new-arrivals, from one provider per command. A model that is not a recent arrival, or an unknown provider, is refused with exit 4 and nothing is changed.
+- Acknowledging does not enable, disable or select a model. The list is read back, and an unconfirmed write exits 1. So does a failed, pending or degraded catalog refresh, although the arrivals are already cleared; run ocx sync instead of repeating the command.
 
 ### `ocx models discover`
 

@@ -89,6 +89,8 @@ ocx eject back
 
 設定ディレクトリ内で親ディレクトリがリンク (シンボリックリンクまたはジャンクション) になっている記録済みの項目はそのまま残され、残ったパスとして表示され、実行は部分的なアンインストールとして終了します。そのリンクを実際のディレクトリに置き換えるか削除してから、`ocx uninstall` をもう一度実行すると完了します。
 
+クライアント設定の変更が中断され、処理できない場合 (クライアントのディレクトリがない場合や、新しいバージョンの opencodex が変更した場合など)、アンインストールは設定ディレクトリを残し、クライアントと理由を表示します。安全に完了する方法は[中断された変更](/ja/guides/integrations/#interrupted-changes)を参照してください。
+
 ## ステータスと健康状態
 
 ### `ocx status [--json]`
@@ -374,7 +376,7 @@ ocx update --tag preview
 
 ## Remote Hub クライアントのライフサイクル
 
-`ocx connect <url> --pairing-code-stdin`、`ocx connect status`、`ocx sync`、`ocx connect rotate --pairing-code-stdin` を使います。`ocx disconnect` はオフラインでローカル状態を復元しますが hub のキーは失効させません。接続中は `ocx connect revoke --admin-token-stdin` が保存済み `apiKeyId` を失効させ、切断後は hub の **接続 → API キー** を使います。秘密値は stdin だけで渡し、argv には入れません。
+`ocx connect <url> --pairing-code-stdin`、`ocx connect status`、`ocx sync`、`ocx connect rotate --pairing-code-stdin` を使います。`ocx disconnect` はオフラインでローカル状態を復元しますが hub のキーは失効させません。接続中は `ocx connect revoke --admin-token-stdin` が保存済み `apiKeyId` を失効させ、切断後は hub の **ルート → API キー** を使います。秘密値は stdin だけで渡し、argv には入れません。
 
 ## Claude Code コマンドシム（Linux と macOS）
 

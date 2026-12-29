@@ -166,6 +166,7 @@ export const INTEGRATION_TAB_HASHES = [
   "integrations/t3code",
   "integrations/github-copilot-app",
   "integrations/github-copilot",
+  "integrations/gemini-cli",
 ] as const;
 
 /**
@@ -183,7 +184,7 @@ export const CLAUDE_ACCOUNT_REDIRECT = "providers?provider=anthropic&tab=account
 export function hashBelongsToPage(rawHash: string, page: Page): boolean {
   return rawHash === page
     || (page === "claude" && ["claude/code", "claude/desktop"].includes(rawHash))
-    || (page === "logs" && rawHash === "logs/debug")
+    || (page === "logs" && (rawHash === "logs/debug" || rawHash === "logs/history"))
     || (page === "startup" && rawHash === "startup/desktop")
     || (page === "usage" && rawHash === "usage/companion")
     || (page === "codex-set" && (rawHash === "codex-set/prompt" || rawHash === "codex-set/desktop" || rawHash === "codex-set/cli"))

@@ -45,7 +45,9 @@ service manager is not probed: restore refuses only a `foreign` verdict, which o
 service state yields (a manager definition naming other homes reads `unknown`), so the recorded state
 alone decides the preview's refusal. `tests/server/connection-status-routes.test.ts` runs
 `tests/fixtures/connection-restore-preview-runner.ts` in temporary homes and compares the preview
-with the real restore for injected, edited, native, external-provider and foreign-owner homes.
+with the real restore for injected, edited, native, external-provider and foreign-owner homes, and for homes without a journal whose
+profile is generated or the user's. `profilePreserved` says that restore keeps `opencodex.config.toml` because it holds content OpenCodex
+did not generate ([Codex home](../codex-home.md)), and `ocx connections` prints it.
 
 **Claude** (`src/claude/connection-projection.ts`): one Claude Code row per registered home —
 `registeredClaudeConfigDirs` (`src/claude/auth-detect.ts`) returns the default `claudeConfigDir`
@@ -69,8 +71,13 @@ The Codex profile goes through the same bounded reader
 as config.toml. The Codex
 toggle envelopes in `native-integration-routes.ts` carry `connections: "/api/connections"`.
 
-CLI verb: owed. The route registry declares it `deferred-verb` with owner "proxy catch-up 020
-(client connections CLI)"; this document is its owner doc.
+CLI: `src/cli/connections.ts` prints this projection as `ocx connections`, with the panel's English
+words (`gui/src/i18n/connections-copy.ts`) and an optional `--client` filter. The capability row in
+`src/cli/capabilities-connections.ts` is named `ocx integration connections`, which the operating
+reference files under integrations; `ocx connections` is a root command for the same handler, as
+`ocx api-key` is for `ocx access key`. On a Remote Link Child it is refused like any management read
+outside the link allowlist, because the Home would answer with its own files.
+`tests/cli/cli-connections.test.ts` compares the words with the dashboard.
 
 ## `GET /api/claude-code/first-party/preview`
 

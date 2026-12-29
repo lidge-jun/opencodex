@@ -7,6 +7,7 @@ import { classifyOpenAiTierBackup, ConfigMutationLockError, getConfigPath, getDe
 import { InitialConfigPublicationError } from "../config/initialize";
 import { agyAcpConfigIssues, isAgyAcpProvider } from "../config/schema/agy-acp-references";
 import { isVibeAcpProvider } from "../config/schema/vibe-acp-references";
+import { isCodexAppServerProvider } from "../config/schema/codex-app-server-references";
 import { redactUserPath } from "../lib/redact";
 import { enrichProviderFromCatalog } from "../oauth/key-providers";
 import { deriveInitProviders } from "../providers/derive";
@@ -165,13 +166,17 @@ export async function runInit(): Promise<void> {
       } else {
         const isAgyAcp = isAgyAcpProvider(p.id, p);
         const isVibeAcp = isVibeAcpProvider(p.id, p);
-        // A local ACP agent owns its sign-in: no key is asked for or saved.
-        const cliOwnsSignIn = isAgyAcp || isVibeAcp;
+        const isCodexAppServer = isCodexAppServerProvider(p.id, p);
+        // A local CLI/ACP agent owns its sign-in: no key is asked for or saved.
+        const cliOwnsSignIn = isAgyAcp || isVibeAcp || isCodexAppServer;
         if (isAgyAcp) {
           console.log("   Sign in on the proxy host with: agy acp --login");
           if (p.dashboardUrl) console.log(`   CLI setup: ${p.dashboardUrl}`);
         } else if (isVibeAcp) {
           console.log("   Sign in on the proxy host by running: vibe");
+          if (p.dashboardUrl) console.log(`   Setup: ${p.dashboardUrl}`);
+        } else if (isCodexAppServer) {
+          console.log("   After setup, add an account with the proxy running: ocx account codex-app-server add <name>");
           if (p.dashboardUrl) console.log(`   Setup: ${p.dashboardUrl}`);
         } else if (p.dashboardUrl) {
           console.log(`   🔑 Get your key: ${p.dashboardUrl}`);
@@ -267,6 +272,7 @@ export async function runInit(): Promise<void> {
     if (injectAnswer.trim().toLowerCase() !== "n") {
       console.log("Fetching available models from provider...");
       const result = await injectCodexConfig(port, config, {
+        explicitConnect: true,
         beforeClientWrite: () => prompt.throwIfCancelled(),
       }).catch(error => {
         // The injection/lock boundary may wrap the guard's cancellation error.

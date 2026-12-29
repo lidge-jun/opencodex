@@ -1,3 +1,4 @@
+import { providerCapabilityRefusal } from "./provider-capability-refusal";
 import { formatErrorResponse } from "../bridge";
 import { codexSidecarPoolErrorResponse } from "./responses/codex-auth-error";
 import {
@@ -9,7 +10,7 @@ import {
 import { isolateCodexPoolClientMetadata, mergeCodexSelectedHeaders } from "../codex/forward-transport-headers";
 import { CodexInstallationIdUnavailableError } from "../codex/installation-id";
 import { formatCodexProviderForLog } from "../codex/routing";
-import { listOpenAiForwardSidecarCandidates } from "../providers/openai-sidecar";
+import { selectOpenAiForwardSidecar } from "../providers/openai-sidecar";
 import { resolveProviderHeaders } from "../providers/provider-header-resolve";
 import { OPENAI_CODEX_PROVIDER_ID } from "../providers/openai-tiers-destination";
 import { clearableDeadline, type ClearableDeadline } from "../lib/abort";
@@ -68,7 +69,8 @@ async function relay(
   let body: unknown;
   try { body = await readBoundedJsonRequestBody(req, MAX_BYTES, undefined, { signal: deadline.signal }); }
   catch (err) { return cancelled(req, deadline) ?? decodeRequestErrorResponse(err, "memories"); }
-  const candidate = listOpenAiForwardSidecarCandidates(config)[0];
+  const { forwardCandidates: [candidate], unsupported } = selectOpenAiForwardSidecar(config);
+  if (unsupported) return providerCapabilityRefusal(unsupported);
   if (!candidate) return formatErrorResponse(400, "invalid_request_error", "Memory operations require the native ChatGPT forward provider");
   let headers: Headers;
   try {

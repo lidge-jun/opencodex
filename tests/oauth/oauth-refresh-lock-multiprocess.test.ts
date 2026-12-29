@@ -1,3 +1,4 @@
+import { refreshAccessToken } from "../helpers/refresh-stored-account";
 import { afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync} from "node:fs";
 import { tmpdir } from "node:os";
@@ -5,7 +6,6 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   OAUTH_PROVIDERS,
-  refreshGenericAccountWithLock,
 } from "../../src/oauth";
 import {
   OAUTH_REFRESH_LOCK_WAIT_MS,
@@ -118,12 +118,11 @@ describe("slow multi-process OAuth refresh lock", () => {
     };
 
     const started = Date.now();
-    const access = await refreshGenericAccountWithLock(
+    const access = await refreshAccessToken(
       "kimi",
       accountId,
       OAUTH_PROVIDERS.kimi!,
       stale,
-      { intentLock: createOAuthRefreshIntentLock("kimi", accountId) },
     );
     const waited = Date.now() - started;
 
@@ -147,18 +146,19 @@ describe("a pause committed while a refresh waits for its lock", () => {
       await saveCredential(provider, { access: "stale", refresh: "rt", expires: Date.now() - 1_000, accountId: `${provider}-acct` });
       const accountId = getAccountSet(provider)!.activeAccountId;
       const stale = getAccountCredential(provider, accountId)!;
+      const lock = await createOAuthRefreshIntentLock(provider, accountId).acquire();
       const def = OAUTH_PROVIDERS[provider]!;
       const originalRefresh = def.refresh;
       let idpCalls = 0;
       def.refresh = async () => { idpCalls++; throw new Error("IdP must not be called for a paused account"); };
-      // The lock stand-in commits the pause exactly where a concurrent operator action would land.
-      const intentLock = { acquire: async () => { await setAccountPaused(provider, accountId, true); return { release() {} }; } };
       try {
-        const refresh = provider === "xai"
-          ? oauth.refreshXaiAccountWithLock(provider, accountId, def, stale, { intentLock } as never)
-          : refreshGenericAccountWithLock(provider, accountId, def, stale, { intentLock } as never);
+        const refresh = refreshAccessToken(provider, accountId, def, stale);
+        refresh.catch(() => {});
+        await Bun.sleep(80);
+        await setAccountPaused(provider, accountId, true);
+        lock.release();
         await expect(refresh).rejects.toBeInstanceOf(oauth.OAuthAccountPausedError);
-      } finally { def.refresh = originalRefresh; }
+      } finally { lock.release(); def.refresh = originalRefresh; }
       expect(idpCalls).toBe(0);
     });
   }

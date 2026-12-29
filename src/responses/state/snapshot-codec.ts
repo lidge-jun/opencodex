@@ -1,5 +1,5 @@
 import { restoreLoweredAgentMessages } from "../item-provenance";
-import { lstatSync, readFileSync, statSync, type Stats } from "node:fs";
+import { lstatSync, statSync, type Stats } from "node:fs";
 import { validReplayOwnerKey } from "./replay-owner";
 import type {
   ResidentInput,
@@ -10,13 +10,19 @@ import type {
 } from "../state";
 import type { ResponseSpillRef } from "../spill-store";
 import type { OcxProviderContinuationState } from "../../types";
+import { assertJsonStoreFileSupported, parseJsonStore, readStoreFile, StateStoreForwardFormatError } from "../../state/format-guard";
 import {
+  assertDeltaJournalSupported,
   captureSnapshotDiskIdentity,
   deltaJournalPathForSnapshot,
+  deltaJournalPathForTarget,
+  hashDeltaJournal,
   replayMatchingDeltaJournal,
   snapshotBytesDigest,
   type SnapshotDiskIdentity,
 } from "./delta-journal";
+import { writeDestination } from "../../lib/write-destination";
+import type { OwnedStore } from "./store-ownership";
 
 export interface SnapshotLoadStore {
   replaceMapEntry(id: string, next: StoredResponseState): void;
@@ -30,10 +36,13 @@ export interface SnapshotLoadStore {
 export interface SnapshotLoadResult {
   oversized: boolean;
   failed: boolean;
+  /** A newer build wrote the snapshot or its journal. Nothing was loaded and neither may be replaced. */
+  refusal?: StateStoreForwardFormatError;
   fingerprint?: string;
   baseIdentity?: SnapshotDiskIdentity;
   journalBytes: number;
   journalRecords: number;
+  owned: OwnedStore;
 }
 
 function fileFingerprint(stat: Stats | undefined): string | undefined {
@@ -58,6 +67,12 @@ export function snapshotFileFingerprint(path: string): string | undefined {
   return delta === undefined ? undefined : `${base}|${delta}`;
 }
 
+/** A stamp of every file a save to another destination would replace or remove. */
+export function unknownStoreFingerprint(path: string, destination: string): string | undefined {
+  const [snapshot, literal] = [snapshotFileFingerprint(destination), snapshotFileFingerprint(deltaJournalPathForTarget(path))];
+  return snapshot === undefined || literal === undefined ? undefined : snapshot + "|" + literal;
+}
+
 /** Verify the snapshot on disk is still byte-identical and owner-only (0600 on POSIX). */
 export async function snapshotOnDiskMatches(path: string, payload: Buffer): Promise<boolean> {
   try {
@@ -71,26 +86,61 @@ export async function snapshotOnDiskMatches(path: string, payload: Buffer): Prom
   }
 }
 
+/**
+ * Throws `StateStoreForwardFormatError` when a newer build wrote the snapshot or its delta journal.
+ * Both count, because writing a snapshot also removes the journal. A snapshot above `maxBytes` is
+ * judged by its first bytes: it is never loaded, but the next save would replace it.
+ */
+export function assertSnapshotFormatSupported(path: string, maxBytes: number): void {
+  assertJsonStoreFileSupported("responses-state", path, maxBytes);
+  assertDeltaJournalSupported(path);
+}
+
+/** Why the files on disk belong to a newer build. Undefined when they do not, or cannot be read. */
+export function snapshotFormatRefusal(path: string, maxBytes: number): StateStoreForwardFormatError | undefined {
+  try { assertSnapshotFormatSupported(path, maxBytes); }
+  catch (error) { if (error instanceof StateStoreForwardFormatError) return error; }
+  return undefined;
+}
+
+function refusedSnapshot(refusal: StateStoreForwardFormatError): Omit<SnapshotLoadResult, "owned"> {
+  return { oversized: false, failed: false, refusal, journalBytes: 0, journalRecords: 0 };
+}
+
 /** Read failures are distinct from confirmed absence: neither callers nor cleanup may finalize them. */
 export function loadSnapshotEntries(path: string, maxBytes: number, store: SnapshotLoadStore, cutoff = -Infinity): SnapshotLoadResult {
+  const owned: OwnedStore = { destination: writeDestination(path), journal: hashDeltaJournal(path) };
+  return { ...readSnapshotEntries(path, maxBytes, store, cutoff, owned), owned };
+}
+
+function readSnapshotEntries(path: string, maxBytes: number, store: SnapshotLoadStore, cutoff: number, owned: OwnedStore): Omit<SnapshotLoadResult, "owned"> {
   let fingerprint: string | undefined;
   let rawBytes: Buffer;
+  let acceptFile: () => void;
   try {
     // stat and read both follow symlinks. A FIFO or device could block or supply unbounded input.
     const stat = statSync(path, { throwIfNoEntry: false });
     fingerprint = snapshotFileFingerprint(path);
+    assertDeltaJournalSupported(path);
     // Confirmed absent/non-regular targets retain the existing empty-snapshot behavior.
     // A failed stat/read is different: the catch below leaves a later load possible.
     if (!stat?.isFile()) return { oversized: false, failed: false, fingerprint, journalBytes: 0, journalRecords: 0 };
-    if (stat.size > maxBytes) return { oversized: true, failed: false, fingerprint, journalBytes: 0, journalRecords: 0 };
-    rawBytes = readFileSync(path);
+    if (stat.size > maxBytes) {
+      assertJsonStoreFileSupported("responses-state", path, maxBytes);
+      return { oversized: true, failed: false, fingerprint, journalBytes: 0, journalRecords: 0 };
+    }
+    ({ bytes: rawBytes, accept: acceptFile } = readStoreFile(path));
   } catch (error) {
+    if (error instanceof StateStoreForwardFormatError) return refusedSnapshot(error);
     return missingFile(error) ? { oversized: false, failed: false, fingerprint: "absent|absent", journalBytes: 0, journalRecords: 0 }
       : { oversized: false, failed: true, journalBytes: 0, journalRecords: 0 };
   }
-  let raw: { version?: unknown; states?: unknown };
-  try { raw = JSON.parse(rawBytes.toString("utf-8")); }
-  catch { return { oversized: false, failed: false, fingerprint, journalBytes: 0, journalRecords: 0 }; }
+  owned.digest = snapshotBytesDigest(rawBytes);
+  let raw: { version?: unknown; states?: unknown } | undefined;
+  try { raw = parseJsonStore("responses-state", rawBytes.toString("utf-8")) as typeof raw; }
+  catch (error) { return refusedSnapshot(error as StateStoreForwardFormatError); }
+  if (raw === undefined) return { oversized: false, failed: false, fingerprint, journalBytes: 0, journalRecords: 0 };
+  acceptFile();
   let journalBytes = 0;
   let journalRecords = 0;
   let baseIdentity: SnapshotDiskIdentity | undefined;
@@ -100,12 +150,11 @@ export function loadSnapshotEntries(path: string, maxBytes: number, store: Snaps
       loadSnapshotEntry(entry[0], entry[1], store, cutoff);
     }
     if (raw.version === 2) {
-      baseIdentity = captureSnapshotDiskIdentity(path, rawBytes) ?? undefined;
+      baseIdentity = captureSnapshotDiskIdentity(path, rawBytes, owned.digest) ?? undefined;
     }
     if (store.deleteEntry) {
-      const digest = baseIdentity?.digest ?? snapshotBytesDigest(rawBytes);
       const deleteEntry = store.deleteEntry;
-      const replayed = replayMatchingDeltaJournal(path, digest, rawBytes.byteLength, {
+      const replayed = replayMatchingDeltaJournal(path, owned.digest, rawBytes.byteLength, {
         onPut: (id, state) => loadSnapshotEntry(id, state, store, cutoff),
         onDelete: deleteEntry,
       });

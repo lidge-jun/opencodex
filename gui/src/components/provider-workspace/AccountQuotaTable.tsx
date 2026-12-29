@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { useI18n, useT, type Locale, type TFn, type TKey } from "../../i18n/shared";
 import { QUOTA_WARN_THRESHOLD } from "../QuotaBars";
 import { useQuotaClock } from "../../quota/use-quota-clock";
-import { formatQuotaSharePercent } from "../../quota/unified-model";
+import { formatQuotaSharePercent, type UnifiedQuotaDisplayMode } from "../../quota/unified-model";
 import { QuotaBarRow } from "../quota/QuotaBarRow";
 import { QuotaRefreshControl } from "../quota/QuotaRefreshControl";
 import { QuotaStatusPill, type QuotaStatusPillVariant } from "../quota/QuotaStatusPill";
@@ -52,9 +52,9 @@ function useMinuteClock(): number {
   return useQuotaClock({ tickMs: 30_000 });
 }
 
-function PoolBar({ label, cell, now }: { label: string; cell: PoolCell; now: number }) {
+function PoolBar({ label, cell, now, displayMode }: { label: string; cell: PoolCell; now: number; displayMode: UnifiedQuotaDisplayMode }) {
   const { t, locale } = useI18n();
-  const used = formatQuotaSharePercent(cell.used) ?? 0;
+  const share = formatQuotaSharePercent(cell.used, { mode: displayMode }) ?? 0;
   const countdown = cell.resetAt === undefined ? null : formatCountdown(cell.resetAt, now, locale);
   return (
     <QuotaBarRow
@@ -67,8 +67,9 @@ function PoolBar({ label, cell, now }: { label: string; cell: PoolCell; now: num
         ...(cell.resetAt !== undefined ? { resetAt: cell.resetAt } : {}),
       }}
       now={now}
+      displayMode={displayMode}
       warnThreshold={QUOTA_WARN_THRESHOLD}
-      usedLabelOverride={t("quota.usedPercent", { pct: used })}
+      usedLabelOverride={t(displayMode === "remaining" ? "quota.remainingPercent" : "quota.usedPercent", { pct: share })}
       resetLabelOverride={countdown ? t("acctTable.resetsIn", { time: countdown }) : ""}
     />
   );
@@ -96,6 +97,8 @@ export interface AccountQuotaTableProps {
   accounts: readonly QuotaTableAccount[];
   /** The pool's effective strategy; the `next` marker shows only under reset-first. */
   strategy?: string;
+  /** Display the consumed share (default) or what is left; see `quotaDisplayModeForProvider`. */
+  displayMode?: UnifiedQuotaDisplayMode;
   /** Optional manual refresh handler rendered via shared `QuotaRefreshControl`. */
   onRefresh?: () => Promise<boolean>;
   /** Supplies the account control, actions column, and full-width detail content for each row. */
@@ -109,12 +112,12 @@ function hasContent(node: ReactNode): boolean {
 
 /**
  * The one account list of a multi-account provider: plan, each quota pool's 5-hour and weekly
- * consumed share with a reset countdown, a status flag and, when the caller passes them, the
- * row's controls and a detail line. Every other quota surface in the dashboard reports consumed
- * share, so this table does too. Below a container width the rows stack instead of scrolling, so
- * the controls never leave the screen.
+ * share with a reset countdown, a status flag and, when the caller passes them, the row's controls
+ * and a detail line. The share is the consumed one, as on the provider's other quota surfaces,
+ * unless the caller selects the remaining display. Below a container width the rows stack instead
+ * of scrolling, so the controls never leave the screen.
  */
-export function AccountQuotaTable({ accounts, strategy, onRefresh, renderRowContent }: AccountQuotaTableProps) {
+export function AccountQuotaTable({ accounts, strategy, displayMode = "used", onRefresh, renderRowContent }: AccountQuotaTableProps) {
   const { t, locale } = useI18n();
   const now = useMinuteClock();
   const table = buildQuotaTable(accounts, now, strategy);
@@ -176,8 +179,8 @@ export function AccountQuotaTable({ accounts, strategy, onRefresh, renderRowCont
                               header still names the column for assistive technology. */}
                           <span className="aqt-pool-label" aria-hidden="true">{poolLabel(pool.key)}</span>
                           {cell ? <>
-                            {cell.fiveHour && <PoolBar label={t("acctTable.fiveHour")} cell={cell.fiveHour} now={now} />}
-                            {cell.weekly && <PoolBar label={t("acctTable.weekly")} cell={cell.weekly} now={now} />}
+                            {cell.fiveHour && <PoolBar label={t("acctTable.fiveHour")} cell={cell.fiveHour} now={now} displayMode={displayMode} />}
+                            {cell.weekly && <PoolBar label={t("acctTable.weekly")} cell={cell.weekly} now={now} displayMode={displayMode} />}
                             {row.next.includes(pool.key) && <span className="badge badge-primary aqt-next" title={t("acctTable.nextHint")}>{t("acctTable.next")}</span>}
                           </> : <span className="faint" title={t("acctTable.noReading")}>—</span>}
                         </td>

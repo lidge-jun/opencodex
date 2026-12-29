@@ -1,5 +1,4 @@
-// Part of https://github.com/goat-si/goat, MIT license, commit 9f94716d7c13f57d13e60858cac709c9449e944a,
-// crates/goat2-engine-acp/src/agents/grok_xai_oauth.rs.
+// Trimmed copy of goat-si/goat@9f94716d7c13f57d13e60858cac709c9449e944a crates/goat2-engine-acp/src/agents/grok_xai_oauth.rs (MIT).
 // Left out: the sign-in session at the end, which needs the account slots of the host.
 // Changed, to go to goat2 as well: device_sign_in_with_client and the saturating expiry.
 // The whole file replaces this one once goat2 has a small usage crate. Do not edit it here.

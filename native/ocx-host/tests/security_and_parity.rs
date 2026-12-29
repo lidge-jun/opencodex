@@ -166,7 +166,7 @@ async fn p1_sec_1_and_4_api_preauth_csrf_host_origin_and_content_type() {
         let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
             .await
             .unwrap();
-        tokio::spawn(async move {
+        common::spawn_fixture(async move {
             let _ = conn.await;
         });
         let mut b = Request::builder()
@@ -223,7 +223,7 @@ async fn p1_sec_1_and_4_api_preauth_csrf_host_origin_and_content_type() {
         let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
             .await
             .unwrap();
-        tokio::spawn(async move {
+        common::spawn_fixture(async move {
             let _ = conn.await;
         });
         let req = Request::builder()

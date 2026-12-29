@@ -12,3 +12,12 @@ incremental = false
 
 [lints.rust]
 unsafe_code = "forbid"
+
+[lints.clippy]
+disallowed_methods = "deny"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1"

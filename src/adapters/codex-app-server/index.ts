@@ -18,13 +18,19 @@ export {
   getSelectedCodexAppServerProfile,
   isDeniedCodexAppServerEnvKey,
   listCodexAppServerProfiles,
+  readCodexAppServerProfileIdentity,
+  readCodexAppServerProfileMetadata,
   readProfileAuthKind,
+  recordCodexAppServerProfileAccountInfo,
   removeCodexAppServerProfile,
   resolveProfilesRoot,
   selectCodexAppServerProfile,
+  setCodexAppServerProfileLabel,
   validCodexAppServerProfileName,
   type CodexAppServerProfile,
   type CodexAppServerProfileAuthKind,
+  type CodexAppServerProfileIdentity,
+  type CodexAppServerProfileMetadata,
   type ProfileStoreOptions,
 } from "./profiles";
 export {
@@ -44,11 +50,10 @@ export {
 } from "./policy";
 export {
   CODEX_APP_SERVER_LOCKDOWN_CONFIG,
-  MAX_CODEX_PROMPT_BYTES,
+  MAX_APP_SERVER_FRAME_BYTES,
   MAX_RPC_LINE_BYTES,
   MAX_RPC_TOTAL_BYTES,
   RPC_METHOD_NOT_FOUND,
-  buildCodexAppServerPrompt,
   buildServerRequestDeclineFrame,
   classifyRpcFrame,
   mapNotificationToAdapterEvent,

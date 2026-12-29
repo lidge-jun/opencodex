@@ -1,3 +1,5 @@
+import { ProviderCapabilityError } from "../../providers/registry";
+import { providerCapabilityRefusal } from "../provider-capability-refusal";
 import {
   refreshNativeMainCompactContext,
   refreshPoolCompactContext,
@@ -38,7 +40,7 @@ import { buildCompactV1Output, COMPACT_PROMPT, decodeCompactionSummary, extractC
 import { applyReasoningRetention, appendRetentionNotice, type ReasoningRetentionResult } from "../../responses/reasoning-retention";
 import { FORWARD_HEADERS, sanitizeReasoningInputContent } from "../../adapters/openai-responses";
 import { isUnattendedAgyAcpHttpTurn } from "../../adapters/agy-acp/policy";
-import { localAcpPreflightResponse } from "./vibe-acp-preflight";
+import { disabledProviderPreflightResponse, localAcpPreflightResponse } from "./vibe-acp-preflight";
 import { repairUrlCitationAnnotations, stripCanonicalOnlyChatgptTopLevelFields, stripProviderInputItemMetadata } from "../../adapters/openai-responses/request-strips";
 import { expandPreviousResponseInput, previousResponseProviderState, rememberResponseState } from "../../responses/state";
 import { repairLegacyDottedToolCallNames } from "../../responses/legacy-dotted-tool-name-repair";
@@ -246,6 +248,7 @@ import {
   upstreamHostCircuitOpenResponse,
   usesCodexForwardPoolAuth,
 } from "./core";
+import { readPool401 } from "./core-auth";
 import { fetchWithHeaderTimeout, providerFetch, safeHostLabel, safeOriginLabel, sendWithConnectionPolicy } from "./fetch-helpers";
 import { requestPacingOverloadResponse } from "./pacing-overload";
 import { bindCodexRescuingAccount, codexPoolAccountEgressRoute, shouldRetryCodexPoolAccountQuota, shouldRetryCodexPoolAccountTransient } from "./core-codex-account";
@@ -390,6 +393,7 @@ async function handleResponsesCompactInTurn(
       } }, route, config, "responses"),
     });
   } catch (err) {
+    if (err instanceof ProviderCapabilityError) return providerCapabilityRefusal(err);
     if (err instanceof AdmissionModelDeniedError) return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(err, logCtx));
     if (err instanceof ModelDeniedError) return modelDeniedResponse(projectModelDeniedLog(err, logCtx, clientFacingModelText(clientModelLabel)));
     if (err instanceof NoEligiblePolicyCandidateError) {
@@ -984,7 +988,8 @@ async function handleResponsesCompactInTurn(
         // Every credential-bearing forward send gets manual redirects, not only
         // pool sends: direct mode carries the caller's credential too (#914).
         sendProvider.authMode === "forward",
-      ).then(res => {
+      ).then(async res => {
+        if (!gatewayTransport && usesCodexForwardPoolAuth(sendAuthCtx, sendProvider)) await readPool401(sendAuthCtx, res, req.signal);
         if (attemptForSend) nativeCompactAttempts.set(res, attemptForSend);
         attemptForSend = undefined;
         // Every real attempt response — including an intermediate 5xx the retry
@@ -1084,6 +1089,7 @@ async function handleResponsesCompactInTurn(
       && !req.signal.aborted
     ) {
       const canReplay = !configuredSendBudgetExhausted();
+      const rejection = await readPool401(authCtx, upstream, req.signal);
       if (canReplay) sealCredentialRefusal(logCtx, upstream.status, "oauth-401"); // An unaffordable replay keeps the 401 final.
       if (canReplay && !preserveConfiguredRefusal) await upstream.body?.cancel().catch(() => undefined);
       if (canReplay && preserveConfiguredRefusal) upstream = await retainCompactRetryResponse(upstream);
@@ -1099,6 +1105,7 @@ async function handleResponsesCompactInTurn(
           provider: compactProvider,
           codexAccountMode: route.codexAccountMode,
           codexAccountNamespace: route.codexAccountNamespace,
+          rejection,
           substituteMainCredential,
           options,
         })
@@ -1123,7 +1130,7 @@ async function handleResponsesCompactInTurn(
           fixedAccount: poolAuthCtx.fixedAccount,
           modelId: selectedModelId,
           writerGeneration: poolAuthCtx.writerGeneration,
-          credentialGeneration: poolReplay.quarantineGeneration ?? poolAuthCtx.generation,
+          credentialGeneration: poolReplay.quarantineGeneration ?? poolAuthCtx.generation, ...poolReplay.quarantineEvidence,
         });
       }
       if (!canReplay) {
@@ -1567,6 +1574,10 @@ async function handleResponsesCompactInTurn(
   // tools) and decode the resulting ocx1 envelope into plain v1 replacement-history items.
   const agyAcpUnattendedHttpTurn = isUnattendedAgyAcpHttpTurn(req.headers, raw);
   // A direct refusal has no summarizer, so it must not create a reasoning archive.
+  if (!route.combo) {
+    const disabled = disabledProviderPreflightResponse({ adapterName: route.provider.adapter, logCtx });
+    if (disabled) return disabled;
+  }
   if (agyAcpUnattendedHttpTurn && !route.combo && route.routeKind !== "policy"
     && (route.provider.adapter === "agy-acp" || route.provider.adapter === "vibe-acp")) {
     const refusal = localAcpPreflightResponse({

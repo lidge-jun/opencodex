@@ -3,6 +3,7 @@ import { Window } from "happy-dom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
+import { answerVersionCheck } from "./helpers/runtime-server";
 
 /**
  * Rapid clicks on the Claude connection switch must serialize to a single
@@ -105,6 +106,8 @@ beforeEach(() => {
     const url = String(input instanceof Request ? input.url : input);
     const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
 
+    const versionCheck = answerVersionCheck({ version: "0.0.0-test" }, new URL(url, "http://localhost").pathname);
+    if (versionCheck) return versionCheck;
     if (url.includes("/api/machine/status")) return jsonResponse({}, 404);
     if (url.includes("/api/claude-code/first-party/preview")) {
       previewRequests++;
@@ -281,6 +284,8 @@ test("rapid Claude toggle clicks issue only one PUT until the first settles", as
     sw.click();
   });
 
+  // The write is sent once the running server's version is confirmed.
+  await waitFor(() => putBodies.length > 0);
   expect(putBodies).toEqual([{ enabled: true }]);
   expect(claudeSwitch().disabled).toBe(true);
 

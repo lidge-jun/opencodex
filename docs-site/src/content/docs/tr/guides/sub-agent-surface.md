@@ -244,15 +244,14 @@ ocx v2 mode v2
 ocx v2 threads 8
 ```
 
-Yetkilendirme, kadro, çaba sınırı ve geri dönüş ayarları için `ocx agent`
-kullanın:
+Yetkilendirme, kadro ve geri dönüş ayarları için `ocx agent` kullanın. Çaba sınırlarını `ocx effort` ile ayarlayın.
 
 ```bash
 ocx agent status
 ocx agent injection set --model anthropic/claude-sonnet-5 --effort xhigh
 ocx agent subagents set gpt-5.6-sol,anthropic/claude-sonnet-5
 ocx agent fallback set gpt-5.6-luna,xai/grok-4.5 --poll-ms 60000
-ocx agent effort set --subagent max
+ocx effort set --subagent max
 ```
 
 Boş bırakılabilir bir `ocx agent injection` değerini temizlemek için `-` iletin

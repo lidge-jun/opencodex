@@ -1,6 +1,11 @@
 import type { ChildOp, ChildOperationSummary } from "../link/child-observations";
 import type { InstallKind, UpdateRoute } from "../link/child-update-contract";
 import type { LinkChildOpsStatus } from "../link/status-projection";
+import {
+  CHILD_ACP_QUOTA_FAMILIES, CHILD_ACP_QUOTA_SOURCES, CHILD_ACP_QUOTA_STATUSES, CHILD_ACP_QUOTA_WINDOWS, type ChildAcpQuotaBucket, type ChildAcpQuotaGroup,
+  type ChildAcpQuotaStatus,
+} from "../link/child-quota-advert";
+import { terminalSafeText } from "../lib/terminal-safe-text";
 
 /** What the Child reports about its Codex app-servers (wp8); known fields only, each optional. */
 export interface LinkChildCodexView {
@@ -12,13 +17,22 @@ export interface LinkChildCodexView {
  * A row's `child` block as this CLI reads it. Tolerant (G1): a later Home may add keys or enum values, so unknown keys
  * are dropped and an unknown enum value reads "unknown"; a known key with the wrong type is still rejected.
  */
-export type LinkChildOpsView = Omit<LinkChildOpsStatus, "update" | "codex" | "activeJob" | "lastOperation" | "holds"> & {
+export type LinkChildOpsView = Omit<LinkChildOpsStatus, "update" | "codex" | "activeJob" | "lastOperation" | "holds" | "acpQuota"> & {
   update: { route: UpdateRoute | "unknown" | null; reason: string | null; observedAt: string | null; mode?: "manual" | "unknown" };
   codex: LinkChildCodexView | null;
   activeJob: { jobId: string; op: ChildOp | string; state: "queued" | "running" | "unknown" } | null;
   lastOperation: (Omit<ChildOperationSummary, "op"> & { op: ChildOp | string }) | null;
   /** Link WebSocket activity holds (D8); absent while nothing holds the link. Unknown reasons read "unknown". */
   holds?: LinkHoldsView;
+  /** The Child's own Antigravity ACP quota (display only); absent until the Child advertised one, null when this CLI cannot read it. */
+  acpQuota?: LinkChildQuotaView | null;
+};
+
+/** `child.acpQuota` as this CLI reads it: an enum value a later Home may add reads "unknown". */
+export type LinkChildQuotaView = Omit<ChildAcpQuotaStatus, "status" | "source" | "groups"> & {
+  status: ChildAcpQuotaStatus["status"] | "unknown"; source: ChildAcpQuotaStatus["source"] | "unknown";
+  groups: Array<Omit<ChildAcpQuotaGroup, "family" | "buckets"> & { family: ChildAcpQuotaGroup["family"] | "unknown";
+    buckets: Array<Omit<ChildAcpQuotaBucket, "window"> & { window: ChildAcpQuotaBucket["window"] | "unknown" }> }>;
 };
 
 export interface LinkHoldsView { holds: Array<{ since: number; reasons: string[]; pendingResults: number; runningTurns: number; runningUnknown: number }>; unknown: string | null }
@@ -81,7 +95,103 @@ export function validateChildOps(value: unknown, index: number): LinkChildOpsVie
       };
     })(),
     ...(child.holds === undefined ? {} : { holds: validateHolds(child.holds, fail) }),
+    ...(child.acpQuota === undefined ? {} : { acpQuota: readChildQuota(child.acpQuota) }),
   };
+}
+
+/** The tolerant reader of a row's `child.acpQuota` (G1): unknown keys dropped, unknown words "unknown", a wrong type throws. */
+function validateChildQuota(value: unknown): LinkChildQuotaView {
+  const fail = (field: string): never => { throw new Error(`invalid child quota: ${field}`); };
+  const record = (target: unknown, field: string): Record<string, unknown> => isRecord(target) ? target : fail(field);
+  // Counted in characters, as the Home counts them: 160 of them can take 320 UTF-16 units.
+  const text = (target: unknown, field: string): string => typeof target === "string" && [...target].length <= 256 ? target : fail(field);
+  const count = (target: unknown, field: string): number => typeof target === "number" && Number.isFinite(target) && target >= 0 ? target : fail(field);
+  const word = <T extends string>(words: readonly T[], target: unknown, field: string): T | "unknown" => {
+    const read = text(target, field);
+    return words.find(known => known === read) ?? "unknown";
+  };
+  const list = (target: unknown, field: string): unknown[] => Array.isArray(target) && target.length <= 64 ? target : fail(field);
+  const quota = record(value, "acpQuota");
+  return {
+    provider: text(quota.provider, "acpQuota.provider"),
+    status: word(CHILD_ACP_QUOTA_STATUSES, quota.status, "acpQuota.status"),
+    source: quota.source === null ? null : word(CHILD_ACP_QUOTA_SOURCES, quota.source, "acpQuota.source"),
+    detail: quota.detail === null ? null : text(quota.detail, "acpQuota.detail"),
+    groups: list(quota.groups, "acpQuota.groups").map((raw, index) => {
+      const at = `acpQuota.groups.${index}`;
+      const group = record(raw, at);
+      if (group.informational !== undefined && typeof group.informational !== "boolean") fail(`${at}.informational`);
+      return {
+        family: word(CHILD_ACP_QUOTA_FAMILIES, group.family, `${at}.family`), name: text(group.name, `${at}.name`),
+        ...(group.informational === true ? { informational: true as const } : {}),
+        buckets: list(group.buckets, `${at}.buckets`).map((entry, position) => {
+          const where = `${at}.buckets.${position}`;
+          const bucket = record(entry, where);
+          const remainingFraction = count(bucket.remainingFraction, `${where}.remainingFraction`);
+          if (remainingFraction > 1) fail(`${where}.remainingFraction`);
+          return { id: text(bucket.id, `${where}.id`), window: word(CHILD_ACP_QUOTA_WINDOWS, bucket.window, `${where}.window`), remainingFraction,
+            ...(bucket.resetAtMs === undefined ? {} : { resetAtMs: count(bucket.resetAtMs, `${where}.resetAtMs`) }) };
+        }),
+      };
+    }),
+    receivedAt: count(quota.receivedAt, "acpQuota.receivedAt"),
+    ageMs: count(quota.ageMs, "acpQuota.ageMs"),
+    fresh: typeof quota.fresh === "boolean" ? quota.fresh : fail("acpQuota.fresh"),
+  };
+}
+
+/**
+ * Null for a quota this CLI cannot read. Its text comes from a Child and is only shown, so it never costs the status
+ * command its answer, nor a reader of the same row (`ocx sync`) the running job and activity beside it.
+ */
+function readChildQuota(value: unknown): LinkChildQuotaView | null {
+  try { return validateChildQuota(value); } catch { return null; }
+}
+
+const QUOTA_STATUS_TEXT: Record<Exclude<LinkChildQuotaView["status"], "ok">, string> = {
+  needs_login: "not signed in on the Child",
+  not_eligible: "the Child's account cannot use it",
+  unavailable: "the Child could not check it",
+  error: "the check on the Child failed",
+  unknown: "state unknown to this ocx version",
+};
+
+/** The dashboard's rule (gui/src/quota/unified-model.ts): the used share is rounded down, and from 99.5% used nothing is left. */
+function percentLeft(fraction: number): string {
+  const used = Math.round((1 - fraction) * 1e8) / 1e6;
+  return `${used >= 99.5 ? 0 : 100 - Math.floor(used)}%`;
+}
+
+function agePhrase(ageMs: number): string {
+  const minutes = Math.floor(ageMs / 60_000);
+  if (minutes < 1) return "just now";
+  return minutes < 120 ? `${minutes} min ago` : `${Math.floor(minutes / 60)} h ago`;
+}
+
+/** The lines `ocx link status` adds for a person: each Child's advertised quota, nothing for a row without one. */
+export function childQuotaLines(links: ReadonlyArray<{ id: string; alias: string; child?: LinkChildOpsView }>): string[] {
+  const lines: string[] = [];
+  for (const link of links) {
+    const quota = link.child?.acpQuota;
+    if (quota === undefined) continue;
+    if (quota === null) {
+      lines.push(`${link.alias} (${link.id}): this ocx version cannot read the quota this Child reported`);
+      continue;
+    }
+    const name = quota.provider === "antigravity" ? "Antigravity" : quota.provider;
+    lines.push(`${link.alias} (${link.id}): ${name} quota on this Child, received ${agePhrase(quota.ageMs)}${quota.fresh ? "" : " (outdated)"}`);
+    if (quota.status !== "ok") lines.push(`  ${QUOTA_STATUS_TEXT[quota.status]}${quota.detail ? `: ${quota.detail}` : ""}`);
+    else if (quota.groups.length === 0) lines.push("  no limits reported");
+    for (const group of quota.groups) {
+      const buckets = group.buckets.map(bucket => {
+        const window = bucket.window === "five_hour" ? "5-hour" : bucket.window === "weekly" ? "weekly" : bucket.id;
+        const reset = bucket.resetAtMs === undefined ? null : new Date(bucket.resetAtMs);
+        return `${window} ${percentLeft(bucket.remainingFraction)} left${reset && Number.isFinite(reset.getTime()) ? ` (resets ${reset.toISOString()})` : ""}`;
+      });
+      lines.push(`  ${group.name}${group.informational ? " (information only)" : ""}: ${buckets.join(", ") || "no limits reported"}`);
+    }
+  }
+  return lines.map(terminalSafeText);
 }
 
 function validateCodex(codex: Record<string, unknown>, fail: (field: string) => never,

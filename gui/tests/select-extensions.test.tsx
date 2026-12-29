@@ -69,6 +69,15 @@ const activeText = (host: HTMLElement) => document.getElementById(trigger(host).
 const key = (target: HTMLElement, name: string) =>
   act(async () => { target.dispatchEvent(new testWindow.KeyboardEvent("keydown", { key: name, bubbles: true }) as unknown as KeyboardEvent); });
 
+test("a value with no matching option shows itself, and an unset one a dash instead of a blank button", async () => {
+  const host = await mount(<>
+    <Select value="" options={[{ value: "a", label: "Alpha" }]} label="Unset" onChange={() => {}} />
+    <Select value="gone" options={[{ value: "a", label: "Alpha" }]} label="Unknown" onChange={() => {}} />
+    <Select value="a" options={[{ value: "a", label: "Alpha" }]} label="Known" onChange={() => {}} />
+  </>);
+  expect([...host.querySelectorAll("[role=combobox]")].map(node => node.textContent)).toEqual(["\u2014", "gone", "Alpha"]);
+});
+
 test("disabled options are listed, announced and skipped by the keyboard", async () => {
   const host = await mount(<Harness initial="a" />);
   await key(trigger(host), "ArrowDown");

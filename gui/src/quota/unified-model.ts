@@ -8,7 +8,9 @@
  * - Runtime parsing of `GET /api/unified-quotas` (`ocx.unified-quotas/1`)
  * - Projection from legacy `ProviderQuotaReportView` into the unified card model
  */
+import type { QuotaWindowReading } from "../codex-quota-utils";
 import type { Locale } from "../i18n/shared";
+import { OPENAI_PREPAID_PROVIDER_ID, parseOpenAiPrepaidBalance, type OpenAiPrepaidBalance } from "../../../src/providers/quota-unified/openai-prepaid-balance";
 import { formatRemainingTime } from "../intl-formatters";
 import { accountQuotaFromReport, capacityAggregationFromReport, type ProviderQuotaReportView } from "../provider-workspace/report";
 
@@ -71,7 +73,7 @@ export interface UnifiedProviderExtensionsView {
     fiveHour?: UnifiedQuotaWindowView;
     weekly?: UnifiedQuotaWindowView;
   };
-  openaiPrepaidBalance?: UnifiedQuotaCreditsUsd;
+  openaiPrepaidBalance?: OpenAiPrepaidBalance;
   grokCredits?: UnifiedQuotaCreditsUsd;
   museMsp?: {
     observedAt: number;
@@ -224,13 +226,23 @@ export function formatQuotaSharePercent(
 }
 
 /**
+ * Which share a provider's quota surfaces display. OpenAI (Codex login) shows what is left, as
+ * Codex itself does (#10204); every other provider shows the consumed share. Severity always
+ * follows the consumed share, so the mode never moves a warning.
+ */
+export function quotaDisplayModeForProvider(provider: string): UnifiedQuotaDisplayMode {
+  return provider === "openai" ? "remaining" : "used";
+}
+
+/**
  * Visible bar width (0 stays 0; tiny positive usage gets a 4% floor so 1–2% stays legible).
- * In `"remaining"` mode, an exhausted quota (>= 99.5% used) always returns 0% width so an
- * exhausted meter never paints a 4% filled bar.
+ * `"remaining"` mode fills to the displayed integer, so bar and label always agree, and an
+ * exhausted quota (>= 99.5% used) or a missing reading never paints a filled bar.
  */
 export function unifiedBarWidthPercent(usedPercent: number, mode: UnifiedQuotaDisplayMode = "used"): number {
-  if (mode === "remaining" && isQuotaPercentExhausted(usedPercent)) return 0;
-  const share = mode === "remaining" ? remainingPercentFromUsed(usedPercent) : clampQuotaPercent(usedPercent);
+  const share = mode === "remaining"
+    ? formatQuotaSharePercent(usedPercent, { mode }) ?? 0
+    : clampQuotaPercent(usedPercent);
   if (share <= 0) return 0;
   return Math.max(4, Math.round(share));
 }
@@ -278,10 +290,10 @@ export function formatResetClockTime(timestampMs: number, locale: Locale): strin
 }
 
 /** Format USD currency balance with locale-aware formatting. */
-export function formatUsdBalance(amount: number, locale: Locale): string {
+export function formatUsdBalance(amount: number, locale: Locale, languageTag = bcp47ForLocale(locale)): string {
   if (!Number.isFinite(amount)) return "$0.00";
   try {
-    return new Intl.NumberFormat(bcp47ForLocale(locale), {
+    return new Intl.NumberFormat(languageTag, {
       style: "currency",
       currency: "USD",
       minimumFractionDigits: 2,
@@ -292,11 +304,16 @@ export function formatUsdBalance(amount: number, locale: Locale): string {
   }
 }
 
+/** A family allowance can be model-specific even when the provider supplies no exact ID. */
+export function isModelQuotaWindow(window: Pick<UnifiedQuotaWindowView, "scope" | "modelId">): boolean {
+  return window.scope === "model" || window.modelId !== undefined;
+}
+
 /** Highest utilization percent across provider-wide windows (excludes model-diagnostic rows). */
 export function peakWindowUsedPercent(windows: readonly UnifiedQuotaWindowView[]): number | undefined {
   let peak: number | undefined;
   for (const window of windows) {
-    if (window.modelId !== undefined || window.notInEffect || !isFiniteNumber(window.usedPercent)) continue;
+    if (isModelQuotaWindow(window) || window.notInEffect || !isFiniteNumber(window.usedPercent)) continue;
     if (peak === undefined || window.usedPercent > peak) peak = window.usedPercent;
   }
   return peak;
@@ -356,7 +373,7 @@ function parseWindow(raw: unknown): UnifiedQuotaWindowView | null {
   };
 }
 
-function parseExtensions(raw: unknown): UnifiedProviderExtensionsView | undefined {
+function parseExtensions(raw: unknown, provider: string): UnifiedProviderExtensionsView | undefined {
   const obj = asRecord(raw);
   if (!obj) return undefined;
   const ext: UnifiedProviderExtensionsView = {};
@@ -385,7 +402,8 @@ function parseExtensions(raw: unknown): UnifiedProviderExtensionsView | undefine
       hasAny = true;
     }
   }
-  const openaiPrepaid = parseCreditsUsd(obj.openaiPrepaidBalance);
+  // The balance belongs to the OpenAI API key provider alone, whatever another row carries.
+  const openaiPrepaid = provider === OPENAI_PREPAID_PROVIDER_ID ? parseOpenAiPrepaidBalance(obj.openaiPrepaidBalance) : undefined;
   if (openaiPrepaid) { ext.openaiPrepaidBalance = openaiPrepaid; hasAny = true; }
   const grokCredits = parseCreditsUsd(obj.grokCredits);
   if (grokCredits) { ext.grokCredits = grokCredits; hasAny = true; }
@@ -437,7 +455,7 @@ export function parseUnifiedQuotaSnapshot(raw: unknown): UnifiedQuotaSnapshotVie
       }
     }
     const creditsUsd = parseCreditsUsd(p.creditsUsd);
-    const extensions = parseExtensions(p.extensions);
+    const extensions = parseExtensions(p.extensions, p.provider);
     const aggregation = capacityAggregationFromReport({ aggregation: p.aggregation as ProviderQuotaReportView["aggregation"] }) ?? undefined;
     providers.push({
       provider: p.provider,
@@ -503,23 +521,26 @@ export function unifiedProviderFromReport(
         ...(quota.kiroCreditPools?.total ? { creditPair: quota.kiroCreditPools.total } : {}),
       });
     }
-    for (const custom of quota.customWindows ?? []) {
+    const addCustom = (custom: QuotaWindowReading, notInEffect: boolean) => {
+      if (notInEffect && !isModelQuotaWindow(custom) && custom.label === "5h" && isFiniteNumber(quota.fiveHourPercent)) return;
       const used = clampQuotaPercent(custom.percent);
       const resetAt = normalizeResetEpochMs(custom.resetAt);
-      const isModelScoped = "scope" in custom && (custom as { scope?: unknown }).scope === "model";
       windows.push({
-        id: `custom:${custom.modelId ?? ""}:${custom.label}`,
-        kind: isModelScoped ? "model_family" : "custom",
+        id: JSON.stringify([notInEffect ? "display" : "custom", custom.scope, custom.modelId, custom.label]),
+        ...(notInEffect ? { notInEffect: true } : {}),
+        kind: custom.scope === "model" ? "model_family" : "custom",
         label: custom.label,
         ...(custom.displayLabel ? { displayLabel: custom.displayLabel } : {}),
         usedPercent: used,
         remainingPercent: remainingFromUsed(used),
         ...(resetAt !== null ? { resetAt } : {}),
-        ...(isModelScoped ? { scope: "model" as const } : {}),
-        ...(custom.modelId ? { modelId: custom.modelId } : {}),
+        ...(custom.scope === "model" ? { scope: custom.scope } : {}),
+        ...(custom.modelId !== undefined ? { modelId: custom.modelId } : {}),
         ...(isFiniteNumber(custom.weeklyAllowancePercent) ? { weeklyAllowancePercent: custom.weeklyAllowancePercent } : {}),
       });
-    }
+    };
+    for (const custom of quota.customWindows ?? []) addCustom(custom, false);
+    for (const display of quota.displayWindows ?? []) addCustom(display, true);
     for (const unknown of quota.unknownBudgetWindows ?? []) {
       const resetAt = normalizeResetEpochMs(unknown.resetAt);
       windows.push({

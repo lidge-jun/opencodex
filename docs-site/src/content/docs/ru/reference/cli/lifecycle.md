@@ -141,6 +141,10 @@ ocx eject back
 завершается частичным удалением. Замените эту ссылку настоящим каталогом или удалите её, затем снова
 запустите `ocx uninstall`, чтобы завершить удаление.
 
+Если изменение конфигурации клиента было прервано и его нельзя завершить или отменить, например потому что каталог клиента
+отсутствует или изменение сделала более новая версия opencodex, удаление сохраняет каталог конфигурации и называет клиент
+и причину. Как безопасно завершить каждый случай, описано в разделе [Прерванные изменения](/ru/guides/integrations/#interrupted-changes).
+
 ## Status и health
 
 ### `ocx status [--json]`
@@ -534,7 +538,7 @@ ocx update --tag preview
 
 ## Жизненный цикл клиента Remote Hub
 
-Используйте `ocx connect <url> --pairing-code-stdin`, `ocx connect status`, `ocx sync` и `ocx connect rotate --pairing-code-stdin`. `ocx disconnect` офлайн восстанавливает локальное состояние, но не отзывает ключ hub. Пока подключение активно, `ocx connect revoke --admin-token-stdin` отзывает сохранённый `apiKeyId`; после отключения используйте **Подключение → API-ключи** на hub. Секреты передаются только через stdin, не argv.
+Используйте `ocx connect <url> --pairing-code-stdin`, `ocx connect status`, `ocx sync` и `ocx connect rotate --pairing-code-stdin`. `ocx disconnect` офлайн восстанавливает локальное состояние, но не отзывает ключ hub. Пока подключение активно, `ocx connect revoke --admin-token-stdin` отзывает сохранённый `apiKeyId`; после отключения используйте **Маршрут → API-ключи** на hub. Секреты передаются только через stdin, не argv.
 
 ## Обёртка команды Claude Code (Linux и macOS)
 

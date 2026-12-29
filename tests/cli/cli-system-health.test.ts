@@ -51,7 +51,22 @@ describe("ocx system health", () => {
     out.mockClear(); expect(await handleSystemCommand(["health", "--json"], fixture(raw).deps)).toBe(0);
     expect(JSON.parse(stdout())).toEqual(raw);
   });
+  test("the home lease is reported when the proxy sends it, with the next step for a lost or unlockable home", async () => {
+    const lease = { state: "lost", writerEpoch: 7, engineSwitchBlocked: null };
+    const raw = { ...healthy(), homeLease: lease };
+    expect(await handleSystemCommand(["health", "--json"], fixture({ ...raw, homeLease: { ...lease, secret: "private-canary" } }).deps)).toBe(0);
+    expect(JSON.parse(stdout())).toEqual(raw);
+    out.mockClear(); expect(await handleSystemCommand(["health"], fixture(raw).deps)).toBe(0);
+    expect(stdout()).toContain("Home lease: lost; writer epoch 7"); expect(stdout()).toContain("Next: restart this proxy");
+    out.mockClear();
+    expect(await handleSystemCommand(["health"], fixture({ ...raw, homeLease: { state: "unsupported", writerEpoch: 1, engineSwitchBlocked: "home-lock-unsupported" } }).deps)).toBe(0);
+    expect(stdout()).toContain("home-lock-unsupported");
+  });
   test.each([
+    { ...healthy(), homeLease: null }, { ...healthy(), homeLease: { state: "free", writerEpoch: 1, engineSwitchBlocked: null } },
+    { ...healthy(), homeLease: { state: ["held"], writerEpoch: 1, engineSwitchBlocked: null } },
+    { ...healthy(), homeLease: { state: "held", writerEpoch: 0, engineSwitchBlocked: null } },
+    { ...healthy(), homeLease: { state: "held", writerEpoch: 1, engineSwitchBlocked: "private-canary" } },
     null, {}, [], { ...healthy(), status: ["ok"] }, { ...healthy(), service: "other" }, { ...healthy(), version: "" },
     { ...healthy(), pid: 0 }, { ...healthy(), pid: 1.5 }, { ...healthy(), uptime: -1 },
     { ...healthy(), spendLedger: {} }, { ...healthy(), spendLedger: { ...healthy().spendLedger, ownership: ["held"] } },

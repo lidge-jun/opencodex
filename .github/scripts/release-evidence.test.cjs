@@ -9,7 +9,7 @@ const SHA = 'a'.repeat(40);
 test('full dispatch fixes path scopes and identifies its lane and SHA', () => {
   const ci = fs.readFileSync(path.join(root, '.github/workflows/ci.yml'), 'utf8');
   assert.match(ci, /run-name:.*ocx-ci-v1.*github\.sha/);
-  for (const scope of ['gui', 'packaging', 'docs', 'structure', 'ci', 'desktop', 'native', 'setup_action', 'remote_helper']) {
+  for (const scope of ['gui', 'packaging', 'docs', 'ci', 'desktop', 'native', 'setup_action', 'remote_helper']) {
     assert.match(ci, new RegExp(`workflow_dispatch[^\\n]*lane[^\\n]*all[^\\n]*steps\\.filter\\.outputs\\.${scope}`));
   }
 });
@@ -149,7 +149,7 @@ test('production policy pins the current workflows and job-selection helpers', (
   for (const kind of ['ci', 'service']) {
     const policy = policies.filter(p => p.kind === kind && p.version === 1).at(-1);
     assert.ok(policy);
-    const required = kind === 'ci' ? ['.github/workflows/ci.yml', '.github/actions/setup-project-bun/action.yml', 'scripts/ci/run-bun-test-batches.sh', 'scripts/ci/select-test-lane.sh', 'scripts/ci/windows-sensitive-diff.sh', 'scripts/test.ts', 'scripts/keyring-smoke.ts', 'desktop/scripts/verify-macos-runtime.sh', 'desktop/scripts/verify-linux-sidecar.sh', 'desktop/scripts/linux-packaged-e2e.ts'] : ['.github/workflows/service-lifecycle.yml', '.github/actions/setup-project-bun/action.yml'];
+    const required = kind === 'ci' ? ['.github/workflows/ci.yml', '.github/actions/setup-project-bun/action.yml', 'scripts/ci/run-bun-test-batches.sh', 'scripts/ci/select-test-lane.sh', 'scripts/ci/windows-sensitive-diff.sh', 'scripts/test.ts', 'scripts/keyring-smoke.ts', 'desktop/scripts/verify-macos-runtime.sh', 'desktop/scripts/verify-linux-sidecar.sh', 'desktop/scripts/linux-packaged-e2e.ts', 'scripts/ci/netns-parity-e2e.ts', 'tests/helpers/netns.ts'] : ['.github/workflows/service-lifecycle.yml', '.github/actions/setup-project-bun/action.yml'];
     for (const name of required) assert.ok(policy.files[name], name);
     for (const [name, digest] of Object.entries(policy.files)) {
       assert.equal(execFileSync('git', ['hash-object', '--no-filters', name], {cwd:root,encoding:'utf8'}).trim(), digest, name);
@@ -357,6 +357,25 @@ test('a run is held to every shape field of the policy entry its revision matche
   await assert.rejects(selectOne({runShape:{}, policyShape:FULL_SHAPE}), /no qualifying/);
 });
 
+test('job set 3 folds four jobs into others and is no substitute for the sets that name them', async () => {
+  const { ciJobs } = require('./release-evidence.cjs');
+  const folded = ['api usage', 'select windows runner', 'storage policy', 'structure gate'];
+  const [second, third] = [2, 3].map(jobSet => ({linuxShards:2, macosShards:4, windowsShards:8, jobSet}));
+  assert.deepEqual(ciJobs(second).filter(name => !ciJobs(third).includes(name)).sort(), folded);
+  assert.deepEqual(ciJobs(third).filter(name => !ciJobs(second).includes(name)), []);
+  await selectOne({runShape:third});
+  await assert.rejects(selectOne({runShape:third, policyShape:second}), /no qualifying/);
+  for (const name of ['static', 'gates', 'changes', 'test 2/2']) {
+    await assert.rejects(selectOne({runShape:third, changeJobs:jobs => jobs.filter(job => job.name !== name)}), /no qualifying/, name);
+  }
+  // Set 4 only adds the namespace suites. A run without that job cannot answer for it.
+  const fourth = {...third, jobSet:4};
+  assert.deepEqual(ciJobs(fourth).filter(name => !ciJobs(third).includes(name)), ['netns parity']);
+  assert.deepEqual(ciJobs(third).filter(name => !ciJobs(fourth).includes(name)), []);
+  await selectOne({runShape:fourth});
+  await assert.rejects(selectOne({runShape:third, policyShape:fourth}), /no qualifying/);
+});
+
 test('an incomplete or forged job list does not qualify under an explicit shape', async () => {
   const { ciJobs } = require('./release-evidence.cjs');
   for (const name of ciJobs(FULL_SHAPE)) {
@@ -385,7 +404,7 @@ test('an invalid shape stops the lookup with the name of its field', async () =>
       await assert.rejects(selectOne({runShape:FULL_SHAPE, policyShape:{...FULL_SHAPE, [field]:value}}), new RegExp(`invalid ci policy ${field}`), `${field} ${value}`);
     }
   }
-  for (const jobSet of [3, 'constructor', '1']) await assert.rejects(selectOne({runShape:FULL_SHAPE, policyShape:{...FULL_SHAPE, jobSet}}), /invalid ci policy jobSet/);
+  for (const jobSet of [99, 'constructor', '1']) await assert.rejects(selectOne({runShape:FULL_SHAPE, policyShape:{...FULL_SHAPE, jobSet}}), /invalid ci policy jobSet/);
 });
 
 test('the policy file has one line per entry and valid entries only', () => {

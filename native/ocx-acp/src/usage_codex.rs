@@ -11,10 +11,6 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::contracts::ids::ProviderInstanceId;
-use crate::contracts::usage::ProviderUsageWindow;
-use crate::engine_codex::usage::{
-    AccountUsage, RateLimitSnapshot, RateLimitWindow, RateLimitsRead, read_has_main_limit,
-};
 use crate::usage_cli::{
     CliLaunch, CliProbeSettings, JsonLines, ProbeFailure, account_quota, converse,
 };
@@ -22,6 +18,10 @@ use crate::usage_types::{
     AccountRefusal, ModelFamily, QuotaGroup, QuotaSource, UnifiedAccountQuota,
 };
 use crate::usage_wire::{now_ms, quota_groups, reset_ms};
+use goat2_usage::codex::usage::{
+    AccountUsage, RateLimitSnapshot, RateLimitWindow, RateLimitsRead, read_has_main_limit,
+};
+use goat2_usage::usage::ProviderUsageWindow;
 
 pub const CODEX_PROVIDER: &str = "codex";
 /// The id of the workspace credit limit beside the plan windows.

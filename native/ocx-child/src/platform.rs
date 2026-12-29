@@ -7,93 +7,9 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{Ordering, compiler_fence};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct DirectoryIdentity {
-    pub volume: u64,
-    pub file_id: [u8; 16],
-}
-
-pub fn directory_identity(path: &Path) -> Result<DirectoryIdentity, String> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let directory = File::open(path).map_err(|e| format!("cannot open directory: {e}"))?;
-        let metadata = directory
-            .metadata()
-            .map_err(|e| format!("cannot inspect directory: {e}"))?;
-        if !metadata.is_dir() {
-            return Err("expected a directory".to_owned());
-        }
-        let mut file_id = [0u8; 16];
-        file_id[..8].copy_from_slice(&metadata.ino().to_le_bytes());
-        Ok(DirectoryIdentity {
-            volume: metadata.dev(),
-            file_id,
-        })
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
-        use std::os::windows::io::AsRawHandle;
-        #[repr(C)]
-        struct FileIdInfo {
-            volume: u64,
-            file_id: [u8; 16],
-        }
-        #[link(name = "kernel32")]
-        unsafe extern "system" {
-            fn GetFileInformationByHandleEx(
-                file: *mut std::ffi::c_void,
-                class: u32,
-                info: *mut std::ffi::c_void,
-                size: u32,
-            ) -> i32;
-        }
-        let directory = OpenOptions::new()
-            .read(true)
-            .custom_flags(0x02000000 | 0x00200000)
-            .open(path)
-            .map_err(|e| format!("cannot open directory: {e}"))?;
-        let metadata = directory
-            .metadata()
-            .map_err(|e| format!("cannot inspect directory: {e}"))?;
-        if !metadata.is_dir() || metadata.file_attributes() & 0x400 != 0 {
-            return Err("expected a directory".to_owned());
-        }
-        let mut info = FileIdInfo {
-            volume: 0,
-            file_id: [0; 16],
-        };
-        // SAFETY: The open directory handle and output buffer remain valid for the call.
-        if unsafe {
-            GetFileInformationByHandleEx(
-                directory.as_raw_handle(),
-                18,
-                (&mut info as *mut FileIdInfo).cast(),
-                std::mem::size_of::<FileIdInfo>() as u32,
-            )
-        } == 0
-        {
-            return Err(format!(
-                "cannot inspect directory identity: {}",
-                std::io::Error::last_os_error()
-            ));
-        }
-        Ok(DirectoryIdentity {
-            volume: info.volume,
-            file_id: info.file_id,
-        })
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        let _ = path;
-        Err("directory identity is unavailable on this platform".to_owned())
-    }
-}
+pub use crate::directory_identity::{DirectoryIdentity, directory_identity};
 
 /// Zeroes sensitive heap bytes on drop using volatile writes so the compiler cannot elide scrubbing.
 pub struct SecretBytes(Vec<u8>);
@@ -628,9 +544,14 @@ mod windows_private_acl {
         Ok(sid)
     }
 
-    fn private_acl(
-        directory: bool,
-    ) -> Result<(Vec<usize>, [u32; 17], [u32; 17], Vec<u32>), String> {
+    struct PrivateAcl {
+        user: Vec<usize>,
+        system: [u32; 17],
+        admins: [u32; 17],
+        acl_buf: Vec<u32>,
+    }
+
+    fn private_acl(directory: bool) -> Result<PrivateAcl, String> {
         let user = current_user_sid()?;
         let mut system = well_known_sid(22)?;
         let mut admins = well_known_sid(26)?;
@@ -668,18 +589,23 @@ mod windows_private_acl {
                 return Err("private-acl-unsafe: AddAccessAllowedAceEx failed".to_owned());
             }
         }
-        Ok((user, system, admins, acl_buf))
+        Ok(PrivateAcl {
+            user,
+            system,
+            admins,
+            acl_buf,
+        })
     }
 
     /// Verify, without changing it, that an existing file carries the protected owner-only DACL.
     pub fn verify_private_file(path: &Path) -> Result<(), String> {
-        let (user, mut system, mut admins, _acl) = private_acl(false)?;
-        verify(path, false, &user, &mut system, &mut admins)
+        let mut acl = private_acl(false)?;
+        verify(path, false, &acl.user, &mut acl.system, &mut acl.admins)
     }
 
     pub fn harden_and_verify(path: &Path, directory: bool) -> Result<(), String> {
-        let (user, mut system, mut admins, mut acl_buf) = private_acl(directory)?;
-        let acl_ptr = acl_buf.as_mut_ptr().cast::<Acl>();
+        let mut acl = private_acl(directory)?;
+        let acl_ptr = acl.acl_buf.as_mut_ptr().cast::<Acl>();
         let mut wname = wide_nul(path)?;
         // SAFETY: Applies protected DACL to `wname`.
         if unsafe {
@@ -699,12 +625,12 @@ mod windows_private_acl {
                 path.display()
             ));
         }
-        verify(path, directory, &user, &mut system, &mut admins)
+        verify(path, directory, &acl.user, &mut acl.system, &mut acl.admins)
     }
 
     /// Create an exclusive file with its protected DACL installed by the kernel at creation.
     pub fn create_private_file(path: &Path) -> Result<File, String> {
-        let (user, mut system, mut admins, mut acl_buf) = private_acl(false)?;
+        let mut acl = private_acl(false)?;
         let mut descriptor = SecurityDescriptor {
             revision: 0,
             reserved: 0,
@@ -718,7 +644,7 @@ mod windows_private_acl {
         // SAFETY: The descriptor and ACL are initialized, aligned and live through CreateFileW.
         if unsafe { InitializeSecurityDescriptor(descriptor_ptr, 1) } == 0
             || unsafe {
-                SetSecurityDescriptorDacl(descriptor_ptr, 1, acl_buf.as_mut_ptr().cast(), 0)
+                SetSecurityDescriptorDacl(descriptor_ptr, 1, acl.acl_buf.as_mut_ptr().cast(), 0)
             } == 0
             || unsafe { SetSecurityDescriptorControl(descriptor_ptr, 0x1000, 0x1000) } == 0
         {
@@ -750,7 +676,7 @@ mod windows_private_acl {
         }
         // SAFETY: CreateFileW returned a newly owned file handle.
         let file = unsafe { File::from_raw_handle(handle) };
-        verify(path, false, &user, &mut system, &mut admins)?;
+        verify(path, false, &acl.user, &mut acl.system, &mut acl.admins)?;
         Ok(file)
     }
 
@@ -863,6 +789,10 @@ mod windows_private_acl {
             ));
             fs::create_dir(&root).unwrap();
             let _scratch = Scratch(root.clone());
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "Windows ACL test grants access with the system utility"
+            )]
             let grant = Command::new("icacls")
                 .arg(&root)
                 .args(["/grant", "*S-1-1-0:(OI)(CI)F"])
@@ -1256,6 +1186,10 @@ pub fn spawn_detached_serve(
     listen_port: u16,
     start_line: &[u8],
 ) -> Result<std::process::Child, String> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Platform launcher owns the detached serve process"
+    )]
     let mut cmd = Command::new(exe);
     cmd.arg("serve")
         .arg("--foreground")
@@ -1274,6 +1208,10 @@ pub fn spawn_detached_serve(
         use std::os::unix::process::CommandExt;
         // SAFETY: `setsid()` is async-signal-safe in the forked child before exec.
         unsafe {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "PH-14 expires 2027-06-30: detach with setsid before exec"
+            )]
             cmd.pre_exec(|| {
                 let _ = setsid();
                 Ok(())
@@ -1515,6 +1453,10 @@ pub fn purge_managed_executable(
         let _ = fs::remove_file(&trashed);
         fs::rename(exe_path, &trashed)
             .map_err(|e| format!("failed renaming planted ocx-child for purge: {e}"))?;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "Windows platform cleanup must run after this executable exits"
+        )]
         let _ = Command::new("cmd.exe")
             .args([
                 "/d",

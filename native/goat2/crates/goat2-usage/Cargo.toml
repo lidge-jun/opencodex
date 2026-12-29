@@ -1,0 +1,21 @@
+[package]
+name = "goat2-usage"
+version = "0.0.0"
+description = "Provider usage types and parsers without I/O, shared 1:1 with OpenCodex."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+# Only serde and serde_json: OpenCodex imports this crate as is (docs/structure/41_host_crates.md).
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+# goat2-contracts sets this cfg when it compiles src/usage.rs for its schemas (src/lib.rs).
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(goat2_contract_schema)"] }
+
+# Layer 0: the crates under the goat2-host split (docs/structure/41_host_crates.md, scripts/check-layers.py).
+[package.metadata.goat2]
+layer = 0

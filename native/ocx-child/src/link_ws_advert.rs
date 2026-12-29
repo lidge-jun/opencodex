@@ -39,7 +39,7 @@ const MAX_WATERMARKS: usize = 1_024;
 pub fn gate_open() -> bool {
     #[cfg(feature = "link-ws-test-gate")]
     {
-        std::env::var("OCX_CHILD_TEST_LINK_WS_READY").as_deref() == Ok("1")
+        crate::config::var("OCX_CHILD_TEST_LINK_WS_READY").as_deref() == Ok("1")
     }
     #[cfg(not(feature = "link-ws-test-gate"))]
     {
@@ -81,7 +81,7 @@ pub fn ws_state_proof(
     Some(hex_encode(&mac.finalize().into_bytes()))
 }
 
-fn only<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
+pub(crate) fn only<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
     let mut found = headers.iter().filter(|(k, _)| k.eq_ignore_ascii_case(name));
     let first = found.next()?;
     if found.next().is_some() {

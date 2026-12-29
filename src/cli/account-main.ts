@@ -1,6 +1,8 @@
 import { isAbsolute } from "node:path";
 import { redactSecretArgs } from "./secret-args";
-import { cellWidth, padCell } from "./table-cells";
+import { formatColumns } from "./account-table";
+import { accountUsage } from "./account-usage";
+import { terminalSafeText } from "./runtime-api";
 import { codexExecInvocation } from "../codex/exec-invocation";
 import { validatedCodexExecInvocationAsync, type CodexExecBoundaryAsyncDeps } from "../codex/exec-boundary";
 import { resolveAndPersistCodexRuntime, type ResolveCodexRuntimeDeps } from "../codex/runtime";
@@ -19,8 +21,8 @@ import {
 const USAGE = `Usage:
   ocx account main doctor [--json]
   ocx account main list [--json]
-  ocx account main register <label> [--json]
-  ocx account main add <label>
+  ocx account main register [label] [--json]
+  ocx account main add [label]
   ocx account main reauth --device [--no-wait] [--json]
   ocx account main reauth status --flow <id> [--json]
   ocx account main reauth cancel --flow <id> [--json]
@@ -42,6 +44,8 @@ interface PublicProfile {
   id: string;
   label: string;
   identityHint: string;
+  /** Follows privacy.maskEmails on the proxy. Absent when the proxy could not read it. */
+  email?: string;
   state: "active" | "inactive";
 }
 
@@ -91,10 +95,22 @@ function flag(args: string[], name: string): boolean {
   return true;
 }
 
-function reject(args: string[]): number {
-  if (args.length > 0) console.error(`Unexpected argument(s): ${redactSecretArgs(args).join(", ")}`);
-  console.error(USAGE);
-  return 1;
+/** The optional label operand. Blank counts as omitted, and an option is never taken for a label. */
+async function takeLabel(args: string[]): Promise<{ label?: string } | { error: string }> {
+  if (args[0]?.startsWith("-")) return { error: "Error: a profile label cannot start with '-'" };
+  const label = args.shift()?.trim();
+  if (!label) return {};
+  // Checked here so a label the proxy would refuse does not cost a completed login.
+  const { validateNativeProfileLabel } = await import("../codex/native-profile-store");
+  try { return { label: validateNativeProfileLabel(label) }; }
+  catch (error) { return { error: `Error: ${error instanceof Error ? error.message : "invalid profile label"}` }; }
+}
+
+/** 'label' (address), as the proxy recorded them. */
+function describeProfile(value: unknown, fallback: string): string {
+  const profile = value && typeof value === "object" ? value as Partial<PublicProfile> : {};
+  const label = typeof profile.label === "string" ? profile.label : fallback;
+  return terminalSafeText(`'${label}'${typeof profile.email === "string" ? ` (${profile.email})` : ""}`);
 }
 
 function effectiveCodexHome(result: Record<string, unknown>): string {
@@ -103,15 +119,13 @@ function effectiveCodexHome(result: Record<string, unknown>): string {
     : "the effective CODEX_HOME";
 }
 
-const EMPTY_PROFILES_NOTES = ["No native main login profiles registered.", "Next: ocx account main add <label>"];
+const EMPTY_PROFILES_NOTES = ["No native main login profiles registered.", "Next: ocx account main register, then ocx account main add for another login"];
 
 function printProfiles(profiles: PublicProfile[]): void {
   if (profiles.length === 0) { for (const note of EMPTY_PROFILES_NOTES) console.log(note); return; }
-  const rows = profiles.map(profile => [profile.state === "active" ? "*" : " ", profile.label, profile.id, profile.identityHint]);
-  const header = ["", "LABEL", "PROFILE ID", "IDENTITY"];
-  const widths = header.map((value, index) => Math.max(value.length, ...rows.map(row => cellWidth(row[index]!))));
-  const line = (columns: string[]) => columns.map((value, index) => padCell(value, widths[index]!)).join("  ").trimEnd();
-  console.log([line(header), ...rows.map(line)].join("\n"));
+  console.log(formatColumns(["", "LABEL", "EMAIL", "PROFILE ID", "IDENTITY"], profiles.map(profile => [
+    profile.state === "active" ? "*" : " ", profile.label, profile.email === undefined ? "-" : terminalSafeText(profile.email), profile.id, profile.identityHint,
+  ])));
 }
 
 export function nativeMainCodexLoginInvocation(
@@ -225,12 +239,13 @@ async function maintainStageLease(
 }
 
 export async function cmdNativeMainAccount(args: string[], deps: AccountDeps): Promise<number> {
-  const sub = args.shift();
+  const usage = accountUsage(`main ${args[0] ?? ""}`.trim(), args, USAGE);
+  const reject = (rest: string[], message?: string): number => usage(message
+    ?? (rest.length > 0 ? `Unexpected argument(s): ${redactSecretArgs(rest).join(", ")}` : undefined));
+  const sub = args[0]?.startsWith("-") ? undefined : args.shift();
   const wantsJson = flag(args, "--json");
   const confirmed = flag(args, "--yes");
   const rollback = flag(args, "--rollback");
-  const baseUrl = await resolveBaseUrl(deps);
-  if (!baseUrl) return proxyUnreachable();
 
   if (sub === "reauth") {
     // #3898: same-identity device reauth of the native __main__ slot via the
@@ -259,6 +274,8 @@ export async function cmdNativeMainAccount(args: string[], deps: AccountDeps): P
 
     if (action === "status" || action === "cancel") {
       if (!flowId || device || noWait) return reject(args);
+      const baseUrl = await resolveBaseUrl(deps);
+      if (!baseUrl) return proxyUnreachable();
       const query = "/api/codex-auth/main/reauth-device?flowId=" + encodeURIComponent(flowId);
       const result = action === "status"
         ? await apiJson(deps, baseUrl, "GET", query)
@@ -270,6 +287,8 @@ export async function cmdNativeMainAccount(args: string[], deps: AccountDeps): P
     }
 
     if (action !== undefined || !device) return reject(args);
+    const baseUrl = await resolveBaseUrl(deps);
+    if (!baseUrl) return proxyUnreachable();
     const started = await apiJson(deps, baseUrl, "POST", "/api/codex-auth/main/reauth-device");
     if (started.status === 0) return proxyUnreachable(started.transportError);
     if (started.status !== 200) return apiError(started.json, "failed to start the native main device reauth", started.status);
@@ -311,6 +330,8 @@ export async function cmdNativeMainAccount(args: string[], deps: AccountDeps): P
 
   if (sub === "doctor" || sub === "list") {
     if (args.length > 0 || confirmed || rollback) return reject(args);
+    const baseUrl = await resolveBaseUrl(deps);
+    if (!baseUrl) return proxyUnreachable();
     const path = sub === "doctor" ? "/api/native-main-profiles/doctor" : "/api/native-main-profiles";
     const result = await apiJson(deps, baseUrl, "GET", path);
     if (result.status === 0) return proxyUnreachable(result.transportError);
@@ -325,19 +346,26 @@ export async function cmdNativeMainAccount(args: string[], deps: AccountDeps): P
   }
 
   if (sub === "register") {
-    const label = args.shift();
-    if (!label || args.length > 0 || confirmed || rollback) return reject(args);
-    const result = await apiJson(deps, baseUrl, "POST", "/api/native-main-profiles/register", { label });
+    const operand = await takeLabel(args);
+    if ("error" in operand) return reject(args, operand.error);
+    if (args.length > 0 || confirmed || rollback) return reject(args);
+    const baseUrl = await resolveBaseUrl(deps);
+    if (!baseUrl) return proxyUnreachable();
+    const result = await apiJson(deps, baseUrl, "POST", "/api/native-main-profiles/register", operand);
     if (result.status === 0) return proxyUnreachable(result.transportError);
     if (result.status !== 200) return apiError(result.json, "failed to register the current native login", result.status);
     if (wantsJson) console.log(JSON.stringify(result.json, null, 2));
-    else console.log(`Registered '${label}' for ${effectiveCodexHome(result.json)}.`);
+    else console.log(`Registered ${describeProfile(result.json.profile, operand.label ?? "")} for ${effectiveCodexHome(result.json)}.`);
     return 0;
   }
 
   if (sub === "add") {
-    const label = args.shift();
-    if (!label || args.length > 0 || wantsJson || confirmed || rollback) return reject(args);
+    if (wantsJson) return reject(args, "Error: account main add runs an interactive login and has no --json mode");
+    const operand = await takeLabel(args);
+    if ("error" in operand) return reject(args, operand.error);
+    if (args.length > 0 || confirmed || rollback) return reject(args);
+    const baseUrl = await resolveBaseUrl(deps);
+    if (!baseUrl) return proxyUnreachable();
     const stage = await apiJson(deps, baseUrl, "POST", "/api/native-main-profiles/stage", {});
     if (stage.status === 0) return proxyUnreachable(stage.transportError);
     if (stage.status !== 200) return apiError(stage.json, "failed to prepare native login staging", stage.status);
@@ -383,16 +411,16 @@ export async function cmdNativeMainAccount(args: string[], deps: AccountDeps): P
         leaseLost = (await heartbeat).lost;
       }
       if (leaseLost) throw new Error("The native-login staging lease was lost before login completed.");
-      if (exitCode !== 0) throw new Error("Official Codex login did not complete successfully.");
-      const finish = await apiJson(deps, baseUrl, "POST", "/api/native-main-profiles/stage/finish", { stageId, writerToken, label });
+      if (exitCode !== 0) throw new Error(`Official Codex login did not complete successfully (exit ${exitCode}).`);
+      const finish = await apiJson(deps, baseUrl, "POST", "/api/native-main-profiles/stage/finish", { stageId, writerToken, ...operand });
       if (finish.status === 0) return proxyUnreachable(finish.transportError);
       if (finish.status !== 200) return apiError(finish.json, "failed to encrypt the staged native login", finish.status);
       finished = true;
-      console.log(`Added encrypted native profile '${label}' for ${effectiveCodexHome(finish.json)}.`);
+      console.log(`Added encrypted native profile ${describeProfile(finish.json.profile, operand.label ?? "")} for ${effectiveCodexHome(finish.json)}.`);
       return 0;
     } catch (error) {
       console.error(`Error: ${error instanceof Error ? error.message : "Official Codex login failed."}`);
-      return exitCode === 0 ? 1 : exitCode;
+      return 1;
     } finally {
       if (stageId && !finished) {
         const cleanup = await apiJson(deps, baseUrl, "POST", "/api/native-main-profiles/stage/cancel", { stageId, writerToken });
@@ -406,25 +434,26 @@ export async function cmdNativeMainAccount(args: string[], deps: AccountDeps): P
   if (sub === "switch") {
     const target = args.shift();
     if (!target || args.length > 0 || rollback || !confirmed) {
-      if (!confirmed) console.error("Close Codex App/CLI, then pass --yes to confirm it is stopped.");
-      return reject(args);
+      return reject(args, confirmed ? undefined : "Close Codex App/CLI, then pass --yes to confirm it is stopped.");
     }
+    const baseUrl = await resolveBaseUrl(deps);
+    if (!baseUrl) return proxyUnreachable();
     const result = await apiJson(deps, baseUrl, "POST", "/api/native-main-profiles/switch", { target, confirmedStopped: true });
     if (result.status === 0) return proxyUnreachable(result.transportError);
     if (result.status !== 200) return apiError(result.json, "failed to switch the native login", result.status);
     if (wantsJson) console.log(JSON.stringify(result.json, null, 2));
     else {
-      const profile = result.json.activeProfile as PublicProfile | undefined;
-      console.log(`Native Codex login for ${effectiveCodexHome(result.json)} is now '${profile?.label ?? target}'. Restart Codex App/CLI before continuing.`);
+      console.log(`Native Codex login for ${effectiveCodexHome(result.json)} is now ${describeProfile(result.json.activeProfile, target)}. Restart Codex App/CLI before continuing.`);
     }
     return 0;
   }
 
   if (sub === "recover") {
     if (args.length > 0 || (rollback && !confirmed)) {
-      if (rollback && !confirmed) console.error("--rollback changes the native login and requires --yes.");
-      return reject(args);
+      return reject(args, rollback && !confirmed ? "--rollback changes the native login and requires --yes." : undefined);
     }
+    const baseUrl = await resolveBaseUrl(deps);
+    if (!baseUrl) return proxyUnreachable();
     const result = await apiJson(deps, baseUrl, "POST", "/api/native-main-profiles/recover", rollback
       ? { rollback: true, confirmedStopped: true }
       : { rollback: false });

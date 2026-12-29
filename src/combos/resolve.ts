@@ -58,6 +58,8 @@ interface SelectionState {
 }
 
 const selectionState = new Map<string, SelectionState>();
+/** Which reservation a set of reprobe targets came from. Kept off the pick, whose shape is projected into diagnostics. */
+const reprobeReservations = new WeakMap<object, { state: SelectionState; at: number }>();
 let lastReconciledGeneration = 0;
 let liveComboTargets = new Set<string>();
 
@@ -557,11 +559,14 @@ function resetWindowIndex(
   return selected;
 }
 
-/** Reserve one request-scoped recovery pass; preview and in-flight picks never call this. */
+/**
+ * Reserve one request-scoped recovery pass and add its targets to `reserved`; preview and in-flight picks never call
+ * this.
+ */
 function reserveAllCooledTargets(
-  config: OcxConfig, comboId: string, now: number,
+  config: OcxConfig, comboId: string, now: number, reserved: Map<string, number>,
   eligible?: (target: NormalizedComboTarget) => boolean,
-): Map<string, number> | undefined {
+): void {
   const combo = getCombo(config, comboId);
   if (!combo?.cooldownReprobe?.enabled) return;
   const state = selectionState.get(comboId);
@@ -580,18 +585,30 @@ function reserveAllCooledTargets(
   // Each reserved key is bound to the cooldown entry observed here. A replacement entry —
   // a provider-scoped failure's, or one this request's own failed hop wrote — is newer
   // evidence and cancels that target's bypass instead of being probed through.
-  const reserved = new Map<string, number>();
+  const revisions: [string, number][] = [];
   for (const target of usable) {
     const revision = comboTargetCooldownRevision(comboId, target, now);
     if (revision === undefined) return;
-    reserved.set(targetKey(target), revision);
+    revisions.push([targetKey(target), revision]);
   }
+  for (const [key, revision] of revisions) reserved.set(key, revision);
   // No await between reservation and reset: concurrent requests cannot reserve another pass.
   const next = state ?? { successes: 0, currentWeights: new Map<string, number>(), successfulUses: new Map<string, number>() };
   next.lastCooldownReprobeAt = now;
   selectionState.set(comboId, next);
+  reprobeReservations.set(reserved, { state: next, at: now });
   console.warn(`[combo] ${comboLogLabel(config, comboId)}: reserving all-cooled targets for one request; minimum reprobe interval ${combo.cooldownReprobe.intervalMs}ms`);
-  return reserved;
+}
+
+/**
+ * Give a recovery pass back when its request sent nothing, so the next request may probe at once. `targets` is
+ * `cooldownReprobeTargets` of the pick that reserved it. A newer reservation of another request is left alone.
+ */
+export function releaseUnusedComboReprobe(comboId: string, targets: ComboPick["cooldownReprobeTargets"]): void {
+  const reservation = targets && reprobeReservations.get(targets);
+  if (reservation && selectionState.get(comboId) === reservation.state && reservation.state.lastCooldownReprobeAt === reservation.at) {
+    delete reservation.state.lastCooldownReprobeAt;
+  }
 }
 
 export function pickComboTarget(
@@ -637,9 +654,7 @@ export function pickComboTarget(
   }
   const cooldownReprobeTargets = new Map(options.cooldownReprobeTargets);
   if (options.allowCooldownReprobe !== false && !options.preview && excluded.size === 0) {
-    for (const [key, revision] of reserveAllCooledTargets(config, comboId, now, options.eligible) ?? []) {
-      cooldownReprobeTargets.set(key, revision);
-    }
+    reserveAllCooledTargets(config, comboId, now, cooldownReprobeTargets, options.eligible);
   }
   const reprobeBypass = (target: NormalizedComboTarget): boolean => {
     const revision = cooldownReprobeTargets.get(targetKey(target));
@@ -729,13 +744,17 @@ export function pickComboTarget(
 
   if (targetIndex < 0) return null;
   const target = combo.targets[targetIndex]!;
+  const reprobe = cooldownReprobeTargets.size > 0 ? Object.fromEntries(cooldownReprobeTargets) : undefined;
+  const reservation = reprobeReservations.get(cooldownReprobeTargets)
+    ?? (options.cooldownReprobeTargets && reprobeReservations.get(options.cooldownReprobeTargets));
+  if (reprobe && reservation) reprobeReservations.set(reprobe, reservation);
   return {
     comboId,
     target,
     targetIndex,
     attempted: [...excluded, targetKey(target)],
     writerGeneration,
-    ...(cooldownReprobeTargets.size > 0 ? { cooldownReprobeTargets: Object.fromEntries(cooldownReprobeTargets) } : {}),
+    ...(reprobe ? { cooldownReprobeTargets: reprobe } : {}),
   };
 }
 
@@ -894,9 +913,7 @@ export async function pickComboTargetWithWait(
   const customEligible = options.eligible;
   const cooldownReprobeTargets = new Map(options.cooldownReprobeTargets);
   if (options.allowCooldownReprobe !== false && excluded.size === 0 && !options.abortSignal?.aborted) {
-    for (const [key, revision] of reserveAllCooledTargets(config, comboId, now, customEligible) ?? []) {
-      cooldownReprobeTargets.set(key, revision);
-    }
+    reserveAllCooledTargets(config, comboId, now, cooldownReprobeTargets, customEligible);
   }
   // Milliseconds already slept inside this call. `waitForCooldownMs` is documented as a cap
   // per *selection attempt*, so a deferral wait and the ordinary wait below must share it —

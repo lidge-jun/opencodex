@@ -163,9 +163,11 @@ describe("auto-review-settings API", () => {
   test("PUT keeps the override when persistence reports that it was published", async () => {
     const target = config();
     const error = new ConfigWritePublishedError(new Error("bookkeeping"));
-    await expect(manage(target, "PUT", { enabled: true, model: "9router/x" }, undefined, () => {
+    const res = await manage(target, "PUT", { enabled: true, model: "9router/x" }, undefined, () => {
       throw error;
-    })).rejects.toBe(error);
+    });
+    expect(res.status).toBe(500);
+    expect(await res.json()).toMatchObject({ published: true, bookkeepingError: { code: "config_bookkeeping_failed" } });
     expect(target.autoReviewOverride).toEqual({ enabled: true, model: "9router/x" });
   });
 });

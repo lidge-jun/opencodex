@@ -20,8 +20,7 @@ const routes: Array<[method: string, path: string]> = [
   ["POST", "/api/codex-auth/accounts/clear-cooldown"],
   ["PUT", "/api/codex-auth/active"],
   ["PUT", "/api/codex-auth/auto-switch"],
-  ["PUT", "/api/codex-auth/pool-strategy"],
-  ["PUT", "/api/codex-auth/failover"],
+  ["PUT", "/api/pool/settings"],
   ["POST", "/api/codex-auth/reset-credits/consume"],
   ["POST", "/api/codex-auth/reset-credits/consume-selected"],
   ["POST", "/api/codex-auth/reset-credits/consume-confirmed"],
@@ -147,9 +146,9 @@ describe("management routes that read a body", () => {
   });
 
   test("a body is decoded by its Content-Encoding, like on the other management routes", async () => {
-    const body = new TextEncoder().encode(JSON.stringify({ threshold: 21 }));
+    const body = new TextEncoder().encode(JSON.stringify({ provider: "openai", upstreamFailoverThreshold: 21 }));
     const put = async (bytes: BodyInit, encoding?: string) => {
-      const req = new Request("http://localhost/api/codex-auth/failover", {
+      const req = new Request("http://localhost/api/pool/settings", {
         method: "PUT", body: bytes,
         headers: { "content-type": "application/json", host: "localhost", ...(encoding ? { "content-encoding": encoding } : {}) },
       });
@@ -157,7 +156,7 @@ describe("management routes that read a body", () => {
       const response = await handleManagementAPI(req, new URL(req.url), config, {}, "gui-session");
       return [response?.status, (await response!.json() as { error: string }).error];
     };
-    const read = [400, "Threshold must be an integer 0-20"];
+    const read = [400, "upstreamFailoverThreshold requires Codex and an integer 0-20"];
     expect(await put(body)).toEqual(read);
     expect(await put(Bun.gzipSync(body), "gzip")).toEqual(read);
     expect(await put(body, "gzip")).toEqual([400, "Invalid JSON"]);
@@ -183,10 +182,10 @@ describe("management routes that read a body", () => {
       expect(await start(options, "gzip")).toEqual(refused);
       expect(await start(options, "unknown")).toEqual(refused);
       expect((await start()).logins).toBe(1);
-      expect(login.mock.calls[0]![1]).toEqual({ forceLogin: true });
+      expect(login.mock.calls[0]![1]).toEqual({ forceLogin: true, persistToStore: false });
       expect((await start(" \n")).logins).toBe(1);
       expect((await start(options)).logins).toBe(1);
-      expect(login.mock.calls[0]![1]).toEqual({ forceLogin: true, flow: "device" });
+      expect(login.mock.calls[0]![1]).toEqual({ forceLogin: true, persistToStore: false, flow: "device" });
     } finally {
       login.mockRestore();
     }

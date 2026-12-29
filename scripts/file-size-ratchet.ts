@@ -31,9 +31,9 @@ export const EXCLUDED_PREFIXES = [
   "docs-site/public/",
   "docs-site/src/assets/",
   "gui/dist/",
-  // The classic dashboard is a frozen snapshot of the pre-redesign GUI (gui/classic/README.md).
-  // It is never edited in place, so a line cap would only measure the old design.
-  "gui/classic/",
+  // Unchanged copies of upstream crates (native/BUILDING.md). family:check refuses any edit or added file
+  // here, so their length is upstream's. The native/ocx-* crates keep the Rust limit.
+  "native/goat2/",
 ] as const;
 
 export const EXCLUDED_EXACT = new Set(["bun.lock", "gui/dist"]);
@@ -52,27 +52,6 @@ export const GENERATED_PATHS = [
 ] as const;
 
 /**
- * Translation catalogues. Hand-written, and exempt for a different reason: they grow by one
- * line per UI string in ten locales at once, so a cap would block every new string in the
- * GUI rather than any oversized module. gui/src/i18n/en.ts describes itself as the TKey
- * source of truth; nothing generates these.
- */
-export const I18N_CATALOG_PATHS = [
-  "gui/src/i18n/de.ts",
-  "gui/src/i18n/en.ts",
-  "gui/src/i18n/es.ts",
-  "gui/src/i18n/fr.ts",
-  "gui/src/i18n/ja.ts",
-  "gui/src/i18n/ko.ts",
-  "gui/src/i18n/pt.ts",
-  "gui/src/i18n/ru.ts",
-  "gui/src/i18n/tr.ts",
-  "gui/src/i18n/vi.ts",
-  "gui/src/i18n/zh.ts",
-  "gui/src/i18n/zh-TW.ts",
-] as const;
-
-/**
  * Hand-maintained data snapshots. Records, not code: their size tracks how much was recorded,
  * and splitting one would hide provenance rather than reduce complexity.
  *
@@ -87,7 +66,6 @@ export const DATA_SNAPSHOT_PATHS = [
 /** Every path exempt from a size cap, whatever the reason. */
 export const EXEMPT_PATHS = [
   ...GENERATED_PATHS,
-  ...I18N_CATALOG_PATHS,
   ...DATA_SNAPSHOT_PATHS,
 ].sort() as readonly string[];
 
@@ -156,7 +134,9 @@ export function scanRepo(repoRoot: string): FileSize[] {
   const out: FileSize[] = [];
   for (const path of gitLsFiles(repoRoot)) {
     if (!isScannedPath(path)) continue;
-    out.push({ path, lines: countLines(readFileSync(join(repoRoot, path), "utf8")) });
+    const absolute = join(repoRoot, path);
+    if (!existsSync(absolute)) continue;
+    out.push({ path, lines: countLines(readFileSync(absolute, "utf8")) });
   }
   return out;
 }

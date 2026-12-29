@@ -8,6 +8,7 @@
  *
  * Design of record: devlog/_fin/260802_client_toggle_api/040_wp4_management_api.md.
  */
+import { isConfigWriteRefusal } from "../../config/write-refusal";
 import { readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { LinkApplyBusyError, withLinkApply } from "../../client/link-home";
@@ -21,7 +22,9 @@ import { hermesProfileListResponse, hermesRequestScope, scopeHermesProfileReques
 import { HermesProfileError } from "../../integrations/hermes-profiles";
 import type { IntegrationIO } from "../../integrations/config-io";
 import { createClineIO } from "../../integrations/cline-io";
+import { clientFileIO } from "../../integrations/client-file-io";
 import { matchesOperationResult } from "../../integrations/journal";
+import { settleIntegrationCoordinated } from "../../integrations/settle";
 import {
   INTEGRATION_CLIENT_IDS,
   isIntegrationClientId,
@@ -566,6 +569,8 @@ function stalePlanGuard(
 }
 
 function internalErrorResponse(error: unknown, ctx: ManagementContext): Response {
+  // The management boundary answers it with 409 and the reason.
+  if (isConfigWriteRefusal(error)) throw error;
   // A selected Hermes profile whose boundary stopped holding is a refusal, not a server fault.
   if (error instanceof HermesProfileError) {
     return jsonResponse({ error: error.message, code: error.code, clientId: "hermes" }, error.status, ctx.req, ctx.config);
@@ -930,8 +935,10 @@ export async function handleIntegrationRoutes(ctx: ManagementContext): Promise<R
             if (operation.clientId === "omo" && requestedClient === "omo") {
               return currentOmo !== undefined && matchesOperationResult(operation, currentOmo);
             }
-            const current = operation.clientId === "cline" ? (() => {
-              const io = createClineIO(integrationMutationTestHooks?.io ?? store.io(), operation.configPath, store);
+            const current = operation.clientId === "cline" || operation.clientId === "gemini-cli" ? (() => {
+              const base = integrationMutationTestHooks?.io ?? store.io();
+              const io = operation.clientId === "cline" ? createClineIO(base, operation.configPath, store)
+                : clientFileIO(operation.clientId, base, operation.configPath);
               const read = io.readText(operation.configPath);
               return read.kind === "text" ? read.text : read.kind === "missing" ? null : undefined;
             })() : currentConfigText(operation.configPath);
@@ -1007,6 +1014,40 @@ export async function handleIntegrationRoutes(ctx: ManagementContext): Promise<R
       }
       return jsonResponse(previewIntegration(captured.input, { operation }), 200, req, ctx.config);
     } catch (error) {
+      return internalErrorResponse(error, ctx);
+    }
+  }
+
+  if (url.pathname === "/api/client-integrations/recover") {
+    if (req.method !== "POST") return null;
+    const parsed = await readJsonBody(ctx);
+    if (parsed instanceof Response) return parsed;
+    const clientId = isPlainRecord(parsed) ? parsed.clientId : undefined;
+    if (typeof clientId !== "string" || !isIntegrationClientId(clientId)) return invalidClientResponse(ctx);
+    // Aside is settled one profile at a time, like every other change to it.
+    if (clientId === "aside") {
+      return jsonResponse({ error: "Use the canonical Aside profile path", code: "invalid_aside_profile_path" }, 400, req, ctx.config);
+    }
+    if (outsideHermesScope(ctx, clientId)) {
+      return jsonResponse({ error: "A Hermes profile recovery must name the Hermes client", code: "invalid_hermes_profile" }, 400, req, ctx.config);
+    }
+    try {
+      const response = await runIntegrationMutationFlight(
+        clientId, scopedFlightKey(ctx, "recover"), integrationMutationTestHooks?.io?.now ?? Date.now,
+        async () => {
+          // Recovery works from what is on disk and its own record. It needs no model roster, so it never waits for one.
+          const result = await settleIntegrationCoordinated({
+            clientId, models: [], config: ctx.config, port: managementInferencePort(ctx),
+            store: integrationStore(ctx), io: integrationMutationTestHooks?.io, ...scopedPathOverrides(ctx, clientId),
+          }, { lockSeams: integrationMutationTestHooks?.lockSeams, guard: () => hermesBoundaryRefusal(ctx) });
+          return result.ok ? jsonResponse(result, 200, req, ctx.config) : writerFailureResponse(clientId, result, ctx);
+        },
+      );
+      return jsonResponse(await response.clone().json(), response.status, req, ctx.config);
+    } catch (error) {
+      if (error instanceof IntegrationMutationBusyError || error instanceof IntegrationWriterLockBusyError) {
+        return jsonResponse({ error: "integration mutation busy", code: "integration_mutation_busy", clientId }, 409, req, ctx.config);
+      }
       return internalErrorResponse(error, ctx);
     }
   }

@@ -22,7 +22,7 @@ strict write diagnostics reject unsupported field locations.
 disables local Claude CLI import and continuity. `src/oauth/store-anthropic-instance.ts`
 checks cross-instance token fingerprints and bearer-bound UUID proofs inside the
 existing auth-store write lock. Display identities do not establish a duplicate.
-Refresh intent paths and credential-owner checks retain the actual instance.
+Paths of older refresh intents and credential-owner checks retain the actual instance.
 Pool 2 config publication rechecks the latest provider row under the config mutation
 lock; a collision preserves the custom row and reports any already-written orphan
 credential. No default-provider change accompanies that publication. CLI preflight checks raw
@@ -258,9 +258,8 @@ the provider row for Pool 2) and never recreates a deleted Pool 2 row.
 `persistAnthropicPoolPatch` takes a required instance for the durable mutation, the
 uncertain-save comparison and live publication; an unknown outcome returns 409
 `config_save_state_unknown`. `src/server/management/oauth-account-routes.ts` serves
-`/api/oauth/accounts/pool` and `/api/pool/settings` for both instances with DTO kind
-`anthropic` and the actual provider. An unconfigured Pool 2 is refused: 409 from
-`/api/oauth/accounts/pool` and 400 from `/api/pool/settings`, which has no pool kind for it.
+`GET/PUT /api/pool/settings` for both instances with DTO kind `anthropic` and the actual provider.
+An unconfigured Pool 2 has no pool kind and returns 400.
 
 `src/cli/account.ts` and its siblings accept `anthropic2` for pool, auto-switch, routes
 and account selection; `ocx account anthropic-reset-grants` keeps its syntax and adds
@@ -339,16 +338,16 @@ Shared-refresh adoption cannot copy proof to a new bearer. Provider refresh need
 The refresh owner captures login ID, token generation and identity metadata before observation.
 It rechecks them, pause/removal and selection revision after observation and inside serialized persistence.
 The CLI generation is re-read by an awaited `claudeCredentialGenerationCurrent`. A `different` or `unresolved` observation re-reads it once right after observation. Adoption skips that read and checks the generation only inside the serialized writer through `afterPrePersistRead`, so a rotation while the writer was queued is caught (the read is async, so the synchronous predicate only consumes its result and fails closed on a missing, unreadable, near-expiry or different generation). A read that arrives while a metadata probe holds the Keychain slot waits for that probe instead of reading as absent. Superseding writes win. An unresolved full rotation leaves the row and
-pending intent intact, without replaying a possibly consumed refresh or setting reauthentication solely from the identity failure.
-A proven different account may use its own stored refresh only when no pending intent blocks it. Intent cleanup follows successful durable adoption.
+its recovery record intact, without replaying a possibly consumed refresh or setting reauthentication solely from the identity failure.
+A proven different account may use its own stored refresh only when neither a record nor the list of used tokens blocks it.
 An unsent token request proven by structured `getaddrinfo` `ENOTFOUND` for the token host,
 with no outbound proxy configured in either the startup or current environment and a single
-HTTP/1.1 attempt without keep-alive reuse or redirect following, releases its intent as
-`pre-dispatch`. So does a refused first connection (#8577), in either transport's exact shape:
+HTTP/1.1 attempt without keep-alive reuse or redirect following, removes its record and
+may be repeated. So does a refused first connection (#8577), in either transport's exact shape:
 Bun fetch's `ECONNREFUSED` naming this token URL in `path` (direct or through an HTTP proxy that
 is not listening), or the SOCKS5 transport's node `ECONNREFUSED` on `syscall: "connect"` to its
 proxy. Redirects, message text, a refusal for another URL or outside connect, and every other
-transport failure keep the intent. `tests/oauth/oauth-refresh.test.ts` and
+transport failure keep the record. `tests/oauth/oauth-refresh.test.ts` and
 `tests/oauth/oauth-refresh-connection-refused.test.ts` cover this boundary.
 An already-expired identityless row whose old bearer no longer authenticates cannot establish
 continuity to a fully rotated pair automatically; explicit import can create a separate slot.

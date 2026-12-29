@@ -48,7 +48,7 @@ kararıdır.
 
 **Bu cihazı hatırla** varsayılan olarak kapalıdır. Doğrudan HTTPS panelinde (veya yerel loopback üzerinden) yönetici belirteci, sunucunun verdiği HttpOnly, SameSite=Strict cihaz çerezi ve bu sitenin localStorage alanında saklanan ayrı bir cihaz kanıtıyla değiştirilir. HTTPS çerezi Secure ve ana makineyle sınırlıdır. Çerez de kanıt da yönetici belirteci değildir; hiçbiri tek başına çalışmaz. Aynı ana makine adının portları çerezleri paylaşır; origin kapsamındaki kanıt, hatırlanan cihazı bu panelin origin’ine bağlar. Yine de ayrı bir ana makine adı tercih edin. Yönetici belirteci localStorage veya sessionStorage içine yazılmaz. Tarayıcı depolaması kullanılamıyorsa veya kanıt kaydedilemiyorsa Hatırla işlemi kullanılamadığını bildirir. TLS'i sonlandıran bir ters proxy arkasındaki bağımsız bir panelde OpenCodex düz bir HTTP isteği görür ve bu adres için Hatırla'yı reddeder; oturum açma penceresi bunu açıklar ve seçeneği kapatır, Hatırla olmadan oturum açmak çalışmaya devam eder. Güvenilen bir Hub yönetim dinleyicisi istisnadır ve cihazları hatırlamaya devam edebilir. İstisna: bağımsız modda `dashboardTrustedProxy` ayarı, hatırlamayı bu tek proxy üzerinden de mümkün kılar (tam HTTPS origin, proxy IP adresleri ve güvenilen başlıklar belirtilir; ayrıntılar için kılavuzun İngilizce sürümündeki "Remember behind a reverse proxy" bölümüne bakın).
 
-Özel dashboard-sessions.json çerezin, kanıtın, yönetici kimlik bilgisinin ve tarayıcı kimliğinin özetlerini, sunucu origin’ini ve sabit 30 günlük süreyi saklar. Safari ana ekran uygulaması yeniden açılınca geçerli cihaz kaydı kısa bir oturumu yeniler. Hatırlanan oturumlar onay gerektiren işlemleri yetkilendiremez: GitHub yıldızı, sıfırlama kredisi tüketimi, istem katmanı düzenlemeleri, Meta Muse girişi, masaüstü uyumluluk değişiklikleri veya kota doğrulaması. Bunlar için yeni bir yerel veya eşleştirilmiş oturum kullanın. Geçerli oturum buna izin vermiyorsa sıfırlama iletişim kutuları kullanımı devre dışı bırakır ve nedenini belirtir. `0.0.0.0` gibi loopback olmayan bir adrese bağlı bağımsız proxy bu oturumların hiçbirini vermez; panosu sıfırlamaları gösterebilir ancak kullanamaz. Bu durumda HTTPS eşleştirmesi veya Tailscale girişiyle [hub rolünü](/tr/guides/remote-hub/) kullanın. Paylaşılan bir makinede yalnızca bunun için loopback bağlamasına geçmeyin: loopback bağlaması proxy API anahtarlarını denetlemez, bu yüzden her yerel kullanıcı proxy’yi kullanabilir. Relay, başka origin ve uzak düz HTTP Hatırla seçeneğini desteklemez. Süre dolması, tarayıcı kimliği değişmesi veya belirtecin değiştirilip sunucunun yeniden başlatılması yeniden giriş gerektirir.
+Özel dashboard-sessions.json çerezin, kanıtın, yönetici kimlik bilgisinin ve tarayıcı kimliğinin özetlerini, sunucu origin’ini ve sabit 30 günlük süreyi saklar. Safari ana ekran uygulaması yeniden açılınca geçerli cihaz kaydı kısa bir oturumu yeniler. Hatırlanan oturumlar onay gerektiren işlemleri yetkilendiremez: GitHub yıldızı, sıfırlama kredisi tüketimi, istem katmanı düzenlemeleri, Meta Muse girişi, masaüstü uyumluluk değişiklikleri veya kota doğrulaması. Bunlar için yeni bir yerel veya eşleştirilmiş oturum kullanın. Geçerli oturum buna izin vermiyorsa sıfırlama iletişim kutuları kullanımı devre dışı bırakır ve nedenini belirtir. Tüm arayüzleri (`0.0.0.0` veya `::`) dinleyen bağımsız proxy bu oturumu kendiliğinden başlatmaz. Panoyu `http://127.0.0.1:<port>` adresinde açın (başka bir bilgisayardaysa `ssh -L <port>:127.0.0.1:<port> <server>` üzerinden), o bilgisayardaki bir terminalde `ocx gui pair --origin http://127.0.0.1:<port>` komutunu çalıştırın ve kodu sıfırlama iletişim kutusuna girin. Oturum beş dakika sürer. Loopback dışından gelen bağlantılar reddedilir; yayımlanmış kapsayıcı portu (ana makine ağını kullanın) ve ters proxy üzerinden gelenler de buna dahildir. Loopback olmayan tek bir adrese bağlı proxy bu oturumların hiçbirini veremez; HTTPS eşleştirmesi veya Tailscale girişiyle [hub rolünü](/tr/guides/remote-hub/) kullanın. Paylaşılan bir makinede yalnızca bunun için loopback bağlamasına geçmeyin: loopback bağlaması proxy API anahtarlarını denetlemez, bu yüzden her yerel kullanıcı proxy’yi kullanabilir. Relay, başka origin ve uzak düz HTTP Hatırla seçeneğini desteklemez. Süre dolması, tarayıcı kimliği değişmesi veya belirtecin değiştirilip sunucunun yeniden başlatılması yeniden giriş gerektirir.
 
 Kenar çubuğu veya mobil işlemlerde başarılı **Bu cihazı unut** ya da başarılı çıkış, kaydı ve türetilen tüm oturumları hemen iptal eder ve tarayıcı kanıtını siler. Başarısız çıkışta yeniden deneme için kanıt korunur. Sunucu değişikliği yayımlamadan önce kayıt içeriğini diske eşitler; çökme sonrası dizin girdisinin kalıcılığı mümkün olduğunca sağlanır. Eski belirteç anahtarları okunmadan veya taşınmadan silinir. Yalnızca güvenilir cihazda kullanın; Safari AutoFill özelliğini geri getirmez.
 
@@ -212,7 +212,7 @@ için [Alt Ajan Arayüzü](/tr/guides/sub-agent-surface/) sayfasına bakın.
 
 ## Remote Hub oturumları, anahtarları ve kullanımı
 
-Pano yönetim düzlemi doğrudan client→hub model trafiğinden ayrıdır. **Bağlantı → API Anahtarları** bekleyen döndürmeyi gösterir, yeni sırrı bir kez görüntüler ve açık onay veya iptal ister. Tarayıcı logout yalnızca mevcut oturumu geçersiz kılar. Bağlı kullanım hub üzerinde `apiKeyId` ile filtrelenir; bağlantı kesilince yerel kayıt kullanılır ve yansıtma yapılmaz.
+Pano yönetim düzlemi doğrudan client→hub model trafiğinden ayrıdır. **Rota → API Anahtarları** bekleyen döndürmeyi gösterir, yeni sırrı bir kez görüntüler ve açık onay veya iptal ister. Tarayıcı logout yalnızca mevcut oturumu geçersiz kılar. Bağlı kullanım hub üzerinde `apiKeyId` ile filtrelenir; bağlantı kesilince yerel kayıt kullanılır ve yansıtma yapılmaz.
 
 ### Kaydedilmiş bir API anahtarını görüntüleme
 
@@ -223,7 +223,7 @@ izin verilen bu işlemi çağıramaz. Mevcut Remote Hub eşleştirme akışını
 
 Yerel eşleştirme formu yalnızca HTTP üzerinden doğrudan `127.0.0.1` veya `[::1]` IP adresinde açılmış,
 aynı origin'e sahip bağımsız panoda sunulur. Origin, sunucunun yapılandırılmış geri döngü IP bağlama
-adresine uymalıdır. `localhost` veya bir takma adres kullanıyorsanız sunucunun bağlama adresini kontrol edin:
+adresine uymalı veya sunucu tüm arayüzleri dinliyorsa sunucunun portunu kullanmalıdır. `localhost` veya bir takma adres kullanıyorsanız sunucunun bağlama adresini kontrol edin:
 `127.0.0.1` için `http://127.0.0.1:<port>`, `::1` için `http://[::1]:<port>` adresinde yeniden açıp
 eşleştirin. hostname değeri `localhost` olan sunucuda uygun bir yerel eşleştirme origin'i yoktur.
 Pano, takma adresli URL'den gerçek bağlama adresini belirleyemediği için başka bir URL önermeden genel ret açıklamasını gösterir.
@@ -321,6 +321,14 @@ anlamı ve yönlendirme sınırı için [Sağlayıcılar genel bakış havuz
 kapasitesi](/tr/guides/providers/#sağlayıcılar-genel-bakış-havuz-kapasitesi)
 bölümüne bakın.
 
+## Hesaplar ve limitler · Çoklu kimlik doğrulama
+
+- Hesabın **Daha fazla işlem göster** menüsünden **Kalan dahil kotayı kullan** seçeneğini açarak geçiş eşiğinden sonra da hesabı kullanabilirsiniz. Ücretli kredi ayarları değişmez. Codex Desktop’ın yerleşik oturum açma yuvasında ana kota kilidi de atlanır. Hesap değiştirseniz bile ayar geçerlidir.
+- **Gelişmiş ayarlar** altında **Oturum açılan hesabın kotasını koru** yeni oturumlarda diğer hesaplara öncelik verir. Yedek istekler ve belirli bir hesaba yönlendirilen istekler yine bu kotayı kullanabilir. Mevcut oturum bağları korunur.
+- Sonraki istek için bağları ve eşleşen sabitlemeyi kaldırmak üzere **Mevcut bağlantıları kaldır** işlemini ayrıca onaylayın. Önizleme değişebilir. Gönderim anındaki masaüstü hesabı, bağlı hesaplar ve sabitleme esas alınır. Ayarı kapatmak bunları geri getirmez.
+- Duraklatılan Codex havuzu hesapları ve desteklenen Anthropic OAuth hesapları için **Sağlıklıysa devam et** kullanılabilir. Güncel kullanım doğrulanamazsa hesabın neden duraklatılmış kaldığı gösterilir. Elle **Devam Ettir** seçeneği de vardır.
+- Kayıtlı hesabın **Daha fazla işlem göster** menüsünde **Kota geçmişi** veya havuzun altında **Havuz pencereleri** seçeneğini açın. Önbellekteki veriler açılışta yüklenir ve kota harcanmaz. Beş saatlik pencereleri karşılaştırmak etkinleştirme planlamaz.
+
 ## Yıldız vermek ajanın değil sizin kararınızdır
 
 Kenar çubuğunun yıldız düğmesi — ve etkileşimli bir terminalde `ocx start`'ın
@@ -371,7 +379,7 @@ noktalar şunları içerir:
 | `GET /api/key-providers` · `GET /api/oauth/providers` | API anahtarı ve OAuth sağlayıcı kataloglarını okuyun. |
 | `POST /api/oauth/login` · `GET /api/oauth/status` | Bir sağlayıcı OAuth akışını başlatın ve tamamlanmasını yoklayın. |
 | `GET /api/codex-auth/accounts?refresh=1` | Ana ve havuz hesaplarını listeleyin, kota yenilemeye zorlayın ve ana hesap `hasCredential` / terminal `needsReauth` durumunu bildirin. |
-| `PUT /api/codex-auth/active` · `PUT /api/codex-auth/auto-switch` · `PUT /api/codex-auth/failover` | Bir sonraki istek için hesabı seçin ve havuz yönlendirmesini yapılandırın. |
+| `PUT /api/codex-auth/active` · `PUT /api/codex-auth/auto-switch` · `PUT /api/pool/settings` | Bir sonraki istek için hesabı seçin ve havuz yönlendirmesini yapılandırın. |
 | `GET /api/codex-auth/active` · `PUT /api/codex-auth/accounts/priority` | Geçerli hesabı okuyun (`pinned` ve hangi hesabın `pinnedAccountId` olduğu dahil) ve bir hesabın seçim sırasını ayarlayın. |
 | `POST /api/codex-auth/login` · `GET /api/codex-auth/login-status` | Tarayıcı girişi aracılığıyla bir havuz hesabı ekleyin. |
 | `GET /api/logs?tail=50&limit=20&offset=0&provider=...&status=5xx` | İsteğe bağlı kuyruk, sağlayıcı ve tam/sınıf durum filtreleriyle son istek meta verilerini okuyun. `limit`/`offset` ile sayfalama en yeni satırdan geriye doğru ilerler (`offset=0` en son sayfayı döndürür). Yanıt şekli: `{ timeZone, generatedAt, total, logs }` burada `total`, sayfalamadan önceki filtrelenmiş satır sayısıdır. |

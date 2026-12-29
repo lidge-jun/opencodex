@@ -413,6 +413,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "goat2-secret-redaction"
+version = "0.0.0"
+dependencies = [
+ "regex",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "goat2-usage"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "hashbrown"
 version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -838,6 +855,8 @@ version = "0.0.0"
 dependencies = [
  "base64 0.22.1",
  "futures",
+ "goat2-secret-redaction",
+ "goat2-usage",
  "jsonschema",
  "process-wrap",
  "regex",

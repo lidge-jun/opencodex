@@ -12,8 +12,13 @@
  * that drifts away from what it covers.
  */
 
-/** The refresh flight's own `AbortSignal.timeout` ceiling. */
-export const CODEX_REFRESH_FLIGHT_CEILING_MS = 30_000;
+import { CREDENTIAL_SEND_TIMEOUT_MS } from "../oauth/credential-protocol/timing";
+
+/** The time limit of one token request. */
+export const CODEX_REFRESH_FLIGHT_CEILING_MS = CREDENTIAL_SEND_TIMEOUT_MS;
+
+/** Age at which a version before OCP1 takes over a refresh grant's file lock. */
+export const CODEX_REFRESH_LOCK_STALE_MS = 60_000;
 
 /** Deadline for one `backend-api/wham/usage` request. */
 export const WHAM_REQUEST_TIMEOUT_MS = 8_000;

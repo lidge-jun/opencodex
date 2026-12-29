@@ -136,6 +136,12 @@ export function mergeAnthropicIdentity(
   };
 }
 
+/** The stored account is proven, and the answer names no account or another one. mergeAnthropicIdentity decides later. */
+export function awaitsAnthropicProof(stored: OAuthCredentials, answeredAccount: string | undefined): boolean {
+  const proven = normalizeAnthropicIdentity(stored.anthropicIdentity, stored.access);
+  return proven !== undefined && proven.accountUuid !== answeredAccount;
+}
+
 /** Explicit imports enrich only a proven slot; labels and paths never establish ownership. */
 export function matchesAnthropicImport(stored: OAuthCredentials, imported: OAuthCredentials): boolean {
   if (anthropicOrganizationsConflict(stored, imported)) return false;

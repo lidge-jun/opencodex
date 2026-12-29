@@ -16,6 +16,12 @@ export type ChildRestartOutcome = typeof CHILD_RESTART_OUTCOMES[number];
 
 export interface ChildCodexView { appServers: "fresh" | "stale" | "not_running" | "unknown"; staleCount: number;
   catalogMatchesHome: boolean | null; catalogSyncedAt: number | null; reportedAt: number }
+/** Wire mirror of src/link/child-quota-advert.ts `ChildAcpQuotaStatus`; receivedAt and ageMs come from the Home's clock. */
+export const CHILD_QUOTA_STATUSES = ["ok", "needs_login", "not_eligible", "unavailable", "error"] as const;
+export interface ChildQuotaBucketView { id: string; window: "five_hour" | "weekly" | "other"; remainingFraction: number; resetAtMs: number | null }
+export interface ChildQuotaGroupView { name: string; informational: boolean; buckets: ChildQuotaBucketView[] }
+export interface ChildQuotaView { provider: string; status: typeof CHILD_QUOTA_STATUSES[number]; detail: string | null;
+  groups: ChildQuotaGroupView[]; receivedAt: number; ageMs: number; fresh: boolean }
 export interface ChildOpsRowView {
   homeVersion: string; runningVersion: string | null; installedVersion: string | null; installKind: ChildInstallKind | null;
   versionSkew: "same" | "behind" | "ahead" | "unknown";
@@ -27,10 +33,13 @@ export interface ChildOpsRowView {
   activeJob: { jobId: string; op: ChildOp; state: "queued" | "running" } | null;
   lastOperation: { op: ChildOp; jobId: string; state: string; reason: string | null;
     fromVersion: string | null; toVersion: string | null; finishedAt: string | null } | null;
+  /** The Child's own Antigravity quota as it last advertised it; null until it does. */
+  acpQuota: ChildQuotaView | null;
 }
 export interface ChildJobItemView { linkId: string; alias: string; state: string; reason: string | null; hint: string | null;
   fromVersion: string | null; toVersion: string | null;
   sync: { state: string; reason: string | null } | null;
+  desktop: { outcome: string; artifactSha256: string | null; runtimeVersion: string | null } | null;
   restart: { requested: string; outcome: string } | null }
 export interface ChildJobView { jobId: string; op: ChildOp; trigger: "manual" | "auto"; restart: "none" | "app-server" | "codex";
   state: "queued" | "running" | "done"; items: ChildJobItemView[] }
@@ -43,6 +52,31 @@ const text = (v: unknown): string | null => typeof v === "string" && v.length > 
 const num = (v: unknown): number | null => typeof v === "number" && Number.isFinite(v) ? v : null;
 const bool = (v: unknown): boolean | null => typeof v === "boolean" ? v : null;
 const member = <T extends string>(all: readonly T[], v: unknown): T | null => (all as readonly unknown[]).includes(v) ? v as T : null;
+
+/** The Home admits 160 characters, which can take 320 UTF-16 units: more than `text` lets through. */
+const quotaDetail = (v: unknown): string | null => typeof v === "string" && v.length > 0 && [...v].length <= 256 ? v : null;
+
+/** Null for an absent block or one this build cannot read whole, so a row never shows part of a quota as all of it. */
+function parseChildQuota(value: unknown): ChildQuotaView | null {
+  if (!isRecord(value) || !Array.isArray(value.groups)) return null;
+  const provider = text(value.provider);
+  const status = member(CHILD_QUOTA_STATUSES, value.status);
+  const receivedAt = num(value.receivedAt), ageMs = num(value.ageMs), fresh = bool(value.fresh);
+  if (!provider || !status || receivedAt === null || ageMs === null || fresh === null) return null;
+  const groups: ChildQuotaGroupView[] = [];
+  for (const group of value.groups) {
+    if (!isRecord(group) || typeof group.name !== "string" || !Array.isArray(group.buckets)) return null;
+    const buckets: ChildQuotaBucketView[] = [];
+    for (const bucket of group.buckets) {
+      if (!isRecord(bucket)) return null;
+      const id = text(bucket.id), remainingFraction = num(bucket.remainingFraction);
+      if (!id || remainingFraction === null || remainingFraction < 0 || remainingFraction > 1) return null;
+      buckets.push({ id, window: member(["five_hour", "weekly", "other"] as const, bucket.window) ?? "other", remainingFraction, resetAtMs: num(bucket.resetAtMs) });
+    }
+    groups.push({ name: group.name, informational: group.informational === true, buckets });
+  }
+  return { provider, status, detail: quotaDetail(value.detail), groups, receivedAt, ageMs, fresh };
+}
 
 /** Tolerant: absent, or any key this build cannot type, yields null so the row renders exactly as today. */
 export function parseChildOps(value: unknown): ChildOpsRowView | null {
@@ -76,6 +110,7 @@ export function parseChildOps(value: unknown): ChildOpsRowView | null {
       ? { jobId: text(job.jobId)!, op: member(CHILD_OPS, job.op)!, state: job.state === "queued" ? "queued" : "running" } : null,
     lastOperation: last && op && text(last.jobId) ? { op, jobId: text(last.jobId)!, state: text(last.state) ?? "failed",
       reason: text(last.reason), fromVersion: text(last.fromVersion), toVersion: text(last.toVersion), finishedAt: text(last.finishedAt) } : null,
+    acpQuota: parseChildQuota(value.acpQuota),
   };
 }
 
@@ -91,9 +126,10 @@ export function parseChildJob(value: unknown): ChildJobView {
     state: member(["queued", "running", "done"] as const, value.state) ?? "running",
     items: value.items.filter(isRecord).map(raw => {
       const sync = isRecord(raw.sync) ? { state: text(raw.sync.state) ?? "failed", reason: text(raw.sync.reason) } : null;
+      const desktop = isRecord(raw.desktop) ? { outcome: text(raw.desktop.outcome) ?? "unknown", artifactSha256: text(raw.desktop.artifactSha256), runtimeVersion: text(raw.desktop.runtimeVersion) } : null;
       const restart = isRecord(raw.restart) ? { requested: text(raw.restart.requested) ?? "app-server", outcome: text(raw.restart.outcome) ?? "" } : null;
       return { linkId: text(raw.linkId) ?? "", alias: text(raw.alias) ?? "", state: text(raw.state) ?? "failed",
-        reason: text(raw.reason), hint: text(raw.hint), fromVersion: text(raw.fromVersion), toVersion: text(raw.toVersion), sync, restart };
+        reason: text(raw.reason), hint: text(raw.hint), fromVersion: text(raw.fromVersion), toVersion: text(raw.toVersion), sync, desktop, restart };
     }),
   };
 }

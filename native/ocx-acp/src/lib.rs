@@ -13,6 +13,8 @@ pub mod binary;
 mod bounded_file;
 pub mod capture_catalog;
 pub mod capture_mcp;
+mod claude_launch_parse;
+mod claude_models;
 mod codec;
 pub mod env;
 pub mod grok_sign_in;
@@ -23,11 +25,13 @@ pub mod options;
 pub mod policy;
 pub mod pool;
 pub mod process;
+mod program_path;
 pub mod protocol;
 mod registry;
 pub mod session;
 mod session_prep;
 pub mod stderr;
+mod stderr_markers;
 #[cfg(test)]
 mod test_http;
 mod turn;
@@ -43,8 +47,7 @@ pub mod usage_muse;
 pub mod usage_types;
 mod usage_wire;
 
-// Modules from https://github.com/goat-si/goat (MIT license, Copyright (c) 2026 goat-si contributors).
-// They keep the text they have there, port_seams.rs says why. OpenCodex uses a part of them.
+// These retained non-usage compatibility modules are still partial copies from goat2.
 #[allow(dead_code)]
 mod contracts;
 #[allow(dead_code)]
@@ -52,25 +55,12 @@ mod engine_acp;
 #[allow(dead_code)]
 mod engine_api;
 #[allow(dead_code)]
-mod engine_claude;
-#[allow(dead_code)]
-mod engine_codex;
-#[allow(dead_code)]
-mod engine_sdk;
-#[allow(dead_code)]
 mod port_seams;
+use port_seams::items;
 
-extern crate self as goat2_contracts;
-extern crate self as goat2_engine_api;
-
-use contracts::ids::ProviderInstanceId;
-use contracts::probe::{ProviderProbeResult, ServerProviderAuthStatus, ServerProviderState};
-use contracts::usage::{
-    ProviderCreditsSnapshot, ProviderResetCredits, ProviderUsageSnapshot, ProviderUsageStatus,
-    ProviderUsageWindow, ThreadTokenUsageSnapshot, TokenUsageCost, UsageWindowKind,
-};
-use engine_api::{ProbeUsageUpdate, time::parse_rfc3339_ms};
-use port_seams::{engine, items, models, probe, util};
+const _: fn(&str) -> Option<u64> = claude_launch_parse::valid_auto_compact_window;
+const _: fn(&str) -> String = claude_models::strip_claude_backend_decoration;
+const _: for<'a> fn(&'a str) -> &'a str = claude_models::strip_date_suffix;
 
 pub use account_pool::{
     DEFAULT_MAX_FAILOVERS, PoolAccount, PoolRequestError, PoolSelectionDecision,

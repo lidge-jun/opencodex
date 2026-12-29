@@ -33,6 +33,7 @@ function codexNative(overrides: Partial<NativeStatus> = {}): NativeStatus {
     installed: true,
     configPath: "/tmp/codex/config.toml",
     desiredEnabled: true,
+    unifiedState: "on",
     disableBlocked: null,
     ...overrides,
   };
@@ -73,25 +74,25 @@ test("a null source is unknown, never absent, and is counted in neither total", 
   expect(counts.unknown).toBe(5);
 });
 
-test("Codex reads routingInjected, not status", () => {
-  // `protected` is about surviving a reboot. With no injected routing the
-  // proxy is not in Codex's path, and the card must say so.
+test("Codex uses native unifiedState for its badge", () => {
+  // Routing health remains useful detail, but it cannot create a second badge
+  // vocabulary that disagrees with the native integration endpoint.
   const notInjected = buildOverviewRows(
-    sources({ codex: { routingInjected: false, status: "protected" }, native: [codexNative()] }),
+    sources({ codex: { routingInjected: false, status: "protected" }, native: [codexNative({ unifiedState: "modified" })] }),
   );
-  expect(rowById(notInjected, "codex").state).toBe("absent");
+  expect(rowById(notInjected, "codex").state).toBe("modified");
   expect(rowById(notInjected, "codex").applied).toBe(false);
 
   const injected = buildOverviewRows(
     sources({ codex: { routingInjected: true, status: "at-risk" }, native: [codexNative()] }),
   );
-  expect(rowById(injected, "codex").state).toBe("current");
+  expect(rowById(injected, "codex").state).toBe("on");
   expect(rowById(injected, "codex").applied).toBe(true);
 
   const broken = buildOverviewRows(
-    sources({ codex: { routingInjected: true, status: "error" }, native: [codexNative()] }),
+    sources({ codex: { routingInjected: true, status: "error" }, native: [codexNative({ unifiedState: "modified" })] }),
   );
-  expect(rowById(broken, "codex").state).toBe("stale");
+  expect(rowById(broken, "codex").state).toBe("modified");
 });
 
 test("Codex keeps desired switch state separate from observed routing", () => {
@@ -103,12 +104,13 @@ test("Codex keeps desired switch state separate from observed routing", () => {
       installed: true,
       configPath: "/live/codex/config.toml",
       desiredEnabled: false,
+      unifiedState: "off",
       disableBlocked: null,
     }],
   }));
   expect(rowById(cleanupPending, "codex")).toMatchObject({
-    state: "current",
-    applied: true,
+    state: "off",
+    applied: false,
     installed: true,
     toggleOn: false,
     togglePath: "/live/codex/config.toml",
@@ -126,16 +128,17 @@ test("Codex keeps desired switch state separate from observed routing", () => {
     }],
   }));
   expect(rowById(disabled, "codex")).toMatchObject({
-    state: "absent",
+    state: "off",
     applied: false,
     toggleOn: false,
   });
 });
 
-test("Claude Desktop: applied but not the served profile reads as stale", () => {
+test("Claude Desktop uses native unifiedState for its badge", () => {
   const desktopNative = [{
     clientId: "claude-desktop" as const,
     state: "current" as const,
+    unifiedState: "on" as const,
     installed: true,
     configPath: "/tmp/desktop",
     desiredEnabled: true,
@@ -144,33 +147,34 @@ test("Claude Desktop: applied but not the served profile reads as stale", () => 
   const served = buildOverviewRows(
     sources({ native: desktopNative, claudeDesktop: { desiredEnabled: true, installed: true, applied: true, stale: false, activeProfile: true } }),
   );
-  expect(rowById(served, "claudeDesktop").state).toBe("current");
+  expect(rowById(served, "claudeDesktop").state).toBe("on");
 
-  const notServed = buildOverviewRows(
-    sources({ native: desktopNative, claudeDesktop: { desiredEnabled: true, installed: true, applied: true, stale: false, activeProfile: false } }),
+  const modifiedNative = [{ ...desktopNative[0]!, unifiedState: "modified" as const }];
+  const modifiedProfile = buildOverviewRows(
+    sources({ native: modifiedNative, claudeDesktop: { desiredEnabled: true, installed: true, applied: true, stale: false, activeProfile: false } }),
   );
-  expect(rowById(notServed, "claudeDesktop").state).toBe("stale");
+  expect(rowById(modifiedProfile, "claudeDesktop").state).toBe("modified");
 
   const drifted = buildOverviewRows(
     sources({ native: desktopNative, claudeDesktop: { desiredEnabled: true, installed: true, applied: true, stale: true, activeProfile: true } }),
   );
-  expect(rowById(drifted, "claudeDesktop").state).toBe("stale");
+  expect(rowById(drifted, "claudeDesktop").state).toBe("modified");
 
   // Undeterminable must not downgrade a healthy applied profile.
   const unknownProfile = buildOverviewRows(
     sources({ native: desktopNative, claudeDesktop: { desiredEnabled: true, installed: true, applied: true, stale: false, activeProfile: null } }),
   );
-  expect(rowById(unknownProfile, "claudeDesktop").state).toBe("current");
+  expect(rowById(unknownProfile, "claudeDesktop").state).toBe("on");
 
   // Desired OFF with the gateway gone is absent.
   const desiredOff = buildOverviewRows(
     sources({
-      native: [{ ...desktopNative[0]!, desiredEnabled: false, state: "absent" }],
+      native: [{ ...desktopNative[0]!, desiredEnabled: false, state: "absent", unifiedState: "off" as const }],
       claudeDesktop: { desiredEnabled: false, installed: true, applied: false, stale: false, activeProfile: false },
     }),
   );
   expect(rowById(desiredOff, "claudeDesktop")).toMatchObject({
-    state: "absent",
+    state: "off",
     applied: false,
     toggleOn: false,
     detailKey: "integrations.detail.desktopDesiredOff",
@@ -201,7 +205,7 @@ test("Claude Desktop: desired-off with a still-selected gateway is stale cleanup
     }),
   );
   expect(rowById(leftoverGateway, "claudeDesktop")).toMatchObject({
-    state: "stale",
+    state: "on",
     applied: true,
     toggleOn: false,
     detailKey: "integrations.detail.desktopDesiredOffCleanupPending",
@@ -224,9 +228,9 @@ test("file clients keep their existing badge and applied semantics", () => {
   expect(rowById(rows, "hermes").applied).toBe(false);
   // An uninstalled client collapses to the not-installed badge, as the badge
   // component already did, so the grid and the counts cannot disagree.
-  expect(rowById(rows, "kimi").state).toBe("not-installed");
+  expect(rowById(rows, "kimi").state).toBe("unavailable");
   expect(rowById(rows, "kimi").installed).toBe(false);
-  expect(rowById(rows, "gajae").state).toBe("unsafe");
+  expect(rowById(rows, "gajae").state).toBe("unavailable");
 
   const counts = countOverviewRows(rows.rows);
   expect(counts.detected).toBe(5);
@@ -347,4 +351,31 @@ test("each row points at its own tab", () => {
   expect(rowById(rows, "hermes").hash).toBe("integrations/hermes");
   expect(rowById(rows, "omp").hash).toBe("integrations/omp");
   expect(rowById(rows, "dsh").hash).toBe("integrations/dsh");
+});
+
+test.each(["modified", "conflict"] as const)("a Claude that is switched on and %s keeps its switch on", unifiedState => {
+  const claude = codexNative({ clientId: "claude", state: unifiedState === "modified" ? "stale" : "conflict", unifiedState });
+  const row = rowById(buildOverviewRows(sources({ native: [claude], claude: { enabled: true } })), "claude");
+  expect(row).toMatchObject({ state: unifiedState, toggleOn: true, applied: unifiedState === "modified" });
+  const off = rowById(buildOverviewRows(sources({ native: [{ ...claude, desiredEnabled: false }], claude: { enabled: false } })), "claude");
+  expect(off.toggleOn).toBe(false);
+});
+
+test("the Claude Code switch follows the saved intent while its badge reports the settings file", () => {
+  const claude = (unifiedState: NonNullable<NativeStatus["unifiedState"]>, desiredEnabled = true) => {
+    const built = buildOverviewRows(sources({
+      claude: { enabled: desiredEnabled },
+      native: [codexNative({ clientId: "claude", unifiedState, desiredEnabled })],
+    }));
+    return { row: rowById(built, "claude"), applied: countOverviewRows(built.rows).applied };
+  };
+  // A click has to switch these off, so the switch must not look off already.
+  for (const state of ["on", "modified", "conflict", "recovering", "unavailable"] as const) {
+    expect(claude(state).row).toMatchObject({ state, toggleOn: true });
+  }
+  expect(claude("off", false).row).toMatchObject({ state: "off", toggleOn: false, applied: false });
+  // A modified block is still applied and counts as such, as for every other client.
+  expect(claude("modified").row.applied).toBe(true);
+  expect(claude("modified").applied).toBe(claude("on").applied);
+  expect(claude("conflict").row.applied).toBe(false);
 });

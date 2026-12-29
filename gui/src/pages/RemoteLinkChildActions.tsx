@@ -247,7 +247,7 @@ export function ChildRowActions(props: { apiBase: string; link: LinkRowWire; dis
   // A Child the Home cannot update says why, instead of claiming it is up to date.
   const ownerReason = row!.update.route === "owner-action" && row!.update.reason ? OWNER_ACTION_KEYS[row!.update.reason] : undefined;
   return (
-    <span className="remote-link-child-actions flex shrink-0 flex-wrap items-center gap-1">
+    <span className="remote-link-child-actions flex max-w-full shrink-0 flex-wrap items-center gap-1">
       <Button variant="ghost" size="sm" onClick={() => single("observe")} disabled={held}>{t("remoteLink.child.check")}</Button>
       <Button variant="ghost" size="sm" onClick={() => single("sync")} disabled={held}>{t("remoteLink.child.syncNow")}</Button>
       <Button variant="ghost" size="sm" onClick={() => { setRestarting(true); props.onDialog(true); }} disabled={busy}>{t("remoteLink.child.restartCodex")}</Button>

@@ -14,8 +14,9 @@ import {
   healthScore,
   policyCandidateHealthEvidence,
 } from "../../src/routing/health";
+import { closeRequestHistoryIndex } from "../../src/routing/history/indexer";
 import type { OcxConfig } from "../../src/types";
-import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { BACKGROUND_WORK_TEARDOWN_TIMEOUT_MS, removeTreeAfterBackgroundWork } from "../helpers/remove-tree";
 
 describe("routing/health multi-provider live cooldown awareness", () => {
   let prevHome: string | undefined;
@@ -31,15 +32,17 @@ describe("routing/health multi-provider live cooldown awareness", () => {
     anthropicRoutingFor("anthropic").clearAnthropicAccountPoolState();
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     clearHealthHistoryCacheForTests();
     clearGenericFailoverHealth();
     clearKeyCooldowns();
     anthropicRoutingFor("anthropic").clearAnthropicAccountPoolState();
     if (prevHome === undefined) delete process.env.OPENCODEX_HOME;
     else process.env.OPENCODEX_HOME = prevHome;
-    removeTreeWithRetry(testDir);
-  });
+    // The health lookup opens the index in the test home. Windows removes no file that is open.
+    closeRequestHistoryIndex();
+    await removeTreeAfterBackgroundWork(testDir);
+  }, BACKGROUND_WORK_TEARDOWN_TIMEOUT_MS);
 
   test("reads live cooldowns for Generic OAuth pools only when all usable accounts are cooled", async () => {
     const now = Date.now();

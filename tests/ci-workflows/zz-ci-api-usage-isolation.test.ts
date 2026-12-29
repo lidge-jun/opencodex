@@ -2,17 +2,17 @@ import { expect, test } from "bun:test";
 
 type Step = {
   name?: string;
+  if?: string;
+  "timeout-minutes"?: number;
   run?: string;
 };
 
 type Job = {
-  "runs-on"?: string;
-  "timeout-minutes"?: number;
   needs?: string[];
   steps?: Step[];
 };
 
-test("Linux shards isolate api-usage into its own gated job", async () => {
+test("Linux shards isolate api-usage into its own process in a gated job", async () => {
   const text = await Bun.file(
     new URL("../../.github/workflows/ci.yml", import.meta.url),
   ).text();
@@ -31,15 +31,16 @@ test("Linux shards isolate api-usage into its own gated job", async () => {
   // Basename-anchored so the exclusion follows the file into tests/usage/.
   expect(batchHelper).toContain("*/api-usage.test.ts)");
 
-  const apiUsageJob = workflow.jobs?.["api-usage"];
-  expect(apiUsageJob?.["runs-on"]).toBe("ubuntu-latest");
-  expect(apiUsageJob?.["timeout-minutes"]).toBe(5);
+  const apiUsageJob = workflow.jobs?.gates;
 
-  const apiUsageRun = apiUsageJob?.steps?.find(
-    step => step.name === "Test api usage API",
-  )?.run ?? "";
+  // One step is one fresh Bun process, bounded on its own. A failure elsewhere does not hide it.
+  const dedicated = apiUsageJob?.steps?.find(step => step.name === "Test api usage API");
+  expect(dedicated?.["timeout-minutes"]).toBe(5);
+  expect(dedicated?.if).toBe("${{ !cancelled() && steps.gui_build.outcome == 'success' }}");
+  const apiUsageRun = dedicated?.run ?? "";
+  expect(apiUsageRun.match(/\bbun\s+test\b/g)).toHaveLength(1);
   expect(apiUsageRun).toBe("bun test --isolate ./tests/server/api-usage.test.ts");
   expect(apiUsageRun).not.toContain("--shard");
 
-  expect(workflow.jobs?.ci?.needs).toContain("api-usage");
+  expect(workflow.jobs?.ci?.needs).toContain("gates");
 });

@@ -55,7 +55,7 @@ describe("account card state", () => {
   });
   test("each unusual state explains itself", () => {
     expect(agyAccountNote(unread("work", {}), "needs_login")).toBe("agyAccounts.noteNeedsLogin");
-    expect(agyAccountNote(unread("default", {}), "needs_login")).toBe("agyAccounts.noteDefaultNeedsLogin");
+    expect(agyAccountNote(unread("default", {}), "needs_login")).toBe("agyAccounts.noteNeedsLogin");
     expect(agyAccountNote(unread("a", { status: "unavailable", detail: "cli_missing" }), "unread")).toBe("agyAccounts.noteCliMissing");
     expect(agyAccountNote(unread("a", { status: "unavailable", detail: "cli_outdated" }), "unread")).toBe("agyAccounts.noteCliOutdated");
     expect(agyAccountNote(unread("a", { status: "unavailable", detail: "polling_off" }), "unread")).toBe("agyAccounts.notePollingOff");

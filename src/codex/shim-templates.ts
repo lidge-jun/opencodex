@@ -1,3 +1,4 @@
+import { CODEX_GLOBAL_OPTIONS_WITH_VALUE, CODEX_INTERNAL_COMMANDS } from "../lib/forwarded-argv.mjs";
 import { BUN_RUNTIME_PATH_ENV, BUN_RUNTIME_SOURCE_ENV } from "../lib/bun-runtime";
 import type { BunRuntimeSource } from "../lib/bun-runtime";
 import { serviceApiTokenFilePath } from "../lib/service-secrets";
@@ -50,47 +51,8 @@ const CODEX_SHIM_REENTRY_DIAGNOSTIC = "opencodex: saved Codex launcher resolved 
  */
 export const CODEX_SHIM_ENSURE_FAILED_DIAGNOSTIC = "opencodex: proxy autostart failed; launching Codex anyway. Run 'ocx doctor' for details, or 'ocx restore' to hand Codex back to its own account.";
 
-// Shared with launchers that speak the same argv vocabulary (`ocx codex`): the
-// generated shell templates inline this grammar, so the sets are the single
-// source and the shell text is the consumer, not the definition.
-export const CODEX_INTERNAL_COMMANDS = [
-  "app-server",
-  "archive",
-  "apply",
-  "cloud",
-  "completion",
-  "debug",
-  "delete",
-  "doctor",
-  "exec-server",
-  "features",
-  "fork",
-  "help",
-  "login",
-  "logout",
-  "mcp",
-  "plugin",
-  "sandbox",
-  "unarchive",
-  "update",
-];
-
-// Codex accepts global options before a subcommand. The shim must skip the value belonging to
-// these options before it decides which first positional token is the real subcommand. Keep this
-// list aligned with `codex --help`; `--option=value` and attached short forms stay one token.
-export const CODEX_GLOBAL_OPTIONS_WITH_VALUE = [
-  "-c", "--config",
-  "--enable", "--disable",
-  "--remote", "--remote-auth-token-env",
-  "-i", "--image",
-  "-m", "--model",
-  "--local-provider",
-  "-p", "--profile",
-  "-s", "--sandbox",
-  "-C", "--cd",
-  "--add-dir",
-  "-a", "--ask-for-approval",
-];
+// The generated shell templates inline this grammar; its source is shared with the Node launcher.
+export { CODEX_GLOBAL_OPTIONS_WITH_VALUE, CODEX_INTERNAL_COMMANDS };
 
 function shQuote(value: string): string {
   return `'${value.replace(/'/g, "'\\''")}'`;

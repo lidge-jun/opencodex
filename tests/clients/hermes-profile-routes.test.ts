@@ -18,6 +18,7 @@ import {
 } from "../../src/server/management/integration-routes";
 import type { OcxConfig } from "../../src/types";
 import { catalogConvergenceFactory } from "../helpers/catalog-convergence";
+import { defaultIntegrationWriterLockSeams } from "../../src/integrations/writer-lock";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 /**
@@ -326,8 +327,13 @@ describe("Hermes profile scope boundaries (#7674 audit)", () => {
     expect((await api("/api/client-integrations/hermes?profile=linked", json("PUT", { enabled: true }))).status).toBe(404);
 
     const moved = join(defaultHome(), "profiles", "coder-moved");
+    const lockWrites: string[] = [];
     setIntegrationMutationFlightTestHooks({
       store,
+      lockSeams: {
+        ...defaultIntegrationWriterLockSeams,
+        writeFile: async (path, ...rest) => { lockWrites.push(path); await defaultIntegrationWriterLockSeams.writeFile(path, ...rest); },
+      },
       run: async operation => {
         renameSync(profileHome("coder"), moved);
         symlinkSync(moved, profileHome("coder"), "junction");
@@ -336,8 +342,10 @@ describe("Hermes profile scope boundaries (#7674 audit)", () => {
     });
     const response = await api("/api/client-integrations/hermes?profile=coder", json("PUT", { enabled: true }));
     expect(response.status).toBe(409);
-    expect(await response.json()).toMatchObject({ code: "integration_unsafe" });
+    expect(await response.json()).toMatchObject({ code: "hermes_profile_unsafe" });
     expect(readFileSync(join(moved, "config.yaml"), "utf8")).toBe(CODER_TEXT);
+    // The writer lock is never created through the link either.
+    expect(lockWrites).toEqual([]);
     expect(readFileSync(join(elsewhere, "config.yaml"), "utf8")).toBe(CODER_TEXT);
     expect(profileStore("coder").readRecords()).toEqual({});
   });

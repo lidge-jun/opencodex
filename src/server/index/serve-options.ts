@@ -1,3 +1,7 @@
+import { runtimeHealth } from "../runtime-capabilities";
+import { expectedBuildRefusal } from "../expected-build";
+import { CAPABILITIES_PROOF_HEADER, capabilitiesProof } from "../../lib/runtime-capability-proof";
+import { preSend } from "../responses/pre-send";
 import { rethrowRequestContainerCapacity } from "../request-container-budget";
 import { messagesUnknownEndpointMessage } from "../../lib/messages-error-body";
 import type { Server, ServerWebSocket } from "bun";
@@ -189,7 +193,7 @@ import {
   createLocalAttestationProof,
 } from "../../lib/local-management-attestation";
 import { SYSTEM_RESTART_CAPABILITY_VERSION } from "../../lib/system-restart-contract";
-import { LOCAL_MANAGEMENT_NONCE_HEADER } from "../../lib/local-management-capability";
+import { LOCAL_MANAGEMENT_NONCE_HEADER, LOCAL_MANAGEMENT_READ_PATHS } from "../../lib/local-management-capability";
 import { LOCAL_PROVIDER_RELOAD_CAPABILITY_VERSION } from "../../lib/local-provider-reload-contract";
 import { LOCAL_ASIDE_SYNC_CAPABILITY_VERSION } from "../../lib/local-aside-sync-contract";
 import {
@@ -232,6 +236,7 @@ import { withCallerSessionIdentity } from "../caller-session-identity";
 import { agentAssertionUnsupportedResponse, hasAgentAssertionAuthorization } from "../../lib/authorization-scheme";
 import { runTurnStateCallerScope } from "../turn-state-handles";
 import { classifyRequestPeer, currentRequestIsLocal, runWithRequestPeer } from "../../lib/request-peer-scope";
+import { runWithFeatureSnapshot } from "../../features/kill-switches";
 import { interceptedRequestPeerAddress } from "../../claude/intercept/listener";
 
 export {
@@ -242,6 +247,7 @@ export {
 } from "./serve-contract";
 
 export function createServeOptions(ctx: ServeOptionsContext) {
+  const bootId = crypto.randomUUID();
   const {
     drainingResponse,
     ingressForServer,
@@ -398,6 +404,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
               // restart or stop what it can prove it owns, and an unverified 503 body is not proof.
               // installedVersion is what an in-place respawn will run from the replaced tree.
               ...(fencedHealth ? {
+                ...runtimeHealth, bootId,
                 restartCapability: SYSTEM_RESTART_CAPABILITY_VERSION,
                 installedVersion: packageTreeIntegrity.installedVersion?.(),
               } : {}),
@@ -627,6 +634,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
           uptime: process.uptime(),
           pid: process.pid,
           port: healthPort,
+          ...runtimeHealth, bootId,
           restartCapability: SYSTEM_RESTART_CAPABILITY_VERSION,
           providerReloadCapability: LOCAL_PROVIDER_RELOAD_CAPABILITY_VERSION,
           asideSyncCapability: LOCAL_ASIDE_SYNC_CAPABILITY_VERSION,
@@ -698,6 +706,8 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         };
         const apiAuthError = requireManagementAuth(req, managementAuth, config, localManagementAuth);
         if (apiAuthError) return withManagementCors(apiAuthError, req, config);
+        const otherBuild = expectedBuildRefusal(req);
+        if (otherBuild) return withManagementCors(otherBuild, req, config);
         // Which credential passed the gate, resolved from the same session table the
         // gate used. Consent-bearing routes need this: request headers are forgeable
         // by anything holding the admin token, the credential is not.
@@ -756,6 +766,16 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         const readNonce = principal === "local-read-capability" ? req.headers.get(LOCAL_MANAGEMENT_NONCE_HEADER) : null;
         const readProof = readNonce
           ? createLocalAttestationProof(localAttestationSecret, readNonce, process.pid, localManagementAuth.port) : null;
+        if (readNonce && readProof && url.pathname === LOCAL_MANAGEMENT_READ_PATHS.systemCapabilities) {
+          const reply = mgmtResponse ?? formatErrorResponse(404, "not_found", messagesUnknownEndpointMessage(req));
+          const bytes = new Uint8Array(await reply.arrayBuffer());
+          const headers = new Headers(reply.headers);
+          headers.set(LOCAL_ATTESTATION_PROOF_HEADER, readProof);
+          headers.set(CAPABILITIES_PROOF_HEADER, capabilitiesProof(
+            localAttestationSecret, readNonce, process.pid, localManagementAuth.port, reply.status, bytes,
+          ));
+          return withManagementCors(new Response(bytes, { status: reply.status, headers }), req, config);
+        }
         if (mgmtResponse && readProof) {
           const headers = new Headers(mgmtResponse.headers);
           headers.set(LOCAL_ATTESTATION_PROOF_HEADER, readProof);
@@ -1669,8 +1689,15 @@ export function createServeOptions(ctx: ServeOptionsContext) {
   const routeFetch = serveOptions.fetch;
   // x-opencodex-served-by on GET /v1/models, whichever branch answered (src/remote/served-by.ts).
   // Each request runs with its own caller slot, which admission fills for turn-state handle binding.
-  // Each request also carries its peer snapshot (listener + kernel-observed address), read by local-only providers.
+  // Each request also carries its peer snapshot (listener + kernel-observed address), read by local-only providers,
+  // and the feature kill switches as they were when it arrived (src/features/kill-switches.ts).
   return { ...serveOptions, fetch: (req: Request, requestServer: Server<WsData>): Promise<Response> => runWithRequestPeer(
-    classifyRequestPeer(ingressForServer(requestServer), requestServer.requestIP?.(req)?.address ?? interceptedRequestPeerAddress(req), config.dashboardTrustedProxy, req.headers), () => runTurnStateCallerScope(async () =>
-      stampServedBy(req.method, codexCompatibleUrl(req.url).pathname, await routeFetch(req, requestServer)))) } as const;
+    classifyRequestPeer(ingressForServer(requestServer), requestServer.requestIP?.(req)?.address ?? interceptedRequestPeerAddress(req), config.dashboardTrustedProxy, req.headers), () => runWithFeatureSnapshot(() => runTurnStateCallerScope(async () => {
+      const path = codexCompatibleUrl(req.url).pathname;
+      const response = stampServedBy(req.method, path, await routeFetch(req, requestServer));
+      if (preSend && response && req.method === "POST" && (path === "/v1/responses" || path === "/v1/chat/completions" || path === "/v1/messages")) {
+        return preSend.client(response);
+      }
+      return response;
+    }))) } as const;
 }

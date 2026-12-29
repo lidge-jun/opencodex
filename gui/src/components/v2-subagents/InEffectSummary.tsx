@@ -73,7 +73,7 @@ function Tile({ label, value, caption, mono, muted, on, onClick }: {
       type="button"
       onClick={onClick}
       className={cn(
-        "ui-v2 group flex min-w-0 cursor-pointer flex-col gap-1 rounded-[12px] bg-surface px-4 py-3.5 text-left ring-1 ring-inset ring-line",
+        "ui-v2 group relative flex min-w-0 cursor-pointer flex-col gap-1 rounded-[12px] bg-surface px-4 py-3.5 text-left ring-1 ring-inset ring-line",
         "transition-colors duration-200 hover:bg-raised hover:ring-line-strong",
         "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-highlight",
       )}
@@ -82,18 +82,17 @@ function Tile({ label, value, caption, mono, muted, on, onClick }: {
         {on !== undefined && (
           <span className={cn("size-1.5 shrink-0 rounded-full", on ? "bg-success" : "bg-fg-subtle")} aria-hidden="true" />
         )}
-        <span className="min-w-0 flex-1 truncate">{label}</span>
-        <span className="inline-flex items-center gap-0.5 text-fg-subtle opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
-          {t("subagentsV2.change")}
-          <IconChevron className="size-3" aria-hidden="true" />
-        </span>
+        <span className="min-w-0 flex-1">{label}</span>
+        {/* A chevron with its own space: a hover-only word either cut the label or covered it. */}
+        <span className="sr-only">{t("subagentsV2.change")}</span>
+        <IconChevron className="-mr-2 size-3 shrink-0 self-start mt-[3px] transition-colors group-hover:text-fg group-focus-visible:text-fg" aria-hidden="true" />
       </span>
       <span className={cn(
-        "truncate text-[16px] leading-6 font-semibold tracking-[-0.01em]",
+        "line-clamp-2 text-[16px] leading-6 font-semibold tracking-[-0.01em] wrap-anywhere",
         mono && "font-mono text-[15px]",
         muted ? "text-fg-muted" : "text-fg",
       )}>{value}</span>
-      <span className="truncate text-[12px] text-fg-muted">{caption}</span>
+      <span className="text-[12px] text-fg-muted">{caption}</span>
     </button>
   );
 }

@@ -94,6 +94,7 @@ import { COMBO_NAMESPACE, comboConfigIssues, lexicalDecisionModelBase } from "..
 import { routingProfileIssues } from "../../routing/profile";
 import { agyAcpConfigIssues } from "./agy-acp-references";
 import { vibeAcpConfigIssues } from "./vibe-acp-references";
+import { codexAppServerConfigIssues } from "./codex-app-server-references";
 import { POLICY_NAMESPACE } from "../../routing/profile-namespace";
 import { providerDestinationConfigError } from "../../lib/destination-policy";
 import { providerTlsProfileConfigError } from "../../lib/provider-tls-profile";
@@ -152,6 +153,8 @@ function salvageQuotaActivationHolds(value: unknown) {
 }
 
 export const configSchema = z.object({
+  // Do not normalize or inject the running engine into the saved preference.
+  engine: z.string().optional().catch(undefined),
   // Malformed hand edits disable only this opt-in. Candidate writes reject them.
   subscriptionReserve: subscriptionReserveSchema.optional().catch(undefined),
   chatgptDesktop: chatgptDesktopSchema.optional().catch(undefined),
@@ -658,8 +661,9 @@ export const configSchema = z.object({
 
   // A pool account's own route follows the provider egress rules (src/lib/provider-egress.ts).
   if (Array.isArray(config.codexAccounts)) config.codexAccounts.forEach((account: unknown, index: number) => {
-    const { id, egress } = (account ?? {}) as { id?: unknown; egress?: unknown };
-    const error = poolAccountEgressConfigError(`codexAccounts.${typeof id === "string" ? id : index}.egress`, egress);
+    const { egress } = (account ?? {}) as { egress?: unknown };
+    // The position, because this message is printed and the id identifies the account.
+    const error = poolAccountEgressConfigError(`codexAccounts.${index}.egress`, egress);
     if (error) ctx.addIssue({ code: "custom", path: ["codexAccounts", index, "egress"], message: error });
   });
   const accountNamespaces = config.codexAccountNamespaces;
@@ -1119,7 +1123,7 @@ export const configSchema = z.object({
     }
   }
   const acpConfig = config as Parameters<typeof agyAcpConfigIssues>[0];
-  for (const issue of [...agyAcpConfigIssues(acpConfig), ...vibeAcpConfigIssues(acpConfig)]) {
+  for (const issue of [...agyAcpConfigIssues(acpConfig), ...vibeAcpConfigIssues(acpConfig), ...codexAppServerConfigIssues(acpConfig)]) {
     // Preserve non-provider identifiers for load-time salvage; diagnostics mask them at serialization.
     const path = issue.path[0] === "providers"
       ? issue.path.map(segment => typeof segment === "string" ? redactSecretString(segment) : segment)

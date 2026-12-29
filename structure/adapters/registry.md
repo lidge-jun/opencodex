@@ -58,7 +58,8 @@ The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMe
   child and drives Agent Client Protocol sessions with CLI 1.5.3 or later (`src/adapters/agy-acp/`; #8480, plan 080 of the
   Google protocol parity unit in lidge-jun/opencodex#8771). When `initialize` advertises `sessionCapabilities.resume`,
   completed `end_turn` and captured client-tool turns keep their ACP session ID and private workspace in a bounded in-memory
-  map (30 min TTL, capped at 64 entries) and keep the initialized child alive for up to 15 minutes (capped at 8 live processes).
+  map (30 min TTL, capped at 64 entries). Up to eight children stay live, for 15 minutes after an ordinary reply
+  or up to 150 seconds after a tool handoff. See the [tool wait and account rules](../providers/antigravity-acp.md#account-pool).
   Proxy shutdown reaps retained children and removes their workspaces after successful reaping.
   Retention requires a local Responses WebSocket pinned to its handshake thread. A keyed socket must
   retain its verified admission principal. A keyless loopback socket uses its server-issued connection
@@ -167,7 +168,7 @@ The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMe
   A completed Windows version probe can supply its version when the exited leader prevents taskkill from confirming
   cleanup. A POSIX probe requires group cleanup confirmation before supplying a version.
   `mapAcpUsage` and `mapAcpUsageUpdate` in `src/adapters/agy-acp/acp.ts` map ACP prompt usage (`inputTokens`, `outputTokens`, `cachedReadTokens`, `cachedWriteTokens`, `thoughtTokens`) and mid-turn `usage_update` snapshots (`used`/`usage`) onto `OcxUsage`, folding Antigravity CLI's exclusive `inputTokens` with `cachedReadTokens` and `cachedWriteTokens` into the canonical inclusive `OcxUsage.inputTokens` contract so tool-use turns keep mid-turn context counts, final prompt replies supersede provisional updates, and downstream cache-hit, cost, and Responses accounting stay aligned. `src/adapters/agy-acp/transcript-usage.ts` then raises only the terminal `contextTotalTokens` checkpoint to an estimate of the whole client request (plus this turn's output) when a resumed or clipped ACP session reports less; `inputTokens` and cache counters stay the CLI's own, so request logs, cost and quota are unchanged. An automatic compaction refusal (not delegated) names `/compact` and `compactionRouting` with `"auto"` in its `triggers` instead of the API-key advice.
-  Headless browser-unavailable authentication failures map to the fixed login-required response; child error text is discarded. `src/adapters/agy-acp/recovery.ts` classifies mid-turn RPC errors (and error/fatal stderr lines via `src/adapters/agy-acp/stderr.ts`) without exposing child text: transient gRPC/HTTP2/transport drops fail retryably without retaining the wedged child; RPC quota exhaustion maps to fixed HTTP 429 `agy_acp_quota_exhausted` carrying only a strictly validated RFC 3339 reset timestamp when present; corrupted thinking/thought signatures retire the poisoned session ID in a bounded FIFO registry so subsequent turns open `session/new` instead of looping on `session/resume`. `src/adapters/agy-acp/idle-resume.ts` tracks cleanly idle-reclaimed live sessions (`LIVE_TTL_MS` or `MAX_LIVE` eviction) in a bounded in-memory registry so a cold `session/resume` suppresses `agy`'s false `"stopped due to server restart"` notice and prepends a neutral one-shot clarification on that resumed turn only without masking crashes or forced stops. A bounded stderr line scanner detects known harness failures without exposing child output, fails the turn and retires the child; an idle failure forces a cold resume. Prompt errors, timeouts and caller cancellation do not retain the affected child. Caller cancellation waits up to 1.5 seconds for prompt settlement before forced process-tree cleanup. Tracked child process trees also have a synchronous best-effort force-kill fallback (`src/adapters/agy-acp/shutdown.ts`): it is the `agy-acp-sessions` async cleanup's incomplete handler and a process-exit handler, never ahead of that cleanup. A tracked id is forgotten when its leader exits or its reap is confirmed, so the fallback never signals a group or PID number the system could have recycled.
+  Headless browser-unavailable authentication failures map to the fixed login-required response; child error text is discarded. `src/adapters/agy-acp/recovery.ts` classifies mid-turn RPC errors (and error/fatal stderr lines via `src/adapters/agy-acp/stderr.ts`) without exposing child text: transient transport refusals and overloads can retry before output on the same login in a fresh child; RPC quota exhaustion maps to fixed HTTP 429 `agy_acp_quota_exhausted` carrying only a strictly validated RFC 3339 reset timestamp when present; corrupted thinking/thought signatures retire the poisoned session ID in a bounded FIFO registry so subsequent turns open `session/new` instead of looping on `session/resume`. `src/adapters/agy-acp/idle-resume.ts` tracks cleanly idle-reclaimed live sessions (live timeout or `MAX_LIVE` eviction) in a bounded in-memory registry so a cold `session/resume` suppresses `agy`'s false `"stopped due to server restart"` notice and prepends a neutral one-shot clarification on that resumed turn only without masking crashes or forced stops. A bounded stderr line scanner detects known harness failures without exposing child output, fails the turn and retires the child; an idle failure forces a cold resume. Prompt errors, timeouts and caller cancellation do not retain the affected child. Caller cancellation waits up to 1.5 seconds for prompt settlement before forced process-tree cleanup. Tracked child process trees also have a synchronous best-effort force-kill fallback (`src/adapters/agy-acp/shutdown.ts`): it is the `agy-acp-sessions` async cleanup's incomplete handler and a process-exit handler, never ahead of that cleanup. A tracked id is forgotten when its leader exits or its reap is confirmed, so the fallback never signals a group or PID number the system could have recycled.
   The terminal event is published after cleanup settles. Coverage:
   `tests/adapters/agy-acp-adapter.test.ts`, `tests/adapters/agy-acp-protocol.test.ts`,
   `tests/adapters/agy-acp-policy.test.ts`, `tests/adapters/agy-acp-builtin-permission.test.ts`,
@@ -399,8 +400,9 @@ an input-kind name, never client content. For the Chat audio path it calls the s
 `audioContentFromRaw` predicate as the parser to decide whether an inline attachment has a
 lossless carrier; the payload is not returned, logged, or included in an error.
 
-Inline WAV/MP3 audio is supported only on the effective `openai-chat` wire, in user message
-content and tool output. `src/responses/audio.ts` accepts a data URL, or raw base64 with an
+Inline WAV/MP3 audio is supported on the effective `openai-chat` wire, in user message content and
+tool output, and on the `codex-app-server` wire in user message content only (see
+[native turn input](../providers/codex-app-server.md#native-turn-input-options-and-limits)). `src/responses/audio.ts` accepts a data URL, or raw base64 with an
 explicit `wav`/`mp3` format, and produces an `OcxAudioContent` part. The parser in
 `src/responses/parser-content.ts` preserves that part, and
 `src/adapters/openai-chat/messages.ts` emits it as an `input_audio` content part. A tool-result
@@ -416,7 +418,8 @@ Apart from that marker, remote audio, unsupported formats, the
 top-level `audio` spelling, developer audio, and audio in system or assistant content are
 refused. Native Responses, including both Azure aliases, forwards the original body; native Chat
 keeps its existing wire; the separate Chat-to-Responses projection still rejects audio/file
-parts, as described in the inbound compatibility contract.
+parts, as described in the inbound compatibility contract, except user audio for a union combo or
+a route that is and stays `codex-app-server`.
 
 A document that carries its own base64 bytes is the other lossless carrier, and only in user or
 developer message content: `src/responses/inline-document.ts` decodes it into the
@@ -468,7 +471,8 @@ code (`tests/responses/responses-combo-video-hop.test.ts`). The Gemini and Chat 
 write a video text marker.
 
 `src/adapters/input-media-guard.ts` guards adapters created by the registry after effective
-wire selection. It enables the audio exemption only for `openai-chat`. A translated
+wire selection. It enables the user-audio exemption for `openai-chat` and `codex-app-server`, and the
+tool-output exemption for `openai-chat` alone. A translated
 `buildRequest` refuses unsupported inputs through the existing 400 error path; `runTurn` emits
 one nonretryable `unsupported_input_modality` error without starting its underlying transport.
 `localTerminal` declines a success shortcut for such a request, letting the guarded builder

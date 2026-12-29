@@ -48,8 +48,8 @@ const options = JSON.parse(readFileSync(0, "utf8")) as {
   connectDuringDiscovery?: boolean;
   /** Commit a hub connection while the stop POST is in flight, before server teardown reads it. */
   connectDuringPost?: boolean;
-  /** The client lifecycle lock is held elsewhere when the parent reaches its restore boundary. */
-  lifecycleBusy?: boolean;
+  /** The client lifecycle lock is held elsewhere at the restore boundary: always, or for that many attempts. */
+  lifecycleBusy?: boolean | number;
   connectAfterBoundary?: boolean;
   pendingAfterBoundary?: boolean;
   connectDuringRestore?: boolean;
@@ -158,7 +158,10 @@ mock.module("../../src/client/lifecycle-lock", () => ({ ...lifecycle,
   withClientLifecycleSync: (work: Parameters<typeof lifecycle.withClientLifecycleSync>[0]) => {
     // These scenarios target the restore boundary after termination, not the new
     // connected-Link file preflight while its listener is still alive.
-    if (options.lifecycleBusy && !alive) throw new Error("client_lifecycle_busy");
+    if (options.lifecycleBusy && !alive && (options.lifecycleBusy === true || calls.lifecycleBusy < options.lifecycleBusy)) {
+      calls.lifecycleBusy += 1;
+      throw Object.assign(new Error("client_lifecycle_busy"), { code: "client_lifecycle_busy" });
+    }
     calls.lifecycle += 1;
     const value = work(Object.freeze({}) as Parameters<typeof work>[0]);
     if (options.connectAfterBoundary && !alive) queueMicrotask(writeHubConnection);
@@ -168,7 +171,7 @@ mock.module("../../src/client/lifecycle-lock", () => ({ ...lifecycle,
 }));
 const endpoint = { hostname: "127.0.0.1", port: 10100 };
 const fakePid = 4242;
-const calls = { killed: 0, native: 0, grok: 0, cleared: 0, exited: 0, service: 0, lifecycle: 0, partB: 0, reclaim: 0, systemEnv: 0 };
+const calls = { killed: 0, native: 0, grok: 0, cleared: 0, exited: 0, service: 0, lifecycle: 0, lifecycleBusy: 0, partB: 0, reclaim: 0, systemEnv: 0 };
 const signals: string[] = [];
 /** The timeout each reclaimListenPort call asked for; #7771 makes a skipped 15 s wait visible. */
 const reclaimTimeouts: number[] = [];
@@ -495,7 +498,7 @@ if (options.exitCleanup) {
     },
     stopRestoreWriteGuard: (await import("../../src/cli/stop-restore-guard")).stopRestoreWriteGuard,
     revertSystemEnv() {}, removePid() {}, removeRuntimePort() {}, serviceEnvironmentOwnedHere: () => true,
-    getCodexHome: () => "fixture", codexHomeIsAbsent: () => false,
+    getCodexHome: () => "fixture", codexHomeIsAbsent: () => false, automaticCodexWriteSkip: () => null,
     restoreNativeCodex: (restoreOptions?: { withWriteGuard?: <T>(write: () => T) => T }) => {
       const write = () => { calls.native++; return options.restore; };
       return restoreOptions?.withWriteGuard ? restoreOptions.withWriteGuard(write) : write();

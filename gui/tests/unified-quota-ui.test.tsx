@@ -10,6 +10,7 @@ import {
   formatQuotaSharePercent,
   normalizeResetEpochMs,
   parseUnifiedQuotaSnapshot,
+  peakWindowUsedPercent,
   remainingPercentFromUsed,
   unifiedBarWidthPercent,
   UNIFIED_QUOTA_SCHEMA,
@@ -143,6 +144,62 @@ describe("unified quota model & polling cadence", () => {
 describe("shared unified quota UI component family", () => {
   const now = Date.parse("2026-11-01T12:00:00Z");
 
+  const model = { id: "opus", label: "Opus", kind: "model_family", scope: "model", usedPercent: 100 } as const;
+  const weekly = { id: "weekly", label: "Weekly", kind: "weekly", usedPercent: 20 } as const;
+
+  for (const provider of ["claude-cli", "generic"]) {
+    test(`${provider} keeps a full model row separate from provider and account usage`, async () => {
+      const windows = [weekly, model];
+      const parsed = parseUnifiedQuotaSnapshot({
+        schema: UNIFIED_QUOTA_SCHEMA, generatedAt: now,
+        providers: [{ provider, adapter: provider, label: provider, windows,
+          accounts: [{ accountId: "one", label: "One", windows }] }],
+      })!.providers[0]!;
+      for (const readings of [parsed.windows, parsed.accounts[0]!.windows]) {
+        expect(readings[1]?.scope).toBe("model");
+        expect(readings[1]?.modelId).toBeUndefined();
+        expect(peakWindowUsedPercent(readings)).toBe(20);
+      }
+      const host = await mount(<UnifiedQuotaCard provider={parsed} now={now} />);
+      expect(host.querySelector(".uq-card-head [data-quota-status]")?.getAttribute("data-quota-status")).toBe("normal");
+      const full = host.querySelector('[data-quota-tier="exhausted"]')!;
+      expect(full.textContent).toContain("Model");
+      expect(full.textContent).toContain("Opus");
+      expect(full.textContent).toContain("100% used");
+      expect(full.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow")).toBe("100");
+    });
+  }
+
+  test("model-only cards show their limits without implying a shared measurement", async () => {
+    const exact = { id: "exact", kind: "custom", label: "Exact", modelId: "exact", usedPercent: 100 } as const;
+    const base = { label: "Test", adapter: "test", accounts: [], passiveKeyLimits: [] };
+    expect(peakWindowUsedPercent([model])).toBeUndefined();
+    expect(peakWindowUsedPercent([exact])).toBeUndefined();
+    const host = await mount(<>
+      <UnifiedQuotaCard provider={{ ...base, provider: "a", observed: false, windows: [model] }} now={now} />
+      <UnifiedQuotaCard provider={{ ...base, provider: "b", observed: true, windows: [exact] }} now={now} />
+    </>);
+    expect([...host.querySelectorAll("[data-quota-status]")].map(el => el.getAttribute("data-quota-status")))
+      .toEqual(["unknown", "observed"]);
+    expect(host.querySelectorAll('[data-quota-tier="exhausted"]')).toHaveLength(2);
+  });
+
+  test("a shared full reading still exhausts the card and grouped diagnostics render once", async () => {
+    const exact = { ...model, id: "exact", modelId: "exact", label: "Exact" };
+    const base = { label: "Test", adapter: "test", accounts: [], passiveKeyLimits: [], observed: false };
+    const host = await mount(<>
+      {[99.5, 100].map(usedPercent => <UnifiedQuotaCard key={usedPercent} now={now}
+        provider={{ ...base, provider: String(usedPercent), windows: [model, { ...weekly, usedPercent }] }} />)}
+      <UnifiedQuotaCard now={now} provider={{ ...base, provider: "google-antigravity", windows: [weekly, model, exact],
+        extensions: { antigravityGroups: [{ id: "gemini", label: "Gemini", windows: [weekly, model] }] } }} />
+    </>);
+    expect([...host.querySelectorAll("[data-quota-status]")].map(el => el.getAttribute("data-quota-status")))
+      .toEqual(["exhausted", "exhausted", "normal"]);
+    const grouped = host.querySelector('[data-unified-quota-provider="google-antigravity"]')!;
+    expect(grouped.querySelectorAll('[role="progressbar"]')).toHaveLength(3);
+    expect(grouped.textContent).toContain("Exact");
+  });
+
   test("QuotaStatusPill renders localized variants", async () => {
     const host = await mount(
       <div>
@@ -272,7 +329,10 @@ describe("shared unified quota UI component family", () => {
           fiveHour: { id: "5h", kind: "five_hour", label: "5h", usedPercent: 10 },
           weekly: { id: "wk", kind: "weekly", label: "Weekly", usedPercent: 40 },
         },
-        openaiPrepaidBalance: { used: 10, limit: 50, remaining: 40, percent: 20 },
+        openaiPrepaidBalance: {
+          provider: "openai-apikey", status: "available", currency: "USD", remaining: 40, updatedAt: now,
+          billingUrl: "https://platform.openai.com/settings/organization/billing/overview",
+        },
         grokCredits: { used: 5, limit: 25, remaining: 20, percent: 20 },
         museMsp: { observedAt: now, resetAt: now + 3661_000, source: "meta-muse:rate-limit-observation" },
       },

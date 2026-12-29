@@ -129,6 +129,12 @@ describe("armed test processes never reach the live manager", () => {
       expect(result.ok).toBe(false);
       if (!result.ok) expect(result.reason).toContain("armed test process");
     }
+    expect(readServiceManagerPid({ platform: "darwin", uid: 501 })).toBeNull();
+    expect(readServiceManagerPid({ platform: "linux" })).toBeNull();
+  });
+  test.skipIf(process.platform === "win32")("the parent of a process can still be read", () => {
+    process.env.OCX_TEST_HOME_GUARD = "1";
+    expect(readParentPid(process.pid)).toBe(process.ppid);
   });
 });
 

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agyAcpPolicyRefusal as policyRefusal, type AgyAcpPolicySignals } from "../../src/adapters/agy-acp/policy";
 import { AGY_ACP_DELEGATION, agyDisabledTools } from "../../src/adapters/agy-acp/acp";
+import { seedAgyDefaultStorage } from "../fixtures/agy-acp/default-storage";
 import { repoPath } from "../helpers/repo-root";
 import { classifyRequestPeer, currentRequestIsLocal, runWithRequestPeer } from "../../src/lib/request-peer-scope";
 import { agyAcpPreflightResponse } from "../../src/server/responses/agy-acp-preflight";
@@ -228,17 +229,17 @@ describe("OCX_AGY_ACP_DELEGATION startup override", () => {
     try {
       const env = { ...process.env };
       for (const key of Object.keys(env)) {
-        if (["OCX_AGY_ACP_DELEGATION", "OCX_FIXTURE_SETTING"].includes(key.toUpperCase())) delete env[key];
+        if (["OCX_AGY_ACP_DELEGATION", "OCX_VIBE_ACP_DELEGATION", "OCX_FIXTURE_SETTING"].includes(key.toUpperCase())) delete env[key];
       }
-      if (parent !== undefined) env.OCX_AGY_ACP_DELEGATION = parent;
-      writeFileSync(join(cwd, ".env"), `OCX_AGY_ACP_DELEGATION=${project}\nOCX_FIXTURE_SETTING=project\n`);
+      if (parent !== undefined) env.OCX_AGY_ACP_DELEGATION = env.OCX_VIBE_ACP_DELEGATION = parent;
+      writeFileSync(join(cwd, ".env"), `OCX_AGY_ACP_DELEGATION=${project}\nOCX_VIBE_ACP_DELEGATION=${project}\nOCX_FIXTURE_SETTING=project\n`);
       const script = `
         await import(${JSON.stringify(repoPath("src/cli/agy-delegation-env.ts"))});
         const { AGY_ACP_DELEGATION } = await import(${JSON.stringify(repoPath("src/adapters/agy-acp/acp.ts"))});
-        console.log(JSON.stringify([AGY_ACP_DELEGATION ?? null, process.env.OCX_AGY_ACP_DELEGATION ?? null, process.env.OCX_FIXTURE_SETTING]));`;
+        console.log(JSON.stringify([AGY_ACP_DELEGATION ?? null, process.env.OCX_AGY_ACP_DELEGATION ?? null, process.env.OCX_FIXTURE_SETTING, process.env.OCX_VIBE_ACP_DELEGATION ?? null]));`;
       const result = Bun.spawnSync([process.execPath, "-e", script], { cwd, env, timeout: 10000 });
       expect(result.exitCode, result.stderr.toString()).toBe(0);
-      expect(JSON.parse(result.stdout.toString())).toEqual([expected, expected === null ? null : expected ? "1" : "0", "project"]);
+      expect(JSON.parse(result.stdout.toString())).toEqual([expected, expected === null ? null : expected ? "1" : "0", "project", expected === null ? null : expected ? "1" : "0"]);
     } finally {
       rmSync(cwd, { recursive: true, force: true });
     }
@@ -293,6 +294,9 @@ describe("OCX_AGY_ACP_DELEGATION startup override", () => {
       { subagentFallback: true }, { internalDecisionCall: true }, { unattendedHttpTurn: true }, { policyRoute: true }]
       .map(signals => vibeAcpPolicyRefusal({ headers: new Headers(), local: true, ...signals })?.code ?? null);
     const refusal = (signals) => agyAcpPolicyRefusal({ headers: new Headers(), local: true, ...signals }, row)?.code ?? null;
+    const vibeRestricted = [{}, { local: false }, { headers: new Headers(parent) }, { comboAttempt: true },
+      { subagentFallback: true }, { internalDecisionCall: true }, { unattendedHttpTurn: true }, { policyRoute: true }]
+      .map(signals => vibeAcpPolicyRefusal({ headers: new Headers(), local: true, env: { OCX_VIBE_ACP_DELEGATION: "0" }, ...signals })?.code ?? null);
     const runtime = [
       refusal({ headers: new Headers(parent) }),
       refusal({ headers: new Headers({ "x-openai-subagent": "collab_spawn" }), inboundTransport: "websocket" }),
@@ -331,18 +335,23 @@ describe("OCX_AGY_ACP_DELEGATION startup override", () => {
     writeFileSync(getConfigPath(), JSON.stringify(config()));
     console.error = () => {};
     const loaded = loadConfig();
-    console.log(JSON.stringify({ runtime, vibe, frames, taskFrame, issues, repaired, writeOk: write.ok, loadedCombos: Object.keys(loaded.combos ?? {}) }));`;
+    console.log(JSON.stringify({ runtime, vibe, vibeRestricted, frames, taskFrame, issues, repaired, writeOk: write.ok, loadedCombos: Object.keys(loaded.combos ?? {}) }));`;
   const run = (value?: string, optOut = false) => {
     const root = mkdtempSync(join(tmpdir(), "ocx-agy-delegation-"));
     try {
       const env = { ...process.env, OPENCODEX_HOME: join(root, "home"), CODEX_HOME: join(root, "codex"), ...(optOut ? { OCX_FIXTURE_RESTRICT: "1" } : {}) } as NodeJS.ProcessEnv & { OPENCODEX_HOME: string; CODEX_HOME: string };
+      env.HOME = env.USERPROFILE = root;
+      env.OPENCODEX_AGY_DEFAULT_FILE_STORAGE = "1";
+      seedAgyDefaultStorage(root);
       mkdirSync(env.OPENCODEX_HOME);
       mkdirSync(env.CODEX_HOME);
+      delete env.OCX_VIBE_ACP_DELEGATION;
       if (value === undefined) delete env.OCX_AGY_ACP_DELEGATION; else env.OCX_AGY_ACP_DELEGATION = value;
       const result = Bun.spawnSync([process.execPath, "-e", script], { env });
       expect(result.exitCode, result.stderr.toString()).toBe(0);
       return JSON.parse(result.stdout.toString().trim().split("\n").at(-1)!) as {
         vibe: (string | null)[];
+        vibeRestricted: (string | null)[];
         runtime: (string | number | null)[]; frames: boolean[]; taskFrame: boolean; issues: string[]; repaired: Record<string, unknown>; writeOk: boolean; loadedCombos: string[];
       };
     } finally {
@@ -355,10 +364,14 @@ describe("OCX_AGY_ACP_DELEGATION startup override", () => {
   const refused = [...Array(9).fill(interactive), "agy_acp_local_only", "agy_acp_local_only", 403];
   const allowed = Array(refused.length).fill(null);
 
-  test("every admitted Antigravity request runs by default while Vibe stays local and interactive", () => {
+  test("every admitted Antigravity request runs by default and Vibe has an independent opt-out", () => {
     expect(stock.runtime).toEqual(allowed);
-    expect(stock.vibe).toEqual([null, "vibe_acp_local_only", ...Array(6).fill("vibe_acp_interactive_only")]);
+    expect(stock.vibe).toEqual(Array(8).fill(null));
     expect(saved.vibe).toEqual(stock.vibe);
+    const enabled = run("1");
+    expect(enabled.vibe).toEqual(stock.vibe);
+    expect(stock.vibeRestricted).toEqual([null, "vibe_acp_local_only", ...Array(6).fill("vibe_acp_interactive_only")]);
+    expect(enabled.vibeRestricted).toEqual(stock.vibeRestricted);
   });
 
   test("the saved opt-out restores the refusals, and the process override wins in both directions", () => {

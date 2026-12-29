@@ -236,8 +236,9 @@ for (const entry of ["retry helper", "messages ingress"] as const) {
               expect(after.genericReauth).toBe(false);
             }
             if (scenario === "cancel-terminal") {
-              // A cancelled terminal refusal must not poison later requests.
-              expect(credentialState()).toEqual(before);
+              // The caller left, but the token request was sent and refused. The dead token is remembered,
+              // so no later request sends it, and the stored login stays as it is.
+              expect(credentialState()).toEqual({ ...before, refused: true });
             }
           }
         } finally {

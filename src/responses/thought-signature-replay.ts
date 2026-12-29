@@ -24,6 +24,7 @@ import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { atomicWriteFileAsync, getConfigDir } from "../config";
+import { assertJsonStoreFileSupported, noteWrittenStoreFile, parseJsonStore, StateStoreForwardFormatError } from "../state/format-guard";
 import type { OcxProviderOpaqueToolCallMetadata, OcxReasoningReplayScopeRef } from "../types";
 import { isCarryableSignature, responsesExtraContentFromProviderMetadata } from "./provider-opaque-metadata";
 
@@ -65,6 +66,17 @@ let totalBytes = 0;
 let loaded = false;
 let persistChain: Promise<void> = Promise.resolve();
 let pendingPersist: Promise<void> | undefined;
+/**
+ * Set once the file on disk turned out to be in a newer format. Its entries were never loaded, so
+ * this process stops writing for good: signatures are remembered in memory until it ends.
+ */
+let refusal: StateStoreForwardFormatError | undefined;
+
+function refuseStore(error: StateStoreForwardFormatError): void {
+  if (refusal) return;
+  refusal = error;
+  console.warn(`[thought-signature-replay] ${error.message} Signatures stay in memory until restart.`);
+}
 
 function storePath(): string {
   return join(getConfigDir(), STORE_FILE_NAME);
@@ -159,7 +171,7 @@ function load(): void {
     return; // First run or unreadable file: start empty.
   }
   try {
-    const parsed: unknown = JSON.parse(raw);
+    const parsed = parseJsonStore("thought-signature-replay", raw);
     if (typeof parsed !== "object" || parsed === null || !Array.isArray((parsed as { entries?: unknown }).entries)) {
       return;
     }
@@ -167,7 +179,7 @@ function load(): void {
     // announced — old entries simply went dead and aged out on TTL, which is silent and
     // indistinguishable from a store that is not working. Reading it makes a shape change
     // an explicit drop: entries keyed by an older scheme are discarded on load rather than
-    // lingering as permanent misses.
+    // lingering as permanent misses. A newer scheme was refused above and stays on disk.
     if ((parsed as { version?: unknown }).version !== STORE_VERSION) return;
     const nowMs = Date.now();
     for (const entry of (parsed as { entries: unknown[] }).entries) {
@@ -179,8 +191,9 @@ function load(): void {
       entries.set(key, { sig, savedAt });
       totalBytes += sig.length;
     }
-  } catch {
+  } catch (error) {
     // Corrupt store: ignore it; a later remember() rewrites a clean snapshot.
+    if (error instanceof StateStoreForwardFormatError) refuseStore(error);
   }
   // A loaded snapshot can already exceed the bounds if they were lowered, so enforce them
   // here rather than waiting for the next write.
@@ -210,11 +223,29 @@ function persist(): Promise<void> {
   const batch = persistChain
     .then(async () => {
       if (pendingPersist === batch) pendingPersist = undefined;
+      if (refusal) return;
       const snapshot = JSON.stringify({
         version: STORE_VERSION,
         entries: [...entries].map(([key, entry]) => ({ key, sig: entry.sig, savedAt: entry.savedAt })),
       });
-      await atomicWriteFileAsync(storePath(), snapshot);
+      const path = storePath();
+      // A newer build sharing this home may have replaced the file since it was loaded, or do so
+      // while the temporary file is written. `target` is the file the save is about to replace. It is
+      // checked as well, because the path may be a link that points to another file by now.
+      let replaced = path;
+      const assertWritable = (target = path): void => {
+        replaced = target;
+        if (refusal) throw refusal;
+        try { for (const file of new Set([path, target])) assertJsonStoreFileSupported("thought-signature-replay", file); }
+        catch (error) {
+          // Recorded here, because the writer wraps the error when it cannot remove its temporary file.
+          if (error instanceof StateStoreForwardFormatError) refuseStore(error);
+          throw error;
+        }
+      };
+      assertWritable();
+      await atomicWriteFileAsync(path, snapshot, undefined, { validateBeforeRename: assertWritable });
+      noteWrittenStoreFile(path, Buffer.from(snapshot), replaced);
     })
     .catch(() => {
       // Best-effort persistence: the in-memory store still serves the running process.
@@ -339,12 +370,18 @@ export function resetThoughtSignatureReplayForTests(): void {
   loaded = false;
   persistChain = Promise.resolve();
   pendingPersist = undefined;
+  refusal = undefined;
   cachedSalt = undefined;
   saltLoaded = false;
 }
 
 export function thoughtSignatureReplayCountForTests(): number {
   return entries.size;
+}
+
+/** Test seam: why the store on disk is left alone, if it is in a newer format. */
+export function thoughtSignatureReplayRefusalForTests(): StateStoreForwardFormatError | undefined {
+  return refusal;
 }
 
 /** Test seam: resolve after the queued snapshot write settles. */

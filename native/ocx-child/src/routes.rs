@@ -57,6 +57,7 @@ const LINK_MANAGEMENT_READ_PATHS: &[&str] = &[
     "/api/v2",
     "/api/provider-quotas",
     "/api/quota-pool",
+    "/api/unified-quotas",
     "/api/fallback",
     "/api/codex-auth/active",
     "/api/codex-auth/accounts",

@@ -7,6 +7,7 @@ import { isKeychainReference, passiveKeychainGeneration, peekResolvedProviderKey
 import { passiveKeyLimits, type PassiveKeyProvider } from "./quota/passive-key-limits";
 import { extractPassiveWireModel } from "./quota/passive-wire-model";
 import { isReplayRefusalResponse } from "../lib/upstream-retry";
+import { parseOpenAiOrganizationId } from "./quota-unified/openai-prepaid-balance";
 
 const destinations = new Map<string, PassiveKeyProvider>([
   ["https://api.openai.com", "openai"], ["https://api.anthropic.com", "anthropic"],
@@ -20,7 +21,10 @@ const paths: Record<PassiveKeyProvider, readonly string[]> = {
 let sequence = 0;
 const seenResponses = new WeakSet<Response>();
 // Account identities contain only hashes. Eviction also revokes reservations in the limit cache.
-const incarnations = new Map<string, { home: string; name: string; owner: string }>();
+// `organization` is OpenAI's documented `openai-organization` response header. It lives on the
+// incarnation, so replacing, pausing or evicting the key also forgets which organization it billed.
+type Incarnation = { home: string; name: string; owner: string; organization?: string };
+const incarnations = new Map<string, Incarnation>();
 const MAX_INCARNATIONS = 512;
 
 /** Fields that can change the destination or account owning a passive observation. */
@@ -80,12 +84,12 @@ function currentKey(reference: string): string | undefined {
   return resolveProviderApiKeyPassively(reference);
 }
 
-function remember(home: string, name: string, id: string, owner: string): { home: string; name: string; owner: string } {
+function remember(home: string, name: string, id: string, owner: string): Incarnation {
   const scope = accountScope(home, name, id);
   const previous = incarnations.get(scope);
   if (previous && previous.owner !== owner) clearPassiveKeyAccount(name, id, home);
   incarnations.delete(scope);
-  const incarnation = previous?.owner === owner ? previous : { home, name, owner };
+  const incarnation: Incarnation = previous?.owner === owner ? previous : { home, name, owner };
   incarnations.set(scope, incarnation);
   if (incarnations.size > MAX_INCARNATIONS) {
     const oldest = incarnations.keys().next().value!;
@@ -171,6 +175,7 @@ export function passiveKeyPhysicalFetch(
     const generation = isKeychainReference(snapshot._apiKeyAttempt!.reference!) ? passiveKeychainGeneration(snapshot._apiKeyAttempt!.reference!, key) : undefined;
     let reservation: ReturnType<typeof passiveKeyLimits.reserve>;
     let atSend: ((wireInput: RequestInfo | URL, wireInit?: RequestInit) => void) | undefined;
+    let recordOrganization: ((response: Response) => void) | undefined;
     try {
       if (owned && vendor && model) {
         const reference = snapshot._apiKeyAttempt!.reference!;
@@ -179,6 +184,11 @@ export function passiveKeyPhysicalFetch(
         if (owner) {
           const scope = accountScope(home, name, id);
           const incarnation = remember(home, name, id, owner);
+          if (vendor === "openai") recordOrganization = response => {
+            if (response.status >= 300 && response.status < 400) return;
+            const organization = parseOpenAiOrganizationId(response.headers.get("openai-organization"));
+            if (organization && incarnations.get(scope) === incarnation) incarnation.organization = organization;
+          };
           atSend = (wireInput, wireInit) => {
             try {
               if (delayed) {
@@ -206,6 +216,7 @@ export function passiveKeyPhysicalFetch(
       try {
         if (reservation && !reused && !isReplayRefusalResponse(response) && (!isKeychainReference(snapshot._apiKeyAttempt!.reference!) || (generation !== undefined && generation === passiveKeychainGeneration(snapshot._apiKeyAttempt!.reference!, key))) && stillConfigured(config, name, snapshot, home)) {
           reservation.record(response.headers, Date.now(), response.status);
+          recordOrganization?.(response);
         }
       } catch { /* Passive display evidence must not fail the proxied response. */ }
       return response;
@@ -252,4 +263,27 @@ export function listPassiveKeyLimits(config: OcxConfig) {
     }
   }
   return result;
+}
+
+/**
+ * Which organization each configured, unpaused key was last seen billing, from its own responses.
+ * Reads held evidence only. A key without a current observation has no `organizationId`.
+ */
+export function listPassiveKeyOrganizations(config: OcxConfig, name: string): Array<{ id: string; active: boolean; organizationId?: string }> {
+  const provider = config.providers[name];
+  if (!provider || provider.disabled || (provider.authMode !== undefined && provider.authMode !== "key")) return [];
+  const home = getConfigDir();
+  const entries = provider.apiKeyPool?.length ? provider.apiKeyPool : provider.apiKey
+    ? [{ id: keyId(provider.apiKey), key: provider.apiKey }] : [];
+  return entries.flatMap(entry => {
+    if ("disabled" in entry && entry.disabled) return [];
+    const active = entry.key === provider.apiKey;
+    let organizationId: string | undefined;
+    try {
+      if (currentOwner(home, name, provider, entry.id, entry.key)) {
+        organizationId = incarnations.get(accountScope(home, name, entry.id))?.organization;
+      }
+    } catch { /* One invalid account cannot hide the others. */ }
+    return [{ id: entry.id, active, ...(organizationId ? { organizationId } : {}) }];
+  });
 }

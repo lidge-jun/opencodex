@@ -141,13 +141,13 @@ test("actual management DTO carries the observed speed and protocol trace", asyn
   expect(output().logs).toEqual([dto]);
 });
 
-test("conversation digest and preimage use the existing owner, including alias spelling", async () => {
+test("conversation digest and preimage use the existing owner, including inline and split values", async () => {
   const digest = "2cf24dba5fb0a30e26e83b2ac5b9e29e";
   const logs = [{ id: "digest", conversationId: digest }, { id: "direct", conversationId: "hello" }, { id: "other" }];
   expect(await run(logs, ["--conversation= hello "])).toBe(0);
   expect(ids()).toEqual(["digest", "direct"]);
   expect(filterLogs(logs, { ...DEFAULT_LOG_FILTER_STATE, conversationId: "hello", conversationQueryHash: await hashLogConversationQuery("hello") }, NOW).map(row => row.id)).toEqual(["digest", "direct"]);
-  expect(await run(logs, ["--conversationId", digest])).toBe(0);
+  expect(await run(logs, ["--conversation", digest])).toBe(0);
   expect(ids()).toEqual(["digest"]);
   expect(await run(logs, ["--conversation=codex://threads/hello?hostId=durable"])).toBe(0);
   expect(ids()).toEqual(["digest", "direct"]);

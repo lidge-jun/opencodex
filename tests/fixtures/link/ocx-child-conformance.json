@@ -519,6 +519,28 @@
       "expectedAuthHeader": "none"
     },
     {
+      "id": "get_mgmt_unified_quotas_provider",
+      "method": "GET",
+      "path": "/v1/link-management/api/unified-quotas",
+      "query": "?provider=openai",
+      "hostHeader": "127.0.0.1:10100",
+      "originHeader": null,
+      "upgradeHeader": null,
+      "expectedAction": "relay_management",
+      "expectedAuthHeader": "bearer"
+    },
+    {
+      "id": "reject_mgmt_unified_quotas_refresh_query",
+      "method": "GET",
+      "path": "/v1/link-management/api/unified-quotas",
+      "query": "?refresh=1",
+      "hostHeader": "127.0.0.1:10100",
+      "originHeader": null,
+      "upgradeHeader": null,
+      "expectedAction": "reject_404",
+      "expectedAuthHeader": "none"
+    },
+    {
       "id": "local_healthz",
       "method": "GET",
       "path": "/healthz",
@@ -1250,6 +1272,44 @@
       "expectedDetachOutcome": "surgical_restore",
       "expectedFinalToml": "openai_base_url = \"https://custom.gateway.example/v1\"\n[features]\n# keep\n",
       "expectedFinalCatalog": null
+    }
+  ],
+  "replayRefusalCases": [
+    {
+      "id": "post_not_sent",
+      "method": "POST",
+      "failure": "not_sent",
+      "expectedStatus": 503,
+      "expectedRetryAfter": "1",
+      "expectedShouldRetry": null,
+      "expectedBody": null
+    },
+    {
+      "id": "post_transport_lost",
+      "method": "POST",
+      "failure": "transport_lost",
+      "expectedStatus": 429,
+      "expectedRetryAfter": null,
+      "expectedShouldRetry": "false",
+      "expectedBody": "{\"error\":{\"type\":\"upstream_error\",\"code\":\"upstream_reset_replay_refused\",\"message\":\"The upstream exchange did not complete reliably. The request may already have been processed; automatic replay was stopped.\"}}"
+    },
+    {
+      "id": "post_response_refused",
+      "method": "POST",
+      "failure": "response_refused",
+      "expectedStatus": 429,
+      "expectedRetryAfter": null,
+      "expectedShouldRetry": "false",
+      "expectedBody": "{\"error\":{\"type\":\"upstream_error\",\"code\":\"upstream_response_refused\",\"message\":\"The upstream exchange did not complete reliably. The request may already have been processed; automatic replay was stopped.\"}}"
+    },
+    {
+      "id": "get_transport_lost",
+      "method": "GET",
+      "failure": "transport_lost",
+      "expectedStatus": 503,
+      "expectedRetryAfter": "1",
+      "expectedShouldRetry": null,
+      "expectedBody": null
     }
   ]
 }

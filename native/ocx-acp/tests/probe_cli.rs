@@ -7,13 +7,13 @@ mod scripted_cli;
 
 use std::fs;
 use std::io::Write;
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 
 use common::{TestEnv, shell_literal};
 use serde_json::{Value, json};
 
 fn probe(args: &[&str], envs: &[(&str, &str)], stdin: &str) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_ocx-acp-probe"))
+    let mut child = common::process::command(env!("CARGO_BIN_EXE_ocx-acp-probe"))
         .args(args)
         .env_remove("OPENCODEX_AGY_BIN")
         .env_remove("OPENCODEX_CLAUDE_BIN")
@@ -50,7 +50,7 @@ fn a_command_in_the_current_directory_never_replaces_a_wrapper() {
         shell_literal(&started.to_string_lossy())
     );
     env.write_executable(&env.root.join("claude"), &stranger);
-    let output = Command::new(env!("CARGO_BIN_EXE_ocx-acp-probe"))
+    let output = common::process::command(env!("CARGO_BIN_EXE_ocx-acp-probe"))
         .args(["usage", "--provider", "claude"])
         .current_dir(&env.root)
         .env_remove("OPENCODEX_CLAUDE_BIN")
@@ -295,7 +295,7 @@ async fn a_terminated_probe_stops_the_cli_and_cleans_up() {
             shell_literal(&pid_file.to_string_lossy())
         ),
     );
-    let child = Command::new(env!("CARGO_BIN_EXE_ocx-acp-probe"))
+    let child = common::process::command(env!("CARGO_BIN_EXE_ocx-acp-probe"))
         .args(["usage", "--provider", "antigravity"])
         .env("OPENCODEX_HOME", &env.opencodex_home)
         .env("OPENCODEX_AGY_BIN", &binary)
@@ -306,7 +306,7 @@ async fn a_terminated_probe_stops_the_cli_and_cleans_up() {
         .spawn()
         .unwrap();
     let cli = common::wait_for_pid(&pid_file).await;
-    let killed = Command::new("kill")
+    let killed = common::process::command("kill")
         .args(["-TERM", &child.id().to_string()])
         .status()
         .unwrap();

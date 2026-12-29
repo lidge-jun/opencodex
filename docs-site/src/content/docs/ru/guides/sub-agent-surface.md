@@ -201,14 +201,14 @@ ocx v2 mode v2-plaintext --acknowledge-plaintext-agent-messages
 ocx v2 threads 8
 ```
 
-Для делегирования, ростера, effort cap и fallback settings используйте `ocx agent`:
+Для настройки делегирования, списка агентов и резервных моделей используйте `ocx agent`. Лимиты усилий задавайте командой `ocx effort`.
 
 ```bash
 ocx agent status
 ocx agent injection set --model anthropic/claude-sonnet-5 --effort xhigh
 ocx agent subagents set gpt-5.6-sol,anthropic/claude-sonnet-5
 ocx agent fallback set gpt-5.6-luna,xai/grok-4.5 --poll-ms 60000
-ocx agent effort set --subagent max
+ocx effort set --subagent max
 ```
 
 Чтобы очистить nullable-значение у `ocx agent injection`, передайте `-`, либо используйте

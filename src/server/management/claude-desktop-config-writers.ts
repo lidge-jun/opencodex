@@ -65,7 +65,11 @@ export async function persistDesktopModeField(
       const mutation = recordClaudeDesktopMode(persisted, desktopMode);
       return { changed: mutation.changed, value: structuredClone(persisted.claudeCode) };
     });
-    if (outcome.status !== "unavailable") adoptPersistedClaudeCode(config, outcome.value);
+    if (outcome.status !== "unavailable") {
+      adoptPersistedClaudeCode(config, outcome.value);
+      // Without an armed baseline the merge keeps a stale live mode, and the next change of the CLI would act on it.
+      recordClaudeDesktopMode(config, desktopMode);
+    }
     return outcome;
   }).catch(() => {
     return { status: "unavailable", reason: "unavailable" } as const;

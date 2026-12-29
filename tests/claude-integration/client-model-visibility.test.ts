@@ -269,6 +269,18 @@ describe("per-client visibility config persistence, Codex catalog, and Claude Co
     expect(convergeSlugs).toContain("gpt-5.5");
     expect(convergeSlugs).toContain("Awomo/gpt-6.3-astra");
     expect(convergeSlugs).not.toContain("Awomo-Claude/claude-opus-5-5");
+
+    // client-writers turned on after discovery and before the commit: the catalog stays as it is.
+    config.codexModelVisibility = { mode: "include", routes: ["Awomo-Claude/claude-opus-5-5"] };
+    saveConfig(config);
+    const before = readFileSync(catalogPath, "utf8");
+    try {
+      const refused = await convergeCodexCatalog(captureCatalogAdmissionSnapshot(config), {
+        action: "converge", scope: "catalog", reason: "management-mutation", mode: "explicit", deadlineMs: 5_000,
+      }, { onCommitBegin: () => { process.env.OCX_DISABLE_FEATURES = "client-writers"; } });
+      expect(refused).toEqual({ changed: false, catalogRefresh: { status: "skipped", reason: "refused", retryable: false } });
+    } finally { delete process.env.OCX_DISABLE_FEATURES; }
+    expect(readFileSync(catalogPath, "utf8")).toBe(before);
   });
 
   test("#9848 scenario: Claude Code CLI exposes Awomo-Claude while Codex hides it, without breaking Desktop or alias decode", async () => {

@@ -86,6 +86,61 @@ admission charges inline video by size at about 1,250 bytes per token (a clip in
 form is charged its largest possible size, since Responses passthrough still forwards it) and a fetched URL as one
 minute (6,000 tokens). The refusal names neither the URL nor the bytes.
 
+## Codex (App Server) input
+
+The `codex-app-server` provider sends images and audio in user messages to the installed Codex CLI
+as native turn input.
+
+| Input | Accepted | Limit |
+| --- | --- | --- |
+| Images | inline base64 PNG, JPEG, WebP and GIF | 3 MiB each, 16 per turn |
+| Audio | inline base64 WAV and MP3 | 4 MiB each |
+| All attachments in one turn | | 5 MiB |
+
+Sizes are decoded bytes. An image `detail` of `low` is not supported by the CLI, so the image is sent
+at the default detail. A JSON schema response format, a `fast`, `flex`, `default` or `priority`
+service tier, and hidden reasoning summaries are forwarded for the turn.
+
+These requests return HTTP 400 before the CLI starts:
+
+- `unsupported_input_modality` for remote or file-backed images, attachments outside user messages or Codex function results,
+  documents, video, local file paths, and requests over a size limit.
+- `unsupported_capability` for tools without a resumable caller identity or for unsupported declarations
+  such as hosted tools. Compaction and `tool_choice: "none"` omit tools.
+
+For a request with attachments, OpenCodex then reads the model list of the installed CLI. A listed
+model must declare the attachment's type. A model that is not in the list can receive images, and audio
+is refused. Update the Codex CLI if it is too old for an attachment or option and rejects the turn.
+OpenCodex does not resend the turn without the attachment.
+
+These later refusals are also 400 errors. A streaming request receives them as the HTTP status until the
+CLI accepts the turn, for at most 30 seconds. After that the response has started, and the error arrives
+in the stream.
+
+### Client functions
+
+Use plain function tools with automatic tool choice. The installed CLI must confirm
+`isolatedDynamicTools` or the request fails with `unsupported_capability`. Function names can use
+up to 128 letters, digits, underscores or hyphens. Built-in names and names starting with `mcp`
+are reserved. OpenCodex forwards the calls to your client for execution.
+
+For HTTP, send an OpenCodex API key and a stable `thread-id` header. Omit `previous_response_id`,
+`conversation` and `stream_id`. For WebSocket requests, stay on the same connection and thread.
+Keep the same manually selected profile, model, instructions and tool definitions.
+
+Return every call ID in the batch exactly once within 150 seconds. Responses clients send
+`function_call_output` with text or inline `input_image` data URLs under the image limits above.
+If the model lacks image support, OpenCodex returns HTTP 400 `unsupported_input_modality`.
+You can still return the batch with text results before the original deadline.
+
+Send new instructions in a separate turn after the tool exchange finishes. Mixing new messages
+with pending results returns HTTP 400 and leaves the batch available for a corrected request.
+Once a result has been accepted, the next user message can follow it directly in the history.
+Replayed function images count toward the attachment limits on a new turn.
+If another batch arrives, return its results in the next request. A partial or mismatched batch
+leaves the original calls pending until expiry. Disconnecting during delivery or resume, revoking
+the key or closing the WebSocket ends the turn.
+
 ## Checkpoint continuation after routed compaction
 
 On third-party Responses routes that support native compaction triggers, OpenCodeX keeps

@@ -129,14 +129,26 @@ function identifiedOwnerState(record: OwnerEvidence & { ownerScope: object }, de
   return inPidSpace && startIdentityDiffers(record.pid, record.startTime, deps.holder) ? "dead" : "live";
 }
 
+/**
+ * Whether the record's PID is one of this machine. A small Linux container has no machine ID. When neither side knows one, the
+ * same boot ID and PID namespace prove the same. The namespace alone does not: the initial one has the same number everywhere.
+ * Other systems record only the host name, which two machines can share. One known side is not enough.
+ */
+function sameMachine(record: OwnerEvidence, host: HostIdentity | undefined, deps: OwnerDeps): boolean {
+  if (host && record.host) return host.hostname === record.host.hostname && host.machine === record.host.machine;
+  if (host || record.host || deps.platform !== "linux") return false;
+  const own = deps.holder?.ownScope ?? currentOwnerScope(), recorded = record.ownerScope as { boot?: unknown } | undefined;
+  return own.boot !== undefined && recorded?.boot === own.boot && samePidSpace(recorded, own);
+}
+
 export function ownerState(record: OwnerEvidence | null, deps: OwnerDeps): "dead" | "live" | "unsafe" {
   let host: HostIdentity | undefined;
   try { host = deps.hostIdentity(); } catch { return "unsafe"; }
-  if (!host || !record?.host || (record.processStart !== undefined && (typeof record.processStart !== "string" || !record.processStart))
+  if (!record || (record.processStart !== undefined && (typeof record.processStart !== "string" || !record.processStart))
     || (record.startTime !== undefined && (typeof record.startTime !== "string" || !record.startTime || record.startTime.length > 80))
     || (record.ownerScope !== undefined && (typeof record.ownerScope !== "object" || record.ownerScope === null || Array.isArray(record.ownerScope)))
     || !Number.isSafeInteger(record.pid) || record.pid <= 0
-    || host.hostname !== record.host.hostname || host.machine !== record.host.machine) return "unsafe";
+    || !sameMachine(record, host, deps)) return "unsafe";
   try {
     if (record.ownerScope !== undefined) return identifiedOwnerState(record as OwnerEvidence & { ownerScope: object }, deps);
     // Probe another PID's start only when liveness permits a takeover decision.

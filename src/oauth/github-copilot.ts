@@ -4,6 +4,7 @@
  * Uses the public VS Code GitHub OAuth app client id (community-proven for Copilot Pro).
  * This is an unofficial bridge — GitHub may tighten or revoke access. See registry note.
  */
+import { OAuthTokenEndpointError, reportRotatedToken, sendTokenRequest, type ReportRotatedToken } from "./credential-protocol/exchange";
 import type { OAuthController, OAuthCredentials } from "./types";
 import {
   GITHUB_COPILOT_DEFAULT_HOST,
@@ -39,6 +40,8 @@ const MIN_POLL_MS = 1000;
 /** OAuth error codes that make a refresh terminally dead (safe to surface verbatim). */
 const TERMINAL_OAUTH_ERROR_CODES = new Set(["invalid_grant", "access_denied", "expired_token"]);
 const IDENTITY_RETRY_DELAY_MS = 500;
+/** For the GitHub grant, and again for all requests after it. A refresh holds a lock meanwhile. */
+const REFRESH_TIMEOUT_MS = 30_000;
 
 /** Honest OpenCodex client fingerprint; VS Code-shaped values only if API requires them later. */
 export const GITHUB_COPILOT_EDITOR_HEADERS: Readonly<Record<string, string>> = {
@@ -83,15 +86,31 @@ interface GithubUserResponse {
   email?: string;
 }
 
+function isTimeout(signal: AbortSignal | undefined): boolean {
+  return (signal?.reason as { name?: unknown } | undefined)?.name === "TimeoutError";
+}
+
+/** A refresh deadline keeps its own error. Any other abort is a login that the user cancelled. */
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
-    if (signal?.aborted) return reject(new Error("Login cancelled"));
+    const abort = () => reject(isTimeout(signal) ? signal!.reason : new Error("Login cancelled"));
+    if (signal?.aborted) return abort();
     const t = setTimeout(resolve, ms);
     signal?.addEventListener("abort", () => {
       clearTimeout(t);
-      reject(new Error("Login cancelled"));
+      abort();
     }, { once: true });
   });
+}
+
+/** An unreadable body reads as empty, unless the request was aborted while it arrived. */
+async function readJsonOrEmpty<T extends object>(response: Response, signal: AbortSignal | undefined): Promise<Partial<T>> {
+  try {
+    return (await response.json()) as T;
+  } catch {
+    if (signal?.aborted) throw signal.reason;
+    return {};
+  }
 }
 
 /** Status-only errors — never echo response bodies (may contain tokens). */
@@ -242,9 +261,10 @@ async function refreshGithubAccessToken(
   host: string,
   refreshToken: string,
   signal?: AbortSignal,
+  onRotated?: ReportRotatedToken,
 ): Promise<{ access: string; refresh: string }> {
   const endpoints = githubCopilotEndpoints(host);
-  const response = await fetch(endpoints.accessTokenUrl, {
+  const response = await sendTokenRequest(endpoints.accessTokenUrl, {
     method: "POST",
     headers: {
       Accept: "application/json",
@@ -258,22 +278,24 @@ async function refreshGithubAccessToken(
     }),
     signal,
   });
-  const payload = (await response.json().catch(() => ({}))) as GithubTokenResponse;
+  const payload = await readJsonOrEmpty<GithubTokenResponse>(response, signal);
   if (!response.ok) {
     // Extract ONLY the allowlisted OAuth error code — never the body or error_description,
     // which can echo credential material. The code lets the shared terminal-refresh
     // detector mark the account needsReauth instead of retrying a revoked grant forever.
     const code = payload.error && TERMINAL_OAUTH_ERROR_CODES.has(payload.error) ? payload.error : undefined;
-    throw new Error(
+    throw new OAuthTokenEndpointError(response.status, code,
       code
         ? `GitHub Copilot token refresh failed: ${code} (HTTP ${response.status})`
         : `GitHub Copilot token refresh failed (${response.status})`,
     );
   }
+  // GitHub has already retired the old token. Save the new one before anything below can fail.
+  await reportRotatedToken(payload.refresh_token, refreshToken, onRotated);
   if (!payload.access_token) throw new Error("GitHub Copilot token refresh missing access token");
   return {
     access: payload.access_token,
-    refresh: payload.refresh_token ?? refreshToken,
+    refresh: payload.refresh_token || refreshToken,
   };
 }
 
@@ -292,7 +314,7 @@ async function exchangeCopilotToken(host: string, githubAccessToken: string, sig
     signal,
   });
   if (!response.ok) throw githubCopilotHttpError("token exchange", response.status);
-  const payload = (await response.json().catch(() => ({}))) as CopilotTokenResponse;
+  const payload = await readJsonOrEmpty<CopilotTokenResponse>(response, signal);
   if (!payload.token || typeof payload.token !== "string") {
     throw new Error("GitHub Copilot token exchange missing token");
   }
@@ -358,7 +380,10 @@ async function fetchGithubIdentity(host: string, githubAccessToken: string, sign
   try {
     const identity = await fetchGithubIdentityOnce(host, githubAccessToken, signal);
     if (identity.accountId) return identity;
-  } catch { /* retry once below */ }
+  } catch {
+    // A refresh deadline covers both attempts.
+    if (isTimeout(signal)) throw signal!.reason;
+  }
   await sleep(IDENTITY_RETRY_DELAY_MS, signal);
   const identity = await fetchGithubIdentityOnce(host, githubAccessToken, signal);
   if (!identity.accountId) {
@@ -425,6 +450,11 @@ export async function loginGithubCopilot(
   return credentialsFromGithubAccess(host, github.access, github.refresh ?? github.access, ctrl.signal);
 }
 
+function refreshDeadline(signal: AbortSignal | undefined): AbortSignal {
+  const timeout = AbortSignal.timeout(REFRESH_TIMEOUT_MS);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
+
 /**
  * Refresh = renew the durable GitHub grant, then Copilot re-exchange.
  * `refreshToken` is credentials.refresh: a `ghr_` token runs the GitHub refresh grant;
@@ -435,6 +465,8 @@ export async function refreshGithubCopilotToken(
   refreshToken: string,
   signal?: AbortSignal,
   credential?: { githubCopilotHost?: string; apiBaseUrl?: string },
+  _accountId?: string,
+  onRotatedRefresh?: ReportRotatedToken,
 ): Promise<OAuthCredentials> {
   let host: string | undefined;
   if (credential?.githubCopilotHost !== undefined) {
@@ -445,8 +477,8 @@ export async function refreshGithubCopilotToken(
   }
   const resolvedHost = host ?? GITHUB_COPILOT_DEFAULT_HOST;
   if (refreshToken.startsWith("ghr_")) {
-    const github = await refreshGithubAccessToken(resolvedHost, refreshToken, signal);
-    return credentialsFromGithubAccess(resolvedHost, github.access, github.refresh, signal);
+    const github = await refreshGithubAccessToken(resolvedHost, refreshToken, refreshDeadline(signal), onRotatedRefresh);
+    return credentialsFromGithubAccess(resolvedHost, github.access, github.refresh, refreshDeadline(signal));
   }
-  return credentialsFromGithubAccess(resolvedHost, refreshToken, refreshToken, signal);
+  return credentialsFromGithubAccess(resolvedHost, refreshToken, refreshToken, refreshDeadline(signal));
 }

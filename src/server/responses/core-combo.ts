@@ -1,3 +1,5 @@
+import { ProviderCapabilityError } from "../../providers/registry";
+import { providerCapabilityRefusal } from "../provider-capability-refusal";
 import { markInternalRequestBody } from "../request-decompress";
 import { advisorPlanRootConfig } from "./advisor-plan-slot";
 import { admitsHostedAdvisor, scopedAnthropicServerTools } from "../messages-native-scope";
@@ -50,13 +52,12 @@ import {
   pickComboTargetWithWait,
   targetKey,
   concreteComboRequestBody,
-  isComboTargetInCooldown,
-  snapshotComboQuotaCooldowns,
+  isComboTargetInCooldown, snapshotComboQuotaCooldowns,
   comboExclusion,
   comboUnavailableDiagnostics,
   comboTargetUnavailableCause,
   noteComboSuccess,
-  settleComboReprobeSuccess,
+  settleComboReprobeSuccess, releaseUnusedComboReprobe,
   comboFailureDecision,
   advanceComboAfterFailure,
   comboFailureCooldownScope,
@@ -85,7 +86,7 @@ import { runWithSendAdmission } from "./send-admission";
 import { canDescribeComboImages } from "./request-sidecar-auth";
 import {
   captureRouteStaticPolicy, comboDestinationQuotaExhausted, comboRouteDecisionTrace, ComboCodexAccountBindingUnavailableError,
-  resolvedComboDestination, routeConcreteModel, type RouteResult,
+  comboCapabilityError, resolvedComboDestination, routeConcreteModel, type RouteResult,
 } from "../../router";
 import { resolveComboTargetProvider } from "../../combos/target-provider";
 import { admittedBindingSelectionConfig, boundComboTargetRoute, captureComboTargetBindings, routeAdmittedComboTarget, withComboTargetBinding } from "./combo-target-binding";
@@ -118,9 +119,7 @@ import { ModelDeniedError } from "../../lib/denied-models";
 import { comboBilledMembers, comboDenialPolicy } from "./combo-model-denial";
 import { comboDecisionHop, comboPrimaryHop } from "./combo-hop-check";
 import {
-  adoptComboFailureLog,
-  buildComboChildHeaders,
-  comboAccountExhaustionCanAdvance,
+  adoptComboFailureLog, buildComboChildHeaders, comboAccountExhaustionCanAdvance,
   confirmedComboExhaustion,
   cooledGenericOAuthAccountLabel,
   cooledPoolAccountLabel,
@@ -129,9 +128,9 @@ import {
   rememberPinnedComboExhaustion,
   isAnthropicPoolLocalRefusal,
   createChildPassthroughCallbackGate,
-  consumeComboFailure,
-  isLateAttributionRefusal,
+  consumeComboFailure, isDisabledProviderFailure, isLateAttributionRefusal,
 } from "./core-combo-failure";
+import { DisabledProviderError } from "../../features/provider-kill-switch";
 import {
   linkRequestSessionLane,
   reasoningReplayConversationIdFromResponsesRequest,
@@ -171,6 +170,7 @@ import {
 import { mandatoryResponsesReasoningReplayUnavailable } from "./core-replay";
 import { carryReplayRefusalToClient, isReplayRefusalCode, settleOperatorReplacement, UPSTREAM_RESET_REPLAY_REFUSED_CODE } from "../../lib/upstream-retry";
 import { createComboProtocolLanes, dispatchNativeComboChild } from "./core-combo-native";
+import { disabledProviderResponse } from "./vibe-acp-preflight";
 import { createJevModelInvoker } from "./jev-model-invoke";
 import { createJevSubscriptionGate } from "./jev-subscription-gate";
 import { comboRequestedEffortLabel } from "./combo-requested-effort";
@@ -194,16 +194,11 @@ export async function executeComboResponses(
       ? (rawBody as { model: string }).model
       : `combo/${comboId}`);
   if (requestedModel !== responseModel) options = { ...options, clientResponseModelLabel: clientModelLabel };
-  Object.assign(logCtx, {
-    requestedModel: responseModel,
-    model: responseModel,
-    provider: "combo",
-    comboId,
-  });
+  Object.assign(logCtx, { requestedModel: responseModel, model: responseModel, provider: "combo", comboId });
   const combo = getCombo(config, comboId);
-  if (!combo) {
-    return formatErrorResponse(404, "invalid_request_error", "Unknown combo");
-  }
+  if (!combo) return formatErrorResponse(404, "invalid_request_error", "Unknown combo");
+  const unsupported = comboCapabilityError(config, combo);
+  if (unsupported) return providerCapabilityRefusal(unsupported);
   // Admission reads one detached copy of the request-start config. Mid-request edits to
   // capabilities, sidecars, protocols or the roster apply to the next request. Only spend
   // authority is read live, from the root config that management writes replace.
@@ -472,7 +467,10 @@ export async function executeComboResponses(
     }
     return capability;
   };
-  const capability = await admitCombo();
+  const capability = await admitCombo().catch(error => {
+    if (error instanceof ProviderCapabilityError) return providerCapabilityRefusal(error);
+    throw error;
+  });
   if (capability instanceof Response) return capability;
   if (capability.unservable === "image") warnComboImageOmission();
   if (capability.unservable === "context") console.warn("[opencodex] combo has no target whose context window fits; sending to the largest");
@@ -722,6 +720,7 @@ export async function executeComboResponses(
     if (proactive && !proactive.ok) return proactive.response;
     pendingHopCommit = proactive?.commit;
   }
+  const reprobeReservation = pick.cooldownReprobeTargets; // Later picks copy the targets, not the reservation.
   let jevDecision: JevDecision | undefined;
   let failedPinEffortDecision: JevDecision | undefined;
   const scopeRefusals: AdmissionModelDeniedError[] = []; // Scope-closed targets, for the earliest-reopening refusal.
@@ -829,6 +828,7 @@ export async function executeComboResponses(
       decision = await decide(choices.map(choice => choice.candidate), fallback);
     } catch (error) {
       if (options.abortSignal?.aborted) return clientCancelledResponse();
+      if (error instanceof DisabledProviderError) { releaseUnusedComboReprobe(comboId, reprobeReservation); return disabledProviderResponse(error.refusal, logCtx); }
       decision = {
         backend: jevDecisionBackendFor(combo),
         ...fallback,
@@ -985,7 +985,7 @@ export async function executeComboResponses(
   // Local input admission refusals (#1524), while every failed target so far was one: such a
   // target sent nothing, so an exhausted ladder must not be reported as a provider rejection.
   let localAdmissionRefusals: string[] | undefined = [];
-  let toolChoiceRefusalsOnly: boolean | undefined;
+  let toolChoiceRefusalsOnly: boolean | undefined, localRefusalsOnly = true;
   // The first quota/rate-limit refusal of the ladder. A fallback that then refuses its own
   // credential or plan (401/403, or a 400 the ladder hopped past) says nothing about why the
   // request failed: the primary target ran out. Returning that fallback refusal told clients
@@ -1704,8 +1704,9 @@ export async function executeComboResponses(
     toolChoiceRefusalsOnly = (toolChoiceRefusalsOnly ?? true) && isMandatoryToolChoiceRefusal(failure.response);
     forcedChoiceModel ??= forcedToolChoiceRefusalModel(failure.response);
     const localDeadline = failure.response.status === 504 && upstreamErrorIsLocal(childLog);
-    // A real target failure ends the session pin (#7525).
-    if (!localDeadline) jevPin?.forget();
+    // A real target failure ends the session pin (#7525). A kill switch is not one.
+    if (isDisabledProviderFailure(failure)) { if (localRefusalsOnly && (logCtx.attempts ?? [attempt]).every(entry => entry.sendCount === 0)) releaseUnusedComboReprobe(comboId, reprobeReservation); }
+    else { localRefusalsOnly &&= isPolicyCandidateRefusal(failure.response); if (!localDeadline) jevPin?.forget(); }
     const locallyConfirmedExhaustion = isProxyQuotaExhaustion(failure.response);
     const skippedPool = attempt.sendCount === 0 && !locallyConfirmedExhaustion && isPoolPlacementRefusal(lastFailure);
     if (!quotaFailure && !replayRefusal && !skippedPool && (lastFailure.status === 429 || lastFailure.status === 402)) {

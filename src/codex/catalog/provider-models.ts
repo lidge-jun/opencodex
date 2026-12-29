@@ -62,7 +62,7 @@ import {
   serviceTierSupportFromPolicy,
 } from "../../providers/service-tier";
 import type { FastPolicyAuthority } from "../../providers/fastwire";
-import { effectiveGoogleMode, getProviderRegistryEntry, providerMatchesRegistryTransport, registryEntryForProviderDestination } from "../../providers/registry";
+import { effectiveGoogleMode, getProviderRegistryEntry, providerCapabilityError, providerMatchesRegistryTransport, registryEntryForProviderDestination } from "../../providers/registry";
 import { discoveredAntigravityDefaultEffort, parseAntigravityAvailableModels, registerAntigravityDiscoveredWireModels } from "../../providers/antigravity-models";
 import { captureAntigravityModelObservation, recordAntigravityAccountRoster } from "../../providers/antigravity-account-roster";
 import { antigravityActiveAccountCurrent, discoverAntigravitySiblings } from "./antigravity-discovery";
@@ -240,7 +240,7 @@ export function configuredProviderModelIds(prov: OcxProviderConfig): string[] {
  */
 export function configuredProviderRoster(config: OcxConfig): CatalogModel[] {
   return Object.entries(config.providers)
-    .filter(([, prov]) => prov.disabled !== true && prov.adapter !== "jev-decision" && prov.authMode !== "forward")
+    .filter(([name, prov]) => prov.disabled !== true && !providerCapabilityError(name, prov) && prov.adapter !== "jev-decision" && prov.authMode !== "forward")
     .flatMap(([name, prov]) => configuredProviderModelIds(prov).map(id => ({ id, provider: name })));
 }
 
@@ -337,7 +337,13 @@ async function fetchProviderModelsUncached(
   // discovery failure left by an older live configuration even when the account is logged out.
   // The local Mistral Vibe ACP adapter has no model listing at all: its URL is identity only.
   const liveKiro = name === "kiro" && prov.adapter === "kiro" && prov.liveModels === true;
-  if (liveKiro || prov.liveModels === false || prov.adapter === "vibe-acp") {
+  if (
+    liveKiro
+    || prov.liveModels === false
+    || prov.adapter === "vibe-acp"
+    || prov.adapter === "codex-app-server"
+    || prov.adapter === "grok-acp"
+  ) {
     if (!liveKiro) clearProviderDiscoveryStatus(name);
     if (name === "kiro") {
       // Kiro has no OpenAI GET /models. Never discard shipped IDs on partial account coverage.
@@ -1190,6 +1196,7 @@ export async function fetchProviderModels(
   ttlMs: number,
   contextCap?: number,
 ): Promise<CatalogModel[]> {
+  if (providerCapabilityError(name, prov)) return [];
   const captured = captureProviderGather(name, prov, refreshingModelsAuthResolver);
   return (await fetchProviderModelsWithAuth(
     captured,

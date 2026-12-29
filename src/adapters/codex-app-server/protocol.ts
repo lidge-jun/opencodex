@@ -5,14 +5,17 @@
  * tolerating standard JSON-RPC 2.0 envelopes), so framing accepts both omitted `jsonrpc` and
  * `"2.0"`, and matches request IDs strictly by type + value (`2` !== `"2"`).
  */
-import type { AdapterEvent, OcxContentPart, OcxMessage, OcxParsedRequest, OcxUsage } from "../../types";
+import type { AdapterEvent, OcxUsage } from "../../types";
 
 /** Hard ceiling on a single buffered stdout line (8 MiB). */
 export const MAX_RPC_LINE_BYTES = 8 * 1024 * 1024;
 /** Hard ceiling on total stdout bytes consumed for one turn or probe (64 MiB). */
 export const MAX_RPC_TOTAL_BYTES = 64 * 1024 * 1024;
-/** Hard ceiling on the UTF-8 prompt handed to one turn; latest user message is preserved. */
-export const MAX_CODEX_PROMPT_BYTES = 180_000;
+/** Hard ceiling on one JSONL frame written to the child, newline included (8 MiB). */
+export const MAX_APP_SERVER_FRAME_BYTES = 8 * 1024 * 1024;
+/** Standard JSON-RPC "Invalid Request" and "Invalid params". */
+export const RPC_INVALID_REQUEST = -32600;
+export const RPC_INVALID_PARAMS = -32602;
 /** Standard JSON-RPC "Method not found". */
 export const RPC_METHOD_NOT_FOUND = -32601;
 
@@ -60,13 +63,13 @@ export function classifyRpcFrame(value: unknown): ClassifiedRpcFrame {
   };
 }
 
-export function initializeRequest(id: RpcId, clientVersion: string): Record<string, unknown> {
+export function initializeRequest(id: RpcId, clientVersion: string, experimentalApi = false): Record<string, unknown> {
   return {
     id,
     method: "initialize",
     params: {
       clientInfo: { name: "opencodex", title: "OpenCodex", version: clientVersion },
-      capabilities: { experimentalApi: false, requestAttestation: false },
+      capabilities: { experimentalApi, requestAttestation: false },
     },
   };
 }
@@ -92,6 +95,36 @@ export function configReadRequest(id: RpcId, cwd: string): Record<string, unknow
 
 export function skillsListRequest(id: RpcId, cwd: string): Record<string, unknown> {
   return { id, method: "skills/list", params: { cwds: [cwd], forceReload: true } };
+}
+
+export function modelListRequest(id: RpcId, cursor?: string): Record<string, unknown> {
+  return { id, method: "model/list", params: { includeHidden: true, ...(cursor ? { cursor } : {}) } };
+}
+
+/**
+ * One `model/list` page whose every row names a model and whose cursor is usable, or `undefined`. A
+ * page that fails this cannot show that a model is absent.
+ */
+export function parseModelListPage(result: unknown): { nextCursor?: string } | undefined {
+  if (!isRecord(result) || !Array.isArray(result.data)) return undefined;
+  const named = (value: unknown): boolean => typeof value === "string" && value.length > 0;
+  if (!result.data.every(row => isRecord(row) && named(row.id) && named(row.model))) return undefined;
+  if (result.nextCursor === undefined || result.nextCursor === null) return {};
+  return named(result.nextCursor) ? { nextCursor: result.nextCursor as string } : undefined;
+}
+
+/**
+ * Input modalities one `model/list` page declares for a model, or `undefined` when the page has no
+ * such entry. An entry that declares none is listed and accepts no media.
+ */
+export function extractModelInputModalities(modelListResult: unknown, modelId: string): string[] | undefined {
+  if (!isRecord(modelListResult) || !Array.isArray(modelListResult.data)) return undefined;
+  const entry = modelListResult.data.find(row => isRecord(row)
+    && (modelId ? row.model === modelId || row.id === modelId : row.isDefault === true));
+  if (!isRecord(entry)) return undefined;
+  return Array.isArray(entry.inputModalities)
+    ? entry.inputModalities.filter((value): value is string => typeof value === "string")
+    : [];
 }
 
 /**
@@ -144,6 +177,13 @@ export function extractDiscoveredSkillPaths(skillsListResult: unknown): string[]
   return out;
 }
 
+export interface DynamicToolSpec {
+  type: "function";
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
 export function threadStartRequest(
   id: RpcId,
   params: {
@@ -152,6 +192,7 @@ export function threadStartRequest(
     developerInstructions?: string;
     disabledMcpServers?: readonly string[];
     disabledSkillPaths?: readonly string[];
+    dynamicTools?: readonly DynamicToolSpec[];
   },
 ): Record<string, unknown> {
   const config: Record<string, unknown> = { ...CODEX_APP_SERVER_LOCKDOWN_CONFIG };
@@ -174,20 +215,40 @@ export function threadStartRequest(
       sandbox: "read-only",
       ephemeral: true,
       config,
-      ...(params.developerInstructions ? { developerInstructions: params.developerInstructions } : {}),
+      // Isolation requires both instruction fields and an explicit opt-out of default environments.
+      ...(params.dynamicTools ? {
+        isolatedDynamicTools: true,
+        dynamicTools: params.dynamicTools,
+        environments: [],
+        baseInstructions: "",
+        developerInstructions: params.developerInstructions ?? "",
+      } : params.developerInstructions ? { developerInstructions: params.developerInstructions } : {}),
     },
   };
 }
 
-export function turnStartRequest(
-  id: RpcId,
-  params: {
-    threadId: string;
-    text: string;
-    model?: string;
-    effort?: string;
-  },
-): Record<string, unknown> {
+/** The subset of the protocol's native turn input this adapter sends. Path-based variants are never built. */
+export type CodexUserInput =
+  | { type: "text"; text: string; text_elements: [] }
+  | { type: "image"; url: string; detail?: string }
+  | { type: "audio"; url: string };
+
+/** Per-turn options forwarded only when the caller asked for them. */
+export interface CodexTurnOptions {
+  outputSchema?: Record<string, unknown>;
+  /** Applies to this turn alone and leaves the thread's tier unchanged. */
+  serviceTierForTurn?: string;
+  summary?: "none";
+}
+
+export interface CodexTurnStartParams extends CodexTurnOptions {
+  threadId: string;
+  input: readonly CodexUserInput[];
+  model?: string;
+  effort?: string;
+}
+
+export function turnStartRequest(id: RpcId, params: CodexTurnStartParams): Record<string, unknown> {
   return {
     id,
     method: "turn/start",
@@ -195,7 +256,10 @@ export function turnStartRequest(
       threadId: params.threadId,
       ...(params.model ? { model: params.model } : {}),
       ...(params.effort ? { effort: params.effort } : {}),
-      input: [{ type: "text", text: params.text, text_elements: [] }],
+      ...(params.summary ? { summary: params.summary } : {}),
+      ...(params.serviceTierForTurn ? { serviceTierForTurn: params.serviceTierForTurn } : {}),
+      ...(params.outputSchema ? { outputSchema: params.outputSchema } : {}),
+      input: params.input,
     },
   };
 }
@@ -222,66 +286,11 @@ export function buildServerRequestDeclineFrame(id: RpcId, method: string): Recor
       return { id, result: { contentItems: [], success: false } };
     case "item/tool/requestUserInput":
       return { id, result: { answers: {} } };
+    case "mcpServer/elicitation/request":
+      return { id, result: { action: "cancel" } };
     default:
       return { id, error: { code: RPC_METHOD_NOT_FOUND, message: "Method not found" } };
   }
-}
-
-function partsText(content: string | OcxContentPart[] | undefined): string {
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return "";
-  return content.map(part => (part.type === "text" ? part.text : `[${part.type} omitted]`)).join("");
-}
-
-function messageText(message: OcxMessage): string {
-  if (message.role === "assistant") {
-    return message.content
-      .map(part => (part.type === "text"
-        ? part.text
-        : part.type === "toolCall"
-          ? `[tool call ${part.name} ${JSON.stringify(part.arguments)}]`
-          : ""))
-      .filter(Boolean)
-      .join("\n");
-  }
-  if (message.role === "toolResult") {
-    return `[tool result ${message.toolName}${message.isError ? " (error)" : ""}]\n${partsText(message.content)}`;
-  }
-  return partsText(message.content);
-}
-
-const ROLE_LABEL: Record<OcxMessage["role"], string> = {
-  user: "User",
-  assistant: "Assistant",
-  developer: "Developer",
-  toolResult: "Tool",
-};
-
-/** Flatten parsed messages into a bounded UTF-8 prompt, keeping the newest turns first. */
-export function buildCodexAppServerPrompt(parsed: OcxParsedRequest, maxBytes = MAX_CODEX_PROMPT_BYTES): string {
-  const messages = parsed.context.messages;
-  if (messages.length === 0) return "";
-  if (messages.length === 1 && messages[0]?.role === "user") {
-    const single = messageText(messages[0]);
-    return Buffer.byteLength(single, "utf8") <= maxBytes
-      ? single
-      : Buffer.from(single, "utf8").subarray(0, maxBytes).toString("utf8");
-  }
-
-  const kept: string[] = [];
-  let bytes = 0;
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const msg = messages[i]!;
-    const block = `${ROLE_LABEL[msg.role]}:\n${messageText(msg)}`;
-    const blockBytes = Buffer.byteLength(block, "utf8") + (kept.length > 0 ? 2 : 0);
-    if (kept.length > 0 && bytes + blockBytes > maxBytes) break;
-    kept.push(block);
-    bytes += blockBytes;
-  }
-  kept.reverse();
-  const joined = kept.join("\n\n");
-  if (Buffer.byteLength(joined, "utf8") <= maxBytes) return joined;
-  return Buffer.from(joined, "utf8").subarray(0, maxBytes).toString("utf8");
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -295,7 +304,7 @@ function finiteNonNeg(value: unknown): number | undefined {
 /** Extract `OcxUsage` from a `thread/tokenUsage/updated` notification payload. */
 export function parseTokenUsageNotification(params: unknown, threadId: string, turnId?: string): OcxUsage | undefined {
   if (!isRecord(params) || params.threadId !== threadId) return undefined;
-  if (turnId && typeof params.turnId === "string" && params.turnId !== turnId) return undefined;
+  if (turnId && params.turnId !== turnId) return undefined;
   const tokenUsage = isRecord(params.tokenUsage) ? params.tokenUsage : undefined;
   const bucket = isRecord(tokenUsage?.last) ? tokenUsage.last : isRecord(tokenUsage?.total) ? tokenUsage.total : undefined;
   if (!bucket) return undefined;
@@ -322,7 +331,7 @@ export function mapNotificationToAdapterEvent(
   turnId?: string,
 ): AdapterEvent | undefined {
   if (!isRecord(params) || params.threadId !== threadId) return undefined;
-  if (turnId && typeof params.turnId === "string" && params.turnId !== turnId) return undefined;
+  if (turnId && params.turnId !== turnId) return undefined;
   const delta = typeof params.delta === "string" ? params.delta : "";
   if (!delta) return undefined;
 
@@ -333,4 +342,21 @@ export function mapNotificationToAdapterEvent(
     return { type: "thinking_delta", thinking: delta };
   }
   return undefined;
+}
+
+/**
+ * The full text of a completed assistant message, for a server that sent no deltas for it.
+ * Commentary is progress text and never stands in for the answer.
+ */
+export function parseCompletedAgentMessage(
+  params: unknown,
+  threadId: string,
+  turnId?: string,
+): { itemId?: string; text: string } | undefined {
+  if (!isRecord(params) || params.threadId !== threadId) return undefined;
+  if (turnId && params.turnId !== turnId) return undefined;
+  const item = params.item;
+  if (!isRecord(item) || item.type !== "agentMessage" || item.phase === "commentary") return undefined;
+  if (typeof item.text !== "string" || !item.text) return undefined;
+  return { text: item.text, ...(typeof item.id === "string" && item.id ? { itemId: item.id } : {}) };
 }

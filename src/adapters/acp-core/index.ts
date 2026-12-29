@@ -1,6 +1,7 @@
 export * from "./framing";
 export * from "./process";
 export * from "./profiles";
+export * from "./profile-metadata";
 export * from "./env";
 export * from "./session";
 export * from "./account-switch";

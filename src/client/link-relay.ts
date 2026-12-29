@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { fetchBoundLinkRelay, LinkRelayAuthenticationError, LinkRelayAuthTimeoutError } from "./link-relay-transport";
+import { linkAuthNegotiation } from "./link-auth-negotiation";
 import { homeUnreachableBody } from "./home-unreachable";
 import {
   boundedRelayResponseStream,
@@ -160,7 +161,11 @@ function jsonError(status: number, error: string, retry = false): Response {
 }
 
 /** A retryable 503 for a Home this Child cannot reach (OCX-11 `home_unreachable`). */
-function homeUnreachable(error: string): Response {
+function homeUnreachable(target: LinkRelayTarget, error: string): Response {
+  // An unanswered recheck cannot lift a prior authenticated refusal and enable local fallback.
+  if (target.linkId && target.apiKeyId && linkAuthNegotiation.refused(target.linkId, target.apiKeyId)) {
+    return relayAuthenticationFailed("unsupported required link capability");
+  }
   return Response.json(homeUnreachableBody(error), {
     status: 503,
     headers: { "Retry-After": String(LINK_RELAY_RETRY_AFTER_SECONDS) },
@@ -175,7 +180,7 @@ function homeUnreachable(error: string): Response {
  */
 export { LINK_RELAY_AUTH_FAILED_CODE };
 
-function relayAuthenticationFailed(error: string): Response {
+export function relayAuthenticationFailed(error: string): Response {
   return Response.json({ error, code: LINK_RELAY_AUTH_FAILED_CODE }, {
     status: 503,
     headers: { "Retry-After": String(LINK_RELAY_RETRY_AFTER_SECONDS) },
@@ -556,7 +561,7 @@ export async function relayLinkDataRequest(
     } catch {
       cleanup();
       // An aborted caller or the header deadline: the same answer a wait for the tunnel ends with.
-      return relayAbort.signal.aborted ? homeUnreachable("link tunnel unavailable") : jsonError(400, "link relay request body unreadable");
+      return relayAbort.signal.aborted ? homeUnreachable(target, "link tunnel unavailable") : jsonError(400, "link relay request body unreadable");
     }
     prepared = { raw, zstd: await compressLinkBody(raw, compression?.compress) };
   }
@@ -596,7 +601,7 @@ export async function relayLinkDataRequest(
     // so the ambiguous failure settles as the shared non-replayable refusal instead.
     const response = dispatched
       ? linkReplayRefusal(reason === "transport_error" ? UPSTREAM_RESET_REPLAY_REFUSED_CODE : UPSTREAM_RESPONSE_REFUSED_CODE)
-      : reason === "auth_failed" ? relayAuthenticationFailed(message) : homeUnreachable(message);
+      : reason === "auth_failed" ? relayAuthenticationFailed(message) : homeUnreachable(target, message);
     response.headers.set("x-opencodex-link-request-id", requestId);
     return response;
   };

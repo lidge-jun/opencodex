@@ -37,6 +37,8 @@ Usage:
   ocx restore back            Re-point codex at the running proxy (undo restore)
   ocx restore --remove-codex-provider-table
                               Also drop [model_providers.opencodex] that a paginated restore kept
+  ocx restore --set-aside-interrupted
+                              Back up and clear an interrupted Codex change that cannot be finished
   ocx recover-history --legacy-openai --yes
                                Force all user-message opencodex rows to OpenAI (legacy recovery)
   ocx recover-history --ocx-compaction <thread-id> --yes
@@ -83,12 +85,14 @@ Usage:
   ocx models <sub>            Live/custom models, visibility, context, and shadow calls
   ocx alias <sub>             Short names for providers and models (list, set, rm, defaults)
   ocx combo <sub>             Combo routing strategies and failover
-  ocx agent <sub>             Subagents, injection, effort caps, and sidecars
+  ocx agent <sub>             Subagents, injection, fallback, and sidecars
   ocx batch <sub>             Submit and retrieve asynchronous OpenAI Batch jobs
   ocx media mcp              Serve image tools over stdio for explicitly allowed models
   ocx message <sub>           Codex queued messages, explicit SSH peers and foreground ownership
   ocx effort [sub]            Inspect and configure reasoning effort caps and defaults
   ocx fallback <sub>          Turn model or provider fallback off per scope; per-device local fallback
+  ocx quota [--provider <id>] Quota left per provider and account, resets, and status
+  ocx budget <sub>            Workflow fan-out use: status, clear
   ocx observe <sub>           Logs, usage, storage, memory, and debug data
   ocx inspect <sub>           Effective config, catalog, analytics, pacing, client-config
   ocx route <sub>             Routing features (to, combo, policy)
@@ -101,13 +105,16 @@ Usage:
   ocx access <sub>            External API keys and endpoint information
   ocx api <sub>               Protocol paths: vocabulary, request-path preview, and policy
   ocx export --client <id>    Print a client config wired to the running proxy (${EXPORT_CLIENT_IDS.length} clients)
-  ocx integration client <sub> Enable, disable, inspect or roll back a client integration
+  ocx client [sub]            List, switch, check or roll back any client OpenCodex can connect
+  ocx integration client <sub> Older spelling of ocx client for clients with a managed file
+  ocx connections [--client <id>]  Where Codex, Claude Code and Claude Desktop go now, and why
   ocx grok <sub>              Grok Build model selection and apply
   ocx system <sub>            Runtime settings, startup, sync, OpenCodex updates, and Codex CLI inspection
   ocx config [sub]            Validated configuration show/get/set/import/export
   ocx advisor <status|consult|mcp|on|off|set|consent>  Advisor sidecar settings, consultation and MCP host
   ocx companion <show|set|reset>  Menu-bar and widget companion usage settings
   ocx telemetry <sub>         Anonymous usage telemetry status, preview, enable, and disable
+  ocx safety <sub>            Turn a misbehaving feature off or on again: status, disable, enable
   ocx lab <sub>               Inspect Lab evidence and control local automation
   ocx agy-task <sub>          Explicit Antigravity task delegation (status|enable|disable|config|run|mcp)
   ocx codex-provider <sub>    Confirm custom Codex provider routing: status|allow|revoke
@@ -146,17 +153,13 @@ const OPERATOR_HELP_GUIDANCE: Readonly<Record<string, readonly string[]>> = {
     "This reads live pool policy, not account availability. Read the roster and selection with ocx account list openai --json.",
     "Operating guide: recipe 17, Inspect pool policy before changing account scope.",
   ],
-  "account strategy": [
+  "account pool": [
     "Inspect first: ocx account pool openai --json",
     "For Codex: quota prefers lower usage when choosing a replacement; fill-first keeps placing new work on the active account until its threshold, cooldown, or unavailability; round-robin spreads new work across eligible accounts.",
     "Reset-first prefers the nearest future five-hour or weekly reset among eligible accounts with threshold headroom; reset-near-weighted gives accounts closer to reset more weight for new work.",
     "Codex only: preserve-long-quota prefers confirmed short-only accounts, then weekly, then monthly, with unknown windows last. Each group favors the earliest reset of its longest window.",
     "These choices are for new or unbound Codex work. Existing bindings follow affinity and recovery policy. Strategy support varies by provider.",
-  ],
-  "account pool": [
-    "Inspect first: ocx account pool openai --json",
-    "Omit policy flags to read the selected runtime without changing it. Check supported and effective values before choosing flags.",
-    "Compare placement strategies: ocx help account strategy",
+    "Omit policy flags for a read. Check supported and effective values before choosing flags.",
   ],
   config: [
     "Inspect first: ocx config show --source",

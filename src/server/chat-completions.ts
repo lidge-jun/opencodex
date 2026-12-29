@@ -1,3 +1,4 @@
+import { ProviderCapabilityError } from "../providers/registry";
 import { rethrowRequestContainerCapacity } from "./request-container-budget";
 import { withSseIdleKeepalive } from "../lib/sse-idle-keepalive";
 import { rememberSessionInspectorIngress } from "../session-inspector/request-log-hook";
@@ -30,7 +31,10 @@ import { chatConversationToIr, chatIrRouteEvidence, withDirectChatConversation, 
 import { antigravityDirectDeclineReason } from "./antigravity-direct-eligibility";
 import { normalizeChatImageParts } from "../chat/image-parts";
 import { chatHasInstructionImage } from "../adapters/claude-cli/instruction-images";
+import { codexTurnRawRefusal } from "../adapters/codex-app-server/raw-media";
+import { isCodexAppServerRefusalCode } from "./responses/codex-app-server-refusal";
 import { AGY_ACP_INTERACTIVE_ONLY, AGY_ACP_LOCAL_ONLY, isUnattendedAgyAcpHttpTurn } from "../adapters/agy-acp/policy";
+import { CLAUDE_CLI_INTERACTIVE_ONLY, CLAUDE_CLI_LOCAL_ONLY } from "../adapters/claude-cli/delegation";
 import {
   chatCompletionsErrorResponse,
   collectChatCompletion,
@@ -383,6 +387,10 @@ async function handleChatCompletionsWithBudget(
       }
     }
   } catch (err) {
+    if (err instanceof ProviderCapabilityError) {
+      if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, 400, { closeReason: "non_stream" });
+      return chatCompletionsErrorResponse(400, err.message, "invalid_request_error", err.code);
+    }
     if (err instanceof ChatUnsupportedInputModalityError) {
       logCtx.requestedModel = requestedModel;
       if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, 400, { closeReason: "non_stream" });
@@ -484,6 +492,17 @@ async function handleChatCompletionsWithBudget(
     });
   }
 
+  // Only a route that is and stays codex app-server has a native input for user audio. A combo or
+  // policy route resolves its target later, so it keeps the existing projection rules.
+  const allowCodexAppServerUserAudio = settledRoute !== null && !routeMayChangeCredentialDomain
+    && settledRoute.provider.adapter === "codex-app-server";
+  // The projection below drops blocks and hosted tools it cannot place, so refuse them from the caller's body.
+  const codexRefusal = allowCodexAppServerUserAudio ? codexTurnRawRefusal(chatBody) : undefined;
+  if (codexRefusal) {
+    logCtx.errorCode = codexRefusal.code;
+    if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, 400, { closeReason: "non_stream" });
+    return chatCompletionsErrorResponse(400, codexRefusal.message, "invalid_request_error", codexRefusal.code);
+  }
   let internalBody: Rec;
   let directConversation: ChatIrConversation | undefined;
   try {
@@ -492,7 +511,7 @@ async function handleChatCompletionsWithBudget(
     // The direct lane validates the same boundary while decoding the conversation into the IR,
     // and sends the core only the request settings.
     if (directRoute) {
-      directConversation = chatConversationToIr(chatBody, chatBody.model as string);
+      directConversation = chatConversationToIr(chatBody, chatBody.model as string, { allowUserAudio: allowCodexAppServerUserAudio });
       // Unlike the bridge body below, the settings-only projection does not contain the
       // conversation. Account for the retained IR itself before an adapter materializes it
       // again; reasoning placeholders can be larger than the source Chat message.
@@ -503,8 +522,8 @@ async function handleChatCompletionsWithBudget(
       internalBody = chatSettingsBody(chatBody);
     } else {
       internalBody = chatToResponsesBody(chatBody, {
-        allowInlineAudio: settledRoute?.combo !== undefined
-          && getCombo(config, settledRoute.combo.comboId)?.capabilityPolicy === "union",
+        allowInlineAudio: allowCodexAppServerUserAudio || (settledRoute?.combo !== undefined
+          && getCombo(config, settledRoute.combo.comboId)?.capabilityPolicy === "union"),
         // #7429: only a route that is and stays first-party Anthropic may receive signed thinking
         // a Chat client returns; a combo, policy or rewritten route resolves its target later.
         acceptAnthropicReasoningSignatures: settledRoute !== null && !routeMayChangeCredentialDomain
@@ -713,7 +732,7 @@ async function handleChatCompletionsWithBudget(
           providerName: directRoute.providerName,
           modelId: directRoute.modelId,
           evidence: chatIrRouteEvidence(directConversation),
-          decode: base => withDirectChatConversation(base, chatBody, directConversation!),
+          decode: base => withDirectChatConversation(base, chatBody, directConversation!, { allowUserAudio: allowCodexAppServerUserAudio }),
           bridgeConversation: () => {
             const bridge = chatToResponsesBody(chatBody);
             return {
@@ -816,9 +835,21 @@ async function handleChatCompletionsWithBudget(
       // Structured model_not_found must win over classifyError's generic remaps.
       classified.code = "model_not_found";
       classified.type = "invalid_request_error";
-    } else if (upstream.status === 403 && isProxyError(upstream) && (upstreamCode === AGY_ACP_INTERACTIVE_ONLY || upstreamCode === AGY_ACP_LOCAL_ONLY)) {
+    } else if (
+      upstream.status === 403
+      && isProxyError(upstream)
+      && (
+        upstreamCode === AGY_ACP_INTERACTIVE_ONLY
+        || upstreamCode === AGY_ACP_LOCAL_ONLY
+        || upstreamCode === CLAUDE_CLI_INTERACTIVE_ONLY
+        || upstreamCode === CLAUDE_CLI_LOCAL_ONLY
+      )
+    ) {
       classified.code = upstreamCode;
       classified.type = "permission_error";
+    } else if (allowCodexAppServerUserAudio && isProxyError(upstream) && isCodexAppServerRefusalCode(upstreamCode)) {
+      // The provider's own refusal: the code says whether to change the attachment or the options.
+      classified.code = upstreamCode;
     } else if (upstreamCode === UNDECLARED_TOOL_CALL_ERROR_CODE) {
       // The guard's deterministic refusal keeps its wire identity — same code the
       // streamed `response.failed` frame and the Anthropic surface carry.

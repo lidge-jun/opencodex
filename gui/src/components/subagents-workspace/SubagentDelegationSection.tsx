@@ -7,7 +7,7 @@
  * gets called first.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { Select } from "../../ui";
+import { Select, Switch } from "../../ui";
 import { IconArrowDown, IconArrowUp, IconChevron, IconX } from "../../icons";
 import { useT, type TKey } from "../../i18n/shared";
 import { formatNamespacedModelId } from "../../provider-icons";
@@ -345,16 +345,12 @@ export default function SubagentDelegationSection({
             hint={t("subagentsV2.syncShort")}
             help={<HelpTip label={t("dash.syncCodexSubagentDefaults")}>{t("dash.syncCodexSubagentDefaultsHint")}</HelpTip>}
             control={
-              <button
-                type="button"
-                className={`switch ${syncCodexDefaults ? "on" : ""}`}
+              <Switch
+                on={syncCodexDefaults}
                 onClick={() => onSave({ syncCodexSubagentDefaults: !syncCodexDefaults })}
                 disabled={saving || !model}
-                aria-label={t("dash.syncCodexSubagentDefaults")}
-                aria-pressed={syncCodexDefaults}
-              >
-                <span className="knob" />
-              </button>
+                label={t("dash.syncCodexSubagentDefaults")}
+              />
             }
           />
         )}
@@ -422,16 +418,12 @@ export default function SubagentDelegationSection({
             hint={t("subagentsV2.guidanceShort")}
             help={<HelpTip label={t("dash.multiAgentGuidance")}>{t("dash.multiAgentGuidanceHint")}</HelpTip>}
             control={
-              <button
-                type="button"
-                className={`switch ${guidanceEnabled ? "on" : ""}`}
+              <Switch
+                on={guidanceEnabled}
                 onClick={() => onSave({ multiAgentGuidanceEnabled: !guidanceEnabled })}
                 disabled={saving}
-                aria-label={t("dash.multiAgentGuidance")}
-                aria-pressed={guidanceEnabled}
-              >
-                <span className="knob" />
-              </button>
+                label={t("dash.multiAgentGuidance")}
+              />
             }
           />
 
@@ -443,9 +435,8 @@ export default function SubagentDelegationSection({
               : t("subagentsV2.ultraShort")}
             help={<HelpTip label={t("sub.ultraMode")}>{t("sub.ultraModeHint")}</HelpTip>}
             control={
-              <button
-                type="button"
-                className={`switch ${ultraOn ? "on" : ""}`}
+              <Switch
+                on={ultraOn}
                 onClick={() => {
                   pendingSurfaceFocusRef.current = null;
                   if (ultraOn) onUltraModeSave({ multiAgentModeHintText: null });
@@ -456,11 +447,8 @@ export default function SubagentDelegationSection({
                 // Turning OFF (clear) is always safe, even when v2 is disabled — a stale
                 // hint would otherwise silently re-activate on the next v2 enable.
                 disabled={saving || ultraSaving || (!ultraOn && (!ultraMode.multiAgentV2Enabled || !ultraMode.recommendation))}
-                aria-label={t("sub.ultraMode")}
-                aria-pressed={ultraOn}
-              >
-                <span className="knob" />
-              </button>
+                label={t("sub.ultraMode")}
+              />
             }
           />
           {ultraOn && (
@@ -492,18 +480,14 @@ export default function SubagentDelegationSection({
             hint={t("subagentsV2.anyModelShort")}
             help={<HelpTip label={t("subagentsV2.anyModel")}>{t("subagentsV2.anyModelHelp")}</HelpTip>}
             control={
-              <button
-                type="button"
-                className={`switch ${anyModel ? "on" : ""}`}
+              <Switch
+                on={anyModel}
                 // A pick made before is kept: turning this on makes it the Codex default.
                 onClick={() => onSave({ subagentAnyModel: !anyModel, ...(!anyModel && model ? { syncCodexSubagentDefaults: true } : {}) })}
                 // Disabling it during the save would drop keyboard focus; the hook ignores a second write.
-                aria-busy={saving}
-                aria-label={t("subagentsV2.anyModel")}
-                aria-pressed={anyModel}
-              >
-                <span className="knob" />
-              </button>
+                busy={saving}
+                label={t("subagentsV2.anyModel")}
+              />
             }
           />
         )}

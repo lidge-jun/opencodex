@@ -2,12 +2,15 @@ import { afterAll, afterEach, beforeEach, expect, mock, spyOn, test } from "bun:
 import type { ProviderAdapter } from "../../src/adapters/base";
 import type { AdapterEvent, OcxConfig, OcxProviderConfig } from "../../src/types";
 import * as oauth from "../../src/oauth";
-import { getAccountSet, saveCredential } from "../../src/oauth/store";
+import { writeOlderRefreshIntent } from "../helpers/credential-records";
+import { credentialGeneration, getAccountSet, markAccountNeedsReauth, saveCredential } from "../../src/oauth/store";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { createTempHome } from "../helpers/temp-home";
 
 const PROVIDER = "orcarouter-oauth";
 const ACCESS = "fixture-refresh-capacity-access";
+const SIBLING_ACCESS = "fixture-sibling-access";
+let siblingSends = 0;
 const originalRefresh = oauth.OAUTH_PROVIDERS[PROVIDER]!.refresh;
 const originalForceRefresh = oauth.forceRefreshOAuthAccessSnapshot;
 const resolver = await import("../../src/server/adapter-resolve");
@@ -29,6 +32,12 @@ mock.module("../../src/server/adapter-resolve", () => ({ ...originalResolver,
       buildRequest: () => ({ url: provider.baseUrl, method: "POST", headers: {}, body: "" }),
       async *parseStream() { yield { type: "done" } as AdapterEvent; },
       async runTurn(_parsed, _incoming, emit) {
+        if (provider.apiKey === SIBLING_ACCESS) {
+          siblingSends++;
+          emit({ type: "text_delta", text: "served by the sibling" });
+          emit({ type: "done" });
+          return;
+        }
         expect(provider.apiKey).toBe(ACCESS);
         inferenceSends++;
         runTurnSends++;
@@ -193,3 +202,82 @@ for (const cancelledSignal of ["request", "option"] as const) {
     } finally { resolve.mockRestore(); finish(); await Promise.all(waiting); }
   });
 }
+
+// A stale refresh means another owner is finishing it. The login is fine, so the client may retry.
+for (const transport of ["adapter", "passthrough", "runTurn", "initial"] as const) for (const stream of [false, true]) {
+  test(`${transport} answers a stale refresh with a retryable 503 (stream=${stream})`, async () => {
+    transportMode = transport === "initial" ? "adapter" : transport;
+    runTurnReady = false;
+    rejectInference = async () => {};
+    await saveCredential(PROVIDER, {
+      access: ACCESS, refresh: "fixture-stale-token", accountId: "fixture-stale-account",
+      expires: transport === "initial" ? 1 : Date.now() + 3_600_000,
+    });
+    oauth.OAUTH_PROVIDERS[PROVIDER]!.refresh = async () => { throw new oauth.OAuthTokenRefreshStaleError(); };
+    const config = { port: 0, defaultProvider: PROVIDER, providers: { [PROVIDER]: {
+      adapter: transport === "runTurn" ? "devin" : transport === "passthrough" ? "openai-responses" : "openai-chat",
+      authMode: "oauth", baseUrl: "https://fixture.invalid/v1", models: ["fixture-model"],
+      fetch: async () => {
+        inferenceSends++;
+        return Response.json({ error: { type: "authentication_error", message: "fixture upstream rejected credential" } }, { status: 401 });
+      },
+    } } } as unknown as OcxConfig;
+    const response = await handleResponses(new Request("http://localhost/v1/responses", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: `${PROVIDER}/fixture-model`, input: "fixture", stream }),
+    }), config, { model: "", provider: "" });
+    const body = await response.text();
+    expect(inferenceSends).toBe(transport === "initial" ? 0 : 1);
+    expect(response.status).toBe(503);
+    expect(response.headers.get("retry-after")).toBe("1");
+    expect(body).toContain("server_error");
+    expect(body).not.toContain("authentication_error");
+    expect(getAccountSet(PROVIDER)?.accounts[0]?.needsReauth).toBeUndefined();
+  });
+}
+
+test("runTurn moves to a surviving account before it answers a stale refresh", async () => {
+  transportMode = "runTurn";
+  runTurnReady = false;
+  siblingSends = 0;
+  rejectInference = async () => {};
+  const expires = Date.now() + 3_600_000;
+  await saveCredential(PROVIDER, { access: SIBLING_ACCESS, refresh: "fixture-sibling-token", accountId: "fixture-sibling", expires });
+  await saveCredential(PROVIDER, { access: ACCESS, refresh: "fixture-stale-token", accountId: "fixture-stale-account", expires });
+  const active = getAccountSet(PROVIDER)!.activeAccountId;
+  // Another request has just found this login dead, and this one loses its refresh to that owner.
+  oauth.OAUTH_PROVIDERS[PROVIDER]!.refresh = async () => {
+    await markAccountNeedsReauth(PROVIDER, active, true);
+    throw new oauth.OAuthTokenRefreshStaleError();
+  };
+  const response = await handleResponses(new Request("http://localhost/v1/responses", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: `${PROVIDER}/fixture-model`, input: "fixture", stream: false }),
+  }), { port: 0, defaultProvider: PROVIDER, providers: { [PROVIDER]: {
+    adapter: "devin", authMode: "oauth", baseUrl: "https://fixture.invalid/v1", models: ["fixture-model"],
+  } } } as unknown as OcxConfig, { model: "", provider: "" });
+  const body = await response.text();
+  expect(siblingSends).toBe(1);
+  expect(response.status).toBe(200);
+  expect(body).toContain("served by the sibling");
+});
+
+test("an Anthropic refresh with an unknown outcome still asks for a login", async () => {
+  await saveCredential("anthropic", { access: "fixture-old", refresh: "fixture-anthropic-token", accountId: "fixture-anthropic", expires: 1 });
+  const { id, credential } = getAccountSet("anthropic")!.accounts[0]!;
+  // What a refresh of an older release leaves on disk when its owner never learned the answer.
+  const generation = credentialGeneration(credential);
+  writeOlderRefreshIntent("anthropic", id, generation, { flightId: "fixture-flight", staleOwner: true });
+  let sends = 0;
+  const response = await handleResponses(new Request("http://localhost/v1/responses", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "anthropic/claude-opus-5-6", input: "fixture", stream: false }),
+  }), { port: 0, defaultProvider: "anthropic", providers: { anthropic: {
+    adapter: "anthropic", authMode: "oauth", baseUrl: "https://api.anthropic.com", models: ["claude-opus-5-6"],
+    fetch: async () => { sends++; throw new Error("unexpected fixture send"); },
+  } } } as unknown as OcxConfig, { model: "", provider: "" });
+  expect(await response.text()).toContain("authentication_error");
+  expect(response.status).toBe(401);
+  expect(response.headers.get("retry-after")).toBeNull();
+  expect(sends).toBe(0);
+});

@@ -1,7 +1,7 @@
 /* ============================================================================
    models-workspace layout shell + shared Models controls
    Namespace: models-workspace- (workspace shell/rail/main)
-   Shared controls: models-control-*, models-shadow-*, models-v2-* (workspace + classic)
+   Shared controls: models-control-*, models-shadow-*, models-v2-*
    Uses only design tokens from styles.css. No gradients.
    ============================================================================ */
 
@@ -281,8 +281,8 @@
 .models-shadow-sources { grid-column: 1 / -1; margin: 0 0 var(--space-3); }
 .shadow-follow { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
 .shadow-follow-list { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); min-width: 0; }
-.shadow-follow-row { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; }
-.shadow-follow-provider { font-size: 11.5px; white-space: nowrap; }
+.shadow-follow-row { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); min-width: 0; }
+.shadow-follow-provider { min-width: 0; font-size: 11.5px; overflow-wrap: anywhere; }
 .dash-shadow-sources { margin-top: var(--space-2); }
 
 @media (max-width: 560px) {
@@ -335,7 +335,7 @@
   cursor: help;
 }
 
-/* ── Provider group header (Classic + Workspace) ─────── */
+/* ── Provider group header ─────── */
 
 .models-provider-head {
   flex-wrap: wrap;
@@ -629,8 +629,9 @@
 /* ── Responsive ───────────────────────────────────────── */
 
 @media (max-width: 1160px) {
+  /* A bare 1fr keeps its content's minimum width, which pushed every row past a phone screen. */
   .models-control-top-row {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .models-v2-keep-native-row {

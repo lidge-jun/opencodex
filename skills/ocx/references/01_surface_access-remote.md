@@ -163,7 +163,8 @@ State-changing: no. JSON mode: `payload`.
 |---|---|---|
 | `--json` | boolean | Emit the K16 status payload as JSON. |
 
-- Reads live listener/tunnel metadata; when no proxy is found, falls back to the local link store. Always emits JSON.
+- Reads live listener/tunnel metadata; when no proxy is found, falls back to the local link store. Always emits JSON on stdout.
+- An ocx-child row carries child.acpQuota, the Antigravity quota that Child last advertised, with receivedAt, ageMs and fresh from this Home's clock. It is shown only and never used for account selection or routing. In a terminal without --json the same quota also prints as readable lines on stderr.
 - Home-initiated links report recent authenticated HTTP delivery in relayHealth, with inference readiness reported as unknown.
 
 ### `ocx link diagnostics`
@@ -414,9 +415,9 @@ State-changing: no. JSON mode: `payload`.
 
 ### `ocx api policy`
 
-Usage: `ocx api policy [--messages <on|off>] [--unrepresentable <legacy|reject>] [--forced-tool-choice <default|refuse|auto>] [--rollout <switch>=<on|off>]... [--json]`
+Usage: `ocx api policy [--messages <on|off>] [--gemini <on|off>] [--unrepresentable <legacy|reject>] [--forced-tool-choice <default|refuse|auto>] [--rollout <switch>=<on|off>]... [--json]`
 
-Read the protocol policy, or change the Messages surface, unrepresentable policy, forced tool choice policy and rollout switches.
+Read the protocol policy, or change the Messages and Gemini surfaces, unrepresentable policy, forced tool choice policy and rollout switches.
 
 State-changing: yes. JSON mode: `payload`.
 
@@ -428,6 +429,7 @@ State-changing: yes. JSON mode: `payload`.
 | Flag | Value | Meaning |
 |---|---|---|
 | `--messages` | string | Open or close the Messages API: on or off. Off also turns the Claude integration off. |
+| `--gemini` | string | Open or close the Gemini API: on or off. |
 | `--unrepresentable` | string | legacy keeps today's behavior; reject refuses a request its path cannot carry. |
 | `--forced-tool-choice` | string | For Claude models that reject a forced tool_choice: refuse answers 400, auto sends auto instead, default refuses except for OpenCode 1.x. |
 | `--rollout` | string | One switch as name=on or name=off; repeatable. Every switch defaults off except antigravityDirect. |

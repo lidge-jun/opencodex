@@ -189,6 +189,33 @@ describe("Response spill admission headroom (#6747)", () => {
     return { started, release };
   }
 
+  test("a response that is still being written pushes no other response to disk", async () => {
+    setResponseStateByteCapForTests(4_000);
+    rememberLarge("resp_small", "small");
+    const acl = gateAcl();
+    clock += 1;
+    rememberLarge("resp_large");
+    await acl.started;
+    expect(pendingResponseSpillMetricsForTests().count).toBe(1);
+    acl.release();
+    await awaitResponseSpillPublicationTailForTests();
+    expect(spillFileNames(home)).toHaveLength(1);
+  });
+
+  test("a store over its memory limit moves only as many responses to disk as it has to", async () => {
+    setResponseStateByteCapForTests(12_000);
+    const acl = gateAcl();
+    for (const id of ["resp_1", "resp_2", "resp_3", "resp_4"]) {
+      clock += 1;
+      rememberLarge(id, id + "x".repeat(1_500));
+    }
+    await acl.started;
+    expect(pendingResponseSpillMetricsForTests().count).toBe(1);
+    acl.release();
+    await awaitResponseSpillPublicationTailForTests();
+    expect(spillFileNames(home)).toHaveLength(1);
+  });
+
   function failUnlink(file: string, code: "EBUSY" | "EPERM" = "EBUSY"): string[] {
     const attempts: string[] = [];
     setSpillIoForTest({ unlink(path) {

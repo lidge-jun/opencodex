@@ -1,4 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { buildWindowsCodexShim } from "../../src/codex/shim-templates";
 import {
   commandInvocation,
   escapeCmdArg,
@@ -6,6 +11,8 @@ import {
   resolveWindowsCommand,
   shellInvocation,
 } from "../../src/lib/win-exec";
+import { writeCmdShim } from "../helpers/fake-cli";
+import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 describe("escapeCmdArg / escapeCmdCommand (cross-spawn parity)", () => {
   test("plain token is quoted, with the quotes themselves caret-escaped", () => {
@@ -24,6 +31,12 @@ describe("escapeCmdArg / escapeCmdCommand (cross-spawn parity)", () => {
   test("percent and shell metacharacters are caret-escaped", () => {
     expect(escapeCmdArg("50%")).toBe('^"50^%^"');
     expect(escapeCmdArg("a&b")).toBe('^"a^&b^"');
+  });
+
+  test("a caret behind each percent keeps cmd.exe from expanding %NAME:a=b%", () => {
+    expect(escapeCmdArg("%PATH:C=D%")).toBe('^"^%^PATH:C=D^%^"');
+    expect(escapeCmdArg("%PATH%", true)).toBe('^^^"^^^%^^PATH^^^%^^^"');
+    expect(escapeCmdCommand("C:\\%PATH:C=D%\\x.cmd")).toBe("C:\\^%^PATH:C=D^%^\\x.cmd");
   });
 
   test("double escaping (cmd shims) escapes the carets again", () => {
@@ -122,6 +135,77 @@ describe("commandInvocation", () => {
     const inv = commandInvocation("x.cmd", [], "win32", { env: {}, exists: () => true });
     expect(inv.file).toBe("cmd.exe");
   });
+
+  test("win32 ComSpec is found whatever its casing", () => {
+    const inv = commandInvocation("x.cmd", [], "win32", { env: { COMSPEC: "C:\\W\\cmd.exe" }, exists: () => true });
+    expect(inv.file).toBe("C:\\W\\cmd.exe");
+    expect(shellInvocation("x", "win32", { COMSPEC: "C:\\W\\cmd.exe" }).file).toBe("C:\\W\\cmd.exe");
+  });
+
+  test("win32 quotes are doubled only where the shim's second parse would reach a command character", () => {
+    const line = (...args: string[]) => commandInvocation("x.cmd", args, "win32", { env: {}, exists: () => true }).args[3];
+    expect(line('model_provider="openai"')).toBe('"x.cmd ^"model_provider=\\^"openai\\^"^""');
+    expect(line('a" & b')).toBe('"x.cmd ^"a^"^"^ ^&^ b^""');
+    expect(line('a\\" | b')).toBe('"x.cmd ^"a\\\\^"^"^ ^|^ b^""');
+    // Quoted again there, so the character is harmless and the form stays.
+    expect(line('"a" & b')).toBe('"x.cmd ^"\\^"a\\^"^ ^&^ b^""');
+    // The quoting carries over from one argument to the next.
+    expect(line('12"', "a&b")).toBe('"x.cmd ^"12^"^"^" ^"a^&b^""');
+    expect(line('12"', "ab")).toBe('"x.cmd ^"12\\^"^" ^"ab^""');
+  });
+
+  test("win32 a parenthesis outside of the quotes gets its own caret, and quotes stay readable for every program", () => {
+    const line = commandInvocation("x.cmd", ['{"a":"b(1)"}'], "win32", { env: {}, exists: () => true }).args[3];
+    expect(line).toBe('"x.cmd ^"{\\^"a\\^":\\^"b^^^(1^^^)\\^"}^""');
+  });
+
+  test("win32 an empty ComSpec falls back to cmd.exe", () => {
+    for (const ComSpec of ["", "   "]) {
+      expect(commandInvocation("x.cmd", [], "win32", { env: { ComSpec }, exists: () => true }).file).toBe("cmd.exe");
+    }
+  });
+});
+
+describe.skipIf(process.platform !== "win32")("arguments through real batch files", () => {
+  const cases = [
+    ["-c", 'model_provider="openai"', "app-server"], ["two words", "", "after"], ["a&b", "a|b", "a<b>c", "a^b", "(x)", "a;b,c=d"],
+    ["%PATH%", "%PATH:~0,5%", "%PATH:C=D%", "50%", "%%x%%", "%~dp0", "!PATH!"], ["C:\\dir\\", "\\\\srv\\x y\\", '\\"', 'a\\"b'],
+    ['say "hi"', '{"a":"b"}', '""', '"'], ['{"a":"b & c","d":"<e> | ^f (g)"}', "after"], ['x" & echo injected & "', "after"],
+    ["-c", 'x="a & b" %PATH:C=D%', "after"], ["한글 é", "tab\tx"],
+    // An odd quote moves what is quoted in every argument behind it.
+    ['"', "a & echo injected"], ['a"', "b | echo injected"], ['a"', "b > nul"], ['a"', "b^c"], ['a"', 'b" & echo injected'],
+    ['--flag="unclosed', "x&y"], ['12" monitor', "(y)", 'z"'], ['{"a":"b(1)"}', "after"], ['x" ) else echo injected "', "after"],
+  ];
+
+  test("npm's global, local and older shims and a launcher in front of them pass every argument on unchanged", () => {
+    const root = mkdtempSync(join(tmpdir(), "ocx args (x) "));
+    try {
+      const script = join(root, "echo.ts");
+      writeFileSync(script, "console.log(JSON.stringify(process.argv.slice(2)))");
+      const bin = join(root, "node_modules", ".bin");
+      mkdirSync(bin, { recursive: true });
+      const global = writeCmdShim(join(root, "codex-real.cmd"), script);
+      const local = writeCmdShim(join(bin, "codex.cmd"), script);
+      const wrap = (name: string, target: string): string => {
+        const wrapper = join(root, name);
+        writeFileSync(wrapper, buildWindowsCodexShim(target, "C:\\none\\bun.exe", "C:\\none\\cli.ts", "bundled", join(root, "token")));
+        return wrapper;
+      };
+      // npm 6 and older put the command into a block, which a parenthesis can end.
+      const older = join(root, "older.cmd");
+      writeFileSync(older, `@IF EXIST "%~dp0\\none.exe" (\r\n  "%~dp0\\none.exe" "${script}" %*\r\n) ELSE (\r\n  @"${process.execPath}" "${script}" %*\r\n)\r\n`);
+      const env = { ...process.env, OCX_SHIM_BYPASS: "1" };
+      const wrong: unknown[] = [];
+      for (const shim of [global, local, older, wrap("codex.cmd", global), wrap("codex-local.cmd", local)]) {
+        for (const args of cases) {
+          const { file, args: argv, options } = commandInvocation(shim, args, "win32", { env });
+          const { stdout, stderr } = spawnSync(file, argv, { ...options, cwd: root, env, encoding: "utf8", windowsHide: true });
+          if (stdout.trim() !== JSON.stringify(args)) wrong.push({ shim, args, stdout, stderr });
+        }
+      }
+      expect(wrong).toEqual([]);
+    } finally { removeTreeWithRetry(root); }
+  }, 60_000);
 });
 
 describe("shellInvocation (sh -c analog)", () => {

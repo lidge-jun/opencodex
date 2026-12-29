@@ -1,20 +1,24 @@
-import { beginCodexWriteSection, publishCodexArtifact, publishCodexConfigIfUnchanged } from "./inject/config-write-section";
+import { beginCodexWriteSection, publishCodexArtifact, publishCodexConfigIfUnchanged, replaceIfUnchanged, settleInterruptedCodexChange } from "./inject/config-write-section";
 import { createHash } from "node:crypto";
 import type { AtomicWriteHooks } from "../config/atomic-write";
-import { existsSync, lstatSync, readFileSync, unlinkSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteFile, withConfigMutationLockSync } from "../config";
 import { assertCodexHomeOwner, codexHomeIsAbsent, CODEX_HOME_JOURNAL_FILE, CodexHomeOwnerRefusal, opencodexHomeForInjection, readCodexHomeJournal, type CodexHomeOwnerRefusalReason } from "./codex-home-owner";
-import { hasInjectedCodexRouting } from "./injected-marker";
+import { hasInjectedCodexRouting, REALTIME_WS_BASE_URL_KEY, rootTomlString } from "./injected-marker";
+import { codexCoordinatorHasNoRow } from "./coordinator-doctor";
 import { readBoundedCodexConfig } from "./inject/bounded-config-reader";
-import { ConfigWriteContentChanged, configWriteLockFailureMessage, withConfigWriteLockHeld } from "./config-write-lock";
+import { externalCodexModelProvider } from "./inject/config-toml";
+import { CONFIG_WRITE_LOCKED_MESSAGE, ConfigWriteContentChanged, configWriteLockFailureMessage, ConfigWriteLockRefusal, recordPublishedCodexProfile, withConfigWriteLockHeld } from "./config-write-lock";
 import type { LockHandle } from "./config-write-lock";
 import { CODEX_HOME, CODEX_CONFIG_PATH, CODEX_PROFILE_PATH, resolveCodexCatalogPath } from "./paths";
 import { holderPidMayBeAlive, observeRecordedHolder, selfHolderIdentity, type ProcessHolderIo } from "../lib/process-holder.mjs";
 import { transformManagedSubagentDefaults, type WrittenSubagentDefaults } from "./subagent-defaults";
 import { appendInjectedRootHistory, captureJournalConfigFields, ownedJournalCatalogBinding, parseInjectedRootHistory, restoreJournalConfigFields, snapshotDisconnectRecovery, type InjectedRootHistory, type InjectedRootKey, type JournalConfigFields } from "./journal-config-restore";
-import { JOURNAL_PATH, removeJournal } from "./journal-file";
+import { JOURNAL_PATH, journalCanBeRemoved, journalIsMissing, removeJournal } from "./journal-file";
 
+import { automaticCodexWriteSkip, codexChangeRecorded, dropSettledCodexChange, interruptedCodexChange, settleCodexChange, stuckCodexEvidence, UNSETTLED_CODEX_CHANGE } from "./change-record";
+import { dropCodexRestore, dropSupersededCodexRestore, interruptedCodexRestore, noteCarriedOnRestoreDone, noteCarriedOnRestoreUndone } from "./restore-record";
 export { JOURNAL_PATH, removeJournal };
 
 export type JournalOwner =
@@ -133,6 +137,8 @@ export interface RestoreJournalResult {
   /** An unchanged generated profile could not be restored; distinct from a preserved user edit. */
   profileRestoreFailed?: true;
   ownershipRefusal?: CodexHomeOwnerRefusalReason;
+  /** The journal cannot be removed. Asked before the first write, so usually nothing was written. */
+  journalRetained?: true;
   configRestored: boolean;
   profileRestored: boolean;
   /** True only when restore rewrote or removed a file (not when state was already original). */
@@ -165,9 +171,10 @@ function compareJournalState(journal: Journal, config: string | null, profile: s
   const originalProfile = journal.originalProfile === null
     ? null
     : Buffer.from(journal.originalProfile, "base64").toString("utf-8");
-  const configAlreadyOriginal = config === originalConfig;
-  const profileAlreadyOriginal = profile === originalProfile;
   const configHashKnown = typeof journal.injectedConfigHash === "string" && journal.injectedConfigHash.length > 0;
+  // A first connection makes the missing file, and its original is empty. Without the hash nothing proves that it was one.
+  const configAlreadyOriginal = config === originalConfig || (config === null && originalConfig === "" && configHashKnown);
+  const profileAlreadyOriginal = profile === originalProfile;
   const profileHashKnown = journal.injectedProfileHash !== undefined;
   return {
     originalConfig,
@@ -304,6 +311,17 @@ export interface WriteJournalOptions {
   owner?: { kind: "process" } | { kind: "client"; apiKeyId: string };
 }
 
+/** Whether a connection takes this config.toml for the original and replaces the journal with a new snapshot. */
+export function journalBaselineIsNative(nativeInput: string): boolean {
+  // Value evidence survives an app rewrite that drops the ownership comments, including one that
+  // puts back an EARLIER injection's URL from the app's own copy of the file.
+  const ownsRoot = (key: Parameters<typeof journaledInjectedRootValues>[0]) => {
+    const value = rootTomlString(nativeInput, key);
+    return value !== null && journaledInjectedRootValues(key, { readOnly: true }).includes(value);
+  };
+  return !hasInjectedCodexRouting(nativeInput) && !ownsRoot("openai_base_url") && !ownsRoot(REALTIME_WS_BASE_URL_KEY);
+}
+
 /**
  * Snapshot the pre-injection Codex state.
  *
@@ -350,7 +368,7 @@ export function writeJournal(options: WriteJournalOptions = {}, hooks: AtomicWri
       : { kind: "process", pid: process.pid, ...selfHolderIdentity() },
     timestamp: new Date().toISOString(),
   };
-  atomicWriteFile(JOURNAL_PATH, JSON.stringify(journal), undefined, hooks);
+  atomicWriteFile(JOURNAL_PATH, JSON.stringify(journal), undefined, { ...hooks, syncBeforeRename: true });
 }
 
 export interface InjectedJournalOwnership {
@@ -372,11 +390,20 @@ export function markJournalInjectedState(
   ownership: InjectedJournalOwnership,
   hooks: AtomicWriteHooks = {},
 ): void {
+  const text = injectedJournalText(config, profile, ownership);
+  if (text !== null) atomicWriteFile(JOURNAL_PATH, text, undefined, { ...hooks, syncBeforeRename: true });
+}
+
+/**
+ * The journal once `config` and `profile` are written, or null without a journal. An injection computes it before it
+ * replaces config.toml, so that a process that dies in between leaves the evidence in its change record.
+ */
+export function injectedJournalText(config: string, profile: string | null, ownership: InjectedJournalOwnership): string | null {
   assertCodexHomeOwner(CODEX_HOME);
   const inspection = readCodexHomeJournal(JOURNAL_PATH);
   if (inspection.kind === "unknown") throw new CodexHomeOwnerRefusal("owner-unknown");
   const journal = inspection.kind === "read" ? inspection.journal as unknown as Journal : null;
-  if (!journal) return;
+  if (!journal) return null;
   // The first exact injected config is the only safe whole-snapshot restore boundary for
   // the first native snapshot. A later reinjection may preserve user edits made while routed;
   // hashing those newer bytes and restoring the first snapshot would delete those edits.
@@ -406,7 +433,7 @@ export function markJournalInjectedState(
     experimental_realtime_ws_base_url: ownership.injectedRealtimeWsBaseUrl,
   });
   journal.opencodexHome = opencodexHomeForInjection(journal.opencodexHome);
-  atomicWriteFile(JOURNAL_PATH, JSON.stringify(journal), undefined, hooks);
+  return JSON.stringify(journal);
 }
 
 /**
@@ -482,7 +509,7 @@ export function releaseJournalHomeBinding(hooks: AtomicWriteHooks = {}): void {
   if (inspection.kind === "unknown") throw new CodexHomeOwnerRefusal("owner-unknown");
   if (inspection.kind === "missing" || inspection.journal.opencodexHome === undefined) return;
   delete inspection.journal.opencodexHome;
-  atomicWriteFile(JOURNAL_PATH, JSON.stringify(inspection.journal), undefined, hooks);
+  atomicWriteFile(JOURNAL_PATH, JSON.stringify(inspection.journal), undefined, { ...hooks, syncBeforeRename: true });
 }
 
 // Kept compatible with existing read-only callers; invalid evidence is never cleanup authority.
@@ -509,7 +536,11 @@ export function journalOwner(options: { readOnly?: boolean } = {}): JournalOwner
 }
 
 export function restoreJournalState(
-  options: { heldConfigWriteLock?: LockHandle; preserveConfigEdits?: boolean; recoverConfigForClient?: string; deferRemoval?: boolean; beforeWrite?: () => void } = {},
+  options: { heldConfigWriteLock?: LockHandle; preserveConfigEdits?: boolean; recoverConfigForClient?: string; deferRemoval?: boolean; beforeWrite?: () => void;
+    /** Called as soon as config.toml was written, because a later step can still throw. */
+    configWritten?: (written: boolean) => void;
+    /** The caller can still put the journal back, so it drops the record of an interrupted connection itself at the end. */
+    undoable?: boolean } = {},
 ): RestoreJournalResult {
   if (codexHomeIsAbsent(CODEX_HOME)) return {
     configRestored: false, profileRestored: false, configRewritten: false, profileRewritten: false,
@@ -523,7 +554,13 @@ export function restoreJournalState(
       configChanged: false, profileChanged: false, complete: false, unverified: true, ownershipRefusal: error.reason };
   }
   beginCodexWriteSection(held);
-  options.beforeWrite?.();
+  // Settling can replace the journal, so it belongs behind the caller's check like every other write.
+  const { beforeWrite } = options;
+  const change = beforeWrite
+    ? withConfigMutationLockSync(() => { beforeWrite(); return settleCodexChange(held); }) : settleCodexChange(held);
+  if (change === "ambiguous" || change === "unreadable" || interruptedCodexRestore()?.unreadable) return { configRestored: false, profileRestored: false, configRewritten: false, profileRewritten: false,
+    configChanged: false, profileChanged: false, complete: false, unverified: true };
+  dropSupersededCodexRestore();
   const journal = readJournal();
   if (!journal) {
     return { configRestored: false, profileRestored: false, configRewritten: false, profileRewritten: false,
@@ -574,6 +611,15 @@ export function restoreJournalState(
       complete: false, unverified: false, profileRestoreFailed: true as const,
     };
   }
+  const writes = (configUnchanged || fieldRestore !== null) && !comparison.configAlreadyOriginal || profileUnchanged && !comparison.profileAlreadyOriginal;
+  if (writes && !journalCanBeRemoved()) {
+    return {
+      configRestored: comparison.configAlreadyOriginal, profileRestored: comparison.profileAlreadyOriginal,
+      configRewritten: false, profileRewritten: false,
+      configChanged: !configUnchanged, profileChanged: !profileUnchanged,
+      complete: false, unverified: false, journalRetained: true as const,
+    };
+  }
   assertCodexHomeOwner(CODEX_HOME);
   options.beforeWrite?.();
   const recoveryBackupDir = recovery
@@ -582,20 +628,23 @@ export function restoreJournalState(
   let profileRestored = comparison.profileAlreadyOriginal;
   let configRewritten = false;
   let profileRewritten = false;
+  const wasUnclear = interruptedCodexRestore()?.unclear === true;
+  const restoredConfig = fieldRestore ?? comparison.originalConfig;
   if ((configUnchanged || fieldRestore !== null) && !configRestored) {
-    const restoredConfig = fieldRestore ?? comparison.originalConfig;
     // Published only over the bytes this decision was computed from; a write that landed since
     // is refused rather than replaced, and the journal stays for a retry.
     if (restoredConfig !== currentConfig) {
       options.beforeWrite?.();
-      publishCodexConfigIfUnchanged(held, "journal", currentConfig, restoredConfig);
-      configRewritten = true;
+      publishCodexConfigIfUnchanged(held, "journal", currentConfig, restoredConfig, () => { configRewritten = true; options.configWritten?.(true); });
     }
     configRestored = true;
   }
   if (profileUnchanged && !profileRestored) {
+    const publish = replaceIfUnchanged(currentProfile, comparison.originalProfile, {
+      site: "profile", published: () => recordPublishedCodexProfile(held, comparison.originalProfile),
+    });
     if (comparison.originalProfile !== null) {
-      publishCodexArtifact(CODEX_PROFILE_PATH, held, (path, hooks) => atomicWriteFile(path, comparison.originalProfile!, undefined, hooks));
+      publishCodexArtifact(CODEX_PROFILE_PATH, held, publish);
       profileRestored = true;
       profileRewritten = true;
     } else if (existsSync(CODEX_PROFILE_PATH)) {
@@ -605,20 +654,51 @@ export function restoreJournalState(
       // not be there. ENOENT is the one benign outcome: the file is already gone, which is
       // the state we wanted.
       try {
-        publishCodexArtifact(CODEX_PROFILE_PATH, held, (path, hooks) => { hooks.validateBeforeRename?.(path); unlinkSync(path); hooks.afterRename?.(path); });
+        publishCodexArtifact(CODEX_PROFILE_PATH, held, publish);
         profileRestored = true;
         profileRewritten = true;
       } catch (error) {
+        // An edit since the comparison is refused like one of config.toml, and can be retried.
+        if (error instanceof ConfigWriteContentChanged) throw error;
         profileRestored = (error as NodeJS.ErrnoException).code === "ENOENT";
       }
     } else {
       profileRestored = true;
     }
   }
-  let complete = configRestored && profileRestored;
+  let complete = configRestored && profileRestored, journalRetained = false;
   if (complete && !options.deferRemoval) {
     try { publishCodexArtifact(JOURNAL_PATH, held, (_path, hooks) => removeJournal(hooks)); }
     catch { complete = false; }
+    // removeJournal() does not say when it failed, and what the journal describes is not over while it is there.
+    if (!journalIsMissing()) {
+      complete = false;
+      journalRetained = true;
+      // Left behind it would be replayed over a later edit. So the files go back to what it describes, and a later try does all
+      // of it. A restore that can undo everything does that itself.
+      if (!options.undoable && (configRewritten || profileRewritten)) {
+        // Each file on its own: one that somebody changed meanwhile stays, and must not keep the other from going back.
+        const back = (takeBack: () => void): void => {
+          try { takeBack(); } catch (error) {
+            console.error(`⚠️ A Codex file could not be taken back after its recovery failed, and was left as it is (${error instanceof Error ? error.message : String(error)}).`);
+          }
+        };
+        if (configRewritten && currentConfig !== null) back(() => publishCodexConfigIfUnchanged(held, "compensate", restoredConfig, currentConfig, () => {
+          configRewritten = false;
+          configRestored = comparison.configAlreadyOriginal;
+          options.configWritten?.(false);
+        }));
+        if (profileRewritten) back(() => publishCodexArtifact(CODEX_PROFILE_PATH, held, replaceIfUnchanged(comparison.originalProfile, currentProfile, {
+          site: "compensate", published: () => {
+            recordPublishedCodexProfile(held, currentProfile);
+            profileRewritten = false;
+            profileRestored = comparison.profileAlreadyOriginal;
+          },
+        })));
+        if (!wasUnclear && !configRewritten) back(() => noteCarriedOnRestoreUndone(held));
+      }
+    }
+    if (complete && !options.undoable) { dropSettledCodexChange(held); noteCarriedOnRestoreDone(held); }
   }
   return {
     ...(recoveryBackupDir ? { recoveryBackupDir } : {}),
@@ -630,6 +710,7 @@ export function restoreJournalState(
     profileChanged: !profileUnchanged,
     complete,
     unverified: false,
+    ...(journalRetained ? { journalRetained: true as const } : {}),
     ...(profileUnchanged && !profileRestored ? { profileRestoreFailed: true as const } : {}),
   };
   });
@@ -656,9 +737,12 @@ export function restoreJournal(): boolean {
   return restoreJournalState().complete;
 }
 
-/** A no-rewrite recovery is quiet only when the stale journal is actually gone. */
-function warnIfJournalRetained(): void {
-  if (existsSync(JOURNAL_PATH)) console.error("⚠️ Codex journal recovery found nothing to restore, but the journal could not be removed; it will be retried on the next start.");
+function warnIncomplete(restored: RestoreJournalResult): void {
+  const nothingToRestore = restored.journalRetained && restored.configRestored && restored.profileRestored && !restored.configRewritten && !restored.profileRewritten;
+  console.error(nothingToRestore
+    ? "⚠️ Codex journal recovery found nothing to restore, but the journal could not be removed; it will be retried on the next start."
+    : restored.journalRetained ? `⚠️ Codex journal recovery was incomplete, because the journal could not be removed (${JOURNAL_PATH}); check who may write there, then run ocx restore.`
+      : "⚠️ Codex journal recovery was incomplete; the journal was preserved — check the Codex files.");
 }
 
 export interface ReconcileJournalOptions {
@@ -701,6 +785,10 @@ export function adoptJournalForClient(apiKeyId: string, beforeWrite: () => void 
   const locked = withConfigWriteLockHeld(CODEX_CONFIG_PATH, undefined, (handle): JournalAdoption => {
     assertCodexHomeOwner(CODEX_HOME);
     beginCodexWriteSection(handle);
+    if (codexChangeRecorded()) {
+      const change = withConfigMutationLockSync(() => { beforeWrite(); return settleCodexChange(handle); });
+      if (change === "ambiguous" || change === "unreadable") throw new Error(UNSETTLED_CODEX_CHANGE);
+    }
     // Only a confirmed absence is safe; an unreadable journal may still hold a restorable owner.
     const inspection = readCodexHomeJournal(JOURNAL_PATH);
     if (inspection.kind === "unknown") throw new CodexHomeOwnerRefusal("owner-unknown");
@@ -711,7 +799,7 @@ export function adoptJournalForClient(apiKeyId: string, beforeWrite: () => void 
     return withConfigMutationLockSync(() => {
       beforeWrite();
       const adopted = JSON.stringify({ ...journal, owner: { kind: "client", apiKeyId } });
-      publishCodexArtifact(JOURNAL_PATH, handle, (path, hooks) => atomicWriteFile(path, adopted, undefined, hooks));
+      publishCodexArtifact(JOURNAL_PATH, handle, (path, hooks) => atomicWriteFile(path, adopted, undefined, { ...hooks, syncBeforeRename: true }));
       return "adopted" as const;
     });
   });
@@ -719,15 +807,136 @@ export function adoptJournalForClient(apiKeyId: string, beforeWrite: () => void 
   return locked.value;
 }
 
+const FINISH_WAIT_MS = 1_000;
+
 /**
- * A recovery that found config.toml changed after it read it wrote nothing and kept the journal.
+ * What a connection does before it decides anything. An injection that died before its coordinator commit left routing
+ * without a row, which no later one may adopt, so its routing goes out first, as at every start. An unfinished restore is
+ * taken to its end, so nothing half restored becomes the new original. Returns why nothing may be written, or null.
+ * "automatic" is for a sync nobody asked for: it asks again under the lock whether a restore became unclear since it began.
+ * "changed" is called with true when config.toml was written, and with false when that write was taken back.
+ */
+export async function finishInterruptedCodexWork(allowed?: () => void, automatic = false, changed?: (written: boolean) => void): Promise<string | null> {
+  try {
+    const left = await finishInterrupted("connecting", !automatic ? allowed : () => {
+      allowed?.();
+      const skip = automaticCodexWriteSkip();
+      if (skip) throw new AutomaticWriteHeldBack(skip.message);
+    }, changed);
+    if (left === null || left.kind !== "routing") return left?.reason ?? null;
+    // With a row a connection goes over what is left. Without one it is refused, and that has to be known before the catalog.
+    return codexCoordinatorHasNoRow() ? left.reason : null;
+  } catch (error) {
+    if (error instanceof AutomaticWriteHeldBack) return error.message;
+    throw error;
+  }
+}
+
+class AutomaticWriteHeldBack extends Error {}
+
+const notTakenOut = (reason: string): string =>
+  `${reason} It could not be taken out completely now. Check config.toml and opencodex.config.toml, then run ocx restore, or ocx restore --set-aside-interrupted to keep your files as they are with a backup.`;
+
+/**
+ * The same for a person's sync that does not connect Codex, because it is off, not selected, or owned by another provider.
+ * An unclear restore is not a sync's business, so that is a reason to write nothing.
+ */
+export async function finishInterruptedCodexConnection(beforeWrite?: () => void, changed?: (written: boolean) => void): Promise<string | null> {
+  return (await finishInterrupted("syncing", beforeWrite, changed))?.reason ?? null;
+}
+
+/** The same for a person's restore under another provider, which finishes an interrupted restore as well. It does not wait for the lock: a caller that can has it already. */
+export function finishBeforeExternalRestore(beforeWrite?: () => void, held?: LockHandle): string | null {
+  return finishOnce("restoring", beforeWrite, undefined, held)?.reason ?? null;
+}
+
+/**
+ * "routing": it is still in the files, under the built-in provider, and the journal stays with it. "busy": somebody else has the
+ * lock. "refused": nothing may be built on what is there.
+ */
+type Unfinished = { kind: "routing" | "busy" | "refused"; reason: string };
+type FinishPurpose = "connecting" | "syncing" | "restoring";
+
+/** The lock can be held by this process, by an operation that waits for something. So this waits without blocking it. */
+async function finishInterrupted(purpose: FinishPurpose, beforeWrite?: () => void, changed?: (written: boolean) => void): Promise<Unfinished | null> {
+  const deadline = performance.now() + FINISH_WAIT_MS;
+  for (;;) {
+    const left = finishOnce(purpose, beforeWrite, changed);
+    if (left?.kind !== "busy" || performance.now() >= deadline) return left;
+    await Bun.sleep(25);
+  }
+}
+
+/**
+ * Settle what was interrupted and take it out. Judging and writing are one step under the config lock: another writer can
+ * finish it while this waits, and connect again, and that connection is not ours to undo.
+ */
+function finishOnce(purpose: FinishPurpose, beforeWrite?: () => void, changed?: (written: boolean) => void, heldLock?: LockHandle): Unfinished | null {
+  if (!codexChangeRecorded() && !interruptedCodexRestore()) return null;
+  const refused = (reason: string): Unfinished => ({ kind: "refused", reason });
+  const locked = withConfigWriteLockHeld(CODEX_CONFIG_PATH, heldLock, (held): Unfinished | null => {
+    assertCodexHomeOwner(CODEX_HOME);
+    beginCodexWriteSection(held);
+    if (beforeWrite) withConfigMutationLockSync(() => { beforeWrite(); settleCodexChange(held); });
+    else settleCodexChange(held);
+    const stuck = stuckCodexEvidence(true);
+    if (stuck) return refused(stuck);
+    const change = interruptedCodexChange(true), restore = interruptedCodexRestore();
+    if (purpose === "syncing" && restore?.unclear) return refused(restore.reason);
+    const unfinished = change ?? (purpose === "connecting" || (purpose === "restoring" && !restore?.configDone) ? restore : null);
+    if (!unfinished) return null;
+    const { complete } = restoreJournalState({ heldConfigWriteLock: held, preserveConfigEdits: true, beforeWrite, configWritten: changed });
+    if (complete) return null;
+    const text = existsSync(CODEX_CONFIG_PATH) ? readFileSync(CODEX_CONFIG_PATH, "utf8") : "";
+    if (journalIsMissing()) {
+      // There is nothing left to take out of a file that another provider owns. What a restore still has to do is the rest.
+      if (purpose === "connecting" && externalCodexModelProvider(text)) noteCarriedOnRestoreDone(held);
+      return null;
+    }
+    // What was just tried can have changed what there is to say.
+    const reason = (interruptedCodexChange(true) ?? interruptedCodexRestore())?.reason ?? unfinished.reason;
+    const late = stuckCodexEvidence(true);
+    if (late) return refused(late);
+    if (purpose !== "connecting") return refused(notTakenOut(reason));
+    if (!change && restore?.configDone) return null;
+    // The journal can hold the only copy of what was replaced. A connection keeps it only while something of ours is still in
+    // config.toml: it takes the files of a native home for the original, and under another provider the journal goes.
+    const kept = !journalBaselineIsNative(text) && !externalCodexModelProvider(text);
+    return { kind: kept ? "routing" : "refused", reason: notTakenOut(reason) };
+  });
+  if (locked.ok) return locked.value;
+  // Another writer has the files. What was interrupted is still open, so nothing may be built on it.
+  if (locked.error === "locked") return { kind: "busy", reason: CONFIG_WRITE_LOCKED_MESSAGE };
+  throw new ConfigWriteLockRefusal(locked);
+}
+
+/**
+ * Routing without a coordinator row, and without a record that says so: an older version died while connecting. It goes out
+ * as at a start, and then a row can be made. A row that is there by now belongs to a connection that went through meanwhile.
+ */
+export function takeOutRoutingWithoutRow(beforeWrite: () => void, changed?: (written: boolean) => void): boolean {
+  try {
+    return restoreJournalState({ preserveConfigEdits: true, configWritten: changed, beforeWrite: () => {
+      beforeWrite();
+      if (!codexCoordinatorHasNoRow()) throw new ConnectedMeanwhile();
+    } }).complete;
+  } catch (error) {
+    if (error instanceof ConnectedMeanwhile) return false;
+    throw error;
+  }
+}
+
+class ConnectedMeanwhile extends Error {}
+
+/**
+ * A recovery that found a file changed after it read it left that file alone and kept the journal.
  * That is a reason to retry on a later start, not to abort this one.
  */
 function deferOnConcurrentWrite(restore: () => RestoreJournalResult): RestoreJournalResult | null {
   try { return restore(); }
   catch (error) {
     if (!(error instanceof ConfigWriteContentChanged)) throw error;
-    console.error("⚠️ Codex config.toml changed during journal recovery; nothing was overwritten and the journal was kept for the next start.");
+    console.error("⚠️ A Codex configuration file changed during journal recovery; the change was not overwritten and the journal was kept for the next start.");
     return null;
   }
 }
@@ -742,8 +951,15 @@ export function reconcileJournal(options: ReconcileJournalOptions = {}): boolean
     return false;
   }
   beginCodexWriteSection(handle);
+  const change = settleCodexChange(handle);
+  if (change === "ambiguous" || change === "unreadable") {
+    console.error(`⚠️  ${interruptedCodexChange()?.reason ?? UNSETTLED_CODEX_CHANGE}`);
+    return false;
+  }
   const journal = readJournal();
   if (!journal) return false;
+  const unfinished = interruptedCodexRestore();
+  if (unfinished?.unclear) { console.error(`⚠️  ${unfinished.reason}`); return false; }
   const owner = journal.owner ?? (Number.isSafeInteger(journal.pid) && journal.pid > 0 ? { kind: "process" as const, pid: journal.pid } : null);
   if (owner?.kind === "client") {
     if (options.activeClientApiKeyId === owner.apiKeyId) return false;
@@ -753,13 +969,11 @@ export function reconcileJournal(options: ReconcileJournalOptions = {}): boolean
       console.error("⚠️ Codex journal recovery was not verified; current configuration files and the journal were preserved.");
       return false;
     }
-    if (!restored.complete) {
-      console.error("⚠️ Codex journal recovery was incomplete; the journal was preserved — check the Codex files.");
-      return false;
-    }
+    if (!restored.complete) { warnIncomplete(restored); return false; }
+    if (unfinished && !unfinished.configDone) dropCodexRestore();
     // Warn only when restore actually rewrote state; an already-original
     // snapshot still cleans itself up but has nothing to report.
-    if (!restored.configRewritten && !restored.profileRewritten) { warnIfJournalRetained(); return false; }
+    if (!restored.configRewritten && !restored.profileRewritten) return false;
     console.error(`⚠️  Uncommitted or mismatched client routing (${owner.apiKeyId}) was restored from the Codex journal.`);
     return true;
   }
@@ -772,7 +986,7 @@ export function reconcileJournal(options: ReconcileJournalOptions = {}): boolean
     // Published like every other journal write, so a replaced Codex home is refused rather
     // than overwritten; a refusal preserves both the journal and the config.
     const adopted = JSON.stringify({ ...journal, pid: process.pid, owner: { kind: "process", pid: process.pid, ...selfHolderIdentity() } });
-    try { publishCodexArtifact(JOURNAL_PATH, handle, (path, hooks) => atomicWriteFile(path, adopted, undefined, hooks)); }
+    try { publishCodexArtifact(JOURNAL_PATH, handle, (path, hooks) => atomicWriteFile(path, adopted, undefined, { ...hooks, syncBeforeRename: true })); }
     catch { console.error("⚠️ The Codex journal handed over by an update could not be adopted; the journal and configuration were preserved."); }
     return false;
   }
@@ -784,14 +998,12 @@ export function reconcileJournal(options: ReconcileJournalOptions = {}): boolean
     console.error("⚠️ Codex journal recovery was not verified; current configuration files and the journal were preserved.");
     return false;
   }
-  if (!restored.complete) {
-    console.error("⚠️ Codex journal recovery was incomplete; the journal was preserved — check the Codex files.");
-    return false;
-  }
+  if (!restored.complete) { warnIncomplete(restored); return false; }
+  if (unfinished && !unfinished.configDone) dropCodexRestore();
   // Warn only when restore actually rewrote state. A stale journal whose
   // artifacts are already original still cleans itself up (complete removes
   // it) but has nothing to report — claiming a restore then cries wolf.
-  if (!restored.configRewritten && !restored.profileRewritten) { warnIfJournalRetained(); return false; }
+  if (!restored.configRewritten && !restored.profileRewritten) return false;
   console.error(`⚠️  Previous session (PID ${processOwner.pid}) did not shut down cleanly. Codex state restored from journal.`);
   return true;
   });

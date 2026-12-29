@@ -1,6 +1,7 @@
 import { projectAntigravitySelectedModels } from "../providers/antigravity-effort-families";
 import { configuredUltraFastSlugs, retainedFlexPolicyBySlug } from "./catalog/configured-tiers";
 import { join } from "node:path";
+import { automaticCodexWriteSkip } from "./change-record";
 import { compareCatalogHealPaths } from "./catalog/heal-observation";
 
 import { getConfigDir, ultraFastTierEnabled, websocketsEnabled, withExpectedConfigGenerationSync } from "../config";
@@ -126,6 +127,7 @@ import type {
   ConvergeRequest,
 } from "./convergence-types";
 import { observedUltraFastModelsBySelector } from "./catalog/native-ultrafast";
+import { clientWriteRefusal } from "../features/kill-switches";
 
 export interface CatalogWriteReceipt {
   readonly keyedBackup: "written" | "preserved" | "not-requested";
@@ -141,9 +143,10 @@ export type CodexCatalogCommitResult =
   /**
    * `unbacked-routed-removal`: the candidate drops routed namespaces config.json does not back, or
    * clears every routed row while config.json is unreadable. `foreign-owner`: this Codex home is
-   * bound to another OPENCODEX_HOME (#6529).
+   * bound to another OPENCODEX_HOME (#6529). `client-writers`: the kill switch was turned on meanwhile.
+   * `recovery-pending`: an interrupted write left something that only a person can decide.
    */
-  | { readonly kind: "refused"; readonly reason: "source-unreadable" | "source-ambiguous" | "target-unsafe" | "unbacked-routed-removal" | "foreign-owner" | "owner-unknown" }
+  | { readonly kind: "refused"; readonly reason: "source-unreadable" | "source-ambiguous" | "target-unsafe" | "unbacked-routed-removal" | "foreign-owner" | "owner-unknown" | "client-writers" | "recovery-pending" }
   | { readonly kind: "failed"; readonly surface: "disk"; readonly writes: CatalogWriteReceipt };
 
 declare const catalogCandidateBrand: unique symbol;
@@ -720,6 +723,8 @@ export async function commitCodexCatalogCandidate(
     const acquired = withCatalogWriteSerialization(state.home, permit => {
       state.consumed = true;
       const guarded = withExpectedConfigGenerationSync(state.generation, () => {
+        if (clientWriteRefusal() !== null) return { kind: "refused", reason: "client-writers" } as const;
+        if (automaticCodexWriteSkip() !== null) return { kind: "refused", reason: "recovery-pending" } as const;
         const invalid = revalidateCandidate(state);
         if (invalid) return invalid;
         if (lifecycle.expectedCatalogPath !== undefined && compareCatalogHealPaths(state.catalog.path, lifecycle.expectedCatalogPath) !== "same") {

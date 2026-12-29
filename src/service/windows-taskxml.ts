@@ -9,6 +9,8 @@ import { serviceApiTokenFilePath } from "../lib/service-secrets";
 import { windowsEnvIndirectBatchPathList, windowsEnvIndirectBatchValue } from "../lib/win-paths";
 import { cachedCurrentWindowsIdentity, resolveCurrentWindowsPrincipal, WINDOWS_PRINCIPAL_LOOKUP_TIMEOUT_MS } from "../lib/windows-user-principal";
 import { resolveServiceListenPort, resolvedProxyEnv } from "./definition";
+import { windowsSelectorLines } from "../update/selector.mjs";
+import { serviceSelector, type ServiceSelector } from "./startup-selector";
 import { cliEntry, filterTransientServicePath, serviceLogPath, currentCodexSqliteHomeAbsolute, currentWindowsServiceCodexHome, currentOpenCodexHome } from "./state";
 
 /**
@@ -71,6 +73,91 @@ function taskXmlRunLevelAcceptable(principal: string): boolean {
   return value === "leastprivilege" || value === "highestavailable";
 }
 
+// #1942/#1849: a power loss between the two renames of an update leaves no package folder. This wrapper lives outside
+// the package tree, so it can put the previous version back when the launcher itself is gone.
+const packageRestoreLines = [
+  ":restore_backup",
+  '>>"%OCX_SERVICE_LOG%" echo [%DATE% %TIME%] install incomplete - looking for a transactional-update backup to restore',
+  // Every updater swaps whole folders, so an interrupted swap leaves none. A folder that is there, even an
+  // incomplete one, belongs to somebody else, such as an npm install that is still running.
+  'if exist "%OCX_PKG_DIR%" goto no_backup',
+  // While a state restore of any update is unfinished, or its record cannot be read, some files are from before the
+  // update and some from after it, and no version may be put back over them. This is unfinishedRestore in
+  // src/update/npm-state-snapshot.mjs: only an attempt without both files, or with one of these three states, is safe.
+  // A fence is one line that starts with these fields, names one state and ends with a value. Any other text counts as
+  // unfinished. This is no JSON parser: the updater replaces the file as a whole, and a program that could parse it would be
+  // one more thing that has to work here. "find" writes the line end of Windows, without which findstr knows no end of a line.
+  'set "OCX_RESTORE_OPEN="',
+  // A folder that may not be listed looks like an empty one to "for" and "if exist".
+  'if exist "%OPENCODEX_HOME%\\backups" (dir /a "%OPENCODEX_HOME%\\backups" >nul 2>&1 || set "OCX_RESTORE_OPEN=1")',
+  'for /d %%S in ("%OPENCODEX_HOME%\\backups\\update-*") do for /f "tokens=1* delims=-" %%T in ("%%~nxS") do (',
+  '  dir /a "%%S" >nul 2>&1 || set "OCX_RESTORE_OPEN=1"',
+  '  if exist "%%S\\update-snapshot-fence.json" (',
+  "    findstr /r " + ["creating", "incomplete", "complete"].map(state => '/c:"^{.schema.:1,.attemptId.:.%%U.,.state.:.' + state + '.[,}]"').join(" ")
+    + ' "%%S\\update-snapshot-fence.json" >nul 2>&1 || set "OCX_RESTORE_OPEN=1"',
+  '    findstr /r /c:".state.:.in-progress." /c:".state.:.failed." "%%S\\update-snapshot-fence.json" >nul 2>&1 && set "OCX_RESTORE_OPEN=1"',
+  '    "%SystemRoot%\\System32\\find.exe" /v "" <"%%S\\update-snapshot-fence.json" | findstr /r /c:"[^:,{]}$" >nul 2>&1 || set "OCX_RESTORE_OPEN=1"',
+  '  ) else if exist "%%S\\update-snapshot-manifest.json" set "OCX_RESTORE_OPEN=1"',
+  ")",
+  "if defined OCX_RESTORE_OPEN goto restore_open",
+  'if exist "%OCX_PKG_DIR%\\..\\.ocx-restore" goto restore_kept',
+  // Without that file a journal says that no swap was interrupted. Older backups are from before it.
+  'if exist "%OPENCODEX_HOME%\\update\\journal.json" goto no_backup',
+  'for /f "delims=" %%B in (\'dir /b /ad /o-n "%OCX_PKG_DIR%\\..\\.ocx-backup-*" 2^>nul\') do (',
+  '  if exist "%OCX_PKG_DIR%\\..\\%%B\\opencodex\\package.json" (',
+  '    move "%OCX_PKG_DIR%\\..\\%%B\\opencodex" "%OCX_PKG_DIR%" >nul 2>&1',
+  '    if exist "%OCX_PKG_DIR%\\package.json" (',
+  "      goto backup_restored",
+  "    )",
+  "  )",
+  ")",
+  "goto no_backup",
+  // The updater names the one folder to put back before it moves anything (markRestorable in src/update/lkg.mjs).
+  // The name is only compared, and nothing from the kept version runs, because this process holds the service token.
+  ":restore_kept",
+  // The updater may still be alive between its renames, which takes it an instant.
+  "ping -n 6 127.0.0.1 >nul",
+  'if exist "%OCX_PKG_DIR%" goto no_backup',
+  'for /f "delims=" %%B in (\'dir /b /ad "%OCX_PKG_DIR%\\..\\.ocx-lkg-*" 2^>nul\') do (',
+  '  findstr /l /x /c:"%%B" "%OCX_PKG_DIR%\\..\\.ocx-restore" >nul 2>&1 && ren "%OCX_PKG_DIR%\\..\\%%B" "opencodex" >nul 2>&1 && goto kept_restored',
+  ")",
+  ":no_backup",
+  '>>"%OCX_SERVICE_LOG%" echo [%DATE% %TIME%] no restorable backup found',
+  "goto :eof",
+  ":restore_open",
+  '>>"%OCX_SERVICE_LOG%" echo [%DATE% %TIME%] nothing was put back, because restoring the settings from before an update is not finished',
+  "goto :eof",
+  // Unlike "move", "ren" fails when a package folder came back in the meantime. Bun starts next, without the launcher
+  // that would remove the file.
+  ":kept_restored",
+  'del /f /q "%OCX_PKG_DIR%\\..\\.ocx-restore" >nul 2>&1',
+  ":backup_restored",
+  '>>"%OCX_SERVICE_LOG%" echo [%DATE% %TIME%] restored previous install from transactional-update backup',
+  "goto :eof",
+];
+
+// A Desktop runtime has no package folder, so OCX_PKG_DIR is unset and this restores nothing. The lines stay exactly
+// as v2.100.38 wrote them: src/service-manager-probe.ts recognizes an installed wrapper of a release by this text, and
+// an unrecognized one makes the ownership of the service unknown.
+const standaloneRestoreLines = [
+  ":restore_backup",
+  '>>"%OCX_SERVICE_LOG%" echo [%DATE% %TIME%] install incomplete - looking for a transactional-update backup to restore',
+  'for /f "delims=" %%B in (\'dir /b /ad /o-n "%OCX_PKG_DIR%\\..\\.ocx-backup-*" 2^>nul\') do (',
+  '  if exist "%OCX_PKG_DIR%\\..\\%%B\\opencodex\\package.json" (',
+  '    if exist "%OCX_PKG_DIR%" rmdir /s /q "%OCX_PKG_DIR%" 2>nul',
+  '    move "%OCX_PKG_DIR%\\..\\%%B\\opencodex" "%OCX_PKG_DIR%" >nul 2>&1',
+  '    if exist "%OCX_PKG_DIR%\\package.json" (',
+  "      goto backup_restored",
+  "    )",
+  "  )",
+  ")",
+  '>>"%OCX_SERVICE_LOG%" echo [%DATE% %TIME%] no restorable backup found',
+  "goto :eof",
+  ":backup_restored",
+  '>>"%OCX_SERVICE_LOG%" echo [%DATE% %TIME%] restored previous install from transactional-update backup',
+  "goto :eof",
+];
+
 /**
  * Batch wrapper the scheduled task runs: restarts the proxy on exit, restores a transactional-update
  * backup when the install is gone, and waits while bundled Bun is still npm's placeholder.
@@ -84,7 +171,7 @@ export function buildWindowsServiceScript(
   entry = cliEntry(),
   port = resolveServiceListenPort(),
   proxyEnv: { name: string; value: string }[] = resolvedProxyEnv(),
-  options: { desktopRuntimeWaits?: number; desktopRuntimeQuickExits?: number } = {},
+  options: { desktopRuntimeWaits?: number; desktopRuntimeQuickExits?: number; selector?: ServiceSelector | null } = {},
 ): string {
   // Provenance rides along with the entry: a second durableBunRuntime() call here could
   // resolve differently from the binary the caller actually baked.
@@ -94,6 +181,12 @@ export function buildWindowsServiceScript(
   const waits = options.desktopRuntimeWaits ?? DESKTOP_RUNTIME_WAITS;
   const quickExits = options.desktopRuntimeQuickExits ?? DESKTOP_RUNTIME_QUICK_EXITS;
   const path = filterTransientServicePath(process.env.PATH ?? "", ";", "win32");
+  // The forms with a Desktop runtime have none. Their text stays that of v2.100.38 (src/service-manager-probe.ts).
+  const selector = options.selector === undefined ? serviceSelector({ bun, cli }) : options.selector;
+  const selectorLines = cli && selector ? windowsSelectorLines({
+    ...selector, port, logVariable: "OCX_SERVICE_LOG",
+    escape: value => windowsEnvIndirectBatchValue(value, windowsBatchValue),
+  }) : null;
   const lines = [
     "@echo off",
     "setlocal EnableExtensions DisableDelayedExpansion",
@@ -133,6 +226,8 @@ export function buildWindowsServiceScript(
     '>>"%OCX_SERVICE_LOG%" echo opencodex_home="%OPENCODEX_HOME%"',
     '>>"%OCX_SERVICE_LOG%" echo codex_home="%CODEX_HOME%"',
     '>>"%OCX_SERVICE_LOG%" echo token_file="%OCX_API_TOKEN_FILE%"',
+    // Ahead of the checks below, because the package folder may be missing.
+    ...(selectorLines?.before ?? []),
     // The package backup restore needs OCX_PKG_DIR, which a Desktop-runtime wrapper never has.
     fallback ? null : 'if not exist "%OCX_BUN%" (',
     fallback ? null : "  call :restore_backup",
@@ -218,26 +313,8 @@ export function buildWindowsServiceScript(
     cli ? '>>"%OCX_SERVICE_LOG%" echo [%DATE% %TIME%] installation is incomplete: CLI entry is missing; reinstall opencodex, then run ocx service repair' : null,
     cli ? "exit /b 3" : null,
     "",
-    // #1942/#1849: a power loss mid-swap leaves the live package dir missing/broken and
-    // a sibling .ocx-backup-* holding the previous version. This wrapper lives OUTSIDE
-    // the package tree, so it can restore when the launcher itself is gone — the exact
-    // window the in-launcher boot probe cannot reach.
-    ":restore_backup",
-    '>>"%OCX_SERVICE_LOG%" echo [%DATE% %TIME%] install incomplete - looking for a transactional-update backup to restore',
-    'for /f "delims=" %%B in (\'dir /b /ad /o-n "%OCX_PKG_DIR%\\..\\.ocx-backup-*" 2^>nul\') do (',
-    '  if exist "%OCX_PKG_DIR%\\..\\%%B\\opencodex\\package.json" (',
-    '    if exist "%OCX_PKG_DIR%" rmdir /s /q "%OCX_PKG_DIR%" 2>nul',
-    '    move "%OCX_PKG_DIR%\\..\\%%B\\opencodex" "%OCX_PKG_DIR%" >nul 2>&1',
-    '    if exist "%OCX_PKG_DIR%\\package.json" (',
-    "      goto backup_restored",
-    "    )",
-    "  )",
-    ")",
-    '>>"%OCX_SERVICE_LOG%" echo [%DATE% %TIME%] no restorable backup found',
-    "goto :eof",
-    ":backup_restored",
-    '>>"%OCX_SERVICE_LOG%" echo [%DATE% %TIME%] restored previous install from transactional-update backup',
-    "goto :eof",
+    ...(cli ? packageRestoreLines : standaloneRestoreLines),
+    ...(selectorLines?.routines ?? []),
   ].filter((line): line is string => Boolean(line));
   return `${lines.join("\r\n")}\r\n`;
 }

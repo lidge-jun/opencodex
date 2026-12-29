@@ -6,7 +6,7 @@
  * operation id per confirmation. Unconfirmed delivery stops posting and keeps
  * that attempt in the account controller across modal close/reopen.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useI18n, type Locale, type TFn, type TKey } from "../../i18n/shared";
 import { IconAlert, IconTicket } from "../../icons";
 import { ResetTicketBadge } from "../quota/ResetTicketBadge";
@@ -136,6 +136,11 @@ export function GrokResetCouponModal({ accountId, accountLabel, entry, controlle
   const coupons = couponsOf(entry);
   const next = coupons[0];
   const sessionBlocked = entry?.status === "ready" && !entry.sessionCanSpend;
+  const noticeId = useId();
+  const blockedBy = sessionBlocked ? noticeId : undefined;
+  const blockedNotice = sessionBlocked && (
+    <ResetSessionNotice id={noticeId} t={t} pairing={entry.sessionPairing} onPaired={() => { void controller.refresh(accountId); }} />
+  );
 
   const startConfirm = () => {
     if (unknown || sessionBlocked) return;
@@ -256,9 +261,9 @@ export function GrokResetCouponModal({ accountId, accountLabel, entry, controlle
                       <GrokCouponItem key={coupon.tokenId} coupon={coupon} index={index} isNext={index === 0} locale={locale} t={t} />
                     ))}
                   </div>
-                  {sessionBlocked && <ResetSessionNotice t={t} />}
+                  {blockedNotice}
                   <button type="button" className="btn btn-primary" style={{ marginTop: 12, width: "100%" }}
-                    onClick={startConfirm} disabled={redeeming || sessionBlocked}>
+                    onClick={startConfirm} disabled={redeeming || sessionBlocked} aria-describedby={blockedBy}>
                     {t("grokCoupon.useOne")}
                   </button>
                   <p className="card-sub text-caption" style={{ marginTop: 8, textAlign: "center" }}>{t("grokCoupon.fifoNote")}</p>
@@ -284,13 +289,14 @@ export function GrokResetCouponModal({ accountId, accountLabel, entry, controlle
                 </p>
               )}
               <p className="faint text-label">{t("grokCoupon.irreversible")}</p>
-              {sessionBlocked ? <ResetSessionNotice t={t} /> : outcome && message(outcome)}
+              {blockedNotice || (outcome && message(outcome))}
             </div>
             <div className="modal-actions">
               <button type="button" className="btn btn-ghost" onClick={() => setConfirming(false)} disabled={redeeming}>
                 {t("common.cancel")}
               </button>
-              <button ref={redeemRef} type="button" className="btn btn-primary" onClick={() => { void redeem(); }} disabled={redeeming || sessionBlocked}>
+              <button ref={redeemRef} type="button" className="btn btn-primary" onClick={() => { void redeem(); }}
+                disabled={redeeming || sessionBlocked} aria-describedby={blockedBy}>
                 {redeeming ? t("grokCoupon.redeeming") : t("grokCoupon.redeem")}
               </button>
             </div>

@@ -432,7 +432,7 @@ describe("validated PATH Bun policy", () => {
     expect(fixture.find({ PATH: "/trusted/bin" })).toEqual({ path: "/trusted/bin/bun", version });
     expect(fixture.calls).toEqual([
       { path: "/trusted/bin/bun", args: ["--version"], timeout: 750, shell: false, maxBuffer: 4096 },
-      { path: "/trusted/bin/bun", args: ["-e", "process.stdout.write(String(typeof Bun==='object'&&Bun.version))"], timeout: 750, shell: false, maxBuffer: 4096 },
+      { path: "/trusted/bin/bun", args: ["--no-env-file", `--config=${repoPath("src/update/bun-probe.toml")}`, "-e", "process.stdout.write(String(typeof Bun==='object'&&Bun.version))"], timeout: 750, shell: false, maxBuffer: 4096 },
     ]);
   });
   test.each(["1.3.99", "2.0.0", "0.99.0", "1.4.0", "1.4.1", "1.4.1+build.1", "1.4.0-canary", "v1.4.0", "1.4", "01.4.0", "1.4.0\nnoise", "1.4.0\u001b[31m"])("rejects %s", version => {
@@ -766,7 +766,7 @@ describe("real PATH Bun validation", () => {
       const name = process.platform === "win32" ? "bun.exe" : "bun";
       writeFileSync(join(first, name), "not bun");
       if (process.platform === "win32") copyFileSync(process.execPath, join(last, name));
-      else writeFileSync(join(last, name), '#!/bin/sh\ncase "$1" in --version|-e) printf "1.4.2\\n";; *) exit 1;; esac\n#' + "x".repeat(REAL_BUN_MIN_BYTES));
+      else writeFileSync(join(last, name), '#!/bin/sh\ncase "$1:$3" in --version:|--no-env-file:-e) printf "1.4.2\\n";; *) exit 1;; esac\n#' + "x".repeat(REAL_BUN_MIN_BYTES));
       chmodSync(join(first, name), 0o755); chmodSync(join(last, name), 0o755);
       const env = { ...process.env, PATH: [first, last].join(process.platform === "win32" ? ";" : ":") };
       // Windows keeps the inherited variable under its stored case (e.g. `Path`);

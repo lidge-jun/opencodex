@@ -46,6 +46,10 @@ structure doc.
 Each doc lists the source areas it describes, in its `documents` array. [`INDEX.md`](INDEX.md) publishes
 the inverse.
 
+- **An area is a directory or a top-level module**, such as `src/server/responses/` or `src/router.ts`.
+  List the nearest directory, not the files in it. An entry that names a file inside a directory
+  counts as that directory, so moving, merging or deleting source files needs no manifest edit. The
+  prose still names exact files where the contract depends on one, and the gate checks those paths.
 - **An area can be described by more than one doc, and usually is.** These docs are organised by
   topic; `src/` is organised by module. `src/server/` is genuinely described by the management-API doc,
   the Responses transport doc and the Images doc. An earlier revision of this folder demanded exactly

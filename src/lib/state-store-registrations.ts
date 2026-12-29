@@ -1,4 +1,5 @@
 import { bindCodexWsIncrementalConfig } from "../config/codex-ws-incremental-setting";
+import { keepRunningConfig } from "../config/newer-version";
 import { bindUpstreamHistorySlimConfig } from "../server/responses/history-slim";
 import {
   getConfigDir,
@@ -34,10 +35,7 @@ import {
   reconcileConfigOwnershipRoots,
 } from "./config-ownership";
 import { reconcileGcpAdcTokens, sweepExpiredGcpAdcTokens } from "./gcp-adc";
-import {
-  reconcileOAuthFlowState,
-  sweepExpiredXaiPermanentFailureVerdicts,
-} from "../oauth";
+import { reconcileOAuthFlowState } from "../oauth";
 import { sweepAllAnthropicRoutingHealth, reconcileAnthropicRoutingState } from "../oauth/anthropic-routing";
 import { reconcileAllAnthropicFamilyQuota } from "../oauth/anthropic-model-quota";
 import { reconcileAllAnthropicRatePauses, sweepExpiredAllAnthropicRatePauses } from "../oauth/anthropic-rate-limit-policy";
@@ -91,6 +89,7 @@ export function notifyLiveConfigObservers(config: OcxConfig): void {
 
 export function setLiveStateStoreConfig(config: OcxConfig): void {
   liveServerConfig = config;
+  keepRunningConfig(config);
   // The one place the server's live config object is installed; detached configs (catalog sync)
   // never come through here, so the outbound compression opt-in follows the running server only.
   bindUpstreamRequestCompressionConfig(config);
@@ -155,7 +154,6 @@ export const STATE_STORE_REGISTRATIONS = [
   { name: "anthropic-family-quota", reconcileGeneration: reconcileAllAnthropicFamilyQuota },
   { name: "anthropic-rate-pauses", sweepExpired: sweepExpiredAllAnthropicRatePauses, reconcileGeneration: reconcileAllAnthropicRatePauses },
   { name: "anthropic-cooldown-generations", reconcileGeneration: reconcileAllAnthropicCooldownGenerations },
-  { name: "xai-refresh-verdicts", sweepExpired: sweepExpiredXaiPermanentFailureVerdicts },
   {
     name: "codex-quota-401-recovery",
     // Only backoff windows and abandoned leases expire. A spent fence is durable: expiring

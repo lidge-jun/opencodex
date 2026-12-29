@@ -26,7 +26,7 @@ function eexist(): Error & { code: string } {
 }
 
 describe("DSH sibling writer lock", () => {
-  test("uses wx, 0600, the PID line, bounded backoff, and releases only its own lock", async () => {
+  test("uses wx, 0600, one record line, bounded backoff, and releases only its own lock", async () => {
     let now = 0;
     const attempts: Array<{ path: string; payload: string; flag: string; mode: number }> = [];
     const delays: number[] = [];
@@ -42,9 +42,11 @@ describe("DSH sibling writer lock", () => {
       pid: 4242,
     };
 
-    await expect(withIntegrationWriterLock("/tmp/settings.yaml", async () => "ok", seams)).resolves.toBe("ok");
+    await expect(withIntegrationWriterLock("/tmp/settings.yaml", "integration:dsh", async () => "ok", seams)).resolves.toBe("ok");
     expect(attempts.every(item => item.path === "/tmp/settings.yaml.lock")).toBe(true);
-    expect(attempts.every(item => item.payload === "4242\n" && item.flag === "wx" && item.mode === 0o600)).toBe(true);
+    expect(attempts.every(item => item.flag === "wx" && item.mode === 0o600)).toBe(true);
+    expect(attempts.every(item => /^\{.*\}\n$/.test(item.payload))).toBe(true);
+    expect(JSON.parse(attempts.at(-1)!.payload)).toMatchObject({ version: 1, pid: 4242, ownerScope: "integration:dsh" });
     expect(delays).toEqual([20, 40, 80]);
     expect(removed).toEqual(["/tmp/settings.yaml.lock"]);
   });
@@ -60,7 +62,7 @@ describe("DSH sibling writer lock", () => {
       delay: async ms => { delays.push(ms); now += ms; },
       pid: 7,
     };
-    await expect(withIntegrationWriterLock("/tmp/settings.yaml", async () => undefined, seams))
+    await expect(withIntegrationWriterLock("/tmp/settings.yaml", "integration:dsh", async () => undefined, seams))
       .rejects.toBeInstanceOf(IntegrationWriterLockBusyError);
     expect(now).toBe(2_000);
     expect(delays.at(-1)).toBe(100);
@@ -73,14 +75,14 @@ describe("DSH sibling writer lock", () => {
       writeFile: async () => { throw Object.assign(new Error("denied"), { code: "EACCES" }); },
       removeFile: async () => {}, now: () => 0, delay: async () => {}, pid: 1,
     };
-    await expect(withIntegrationWriterLock("/tmp/settings.yaml", async () => undefined, acquire))
+    await expect(withIntegrationWriterLock("/tmp/settings.yaml", "integration:dsh", async () => undefined, acquire))
       .rejects.toBeInstanceOf(IntegrationWriterLockIOError);
 
     const release = { ...acquire,
       writeFile: async () => {},
       removeFile: async () => { throw new Error("release failed"); },
     };
-    await expect(withIntegrationWriterLock("/tmp/settings.yaml", async () => undefined, release))
+    await expect(withIntegrationWriterLock("/tmp/settings.yaml", "integration:dsh", async () => undefined, release))
       .rejects.toBeInstanceOf(IntegrationWriterLockIOError);
   });
 
@@ -90,7 +92,7 @@ describe("DSH sibling writer lock", () => {
       writeFile: async () => {}, removeFile: async () => { removes += 1; },
       now: () => 0, delay: async () => {}, pid: 1,
     };
-    await expect(withIntegrationWriterLock("/tmp/settings.yaml", async () => { throw new Error("boom"); }, seams))
+    await expect(withIntegrationWriterLock("/tmp/settings.yaml", "integration:dsh", async () => { throw new Error("boom"); }, seams))
       .rejects.toThrow("boom");
     expect(removes).toBe(1);
   });
@@ -104,7 +106,7 @@ describe("DSH sibling writer lock", () => {
       delay: async () => {},
       pid: 1,
     };
-    await expect(withIntegrationWriterLock("/tmp/settings.yaml", async () => { throw boom; }, seams))
+    await expect(withIntegrationWriterLock("/tmp/settings.yaml", "integration:dsh", async () => { throw boom; }, seams))
       .rejects.toBe(boom);
   });
 });

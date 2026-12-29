@@ -9,7 +9,7 @@
  * unresolved, and it resumes an unresolved attempt the server still holds even
  * after a page reload.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useI18n, type TFn, type TKey } from "../../i18n/shared";
 import { IconAlert, IconTicket } from "../../icons";
 import { ResetTicketBadge } from "../quota/ResetTicketBadge";
@@ -256,6 +256,12 @@ export function AnthropicResetGrantModal({ accountId, accountLabel, entry, contr
 
   const snapshot = entry?.status === "ready" ? entry.snapshot : null;
   const sessionBlocked = snapshot?.sessionCanSpend === false;
+  const noticeId = useId();
+  const blockedBy = sessionBlocked ? noticeId : undefined;
+  const blockedNotice = sessionBlocked && (
+    <ResetSessionNotice id={noticeId} t={t} pairing={snapshot.sessionPairing}
+      onPaired={() => { void controller.refresh(accountId, { keepSnapshot: true }); }} />
+  );
   const pending = snapshot?.pendingOperation;
   // An attempt the server still holds (for example after a reload) is resumed,
   // never replaced by a new id. The server only reports attempts still inside
@@ -395,7 +401,7 @@ export function AnthropicResetGrantModal({ accountId, accountLabel, entry, contr
                   {t("anthropicGrant.confirmWhich", { label: heldGrant ? grantName(heldGrant) : unresolved.grantId })}
                 </p>
               )}
-              {sessionBlocked ? <ResetSessionNotice t={t} /> : outcome && message(outcome)}
+              {blockedNotice || (outcome && message(outcome))}
             </div>
             <div className="modal-actions">
               <button type="button" className="btn btn-ghost" onClick={onClose}>{t("common.close")}</button>
@@ -403,7 +409,7 @@ export function AnthropicResetGrantModal({ accountId, accountLabel, entry, contr
                 {checking ? t("anthropicGrant.checking") : t("anthropicGrant.checkResult")}
               </button>
               <button type="button" className="btn btn-primary" data-anthropic-grant-retry
-                onClick={() => { void post(unresolved); }} disabled={busy || checking || sessionBlocked}>
+                onClick={() => { void post(unresolved); }} disabled={busy || checking || sessionBlocked} aria-describedby={blockedBy}>
                 {busy ? t("anthropicGrant.redeeming") : t("anthropicGrant.retrySame")}
               </button>
             </div>
@@ -428,7 +434,7 @@ export function AnthropicResetGrantModal({ accountId, accountLabel, entry, contr
                   : t("anthropicGrant.confirmClearsUnknown")}
               </p>
               <p className="faint text-label">{t("anthropicGrant.irreversible")}</p>
-              {sessionBlocked && <ResetSessionNotice t={t} />}
+              {blockedNotice}
             </div>
             <div className="modal-actions">
               <button type="button" className="btn btn-ghost" onClick={() => setConfirming(null)} disabled={busy}>
@@ -436,7 +442,7 @@ export function AnthropicResetGrantModal({ accountId, accountLabel, entry, contr
               </button>
               <button ref={primaryRef} type="button" className="btn btn-primary" data-anthropic-grant-confirm
                 onClick={() => { void post({ grantId: confirming.grantId, operationId: confirming.operationId }); }}
-                disabled={busy || snapshot === null || confirmStale || sessionBlocked}>
+                disabled={busy || snapshot === null || confirmStale || sessionBlocked} aria-describedby={blockedBy}>
                 {busy ? t("anthropicGrant.redeeming") : t("anthropicGrant.redeem")}
               </button>
             </div>
@@ -484,9 +490,10 @@ export function AnthropicResetGrantModal({ accountId, accountLabel, entry, contr
                   {showPickHint && (
                     <p className="card-sub text-caption" style={{ marginTop: 8 }}>{t("anthropicGrant.pickHint")}</p>
                   )}
-                  {sessionBlocked && <ResetSessionNotice t={t} />}
+                  {blockedNotice}
                   <button type="button" className="btn btn-primary" data-anthropic-grant-use
-                    style={{ marginTop: 12, width: "100%" }} onClick={startConfirm} disabled={!selected || busy || opening || sessionBlocked}>
+                    style={{ marginTop: 12, width: "100%" }} onClick={startConfirm} disabled={!selected || busy || opening || sessionBlocked}
+                    aria-describedby={blockedBy}>
                     {t("anthropicGrant.useOne")}
                   </button>
                   <p className="card-sub text-caption" style={{ marginTop: 8, textAlign: "center" }}>{t("anthropicGrant.desc")}</p>

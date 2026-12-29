@@ -1,33 +1,11 @@
-export type ScenarioId =
-  | "R01"
-  | "R02"
-  | "R03"
-  | "R04"
-  | "R05"
-  | "R06"
-  | "R07A"
-  | "R07B"
-  | "R07C"
-  | "R08"
-  | "R09"
-  | "R10";
+import type { CustomCaReport } from "../drive/custom-ca";
+import type { EgressReport } from "../drive/network";
+import type { TeardownReport } from "../drive/protocol";
 
-export const M1_SCENARIOS: readonly ScenarioId[] = [
-  "R01",
-  "R02",
-  "R03",
-  "R04",
-  "R05",
-  "R06",
-  "R07A",
-  "R07B",
-  "R07C",
-  "R08",
-  "R09",
-  "R10",
-] as const;
+export type ScenarioId = string;
 
-export type EngineKind = "ts" | "rust";
+export const ENGINE_KINDS = ["ts", "rust"] as const;
+export type EngineKind = (typeof ENGINE_KINDS)[number];
 
 export type TargetName = "p1" | "p2";
 
@@ -105,9 +83,17 @@ export interface UpstreamDispatchRecord {
   target: TargetName;
   scenario: ScenarioId;
   method: string;
+  /** With the query. */
   path: string;
   headers: Record<string, string>;
+  /** Numbers the TCP connections of the server. */
+  connection: number;
+  /** Every header line in order. Node drops a repeated user-agent or authorization from the map above. */
+  rawHeaders: [string, string][];
+  rawHeadBase64?: string;
   body: unknown;
+  /** The request body exactly as received. The parsed body loses key order checks and number spelling. */
+  bodyBase64: string;
   startedAtMs: number;
   aborted: boolean;
   abortedAtMs: number | null;
@@ -116,25 +102,41 @@ export interface UpstreamDispatchRecord {
   rstInjected?: boolean;
 }
 
+/** A request that is not a dispatch: one to another endpoint, or an upload to a scripted endpoint that broke off. */
+export interface OtherRequest {
+  method: string;
+  /** With the query. */
+  path: string;
+  rawHeaders: [string, string][];
+  rawHeadBase64?: string;
+  /** The bytes that arrived, or null while the request is still open. */
+  bodyBase64: string | null;
+  /** The request broke off before its end. */
+  aborted: boolean;
+}
+
+/** The head was complete, but the provider request never reached the reply script. */
+export interface AbortedUpload extends OtherRequest {
+  target: TargetName;
+  received: number;
+  aborted: true;
+  bodyBase64: string;
+}
+
 export interface UpstreamInspectResponse {
   scenario: ScenarioId;
   activeResponses: number;
+  /** Every request to a scripted endpoint, also one that broke off before it became a dispatch. */
+  receivedRequests: number;
+  abortedUploads?: AbortedUpload[];
+  /** In the order of arrival. */
+  otherRequests: OtherRequest[];
   dispatches: UpstreamDispatchRecord[];
   dispatchesByTarget: {
     p1: number;
     p2: number;
   };
-  gates: {
-    r01_completion: {
-      waiting: boolean;
-      released: boolean;
-    };
-    /** Held until the client has the R07C pre-RST delta (absent on older upstreams). */
-    r07c_rst?: {
-      waiting: boolean;
-      released: boolean;
-    };
-  };
+  gates: Record<string, { waiting: boolean; released: boolean }>;
 }
 
 export interface TurnTrace {
@@ -145,7 +147,11 @@ export interface TurnTrace {
   headers: Record<string, string>;
   sse: SseParseResult | null;
   jsonBody: Record<string, unknown> | null;
+  /** Decoded as UTF-8, so different invalid bytes can look the same here. */
   rawBodyText: string;
+  /** The response body exactly as received, as in the client.read events of a record. Absent in traces that are written by hand. */
+  rawBodyBase64?: string;
+  statusLine?: string;
   firstDeltaBeforeRelease: boolean | null;
   abortedByClient: boolean;
   clientAbortedAtMs: number | null;
@@ -195,8 +201,23 @@ export interface ScenarioTrace {
   turns: TurnTrace[];
   upstream: UpstreamInspectResponse;
   management: ManagementSnapshot;
+  /** What the harness gave this run. Without the ports the comparator accepts no other port. */
+  assigned?: { enginePort: number; upstreamPort: number; adminToken: string; packageVersion: string | null };
   /** R10 only: the dashboard reads taken after the turn. */
   dashboard?: DashboardProbe | null;
+  /** What was left when the engine had ended. Absent in traces that are written by hand. */
+  remains?: EngineRemains;
+  /** Live checks that failed. A normal run breaks off at the first one, so only a fault run has any, see mutate/live.ts. */
+  failedChecks?: string[];
+}
+
+export interface EngineRemains {
+  /** Why the shutdown was not clean, as drive/protocol.ts judges it. */
+  shutdownProblems: string[];
+  /** Connections to the upstream that outlived the engine. null when the upstream runs in another process. */
+  upstreamSockets: number | null;
+  /** Every file below the temporary homes, sorted, with "/" between the parts. */
+  homeFiles: string[];
 }
 
 export interface DashboardRead {
@@ -207,7 +228,10 @@ export interface DashboardRead {
   status: number;
   headers: Record<string, string>;
   json: unknown;
+  /** Decoded as UTF-8, see TurnTrace.rawBodyText. */
   rawText: string;
+  /** The body exactly as received. Absent in reads that are written by hand. */
+  rawBodyBase64?: string;
   /** When the request was sent and its body fully read; a usage window must fit one of them. */
   startedAtMs: number;
   finishedAtMs: number;
@@ -271,6 +295,25 @@ export interface RunsJsonlRow {
   rust: VerdictState;
   diff: VerdictState;
   verdict: VerdictState;
+  /** How many differences known-differences.json lists for this scenario. Absent when the same engine ran twice. */
+  knownDifferences?: number;
+  ledger?: { currentPhase: string; now: string; digest: string };
   command: string | null;
   evidence: string | null;
+  /** Whether the engines were cut off from the network, and how each engine ended. */
+  isolation?: RunIsolation;
+}
+
+export interface RunIsolation {
+  egress: EgressReport;
+  customCa: CustomCaReport;
+  /** Settings that only the TypeScript engine got. */
+  tsConfigAdditions: { clientIntegrations: { codex: boolean } };
+  /** One entry per process start, in the order in which they were stopped. */
+  teardowns: ({ process: EngineKind | "upstream" | "certificate check" } & TeardownReport)[];
+}
+
+/** PH-05 retains these requests without advancing the script or the dispatch count. */
+export function isBrokenUpload(request: Pick<OtherRequest, "method" | "path" | "aborted">) {
+  return request?.aborted === true && request.method === "POST" && /^\/p[12]\/v1\/responses(?:\?|$)/.test(request.path);
 }

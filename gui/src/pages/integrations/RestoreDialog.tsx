@@ -18,6 +18,9 @@ interface BoundRestorePlan {
   confirmDrift: boolean;
 }
 
+/** What the dialog needs to know of the operation it undoes. A history row is one. */
+export type RestorableOperation = Pick<IntegrationJournalRow, "opId" | "clientId" | "profileId">;
+
 /**
  * Restore confirmation, including the drift second step.
  *
@@ -42,7 +45,7 @@ export default function RestoreDialog({
   hermesProfile,
 }: {
   apiBase: string;
-  row: IntegrationJournalRow;
+  row: RestorableOperation;
   onClose: () => void;
   onRestored: () => void;
   profileId?: number;

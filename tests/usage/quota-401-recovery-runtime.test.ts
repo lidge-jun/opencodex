@@ -40,11 +40,11 @@ afterEach(async () => {
   resetQuotaRecoveryForTests();
 });
 
-async function seedAccount(id: string): Promise<number> {
+async function seedAccount(id: string, refreshToken = "grant"): Promise<number> {
   const { readCodexAccountRecord, saveCodexAccountCredential } = await import("../../src/codex/account-store");
   saveCodexAccountCredential(id, {
     accessToken: REJECTED,
-    refreshToken: "grant",
+    refreshToken,
     expiresAt: Date.now() + 3600_000,
     chatgptAccountId: "acc",
   });
@@ -170,7 +170,7 @@ test("a revoked grant routes to terminal settlement, a slow one does not", async
   expect(quotaRecoveryTerminalFor("dead-grant", revokedGeneration)).toBe(true);
   expect(quotaRecoveryRecordForTests("dead-grant")).toMatchObject({ state: "spent", terminal: true });
 
-  const slowGeneration = await seedAccount("slow-grant");
+  const slowGeneration = await seedAccount("slow-grant", "another-grant");
   globalThis.fetch = (async () => { throw new Error("socket hang up"); }) as typeof fetch;
   const slowClaim = claimQuotaRecovery("slow-grant", slowGeneration);
   if (!slowClaim.granted) throw new Error("expected a claim");

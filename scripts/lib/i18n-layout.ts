@@ -23,6 +23,11 @@ export const NON_ENGLISH_GUI_LOCALES: readonly Exclude<GuiLocale, "en">[] = GUI_
   (loc): loc is Exclude<GuiLocale, "en"> => loc !== "en",
 );
 
+/** The name `<locale>.ts` exports its catalog under. */
+export function localeExportName(locale: GuiLocale): string {
+  return locale === "zh-TW" ? "zhTW" : locale;
+}
+
 export const DEFAULT_REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
 export interface TsModule {
@@ -169,6 +174,7 @@ export const SHARED_UNTRANSLATABLE_VALUES: ReadonlySet<string> = new Set([
   "GitHub",
   "GitHub Copilot",
   "GitHub Copilot CLI",
+  "Gemini CLI",
   "Google",
   "Gemini",
   "Antigravity",

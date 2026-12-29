@@ -56,6 +56,22 @@ export function projectEmail(value: string | null | undefined, mask: boolean): s
   return maskEmail(value);
 }
 
+/** {@link maskEmail} for an address whose quoted local part may itself hold an `@`. */
+function maskWholeAddress(address: string): string {
+  const at = address.lastIndexOf("@");
+  return maskEmail(address.slice(0, at).replaceAll("@", "*") + address.slice(at)) ?? address;
+}
+
+/**
+ * Mask every address inside a longer text, such as an organization named after its owner's address.
+ * `known` is the account's own address. It is masked wherever it occurs, whatever characters it holds.
+ */
+export function projectEmailsInText(value: string, mask: boolean, known?: string): string {
+  if (!mask) return value;
+  const text = known?.includes("@") ? value.replaceAll(known, () => maskWholeAddress(known)) : value;
+  return text.replace(/(?:"[^"]*"|[^\s@<>()"]+)@[^\s@<>()"',;]+/g, maskWholeAddress);
+}
+
 export function maskAccountId(value: string | null | undefined): string | null {
   if (!value) return null;
   const id = value.trim();

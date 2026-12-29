@@ -10,7 +10,18 @@ const HINT_MAX_CHARS = 160;
 const ANSI_SEQUENCE = /\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b\[[0-?]*[ -/]*[@-~]|\u001b[@-_]/g;
 const HINT_CONTROL = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g;
 const HINT_SECRET = /\bocx_(data|admin|session|pair)_[A-Za-z0-9_-]+/g;
-const HINT_URL_QUERY = /\b(https?:\/\/[^\s?#]*)[?#]\S*/g;
+// The query is optional so every URL is consumed once: a required one rescans the rest at each "http://".
+const HINT_URL_QUERY = /\b(https?:\/\/[^\s?#]*)(?:[?#]\S*)?/g;
+/** A line that names a failure by itself, as the OpenCodex CLI and most tools print it. */
+const HINT_FAILURE = /^(?:\u274c|(?:[a-z]*error|fatal): )/i;
+/**
+ * What a ProxyCommand helper prints because ssh is already closing it. ssh's own lines about a lost
+ * connection ("closed by remote host", "Broken pipe") are causes and are deliberately not listed.
+ */
+const TEARDOWN_PHRASE = String.raw`(?:context cancell?ed|use of closed network connection|(?:io: )?read/write on closed pipe|killed by signal \d+)\.?$`;
+const HINT_PROXY_TEARDOWN = new RegExp(`(?:^|: )${TEARDOWN_PHRASE}`, "i");
+/** Only the phrase behind a level prefix. "Error: request failed: context canceled" says more and stays a failure. */
+const HINT_BARE_TEARDOWN = new RegExp(`^(?:(?:error|fatal): )?${TEARDOWN_PHRASE}`, "i");
 
 type SpawnEnv = Record<string, string | undefined>;
 
@@ -34,31 +45,59 @@ export function linkSshSpawnEnv(env: SpawnEnv = process.env, platform: NodeJS.Pl
 }
 
 /**
- * One hint line as the dashboard may see it: control and bidi characters removed, OpenCodex
- * secrets and URL queries redacted, whitespace collapsed, capped at 160 code points. The cut is
- * made between code points, so an astral character is never split into a lone surrogate.
+ * Control and bidi characters removed, OpenCodex secrets and URL queries redacted, whitespace
+ * collapsed. Not capped yet, so a line can still be classified by how it ends.
  */
-export function boundHint(line: string): string | undefined {
-  const clean = line.replace(HINT_CONTROL, " ").replace(HINT_SECRET, "ocx_$1_[redacted]")
+function cleanHint(line: string): string {
+  return line.replace(HINT_CONTROL, " ").replace(HINT_SECRET, "ocx_$1_[redacted]")
     .replace(HINT_URL_QUERY, "$1").replace(/\s+/g, " ").trim();
-  if (!clean) return undefined;
+}
+
+/** The cut is made between code points, so an astral character is never split into a lone surrogate. */
+function capHint(clean: string, max = HINT_MAX_CHARS): string {
   const points = Array.from(clean);
-  return points.length > HINT_MAX_CHARS ? `${points.slice(0, HINT_MAX_CHARS - 1).join("")}\u2026` : clean;
+  return points.length > max ? `${points.slice(0, max - 1).join("")}\u2026` : clean;
+}
+
+/** Two clean lines in one hint. A long first line gives way, so the second one is never cut off entirely. */
+function pairHints(first: string, second: string): string {
+  const room = HINT_MAX_CHARS - 3;
+  const tail = capHint(second, Math.max(room - Array.from(first).length, Math.floor(room / 2)));
+  return `${capHint(first, room - Array.from(tail).length)} | ${tail}`;
+}
+
+/** One hint line as the dashboard may see it: cleaned, redacted and capped at 160 code points. */
+export function boundHint(line: string): string | undefined {
+  const clean = cleanHint(line);
+  return clean ? capHint(clean) : undefined;
 }
 
 /**
- * A short reason for a failed ssh command: the last non-empty stderr line, with terminal escapes,
- * control and bidi characters removed, OpenCodex secrets and URL queries redacted, capped at 160
- * code points. It reads stderr only; stdout and stdin can carry keys. Callers return it to the
- * dashboard and never log it.
+ * A short reason for a failed ssh command: normally the last non-empty stderr line, with terminal
+ * escapes, control and bidi characters removed, OpenCodex secrets and URL queries redacted, capped
+ * at 160 code points. It reads stderr only; stdout and stdin can carry keys. Callers return it to
+ * the dashboard and never log it.
+ *
+ * A ProxyCommand helper can add its own teardown line after the remote command already failed. Then
+ * the nearest earlier line that names a failure leads the hint, followed by the last line before the
+ * teardown when that is another one. Without a named failure, the line before the teardown may be
+ * the reason or only a banner, so the hint keeps both, that line first.
  */
 export function sshFailureHint(stderr: string): string | undefined {
   const lines = stderr.replace(ANSI_SEQUENCE, "").split(/\r\n|\r|\n/);
+  let teardown: string | undefined;
+  let before: string | undefined;
   for (let index = lines.length - 1; index >= 0; index -= 1) {
-    const hint = boundHint(lines[index]!);
-    if (hint) return hint;
+    const line = cleanHint(lines[index]!);
+    if (!line) continue;
+    const failure = HINT_FAILURE.test(line) && !HINT_BARE_TEARDOWN.test(line);
+    if (failure) return before === undefined ? capHint(line) : pairHints(line, before);
+    if (HINT_PROXY_TEARDOWN.test(line)) teardown ??= line;
+    else if (teardown === undefined) return capHint(line);
+    else before ??= line;
   }
-  return undefined;
+  if (teardown === undefined) return undefined;
+  return before === undefined ? capHint(teardown) : pairHints(before, teardown);
 }
 
 /** The runner's own failure (spawn, timeout, output limit) or a diagnosed remote failure as a hint; other errors give none. */
@@ -99,6 +138,8 @@ export interface SshRunner {
 }
 
 export interface SshTunnelOptions {
+  /** Home server registration must finish before even the output readers see the child. */
+  launch?: (spawn: () => Bun.Subprocess) => Bun.Subprocess;
   /**
    * Opt-in SSH capture (src/link/ssh-capture.ts): called with every stderr line as it arrives.
    * Returns whether the line belongs in the stderr text the exit classifier reads; the 64 KiB cap
@@ -261,7 +302,8 @@ export function createSshRunner(deps: { spawn?: typeof Bun.spawn; timeoutMs?: nu
   const spawnChild = (argv: readonly string[], options: SshTunnelOptions = {}): SshChild => {
     let child: Bun.Subprocess;
     try {
-      child = spawn([...argv], { stdin: "ignore", stdout: "pipe", stderr: "pipe", ...spawnEnv() });
+      const launch = () => spawn([...argv], { stdin: "ignore", stdout: "pipe", stderr: "pipe", ...spawnEnv() });
+      child = options.launch ? options.launch(launch) : launch();
     } catch (error) {
       throw new SshRunnerError("spawn", `could not spawn ${argv[0] ?? "ssh"}`, { cause: error });
     }

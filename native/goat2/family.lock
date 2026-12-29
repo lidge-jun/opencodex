@@ -1,0 +1,85 @@
+# Written by bun run family:add, family:import and family:export. Do not edit it.
+# The IDs are the Git object IDs of the same paths in the upstream commit, without the pending patches.
+format = 1
+
+[upstream]
+repository = "https://github.com/goat-si/goat"
+branch = "goat2"
+commit = "76d9aa1b39b19ce2681784d9b0fc3ef974448d8e"
+
+[[tree]]
+path = "crates/goat2-secret-redaction"
+sha = "549b75db23418ebe75c3b7c4fe7540b79967bf25"
+
+[[tree]]
+path = "crates/goat2-usage"
+sha = "dcdfcff671b7bca3f2162e3fb5d478a23acf4c6f"
+
+[[file]]
+path = "LICENSE"
+sha = "79a3d308ec900ff6a13452842f191fbd261072bb"
+
+[[file]]
+path = "LICENSES/Cua-MIT.txt"
+sha = "b8b198ce3ebaa22c9f59588a80f9f1875d85b34a"
+
+[[file]]
+path = "LICENSES/LobeHub-Icons-MIT.txt"
+sha = "1dd53d2a9d99e5f91113831a850276ef530cb9d2"
+
+[[file]]
+path = "LICENSES/Lucide-ISC.txt"
+sha = "718bb3f0e44153809972abed31839375804bf652"
+
+[[file]]
+path = "LICENSES/Orca-MIT.txt"
+sha = "fbf46fc17dacb1f65e03e2b6290eb53ba94b149d"
+
+[[file]]
+path = "LICENSES/T3-Code-MIT.txt"
+sha = "55ee675bb1de9e580b69f3dd68684df2a4dffba7"
+
+[[file]]
+path = "NOTICE"
+sha = "ecd6dd70e048cc4f4f8465294578984e5aac0574"
+
+[[file]]
+path = "packages/secret-redaction/fixtures.json"
+sha = "c9c4c013016a0a483db02625add80c65382d006b"
+
+[[file]]
+path = "packages/secret-redaction/package.json"
+sha = "faf3c39d7ebc005454a72867c4feca5658476f49"
+
+[[file]]
+path = "packages/secret-redaction/rules.json"
+sha = "a2fedbc81158d6fc42ef78b09cc82fe1bf1e648f"
+
+# Made here from upstream files. The IDs are those of the files in this repository.
+[[local]]
+path = "Cargo.lock"
+sha = "d562700d6a76ba1ea477a358031971e04d215311"
+
+[[local]]
+path = "PROVENANCE.md"
+sha = "09c0b406f4256796f1398e405c9b2c9ba4326c62"
+
+[[local]]
+path = "privacy-allow.json"
+sha = "7f14c9f336c122794246f78420ea34b40f16dfa5"
+
+[provenance]
+path = "docs/PROVENANCE.md"
+sha = "cf835e3ef7022d26d0b0b0ae2e31d3557a651d24"
+
+[workspace]
+resolver = "3"
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+rust-version = "1.95"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

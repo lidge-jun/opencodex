@@ -19,6 +19,15 @@ test("Link signal drains Home-created Pi and OpenCode routes before listener rel
   expect(report.protectedUnchanged).toBe(true);
 }, 20_000);
 
+test("a Link client whose config a later build replaced still restores its routes and exits", async () => {
+  const native = await runStop({ mode: "runtime", signal: "SIGTERM", newerFile: true });
+  expect(native.result).toEqual({ atListenerStop: true });
+  expect(native.after).toBe('model = "native"\n');
+  const files = await runStop({ mode: "runtime", fileClients: ["pi"], fileOnly: true, newerFile: true });
+  expect(files.result).toEqual({ atListenerStop: true });
+  expect(files.fileAfter.pi).not.toContain("127.0.0.1");
+}, 40_000);
+
 test("a fenced stop with proved file absence needs no file token mutation", async () => {
   const report = await runStop({ mode: "runtime", fileOnly: true, removeToken: true });
   expect(report.result).toEqual({ atListenerStop: true });

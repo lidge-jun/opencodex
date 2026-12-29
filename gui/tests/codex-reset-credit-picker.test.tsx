@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { captureApiTarget, configureApiTargets, targetFetch } from "../src/api";
+import { captureApiTarget, configureApiTargets, resetApiAuthFetchForTests, targetFetch } from "../src/api";
 import { apiTargetIdentity, standaloneApiTargets, targetsFromMachineStatus } from "../src/api-targets";
 import CodexAccountPool from "../src/components/CodexAccountPool";
 import { CodexAccountResetModal } from "../src/components/codex-account-reset-modal";
@@ -146,6 +146,7 @@ afterEach(async () => {
     root = null;
   }
   await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  resetApiAuthFetchForTests();
   for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] });
   Object.defineProperty(globalThis, "fetch", { configurable: true, value: originalFetch });
   await win.happyDOM?.close?.();
@@ -483,7 +484,7 @@ test("a sign-in that cannot spend sees why before confirming, and nothing is pos
   expect(posts).toEqual([]);
 });
 
-/** Shared-modal checks. The current and the classic pool render this same component with the same props. */
+/** Shared-modal checks for the modern account pool. */
 const enT = (async () => (await import("../src/i18n/shared")))();
 async function renderModal(props: Partial<Parameters<typeof CodexAccountResetModal>[0]>) {
   const { createRoot } = await import("react-dom/client");
@@ -525,14 +526,12 @@ test("a chosen credit that disappears blocks the spend instead of falling back t
   expect(requests).toEqual([]);
 });
 
-test("current and classic account pools use the shared target-bound reset dialog", async () => {
-  for (const path of ["../src/components/CodexAccountPool.tsx", "../classic/src/components/CodexAccountPool.tsx"]) {
-    const src = await Bun.file(new URL(path, import.meta.url)).text();
-    expect(src).toContain("useRenderTargetCapture(apiBase, targetKey)");
-    expect(src).toContain("useCodexResetCreditPopup(apiBase, renderCapture, targetKey, load, showActionFeedback)");
-    expect(src).toContain("onOpenReset={openResetPopup}");
-    expect(src).toContain("{resetDialog}");
-  }
+test("the account pool uses the shared target-bound reset dialog", async () => {
+  const src = await Bun.file(new URL("../src/components/CodexAccountPool.tsx", import.meta.url)).text();
+  expect(src).toContain("useRenderTargetCapture(apiBase, targetKey)");
+  expect(src).toContain("useCodexResetCreditPopup(apiBase, renderCapture, targetKey, load, showActionFeedback)");
+  expect(src).toContain("onOpenReset={openResetPopup}");
+  expect(src).toContain("{resetDialog}");
 });
 
 function setTarget(origin: string, transport: "direct" | "relay", expectedTarget = true) {

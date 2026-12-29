@@ -20,6 +20,7 @@ import { printUnknownCommand } from "./help-recovery";
 import { noteCredentialArgv, redactSecretArgs } from "./secret-args";
 import { maybeNoticeVersionSkew } from "./version-skew-notice";
 import { settleConfigRootForCli } from "./config-root-startup";
+import { getConfigDir } from "../config/config-dir";
 import { isOrchestratedUpdateArgv } from "../update/orchestrated-arguments.mjs";
 
 export interface CliHead {
@@ -162,6 +163,16 @@ export async function runCli(argv: string[]): Promise<CliHead> {
           console.error(pinned.message);
           process.exit(SYNC_EXPECTATION_USAGE_EXIT);
         }
+      }
+      // Before anything loads, repairs or migrates the config or other state. Services and helpers run this file without the Node
+      // launcher, and that one checked the home that it saw: Bun has read a project .env since, which may name another.
+      const { interruptedRestoreRefusal } = await import("../update/npm-state-snapshot.mjs");
+      const refusal = interruptedRestoreRefusal(head.args, getConfigDir());
+      if (refusal) {
+        console.error(refusal);
+        // A service manager would repeat the refused start every few seconds until a person settles the files.
+        if (head.command === "start" && process.env.OCX_SERVICE) await (await import("../service/start-refusal-backoff")).waitBeforeServiceRefusalExit();
+        process.exit(1);
       }
       // Before any preflight or command write: wait once for the config-root ACL flight (#7815).
       // Commands skipsCodexShimAutoRestore exempts are skipped there too; see config-root-startup.

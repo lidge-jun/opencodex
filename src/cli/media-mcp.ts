@@ -1,3 +1,4 @@
+import { ProviderCapabilityError } from "../providers/registry";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -97,7 +98,8 @@ export function createMediaServer(models: string[], deps: DataClientDeps = {}) {
       if (!ext) return failed("The relay did not return a supported inline image.");
       signal.throwIfAborted();
       return { content: [{ type: "image", data: bytes.toString("base64"), mimeType: "image/" + (ext === "jpg" ? "jpeg" : ext) }] };
-    } catch {
+    } catch (error) {
+      if (error instanceof ProviderCapabilityError) return failed(error.message);
       return failed("No usable image received. Check the local proxy and usage before retrying. The request may have been billed.");
     } finally {
       if (response?.body && !response.bodyUsed) void response.body.cancel().catch(() => {});

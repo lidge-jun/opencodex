@@ -538,7 +538,7 @@ describe("main account hard-lock fallback setting", () => {
       if (String(_input).endsWith("/api/models")) return response([]);
       return response(settings(true));
     }) as typeof fetch);
-    expect(fallbackSwitch(host).getAttribute("aria-pressed")).toBe("false");
+    expect(fallbackSwitch(host).getAttribute("aria-checked")).toBe("false");
     // Nothing to route to yet, so the switch waits; the picker is how a fresh setup starts.
     expect(fallbackSwitch(host).disabled).toBe(true);
     expect(selectTriggers(host)[0]!.hasAttribute("disabled")).toBe(false);
@@ -548,7 +548,7 @@ describe("main account hard-lock fallback setting", () => {
   test("a saved section renders the switch on with its model and effort", async () => {
     const host = await mount((async () =>
       response(settingsWithFallback({ model: "combo/x", reasoningEffort: "low" }))) as typeof fetch);
-    expect(fallbackSwitch(host).getAttribute("aria-pressed")).toBe("true");
+    expect(fallbackSwitch(host).getAttribute("aria-checked")).toBe("true");
     expect(fallbackSwitch(host).disabled).toBe(false);
     const triggers = selectTriggers(host);
     expect(triggers[0]!.textContent).toContain("combo/x");
@@ -567,17 +567,17 @@ describe("main account hard-lock fallback setting", () => {
     }) as typeof fetch);
     await click(fallbackSwitch(host));
     expect(puts).toEqual([{ model: "combo/x", reasoningEffort: "low", enabled: false }]);
-    expect(fallbackSwitch(host).getAttribute("aria-pressed")).toBe("false");
+    expect(fallbackSwitch(host).getAttribute("aria-checked")).toBe("false");
     // Paused keeps the destination visible in its select, exactly like the shadow row;
     // only the effort select waits for the reroute to be on again.
     expect(selectTriggers(host)[0]!.textContent).toContain("combo/x");
     expect(selectTriggers(host)[1]!.hasAttribute("disabled")).toBe(true);
     await click(fallbackSwitch(host));
     expect(puts[1]).toEqual({ model: "combo/x", reasoningEffort: "low", enabled: true });
-    expect(fallbackSwitch(host).getAttribute("aria-pressed")).toBe("true");
+    expect(fallbackSwitch(host).getAttribute("aria-checked")).toBe("true");
     // Picking a new model while paused re-enables the reroute immediately.
     await click(fallbackSwitch(host));
-    expect(fallbackSwitch(host).getAttribute("aria-pressed")).toBe("false");
+    expect(fallbackSwitch(host).getAttribute("aria-checked")).toBe("false");
   });
 
   test("picking a model PUTs it immediately and enables the effort select", async () => {
@@ -600,7 +600,7 @@ describe("main account hard-lock fallback setting", () => {
     await act(async () => { await flush(); await flush(); });
     await chooseOption(host, 0, "deepseek/deepseek-chat");
     expect(puts).toEqual([{ model: "deepseek/deepseek-chat", enabled: true }]);
-    expect(fallbackSwitch(host).getAttribute("aria-pressed")).toBe("true");
+    expect(fallbackSwitch(host).getAttribute("aria-checked")).toBe("true");
     expect(selectTriggers(host)[1]!.hasAttribute("disabled")).toBe(false);
   });
 
@@ -614,6 +614,6 @@ describe("main account hard-lock fallback setting", () => {
     expect(group(host).textContent).toContain("Could not confirm the fallback save");
     expect(puts).toBe(1);
     // The draft-free row shows the last acknowledged state until the retry lands.
-    expect(fallbackSwitch(host).getAttribute("aria-pressed")).toBe("true");
+    expect(fallbackSwitch(host).getAttribute("aria-checked")).toBe("true");
   });
 });

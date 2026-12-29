@@ -17,6 +17,7 @@ import { subscriptionReserveConfigError } from "./schema/subscription-reserve";
 import { anthropicSidecarConfigError } from "./schema/anthropic-account-pool";
 import { agyAcpProviderFieldIssues, agyAcpUnattendedTargetIssues } from "./schema/agy-acp-references";
 import { vibeAcpProviderFieldIssues, vibeAcpUnattendedTargetIssues } from "./schema/vibe-acp-references";
+import { codexAppServerProviderFieldIssues, codexAppServerUnattendedTargetIssues } from "./schema/codex-app-server-references";
 import {
   modelPinnedEffortsConfigError,
   isCanonicalCodexLoginConfig,
@@ -260,6 +261,7 @@ export function sanitizeAgyAcpForLoad(
   for (const [unattendedIssues, fieldIssues] of [
     [agyAcpUnattendedTargetIssues, agyAcpProviderFieldIssues],
     [vibeAcpUnattendedTargetIssues, vibeAcpProviderFieldIssues],
+    [codexAppServerUnattendedTargetIssues, codexAppServerProviderFieldIssues],
   ] as const) {
     // Fallback issues are indexed into their original arrays. Remove later entries first.
     for (const issue of unattendedIssues(root).reverse()) {

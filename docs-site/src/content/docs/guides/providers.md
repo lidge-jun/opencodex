@@ -705,6 +705,13 @@ from provider enforcement, rate limits, or account actions.
 
 Terminal refresh failures mark the account as needing reauthentication instead of retrying forever.
 
+If `auth.json` or `codex-accounts.json` in `OPENCODEX_HOME` contains broken JSON, automatic
+refresh and settings changes leave the file in place. To recover, start a new provider or Codex
+pool login. Before writing fresh credentials, opencodex saves the damaged file beside the original
+with an `.invalid-*` suffix. Keep that copy private because it can contain tokens. You may need to
+sign in again for other accounts that shared the file. If the file indicates that it requires a
+newer version, update opencodex first. Signing in leaves a newer file untouched.
+
 For the native main Codex credential in `CODEX_HOME/auth.json`, cancelling a request stops a
 waiting refresh before the token exchange starts. An exchange already started finishes within
 its own 30-second timeout and saves successful access and refresh tokens before reporting the
@@ -1024,6 +1031,8 @@ Moonshot, Venice, Synthetic, DeepInfra, Neuralwatt, Command Code, and any a6api-
 Abliteration, or bf16.ai custom provider.
 
 **Synthetic quotas.** Any provider alias using the canonical `https://api.synthetic.new/v2` or `https://api.synthetic.new/openai/v1` endpoint reads `GET https://api.synthetic.new/v2/quotas` with its active key as a Bearer token and does not follow redirects. OpenCodex reads both percentage payloads (rolling 5-hour and weekly token limits) and request-counter payloads (a Subscription window and the weekly plan limit, each shown only if its data is usable). The weekly plan limit refills in small steps, so it has no reset time. Inference windows contribute to quota-aware model and key selection (with a single API key, a recent reading of a used-up Subscription or weekly window makes a combo use its next target). The optional hourly search window is shown as a custom window for display only and does not affect model or key selection.
+
+**OpenAI API prepaid balance.** The `openai-apikey` provider shows the prepaid balance state with a direct link to [OpenAI Billing](https://platform.openai.com/settings/organization/billing/overview). OpenAI currently has no documented API for the remaining prepaid balance, so the state is normally **Balance unavailable**. OpenCodex does not estimate an amount from local usage, use an Admin key, or read dashboard cookies. `ocx provider quota --json` returns the state as `openaiPrepaidBalance`. An `available` balance has `remaining` (USD) and `updatedAt`, the time of the last successful balance read. An `unavailable` balance has a `reason` and no amount, so do not read it as $0. After the active key serves a request, `organizationId` names the OpenAI organization that request was billed to, and `organizationKeyCount` counts your keys seen in the same organization, which share that one balance. Before that, `organizationId` is the provider's configured `OpenAI-Organization` header, without a count, if its value starts with `org-`. Remote Link and Hub clients see the balance state but not the organization. ChatGPT and Codex logins have separate credits and never show this row.
 
 **Venice balances.** Any provider alias using the canonical `https://api.venice.ai/api/v1` endpoint can show separate DIEM and USD balance windows. The DIEM window also shows epoch usage when available. The probe reads `/billing/balance` first and falls back to `/api_keys/rate_limits` if billing fails or does not return a usable balance.
 

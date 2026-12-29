@@ -30,9 +30,13 @@ lazily, caches a failed load as unavailable, and closes every handle in a `final
 
 The Link Child reads its live same-user creation proof in-process on one native handle, using `GetProcessTimes` and the token user SID; stop-owner argv is read through that same handle by `src/config/windows-process-command-line.ts`. It preserves the existing .NET tick identity at microsecond precision without spawning PowerShell or caching a PID proof. The process fallback compares that identity on the same handle used for termination. Unavailable native identity or handle binding refuses promptly; it does not fall back to repeated CIM subprocesses. `tests/windows/windows-stop-owner-identity.test.ts` covers handle ownership, stale identities and an actual-Windows-only repeated-read budget.
 
-Windows ARM64, other platforms and any test that simulates a platform get no native API.
+The service API stays unavailable on Windows ARM64, other platforms and simulated platforms
+without an injected API.
 `src/service/windows-process-evidence.ts` is the facade the operations use. Its process snapshot is
 one capped PowerShell snapshot that emits UTF-8 JSON and uses ISO UTC for `CreationDate`.
+It turns module auto-loading off and imports its two system modules by path
+(`src/lib/powershell-system-modules.ts`), because the search through all installed modules that a new
+user profile starts can use up the cap (`tests/windows/windows-helper-module-loading.test.ts`).
 It reads owner SIDs for command lines carrying this home's launcher or service script as complete
 tokens first, then other wrapper images, unreadable images, and command lines containing the fixed
 `opencodex-service` basename prefix. Owner enrichment admits at most 32 candidates within
@@ -243,6 +247,8 @@ outcome. `restoreSharedClientStateAfterStop` (`src/cli/stop-restore.ts`) perform
 transient lock/busy and Windows sharing errors before failing, and `readPendingTeardown`,
 `clearPendingTeardown`, `readLinkNativeTeardownEvidence` and `clearRestoredStopReceipts` retry
 transient Windows sharing or pre-entry `C`-lock busy errors without loosening fail-closed rules.
+Before that restore, `restoreBoundaryOwnership` retries a busy client lifecycle lock. No retry starts
+after 1.5 s, half of the 3 s final reserve, or after the stop deadline.
 The deadline lives in
 `src/service/windows-stop-deadline.ts`, and its origin depends on who is stopping. `ocx stop`
 takes `--deadline-ms <n>`, else `OCX_STOP_DEADLINE_MS` (empty or invalid counts as absent), else
@@ -380,7 +386,15 @@ commands including the Task Scheduler restart's own Part A, install and switch) 
 
 ## ARM64
 
-The terminate primitive requires a native process handle. On ARM64, or if the native API
+On Windows ARM64 with Bun 1.4 or later, `windowsOwnedProcessNative` supports process identity
+and [managed child recovery](../home-lease.md#managed-children). The source and packaged readers
+check each process’s creation time and token user on one live handle. An unreadable handle,
+an exited process or a foreign SID yields no start identity. Recovery on ARM64 and x64 requires
+the recorded .NET ticks at microsecond precision. It rejects millisecond input and checks those
+ticks, liveness and the caller’s token user SID on the handle passed to `TerminateProcess`.
+The service stop API remains x64-only.
+
+The service terminate primitive requires a native process handle. On ARM64, or if the native API
 cannot load on x64, `terminateWindowsProcessBound` returns `unavailable` without spawning a
 helper. If the manager stop leaves a wrapper running or its exit cannot be confirmed, Part A
 returns `unknown` / `evidence-unreadable`. The operator can check the wrapper from its owning
@@ -392,7 +406,8 @@ session in Task Manager, stop it if it is still running, then retry.
 `tests/windows/windows-stop-confirm.test.ts` and `tests/windows/windows-process-evidence.test.ts`
 use injected deps, a virtual clock and simulated platforms. The owner-budget and Scheduler stop
 script tests run PowerShell against stubbed CIM and COM objects. Live CIM and FFI tests require
-Windows and the FFI cases require x64.
+Windows and the service FFI cases require x64. `tests/windows/windows-process-holder.test.ts`
+covers ARM64 identity and checked termination with simulated DLLs and a live child on Windows x64 and ARM64.
 
 The callers are covered by `tests/windows/windows-checked-stop-live.test.ts` (adapters, ARM64
 strict, whole-millisecond timeouts, the ancestry check, the bounded port sampler and the tri-state

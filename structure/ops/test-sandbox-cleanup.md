@@ -184,9 +184,9 @@ linked worktree on that host.
 
 - `scripts/git-repository-env.ts` owns the variable list (git's own `--local-env-vars` plus the
   numbered GIT_CONFIG_KEY/VALUE pairs). `createIsolatedTestEnvironment` drops them, so a wrapped
-  `bun run test` starts every test process clean. `inspectChangedRun`, the test-layout move/verify
-  tooling, `structure-ssot.ts` and `file-size-ratchet.ts` pass a scrubbed env because each reads a
-  root it was given.
+  `bun run test` starts every test process clean. `inspectChangedRun`, `structure-ssot.ts`,
+  `file-size-ratchet.ts`, `check-arch.ts` and `check-test-roster.ts` pass a scrubbed env because each
+  reads a root it was given.
 - `tests/preload.ts` deletes them from process.env and warns with their names. That reaches
   node:child_process and spread envs only: Bun.spawn / Bun.spawnSync without an `env` option keep
   the environment the process started with (Bun 1.5.0), so a bare `bun test` cannot be fully

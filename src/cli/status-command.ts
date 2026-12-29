@@ -1,3 +1,5 @@
+import { terminalSafeText } from "../lib/terminal-safe-text";
+import { codexRecoveryReason } from "../codex/change-record";
 import { join } from "node:path";
 import { findGuiDist } from "../server/gui-static";
 import { inspectGuiBundleFreshness, staleGuiBundleLines } from "../server/gui-freshness";
@@ -39,6 +41,14 @@ export async function runStatusCommand(argv: string[]): Promise<void> {
     console.log(`✅ Proxy: ${status.proxyLabel}${local}`);
   } else {
     console.log(`❌ Proxy: ${status.proxyLabel}${local}`);
+  }
+  if (status.json.proxy.engine) console.log(`   Engine: ${terminalSafeText(status.json.proxy.engine)}${local}`);
+  const selection = status.json.engineSelection;
+  if (selection) {
+    console.log(`   Engine selection: ${selection.engine} (requested: ${terminalSafeText(selection.requested) || '""'})${local}`);
+    for (const { kind, id, message } of selection.blockers) console.log(`     Blocker ${kind}/${id}: ${message}`);
+  } else if (status.json.engineSelectionUnavailable) {
+    console.log(`   Engine selection: unavailable. Check config.json.${local}`);
   }
   console.log(`   Health: ${status.healthLabel}${local}`);
   if (status.json.claudeDesktop.desiredEnabled && !status.json.claudeDesktop.policy.ok) {
@@ -119,6 +129,8 @@ export async function runStatusCommand(argv: string[]): Promise<void> {
   // cannot read a finding about its own Codex home as something the hub reported.
   missingCodexCatalogLines(detectMissingCodexCatalogPath())
     .forEach((line, index) => console.log(`   ${line}${index === 0 ? local : ""}`));
+  const recovery = codexRecoveryReason();
+  if (recovery) console.log(`   ⚠️  Codex is recovering${local}: ${recovery}`);
   if (status.json.startup.routingKind === "native") {
     let retainedProviderTable = false;
     try {

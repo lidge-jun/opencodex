@@ -22,6 +22,38 @@ function captureStdout(): { lines: string[]; restore: () => void } {
 }
 
 describe("capability table is a checked data graph", () => {
+  test("reset inventories are read-only and dashboard redemption has no CLI driver", async () => {
+    const credits = "/api/codex-auth/reset-credits", coupons = "/api/grok/reset-coupons";
+    const out = captureStdout();
+    try {
+      for (const [name, path, flags] of [
+        ["reset-credits", credits, ["--confirm-account", "--json"]],
+        ["grok-reset-coupons", coupons, ["--json"]],
+      ] as const) {
+        const cap = CAPABILITIES.find(c => c.command.join(" ") === "account " + name);
+        expect(cap?.routes).toEqual([{ method: "GET", path }]);
+        expect(cap?.flags.map(f => f.name)).toEqual(flags);
+        expect(cap?.mutates).toBe(false);
+      }
+      for (const route of [credits + "/consume", credits + "/consume-selected", credits + "/consume-confirmed", coupons + "/consume"]) {
+        expect(await runCapabilities(["--route", route, "--json"])).toBe(4);
+        expect(JSON.parse(out.lines.at(-1)!)).toMatchObject({ route, capabilities: [] });
+      }
+    } finally { out.restore(); }
+  });
+
+  test("discovery lists canonical effort, conversation and restore options only", () => {
+    const names = CAPABILITIES.map(capabilityInvocation);
+    expect(names).toContain("ocx effort set");
+    expect(names.filter(name => /^ocx (agent effort|account (strategy|sticky))( |$)/.test(name))).toEqual([]);
+    expect(JSON.stringify(CAPABILITIES)).not.toMatch(/--conversationId|--op-id|--consume\b/);
+    for (const cap of CAPABILITIES) {
+      const name = cap.command.join(" ");
+      if (/^(observe )?logs( history| filter)?$/.test(name)) expect(cap.flags.map(f => f.name)).toContain("--conversation");
+      if (["integration client restore", "commandcode restore"].includes(name)) expect(cap.flags.map(f => f.name)).toContain("--op");
+    }
+  });
+
   test("native toggle APIs are the routes ocx integrations native drives, with no exemption", async () => {
     const { MANAGEMENT_ROUTES } = await import("../../src/server/management/route-registry");
     for (const client of ["codex", "claude", "claude-desktop", "grok"]) {

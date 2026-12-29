@@ -3,6 +3,7 @@ import { supportsDesktopPicker } from "../desktop-picker-platform";
 import type { OcxConfig } from "../../types";
 import { getConfigDir, withConfigDirHardeningSettled } from "../../config/paths";
 import { claudeConfigDir } from "../auth-detect";
+import { claudeSettingsFree } from "./settings-change";
 import type { DesktopPickerController } from "../desktop-picker";
 import type { ClaudeFirstPartyDesired } from "../first-party-settings";
 import {
@@ -252,6 +253,7 @@ export async function startClaudeIntercept<T>(options: StartClaudeInterceptOptio
   // or a probed port another process can steal. Only stale, owned env blocks are rewritten.
   try {
     // Fresh admission after the bind await: a nested CLAUDE_CONFIG_DIR shares the config-root flight.
+    await claudeSettingsFree(claudeConfigDir());
     await withConfigDirHardeningSettled(claudeConfigDir(), () =>
       migrateClaudeInterceptSettings(buildClaudeInterceptEnv(proxy.port, claudeInterceptCaCertPath(configDir), authToken)));
   } catch (error) {

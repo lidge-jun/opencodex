@@ -5,19 +5,22 @@ import {
   OCX_CORE_ABI_VERSION,
   admitCircuitRequest,
   classifyAntigravityUsageFailure,
-  compareUtf8Bytes,
   createDefaultCircuitConfig,
   createDefaultCircuitSnapshot,
   createOcxCoreFallbackBridge,
   loadOcxCoreBridge,
   parseStrictUtcMs,
   recordCircuitOutcome,
+  restoreCircuitSnapshot,
+  toPersistedCircuitSnapshot,
   type CircuitBreakerConfig,
   type CircuitBreakerSnapshot,
   type PoolAccount,
   type PoolSelectionRequest,
 } from "../../src/lib/ocx-wasm-bridge";
+import { nativeSetForBytes, nativeSetFixture } from "../helpers/native-set-fixture";
 import { repoPath } from "../helpers/repo-root";
+import { buildWasiTestModule } from "../helpers/wasi-test-module";
 
 const NOW = 1_796_000_000_000;
 
@@ -51,168 +54,31 @@ function makeAccount(id: string, fiveHour: number, weekly: number): PoolAccount 
   };
 }
 
-function uleb(n: number): number[] {
-  const out: number[] = [];
-  let v = n >>> 0;
-  do {
-    let b = v & 0x7f;
-    v >>>= 7;
-    if (v !== 0) b |= 0x80;
-    out.push(b);
-  } while (v !== 0);
-  return out;
-}
-
-function sleb(n: number): number[] {
-  const out: number[] = [];
-  let v = n | 0;
-  let more = true;
-  while (more) {
-    let b = v & 0x7f;
-    v >>= 7;
-    const signBit = (b & 0x40) !== 0;
-    if ((v === 0 && !signBit) || (v === -1 && signBit)) more = false;
-    else b |= 0x80;
-    out.push(b);
-  }
-  return out;
-}
-
-const section = (id: number, payload: number[]): number[] => [id, ...uleb(payload.length), ...payload];
-const wasmStr = (s: string): number[] => {
-  const encoded = Array.from(new TextEncoder().encode(s));
-  return [...uleb(encoded.length), ...encoded];
-};
-const u32le = (n: number): number[] => [n & 0xff, (n >>> 8) & 0xff, (n >>> 16) & 0xff, (n >>> 24) & 0xff];
-
-/**
- * Build a valid WASI (`wasi_snapshot_preview1`) `.wasm` module exercising
- * `fd_read`, `random_get`, `fd_write`, and `proc_exit` (with configurable behavior
- * for positive and negative sandbox tests).
- */
-function buildWasiTestModule(opts: {
-  responseJson: string;
-  exitCode?: number;
-  trapAfterReadByte?: number;
-  nonzeroExitAfterReadByte?: number;
-  oobWrite?: boolean;
-  oobRandom?: boolean;
-}): Uint8Array {
-  const msgBytes = Array.from(new TextEncoder().encode(opts.responseJson));
-  const readIovPtr = 0; // [128, 64] -> read stdin into offset 128
-  const writeIovPtr = 8; // [256, msgLen] or OOB [65530, 16]
-  const nreadPtr = 16;
-  const nwrittenPtr = 20;
-  const randPtr = opts.oobRandom ? 65530 : 32;
-  const randLen = 16;
-  const readBufPtr = 128;
-  const msgPtr = 256;
-
-  // Types:
-  // 0: (i32, i32, i32, i32) -> i32  [fd_read, fd_write]
-  // 1: (i32, i32) -> i32            [random_get]
-  // 2: (i32) -> ()                  [proc_exit]
-  // 3: () -> ()                     [_start]
-  const typeSec = section(1, [
-    4,
-    0x60, 4, 0x7f, 0x7f, 0x7f, 0x7f, 1, 0x7f,
-    0x60, 2, 0x7f, 0x7f, 1, 0x7f,
-    0x60, 1, 0x7f, 0,
-    0x60, 0, 0,
-  ]);
-  const importSec = section(2, [
-    4,
-    ...wasmStr("wasi_snapshot_preview1"), ...wasmStr("fd_read"), 0x00, 0,
-    ...wasmStr("wasi_snapshot_preview1"), ...wasmStr("fd_write"), 0x00, 0,
-    ...wasmStr("wasi_snapshot_preview1"), ...wasmStr("random_get"), 0x00, 1,
-    ...wasmStr("wasi_snapshot_preview1"), ...wasmStr("proc_exit"), 0x00, 2,
-  ]);
-  const funcSec = section(3, [1, 3]);
-  const memSec = section(5, [1, 0x00, 1]);
-  const exportSec = section(7, [
-    2,
-    ...wasmStr("memory"), 0x02, 0,
-    ...wasmStr("_start"), 0x00, 4,
-  ]);
-
-  const body: number[] = [
-    0, // 0 locals
-    // Call fd_read(0, readIovPtr, 1, nreadPtr); trap if errno != 0
-    0x41, ...sleb(0), 0x41, ...sleb(readIovPtr), 0x41, ...sleb(1), 0x41, ...sleb(nreadPtr),
-    0x10, 0, // call fd_read
-    0x04, 0x40, 0x00, 0x0b, // if (errno != 0) unreachable
-    // Call random_get(randPtr, randLen); trap if errno != 0
-    0x41, ...sleb(randPtr), 0x41, ...sleb(randLen),
-    0x10, 2, // call random_get
-    0x04, 0x40, 0x00, 0x0b, // if (errno != 0) unreachable
-  ];
-
-  // Optional conditional trap or nonzero exit based on first byte of stdin.
-  if (opts.trapAfterReadByte !== undefined) {
-    body.push(
-      0x41, ...sleb(readBufPtr), 0x2d, 0x00, 0x00, // i32.load8_u (readBufPtr)
-      0x41, ...sleb(opts.trapAfterReadByte),
-      0x46, // i32.eq
-      0x04, 0x40, 0x00, 0x0b, // if equal -> unreachable
-    );
-  }
-  if (opts.nonzeroExitAfterReadByte !== undefined) {
-    body.push(
-      0x41, ...sleb(1), 0x41, ...sleb(writeIovPtr), 0x41, ...sleb(1), 0x41, ...sleb(nwrittenPtr),
-      0x10, 1, 0x1a, // fd_write(1, ...); drop
-      0x41, ...sleb(readBufPtr), 0x2d, 0x00, 0x00,
-      0x41, ...sleb(opts.nonzeroExitAfterReadByte),
-      0x46,
-      0x04, 0x40, 0x41, ...sleb(opts.exitCode ?? 3), 0x10, 3, 0x0b, // if equal -> proc_exit(exitCode)
-      0x41, ...sleb(0), 0x10, 3, 0x0b,
-    );
-  } else {
-    body.push(
-      // Call fd_write(1, writeIovPtr, 1, nwrittenPtr); trap if errno != 0
-      0x41, ...sleb(1), 0x41, ...sleb(writeIovPtr), 0x41, ...sleb(1), 0x41, ...sleb(nwrittenPtr),
-      0x10, 1, // call fd_write
-      0x04, 0x40, 0x00, 0x0b, // if (errno != 0) unreachable
-      0x41, ...sleb(opts.exitCode ?? 0),
-      0x10, 3, // call proc_exit
-      0x0b,
-    );
-  }
-
-  const codeSec = section(10, [1, ...uleb(body.length), ...body]);
-  const readIovData = [...u32le(readBufPtr), ...u32le(64)];
-  const writeIovData = opts.oobWrite ? [...u32le(65530), ...u32le(16)] : [...u32le(msgPtr), ...u32le(msgBytes.length)];
-  const dataSec = section(11, [
-    3,
-    0, 0x41, ...sleb(readIovPtr), 0x0b, ...uleb(readIovData.length), ...readIovData,
-    0, 0x41, ...sleb(writeIovPtr), 0x0b, ...uleb(writeIovData.length), ...writeIovData,
-    0, 0x41, ...sleb(msgPtr), 0x0b, ...uleb(msgBytes.length), ...msgBytes,
-  ]);
-
-  return new Uint8Array([
-    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
-    ...typeSec, ...importSec, ...funcSec, ...memSec, ...exportSec, ...codeSec, ...dataSec,
-  ]);
+/** Load bytes that this build's manifest describes, so that only the module itself is under test. */
+function loadListed(wasmBytes: Uint8Array, requireWasm = false) {
+  return loadOcxCoreBridge({ wasmBytes, requireWasm, nativeSet: nativeSetForBytes(wasmBytes) });
 }
 
 describe("ocx-wasm-bridge: loader and WASI sandbox", () => {
   test("falls back deterministically to TypeScript parity when .wasm is omitted or missing", () => {
-    const omitted = loadOcxCoreBridge();
+    const nativeSet = nativeSetFixture({ manifest: null }).source;
+    const omitted = loadOcxCoreBridge({ nativeSet });
     expect(omitted.backend).toBe("ts-fallback");
     expect(omitted.abiVersion).toBe(OCX_CORE_ABI_VERSION);
     expect(omitted.fallbackReason).toBe("wasm_path_not_configured");
 
-    const missing = loadOcxCoreBridge({ wasmPath: repoPath("native", "ocx-core-wasm", "nonexistent.wasm") });
+    const missing = loadOcxCoreBridge({ wasmPath: repoPath("native", "ocx-core-wasm", "nonexistent.wasm"), nativeSet });
     expect(missing.backend).toBe("ts-fallback");
     expect(missing.fallbackReason).toBe("wasm_artifact_missing");
 
-    const corrupt = loadOcxCoreBridge({ wasmBytes: new Uint8Array([1, 2, 3, 4]) });
+    const corrupt = loadListed(new Uint8Array([1, 2, 3, 4]));
     expect(corrupt.backend).toBe("ts-fallback");
     expect(corrupt.fallbackReason).toBe("wasm_compile_failed");
   });
 
   test("requireWasm fails closed instead of silently falling back", () => {
-    expect(() => loadOcxCoreBridge({ requireWasm: true })).toThrow(/ocx-core-wasm required/);
-    expect(() => loadOcxCoreBridge({ wasmBytes: new Uint8Array([0, 0, 0, 0]), requireWasm: true })).toThrow(
+    expect(() => loadOcxCoreBridge({ requireWasm: true, nativeSet: nativeSetFixture({ manifest: null }).source })).toThrow(/ocx-core-wasm required/);
+    expect(() => loadListed(new Uint8Array([0, 0, 0, 0]), true)).toThrow(
       /wasm_compile_failed/,
     );
   });
@@ -224,7 +90,7 @@ describe("ocx-wasm-bridge: loader and WASI sandbox", () => {
       data: { available: true, effectiveState: "closed" },
     });
     const wasmBytes = buildWasiTestModule({ responseJson: okJson });
-    const bridge = loadOcxCoreBridge({ wasmBytes, requireWasm: true });
+    const bridge = loadListed(wasmBytes, true);
     expect(bridge.backend).toBe("wasm-wasi");
     expect(bridge.fallbackReason).toBeUndefined();
     expect(bridge.circuitPeek(undefined, undefined, NOW)).toEqual({
@@ -238,34 +104,28 @@ describe("ocx-wasm-bridge: loader and WASI sandbox", () => {
     const okJson = JSON.stringify({ ok: true, abiVersion: OCX_CORE_ABI_VERSION, data: {} });
 
     // OOB fd_write returns EFAULT (guest traps on nonzero errno -> probe fails closed).
-    const oobWrite = loadOcxCoreBridge({ wasmBytes: buildWasiTestModule({ responseJson: okJson, oobWrite: true }) });
+    const oobWrite = loadListed(buildWasiTestModule({ responseJson: okJson, oobWrite: true }));
     expect(oobWrite.backend).toBe("ts-fallback");
     expect(oobWrite.fallbackReason).toBe("wasm_abi_probe_failed");
 
     // OOB random_get returns EFAULT (guest traps -> probe fails closed).
-    const oobRand = loadOcxCoreBridge({ wasmBytes: buildWasiTestModule({ responseJson: okJson, oobRandom: true }) });
+    const oobRand = loadListed(buildWasiTestModule({ responseJson: okJson, oobRandom: true }));
     expect(oobRand.backend).toBe("ts-fallback");
     expect(oobRand.fallbackReason).toBe("wasm_abi_probe_failed");
 
     // Nonzero exit code 3 with ok:true stdout fails load probe AND returns wasm_nonzero_exit directly post-load.
-    const badExit = loadOcxCoreBridge({ wasmBytes: buildWasiTestModule({ responseJson: okJson, exitCode: 3 }) });
+    const badExit = loadListed(buildWasiTestModule({ responseJson: okJson, exitCode: 3 }));
     expect(badExit.backend).toBe("ts-fallback");
     expect(badExit.fallbackReason).toBe("wasm_abi_probe_failed");
 
-    const exitLater = loadOcxCoreBridge({
-      wasmBytes: buildWasiTestModule({ responseJson: okJson, exitCode: 3, nonzeroExitAfterReadByte: 0x5b }),
-      requireWasm: true,
-    });
+    const exitLater = loadListed(buildWasiTestModule({ responseJson: okJson, exitCode: 3, nonzeroExitAfterReadByte: 0x5b }), true);
     const exited = JSON.parse(exitLater.dispatchRawJson("[]")) as { ok: boolean; error?: { code: string } };
     expect(exited.ok).toBe(false);
     expect(exited.error?.code).toBe("wasm_nonzero_exit");
 
     // Post-load guest trap returns structured wasm_trap envelope instead of throwing raw RuntimeError.
     // Probe payloads begin with '{' (0x7b); trap when input begins with '[' (0x5b).
-    const trapLater = loadOcxCoreBridge({
-      wasmBytes: buildWasiTestModule({ responseJson: okJson, trapAfterReadByte: 0x5b }),
-      requireWasm: true,
-    });
+    const trapLater = loadListed(buildWasiTestModule({ responseJson: okJson, trapAfterReadByte: 0x5b }), true);
     expect(trapLater.backend).toBe("wasm-wasi");
     const trapped = JSON.parse(trapLater.dispatchRawJson("[]")) as { ok: boolean; error?: { code: string } };
     expect(trapped.ok).toBe(false);
@@ -356,6 +216,32 @@ describe("ocx-wasm-bridge: circuit breaker state machine", () => {
     );
     expect(admitCircuitRequest(undefined, undefined, MAX_SAFE_JS_INTEGER + 1).error?.code).toBe("unsafe_integer");
   });
+
+  test("a stored snapshot never carries the probe count, and restoring frees the slot", () => {
+    const config: CircuitBreakerConfig = {
+      failureThreshold: 1, successThreshold: 2, openTimeoutMs: 5_000, halfOpenMaxProbes: 1,
+    };
+    const opened = recordCircuitOutcome(undefined, config, "failure", NOW).data!.snapshot;
+    const probing = admitCircuitRequest(opened, config, NOW + 5_000).data!.snapshot;
+    expect(probing.halfOpenInFlight).toBe(1);
+    // Written verbatim, a probe that died with its process keeps the only slot forever.
+    const verbatim = JSON.parse(JSON.stringify(probing)) as CircuitBreakerSnapshot;
+    expect(admitCircuitRequest(verbatim, config, NOW + 86_400_000).data?.reason).toBe("half_open_probe_limit");
+
+    const stored = JSON.parse(JSON.stringify(toPersistedCircuitSnapshot(probing))) as Record<string, unknown>;
+    expect(stored).not.toHaveProperty("halfOpenInFlight");
+    const expected = { ...probing, halfOpenInFlight: 0 };
+    // A file an earlier build wrote with the count, or a newer build extended, restores the same.
+    for (const file of [stored, { ...stored, halfOpenInFlight: 1 }, { ...stored, halfOpenInFlight: "x", fromTheFuture: [1] }]) {
+      expect(restoreCircuitSnapshot(file)).toEqual({ ok: true, abiVersion: 1, data: expected });
+    }
+    expect(admitCircuitRequest(expected, config, NOW + 5_001).data?.reason).toBe("half_open_probe");
+
+    for (const file of [undefined, null, [], "open", { state: "quarter_open" }, { generation: "2" }, { openUntilMs: -1 }]) {
+      expect(restoreCircuitSnapshot(file).error?.code).toBe("invalid_json");
+    }
+    expect(restoreCircuitSnapshot({ generation: 0 }).error?.code).toBe("unsafe_integer");
+  });
 });
 
 describe("ocx-wasm-bridge: quota, pool, protocol, and shared golden vectors", () => {
@@ -386,9 +272,7 @@ describe("ocx-wasm-bridge: quota, pool, protocol, and shared golden vectors", ()
     expect(parseStrictUtcMs("2026-12-01T00:00:00+09:00")).toBeUndefined();
   });
 
-  test("pool selector respects UTF-8 byte order, circuit_open skips, and 429 failover limits", () => {
-    expect(compareUtf8Bytes("\u{FF00}", "\u{1F600}")).toBeLessThan(0);
-
+  test("pool selector respects stored order, circuit_open skips, and 429 failover limits", () => {
     const openCircuit: CircuitBreakerSnapshot = {
       state: "open",
       consecutiveFailures: 5,
@@ -414,13 +298,13 @@ describe("ocx-wasm-bridge: quota, pool, protocol, and shared golden vectors", ()
 
     const sel = bridge.selectAccount(req);
     expect(sel.ok).toBe(true);
-    expect(sel.data?.accountId).toBe("\u{FF00}");
+    expect(sel.data?.accountId).toBe("\u{1F600}");
     expect(sel.data?.skipped).toEqual([{ accountId: "a-open", reason: "circuit_open", retryAtMs: NOW + 15_000 }]);
 
-    const fo1 = bridge.failOverAfter429(req, "\u{FF00}", NOW + 8_000);
-    expect(fo1.data?.decision.accountId).toBe("\u{1F600}");
+    const fo1 = bridge.failOverAfter429(req, "\u{1F600}", NOW + 8_000);
+    expect(fo1.data?.decision.accountId).toBe("\u{FF00}");
 
-    const fo2 = bridge.failOverAfter429(fo1.data!.request, "\u{1F600}", NOW + 9_000);
+    const fo2 = bridge.failOverAfter429(fo1.data!.request, "\u{FF00}", NOW + 9_000);
     expect(fo2.data?.decision.accountId).toBeNull();
     expect(fo2.data?.decision.reason).toBe("failover_limit");
     expect(fo2.data?.decision.retryAtMs).toBe(NOW + 8_000);
@@ -440,8 +324,18 @@ describe("ocx-wasm-bridge: quota, pool, protocol, and shared golden vectors", ()
     expect(res.data?.decisions.every(d => d.kind === "hold")).toBe(true);
   });
 
+  test("raw requests the Rust parser refuses are refused here too", () => {
+    const lines = readFileSync(repoPath("native", "ocx-core-wasm", "tests", "fixtures", "raw_abi_requests.tsv"), "utf8").trimEnd().split("\n");
+    expect(lines.length).toBeGreaterThanOrEqual(15);
+    for (const line of lines) {
+      const [expected, request] = line.split("\t") as [string, string];
+      const response = JSON.parse(bridge.dispatchRawJson(request)) as { ok: boolean; error?: { code: string } };
+      expect(response.ok ? "ok" : response.error?.code, request).toBe(expected);
+    }
+  });
+
   test("shared golden parity vectors pass unconditionally in TS and match compiled Rust binary when present", () => {
-    const vectorsPath = repoPath("native", "ocx-core-wasm", "tests", "fixtures", "golden_parity_vectors.json");
+    const vectorsPath = repoPath("native", "ocx-e2e", "vectors", "wasm", "golden_parity_vectors.json");
     const vectors = JSON.parse(readFileSync(vectorsPath, "utf8")) as Array<{
       name: string;
       request: Record<string, unknown>;

@@ -1,0 +1,15 @@
+ok	{"op":"select_account","payload":{"nowMs":1,"target":{"family":"gemini"},"accounts":[{"id":"a","quota":{"provider":"p","status":"ok","checkedAtMs":1,"groups":[],"extra":1}}]}}
+invalid_json	{"op":"select_account","payload":{"nowMs":1,"target":{"family":"gemini"},"accounts":[{"id":"a","quota":{"provider":"p","status":"ok","checkedAtMs":1,"groups":[],"extra":1e400}}]}}
+invalid_json	{"op":"select_account","payload":{"nowMs":1,"target":{"family":"gemini"},"accounts":[{"id":"a","quota":{"provider":"p","status":"ok","checkedAtMs":1,"groups":[],"extra":"\ud800"}}]}}
+invalid_json	{"op":"select_account","payload":{"nowMs":1,"target":{"family":"gemini"},"accounts":[{"id":"a","quota":{"provider":"p","status":"ok","checkedAtMs":1,"groups":[],"\udc00":1}}]}}
+ok	{"op":"select_account","payload":{"nowMs":1,"target":{"family":"gemini"},"accounts":[{"id":"a","quota":{"provider":"p","status":"ok","checkedAtMs":1,"groups":[],"extra":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}}]}}
+invalid_json	{"op":"select_account","payload":{"nowMs":1,"target":{"family":"gemini"},"accounts":[{"id":"a","quota":{"provider":"p","status":"ok","checkedAtMs":1,"groups":[],"extra":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}}]}}
+invalid_json	{"op":"select_account","payload":{"nowMs":1,"target":{"family":"gemini"},"accounts":[{"id":"a"}],"circuitConfig":[]}}
+invalid_json	{"op":"select_account","payload":{"nowMs":1,"target":["gemini"],"accounts":[{"id":"a"}]}}
+invalid_json	{"op":"select_account","payload":{"nowMs":1,"target":{"family":"gemini"},"accounts":[{"id":"a"}],"strategy":{"round_robin":null}}}
+ok	{"op":"select_account","payload":{"nowMs":1,"target":{"family":"gemini"},"accounts":[{"id":"a"}],"maxFailovers":5e0}}
+invalid_json	{"op":"select_account","payload":{"nowMs":1,"target":{"family":"gemini"},"accounts":[{"id":"a"}],"maxFailovers":4294967296}}
+invalid_json	{"op":"select_account","payload":{"nowMs":1,"target":{"family":"gemini"},"accounts":[{"id":"a"}]}
+invalid_json	{"op":"circuit_peek","payload":{"nowMs":1,"snapshot":[]}}
+invalid_json	{"op":"protocol_evaluate_turn","payload":[]}
+invalid_json	["circuit_peek",{"nowMs":1}]

@@ -18,8 +18,10 @@ import {
 } from "../agy-acp/process";
 import { buildCodexAppServerEnv, type CodexAppServerProfile } from "./profiles";
 import {
+  MAX_APP_SERVER_FRAME_BYTES,
   MAX_RPC_LINE_BYTES,
   MAX_RPC_TOTAL_BYTES,
+  RPC_METHOD_NOT_FOUND,
   accountRateLimitsReadRequest,
   accountReadRequest,
   buildServerRequestDeclineFrame,
@@ -27,11 +29,16 @@ import {
   configReadRequest,
   initializeRequest,
   initializedNotification,
+  extractModelInputModalities,
+  modelListRequest,
+  parseModelListPage,
   rpcIdKey,
   skillsListRequest,
   threadStartRequest,
   turnInterruptRequest,
   turnStartRequest,
+  type CodexTurnStartParams,
+  type DynamicToolSpec,
   type RpcErrorObject,
   type RpcId,
 } from "./protocol";
@@ -71,6 +78,7 @@ const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 const KILL_GRACE_MS = 2_000;
 const REAP_TIMEOUT_MS = 5_000;
 const MAX_PENDING_REQUESTS = 32;
+const MAX_MODEL_LIST_PAGES = 4;
 const MAX_STDERR_BYTES = 64 * 1024;
 
 export interface CodexAppServerClientOptions {
@@ -128,6 +136,8 @@ export class CodexAppServerClient {
   private readonly notificationListeners = new Set<RpcNotificationHandler>();
   private readonly exitListeners = new Set<(error: Error) => void>();
   private readonly unregisterClient: () => void;
+  private shutdownHandler?: () => Promise<void>;
+  private toolHandler?: (rpcId: RpcId, params: unknown) => void;
   private nextId = 1;
   private buffer = "";
   private totalBytes = 0;
@@ -202,6 +212,19 @@ export class CodexAppServerClient {
     return this.child.pid;
   }
 
+  onShutdown(handler: () => Promise<void>): void {
+    this.shutdownHandler = handler;
+  }
+
+  shutdown(): Promise<void> {
+    return this.shutdownHandler?.() ?? this.close();
+  }
+
+  onToolCall(handler: (rpcId: RpcId, params: unknown) => void): () => void {
+    this.toolHandler = handler;
+    return () => { if (this.toolHandler === handler) this.toolHandler = undefined; };
+  }
+
   onNotification(handler: RpcNotificationHandler): () => void {
     this.notificationListeners.add(handler);
     return () => { this.notificationListeners.delete(handler); };
@@ -239,7 +262,7 @@ export class CodexAppServerClient {
       this.stderrBytes = Math.min(MAX_STDERR_BYTES, this.stderrBytes + chunk.length);
     });
 
-    this.child.stdin?.on("error", () => { /* handled via request/exit failure */ });
+    this.child.stdin?.on("error", () => this.failAll(new Error("Codex App Server stdin failed.")));
 
     this.child.on("error", (error: NodeJS.ErrnoException) => {
       if (agySpawnCreatedNoProcess(this.child, error)) releaseTrackedCodexPid(this.child.pid);
@@ -268,6 +291,10 @@ export class CodexAppServerClient {
       return;
     }
     if (frame.kind === "request") {
+      if (frame.method === "item/tool/call" && this.toolHandler) {
+        this.toolHandler(frame.id, frame.params);
+        return;
+      }
       this.writeFrame(buildServerRequestDeclineFrame(frame.id, frame.method));
       return;
     }
@@ -314,19 +341,24 @@ export class CodexAppServerClient {
     }
   }
 
-  writeFrame(frame: Record<string, unknown>): boolean {
+  writeFrame(frame: Record<string, unknown>, written?: (error?: Error | null) => void): boolean {
     if (this.closed) return false;
     const stdin = this.child.stdin;
     if (!stdin || stdin.destroyed || stdin.writableEnded) return false;
     const encoded = `${JSON.stringify(frame)}\n`;
-    if (Buffer.byteLength(encoded, "utf8") > MAX_RPC_LINE_BYTES) return false;
-    stdin.write(encoded);
-    return true;
+    if (Buffer.byteLength(encoded, "utf8") > MAX_APP_SERVER_FRAME_BYTES) return false;
+    try {
+      // A false stream return means backpressure, not a failed write.
+      stdin.write(encoded, written);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   request<T = unknown>(
     build: (id: number) => Record<string, unknown>,
-    options: { timeoutMs?: number; signal?: AbortSignal } = {},
+    options: { timeoutMs?: number; signal?: AbortSignal; onResult?: (value: T) => void } = {},
   ): Promise<T> {
     if (this.closed) return Promise.reject(new Error("Codex App Server client is closed."));
     if (options.signal?.aborted) return Promise.reject(new Error("Codex App Server request aborted."));
@@ -355,7 +387,15 @@ export class CodexAppServerClient {
 
       options.signal?.addEventListener("abort", onAbort, { once: true });
       this.pending.set(key, {
-        resolve: value => resolvePromise(value as T),
+        resolve: value => {
+          // Runs before the next line is read, so a caller can order this result against notifications.
+          try {
+            options.onResult?.(value as T);
+          } catch {
+            /* isolate callback failures, as for notification listeners */
+          }
+          resolvePromise(value as T);
+        },
         reject: rejectPromise,
         timer,
         cleanupAbort: options.signal ? () => options.signal?.removeEventListener("abort", onAbort) : undefined,
@@ -368,9 +408,9 @@ export class CodexAppServerClient {
     });
   }
 
-  async initialize(options: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<Record<string, unknown>> {
+  async initialize(options: { experimentalApi?: boolean; timeoutMs?: number; signal?: AbortSignal } = {}): Promise<Record<string, unknown>> {
     const result = await this.request<Record<string, unknown>>(
-      id => initializeRequest(id, this.clientVersion),
+      id => initializeRequest(id, this.clientVersion, options.experimentalApi),
       options,
     );
     this.writeFrame(initializedNotification());
@@ -415,12 +455,41 @@ export class CodexAppServerClient {
     );
   }
 
+  /**
+   * The catalog's input modalities for a model, or `undefined` when the whole catalog omits it. A
+   * malformed page or a catalog longer than the page cap proves nothing, so it ends the turn.
+   */
+  async readModelInputModalities(
+    modelId: string,
+    options: { timeoutMs?: number; signal?: AbortSignal } = {},
+  ): Promise<string[] | undefined> {
+    let cursor: string | undefined;
+    for (let page = 0; page < MAX_MODEL_LIST_PAGES; page++) {
+      let result: Record<string, unknown>;
+      try {
+        result = await this.request<Record<string, unknown>>(id => modelListRequest(id, cursor), options);
+      } catch (error) {
+        // An app-server without this method lists nothing. Any other failure ends the turn.
+        if (error instanceof CodexAppServerRpcError && error.rpcCode === RPC_METHOD_NOT_FOUND) return undefined;
+        throw error;
+      }
+      const parsed = parseModelListPage(result);
+      if (!parsed) throw new Error("Codex App Server returned an invalid model list.");
+      const modalities = extractModelInputModalities(result, modelId);
+      if (modalities) return modalities;
+      cursor = parsed.nextCursor;
+      if (cursor === undefined) return undefined;
+    }
+    throw new Error("Codex App Server returned too many model list pages.");
+  }
+
   startThread(
     params: {
       model?: string;
       developerInstructions?: string;
       disabledMcpServers?: readonly string[];
       disabledSkillPaths?: readonly string[];
+      dynamicTools?: readonly DynamicToolSpec[];
     },
     options: { timeoutMs?: number; signal?: AbortSignal } = {},
   ): Promise<Record<string, unknown>> {
@@ -430,9 +499,14 @@ export class CodexAppServerClient {
     );
   }
 
+  /** The id the next request will carry, so a caller can measure its exact frame first. */
+  get nextRequestId(): number {
+    return this.nextId;
+  }
+
   startTurn(
-    params: { threadId: string; text: string; model?: string; effort?: string },
-    options: { timeoutMs?: number; signal?: AbortSignal } = {},
+    params: CodexTurnStartParams,
+    options: { timeoutMs?: number; signal?: AbortSignal; onResult?: (value: Record<string, unknown>) => void } = {},
   ): Promise<Record<string, unknown>> {
     return this.request<Record<string, unknown>>(
       id => turnStartRequest(id, params),
@@ -458,11 +532,16 @@ export class CodexAppServerClient {
     this.failAll(new Error("Codex App Server client closed."));
 
     this.closePromise = (async () => {
-      try {
-        this.child.stdin?.end();
-      } catch {
-        /* already ended */
-      }
+      const endInput = (): void => {
+        try {
+          this.child.stdin?.end();
+        } catch {
+          /* already ended */
+        }
+      };
+      // On Windows only a tree kill of a live leader confirms the cleanup. Codex exits at the end of its input, before
+      // taskkill has started, so there the input ends after the kill.
+      if (process.platform !== "win32") endInput();
       let cleanupError: unknown;
       try {
         if (this.child.pid !== undefined) {
@@ -473,6 +552,7 @@ export class CodexAppServerClient {
             cleanupError = new CodexAppServerCleanupError("Codex (App Server) could not confirm process tree cleanup.");
           }
         }
+        endInput();
         try {
           await this.workspace.remove();
         } catch (error) {

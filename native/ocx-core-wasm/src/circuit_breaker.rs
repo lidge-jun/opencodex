@@ -1,7 +1,8 @@
 //! Pure sans-IO Circuit Breaker (`Closed -> Open -> Half-Open`, cc-switch pattern).
 //!
-//! No I/O, wall-clock, or randomness: callers supply `now_ms` and persist the returned
-//! [`CircuitBreakerSnapshot`]. Equal inputs always produce equal transitions.
+//! No I/O, wall-clock, or randomness: callers supply `now_ms`, hold the returned
+//! [`CircuitBreakerSnapshot`] between calls, and store it only as a
+//! [`PersistedCircuitBreakerSnapshot`]. Equal inputs always produce equal transitions.
 //!
 //! Safety properties:
 //! - Rejects degenerate configs (`0` thresholds, timeout, or half-open probe caps).
@@ -86,9 +87,12 @@ impl CircuitBreakerConfig {
     }
 }
 
-/// Serializable state of one circuit breaker instance.
+/// Working state of one circuit breaker instance, passed back on every call.
+///
+/// Unknown fields are ignored so a snapshot from a newer build still loads. Known fields keep their
+/// types and [`CircuitBreakerSnapshot::validate`] keeps their bounds.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct CircuitBreakerSnapshot {
     #[serde(default)]
     pub state: CircuitState,
@@ -96,6 +100,8 @@ pub struct CircuitBreakerSnapshot {
     pub consecutive_failures: u32,
     #[serde(default)]
     pub half_open_successes: u32,
+    /// Probes this process is waiting on. The JSON ABI is stateless, so the count travels with the
+    /// working snapshot, but it must not be stored: see [`PersistedCircuitBreakerSnapshot`].
     #[serde(default)]
     pub half_open_in_flight: u32,
     #[serde(default = "default_generation")]
@@ -145,6 +151,70 @@ impl CircuitBreakerSnapshot {
             }
         }
         Ok(())
+    }
+}
+
+/// The form of a [`CircuitBreakerSnapshot`] that may be written to disk.
+///
+/// It has no probe count. A probe dies with the process that sent it, so a stored count would keep
+/// its slot forever and leave a half-open breaker refusing every later probe. Restoring starts at
+/// zero, including from a file that still carries the count.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedCircuitBreakerSnapshot {
+    #[serde(default)]
+    pub state: CircuitState,
+    #[serde(default)]
+    pub consecutive_failures: u32,
+    #[serde(default)]
+    pub half_open_successes: u32,
+    #[serde(default = "default_generation")]
+    pub generation: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opened_at_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_until_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_transition_at_ms: Option<u64>,
+}
+
+impl From<&CircuitBreakerSnapshot> for PersistedCircuitBreakerSnapshot {
+    fn from(snapshot: &CircuitBreakerSnapshot) -> Self {
+        // Destructured without `..` so a new working field has to be classified here.
+        let CircuitBreakerSnapshot {
+            state,
+            consecutive_failures,
+            half_open_successes,
+            half_open_in_flight: _,
+            generation,
+            opened_at_ms,
+            open_until_ms,
+            last_transition_at_ms,
+        } = *snapshot;
+        Self {
+            state,
+            consecutive_failures,
+            half_open_successes,
+            generation,
+            opened_at_ms,
+            open_until_ms,
+            last_transition_at_ms,
+        }
+    }
+}
+
+impl From<PersistedCircuitBreakerSnapshot> for CircuitBreakerSnapshot {
+    fn from(stored: PersistedCircuitBreakerSnapshot) -> Self {
+        Self {
+            state: stored.state,
+            consecutive_failures: stored.consecutive_failures,
+            half_open_successes: stored.half_open_successes,
+            half_open_in_flight: 0,
+            generation: stored.generation,
+            opened_at_ms: stored.opened_at_ms,
+            open_until_ms: stored.open_until_ms,
+            last_transition_at_ms: stored.last_transition_at_ms,
+        }
     }
 }
 

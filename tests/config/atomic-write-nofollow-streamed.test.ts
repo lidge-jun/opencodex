@@ -93,6 +93,24 @@ function publish() {
   atomicWriteFileNoFollowStreamed(target, descriptor => native.writeFileSync(descriptor, "replacement"));
 }
 
+test("a custom snapshot rename uses the private full writer and can refuse publication", () => {
+  const writer = createAtomicSnapshotWriter();
+  const content = "a".repeat(160 * 1024);
+  try {
+    stagedBytes = 0;
+    expect(() => writer.write(target, content, {
+      rename: (temp, destination) => {
+        expect(destination).toBe(target);
+        expect(native.readFileSync(temp, "utf8")).toBe(content);
+        throw new Error("publication refused");
+      },
+    })).toThrow("publication refused");
+    expect(native.readFileSync(target, "utf8")).toBe("previous");
+    expect(native.readdirSync(home.root).filter(name => name.endsWith(".tmp"))).toEqual([]);
+    expect(stagedBytes).toBe(0);
+  } finally { writer.reset(); }
+});
+
 test("ordinary string writes avoid a durability barrier", () => {
   atomicWriteFile(target, "ordinary");
   expect(events).toEqual(["rename"]);

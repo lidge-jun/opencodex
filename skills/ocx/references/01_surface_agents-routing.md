@@ -568,44 +568,6 @@ State-changing: no. JSON mode: `envelope`.
 |---|---|---|
 | `--json` | boolean | Emit structured JSON. |
 
-### `ocx agent effort`
-
-Usage: `ocx agent effort status [--json]`
-
-Read or set main and subagent effort caps.
-
-State-changing: no. JSON mode: `payload`.
-
-| Method | Route |
-|---|---|
-| GET | `/api/effort-caps` |
-
-| Flag | Value | Meaning |
-|---|---|---|
-| `--json` | boolean | Emit structured JSON. |
-
-- set requires at least one cap; a null clears it.
-
-### `ocx agent effort set`
-
-Usage: `ocx agent effort set [--main <level|->] [--subagent <level|->] [--json]`
-
-Read or set main and subagent effort caps.
-
-State-changing: yes. JSON mode: `payload`.
-
-| Method | Route |
-|---|---|
-| PUT | `/api/effort-caps` |
-
-| Flag | Value | Meaning |
-|---|---|---|
-| `--main` | string | Main effort cap; - clears. |
-| `--subagent` | string | Subagent effort cap; - clears. |
-| `--json` | boolean | Emit structured JSON. |
-
-- set requires at least one cap; a null clears it.
-
 ### `ocx agent subagents`
 
 Usage: `ocx agent subagents status [--json]`
@@ -890,7 +852,7 @@ State-changing: yes. JSON mode: `payload`.
 
 ### `ocx effort`
 
-Usage: `ocx effort [status|low|medium|high|xhigh|max|ultra|->] [--json]`
+Usage: `ocx effort [status|low|medium|high|xhigh|max|ultra|-] [--json]`
 
 Read effort settings or set the main cap with a shorthand level.
 
@@ -1613,3 +1575,42 @@ State-changing: yes. JSON mode: `payload`.
 - No conflict retry or implicit overwrite. Child sync calls its local materializer and sends no Home management write.
 - Home sync never changes the Home's native switches for codex, claude, grok or claude-desktop; it refreshes what each switch says.
 - On a Home whose Aside ownership is unresolved, sync applies every other client, leaves Aside unchanged, reports it unresolved and prints the warning; that alone does not fail the sync.
+
+### `ocx budget status`
+
+Usage: `ocx budget status [--root <id>] [--limit <1-64>] [--json]`
+
+Show what each running workflow has used of its fan-out ceilings.
+
+State-changing: no. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/workflow-budget` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--root` | string | Show one workflow by its root id. |
+| `--limit` | number | Newest workflows and events to show, 1-64; the server default is 20. |
+| `--json` | boolean | Emit the management payload. |
+
+- A bare ocx budget is equivalent. The counts are memory of the running proxy. An untracked --root is a normal empty answer with exit 0. Refused on a Remote Link Child; run it on the Home.
+
+### `ocx budget clear`
+
+Usage: `ocx budget clear --root <id> [--json]`
+
+Let one refused workflow continue by clearing its windowed send and subagent counts.
+
+State-changing: yes. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| POST | `/api/workflow-budget/clear` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--root` | string | Root id from ocx budget status. |
+| `--json` | boolean | Emit the receipt with the counts from before the clear. |
+
+- Clears one workflow only. Running turns, token spend and the lifetime send count stay. An untracked root exits 4. Refused on a Remote Link Child; run it on the Home.

@@ -18,11 +18,19 @@ import { getConfigDir } from "../../config/paths";
 import { InvalidProviderEgressError, resolveProviderEgress } from "../../lib/provider-egress";
 import { hardenSecretDirAsync, windowsSecretAclApplies } from "../../lib/windows-secret-acl";
 import type { OcxProviderConfig } from "../../types";
+import {
+  deleteProfileMetadataUnlocked,
+  normalizeOptionalProfileLabel,
+  readProfileMetadataMap,
+  updateProfileMetadataEntry,
+  type ProfileMetadataEntry,
+} from "../acp-core/profile-metadata";
 
 export { InvalidProviderEgressError };
 
 export const CODEX_APP_SERVER_PROFILES_DIR = "codex-app-server-profiles";
 const SELECTED_PROFILE_FILE = "codex-app-server-selected-profile";
+const PROFILE_METADATA_FILE = "codex-app-server-profile-meta.json";
 const MAX_AUTH_FILE_BYTES = 1024 * 1024;
 const EGRESS_PROBE_URL = "https://api.openai.com";
 
@@ -33,6 +41,8 @@ export interface CodexAppServerProfile {
   readonly codexHome: string;
   readonly authKind: CodexAppServerProfileAuthKind;
 }
+
+export type CodexAppServerProfileMetadata = ProfileMetadataEntry;
 
 export interface ProfileStoreOptions {
   configDir?: string;
@@ -180,7 +190,8 @@ export async function ensureCodexAppServerProfile(
   const codexHome = join(root, name);
   assertIsolatedFromDefaultCodexHome(codexHome, options);
 
-  if (!lstatSync(codexHome, { throwIfNoEntry: false })) {
+  const existed = Boolean(lstatSync(codexHome, { throwIfNoEntry: false }));
+  if (!existed) {
     mkdirSync(codexHome, { mode: 0o700 });
     if (platform !== "win32") chmodSync(codexHome, 0o700);
     else if (windowsSecretAclApplies()) {
@@ -191,7 +202,28 @@ export async function ensureCodexAppServerProfile(
   assertPrivateDirectory(codexHome, platform);
   assertIsolatedFromDefaultCodexHome(codexHome, options);
 
+  if (!existed) {
+    const configDir = options.configDir ?? getConfigDir();
+    withConfigMutationLockSync(() => {
+      deleteProfileMetadataUnlocked(PROFILE_METADATA_FILE, name, configDir);
+    }, configDir);
+  }
+
   return { name, codexHome, authKind: readProfileAuthKind(codexHome) };
+}
+
+export interface CodexAppServerProfileIdentity {
+  readonly codexHome: string;
+  readonly dev: bigint;
+  readonly ino: bigint;
+  readonly birthtimeNs: bigint;
+}
+
+/** Capture directory identity `(dev, ino, birthtimeNs)` so async probes never write stale identity back. */
+export function readCodexAppServerProfileIdentity(codexHome: string): CodexAppServerProfileIdentity | undefined {
+  const stat = lstatSync(codexHome, { bigint: true, throwIfNoEntry: false });
+  if (!stat || stat.isSymbolicLink() || !stat.isDirectory()) return undefined;
+  return { codexHome, dev: stat.dev, ino: stat.ino, birthtimeNs: stat.birthtimeNs };
 }
 
 /** Resolve an existing private profile without creating it; throws on missing/invalid/symlinked paths. */
@@ -299,15 +331,33 @@ export function removeCodexAppServerProfile(name: string, options: ProfileStoreO
   assertIsolatedFromDefaultCodexHome(root, options);
 
   withConfigMutationLockSync(() => {
-    if (!lstatSync(root, { throwIfNoEntry: false })) return;
+    const readSelectedSafe = (): string | undefined => {
+      try {
+        return getSelectedCodexAppServerProfile({ configDir });
+      } catch {
+        // Recover from a corrupt selection file by clearing it on removal.
+        writeSelectedProfileAtomic(undefined, configDir);
+        return undefined;
+      }
+    };
+    const rootStat = lstatSync(root, { throwIfNoEntry: false });
+    if (!rootStat) {
+      if (readSelectedSafe() === name) writeSelectedProfileAtomic(undefined, configDir);
+      deleteProfileMetadataUnlocked(PROFILE_METADATA_FILE, name, configDir);
+      return;
+    }
     assertPrivateDirectory(root, platform);
     const dir = join(root, name);
     assertIsolatedFromDefaultCodexHome(dir, options);
-    if (!lstatSync(dir, { throwIfNoEntry: false })) return;
+    if (!lstatSync(dir, { throwIfNoEntry: false })) {
+      if (readSelectedSafe() === name) writeSelectedProfileAtomic(undefined, configDir);
+      deleteProfileMetadataUnlocked(PROFILE_METADATA_FILE, name, configDir);
+      return;
+    }
     assertPrivateDirectory(dir, platform);
 
     const retired = join(root, `.removing-${name}-${randomUUID().slice(0, 8)}`);
-    const wasSelected = getSelectedCodexAppServerProfile({ configDir }) === name;
+    const wasSelected = readSelectedSafe() === name;
     if (wasSelected) writeSelectedProfileAtomic(undefined, configDir);
     try {
       renameSync(dir, retired);
@@ -315,7 +365,88 @@ export function removeCodexAppServerProfile(name: string, options: ProfileStoreO
       if (wasSelected) writeSelectedProfileAtomic(name, configDir);
       throw error;
     }
-    rmSync(retired, { recursive: true, force: true });
+    try {
+      deleteProfileMetadataUnlocked(PROFILE_METADATA_FILE, name, configDir);
+    } finally {
+      rmSync(retired, { recursive: true, force: true });
+    }
+  }, configDir);
+}
+
+/** Read all persisted optional labels and observed `account/read` metadata keyed by profile slug. */
+export function readCodexAppServerProfileMetadata(
+  options: Pick<ProfileStoreOptions, "configDir"> = {},
+): Record<string, CodexAppServerProfileMetadata> {
+  return readProfileMetadataMap(PROFILE_METADATA_FILE, options.configDir ?? getConfigDir());
+}
+
+/** Set or clear an optional user-facing display label (D18) for a named profile. */
+export function setCodexAppServerProfileLabel(
+  name: string,
+  label: unknown,
+  options: ProfileStoreOptions = {},
+): CodexAppServerProfileMetadata | undefined {
+  if (!validCodexAppServerProfileName(name)) {
+    throw new Error("Invalid Codex App Server profile name.");
+  }
+  const normalized = normalizeOptionalProfileLabel(label);
+  const configDir = options.configDir ?? getConfigDir();
+  getCodexAppServerProfile(name, options);
+  return updateProfileMetadataEntry(PROFILE_METADATA_FILE, name, current => {
+    const next: ProfileMetadataEntry = { ...(current ?? {}) };
+    if (normalized) next.label = normalized;
+    else delete next.label;
+    return Object.keys(next).length > 0 ? next : undefined;
+  }, configDir);
+}
+
+/**
+ * Record (or clear) real email / planType observed from official `account/read` for a named profile.
+ * When `expectedIdentity` is provided, verifies under the config mutation lock that the profile
+ * directory still exists with the same `(dev, ino)` so a probe racing profile removal/recreation
+ * can never write an old account's email back onto a fresh profile.
+ */
+export function recordCodexAppServerProfileAccountInfo(
+  name: string,
+  info: {
+    email?: string;
+    planType?: string;
+    observedAtMs?: number;
+    clearIdentity?: boolean;
+    expectedIdentity: CodexAppServerProfileIdentity | undefined;
+  },
+  options: Pick<ProfileStoreOptions, "configDir"> = {},
+): CodexAppServerProfileMetadata | undefined {
+  if (!validCodexAppServerProfileName(name)) return undefined;
+  const configDir = options.configDir ?? getConfigDir();
+  if (!info.expectedIdentity) return readCodexAppServerProfileMetadata({ configDir })[name];
+  const expected = info.expectedIdentity;
+  const email = typeof info.email === "string" && info.email.trim() ? info.email.trim() : undefined;
+  const planType = typeof info.planType === "string" && info.planType.trim() ? info.planType.trim() : undefined;
+  if (!info.clearIdentity && !email && !planType) return readCodexAppServerProfileMetadata({ configDir })[name];
+  return updateProfileMetadataEntry(PROFILE_METADATA_FILE, name, current => {
+    const live = readCodexAppServerProfileIdentity(expected.codexHome);
+    if (
+      !live
+      || live.dev !== expected.dev
+      || live.ino !== expected.ino
+      || live.birthtimeNs !== expected.birthtimeNs
+    ) {
+      return current;
+    }
+    const next: ProfileMetadataEntry = { ...(current ?? {}) };
+    if (info.clearIdentity) {
+      delete next.email;
+      delete next.planType;
+      delete next.emailObservedAtMs;
+      return Object.keys(next).length > 0 ? next : undefined;
+    }
+    if (email) {
+      next.email = email;
+      next.emailObservedAtMs = Math.floor(info.observedAtMs ?? Date.now());
+    }
+    if (planType) next.planType = planType;
+    return Object.keys(next).length > 0 ? next : undefined;
   }, configDir);
 }
 

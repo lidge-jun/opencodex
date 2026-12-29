@@ -4,26 +4,35 @@ import { configReasoningPinsConfigError } from "./provider-validation";
 import { carryPersistedTelemetry } from "./telemetry-carry";
 import { adoptPersistedConfigMigrations, projectPersistedConfigMigrations } from "./persisted-projections";
 import { RESERVE_CAPABILITY_KEYS } from "./reserve-capability";
-import { refreshPreservedProviderOwner } from "../usage/user-cost-overlays";
+import { preservedProviderOwnerConfigs, refreshPreservedDiskOnlyProviders, refreshPreservedProviderOwner, withPreservedDiskOnlyProviders } from "../usage/user-cost-overlays";
 import { refreshConfigDerivedRegistries } from "./derived-registries";
 import {
   applyConfigObjectChildDeletions,
+  clearConfigObjectChildDeletionIntent,
   clearPendingConfigObjectChildDeletions,
   prepareConfigObjectChildDeletionRebase,
   clearPendingConfigTopLevelDeletions,
+  clearPendingConfigDeletions,
   clearConfigTopLevelDeletionIntent,
   configHasRebaseProvenance,
   configRebaseDeletionKeys,
+  parsedConfigRebaseDeletionKeys,
   hasPendingConfigTopLevelDeletion,
+  pendingConfigDeletionKeys,
   CONFIG_REBASE_PROVENANCE_KEY,
   projectConfigRebaseProvenance,
 } from "./rebase-provenance";
 import { withConfigMutationLockSync, bumpGenerationForCooperatingConfigWrite } from "./mutation-lock";
-import { ConfigWritePublishedError, persistConfigUnlocked, readRawConfigJson } from "./persist-unlocked";
+import { ConfigWritePublishedError, persistConfigUnlocked, publishedConfigOf, readQuietly, readRawConfigJson, rememberPublishedBytes } from "./persist-unlocked";
 import { configDiagnosticsFromRaw, openaiBatchConfigError, readConfigDiagnostics, validateConfigCandidate } from "./diagnostics";
 import { normalizePersistedClaudeCode } from "./load-degrade";
+import { assertReadableConfigEdits, knownConfigBlock, removedConfigBlocks } from "./unknown-config-fields";
+import { ConfigUnreadableBlockError, entryId, valueAtPath } from "./unknown-fields";
+import { assertConfigSavable } from "./newer-version";
 import { reconcileApiKeys } from "./api-key-reconcile";
-import { captureLiveTopologyBaseline, LIVE_TOPOLOGY_KEYS, projectLiveTopology } from "./live-topology";
+import { applyClaudeTierEdits, type ClaudeTierEdits } from "../claude/tier-model-edits";
+import { withLaterClaudeCodeFields } from "./claude-code-later-fields";
+import { captureLiveTopologyBaseline, LIVE_TOPOLOGY_KEYS, projectLiveTopology, withLiveTopologyBaseline } from "./live-topology";
 
 // ---------------------------------------------------------------------------
 // Hand-edit protection for the `claudeCode` subtree (devlog 260726_claude_auth_auto/040 H1).
@@ -225,6 +234,121 @@ export function adoptPersistedCombos(
   }
 }
 
+/** Adopt one persisted-owned subtree without replacing unrelated live management state. */
+export function adoptPersistedConfigField(config: OcxConfig, key: keyof OcxConfig, value: unknown): void {
+  const record = config as unknown as Record<string, unknown>;
+  const baseline = liveConfigBaseline.get(config) as Record<string, unknown> | undefined;
+  if (value === undefined) {
+    // Keep an explicit absent leaf in both snapshots. This makes a later disk-only addition
+    // rebaseable while keeping live and baseline equal, so an unrelated save does not erase it.
+    record[key] = undefined;
+    if (baseline) baseline[key] = undefined;
+  } else {
+    record[key] = structuredClone(value);
+    if (baseline) baseline[key] = structuredClone(value);
+  }
+  clearConfigTopLevelDeletionIntent(config, [key]);
+}
+
+/** Adopt the exact post-publication snapshot after bookkeeping rolled back the in-memory candidate. */
+export function adoptPublishedConfigSnapshot(config: OcxConfig, persisted: OcxConfig): void {
+  const live = config as unknown as Record<string, unknown>;
+  const persistedRecord = persisted as unknown as Record<string, unknown>;
+  const pendingTopLevelDeletionKeys = pendingConfigDeletionKeys(config);
+  const childDeletions = prepareConfigObjectChildDeletionRebase(config);
+  const liveProvidersBefore = live.providers;
+  const persistedProvidersBefore = persistedRecord.providers;
+  const persistedForAdoption = { ...persistedRecord };
+  if (isPlainConfigRecord(liveProvidersBefore) && isPlainConfigRecord(persistedProvidersBefore)) {
+    persistedForAdoption.providers = Object.fromEntries(Object.keys(liveProvidersBefore)
+      .filter(key => Object.hasOwn(persistedProvidersBefore, key))
+      .map(key => [key, persistedProvidersBefore[key]]));
+  }
+  const trackedBaseline = liveConfigBaseline.get(config);
+  const knownAbsentBaselineKeys = trackedBaseline
+    ? Object.keys(trackedBaseline).filter(key => (trackedBaseline as unknown as Record<string, unknown>)[key] === undefined
+      && !Object.hasOwn(persistedRecord, key))
+    : [];
+  const baselineSource = trackedBaseline ?? live;
+  const baseline = Object.fromEntries(Object.entries(baselineSource).map(([key, value]) => {
+    try { return [key, structuredClone(value)]; }
+    catch { return [key, value]; }
+  }));
+  reconcileConfigRecord(live, baseline, persistedForAdoption, LIVE_TOPOLOGY_KEYS);
+  for (const key of pendingTopLevelDeletionKeys) delete live[key];
+  for (const key of knownAbsentBaselineKeys) {
+    if (!Object.hasOwn(live, key) || live[key] === undefined) live[key] = undefined;
+  }
+  applyConfigObjectChildDeletions(config, childDeletions);
+  // Provenance read from the live object may be a historical tombstone loaded
+  // from disk. The persisted snapshot is authoritative for that metadata. Only
+  // reassert deletion intent that this live instance created after loading.
+  if (pendingTopLevelDeletionKeys.size > 0) {
+    const persistedDeletions = parsedConfigRebaseDeletionKeys(persisted) ?? new Set<string>();
+    live[CONFIG_REBASE_PROVENANCE_KEY] = {
+      version: 1,
+      deletedTopLevelKeys: [...new Set([...persistedDeletions, ...pendingTopLevelDeletionKeys])].sort(),
+    };
+  }
+  for (const key of pendingTopLevelDeletionKeys) {
+    if (!Object.hasOwn(persistedRecord, key)) clearConfigTopLevelDeletionIntent(config, [key as keyof OcxConfig]);
+  }
+  for (const [key, children] of childDeletions) {
+    const persistedParent = persistedRecord[key];
+    const confirmed = [...children].filter(child =>
+      !isPlainConfigRecord(persistedParent) || !Object.hasOwn(persistedParent, child));
+    if (confirmed.length) clearConfigObjectChildDeletionIntent(config, key as keyof OcxConfig, confirmed);
+  }
+  const persistedProviderNames = new Set(Object.keys(persisted.providers ?? {}));
+  const owners = [config, ...preservedProviderOwnerConfigs().filter(owner => owner !== config)];
+  const seenOwners = new Set<OcxConfig>();
+  for (const owner of owners) {
+    if (seenOwners.has(owner)) continue;
+    seenOwners.add(owner);
+    const ownerBaseline = liveConfigBaseline.get(owner);
+    for (const name of Object.keys(owner.providers ?? {})) {
+      if (persistedProviderNames.has(name)) continue;
+      // A provider added after this owner was armed is still pending live intent.
+      // Confirmed disk deletion wins only when the owner knew the row already.
+      if (ownerBaseline && !Object.hasOwn(ownerBaseline.providers ?? {}, name)) continue;
+      delete owner.providers[name];
+      if (ownerBaseline?.providers) delete ownerBaseline.providers[name];
+    }
+  }
+  for (const owner of owners) refreshPreservedProviderOwner(owner, persisted, { adoptedSnapshot: true });
+  refreshPreservedDiskOnlyProviders(config, persisted);
+  adoptPersistedConfigMigrations(config, persisted);
+  captureLiveTopologyBaseline(config);
+  if (claudeCodeBaseline.has(config)) claudeCodeBaseline.set(config, structuredClone(persisted.claudeCode));
+  const nextBaseline = Object.fromEntries(Object.entries(persistedRecord).map(([key, value]) => {
+    try { return [key, structuredClone(value)]; }
+    catch { return [key, value]; }
+  })) as unknown as OcxConfig;
+  for (const key of knownAbsentBaselineKeys) (nextBaseline as unknown as Record<string, unknown>)[key] = undefined;
+  if (liveConfigBaseline.has(config)) liveConfigBaseline.set(config, nextBaseline);
+  refreshConfigDerivedRegistries(withPreservedDiskOnlyProviders(config));
+}
+
+/**
+ * Measure later changes against what a save wrote when it reached the file but not its own bookkeeping. This comes before
+ * any new read of the file: with that read as the baseline, an edit that somebody else made since looks like a deletion here.
+ */
+export function adoptPublishedBaseline(config: OcxConfig, error: ConfigWritePublishedError): void {
+  try {
+    const written = publishedConfigOf(error);
+    if (written) adoptPublishedConfigSnapshot(config, written);
+  } catch { /* the live config already has the change that was written */ }
+}
+
+/** Recover a live config from such a save, and take over what the file holds by now. */
+export function adoptPublishedWrite(config: OcxConfig, error: ConfigWritePublishedError): void {
+  adoptPublishedBaseline(config, error);
+  try {
+    const { source, config: persisted } = readConfigDiagnostics();
+    if (source === "file") adoptPublishedConfigSnapshot(config, persisted);
+  } catch { /* the same */ }
+}
+
 /** Adopt the committed telemetry consent subtree without advancing unrelated pending live intent. */
 export function adoptPersistedTelemetry(config: OcxConfig, persisted: OcxConfig["telemetry"]): void {
   if (persisted === undefined) delete config.telemetry;
@@ -256,6 +380,15 @@ const persistedLiveServerBinding = new WeakMap<OcxConfig, PersistedServerBinding
  * long-lived server config.
  */
 const detachedConfigSnapshots = new WeakSet<OcxConfig>();
+
+/** What the live config was when it last matched the file: the state an unsaved edit is measured against. */
+export function liveConfigSavedState(config: OcxConfig): Record<string, unknown> | undefined {
+  const armed = liveConfigBaseline.get(config);
+  if (!armed) return undefined;
+  const state = withLiveTopologyBaseline(config, armed);
+  if (claudeCodeBaseline.has(config)) state.claudeCode = claudeCodeBaseline.get(config);
+  return state;
+}
 
 /**
  * Arm the baseline for a long-lived config. MANDATORY at `startServer`, not lazy on
@@ -515,6 +648,41 @@ function reconcileConfigRecord(
   }
 }
 
+/** Project the provider and selector state that published-snapshot adoption will leave live. */
+export function projectPublishedConfigForManagement(config: OcxConfig, persisted: OcxConfig): OcxConfig {
+  const projected = structuredClone(config);
+  const persistedRecord = persisted as unknown as Record<string, unknown>;
+  const persistedForAdoption = { ...persistedRecord };
+  if (isPlainConfigRecord(config.providers) && isPlainConfigRecord(persisted.providers)) {
+    persistedForAdoption.providers = Object.fromEntries(Object.keys(config.providers)
+      .filter(key => Object.hasOwn(persisted.providers, key))
+      .map(key => [key, persisted.providers[key]]));
+  }
+  const baseline = liveConfigBaseline.get(config) ?? config;
+  reconcileConfigRecord(
+    projected as unknown as Record<string, unknown>,
+    baseline as unknown as Record<string, unknown>,
+    persistedForAdoption,
+    LIVE_TOPOLOGY_KEYS,
+  );
+  const pendingTopLevelDeletionKeys = pendingConfigDeletionKeys(config);
+  for (const key of pendingTopLevelDeletionKeys) delete (projected as unknown as Record<string, unknown>)[key];
+  const childDeletions = prepareConfigObjectChildDeletionRebase(config, { materialize: false });
+  for (const [key] of childDeletions) {
+    const record = projected as unknown as Record<string, unknown>;
+    if (!isPlainConfigRecord(record[key])) record[key] = {};
+  }
+  applyConfigObjectChildDeletions(projected, childDeletions);
+  const baselineProviders = (liveConfigBaseline.get(config) ?? config).providers;
+  const persistedProviderNames = new Set(Object.keys(persisted.providers ?? {}));
+  for (const name of Object.keys(projected.providers ?? {})) {
+    if (persistedProviderNames.has(name)) continue;
+    if (Object.hasOwn(baselineProviders ?? {}, name)) delete projected.providers[name];
+  }
+  adoptPersistedCombos(projected, persisted.combos ?? {}, Object.keys(persisted.combos ?? {}));
+  return projected;
+}
+
 function reconcileConfigValue(
   baseline: ConfigMergeValue,
   live: ConfigMergeValue,
@@ -593,6 +761,9 @@ export function reconcileLiveConfigFromDisk(config: OcxConfig, persistedBaseline
     if (armed) copyBatchPolicy(armed, persisted);
   }
   applyConfigObjectChildDeletions(config, childDeletions);
+  const agreed = liveConfigBaseline.get(config);
+  if (agreed) advanceAgreedBaseline(agreed as unknown as Record<string, unknown>, config as unknown as Record<string, unknown>, persisted as unknown as Record<string, unknown>,
+    new Set([...LIVE_TOPOLOGY_KEYS, ...BATCH_ACCESS_KEYS, "claudeCode", CONFIG_REBASE_PROVENANCE_KEY]));
 
   if (claudeGuardArmed && !pendingLiveClaudeMutation) {
     if (persisted.claudeCode === undefined) delete config.claudeCode;
@@ -628,6 +799,85 @@ function readPersistedServerBinding(
   return { port, ...(hostname !== undefined ? { hostname } : {}) };
 }
 
+/** Take a refused edit back out of the live config. Left there, it would fail every later save as well. */
+function revertLiveEdit(config: OcxConfig, baseline: Record<string, unknown>, path: readonly (string | number)[]): void {
+  const parent = valueAtPath(config, path.slice(0, -1));
+  if (!parent || typeof parent !== "object") return;
+  const key = String(path.at(-1));
+  const before = structuredClone(valueAtPath(baseline, path));
+  if (Array.isArray(parent)) {
+    const index = parent.findIndex(row => entryId(row) === key);
+    if (index >= 0) parent.splice(index, 1, ...(before === undefined ? [] : [before]));
+  } else if (before === undefined) delete (parent as Record<string, unknown>)[key];
+  else (parent as Record<string, unknown>)[key] = before;
+}
+
+/**
+ * Where live and file agree, also on a value neither has, that is the common ancestor of every later
+ * change. An older baseline would make an adopted value look like an edit, or a missing one like a deletion.
+ */
+function advanceAgreedBaseline(baseline: Record<string, unknown>, live: Record<string, unknown>, disk: Record<string, unknown>, skipped?: ReadonlySet<string>): void {
+  const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
+  const own = (value: Record<string, unknown>, key: string): unknown => Object.hasOwn(value, key) ? value[key] : undefined;
+  for (const key of new Set([...Object.keys(baseline), ...Object.keys(live), ...Object.keys(disk)])) {
+    if (skipped?.has(key)) continue;
+    const [before, ours, theirs] = [own(baseline, key), own(live, key), own(disk, key)];
+    if (deepEqual(ours, theirs)) {
+      if (ours === undefined) delete baseline[key];
+      else baseline[key] = structuredClone(ours);
+    } else if (record(before) && record(ours) && record(theirs)) advanceAgreedBaseline(before, ours, theirs);
+    else if (Array.isArray(before) && Array.isArray(ours) && Array.isArray(theirs)) {
+      const ids = new Set([...ours, ...theirs].map(entryId));
+      baseline[key] = before.filter(row => entryId(row) === undefined || ids.has(entryId(row)));
+      for (const row of baseline[key] as unknown[]) {
+        const same = (other: unknown): boolean => entryId(other) === entryId(row);
+        const [local, saved] = entryId(row) === undefined ? [] : [ours.find(same), theirs.find(same)];
+        if (record(row) && record(local) && record(saved)) advanceAgreedBaseline(row, local, saved);
+      }
+    }
+  }
+}
+
+/**
+ * Call right after a live config took over what a scoped write committed. Without it, the next live
+ * save would take the adopted value for a pending edit, and an absent one for a deletion.
+ */
+export function rebaseAdoptedKeys(config: OcxConfig, keys: readonly (keyof OcxConfig)[]): void {
+  const baseline = liveConfigBaseline.get(config) as Record<string, unknown> | undefined;
+  if (!baseline) return;
+  for (const key of keys) {
+    // A known absent key stays present on both sides, so a value someone adds to the file later is adopted.
+    if (config[key] === undefined) (config as unknown as Record<string, unknown>)[key] = undefined;
+    baseline[key] = structuredClone(config[key]);
+  }
+}
+
+/** The same for one value inside nested objects that the baseline has as well. */
+export function rebaseAdoptedValue(config: OcxConfig, path: readonly string[], value: unknown): void {
+  const key = path.at(-1)!;
+  const roots = [liveConfigBaseline.get(config), path[0] === "claudeCode" && claudeCodeBaseline.has(config) ? { claudeCode: claudeCodeBaseline.get(config) } : undefined];
+  for (const root of roots) {
+    const parent = root && valueAtPath(root, path.slice(0, -1));
+    if (!parent || typeof parent !== "object") continue;
+    if (value === undefined) delete (parent as Record<string, unknown>)[key];
+    else (parent as Record<string, unknown>)[key] = structuredClone(value);
+    if (path.length === 1 && root !== roots[0]) claudeCodeBaseline.set(config, structuredClone(value));
+  }
+}
+
+/** The same for one provider row, or for one field of it. */
+export function rebaseAdoptedProvider(config: OcxConfig, name: string, field?: keyof OcxProviderConfig): void {
+  const baseline = liveConfigBaseline.get(config);
+  if (!baseline) return;
+  if (field) {
+    const [row, live] = [baseline.providers[name] as unknown as Record<string, unknown> | undefined, config.providers[name]];
+    if (!row || !live) return;
+    if (live[field] === undefined) delete row[field];
+    else row[field] = structuredClone(live[field]);
+  } else if (config.providers[name]) baseline.providers[name] = structuredClone(config.providers[name]);
+  else delete baseline.providers[name];
+}
+
 /**
  * The save entry point for every writer holding a LIVE server config, and for a
  * detached snapshot armed through {@link armDetachedConfigBaseline}. The live
@@ -646,11 +896,25 @@ function readPersistedServerBinding(
  * Custom-model rows are merged by their stable `id`, and `disabledModels` by
  * member, preserving independent edits and deletions across stale whole-config
  * saves.
+ *
+ * `claudeTierEdits` are the tiers of `claudeCode.tierModels` this save is about. They are applied to
+ * the tiers on disk under the lock, so every other tier keeps its disk value. `null` clears every tier,
+ * also one that only a later build knows.
  */
-export function saveConfigPreservingClaudeCode(config: OcxConfig): void {
+export function saveConfigPreservingClaudeCode(
+  config: OcxConfig, claudeTierEdits?: ClaudeTierEdits | null, applyRebasedPoolEdit?: () => void,
+): void {
   const pinError = configReasoningPinsConfigError(config);
   if (pinError) throw new Error(pinError);
+  assertConfigSavable(config);
   let published = false;
+  let written: string | undefined;
+  // Decided before the merge below adopts anything: what this writer deleted, and what it ever held.
+  const deleted = pendingConfigDeletionKeys(config);
+  const armedBaseline = liveConfigBaseline.get(config);
+  const writerBaseline = armedBaseline && withLiveTopologyBaseline(config, armedBaseline);
+  let removed: Set<string> | undefined;
+  const held = armedBaseline && new Set([...Object.keys(armedBaseline), ...Object.keys(config)]);
   const persist = (candidate: OcxConfig): void => {
     const batchError = openaiBatchConfigError(candidate);
     if (batchError) throw new Error(batchError);
@@ -658,9 +922,9 @@ export function saveConfigPreservingClaudeCode(config: OcxConfig): void {
       const validation = validateConfigCandidate(candidate);
       if (!validation.ok) throw new Error(validation.error);
     }
-    const changed = persistConfigUnlocked(candidate);
+    const changed = persistConfigUnlocked(candidate, { deleted, held, removed, editsChecked: writerBaseline !== undefined, onPublished: bytes => { written = bytes; } });
     published = true;
-    if (changed) bumpGenerationForCooperatingConfigWrite();
+      if (changed) bumpGenerationForCooperatingConfigWrite();
   };
   const save = () => withConfigMutationLockSync(() => {
     const childDeletions = prepareConfigObjectChildDeletionRebase(config);
@@ -668,6 +932,12 @@ export function saveConfigPreservingClaudeCode(config: OcxConfig): void {
     // One authoritative pre-write read feeds both the live-config reconciliation and
     // custom-model deletion migration. A second read could observe different bytes.
     const onDisk = readRawConfigJson(true);
+    // Before the merge, which drops what the file no longer holds in readable form. A value equal to the
+    // baseline is untouched, as in the merge itself.
+    if (writerBaseline && onDisk) {
+      removed = removedConfigBlocks(onDisk, writerBaseline, config as unknown as Record<string, unknown>);
+      assertReadableConfigEdits(onDisk, config, readQuietly, (path, value) => !Bun.deepEquals(value, valueAtPath(writerBaseline, path)));
+    }
     const pauseBefore = snapshotAutoPauseFingerprints(config);
     const baseline = liveConfigBaseline.get(config);
     let diskDeletedKeys = new Set<string>();
@@ -711,6 +981,8 @@ export function saveConfigPreservingClaudeCode(config: OcxConfig): void {
             ...RESERVE_CAPABILITY_KEYS,
             // The CLI can enable recovery while the server still has no recovery section.
             "compactionRecovery",
+            // A later build may have added an engine preference since startup.
+            "engine",
             // A cooperating worker can reserve the first idle window after server startup.
             "codexQuotaActivationHolds",
             // The CLI can opt in to Antigravity task delegation while the server still has no agyDelegation section.
@@ -739,16 +1011,37 @@ export function saveConfigPreservingClaudeCode(config: OcxConfig): void {
     // replaces only its model after merging, including absent policy fields.
     applyModelCostRowReplacement(config);
     applyPriceMultiplierReplacement(config);
+    // A pool PUT owns only its supplied fields. Apply it after the merge so a null
+    // clears even a disk-only value and an omitted sibling keeps its latest value.
+    if (applyRebasedPoolEdit) {
+      // Only a field restored by this edit supersedes a disk deletion. In particular,
+      // live listener bindings retained during reconciliation must stay disk-deleted.
+      const absent = [...diskDeletedKeys].filter(key => !Object.hasOwn(config, key));
+      applyRebasedPoolEdit();
+      for (const key of absent) if (Object.hasOwn(config, key)) diskDeletedKeys.delete(key);
+    }
     if (claudeCodeBaseline.has(config)) {
       if (onDisk !== undefined) {
         const baseline = claudeCodeBaseline.get(config);
-        const persistedClaudeCode = normalizePersistedClaudeCode(onDisk.claudeCode);
+        const persistedClaudeCode = normalizePersistedClaudeCode(knownConfigBlock(onDisk, "claudeCode"));
         const diskChanged = !deepEqual(persistedClaudeCode, baseline);
         const weChanged = !deepEqual(config.claudeCode, baseline);
         if (diskChanged && !weChanged) {
           config.claudeCode = persistedClaudeCode;
+        } else if (diskChanged) {
+          config.claudeCode = withLaterClaudeCodeFields(config.claudeCode, baseline, persistedClaudeCode, reconcileConfigRecord);
         }
       }
+    }
+    if (claudeTierEdits === null) {
+      if (config.claudeCode) {
+        config.claudeCode = { ...config.claudeCode };
+        delete config.claudeCode.tierModels;
+      }
+    } else if (claudeTierEdits && onDisk !== undefined) {
+      const tierModels = applyClaudeTierEdits(normalizePersistedClaudeCode(knownConfigBlock(onDisk, "claudeCode"))?.tierModels, claudeTierEdits);
+      config.claudeCode = { ...config.claudeCode, tierModels };
+      if (!tierModels) delete config.claudeCode.tierModels;
     }
     const desired = persistedSnapshot && !detachedConfigSnapshots.has(config)
       ? projectLiveTopology(config, persistedSnapshot, reconcileConfigRecord) : config;
@@ -798,11 +1091,11 @@ export function saveConfigPreservingClaudeCode(config: OcxConfig): void {
   try {
     save();
   } catch (error) {
+    if (!published && writerBaseline && error instanceof ConfigUnreadableBlockError) revertLiveEdit(config, writerBaseline, error.path);
     // Generation/baseline updates and the lock's COMMIT run after publication.
     // They may fail, but the file replacement cannot be undone by a live rollback.
-    if (published && !(error instanceof ConfigWritePublishedError)) {
-      throw new ConfigWritePublishedError(error);
-    }
-    throw error;
+    const failure = published && !(error instanceof ConfigWritePublishedError) ? new ConfigWritePublishedError(error) : error;
+    if (failure instanceof ConfigWritePublishedError && written !== undefined) rememberPublishedBytes(failure, written);
+    throw failure;
   }
 }

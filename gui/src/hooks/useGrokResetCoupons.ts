@@ -19,6 +19,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createBoundedFetch } from "../bounded-fetch";
+import { parseResetSessionPairing, type ResetSessionPairing } from "../reset-session-pairing";
 
 export interface GrokResetCoupon {
   tokenId: string;
@@ -30,7 +31,7 @@ export interface GrokResetCoupon {
 export type GrokCouponEntry =
   | { status: "loading" }
   /** `sessionCanSpend` is false only when the proxy says so; older proxies omit it. */
-  | { status: "ready"; coupons: GrokResetCoupon[]; sessionCanSpend: boolean }
+  | { status: "ready"; coupons: GrokResetCoupon[]; sessionCanSpend: boolean; sessionPairing?: ResetSessionPairing }
   | { status: "error"; reason: "auth" | "upstream" };
 
 export interface GrokRedeemOutcome {
@@ -228,7 +229,7 @@ export function useGrokResetCoupons({ apiBase, accountIds, enabled }: {
       setEntries(existing => ({
         ...existing,
         [accountId]: coupons
-          ? { status: "ready", coupons: byExpiry(coupons), sessionCanSpend }
+          ? { status: "ready", coupons: byExpiry(coupons), sessionCanSpend, sessionPairing: parseResetSessionPairing(body) }
           : { status: "error", reason: response.status === 401 ? "auth" : "upstream" },
       }));
     } catch {

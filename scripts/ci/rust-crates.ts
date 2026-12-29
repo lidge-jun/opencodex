@@ -8,10 +8,12 @@
  * Crates are discovered from the tracked manifests under native/, so a new crate is checked without an
  * edit here. A crate is selected when its own files, a crate it depends on by path, or a file its tests
  * read from elsewhere in the repository changed. native/goat2 is one family: its crates share a workspace
- * manifest and lockfile, so a change anywhere in it selects all of them. It may be absent.
+ * manifest and lockfile, so a change anywhere in it selects all of them and the crates listed in
+ * CHECKED_WITH_FAMILY. It may be absent.
  */
 import { appendFileSync, readFileSync } from "node:fs";
 import { posix } from "node:path";
+import { checkPortPolicy, PORT_INPUTS } from "./rust-port-policy";
 import { withoutGitRepositoryEnv } from "../git-repository-env";
 
 /** ci.yml's remote-helper job checks these two. */
@@ -21,10 +23,17 @@ export const REQUIRED_CRATES: readonly string[] = [
   "native/ocx-acp", "native/ocx-core-wasm", "native/ocx-host", "native/ocx-protocol",
 ];
 export const FAMILY_ROOT = "native/goat2";
+/**
+ * Also checked when native/goat2 changes. ocx-child links it through ocx-acp, and ci.yml starts its job for
+ * the ocx crates only. ocx-core-wasm has to keep building for WebAssembly beside it.
+ */
+export const CHECKED_WITH_FAMILY: readonly string[] = ["native/ocx-child", "native/ocx-core-wasm"];
 /** Files outside a crate that its tests run or read. */
 export const EXTRA_INPUTS: Readonly<Record<string, readonly string[]>> = {
   // native/ocx-acp/tests/common/mod.rs starts tests/fixtures/agy-acp/fake-agy.ts with Bun.
   "native/ocx-acp": ["tests/fixtures/agy-acp/", ".github/actions/setup-project-bun/"],
+  // native/ocx-core-wasm/tests/shared_vectors.rs reads the answers it shares with the Bun suite.
+  "native/ocx-core-wasm": ["native/ocx-e2e/vectors/"],
 };
 /** A change to the check itself selects every crate. */
 export const CHECK_INPUTS: readonly string[] = [
@@ -88,8 +97,11 @@ export function crateInputs(crate: Crate, crates: readonly Crate[]): string[] {
 /** The crates this workflow checks that a change reaches, or all of them when changed is null. */
 export function selectCrates(crates: readonly Crate[], changed: readonly string[] | null): string[] {
   const checked = crates.filter(crate => !CHECKED_BY_CI_YML.includes(crate.dir));
-  if (changed === null || changed.some(path => CHECK_INPUTS.includes(path))) return checked.map(crate => crate.dir);
-  return checked.filter(crate => crateInputs(crate, crates).some(input => changed.some(path => path.startsWith(input))))
+  if (changed === null || changed.some(path => PORT_INPUTS.includes(path))) return crates.map(crate => crate.dir);
+  const every = changed.some(path => CHECK_INPUTS.includes(path));
+  const withFamily = changed.some(path => path.startsWith(FAMILY_ROOT + "/")) ? CHECKED_WITH_FAMILY : [];
+  return crates.filter(crate => withFamily.includes(crate.dir)
+    || (checked.includes(crate) && (every || crateInputs(crate, crates).some(input => changed.some(path => path.startsWith(input))))))
     .map(crate => crate.dir);
 }
 
@@ -98,6 +110,39 @@ export const PACKAGE_INPUTS: readonly string[] = ["package.json", "tests/ci-work
 /** Whether the npm package's Rust sources need their check: ci.yml's own filter leaves out native/. */
 export function selectsPackageCheck(changed: readonly string[] | null): boolean {
   return changed === null || changed.some(path => path.startsWith("native/") || CHECK_INPUTS.includes(path) || PACKAGE_INPUTS.includes(path));
+}
+
+/** The Rust engine that native/ocx-e2e compares with the TypeScript one. */
+export const PARITY_ENGINE = "native/ocx-host";
+/** The harness, the script that judges it with its import, and what the job installs: package.json pins Bun. */
+export const PARITY_INPUTS: readonly string[] = [
+  "native/ocx-e2e/", "scripts/ci/native-parity.ts", "scripts/git-repository-env.ts",
+  ".github/actions/setup-project-bun/", "package.json", "bun.lock", "bunfig.toml",
+];
+/**
+ * Whether the TypeScript and Rust engines have to be compared. src/ is not an input, so a change of the
+ * TypeScript engine alone is compared by the next native change or by a manual run.
+ */
+export function selectsParity(crates: readonly Crate[], changed: readonly string[] | null): boolean {
+  if (changed === null || changed.some(path => CHECK_INPUTS.includes(path))) return true;
+  const engine = crates.find(crate => crate.dir === PARITY_ENGINE);
+  if (!engine) throw new Error("no manifest for " + PARITY_ENGINE);
+  return [...crateInputs(engine, crates), ...PARITY_INPUTS].some(input => changed.some(path => path.startsWith(input)));
+}
+
+/** The crate that one suite of scripts/ci/netns-parity-e2e.ts builds and starts. */
+export const NETNS_CRATE = "native/ocx-child";
+/** What the suites of that script run or import besides, and what their job installs. */
+export const NETNS_INPUTS: readonly string[] = [
+  "src/", "scripts/", "native/ocx-e2e/", "tests/e2e-style/", "tests/helpers/", "tests/fixtures/", "tests/preload.ts",
+  ".github/actions/setup-project-bun/", "package.json", "bun.lock", "bunfig.toml",
+];
+/** Whether the suites that need a network namespace have to run. Here src/ is an input: they start the TypeScript proxy. */
+export function selectsNetnsParity(crates: readonly Crate[], changed: readonly string[] | null): boolean {
+  if (changed === null || changed.some(path => CHECK_INPUTS.includes(path))) return true;
+  const child = crates.find(crate => crate.dir === NETNS_CRATE);
+  if (!child) throw new Error("no manifest for " + NETNS_CRATE);
+  return [...crateInputs(child, crates), ...NETNS_INPUTS].some(input => changed.some(path => path.startsWith(input)));
 }
 
 function git(args: string[]): string[] {
@@ -112,7 +157,10 @@ if (import.meta.main) {
     console.error("usage: rust-crates.ts --all | --base <commit>");
     process.exit(2);
   }
-  const crates = discoverCrates(git(["ls-files", "-z", "--", "native"]), path => readFileSync(path, "utf8"));
+  const paths = git(["ls-files", "-z", "--", "native"]);
+  const read = (path: string) => readFileSync(path, "utf8");
+  const crates = discoverCrates(paths, read);
+  checkPortPolicy(paths, crates.map(crate => crate.dir).filter(dir => !within(dir, FAMILY_ROOT)), read);
   // Without rename detection a file moved out of a crate still counts as a change to that crate.
   const changed = mode === "--all" ? null : git(["diff", "--name-only", "--no-renames", "-z", base!, "HEAD", "--"]);
   const selected = selectCrates(crates, changed);
@@ -124,6 +172,8 @@ if (import.meta.main) {
       "bun=" + selected.includes("native/ocx-acp"),
       "wasm=" + selected.includes("native/ocx-core-wasm"),
       "package=" + selectsPackageCheck(changed),
+      "parity=" + selectsParity(crates, changed),
+      "netns=" + selectsNetnsParity(crates, changed),
     ].join("\n") + "\n");
   }
 }

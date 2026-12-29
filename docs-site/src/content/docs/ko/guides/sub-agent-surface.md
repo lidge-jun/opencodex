@@ -153,14 +153,14 @@ ocx v2 mode v2
 ocx v2 threads 8
 ```
 
-위임, 로스터, 추론 상한, 폴백 설정에는 `ocx agent`를 사용합니다.
+위임, 로스터, 폴백 설정에는 `ocx agent`를 사용합니다. 추론 상한은 `ocx effort`로 설정합니다.
 
 ```bash
 ocx agent status
 ocx agent injection set --model anthropic/claude-sonnet-5 --effort xhigh
 ocx agent subagents set gpt-5.6-sol,anthropic/claude-sonnet-5
 ocx agent fallback set gpt-5.6-luna,xai/grok-4.5 --poll-ms 60000
-ocx agent effort set --subagent max
+ocx effort set --subagent max
 ```
 
 널 값이 가능한 `ocx agent injection` 값을 지우려면 `-`를 넘기거나, 로스터나 폴백 목록에는 해당 `clear` 액션을 사용하세요. 모든 명령 패밀리는 [CLI reference](/reference/cli/)를 참고하세요.

@@ -44,7 +44,7 @@ describe("Orca import command", () => {
     { args: ["--source", "source", "--registry", "registry", "--registry", "other"] },
   ])("rejects invalid arguments before reading credentials: %j", async ({ args }) => {
     const calls: unknown[] = [];
-    expect(await cmdOrcaImport(args, deps(calls))).toBe(1);
+    expect(await cmdOrcaImport(args, deps(calls))).toBe(2);
     expect(calls).toHaveLength(0);
     expect(output.join()).not.toContain("secret-extra");
   });

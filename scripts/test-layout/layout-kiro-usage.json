@@ -1,6 +1,0 @@
-{
-  "kiro-usage-bonus.test.ts": "providers/kiro",
-  "kiro-pooled-throttle.test.ts": "providers/kiro",
-  "responses-combo-bridge-usage.test.ts": "responses",
-  "server-kiro-usage-log-e2e.test.ts": "server"
-}

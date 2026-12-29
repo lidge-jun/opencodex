@@ -58,9 +58,8 @@ import {
   codexProbeQuotaScope,
   codexTransientProbeGrant,
 } from "../../codex/auth-context";
-import {
-  restoreRoutedNamespaceCalls,
-} from "../../responses/namespace-tool-compat";
+import { restoreRoutedNamespaceCalls } from "../../responses/namespace-tool-compat";
+import { preSend } from "./pre-send";
 import { restoreRoutedCustomCalls } from "../../responses/custom-tool-compat";
 import { formatErrorResponse } from "../../bridge";
 import { redactSecretString } from "../../lib/redact";
@@ -155,10 +154,10 @@ import {
 } from "../../providers/key-failover";
 import type { AttemptRecoveryKind } from "../../usage/log";
 import { resolveWireProtocolOverride } from "../adapter-resolve";
-import { refreshPoolForwardAuth, refreshNativeMainForwardAuth, withClaudeNativeSession } from "./core-auth";
+import { notePool401, readPool401, refreshPoolForwardAuth, refreshNativeMainForwardAuth, withClaudeNativeSession } from "./core-auth";
 import { bindRouteReasoningReplayScope } from "./core-replay";
 import type { OAuthAccessSnapshot } from "../../oauth";
-import { publicOAuthErrorPresentation, OAuthAccountPausedError, OAuthLoginRequiredError, OAuthTokenRefreshBusyError, publicOAuthAuthenticationErrorMessage } from "../../oauth";
+import { publicOAuthErrorPresentation, OAuthAccountPausedError, OAuthLoginRequiredError, isRetryableOAuthRefreshRefusal, publicOAuthAuthenticationErrorMessage } from "../../oauth";
 import { AnthropicAccountCooldownError } from "../../oauth/anthropic-routing";
 import { resolveCopilotApiBaseUrl } from "../../oauth/github-copilot";
 import {
@@ -766,7 +765,7 @@ export async function preparePassthroughExchange(
     let upstreamResponse: Response, lastDistributedResponse: Response | undefined;
     const adoptObservedResponse = <T extends Response>(response: T): T => {
       if (!isNonReplayableResponse(response)) lastDistributedResponse = response.status === 401 || response.status === 429 ? response : undefined;
-      settleObservedHostResponse();
+      settleObservedHostResponse(); if (usesCodexForwardPoolAuth(admissionState.authCtx, route.provider)) notePool401(admissionState.authCtx, response);
       adoptCodexWsStage(response, logCtx);
       return response;
     };
@@ -803,6 +802,7 @@ export async function preparePassthroughExchange(
     });
     // Native Codex skips alias selection for Blue, so inspect the serialized request after admission.
     const observePhysicalSend = (sent: AdapterRequest) => {
+      preSend?.dispatched(sent.headers);
       if (options.comboAttempt) recordComboSpend = captureCurrentPhysicalSendUsage();
       beginDaybreakObservation(logCtx, sent.outboundDaybreakBlue === true && isCanonicalOpenAiForwardProvider(route.provider));
     };
@@ -1306,13 +1306,12 @@ export async function preparePassthroughExchange(
         || remainingTransientSendBudget(transientSendAttempts()) > 0;
       // Seal only a refusal with a replay plan; an unaffordable replay keeps the 401 final.
       const commit = canReplay ? transportState.createCredentialReplayAttempt(upstreamResponse.status, "oauth-401") : undefined;
-      const retryFrom = canReplay && reserveRetrySpend() ? await retainPacedRetryResponse(upstreamResponse, upstream.signal) : undefined;
-      if (canReplay && !retryFrom) {
-        try { void upstreamResponse.body?.cancel().catch(() => {}); } catch { /* already consumed */ }
-      }
       const poolAuthCtx = admissionState.authCtx.kind === "pool" ? admissionState.authCtx : undefined;
+      const rejection = await readPool401(poolAuthCtx, upstreamResponse, upstream.signal);
+      const retryFrom = canReplay && reserveRetrySpend() ? await retainPacedRetryResponse(upstreamResponse, upstream.signal) : undefined;
+      if (canReplay && !retryFrom) void upstreamResponse.body?.cancel().catch(() => {});
       const poolReplay = poolAuthCtx
-        ? await refreshPoolForwardAuth({ req, config, route, authCtx: poolAuthCtx, substituteMainCredential, options, logCtx: canReplay ? logCtx : undefined })
+        ? await refreshPoolForwardAuth({ req, config, route, authCtx: poolAuthCtx, rejection, substituteMainCredential, options, logCtx: canReplay ? logCtx : undefined })
         : undefined;
       const replay = poolReplay
         ?? await refreshNativeMainForwardAuth({ req, config, route, authCtx: admissionState.authCtx, substituteMainCredential, options });
@@ -1323,7 +1322,7 @@ export async function preparePassthroughExchange(
           fixedAccount: poolAuthCtx.fixedAccount,
           modelId: route.modelId,
           writerGeneration: poolAuthCtx.writerGeneration,
-          credentialGeneration: poolReplay.quarantineGeneration ?? poolAuthCtx.generation,
+          credentialGeneration: poolReplay.quarantineGeneration ?? poolAuthCtx.generation, ...poolReplay.quarantineEvidence,
         });
       }
       // Keep the original 401 after refresh when another send is unaffordable.
@@ -1401,6 +1400,7 @@ export async function preparePassthroughExchange(
       continue passthroughRecovery;
     }
 
+    if (usesCodexForwardPoolAuth(admissionState.authCtx, route.provider)) await readPool401(admissionState.authCtx, upstreamResponse, upstream.signal);
     if (codex401ReplayKind !== null && upstreamResponse.status === 401 && !wasPermanentAccountRefusal(upstreamResponse)) break;
 
     // Native Responses providers return before the generic adapter recovery loop below. Keep
@@ -1427,7 +1427,7 @@ export async function preparePassthroughExchange(
         upstream.abort();
         releaseCodexAuthContextProbeLease(admissionState.authCtx);
         if (options.abortSignal?.aborted || req.signal.aborted) return clientCancelledResponse();
-        if (err instanceof OAuthTokenRefreshBusyError) return markProxyError(formatErrorResponse(503, "server_error", publicOAuthAuthenticationErrorMessage(err), { retryAfter: "1" }), publicOAuthErrorPresentation(err));
+        if (isRetryableOAuthRefreshRefusal(err, route.providerName)) return markProxyError(formatErrorResponse(503, "server_error", publicOAuthAuthenticationErrorMessage(err), { retryAfter: "1" }), publicOAuthErrorPresentation(err));
         return markProxyError(formatErrorResponse(401, "authentication_error", publicOAuthAuthenticationErrorMessage(err)), publicOAuthErrorPresentation(err));
       }
       if (route.provider.googleMode === "cloud-code-assist" && !refreshed.projectId) {

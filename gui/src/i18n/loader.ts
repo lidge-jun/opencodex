@@ -1,5 +1,6 @@
 import { en, type TKey } from "./en";
 import { LAB_EN_CATALOG_OVERRIDES, type LabLocale } from "./lab-en-overrides";
+import { loadChunk } from "../lib/chunk-recovery";
 
 export type Locale = LabLocale;
 export type Catalog = Record<TKey, string>;
@@ -73,10 +74,10 @@ const BASE_LOCALE_IMPORTERS: Record<NonEnglishLocale, () => Promise<Catalog>> = 
 };
 
 async function defaultLoadNonEnglishCatalog(locale: NonEnglishLocale): Promise<Catalog> {
-  const [base, lab] = await Promise.all([
+  const [base, lab] = await loadChunk(() => Promise.all([
     BASE_LOCALE_IMPORTERS[locale](),
     import("./lab-translations"),
-  ]);
+  ]), { part: "locale:" + locale });
   return { ...base, ...lab.LAB_CATALOG_OVERRIDES[locale] };
 }
 

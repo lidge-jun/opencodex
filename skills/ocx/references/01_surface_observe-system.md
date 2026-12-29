@@ -8,7 +8,7 @@
 Use these declarations to choose a task, then check its flags and authority before execution.
 Non-mutating probes may still contact providers, consume quota or refresh caches.
 
-Declared capabilities: 101.
+Declared capabilities: 103.
 
 ### `ocx update`
 
@@ -23,7 +23,7 @@ Drives no management route.
 | `--plan` | boolean | Preview an orchestrated update with --json. |
 | `--yes` | boolean | Apply an orchestrated update with --json. |
 | `--json` | boolean | Emit a versioned plan or result. |
-| `--tag` | string | Select latest or preview for the legacy update or plan. |
+| `--tag` | string | Select latest or preview for the legacy update or plan. With --desktop, preview lets this run install a signed preview; without it only stable releases are considered. |
 | `--version` | string | Select an exact package version for a plan or apply. With --desktop, pin the published release or the installed version. An installed pin can report up-to-date even when a newer release exists. |
 | `--allow-downgrade` | boolean | With a package --plan or --yes and --version, permit an older version (minimum 2.97.0). |
 | `--expect-plan` | string | Require the apply plan to match this planToken. |
@@ -103,7 +103,6 @@ State-changing: no. JSON mode: `payload`.
 | `--model` | string | Filter model, including failover attempts. |
 | `--status` | string | Filter status code. |
 | `--conversation` | string | Filter conversation ID. |
-| `--conversationId` | string | Alias of --conversation. |
 | `--account` | string | Filter stable account log label. |
 | `--classifier-stage` | string | all selects both marked stages; stage1 or stage2 selects one. Omit for all traffic. |
 | `--limit` | number | Positive row limit; default 200. |
@@ -464,7 +463,7 @@ Drives no management route.
 | `--json` | boolean | Emit the public job status. |
 
 - Local counterpart of POST /api/codex/cli-update/apply: invokes the same durable job owner with --yes confirmation; HTTP admission separately requires a current paired dashboard session on trusted loopback ingress, matching origin, CSRF and confirmed: true.
-- Standalone HTTP pairing requires the configured literal 127.0.0.1 or ::1 origin; localhost aliases, wildcard binds and connected-client roles use the local CLI --yes path instead.
+- The HTTP route accepts a standalone pairing only on the configured literal 127.0.0.1 or ::1 origin; localhost aliases, wildcard binds and connected-client roles use the local CLI --yes path instead.
 - Admission is stored under the protected current-user config root before the installer can run.
 - Exit 0 requires an applied job; refused, not_applied, ambiguous and pending duplicate jobs exit 1, including with --json.
 - Only POSIX npm-global managed installs are currently supported; Windows, shims and other managers remain refused.
@@ -531,7 +530,6 @@ State-changing: no. JSON mode: `envelope`.
 | `--intercepted-only` | boolean | Rows carrying an observed rewrite marker. |
 | `--protocol-mode` | string | all \| native \| translated \| legacy-bridge \| blocked \| none. |
 | `--conversation` | string | Conversation ID or stored hash. |
-| `--conversationId` | string | Alias of --conversation. |
 | `--classifier-stage` | string | all selects both marked stages; stage1 or stage2 selects one. Omit for all traffic. |
 | `--scan-limit` | number | 1-2000 raw rows inspected; default 2000. |
 | `--limit` | number | 1-2000 matching rows returned; default 200. |
@@ -566,7 +564,6 @@ State-changing: no. JSON mode: `envelope`.
 | `--intercepted-only` | boolean | Rows carrying an observed rewrite marker. |
 | `--protocol-mode` | string | all \| native \| translated \| legacy-bridge \| blocked \| none. |
 | `--conversation` | string | Conversation ID or stored hash. |
-| `--conversationId` | string | Alias of --conversation. |
 | `--classifier-stage` | string | all selects both marked stages; stage1 or stage2 selects one. Omit for all traffic. |
 | `--scan-limit` | number | 1-2000 raw rows inspected; default 2000. |
 | `--limit` | number | 1-2000 matching rows returned; default 200. |
@@ -616,7 +613,6 @@ State-changing: no. JSON mode: `payload`.
 | `--model` | string | Filter model, including failover attempts. |
 | `--status` | string | Filter status code. |
 | `--conversation` | string | Filter conversation ID. |
-| `--conversationId` | string | Alias of --conversation. |
 | `--account` | string | Filter stable account log label. |
 | `--classifier-stage` | string | all selects both marked stages; stage1 or stage2 selects one. Omit for all traffic. |
 | `--limit` | number | Positive row limit; default 200. |
@@ -649,7 +645,6 @@ State-changing: no. JSON mode: `payload`.
 | `--requested-model` | string | Filter the model the client asked for. |
 | `--status` | number | HTTP status 100-599. |
 | `--conversation` | string | Conversation ID or stored hash. |
-| `--conversationId` | string | Alias of --conversation. |
 | `--surface` | string | Calling client surface recorded on the row. |
 | `--protocol` | string | Inbound wire: responses, chat or messages. |
 | `--api-key-id` | string | Exact management key id recorded on the row. |
@@ -1425,7 +1420,7 @@ State-changing: no. JSON mode: `envelope`.
 
 ### `ocx system settings`
 
-Usage: `ocx system settings [--auto-start <on|off>] [--stream-mode <auto|legacy-tee|eager-relay>] [--desktop-authless <on|off>] [--client-compaction <on|off>] [--show-codex-credits <on|off>] [--account-picker <on|off>] [--main-account-hard-lock <on|off>] [--main-account-hard-lock-short <80-100>] [--main-account-hard-lock-long <80-100>] [--main-account-hard-lock-unlock <short|long|both>] [--main-account-hard-lock-resume <short|long|both>] [--ultra-fast-tier <on|off>] [--ultra-fast-accounts <all|none|id[,id...]>] [--fast-rows <on|off>] [--reserve <on|off>] [--json]`
+Usage: `ocx system settings [--auto-start <on|off>] [--stream-mode <auto|legacy-tee|eager-relay>] [--desktop-authless <on|off>] [--client-compaction <on|off>] [--show-codex-credits <on|off>] [--account-picker <on|off>] [--main-account-hard-lock <on|off>] [--main-account-hard-lock-short <80-100>] [--main-account-hard-lock-long <80-100>] [--main-account-hard-lock-unlock <short|long|both>] [--main-account-hard-lock-resume <short|long|both>] [--ultra-fast-tier <on|off>] [--ultra-fast-accounts <all|none|id[,id...]>] [--fast-rows <on|off>] [--reserve <on|off>] [--replay-refusal-retryable <on|off>] [--auto-speed <on|off>] [--auto-speed-default <inherit|auto>] [--auto-speed-reserve <0-99>] [--main-account-hard-lock-fallback <on|off|clear>] [--main-account-hard-lock-fallback-model <model>] [--main-account-hard-lock-fallback-effort <effort|->] [--compaction-instructions <text|->] [--compaction-recovery <on|off|clear>] [--compaction-recovery-model <model>] [--compaction-recovery-devin-invalid-argument <on|off>] [--expected-revision <revision>] [--reasoning-retention <on|off|clear>] [--reasoning-retention-max-percent <percent|->] [--reasoning-retention-max-tokens <tokens|->] [--json]`
 
 Read or update supported runtime settings.
 
@@ -1454,10 +1449,26 @@ State-changing: yes. JSON mode: `envelope`.
 | `--ultra-fast-accounts` | string | all, none, or comma-separated account IDs; confirmed by read-back. |
 | `--fast-rows` | string | on/off Fast model rows, separate from provider Fast. |
 | `--reserve` | string | on/off Luna Reserve compatibility; independent of desktop authless, grants no entitlement. |
+| `--replay-refusal-retryable` | string | on/off: answer a refused replay with a retryable 502; a retry can repeat inference and billing. |
+| `--auto-speed` | string | on/off for Auto speed on native OpenAI models. |
+| `--auto-speed-default` | string | inherit or auto: the speed used when a request names none. |
+| `--auto-speed-reserve` | string | Quota percentage that Auto speed keeps, integer 0–99. |
+| `--main-account-hard-lock-fallback` | string | on/off pauses or resumes the reroute and keeps its model; clear removes the block. |
+| `--main-account-hard-lock-fallback-model` | string | Model that takes qualifying requests while the main-account lock blocks. |
+| `--main-account-hard-lock-fallback-effort` | string | Reasoning effort for the fallback model; - clears. |
+| `--compaction-instructions` | string | Text added to proxy-generated compaction summaries, at most 8192 characters; - clears. |
+| `--compaction-recovery` | string | on/off keeps the model; clear removes the block. |
+| `--compaction-recovery-model` | string | Model tried after a compaction fails. |
+| `--compaction-recovery-devin-invalid-argument` | string | on/off: also recover from Devin invalid-argument failures. |
+| `--expected-revision` | string | compactionRecoveryRevision from an earlier read; the write is refused with exit 5 if recovery changed since. Omitted: the revision read by this command is sent. |
+| `--reasoning-retention` | string | on/off keeps the limits; clear removes the block. |
+| `--reasoning-retention-max-percent` | string | Share of the context window kept, above 0 and at most 100; - clears. |
+| `--reasoning-retention-max-tokens` | string | Token limit, positive integer; - clears. |
 
 - Mixed read/write: no setting flags reads; setting flags write only submitted fields. Stored, effective and config-apply states can differ.
 - New-option writes use narrow fields and actual observed values. Ultra Fast tier and account selection are read back; missing/mismatching evidence stays saved-but-unverified and nonzero.
 - catalogRefreshPending is not a full catalog disposition. Native apply can remain deferred/refused separately. Old no-new-option settings output remains compatible.
+- Fallback, recovery and retention edits read the stored block and change only the named parts. Recovery writes always carry a revision, so a concurrent recovery save is refused with exit 5 and nothing is written; read again before retrying. The other blocks have no revision, so the last save wins.
 
 ### `ocx system startup health`
 
@@ -1530,6 +1541,24 @@ State-changing: no. JSON mode: `payload`.
 | `--json` | boolean | Emit the result as JSON. |
 
 - Runs against the serving proxy; inspect the returned saved/applied or failure result.
+
+### `ocx system diagnostics windows-replace-retries`
+
+Usage: `ocx system diagnostics windows-replace-retries [--json]`
+
+Read how often the running proxy repeated a Windows file replace.
+
+State-changing: no. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/system/windows-replace-retries` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the counters, keyed by writer and error code, as JSON. |
+
+- Counters start at zero with each proxy start and only a proxy on Windows adds to them. retried counts repeated attempts; exhausted counts replaces that failed after every retry.
 
 ### `ocx system sync`
 
@@ -1724,6 +1753,7 @@ Drives no management route.
 
 - Local config/file operation; no management API request or automatic live convergence.
 - Replaces local configuration after schema validation; requires --yes. Restart or explicitly sync if needed.
+- A saved engine name is restored even if this version cannot run it. With --json, engineSelection reports that preference and its blockers.
 
 ### `ocx companion show`
 
@@ -1934,3 +1964,22 @@ State-changing: yes. JSON mode: `envelope`.
 
 - Always permitted, including in agent-driven sessions and while anonymous telemetry is off.
 - Uses the running proxy when available and otherwise deletes directly; an unreachable telemetry service leaves the deletion pending for the proxy to retry.
+
+### `ocx inspect accounts`
+
+Usage: `ocx inspect accounts --provider <id> [--json]`
+
+Explain why automatic selection can or cannot pick each account of one OAuth login.
+
+State-changing: no. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/oauth/accounts/diagnostics` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--provider` | string | OAuth provider id, such as anthropic or kiro. |
+| `--json` | boolean | Emit the diagnostics payload, including the eligible model ids. |
+
+- Shows whether automatic selection may pick the account, its cooldown, requests in flight and the last token refresh of this proxy process. An account it may not pick can still serve as the active one when there is no alternative, unless it is paused or needs a new sign-in. Rows carry the account id only. Read-only, sends nothing upstream. Refused on a Remote Link Child; run it on the Home.
