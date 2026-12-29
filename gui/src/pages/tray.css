@@ -147,7 +147,7 @@ html.tray-document[data-tray-vibrancy='on'] {
 @media (hover: none) { .tray-page .tray-use { opacity: 1; } }
 .tray-account-email { margin: -3px 0 5px; color: var(--ocx-fg-subtle); font-size: 11px; }
 
-.tray-quota { display: grid; grid-template-columns: 78px minmax(40px, 1fr) 34px 70px; align-items: center; gap: 8px; min-height: 20px; font-size: 11px; }
+.tray-quota { display: grid; grid-template-columns: minmax(0, 78px) minmax(40px, 1fr) max-content minmax(0, 70px); align-items: center; gap: 8px; min-height: 20px; font-size: 11px; }
 .tray-quota-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ocx-fg-muted); }
 .tray-quota-value { text-align: right; font-weight: 500; white-space: nowrap; }
 .tray-quota time { overflow: hidden; text-overflow: ellipsis; text-align: right; white-space: nowrap; color: var(--ocx-fg-subtle); }

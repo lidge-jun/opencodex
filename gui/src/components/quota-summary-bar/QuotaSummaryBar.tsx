@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type 
 import { useDataSurface } from "../../data-surface";
 import { formatMuseResetCountdown, museObservationResetAt, withoutExpiredMuseObservation } from "../../muse-limit-observation";
 import { useI18n, type Locale, type TFn } from "../../i18n/shared";
+import { formatUnifiedQuotaCopy } from "../../i18n/unified-quota-copy";
 import { formatProviderDisplayName } from "../../provider-icons";
 import { parsePassiveQuotaRows, passiveDimensionKeys, type PassiveQuotaRow, type PassiveQuotaWindow } from "../../passive-quota-summary";
 import { freshQuotaReportsFromResponse, type ProviderQuotaReportView } from "../../provider-workspace/report";
@@ -13,7 +14,6 @@ import {
   isActiveFullStandardWindow,
   isSummaryPoolWindow,
   type QuotaSummaryRow,
-  type QuotaSummarySeverity,
   type QuotaSummaryWindow,
 } from "../../quota-summary";
 import { bcp47ForLocale, formatResetClockTime, isModelQuotaWindow, isQuotaPercentExhausted } from "../../quota/unified-model";
@@ -50,19 +50,13 @@ function perWindowLabel(window: QuotaSummaryWindow, t: TFn): string {
   if (window.labelKey === "quota.fiveHourLimit") return t("hardLockBanner.short");
   if (window.labelKey === "quota.weeklyLimit") return t("hardLockBanner.weekly");
   if (window.labelKey === "quota.monthlyLimit") return t("hardLockBanner.monthly");
-  return windowLabel(window, t);
+  return shortWindowChipLabel(window, t);
 }
 
 function activeFullSummaryWindow(row: QuotaSummaryRow, now: number): QuotaSummaryWindow | undefined {
-  if (row.passive || row.headline.labelKey === "quotaSummary.creditsUnavailable") return undefined;
+  if (row.passive || row.headline.labelKey === "quota.creditsBalance") return undefined;
   if (isActiveFullStandardWindow(row.headline, now)) return row.headline;
   return row.windows.find(window => isActiveFullStandardWindow(window, now));
-}
-
-function severityText(severity: QuotaSummarySeverity, t: TFn): string {
-  if (severity === "critical") return t("quotaSummary.critical");
-  if (severity === "warn") return t("quotaSummary.warn");
-  return "";
 }
 
 function formatExhaustedResetTime(resetAt: number, locale: Locale, now: number): string {
@@ -84,14 +78,10 @@ function formatExhaustedResetTime(resetAt: number, locale: Locale, now: number):
 }
 
 function fullWindowBadgeText(window: QuotaSummaryWindow, t: TFn, locale: Locale, now: number): string {
-  const name = perWindowLabel(window, t);
-  if (window.resetAt !== undefined && window.resetAt > now) {
-    return t("quotaSummary.windowFullReset", {
-      window: name,
-      reset: t("hardLockBanner.reset", { time: formatExhaustedResetTime(window.resetAt, locale, now) }),
-    });
-  }
-  return t("quotaSummary.windowFull", { window: name });
+  const label = `${perWindowLabel(window, t)} ${t("quota.remainingPercent", { pct: 0 })}`;
+  if (window.resetAt === undefined || window.resetAt <= now) return label;
+  const reset = t("hardLockBanner.reset", { time: formatExhaustedResetTime(window.resetAt, locale, now) });
+  return `${label}, ${reset}`;
 }
 
 function multiFamilyExhaustedBadgeText(row: QuotaSummaryRow, t: TFn, locale: Locale, now: number): string {
@@ -102,14 +92,7 @@ function multiFamilyExhaustedBadgeText(row: QuotaSummaryRow, t: TFn, locale: Loc
     return t("quotaSummary.familiesExhausted", { count: exhausted.length });
   }
   const target = exhausted[0]!;
-  const family = shortWindowChipLabel(target, t);
-  if (target.resetAt !== undefined && target.resetAt > now) {
-    return t("quotaSummary.familyExhaustedReset", {
-      family,
-      reset: t("hardLockBanner.reset", { time: formatExhaustedResetTime(target.resetAt, locale, now) }),
-    });
-  }
-  return t("quotaSummary.familyExhausted", { family });
+  return fullWindowBadgeText(target, t, locale, now);
 }
 
 function passiveLabel(window: PassiveQuotaWindow, t: TFn): string {
@@ -261,9 +244,12 @@ function QuotaSummaryItem({ row, t, locale, now, parentClock }: { row: QuotaSumm
   const { headline } = row;
   const fullWindow = activeFullSummaryWindow(row, currentTime);
   const multiFamilyWarning = !fullWindow ? multiFamilyExhaustedBadgeText(row, t, locale, currentTime) : "";
+  const severityText = row.severity === "normal" ? ""
+    : row.tier === "exhausted" ? formatUnifiedQuotaCopy(locale, "statusExhausted")
+    : formatUnifiedQuotaCopy(locale, row.severity === "critical" ? "statusCritical" : "statusWarn");
   const warning = fullWindow
     ? fullWindowBadgeText(fullWindow, t, locale, currentTime)
-    : (multiFamilyWarning || severityText(row.severity, t));
+    : (multiFamilyWarning || severityText);
   const pillStatus = (row.tier === "exhausted" || Boolean(fullWindow) || Boolean(multiFamilyWarning))
     ? "exhausted"
     : row.severity;
@@ -294,8 +280,8 @@ function QuotaSummaryItem({ row, t, locale, now, parentClock }: { row: QuotaSumm
         onClick={onClick}
       >
         <span className="quota-summary-name">{row.label}</span>
-        {headline.labelKey === "quotaSummary.creditsUnavailable" && (
-          <span className="quota-summary-name">{t("quotaSummary.creditsUnavailable")}</span>
+        {headline.labelKey === "quota.creditsBalance" && (
+          <span className="quota-summary-name">{t("quota.creditsBalance")}</span>
         )}
         {row.passive ? row.passive.windows.map(window => {
           const paired = window.remaining !== undefined && window.limit !== undefined;
@@ -309,15 +295,16 @@ function QuotaSummaryItem({ row, t, locale, now, parentClock }: { row: QuotaSumm
           );
         }) : row.showAllWindows ? chipWindows.map(window => (
           <span key={window.id} className={`quota-summary-pct quota-summary-pct--${window.severity}`} title={windowLabel(window, t)}>
-            {shortWindowChipLabel(window, t)}: {formatQuotaPercent(window.percent)}
+            {shortWindowChipLabel(window, t)}: {formatQuotaPercent(window.percent, t)}
           </span>
         )) : (
           <span className="quota-summary-pct" title={windowLabel(headline, t)}>
-            {headline.unknownBudget === true ? t("cws.quota.unknown") : formatQuotaPercent(headline.percent)}
+            {fullWindow === headline && `${perWindowLabel(headline, t)} `}
+            {headline.unknownBudget === true ? t("cws.quota.unknown") : formatQuotaPercent(headline.percent, t)}
           </span>
         )}
-        {!row.passive && !row.showAllWindows && fullWindow && (
-          <span className="quota-summary-pct">{t("quotaSummary.windowFullChip", { window: perWindowLabel(fullWindow, t) })}</span>
+        {fullWindow && fullWindow !== headline && !row.showAllWindows && (
+          <span className="quota-summary-pct">{perWindowLabel(fullWindow, t)} {formatQuotaPercent(fullWindow.percent, t)}</span>
         )}
         {row.provider === "meta-muse" && headline.resetAt !== undefined && (
           <span className="quota-summary-name" title={formatResetFuture(headline.resetAt, t, locale)}>
@@ -358,7 +345,7 @@ function QuotaSummaryItem({ row, t, locale, now, parentClock }: { row: QuotaSumm
                 <tr key={window.id} className={`quota-summary-row--${window.severity}`} data-quota-tier={window.tier}>
                   <th scope="row">{windowLabel(window, t)}</th>
                   <td className="quota-summary-row-pct">
-                    {window.unknownBudget === true ? t("cws.quota.unknown") : formatQuotaPercent(window.percent)}
+                    {window.unknownBudget === true ? t("cws.quota.unknown") : formatQuotaPercent(window.percent, t)}
                   </td>
                   <td className="quota-summary-row-reset">
                     {window.resetAt !== undefined ? formatResetFuture(window.resetAt, t, locale) : "-"}
@@ -417,8 +404,8 @@ export function QuotaSummaryChips({ rows, t, locale, now, clock }: { rows: Quota
   // re-measures on the next frame for chips that arrive with the new rows.
   const rowsKey = rows.map(row => {
     const summary = row.showAllWindows
-      ? (row.chipWindows ?? row.windows).map(window => `${window.id}=${formatQuotaPercent(window.percent)}`).join(",")
-      : formatQuotaPercent(row.headline.percent);
+      ? (row.chipWindows ?? row.windows).map(window => `${window.id}=${formatQuotaPercent(window.percent, t)}`).join(",")
+      : formatQuotaPercent(row.headline.percent, t);
     return `${row.provider}:${row.label}:${summary}:${row.severity}`;
   }).join("|");
   useEffect(() => {

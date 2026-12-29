@@ -91,6 +91,10 @@ for (const base of ['https://hub.example.test', '/api/machine/hub-relay']) {
     // The header's connection state is read off those same reads; it adds no request of its own.
     expect(container.querySelector('.tray-status')?.getAttribute('data-state')).toBe('up');
 
+    const meter = container.querySelector('.tray-bar[role="meter"]');
+    expect(meter?.getAttribute('aria-valuetext')).toBe('90% left');
+    expect(meter?.getAttribute('aria-valuenow')).toBe('90');
+    expect(meter?.querySelector('i')?.style.width).toBe('90%');
     const use = container.querySelector('button.tray-use') as unknown as HTMLButtonElement | null;
     expect(use).not.toBeNull();
     await act(async () => { use!.click(); });

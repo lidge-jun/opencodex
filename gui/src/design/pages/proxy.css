@@ -24,8 +24,8 @@
   line-height: 18px;
   color: var(--ocx-fg-muted);
 }
-.pv2-section-body > :first-child { border-top-left-radius: 12px; border-top-right-radius: 12px; }
-.pv2-section-body > :last-child { border-bottom-left-radius: 12px; border-bottom-right-radius: 12px; }
+.pv2-section-body > :first-child { border-top-left-radius: 8px; border-top-right-radius: 8px; }
+.pv2-section-body > :last-child { border-bottom-left-radius: 8px; border-bottom-right-radius: 8px; }
 
 .pv2-section-body > .dash-sidecar-row-card { padding: 14px 16px; }
 .pv2-section-body .dash-sidecar-copy .setting-hint { margin-top: 2px; }
@@ -58,3 +58,31 @@
 .advisor-model-row .select-trigger > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .pv2-table th { position: sticky; top: 0; z-index: 1; background: var(--ocx-raised); }
+
+/* Compaction routing & recovery: keep controls flush-left when stacked instead of drifting right. */
+.pv2-section-body .compaction-routing-controls { justify-content: flex-start; }
+.pv2-section-body .compaction-recovery-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  margin-top: 10px;
+}
+.pv2-section-body .compaction-recovery-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px 14px;
+  width: 100%;
+  min-width: 0;
+}
+.pv2-section-body .compaction-recovery-controls .switch-labeled {
+  min-height: var(--ocx-control-h);
+  max-width: 100%;
+  min-width: 0;
+}
+.pv2-section-body .compaction-recovery-controls .switch-labeled-text {
+  white-space: normal;
+  text-align: left;
+}
+.pv2-section-body .compaction-recovery-save { margin-left: auto; }

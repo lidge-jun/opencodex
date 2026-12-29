@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { formatBytes } from "../../format-bytes";
 import type { Locale, TFn } from "../../i18n/shared";
+import { Notice } from "../../ui";
 
 interface UsageLedgerStatusDto {
   compression: boolean;
@@ -101,7 +102,7 @@ export default function UsageLedgerCompressionCard({
     return (
       <section className="panel storage-ledger-card" aria-labelledby="storage-ledger-card-title" data-testid="storage-usage-ledger-card">
         <h3 id="storage-ledger-card-title" className="panel-title">{t("storage.ledger.title")}</h3>
-        <p className="err" role="alert">{t("storage.ledger.loadFailed")}</p>
+        <Notice tone="err" role="alert">{t("storage.ledger.loadFailed")}</Notice>
       </section>
     );
   }

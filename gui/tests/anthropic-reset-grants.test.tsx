@@ -166,6 +166,8 @@ test("the badge counts unspent resets and the dialog retries an unknown outcome 
 
   await click(container, "[data-anthropic-grant-badge]");
   expect(container.textContent).toContain("Launch reset");
+  expect(container.textContent).toContain("5-hour limit · 97% left");
+  expect(container.textContent).toContain("Weekly limit · 86% left");
   expect(container.textContent).toContain("1 of 1 left");
 
   await click(container, "[data-anthropic-grant-use]");

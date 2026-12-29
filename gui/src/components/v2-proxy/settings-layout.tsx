@@ -13,12 +13,12 @@ export function SettingsSection({ id, title, lede, children, className }: {
 }) {
   const headingId = useId();
   return (
-    <section id={id} aria-labelledby={headingId} className={cn("pv2-section min-w-0 scroll-mt-6 rounded-card bg-surface p-1", className)}>
+    <section id={id} aria-labelledby={headingId} className={cn("pv2-section min-w-0 scroll-mt-6 rounded-[12px] bg-surface p-1", className)}>
       <header className="flex flex-col gap-0.5 px-4 pt-3 pb-3">
         <h3 id={headingId} className="m-0 text-[15px] leading-5 font-semibold tracking-[-0.01em] text-fg">{title}</h3>
         {lede && <p className="m-0 max-w-[70ch] text-[13px] leading-[18px] text-fg-muted">{lede}</p>}
       </header>
-      <div className="pv2-section-body flex min-w-0 flex-col divide-y divide-line rounded-[12px] bg-raised ring-1 ring-line">
+      <div className="pv2-section-body flex min-w-0 flex-col divide-y divide-line rounded-[8px] bg-raised ring-1 ring-line">
         {children}
       </div>
     </section>

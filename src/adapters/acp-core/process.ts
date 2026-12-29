@@ -48,12 +48,17 @@ export interface CreateWorkspaceOptions {
   home: string;
   prefix: string;
   label: string;
+  /** Optional prefix used in setup error messages (defaults to `label`). */
+  setupLabel?: string;
   tempRoot?: string;
+  /** Optional vendor-specific workspace cleanup error factory preserving `instanceof` checks. */
+  createWorkspaceCleanupError?: () => AcpWorkspaceCleanupError;
 }
 
 /** Create a private `0o700` (or Windows ACL) turn workspace strictly outside `home`. */
 export async function createPrivateTurnWorkspace(options: CreateWorkspaceOptions): Promise<AcpTurnWorkspace> {
   const { home, prefix, label, tempRoot = tmpdir() } = options;
+  const setupLabel = options.setupLabel ?? label;
   const root = await realpath(tempRoot);
   let homeReal = home;
   try {
@@ -62,7 +67,7 @@ export async function createPrivateTurnWorkspace(options: CreateWorkspaceOptions
     /* a missing home cannot contain the workspace */
   }
   if (isInside(root, homeReal)) {
-    throw new Error(`${label} workspace would be inside the OpenCodex home`);
+    throw new Error(`${setupLabel} workspace would be inside the OpenCodex home`);
   }
   const created = await mkdtemp(join(root, prefix));
   let aclDir: string | undefined;
@@ -70,7 +75,7 @@ export async function createPrivateTurnWorkspace(options: CreateWorkspaceOptions
     try {
       await rm(created, { recursive: true, force: true, maxRetries: 2 });
     } catch {
-      const error = new AcpWorkspaceCleanupError(label);
+      const error = options.createWorkspaceCleanupError?.() ?? new AcpWorkspaceCleanupError(label);
       console.warn(error.message);
       throw error;
     }
@@ -79,12 +84,12 @@ export async function createPrivateTurnWorkspace(options: CreateWorkspaceOptions
   try {
     const dir = await realpath(created);
     if (isInside(dir, homeReal)) {
-      throw new Error(`${label} workspace would be inside the OpenCodex home`);
+      throw new Error(`${setupLabel} workspace would be inside the OpenCodex home`);
     }
     if (windowsSecretAclApplies()) {
       aclDir = dir;
       const acl = await hardenSecretDirAsync(dir, { required: true });
-      if (!acl.ok) throw new Error(`${label} could not harden the workspace ACL`);
+      if (!acl.ok) throw new Error(`${setupLabel} could not harden the workspace ACL`);
     } else {
       await chmod(dir, 0o700);
     }
@@ -92,7 +97,7 @@ export async function createPrivateTurnWorkspace(options: CreateWorkspaceOptions
     await mkdir(tmp, { mode: 0o700 });
     return { dir, tmp, remove };
   } catch (error) {
-    await remove().catch(() => {});
+    await remove().catch(() => { /* preserve original setup error */ });
     throw error;
   }
 }
@@ -138,65 +143,67 @@ function defaultKillWindowsTree(pid: number, completed: (ok: boolean) => void): 
 
 const GROUP_POLL_MS = 25;
 
-/** Terminate and confirm reaping of the child process tree (POSIX PGID / Windows taskkill). */
-export function reapAcpProcessTree(child: AcpChildProcess, options: AcpReapOptions): Promise<void> {
+function signalLeaderBestEffort(child: AcpChildProcess, sig: NodeJS.Signals): void {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  try {
+    child.kill(sig);
+  } catch {
+    /* best effort */
+  }
+}
+
+function reapWindowsTree(
+  child: AcpChildProcess,
+  pid: number,
+  options: AcpReapOptions,
+  unconfirmed: () => AcpTreeCleanupError,
+): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return Promise.reject(unconfirmed());
   const set = options.setTimeout ?? setTimeout;
   const clear = options.clearTimeout ?? clearTimeout;
-  const platform = options.platform ?? process.platform;
-  const pid = child.pid;
-  const signalGroup = options.signalGroup ?? ((target: number, signal: NodeJS.Signals | 0) => process.kill(-target, signal));
-  const signalLeader = (sig: NodeJS.Signals): void => {
-    if (child.exitCode !== null || child.signalCode !== null) return;
-    try {
-      child.kill(sig);
-    } catch {
-      /* best effort */
-    }
-  };
-  const unconfirmed = (): AcpTreeCleanupError => {
-    const error = new AcpTreeCleanupError(options.label, platform);
-    if (options.warnTreeFailure) options.warnTreeFailure();
-    else console.warn(error.message);
-    return error;
-  };
-  const leaderGone = child.exitCode !== null || child.signalCode !== null;
-  if (pid === undefined) return Promise.reject(unconfirmed());
-
-  if (platform === "win32") {
-    if (leaderGone) return Promise.reject(unconfirmed());
-    return new Promise<void>((resolve, reject) => {
-      let treeKilled = false;
-      let leaderClosed = false;
-      let settled = false;
-      const finish = (confirmed: boolean): void => {
-        if (settled) return;
-        settled = true;
-        clear(deadline);
-        if (confirmed) return resolve();
-        const error = unconfirmed();
-        if (!leaderClosed) signalLeader("SIGKILL");
-        reject(error);
-      };
-      const deadline = set(() => finish(false), options.reapTimeoutMs);
-      child.once("close", () => {
-        leaderClosed = true;
-        if (treeKilled) finish(true);
-      });
-      try {
-        (options.killWindowsTree ?? defaultKillWindowsTree)(pid, ok => {
-          if (!ok) return finish(false);
-          treeKilled = true;
-          if (leaderClosed) finish(true);
-        });
-      } catch {
-        finish(false);
-      }
-    });
-  }
-
-  const noSuchGroup = (error: unknown): boolean => (error as NodeJS.ErrnoException | undefined)?.code === "ESRCH";
   return new Promise<void>((resolve, reject) => {
-    let leaderExited = leaderGone;
+    let treeKilled = false;
+    let leaderClosed = false;
+    let settled = false;
+    const finish = (confirmed: boolean): void => {
+      if (settled) return;
+      settled = true;
+      clear(deadline);
+      if (confirmed) return resolve();
+      const error = unconfirmed();
+      if (!leaderClosed) signalLeaderBestEffort(child, "SIGKILL");
+      reject(error);
+    };
+    const deadline = set(() => finish(false), options.reapTimeoutMs);
+    child.once("close", () => {
+      leaderClosed = true;
+      if (treeKilled) finish(true);
+    });
+    try {
+      (options.killWindowsTree ?? defaultKillWindowsTree)(pid, ok => {
+        if (!ok) return finish(false);
+        treeKilled = true;
+        if (leaderClosed) finish(true);
+      });
+    } catch {
+      finish(false);
+    }
+  });
+}
+
+function reapPosixGroup(
+  child: AcpChildProcess,
+  pid: number,
+  options: AcpReapOptions,
+  unconfirmed: () => AcpTreeCleanupError,
+): Promise<void> {
+  const set = options.setTimeout ?? setTimeout;
+  const clear = options.clearTimeout ?? clearTimeout;
+  const signalGroup = options.signalGroup ?? ((target: number, signal: NodeJS.Signals | 0) => process.kill(-target, signal));
+  const noSuchGroup = (error: unknown): boolean => (error as NodeJS.ErrnoException | undefined)?.code === "ESRCH";
+
+  return new Promise<void>((resolve, reject) => {
+    let leaderExited = child.exitCode !== null || child.signalCode !== null;
     let groupSignalled = false;
     let settled = false;
     let pollTimer: ReturnType<typeof setTimeout> | undefined;
@@ -206,12 +213,9 @@ export function reapAcpProcessTree(child: AcpChildProcess, options: AcpReapOptio
       clear(grace);
       clear(deadline);
       if (pollTimer !== undefined) clear(pollTimer);
-      if (confirmed) {
-        resolve();
-      } else {
-        if (!leaderExited) signalLeader("SIGKILL");
-        reject(unconfirmed());
-      }
+      if (confirmed) return resolve();
+      if (!leaderExited) signalLeaderBestEffort(child, "SIGKILL");
+      reject(unconfirmed());
     };
     const pollGroup = (): void => {
       try {
@@ -250,10 +254,25 @@ export function reapAcpProcessTree(child: AcpChildProcess, options: AcpReapOptio
       try {
         signalGroup(pid, "SIGTERM");
       } catch {
-        signalLeader("SIGTERM");
+        signalLeaderBestEffort(child, "SIGTERM");
       }
     }
   });
+}
+
+/** Terminate and confirm reaping of the child process tree (POSIX PGID / Windows taskkill). */
+export function reapAcpProcessTree(child: AcpChildProcess, options: AcpReapOptions): Promise<void> {
+  const platform = options.platform ?? process.platform;
+  const unconfirmed = (): AcpTreeCleanupError => {
+    const error = new AcpTreeCleanupError(options.label, platform);
+    if (options.warnTreeFailure) options.warnTreeFailure();
+    else console.warn(error.message);
+    return error;
+  };
+  if (child.pid === undefined) return Promise.reject(unconfirmed());
+  return platform === "win32"
+    ? reapWindowsTree(child, child.pid, options, unconfirmed)
+    : reapPosixGroup(child, child.pid, options, unconfirmed);
 }
 
 export type AcpProcessRegistry = Pick<OwnedProcessShutdownRegistry, "track" | "killAll" | "size">;
@@ -304,6 +323,97 @@ export interface BoundedCliResult {
   spawnFailed: boolean;
 }
 
+interface BoundedCliExitState {
+  exitCode: number | null;
+  stdout: string;
+  stderr: string;
+  timedOut: boolean;
+  aborted: boolean;
+  overflowed: boolean;
+  spawnFailed: boolean;
+  closed: boolean;
+}
+
+function awaitBoundedCliExit(
+  active: AcpChildProcess,
+  options: { timeoutMs: number; maxStdoutBytes: number; maxStderrBytes: number; signal?: AbortSignal },
+): Promise<BoundedCliExitState> {
+  return new Promise(resolve => {
+    let settled = false;
+    const state: BoundedCliExitState = {
+      exitCode: null, stdout: "", stderr: "",
+      timedOut: false, aborted: false, overflowed: false, spawnFailed: false, closed: false,
+    };
+    const outDecoder = new StringDecoder("utf8");
+    const errDecoder = new StringDecoder("utf8");
+    let outBytes = 0;
+    let errBytes = 0;
+
+    const finish = (code: number | null): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      options.signal?.removeEventListener("abort", onAbort);
+      state.exitCode = code;
+      state.stdout += outDecoder.end();
+      state.stderr += errDecoder.end();
+      resolve(state);
+    };
+    const onAbort = (): void => { state.aborted = true; finish(null); };
+    const timer = setTimeout(() => { state.timedOut = true; finish(null); }, Math.max(1, options.timeoutMs));
+
+    // Attach error listener unconditionally before checking abort so async ENOENT never escapes uncaught.
+    active.on("error", (error: NodeJS.ErrnoException) => {
+      state.spawnFailed = acpSpawnCreatedNoProcess(active, error);
+      finish(null);
+    });
+    active.once("close", (code: number | null) => { state.closed = true; finish(code); });
+    active.stdin?.on("error", () => { /* broken pipe handled via close */ });
+
+    if (options.signal?.aborted) {
+      onAbort();
+      return;
+    }
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+
+    active.stdout?.on("data", (chunk: Buffer | string) => {
+      if (state.overflowed) return;
+      const buf = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
+      outBytes += buf.length;
+      if (outBytes > options.maxStdoutBytes) { state.overflowed = true; finish(null); return; }
+      state.stdout += outDecoder.write(buf);
+    });
+    active.stderr?.on("data", (chunk: Buffer | string) => {
+      if (errBytes >= options.maxStderrBytes) return;
+      const buf = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
+      const room = options.maxStderrBytes - errBytes;
+      const slice = buf.length > room ? buf.subarray(0, room) : buf;
+      errBytes += slice.length;
+      state.stderr += errDecoder.write(slice);
+    });
+    active.stdin?.end();
+  });
+}
+
+async function finalizeBoundedCliChild(
+  child: AcpChildProcess,
+  options: BoundedCliOptions,
+  platform: NodeJS.Platform,
+  releaseTracking: (() => void) | undefined,
+): Promise<void> {
+  try {
+    if (options.reap) {
+      await options.reap(child);
+    } else {
+      await reapAcpProcessTree(child, { label: options.label, graceMs: 300, reapTimeoutMs: 5_000, platform });
+    }
+    releaseTracking?.();
+  } finally {
+    try { child.stdout?.destroy(); } catch { /* already closed */ }
+    try { child.stderr?.destroy(); } catch { /* already closed */ }
+  }
+}
+
 /**
  * Run a bounded one-shot CLI subcommand (`--version`, `usage --json`, etc.) with strict stdout
  * and stderr byte ceilings, timeout/abort handling, and confirmed process-tree reaping.
@@ -313,144 +423,37 @@ export async function runBoundedCliCommand(
   args: string[],
   options: BoundedCliOptions,
 ): Promise<BoundedCliResult> {
-  const spawnChild = options.spawn ?? defaultAcpSpawn;
-  const maxStdoutBytes = options.maxStdoutBytes ?? 512 * 1024;
-  const maxStderrBytes = options.maxStderrBytes ?? 64 * 1024;
-  const platform = options.platform ?? process.platform;
-
-  let child: AcpChildProcess | undefined;
-  let releaseTracking: (() => void) | undefined;
-  let spawnFailed = false;
-  let timedOut = false;
-  let aborted = false;
-  let overflowed = false;
-  let closed = false;
-  let stdout = "";
-  let stderr = "";
-
   if (options.signal?.aborted) {
-    return {
-      ok: false,
-      exitCode: null,
-      stdout: "",
-      stderr: "",
-      timedOut: false,
-      aborted: true,
-      overflowed: false,
-      spawnFailed: false,
-    };
+    return { ok: false, exitCode: null, stdout: "", stderr: "", timedOut: false, aborted: true, overflowed: false, spawnFailed: false };
   }
-
+  const spawnChild = options.spawn ?? defaultAcpSpawn;
+  const platform = options.platform ?? process.platform;
   try {
-    child = spawnChild(binary, args, { cwd: options.cwd, env: options.env });
-    if (options.registry && child.pid !== undefined) {
-      releaseTracking = trackAcpChild(child, options.registry);
-    }
-    const active = child;
-    const exitCode = await new Promise<number | null>(resolve => {
-      let settled = false;
-      const outDecoder = new StringDecoder("utf8");
-      const errDecoder = new StringDecoder("utf8");
-      let outBytes = 0;
-      let errBytes = 0;
-
-      const finish = (code: number | null): void => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        options.signal?.removeEventListener("abort", onAbort);
-        stdout += outDecoder.end();
-        stderr += errDecoder.end();
-        resolve(code);
-      };
-      const onAbort = (): void => {
-        aborted = true;
-        finish(null);
-      };
-      const timer = setTimeout(() => {
-        timedOut = true;
-        finish(null);
-      }, Math.max(1, options.timeoutMs));
-
-      // Attach error listener unconditionally before checking abort so async ENOENT never escapes uncaught.
-      active.on("error", (error: NodeJS.ErrnoException) => {
-        spawnFailed = acpSpawnCreatedNoProcess(active, error);
-        finish(null);
-      });
-      active.once("close", (code: number | null) => {
-        closed = true;
-        finish(code);
-      });
-      active.stdin?.on("error", () => {});
-
-      if (options.signal?.aborted) {
-        onAbort();
-        return;
-      }
-      options.signal?.addEventListener("abort", onAbort, { once: true });
-
-      active.stdout?.on("data", (chunk: Buffer | string) => {
-        if (overflowed) return;
-        const buf = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
-        outBytes += buf.length;
-        if (outBytes > maxStdoutBytes) {
-          overflowed = true;
-          finish(null);
-          return;
-        }
-        stdout += outDecoder.write(buf);
-      });
-      active.stderr?.on("data", (chunk: Buffer | string) => {
-        const buf = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
-        if (errBytes >= maxStderrBytes) return;
-        const room = maxStderrBytes - errBytes;
-        const slice = buf.length > room ? buf.subarray(0, room) : buf;
-        errBytes += slice.length;
-        stderr += errDecoder.write(slice);
-      });
-      active.stdin?.end();
+    const child = spawnChild(binary, args, { cwd: options.cwd, env: options.env });
+    const releaseTracking = options.registry && child.pid !== undefined
+      ? trackAcpChild(child, options.registry)
+      : undefined;
+    const state = await awaitBoundedCliExit(child, {
+      timeoutMs: options.timeoutMs,
+      maxStdoutBytes: options.maxStdoutBytes ?? 512 * 1024,
+      maxStderrBytes: options.maxStderrBytes ?? 64 * 1024,
+      signal: options.signal,
     });
-
-    if (!spawnFailed && child?.pid !== undefined && !(closed && platform === "win32")) {
-      try {
-        if (options.reap) {
-          await options.reap(child);
-        } else {
-          await reapAcpProcessTree(child, {
-            label: options.label,
-            graceMs: 300,
-            reapTimeoutMs: 5_000,
-            platform,
-          });
-        }
-        releaseTracking?.();
-      } finally {
-        try { child.stdout?.destroy(); } catch { /* ignore */ }
-        try { child.stderr?.destroy(); } catch { /* ignore */ }
-      }
+    if (!state.spawnFailed && child.pid !== undefined && !(state.closed && platform === "win32")) {
+      await finalizeBoundedCliChild(child, options, platform, releaseTracking);
     }
-
     return {
-      ok: !spawnFailed && !timedOut && !aborted && !overflowed && exitCode === 0,
-      exitCode,
-      stdout,
-      stderr,
-      timedOut,
-      aborted,
-      overflowed,
-      spawnFailed,
+      ok: !state.spawnFailed && !state.timedOut && !state.aborted && !state.overflowed && state.exitCode === 0,
+      exitCode: state.exitCode,
+      stdout: state.stdout,
+      stderr: state.stderr,
+      timedOut: state.timedOut,
+      aborted: state.aborted,
+      overflowed: state.overflowed,
+      spawnFailed: state.spawnFailed,
     };
   } catch (error) {
     if (error instanceof AcpCleanupError) throw error;
-    return {
-      ok: false,
-      exitCode: null,
-      stdout,
-      stderr,
-      timedOut,
-      aborted,
-      overflowed,
-      spawnFailed: true,
-    };
+    return { ok: false, exitCode: null, stdout: "", stderr: "", timedOut: false, aborted: false, overflowed: false, spawnFailed: true };
   }
 }

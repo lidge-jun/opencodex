@@ -1,11 +1,19 @@
 import {
   CANONICAL_EFFORT_SUFFIXES,
   cursorModelEffortLadder,
-  cursorModelHasEffortTiers,
   cursorWireModelIdWithEffort,
-  CURSOR_THINKING_MODEL_IDS,
 } from "./effort-map";
 import { cursorUmbrellaRows, parseCursorVariantId } from "./catalog";
+import {
+  CURSOR_CONTEXT_1M,
+  CURSOR_CONTEXT_200K,
+  CURSOR_CONTEXT_256K,
+  CURSOR_CONTEXT_262K,
+  CURSOR_CONTEXT_272K,
+  CURSOR_CONTEXT_500K,
+  CURSOR_CONTEXT_GEMINI,
+} from "./catalog-capabilities";
+import { evictOldestMapEntries, normalizeCursorIdentityScope, touchLruMapEntry } from "./bounded-map";
 
 export interface CursorModelInfo {
   id: string;
@@ -16,14 +24,7 @@ export interface CursorModelInfo {
 
 export const CURSOR_DEFAULT_CONTEXT_WINDOW = 128_000;
 
-const CURSOR_REASONING_EFFORTS = ["low", "medium", "high"] as const;
 const CURSOR_DEFAULT_INPUT_MODALITIES = ["text", "image"] as const;
-const CONTEXT_1M = 1_000_000;
-const CONTEXT_GEMINI = 1_048_576;
-const CONTEXT_272K = 272_000;
-const CONTEXT_262K = 262_144;
-const CONTEXT_256K = 256_000;
-const CONTEXT_200K = 200_000;
 export const CURSOR_OBSERVED_CONTEXT_WINDOW_MAX_ENTRIES = 2_048;
 
 /** Process-local ceilings from `ConversationTokenDetails.maxTokens` on live checkpoints. */
@@ -35,7 +36,7 @@ interface CursorContextWindowOptions {
 }
 
 function normalizeObservedWindowKey(modelId: string, identityScope?: string): string {
-  return `${identityScope?.trim() || "local"}\0${modelId.trim().toLowerCase()}`;
+  return `${normalizeCursorIdentityScope(identityScope)}\0${modelId.trim().toLowerCase()}`;
 }
 
 export function recordObservedCursorContextWindow(
@@ -46,13 +47,8 @@ export function recordObservedCursorContextWindow(
   if (!modelId.trim()) return;
   if (typeof maxTokens !== "number" || !Number.isFinite(maxTokens) || maxTokens <= 0) return;
   const key = normalizeObservedWindowKey(modelId, options.identityScope);
-  observedCursorContextWindows.delete(key);
-  observedCursorContextWindows.set(key, Math.floor(maxTokens));
-  while (observedCursorContextWindows.size > CURSOR_OBSERVED_CONTEXT_WINDOW_MAX_ENTRIES) {
-    const oldest = observedCursorContextWindows.keys().next().value;
-    if (oldest === undefined) break;
-    observedCursorContextWindows.delete(oldest);
-  }
+  touchLruMapEntry(observedCursorContextWindows, key, Math.floor(maxTokens));
+  evictOldestMapEntries(observedCursorContextWindows, CURSOR_OBSERVED_CONTEXT_WINDOW_MAX_ENTRIES);
 }
 
 export function observedCursorContextWindow(
@@ -68,16 +64,16 @@ export function resetObservedCursorContextWindowsForTests(): void {
 
 function inferCursorContextWindowHeuristic(modelId: string): number {
   const id = modelId.trim().toLowerCase();
-  if (id.includes("1m")) return CONTEXT_1M;
-  if (id.startsWith("gemini-")) return CONTEXT_1M;
-  if (id === "glm-5.3" || id === "glm-5.2") return CONTEXT_1M;
-  // 260902: every Fable is a 1M model; catch live spellings the seed does not carry.
-  if (id.includes("fable")) return CONTEXT_1M;
-  if (id.startsWith("gpt-5.6-")) return CONTEXT_1M;
-  if (id.startsWith("gpt-5") || id === "gpt-5-codex") return CONTEXT_272K;
-  if (id.startsWith("grok-4.5") || id.startsWith("grok-4.6") || id.startsWith("grok-4.7")) return 500_000;
-  if (id.startsWith("grok-")) return CONTEXT_256K;
-  if (id.includes("claude")) return CONTEXT_200K;
+  if (id.includes("1m")) return CURSOR_CONTEXT_1M;
+  if (id.startsWith("gemini-")) return CURSOR_CONTEXT_1M;
+  if (id === "glm-5.3" || id === "glm-5.2") return CURSOR_CONTEXT_1M;
+  // Every Fable is a 1M model; catch live spellings the seed does not carry.
+  if (id.includes("fable")) return CURSOR_CONTEXT_1M;
+  if (id.startsWith("gpt-5.6-")) return CURSOR_CONTEXT_1M;
+  if (id.startsWith("gpt-5") || id === "gpt-5-codex") return CURSOR_CONTEXT_272K;
+  if (id.startsWith("grok-4.5") || id.startsWith("grok-4.6") || id.startsWith("grok-4.7")) return CURSOR_CONTEXT_500K;
+  if (id.startsWith("grok-")) return CURSOR_CONTEXT_256K;
+  if (id.includes("claude")) return CURSOR_CONTEXT_200K;
   return CURSOR_DEFAULT_CONTEXT_WINDOW;
 }
 
@@ -290,19 +286,19 @@ export const CURSOR_KNOWN_UNCALLABLE_MODEL_IDS: ReadonlySet<string> = new Set([]
 
 /** Cursor products that are NOT a dimension of any capability base. */
 export const CURSOR_PRODUCT_MODELS: readonly (CursorModelInfo & { displayName: string })[] = [
-  { id: "claude-4.5-haiku", displayName: "Claude Haiku 4.5", contextWindow: CONTEXT_200K },
-  { id: "composer-1", displayName: "Composer 1", contextWindow: CONTEXT_200K },
-  { id: "composer-2.5", displayName: "Composer 2.5", contextWindow: CONTEXT_200K },
-  { id: "gemini-2.5-flash", displayName: "Gemini 2.5 Flash", contextWindow: CONTEXT_GEMINI },
-  { id: "gemini-3-flash", displayName: "Gemini 3 Flash", contextWindow: CONTEXT_GEMINI },
-  { id: "gemini-3-pro", displayName: "Gemini 3 Pro", contextWindow: CONTEXT_GEMINI },
-  { id: "gemini-3-pro-image-preview", displayName: "Gemini 3 Pro Image", contextWindow: CONTEXT_200K },
-  { id: "gemini-3.1-pro", displayName: "Gemini 3.1 Pro", contextWindow: CONTEXT_GEMINI },
-  { id: "gemini-3.5-flash", displayName: "Gemini 3.5 Flash", contextWindow: CONTEXT_200K },
-  { id: "gpt-5-codex", displayName: "GPT-5 Codex", contextWindow: CONTEXT_272K },
-  { id: "gpt-5-mini", displayName: "GPT-5 Mini", contextWindow: CONTEXT_272K },
-  { id: "gpt-5.1-codex", displayName: "GPT-5.1 Codex", contextWindow: CONTEXT_272K },
-  { id: "kimi-k2.7-code", displayName: "Kimi K2.7 Code", contextWindow: CONTEXT_262K },
+  { id: "claude-4.5-haiku", displayName: "Claude Haiku 4.5", contextWindow: CURSOR_CONTEXT_200K },
+  { id: "composer-1", displayName: "Composer 1", contextWindow: CURSOR_CONTEXT_200K },
+  { id: "composer-2.5", displayName: "Composer 2.5", contextWindow: CURSOR_CONTEXT_200K },
+  { id: "gemini-2.5-flash", displayName: "Gemini 2.5 Flash", contextWindow: CURSOR_CONTEXT_GEMINI },
+  { id: "gemini-3-flash", displayName: "Gemini 3 Flash", contextWindow: CURSOR_CONTEXT_GEMINI },
+  { id: "gemini-3-pro", displayName: "Gemini 3 Pro", contextWindow: CURSOR_CONTEXT_GEMINI },
+  { id: "gemini-3-pro-image-preview", displayName: "Gemini 3 Pro Image", contextWindow: CURSOR_CONTEXT_200K },
+  { id: "gemini-3.1-pro", displayName: "Gemini 3.1 Pro", contextWindow: CURSOR_CONTEXT_GEMINI },
+  { id: "gemini-3.5-flash", displayName: "Gemini 3.5 Flash", contextWindow: CURSOR_CONTEXT_200K },
+  { id: "gpt-5-codex", displayName: "GPT-5 Codex", contextWindow: CURSOR_CONTEXT_272K },
+  { id: "gpt-5-mini", displayName: "GPT-5 Mini", contextWindow: CURSOR_CONTEXT_272K },
+  { id: "gpt-5.1-codex", displayName: "GPT-5.1 Codex", contextWindow: CURSOR_CONTEXT_272K },
+  { id: "kimi-k2.7-code", displayName: "Kimi K2.7 Code", contextWindow: CURSOR_CONTEXT_262K },
 ];
 
 /**
@@ -310,9 +306,9 @@ export const CURSOR_PRODUCT_MODELS: readonly (CursorModelInfo & { displayName: s
  * catalog row by Cursor, so they stay rows rather than folding into a base.
  */
 export const CURSOR_REAL_ID_EXCEPTIONS: readonly (CursorModelInfo & { displayName: string })[] = [
-  { id: "claude-4-sonnet-1m", displayName: "Claude Sonnet 4 (1M)", contextWindow: CONTEXT_1M },
-  { id: "gpt-5-fast", displayName: "GPT-5 Fast", contextWindow: CONTEXT_272K },
-  { id: "composer-2.5-fast", displayName: "Composer 2.5 Fast", contextWindow: CONTEXT_200K },
+  { id: "claude-4-sonnet-1m", displayName: "Claude Sonnet 4 (1M)", contextWindow: CURSOR_CONTEXT_1M },
+  { id: "gpt-5-fast", displayName: "GPT-5 Fast", contextWindow: CURSOR_CONTEXT_272K },
+  { id: "composer-2.5-fast", displayName: "Composer 2.5 Fast", contextWindow: CURSOR_CONTEXT_200K },
 ];
 
 /** Picker labels for the auto-router rows, which have no capability record. */
@@ -328,7 +324,7 @@ const CURSOR_ROUTER_DISPLAY_NAMES: Readonly<Record<string, string>> = {
  * lists below carry the ids that have no capability record, each with its own label and window.
  */
 export const CURSOR_STATIC_MODELS: readonly CursorModelInfo[] = normalizeCursorModels([
-  ...CURSOR_ROUTER_MODEL_IDS.map(id => ({ id, contextWindow: CONTEXT_200K, supportsReasoningEffort: false })),
+  ...CURSOR_ROUTER_MODEL_IDS.map(id => ({ id, contextWindow: CURSOR_CONTEXT_200K, supportsReasoningEffort: false })),
   ...cursorUmbrellaRows().map(row => ({
     id: row.id,
     contextWindow: row.window,

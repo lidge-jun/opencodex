@@ -181,7 +181,7 @@ function MemoryModelsControls({ apiBase, models }: { apiBase: string; models: Mo
       {row("consolidation", consolidationModel, consolidationEffort, setConsolidationModel, setConsolidationEffort)}
       <div className="spread" style={{ alignItems: "center", flexWrap: "wrap", gap: 8, marginTop: 12 }}>
         <div className="muted setting-hint" style={{ flex: "1 1 18rem", minWidth: 0 }}>{t("memoryModels.dataNotice")}</div>
-        <button type="button" className="btn btn-primary btn-sm" disabled={disabled || !dirty} onClick={() => { void save(); }}>
+        <button type="button" className="btn btn-primary btn-sm" style={{ marginLeft: "auto" }} disabled={disabled || !dirty} onClick={() => { void save(); }}>
           {busy ? t("common.saving") : t("common.save")}
         </button>
       </div>

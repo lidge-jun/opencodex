@@ -149,7 +149,7 @@
 .pwi-pacing-card {
   display: flex; flex-direction: column; gap: 12px; padding: 14px;
   border: 1px solid var(--border); border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--surface) 88%, var(--accent) 12%);
+  background: var(--ocx-surface, var(--surface));
 }
 .pwi-pacing-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
 .pwi-pacing-head h3, .pwi-pacing-card h4 { margin: 0; color: var(--text); font-size: var(--text-control); }
@@ -296,11 +296,11 @@
 
 @media (max-width: 760px) {
   .pwi-pacing-head { flex-direction: column; }
-  .pwi-pacing-grid, .pwi-pacing-grid--model, .pwi-pacing-status { grid-template-columns: 1fr; }
+  .pwi-pacing-grid, .pwi-pacing-grid--model, .pwi-pacing-status { grid-template-columns: minmax(0, 1fr); }
   .pwi-pacing-grid--model .btn { width: 100%; }
   .pwi-pacing-row { grid-template-columns: minmax(0, 1fr) auto; }
   .pwi-pacing-row span { grid-column: 1 / -1; grid-row: 2; }
-  .pwi-openrouter-model-row { grid-template-columns: 1fr; }
+  .pwi-openrouter-model-row { grid-template-columns: minmax(0, 1fr); }
 }
 
 .pwi-json-panel { display: flex; flex-direction: column; gap: 8px; }
@@ -334,4 +334,4 @@
   border-radius: var(--radius); padding: 24px; width: 90%; max-width: 420px;
   box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 16px;
 }
-.dialog-actions { display: flex; gap: 8px; justify-content: flex-end; }
+.dialog-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }

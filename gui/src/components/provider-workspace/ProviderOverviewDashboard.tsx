@@ -219,7 +219,7 @@ export default function ProviderOverviewDashboard({
                     <span className="pws-skel pws-skel--meta" />
                   </div>
                   <div className="pws-dashboard-row-bars">
-                    <QuotaBars quota={null} threshold={80} t={t} layout="stacked" pending />
+                    <QuotaBars quota={null} t={t} layout="stacked" pending />
                   </div>
                 </div>
               ))}

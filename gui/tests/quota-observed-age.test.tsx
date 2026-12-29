@@ -60,7 +60,7 @@ async function mount(props: Partial<Parameters<typeof QuotaBars>[0]>): Promise<H
   await act(async () => {
     root.render(
       <LanguageProvider>
-        <QuotaBars quota={quota()} plan={null} threshold={80} t={t} {...props as never} />
+        <QuotaBars quota={quota()} plan={null} t={t} {...props as never} />
       </LanguageProvider>,
     );
   });
