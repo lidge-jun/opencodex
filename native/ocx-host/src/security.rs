@@ -41,6 +41,23 @@ pub fn generate_csprng_hex_token() -> io::Result<String> {
     Ok(out)
 }
 
+/// A random version 4 UUID from the OS CSPRNG, written like `crypto.randomUUID()`.
+pub fn generate_uuid_v4() -> io::Result<String> {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes)
+        .map_err(|err| io::Error::other(format!("OS CSPRNG failure: {err}")))?;
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let mut out = String::with_capacity(36);
+    for (i, b) in bytes.iter().enumerate() {
+        if matches!(i, 4 | 6 | 8 | 10) {
+            out.push('-');
+        }
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    Ok(out)
+}
+
 /// CR#10: Ensure an admin token can be carried unchanged in HTTP headers
 /// (`Authorization: Bearer <token>` and `x-opencodex-api-key: <token>`).
 pub fn validate_header_token(trimmed: &str) -> io::Result<()> {
