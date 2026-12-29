@@ -195,8 +195,9 @@ label. The proof is compared again in the write that saves the result, and an an
 A stored login can lose its proof while its token is on its way. The account in the record then still decides, in the
 check of an `unverified` token, in recovery and in the drain. The generation of the native login covers its account as well as its tokens. The identity of a login that replaced the recorded one proves nothing. A row that was logged out
 is not recreated, and a login with a token of its own is not overwritten. If only a login that is not proven to be the
-same account still has the old token and no login has the new one, the record stays, because it is the only copy. A record that cannot be read, or that a newer version
-wrote, blocks its token and is kept. A native login in another `CODEX_HOME` waits for a process that uses it.
+same account still has the old token and no login has the new one, the record stays, because it is the only copy. It also
+stays, `unverified` or not, while the entry of its account cannot be read. A record that cannot be read, or that a
+newer version wrote, blocks its token and is kept. A native login in another `CODEX_HOME` waits for a process that uses it.
 
 ## Going back to an older version
 
@@ -225,10 +226,11 @@ token must not be sent:
 - The native login has no such mark, so an unknown outcome there refuses the downgrade.
 
 If anything cannot be read, saved or blocked, the updater reports `recovery_required` and keeps the installed
-version. The records then stay. Nothing is changed in that case, except when a write failed or an older command took a
-lock while the program was writing. Then the blocks and saved tokens that were written stay as well, and the next run
-goes on from there. `src/oauth/drain-pauses.ts` lifts the pauses of pool accounts that got another token without a login. The journal
-names the revision of each pause, so one that the user set later stays. If the account cannot be read, its pause stays too.
+version. The records then stay. Nothing is changed in that case, except when a write failed, an older command took a
+lock or Codex signed in or out while the program was writing. The program compares Codex's `auth.json` right before it
+replaces it, because Codex knows none of these locks. Then the blocks and saved tokens that were written stay as well,
+and the next run goes on from there. `src/oauth/drain-pauses.ts` lifts the pauses of pool accounts that got another
+token without a login. The journal names the revision of each pause, so one that the user set later stays. If the account cannot be read, its pause stays too.
 
 Not covered: an old `auth.json` that a user restores by hand while an older version runs, a second OpenCodex home
 that shares one `CODEX_HOME` (they exclude each other but do not see each other's records), and an older command

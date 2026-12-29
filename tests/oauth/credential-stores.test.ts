@@ -576,6 +576,19 @@ describe("locks for older versions", () => {
       expect(credentialStores().rows(issuer)[0]!.refresh).toBe("rt-b");
     }
   });
+  test("a damaged Claude entry never costs its unchecked new token", async () => {
+    const issuer = credentialProviderPolicy("anthropic").issuer;
+    await seedAuth("anthropic", { accountId: "user-1" }); await seedAuth("kimi");
+    const row = credentialStores().rows(issuer)[0]!;
+    createCredentialRecord({ v: 1, state: "rotated", attempt: "dead", engine: "ts", epoch: 0, issuer, baseGrant: row.grant, startedAt: 1,
+      targets: [{ store: "auth", provider: "anthropic", account: row.account, loginId: row.loginId, baseGen: row.generation }],
+      next: next({ access: "", expires: 0, partial: true, unverified: true }) });
+    const file = JSON.parse(readFileSync(getAuthStorePath(), "utf8"));
+    file.anthropic.accounts[0].credential.expires = "soon";
+    writeFileSync(getAuthStorePath(), JSON.stringify(file));
+    expect(await recoverCredentialRecords(credentialStores())).toMatchObject({ held: 1, settled: 0 });
+    expect(readCredentialRecord(row.grant)).toMatchObject({ kind: "record", record: { state: "rotated", next: { refresh: "rt-b", unverified: true } } });
+  });
   test("a damaged mark of a logout or a link does not make a login disappear", () => {
     for (const damage of [{ deletedAt: "yesterday" }, { deletedAt: null }, { credential: { sourceAuthPath: "/x" } }, { credential: { sourceSubject: "s" } }]) {
       rmSync(codexPath(), { force: true });
@@ -680,6 +693,21 @@ describe("locks for older versions", () => {
     Object.assign(file, { gone: { generation: "x", deletedAt: 5, credential: damaged }, linked: { generation: "x", credential: { ...damaged, sourceAuthPath: "/x", sourceSubject: "s" } }, empty: { generation: "x" } });
     writeFileSync(codexPath(), JSON.stringify(file));
     expect(credentialStores().rows(CHATGPT, new Set(["codex"])).map(row => row.account)).toEqual(["pool-1"]);
+  });
+  test("locks taken while the list of used tokens cannot be read are given back once it can", async () => {
+    await seedAuth("kimi");
+    const rows = credentialStores().rows(KIMI), list = credentialRetiredListPath();
+    const lock = () => credentialStores().lockLegacy!(KIMI, rows, rows[0]!.grant, { waitMs: 0 });
+    const locks = () => readdirSync(process.env.OPENCODEX_HOME!).filter(name => /^auth\.refresh\..*\.lock$/.test(name));
+    setCredentialWaitsForTests({ saveWaitMs: 50 });
+    try {
+      writeFileSync(list, "not a database, ".repeat(64));
+      await expect(lock()).rejects.toThrow("used refresh tokens");
+      rmSync(list);
+      for (const deadline = Date.now() + 5_000; locks().length > 0 && Date.now() < deadline;) await Bun.sleep(25);
+      expect(locks()).toEqual([]);
+      await (await lock()).release();
+    } finally { setCredentialWaitsForTests(null); }
   });
   test("a pause that was stored right before a crash is lifted by the next start", async () => {
     const id = await seedAuth("kimi");

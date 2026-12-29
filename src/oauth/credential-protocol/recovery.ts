@@ -157,6 +157,8 @@ function settleUnverified(record: CredentialRecord, stores: CredentialStores, ho
   if (!kept) retireCredentialGrant(record.baseGrant, null, home);
   const rows = stores.rows(record.issuer, credentialRecordStores(record));
   if (rows.some(row => row.grant === record.baseGrant) || inspect(record, rows).some(unsaved)) return "held";
+  // As for a checked token: an entry that cannot be read now may still wait for it.
+  if (stores.hides?.(record.issuer, record.baseGrant, record.targets)) return "held";
   deleteCredentialRecord(record.baseGrant, home);
   return "settled";
 }

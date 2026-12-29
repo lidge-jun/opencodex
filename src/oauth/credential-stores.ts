@@ -274,9 +274,17 @@ export function credentialStores(options: CredentialStoreOptions = {}): Credenti
       // A pool account can get a ChatGPT token at any time, so its lock is taken even if none has it now.
       const chatgpt = issuer === CHATGPT_CREDENTIAL_ISSUER ? rows.filter(row => row.grant === grant).slice(0, 1).map(row => codexLockFile(row.refresh)) : [];
       const locks = await acquireLegacyLocks([...rows.map(legacyLockFile), ...chatgpt], { grant, ...options });
-      try { for (const row of rows) if (row.store === "auth") settleOlderIntent(row); }
-      catch (error) { await releaseLegacyLocks(locks, issuer, rows, grant); throw error; }
-      const abandoned = new Set(rows.map(row => legacyLockFile(row)).filter(file => !file.perToken && wasLockAbandoned(file.path)).map(file => file.path));
+      let abandoned: Set<string>;
+      try {
+        for (const row of rows) if (row.store === "auth") settleOlderIntent(row);
+        abandoned = new Set(rows.map(row => legacyLockFile(row)).filter(file => !file.perToken && wasLockAbandoned(file.path)).map(file => file.path));
+      } catch (error) {
+        // Goes on in the background: which locks must stay is known only once the list of used tokens can be read.
+        const freeing = releaseLegacyLocks(locks, issuer, rows, grant);
+        settleBeforeShutdown(freeing);
+        await finishedWithin(freeing, credentialWaits().saveWaitMs);
+        throw error;
+      }
       const exposed = (): CredentialRow[] => abandoned.size === 0 ? [] : authRows(issuer).filter(row => !row.pausedForOlder && abandoned.has(legacyLockFile(row).path));
       return {
         // With the account paused, an older process that removes our lock stops once it has its own. Other accounts

@@ -261,6 +261,19 @@ describe("grok-legacy-oauth RFC 8628 Device Flow acquisition and refresh", () =>
     ).rejects.toMatchObject({ reason: "needs_login", oauthError: "invalid_grant" });
   });
 
+  test("a time limit that ends the wait after a 429 reports the refusal, because nothing else was sent", async () => {
+    const limit = new AbortController();
+    let tokenCalls = 0;
+    const throttled = (async (input: string | URL | Request) => {
+      if (String(input) === GROK_LEGACY_OAUTH_DISCOVERY_URL) return jsonResponse(DISCOVERY_PAYLOAD);
+      tokenCalls++;
+      return jsonResponse({}, 429, { "Retry-After": "50" });
+    }) as typeof globalThis.fetch;
+    const sleep = () => { setTimeout(() => limit.abort(new DOMException("timed out", "TimeoutError")), 1); return new Promise<void>(() => {}); };
+    await expect(refreshGrokLegacyOAuthToken("throttled", { fetch: throttled, signal: limit.signal, sleep })).rejects.toMatchObject({ status: 429 });
+    expect(tokenCalls).toBe(1);
+  });
+
   test("regression: scrubs error_description secrets, rejects oversized/non-JSON OAuth bodies safely, and preserves user aborts", async () => {
     // 1. Upstream error_description echoing a secret must never reach the error message.
     const echoSecretFetch = (async (input: string | URL | Request) => {

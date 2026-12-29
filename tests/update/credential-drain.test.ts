@@ -621,6 +621,25 @@ describe("rotated records", () => {
     expect(drain()).toMatchObject({ status: "drained", blocked: [] });
     expect([first, second].map(entry => readCredentialRecord(entry).kind)).toEqual(["absent", "absent"]);
   });
+  test.each([["signs in", true], ["signs out", false]] as const)("a Codex that %s while the files are written keeps its own result", (_name, login) => {
+    const path = join(codexHome, "auth.json"), text = (refresh: string) => JSON.stringify({ tokens: { access_token: "at-" + refresh, refresh_token: refresh, account_id: "org-1" } });
+    writeFileSync(path, text("rt-a"));
+    const row = credentialStores().rows(issuer("chatgpt")).find(entry => entry.store === "native")!;
+    const base = record("rotated", { provider: "chatgpt", targets: [{ store: "native", provider: "chatgpt", account: row.account, baseGen: row.generation, identity: row.identity }] });
+    // Codex knows nothing of our locks. Its write lands right before the first rename in its directory.
+    const preload = join(tmp, "codex-writes.mjs");
+    writeFileSync(preload, "import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module'; const real = fs.closeSync, path = " + JSON.stringify(path) + "; let done = false;"
+      + "fs.closeSync = fd => { real(fd); if (done || !fs.readdirSync(" + JSON.stringify(codexHome) + ").some(name => name.endsWith('.tmp'))) return; done = true;"
+      + (login ? "fs.writeFileSync(path, " + JSON.stringify(text("rt-login")) + ");" : "fs.unlinkSync(path);") + " }; syncBuiltinESMExports();");
+    const run = Bun.spawnSync([process.execPath, "--no-env-file", "--preload", preload, PROGRAM, home, codexHome, ...SYSTEM], { cwd: tmp, stdout: "pipe", stderr: "pipe" });
+    expect(existsSync(path) ? readFileSync(path, "utf8") : null).toBe(login ? text("rt-login") : null);
+    expect(JSON.parse(run.stdout.toString())).toMatchObject({ status: "recovery_required", reason: "login-busy" });
+    expect(readdirSync(codexHome).filter(name => name.endsWith(".tmp"))).toEqual([]);
+    expect(readCredentialRecord(base)).toMatchObject({ record: { state: "rotated", next: { refresh: "rt-b" } } });
+    // The next run decides from what is there now.
+    expect(drain().status).toBe("drained");
+    expect(existsSync(path) ? readFileSync(path, "utf8") : null).toBe(login ? text("rt-login") : null);
+  });
   test("another account in the native login with the same two tokens gets nothing", () => {
     const login = (account: string) => writeFileSync(join(codexHome, "auth.json"), JSON.stringify({ tokens: { access_token: "at-a", refresh_token: "rt-a", account_id: account } }));
     login("org-1");

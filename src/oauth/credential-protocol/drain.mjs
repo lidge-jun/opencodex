@@ -174,7 +174,7 @@ export function restrictToUser(path, run = runSystemProgram) {
 }
 
 /** Replace a file in one step. */
-function writeDurably(path, content) {
+function writeDurably(path, content, check = () => {}) {
   // A link stays a link: the file it names is replaced.
   const target = existsSync(path) ? realpathSync(path) : path;
   const temporary = join(dirname(target), "." + basename(target) + "." + randomUUID() + ".tmp");
@@ -185,6 +185,7 @@ function writeDurably(path, content) {
     writeFileSync(temporary, content, { flag: "r+" });
     flush(temporary, "r+");
     for (let attempt = 1; ; attempt += 1) {
+      check();
       try { renameSync(temporary, target); break; }
       catch (error) {
         // A virus scanner can hold the old file for a moment on Windows.
@@ -222,6 +223,13 @@ function readObject(path) {
     if (isObject(value)) return value;
   } catch { /* reported below, without the content */ }
   throw new Refusal("store-unreadable");
+}
+
+/** Codex signs in and out without our locks, so its file is compared right before it is replaced. */
+function assertNativeUnchanged({ nativePath, nativeText }) {
+  let text;
+  try { text = JSON.stringify(readObject(nativePath)); } catch { /* it is being written */ }
+  if (text !== nativeText) throw new Refusal("login-busy");
 }
 
 const pretty = value => JSON.stringify(value, null, 2) + "\n";
@@ -457,7 +465,7 @@ function readStores(home, codexHome) {
   const codex = readObject(join(home, "codex-accounts.json"));
   const nativePath = join(codexHome, "auth.json");
   const native = readObject(nativePath);
-  const stores = { auth, codex, native, config: readObject(join(home, "config.json")), nativePath, rows: [], unread: [] };
+  const stores = { auth, codex, native, config: readObject(join(home, "config.json")), nativePath, nativeText: JSON.stringify(native), rows: [], unread: [] };
   for (const [provider, set] of Object.entries(auth ?? {})) {
     if (set?.accounts !== undefined && !Array.isArray(set.accounts)) throw new Refusal("store-unreadable");
     let accounts = Array.isArray(set?.accounts) ? set.accounts : [];
@@ -986,7 +994,7 @@ function apply(home, stores, plan, retired, config, files) {
   writeJournal(home, plan.paused);
   if (plan.changed.has("auth")) writeDurably(join(home, "auth.json"), pretty(stores.auth));
   if (plan.changed.has("codex")) writeDurably(join(home, "codex-accounts.json"), pretty(stores.codex));
-  if (plan.changed.has("native")) writeDurably(stores.nativePath, pretty(stores.native));
+  if (plan.changed.has("native")) writeDurably(stores.nativePath, pretty(stores.native), () => assertNativeUnchanged(stores));
   if (plan.changed.has("config")) {
     writeDurably(join(home, "config.json"), pretty(stores.config));
     if (config.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='config_generation'").get()) {
