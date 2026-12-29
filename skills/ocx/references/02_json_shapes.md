@@ -156,6 +156,13 @@ Other account operations can report failures on stderr.
   `privacy.maskEmails` is `false`, and `quota.planLabel` the plan, when the CLI reports them. `account agy list --json` returns
   `source: "local"` with `names`, `selected` and `signedOut` only when no local proxy can answer. `accounts[].relogin` is
   `running` while someone signs in to that account again and `failed` after a dashboard sign-in that did not finish.
+- `account codex-app-server` and `account grok-acp` return `profiles[]` and `selected`; `account claude-cli` and
+  `account vibe-acp` return `accounts[]`, `selected` and the pool settings. `add` also returns `created` and a sign-in
+  command for a person to run. Their `quota` and `refresh-quota` exit 0 with `status` `needs_login` or `not_eligible`
+  when the account cannot be read, so check `status`. A refusal is `{ok: false, code, error, status}` with the proxy's
+  code, for example `profile_pinned`, `local_only` or `codex_app_server_siwc_rotation_blocked`.
+- `account grok-legacy-oauth login --no-wait --json` returns `flowId`, `verificationUri` and `userCode` for a person.
+  `account grok-legacy-oauth quota --json` sets `terminal: true` for an account in Legacy Privacy Mode.
 - `account main list --json` adds `email` to a profile when it can be read. It is masked unless
   `privacy.maskEmails` is `false`.
 

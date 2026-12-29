@@ -36,7 +36,7 @@ export const VIBE_ACP_DISPLAY_NAME = "Mistral Vibe (ACP)";
 export const VIBE_ACP_SELECTED_FILE = "vibe-acp-selected-account";
 export const VIBE_ACP_PROFILES_META_FILE = "vibe-acp-profiles-meta.json";
 
-const MAX_LABEL_LEN = 64;
+export const MAX_LABEL_LEN = 64;
 /**
  * Real Mistral Vibe file-backed credential markers under `$VIBE_HOME`.
  * `config.toml` and `auth_mechanism.json` are excluded because neither proves profile-local

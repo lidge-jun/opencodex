@@ -29,7 +29,7 @@ const NON_STORE_GROUPS: Record<string, readonly string[]> = {
     "pending.jsonl", // usage-segments/*.pending.jsonl
   ],
   "temporary file renamed over a registered store": [".purge-*-*.jsonl"],
-  "owner record inside a lock directory, removed with the lock": ["owner.json", "v*-*-*-*.json"],
+  "owner record inside a lock directory, removed with the lock": ["owner.json", "claim.json", "v*-*-*-*.json"],
   "path in an admission snapshot that no code writes": ["*.ocx-backup.json"],
   "private file of one running session or command, removed when it ends": [
     "catalog.json", "client-tools.json", "result.json",

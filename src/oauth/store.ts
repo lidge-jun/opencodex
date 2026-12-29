@@ -5,7 +5,7 @@ import { publishCredentialSync } from "../local-credentials/generation";
 import { generationAlreadyReconciled, generationWriterIsStale } from "../lib/generation-fence";
 import { notifyAuthStoreLoaded } from "../lib/decision-quota-sink";
 import { isPassiveRead } from "../lib/passive-read";
-import { holdWriterEpoch, withHomeWriteAuthority } from "../runtime/home-lease";
+import { holdWriterEpoch, withHomePublicationAuthority } from "../runtime/home-lease";
 import {
   accountPauseDetailsSchema,
   accountPauseEvidenceSchema,
@@ -235,7 +235,7 @@ function persist(store: AuthStore, document: CredentialDocument, fields: OAuthSt
   const disk = fields.render(store);
   let releaseEpoch: (() => void) | undefined;
   try {
-    withHomeWriteAuthority(dir, () => publishCredentialSync(() => atomicWriteFile(getAuthStorePath(), JSON.stringify(disk, null, 2) + "\n", undefined, {
+    withHomePublicationAuthority(dir, () => publishCredentialSync(() => atomicWriteFile(getAuthStorePath(), JSON.stringify(disk, null, 2) + "\n", undefined, {
       beforeRename: () => { releaseEpoch = holdWriterEpoch(dir); },
       validateBeforeRename: document.validateBeforeRename,
       afterRename: () => { releaseEpoch?.(); },

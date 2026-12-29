@@ -73,8 +73,12 @@ user's own block. Otherwise:
 | Any | Neither of the two | Everything stays, the pending file is removed |
 | Unreadable, or `records.json` or `journal.jsonl` cannot be read | Any | Nothing changes and the change that asked is refused |
 
-A change that kept the bytes and only gave up ownership is always finished: no text can tell it apart, and the file has nothing to
-undo.
+A change that only gave up ownership ([below](#entries-the-user-removed)) writes no client file, so no text tells it apart. The
+stored record does. While it is there, the change counts as undone, and the next disable looks at the file again. Gemini CLI's is
+finished instead when none of its settings is still ours. Without the record the change is finished, unless the file was edited since
+and holds the recorded entries again or cannot be read, or another file [the client reads or the record names](#entries-the-user-removed)
+can hold them. Then this change is the only trace of them: it stays pending and is refused,
+which also stops an uninstall. Cline's marker follows its own rules below, and recovery writes neither of its files for such a change.
 
 A recovery can give up values ([Gemini CLI](#gemini-cli)) and die before it added the row. The smaller record it left counts as the one it
 came from, so the next attempt still adds the row and the undo with it.
@@ -84,6 +88,29 @@ ones match neither, the presence of the paths is compared the same way.
 
 Temporary files of the dead process beside the client file are removed when the name carries its PID and the content is the
 beginning of one of the two texts.
+
+## Entries the user removed
+
+When a disable finds none of the recorded entries in the client's file any more, it gives up the ownership and does not write the file
+(`retiresOwnership` in `src/integrations/mutation-plan.ts`). `ocx uninstall`, `ocx client off` and the dashboard switch share this, and a
+preview names only the backup, the ownership and the history. It applies to every client. [Gemini CLI](gemini-cli.md) has single
+settings and also gives up the ones that were changed.
+
+The record is the only proof of what OpenCodex wrote, so it stays while an entry could still exist. This is checked again directly
+before the record goes, because no write to the client's file would notice an entry that came back meanwhile:
+
+- A changed or partly removed block, a blocked container, an ambiguous selector and a file that cannot be read are refused as before.
+- The record finds an entry by names the person can change, such as a provider key or the display name of a Droid row. A file without
+  the recorded entry that still uses the proxy's address is refused (`namesProxy` in `src/integrations/moved-entry.ts`), also when
+  the person wrote that entry, because it would stop working too.
+- When the directory of the recorded file is missing, a disable changes nothing and an uninstall stops, because the entries come back
+  with the directory. Gemini CLI is the exception and gives up the ownership.
+- Kilo and OpenCode read several global files. An entry in another one, or another one that cannot be read, is refused by
+  `src/integrations/moved-entry.ts`, which names the file.
+- A record can name a file the client does not use any more, such as DSH's `settings.yaml` after its import. It is given up only when
+  neither that file nor the one in use holds an entry. A path this home and environment do not name is never judged.
+
+`tests/integrations/uninstall-removed-block.test.ts` runs this for every file client.
 
 ## When it runs
 
@@ -214,6 +241,7 @@ line that is neither a valid row nor torn keeps them waiting.
 with the untouched and the completed one, with and without edits in between.
 `tests/integrations/gemini-cli-crash-recovery.test.ts` does the same for both files of Gemini CLI.
 `tests/integrations/gemini-cli-recovery-matrix.test.ts` stops every change to them at every step, edits them in every way, and checks the rules above.
+`tests/integrations/uninstall-removed-block.test.ts` covers a change that only gives up ownership.
 `tests/integrations/pending-operation.test.ts` covers the format, versions, damage and failures inside the process.
 `tests/integrations/interrupted-integrations.test.ts` covers start, uninstall, profile stores, the Copilot database and Cline.
 `tests/cli/cli-client-command.test.ts` covers recovery from the terminal, and `tests/integrations/settle-interrupted.test.ts` and `gui/tests/integrations-recovery-retry.test.tsx` cover Retry.

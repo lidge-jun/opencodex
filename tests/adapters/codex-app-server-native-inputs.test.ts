@@ -5,7 +5,7 @@
  * crossed the pipe. Refusals are paired with a spawn marker: the file exists only if a child ran.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { IncomingMeta } from "../../src/adapters/base";
@@ -42,6 +42,7 @@ import { startServer } from "../../src/server";
 import { handleChatCompletions } from "../../src/server/chat-completions";
 import type { AdapterEvent, OcxConfig, OcxMessage, OcxParsedRequest, OcxProviderConfig } from "../../src/types";
 import { requiresVisionPreprocessing } from "../../src/vision";
+import { writeFakeCli } from "../helpers/fake-cli";
 import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/isolated-codex-home";
 
 const provider: OcxProviderConfig = {
@@ -111,6 +112,8 @@ afterEach(() => {
 
 interface FakeServer {
   bin: string;
+  /** The source that `bin` runs. On Windows `bin` is a `.cmd` shim beside it. */
+  script: string;
   spawned(): boolean;
   /** Every `turn/start` line received, without its newline. */
   turnLines(): string[];
@@ -132,15 +135,14 @@ function fakeServer(
     : catalog === "missing" ? '{ id: msg.id, error: { code: -32601, message: "Method not found" } }'
     // Two pages, so the lookup has to follow the cursor.
     : '{ id: msg.id, result: msg.params.cursor ? { data: models, nextCursor: null } : { data: [], nextCursor: "next" } }';
-  const bin = join(root, "fake-codex.ts");
   const marker = join(root, "spawned");
   const lines = join(root, "turns.jsonl");
   const complete = `
     send({ id: msg.id, result: { turn: { id: "trn_1", status: "inProgress", error: null, items: [] } } });
     send({ method: "item/agentMessage/delta", params: { threadId, turnId: "trn_1", itemId: "i1", delta: "ok" } });
     send({ method: "turn/completed", params: { threadId, turn: { id: "trn_1", status: "completed", error: null, items: [] } } });`;
-  writeFileSync(bin, `#!/usr/bin/env bun
-import { appendFileSync, writeFileSync } from "node:fs";
+  const script = join(root, "fake-codex.ts");
+  const bin = writeFakeCli(script, `import { appendFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 writeFileSync(${JSON.stringify(marker)}, String(process.pid));
 const threadId = ${JSON.stringify(threadId)};
@@ -161,11 +163,11 @@ createInterface({ input: process.stdin }).on("line", line => {
     ${onTurn ?? complete}
   }
 });
-`, { mode: 0o755 });
-  chmodSync(bin, 0o755);
+`);
   const turnLines = (): string[] => existsSync(lines) ? readFileSync(lines, "utf8").split("\n").filter(Boolean) : [];
   return {
     bin,
+    script,
     spawned: () => existsSync(marker),
     turnLines,
     turn: () => {
@@ -404,10 +406,10 @@ describe("codex-app-server client disconnects while the response is held", () =>
   /** The child records its pid and its working directory, which is the private workspace. */
   const hanging = (method: string): FakeServer => {
     const server = fakeServer("");
-    const source = readFileSync(server.bin, "utf8").replace("String(process.pid)", "JSON.stringify({ pid: process.pid, dir: process.cwd() })")
+    const source = readFileSync(server.script, "utf8").replace("String(process.pid)", "JSON.stringify({ pid: process.pid, dir: process.cwd() })")
       .replace("const msg = JSON.parse(line);", `const msg = JSON.parse(line);
   if (msg.method === ${JSON.stringify(method)}) { writeFileSync(${JSON.stringify(join(root, "hanging"))}, ""); return; }`);
-    writeFileSync(server.bin, source, { mode: 0o755 });
+    writeFileSync(server.script, source, { mode: 0o755 });
     return server;
   };
   const until = async (ready: () => boolean): Promise<void> => {
@@ -949,7 +951,7 @@ describe("codex-app-server rejects native input it does not know", () => {
 
   test("a child that exits before the turn is sent also names the exit", async () => {
     const server = fakeServer();
-    writeFileSync(server.bin, readFileSync(server.bin, "utf8").replace("const msg = JSON.parse(line);", "process.exit(4);"), { mode: 0o755 });
+    writeFileSync(server.script, readFileSync(server.script, "utf8").replace("const msg = JSON.parse(line);", "process.exit(4);"), { mode: 0o755 });
     const events = await runAdapter(server, request("hi"));
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({ type: "error", status: 502, code: "codex_app_server_protocol", retryable: false });

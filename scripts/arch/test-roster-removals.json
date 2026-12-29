@@ -1,8 +1,59 @@
 {
   "removals": [
     {
+      "name": "%s driver retains verified install when its post-install identity probe throws",
+      "count": 2,
+      "reason": "renamed: the same table now also covers a failed state restore, with the outcome in the name",
+      "replacedBy": "%s driver %s when its post-install identity probe throws"
+    },
+    {
+      "name": "U-06 transactional snapshot hook > keeps N's rejected package when state restore fails",
+      "reason": "the rollback now restores the state before it moves a package, so a failed restore leaves both packages in place",
+      "replacedBy": "U-06 transactional snapshot hook > a state restore that %s leaves both packages where they are"
+    },
+    {
       "name": "\"namespace bootstrap \" + [ \"round-trips a published home and preserves accounts and unknown fields\", \"fails the round-trip contract when a transition drops an unknown field\", \"checks preservation after current before a later engine can restore it\", \"ignores object key order while checking preserved JSON\", \"rejects a server that exits before the driver sends SIGTERM\", \"bounds a readiness probe that never replies\", \"refuses a future state format with identical bytes and SHA-256\", \"requires an engine refusal before returning a future-format refusal\", \"rejects a refusal that changes only the isolated root mode\", \"rejects a real user home before materializing or starting anything\", \"strictly rejects a duplicate key and a non-future format in a home case\", \"rejects port 10100 at the driver boundary\", ].join(\" | \")",
       "reason": "the namespace bootstrap became a literal batch-safe wrapper so filtered runs execute the selected PH-12 case in the loopback namespace"
+    },
+    {
+      "name": "combo management API > authoritative GET rejects a combo whose disk account namespace binding differs from live",
+      "reason": "renamed: a combo that the proxy cannot route no longer blocks the verified read, and the live route it protected is still kept",
+      "replacedBy": "combo management API > a verified read keeps the live route of a combo whose disk account namespace binding differs"
+    },
+    {
+      "name": "combo management API > authoritative GET rejects a provider-alias swap that adoption would leave unroutable",
+      "reason": "renamed: a combo that the proxy cannot route no longer blocks the verified read, and the live route it protected is still kept",
+      "replacedBy": "combo management API > a verified read keeps the live provider of a combo when a provider-alias swap would leave it unroutable"
+    },
+    {
+      "name": "combo management API > authoritative GET rejects combos whose disk snapshot lost a target or decision provider",
+      "reason": "renamed: a combo that the proxy cannot route no longer blocks the verified read, and the live route it protected is still kept",
+      "replacedBy": "combo management API > a verified read keeps a routable live combo whose disk row names a provider that is not loaded"
+    },
+    {
+      "name": "combo management API > authoritative GET resolves combo provider aliases from the disk provider map",
+      "reason": "renamed: the verified read is POST /api/combos/verify now, because it changes the live config",
+      "replacedBy": "combo management API > a verified read resolves combo provider aliases from the disk provider map"
+    },
+    {
+      "name": "combo management API > authoritative GET keeps the live route of a combo whose disk account namespace binding differs",
+      "reason": "renamed: the verified read is POST /api/combos/verify now, because it changes the live config",
+      "replacedBy": "combo management API > a verified read keeps the live route of a combo whose disk account namespace binding differs"
+    },
+    {
+      "name": "combo management API > authoritative GET keeps the live provider of a combo when a provider-alias swap would leave it unroutable",
+      "reason": "renamed: the verified read is POST /api/combos/verify now, because it changes the live config",
+      "replacedBy": "combo management API > a verified read keeps the live provider of a combo when a provider-alias swap would leave it unroutable"
+    },
+    {
+      "name": "combo management API > authoritative GET keeps a routable live combo whose disk row names a provider that is not loaded",
+      "reason": "renamed: the verified read is POST /api/combos/verify now, because it changes the live config",
+      "replacedBy": "combo management API > a verified read keeps a routable live combo whose disk row names a provider that is not loaded"
+    },
+    {
+      "name": "combo management API > authoritative GET drops a combo that only the live config has, also when it was the last one",
+      "reason": "renamed: the verified read is POST /api/combos/verify now, because it changes the live config",
+      "replacedBy": "combo management API > a verified read drops a combo that only the live config has, also when it was the last one"
     },
     {
       "name": "runs PH-12 live cases in a loopback-only namespace",
@@ -312,6 +363,93 @@
       "name": "update runner > final L3: a succeeded update records the version the Child reports, else the Home target",
       "reason": "renamed: the Home downgrade guard trusts the recorded version, so a version the Child did not name is no longer assumed",
       "replacedBy": "update runner > final L3: a succeeded update records the version the Child reports, else none"
+    },
+    {
+      "name": "the previous version outlives an unproven update > a proxy started from the new tree > removes the backup only after consecutive healthy answers",
+      "reason": "renamed in U-07a: confirmation commits the activation journal and no longer deletes the previous package",
+      "replacedBy": "the previous version outlives an unproven update > a proxy started from the new tree > commits the activation only after consecutive healthy answers"
+    },
+    {
+      "name": "the previous version outlives an unproven update > a proxy started from the new tree > a removal that fails keeps the backup whole, and one that stops halfway cannot be restored",
+      "reason": "renamed in U-07a: confirmation commits the activation journal and no longer deletes the previous package",
+      "replacedBy": "the previous version outlives an unproven update > a proxy started from the new tree > a busy activation lock delays confirmation and leaves the backup whole"
+    },
+    {
+      "name": "U-06 Node state snapshots > keeps the snapshot while %s",
+      "count": 6,
+      "reason": "U-07a deleted the rule that judged a snapshot by the runtime after an update. The journal outcome decides, see the settlement cases in the same file"
+    },
+    {
+      "name": "the rollback of %s",
+      "count": 2,
+      "reason": "U-07a moved the npm rollback into the activation journal, which restores the state itself. See 'a rollback of an attempt that has a state snapshot' and 'an updater killed at %s leaves its state snapshot %s' in tests/update/npm-activation.test.ts"
+    },
+    {
+      "name": "U-06 transactional snapshot hook > a package that cannot move after the state restore keeps the new version, which reads that state",
+      "reason": "U-07a deleted rollbackUnhealthyUpdate and the swap without a journal. Covered by the case in replacedBy",
+      "replacedBy": "a rollback that may not or cannot happen > keeps both packages when %s"
+    },
+    {
+      "name": "U-06 transactional snapshot hook > a rollback restores the state while the new version is still installed, and then moves the package",
+      "reason": "U-07a deleted rollbackUnhealthyUpdate and the swap without a journal. Covered by the case in replacedBy",
+      "replacedBy": "U-06 transactional snapshot hook > a new package that fails its check after the swap was live: the state goes back first, and the snapshot stays"
+    },
+    {
+      "name": "U-06 transactional snapshot hook > a state restore that %s leaves both packages where they are",
+      "count": 2,
+      "reason": "U-07a deleted rollbackUnhealthyUpdate and the swap without a journal. Covered by the case in replacedBy",
+      "replacedBy": "U-06 transactional snapshot hook > after a failed check no package moves when %s"
+    },
+    {
+      "name": "U-06 transactional snapshot hook > the swap is recorded while neither version is live, and a failed record puts the previous one back",
+      "reason": "U-07a records the swap before the first rename, so nothing has to be put back. Covered by the case in replacedBy",
+      "replacedBy": "U-06 transactional snapshot hook > the swap is recorded before anything moves, and a failed record leaves the previous version"
+    },
+    {
+      "name": "the previous version outlives an unproven update > a record that cannot be written moves no folder",
+      "reason": "U-07a deleted rollbackUnhealthyUpdate and the swap without a journal. Covered by the case in replacedBy",
+      "replacedBy": "ENOSPC persisting the pre-move transition causes zero package moves"
+    },
+    {
+      "name": "the previous version outlives an unproven update > disk use stays bounded, and the version before every unproven update survives",
+      "reason": "U-07a deleted rollbackUnhealthyUpdate and the swap without a journal. Covered by the case in replacedBy",
+      "replacedBy": "updates that nothing started keep the last version that served, and the first proxy that serves commits"
+    },
+    {
+      "name": "the previous version outlives an unproven update > rolling back a version that did not start > keeps both trees when %s",
+      "count": 4,
+      "reason": "U-07a deleted rollbackUnhealthyUpdate and the swap without a journal. Covered by the case in replacedBy",
+      "replacedBy": "a rollback that may not or cannot happen > keeps both packages when %s"
+    },
+    {
+      "name": "the previous version outlives an unproven update > rolling back a version that did not start > leaves a version that was installed by hand between the two renames, without a restore command",
+      "reason": "U-07a deleted rollbackUnhealthyUpdate and the swap without a journal. Covered by the case in replacedBy",
+      "replacedBy": "LKG and rollback policy > cancels an external manual install and leaves it untouched"
+    },
+    {
+      "name": "the previous version outlives an unproven update > rolling back a version that did not start > never replaces a version that was installed by hand while the start was awaited",
+      "reason": "U-07a deleted rollbackUnhealthyUpdate and the swap without a journal. Covered by the case in replacedBy",
+      "replacedBy": "external package replacement during probation cancels the activation without renaming it"
+    },
+    {
+      "name": "the previous version outlives an unproven update > rolling back a version that did not start > never trades the new tree for a backup that another proxy is removing",
+      "reason": "U-07a deleted rollbackUnhealthyUpdate and the swap without a journal. Covered by the case in replacedBy",
+      "replacedBy": "a rollback that may not or cannot happen > keeps both packages when %s"
+    },
+    {
+      "name": "the previous version outlives an unproven update > rolling back a version that did not start > records the way back when both renames fail",
+      "reason": "U-07a deleted rollbackUnhealthyUpdate and the swap without a journal. Covered by the case in replacedBy",
+      "replacedBy": "a rollback that may not or cannot happen > records the way back when neither package goes into the live path"
+    },
+    {
+      "name": "the previous version outlives an unproven update > rolling back a version that did not start > reports a double fault even when its marker cannot be written",
+      "reason": "U-07a deleted rollbackUnhealthyUpdate and the swap without a journal. Covered by the case in replacedBy",
+      "replacedBy": "a rollback that may not or cannot happen > says so even when that record cannot be written"
+    },
+    {
+      "name": "the previous version outlives an unproven update > rolling back a version that did not start > restores the previous tree and leaves nothing behind",
+      "reason": "U-07a deleted rollbackUnhealthyUpdate and the swap without a journal. Covered by the case in replacedBy",
+      "replacedBy": "status preserves the LKG and a failed probation parks only the rejected version"
     },
     {
       "name": "writer > maxEntries bounds the file",
@@ -639,6 +777,17 @@
       "name": "release promotion check: wiring > the committed hold file is valid and holds nothing",
       "reason": "renamed in #10443: merging a hold must not break CI, so only the empty fixture is expected to hold nothing",
       "replacedBy": "release promotion check: wiring > the committed hold file is valid, whatever it holds"
+    },
+    {
+      "name": "file-size ratchet: exemption classification > 분류: 세 목록은 서로소이고 합집합이 면제 목록이다",
+      "reason": "renamed in 1.1-i18n-4: the locale catalogs were split by domain and lost their exemption, so two lists remain",
+      "replacedBy": "file-size ratchet: exemption classification > 분류: 두 목록은 서로소이고 합집합이 면제 목록이다"
+    },
+    {
+      "name": "Gemini CLI recovery, for every stop and kind of edit > operation.name",
+      "count": 8,
+      "reason": "split by stop: one case for all stops of a change ran into its 120 s limit on Windows. All combinations stay",
+      "replacedBy": "Gemini CLI recovery, for every stop and kind of edit > operation.name > at"
     }
   ]
 }

@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ExportModel } from "../clients/config-export";
-import { loadConfig, mutatePersistedConfig, withConfigMutationLockSync } from "../config";
+import { getDefaultConfig, loadConfig, mutatePersistedConfig, withConfigMutationLockSync } from "../config";
 import { readConfigForAdmittedMutation } from "../config/persisted-mutation";
 import { commitClaudeCodeBlock } from "../claude/claude-code-block";
 import { localInferenceDestination } from "../lib/local-destinations";
@@ -14,7 +14,7 @@ import { clientWriteRefusal, desktopApplyStoppedMessage } from "../features/kill
 import { materializeRouteIntent, type RouteClientOutcome, type RouteIntentApplyInput, type RouteIntentReceipt } from "../integrations/route-intent";
 import type { HomeRouteIntentDocument, RouteClientId, RouteClientIntent } from "../link/route-intent";
 import type { OcxConfig } from "../types";
-import { assertNoClientDisconnectPending, readClientConnectionState, sameClientConnectionOwner } from "./state";
+import { assertNoClientDisconnectPending, clientConfigAbsent, readClientConnectionState, sameClientConnectionOwner } from "./state";
 import { withClientLifecycle, withClientLifecycleSync, type ClientLifecycleLockDeps } from "./lifecycle-lock";
 import { assertRouteIntentPort } from "./sync-runtime";
 import { resolveApiSurfaceSettings } from "../protocols/settings";
@@ -80,9 +80,14 @@ function firstPartyDesktopOutcome(enabled: boolean, target?: string): RouteClien
  * `recordStandalone` is true only for a Child's link write: it records the standalone value
  * write-ahead so disconnect or a failed enrollment can restore it. Home writes are the
  * operator's own decisions and are not recorded.
+ *
+ * `absentIsDefault` is for an enrollment that has seen no config.json: a fresh Child has none until
+ * something is saved (`ocx start` writes none), and the connection commit creates it. A switch the
+ * defaults already satisfy then writes nothing here. Any other switch, any other caller, and an
+ * invalid, unreadable or newer config or a dangling link still refuse; nothing here creates a config.
  */
 export function persistNativeRouteIntent(client: "codex" | "claude" | "claude-desktop" | "grok", enabled: boolean, guard: () => void, snapshot: OcxConfig,
-  recordStandalone: boolean): OcxConfig {
+  recordStandalone: boolean, absentIsDefault = false): OcxConfig {
   const now = new Date();
   const apply = (config: OcxConfig): boolean => {
     const previous = client === "claude" ? config.claudeCode?.enabled !== false : config.clientIntegrations?.[client] !== false;
@@ -102,6 +107,11 @@ export function persistNativeRouteIntent(client: "codex" | "claude" | "claude-de
     let recorded = false;
     if (recordStandalone) {
       guard();
+      if (absentIsDefault && clientConfigAbsent()) {
+        const defaults = getDefaultConfig();
+        // A file another writer published meanwhile takes the ordinary path below.
+        if (!apply(structuredClone(defaults)) && clientConfigAbsent()) return { status: "unchanged" as const, value: defaults };
+      }
       const base = readConfigForAdmittedMutation(), planned = structuredClone(base);
       if (apply(planned)) recorded = prepareNativeIntentWrite(nativeIntentFields(base), nativeIntentFields(planned));
     }

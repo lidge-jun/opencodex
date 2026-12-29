@@ -4,7 +4,7 @@
  * - `GET  /api/grok-acp/accounts` — disk-only listing of `"default"` and isolated named
  *   `GROK_HOME` profiles with D18 optional user labels and `CURSOR_ACP_MIGRATION_METADATA`.
  * - `POST /api/grok-acp/accounts` — create (`add`), select (`use`), label (D18), or remove
- *   isolated named profiles.
+ *   isolated named profiles. `add` also answers `created` with the sign-in command.
  * - `GET  /api/grok-acp/quota`    — 0-turn `grok usage --json` quota probe for `"default"`
  *   or an explicit named profile.
  */
@@ -29,6 +29,7 @@ import {
 } from "../../adapters/grok-acp/index";
 import { normalizeOptionalProfileLabel } from "../../adapters/acp-core/index";
 import { getConfigDir } from "../../config/paths";
+import { commandWithEnv } from "../../lib/env-command";
 import { desktopGuiOrigin, hasDesktopForwardingHeaders } from "../../lib/desktop-gui-origin";
 import { jsonResponse } from "../auth-cors";
 import { readManagementJsonBodyOr } from "./body";
@@ -119,6 +120,7 @@ export async function handleGrokAcpAccounts(
     if (!validGrokProfileName(name)) {
       return jsonResponse({ error: "invalid_profile_name" }, 400);
     }
+    let grokHome: string;
     try {
       if ("label" in rec && rec.label !== undefined) {
         // Validate D18 label before creating the profile directory so invalid input leaves no orphan.
@@ -127,7 +129,7 @@ export async function handleGrokAcpAccounts(
       if (grokProfileStore.listProfiles(root).includes(name)) {
         return jsonResponse({ error: "profile_exists" }, 409);
       }
-      await prepareGrokProfileDir(name, root, configDir);
+      grokHome = await prepareGrokProfileDir(name, root, configDir);
       if ("label" in rec && rec.label !== undefined) {
         setGrokProfileLabel(name, rec.label, { configDir, root });
       }
@@ -137,7 +139,10 @@ export async function handleGrokAcpAccounts(
       }
       return jsonResponse({ error: "profile_create_failed" }, 400);
     }
-    return jsonResponse(projectGrokAccounts(configDir, root, binaryAvailable), 201);
+    return jsonResponse({
+      created: { name, signInCommand: commandWithEnv("GROK_HOME", grokHome, "grok login") },
+      ...projectGrokAccounts(configDir, root, binaryAvailable),
+    }, 201);
   }
 
   if (action === "use") {

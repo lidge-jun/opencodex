@@ -22,6 +22,8 @@ function clineRecord(value: unknown): value is OwnershipRecord | null {
 /** Validate all recovery authority before a file or ownership record can be replaced. */
 export function parseClineTransaction(text: string, configPath: string): IntegrationTransaction {
   const value: unknown = JSON.parse(text);
+  // Giving up the ownership of entries that are gone changes no file, and its history row brings no ownership back.
+  const ownershipOnly = isClineObject(value) && value.record === null && value.before === value.nextText;
   if (!isClineObject(value) || !isJournalEntry(value.entry)
     || value.entry.clientId !== "cline" || value.entry.configPath !== configPath
     || !(typeof value.before === "string" || value.before === null)
@@ -30,7 +32,7 @@ export function parseClineTransaction(text: string, configPath: string): Integra
     // the file it wrote.
     || !clineRecord(value.record) || !clineRecord(value.priorRecord) || !clineRecord(value.entry.priorRecord)
     || (value.record !== null && value.record.configPath !== configPath && value.entry.kind !== "restore")
-    || JSON.stringify(value.entry.priorRecord) !== JSON.stringify(value.priorRecord)
+    || (JSON.stringify(value.entry.priorRecord) !== JSON.stringify(value.priorRecord) && !(ownershipOnly && value.entry.priorRecord === null))
     || (value.record !== null && (value.record.opId !== value.entry.opId || value.record.appliedAt !== value.entry.at))) {
     throw new Error("invalid Cline transaction metadata");
   }

@@ -6,6 +6,7 @@ import { clearAccountQuota, isCodexQuotaExhausted, parseUsageQuota, poolWhamPoli
 import type { StoredAccountQuota, WhamUsageResponse } from "../quota";
 import { ConfigMutationLockError, withConfigMutationLockSync } from "../../config";
 import { assertPersistedConfigNotNewer } from "../../config/persisted-mutation";
+import { ConfigWritePublishedError } from "../../config/persist-unlocked";
 import { appendDefaultCodexAccountNamespace, codexAccountPickerEnabled } from "../account-namespaces";
 import { catalogRefreshIsPending, normalizeCatalogDisposition } from "../catalog-refresh-status";
 import { checkAccountIdCollisionWithNativeMain as checkAccountIdCollision, CodexCollisionReadBusyError } from "./login-collision";
@@ -26,7 +27,7 @@ import { codexAccountIdNamespaceCollisionError } from "../account-namespace-matc
 import { jsonResponse } from "./http";
 import { codexAuthLoginState, MAX_CODEX_LOGIN_STATE_ROWS, CODEX_LOGIN_TERMINAL_TTL_MS, CodexLoginStateBusyError, setCodexLoginState, pruneCodexLoginState, expireCodexAuthFlow } from "./login-state";
 import type { CodexLoginStateRow } from "./login-state";
-import { getRuntimeConfig, configuredPoolAccount, nonEmptyPlan, saveRuntimeConfig } from "./runtime-config";
+import { adoptPublishedRuntimeConfig, getRuntimeConfig, configuredPoolAccount, nonEmptyPlan, saveRuntimeConfig } from "./runtime-config";
 
 const CODEX_CREDENTIAL_PERSISTENCE_ERROR = "Account was saved, but credential setup did not complete. Reauthenticate or remove the account.";
 const CODEX_CREDENTIAL_PERSISTENCE_CODE = "codex_credential_persistence_failed";
@@ -106,6 +107,16 @@ export function codexCredentialPersistenceFailure(accountId: string, catalogRefr
   };
 }
 
+/** A published write is on disk although its bookkeeping failed. The login goes on, so account and credential stay together. */
+function saveLoginConfig(sourceConfig: OcxConfig, runtimeConfig: OcxConfig): void {
+  try {
+    saveRuntimeConfig(sourceConfig, runtimeConfig);
+  } catch (error) {
+    if (!(error instanceof ConfigWritePublishedError)) throw error;
+    adoptPublishedRuntimeConfig(sourceConfig, runtimeConfig, error);
+  }
+}
+
 /** Persist config before publishing secret or runtime state under the shared mutation coordinator. */
 export function persistNewCodexAccount(
   sourceConfig: OcxConfig,
@@ -113,7 +124,8 @@ export function persistNewCodexAccount(
   addedAccount: CodexAccount,
   staged: StagedNewCodexAccountState,
 ): PersistNewCodexAccountOutcome {
-  return withConfigMutationLockSync(() => {
+  let outcome: PersistNewCodexAccountOutcome | undefined;
+  const persist = (): PersistNewCodexAccountOutcome => {
     const previousConfig = { ...runtimeConfig };
     let pickerVisibilityChanged: boolean;
     try {
@@ -132,7 +144,7 @@ export function persistNewCodexAccount(
       const namespaceAdded = tracksPickerNamespaces
         && appendDefaultCodexAccountNamespace(runtimeConfig, addedAccount);
       pickerVisibilityChanged = namespaceAdded || retainedPickerBindingRestored;
-      saveRuntimeConfig(sourceConfig, runtimeConfig);
+      saveLoginConfig(sourceConfig, runtimeConfig);
     } catch (error) {
       for (const key of Object.keys(runtimeConfig) as Array<keyof OcxConfig>) {
         delete runtimeConfig[key];
@@ -154,7 +166,14 @@ export function persistNewCodexAccount(
       return { status: "publication-failed" as const, pickerVisibilityChanged };
     }
     return { status: "committed" as const, pickerVisibilityChanged };
-  });
+  };
+  try {
+    return withConfigMutationLockSync(() => (outcome = persist()));
+  } catch (error) {
+    // The lock commits after the account and its credential were stored, and that failure does not remove them.
+    if (outcome) return outcome;
+    throw error;
+  }
 }
 
 /** Bounded catalog-convergence callback supplied by the management dispatcher. */
@@ -475,7 +494,7 @@ export async function handleCodexAuthLoginStart(req: Request, config: OcxConfig,
                 if (isCodexAccountPaused(latestConfig, accountId) && latestConfig.codexAccountPauseState?.[accountId]?.details) {
                   setCodexAccountPaused(latestConfig, accountId, false);
                 }
-                saveRuntimeConfig(config, latestConfig);
+                saveLoginConfig(config, latestConfig);
               } else {
                 const addedAccount = withCodexAccountLogLabel({ id: accountId, email, plan, isMain: false }, accounts);
                 newAccountPersistence = persistNewCodexAccount(

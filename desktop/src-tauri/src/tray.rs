@@ -246,7 +246,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
                 else {
                     return;
                 };
-                let _ = crate::process_spawn::with_spawn(|| {
+                let _ = crate::process_spawn::with_launcher(|| {
                     app.opener()
                         .open_url(format!("{}#/usage", endpoint.url("/")), None::<String>)
                 });

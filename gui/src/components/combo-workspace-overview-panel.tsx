@@ -22,6 +22,7 @@ export function OverviewPanel({
   providers,
   onSelect,
   onAdd,
+  addDisabled,
 }: {
   combos: ComboItem[];
   cataloguedComboIds?: ReadonlySet<string>;
@@ -31,6 +32,8 @@ export function OverviewPanel({
   providers: readonly ProviderOption[];
   onSelect: (id: string) => void;
   onAdd: () => void;
+  /** Set while a combo write is unresolved. */
+  addDisabled?: boolean;
 }) {
   const t = useT();
   const sections = groupCombos(combos);
@@ -48,7 +51,7 @@ export function OverviewPanel({
     <div className="combos-workspace-overview">
       <div className="combos-workspace-overview-head">
         <h2 className="combos-workspace-overview-title">{t("cws.overviewTitle")}</h2>
-        <button type="button" className="btn btn-primary btn-sm" onClick={onAdd}>
+        <button type="button" className="btn btn-primary btn-sm" onClick={onAdd} disabled={addDisabled}>
           <IconPlus width={14} height={14} /> {t("cws.add")}
         </button>
       </div>

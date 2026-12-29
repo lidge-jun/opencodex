@@ -30,6 +30,11 @@ A server takes `home-lease.sqlite` first and `spend-ledger-owner.sqlite` second
 Releases up to 2.100.38 know only the second one, so an old and a new server refuse each other in either
 start order. If the second lock is refused, the first is released again.
 
+The container image takes both locks before the CLI entry runs and passes them on with
+`handOverServerOwnership`. The server releases them as soon as it holds its own references. A hook for the
+second lock that is registered while the process already holds it runs at once, so stores that open with
+the lock open when the server loads them.
+
 A start against a running server fails at once. A restart replacement waits up to five seconds for its
 own parent. A start against a CLI command, or against a holder the descriptor does not identify, retries
 for up to five seconds and then exits with code 1. It must not exit 0, which service managers
@@ -77,7 +82,8 @@ done. A write that passed its check is therefore ordered before the takeover, as
 honors that lock. `usage.jsonl` and the caches are not fenced.
 
 A new store calls `assertWriterEpoch()`, passing its open transaction if it writes to
-`config-mutation.sqlite`, or `holdWriterEpoch()` around a rename.
+`config-mutation.sqlite`, or `holdWriterEpoch()` around a rename. A rename that a CLI command can make beside a
+server also runs in `withHomePublicationAuthority()`.
 
 ## Managed children
 
@@ -96,7 +102,8 @@ the exact entry. A changed file, a later lease or a late callback cannot authori
 The OS creates a process before it gives the caller a PID. A crash between that operation and synchronous
 registration can leave an unrecorded process. Recovery covers durably registered leaders. Before returning
 a managed child to its caller, the server records its identity and syncs the temporary file. If publication
-fails for a live or unverified child it immediately requests termination by handle and suspends launches.
+fails for a live or unverified child it immediately requests termination by handle and suspends launches. On Windows
+it kills the process tree first, because the handle can be that of cmd.exe.
 A probe whose exit is already confirmed by its handle or by an absent PID needs no registration.
 The caller still receives the handle to collect its output and exit status. A failed identity lookup
 alone never proves exit.
@@ -113,11 +120,46 @@ can reach the new occupant. The subsequent exit check cannot undo delivery. Oper
 accept this risk can disable automatic cleanup and verify each process manually.
 
 Normal shutdown retains the adapters' process-tree cleanup. Recovery never guesses a process group from
-a dead leader. Unconfirmed cleanup suspends managed launches until restart and preserves unresolved
-records. Setting `OPENCODEX_DISABLE_ORPHAN_CLEANUP=1` skips startup signalling while keeping tracking
+a dead leader. Setting `OPENCODEX_DISABLE_ORPHAN_CLEANUP=1` skips startup signalling while keeping tracking
 and normal shutdown. Standalone client tunnels have their own adoption lifecycle.
 
+Recovery removes a record only after an observation proves the exit. It waits up to one second for all
+signalled children together, and an unknown state counts as not exited. Records left after that suspend
+managed launches. A later launch attempt can remove only records with this home id, this PID space and an
+earlier epoch. It checks each of those whose exit is not proved yet, without signalling it. The server remembers
+a proved exit, so later reuse of that PID does not undo it. One unproved exit, or one record it cannot remove,
+is enough to refuse the launch and leave the file unchanged. When every remaining record can be removed and every
+exit is proved, the server removes the records and admits the launch. If a power loss
+undoes that removal, the next recovery applies the same rules to the restored records.
+An unreadable registry, a failed sweep or a failed registration suspends launches until restart.
+With the opt-out set, recovery neither checks the recorded children nor suspends launches for them, except
+that a tunnel still cannot start while a record with its key is not proved to have exited.
+
 `tests/lib/owned-processes.test.ts` exercises crash recovery and refusal with real processes.
+Windows ends children that are not detached together with a killed server, so there the test adds detached ones.
+`tests/lib/owned-processes-recovery.test.ts` covers exits that are observed late or as unknown.
+
+### Windows batch launchers
+
+npm installs a CLI on Windows as a `.cmd` shim, and Bun refuses to start such a file directly (`EINVAL`). `spawnOwnedAcp` in
+`src/runtime/owned-processes.ts` starts every ACP and app-server child: `codex-app-server`, `agy-acp`, `grok-acp`, `vibe-acp`,
+`cursor-acp` and the Muse probe. It sends a batch file through `commandInvocation` in `src/lib/win-exec.ts`, and starts
+everything else by its unchanged path, so a multi-call launcher keeps its `argv[0]`.
+
+- cmd.exe is the leader, and the CLI is below it. Only a tree kill of the live leader ends both. Crash recovery signals the
+  recorded leader alone. The CLI then ends at the end of its input, which closed with the proxy.
+- A CLI leaves at the end of its input, and `taskkill` needs a live leader. The close of `codex-app-server` and the
+  release of a kept `agy-acp` or `cursor-acp` session therefore end the input on Windows after the tree kill.
+- A shim parses its arguments a second time, and a quote inside one of them moves what is quoted in all that follow.
+  `commandInvocation` therefore looks at the whole line. If a command character would end up outside of the quotes, it
+  writes every inner quote as `""`. An argument with a line break is refused for these children, because cmd.exe would
+  drop everything after it.
+- A parenthesis outside of the quotes gets a caret, which protects it for one shim. It is not protected in a shim of
+  npm 6 or older behind another launcher.
+- `ComSpec` comes from the scoped environment of the child in any casing, and otherwise is the cmd.exe in System32.
+
+`tests/windows/windows-acp-cmd-shim.test.ts` and `tests/windows/win-exec.test.ts` run real shims on Windows.
+`tests/adapters/acp-launcher-name.test.ts` covers the symlinked launcher elsewhere.
 
 ### Retiring records after a PID namespace change
 
@@ -143,6 +185,28 @@ The [state format check](state-formats.md#update-contract) does not establish pr
 server takes the lease with role `cli` for that one write transaction. The command does not keep it until
 it exits, because commands such as `ocx service install` and `ocx restart` start a server and wait for it.
 Read-only commands take no lease.
+
+A transaction that only checks state uses `withConfigMutationCheckSync()`. `ocx stop` repeats its ownership check
+before each client file it restores and before it ends a process. A check tries to lock `home-lease.sqlite` with
+`BEGIN IMMEDIATE`. On a free home that lock excludes every owner and other check. On a busy home the check joins
+a running server of the same engine without holding the lock, and refuses another engine's server immediately.
+It waits for the same owners and open config transactions, and has the same refusals, as a write.
+It leaves the epoch, the `holder` record,
+`home-lease.json` and the fence alone, because they order writes and it makes no authoritative one.
+Claiming the home costs three synced commits, about 0.2
+seconds on a hosted Windows runner. A mutation started inside a check is refused. Loading the config is allowed
+and can save its backup of a damaged file, which takes no lease anywhere.
+`tests/lib/home-lease-check.test.ts` covers it.
+
+`BEGIN IMMEDIATE` still admits readers and an owner's `BEGIN EXCLUSIVE` does not. A command that finds the lock
+busy therefore tries to read `home-lease.sqlite` before it trusts `home-lease.json`. Unless that read is refused as
+busy or for want of locks, no server is known to hold the home, and the command retries even when a crash left a
+descriptor whose server cannot be observed. A server can also exit after a write joined it. A check keeps the
+transaction of `config-mutation.sqlite` open while it runs, so a joined `auth.json` save holds that transaction too
+(`withHomePublicationAuthority()`). It takes it before the [credential-publication fence](remote-link.md), the order
+in which a config save takes the two. The opposite order would let them wait for each other. A command waits up to
+five seconds for that transaction, also for a config write or a check. A server does not wait for it, so that its
+event loop keeps running.
 
 Commands with a management route use it while a server runs. The others write directly beside a server of
 the same engine, as before. `config-mutation.sqlite` orders those writes, and they carry the server's epoch.

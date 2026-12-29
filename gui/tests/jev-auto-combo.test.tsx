@@ -33,6 +33,7 @@ const models = [
 const existing: ComboItem = {
   id: "fallback",
   model: "combo/fallback",
+  revision: "rev-fallback",
   alias: null,
   nativeAlias: false,
   displayName: null,

@@ -8,6 +8,7 @@ import { verifyOrchestratedInstall } from "./orchestrated-tree.mjs";
 import { canonicalOrchestratedPnpmOwner, verifyOrchestratedPnpmInstall } from "./orchestrated-pnpm.mjs";
 import { resolvePnpmGlobalOwner } from "./pnpm-global-install.mjs";
 import { parseOrchestratedUpdateArgs } from "./orchestrated-arguments.mjs";
+import { interruptedRestoreRefusal } from "./npm-state-snapshot.mjs";
 
 const BOUND = 900_000;
 const sameInstallPath = (left, right, platform = process.platform) => (platform === "win32"
@@ -24,6 +25,7 @@ export async function applyNodeOrchestratedUpdate(request, deps) {
   const uncertain = () => classifyOrchestratedOutcome(base());
   const fail = error => ({ exitCode: 10, result: { ...uncertain().result, error } });
   try {
+    if (interruptedRestoreRefusal(["update"], deps.home)) return fail("state-restore-unfinished");
     const bun = deps.resolveBun();
     if (!bun) return fail("plan-unavailable");
     const p = deps.plan(bun, request.version, request.tag, request.allowDowngrade === true);
@@ -90,7 +92,7 @@ export async function applyNodeOrchestratedUpdate(request, deps) {
         restarted = after.runtime.pid !== live?.runtime.pid;
       }
       } catch {
-        return { exitCode: 12, result: { ...uncertain().result, applied: targetVerified, error: "runtime-unverified" } };
+        return { exitCode: 12, result: { ...uncertain().result, applied: targetVerified, error: outcome?.phase === "failed" && outcome.stateRestoreFailed === true ? "state-restore-failed" : "runtime-unverified" } };
       }
     }
     return classifyOrchestratedOutcome({ ...base(), childExited: true, childExitCode: waited.code, outcome,

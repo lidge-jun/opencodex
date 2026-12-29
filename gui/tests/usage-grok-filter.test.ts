@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { DICTS } from "../src/i18n/catalogs";
 
 const LOCALES = ["en", "de", "fr", "ja", "ko", "ru", "zh", "zh-TW"] as const;
 
@@ -11,11 +12,10 @@ test("Grok is an available source choice", async () => {
   expect(source).toContain('"grok"');
 });
 
-test("every locale carries the grok surface label", async () => {
+test("every locale carries the grok surface label", () => {
   const missing: string[] = [];
   for (const locale of LOCALES) {
-    const dict = await read(`../src/i18n/${locale}.ts`);
-    if (!dict.includes('"logs.filter.surface.grok"')) missing.push(locale);
+    if (!DICTS[locale]["logs.filter.surface.grok"]) missing.push(locale);
   }
   expect(missing).toEqual([]);
 });

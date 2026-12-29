@@ -11,6 +11,7 @@ import {
 } from "../../src/codex/subagent-defaults";
 import { SPAWN_BUDGET_MS } from "../helpers/test-budget";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { buildProfileFile } from "../../src/codex/inject/config-toml";
 import { describeUnverifiedJournal } from "../../src/codex/journal";
 
 const repoRoot = dirname(fileURLToPath(new URL("../../package.json", import.meta.url)));
@@ -590,7 +591,7 @@ describe("codex-journal", () => {
   });
 
   test("removeCodexConfig is a successful no-op when Codex is not installed", () => {
-    writeFileSync(join(testDir, "opencodex.config.toml"), 'openai_base_url = "http://127.0.0.1:10100/v1"\n', "utf8");
+    writeFileSync(join(testDir, "opencodex.config.toml"), buildProfileFile(10100), "utf8");
     rmSync(join(testDir, "config.toml"));
     const r = runScript(testDir, `
       const { removeCodexConfig, restoreNativeCodex } = require("./src/codex/inject");

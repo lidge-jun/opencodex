@@ -30,6 +30,18 @@ export function comboDependsOnProviderRoute(config: OcxConfig, combo: OcxComboCo
   }
 }
 
+/** Where a route ends after aliases, account namespaces and redirects, in a form that can be compared. */
+export function routeDestination({ providerName, modelId, codexAccountId }: ReturnType<typeof previewRouteModel>): string {
+  return JSON.stringify([providerName, modelId, codexAccountId ?? null]);
+}
+
+/** Where a decision model goes. For a bare name that can be the default provider. Undefined for a combo or no route. */
+export function decisionModelDestination(config: OcxConfig, model: string): string | undefined {
+  const selector = normalizeDecisionModelSelector(config, model.trim());
+  if (resolveComboId(config, selector)) return undefined;
+  try { return routeDestination(previewRouteModel(config, selector)); } catch { return undefined; }
+}
+
 /** Save-time validation uses preview routing, so it never advances combo selection state. */
 export function decisionModelRouteError(config: OcxConfig, comboId: string | undefined, model: string): string | null {
   // Standalone decision-test probes have no saved combo identity yet.

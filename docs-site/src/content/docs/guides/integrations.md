@@ -218,6 +218,11 @@ one fails. If compensation also fails, a client file may be left in an intermedi
 the reported client files and retained recovery snapshots before retrying; retained state does not
 mean every client was restored or left unchanged.
 
+If you already removed the OpenCodex entries from a client's config yourself, disabling the client or running `ocx uninstall`
+only drops OpenCodex's record of them and leaves the file alone. It stops when part of an entry is left, when an entry under
+another name still uses the address of OpenCodex, when Kilo or OpenCode has the entry in another of its global config files, or when the client's config directory is missing. The message names the file.
+If the client is gone for good, create that directory again, empty, and run `ocx uninstall` once more.
+
 For Gajae built-in presets, keep the routing choice in `~/.gjc/agent/config.yml`:
 
 ```yaml

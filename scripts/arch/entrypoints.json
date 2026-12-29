@@ -21,6 +21,7 @@
     { "path": "scripts/release.ts", "kind": "script", "declaredIn": "package.json" },
     { "path": "scripts/shipped-reasoning-lists.ts", "kind": "script", "declaredIn": "package.json" },
     { "path": "src/cli/markdown.d.ts", "kind": "types", "declaredIn": "tsconfig.json", "reference": "\"include\": [\"src\"]" },
+    { "path": "src/update/selector.mjs", "kind": "recovery", "declaredIn": "src/service/startup-selector.ts", "reference": "posixSelectorInvocation({ ...selector", "note": "Runs as a copy in OPENCODEX_HOME/update, which src/update/selector-install.mjs writes. The definitions of launchd, systemd and the Windows wrapper start it before the proxy." },
     { "path": "gui/src/vite-env.d.ts", "kind": "types", "declaredIn": "gui/tsconfig.app.json", "reference": "\"include\": [\"src\"]" }
   ],
   "loadedByPath": [

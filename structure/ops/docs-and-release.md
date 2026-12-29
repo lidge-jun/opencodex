@@ -83,7 +83,7 @@ Server-configuration credential rows in English and every locale copy distinguis
 Proxy-format, adapter, and provider documentation distinguishes server-level SOCKS5 configured outbound fetch from scheme-specific HTTP(S) routing, and every locale copy carrying that claim stays aligned. The public pages own the runtime detail rather than duplicating it here.
 
 Manual navigation is defined in `docs-site/astro.config.mjs`. When adding a public page, update the
-sidebar and either add localized copies or intentionally accept Starlight fallback behavior. Use slugs for local pages, including Platform Support and OS Keychain, so navigation preserves the selected locale. `tests/ci-workflows/docs-contracts.test.ts` guards canonical docs contracts, literal provider-key references, protected remote examples, foreground quickstart alternatives, separate-terminal and Bash/stdin pairing recipes, Pi reasoning metadata, and the data/management credential and admission-header distinctions across shipped locale copies; `bun run check:i18n` (`tests/ci-workflows/check-i18n.test.ts`) enforces unified all-UI and 12-locale catalog parity, untranslated-prose detection, and the hardcoded-UI AST ratchet. `tests/ci-workflows/docs-remote-hub-claims.test.ts` validates Docker initialization against the image seed and configuration schema; `tests/ci-workflows/docs-bun-source-requirement.test.ts` checks current bundle claims against the package pin.
+sidebar and either add localized copies or intentionally accept Starlight fallback behavior. Use slugs for local pages, including Platform Support and OS Keychain, so navigation preserves the selected locale. `tests/ci-workflows/docs-contracts.test.ts` guards canonical docs contracts, literal provider-key references, protected remote examples, foreground quickstart alternatives, separate-terminal and Bash/stdin pairing recipes, Pi reasoning metadata, and the data/management credential and admission-header distinctions across shipped locale copies; `bun run check:i18n` (`tests/ci-workflows/check-i18n.test.ts`) enforces unified all-UI and 12-locale catalog parity, the locale module layout, untranslated-prose detection, and the hardcoded-UI AST ratchet. `tests/ci-workflows/docs-remote-hub-claims.test.ts` validates Docker initialization against the image seed and configuration schema; `tests/ci-workflows/docs-bun-source-requirement.test.ts` checks current bundle claims against the package pin.
 
 Provider preset totals are recounted from the current registry when a preset lands. The
 documented split is 132 total: 107 key-based, 19 OAuth, five local, and one default
@@ -175,7 +175,7 @@ read-only build context before source copy and again in the copied runtime tree.
 missing/mismatched entries, and extra source files.
 The required roots are `package.json`, `bun.lock`, `scripts/model-metadata.source.json` and the registry, schema and capability map under `data/providers/`. The build context also admits the canonical generator.
 Operators must still prove liveness, readiness, authenticated
-catalog access, and a real routed response before promotion.
+catalog access, and a real routed response before promotion. A new image first saves [its state volume](container-state.md).
 
 An official image would create a larger release surface requiring maintained base-image digest
 updates, vulnerability scanning, SBOM, signing, registry provenance, rollback, and support policy.

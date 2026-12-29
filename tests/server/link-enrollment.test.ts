@@ -313,6 +313,15 @@ describe("Home enrollment of a standalone Child", () => {
     expect(h.state.operations?.size).toBe(0);
   });
 
+  test("a failed Child connect reports the Child's error, not the ProxyCommand teardown after it", async () => {
+    const h = harness(); h.confirmed();
+    h.overrides.connect = () => ({ code: 1, stdout: "", stderr: "Error: config_unavailable\ngoat2-pen pipe: context canceled\n" });
+    const payload = await denied(await h.call("apply", { alias: "child" }), "remote_connect_failed") as { error: { hint: string } };
+    expect(payload.error.hint).toContain("Error: config_unavailable");
+    expect(payload.error.hint).not.toContain("context canceled");
+    cleanFailure(h, false);
+  });
+
   for (const [name, step, output, code, status] of [
     ["effective Hub configuration", "config", result('{"port":10100,"runtimeRole":"hub"}'), "child_restart_unsupported", 409],
     ["explicit Hub health", "before", health("hub"), "child_restart_unsupported", 409],

@@ -7,12 +7,12 @@
  * and awaits leader closure. Each turn runs in a private `0o700` (or private Windows ACL) workspace
  * strictly outside the OpenCodex config home.
  */
-import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { execFile, type ChildProcess } from "node:child_process";
 import { chmod, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { StringDecoder } from "node:string_decoder";
-import { createOwnedProcessShutdownRegistry, spawnOwnedNode, type OwnedProcessShutdownRegistry } from "../../runtime/owned-processes";
+import { createOwnedProcessShutdownRegistry, spawnOwnedAcp, type OwnedProcessShutdownRegistry } from "../../runtime/owned-processes";
 import { forgetEphemeralSecretDir, hardenSecretDirAsync, windowsSecretAclApplies } from "../../lib/windows-secret-acl";
 
 export interface AcpTurnWorkspace {
@@ -117,13 +117,7 @@ export function acpSpawnCreatedNoProcess(child: AcpChildProcess, error: NodeJS.E
   return child.pid === undefined && error.code !== undefined && NO_PROCESS_SPAWN_ERRORS.has(error.code);
 }
 
-export const defaultAcpSpawn: AcpSpawnFn = (binary, args, options) => spawnOwnedNode("acp", () => spawn(binary, args, {
-  ...options,
-  stdio: ["pipe", "pipe", "pipe"],
-  windowsHide: true,
-  shell: false,
-  detached: process.platform !== "win32",
-}));
+export const defaultAcpSpawn: AcpSpawnFn = spawnOwnedAcp;
 
 export interface AcpReapOptions {
   label: string;
