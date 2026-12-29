@@ -404,6 +404,29 @@ esac
     expect(readdirSync(scopeDir).filter(name => name.startsWith(".ocx-staging-"))).toEqual([]);
   }, 180_000);
 
+  test("a stop-abort settles update/journal.json to cancelled instead of leaving pre_snapshot", async () => {
+    writePackage(live, "1.0.0", '"absent"');
+    writePackage(staged, "2.0.0", '"absent"');
+    const pid = await serve("1.0.0");
+    // Fail the pre-update `ocx stop` child while leaving the live proxy running.
+    const launcher = join(live, "bin", "ocx.mjs");
+    const source = readFileSync(launcher, "utf8");
+    const seam = 'const stopArgs = [launcher, "stop"];';
+    expect(source.split(seam)).toHaveLength(2);
+    writeFileSync(launcher, source.replace(seam, () => 'const stopArgs = ["-e", "process.exit(1)"];'));
+    const run = launch("update");
+    expect(run.status, run.output).toBe(1);
+    expect(run.output).toContain("could not stop the running proxy");
+    const journalPath = join(isolated.env.OPENCODEX_HOME!, "update", "journal.json");
+    const lockPath = join(isolated.env.OPENCODEX_HOME!, "update", "journal.lock");
+    expect(existsSync(journalPath), run.output).toBe(true);
+    expect(journalPhase()).toBe("cancelled");
+    expect(existsSync(lockPath), run.output).toBe(false);
+    expect(versionOf(live)).toBe("1.0.0");
+    expect((await health())?.version).toBe("1.0.0");
+    expect(() => process.kill(pid, 0)).not.toThrow();
+  }, 120_000);
+
   test("an orchestrated update does not stop a proxy that the service manager started first", async () => {
     writePackage(live, "1.0.0", '"absent"');
     writePackage(staged, "2.0.0", '"absent"');
