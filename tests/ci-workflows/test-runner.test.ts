@@ -811,6 +811,8 @@ describe("bun test argv", () => {
     }
     expect(rows).toContain("clients/link-ocx-child-conformance.test.ts\t300");
     expect(rows).toContain("codex-integration/codex-shim.test.ts");
+    const interrupted = ["injection-journal", "injection-lock", "injection-profile", "injection-sync", "injection", "restore-provider-restart", "restore-record-restart", "restore-startup", "restore"];
+    for (const file of interrupted) expect(rows).toContain(`codex-integration/codex-interrupted-${file}.test.ts`);
     for (const name of [...downgradeLanes, ...rollbackLanes]) expect(rows).toContain(`update/${name}`);
   });
 

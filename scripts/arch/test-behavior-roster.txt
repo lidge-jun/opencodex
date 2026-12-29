@@ -9583,9 +9583,13 @@
 1	production Node certified failed stop restores the previous service once and verifies version
 1	production Node certified failed stop with stale runtime state still restores once
 1	production Node certified service recovery verifies healthy version and fails closed on mismatch
+1	production Node closeActivation settles real pnpm managed activation and releases journal.lock even on write failure
 1	production Node failed restoration re-probes liveness before claiming the proxy is down
 1	production Node failed restoration reports failure and keeps proxy-down guidance
 1	production Node full stop refuses lost service permission before Windows wrapper cleanup
+1	production Node replacement refusal closes activation before runtime recovery even if journal write fails
+1	production Node stop-abort closes activation before recovery and preserves recovery if journal write fails
+1	production Node uncaught throw in stopForReplacement or pre-swap closes activation before propagating
 1	production Windows inspector binds selected npm shim, package, backing and toolchain with no candidate execution
 1	production adapter contract rejects omitted translator budgets at typecheck
 4	production catalog refuses redirect %i without contacting its target
@@ -25653,6 +25657,15 @@
 1	keeps Nebius query and text-output filtering when the preset is renamed
 1	registers fixed OpenAI transports with bounded text-output discovery
 1	routes tool requests to the fixed hosts without claiming parallel tool calls
+# Scheduler registration ownership before Part A stops it
+1	#3064 lossy console XML keeps own home present without PowerShell and uses bounded COM fallback for foreign non-ASCII paths
+1	Part A maps a foreign home's valid Task Scheduler task to absent without ever calling endTask()
+1	Windows 10/11 exported XML variants and realpath/symlink aliases classify safely
+1	classifies own valid shapes as ours and positively verified foreign shapes as foreign
+1	console non-ASCII mojibake and best-fit ASCII mapping force bounded COM UTF-8 verification instead of false foreign
+1	fails closed as unknown on tampered, corrupt, non-OpenCodex, traversal, UNC, and 8.3 alias XML
+1	probeScheduler shares the single 2 s budget and outer cap/signal across CSV, XML, and COM reads
+1	routeServiceStop agrees with Part A absent receipt when a foreign home owns the Task Scheduler task
 # Session Inspector disk safety (#9681 carry review)
 1	Windows validates both pinned identities before enumeration
 1	a failed cold clear does not load surviving snapshots into the live store
@@ -53505,6 +53518,7 @@
 1	a foreign listener: the stop succeeds and says so
 1	absent: today's stop, the POST without Part B and without the 6 s hold
 1	an unconfirmed port: failed with evidence-unreadable, nothing restored
+1	foreign home's valid Task Scheduler registration maps to absent and does not block custom-home ocx stop
 1	freed: the POST's receipt records Part A, then the restore runs and the receipt clears
 1	guarded: Part B owns the port wait, so the legacy 15 s wait never runs
 1	guarded: our identity back on the port still holds the shared teardown
@@ -68546,6 +68560,7 @@
 1	a new version that serves keeps the backup until it proved healthy, then removes it
 1	a rollback whose state cannot be restored keeps the new package and starts nothing
 1	a staged version that cannot run its service check never replaces the live one
+1	a stop-abort settles update/journal.json to cancelled instead of leaving pre_snapshot
 1	a tag that moves after the download is prepared again before the only stop
 2	an installed package that changes after the stop is served again before the update prepares anew%s
 1	an orchestrated update does not stop a proxy that the service manager started first
