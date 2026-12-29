@@ -1,21 +1,12 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
 import IntegrationsOverview from "../src/pages/integrations/IntegrationsOverview";
 
-const globals = [
-  "document",
-  "window",
-  "navigator",
-  "localStorage",
-  "sessionStorage",
-  "fetch",
-  "IS_REACT_ACT_ENVIRONMENT",
-] as const;
-
-let previousGlobals: Record<(typeof globals)[number], PropertyDescriptor | undefined>;
+let dom: DomHarness;
 let testWindow: Window;
 let container: HTMLElement;
 let root: Root | null = null;
@@ -64,20 +55,9 @@ async function mountOverview(): Promise<void> {
 }
 
 beforeEach(() => {
-  previousGlobals = Object.fromEntries(
-    globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]),
-  ) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/#integrations" });
-  Object.defineProperty(testWindow.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, writable: true, value: testWindow.document },
-    window: { configurable: true, writable: true, value: testWindow },
-    navigator: { configurable: true, writable: true, value: testWindow.navigator },
-    localStorage: { configurable: true, writable: true, value: testWindow.localStorage },
-    sessionStorage: { configurable: true, writable: true, value: testWindow.sessionStorage },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, writable: true, value: true },
-  });
-
+  dom = installDom({ url: "http://localhost/#integrations", navigatorLanguage: "en-US", windowGlobals: ["sessionStorage"], saveGlobals: ["fetch"], createHost: true });
+  testWindow = dom.window;
+  container = dom.host;
   requests = [];
   mountCount += 1;
   apiBase = `http://ocx-reapply-native-${mountCount}.invalid`;
@@ -89,7 +69,6 @@ beforeEach(() => {
   grokCleanupPending = false;
   desktopApplyWarning = undefined;
   codexApplyIncomplete = false;
-
   const mockFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);
     const method = (init?.method ?? "GET").toUpperCase();
@@ -173,25 +152,13 @@ beforeEach(() => {
     if (url.includes("/api/grok")) return json({ present: false, models: [] });
     return json({ clients: [] });
   }) as typeof fetch;
-  Object.defineProperty(globalThis, "fetch", { configurable: true, value: mockFetch });
+  dom.setFetch(mockFetch as typeof fetch);
   Object.defineProperty(testWindow, "fetch", { configurable: true, value: mockFetch });
-
-  container = testWindow.document.createElement("div") as unknown as HTMLElement;
-  testWindow.document.body.appendChild(container as never);
 });
 
 afterEach(async () => {
-  if (root) {
-    const current = root;
-    await act(async () => { current.unmount(); });
-    root = null;
-  }
-  testWindow.close();
-  for (const key of globals) {
-    const descriptor = previousGlobals[key];
-    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-    else Reflect.deleteProperty(globalThis, key);
-  }
+  await dom.teardown(root);
+  root = null;
 });
 
 test("the Update needed pill re-applies a drifted Claude Desktop in one click and says so", async () => {

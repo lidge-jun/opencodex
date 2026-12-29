@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, useLayoutEffect } from "react";
 import type { Root } from "react-dom/client";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
@@ -14,13 +14,10 @@ import { useCodexAccountPool, type CodexAccountPoolController } from "../src/hoo
 // NOTE: `fetch` is deliberately absent. A sibling suite installs its own fetch router
 // inside individual tests without restoring it, so writing a captured fetch back here
 // would clobber that router and make results depend on file order.
-const globals = ["document", "window", "navigator", "localStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<(typeof globals)[number], unknown>;
-let win: Window;
+let dom: DomHarness;
 let host: HTMLElement;
 let root: Root | null = null;
 let calls: string[] = [];
-let originalFetch: typeof globalThis.fetch;
 let accounts: unknown[] = [];
 let usageAccounts: unknown[] = [];
 let threshold = 80;
@@ -41,17 +38,8 @@ let activeGetId: string | null = null;
 let deleteCatalogRefreshPending = false;
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map((k) => [k, Reflect.get(globalThis, k)])) as typeof previous;
-  win = new Window({ url: "http://localhost/" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document },
-    window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator },
-    localStorage: { configurable: true, value: win.localStorage },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
-  originalFetch = globalThis.fetch;
+  dom = installDom({ saveGlobals: ["fetch"], createHost: true });
+  host = dom.host;
   calls = [];
   nextAccountsResponseGate = null;
   pauseResponseActiveId = null;
@@ -70,170 +58,158 @@ beforeEach(() => {
   deleteCatalogRefreshPending = false;
   accounts = [{ id: "a1", email: "account-one", isMain: true, paused: false, priority: 0, hasCredential: true, quota: null }];
   usageAccounts = [];
-  Object.defineProperty(globalThis, "fetch", {
-    configurable: true,
-    value: async (url: string, init?: RequestInit) => {
-      const path = String(url).split("/api/")[1] ?? String(url);
-      calls.push(`${init?.method ?? "GET"} ${path}`);
-      if (path.startsWith("usage?")) {
-        return { ok: true, json: async () => ({ accounts: usageAccounts }) } as unknown as Response;
-      }
-      if (path === "codex-auth/accounts/priority") {
-        const gate = nextPriorityResponseGate;
-        nextPriorityResponseGate = null;
-        if (gate) await gate;
-        const body = JSON.parse(String(init?.body)) as { id: string; priority: number | null };
-        if (!priorityResponseOk) return { ok: false, json: async () => ({}) } as unknown as Response;
-        const stored = body.priority ?? 0;
-        accounts = accounts.map(account => (
-          typeof account === "object" && account !== null && "id" in account
-            && (account.id === body.id || (body.id === "__main__" && "isMain" in account && account.isMain === true))
-            ? { ...account, priority: stored }
-            : account
-        ));
-        activePinnedAccountId = null;
-        return { ok: true, json: async () => ({ ok: true, id: body.id, priority: stored }) } as unknown as Response;
-      }
-      if (path === "codex-auth/auto-switch") {
-        const body = JSON.parse(String(init?.body)) as { id: string; threshold: number | null };
-        accounts = accounts.map(account => (
-          typeof account === "object" && account !== null && "id" in account
-            && (account.id === body.id || (body.id === "__main__" && "isMain" in account && account.isMain === true))
-            ? { ...account, autoSwitchThresholdOverride: body.threshold }
-            : account
-        ));
-        return {
-          ok: true,
-          json: async () => ({
-            ok: true,
-            id: body.id,
-            autoSwitchThresholdOverride: body.threshold,
-            autoSwitchThreshold: body.threshold ?? threshold,
-          }),
-        } as unknown as Response;
-      }
-      if (path === "codex-auth/accounts/credits") {
-        const body = JSON.parse(String(init?.body)) as { id?: string; creditsAfterLimit?: boolean; all?: boolean };
-        if (typeof body.all === "boolean") {
-          const all = body.all;
-          accounts = accounts.map(account => (
-            typeof account === "object" && account !== null ? { ...account, creditsAfterLimit: all } : account
-          ));
-          return { ok: true, json: async () => ({ ok: true, all }) } as unknown as Response;
+  dom.setFetch((async (url: string, init?: RequestInit) => {
+        const path = String(url).split("/api/")[1] ?? String(url);
+        calls.push(`${init?.method ?? "GET"} ${path}`);
+        if (path.startsWith("usage?")) {
+          return { ok: true, json: async () => ({ accounts: usageAccounts }) } as unknown as Response;
         }
-        if (body.id === "a1") return { ok: false, json: async () => ({}) } as unknown as Response;
-        accounts = accounts.map(account => (
-          typeof account === "object" && account !== null && "id" in account && account.id === body.id
-            ? { ...account, creditsAfterLimit: body.creditsAfterLimit }
-            : account
-        ));
-        return { ok: true, json: async () => ({ ok: true, ...body }) } as unknown as Response;
-      }
-      if (path === "codex-auth/accounts/pause") {
-        const gate = nextPauseResponseGate;
-        nextPauseResponseGate = null;
-        if (gate) await gate;
-        const body = JSON.parse(String(init?.body)) as { id: string; paused: boolean; ifHealthy?: boolean };
-        if (!pauseMutatesServer && body.ifHealthy) {
-          return Response.json({ ok: true, id: body.id, paused: false, unchanged: true,
-            activeCodexAccountId: pauseResponseActiveId, affectedAccountIds: [body.id, "__main__"] });
-        }
-        if (pauseMutatesServer) {
+        if (path === "codex-auth/accounts/priority") {
+          const gate = nextPriorityResponseGate;
+          nextPriorityResponseGate = null;
+          if (gate) await gate;
+          const body = JSON.parse(String(init?.body)) as { id: string; priority: number | null };
+          if (!priorityResponseOk) return { ok: false, json: async () => ({}) } as unknown as Response;
+          const stored = body.priority ?? 0;
           accounts = accounts.map(account => (
             typeof account === "object" && account !== null && "id" in account
               && (account.id === body.id || (body.id === "__main__" && "isMain" in account && account.isMain === true))
-              ? { ...account, paused: body.paused }
+              ? { ...account, priority: stored }
               : account
           ));
+          activePinnedAccountId = null;
+          return { ok: true, json: async () => ({ ok: true, id: body.id, priority: stored }) } as unknown as Response;
         }
-        if (body.paused && activePinnedAccountId === body.id) activePinnedAccountId = null;
-        return { ok: true, json: async () => ({ activeCodexAccountId: pauseResponseActiveId }) } as unknown as Response;
-      }
-      if (path === "codex-auth/accounts/pause-exhausted") {
-        const pausedIds = new Set(bulkPausedAccountIds);
-        accounts = accounts.map(account => (
-          typeof account === "object" && account !== null && "id" in account
-            && (pausedIds.has(String(account.id)) || (pausedIds.has("__main__") && "isMain" in account && account.isMain === true))
-            ? { ...account, paused: true }
-            : account
-        ));
-        if (activePinnedAccountId && pausedIds.has(activePinnedAccountId)) activePinnedAccountId = null;
-        return {
-          ok: true,
-          json: async () => ({
-            pausedAccountIds: bulkPausedAccountIds,
-            pausedCount: bulkPausedAccountIds.length,
-            activeCodexAccountId: bulkResponseActiveId,
-          }),
-        } as unknown as Response;
-      }
-      if (path.startsWith("codex-auth/accounts") && init?.method === "DELETE") {
-        return {
-          ok: true,
-          json: async () => ({
-            ok: true,
-            catalogRefreshPending: deleteCatalogRefreshPending,
-            privateDetail: "private-delete-detail",
-          }),
-        } as unknown as Response;
-      }
-      if (path.startsWith("codex-auth/accounts")) {
-        const gate = nextAccountsResponseGate;
-        nextAccountsResponseGate = null;
-        if (gate) await gate;
-        return { ok: true, json: async () => ({ accounts }) } as unknown as Response;
-      }
-      if (path.startsWith("codex-auth/active")) {
-        if (init?.method === "PUT") {
-          const body = JSON.parse(String(init.body)) as { accountId: string | null };
-          const putGate = nextActivePutGate;
-          nextActivePutGate = null;
-          if (putGate) await putGate;
-          activePinnedAccountId = body.accountId;
+        if (path === "codex-auth/auto-switch") {
+          const body = JSON.parse(String(init?.body)) as { id: string; threshold: number | null };
+          accounts = accounts.map(account => (
+            typeof account === "object" && account !== null && "id" in account
+              && (account.id === body.id || (body.id === "__main__" && "isMain" in account && account.isMain === true))
+              ? { ...account, autoSwitchThresholdOverride: body.threshold }
+              : account
+          ));
           return {
             ok: true,
-            json: async () => ({ activeCodexAccountId: body.accountId }),
+            json: async () => ({
+              ok: true,
+              id: body.id,
+              autoSwitchThresholdOverride: body.threshold,
+              autoSwitchThreshold: body.threshold ?? threshold,
+            }),
           } as unknown as Response;
         }
-        const gate = nextActiveResponseGate;
-        nextActiveResponseGate = null;
-        if (gate) await gate;
-        return {
-          ok: true,
-          json: async () => ({
-            activeCodexAccountId: activeGetId,
-            pinned: activePinned,
-            ...(omitPinnedAccountId ? {} : { pinnedAccountId: activePinnedAccountId }),
-            autoSwitchThreshold: threshold,
-          }),
-        } as unknown as Response;
-      }
-      return { ok: true, json: async () => ({}) } as unknown as Response;
-    },
-  });
-
-  host = win.document.createElement("div") as unknown as HTMLElement;
-  win.document.body.appendChild(host as never);
+        if (path === "codex-auth/accounts/credits") {
+          const body = JSON.parse(String(init?.body)) as { id?: string; creditsAfterLimit?: boolean; all?: boolean };
+          if (typeof body.all === "boolean") {
+            const all = body.all;
+            accounts = accounts.map(account => (
+              typeof account === "object" && account !== null ? { ...account, creditsAfterLimit: all } : account
+            ));
+            return { ok: true, json: async () => ({ ok: true, all }) } as unknown as Response;
+          }
+          if (body.id === "a1") return { ok: false, json: async () => ({}) } as unknown as Response;
+          accounts = accounts.map(account => (
+            typeof account === "object" && account !== null && "id" in account && account.id === body.id
+              ? { ...account, creditsAfterLimit: body.creditsAfterLimit }
+              : account
+          ));
+          return { ok: true, json: async () => ({ ok: true, ...body }) } as unknown as Response;
+        }
+        if (path === "codex-auth/accounts/pause") {
+          const gate = nextPauseResponseGate;
+          nextPauseResponseGate = null;
+          if (gate) await gate;
+          const body = JSON.parse(String(init?.body)) as { id: string; paused: boolean; ifHealthy?: boolean };
+          if (!pauseMutatesServer && body.ifHealthy) {
+            return Response.json({ ok: true, id: body.id, paused: false, unchanged: true,
+              activeCodexAccountId: pauseResponseActiveId, affectedAccountIds: [body.id, "__main__"] });
+          }
+          if (pauseMutatesServer) {
+            accounts = accounts.map(account => (
+              typeof account === "object" && account !== null && "id" in account
+                && (account.id === body.id || (body.id === "__main__" && "isMain" in account && account.isMain === true))
+                ? { ...account, paused: body.paused }
+                : account
+            ));
+          }
+          if (body.paused && activePinnedAccountId === body.id) activePinnedAccountId = null;
+          return { ok: true, json: async () => ({ activeCodexAccountId: pauseResponseActiveId }) } as unknown as Response;
+        }
+        if (path === "codex-auth/accounts/pause-exhausted") {
+          const pausedIds = new Set(bulkPausedAccountIds);
+          accounts = accounts.map(account => (
+            typeof account === "object" && account !== null && "id" in account
+              && (pausedIds.has(String(account.id)) || (pausedIds.has("__main__") && "isMain" in account && account.isMain === true))
+              ? { ...account, paused: true }
+              : account
+          ));
+          if (activePinnedAccountId && pausedIds.has(activePinnedAccountId)) activePinnedAccountId = null;
+          return {
+            ok: true,
+            json: async () => ({
+              pausedAccountIds: bulkPausedAccountIds,
+              pausedCount: bulkPausedAccountIds.length,
+              activeCodexAccountId: bulkResponseActiveId,
+            }),
+          } as unknown as Response;
+        }
+        if (path.startsWith("codex-auth/accounts") && init?.method === "DELETE") {
+          return {
+            ok: true,
+            json: async () => ({
+              ok: true,
+              catalogRefreshPending: deleteCatalogRefreshPending,
+              privateDetail: "private-delete-detail",
+            }),
+          } as unknown as Response;
+        }
+        if (path.startsWith("codex-auth/accounts")) {
+          const gate = nextAccountsResponseGate;
+          nextAccountsResponseGate = null;
+          if (gate) await gate;
+          return { ok: true, json: async () => ({ accounts }) } as unknown as Response;
+        }
+        if (path.startsWith("codex-auth/active")) {
+          if (init?.method === "PUT") {
+            const body = JSON.parse(String(init.body)) as { accountId: string | null };
+            const putGate = nextActivePutGate;
+            nextActivePutGate = null;
+            if (putGate) await putGate;
+            activePinnedAccountId = body.accountId;
+            return {
+              ok: true,
+              json: async () => ({ activeCodexAccountId: body.accountId }),
+            } as unknown as Response;
+          }
+          const gate = nextActiveResponseGate;
+          nextActiveResponseGate = null;
+          if (gate) await gate;
+          return {
+            ok: true,
+            json: async () => ({
+              activeCodexAccountId: activeGetId,
+              pinned: activePinned,
+              ...(omitPinnedAccountId ? {} : { pinnedAccountId: activePinnedAccountId }),
+              autoSwitchThreshold: threshold,
+            }),
+          } as unknown as Response;
+        }
+        return { ok: true, json: async () => ({}) } as unknown as Response;
+      }) as typeof fetch);
 });
 
 afterEach(async () => {
-  // Unmount first, while this file's window/timers are still the active globals:
-  // otherwise React cleanup runs against a swapped-out window and the controller's
-  // 30s interval outlives the suite, firing into whatever runs next.
-  if (root) {
-    const current = root;
-    await act(async () => { current.unmount(); });
+  try {
+    await dom.unmount(root);
     root = null;
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  } finally {
+    try {
+      clearClientResourceStoresForTests();
+    } finally {
+      await dom.teardown();
+    }
   }
-  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
-  clearClientResourceStoresForTests();
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] });
-  }
-  Object.defineProperty(globalThis, "fetch", { configurable: true, value: originalFetch });
-  // Tear the window down: leaving it alive kept this file's timers and document
-  // reachable, which made a sibling suite in the same process fail depending on order.
-  await win.happyDOM?.close?.();
 });
 
 /** Mounts the hook and exposes the live controller. */

@@ -6,21 +6,7 @@ import { MAIN_CODEX_ACCOUNT_ID } from "./account-id";
 
 export const CODEX_ACCOUNT_LOG_LABEL_RE = /^p[a-f0-9]{6}$/;
 
-/**
- * Account log labels come in three families:
- *
- * - `p<hex6>` (plus the literal `main`) — a Codex pool account.
- * - `o<hex6>` — a non-Codex OAuth provider account (xai, cursor, and siblings).
- * - `k<hex32>` — a request-owned API-key selection, scoped to provider and reference.
- *
- * Labels never contain an email, raw key/reference, or raw provider account id. That is
- * a privacy requirement, not a formatting preference: these labels are written to the usage log
- * and served over the management API.
- *
- * hex6 is 16.7M values, so two accounts CAN collide and merge into one reported row. That is a
- * reporting inaccuracy at operator scale, not a correctness or privacy failure, and it is the
- * accepted cost of keeping the existing `p` format byte-compatible.
- */
+/** Labels never contain an email, raw key/reference, or raw provider account id. */
 export const OAUTH_ACCOUNT_LOG_LABEL_RE = /^o[a-f0-9]{6}$/;
 export const KEY_ACCOUNT_LOG_LABEL_RE = /^k[a-f0-9]{32}$/;
 export { ACCOUNT_LOG_LABEL_RE } from "../usage/telemetry-contract";

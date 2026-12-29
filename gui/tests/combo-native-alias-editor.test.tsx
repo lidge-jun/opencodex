@@ -1,41 +1,21 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import type { ComboItem } from "../src/combo-workspace-data";
 import { DetailPanel } from "../src/components/combo-workspace-detail-panel";
 import { LanguageProvider } from "../src/i18n/provider";
 
-const globals = ["document", "window", "navigator", "localStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previousGlobalDescriptors: Record<
-  (typeof globals)[number],
-  PropertyDescriptor | undefined
->;
+let dom: DomHarness;
 let testWindow: Window;
 
 beforeEach(() => {
-  previousGlobalDescriptors = Object.fromEntries(
-    globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]),
-  ) as typeof previousGlobalDescriptors;
-  testWindow = new Window({ url: "http://localhost/" });
-  Object.defineProperty(testWindow.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  dom = installDom({ navigatorLanguage: "en-US" });
+  testWindow = dom.window;
 });
 
-afterEach(() => {
-  testWindow.close();
-  for (const key of globals) {
-    const descriptor = previousGlobalDescriptors[key];
-    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-    else Reflect.deleteProperty(globalThis, key);
-  }
-});
+afterEach(async () => { await dom.teardown(); });
 
 async function flushTimers() {
   await act(async () => { await new Promise<void>(resolve => testWindow.setTimeout(resolve, 0)); });
@@ -56,7 +36,7 @@ async function renderPanel(baseline: ComboItem, isCreate: boolean, onSave: (item
   document.body.append(container);
   let root!: Root;
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(
       <LanguageProvider>
         <DetailPanel
@@ -141,7 +121,6 @@ test("edit renders existing nativeAlias state and persists display-name changes"
   await act(async () => root.unmount());
   container.remove();
 });
-
 
 test("edit clears native-alias metadata when alias leaves native family", async () => {
   const baseline: ComboItem = {

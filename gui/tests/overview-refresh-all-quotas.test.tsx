@@ -13,15 +13,15 @@
  * That is a runtime property, so these are DOM tests rather than source assertions.
  */
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import ProviderOverviewDashboard from "../src/components/provider-workspace/ProviderOverviewDashboard";
 import { LanguageProvider } from "../src/i18n/provider";
 import type { WorkspaceSections } from "../src/provider-workspace/catalog";
 
-const domGlobals = ["document", "window", "navigator", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previousDomGlobals: Record<(typeof domGlobals)[number], unknown>;
+let dom: DomHarness;
 let testWindow: Window;
 let mountedRoots: Root[];
 
@@ -72,29 +72,14 @@ function refreshButton(host: ParentNode): HTMLButtonElement {
 }
 
 beforeEach(() => {
-  previousDomGlobals = Object.fromEntries(
-    domGlobals.map((key) => [key, Reflect.get(globalThis, key)]),
-  ) as typeof previousDomGlobals;
-  testWindow = new Window({ url: "http://localhost/" });
-  Object.defineProperty(testWindow.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  dom = installDom({ navigatorLanguage: "en-US", omit: ["localStorage"] });
+  testWindow = dom.window;
   mountedRoots = [];
 });
 
 afterEach(async () => {
-  for (const root of mountedRoots) {
-    await act(async () => { root.unmount(); });
-  }
+  await dom.teardown(mountedRoots);
   mountedRoots = [];
-  for (const key of domGlobals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previousDomGlobals[key] });
-  }
-  await testWindow.happyDOM?.close?.();
 });
 
 test("the control is absent when the page cannot drive a refresh", async () => {

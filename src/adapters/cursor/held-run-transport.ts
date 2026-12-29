@@ -1,9 +1,4 @@
-/**
- * Park, resume and close a held Cursor run (#8986) on the live transport. Each turn reads the stream
- * through its own pipeline (stream-pipeline.ts), so parking detaches the finished turn's pipeline and
- * resuming attaches a fresh one for the continuing request: no listener, timer or settler of the
- * earlier turn can reach the later one.
- */
+/** Park, resume and close a held Cursor run on the live transport. */
 import { create, toBinary } from "@bufbuild/protobuf";
 import { encodeConnectFrame } from "./framing";
 import { attachCursorStreamPipeline, type CursorStreamBinding } from "./stream-pipeline";
@@ -30,11 +25,7 @@ function streamGone(host: LiveCursorTransport): boolean {
   return !stream || !session || stream.destroyed || stream.closed || session.destroyed || session.closed;
 }
 
-/**
- * Park the drained client-tool turn instead of cancelling it. Returns false (the caller cancels as
- * before) unless this run was armed, every pending exec is a bridged client call, and the HTTP/2 stream
- * is still open. HTTP/1.1 never parks: its connection's callbacks are fixed when it is built.
- */
+/** Park the drained client-tool turn instead of cancelling it. */
 export function parkCursorRunForReuse(host: LiveCursorTransport): boolean {
   const key = host.heldRunKey;
   const modelId = host.heldModelId;
@@ -104,9 +95,8 @@ export async function closeHeldCursorRun(host: LiveCursorTransport): Promise<voi
 }
 
 /**
- * Continue a parked run for the request that answers its pending execs: a fresh event state and pipeline
- * for this request, one counted send, then one `mcpResult` per exec on the same stream. A stream that
- * is gone before the first byte throws HeldCursorRunGoneError, which the retry wrapper replays.
+ * Continue a parked run for the request that answers its pending execs: a fresh event state and
+ * pipeline for this request, one counted send, then one `mcpResult` per exec on the same stream.
  */
 export function resumeHeldCursorRun(
   host: LiveCursorTransport,

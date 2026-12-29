@@ -145,13 +145,6 @@ describe("Command Code provider", () => {
     });
   });
 
-  /*
-   * #2883. `z-ai/glm-5.3-flash` is a live-discovered route whose id shares
-   * neither the vendor prefix nor the model of `zai-org/GLM-5.3`, so no
-   * `modelRecordValue` relaxation reaches it — only an explicit row does. Both
-   * presets must carry it, because the picker is empty on whichever one the
-   * user configured, and the two entries are separately constructed.
-   */
   test("the live GLM-5.3-Flash route carries its own effort ladder on both presets", () => {
     const oauth = PROVIDER_REGISTRY.find(row => row.id === "command-code");
     const apiKey = PROVIDER_REGISTRY.find(row => row.id === "commandcode");
@@ -163,20 +156,12 @@ describe("Command Code provider", () => {
     // share a ladder today, but neither may be derived from the other.
     expect(commandCodeReasoningEfforts("z-ai/glm-5.3-flash")).toEqual(["low", "medium", "high", "xhigh", "max"]);
     expect(commandCodeReasoningEfforts("zai-org/GLM-5.3")).toEqual(["low", "medium", "high", "xhigh", "max"]);
-    // The reported id arrives lowercase from live discovery; a caller may still fold case.
     expect(commandCodeReasoningEfforts("Z-AI/GLM-5.3-Flash")).toEqual(["low", "medium", "high", "xhigh", "max"]);
     // Nothing widened into a substring match: a sibling that upstream does not list
     // must stay unknown rather than inheriting the Flash ladder.
     expect(commandCodeReasoningEfforts("z-ai/glm-5.3-flash-vision")).toBeUndefined();
   });
 
-  /*
-   * deepseek/deepseek-v4.1-flash and Qwen/Qwen3.8-Flash are live routes that had
-   * no row in the official table, so `supportedCommandCodeEffort` dropped the
-   * field — a client's `max` reached /alpha/generate as no reasoning parameter
-   * at all. The two presets are constructed separately and must each carry the
-   * rows; the request assertions pin that the effort survives construction.
-   */
   test("the live v4.1-flash and Qwen3.8-Flash routes forward their own ladder", async () => {
     const oauth = PROVIDER_REGISTRY.find(row => row.id === "command-code");
     const apiKey = PROVIDER_REGISTRY.find(row => row.id === "commandcode");
@@ -422,7 +407,6 @@ describe("Command Code provider", () => {
       await promptCount(2);
       expect(whoamiKeys).toHaveLength(0);
 
-      // A "#" inside a JSON field must not be read as a code#state suffix.
       expect(submitManualLoginCode("command-code", callback(state))).toEqual({ ok: true });
       expect(await login).toMatchObject({ access: "sk-key#segment", accountId: "u-1", source: "oauth" });
       expect(whoamiKeys).toEqual(["Bearer sk-key#segment"]);
@@ -560,8 +544,6 @@ describe("Command Code provider", () => {
     expect(wire[0]).toEqual({ role: "user", content: [{ type: "text", text: "run tools" }] });
     expect(wire[1]).toMatchObject({ role: "assistant", content: [{ type: "tool-call", toolCallId: "call_1" }, { type: "tool-call", toolCallId: "call_2" }] });
     expect(wire[2]).toMatchObject({ role: "tool", content: [{ type: "tool-result", toolCallId: "call_1", output: { type: "text", value: "one" } }] });
-    // call_2 never received a result: the adapter must close it with an explicit error result
-    // BEFORE the next user message, or the upstream rejects the unpaired call (#1383).
     expect(wire[3]).toMatchObject({
       role: "tool",
       content: [{ type: "tool-result", toolCallId: "call_2", toolName: "lookup", output: { type: "error-text" } }],
@@ -591,8 +573,6 @@ describe("Command Code provider", () => {
     });
     const body = JSON.parse(built.body);
     const wire = body.params.messages;
-    // Both tool results must precede the user image carrier so the assistant turn's tool
-    // results stay contiguous on the wire (#1383 / CodeRabbit adjacency finding).
     expect(wire[1]).toMatchObject({ role: "tool", content: [{ type: "tool-result", toolCallId: "call_1" }] });
     expect(wire[2]).toMatchObject({ role: "tool", content: [{ type: "tool-result", toolCallId: "call_2" }] });
     expect(wire[3]).toEqual({ role: "user", content: [{ type: "image", image, mediaType: "image/png" }] });
@@ -611,8 +591,6 @@ describe("Command Code provider", () => {
     });
     const body = JSON.parse(built.body);
     const wire = body.params.messages;
-    // The upstream rejects a standalone `tool` message whose call was never declared by an
-    // assistant turn; the outcome must ride a user text carrier instead (#1383).
     expect(wire[1]).toMatchObject({
       role: "user",
       content: [{ type: "text", text: expect.stringContaining("[tool result without adjacent tool call: lookup (call_orphan)]") }],
@@ -784,14 +762,9 @@ describe("Command Code provider", () => {
   });
 
   test("advertises reasoning efforts for muse spark and rejects ultra at the wire", async () => {
-    // Muse Spark: CLI prints "has no adjustable reasoning effort", but upstream
-    // /alpha/generate accepts low..max (verified 2026-08-13: contributor
-    // variant all 200, ultra 400). The proxy previously stripped the field;
-    // this covers the actual forwarding behavior.
     expect(commandCodeReasoningEfforts("meta/muse-spark-1.2-contributor")).toEqual(
       ["low", "medium", "high", "xhigh", "max"],
     );
-    // The 2026-09-23 contributor profile lists four rungs, but /alpha/generate accepts max (200).
     expect(commandCodeReasoningEfforts("meta/muse-spark-1.3-contributor")).toEqual(
       ["low", "medium", "high", "xhigh", "max"],
     );
@@ -932,21 +905,6 @@ describe("Command Code provider", () => {
     expect(commandCodeReasoningEfforts("deepseek/deepseek-v4-flash")).toEqual(["low", "medium", "high", "xhigh"]);
   });
 
-  /*
-   * #5096: the shipped table is a default, not a ceiling configuration cannot reach past.
-   *
-   * The adapter used to read `commandCodeReasoningEfforts() ?? configuredReasoningEfforts()`,
-   * so a model WITH a row ignored `providers.command-code.modelReasoningEfforts` while a model
-   * WITHOUT one honoured it. The catalog never agreed with that: it advertises the picker from
-   * `configuredReasoningEfforts`, so an operator who widened a pinned row saw the wider ladder
-   * offered in Codex and then watched the adapter strip the rung on the way out.
-   *
-   * The seeded copy is the trap, and it is why the override is a declared flag rather than an
-   * inference. `providerConfigSeed` writes the whole shipped table into every materialized
-   * preset, and enrichment and routing both keep a persisted row over the current seed, so
-   * neither the presence of a row nor its difference from today's table proves a human wrote it.
-   * `modelReasoningEffortsAuthoritative` is never written by seeding, so its presence does.
-   */
   test("an authoritative operator ladder reaches the wire", async () => {
     // Shipped: deepseek/deepseek-v4-flash-fast is ["low", "high", "max"], so xhigh aliases to max.
     expect(commandCodeReasoningEfforts("deepseek/deepseek-v4-flash-fast")).toEqual(["low", "high", "max"]);
@@ -1047,13 +1005,11 @@ describe("Command Code provider", () => {
     try {
       const response = await adapter.fetchResponse!(request, { sendBudget: budget });
       expect(response.status).toBe(400);
-      // One generate call and no profile fetch: the downgrade is skipped, not merely unsuccessful.
       expect(requests.filter(url => url.endsWith("/v1/generate"))).toHaveLength(1);
       expect(requests.some(url => url.includes("commandcode.ai/models/"))).toBe(false);
     } finally { dispose(); }
   });
 
-  // Pin profile URLs independently of the payload parser.
   test("resolves the #2647 effort profiles to their canonical public URLs", async () => {
     const urls: string[] = [];
     const fetch = (async (url: string | URL | Request) => {
@@ -1476,7 +1432,6 @@ describe("Command Code provider", () => {
       expect(body.error.message).not.toContain("canary-secret-text");
       expect(body.error.message).not.toContain("unsupported reasoning_effort");
       expect(body.error.message).not.toContain("cmd update");
-      // Single /v1/generate call and no effort-profile fetch.
       expect(urls).toEqual(["https://api.commandcode.ai/v1/generate"]);
     }
   });

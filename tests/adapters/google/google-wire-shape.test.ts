@@ -119,7 +119,6 @@ describe("google wire shape projection is inert", () => {
       expect(on.url).toBe(off.url);
       expect(on.method).toBe(off.method);
       expect(JSON.stringify(on.headers)).toBe(JSON.stringify(off.headers));
-      // The envelope requestId is a fresh uuid per build and is the only difference allowed.
       expect(onEnvelope.requestId).not.toBe(offEnvelope.requestId);
     } finally {
       console.error = realError;
@@ -162,7 +161,6 @@ describe("google wire shape projection is inert", () => {
       };
       const off = await run(false);
       const on = await run(true);
-      // Exactly one physical send either way, and the budget saw the same single dispatch.
       expect(off.sends).toEqual([1]);
       expect(on.sends).toEqual(off.sends);
       // And every byte that actually left is identical apart from that uuid — not merely the
@@ -273,7 +271,6 @@ describe("google wire shape projection describes structure", () => {
     expect(summarizeGoogleWireShape(first)).toEqual(summarizeGoogleWireShape(second));
     const summary = summarizeGoogleWireShape(first);
     expect(summary.turnShapes[1]?.calls).toEqual([1, 2]);
-    // Responses keep their own order, and the ordinals show the answers were transposed.
     expect(summary.turnShapes[2]?.responses).toEqual([2, 1]);
     expect(JSON.stringify(summary)).not.toContain("alpha-7f3c");
   });
@@ -340,7 +337,6 @@ describe("google wire shape projection describes structure", () => {
     );
     const serialized = JSON.stringify(summary);
     for (const marker of ALL_MARKERS) expect(serialized).not.toContain(marker);
-    // The projection is not vacuous: it did describe the request it refused to quote.
     expect(summary.functionCalls).toBe(3);
     expect(summary.toolDeclarations).toBe(4);
     expect(summary.hasSessionId).toBe(true);
@@ -377,7 +373,6 @@ describe("google wire shape projection describes structure", () => {
     expect(summary.turnShapes.length).toBeGreaterThan(0);
     expect(new TextEncoder().encode(JSON.stringify(summary)).length)
       .toBeLessThanOrEqual(GOOGLE_WIRE_SHAPE_MAX_SERIALIZED_BYTES);
-    // The retained detail is still the head of the request, where a first-send violation lives.
     expect(summary.turnShapes[0]?.index).toBe(0);
   });
 
@@ -394,9 +389,6 @@ describe("google wire shape projection describes structure", () => {
     expect(summary.truncated).toBe(true);
   });
 
-  // The item ceilings alone are not enough: 64 retained turns carrying 16 ordinals each serialize
-  // past the debug buffer's per-line cap, and the buffer cuts at a byte boundary. This drives the
-  // worst case through the REAL buffer and parses what comes back out of it.
   test("the worst case inside the item ceilings still parses out of the real debug buffer", () => {
     const contents: WireTurn[] = [userTurn()];
     for (let round = 0; round < 32; round++) {
@@ -535,9 +527,6 @@ describe("google wire upstream error classification", () => {
   });
 });
 
-// The session boundary is the other half of #5008: the reporter's hypothesis is that the
-// upstream session diverged from what the proxy replays. The anchor class says which stability
-// regime a request is in without naming the conversation.
 describe("antigravity session anchor classification", () => {
   test("the four anchor classes are distinguished", () => {
     expect(antigravitySessionAnchor(parsedWithThreads({ parent: "p1", own: "c1" }))).toBe("parent-and-own");

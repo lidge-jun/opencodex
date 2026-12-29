@@ -60,7 +60,6 @@ beforeEach(() => {
   process.env.HOME = empty;
 
   execSpy = spyOn(childProcess, "execFileSync").mockImplementation(((file: string, args?: string[]) => {
-    // No launchctl value: a clean "absent" world.
     if (file === "/bin/launchctl" && args?.[0] === "getenv") return "";
     return "";
   }) as never);

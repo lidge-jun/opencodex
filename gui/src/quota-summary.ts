@@ -1,15 +1,3 @@
-/**
- * quota-summary.ts — pure derivation for the header quota summary bar.
- *
- * Reads only what `/api/provider-quotas` already reports (each provider's own quota
- * endpoint, cached server-side). No usage estimation happens here: a provider without a
- * reported window simply has no row.
- *
- * Every severity cutoff (70% warn, 90% critical, 99.5% exhausted), floor rounding rule,
- * and reset timestamp normalization delegates directly to `./quota/unified-model`.
- * Every configured provider stays its own separate row (e.g. `google-antigravity` OAuth
- * and `agy-acp` CLI are never merged).
- */
 import type { AccountQuota } from "./codex-quota-utils";
 import type { TKey } from "./i18n/en";
 import type { PassiveQuotaRow } from "./passive-quota-summary";
@@ -22,13 +10,8 @@ import {
   isModelQuotaWindow,
   isQuotaPercentExhausted,
   normalizeResetEpochMs,
-  UNIFIED_QUOTA_CRITICAL_PERCENT,
-  UNIFIED_QUOTA_WARN_PERCENT,
   type UnifiedQuotaTier,
 } from "./quota/unified-model";
-
-export const QUOTA_SUMMARY_WARN_PERCENT = UNIFIED_QUOTA_WARN_PERCENT;
-export const QUOTA_SUMMARY_CRITICAL_PERCENT = UNIFIED_QUOTA_CRITICAL_PERCENT;
 
 export type QuotaSummarySeverity = "normal" | "warn" | "critical";
 
@@ -57,11 +40,6 @@ export interface QuotaSummaryRow {
   label: string;
   headline: QuotaSummaryWindow;
   windows: QuotaSummaryWindow[];
-  /**
-   * Compact summary windows rendered directly on the chip when `showAllWindows` is true.
-   * For multi-family providers (Antigravity OAuth / ACP), this holds one worst-case window
-   * per model family while `windows` retains the full breakdown (5h, weekly, model diagnostics).
-   */
   chipWindows?: QuotaSummaryWindow[];
   updatedAt?: number;
   observed: boolean;
@@ -141,13 +119,7 @@ function workBuddyUnavailablePercent(credits: WorkBuddyCreditBalance): number | 
 /** Long windows first: weekly is the default headline, then monthly, then 5h, then custom. */
 const HEADLINE_ORDER: TKey[] = ["quota.weeklyLimit", "quota.monthlyLimit", "quota.fiveHourLimit"];
 
-/**
- * True for an Antigravity summary pool family window that carries a representative `modelId`
- * solely to exclude it from routing (`Argon` / `Argon (Weekly)` tagged with `gemini-4-argon`
- * by `retrieveUserQuotaSummary`), as opposed to per-model diagnostic rows from
- * `fetchAvailableModels` whose labels carry the model id itself.
- */
-export function isAntigravityPoolFamilyWindow(window: Pick<QuotaSummaryWindow, "modelId" | "scope" | "label">): boolean {
+function isAntigravityPoolFamilyWindow(window: Pick<QuotaSummaryWindow, "modelId" | "scope" | "label">): boolean {
   if (window.scope === "model" || window.modelId !== "gemini-4-argon") return false;
   const label = window.label?.trim() ?? "";
   return /^argon(?:\s*\((?:weekly|5h|five[- ]?hour)\))?$/i.test(label);
@@ -232,12 +204,6 @@ function isExpiredWindow(window: QuotaSummaryWindow, now: number): boolean {
   return window.resetAt !== undefined && window.resetAt <= now;
 }
 
-/**
- * Whether a standard provider-wide window (5-hour, weekly, or 30-day monthly) is currently exhausted
- * (>= 99.5% per unified-model) and its reset time has not already passed. Vendor-specific custom
- * windows, per-model diagnostics, and credit balances are explicitly excluded so partial model/pool
- * limits never displace standard provider-wide headlines.
- */
 export function isActiveFullStandardWindow(window: QuotaSummaryWindow, now: number): boolean {
   return !isModelQuotaWindow(window)
     && window.labelKey !== undefined
@@ -254,7 +220,7 @@ export function isActiveExhaustedFamilyWindow(window: QuotaSummaryWindow, now: n
 }
 
 /** True for Antigravity OAuth (`google-antigravity`) and Antigravity ACP CLI (`agy-acp`) reports. */
-export function isAntigravityQuotaReport(provider: string, report: ProviderQuotaReportView): boolean {
+function isAntigravityQuotaReport(provider: string, report: ProviderQuotaReportView): boolean {
   if (provider === "google-antigravity" || provider === "agy-acp") return true;
   const source = report.source ?? "";
   return source.startsWith("google-antigravity:") || source === "agy-acp:usage";
@@ -266,11 +232,6 @@ function antigravityFamilyKey(window: QuotaSummaryWindow): string {
   return base || raw;
 }
 
-/**
- * Select the most urgent active window within a pool.
- * When multiple windows are simultaneously exhausted (>= 99.5% per unified-model), prefer the
- * one with the latest `resetAt` so the user sees the blocking reset (e.g. weekly over 5h).
- */
 function pickWorstWindow(windows: readonly QuotaSummaryWindow[], now: number): QuotaSummaryWindow | undefined {
   if (windows.length === 0) return undefined;
   const active = windows.filter(window => !isExpiredWindow(window, now));
@@ -305,11 +266,6 @@ function effectiveChipWindow(window: QuotaSummaryWindow, now: number): QuotaSumm
   return { ...window, severity: "normal", tier: "normal" };
 }
 
-/**
- * Collapse Antigravity family buckets (e.g. `Gem`, `Gem (Weekly)`, `Cla`, `Cla (Weekly)`,
- * `Argon`, `Argon (Weekly)`) into one worst-case active window per model family so an exhausted
- * sibling family is never hidden behind a healthy sibling or drowned out by per-model diagnostics.
- */
 function selectAntigravityFamilyChipWindows(windows: readonly QuotaSummaryWindow[], now: number): QuotaSummaryWindow[] {
   const familyBuckets = new Map<string, QuotaSummaryWindow[]>();
   for (const window of windows) {
@@ -357,11 +313,6 @@ function pickHeadline(windows: QuotaSummaryWindow[], now: number): QuotaSummaryW
   return regular ?? measured[0] ?? windows.find(window => window.unknownBudget);
 }
 
-/**
- * Build one summary row per provider that reported at least one measured window.
- * `reports` is the map produced by `freshQuotaReportsFromResponse`, so stale probes are
- * already dropped and response order is preserved.
- */
 export function buildQuotaSummary(
   reports: Record<string, ProviderQuotaReportView>,
   displayName: (provider: string) => string,

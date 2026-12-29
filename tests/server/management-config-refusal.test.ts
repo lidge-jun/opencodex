@@ -1,4 +1,3 @@
-/** A management request whose config write is refused answers 409 with the reason and changes nothing in memory. */
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -114,7 +113,6 @@ test.each(CHANGES)("%s %s on a file from a later build", async (method, path, bo
   for (const key of ["grokExcludedModels", "fallback", "advisor", "claudeCode", "clientIntegrations", "anthropicAccountPool"]) expect([key, saved[key]]).toEqual([key, document()[key]]);
 });
 
-/** Send a request whose body arrives only after `meanwhile` ran, on a file that refuses the change. */
 async function refuseWhile(live: OcxConfig, method: string, path: string, body: Json, meanwhile: () => unknown): Promise<Json> {
   let release = (): void => {};
   const held = new Promise<void>(resolve => { release = resolve; });
@@ -192,7 +190,6 @@ test("a refused request keeps settings that another writer saved without moving 
     expect(pool.status).toBe("saved");
     mutatePersistedConfig(fresh => { fresh.clientIntegrations = { ...fresh.clientIntegrations, "claude-desktop": false }; return { changed: true, value: null }; });
     mirrorDesiredEnabledOntoSnapshot(live, "claude-desktop", false);
-    // First setup of a provider: the models switched off are saved and copied the same way.
     mutatePersistedConfig(fresh => { fresh.disabledModels = ["custom/a", "custom/b"]; return { changed: true, value: null }; });
     live.disabledModels = ["custom/a", "custom/b"];
   });
@@ -208,7 +205,6 @@ test.each([2, 3])("a refused request goes back to what the file has, where that 
   const custom = { adapter: "openai-chat", baseUrl: "https://custom.example.test/v1", requestPacing: { enabled: true, futureField: 1 } };
   const live = running(document({ providers: { ...getDefaultConfig().providers, custom } }));
   await refuseWhile(live, "PATCH", "/api/providers?name=custom", { requestPacing: { enabled: false } }, async () => {
-    // One route writes the file only, the other also copies its own switch into memory.
     mutatePersistedConfig(fresh => { fresh.clientIntegrations = { codex: false }; return { changed: true, value: null }; });
     mutatePersistedConfig(fresh => { fresh.clientIntegrations = { ...fresh.clientIntegrations, "claude-desktop": false }; return { changed: true, value: null }; });
     mirrorDesiredEnabledOntoSnapshot(live, "claude-desktop", false);
@@ -234,7 +230,6 @@ test.each([2, 3])("a refused request does not bring back a setting that was swit
     fresh.anthropicAccountPool = { strategy };
     return { changed: true, value: fresh.anthropicAccountPool };
   });
-  // Both writers save without moving the baseline.
   expect((await policy({ enabled: true, schedule: "weekly" }))[0]).toBe(200);
   pool("round-robin");
   await refuseWhile(live, "PATCH", "/api/providers?name=custom", { requestPacing: { enabled: false } }, async () => {
@@ -320,6 +315,21 @@ test("a refused deletion puts a combo back in its place, in the object routing h
   expect((await send(live, "DELETE", "/api/combos?id=mine"))[0]).toBe(409);
   expect(live.combos).toBe(held);
   expect(Object.keys(held)).toEqual(["first", "mine", "last"]);
+});
+
+test("a deletion refused by the save itself answers with the reason and keeps the combo", async () => {
+  const live = running(document({ workflowBudget: { maxConcurrentChildren: 9 } }));
+  // The file is readable, so the request gets as far as the save. An earlier edit cannot be written there.
+  write(document({ workflowBudget: { maxConcurrentChildren: 9, futureField: 1 } }));
+  live.workflowBudget!.maxConcurrentChildren = 2;
+  const before = structuredClone(live.combos);
+  const [status, answer] = await send(live, "DELETE", "/api/combos?id=mine");
+  expect([status, answer.code]).toEqual([409, "CONFIG_UNREADABLE_BLOCK"]);
+  expect(live.combos).toEqual(before);
+  expect(disk().combos).toEqual(document().combos);
+  live.connectTimeoutMs = 4321;
+  saveConfigPreservingClaudeCode(live);
+  expect(disk()).toMatchObject({ connectTimeoutMs: 4321, combos: document().combos });
 });
 
 test("the key list stays readable when an expired rotation cannot be cleaned up", async () => {

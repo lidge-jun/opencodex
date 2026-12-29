@@ -43,7 +43,6 @@ function failing(kind: "write" | "unlink"): void {
     [kind]: () => { throw Object.assign(new Error("injected"), { code: "EACCES" }); },
   }));
 }
-/** Apply over a user env, then remove, and return what NO_PROXY ends up as. */
 function roundTrip(userEnv: Record<string, unknown>): Record<string, unknown> {
   const configDir = dir();
   seed(configDir, { env: userEnv });
@@ -74,7 +73,6 @@ test("O5: removal restores exactly the value the user had", () => {
   expect(roundTrip({ NO_PROXY: "127.0.0.1" })).toEqual({ NO_PROXY: "127.0.0.1" });
   expect(roundTrip({ NO_PROXY: ".corp.example,127.0.0.1" })).toEqual({ NO_PROXY: ".corp.example,127.0.0.1" });
   expect(roundTrip({ NO_PROXY: LOOPBACK })).toEqual({ NO_PROXY: LOOPBACK });
-  // A hand-written three-entry stopgap from before 0.0.0.0 was covered gets it appended, then back.
   expect(roundTrip({ NO_PROXY: "127.0.0.1,localhost,::1" })).toEqual({ NO_PROXY: "127.0.0.1,localhost,::1" });
   expect(roundTrip({ NO_PROXY: "" })).toEqual({ NO_PROXY: "" });
   expect(roundTrip({ NO_PROXY: "*,::1" })).toEqual({ NO_PROXY: "*,::1" });

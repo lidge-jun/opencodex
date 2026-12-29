@@ -465,7 +465,6 @@ describe("candidateCapabilityEvidence model matching", () => {
       modelInputModalities: { "gpt-oss:120b": ["text", "image"] },
     } as unknown as OcxProviderConfig;
 
-    // Ground truth first: the resolver this evidence claims to describe says text-only.
     expect(isModelTextOnly(provider, "gpt-oss:120b")).toBe(true);
 
     const evidence = candidateCapabilityEvidence(configFor(provider), "custom", "gpt-oss:120b");

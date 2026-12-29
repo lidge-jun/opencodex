@@ -228,7 +228,6 @@ describe("issue #1181 — hard cost cap under unknown evidence", () => {
     expect(codes).toContain("unknown-price");
     expect(codes).not.toContain("cost-limit-unknown");
     expect(scoringExcluded.candidates[0]!.eligible).toBe(false);
-    // Cap policy still stamps the allow-path outcome; scoring exclusion is separate.
     expect(scoringExcluded.candidates[0]!.cost?.capOutcome).toBe("unknown-allowed");
   });
 

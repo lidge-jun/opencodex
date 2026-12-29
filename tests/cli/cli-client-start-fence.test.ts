@@ -140,7 +140,6 @@ describe("connected-client start ownership fence", () => {
     // serve() binds and publishes (it runs again for a restart rollback, OCX-6); the lease is
     // released only once the first serve() returned, i.e. after publication.
     const serve = runtime.slice(runtime.indexOf("const serve = async"), runtime.indexOf("const stopServing"));
-    // Each publication also stamps a fresh servingGeneration (restart sync fence, #8416).
     expect(serve).toMatch(/writePid\(process\.pid\);\s*\n(?:\s*\/\/[^\n]*\n)*\s*servingGeneration = randomUUID\(\);\s*writeRuntimePort\(\{ \.\.\.clientRuntimeRecord\(process\.pid, boundPort, attestationSecret\), servingGeneration,\s+clientLinkOwner \}\);/);
     expect(runtime).toMatch(/await serve\(\);\s*\n\s*options\.afterPublish\?\.\(\);/);
   });

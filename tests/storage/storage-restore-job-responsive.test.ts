@@ -1,7 +1,3 @@
-/**
- * Regression: a blocked restore Worker must not stall /healthz or an active
- * streaming response on the proxy event loop.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { managementFetch as fetch } from "../helpers/management-auth";
 import { Database } from "bun:sqlite";

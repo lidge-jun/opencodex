@@ -259,10 +259,6 @@ describe("Cursor native exec bridge", () => {
       case: undefined,
       value: undefined,
     }));
-    // T05 (senpi contract): a frame that cannot be answered gets a typed in-band error
-    // + stream-close so the server unblocks with a known failure. #116 was about an
-    // unhandled throw propagating to failAndClear and killing the whole gRPC connection;
-    // a typed ExecClientThrow does not do that.
     expect(result).toHaveLength(2);
 
     // Control messages use a different top-level case; decode them directly from the wire.

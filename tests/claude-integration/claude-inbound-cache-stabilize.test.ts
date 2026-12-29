@@ -17,7 +17,6 @@ const TASKCREATE_NUDGE = [
   "Only use these if relevant to the current work. This is just a gentle reminder - ignore if not applicable.",
 ].join(" ");
 
-/** Claude Code 2.1.263+ wording (hitrate tip0847 / FREEZE-DIFF S/T4). */
 const TASKCREATE_NUDGE_CC_2_1_263 = [
   "The task tools haven't been used recently. If you're working on tasks that would benefit from tracking progress, consider using TaskCreate to add new tasks and TaskUpdate to update task status (set to in_progress when starting, completed when done).",
   "Also consider cleaning up the task list if it has become stale.",

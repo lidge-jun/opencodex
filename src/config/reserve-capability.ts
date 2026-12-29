@@ -42,7 +42,6 @@ export function isReserveCapabilityMigrated(config: unknown): boolean {
   return isMigratedMarker(configRecord(config)?.codexReserveMigration);
 }
 
-/** Whether the operator enabled Luna Reserve. Runtime role and listener admission are checked separately. */
 export function isCodexReserveEnabled(config: Partial<ReserveCapabilityFields> | undefined): boolean {
   if (!config) return false;
   if (typeof config.codexReserveEnabled === "boolean") return config.codexReserveEnabled;
@@ -77,7 +76,6 @@ export function projectReserveCapabilityMigration(persisted: unknown, candidate:
     return projected;
   }
   const explicit = typeof candidate.codexReserveEnabled === "boolean";
-  // A new document has no earlier authless value to carry: it starts disabled.
   const legacy = prior ? prior.codexDesktopAuthless === true : false;
   // Nothing to record while authless keeps its persisted value: the reading is unchanged.
   if (!explicit && (candidate.codexDesktopAuthless === true) === legacy) return candidate;

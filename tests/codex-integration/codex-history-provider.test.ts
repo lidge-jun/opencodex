@@ -233,8 +233,6 @@ describe("Codex history provider sync", () => {
     noopSnapshotArtifacts.add(join(fixture.dbPath, ".."));
     const db = new Database(fixture.dbPath);
     db.run("ALTER TABLE threads ADD COLUMN history_mode TEXT DEFAULT 'legacy'");
-    // The provider-table target set has no ORDER BY: the paginated opencodex row scans
-    // first and must not stand the check down before the paginated openai row is seen.
     db.run("UPDATE threads SET model_provider='opencodex', history_mode='paginated' WHERE id='thread-1'");
     db.run("UPDATE threads SET model_provider='openai', history_mode='paginated' WHERE id='thread-3'");
     db.close();
@@ -416,8 +414,6 @@ describe("Codex history provider sync", () => {
     noopSnapshotArtifacts.add(join(fixture.dbPath, ".."));
     expect(syncCodexHistoryProvider("opencodex", fixture.dbPath, fixture.backupPath).failed).toBeUndefined();
     const records = readFileSync(fixture.rollout, "utf8").trim().split("\n").map(line => JSON.parse(line));
-    // First line stays legacy. Native conversion appends paginated records after
-    // routing, which is the #4311 projector-stop shape if we cloned ordinal 0.
     records.push({ ordinal: 0, type: "session_meta", payload: { id: "thread-1", model_provider: "opencodex", history_mode: "paginated" } });
     records.push({ ordinal: 1, type: "event_msg", timestamp: "2026-01-01T00:00:01.000Z", payload: { message: "x" } });
     const before = records.map(record => JSON.stringify(record)).join("\n") + "\n";
@@ -469,11 +465,6 @@ describe("Codex history provider sync", () => {
   });
 
   test("a surviving manifest is re-snapshotted by the next routing attempt (#3026)", () => {
-    // A manifest that outlives its restore is the real hazard: its recorded snapshot
-    // describes the PREVIOUS attempt. Carrying it into a new route makes the new routed row
-    // match the expected post-image, and restore then erases activity that arrived in
-    // between. Forcing the consume to fail is what actually reaches that path - an ordinary
-    // restore deletes the manifest and the reopen code never runs.
     const fixture = makeFixture();
     const db = new Database(fixture.dbPath);
     db.run("UPDATE threads SET first_user_message = NULL, has_user_event = 0 WHERE id = 'thread-1'");
@@ -486,7 +477,6 @@ describe("Codex history provider sync", () => {
       throw new Error("manifest consume interrupted");
     });
     try {
-      // Reported rather than thrown: the restore itself succeeded, only the consume failed.
       expect(syncCodexHistoryProvider("openai", fixture.dbPath, fixture.backupPath))
         .toMatchObject({ failed: true });
     } finally {
@@ -567,18 +557,8 @@ describe("Codex history provider sync", () => {
   });
 
   test("restores an event OpenCodex authored even after legacy recovery returns the tuple", () => {
-    // The history the audit rounds kept circling: route writes opencodex/vscode/1, legacy
-    // recovery pulls it back to openai/vscode/1, and the row now wears its ORIGINAL tuple
-    // carrying an event OpenCodex wrote. The classifier has to read the committed marker
-    // plus the route's expected event rather than the tuple, or restore keeps a 1 the user
-    // never generated. A pure classifier input cannot express this - it needs the real
-    // route and the real recovery.
     const fixture = makeFixture({ includeLegacy: true });
 
-    // The fixture's rollout omits `source`, which makes restore refuse during rollout
-    // preflight before the classifier is ever consulted - a test that passes on that
-    // refusal would stay green with a broken classifier. Write the matching source so the
-    // real path runs.
     appendFileSync(fixture.rollout, JSON.stringify({
       type: "session_meta",
       payload: { id: "thread-1", model_provider: "openai", source: "vscode" },
@@ -631,13 +611,11 @@ describe("Codex history provider sync", () => {
     });
 
     const cases: Array<[string, ReturnType<typeof row>, ReturnType<typeof entry>, 0 | 1 | null]> = [
-      // A - exactly the recorded original.
       ["A: untouched original restores its own value", row("openai", "vscode", 0), entry(), 0],
       // B - the expected post-image; OpenCodex wrote it, so the manifest is authoritative.
       ["B: routed post-image restores the recorded 0", row("opencodex", "vscode", 1), entry({ hadFirstUserMessage: true }), 0],
       ["B: routed post-image of a null-message row", row("opencodex", "vscode", 0, null), entry({ hadFirstUserMessage: false }), 0],
       ["B: exec legacy bridge is still recognized", row("openai", "cli", 1), entry({ modelProvider: "opencodex", source: "exec", hasUserEvent: 1 }), 1],
-      // C - original tuple with 0 to 1 drift, decided by provenance.
       ["C: relabel none is user activity", row("openai", "vscode", 1), entry({ relabel: "none", hadFirstUserMessage: false }), 1],
       ["C: committed whose route expected 1 is OpenCodex's own", row("openai", "vscode", 1), entry({ relabel: "committed", hadFirstUserMessage: true }), 0],
       ["C: committed whose route expected 0 cannot be OpenCodex's", row("openai", "vscode", 1), entry({ relabel: "committed", hadFirstUserMessage: false }), 1],
@@ -667,9 +645,6 @@ describe("Codex history provider sync", () => {
   });
 
   test("preserves a first user message that arrived after routing (#3026)", () => {
-    // Routing derives the post-image has_user_event from the message AT SNAPSHOT TIME. A
-    // restore that recomputes it from the message as it is NOW reads the user's first
-    // message as OpenCodex's own write and erases the activity.
     const fixture = makeFixture();
     const db = new Database(fixture.dbPath);
     db.run("UPDATE threads SET first_user_message = NULL, has_user_event = 0 WHERE id = 'thread-1'");
@@ -686,8 +661,6 @@ describe("Codex history provider sync", () => {
     expect(syncCodexHistoryProvider("openai", fixture.dbPath, fixture.backupPath))
       .toEqual({ rows: 1, files: 1 });
     const restored = new Database(fixture.dbPath, { readonly: true });
-    // Provenance restored, activity kept: OpenCodex owns provider and source, the user owns
-    // this flag, and the routing write for this entry produced a 0.
     expect(restored.query("SELECT model_provider, source, has_user_event FROM threads WHERE id = 'thread-1'").get())
       .toEqual({ model_provider: "openai", source: "vscode", has_user_event: 1 });
     restored.close();
@@ -695,9 +668,6 @@ describe("Codex history provider sync", () => {
   });
 
   test("restores a legacy manifest that predates the snapshot fields", () => {
-    // Every manifest already on disk lacks hadFirstUserMessage and relabel. Refusing them
-    // would brick exactly the population this fix exists to repair, so an entry without the
-    // fields must restore on the pre-existing behaviour.
     const fixture = makeFixture();
     expect(syncCodexHistoryProvider("opencodex", fixture.dbPath, fixture.backupPath))
       .toEqual({ rows: 1, files: 1 });
@@ -772,7 +742,6 @@ describe("Codex history provider sync", () => {
     // Exactly one new session_meta line was appended, and it carries the new provider.
     expect(after.split("\n").filter(Boolean).length).toBe(beforeLineCount + 1);
     expect(latestSessionMetaPayload(rollout).model_provider).toBe("opencodex");
-    // The original first line is untouched.
     expect(JSON.parse(before.split("\n")[0])).toEqual(JSON.parse(after.split("\n")[0]));
   });
 
@@ -804,7 +773,6 @@ describe("Codex history provider sync", () => {
 
   test("rewrites line 1 in place (length-preserving) when reverting an opencodex-origin rollout, so a later first-line clone cannot resurrect opencodex", () => {
     const { dbPath, legacyRollout } = makeFixture({ includeLegacy: true });
-    // Only the explicit legacy recovery command may force a bare routed row to OpenAI.
     const firstLineBefore = readFileSync(legacyRollout, "utf8").split("\n")[0];
     const inodeBefore = statSync(legacyRollout).ino;
 
@@ -818,7 +786,6 @@ describe("Codex history provider sync", () => {
     expect(Buffer.byteLength(firstLineAfter)).toBe(Buffer.byteLength(firstLineBefore));
     expect(statSync(legacyRollout).ino).toBe(inodeBefore);
 
-    // Simulate the Codex app cloning line 1 and re-appending it (git/memory-mode update path).
     const cloned = JSON.parse(firstLineAfter);
     cloned.timestamp = "2026-02-01T00:00:00.000Z";
     cloned.payload.git = { branch: "main" };
@@ -1699,8 +1666,6 @@ describe("Design B migration helpers", () => {
     expect(result).toEqual({ pendingRows: 0, backupEntries: 0 });
   });
 
-  // Byte-identity covers the rollout and the main DB file; the no-write guarantee itself
-  // lives in the code path (the gate returns before withHistoryRetry ever opens a writer).
   test("migrateHistoryToOpenai steady state leaves rollouts and the main DB file byte-identical", () => {
     const { dbPath, backupPath, rollout } = makeFixture(); // only an openai-tagged row, no backup
     const rolloutBefore = readFileSync(rollout, "utf8");
@@ -1805,18 +1770,14 @@ describe("Windows history path identity (#4442)", () => {
       "c:\\users\\a\\r.jsonl",
       "\\\\?\\C:\\Users\\A\\r.jsonl",
     )).toBe(true);
-    // The UNC form maps to its bare-share spelling.
     expect(sameCodexHistoryPath(
       "\\\\?\\UNC\\server\\share\\r.jsonl",
       "\\\\server\\share\\r.jsonl",
     )).toBe(true);
-    // Prefix normalization must not collapse genuinely different files.
     expect(sameCodexHistoryPath(
       "\\\\?\\C:\\Users\\a\\r.jsonl",
       "C:\\Users\\a\\other.jsonl",
     )).toBe(false);
-    // An archived_sessions move is a real path change, not a spelling alias (#4442
-    // keeps those cases out of this fix by design).
     expect(sameCodexHistoryPath(
       "\\\\?\\C:\\Users\\a\\.codex\\archived_sessions\\r.jsonl",
       "C:\\Users\\a\\.codex\\sessions\\r.jsonl",
@@ -1828,9 +1789,6 @@ describe("Windows history path identity (#4442)", () => {
     const plain = "C:\\Users\\a\\.codex\\state_5.sqlite";
     const prefixed = "\\\\?\\C:\\Users\\a\\.codex\\state_5.sqlite";
     expect(codexHistoryBackupId(prefixed)).toBe(codexHistoryBackupId(plain));
-    // The prefixed spelling hashed to a DIFFERENT manifest name before #4442; that is
-    // the file a machine that recorded the prefix already has on disk, so the legacy
-    // id must stay computable. Plain spellings are untouched by the whole change.
     expect(legacyCodexHistoryBackupId(prefixed)).not.toBe(codexHistoryBackupId(prefixed));
     expect(legacyCodexHistoryBackupId(plain)).toBe(codexHistoryBackupId(plain));
   });
@@ -1847,8 +1805,6 @@ describe("Windows history path identity (#4442)", () => {
     // Only the legacy name exists: it still shadows the database, so restore and
     // no-op probes keep finding its provenance instead of reading it as absent.
     expect(resolveExistingHistoryBackupPath(stateDb, exists)).toBe(legacy);
-    // Both names exist (conflicting old/new manifests): the canonical manifest wins
-    // and the legacy file is left in place — kept, never silently replaced.
     present.add(canonical);
     expect(resolveExistingHistoryBackupPath(stateDb, exists)).toBe(canonical);
     expect(present.has(legacy)).toBe(true);
@@ -1896,9 +1852,6 @@ describe("Codex history injection preflight on a WAL store with no live writer",
   });
 
   test("the fallback still produces the paginated refusal it exists to produce", () => {
-    // The narrowing must not cost the preflight its evidence: the same store that refuses
-    // through a normal open has to refuse through the fallback, or the fix would trade a
-    // spurious refusal for a config transition over history Codex owns.
     const fixture = checkpointedWalFixture({ includeLegacy: true });
     const db = new Database(fixture.dbPath);
     db.run("ALTER TABLE threads ADD COLUMN history_mode TEXT DEFAULT 'legacy'");

@@ -211,7 +211,6 @@ test.each([
   expect(resolved.capability.routes).toEqual([{ method, path: endpoint }]);
 });
 
-// A plain toggle is a Home-only decision on the client-integration route, never a route-to default write.
 test.each(["enable", "disable"])("client %s discovery names the Home-only toggle route", action => {
   const resolved = resolveHelpPath(["integration", "client", action]);
   if (resolved.kind !== "capability") throw new Error("Missing alias capability");

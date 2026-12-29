@@ -126,11 +126,9 @@ describe("translated Claude lane cache TTL", () => {
     expect(new Set(await wireTtls("1h", undefined, "5m"))).toEqual(new Set([undefined]));
     expect(new Set(await wireTtls(undefined, undefined, "5m"))).toEqual(new Set([undefined]));
     expect(new Set(await wireTtls("1h", undefined, "unset"))).toEqual(new Set(["1h"]));
-    // Top-level automatic caching counts as a caller breakpoint.
     expect(new Set(await wireTtls("1h", undefined, "1h", "unset"))).toEqual(new Set(["1h"]));
     expect(new Set(await wireTtls("1h", undefined, "1h", "5m"))).toEqual(new Set([undefined]));
     expect(new Set(await wireTtls("1h", undefined, "1h", "1h"))).toEqual(new Set(["1h"]));
-    // Breakpoints nested in a tool_result's content count too.
     expect(new Set(await wireTtls("1h", undefined, "1h", undefined, "5m"))).toEqual(new Set([undefined]));
     expect(new Set(await wireTtls("1h", undefined, "1h", undefined, "1h"))).toEqual(new Set(["1h"]));
   });
@@ -162,8 +160,6 @@ describe("callerCacheRetention walks every block container", () => {
 });
 
 describe("translated Claude lane system breakpoint", () => {
-  // Claude Code marks its stable system block and ends with a per-turn env block. The single
-  // joined system block put the breakpoint on the env bytes, so no turn could read the cache.
   async function wireSystem(env: string, markPrefix = true, stable = "Stable instructions."): Promise<unknown[]> {
     const wires: string[] = [];
     const fetch = (async (_input: unknown, init?: RequestInit) => {

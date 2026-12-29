@@ -81,11 +81,6 @@ function lastMirrorValue(writes: readonly RecordedRoleModelChange[], key: keyof 
   return last.omoAfter?.[key] !== undefined ? last.omoAfter[key] : omoEntryOf(last.after)[key];
 }
 
-/**
- * What one omo.jsonc key goes back to, or undefined to leave it alone. A row that recorded what it
- * replaced says exactly. An older row does not, so its key is put back only while it still holds the
- * value opencodex last wrote: anything else there is somebody else's, and nothing says what it was.
- */
 function omoKeyTarget(changes: readonly RecordedRoleModelChange[], key: keyof OmoRoleEntry, held: OmoRoleEntry): string | null | undefined {
   const writes = mirrorWrites(changes, key);
   const first = writes[0];

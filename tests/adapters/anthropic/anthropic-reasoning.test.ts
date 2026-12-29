@@ -245,10 +245,6 @@ describe("anthropic extended-thinking gate", () => {
     "Claude-Opus-4-8",
     "Claude-Opus-4.8",
     "claude-opus-4.8",
-    // A dotted SUFFIX after a dashed minor is not a dotted minor. Widening the tail to
-    // (?![\d.]) to stop "4.20250514" also rejected "4-8.1", silently demoting an id the
-    // old regex classified correctly — a regression inside the fix for the opposite bug.
-    // The tail must reject a longer NUMBER, not any dot.
     "claude-opus-4-8.1",
   ])("adaptive-thinking model %s sends thinking.adaptive + output_config.effort", async (modelId) => {
     const b = await bodyOf(parsed("xhigh", { temperature: 0.3, topP: 0.9 }, modelId));
@@ -259,8 +255,6 @@ describe("anthropic extended-thinking gate", () => {
   });
 
   test("adaptive-thinking model maps unsupported 'minimal' effort to 'low'", async () => {
-    // #5824: summarized thinking keeps a long think visible as reasoning deltas; a caller that
-    // hides the summary keeps the provider default instead.
     const hidden = await bodyOf(parsed("high", { hideThinkingSummary: true }, "claude-opus-4-8"));
     expect(hidden.thinking).toEqual({ type: "adaptive" });
     const b = await bodyOf(parsed("minimal", {}, "claude-fable-5"));
@@ -423,7 +417,6 @@ describe("anthropic extended-thinking gate", () => {
 
   test("adaptive-thinking model preserves explicit maxOutputTokens (not raised)", async () => {
     const b = await bodyOf(parsed("low", { maxOutputTokens: 16000 }, "claude-fable-5"));
-    // Explicit caller value must be used exactly; the adapter must not silently raise it.
     expect(b.max_tokens as number).toBe(16000);
   });
 
@@ -435,7 +428,6 @@ describe("anthropic extended-thinking gate", () => {
 
   test("adaptive-thinking model preserves explicit maxOutputTokens above the default ceiling", async () => {
     const b = await bodyOf(parsed("max", { maxOutputTokens: 64000 }, "claude-fable-5"));
-    // Explicit caller values above 32k must not be silently capped.
     expect(b.max_tokens as number).toBe(64000);
   });
 
@@ -485,15 +477,12 @@ describe("anthropic extended-thinking gate", () => {
 
   test("configured provider output budget replaces the 8192 default when the caller omits max_output_tokens", async () => {
     const budgeted = { ...provider, defaultMaxOutputTokens: 64_000, modelMaxOutputTokens: { "claude-fable-5": 32_000 } };
-    // No reasoning: the configured budget is the wire max_tokens.
     expect((await bodyOf(parsed("none", {}, "claude-opus-5"), budgeted)).max_tokens).toBe(64_000);
     expect((await bodyOf(parsed("none", {}, "claude-fable-5"), budgeted)).max_tokens).toBe(32_000);
-    // Adaptive thinking: the budget still wins over the headroom-derived ceiling.
     expect((await bodyOf(parsed("max", {}, "claude-opus-5"), budgeted)).max_tokens).toBe(64_000);
     // Budget thinking on an older family keeps max_tokens above the thinking budget.
     const legacy = await bodyOf(parsed("high", {}, "claude-haiku-4-5"), budgeted);
     expect(legacy.max_tokens as number).toBeGreaterThan((legacy.thinking as { budget_tokens: number }).budget_tokens);
-    // An explicit caller limit still wins over the configured budget.
     expect((await bodyOf(parsed("none", { maxOutputTokens: 512 }, "claude-opus-5"), budgeted)).max_tokens).toBe(512);
   });
 
@@ -547,9 +536,6 @@ describe("anthropic extended-thinking gate", () => {
     expect(b.output_config).toBeUndefined();
   });
 
-  // The adaptive-wire predicate shares the id parse with the #545 disable gate, so a
-  // slash-carrying id must still pick the ADAPTIVE shape. Getting this wrong sends obsolete
-  // manual `thinking.enabled` to a model that rejects it — a 400, not a silent truncation.
   test.each([
     "anthropic/claude-sonnet-5",
     "claude-sonnet-5/variant",
@@ -568,10 +554,6 @@ describe("anthropic extended-thinking gate", () => {
     expect(b.temperature).toBeUndefined();
   });
 
-  // #545: Claude Desktop's Auto Mode classifier sends thinking:{type:"disabled"} with
-  // max_tokens:64. Omitting the field lets a default-on model think anyway, and thinking
-  // shares that 64-token budget — so generation stopped before the stop sequence and the
-  // client retried. Say "disabled" out loud, but only where the vendor accepts it.
   test.each([
     "claude-sonnet-5",
     "claude-sonnet-5-20260101",
@@ -596,7 +578,6 @@ describe("anthropic extended-thinking gate", () => {
     const b = await bodyOf(parsed("none", { maxOutputTokens: 64, stopSequences: ["</block>"] }, modelId));
     expect(b.thinking).toEqual({ type: "disabled" });
     expect(b.output_config).toBeUndefined();
-    // The caller's own limits must survive untouched — they were never the defect.
     expect(b.max_tokens).toBe(64);
     expect(b.stop_sequences).toEqual(["</block>"]);
   });
@@ -699,10 +680,6 @@ describe("Anthropic Messages stored-OAuth round trip", () => {
 
 describe("Claude Desktop classifier round trip (#545)", () => {
   test("thinking:disabled survives inbound translation to the outbound Anthropic body", async () => {
-    // The reporter's exact shape: a permission classifier with a 64-token budget that must
-    // close its XML tag. Before the fix, "disabled" was dropped at the inbound hop and the
-    // outbound request omitted `thinking` entirely, so Sonnet 5 thought anyway and spent the
-    // budget before emitting </block>. Claude Code then retried, up to five times.
     const inbound = anthropicToResponsesBody({
       model: "claude-sonnet-5",
       max_tokens: 64,
@@ -739,9 +716,6 @@ describe("provider default reasoning effort (#2494)", () => {
     expect(b.thinking).toBeUndefined();
   });
 
-  // The sentinel means "send no reasoning field". Treating it as an effort put
-  // output_config.effort: "__omit__" on the wire for adaptive models and turned
-  // budget thinking ON for the rest — the opposite of the request.
   test("the __omit__ sentinel never becomes an effort value", async () => {
     const adaptive = "anthropic/claude-fable-5";
     const a = await bodyOf(parsed(undefined, {}, adaptive), withDefault(adaptive, "__omit__"));
@@ -760,16 +734,6 @@ describe("provider default reasoning effort (#2494)", () => {
   });
 });
 
-/**
- * Audit F7 (2026-09-14) at the FINAL WIRE, not the projection.
- *
- * The Chat inbound allowlist used to drop `reasoning_effort: "none"`, so a Pi user who
- * turned thinking off produced a request with no effort at all. That is not neutral
- * here: for a model carrying a provider default of "high", omission lets the default
- * win and thinking is re-enabled. Asserting the projected Responses body carries
- * `effort: "none"` does not prove that, because the conflict only resolves inside this
- * adapter. These drive the Chat body all the way to the Anthropic wire.
- */
 describe("F7 an explicit disable beats a provider default at the Anthropic wire", () => {
   const model = "claude-sonnet-5";
   const defaultingProvider = {
@@ -792,7 +756,6 @@ describe("F7 an explicit disable beats a provider default at the Anthropic wire"
 
   test("reasoning_effort none over Chat disables thinking on the wire", async () => {
     const wire = await wireFromChat({ reasoning_effort: "none" });
-    // Before the fix this was the provider default, reached via adaptive/enabled.
     expect(wire.thinking).toEqual({ type: "disabled" });
   });
 

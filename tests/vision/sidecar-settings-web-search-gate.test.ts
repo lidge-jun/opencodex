@@ -197,11 +197,6 @@ describe("HTTP contract on /api/sidecar-settings", () => {
   });
 });
 
-// #2457: the picker offers every union backend, but the pair check used to
-// collapse the union into openai/anthropic and fall back to the STORED backend
-// for anything else. A submitted `gemini` was therefore validated as an OpenAI
-// model and 400'd, while writing the identical pair straight into config.json
-// worked. The executor was never the problem; only the write gate was.
 const antigravityOAuth: OcxProviderConfig = {
   adapter: "google",
   baseUrl: "https://cloudcode-pa.googleapis.com",
@@ -371,9 +366,6 @@ describe("xSearch config round-trip (review High)", () => {
   });
 });
 
-// The Claude override is the second writer named in web-search-sidecar-options.ts:
-// "a gate on one route and a stale copy on the other is the same as no gate at
-// all." It carried the same collapsed ternary, so it needs the same proof (#2457).
 describe("claude-code webSearchSidecar override honors the submitted backend (#2457)", () => {
   async function claudeCode(cfg: OcxConfig, body: unknown): Promise<Response> {
     const url = new URL("http://localhost/api/claude-code");

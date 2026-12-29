@@ -1,8 +1,3 @@
-/**
- * `nativeChatDeclineReason` (src/server/chat-native-eligibility.ts) names the rule that keeps a
- * Chat request off the native lane. `isNativeChatRouteEligible` is defined as "no reason", so the
- * two can never disagree; these cases pin which reason wins when several apply.
- */
 import { describe, expect, test } from "bun:test";
 import { isNativeChatRouteEligible, nativeChatDeclineReason } from "../../src/server/chat-native";
 import type { RouteResult } from "../../src/router";

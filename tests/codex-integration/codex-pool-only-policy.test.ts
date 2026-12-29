@@ -12,11 +12,6 @@ import { setMainAccountPlan } from "../../src/codex/main-account";
 import type { OcxConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
-/**
- * #7410: `codexPool.poolOnly` keeps automatic Pool resolution off native main. Default mode keeps
- * the caller-main fallbacks recorded in codex-pool-caller-fallback-policy.test.ts; each pool-only
- * case below runs next to its default-mode control.
- */
 let root: string;
 let oldCodex: string | undefined;
 let oldOcx: string | undefined;
@@ -169,7 +164,6 @@ test("selection and previews share one main decision", () => {
   expect(codexAccountUnusableReason(poolOnly(cfg), "__main__", live)).toBe("pool_only");
   expect(isCodexAccountUsable(poolOnly(cfg), "__main__", live)).toBe(false);
   expect(codexAccountUnusableReason(poolOnly(cfg), "__main__", { ...live, explicitAccountSelector: true })).toBeUndefined();
-  // Stored accounts are unaffected.
   expect(codexAccountUnusableReason(poolOnly(cfg), "pool-a")).toBeUndefined();
 });
 

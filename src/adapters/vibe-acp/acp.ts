@@ -1,13 +1,4 @@
-/**
- * Agent Client Protocol (v1) framing for Mistral Vibe's `vibe-acp`.
- *
- * Delegates JSON-RPC 2.0 frame construction, classification, and bounded NDJSON decoding to
- * `src/adapters/acp-core/framing.ts`, keeping Vibe-specific prompt projection, error classification,
- * safe CLI identity extraction, and strict built-in tool/shell lockdown:
- * - `initialize` advertises `clientCapabilities: {}` (no fs/terminal delegation).
- * - `session/new` passes `mcpServers: []`.
- * - Every `session/request_permission` is answered `cancelled`; unknown agent requests get `-32601`.
- */
+/** Agent Client Protocol (v1) framing for Mistral Vibe's `vibe-acp`. */
 import type { AdapterEvent, OcxContentPart, OcxMessage, OcxParsedRequest } from "../../types";
 import {
   ACP_AUTH_REQUIRED,
@@ -78,11 +69,7 @@ export function sessionUpdateEvent(params: unknown, sessionId: string): AdapterE
   return undefined;
 }
 
-/**
- * True when a `session/update` notification signals agent tool execution (`tool_call` or
- * `tool_call_update`). Once observed, D12 forbids same-turn failover so a turn is never replayed
- * after a tool has run.
- */
+/** True when a `session/update` notification signals agent tool execution (`tool_call` or `tool_call_update`). */
 export function isVibeToolActivityUpdate(params: unknown, sessionId: string): boolean {
   if (!params || typeof params !== "object") return false;
   const { sessionId: target, update } = params as { sessionId?: unknown; update?: unknown };
@@ -119,10 +106,7 @@ function normalizeVibeRetryingCategory(value: unknown): VibeRetryingCategory {
   return "unknown";
 }
 
-/**
- * Parse Mistral Vibe v2.25.5+ `_session/retrying` ACP extension notifications.
- * Returns `undefined` when the notification targets another session or is malformed.
- */
+/** Parse Mistral Vibe v2.25.5+ `_session/retrying` ACP extension notifications. */
 export function parseVibeRetryingNotification(
   params: unknown,
   sessionId: string,
@@ -190,9 +174,7 @@ export function extractVibeIdentity(result: unknown): string | undefined {
   return undefined;
 }
 
-/**
- * Extract an optional future reset timestamp (ms) or retry delay (ms) from structured 429 error data.
- */
+/** Extract an optional future reset timestamp (ms) or retry delay (ms) from structured 429 error data. */
 export function extractVibe429ResetAtMs(
   error: { data?: unknown; message?: unknown } | undefined,
   now = Date.now(),
@@ -252,11 +234,7 @@ function tailBytes(text: string, maxBytes: number): string {
   return buffer.toString("utf8").replace(/^\uFFFD+/, "");
 }
 
-/**
- * One text prompt for a fresh session: system instructions, then the conversation oldest first.
- * When the whole conversation does not fit, the oldest messages go first; the latest user message
- * is always kept, trimmed from its start only if it alone exceeds the budget.
- */
+/** One text prompt for a fresh session: system instructions, then the conversation oldest first. */
 export function buildVibePrompt(parsed: OcxParsedRequest, maxBytes = MAX_ACP_PROMPT_BYTES): string {
   const system = (parsed.context.systemPrompt ?? []).filter(Boolean).join("\n\n");
   const header = system ? `System instructions:\n${system}\n\n` : "";

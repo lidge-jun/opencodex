@@ -59,7 +59,6 @@ for (const listener of ["unauthenticatedLoopbackListener", "hub.managementIngres
         // publication (and its synchronous Windows icacls subprocesses).
         expect(existsSync(join(ocxHome, "spend-ledger-owner.sqlite"))).toBe(false);
         expect(existsSync(join(ocxHome, "admin-api-token"))).toBe(false);
-        // Probe the held listener directly; an ambient HTTP(S)_PROXY must not answer for it.
         expect(await (await directLocalHttpFetch(`http://127.0.0.1:${publicPort}/`)).text()).toBe("public canary");
       } finally {
         clearTimeout(deadline);

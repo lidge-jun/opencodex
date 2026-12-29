@@ -1,17 +1,3 @@
-/**
- * Audit F9 (2026-09-14) and the video-input contract (2026-11-25).
- *
- * F9: in the image-bearing branch every non-image part was mapped through
- * `(p as OcxTextContent).text`, which is `undefined` for a video part — yielding
- * `{type:"text", text: undefined}`. In the text-only branch the same join produced "", so a
- * video-only message was dropped silently. The fix then was an omission marker.
- *
- * The marker still went upstream and came back as an ordinary answer about a video the model
- * never saw. The translated Chat wire now emits the Chat Completions `video_url` part that
- * OpenRouter, Qwen (DashScope) and Kimi document, and the input media guard refuses video for
- * any model that does not declare video input, before this builder runs
- * (tests/adapters/video-input-guard.test.ts).
- */
 import { describe, expect, test } from "bun:test";
 import { createOpenAIChatAdapter } from "../../../src/adapters/openai-chat";
 import type { OcxParsedRequest, OcxProviderConfig } from "../../../src/types";

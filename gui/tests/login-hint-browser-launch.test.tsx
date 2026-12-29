@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
@@ -19,8 +20,7 @@ import { parseBrowserLaunch } from "../src/oauth-browser-launch";
 const URL_A = "https://auth.example.test/device";
 const CODE = "WDJB-MJHT";
 
-const globals = ["document", "window", "navigator", "localStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let win: Window;
 let host: HTMLElement;
 let root: Root | null = null;
@@ -28,9 +28,9 @@ let clipboardWrites: string[] = [];
 let opened: Array<{ url: string; target: string; features: string }> = [];
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map((k) => [k, Reflect.get(globalThis, k)])) as typeof previous;
-  win = new Window({ url: "http://localhost/" });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
+  dom = installDom({ navigatorLanguage: "en-US", createHost: true });
+  win = dom.window;
+  host = dom.host;
   clipboardWrites = [];
   Object.defineProperty(win.navigator, "clipboard", {
     configurable: true,
@@ -41,27 +41,11 @@ beforeEach(() => {
     configurable: true,
     value: (url: string, target: string, features: string) => { opened.push({ url, target, features }); return null; },
   });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document },
-    window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator },
-    localStorage: { configurable: true, value: win.localStorage },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  host = win.document.createElement("div") as unknown as HTMLElement;
-  win.document.body.appendChild(host as never);
 });
 
 afterEach(async () => {
-  if (root) {
-    const current = root;
-    await act(async () => { current.unmount(); });
-    root = null;
-  }
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] });
-  }
-  await win.happyDOM?.close?.();
+  await dom.teardown(root);
+  root = null;
 });
 
 async function render(hint: LoginHintData, options: { providerId?: string; paste?: LoginHintPaste } = {}) {

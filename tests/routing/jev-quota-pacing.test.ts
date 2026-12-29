@@ -66,7 +66,6 @@ describe("JEV quota pacing forecast", () => {
     expect(choice.forecasts[0]!.projected.standard).toBeCloseTo(35, 5);
     expect(choice.forecasts[0]!.projected.fast).toBeCloseTo(65, 5);
     expect(choice.forecasts[0]!.projected.ultrafast).toBeGreaterThan(JEV_PACING_CEILING_PERCENT);
-    // An Ultrafast-only permission cannot fall back to a Fast it was never granted.
     expect(chooseJevPacedTier({ windows: [reading("weekly", 20, weeklyReset)], series, permitted: ["ultrafast"], now: NOW }))
       .toMatchObject({ tier: "standard", reason: "no_sustainable_accelerated_tier" });
   });

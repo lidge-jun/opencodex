@@ -1,21 +1,12 @@
-/**
- * One row per account, one column per quota pool: the at-a-glance account table on the
- * Providers page. Pure data so the shape is testable without rendering.
- *
- * A pool is a registry entry, not a branch per provider: each entry names the window labels
- * (or standard fields) that carry its 5-hour and weekly readings, and a provider shows the
- * pools its accounts actually report.
- */
-
 import { hasNonEmptyOverageAfterLimit, isTerminalShortWindow, resetAtToMs, type CodexSpendableCredits } from "../../../src/codex/quota-types";
 import { isModelQuotaWindow, isQuotaPercentExhausted } from "../quota/unified-model";
 import { isThirtyDayOnlyPlan, type QuotaWindowReading } from "../codex-quota-utils";
 import { formatRemainingTime } from "../intl-formatters";
 
-export type PoolWindow = "fiveHour" | "weekly";
+type PoolWindow = "fiveHour" | "weekly";
 export type PoolKey = "gemini" | "claudeGpt" | "argon" | "subscription";
 
-export interface QuotaLike {
+interface QuotaLike {
   fiveHourPercent?: number;
   fiveHourResetAt?: number;
   shortPercent?: number;
@@ -55,7 +46,7 @@ const byLabel = (fiveHour: string, weekly: string) => {
   };
 };
 
-export const QUOTA_POOLS: readonly PoolSpec[] = [
+const QUOTA_POOLS: readonly PoolSpec[] = [
   { key: "gemini", scarce: false, read: byLabel("Gem", "Gem (Weekly)") },
   { key: "claudeGpt", scarce: true, read: byLabel("Cla", "Cla (Weekly)") },
   { key: "argon", scarce: false, read: byLabel("Argon", "Argon (Weekly)") },
@@ -99,7 +90,7 @@ export function planDisplayName(plan: string | null | undefined, planLabel?: str
 
 export type AccountFlag = "ok" | "banned" | "paused" | "verify" | "reauth" | "rateLimited" | "quotaLimited" | "quotaExhausted" | "quotaFull" | "warning" | "probeFailed" | "slow" | "stale";
 
-export interface QuotaFlagWindow {
+interface QuotaFlagWindow {
   period: "short" | "weekly" | "monthly";
   resetAt?: number;
 }
@@ -126,10 +117,6 @@ export interface QuotaTableAccount {
   needsReauth?: boolean;
   /** Upstream asked for account verification (a 403), as opposed to a refused refresh token. */
   verifyRequired?: boolean;
-  /**
-   * Auto-paused because upstream refused the account itself (`account_permission_denied`).
-   * The row replaces its quota cells with one notice; resuming is the manual way back.
-   */
   banned?: { message?: string; pausedAt?: number; statusCode?: number };
   health?: { status: string; reason?: string };
   quota?: QuotaLike | null;
@@ -157,7 +144,7 @@ export interface QuotaTableRow {
   next: PoolKey[];
 }
 
-export interface QuotaTable {
+interface QuotaTable {
   pools: PoolSpec[];
   rows: QuotaTableRow[];
 }
@@ -272,10 +259,6 @@ function accountFlag(
 
 const USABLE: ReadonlySet<AccountFlag> = new Set(["ok", "slow", "stale", "warning"]);
 
-/**
- * `strategy` is the pool's effective selection strategy. The `next` marker projects reset-first
- * ordering only, so any other (or unknown) strategy gets no marker rather than a wrong guess.
- */
 export function buildQuotaTable(accounts: readonly QuotaTableAccount[], now = Date.now(), strategy?: string): QuotaTable {
   const rows: QuotaTableRow[] = accounts.map(account => {
     const cells: QuotaTableRow["cells"] = {};

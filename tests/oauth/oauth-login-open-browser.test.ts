@@ -78,9 +78,7 @@ describe("POST /api/oauth/login browser opening", () => {
       deviceCode: "WDJB-MJHT",
     });
 
-    // No provider-supplied verification URI reaches a local process spawn.
     expect(opened).toEqual([]);
-    // The user keeps every way to finish the login by hand.
     expect(body.url).toBe("https://auth.kimi.com/device?user_code=WDJB-MJHT");
     expect(body.deviceCode).toBe("WDJB-MJHT");
     expect(body.browserLaunch).toBe("skipped");
@@ -98,7 +96,6 @@ describe("POST /api/oauth/login browser opening", () => {
     const { opened, body } = await startLogin({ url: "https://accounts.example.test/authorize?code=2" }, "failed");
 
     expect(opened).toEqual(["https://accounts.example.test/authorize?code=2"]);
-    // The login is not failed for it: the URL is still returned for the dashboard to offer.
     expect(body.url).toBe("https://accounts.example.test/authorize?code=2");
     expect(body.browserLaunch).toBe("failed");
   });

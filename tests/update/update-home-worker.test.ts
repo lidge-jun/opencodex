@@ -9,6 +9,51 @@ import { dashboardStopFailureMessage, dashboardStopMarker, GUI_UPDATE_FAILURE_NE
 import { planWindowsTrayUpdate } from "../../src/update/tray-update-plan.mjs";
 import type { UpdateServiceHomeAuthority } from "../../src/update/service-home-policy.mjs";
 
+// Without the check under test the worker goes on to stop and replace things. So this asks for no restart, whose
+// default would end every OpenCodex process on the configured port, names a dead port, and records every seam.
+// The finished snapshot shows that only the check stops the worker, and that what follows it is all replaced here.
+test.each([
+  ["npm", "stops nothing while a state restore is unfinished", "in-progress", []],
+  ["bun", "stops nothing while a state restore is unfinished", "in-progress", []],
+  ["npm", "goes on after a finished snapshot", "complete", ["tray", "update"]],
+  ["bun", "goes on after a finished snapshot", "complete", ["tray", "update"]],
+] as const)("a %s dashboard update %s", async (installer, _name, state, expected) => {
+  const box = createTempHome("ocx-update-unfinished-restore-");
+  try {
+    const attempt = join(box.root, "backups", "update-attempt-0001");
+    mkdirSync(attempt, { recursive: true });
+    writeFileSync(join(attempt, "update-snapshot-fence.json"), JSON.stringify({ schema: 1, attemptId: "attempt-0001", state }));
+    writeFileSync(join(box.root, "config.json"), JSON.stringify({ port: 1 }));
+    const reached: string[] = [];
+    const reach = <T>(name: string, value: T) => () => { reached.push(name); return value; };
+    await runGuiUpdateWorker("unfinished-restore", "latest", false, {
+      checkForUpdateFn: () => ({ currentVersion: "1.0.0", latestVersion: "1.0.1", channel: "latest",
+        installer, updateAvailable: true, canUpdate: true, command: "ocx update", releaseNotesUrl: "" }),
+      platform: "win32",
+      integrityFn: () => ({ ok: true, integrity: "sha512-fixture" }),
+      cachePreflightFn: () => ({ ok: true, reason: "" }),
+      serviceHomeAuthorityFn: () => ({ kind: "same" }),
+      launcherSupportsUpdateHomeFn: () => true,
+      trayHandoffFn: reach("tray", planWindowsTrayUpdate({})),
+      trayCommandFn: reach("tray command", { status: 0, signal: null }),
+      runCommandFn: reach("update", { status: 0, signal: null }),
+      spawnMutationFn: spawnWithResult(reach("spawn", { status: 0, signal: null })),
+      restartIo: {
+        serviceInstalledFn: () => false, listListenPidsFn: () => [], readPidFn: () => null,
+        waitForPort: async () => { reached.push("port reclaim"); return false; },
+        killProxyFn: reach("kill", undefined) as never,
+        runService: reach("service", { status: 0 }),
+        stopServiceWrappersFn: reach("service stop", false),
+        restartServiceManagerFn: async () => { reached.push("service manager"); return "refused"; },
+        restartAfterUpdateFn: async () => { reached.push("restart"); return false; },
+      },
+    });
+    expect(reached).toEqual([...expected]);
+    expect(readUpdateJob("unfinished-restore")).toMatchObject(expected.length ? { status: "succeeded", restarted: false }
+      : { status: "failed", restarted: false, error: expect.stringContaining("Update refused") });
+  } finally { box.remove(); }
+});
+
 test.each(["npm", "pnpm"] as const)("a failed %s dashboard update reports the checked Windows stop before package replacement", async installer => {
   const box = createTempHome("ocx-update-stop-report-");
   try {

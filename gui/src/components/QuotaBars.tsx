@@ -19,7 +19,7 @@ import {
 /* eslint-disable react-refresh/only-export-components */
 
 export type QuotaWindowKey = "fiveHour" | "weekly" | "monthly";
-export type QuotaBarRow = {
+type QuotaBarRow = {
   id: string;
   windowKey?: QuotaWindowKey;
   creditPair?: { used: number; limit: number };
@@ -37,12 +37,6 @@ export type QuotaBarRow = {
   notInEffect?: boolean;
 };
 
-/**
- * Window ordering is computed from RAW wire identities BEFORE localization
- * (ranking on translated labels breaks the moment a locale changes copy):
- * shorter windows first — 5h, weekly, cursor first-party, cursor API, monthly,
- * then subscription credits before other custom windows.
- */
 function rawCustomWindowRank(rawLabel: string): number {
   if (rawLabel === "5h") return 0;
   if (rawLabel === "First-party models") return 2;
@@ -225,11 +219,6 @@ export function isQuotaExhausted(percent: number): boolean {
   return isQuotaPercentExhausted(percent);
 }
 
-/**
- * Threshold every provider quota surface warns at, so the table, the capacity card and
- * the pool settings cannot drift apart. Callers that track a per-account override pass
- * their own value to `isQuotaWarn` instead.
- */
 export const QUOTA_WARN_THRESHOLD = 80;
 
 export function isQuotaWarn(percent: number, threshold: number): boolean {
@@ -249,24 +238,11 @@ function barFillStyle(percent: number, displayMode: UnifiedQuotaDisplayMode): CS
   return { ["--bar-scale" as string]: String(unifiedBarWidthPercent(percent, displayMode) / 100) };
 }
 
-/**
- * Warn state of one bar, always judged on the consumed share. The account's threshold can be
- * switched off or set near 100%, which would leave a nearly empty remaining bar green, so that
- * display also warns from the shared critical cutoff on.
- */
 function isRowWarn(percent: number, threshold: number, displayMode: UnifiedQuotaDisplayMode): boolean {
   if (displayMode === "used") return isQuotaWarn(percent, threshold);
   return classifyQuotaTier(percent, { warnThreshold: threshold }) !== "normal";
 }
 
-/**
- * How long ago an observation was taken, bucketed.
- *
- * Coarse on purpose: a passively observed quota is only as precise as the moment it was
- * seen, and a to-the-second age would imply a freshness the number does not have.
- * Negative elapsed (clock skew between the proxy that wrote it and this browser) reads as
- * just-now rather than as a negative age.
- */
 export function formatObservedAge(observedAt: number, t: TFn, now = Date.now()): string | null {
   const elapsed = now - observedAt;
   if (!Number.isFinite(elapsed) || elapsed < 60_000) return null;
@@ -297,22 +273,10 @@ export default function QuotaBars({
   className?: string;
   /** compact = one-line rows; stacked = overview cards with clear reset copy */
   layout?: "compact" | "stacked";
-  /**
-   * When quota is still null (soft /accounts before WHAM), reserve the compact
-   * bar slot so deferred fill does not shove the page down.
-   */
   pending?: boolean;
   /** Optional overview-only coverage status. Other quota surfaces remain unchanged when omitted. */
   incompleteWindowKeys?: ReadonlySet<QuotaWindowKey>;
   incompleteCustomWindowLabels?: ReadonlySet<string>;
-  /**
-   * When set, state how old these numbers are.
-   *
-   * Set ONLY for a passively observed quota, where the value arrives as a side effect of
-   * a real request and nothing refreshes it. A probed provider re-reads on its own TTL,
-   * so an age line there would be noise; here its absence would let a days-old reading
-   * look live.
-   */
   observedAt?: number;
   /** Compact-only slot after Week, or after the last row when Week is absent. */
   afterWeekly?: ReactNode;

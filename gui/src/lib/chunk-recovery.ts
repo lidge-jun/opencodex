@@ -1,10 +1,3 @@
-/**
- * What happens when a part of the dashboard is no longer on the server.
- *
- * An update replaces the hashed files under /assets, so a page opened before it cannot load the
- * parts it has not needed yet. Loading the page again fixes that. It happens by itself at most once
- * per server build, and never while the page may hold unsaved input. After that the user decides.
- */
 import { runtimeBuildKey } from "../../../src/protocols/runtime-capabilities";
 import { isConnectedRuntime } from "../api-targets";
 import { withFetchDeadline } from "../bounded-fetch";
@@ -30,7 +23,7 @@ const RELOAD_GRACE_MS = 10_000;
 /** Chrome, Firefox, Safari, and Vite's stylesheet preload. Other errors come from the module's own code. */
 const LOAD_FAILURE = /dynamically imported module|importing a module script failed|unable to preload css/i;
 
-export interface ChunkRecoveryDeps {
+interface ChunkRecoveryDeps {
   readBuild: () => Promise<BuildIdentity | null>;
   reload: () => void;
   reloadGraceMs: number;
@@ -75,11 +68,6 @@ async function refreshOnce(active: ChunkRecoveryDeps): Promise<ChunkFailureReaso
   return "already-refreshed";
 }
 
-/**
- * Run a dynamic import. "page" failures are shown in place by ErrorBoundary. A part keeps its own
- * fallback (English text, no animation), and the shell's banner reports it until it loads. Its name
- * identifies the files, so callers that load the same ones share it.
- */
 export async function loadChunk<T>(load: () => Promise<T>, kind: "page" | { part: string }): Promise<T> {
   try {
     const loaded = await load();

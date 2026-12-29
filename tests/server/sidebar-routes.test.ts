@@ -386,7 +386,6 @@ describe("route surface", () => {
 
   test("an unknown method never reaches the badge reader", async () => {
     const { status, raw } = await call("DELETE", "/api/update/badge");
-    // Whatever the dispatcher decides (405/404), it must not answer with badge data.
     expect(status).not.toBe(200);
     expect(raw).not.toContain("updateAvailable");
   });

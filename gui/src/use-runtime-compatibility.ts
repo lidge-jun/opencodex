@@ -7,10 +7,6 @@ import {
 
 const POLL_MS = 30_000;
 
-/**
- * Keeps the comparison with the running server current while the dashboard is open. Writes do not
- * wait for this poll; each one asks the server itself.
- */
 export function useRuntimeCompatibility({ enabled, hubKey, hubReady, healthVersion }: {
   enabled: boolean;
   /** Identity of a Hub managed directly, or null. */

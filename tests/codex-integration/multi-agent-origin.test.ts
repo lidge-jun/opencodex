@@ -1,15 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { applyMultiAgentMode, MULTI_AGENT_ORIGIN_FIELD, type RawEntry } from "../../src/codex/catalog/parsing";
 
-/**
- * Issue 5636: returning from a forced multi-agent mode to default left newer native rows
- * pinned to the forced value when the pristine baseline predated them. The forced pass now
- * records the row's original value, and default mode restores it only where the baseline and
- * native metadata say nothing about the row.
- */
 const OLD_BASELINE: ReadonlyMap<string, string | null> = new Map([["gpt-5.4", "v2"]]);
 
-/** Serialize and reload rows the way a retained catalog file does between passes. */
 function roundTrip(entries: RawEntry[]): RawEntry[] {
   return JSON.parse(JSON.stringify(entries)) as RawEntry[];
 }

@@ -6,7 +6,7 @@ import { IntegrationApiError, readIntegrationResponse } from "./integration-api"
 import { parseAsideProfileStatus, parseAsideProfileOutcomes, type AsideProfileStatus, type AsideProfileOutcome } from "./aside-profile-contract";
 export type { AsideProfileStatus } from "./aside-profile-contract";
 
-export interface AsideProfileList {
+interface AsideProfileList {
   profiles: AsideProfileStatus[];
   allEnabled: boolean;
   enabledCount: number;
@@ -15,7 +15,7 @@ export interface AsideProfileList {
   unifiedState?: UnifiedIntegrationState;
   error?: string;
 }
-export interface AsideSyncResult {
+interface AsideSyncResult {
   ok: boolean;
   results: AsideProfileOutcome[];
 }

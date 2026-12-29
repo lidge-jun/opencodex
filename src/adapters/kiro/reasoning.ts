@@ -3,22 +3,8 @@ import type { OcxParsedRequest } from "../../types";
 
 export type KiroReasoningMode = "native" | "emulated";
 
-// Kiro takes a native effort field for these models, and each model family names it
-// differently: the GPT-5.6 family's `reasoning.effort` versus the Claude-specific
-// `output_config.effort`. Models absent from this table fall back to emulated thinking
-// instructions.
-//
-// The GPT-5.6 entries are measured against the live runtime rather than inferred from the vendor
-// schema: the field is accepted (HTTP 200) and the encrypted reasoning blob that comes back grows
-// with the effort. On one fixed hard prompt — a primality search plus a 20-bit recurrence count —
-// luna's blob measured 5,130 chars at `low`, 16,686 at `medium`, 30,670 at `high` and 48,594 at
-// `max`, against 13,118 with no effort signal at all; terra's measured 34,590 and 38,106 at native
-// `max` against 11,758 and 17,598 bare, two repetitions each. The channel this replaces — the
-// emulated `<thinking_mode>` tag block, which was all those models used to receive — measured
-// 21,202 (`low`) and 28,302 (`max`) for luna, i.e. between that model's native `medium` and
-// `high`, never reaching native `max`. `gpt-5.6-sol`'s native `max` cross-checked at 30,498 on the
-// same prompt. Terra's absence from this table was therefore an omission rather than a capability
-// difference: what the earlier Sol-only scope recorded was not reproducible here.
+// Kiro takes a native effort field for these models, and each model family names it differently: the
+// GPT-5.6 family's `reasoning.effort` versus the Claude-specific `output_config.effort`.
 export const KIRO_NATIVE_EFFORT_FIELDS: Record<string, "reasoning" | "output_config"> = {
   "gpt-5.6-sol": "reasoning",
   "gpt-5.6-terra": "reasoning",
@@ -38,10 +24,8 @@ export const KIRO_NATIVE_EFFORT_FIELDS: Record<string, "reasoning" | "output_con
   // 261222 preemptive: 5.6 fields mirror the corresponding 5.5 rows; not live-probed.
   "claude-opus-5.6": "output_config",
   "claude-sonnet-5.6": "output_config",
-  // Claude models whose output_config.effort was accepted by a live probe on 2026-11-07, at every
-  // ladder rung except xhigh on the 4.6 pair. Haiku 4.5, Opus 4.5 and Sonnet 4.5 reject the field
-  // (HTTP 400). The probe covered these nine ids individually; no other Claude id was measured, so
-  // this table stays a per-id allowlist rather than a `claude-*` rule.
+  // Claude models whose output_config.effort was accepted by a live probe on 2026-11-07, at every ladder
+  // rung except xhigh on the 4.6 pair.
   "claude-opus-5": "output_config",
   "claude-opus-5.5": "output_config",
   "claude-opus-4.8": "output_config",
@@ -60,16 +44,9 @@ export const KIRO_NATIVE_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 const KIRO_LUNA_TERRA_NATIVE_EFFORTS = new Set(["low", "medium", "high", "max"]);
 // Kiro rejects a native xhigh for these two (HTTP 400, live probe 2026-11-07); it stays emulated.
 const KIRO_NO_XHIGH_NATIVE_MODELS = new Set(["claude-opus-4.6", "claude-sonnet-4.6"]);
-// These models used the emulated block for every effort before native effort was verified, so
-// `minimal` — the one value outside the native ladder that arrives as the caller's own request —
-// keeps that block rather than becoming an error. Models absent from this set still reject
-// `minimal`: it is an enumerated compatibility set, not a general unknown-effort fallback. The
-// value check is what keeps it that way: an effort this file has never seen still throws instead
-// of silently dropping reasoning.
-//
-// Caller-supplied `ultra` is folded by the Responses parser, but operator pins are applied
-// afterward. The Kiro payload builder folds `ultra` to `max` for native models; emulated
-// models retain their existing path, which has no `ultra` thinking budget.
+// These models used the emulated block for every effort before native effort was verified, so `minimal` —
+// the one value outside the native ladder that arrives as the caller's own request — keeps that block
+// rather than becoming an error.
 const KIRO_EMULATED_EXTRA_EFFORT_MODELS = new Set([
   "claude-opus-4.8",
   "claude-opus-4.7",
@@ -143,17 +120,9 @@ export function injectKiroThinkingTags(content: string, parsed: OcxParsedRequest
 }
 
 /**
- * The blob from a Kiro `reasoningContentEvent` has two possible homes on a replayed assistant
- * turn, and the wire validates the SHAPE of each rather than its content: `signature` takes the
- * emitted string verbatim, while `redactedContent` is a base64 member. The `.KTR~~…` value every
- * GPT-5.6 capture returns is NOT valid base64, which is exactly why replaying it as
- * `redactedContent` — what this proxy did before the field was measured — came back as
- * REQUEST_BODY_INVALID ("Improperly formed request").
- *
- * The blob travels as ONE opaque string: adapter event, `ocxr1:` reasoning envelope, then
- * `OcxAssistantMessage.kiroRedactedReasoning`. The field it arrived on therefore rides that same
- * string, instead of a second parallel value that could drift from it. Provider data cannot forge
- * the tag: the other channel is base64, whose alphabet has no colon.
+ * The blob from a Kiro `reasoningContentEvent` has two possible homes on a replayed assistant turn,
+ * and the wire validates the SHAPE of each rather than its content: `signature` takes the emitted
+ * string verbatim, while `redactedContent` is a base64 member.
  */
 export const KIRO_REASONING_SIGNATURE_TAG = "signature:";
 
@@ -168,10 +137,7 @@ export function splitKiroReasoningBlob(value: string): { field: "signature" | "r
     : { field: "redactedContent", data: value };
 }
 
-/**
- * The `reasoningContent` object on an `assistantResponseMessage`. Exactly one member is set: the
- * wire validates the shape, so the two cannot be substituted for each other.
- */
+/** The `reasoningContent` object on an `assistantResponseMessage`. */
 export type KiroReasoningContent = { signature: string } | { redactedContent: string };
 
 /** `reasoningContent` for a replayed `assistantResponseMessage`, carrying the blob verbatim. */

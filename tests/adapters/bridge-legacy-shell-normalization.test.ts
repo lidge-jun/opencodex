@@ -21,10 +21,6 @@ async function* toolTurn(name: string, argumentsText = '{"cmd":"ls"}'): AsyncGen
   yield { type: "done" } as AdapterEvent;
 }
 
-// #2493: Codex 0.149 declares the shell tool as `exec`, whose own description names the
-// nested `tools.exec_command(...)` helper. Routed models echo the helper name back, and the
-// undeclared-tool guard turned that into a 502 mid-turn. These pin the SSE path the guard
-// actually runs on, which the review flagged as untested.
 describe("bridge normalizes code-mode helper names against the declared catalog", () => {
   test("exec_command is delivered as the declared exec instead of failing the turn", async () => {
     const sse = await drain(bridgeToResponsesSSE(
@@ -142,9 +138,6 @@ describe("bridge normalizes code-mode helper names against the declared catalog"
     expect(sse).toContain('"arguments":"{\\"cmd\\":\\"ls\\"}"');
   });
 
-  // #4171 review: the flat-bridge shape declares `exec` next to a bare `exec_command`, where
-  // `exec` may be an ordinary caller tool and nested `tools.*` helpers are not what it runs.
-  // A `view_image` call there must not be compiled into code-mode JavaScript.
   test("a flat-bridge catalog never compiles view_image into code-mode exec", async () => {
     const sse = await drain(bridgeToResponsesSSE(
       toolTurn("view_image", '{"path":"/tmp/image.png"}'),

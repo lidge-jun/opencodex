@@ -25,10 +25,6 @@ function windowLabel(bucket: ChildQuotaBucketView, t: ReturnType<typeof useT>): 
   return bucket.window === "weekly" ? t("quota.weeklyLimit") : bucket.id;
 }
 
-/**
- * The quota of the account signed in on the Child, as the Child last reported it. The age counts on the Home's clock,
- * so a skewed clock on the Child or on this browser never makes an old report look current.
- */
 export function RemoteLinkChildQuota({ quota }: { quota: ChildQuotaView }): ReactElement {
   const t = useT();
   const received = formatRelativeTime(quota.receivedAt, relativeTimeLabelsFromT(t), quota.receivedAt + quota.ageMs);

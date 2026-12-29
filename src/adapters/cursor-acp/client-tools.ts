@@ -1,14 +1,4 @@
-/**
- * Capture-only MCP client-tool bridge for Cursor ACP.
- *
- * Reuses OpenCodex's capture-only MCP server (`../codebuddy/mcp-server.ts`) and tool-bridge schema
- * validator (`../codebuddy/tool-bridge.ts`), with two Cursor-specific contracts:
- * 1. Incoming `tool_call`, `tool_call_update`, and `session/request_permission` frames are first
- *    normalized through `normalizeCursorToolCall` (`mcp-identity.ts`), handling Cursor's
- *    `rawInput: { providerIdentifier, toolName, args }` and fenced-JSON permission shapes.
- * 2. Emitted Responses tool call IDs are always 37 characters (`call_<32hex>`) so clients with a
- *    40-character ID limit never rewrite IDs and break multi-turn session cache matching.
- */
+/** Capture-only MCP client-tool bridge for Cursor ACP. */
 import { createHash, randomBytes } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -67,10 +57,7 @@ function canonicalJsonBounded(value: unknown, depth: number, budget: { nodes: nu
   return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJsonBounded(v, depth + 1, budget)}`).join(",")}}`;
 }
 
-/**
- * Deterministic SHA-256 digest of the canonical tool catalog + toolChoice for session cache validation.
- * Short-circuits when `toolChoice === "none"` (no tools exposed) and bounds recursion depth/nodes.
- */
+/** Deterministic SHA-256 digest of the canonical tool catalog + toolChoice for session cache validation. */
 export function canonicalToolsKey(parsed: OcxParsedRequest): string {
   const choice = parsed.options.toolChoice ?? null;
   if (choice === "none") {

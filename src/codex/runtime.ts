@@ -60,14 +60,8 @@ export interface EffortClampDiagnostic {
   readonly affectedModels: readonly string[];
 }
 
-/**
- * True for the selection the resolver returns when no candidate ran: the bare `codex` fallback
- * with no version. A probed candidate always carries the version it parsed, so a bare command
- * that actually ran (a bare CODEX_CLI_PATH or shim, or the bare fallback itself) is not this
- * sentinel. Deferred resolution (`probeVersion: false`) gives every candidate a null version and
- * so cannot be told apart here; the bundled-catalog probe, `ocx connect` and `ocx status` all
- * resolve with probing.
- */
+// True for the selection the resolver returns when no candidate ran: the bare `codex` fallback with
+// no version.
 export function codexRuntimeIsUnresolved(runtime: Pick<ResolvedCodexRuntime, "source" | "version">): boolean {
   return runtime.source === "fallback" && runtime.version === null;
 }
@@ -76,15 +70,8 @@ export interface ResolveCodexRuntimeResult {
   readonly runtime: ResolvedCodexRuntime;
   readonly failures: readonly RuntimeProbeFailure[];
   readonly replacedConfigured?: Readonly<{ from: ResolvedCodexRuntime; reason: string }>;
-  /**
-   * Set when an unpinned, still-runnable persisted discovery is handed over to a
-   * strictly newer valid candidate. Distinct from replacedConfigured, which means
-   * the configured runtime became invalid; conflating "gone" with "superseded"
-   * would make the doctor output lie.
-   */
   readonly supersededDiscovered?: Readonly<{ from: ResolvedCodexRuntime; to: ResolvedCodexRuntime; reason: string }>;
   readonly newerAvailable?: ResolvedCodexRuntime;
-  /** Set when the selected runtime could not be written to codex-runtime.json. */
   readonly persistError?: string;
 }
 
@@ -116,7 +103,6 @@ export interface ResolveCodexRuntimeDeps {
   arch?: string;
   configDir?: string;
   execFileSync?: RuntimeExecFile;
-  /** Probe exec for resolveCodexRuntimeAsync. Injected impls bypass the process memo like execFileSync. */
   execFile?: RuntimeExecFileAsync;
   existsSync?: (path: string) => boolean;
   readFileSync?: (path: string, encoding: "utf8") => string;
@@ -131,10 +117,6 @@ export interface ResolveCodexRuntimeDeps {
   /** Canonicalizer at the exec boundary; returns null when the path cannot be resolved. */
   realpath?: (path: string) => string | null;
   now?: () => number;
-  /**
-   * When false, stop after the first valid priority candidate (skip PATH-wide
-   * newerAvailable discovery). Use for hot UI/status paths.
-   */
   discoverAlternatives?: boolean;
   /**
    * When false, select a spawnable candidate without running `codex --version`.
@@ -163,15 +145,6 @@ export interface ResolveCodexRuntimeDeps {
   discoverWindowsStoreCodexAsync?: (signal?: AbortSignal) => Promise<string | null>;
 }
 
-/**
- * How a `codex-runtime.json` record got onto disk.
- *
- * "pinned" is an intentional operator selection (doctor --fix). "discovered" is
- * automatic resolve-and-persist. Absent is the pre-field shape and is treated
- * as discovered, not pinned: every such file was written by
- * resolveAndPersistCodexRuntime, so reading it as a pin would leave issue 4204
- * unfixed on exactly the installs that have it.
- */
 export type CodexRuntimePinOrigin = "pinned" | "discovered";
 
 export interface PersistedCodexRuntimeState {
@@ -185,17 +158,9 @@ export interface PersistedCodexRuntimeState {
 
 const PERSIST_FILE = "codex-runtime.json";
 const CLAMP_PERSIST_FILE = "codex-runtime-clamp.json";
-/** Probe rejection for an absolute candidate whose file is gone. Matched when retiring a dead pin (#4035). */
 const PATH_MISSING_REASON = "path does not exist";
 
-/**
- * Probe rejection when the selected command cannot even be spawned. Distinct
- * from PATH_MISSING_REASON (the absolute path was gone before spawn) and from
- * the generic `failed --version (...)` string (the binary ran and failed).
- * Exported because the prompt probe classifies this as program-not-found, so a
- * PATH fallback that is simply not installed must not look like an execution
- * failure (issue 4458).
- */
+/** Probe rejection when the selected command cannot even be spawned. */
 export const CODEX_PROGRAM_NOT_FOUND_REASON = "program not found (ENOENT)";
 
 function cloneAndDeepFreeze<T>(value: T): DeepReadonly<T> {
@@ -270,7 +235,6 @@ export function loadLastEffortClamp(
   }
 }
 
-/** Return whether a nonempty observation changed, so catalog notices share persistence's identity. */
 export function persistEffortClamp(
   diagnostic: EffortClampDiagnostic | null,
   deps: ResolveCodexRuntimeDeps = {},
@@ -371,7 +335,6 @@ export function codexVersionSupportsCustomEfforts(version: string | null): boole
   return compareCodexVersions(version, "0.138.0") >= 0;
 }
 
-/** Parse already-observed runtime-selection bytes without consulting the filesystem. */
 export function parsePersistedCodexRuntime(
   bytes: string | Uint8Array,
 ): DeepReadonly<PersistedCodexRuntimeState> | null {
@@ -404,31 +367,14 @@ export function loadPersistedCodexRuntime(
   }
 }
 
-/**
- * True only when the operator intentionally pinned this runtime.
- *
- * A record with no origin is NOT pinned: every such file predates this field
- * and was written by resolveAndPersistCodexRuntime, which is auto-discovery.
- * Reading a missing origin as an intentional pin would leave issue 4204
- * unfixed on exactly the installs that have it — the still-runnable 0.135.0
- * CLI that kept winning over a 0.153.4 Desktop runtime sitting right there.
- */
+/** True only when the operator intentionally pinned this runtime. */
 export function persistedCodexRuntimeIsPinned(
   state: DeepReadonly<PersistedCodexRuntimeState> | null | undefined,
 ): boolean {
   return state?.origin === "pinned";
 }
 
-/**
- * Persist the selected Codex runtime.
- *
- * `origin` defaults to "pinned" ON PURPOSE: a direct call is a deliberate
- * selection. src/cli/doctor.ts calls this from `doctor --fix`. The automatic
- * discovery path is resolveAndPersistCodexRuntime, which passes "discovered"
- * explicitly. Flipping the default would make doctor --fix look like an
- * accident, and a later resolve would silently replace the operator's choice
- * (issue 4204).
- */
+/** Persist the selected Codex runtime. */
 export function persistCodexRuntime(
   runtime: ResolvedCodexRuntime,
   deps: ResolveCodexRuntimeDeps = {},
@@ -541,13 +487,6 @@ export function persistCodexRuntimeIfUnchanged(runtime: ResolvedCodexRuntime, ob
   });
 }
 
-/**
- * Delete `codex-runtime.json`. Used to retire a pin whose path no longer exists, so a
- * later resolve stops re-probing it (#4035).
- *
- * Invalidates the process resolve memo the same way `persistCodexRuntime` does: the memo
- * folds the persisted `updatedAt` into its key, and a removed file has no stamp to fold.
- */
 export function clearPersistedCodexRuntime(deps: ResolveCodexRuntimeDeps = {}): void {
   // Same gate as persistCodexRuntime, checked before the cache invalidation
   // and outside the swallowing catch: a busy refusal must stay an error, not
@@ -581,7 +520,6 @@ export async function clearPersistedCodexRuntimeAsync(deps: ResolveCodexRuntimeD
 
 type VersionProbeResult = { ok: true; version: string | null; macAppBundle?: boolean } | { ok: false; reason: string };
 
-/** Checks that need no exec; a non-null answer settles the candidate without running `--version`. */
 function versionProbePrecheck(command: string, deps: ResolveCodexRuntimeDeps): VersionProbeResult | null {
   const platform = deps.platform ?? process.platform;
   if (command.includes("/") || command.includes("\\") || /^[A-Za-z]:/.test(command)) {
@@ -827,7 +765,6 @@ function readBoundedBundleIdentifier(path: string): string | null {
       || (code >= 0x20 && code <= 0xd7ff) || (code >= 0xe000 && code <= 0xfffd) || (code >= 0x10000 && code <= 0x10ffff);
     const allXmlChars = (text: string): boolean => [...text].every(char => xmlChar(char.codePointAt(0)!));
     const decoded = new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, size));
-    // Every character is checked before anything is stripped, the prolog included.
     if (!allXmlChars(decoded)) return null;
     // Only a well-formed UTF-8 declaration and Apple's DOCTYPE are accepted, anchored in the prolog, in that order.
     const declaration = /^<\?xml\s+version=(["'])1\.[0-9]\1(?:\s+encoding=(["'])utf-8\2)?(?:\s+standalone=(["'])(?:yes|no)\3)?\s*\?>/i;
@@ -1093,14 +1030,7 @@ interface DeferredResolveCacheMemo {
 
 let deferredResolveCache: DeferredResolveCacheMemo | null = null;
 
-/**
- * Bumped whenever persisted runtime state is replaced or process authority is cleared.
- *
- * Consumers that memoize anything derived from `codex-runtime.json` — entitlement's client
- * version, for one — read this instead of a timestamp, so a runtime switch invalidates them at
- * the moment of the write rather than after a delay window. Exposed because the alternative was
- * a time-based guess that could answer under the previous version after the file had changed.
- */
+/** Bumped whenever persisted runtime state is replaced or process authority is cleared. */
 export function codexRuntimeStateEpoch(): number {
   return resolveCacheEpoch;
 }
@@ -1123,21 +1053,11 @@ function clearResolveCache(): void {
   deferredResolveCache = null;
 }
 
-/** Clear process-local runtime authority without resolving a replacement. */
 export function clearCodexRuntimeResolveCache(): void {
   clearResolveCache();
 }
 
-/**
- * Observe the successful process memo; never resolves or probes.
- *
- * An expired memo stays observable while an async refresh for the same inputs is in flight
- * and nothing has invalidated it since. The sync resolver used to hold the event loop for the
- * whole probe, so nothing could read in that window; with the refresh off the loop, dropping
- * the memo there would send catalog gather to the persisted runtime (or none) and have
- * convergence reject its process-local candidate every expiry. A published result or a clear
- * still retires it; the deferred selection never enters this memo (#4458).
- */
+/** Observe the successful process memo; never resolves or probes. */
 export function peekCodexRuntimeProcessCache(): CodexRuntimeProcessCachePeek {
   const memo = resolveCache;
   const refreshing = memo !== null
@@ -1217,9 +1137,6 @@ export function codexRuntimeSelectionIdentity(deps: ResolveCodexRuntimeDeps = {}
   });
 }
 
-/**
- * Resolve the single Codex runtime OpenCodex should use for sync, clamp, and probes.
- */
 export function resolveCodexRuntime(deps: ResolveCodexRuntimeDeps = {}): ResolveCodexRuntimeResult {
   const cacheKey = resolveCacheKey(deps);
   // A deferred selection has no validated version and must not publish into
@@ -1258,11 +1175,6 @@ interface AsyncRuntimeObservation extends RuntimeDiscovery {
 }
 let asyncResolveInflight: { key: string; epoch: number; promise: Promise<AsyncRuntimeObservation> } | null = null;
 
-/**
- * resolveCodexRuntime for server request paths: same selection and process memo, but every
- * `codex --version` runs through async exec. The sync resolver blocked the whole proxy for
- * ~0.6s per memo expiry while the dashboard polled settings, stalling unrelated requests.
- */
 export async function resolveCodexRuntimeAsync(
   deps: ResolveCodexRuntimeDeps = {},
 ): Promise<ResolveCodexRuntimeResult> {
@@ -1320,14 +1232,7 @@ export async function observeCodexRuntimeForHistory() {
   return isCurrent() ? { version, command: result.runtime.command, isCurrent } : null;
 }
 
-/**
- * Stale-while-revalidate runtime read for hot UI paths; never waits on a probe.
- *
- * Returns the process memo when fresh, otherwise the last memo for the same inputs, and kicks
- * resolveCodexRuntimeAsync to refresh it. With no memo yet (cold start, or right after a runtime
- * switch cleared it) the answer is the exec-free deferred selection, so a version and
- * newerAvailable appear once the first background refresh lands.
- */
+/** Stale-while-revalidate runtime read for hot UI paths; never waits on a probe. */
 export function getCodexRuntimeSnapshot(consumer: "catalog" | "settings" = "catalog"): ResolveCodexRuntimeResult {
   const cacheKey = resolveCacheKey({});
   const memo = resolveCache?.key === cacheKey ? resolveCache : null;
@@ -1418,22 +1323,9 @@ function* resolveCodexRuntimeSteps(
   const valid: ResolvedCodexRuntime[] = recovery?.valid ?? [];
   const probeTimes = new Map<ResolvedCodexRuntime, number>();
   const probedAppCommands = new Set<string>();
-  // A caller that declined PATH-wide discovery normally gets the first valid
-  // candidate and nothing else, which is right for a hot path and wrong for
-  // exactly one arrangement: an unpinned persisted selection sitting in front of
-  // a Codex App runtime that PATH never exposes.
-  //
-  // That arrangement is issue 4204. The catalog's bundled loader passes
-  // discoverAlternatives: false, so it stopped at a still-runnable codex-cli
-  // 0.135.0 and derived the reasoning ladder from it while the Desktop app was
-  // running 0.153.4 out of LOCALAPPDATA. Nothing downstream could notice,
-  // because the newer runtime was never probed.
-  //
-  // So the early stop keeps skipping PATH — which is the expensive part, 100+
-  // launcher probes on a dev machine — but still probes the `installed` roots,
-  // a bounded set with one entry per Codex App version directory. A pinned
-  // record skips even that: the operator's choice is not up for revision, and
-  // there is then nothing to compare it against.
+  // A caller that declined PATH-wide discovery normally gets the first valid candidate and nothing
+  // else, which is right for a hot path and wrong for exactly one arrangement: an unpinned persisted
+  // selection sitting in front of a Codex App runtime that PATH never exposes.
   const persistedIsUnpinned = Boolean(persisted?.command) && !pinned;
   // Lowercase keys, like `seen`: a case-only PATH spelling must match the conventional one.
   const persistentUpgrades = new Set<string>();
@@ -1575,14 +1467,8 @@ function* resolveCodexRuntimeSteps(
     } else if (!envValid && configuredStillValid) {
       // Stick to configured even when a later PATH entry is also valid.
       selected = valid.find(item => sameRuntimeCommand(item.command, persisted.command)) ?? selected;
-      // An explicit pin is the user's decision and this change must never
-      // silently replace it — issue 4204 says so in as many words. Stick.
-      // An unpinned record (missing origin, or origin "discovered") may hand
-      // over to a strictly newer valid candidate. Unknown (null) versions on
-      // either side are not evidence of an upgrade: compareCodexVersions treats
-      // null as less-than, which would otherwise make any known alternative
-      // look newer than a deferred probe. probeVersion === false yields null
-      // everywhere, so the comparison cannot fire there; equal versions stick.
+      // An explicit pin is the user's decision and this change must never silently replace it —
+      // issue 4204 says so in as many words.
       if (!pinned) {
         const newerDiscovered = strictlyNewerCandidate(selected, valid);
         if (newerDiscovered) {
@@ -1655,7 +1541,6 @@ async function resolveCodexRuntimeUncachedAsync(deps: ResolveCodexRuntimeDeps): 
   return step.value;
 }
 
-/** Resolve and persist a successful selection (unless source is ephemeral fallback-only with no path). */
 export function resolveAndPersistCodexRuntime(
   deps: ResolveCodexRuntimeDeps = {},
 ): ResolveCodexRuntimeResult {
@@ -1716,10 +1601,6 @@ function persistResolvedCodexRuntime(
   result: ResolveCodexRuntimeResult,
   deps: ResolveCodexRuntimeDeps,
 ): ResolveCodexRuntimeResult {
-  // Only WRITE when the selection actually changed. persistCodexRuntime() clears the
-  // in-process resolve memo and persistedRuntimeCacheStamp() folds `updatedAt` into the
-  // cache key, so an unconditional rewrite made every caller re-run the ~1s
-  // `codex --version` probe even when the resolved runtime was byte-identical.
   const persistedRuntime = loadPersistedCodexRuntime(deps);
   const selectionUnchanged = persistedRuntime !== null
     && persistedRuntime.command === result.runtime.command

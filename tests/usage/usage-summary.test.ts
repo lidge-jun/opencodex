@@ -362,12 +362,6 @@ describe("day-level estimated cost", () => {
   });
 
   test("two attempts on the SAME model are counted once, not once per attempt", () => {
-    // The day grid prices per ATTRIBUTION but looks the cost up in a map keyed by
-    // provider/model. When a retry lands on the same model, that key appears twice in
-    // the attribution list while the map already holds the SUM of both attempts — so a
-    // naive lookup adds the pair's total once per attempt and doubles the day.
-    // Every other combo test in this file uses two DIFFERENT models, which is exactly
-    // why the bug survives them.
     const at = Date.UTC(2026, 0, 15, 12, 0, 0);
     const usage = { inputTokens: 1_000, outputTokens: 100 };
     const entries = [entry({
@@ -385,7 +379,6 @@ describe("day-level estimated cost", () => {
     const day = sum.days.find(d => d.requests === 1);
     expect(day).toBeDefined();
 
-    // The window total prices each attempt once; the day must agree with it.
     expect(day!.estimatedCostUsd).toBeCloseTo(sum.summary.estimatedCostUsd, 10);
     const modelSum = day!.models.reduce((acc, m) => acc + (m.estimatedCostUsd ?? 0), 0);
     expect(day!.estimatedCostUsd).toBeCloseTo(modelSum, 10);
@@ -450,9 +443,6 @@ describe("day-level estimated cost", () => {
 
     const provider = sum.providers.find(row => row.provider === "openai");
     expect(provider?.cacheReadInputTokens).toBe(cacheRead);
-    // Only the tail row reported cache detail at all, so only its 100 input tokens are a
-    // denominator. The other 256 rows never measured cache and are not miss evidence: dividing
-    // by their tokens too reported a rate for traffic nothing observed (#4546).
     expect(provider?.cacheObservedInputTokens).toBe(100);
     expect(provider?.cacheHitRate).toBe(expected);
     expect(provider).not.toHaveProperty("cacheObserved");
@@ -1044,8 +1034,6 @@ describe("summarizeUsage", () => {
   });
 
   test("legacy combined cachedInputTokens rows recover reads by subtracting the write share", () => {
-    // Pre-070 claude-route rows stored cachedInputTokens = read + write with only the
-    // creation split present (devlog 070).
     const entries: PersistedUsageEntry[] = [
       entry({
         ts: FIXED_NOW - 1000,
@@ -1735,7 +1723,6 @@ describe("summarizeUsage", () => {
 
     const sum = summarizeUsage([combo], "30d", FIXED_NOW);
 
-    // Totals should include the priced attempt's cost and count as priced
     expect(sum.summary.pricedRequests).toBe(1);
     expect(sum.summary.unpricedRequests).toBe(0);
     const expectedCost = (100 * 5 + 10 * 30) / 1e6;

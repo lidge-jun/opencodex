@@ -6,7 +6,6 @@ export class CodexWarmupError extends Error {
   status?: number;
   /** Headers arrived, but consuming the error body exceeded the transport deadline. */
   readonly statusBeforeTimeout?: number;
-  /** The code of a 401 that no refresh can cure, from a fixed list. No other response text leaves this module. */
   readonly authCode?: string;
 
   constructor(
@@ -41,10 +40,6 @@ export interface CodexWarmupOptions {
 
 const CODEX_RESPONSES_URL = "https://chatgpt.com/backend-api/codex/responses";
 const DEFAULT_MODEL = "gpt-6-luna";
-// GPT-6 Luna is the default (owner decision 2026-12-22). The 5.x models stay as fallbacks for an
-// account that does not provision it, and `gpt-6-luna` stays in the list for a configured 5.x
-// primary on ChatGPT Business/Enterprise workspaces that have retired 5.x models
-// (`model_not_in_accessible_catalog`). The primary model is skipped when it appears here.
 const FALLBACK_MODELS = ["gpt-5.6-luna", "gpt-5.5", "gpt-6-luna"];
 const isRetryableWarmupStatus = (status?: number): boolean => status === 400 || status === 404;
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -85,11 +80,6 @@ export function codexWarmupFailureReason(err: unknown): string {
   return safeWarmupReason(err);
 }
 
-/**
- * 400 and 404 mean the model or the account is not provisioned for this request, not that the
- * credential is bad. Sharing the retry predicate keeps the operator-facing diagnostic from
- * disagreeing with the fallback policy that produced the final error.
- */
 export function isCodexWarmupProvisioningFailure(err: unknown): boolean {
   return err instanceof CodexWarmupError
     && err.code === "http_status"

@@ -1,13 +1,3 @@
-/**
- * A passively observed provider row must be distinguishable on the wire from a probed one.
- *
- * Both the GUI and this module apply a 30-minute last-good bound, which is correct for a
- * PROBED provider: past it, the probe is failing and the number is dead. `meta-muse`
- * publishes no quota endpoint at all — usage arrives only inside a streaming
- * `response.subscription_usage` frame — so its last observation is the only measurement
- * that exists, and applying the probed rule to it deletes the row instead of aging it out.
- * The `observed` marker is what lets every consumer tell the two apart.
- */
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -88,7 +78,6 @@ test("a passive report is marked observed and keeps its observation timestamp", 
   expect(row).toBeDefined();
   expect(row?.observed).toBe(true);
   expect(row?.source).toBe("meta-muse:subscription-observation");
-  // The age is the point: it is reported, not hidden and not re-stamped as now.
   expect(Date.now() - row!.updatedAt).toBeGreaterThan(30 * 60_000);
 });
 

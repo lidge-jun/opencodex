@@ -50,13 +50,6 @@ function validCliConfig(visionSidecar: Record<string, unknown>): Record<string, 
   };
 }
 
-/**
- * Maintainer takeover regression coverage for #1002.
- *
- * These contracts intentionally live above the GUI: capability metadata must be present on the
- * management model rows, and the management boundary must never persist a reasoning rung a known
- * native vision model cannot serve.
- */
 describe("vision reasoning capability contracts", () => {
   test("native management rows expose vision-safe reasoning ladders", async () => {
     // This contract is about the effort ladders themselves; Sol/Luna are account-gated,

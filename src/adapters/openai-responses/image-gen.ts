@@ -14,7 +14,6 @@ function imageGenLocalName(name: string): string {
   return name;
 }
 
-/** Build the flat public-Responses name used only on the upstream wire. */
 function imageGenWireName(name: string): string {
   return namespacedToolName(IMAGE_GEN_NAMESPACE, imageGenLocalName(name));
 }
@@ -63,9 +62,8 @@ function preferHostedImageGenToolChoice(toolChoice: unknown): unknown {
 }
 
 /**
- * Some Responses-compatible gateways reserve the hosted image namespace even when the request
- * does not explicitly declare `image_generation`. For an explicitly configured model, remove only
- * colliding client declarations so the gateway's hosted tool can take precedence.
+ * Some Responses-compatible gateways reserve the hosted image namespace even when the request does
+ * not explicitly declare `image_generation`.
  */
 export function preferConfiguredHostedTools(
   body: unknown,
@@ -75,9 +73,6 @@ export function preferConfiguredHostedTools(
   substitutions?: Array<{ name: string; namespace?: string; callType: string }>,
 ): unknown {
   // A virtual model's advertised id takes precedence over its resolved wire-model id.
-  // Read own properties only: a routed model id of `constructor`/`toString` would
-  // otherwise resolve to an inherited Object.prototype function and throw on the
-  // membership test below, failing the request before it is dispatched.
   const preferenceMap = provider.modelPreferHostedTools;
   const ownPreference = (key: string | undefined): string[] | undefined => {
     if (!key || !preferenceMap || !Object.prototype.hasOwnProperty.call(preferenceMap, key)) return undefined;
@@ -148,11 +143,7 @@ export function preferConfiguredHostedTools(
     if (strippedTopLevelImageGenTool && Array.isArray(tools)) {
       tools = [...tools, { type: HOSTED_IMAGE_GENERATION_TOOL }];
     } else if (firstStrippedAdditionalToolsIndex !== undefined && Array.isArray(input)) {
-      // Restore into the FIRST stripped container only. Tool declarations are
-      // request-scoped, not container-scoped — the containers are separate carriers for
-      // one tool set, so a single hosted declaration covers the request. An earlier
-      // revision restored into every stripped container and put `image_generation` on
-      // the wire twice; review caught it.
+      // Restore into the FIRST stripped container only.
       input = input.map((item, index) => index === firstStrippedAdditionalToolsIndex
         && isPlainObject(item)
         && Array.isArray(item.tools)
@@ -171,15 +162,7 @@ export function preferConfiguredHostedTools(
   return next;
 }
 
-/**
- * Lower one complete Codex image-gen namespace to public Responses function tools.
- *
- * The public API reserves the `image_gen` namespace and restricts function names to a flat safe
- * alphabet. `image_gen__<tool>` is therefore an upstream-only alias; client-facing responses are
- * restored to explicit `{ namespace: "image_gen", name: "<tool>" }` calls by the server. Only a
- * non-empty namespace containing named function tools is safe to lower. Malformed, empty, and
- * future namespace shapes stay untouched instead of silently losing client capabilities.
- */
+/** Lower one complete Codex image-gen namespace to public Responses function tools. */
 function flattenImageGenNamespace(tool: unknown): Record<string, unknown>[] | undefined {
   if (
     !isPlainObject(tool)
@@ -323,20 +306,7 @@ function normalizeImageGenFunctionCall(item: unknown): unknown {
   return item;
 }
 
-/**
- * Normalize Codex's private image-gen tool declaration for API-key Responses providers.
- *
- * A complete `image_gen` namespace is flattened to safe `image_gen__<tool>` aliases even when it is
- * the only image tool in the request. Replayed client calls are encoded to the same alias, including
- * legacy dotted calls from older compatibility attempts. When a usable alias replaces a client
- * image-gen declaration, the duplicate hosted `image_generation` entry is removed. Duplicate aliases
- * are resolved in stable container order: top-level tools first, then Responses Lite
- * `additional_tools` entries.
- *
- * This function is called only on the API-key path. ChatGPT forward mode understands the private
- * namespace and must keep it. Copy-on-write preserves the original request reference when no
- * namespace is flattened, hosted tool removed, or duplicate function discarded.
- */
+/** Normalize Codex's private image-gen tool declaration for API-key Responses providers. */
 export function normalizeImageGenClientTools(body: unknown): unknown {
   if (!isPlainObject(body)) return body;
 

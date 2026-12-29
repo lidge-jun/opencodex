@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { DICTS } from "../src/i18n/catalogs";
 import { buildManualEnv } from "../src/pages/claude-manual-env";
 
 const LOCALES = ["en", "de", "fr", "ja", "ko", "ru", "zh", "zh-TW"] as const;
@@ -22,12 +23,12 @@ const NEW_KEYS = [
   "claude.authSource.unknown",
 ];
 
-test("every locale carries the auth-mode keys", async () => {
+test("every locale carries the auth-mode keys", () => {
   const missing: string[] = [];
   for (const locale of LOCALES) {
-    const dict = await read(`../src/i18n/${locale}.ts`);
+    const dict: Record<string, string> = DICTS[locale];
     for (const key of NEW_KEYS) {
-      if (!dict.includes(`"${key}"`)) missing.push(`${locale}:${key}`);
+      if (!dict[key]) missing.push(`${locale}:${key}`);
     }
   }
   expect(missing).toEqual([]);

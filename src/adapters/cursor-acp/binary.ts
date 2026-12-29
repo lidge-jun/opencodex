@@ -1,15 +1,8 @@
 /**
- * Locating the official Cursor CLI (`cursor-agent`), checking its executable identity, and
- * refusing the unified Grok Build binary when it shadows `cursor-agent`.
- *
- * Mirrors GOAT2 `goat2-engine-cursor` (`args.rs`, `probe.rs`, `unified.rs`, `flavor.rs`):
- * - Default binary is `cursor-agent` (never bare `agent`), overrideable via an absolute
- *   `OPENCODEX_CURSOR_ACP_BIN` path.
- * - A version verdict is cached per `(realpath, dev/ino/size/mtime/ctime)` identity so a replaced
- *   binary is always re-probed; unreadable probes are never cached.
- * - Grok Build detection runs on `--version` output (with canonical path + SHA-256 comparison
- *   against `grok` binaries on PATH / `~/.grok/bin` / `~/.local/bin` without executing them) AND
- *   again on ACP `initialize` `agentInfo`.
+ * Locating the official Cursor CLI (`cursor-agent`), checking its executable identity, and refusing
+ * the unified Grok Build binary when it shadows `cursor-agent`. A version verdict is cached per
+ * `(realpath, dev/ino/size/mtime/ctime)` identity so a replaced binary is always re-probed;
+ * unreadable probes are never cached.
  */
 import { createHash } from "node:crypto";
 import { readFileSync, realpathSync, statSync } from "node:fs";
@@ -154,8 +147,7 @@ function discoverGrokPaths(pathEnv: string | undefined, home: string | undefined
 
 /**
  * Determine whether `programPath` is the same executable as any `grok` binary on `PATH`,
- * `~/.grok/bin`, or `~/.local/bin`, by canonical path or SHA-256 digest. Nothing discovered here is
- * executed.
+ * `~/.grok/bin`, or `~/.local/bin`, by canonical path or SHA-256 digest.
  */
 export function sharesGrokBuildBinary(
   programPath: string,
@@ -190,10 +182,7 @@ export type RunCursorVersion = (binary: string) => Promise<string | undefined>;
 
 const versionCache = new Map<string, { identity: string; verdict: CursorVersionProbe }>();
 
-/**
- * Probe `cursor-agent --version` once per executable identity. Refuses Grok Build binaries
- * immediately; unreadable probes are never cached so a fixed install recovers.
- */
+/** Probe `cursor-agent --version` once per executable identity. */
 export async function probeCursorVersion(
   binary: string,
   run: RunCursorVersion,

@@ -55,7 +55,6 @@ describe("a fast selector becomes a caller intent, not a decision", () => {
 
   test("fastMode:false suppresses the intent — the operator switch is not overridable by id", () => {
     const config = configWith({ fixture: provider({ models: ["m"], supportsServiceTier: true }) }, { fastMode: false });
-    // The selector still resolves: the id is understood, and the POLICY declines it.
     expect(parseSyntheticRowId("m--fast", config).fastRow).toEqual({ baseId: "m" });
     const decision = decideTier(
       fastPolicyForModel(config.providers.fixture, "m", "fixture"),
@@ -106,7 +105,6 @@ describe("surfaces that never parsed an effort row", () => {
   test("count_tokens and compact resolve Fast only, and nothing when the flag is off", () => {
     const config = configWith({ fixture: provider({ models: ["m"] }) }, { cursorEffortRows: true });
     expect(parseFastOnlyRowId(config, () => "m--fast")).toEqual({ baseId: "m" });
-    // An effort row is NOT acquired by these surfaces.
     expect(parseFastOnlyRowId(config, () => "m--high")).toBeNull();
     const off = configWith({ fixture: provider({ models: ["m"] }) }, { fastRows: false });
     expect(parseFastOnlyRowId(off, () => "m--fast")).toBeNull();

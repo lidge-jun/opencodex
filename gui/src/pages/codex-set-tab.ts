@@ -1,12 +1,6 @@
 import type { KeyboardEvent } from "react";
 
-/**
- * Tab state for the Codex Set page, shaped exactly like Logs/Debug: exclusive
- * tabpanels whose choice lives in the hash, not in component state alone. That is
- * what makes the tab survive a refresh, a bookmark, and back/forward — and it is
- * the pattern devlog 004 §A3 identifies as the one the ask actually names.
- */
-export type CodexSetTab = "multiauth" | "prompt" | "desktop" | "cli";
+type CodexSetTab = "multiauth" | "prompt" | "desktop" | "cli";
 const tabs: readonly CodexSetTab[] = ["multiauth", "prompt", "desktop", "cli"];
 
 export function readCodexSetTabFromHash(): CodexSetTab {

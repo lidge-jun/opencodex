@@ -1,25 +1,8 @@
-//! Who is allowed to end the process, and what has to happen first.
+//! Coordinated exit and runtime-drain state machine.
 //!
-//! Three gestures arrive looking like an exit: closing the window, the platform's own quit gesture
-//! (Cmd+Q on macOS, Alt+F4 on Windows, the window manager's close on Linux), and the tray's Quit
-//! item. Only the last one means "end the runtime". Until this module existed the shell had no
-//! `ExitRequested` handler, so the quit gesture went straight to `RunEvent::Exit`, which called
-//! `CommandChild::kill()` — a SIGKILL on Unix — on a keystroke the user reads as "hide".
-//!
-//! Tauri separates a user gesture from a programmatic exit: `RunEvent::ExitRequested` carries
-//! `code: None` for the gesture and `Some(_)` for `AppHandle::exit` or `AppHandle::restart`. What
-//! it cannot tell apart is the tray's Quit from an update's restart, and those end differently.
-//! [`ExitReason`] records which one asked. macOS needs one more thing on top, because its menu Quit
-//! never raises the event at all; see [`crate::menu`].
-//!
-//! Everything that stops the runtime funnels through one phase here — the tray's Quit, the tray's
-//! Stop, an update, and a window close on a session with no tray. Two of them running at once is
-//! two stops racing over one child, so a second one waits rather than starting its own.
-//!
-//! A drain that does not complete is **not** recorded as a drain. A quit may still proceed on one,
-//! because refusing to close is the worse answer and a standing runtime is recoverable. A restart
-//! may not: coming back onto a runtime that was never stopped puts the user on the old version
-//! while they believe they are on the new one.
+//! Window close and platform quit gestures hide when a tray is available; only explicit Quit,
+//! no-tray close, or coordinated update restart drains the app-owned runtime through bundled
+//! `ocx stop`. Failed drains allow Quit to proceed but refuse coordinated update restarts.
 
 use crate::{
     proxy::ProxyClient, runtime_stop, sidecar, tray_availability::TrayAvailability, update_drain,
@@ -123,15 +106,7 @@ impl RestartReadiness {
         }
     }
 
-    /// The one step the app itself offers after this outcome, for the update page.
-    ///
-    /// Only a drain that did not complete has one, and only where the tray exists. The install
-    /// hands the runtime back to the supervisor, which brings the old version back shortly, so a
-    /// plain retry meets the same runtime (#9674). The tray's Stop clears the wish for a runtime and
-    /// keeps it cleared through a failed update, so the next install finds the runtime gone and goes
-    /// on to the service and the installer. An install that lands while that Stop is still running
-    /// is refused as busy rather than deferred ([`ExitCoordinator::claim_restart_drain`]). The other
-    /// outcomes, and a session without a tray, have no step the app can name.
+    /// Recovery hint for the update page when a drain failed and a tray Stop action exists.
     pub fn recovery(self, tray_available: bool) -> Option<&'static str> {
         match self {
             Self::DrainFailed(_) if tray_available => {
@@ -146,11 +121,7 @@ impl RestartReadiness {
     }
 }
 
-/// Decide what an exit request means.
-///
-/// `reason` is what the app itself asked for and is `None` for a bare user gesture.
-/// `hides_to_tray` is D6: on a session with no usable tray there is nowhere to hide, so a close is
-/// a quit and takes the same graceful drain rather than leaving a running process unreachable.
+/// Decide how to handle an exit request (`reason` is `None` for bare window/quit gestures).
 pub fn decide(phase: ExitPhase, reason: Option<ExitReason>, hides_to_tray: bool) -> ExitDecision {
     match phase {
         ExitPhase::Spawning | ExitPhase::Stopping | ExitPhase::Draining => ExitDecision::Wait,
@@ -256,27 +227,12 @@ impl ExitCoordinator {
         inner.reason.get_or_insert(reason);
     }
 
-    /// Take ownership of the drain, and with it the reason the app is ending.
-    ///
-    /// Claiming the reason and moving out of `Idle` is one step on purpose. Split apart, a Quit
-    /// that claimed first could still be overtaken by an update that started the drain, and the app
-    /// would restart under a user who asked it to stop. `fallback` is only used when nothing has
-    /// claimed a reason yet.
-    ///
-    /// While a runtime is being started or stopped the answer is "not yet": the reason is recorded
-    /// and the drain is handed to whichever of [`ExitCoordinator::finish_spawn`] or
-    /// [`ExitCoordinator::finish_stop`] is holding the phase.
+    /// Atomically claim the ending reason and move into `Draining` (or defer across spawn/stop).
     pub fn claim_drain(&self, fallback: ExitReason) -> Option<ExitReason> {
         self.claim_drain_with(fallback, true)
     }
 
-    /// An update's claim on the drain.
-    ///
-    /// Unlike [`ExitCoordinator::claim_drain`] it never waits behind a runtime that is being
-    /// started or stopped. The update awaits its own drain and reports busy when it gets none, so a
-    /// restart recorded for later would be run by `finish_spawn` or `finish_stop` as a bare
-    /// `app.restart()` that installs nothing (#9674). It records nothing in that case, and the
-    /// update can be retried once the start or stop is done.
+    /// Update drain claim: fails as busy during spawn/stop instead of deferring a bare restart.
     pub fn claim_restart_drain(&self) -> Option<ExitReason> {
         self.claim_drain_with(ExitReason::CoordinatedRestart, false)
     }
@@ -326,16 +282,8 @@ impl ExitCoordinator {
         };
     }
 
-    /// Give a coordinated restart that is not going to happen back to a running app.
-    ///
-    /// An update drains before it installs. When the install then fails, or the drain itself did,
-    /// the drain's phase used to be the end of the road: `Drained` is terminal, so no runtime could
-    /// be started again and a bare window close quit the app. This returns the app to `Idle` with
-    /// no claimed reason and restores the runtime intent the update temporarily suppressed. A
-    /// retry requested while the drain was in flight wins too: aborting an older update must not
-    /// overwrite newer user intent. It touches nothing unless an update's restart holds the phase:
-    /// a quit is never aborted, and a
-    /// drain still running belongs to whoever runs it. Returns the phase and restored intent.
+    /// Return a settled coordinated restart to `Idle` and restore prior/newer runtime intent.
+    /// Never aborts a `UserQuit` or an in-flight drain.
     pub fn abort_restart(&self) -> Option<AbortedRestart> {
         let mut inner = self.inner();
         let left = inner.phase;
@@ -387,27 +335,17 @@ impl ExitCoordinator {
         }
     }
 
-    /// Reserve the right to start a runtime. False once something else owns the phase.
-    ///
-    /// The reservation exists instead of holding the lock across the spawn. Holding it would make
-    /// the main thread's exit handler wait on process creation, so a wedged spawn would be a Quit
-    /// that never responds. An exit arriving in between is deferred rather than lost — which is the
-    /// thing that must not happen, because a quit that reads "we own nothing" leaves the child it
-    /// just missed running forever.
+    /// Reserve spawn without holding the mutex across process creation; concurrent quits defer.
     pub fn begin_spawn(&self) -> bool {
         self.begin(ExitPhase::Spawning)
     }
 
-    /// Release the spawn reservation, handing back a reason that arrived meanwhile.
+    /// Release the spawn reservation, returning any exit reason deferred while spawning.
     pub fn finish_spawn(&self) -> Option<ExitReason> {
         self.finish(ExitPhase::Spawning)
     }
 
-    /// Reserve the runtime for a stop that does not end the app.
-    ///
-    /// A stop that takes the phase also stops the app wanting a runtime, in the same step, so the
-    /// runtime's exit can never reach the supervisor first. One that cannot take it stops nothing
-    /// and changes nothing: the runtime it would have stopped stays supervised.
+    /// Reserve the runtime for a non-exiting stop and clear `wanted` atomically.
     pub fn begin_stop(&self) -> bool {
         let mut inner = self.inner();
         if inner.phase != ExitPhase::Idle {
@@ -463,11 +401,7 @@ impl Default for ExitCoordinator {
     }
 }
 
-/// The platform's quit gesture, and what closing the window means.
-///
-/// It is not a request to end. D2 makes it mean the same thing on all three platforms: hide where
-/// there is a tray to come back from, and a graceful quit where there is not. Closing the window
-/// arrives here too: one decision point, so the two gestures cannot drift apart.
+/// Handle a window close or platform quit gesture: hide to tray, or drain when no tray exists.
 pub fn gesture(app: &AppHandle) {
     let Some(coordinator) = app.try_state::<ExitCoordinator>() else {
         return;
@@ -487,11 +421,7 @@ pub fn request(app: &AppHandle, reason: ExitReason) {
     app.exit(0);
 }
 
-/// Stop the runtime without ending the app: the tray's Stop item.
-///
-/// It takes the same phase the quit path takes, so pressing Stop twice, or Stop and then Quit, or
-/// Stop during an update, is one execution rather than two racing over one child. Unlike a quit it
-/// returns the coordinator to idle, because the app is still running and may start a runtime again.
+/// Stop the runtime without ending the app, serialized through the coordinator.
 pub fn request_stop(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -588,7 +518,7 @@ async fn finish_and_exit_after(app: &AppHandle, reason: ExitReason) {
     match (reason, verdict) {
         (ExitReason::UserQuit, _) => app.exit(0),
         (ExitReason::CoordinatedRestart, DrainVerdict::Drained) => {
-            crate::process_spawn::with_spawn(|| app.restart());
+            crate::process_spawn::with_launcher(|| app.restart());
         }
         (ExitReason::CoordinatedRestart, _) => {
             crate::logging::log_once("the update restart was refused", verdict.describe());
@@ -625,12 +555,7 @@ pub async fn prepare_restart(app: &AppHandle) -> RestartReadiness {
     RestartReadiness::after_drain(drained, verdict)
 }
 
-/// A service running this app's own executable is not this app's child, so the drain left it
-/// serving: when this app never started a runtime, and when its child has since given the port to
-/// that service (the drain then reads the listener as foreign). What the bundled resolve sees live
-/// decides, not what this process once spawned; the installer would otherwise meet that file in
-/// use. Only after a drain that succeeded; a stop that fails keeps the installer from starting
-/// (#8938).
+/// Stop any bundled background service after a successful drain so the updater never hits a locked binary.
 async fn with_service_stopped<F, Fut>(verdict: DrainVerdict, stop: F) -> DrainVerdict
 where
     F: FnOnce() -> Fut,
@@ -653,23 +578,10 @@ where
 
 /// Come back, once the installer has finished and returned.
 pub fn complete_restart(app: &AppHandle) -> ! {
-    crate::process_spawn::with_spawn(|| app.restart())
+    crate::process_spawn::with_launcher(|| app.restart())
 }
 
-/// Stop the runtime this app owns and confirm it is gone.
-///
-/// Ownership is re-established here rather than read off a flag. A flag set when the child was
-/// spawned says nothing about the process answering the endpoint now: the child can have exited and
-/// a service can have taken the port back. Sending an owner's stop to that listener is sending it
-/// to somebody else's runtime, so the pid is checked first and a listener that cannot be identified
-/// is left alone.
-///
-/// The stop itself is the bundled `ocx stop` (D4), not a management call from inside this process.
-/// The CLI's stop owns the receipt-backed teardown, the drain, the Windows respawn verification and
-/// the client-configuration restore, and an in-process endpoint cannot own its own teardown: launchd
-/// and systemd can terminate the request handler during self-unload. Nothing kills the child either
-/// — the original path did, with `CommandChild::kill()`, a SIGKILL on Unix that cut off exactly the
-/// work the CLI's stop exists to finish.
+/// Re-confirm live PID ownership, then gracefully stop the app-owned runtime via bundled `ocx stop`.
 async fn drain_current(app: &AppHandle, for_update: bool) -> DrainVerdict {
     let Some((proxy, child_pid, watch)) = app
         .try_state::<AppState>()

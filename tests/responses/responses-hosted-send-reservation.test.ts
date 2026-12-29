@@ -88,7 +88,6 @@ for (const kind of ["search", "image", "video"] as const) {
     } finally { override.mockRestore(); }
   }));
   test(`${kind} sent failure cannot restore capacity for a next target`, async () => hostedSendFixture(kind, "failover", async f => {
-    // A three-target Combo has a six-send shared ceiling; prior work already occupies four.
     f.budget.used = 4;
     let first = 0, second = 0, third = 0;
     f.config.providers.a!.fetch = (async () => { first++; return Response.json({ error: { message: "synthetic upstream failure" } }, { status: 500 }); }) as unknown as typeof fetch;

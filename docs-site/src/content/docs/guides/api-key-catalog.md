@@ -1198,27 +1198,27 @@ without an active conversation owner, and persistent/resumable sessions with `--
 
 Each additional account is a profile with its own Claude Code directory under
 `~/.opencodex/claude-cli-profiles/`. The existing sign-in is the `default` profile and OpenCodex never
-changes it. Profiles are managed through the [management API](/reference/management-api/#claude-code-accounts)
-on the machine that runs OpenCodex. There is no dashboard page or `ocx` command for them yet.
+changes it. Manage profiles with [`ocx account claude-cli`](/reference/cli/providers-accounts/#accounts-of-cli-backed-providers)
+or the [management API](/reference/management-api/#claude-code-accounts) on the machine that runs OpenCodex.
+There is no dashboard page for them yet.
 
-1. Send `{"action":"add"}` to `POST /api/claude-cli/accounts`. You may add a `label` or `name`. Without
-   them the profile is called `account-2`, `account-3` and so on.
-2. Run the `loginCommand` from the response and sign in. It is written for PowerShell on Windows and
-   for a POSIX shell elsewhere.
-3. Send `{"name":"account-2"}` to `POST /api/claude-cli/accounts/refresh-quota` to read the account's
-   email, plan and quota. This sends no model request.
+1. Run `ocx account claude-cli add`. You may add a name or `--label`. Without them the profile is called
+   `account-2`, `account-3` and so on.
+2. Run the sign-in command it prints. It is written for PowerShell on Windows and for a POSIX shell elsewhere.
+3. Run `ocx account claude-cli refresh-quota account-2` to read the account's email, plan and quota. This
+   sends no model request.
 
 The pool strategy decides which account serves a request. Set it with
-`PUT /api/claude-cli/accounts/settings`:
+`ocx account claude-cli settings --strategy <name>`:
 
-| `strategy` | Behavior |
+| Strategy | Behavior |
 | --- | --- |
 | `sticky-cache` (default) | Stays on the last account that worked, which keeps Anthropic's prompt cache useful. It starts with the selected account and moves when that account is unavailable. |
 | `round-robin` | Takes the available accounts in turn. |
 | `least-used` | Prefers the account with the lowest recorded usage for the requested model. Accounts without a reading come last. |
 | `pinned` | Uses only the selected account. If it is missing, requests fail with `claude_cli_account_unavailable`. |
 
-Select an account with `{"action":"select","name":"account-2"}`.
+Select an account with `ocx account claude-cli use account-2`.
 
 - **Switching accounts during a request:** when an account reports a usage limit or a sign-in error
   before any output, OpenCodex can repeat the request on the next available account. Once output has
@@ -1231,10 +1231,10 @@ Select an account with `{"action":"select","name":"account-2"}`.
   known profile, for example one from another provider, is served by the pool. If you sign a profile in to
   another account, its open tool calls continue there.
 - **Subagents, combos and remote devices:** they may use this provider by default. To allow only local
-  interactive requests, set `"delegationMode":"local-interactive-only"` or start OpenCodex with
+  interactive requests, run `ocx account claude-cli settings --delegation-mode local-interactive-only` or start OpenCodex with
   `OCX_CLAUDE_CLI_DELEGATION=0`. The environment variable overrides the saved setting, and `1` allows
   every request.
-- **Removing an account:** use `DELETE /api/claude-cli/accounts?name=account-2`. OpenCodex waits up to 10
+- **Removing an account:** run `ocx account claude-cli remove account-2 --yes`. OpenCodex waits up to 10
   seconds for running requests and answers HTTP 409 `profile_in_use` if they are still going. The selected
   account of a `pinned` pool cannot be removed (HTTP 409 `profile_pinned`), so select another one first. While a
   removal runs, pinning the pool to that account answers HTTP 409 `profile_in_use`. Removal
@@ -1242,7 +1242,7 @@ Select an account with `{"action":"select","name":"account-2"}`.
   the Keychain item cannot be deleted, the profile stays and the answer is HTTP 409
   `keychain_cleanup_failed`.
 
-Automatic usage checks can be turned off with `"autoQuotaProbe":false`. Limits that the CLI reports itself
+Turn automatic usage checks off with `ocx account claude-cli settings --auto-quota-probe off`. Limits that the CLI reports itself
 still apply.
 
 ## Antigravity CLI (ACP, local)
@@ -1451,13 +1451,13 @@ the `mistral` API preset: Vibe owns its sign-in, and OpenCodex never gives the a
 - **Model:** the only model is `vibe`; each turn uses the model configured in Vibe itself.
 - **Delegation is open by default.** After an upgrade, admitted remote and Hub callers, subagents, combos,
   routing profiles, memory tasks and automatic compaction can use your Vibe sign-in. To allow only local
-  interactive turns, set `restrictToLocalInteractive` to `true` on the provider row or send
-  `{"restrictToLocalInteractive":true}` to `PUT /api/vibe-acp/settings` for all Vibe profiles.
+  interactive turns, set `restrictToLocalInteractive` to `true` on the provider row or run
+  `ocx account vibe-acp settings --restrict-to-local-interactive on` for all Vibe profiles.
   Start the proxy with `OCX_VIBE_ACP_DELEGATION=0` to force the restriction or
   `OCX_VIBE_ACP_DELEGATION=1` to allow delegation. Unset it to use saved settings.
   Restricted turns receive HTTP 403 with `vibe_acp_interactive_only` or `vibe_acp_local_only`.
-- **Profiles.** On the proxy host, send `{"action":"add"}` to `POST /api/vibe-acp/accounts` and run the returned
-  sign-in command. An optional `label` names the profile. Blank labels start at `account-2`.
+- **Profiles.** On the proxy host, run `ocx account vibe-acp add` and then the sign-in command it prints.
+  An optional `--label` names the profile. Without one the names start at `account-2`.
   The default `sticky-cache` strategy keeps using the selected profile while available. A rate limit can switch
   the turn once to another signed-in profile before output or tool activity. A pinned profile stays fixed.
   OpenCodex never retries the turn on the Mistral API.

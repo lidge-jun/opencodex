@@ -402,6 +402,14 @@ describe("grok-legacy-oauth 0-turn billing/credits quota probe", () => {
     expect(monthly.status).toBe("ok");
     expect(monthly.source).toBe("billing_monthly");
     expect(monthly.quota?.monthlyPercent).toBe(25);
+    for (const [used, expected] of [[2900, 29], [5800, 58]] as const) {
+      const scaled = await probeGrokLegacyCreditsQuota({ accessToken: token }, {
+        fetch: (async (input: string | URL | Request) => jsonResponse(
+          String(input) === GROK_LEGACY_BILLING_CREDITS_URL ? { config: {} } : { config: { monthlyLimit: 10_000, used, billingPeriodEnd: "2027-02-01T00:00:00Z" } },
+        )) as typeof globalThis.fetch,
+      });
+      expect(scaled.quota?.monthlyPercent).toBe(expected);
+    }
 
     // Timeout while streaming the quota response body returns status:"error" (timeout) instead of rejecting.
     const timeoutStream = new ReadableStream({

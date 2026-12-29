@@ -1,16 +1,13 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
 import { LanguageProvider } from "../src/i18n/provider";
 import Models from "../src/pages/Models";
 
-const globals = [
-  "document", "window", "navigator", "localStorage", "sessionStorage",
-  "IS_REACT_ACT_ENVIRONMENT", "setInterval", "clearInterval", "fetch",
-] as const;
-let previousGlobals: Record<(typeof globals)[number], PropertyDescriptor | undefined>;
+let dom: DomHarness;
 let testWindow: Window;
 let container: HTMLElement;
 let root: Root | null = null;
@@ -35,40 +32,27 @@ interface MountOptions {
 
 beforeEach(() => {
   clearClientResourceStoresForTests();
-  previousGlobals = Object.fromEntries(
-    globals.map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]),
-  ) as typeof previousGlobals;
   root = null;
-  testWindow = new Window({ url: "http://localhost/" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    sessionStorage: { configurable: true, value: testWindow.sessionStorage },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-    setInterval: { configurable: true, value: () => 1 },
-    clearInterval: { configurable: true, value: () => {} },
-  });
+  dom = installDom({ windowGlobals: ["sessionStorage"], saveGlobals: ["setInterval", "clearInterval", "fetch"], createHost: true });
+  testWindow = dom.window;
+  container = dom.host;
+  dom.setGlobal("setInterval", () => 1);
+  dom.setGlobal("clearInterval", () => {});
   testWindow.localStorage.setItem("ocx-models-collapsed:v2", JSON.stringify([]));
-  container = testWindow.document.createElement("div");
-  testWindow.document.body.appendChild(container as never);
 });
 
 afterEach(async () => {
-  clearClientResourceStoresForTests();
   try {
+    clearClientResourceStoresForTests();
     if (root) {
       const current = root;
       await act(async () => { current.unmount(); });
     }
   } finally {
-    root = null;
-    testWindow.close();
-    for (const key of globals) {
-      const descriptor = previousGlobals[key];
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else Reflect.deleteProperty(globalThis, key);
+    try {
+      root = null;
+    } finally {
+      await dom.teardown();
     }
   }
 });

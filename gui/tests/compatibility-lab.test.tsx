@@ -1,6 +1,7 @@
 /** @jsxImportSource react */
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
@@ -29,8 +30,7 @@ import { modelsTabHash, readModelsTab } from "../src/pages/models-tab";
 import { resolveAppHashChange } from "../src/app-routing";
 
 const originalFetch = globalThis.fetch;
-let restoreGlobals: (() => void) | undefined;
-let previousLanguageDescriptor: PropertyDescriptor | undefined;
+let dom: DomHarness;
 let testWindow: Window;
 
 const API_BASE = "http://127.0.0.1:4096";
@@ -224,32 +224,17 @@ function installLabFetch(opts: FetchOptions = {}) {
 
 beforeEach(() => {
   clearClientResourceStoresForTests();
-  testWindow = new Window({ url: "http://localhost/#models" });
-  previousLanguageDescriptor = Object.getOwnPropertyDescriptor(globalThis.navigator, "language");
-  Object.defineProperty(globalThis.navigator, "language", { configurable: true, value: "en-US" });
-  const keys = ["document", "window", "localStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-  const previous = Object.fromEntries(keys.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)])) as Record<(typeof keys)[number], PropertyDescriptor | undefined>;
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
-  restoreGlobals = () => {
-    for (const key of keys) {
-      const descriptor = previous[key];
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else delete (globalThis as Record<string, unknown>)[key];
-    }
-    if (previousLanguageDescriptor) Object.defineProperty(globalThis.navigator, "language", previousLanguageDescriptor);
-  };
+  dom = installDom({ url: "http://localhost/#models", navigatorLanguage: "en-US" });
+  testWindow = dom.window;
 });
 
-afterEach(() => {
-  restoreGlobals?.();
-  globalThis.fetch = originalFetch;
-  clearClientResourceStoresForTests();
-  testWindow.close();
+afterEach(async () => {
+  try {
+    await dom.teardown();
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearClientResourceStoresForTests();
+  }
 });
 
 async function waitFor(predicate: () => boolean, timeoutMs = 3000): Promise<void> {
@@ -264,7 +249,7 @@ async function renderMatrix(active = true): Promise<{ root: Root; container: HTM
   const { createRoot } = await import("react-dom/client");
   const container = testWindow.document.createElement("div");
   testWindow.document.body.appendChild(container);
-  const root = createRoot(container);
+  const root = dom.trackRoot(createRoot(container));
   await act(async () => {
     root.render(<LanguageProvider><CompatibilityMatrix apiBase={API_BASE} active={active} /></LanguageProvider>);
   });
@@ -276,7 +261,7 @@ async function mountModels(hash = "#models"): Promise<{ root: Root; container: H
   const { createRoot } = await import("react-dom/client");
   const container = testWindow.document.createElement("div");
   testWindow.document.body.appendChild(container);
-  const root = createRoot(container);
+  const root = dom.trackRoot(createRoot(container));
   await act(async () => { root.render(<LanguageProvider><Models apiBase={API_BASE} /></LanguageProvider>); });
   await act(async () => { await Promise.resolve(); });
   return { root, container };

@@ -1,19 +1,3 @@
-/**
- * Relocation equivalence for the Lab/core compatibility split.
- *
- * Phase 3 moved subject resolution, the catalog snapshot, the projection read, and
- * attachCompatibilityEvidence out of assemble.ts into a provider behind a slot. The
- * evaluator treats a defined-but-empty compatibility object differently from an absent
- * one, so the shape has to match the pre-split behavior exactly:
- *
- *   requirements present + provider registered -> every candidate gets an object, even
- *                                                 candidates whose subject cannot resolve
- *   no provider registered                     -> compatibility is absent everywhere, and
- *                                                 scoring falls back to capability/health/
- *                                                 quota/cost as it did before CL-06
- *
- * devlog/_fin/260814_lab_core_decoupling/030_router_and_startup_activation.md
- */
 import { describe, expect, test } from "bun:test";
 import { assemblePolicyCandidateEvidence } from "../../src/routing/compatibility/assemble";
 import { setCompatibilityEvidenceProvider, resetCompatibilityEvidenceProviderForTests } from "../../src/routing/compatibility/provider-slot";

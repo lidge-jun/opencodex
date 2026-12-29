@@ -4,15 +4,9 @@ import { formatUsageReport } from "../../src/cli/usage-report";
 /** formatUsageReport returns lines; assertions here are about rendered text. */
 const joinReport = (input: Parameters<typeof formatUsageReport>[0]): string => formatUsageReport(input).join("\n");
 import { formatAccountTable, type AccountRowForTest } from "../../src/cli/account";
+import { providerQuotaLine } from "../../src/cli/account-extended";
 import { fetchRows, type AccountDeps } from "../../src/cli/account-api";
 
-/**
- * #2700, #2703: the CLI discarded fields the API already returned.
- *
- * Each case here is a field that existed on the wire, was declared in a type, and never
- * reached the operator -- the failure mode where the code typechecks, the renderer reads
- * correctly, and only the output is wrong.
- */
 describe("#2700 usage report renders per-account totals", () => {
   const base = {
     range: "7d",
@@ -119,7 +113,8 @@ describe("#2703 paused state and the 5h window reach the operator", () => {
 
   test("a 5h-only quota renders instead of collapsing to a dash", () => {
     const out = formatAccountTable([row({ quota: { fiveHourPercent: 42 } })], true);
-    expect(out).toContain("5h 42%");
+    expect(out).toContain("5h 58% left");
+    expect(providerQuotaLine("openai", { provider: "openai", quota: { shortPercent: 42 } })).toContain("5h 58% left");
   });
 });
 
@@ -368,13 +363,6 @@ describe("#2705 access key usage columns", () => {
   });
 });
 
-/**
- * The OAuth account DTO declares `plan` optional because older proxies never sent it.
- * An absent key means the proxy predates tier reporting while `plan: null` means the
- * proxy checked and found no tier -- the same silently-wrong-output class of defect as
- * the fields above, one layer earlier: the wire value was fine and the projection
- * rewrote it.
- */
 describe("OAuth plan field preserves the wire presence signal", () => {
   const deps = (accounts: Array<Record<string, unknown>>): AccountDeps => ({
     baseUrl: "http://127.0.0.1:10100",

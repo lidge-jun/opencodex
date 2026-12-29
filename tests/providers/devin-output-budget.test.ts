@@ -10,15 +10,6 @@ import { createTranslatorBudget } from "../../src/lib/translator-budget";
 import type { AdapterEvent, OcxParsedRequest, OcxProviderConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
-/**
- * The output budget a Devin turn actually sends.
- *
- * CompletionConfiguration #2 is the output cap; #3 is `max_newlines`, which
- * the adapter holds at a fixed large value. A caller that names no cap has to
- * reach the configured budget, then the catalog's own ceiling for the selected
- * row (ModelInfo #13), without the context window leaking into the field that
- * decides how long the answer may run.
- */
 describe("Devin output budget on the wire", () => {
   const apiKey = "ocx-devin-output-fixture";
   const host = "https://server.codeium.com";

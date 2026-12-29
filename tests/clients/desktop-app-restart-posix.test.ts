@@ -169,8 +169,6 @@ describe.skipIf(process.platform === "win32")("macOS desktop restart", () => {
   });
 
   test("a ps probe that throws reports process_probe_failed, not no_targets", () => {
-    // #2557 in its macOS form: "we could not look" must never be reported as
-    // "the app is not running".
     const calls: Call[] = [];
     const result = restartCodexDesktopApp(darwinIo({ calls, psThrows: true }));
     expect(result.reason).toBe("process_probe_failed");
@@ -228,13 +226,6 @@ describe.skipIf(process.platform === "win32")("macOS desktop restart", () => {
 });
 
 describe.skipIf(process.platform === "win32")("a stop is only ever claimed when the enumeration agrees (measured on Windows)", () => {
-  // The defect this pins was invisible to ten rounds of code review and surfaced in the
-  // first thirty seconds of running the ladder on a real Windows host: it reported
-  // {"stopped":[27788],"surviving":[],"relaunch":"started"} while the app kept its
-  // original pid AND start time throughout. A pid-based liveness probe is a weaker
-  // instrument than the platform's own process list, and when the two disagree the list
-  // wins - otherwise the ladder relaunches into an app that never quit and tells the
-  // operator it restarted.
   test("liveness saying dead does not override an enumeration that still lists the process", () => {
     const calls: Call[] = [];
     const result = restartCodexDesktopApp({
@@ -257,7 +248,6 @@ describe.skipIf(process.platform === "win32")("a stop is only ever claimed when 
     expect(result.surviving).toEqual([15901]);
     expect(result.relaunch).toBe("skipped");
     expect(result.reason).toBe("targets_survived");
-    // And crucially: no relaunch beside a live app.
     expect(calls.some(call => call.file === "/usr/bin/open")).toBe(false);
   });
 

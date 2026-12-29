@@ -25,21 +25,12 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-// The product gateway authenticates the X-API-Key and then requires a User-Agent it can parse a
-// client version from: a bare default fetch/axios UA answers 400 {"code":12403,"msg":"check ua,
-// get coding copilot version error"} (measured 260923 on www.codebuddy.cn and
-// copilot.tencent.com). The CLI's own UA shape is `CLI/<version> CodeBuddy/<version>`; the
-// version VALUE is not validated (CLI/0.0.1 measures fine), so a fixed recent shape is stable
-// until the vendor tightens it — and a rejection then degrades through the same failure path as
-// any other discovery failure.
+// The product gateway authenticates the X-API-Key and then requires a User-Agent it can parse a client
+// version from: a bare default fetch/axios UA answers 400 {"code":12403,"msg":"check ua, get coding
+// copilot version error"} (measured 260923 on www.codebuddy.cn and copilot.tencent.com).
 const CLI_USER_AGENT = "CLI/2.126.0 CodeBuddy/2.126.0";
 
-/**
- * Read at most `cap` bytes of an untrusted upstream body, then stop reading. A body that
- * would cross the cap is cancelled at the reader the moment the crossing chunk arrives, so a
- * malformed or compromised upstream cannot make discovery buffer an unbounded response (the
- * same contract as the vision sidecar's bounded error-body read).
- */
+/** Read at most `cap` bytes of an untrusted upstream body, then stop reading. */
 async function readBoundedBodyText(res: Response, cap: number): Promise<
   | { ok: true; text: string }
   | { ok: false; reason: "exceeded" | "read" }
@@ -74,18 +65,7 @@ function declaredLengthExceeds(response: Response, cap: number): boolean {
   return Number.isSafeInteger(declared) && declared > cap;
 }
 
-/**
- * Parse the key-scoped roster out of the product configuration envelope.
- *
- * `GET {canonicalBaseUrl}/v3/config` with the configured key answers the KEY's own account
- * configuration: `data.agents[].models` is exactly the roster the CLI's `--help` prints for a
- * signed-in account of that key (measured 260923: 17 ids, byte-identical), and `data.models`
- * carries per-model metadata for the wider account catalog. An absent or invalid key answers
- * the anonymous envelope instead — no `agents` array and an empty `models` list — so the roster
- * is proven to belong to the key by construction: it only exists when the key authenticated.
- * `custom:*` selectors are per-user CLI configuration pointing at operator-defined upstreams,
- * not shared catalog rows, and are excluded.
- */
+/** Parse the key-scoped roster out of the product configuration envelope. */
 export function parseCodeBuddyConfigRoster(body: unknown): CodeBuddyModelsResult {
   if (!isPlainObject(body)) return { ok: false, error: "invalid_output" };
   const data = body.data;
@@ -115,19 +95,7 @@ export function parseCodeBuddyConfigRoster(body: unknown): CodeBuddyModelsResult
   return models.length > 0 ? { ok: true, models } : { ok: false, error: "empty" };
 }
 
-/**
- * Discover the roster that belongs to this exact key from the product configuration endpoint.
- *
- * The previous design parsed `codebuddy --help`, whose roster reflects the CLI's signed-in
- * account under the caller's home — a key of a different account (or a wrong key) still
- * observed the signed-in account's roster, so caching it under the key's fingerprint could
- * advertise another account's models for that key (review on #5147). The configuration request
- * authenticates with the key itself, so the roster it returns is the key's own: the CLI binary,
- * its login state, and the caller's home are all irrelevant to the answer. Measured 260923
- * against www.codebuddy.cn (CN): a valid key answers `data.agents[0].models` with the same 17
- * ids the CLI prints when signed in to that account; an invalid or absent key answers the
- * anonymous envelope with no agents and no models.
- */
+/** Discover the roster that belongs to this exact key from the product configuration endpoint. */
 export async function fetchCodeBuddyModels(
   profile: CodeBuddyProfile,
   apiKey: string,

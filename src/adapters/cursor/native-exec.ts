@@ -63,8 +63,7 @@ export type CursorNativeExecDeps = CursorNativeNetworkDeps & CursorNativeToolDep
 
 /**
  * Execution context for a Cursor stream: the per-call executors plus the MCP tool definitions
- * advertised to the server via `requestContextResult`. Without `mcpToolDefs`, the server is
- * never told any MCP tools exist, so it never sends `mcpArgs`.
+ * advertised to the server via `requestContextResult`.
  */
 export interface CursorNativeExecContext extends CursorNativeExecDeps {
   /** Stable owner for background shells created by this transport session. */
@@ -87,12 +86,7 @@ export interface CursorNativeExecContext extends CursorNativeExecDeps {
 
 const REDIRECT_HINT_MAX_TOOLS = 16;
 
-/**
- * Catalog-aware redirect for denied Cursor-native fs/shell/fetch attempts. Code mode must point
- * inside freeform `exec`, since the default refusal names top-level shell tools it does not expose.
- * When no execution path exists, name the actual client and configured MCP tools instead and stay
- * neutral about their capabilities, so a listed file/search/fetch tool is never contradicted.
- */
+/** Catalog-aware redirect for denied Cursor-native fs/shell/fetch attempts. */
 export function cursorNativeExecRedirectHint(
   tools: readonly Pick<OcxTool, "namespace" | "name" | "freeform">[] | undefined,
   mcpToolDefs: readonly Pick<McpToolDefinition, "name" | "providerIdentifier">[] = [],
@@ -101,16 +95,12 @@ export function cursorNativeExecRedirectHint(
   if (cursorUsesPlainToolWording(modelId)) return cursorPlainNativeExecRedirectHint(tools, mcpToolDefs);
   const clientTools = tools ?? [];
   if (cursorRequestHasShellAlias(clientTools)) return undefined;
-  // Code mode (freeform unified `exec`, no bare shell bridge): the default bridge wording names
-  // top-level shell tools this catalog does not expose, so the model probes for tools that cannot
-  // exist. Redirect INSIDE `exec` instead — shell, file, search, and fetch are nested helpers of
-  // the code cell. The caller supplies the active-turn catalog, so no tool_choice re-filter here.
+  // Code mode (freeform unified `exec`, no bare shell bridge): the default bridge wording names top-level
+  // shell tools this catalog does not expose, so the model probes for tools that cannot exist.
   if (cursorRequestUsesCodeMode(clientTools)) return cursorCodeModeExecRedirectHint();
   if (cursorRequestHasExecutionPath(clientTools)) return undefined;
   // Client tools are advertised under OCX_RESPONSES_TOOL_PROVIDER, so the harness shows them as
   // `mcp_<provider>_<wire name>`; configured MCP servers are advertised under their own provider id.
-  // A request with no client tools but configured MCP tools still gets those named; a request that
-  // advertises nothing at all keeps the default bridge wording.
   const names = [...new Set([
     ...clientTools.map(tool => cursorToolWireName(tool, clientTools)),
     ...mcpToolDefs.map(def => `mcp_${def.providerIdentifier}_${def.name}`),
@@ -127,11 +117,8 @@ export function cursorNativeExecRedirectHint(
   );
 }
 
-/**
- * Code-mode half of the redirect above: the only execution surface is the freeform `exec` cell,
- * so the denial names the nested helpers instead of the missing flat bridge. The result-echo
- * sentence is the shared canonical wording tool-guidance emits for the same isolate.
- */
+// Code-mode half of the redirect above: the only execution surface is the freeform `exec` cell, so the
+// denial names the nested helpers instead of the missing flat bridge.
 function cursorCodeModeExecRedirectHint(): string {
   return (
     `Re-issue this operation NOW through the \`${CODEX_UNIFIED_EXEC_TOOL}\` tool: this turn uses Codex code mode, so \`${CODEX_UNIFIED_EXEC_TOOL}\` takes a JavaScript body and shell, file, search, and fetch are nested helpers called INSIDE that body as \`await tools.<name>(...)\`, for example \`text(await tools.exec_command({cmd: "ls"}))\`. `
@@ -146,14 +133,7 @@ export function cursorUnsafeNativeLocalExecEnabled(input: Pick<CursorNativeExecC
   return input.unsafeAllowNativeLocalExec === true;
 }
 
-/**
- * Content-addressed blob store shared across streams. Bounded: without eviction a long-running
- * proxy accumulates every conversation's prompt blobs forever (unbounded memory) and any stale
- * blob stays servable indefinitely — a cross-conversation contamination enabler if Cursor's
- * server-side state ever references old ids (devlog 260702 P0). Continuation requests re-store
- * their blobs on every turn (`rootPromptMessages` → `storeCursorBlob`), so TTL + cap eviction is
- * safe for live sessions: only genuinely abandoned entries age out.
- */
+/** Content-addressed blob store shared across streams. */
 const BLOB_TTL_MS = 15 * 60_000;
 const BLOB_MAX_ENTRIES = 4_096;
 const BLOB_MAX_ENTRY_BYTES = 16 * 1024 * 1024;
@@ -277,11 +257,7 @@ function scheduleBlobExpiryAccounting(now: number): void {
   blobExpiryAccountingTimer.unref?.();
 }
 
-/**
- * O(1) class/timer update for a newly admitted key when no other row changed.
- * Full-map recompute stays on replacement, eviction, pin changes, and TTL fire —
- * the 4096-entry ceiling fill must not walk the store on every remote admit.
- */
+/** O(1) class/timer update for a newly admitted key when no other row changed. */
 function accountAdmittedBlob(k: string, entry: CursorBlobEntry, now: number): void {
   const requestPinned = entry.requestPins.size > 0;
   const expired = isExpired(entry, now);
@@ -419,12 +395,11 @@ function setBlob(
       if (blobRequestScopes.has(scope)) requestPins.add(scope);
     }
   }
-  // A pin is only attached when the scope still has live UNSEALED state:
-  // sealing fixes the advertised key set (locked contract), so a remote
-  // setBlobArgs arriving after seal must not extend the pin set — and a
-  // sealed scope whose advertised keys have all hydrated is already deleted,
-  // so attaching its stale token would create a permanent untracked pin the
-  // terminal release could never clear (reviews C1-1/C2-1).
+  // A pin is only attached when the scope still has live UNSEALED state: sealing fixes the advertised key
+  // set (locked contract), so a remote setBlobArgs arriving after seal must not extend the pin set — and
+  // a sealed scope whose advertised keys have all hydrated is already deleted, so attaching its stale
+  // token would create a permanent untracked pin the terminal release could never clear (reviews
+  // C1-1/C2-1).
   const scopeState = requestScope ? blobRequestScopes.get(requestScope) : undefined;
   if (requestScope && scopeState && !scopeState.sealed) requestPins.add(requestScope);
   const entry: CursorBlobEntry = {
@@ -460,15 +435,7 @@ function getBlob(k: string): Uint8Array | undefined {
   return entry.data;
 }
 
-/**
- * Raw blob IDs up to this size keep their hex passthrough (every ID the live
- * protocol carries is a 32-byte digest). Anything larger maps to a fixed-size
- * SHA-256 hex of the raw bytes — the derivation is symmetric across
- * setBlobArgs/getBlobArgs, so the round-trip still works, but a hostile or
- * malformed multi-MiB ID can never become an unbounded hex Map key.
- * The `h:`/`d:` prefix domain-separates the two namespaces: a digested ID's
- * key can never collide with a raw 32-byte ID that happens to BE that digest.
- */
+/** Raw blob IDs up to this size keep their hex passthrough (every ID the live protocol carries is a 32-byte digest). */
 const MAX_BLOB_ID_PASSTHROUGH_BYTES = 64;
 
 function key(bytes: Uint8Array): string {
@@ -476,11 +443,7 @@ function key(bytes: Uint8Array): string {
   return `d:${createHash("sha256").update(bytes).digest("hex")}`;
 }
 
-/**
- * Store a blob (SHA-256 keyed) in the shared map that `handleCursorNativeKv` serves, and return its
- * blob id. Cursor's `rootPromptMessagesJson`/turn entries are blob IDS, not inline content — the
- * server fetches the bytes back via `getBlobArgs`. Mirrors jawcode `createBlobId`/`storeCursorBlob`.
- */
+/** Store a blob (SHA-256 keyed) in the shared map that `handleCursorNativeKv` serves, and return its blob id. */
 export class CursorBlobAdmissionError extends Error {
   readonly code = "cursor_blob_capacity";
 
@@ -523,14 +486,7 @@ export function storeCursorBlob(data: Uint8Array, requestScope?: CursorBlobReque
   return blobId;
 }
 
-/**
- * Stored byte length of one blob, or null when it is not in the store.
- *
- * Size only, never content: the envelope guard needs to measure the FINAL root set, which mixes
- * roots minted this turn with roots carried inside a checkpoint. Reading them back through a
- * hydration path would both defeat the request-scope sealing and log served bytes for a request
- * that may never be sent.
- */
+/** Stored byte length of one blob, or null when it is not in the store. */
 export function cursorBlobByteLength(blobId: Uint8Array): number | null {
   const entry = blobs.get(key(blobId));
   return entry ? entry.data.byteLength : null;
@@ -552,11 +508,9 @@ export function cursorBlobTextForEstimate(blobId: Uint8Array): string | null {
 }
 
 /**
- * Serve-time integrity for content-addressed blobs (devlog 260826_cursor_responses_gap 080):
- * a raw 32-byte blob id IS the SHA-256 of its bytes, so served data whose digest mismatches
- * the id means in-store corruption — the splice signature behind garbled replayed tool
- * results. Ids longer than 32 bytes (digested-key namespace) and server-minted ids are not
- * content-addressed and always pass.
+ * Serve-time integrity for content-addressed blobs: a raw 32-byte blob id IS the SHA-256 of its
+ * bytes, so served data whose digest mismatches the id means in-store corruption — the splice
+ * signature behind garbled replayed tool results.
  */
 export function cursorBlobServeIntegrityOk(blobId: Uint8Array, served: Uint8Array): boolean {
   if (blobId.byteLength !== 32) return true;
@@ -564,10 +518,7 @@ export function cursorBlobServeIntegrityOk(blobId: Uint8Array, served: Uint8Arra
   return digest.equals(Buffer.from(blobId));
 }
 
-/**
- * Long-lived pin for blobs referenced by an active Cursor conversation checkpoint.
- * Unlike a request scope, this lease is not sealed and is not released by getBlob hydration.
- */
+/** Long-lived pin for blobs referenced by an active Cursor conversation checkpoint. */
 export function createCursorBlobCheckpointLease(label: string): CursorBlobRequestScopeToken {
   const scope = Symbol("cursor-blob-checkpoint-" + (++blobScopeSequence) + "-" + label.slice(0, 16));
   blobRequestScopes.set(scope, { keys: new Set(), sealed: false, kind: "checkpoint" });
@@ -665,11 +616,7 @@ export function setCursorBlobLimitsForTests(limits?: Partial<CursorBlobLimits>):
   blobLimits = limits ? { ...DEFAULT_BLOB_LIMITS, ...limits } : { ...DEFAULT_BLOB_LIMITS };
 }
 
-/**
- * The live per-blob admission ceiling. Callers that build a blob must budget against THIS value
- * rather than a copy of the constant: the limit is test-overridable, and a hardcoded 16 MiB would
- * silently drift from admission the moment either side changes.
- */
+/** The live per-blob admission ceiling. */
 export function cursorBlobMaxEntryBytes(): number {
   return blobLimits.maxEntryBytes;
 }
@@ -773,11 +720,8 @@ export async function handleCursorNativeExec(execMsg: ExecServerMessage, deps: C
       },
     }))];
   }
-  // Unknown exec case — Cursor added a new native exec type that our protobuf definition does not
-  // include yet. T05 (senpi contract): reply with ExecClientThrow + stream-close so the server
-  // unblocks with a known failure. Previously this returned an empty reply (silence), which is
-  // the stall class senpi explicitly refused (#116 was about throwing into failAndClear and
-  // killing the whole connection; a typed in-band throw does not do that).
+  // Unknown exec case — Cursor added a new native exec type that our protobuf definition does not include
+  // yet.
   debugProviderDiagnostic("cursor", "unknown-exec-case", { execCase: execCase ?? "unknown", execId: execMsg.execId });
   return [
     execThrowBytes(execMsg, "Unknown exec message variant; this client does not implement it."),
@@ -793,7 +737,7 @@ export function handleCursorNativeKv(
   if (kvMsg.message.case === "getBlobArgs") {
     const blobKey = key(kvMsg.message.value.blobId);
     const blobData = getBlob(blobKey);
-    // Splice-class corruption guard (devlog 260826 080): diagnostic only, never blocks serving.
+    // Splice-class corruption guard: diagnostic only, never blocks serving.
     if (blobData && !cursorBlobServeIntegrityOk(kvMsg.message.value.blobId, blobData)) {
       debugProviderDiagnostic("cursor", "blob-integrity-mismatch", {
         blobKey: blobKey.slice(0, 18),

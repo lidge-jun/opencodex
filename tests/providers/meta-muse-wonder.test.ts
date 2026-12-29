@@ -1,12 +1,3 @@
-/**
- * Muse Wonder (muse-wonder-1.0) on Meta's two direct providers.
- *
- * Sources, verified 2026-10-13: dev.meta.ai/docs/models (id, 1,048,576-token window,
- * reasoning effort "minimal" through "max", Model API Standard mode only) and
- * dev.meta.ai/docs/pricing-rate-limits ($4 input / $20 output / $0.20 cached input per 1M).
- * The Spark rows on meta-model keep their xhigh ceiling, so a Wonder-only rung must not
- * leak onto them, and the wire must carry minimal and max unchanged.
- */
 import { describe, expect, test } from "bun:test";
 import { createResponsesPassthroughAdapter as createResponsesPassthroughAdapterProduction } from "../../src/adapters/openai-responses";
 import { buildCatalogEntries } from "../../src/codex/catalog";

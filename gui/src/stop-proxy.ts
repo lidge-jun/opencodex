@@ -1,18 +1,4 @@
-/**
- * Three answers, because the button having been pressed is not evidence that the server
- * accepted anything.
- *
- * `accepted` means the proxy said so, or stopped answering afterwards — the normal shape of
- * a clean shutdown, since the process that would send the response is the one going away.
- * `rejected` means it answered and refused. `unknown` means the request's fate is genuinely
- * not known: it may never have arrived, or it arrived and the answer was lost. These used to
- * collapse into `accepted`, which turned "the user clicked" into "the server acted" and left
- * the dashboard claiming a stop that had not happened.
- *
- * An unknown is resolved by READING the instance again, never by sending the mutation a
- * second time: a stop that did arrive would be repeated against whatever now holds the port.
- */
-export type ProxyStopOutcome =
+type ProxyStopOutcome =
   | { status: "accepted"; message?: undefined }
   | { status: "rejected"; message: string }
   | { status: "unknown"; message: string };
@@ -27,7 +13,7 @@ const DEFAULT_STOP_TIMEOUT_MS = 15_000;
 /** Short on purpose: this runs after the user has already waited out the stop request. */
 const DEFAULT_LIVENESS_TIMEOUT_MS = 3_000;
 
-export interface ProxyStopOptions {
+interface ProxyStopOptions {
   fetchFn?: typeof fetch;
   timeoutMs?: number;
   formatFailure?: (status: number) => string;
@@ -50,13 +36,6 @@ function failureMessage(
   return formatFailure(status);
 }
 
-/**
- * Reads `/healthz` to find out whether the runtime the stop targeted is still there.
- *
- * A refused connection is the answer we want: nothing is listening, so the stop took effect.
- * A successful read is the opposite. Anything else stays undecided rather than being rounded
- * to either.
- */
 async function readLiveness(
   apiBase: string,
   fetchFn: typeof fetch,
@@ -74,11 +53,6 @@ async function readLiveness(
   }
 }
 
-/**
- * A received response is authoritative: a non-2xx status or `{ success: false }` is a refusal
- * the UI must surface. A lost connection is authoritative about nothing, so it is resolved by
- * reading the instance rather than assumed.
- */
 export async function requestProxyStop(
   apiBase: string,
   options: ProxyStopOptions = {},
@@ -101,12 +75,6 @@ export async function requestProxyStop(
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch {
-    /*
-     * Timeout, abort, a refused connection and a connection dropped mid-response all land
-     * here and are different events. Disconnecting a client does not end the process, so
-     * there is nothing to re-read and the question stays open. Stopping the proxy does end
-     * it, so its absence afterwards is the evidence.
-     */
     if (mode === "client") return { status: "unknown", message: formatUnknown() };
     const liveness = await readLiveness(apiBase, fetchFn, livenessTimeoutMs);
     if (liveness === "gone") return { status: "accepted" };

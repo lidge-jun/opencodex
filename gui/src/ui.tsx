@@ -6,26 +6,7 @@ import { IconChevron } from "./icons";
 import { computeSelectMenuStyle } from "./select-position";
 import { cn } from "./lib/utils";
 
-/**
- * `label` is the accessible name. It is NOT rendered by default, which is correct
- * for a switch inside an already-labeled row and was also a defect: the two
- * provider-header switches passed a label and rendered a bare knob, so a sighted
- * user could not tell what they toggled (devlog/_fin/260830_models_provider_header/
- * 020_control_affordances.md).
- *
- * `showLabel` renders the label as visible text INSIDE the button, so the words
- * both name the control and toggle it. An earlier revision put that text in an
- * `aria-hidden` sibling span; the audit caught that clicking the visible label did
- * nothing, because the hit target stayed the 34x20 knob. Text inside the button is
- * the element's own content, so it supplies the accessible name on its own and
- * `aria-label` must be dropped — otherwise `aria-label` would override the visible
- * words and break Label-in-Name.
- *
- * `title` stays strictly opt-in. Defaulting it to `label` was rejected for the same
- * reason: HTML-AAM maps `title` to the accessible description when
- * `aria-describedby` is absent, so every untouched bare `Switch` would have been
- * announced twice with a description that repeats its own name.
- */
+// showLabel renders text inside the button and drops aria-label for Label-in-Name; title stays opt-in to avoid duplicate SR announcements.
 export function Switch({ on, mixed, onClick, disabled, busy, label, showLabel = false, title, describedBy }: { on: boolean; mixed?: boolean; onClick: () => void; disabled?: boolean; /** A save is running; the switch stays focusable and the caller ignores a second write. */ busy?: boolean; label?: string; showLabel?: boolean; title?: string; /** Id of visible text that explains the control. */ describedBy?: string }) {
   const labeled = showLabel && !!label;
   // ARIA switches are binary. Controls that can represent a mixed bulk selection
@@ -63,10 +44,6 @@ export function Notice({ tone, children }: { tone: NoticeTone; children: ReactNo
   );
 }
 
-/**
- * Fixed-position status toast. Portaled so it never consumes page flow / shifts layout.
- * Parent owns auto-dismiss timing (success banners are typically transient).
- */
 export function ToastNotice({
   tone,
   children,
@@ -113,16 +90,6 @@ function optionText(option: SelectOption): string {
   return typeof option.label === "string" || typeof option.label === "number" ? String(option.label) : option.value;
 }
 
-/**
- * The app's dropdown: a select-only combobox (button + portaled listbox). It is the ONLY
- * dropdown in `src/` — native `<select>` is banned by `tests/form-controls-rule.test.ts`
- * because the browser paints it unstyled (grey, unreadable in dark mode).
- *
- * Sizing for form layouts: `fullWidth` fills the field like `.input`; `size="sm"` is the
- * compact control (`--ocx-control-h-sm`, 28px) for filter bars. `className` goes on the wrapper (layout hooks such as
- * flex sizing), `triggerClassName` on the button. `required`/`name` keep native form
- * validation and submission through a visually hidden proxy input.
- */
 export function Select({
   value, options, onChange, disabled, id, label, labelledBy, describedBy, invalid, title, style, align, placement,
   dropdownStyle, portal: portalProp, className, triggerClassName, fullWidth, size, name, required,
@@ -143,12 +110,6 @@ export function Select({
   align?: "left" | "right";
   placement?: "below" | "right";
   dropdownStyle?: CSSProperties;
-  /**
-   * When true, the menu is portaled to `<body>` and flips above the trigger if it would leave
-   * the viewport. Unset (the default) means true, except inside a `<dialog>`: a modal dialog
-   * sits in the top layer and makes everything outside it inert, so a body-level menu would be
-   * hidden behind it and unclickable. There the menu renders in place, under the trigger.
-   */
   portal?: boolean;
   className?: string;
   triggerClassName?: string;
@@ -336,11 +297,6 @@ export function Select({
 
   const activeDescendant = open && options[activeIndex] ? optionId(activeIndex) : undefined;
 
-  // A shared controller can flip `disabled` while the menu is already open (for
-  // example `priorityUpdatingId` starts an order write). The trigger alone being
-  // disabled must not leave the rendered option buttons able to call `onChange`
-  // and silently drop the second update, so the dropdown is not rendered (and the
-  // option buttons are disabled) whenever `disabled` is true.
   const dropdown = open && !disabled ? (
     <div
       ref={menuRef}

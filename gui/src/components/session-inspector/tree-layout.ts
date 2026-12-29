@@ -12,18 +12,12 @@ export const TREE_LANE_COLORS = [
   "#10b981",
 ] as const;
 
-export interface SwimlaneLayout {
+interface SwimlaneLayout {
   laneByIndex: number[];
   parentIdxByIndex: Array<number | undefined>;
   maxLane: number;
 }
 
-/**
- * Assign non-overlapping vertical swimlane columns to branches (Git Graph interval coloring):
- * - `"main"` always stays pinned to lane 0.
- * - Each side branch gets the lowest lane >= 1 that does not collide with another active branch's
- *   vertical row span, freeing the lane again once the branch ends.
- */
 export function computeSwimlaneLayout(turns: readonly CapturedTurnSummary[]): SwimlaneLayout {
   const indexById = new Map<string, number>();
   turns.forEach((turn, idx) => indexById.set(turn.id, idx));

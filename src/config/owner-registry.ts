@@ -115,15 +115,9 @@ export interface OwnerRegistryRead {
   truncated: boolean;
 }
 
-/**
- * Every registered home path, including this process's own (the caller filters it
- * out). Entries are pointers, not facts: malformed, oversized, or unreadable entries
- * are skipped rather than trusted, and a pointer whose home no longer publishes a
- * runtime record nominates nothing - it is pruned before the entry cap so a pile
- * of dead homes cannot crowd out a live owner. Bounded so a cluttered directory
- * cannot stall startup discovery; when a bound actually cuts off unchecked
- * pointers, {@link OwnerRegistryRead.truncated} says the answer is incomplete.
- */
+// Entries are pointers, not facts: malformed, oversized, or unreadable entries are skipped rather
+// than trusted, and a pointer whose home no longer publishes a runtime record nominates nothing - it
+// is pruned before the entry cap so a pile of dead homes cannot crowd out a live owner.
 export function readOwnerRegistry(): OwnerRegistryRead {
   const dir = ownerRegistryDir();
   let names: string[];
@@ -145,8 +139,6 @@ export function readOwnerRegistry(): OwnerRegistryRead {
         ? (parsed as Record<string, unknown>).home
         : undefined;
       if (typeof home !== "string" || home.length === 0) continue;
-      // The record is written before the pointer, so a registered home without
-      // runtime-port.json is a dead entry: skip it before it can spend the cap.
       if (!existsSync(join(home, "runtime-port.json"))) continue;
       if (homes.length >= MAX_REGISTRY_ENTRIES) { truncated = true; break; }
       homes.push(home);
@@ -163,7 +155,6 @@ export function unregisterOwnerRegistryHome(home: string, beforeMutation?: () =>
   try { unlinkSync(path); } catch { /* a missing pointer needs no removal */ }
 }
 
-/** Register this process's own home after its runtime record is published. */
 export function registerOwnHome(): void {
   registerOwnerRegistryHome(getConfigDir());
 }

@@ -1,11 +1,3 @@
-/**
- * Delegation settings for the Subagents tab.
- *
- * This panel used to sit on the Dashboard, which is otherwise a read-only status page — the
- * one place you could change something was also the first thing a new user saw. It reads
- * better next to the roster it affects: the roster picks who may be called, this picks who
- * gets called first.
- */
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Select, Switch } from "../../ui";
 import { IconArrowDown, IconArrowUp, IconChevron, IconX } from "../../icons";
@@ -507,11 +499,6 @@ export default function SubagentDelegationSection({
   );
 }
 
-/**
- * Local-draft editor for the Ultra mode hint. Drafts are owned here and committed
- * explicitly; the parent remounts this editor (via `key`) whenever the committed
- * server value changes, so a stale draft never survives a reload or toggle flip.
- */
 function UltraModeEditor({
   initialHint,
   disabled,

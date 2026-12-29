@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
@@ -7,8 +8,7 @@ import { clearClientResourceStoresForTests } from "../src/client-resource";
 import Startup from "../src/pages/Startup";
 import { writeSessionListCache } from "../src/session-list-cache";
 
-const globals = ["document", "window", "navigator", "localStorage", "sessionStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previousGlobals: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let testWindow: Window;
 const originalFetch = globalThis.fetch;
 
@@ -47,25 +47,17 @@ function protectedHealth() {
 
 beforeEach(() => {
   clearClientResourceStoresForTests();
-  previousGlobals = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow.window },
-    navigator: { configurable: true, value: testWindow.navigator },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    sessionStorage: { configurable: true, value: testWindow.sessionStorage },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  dom = installDom({ windowGlobals: ["sessionStorage"] });
+  testWindow = dom.window;
   testWindow.sessionStorage.clear();
 });
 
-afterEach(() => {
-  globalThis.fetch = originalFetch;
-  clearClientResourceStoresForTests();
-  testWindow.close();
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
+afterEach(async () => {
+  try {
+    await dom.teardown();
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearClientResourceStoresForTests();
   }
 });
 
@@ -115,7 +107,7 @@ async function mount(health: () => Record<string, unknown>, onAction: () => Resp
 
   let root!: Root;
   await act(async () => {
-    root = createRoot(containerEl!);
+    root = dom.trackRoot(createRoot(containerEl!));
     root.render(<LanguageProvider><Startup apiBase={API_BASE} /></LanguageProvider>);
   });
   await settle();

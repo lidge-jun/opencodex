@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, Suspense, useEffect } from "react";
 import type { Root } from "react-dom/client";
 import { createBootScreen } from "../src/boot-screen";
@@ -59,8 +60,11 @@ describe("lazy locale loader", () => {
   });
 
   afterEach(() => {
-    setLocaleLoaderOverrideForTest(null);
-    resetLocaleCacheForTest();
+    try {
+      setLocaleLoaderOverrideForTest(null);
+    } finally {
+      resetLocaleCacheForTest();
+    }
   });
 
   test("English catalog is synchronously cached with lab overrides applied", () => {
@@ -117,8 +121,7 @@ describe("lazy locale loader", () => {
 });
 
 describe("LanguageProvider async race and error handling", () => {
-  const domGlobals = ["document", "window", "navigator", "localStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-  let previousDom: Record<(typeof domGlobals)[number], PropertyDescriptor | undefined>;
+  let dom: DomHarness;
   let win: Window;
   let root: Root | null = null;
   let switchLocale!: (next: Locale) => void;
@@ -140,33 +143,27 @@ describe("LanguageProvider async race and error handling", () => {
   beforeEach(() => {
     setLocaleLoaderOverrideForTest(null);
     resetLocaleCacheForTest();
-    previousDom = Object.fromEntries(
-      domGlobals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]),
-    ) as typeof previousDom;
-    win = new Window({ url: "http://localhost/" });
-    Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
-    Object.defineProperties(globalThis, {
-      document: { configurable: true, value: win.document },
-      window: { configurable: true, value: win },
-      navigator: { configurable: true, value: win.navigator },
-      localStorage: { configurable: true, value: win.localStorage },
-      IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-    });
+    dom = installDom({ navigatorLanguage: "en-US" });
+    win = dom.window;
   });
 
   afterEach(async () => {
-    if (root) {
-      await act(async () => root?.unmount());
+    try {
+      if (root) {
+        await act(async () => root?.unmount());
+      }
+    } finally {
       root = null;
+      try {
+        setLocaleLoaderOverrideForTest(null);
+      } finally {
+        try {
+          resetLocaleCacheForTest();
+        } finally {
+          await dom.teardown();
+        }
+      }
     }
-    setLocaleLoaderOverrideForTest(null);
-    resetLocaleCacheForTest();
-    for (const key of domGlobals) {
-      const desc = previousDom[key];
-      if (desc) Object.defineProperty(globalThis, key, desc);
-      else Reflect.deleteProperty(globalThis, key);
-    }
-    await win.happyDOM?.close?.();
   });
 
   async function mountHarness(): Promise<HTMLElement> {

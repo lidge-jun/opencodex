@@ -33,14 +33,12 @@ describe("Opper gateway provider", () => {
     expect(entry.allowBaseUrlOverride).toBeUndefined();
     expect(entry.models).toContain(entry.defaultModel!);
     for (const id of entry.models ?? []) {
-      // Pool names carry no vendor prefix; Opper resolves the route per request.
       expect(id).toMatch(/^[a-z0-9.-]+$/);
       expect(entry.modelContextWindows?.[id]).toBeGreaterThan(0);
       expect(entry.modelMaxOutputTokens?.[id]).toBeGreaterThan(0);
       expect(entry.modelMaxOutputTokens?.[id]).toBeLessThanOrEqual(entry.modelContextWindows?.[id] ?? 0);
       expect(entry.modelInputModalities?.[id]?.[0]).toBe("text");
     }
-    // Only pools whose every member takes images advertise the image modality.
     expect(entry.modelInputModalities?.["claude-sonnet-4-6"]).toEqual(["text", "image"]);
     expect(entry.modelInputModalities?.["deepseek-v4-pro"]).toEqual(["text"]);
     expect(entry.modelInputModalities?.["kimi-k3"]).toEqual(["text"]);

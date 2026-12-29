@@ -106,7 +106,6 @@ function envelope(accountId: string, marker: string): string {
   }, null, 2) + "\n";
 }
 
-/** Lightweight owned transition for retry/refcount tests that do not exercise real recovery. */
 function startReadyOwnershipRetryLifecycle(): NativeMainStartupLifecycle {
   const homeId = OWNERSHIP_REPROBE_TEST_HOME;
   const readySettled = initializeNativeMainStartupGate({
@@ -1414,7 +1413,6 @@ describe("a spent reprobe leaves the refcount coherent (#2108)", () => {
     try {
       isNativeMainTrafficBlocked();
 
-      // A server started after an earlier probe must not be stuck needing `ocx restart`.
       expect(asked).toBeGreaterThan(0);
       expect(firstStarts).toBe(1);
       expect(laterStarts).toBe(1);

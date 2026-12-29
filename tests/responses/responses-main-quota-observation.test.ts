@@ -695,8 +695,6 @@ describe("credential-bound plain-main Responses quota", () => {
       gate.resolve();
       const text = await response.text();
       expect(httpCalls).toBe(2);
-      // A read error behind a committed head keeps dev's reset behaviour: the replacement body is
-      // published under the head the client already holds.
       expect(replacementCancelled).toBe(false);
       expect(text).toContain("fixture-replacement");
       expect(text).not.toContain("fixture-original");
@@ -884,7 +882,6 @@ describe("credential-bound plain-main Responses quota", () => {
       expect(sockets).toHaveLength(1);
       const sentOutput = JSON.parse(sockets[0]!.sent[0]!).input.find((item: { type?: string }) => item.type === "function_call_output");
       expect(sentOutput.output[0].type).toBe("encrypted_content");
-      // The preflight replay is a fresh Response; no response-object marker survives.
       expect(isCodexWsUpstreamResponse(response)).toBe(false);
       expect(isCodexWsPreludeProjection(response)).toBe(false);
       const text = await response.text();
@@ -934,7 +931,6 @@ describe("credential-bound plain-main Responses quota", () => {
     expect(nextDispatch).toEqual(firstDispatch);
     expect(nextDispatch.writer).toBe(firstDispatch.writer);
     expect(mainCache.isMainQuotaDispatchWsClaimed(nextDispatch)).toBe(false);
-    // A callback retained by a previous attempt must never claim the later fallback.
     firstObserver!(new Headers());
     expect(mainCache.isMainQuotaDispatchWsClaimed(nextDispatch)).toBe(false);
     await deliver(ctx, quotaResponse(quotaHeaders("99")));
@@ -1055,7 +1051,6 @@ describe("credential-bound plain-main Responses quota", () => {
     await deliver(ctx, quotaResponse(new Headers({ "x-codex-primary-used-percent": "-5",
       "x-codex-primary-window-minutes": "300", "x-codex-secondary-used-percent": "25" })));
     expect(getAccountQuota(MAIN)).toMatchObject({ shortPercent: 0, weeklyPercent: 25 });
-    // The existing main-pool consumer rejects the entire policy projection of a mixed set.
     expect(getMainPolicyQuota()).toEqual(before);
   });
 

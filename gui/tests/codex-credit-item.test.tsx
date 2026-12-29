@@ -1,39 +1,27 @@
 /** @jsxImportSource react */
 import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import { CodexCreditItem } from "../src/components/codex-account-pool-helpers";
 import { countdownTickDelay } from "../src/hooks/useCountdownNow";
 import { DICTS, interpolate, type TFn } from "../src/i18n/shared";
 
 let testWindow: Window;
-let restoreGlobals: () => void;
+let dom: DomHarness;
 const t: TFn = (key, vars) => interpolate(DICTS.en[key], vars);
 
 beforeEach(() => {
-  testWindow = new Window({ url: "http://localhost/" });
-  const keys = ["document", "window", "IS_REACT_ACT_ENVIRONMENT"] as const;
-  const previous = Object.fromEntries(keys.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
-  restoreGlobals = () => {
-    for (const key of keys) {
-      const descriptor = previous[key];
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else delete (globalThis as Record<string, unknown>)[key];
-    }
-  };
+  dom = installDom({ omit: ["navigator", "localStorage"] });
+  testWindow = dom.window;
 });
 
-afterEach(() => { restoreGlobals(); testWindow.close(); });
+afterEach(async () => { await dom.teardown(); });
 
 async function renderCredit(expiresAt: string | null, locale: "en" | "de" = "en") {
   const { createRoot } = await import("react-dom/client");
   const container = testWindow.document.createElement("div");
-  const root = createRoot(container as unknown as HTMLElement);
+  const root = dom.trackRoot(createRoot(container as unknown as HTMLElement));
   await act(async () => {
     root.render(<CodexCreditItem index={0} grantedAt="2026-01-01T00:00:00Z" expiresAt={expiresAt} isNext={false} locale={locale}
       t={locale === "en" ? t : (key, vars) => interpolate(DICTS[locale][key], vars)} />);

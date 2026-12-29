@@ -3,20 +3,6 @@ import { recordUpstreamReplayVerdict } from "../lib/turn-replay-receipt";
 import type { MessagesSseErrorFilter } from "./messages-sse-error-filter";
 import { MessagesSseFrameContext, messagesSseLocalFrame, type MessagesSseLocalOrigin } from "../lib/messages-sse-error-presentation";
 import { markProxyError } from "../lib/client-error-body";
-/**
- * Accounting and measurement pieces shared by the two Claude Messages lanes.
- *
- * claude-messages.ts (caller-credential passthrough and translate-and-replay) and
- * messages-native.ts (the proxy-managed native lane) both need this layer, and
- * neither may import the other. It once closed a cycle: messages-native.ts took this
- * code statically from claude-messages.ts while claude-messages.ts reached back
- * dynamically to dispatch, so every install that only serves caller-forward
- * passthrough still loaded the whole native lane.
- *
- * Everything here is a leaf: lib/, adapters/ primitives, and types only. Nothing
- * reaches another server/ module, so either lane can take it without pulling in the
- * other.
- */
 import { sniffImageDimensions } from "../adapters/anthropic-image-guard";
 import { anthropicCacheWrite1hTokens } from "../adapters/anthropic/cache-retention";
 import { createToolCallIdAllocator } from "../adapters/tool-call-id";
@@ -59,10 +45,6 @@ export function anthropicUsageToOcx(usage: Rec | undefined): { inputTokens: numb
 }
 
 /** Body-occupancy guard for the native passthrough (devlog 260716_passthrough_followups/010). */
-/**
- * True when an undelimited SSE tail (LF-normalized) holds nothing a client would act on: only
- * whitespace, comments, or a ping. Anything else is a message event cut off at EOF.
- */
 export function isHarmlessSseTail(tail: string): boolean {
   const lines = tail.split("\n").filter(line => line.trim() !== "");
   let event: string | null = null;
@@ -93,26 +75,15 @@ export interface PassthroughBodyGuard {
   reqSignal?: AbortSignal;
   /** Lets an observer before frame buffering refresh the tap's pending-read deadline. */
   rawActivity?: { refresh?: () => void };
-  /**
-   * The routed provider opted into anthropicEofTolerance: a content-only clean EOF (no
-   * message_stop, no stop_reason, nothing cut) stays a completed turn, as it always was.
-   */
   eofTolerant?: boolean;
 }
 
 export type PassthroughCloseReason = "terminal" | "client_cancel" | "body_stall" | "body_overflow";
 export type PassthroughFinalizeMeta = { closeReason: PassthroughCloseReason; terminalStatus?: "failed" | "incomplete" };
 
-/**
- * Tap an Anthropic-vocabulary SSE stream for the request log (usage + terminal),
- * bounding body occupancy: idle (silence-only, timed ONLY while a reader.read() is
- * pending so downstream backpressure never counts as upstream inactivity) and a
- * cumulative byte cap. On stall/overflow, or when the upstream read fails after the
- * headers went out, it appends a protocol-compatible Anthropic `event: error` terminal
- * frame after a blank-line boundary, closes, and cancels the upstream reader — never a
- * total-wall-clock bound (slow-but-alive streams live).
- * Exported for deterministic unit tests.
- */
+// Tap an Anthropic-vocabulary SSE stream for the request log (usage + terminal), bounding body
+// occupancy: idle (silence-only, timed ONLY while a reader.read() is pending so downstream
+// backpressure never counts as upstream inactivity) and a cumulative byte cap.
 export function tapAnthropicSseForLog(
   upstream: ReadableStream<Uint8Array>,
   logCtx: RequestLogContext,
@@ -166,7 +137,6 @@ export function tapAnthropicSseForLog(
     const lines = frame.split("\n");
     // SSE dispatches on the last event field of a frame.
     const eventLine = lines.map(l => sseFieldValue(l, "event")).findLast((v): v is string => v !== null);
-    // The value is used as SSE delivers it (one leading space stripped, nothing trimmed).
     const event = eventLine === undefined ? null : eventLine;
     const dataLine = lines
       .map(l => sseFieldValue(l, "data"))
@@ -377,10 +347,6 @@ export function tapAnthropicSseForLog(
             detachAbort();
             const { terminalInTail, tailClean } = flushTail();
             recordUsage();
-            // A clean EOF ends the turn only when the client already has its terminal, or a
-            // complete non-error stop_reason with nothing cut after it (compatible providers may
-            // omit message_stop; the translated adapter accepts the same shape). The opt-in
-            // anthropicEofTolerance profile keeps a content-only EOF as it always was.
             const failure = terminalSeen
               ? null
               : lastDeliveredStop === "error"
@@ -491,18 +457,6 @@ export function tapAnthropicSseForLog(
   });
 }
 
-/**
- * `tool_use.id` / `tool_result.tool_use_id` must match Anthropic's wire contract
- * (`^[a-zA-Z0-9_-]+$`, <=64 chars). Third-party models mint other shapes — Devin's
- * swe-2 emits `Bash:0#<hex>` — and a session history carrying them 400s the moment it
- * is switched to a native Anthropic model ("messages.N.content.M.tool_use.id: String
- * should match pattern"). The adapter path normalizes these via
- * adapters/tool-call-id.ts (#1780); this passthrough bypasses that adapter, so the same
- * allocator runs here. Stateless per request: conforming ids pass through byte-identical
- * (prompt-cache keys untouched), rewritten ids keep call/result pairing stable.
- * An empty id has no representable wire form, and forwarding `""` is what Anthropic
- * rejects (#1767), so the request fails locally with a 400 before any upstream fetch.
- */
 export function sanitizePassthroughToolCallIds(messages: unknown[]): void {
   const blocks: Rec[] = [];
   for (const message of messages) {
@@ -617,23 +571,7 @@ function estimateBase64AttachmentTokens(data: string): number {
   return Math.max(256, Math.ceil(Math.floor((unpadded * 3) / 4) / 512));
 }
 
-/**
- * Char-based token estimate for an Anthropic-shaped request body. Base64 attachment
- * payloads (image/document blocks in message content, including blocks nested in
- * tool_result.content) are counted as a bounded per-attachment estimate instead of raw
- * characters: one 2MB screenshot is ~2.7M base64 chars, which the plain chars/token
- * divide reports as hundreds of thousands of tokens versus a real cost around 1.6k.
- * That breaks the >2x drift bound the estimator is held to (devlog 260711_claude_inbound
- * 040 §3); a live 260-message turn whose replayed thinking was 78.8% of the body breached
- * it at 3.28x, which is why the estimate is projected onto the settled route. Text and url
- * sources are left in place and counted as characters, as is
- * anything outside protocol content positions (tool_use.input, tool schemas).
- *
- * `thinking` selects which replayed thinking fields the SETTLED route serializes, so the measure
- * describes the prompt this proxy forwards rather than the one the caller typed. Omitted, the
- * whole body counts — correct for the Anthropic-native wire, where nothing is projected away.
- * See `claude-request-projection.ts` for why a routed wire must project it out.
- */
+/** Char-based token estimate for an Anthropic-shaped request body. */
 export function estimateClaudeRequestTokens(
   raw: { system?: unknown; messages?: unknown; tools?: unknown },
   modelId: string | undefined,

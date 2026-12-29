@@ -203,7 +203,6 @@ import {
 } from "./buffered-sse-json";
 import { bufferedResetSelectionStartedAt } from "./passthrough-completion";
 
-/** One responsibility of the Responses request pipeline; state owners are explicit. */
 export async function deliverPassthroughResponse(
   requestContext: Pick<ResponsesRequestContext, "logCtx" | "config" | "options" | "req">,
   admissionState: ResponsesAdmissionState,
@@ -321,8 +320,6 @@ export async function deliverPassthroughResponse(
     });
   }
 
-    // Every relayed header set below goes through this filter with the route's known models, so a
-    // reported model (row and header) is only ever a model id this route or a catalog already names.
     const passthroughHeaderOptions = {
       ...codexSafetyBufferingOptions,
       knownModels: [...routeKnownModels(logCtx), ...providerKnownModels(route.provider)],
@@ -454,15 +451,6 @@ export async function deliverPassthroughResponse(
       }
     }
 
-    // Non-2xx passthrough failures must never reach Codex as an empty body —
-    // Codex renders that as the opaque "Unknown error" (#452). Combo attempts
-    // keep their typed failure envelope. Except for the classified 413 below,
-    // non-empty bodies are relayed verbatim
-    // (headers included) so pool-retry Activation B/D and client diagnostics stay intact.
-    // Manual-redirect policy (#914): a 3xx is relayed as-is (Location preserved
-    // through sanitizePassthroughHeaders) so a redirect to a dead host can never
-    // masquerade as a pre-connection failure after the credential was seen.
-    // The numeric outcome above already classified it neutral — no streak.
     const terminalReplacement = isTerminalResetReplacement(upstreamResponse);
     const grokOAuth = isXaiGrokOAuth(route.providerName, route.provider);
     if (terminalReplacement || (isNonReplayableResponse(upstreamResponse) && !isReplayRefusalResponse(upstreamResponse) && !wasPermanentAccountRefusal(upstreamResponse))) {
@@ -491,14 +479,6 @@ export async function deliverPassthroughResponse(
     }
     if (!upstreamResponse.ok) {
       if (options.comboAttempt) {
-        // No pre-read guard here: `consumeComboFailure` -> `readBoundedResponseBody` reads
-        // `response.body` itself and already threads the abort signal through its own read,
-        // and the combo contract is that this body's getter is touched exactly once (pinned by
-        // "captures passthrough failed usage from its original bounded body exactly once").
-        // Attaching a guard would be a second `.body` access and break that contract for no
-        // gain, since the bounded reader owns settlement on this path.
-        // Only the plan or account-policy refusal cause is carried to this leg's row (#8352); a throwaway holder
-        // keeps the other diagnostics this path has never recorded off it.
         const comboCause: Pick<typeof logCtx, "causeHint"> = {};
         const failure = await consumeComboFailure(upstreamResponse, options.abortSignal, undefined, comboCause, false, grokOAuth);
         if (comboCause.causeHint) logCtx.causeHint = comboCause.causeHint;
@@ -569,14 +549,7 @@ export async function deliverPassthroughResponse(
         commitReasoningReplayServingRoute(nativeExchange.request.headers);
       }
       const terminalRepairPolicy = route.staticPolicy.model.responsesTerminalRepair;
-      // #3761: opt-in hosted-web-search bridge. Codex always declares the hosted web_search tool,
-      // and this branch relays that declaration on the assumption the destination executes it.
-      // A KEY-auth gateway that does not (Ollama Cloud GLM) answers with a function_call named
-      // web_search that nothing runs, and the undeclared-tool guard below ends the turn. When the
-      // provider opts in, the bridge intercepts that one call, runs the search, continues the
-      // conversation upstream, and hands back ordinary Responses SSE — so every rewrite below,
-      // including the guard itself, still inspects the client-facing stream. Default OFF: without
-      // the opt-in this is one planner call and the relay is byte-identical to before.
+      // Opt-in hosted-web-search bridge.
       const webSearchBridgeAuth = resolvePassthroughWebSearchBridgeAuth(
         route.provider.webSearchBridge?.backend,
         config,
@@ -687,11 +660,6 @@ export async function deliverPassthroughResponse(
         })
         : passthroughSseBody;
       const repairConfig = route.provider.responsesItemIdRepair;
-      // Grok Build renders deltas live but reconstructs its durable assistant
-      // turn from the completed response snapshot. Native Responses streams
-      // may instead carry the complete items in output_item.done, so the
-      // explicit Grok compatibility marker enables strict client compatibility rewrites.
-      // The provider's broader snapshot/lifecycle repair remains opt-in.
       const grokClientCompatibilityEnabled = logCtx.surface === "grok";
       const snapshotRepairEnabled = hasResponsesSnapshotRepair(route.provider.responsesSnapshotRepair);
       const githubCopilotRepairEnabled = route.providerName === "github-copilot";
@@ -935,7 +903,6 @@ export async function deliverPassthroughResponse(
           const response = markPreinspectedJsonResponse(projection?.http
             ? markProjectedNativeTerminalResponse(Response.json(projection.fields, { status: projection.http.status, headers: failureHeaders }), projection.http.coded)
             : formatPassthroughUpstreamError(status, JSON.stringify({ error: clientError }), { headers: failureHeaders }));
-          // The provider already ended the turn before this JSON projection chose an HTTP status.
           markResponseNonReplayable(response);
           return response;
         };
@@ -1151,10 +1118,6 @@ export async function deliverPassthroughResponse(
         needsClientRewrite,
         config.streamMode ?? "auto",
       );
-      // A successful Codex WS upgrade is a push source. If it entered tee(),
-      // the inspection branch could drain continuously while the slow client
-      // branch retained bytes without a bound. Force the existing bounded,
-      // single-reader relay before tee; HTTP fallback responses stay unmarked.
       const forceCodexWsEagerRelay = isCodexWsUpstreamResponse(upstreamResponse);
       const inlineEagerRewrite = needsClientRewrite
         && (forceCodexWsEagerRelay || win32EagerRewrite || eagerPath?.useEagerRelay === true);
@@ -1502,7 +1465,6 @@ export async function deliverPassthroughResponse(
         if (estimated !== undefined) {
           clientJson = estimated;
           headers.set(ESTIMATED_USAGE_HEADER, "true");
-          // The request-log finalizer parses the delivered body again; keep the estimate out of it.
           logCtx.clientResponseUsage = "estimated";
         }
       }

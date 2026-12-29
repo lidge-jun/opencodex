@@ -70,7 +70,6 @@ describe("provider egress resolution", () => {
     const provider = { proxy: "http://egress.example:3128", noProxy: "internal.example" };
     expect(resolve(provider, "https://internal.example/v1/models"))
       .toEqual({ kind: "direct", reason: "noProxy" });
-    // A destination the list does not name still takes the provider's proxy.
     expect(resolve(provider).kind).toBe("proxy");
   });
 

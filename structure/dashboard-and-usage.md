@@ -19,7 +19,15 @@ Codex account panels expose no Spark quota toggle or setting and retain quota re
 ## Dashboard surfaces
 
 Dashboard localization uses the English `gui/src/i18n/en.ts` catalog as the complete key and
-placeholder contract. Every registered locale supplies the same keys, including Vietnamese, Brazilian Portuguese (`pt`, HTML `pt-BR`) and Spanish (`es`, HTML `es`).
+placeholder contract. That file and its 11 counterparts only assemble a catalog. The strings are in
+`gui/src/i18n/locales/`, one module per locale and domain, plus the copy tables that hold all locales in
+one row per key. `scripts/lib/i18n-domains.ts` decides the domain of a key by its longest listed prefix.
+`bun run check:i18n` rejects a misplaced key, a string in an assembling file and any file there over 48 KiB,
+`--fix-layout` repairs the placement, and `--compare-ref <ref>` fails on any key or value that differs from
+that ref, without comparing the code that formats texts (`tests/ci-workflows/i18n-locale-layout.test.ts`). `gui/vite.config.ts` marks these modules as free
+of side effects by path, which keeps the 11 other locales out of the entry chunk
+(`gui/tests/i18n-pure-modules.test.ts`).
+Every registered locale supplies the same keys, including Vietnamese, Brazilian Portuguese (`pt`, HTML `pt-BR`) and Spanish (`es`, HTML `es`).
 Spanish browser variants select `es` before and after mount unless a supported `ocx-lang` preference is saved, and quota dates use `es-ES`. The shared dashboard covers both browser and Desktop; native shell copy is separate.
 Locale-specific Compatibility Lab, log-guard, routing, vision, status-code and quota-formatting maps remain total rather than silently falling back to English. The Dashboard registers Qoder for export and managed integration under the [Qoder settings ownership contract](clients/qoder.md#qoder-settings-ownership). T3 Code is registered the same way under the [T3 Code settings ownership contract](clients/t3code.md#t3-code-settings-ownership). The [GitHub Copilot Desktop App integration](clients/github-copilot-app.md#row-ownership) uses the same management interface but exports reference JSON only. The GitHub Copilot CLI is registered like Qoder under the [GitHub Copilot CLI settings ownership contract](clients/github-copilot.md#github-copilot-settings-ownership).
 

@@ -24,10 +24,7 @@ export type CursorCheckpointInvalidationReason =
   | "force_fresh"
   | "upstream_invalid_argument"
   | "lineage_mismatch"
-  /**
-   * The checkpoint's own roots leave no room for the uncovered suffix inside Cursor's root envelope.
-   * Resuming would send history the model cannot see; a full replay prunes coherently instead.
-   */
+  /** The checkpoint's own roots leave no room for the uncovered suffix inside Cursor's root envelope. */
   | "envelope_exhausted";
 
 export interface CursorCheckpointSnapshot {
@@ -185,21 +182,7 @@ export function cursorCheckpointRefHash(ref: string): string {
   return createHash("sha256").update("ocx:cursor:ckpt-ref:").update(ref).digest("hex").slice(0, 16);
 }
 
-/**
- * Counts only — never content. Diagnostics about a checkpoint have so far reported its size in
- * bytes, which says nothing about what is in it, and that gap is exactly what left #4245's native
- * half undecidable: `capturedAfterClientTool` proves a snapshot ARRIVED after the tool call, and
- * only `pendingToolCalls` says whether the snapshot actually knows about one.
- *
- * `pendingToolCalls` is documented upstream as raw JSON tool-call parts awaiting execution, so a
- * non-zero count on a suspended turn is the coverage evidence. The strings themselves are request
- * content and are never read here.
- *
- * If you extend this, keep it counts-only. `ConversationStateStructure` also carries
- * `readPaths`, `previousWorkspaceUris`, and the `fileStates`/`fileStatesV2` keys — all of which
- * are user paths or workspace identity, and all of which would turn a diagnostic into a privacy
- * leak the moment someone returns them as values instead of lengths.
- */
+/** Counts only — never content. */
 export function cursorCheckpointShape(checkpointBytes: Uint8Array | undefined): {
   turns: number;
   turnsOld: number;

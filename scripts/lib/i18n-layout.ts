@@ -23,6 +23,11 @@ export const NON_ENGLISH_GUI_LOCALES: readonly Exclude<GuiLocale, "en">[] = GUI_
   (loc): loc is Exclude<GuiLocale, "en"> => loc !== "en",
 );
 
+/** The name `<locale>.ts` exports its catalog under. */
+export function localeExportName(locale: GuiLocale): string {
+  return locale === "zh-TW" ? "zhTW" : locale;
+}
+
 export const DEFAULT_REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
 export interface TsModule {

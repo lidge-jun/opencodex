@@ -1,9 +1,3 @@
-/**
- * ProviderWorkspaceShell — the workspace chrome (WP080b): search, filter
- * popover (status/pricing/type/sort), grouped rail with keyboard navigation,
- * empty state, and a render-prop `detail` slot. Detail/Overview panel bodies
- * arrive in WP090/091; until then the slot renders a real placeholder message.
- */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useKeyedClientResource } from "../../client-resource";
 import { createBoundedFetch } from "../../bounded-fetch";
@@ -49,7 +43,7 @@ import { useProviderModelVisibility, type ProviderModelVisibility } from "../../
 export type AddProviderIntent = { tier?: CatalogTier; custom?: boolean };
 
 /** Detail-slot data plumbed per selected provider (props-down; no shared hook). */
-export interface DetailSlotData {
+interface DetailSlotData {
   usageTotals?: import("./types").ProviderUsageTotals;
   modelUsage?: ProviderModelUsageRow[];
   quotaReport?: ProviderQuotaReportView;
@@ -115,7 +109,6 @@ export default function ProviderWorkspaceShell({
   defaultProvider: string;
   selectedName: string | null;
   onSelect: (name: string | null) => void;
-  /** WP4: mouse accelerator for deleting a provider straight from the rail. */
   onRemoveProvider?: (name: string) => void;
   onAddProvider: (intent?: AddProviderIntent) => void;
   onEditConfig?: () => void;
@@ -128,31 +121,11 @@ export default function ProviderWorkspaceShell({
   /** Registration feedback re-reads config only after this discovery actually settles. */
   onModelsSettled?: (ok: boolean) => void;
   activeAccountNeedsReauth?: Record<string, boolean>;
-  /**
-   * Monotonic quota revision. It moves only when something actually invalidates the quota
-   * view — an account switch, a login or logout, a key change, a config save — so account
-   * data arriving on a cold load no longer re-triggers the read once per provider.
-   */
   quotaRefreshEpoch?: number;
-  /**
-   * Called when a FORCED quota read settles, with whether it succeeded.
-   *
-   * The shell owns the only `/api/provider-quotas` read in this workspace, forced
-   * `?refresh=1` included — the header QuotaSummaryBar keeps a separate passive 60s read
-   * that never forces one — so the shell owns the only truthful completion signal for a
-   * forced refresh. An operator-facing refresh button that resolved on its own would report
-   * success before the response landed: `fetchProviderQuotas(true)` is a synchronous state
-   * bump, not a request.
-   */
   onQuotaRefreshSettled?: (ok: boolean, epoch: number) => void;
   /** True when the bump came from a mutation that needs the server to bypass its TTL. */
   quotaForceRefresh?: boolean;
-  /**
-   * Force a fresh read of every provider's quota from the aggregate overview.
-   * Omitted when the page cannot drive one, which is what hides the control.
-   */
   onRefreshAllQuotas?: () => Promise<boolean>;
-  /** Detail body for the selected provider (WP090); a placeholder renders when absent. */
   detail?: (item: WorkspaceItem, data: DetailSlotData) => ReactNode;
 }) {
   const t = useT();
@@ -561,11 +534,6 @@ export default function ProviderWorkspaceShell({
                   <span className="pws-rail-group-count">{count}</span>
                 </div>
                 {items.map(item => (
-                  // The wrapper exists so the delete control can be a SIBLING of the row.
-                  // The row is a <button role="option">, so nesting an interactive child
-                  // inside it would be invalid HTML, break listbox focus tracking
-                  // (el.contains(active) would treat the trash button as the option), and
-                  // let one click both select and delete.
                   <div key={item.name} className="pws-rail-row-wrap">
                     <RailRow
                       item={item}

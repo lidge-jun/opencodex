@@ -27,7 +27,6 @@ describe("Codex model availability HTTP errors", () => {
     expect(modelGrantRefusalMessage({
       ...snapshot, modelsByAccount: new Map([...snapshot.modelsByAccount, ["pending", new Set<string>()]]),
     }, model)).toContain("could not confirm");
-    // This roster predates the measured discovery floor for Sol. An omission is inconclusive.
     expect(modelGrantRefusalMessage(snapshot, "gpt-5.6-sol")).toContain("could not confirm");
   });
   test("a model pin and its Blue grant must belong to the same account", () => {

@@ -22,13 +22,9 @@ export interface CursorErrorDetailInfo {
   readonly summary: string;
 }
 
-/**
- * Complete read-only mapping of Cursor's structured `aiserver.v1.ErrorDetails.Error` codes.
- * `ERROR_MODEL_BLOCKED` (58) stays exclusively owned by `policy-error.ts` so its
- * narrow Fable 5 policy gate and malformed-payload fallback invariants remain exact.
- * Every summary is code-owned so untrusted upstream markdown, URLs, or secrets in
- * `CustomErrorDetails` are never forwarded to clients or logs.
- */
+// Complete read-only mapping of Cursor's structured `aiserver.v1.ErrorDetails.Error` codes. Every summary
+// is code-owned so untrusted upstream markdown, URLs, or secrets in `CustomErrorDetails` are never
+// forwarded to clients or logs.
 const CURSOR_ERROR_DETAILS_MAP: Readonly<Record<number, Omit<CursorErrorDetailInfo, "code">>> = {
   1: { name: "ERROR_BAD_API_KEY", category: "auth", summary: "invalid API key (unauthenticated)" },
   2: { name: "ERROR_NOT_LOGGED_IN", category: "auth", summary: "not logged in (unauthenticated)" },

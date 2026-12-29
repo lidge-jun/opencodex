@@ -33,7 +33,6 @@ const policy = (maxTokens: number | undefined, retentionMs = 60_000): SpendReser
 describe("spend reservation ledger", () => {
   test("reserves input plus the enforceable output ceiling and refuses at the boundary", () => {
     const ledger = createSpendReservationLedger({ policy: policy(100), now: () => 1_000 });
-    // 60 input + 40 ceiling = 100 exactly: the boundary admits.
     expect(ledger.reserve({
       sendId: "s1",
       scopes: { rootId: "r1" },
@@ -53,7 +52,6 @@ describe("spend reservation ledger", () => {
       expect(denied.denial.limit).toBe(100);
       expect(denied.denial.projected).toBe(101);
     }
-    // The refused reservation booked nothing: settling its send id is a no-op.
     expect(ledger.settle("s2", { inputTokens: 1, outputTokens: 0 })).toBe(false);
   });
 
@@ -86,7 +84,6 @@ describe("spend reservation ledger", () => {
     const ledger = createSpendReservationLedger({ policy: policy(1_000), now: () => 1_000 });
     ledger.reserve({ sendId: "s1", scopes: { rootId: "r1" }, inputTokens: 100, outputCeilingTokens: 100 });
     expect(ledger.settle("s1", { inputTokens: 90, outputTokens: 10 })).toBe(true);
-    // The double settlement books nothing: reserved stays released exactly once.
     expect(ledger.settle("s1", { inputTokens: 90, outputTokens: 10 })).toBe(false);
     const snap = ledger.snapshot("root", "r1");
     expect(snap?.settled).toBe(100);
@@ -102,7 +99,6 @@ describe("spend reservation ledger", () => {
     const snap = ledger.snapshot("root", "r1");
     expect(snap?.reserved).toBe(0);
     expect(snap?.unresolved).toBe(150);
-    // Unresolved spend still counts: the full reservation may have been billed.
     expect(ledger.exhausted("root", "r1")).toBe(true);
     expect(ledger.reserve({
       sendId: "s2", scopes: { rootId: "r1" }, inputTokens: 1, outputCeilingTokens: 0,
@@ -147,7 +143,6 @@ describe("spend reservation ledger", () => {
     ledger.settle("s2", { inputTokens: 10, outputTokens: 0 });
 
     ledger.prune(10_000);
-    // Both are idle and past the retention window, but only the under-limit one may go.
     expect(ledger.snapshot("root", "light")).toBeUndefined();
     const spent = ledger.snapshot("root", "spent");
     expect(spent?.exhausted).toBe(true);
@@ -177,21 +172,17 @@ describe("spend reservation ledger, send identity", () => {
     const request = { sendId: "s1", scopes: { rootId: "r1" }, inputTokens: 10, outputCeilingTokens: 10 };
     expect(ledger.reserve(request).reserved).toBe(true);
 
-    // The old behaviour returned success here while booking nothing, so one id bought an
-    // unlimited number of physical sends with the scope totals frozen.
     const repeat = ledger.reserve(request);
     expect(repeat.reserved).toBe(false);
     if (!repeat.reserved) expect(repeat.denial.reason).toBe("duplicate-send-id");
     expect(ledger.snapshot("root", "r1")?.reserved).toBe(20);
 
-    // Still refused once the original send resolves...
     expect(ledger.settle("s1", { inputTokens: 10, outputTokens: 10 })).toBe(true);
     expect(ledger.reserve(request).reserved).toBe(false);
     expect(ledger.snapshot("root", "r1")?.settled).toBe(20);
 
     // ...and after a restart rebuilds the ledger from the journal.
     const restarted = createSpendReservationLedger({ journal, policy: policy(1_000), now: () => 2_000 });
-    // Durable replay forgets resolved IDs, never their totals; reuse books a fresh charge.
     expect(restarted.knows("s1")).toBe(false);
     expect(restarted.reserve(request).reserved).toBe(true);
     expect(restarted.snapshot("root", "r1")).toMatchObject({ settled: 20, reserved: 20 });
@@ -230,7 +221,6 @@ describe("spend reservation ledger, durability", () => {
     // durable ceiling in exactly the disk-full and permission cases durability exists for.
     expect(denied.reserved).toBe(false);
     if (!denied.reserved) expect(denied.denial.reason).toBe("reserve-not-durable");
-    // And it booked nothing: no scope was created and the id was not remembered.
     expect(ledger.snapshot("root", "r1")).toBeUndefined();
     expect(ledger.knows("s1")).toBe(false);
     expect(ledger.persistFailures).toBe(1);
@@ -254,8 +244,6 @@ describe("spend reservation ledger, durability", () => {
 
 describe("spend reservation ledger, journal validation", () => {
   test("every malformed record shape is rejected rather than asserted into the replay", () => {
-    // Each of these used to be type-asserted straight into the rebuild: `null` crashed at
-    // record.v and the field-less reserve crashed inside applyReserve.
     expect(parseSpendJournalRecord("null")).toBeUndefined();
     expect(parseSpendJournalRecord("[]")).toBeUndefined();
     expect(parseSpendJournalRecord("{not-json")).toBeUndefined();

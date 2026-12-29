@@ -1,11 +1,13 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { clearNousRefreshIntent, identityFromNousTokens, loginNous, nousRefreshIntentBlocksReplay, refreshNousToken, RefreshIntentIOError } from "../../src/oauth/nous";
+import { identityFromNousTokens, loginNous, nousRefreshIntentBlocksReplay, refreshNousToken } from "../../src/oauth/nous";
+import { getValidAccessTokenForAccount, OAuthLoginRequiredError } from "../../src/oauth";
+import { getAccountSet } from "../../src/oauth/store";
+import { refreshTokenRetired } from "../helpers/credential-records";
 import { getCredential, listAccounts, saveCredential } from "../../src/oauth/store";
 import type { OAuthController } from "../../src/oauth/types";
-import * as configModule from "../../src/config";
 import { BOUNDED_BODY_MAX_BYTES } from "../../src/lib/bounded-body";
 import { createTempHome, type TempHome } from "../helpers/temp-home";
 import { flushConfigDirHardeningAndReaps, hardenConfigDir } from "../../src/config/paths";
@@ -267,10 +269,9 @@ describe("Nous token-response wiring", () => {
       name: "NousTokenError",
       oauthError: "response_too_large",
     });
-    expect(nousRefreshIntentBlocksReplay(`old-refresh-${status}`)).toBe(true);
   });
 
-  test("normalizes a null refresh response to a terminal token error and blocks replay", async () => {
+  test("normalizes a null refresh response to a terminal token error", async () => {
     globalThis.fetch = (async () =>
       new Response("null", { status: 200 })) as typeof fetch;
 
@@ -279,7 +280,6 @@ describe("Nous token-response wiring", () => {
       oauthError: "invalid_token",
       terminal: true,
     });
-    expect(nousRefreshIntentBlocksReplay("old-refresh-null")).toBe(true);
   });
 
   test("an implausible JWT exp falls back to expires_in instead of pinning a never-expiring credential", async () => {
@@ -730,82 +730,6 @@ describe("Nous refresh failure-atomicity + terminal errors", () => {
     else process.env.NOUS_PORTAL_BASE_URL = previousPortalBase;
   });
 
-  test("a successful rotation leaves the intent submitted until the store persists", async () => {
-    const access = jwtWithClaims({ sub: "atomic-user", exp: Math.floor(Date.now() / 1000) + 3600, scope: "inference:invoke" });
-    globalThis.fetch = (async () => new Response(JSON.stringify({
-      access_token: access,
-      refresh_token: "rotated-refresh",
-      expires_in: 3600,
-    }), { status: 200 })) as typeof fetch;
-    const cred = await refreshNousToken("old-refresh");
-    expect(cred.refresh).toBe("rotated-refresh");
-    // After a successful rotation the intent stays "submitted": it is only
-    // cleared once the store persists the rotated token (clearNousRefreshIntent).
-    expect(nousRefreshIntentBlocksReplay("old-refresh")).toBe(true);
-  });
-
-  test("clearNousRefreshIntent unblocks the submitted token after the store persists", async () => {
-    const access = jwtWithClaims({ sub: "atomic-user", exp: Math.floor(Date.now() / 1000) + 3600, scope: "inference:invoke" });
-    globalThis.fetch = (async () => new Response(JSON.stringify({
-      access_token: access,
-      refresh_token: "rotated-refresh",
-      expires_in: 3600,
-    }), { status: 200 })) as typeof fetch;
-    await refreshNousToken("old-refresh");
-    expect(nousRefreshIntentBlocksReplay("old-refresh")).toBe(true);
-
-    // The persistence layer commits the rotated credential and then closes the
-    // uncertain-outcome window. Without this step the account would be locked
-    // into re-authentication forever.
-    clearNousRefreshIntent("old-refresh");
-    expect(nousRefreshIntentBlocksReplay("old-refresh")).toBe(false);
-  });
-
-  test("an uncertain prior outcome (rotated token obtained but not persisted) blocks replay of the consumed token", async () => {
-    const access = jwtWithClaims({ sub: "atomic-user", exp: Math.floor(Date.now() / 1000) + 3600, scope: "inference:invoke" });
-    // First refresh rotates successfully (intent left "submitted").
-    globalThis.fetch = (async () => new Response(JSON.stringify({
-      access_token: access,
-      refresh_token: "rotated-refresh",
-      expires_in: 3600,
-    }), { status: 200 })) as typeof fetch;
-    const cred = await refreshNousToken("old-refresh");
-    expect(cred.refresh).toBe("rotated-refresh");
-    // Simulate a crash that lost the rotated token before the store persisted
-    // it: the local store still holds the OLD token. Replaying it must be
-    // refused by the guard (not silently reused, not relying on the server).
-    await expect(refreshNousToken("old-refresh")).rejects.toMatchObject({
-      name: "NousTokenError",
-      oauthError: "refresh_token_reused",
-    });
-  });
-
-  test("a 200 with an unparseable body marks the intent uncertain and the replay guard refuses before any fetch", async () => {
-    // Server returns 200 but the body is not valid JSON -> parseTokenPayload
-    // throws, so we mark the intent uncertain rather than clear it.
-    let calls = 0;
-    globalThis.fetch = ((async () => { calls++; return new Response("not json", { status: 200 }); }) as typeof fetch);
-    await expect(refreshNousToken("old-refresh")).rejects.toThrow();
-    expect(nousRefreshIntentBlocksReplay("old-refresh")).toBe(true);
-
-    // The next submission of the same (possibly consumed) token is refused by
-    // the guard BEFORE any network call — prove fetch is never reached.
-    globalThis.fetch = ((async () => { calls++; return new Response(JSON.stringify({ error: "refresh_token_reused" }), { status: 400 }); }) as typeof fetch);
-    await expect(refreshNousToken("old-refresh")).rejects.toMatchObject({
-      name: "NousTokenError",
-      oauthError: "refresh_token_reused",
-    });
-    expect(calls).toBe(1); // only the first (unparseable) call ever hit the network
-  });
-
-  test("a network failure leaves the intent uncertain (fail-closed, never blindly replayable)", async () => {
-    globalThis.fetch = (async () => { throw new Error("network down"); }) as typeof fetch;
-    await expect(refreshNousToken("old-refresh")).rejects.toThrow("network down");
-    // We cannot prove the server never received/rotated the token on a
-    // connection failure, so it must be treated as uncertain: replay refused.
-    expect(nousRefreshIntentBlocksReplay("old-refresh")).toBe(true);
-  });
-
   test("invalid_token is a terminal error that forces re-authentication", async () => {
     globalThis.fetch = (async () => new Response(JSON.stringify({
       error: "invalid_token",
@@ -874,7 +798,6 @@ describe("Nous refresh-intent schema is validated fail-closed", () => {
     test(`an existing intent with ${label} is treated as uncertain (replay refused)`, async () => {
       const token = "schema-corrupt-token";
       writeRawIntent(token, raw);
-      // A corrupt-but-existing intent must block the replay guard, never read as absent.
       expect(nousRefreshIntentBlocksReplay(token)).toBe(true);
     });
   }
@@ -902,120 +825,39 @@ describe("Nous refresh-intent schema is validated fail-closed", () => {
     expect(nousRefreshIntentBlocksReplay("never-seen-token")).toBe(false);
   });
 
-  test("a corrupt intent blocks replay before fetch is ever called", async () => {
-    const token = "schema-block-before-fetch";
-    writeRawIntent(token, "{}");
-    let fetchCalled = 0;
-    globalThis.fetch = (async () => {
-      fetchCalled += 1;
-      return new Response("{}", { status: 200 });
-    }) as typeof fetch;
-    await expect(refreshNousToken(token)).rejects.toMatchObject({
-      name: "NousTokenError",
-      oauthError: "refresh_token_reused",
-    });
-    expect(fetchCalled).toBe(0);
-  });
 });
 
-describe("Nous HTTP refresh failure-atomicity classification", () => {
+describe("Nous refresh outcomes", () => {
   const realFetch = globalThis.fetch;
+  afterEach(() => { globalThis.fetch = realFetch; });
 
-  afterEach(() => {
-    globalThis.fetch = realFetch;
+  // The token works once and the Portal may have used it before any of these answers. Even a 429 counts.
+  const answers: Array<[string, () => Response]> = [
+    ["HTTP 502", () => new Response("gateway boom", { status: 502 })],
+    ["HTTP 429", () => Response.json({ error: "rate_limit", error_description: "slow down" }, { status: 429 })],
+    ["HTTP 418", () => new Response("custom gateway payload", { status: 418 })],
+    ["a 200 with an unreadable body", () => new Response("not json", { status: 200 })],
+    ["a lost connection", () => { throw new Error("network down"); }],
+  ];
+  for (const [name, answer] of answers) test("after " + name + " the old token is not sent again", async () => {
+    await saveCredential("nous", { access: "old", refresh: "nous-rt " + name, expires: 1, accountId: "nous-user" });
+    const id = getAccountSet("nous")!.activeAccountId;
+    let calls = 0;
+    globalThis.fetch = (async () => { calls += 1; return answer(); }) as unknown as typeof fetch;
+    await expect(getValidAccessTokenForAccount("nous", id)).rejects.not.toBeInstanceOf(OAuthLoginRequiredError);
+    await expect(getValidAccessTokenForAccount("nous", id)).rejects.toBeInstanceOf(OAuthLoginRequiredError);
+    expect(calls).toBe(1);
   });
 
-  test("an ambiguous 5xx response leaves the old token blocked (never replayable)", async () => {
-    const token = "http-5xx-token";
-    globalThis.fetch = (async () => new Response("gateway boom", { status: 503 })) as typeof fetch;
-    await expect(refreshNousToken(token)).rejects.toThrow();
-    // The 5xx is ambiguous: the request may have reached the Portal and rotated
-    // the token before the error. The intent must be uncertain -> blocked.
-    expect(nousRefreshIntentBlocksReplay(token)).toBe(true);
-  });
-
-  test("a second call with a 5xx-blocked token rejects before fetch is called", async () => {
-    const token = "http-5xx-token-blocked";
-    let fetchCalls = 0;
-    globalThis.fetch = (async () => {
-      fetchCalls += 1;
-      return new Response("gateway boom", { status: 502 });
-    }) as typeof fetch;
-
-    // First call: ambiguous 5xx -> intent becomes uncertain.
-    await expect(refreshNousToken(token)).rejects.toThrow();
-    expect(nousRefreshIntentBlocksReplay(token)).toBe(true);
-
-    // Second call: must reject via the replay guard BEFORE any network request.
-    await expect(refreshNousToken(token)).rejects.toMatchObject({
-      name: "NousTokenError",
-      oauthError: "refresh_token_reused",
-    });
-    expect(fetchCalls).toBe(1); // only the first (5xx) call ever hit the network
-  });
-
-  test("an HTTP 429 response leaves the old token blocked and the next attempt rejects before fetch", async () => {
-    const token = "http-429-token";
-    let fetchCalls = 0;
-    globalThis.fetch = (async () => {
-      fetchCalls += 1;
-      return new Response(JSON.stringify({ error: "rate_limit", error_description: "slow down" }), { status: 429 });
-    }) as typeof fetch;
-
-    // First call: the request reached the token endpoint and got 429. The
-    // remote side may already have consumed RT-A, so the intent must remain
-    // blocking — the old token must not become locally reusable.
-    await expect(refreshNousToken(token)).rejects.toThrow();
-    expect(nousRefreshIntentBlocksReplay(token)).toBe(true);
-
-    // Second call: rejected by the replay guard BEFORE any network request.
-    await expect(refreshNousToken(token)).rejects.toMatchObject({
-      name: "NousTokenError",
-      oauthError: "refresh_token_reused",
-    });
-    expect(fetchCalls).toBe(1); // only the first (429) call ever hit the network
-  });
-
-  test("an unknown/custom 4xx response leaves the old token blocked (no automatic replay)", async () => {
-    const token = "http-unknown-4xx-token";
-    let fetchCalls = 0;
-    globalThis.fetch = (async () => {
-      fetchCalls += 1;
-      return new Response("custom gateway 418 payload", { status: 418 });
-    }) as typeof fetch;
-
-    // Request was dispatched; the response provides no definitive proof of
-    // non-consumption, so the intent must remain blocking and RT-A cannot be
-    // replayed.
-    await expect(refreshNousToken(token)).rejects.toThrow();
-    expect(nousRefreshIntentBlocksReplay(token)).toBe(true);
-
-    await expect(refreshNousToken(token)).rejects.toMatchObject({
-      name: "NousTokenError",
-      oauthError: "refresh_token_reused",
-    });
-    expect(fetchCalls).toBe(1);
-  });
-
-  test("a durable-write failure before dispatch throws a non-terminal RefreshIntentIOError (no fetch)", async () => {
-    const token = "io-fail-token";
-    let fetchCalled = 0;
-    globalThis.fetch = (async () => {
-      fetchCalled += 1;
-      return new Response("{}", { status: 200 });
-    }) as typeof fetch;
-
-    // Force the durable intent write (atomicWriteFile) to fail, deterministically
-    // on every platform. The write happens BEFORE dispatch, so this must abort
-    // the refresh with a non-terminal operational error and never reach fetch.
-    const writeSpy = spyOn(configModule, "atomicWriteFile").mockImplementation(() => {
-      throw new Error("forced durable write failure (disk full)");
-    });
-    try {
-      await expect(refreshNousToken(token)).rejects.toBeInstanceOf(RefreshIntentIOError);
-      expect(fetchCalled).toBe(0);
-    } finally {
-      writeSpy.mockRestore();
-    }
+  test("an intent of an older release blocks its token before any request", async () => {
+    await saveCredential("nous", { access: "old", refresh: "nous-older-rt", expires: 1, accountId: "nous-user" });
+    const id = getAccountSet("nous")!.activeAccountId;
+    writeRawIntent("nous-older-rt", "{}");
+    let calls = 0;
+    globalThis.fetch = (async () => { calls += 1; return Response.json({}); }) as unknown as typeof fetch;
+    await expect(getValidAccessTokenForAccount("nous", id)).rejects.toBeInstanceOf(OAuthLoginRequiredError);
+    expect(calls).toBe(0);
+    expect(refreshTokenRetired("nous", "nous-older-rt")).toBe(true);
+    expect(nousRefreshIntentBlocksReplay("nous-older-rt")).toBe(false);
   });
 });

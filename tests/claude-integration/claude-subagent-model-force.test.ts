@@ -275,7 +275,6 @@ test("nativeAlias combo disable and catalog omission preserve still-enabled nati
     ...overrides,
   });
 
-  // Native disabled: combo remains forceable via canonical combo/astra.
   expect(resolveSubagentForceModel(
     nativeAliasCfg("combo/astra", { disabledModels: ["gpt-6.2-astra"] }),
     {},
@@ -324,7 +323,6 @@ test("nativeAlias combo disable and catalog omission preserve still-enabled nati
     removeTreeWithRetry(dir);
   }
 
-  // Unhealthy nativeAlias combo omitted from catalog while native OpenAI model is exposed.
   expect(resolveSubagentForceModel(
     nativeAliasCfg("gpt-6.2-astra"),
     {},

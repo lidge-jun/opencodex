@@ -15,7 +15,6 @@ import { createOpenAIChatAdapter } from "../../src/adapters/openai-chat";
 import { parseRequest } from "../../src/responses/parser";
 import { buildCatalogEntries } from "../../src/codex/catalog";
 import { providerConfigSeed } from "../../src/providers/derive";
-import { FREE_PROVIDER_DIRECTORY } from "../../src/providers/free-directory";
 import { getProviderRegistryEntry } from "../../src/providers/registry";
 import { findExpectedPriceOverlay } from "../../src/usage/expected-prices";
 import { routeModel } from "../../src/router";
@@ -64,7 +63,6 @@ describe("Morph Ultra provider preset", () => {
 
   test("advertises each model's own reasoning ladder", () => {
     expect(entry().modelReasoningEfforts?.[KIMI]).toEqual(["none", "low", "medium", "high", "xhigh", "max"]);
-    // DeepSeek V4.1 Flash documents none/low/high/xhigh/max: medium is folded onto high.
     expect(entry().modelReasoningEfforts?.[FLASH]).toEqual(["none", "low", "high", "xhigh", "max"]);
     // `none` is an identity entry on both models: without it the adapter omits the field and
     // Morph reads that as reasoning on, which is the opposite of the picker's off switch.
@@ -117,12 +115,6 @@ describe("Morph Ultra provider preset", () => {
     expect(findExpectedPriceOverlay("morph", FLASH)?.cost4).toEqual({ input: 0.12, output: 0.8, cacheRead: 0.008, cacheWrite: 0 });
   });
 
-  test("the shared free-directory row still points at the same endpoint", () => {
-    // The registry canonicalizes a saved provider onto this base URL, so a disagreement would
-    // send a user's key somewhere the directory never described.
-    const directoryRow = FREE_PROVIDER_DIRECTORY.find(row => row.id === "morph");
-    expect(directoryRow?.baseUrl).toBe(entry().baseUrl);
-  });
   test("sends reasoning_effort none so the picker's off switch reaches Morph", () => {
     // Morph enables Flash reasoning by default, so an omitted field reads as "on". `none` must
     // travel as an explicit wire value on both models (identity map entry per model).
@@ -198,7 +190,6 @@ describe("Morph Ultra provider preset", () => {
       const assistant = body.messages.find(message => message.role === "assistant" && Array.isArray(message.tool_calls));
       expect(assistant, modelId).toBeDefined();
       expect(assistant!["reasoning_content"], modelId).toBe(REASONING);
-      // The tool call itself must survive alongside the reasoning.
       expect((assistant!["tool_calls"] as Array<Record<string, unknown>>).length, modelId).toBe(1);
     }
   });

@@ -1,10 +1,3 @@
-/**
- * A Kiro bearer is useless without the region and profile ARN that were issued with it. The
- * bounded terminal continuation dispatches a SHALLOW CLONE of the parsed request, so a rotation
- * that writes `_kiroAuthContext` onto the outer request only leaves the clone carrying the
- * FAILED account's routing metadata — a new token paired with an old identity, which is the
- * exact mixed-identity failure the shared snapshot helper exists to prevent.
- */
 import { afterAll, afterEach, beforeAll, beforeEach, expect, mock, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";

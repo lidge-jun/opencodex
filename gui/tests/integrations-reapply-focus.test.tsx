@@ -1,22 +1,13 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { setClientResourceData } from "../src/client-resource";
 import { LanguageProvider } from "../src/i18n/provider";
 import IntegrationsOverview from "../src/pages/integrations/IntegrationsOverview";
 
-const globals = [
-  "document",
-  "window",
-  "navigator",
-  "localStorage",
-  "sessionStorage",
-  "fetch",
-  "IS_REACT_ACT_ENVIRONMENT",
-] as const;
-
-let previousGlobals: Record<(typeof globals)[number], PropertyDescriptor | undefined>;
+let dom: DomHarness;
 let testWindow: Window;
 let container: HTMLElement;
 let root: Root | null = null;
@@ -60,35 +51,14 @@ function applyPlan() {
 }
 
 beforeEach(() => {
-  previousGlobals = Object.fromEntries(
-    globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]),
-  ) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/#integrations" });
-  Object.defineProperty(testWindow.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, writable: true, value: testWindow.document },
-    window: { configurable: true, writable: true, value: testWindow },
-    navigator: { configurable: true, writable: true, value: testWindow.navigator },
-    localStorage: { configurable: true, writable: true, value: testWindow.localStorage },
-    sessionStorage: { configurable: true, writable: true, value: testWindow.sessionStorage },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, writable: true, value: true },
-  });
-  container = testWindow.document.createElement("div") as unknown as HTMLElement;
-  testWindow.document.body.appendChild(container as never);
+  dom = installDom({ url: "http://localhost/#integrations", navigatorLanguage: "en-US", windowGlobals: ["sessionStorage"], saveGlobals: ["fetch"], createHost: true });
+  testWindow = dom.window;
+  container = dom.host;
 });
 
 afterEach(async () => {
-  if (root) {
-    const current = root;
-    await act(async () => { current.unmount(); });
-    root = null;
-  }
-  testWindow.close();
-  for (const key of globals) {
-    const descriptor = previousGlobals[key];
-    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-    else Reflect.deleteProperty(globalThis, key);
-  }
+  await dom.teardown(root);
+  root = null;
 });
 
 test("a completed file reapply restores focus to the card title when its trigger was removed while the dialog was open", async () => {

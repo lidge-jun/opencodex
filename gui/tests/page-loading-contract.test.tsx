@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, useLayoutEffect } from "react";
 import type { Root } from "react-dom/client";
 import Combos from "../src/pages/Combos";
@@ -118,13 +119,12 @@ test("the status line yields its live region to an error notice", async () => {
   }
 });
 
-const globals = ["document", "window", "navigator", "localStorage", "sessionStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previousGlobals: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let testWindow: Window;
 const originalFetch = globalThis.fetch;
 
 const API_BASE = "http://localhost";
-const CACHE_KEY = `ocx.combos.workspace.v3:${API_BASE}`;
+const CACHE_KEY = `ocx.combos.workspace.v4:${API_BASE}`;
 const CACHED_PAGE = {
   combos: [],
   providers: [{ name: "openai", disabled: false, hiddenFromPicker: false, authMode: "forward", adapter: "openai", baseUrl: "https://api.openai.com/v1", defaultModel: "gpt-5" }],
@@ -134,25 +134,17 @@ const CACHED_PAGE = {
 
 beforeEach(() => {
   clearClientResourceStoresForTests();
-  previousGlobals = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/#models/combos" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow.window },
-    navigator: { configurable: true, value: testWindow.navigator },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    sessionStorage: { configurable: true, value: testWindow.sessionStorage },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  dom = installDom({ url: "http://localhost/#models/combos", windowGlobals: ["sessionStorage"] });
+  testWindow = dom.window;
   writeSessionListCache(CACHE_KEY, CACHED_PAGE);
 });
 
-afterEach(() => {
-  globalThis.fetch = originalFetch;
-  clearClientResourceStoresForTests();
-  testWindow.close();
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
+afterEach(async () => {
+  try {
+    await dom.teardown();
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearClientResourceStoresForTests();
   }
 });
 
@@ -177,7 +169,7 @@ test("Combos announces silent revalidation over cached content via aria-busy", a
 
   let root!: Root;
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(<LanguageProvider><Combos apiBase={API_BASE} /></LanguageProvider>);
   });
   await act(async () => { await new Promise<void>(r => testWindow.setTimeout(r, 0)); });
@@ -205,7 +197,6 @@ test("Combos announces silent revalidation over cached content via aria-busy", a
   await act(async () => { root.unmount(); });
   container.remove();
 });
-
 
 test.each(["timer", "visible", "active", "commit-boundary"])("Combos expires a quota block before a new response: %s", async wake => {
   const { createRoot } = await import("react-dom/client");
@@ -237,7 +228,7 @@ test.each(["timer", "visible", "active", "commit-boundary"])("Combos expires a q
     if (immediateTimers.delete(timer)) return;
     cancel(timer);
   });
-  const item = { id: "alpha", model: "combo/alpha", strategy: "failover", stickyLimit: 1,
+  const item = { id: "alpha", model: "combo/alpha", revision: "rev-alpha", strategy: "failover", stickyLimit: 1,
     targets: [{ provider: "keyed", model: "m1" }] };
   let quotaFetches = 0;
   const workspaceFetches = new Map<string, number>();
@@ -269,7 +260,7 @@ test.each(["timer", "visible", "active", "commit-boundary"])("Combos expires a q
   }) as typeof fetch;
   const container = document.createElement("div");
   document.body.append(container);
-  const root = createRoot(container);
+  const root = dom.trackRoot(createRoot(container));
   function ClockBoundary({ active, expireDuringCommit }: { active: boolean; expireDuringCommit: boolean }) {
     useLayoutEffect(() => {
       if (expireDuringCommit) now = startedAt + 123_456;
@@ -332,7 +323,6 @@ test.each(["timer", "visible", "active", "commit-boundary"])("Combos expires a q
   expect(immediateTimers.size).toBe(0);
 });
 
-
 test("Combos evaluates fresh exhaustion beside a retained older quota row without losing drafts", async () => {
   const { createRoot } = await import("react-dom/client");
   const startedAt = 1_800_000_000_000;
@@ -359,7 +349,7 @@ test("Combos evaluates fresh exhaustion beside a retained older quota row withou
       return new Promise<Response>(resolve => { completeRefresh = resolve; });
     }
     if (url.includes("/api/combos")) return Response.json({ combos: [{
-      id: "alpha", model: "combo/alpha", strategy: "failover", stickyLimit: 1,
+      id: "alpha", model: "combo/alpha", revision: "rev-alpha", strategy: "failover", stickyLimit: 1,
       targets: [{ provider: "keyed", model: "m1" }],
     }] });
     if (url.includes("/api/config")) return Response.json({ providers: {
@@ -372,7 +362,7 @@ test("Combos evaluates fresh exhaustion beside a retained older quota row withou
   }) as typeof fetch;
   const container = document.createElement("div");
   document.body.append(container);
-  const root = createRoot(container);
+  const root = dom.trackRoot(createRoot(container));
   try {
     await act(async () => { root.render(<LanguageProvider><Combos apiBase={API_BASE} /></LanguageProvider>); });
     const rail = [...container.querySelectorAll<HTMLButtonElement>(".combos-workspace-rail-row")]

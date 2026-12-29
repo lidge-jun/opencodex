@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import Providers from "../src/pages/Providers";
@@ -18,8 +19,7 @@ import { clearClientResourceStoresForTests, pollBucketCountForTests } from "../s
  * through the whole WP3 migration while four runtime defects went undetected.
  */
 
-const globals = ["document", "window", "navigator", "localStorage", "sessionStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previousGlobals: Record<(typeof globals)[number], PropertyDescriptor | undefined>;
+let dom: DomHarness;
 let testWindow: Window;
 let container: HTMLElement;
 let root: Root | null = null;
@@ -28,81 +28,65 @@ let quotaCalls: string[] = [];
 const PROVIDERS = ["anthropic", "cursor", "kimi"];
 
 beforeEach(() => {
-  previousGlobals = Object.fromEntries(globals.map(k => [k, Object.getOwnPropertyDescriptor(globalThis, k)])) as typeof previousGlobals;
   clearClientResourceStoresForTests();
-  testWindow = new Window({ url: "http://localhost/#providers" });
-  Object.defineProperty(testWindow.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    sessionStorage: { configurable: true, value: testWindow.sessionStorage },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
+  dom = installDom({ url: "http://localhost/#providers", navigatorLanguage: "en-US", windowGlobals: ["sessionStorage"], saveGlobals: ["fetch"], createHost: true });
+  testWindow = dom.window;
+  container = dom.host;
   quotaCalls = [];
-  Object.defineProperty(globalThis, "fetch", {
-    configurable: true,
-    value: async (input: string) => {
-      const url = String(input);
-      const ok = (body: unknown) => ({
-        ok: true,
-        status: 200,
-        json: async () => body,
-        text: async () => JSON.stringify(body),
-      }) as unknown as Response;
-
-      if (url.includes("/api/provider-quotas")) {
-        quotaCalls.push(url);
-        return ok({ reports: [] });
-      }
-      if (url.includes("/api/oauth/providers")) return ok({ providers: PROVIDERS });
-      if (url.includes("/api/oauth/status")) return ok({ loggedIn: true });
-      if (url.includes("/api/oauth/accounts")) {
-        /*
-         * Each provider answers with its OWN active id, and they land at staggered times.
-         * Both halves matter: the derived key was a join over every provider's active id, so
-         * it only churned because the entries filled in one at a time. Resolving them all in
-         * the same turn would collapse the churn and hide the very regression under test.
-         */
-        const provider = new URL(url, "http://localhost").searchParams.get("provider") ?? "x";
-        const delay = (PROVIDERS.indexOf(provider) + 1) * 15;
-        await new Promise(r => setTimeout(r, delay));
-        return ok({ activeAccountId: `${provider}-account-1`, accounts: [{ id: `${provider}-account-1`, quotaMode: "probe" }] });
-      }
-      if (url.includes("/api/providers/keys")) return ok({ keys: [] });
-      if (url.includes("/api/config")) {
-        // `authMode: "oauth"` is what makes the page read account sets for these providers.
-        // With an empty provider map no account read happens at all and the churn this test
-        // exists to catch never occurs.
-        return ok({
-          providers: Object.fromEntries(PROVIDERS.map(p => [p, { authMode: "oauth", hasApiKey: false }])),
-        });
-      }
-      if (url.includes("/api/selected-models")) return ok({ models: {} });
-      if (url.includes("/api/usage")) return ok({ providers: [] });
-      if (url.includes("/api/provider-presets")) return ok({ presets: [] });
-      if (url.includes("/api/codex-auth")) return ok({ accounts: [], mode: "single" });
-      return ok({});
-    },
-  });
-
-  container = testWindow.document.createElement("div") as unknown as HTMLElement;
-  testWindow.document.body.appendChild(container as never);
+  dom.setFetch((async (input: string) => {
+        const url = String(input);
+        const ok = (body: unknown) => ({
+          ok: true,
+          status: 200,
+          json: async () => body,
+          text: async () => JSON.stringify(body),
+        }) as unknown as Response;
+  
+        if (url.includes("/api/provider-quotas")) {
+          quotaCalls.push(url);
+          return ok({ reports: [] });
+        }
+        if (url.includes("/api/oauth/providers")) return ok({ providers: PROVIDERS });
+        if (url.includes("/api/oauth/status")) return ok({ loggedIn: true });
+        if (url.includes("/api/oauth/accounts")) {
+          /*
+           * Each provider answers with its OWN active id, and they land at staggered times.
+           * Both halves matter: the derived key was a join over every provider's active id, so
+           * it only churned because the entries filled in one at a time. Resolving them all in
+           * the same turn would collapse the churn and hide the very regression under test.
+           */
+          const provider = new URL(url, "http://localhost").searchParams.get("provider") ?? "x";
+          const delay = (PROVIDERS.indexOf(provider) + 1) * 15;
+          await new Promise(r => setTimeout(r, delay));
+          return ok({ activeAccountId: `${provider}-account-1`, accounts: [{ id: `${provider}-account-1`, quotaMode: "probe" }] });
+        }
+        if (url.includes("/api/providers/keys")) return ok({ keys: [] });
+        if (url.includes("/api/config")) {
+          // `authMode: "oauth"` is what makes the page read account sets for these providers.
+          // With an empty provider map no account read happens at all and the churn this test
+          // exists to catch never occurs.
+          return ok({
+            providers: Object.fromEntries(PROVIDERS.map(p => [p, { authMode: "oauth", hasApiKey: false }])),
+          });
+        }
+        if (url.includes("/api/selected-models")) return ok({ models: {} });
+        if (url.includes("/api/usage")) return ok({ providers: [] });
+        if (url.includes("/api/provider-presets")) return ok({ presets: [] });
+        if (url.includes("/api/codex-auth")) return ok({ accounts: [], mode: "single" });
+        return ok({});
+      }) as typeof fetch);
 });
 
 afterEach(async () => {
-  if (root) {
-    const current = root;
-    await act(async () => { current.unmount(); });
-    root = null;
-  }
-  clearClientResourceStoresForTests();
-  for (const key of globals) {
-    const descriptor = previousGlobals[key];
-    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-    else Reflect.deleteProperty(globalThis, key);
+  try {
+    await dom.unmount(root);
+  } finally {
+    try {
+      root = null;
+      clearClientResourceStoresForTests();
+    } finally {
+      await dom.teardown();
+    }
   }
 });
 

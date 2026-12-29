@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import type { Root } from "react-dom/client";
 import { act, type ReactElement } from "react";
 import RemoteLink from "../src/pages/RemoteLink";
@@ -14,22 +15,22 @@ import { CHILD_QUOTA_STATUSES } from "../src/remote-link-child-ops-api";
 
 let win: Window;
 let root: Root | null = null;
-let previous: Record<string, unknown>;
-const globals = ["window", "document", "navigator", "localStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
+let dom: DomHarness;
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)]));
-  win = new Window({ url: "http://localhost/#remote" });
-  for (const [key, value] of Object.entries({ window: win, document: win.document, navigator: win.navigator, localStorage: win.localStorage, IS_REACT_ACT_ENVIRONMENT: true })) {
-    Object.defineProperty(globalThis, key, { configurable: true, value });
-  }
+  dom = installDom({ url: "http://localhost/#remote", saveGlobals: ["fetch"] });
+  win = dom.window;
 });
 afterEach(async () => {
-  try { if (root) await act(async () => { root?.unmount(); }); }
-  finally {
-    root = null;
-    resetSharedQuotaClocksForTests();
-    try { await win.happyDOM.close(); } finally { for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] }); }
+  try {
+    await dom.unmount(root);
+  } finally {
+    try {
+      root = null;
+      resetSharedQuotaClocksForTests();
+    } finally {
+      await dom.teardown();
+    }
   }
 });
 

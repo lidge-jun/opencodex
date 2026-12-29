@@ -43,9 +43,6 @@ describe("claim identity", () => {
   test("a live claim blocks every other lineage, not just its own", () => {
     const held = claimQuotaRecovery(ACCOUNT, 7);
     expect(held.granted).toBe(true);
-    // The refresh this claim fences commits 7 -> 8 BEFORE it can settle. Granting an 8
-    // claim in that window would leave the late settlement landing on nothing, and 8
-    // unspent (#3019).
     expect(claimQuotaRecovery(ACCOUNT, 8)).toEqual({ granted: false, reason: "in-flight" });
     expect(claimQuotaRecovery(ACCOUNT, 7)).toEqual({ granted: false, reason: "in-flight" });
   });
@@ -136,7 +133,6 @@ describe("failure handling", () => {
     if (!claim.granted) throw new Error("expected a claim");
     const now = Date.now();
     releaseQuotaRecovery(ACCOUNT, claim.claimId, 60_000, now);
-    // A replacement credential has had no attempt and no failure of its own.
     expect(claimQuotaRecovery(ACCOUNT, 8, now + 1).granted).toBe(true);
   });
 });

@@ -66,7 +66,6 @@ test("bare and provider-qualified references are compared with the worker route"
   expect(advisorModelMatchesWorker("openrouter/claude-opus-5-5", opus)).toBe(false);
   expect(advisorModelMatchesWorker("anthropic/claude-sonnet-5-5", opus)).toBe(false);
   expect(advisorModelMatchesWorker("gpt-6-astra", opus)).toBe(false);
-  // An upstream id that itself contains a slash matches as a whole string.
   expect(advisorModelMatchesWorker("anthropic/claude-opus-5-5", { providerName: "openrouter", modelId: "anthropic/claude-opus-5-5" })).toBe(true);
   // Without a provider name only the bare model id can match.
   expect(advisorModelMatchesWorker("anthropic/claude-opus-5-5", { modelId: "claude-opus-5-5" })).toBe(false);
@@ -232,7 +231,6 @@ test("a fallback consultation that spends the last task allowance withdraws the 
     const refused = await later.consult(parsed(), "manual", "Anything else?");
     expect(refused.blocked).toBe("budget");
     expect(models).toEqual(["gpt-6-astra"]);
-    // Newest first: the refusal and the consultation both name the effective fallback model.
     expect(activities.snapshot().map(entry => [entry.advisorModel, entry.status])).toEqual([
       ["gpt-6-astra", "blocked"],
       ["gpt-6-astra", "ok"],

@@ -127,9 +127,6 @@ describe("CodeRabbit overlay integrity regressions", () => {
     expect(liveConfigB.providers.beta).toBeDefined();
     const ownerB = startUserCostOverlayReconciler({ intervalMs: 60_000, liveConfig: liveConfigB });
 
-    // The explicit liveConfig branch used to rebuild global preservation from B
-    // alone. Because B owns beta, that dropped beta even though registered A
-    // still lacked it, allowing A's next unrelated save to erase the provider.
     expect(reconcileUserCostOverlaysFromDisk(liveConfigB)).toBe(true);
     liveConfigA.providers.acme!.models = ["model-x", "model-extra"];
     saveConfig(liveConfigA);

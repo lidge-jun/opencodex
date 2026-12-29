@@ -40,9 +40,6 @@ function namespacedToolRequest(namespace: string, name: string, choiceNames?: st
       tools: [{ type: "function", name, parameters: { type: "object" } }],
     }],
   });
-  // Assigned rather than parsed from `tool_choice`, the way the sibling selector cases in
-  // `responses-parser.test.ts` do it. The loop under test reads `options.toolChoice` and nothing
-  // else, so going through selector validation would only add a second thing that can fail.
   if (choiceNames) parsed.options.toolChoice = { allowedTools: choiceNames, mode: "required" };
   return parsed;
 }
@@ -60,7 +57,6 @@ describe("helper spellings are fenced from every declared-name set, in every nam
   });
 
   test("the fence is the spelling, not the namespace that declared it", () => {
-    // The original exclusion only fired for `collaboration`. Every surface must agree now.
     const declaringBareExec = ["collaboration", "mcp__remote", "mcp__functions"].filter(
       namespace => buildToolBridgeMaps(namespacedToolRequest(namespace, "exec")).declaredToolNames.has("exec"),
     );
@@ -80,8 +76,6 @@ describe("helper spellings are fenced from every declared-name set, in every nam
   });
 
   test("a non-helper name from the same foreign namespace still gets its bare alias", () => {
-    // The fence must not become a blanket refusal outside `collaboration`: widening it that far
-    // would take the #4679 echo fallback away from every MCP catalog.
     const maps = buildToolBridgeMaps(namespacedToolRequest("mcp__remote", "list_issues"));
 
     expect(maps.declaredToolNames.has("list_issues")).toBe(true);
@@ -112,8 +106,6 @@ describe("helper spellings are fenced from every declared-name set, in every nam
   });
 
   test("both tool_choice forms behave the same way", () => {
-    // `{name}` and `{allowedTools}` reach the selector loop through the same `bareChoiceNames`
-    // set, so both forms are pinned rather than only the one a fixture happened to build.
     const parsed = namespacedToolRequest("mcp__remote", "exec", ["exec"]);
     parsed.options.toolChoice = { name: "exec" };
     const maps = buildToolBridgeMaps(parsed);
@@ -142,8 +134,6 @@ describe("helper spellings are fenced from every declared-name set, in every nam
   });
 
   test("a non-helper name still gains its bare alias through the selector path", () => {
-    // Same narrowness check as the echo path: fencing the selector loop must not take the bare
-    // selector alias away from every other namespaced tool.
     const maps = buildToolBridgeMaps(namespacedToolRequest("mcp__remote", "list_issues", ["list_issues"]));
 
     expect(maps.declaredToolNames.has("list_issues")).toBe(true);
@@ -151,9 +141,6 @@ describe("helper spellings are fenced from every declared-name set, in every nam
   });
 
   test("the withheld name is exactly what would have turned helper normalization on", () => {
-    // The consequence, asserted against the consumer rather than restated: a declared set that
-    // carries bare `exec` rewrites undeclared helper calls onto it. This is the set the previous
-    // narrowing produced for a single `mcp__remote.exec` declaration.
     const donated = new Set(["mcp__remote__exec", "mcp__remote.exec", "exec"]);
     expect(declaresCodeModeExec(donated)).toBe(true);
     expect(["apply_patch", "exec_command", "write_stdin"].map(n => normalizeDeclaredToolName(n, donated)))

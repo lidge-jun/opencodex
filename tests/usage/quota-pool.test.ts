@@ -1,9 +1,3 @@
-/**
- * Producer side of GOAT's `ocx.quota-pool/1` (`GET /api/quota-pool`): the assembled shape against
- * a local mirror of the contract, absent-not-zero, the window-kind mapping through the existing
- * Codex header parser, the pooled estimate computed from held account rows, and the opaque, stable
- * `accountRef`.
- */
 import { afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { lstatSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

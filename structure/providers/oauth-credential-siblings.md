@@ -10,7 +10,7 @@ The auth store keeps one slot per login, and a sibling row never gets a slot of 
 - Every account-set API in `src/oauth/store.ts` (credential, account set, selection, pause, alias,
   reauth marks, merge, removal) maps a sibling name to its owner's slot before it reads or writes.
 - `resolveAccessSnapshotForAccount` in `src/oauth/index.ts` resolves a sibling under the owner's name,
-  so the refresh, its in-process single flight and its refresh-intent lock are the owner's. The returned
+  so the refresh, its in-process single flight and its credential lease are the owner's. The returned
   snapshot keeps the sibling's provider label, which is what request-time account admission compares
   against the route. A rotating Kimi refresh token is therefore refreshed once for both rows.
 - A sibling is not an OAuth login provider: `/api/oauth/login` refuses `provider: "kimi-responses"`. A

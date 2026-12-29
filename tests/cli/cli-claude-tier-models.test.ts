@@ -1,8 +1,3 @@
-/**
- * Claude tier defaults in the CLI: `config set --tier-model` saves the models and
- * `config tier-defaults` writes them to Claude's settings.json. Both show the change and write only
- * with --yes. The second half runs the command against the real route and a temporary Claude home.
- */
 import { afterEach, beforeEach, describe, expect, spyOn, test, type Mock } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createIsolatedHomes, removeTemporaryFolder } from "../../drive/guards";
-import { launchIsolated, stopAfter, within, type IsolatedProcess } from "../../drive/launch";
+import { launchIsolated, runAll, stopAfter, within, type IsolatedProcess } from "../../drive/launch";
 import { allocateLoopbackPort } from "../../drive/loopback";
 import { presenceOf, readProcess, type ProcessEntry } from "../../drive/process-table";
 import { waitUntil } from "../../drive/tree";
@@ -100,12 +100,14 @@ export class CliRun {
     this.executable = join(this.homes.bin, this.route.override ? "override-" + cli : cli);
   }
 
+  /** The complete rows. While the engine runs, a CLI may be in the middle of appending the last one. */
   records(): RecordLine[] {
     const file = join(this.homes.bin, "records");
     if (!existsSync(file)) return [];
     const data = readFileSync(file, "utf8");
     for (const secret of [this.canary, this.key, this.admin]) assert(!data.includes(secret), "secret in simulator record");
-    return data.slice(0, data.lastIndexOf("\n") + 1).split("\n").slice(0, -1).map(row => JSON.parse(row));
+    assert(this.engine || data.endsWith("\n"), "incomplete simulator ledger");
+    return data.split("\n").slice(0, -1).map(row => JSON.parse(row));
   }
 
   /** What one CLI read, as parsed frames. */
@@ -228,13 +230,17 @@ export class CliRun {
   }
 
   async stop() {
-    if (!this.engine) return;
-    this.tree.capture();
     const engine = this.engine;
-    this.engine = undefined;
-    const report = await engine.stop();
-    this.tree.assertGone(report);
-    assert((await Promise.all(this.outputs)).every(Boolean), "canary in proxy output");
+    if (!engine) return;
+    await runAll([() => this.tree.capture(), async () => {
+      // Once stopping has settled, records() rejects an unfinished row.
+      const report = await engine.stop().finally(() => { this.engine = undefined; });
+      this.tree.assertGone(report);
+      assert((await Promise.all(this.outputs)).every(Boolean), "canary in proxy output");
+    }, () => this.audit()]);
+  }
+
+  private audit() {
     for (const row of this.records().filter(row => row.kind === "start")) {
       // OCX_SHIM_BYPASS is a flag that the proxy sets for Codex itself.
       const leaked = row.names!.filter(name => /^(?:PH13_|OPENCODEX_|OCX_(?!SHIM_BYPASS$))/.test(name));

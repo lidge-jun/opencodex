@@ -6,6 +6,7 @@ import { getConfigPath, loadConfig, saveConfig } from "../../src/config";
 import { resolveMatchedPrice } from "../../src/usage/cost";
 import {
   activeUserCostOverlays,
+  refreshPreservedDiskOnlyProviders,
   refreshUserCostOverlays,
   resetPreservedDiskOnlyProvidersForTests,
   userCostOverlayVersion,
@@ -100,6 +101,27 @@ afterEach(() => {
 });
 
 describe("cross-process user cost overlay reconciliation", () => {
+  test("published recovery preserves a provider absent from another active owner", () => {
+    const ownerAConfig = loadConfig();
+    const ownerBConfig = structuredClone(ownerAConfig);
+    ownerBConfig.providers.beta = {
+      adapter: "openai-chat",
+      baseUrl: "https://beta.example.invalid",
+      apiKey: "sk-beta",
+    };
+    const ownerA = startUserCostOverlayReconciler({ intervalMs: 20, liveConfig: ownerAConfig });
+    const ownerB = startUserCostOverlayReconciler({ intervalMs: 20, liveConfig: ownerBConfig });
+    const persisted = structuredClone(ownerBConfig);
+
+    // Recovery is invoked with one config. Its preservation refresh must still
+    // account for every active owner, since another owner may lack this row.
+    refreshPreservedDiskOnlyProviders(ownerBConfig, persisted);
+
+    expect(withPreservedDiskOnlyProviders(ownerAConfig).providers.beta).toBeDefined();
+    ownerB.stop();
+    ownerA.stop();
+  });
+
   test("a CLI-process saveConfig edit becomes live in the running server registry", async () => {
     // "Server" state: the live config object plus the module-level overlay
     // registry, with the reconciler polling the shared disk config.
@@ -170,7 +192,6 @@ describe("cross-process user cost overlay reconciliation", () => {
     const liveConfig = loadConfig();
     startUserCostOverlayReconciler({ intervalMs: 20, liveConfig });
 
-    // Make the overlay live first through the same cross-process path.
     const seed = await runChild(`
       const { loadConfig, saveConfig } = await import("./src/config.ts");
       const config = loadConfig();
@@ -337,7 +358,6 @@ describe("cross-process user cost overlay reconciliation", () => {
     expect(exitCode).toBe(0);
     expect(stderr).toBe("");
     await waitForOverlayLive("beta", "beta-model");
-    // A alone preserves beta as disk-only.
     expect(liveConfigA.providers.beta).toBeUndefined();
 
     // B starts later with beta already in its live config.
@@ -345,12 +365,6 @@ describe("cross-process user cost overlay reconciliation", () => {
     expect(liveConfigB.providers.beta).toBeDefined();
     const ownerB = startUserCostOverlayReconciler({ intervalMs: 20, liveConfig: liveConfigB });
 
-    // Force a reconcile across both owners. B owns beta, but A still lacks
-    // it, so the preservation registry must keep beta for A's writes — an
-    // older live projection must never erase a provider another active owner
-    // owns. The disk rewrite below only bumps the file stamp to trigger a
-    // reconcile tick; it is a fresh read of the file, so nothing needs to be
-    // mutated in memory for it.
     writeFileSync(getConfigPath(), `${JSON.stringify(loadConfig(), null, 2)}\n`, "utf8");
     // A's serialization view must still carry beta while both owners are
     // alive (A lacks it in its live config; preservation protects it).

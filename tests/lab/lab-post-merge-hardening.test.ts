@@ -3,17 +3,10 @@ import * as fs from "node:fs";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  assignEventId,
-  jcsStringify,
-  LabValidationError,
-  purgeSensitiveEvidence,
-  replayLabLedger,
-  subjectIdForSubject,
-  validateLabEvent,
-  LAB_EVENT_SCHEMA_VERSION,
-  LAB_PRODUCER,
-} from "../../src/lab";
+import { LAB_EVENT_SCHEMA_VERSION, LAB_PRODUCER } from "../../src/lab/constants";
+import { jcsStringify, subjectIdForSubject } from "../../src/lab/digest";
+import { assignEventId, LabValidationError, validateLabEvent } from "../../src/lab/events/validate";
+import { replayLabLedger } from "../../src/lab/ledger/store";
 import { createArtifactStore } from "../../src/lab/artifacts/store";
 import {
   ArtifactFsError,
@@ -354,17 +347,6 @@ test("contract artifacts reject malformed UTF-8 instead of replacement-decoding 
   } finally {
     store.close();
   }
-});
-
-test("default sensitive purge removes export evidence", () => {
-  const home = tempHome();
-  const exportDir = join(home, "lab", "export");
-  mkdirSync(exportDir, { recursive: true, mode: 0o700 });
-  const secret = join(exportDir, "bundle.json");
-  writeFileSync(secret, "sensitive export", "utf8");
-
-  purgeSensitiveEvidence({ configDir: home, recordedAt: 1_700_000_000_500 });
-  expect(existsSync(secret)).toBe(false);
 });
 
 test("purge tombstone without targets still requires a directory-scoped action", () => {

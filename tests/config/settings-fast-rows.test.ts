@@ -1,10 +1,3 @@
-/**
- * `/api/settings` round-trip for Fast selector rows.
- *
- * The toggle controls whether synthetic Fast selector rows appear in external client
- * pickers. GET reports it, PUT persists it to config.json, and a fresh `loadConfig()`
- * reads it back.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -114,7 +107,6 @@ describe("/api/settings fastRows", () => {
     const put = await settingsRequest(config, { fastRows: false });
     expect(put!.status).toBe(200);
     expect(await put!.json()).toMatchObject({ ok: true, fastRows: false });
-    // The live object and the file must agree
     expect(config.fastRows).toBe(false);
     expect(loadConfig().fastRows).toBe(false);
 

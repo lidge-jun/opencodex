@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
 import AddProviderModal from "../src/components/AddProviderModal";
+import { parseCatalogAccountLabel } from "../src/components/provider-catalog/account-row-types";
 
 /**
  * Unified search replaces browse mode instead of filtering inside one tab, and the tab
@@ -24,50 +26,27 @@ const ACCOUNT_ROWS = [
   { id: "anthropic", label: "Anthropic (Claude)", kind: "oauth" as const },
 ];
 
-const globals = ["document", "window", "navigator", "localStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let win: Window;
 let host: HTMLElement;
 let root: Root | null = null;
-let originalFetch: typeof globalThis.fetch;
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(k => [k, Reflect.get(globalThis, k)])) as typeof previous;
-  originalFetch = globalThis.fetch;
-  win = new Window({ url: "http://localhost/" });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document },
-    window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator },
-    localStorage: { configurable: true, value: win.localStorage },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  Object.defineProperty(globalThis, "fetch", {
-    configurable: true,
-    value: async (input: RequestInfo | URL) => {
-      const url = new URL(String(input), "http://localhost");
-      if (url.pathname === "/api/provider-presets") return Response.json({ providers: PRESETS });
-      if (url.pathname === "/api/oauth/providers") return Response.json({ providers: [] });
-      if (url.pathname === "/api/usage") return Response.json({ providers: [] });
-      return Response.json({});
-    },
-  });
-  host = win.document.createElement("div") as unknown as HTMLElement;
-  win.document.body.appendChild(host as never);
+  dom = installDom({ navigatorLanguage: "en-US", saveGlobals: ["fetch"], createHost: true });
+  win = dom.window;
+  host = dom.host;
+  dom.setFetch((async (input: RequestInfo | URL) => {
+        const url = new URL(String(input), "http://localhost");
+        if (url.pathname === "/api/provider-presets") return Response.json({ providers: PRESETS });
+        if (url.pathname === "/api/oauth/providers") return Response.json({ providers: [] });
+        if (url.pathname === "/api/usage") return Response.json({ providers: [] });
+        return Response.json({});
+      }) as typeof fetch);
 });
 
 afterEach(async () => {
-  if (root) {
-    const current = root;
-    await act(async () => { current.unmount(); });
-    root = null;
-  }
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] });
-  }
-  Object.defineProperty(globalThis, "fetch", { configurable: true, value: originalFetch });
-  await win.happyDOM?.close?.();
+  await dom.teardown(root);
+  root = null;
 });
 
 type ModalExtras = Partial<Parameters<typeof AddProviderModal>[0]>;
@@ -246,4 +225,74 @@ test("searching a preset alias like experimental matches the account login row a
   expect(accountRows).toHaveLength(1);
   expect(accountRows[0]?.textContent).toContain("Cursor");
   expect(presetRows).toHaveLength(0);
+});
+
+test("account rows normalize heterogeneous separators and keep flush-right single-row actions", async () => {
+  expect(parseCatalogAccountLabel("OpenAI (Codex login)")).toEqual({ primary: "OpenAI", qualifier: "Codex login" });
+  expect(parseCatalogAccountLabel("Anthropic (Claude)")).toEqual({ primary: "Anthropic", qualifier: "Claude" });
+  expect(parseCatalogAccountLabel("Anthropic · Pool 2")).toEqual({ primary: "Anthropic", qualifier: "Pool 2" });
+  expect(parseCatalogAccountLabel("Command Code - Auth")).toEqual({ primary: "Command Code", qualifier: "Auth" });
+  expect(parseCatalogAccountLabel("Cursor")).toEqual({ primary: "Cursor", qualifier: null });
+  expect(parseCatalogAccountLabel("Cursor (   )")).toEqual({ primary: "Cursor (   )", qualifier: null });
+
+  const logouts: string[] = [];
+  await mount({
+    initialTier: "accounts",
+    accountRows: [
+      { id: "openai", label: "OpenAI (Codex login)", kind: "codex" },
+      { id: "anthropic", label: "Anthropic (Claude)", kind: "oauth" },
+      { id: "anthropic2", label: "Anthropic · Pool 2", kind: "oauth" },
+      { id: "command-code", label: "Command Code - Auth", kind: "oauth" },
+    ],
+    accountStatus: {
+      openai: { loggedIn: true, email: "s***1@example.test" },
+      anthropic: { loggedIn: true },
+      anthropic2: { loggedIn: false },
+      "command-code": { loggedIn: true, email: "j***n@example.test" },
+    },
+    onAccountLogin: () => {},
+    onAccountManage: () => {},
+    onAccountLogout: id => logouts.push(id),
+  });
+
+  const rows = [...win.document.querySelectorAll<HTMLElement>(".provider-catalog-account-row")];
+  expect(rows).toHaveLength(4);
+  expect(rows.map(r => r.querySelector(".title")?.textContent)).toEqual([
+    "OpenAI · Codex login",
+    "Anthropic · Claude",
+    "Anthropic · Pool 2",
+    "Command Code · Auth",
+  ]);
+  for (const row of rows) {
+    expect(row.querySelector(".provider-catalog-row-identity")).not.toBeNull();
+    const actions = row.querySelector(".provider-catalog-account-actions");
+    expect(actions).not.toBeNull();
+    expect(row.querySelector(".provider-catalog-badges")).toBeNull();
+    for (const control of actions!.querySelectorAll(".btn")) {
+      expect(control.classList.contains("btn-sm")).toBe(true);
+    }
+  }
+  const cmdLogout = rows[3]!.querySelector<HTMLButtonElement>(".provider-catalog-logout-btn");
+  expect(cmdLogout?.textContent).toBe("Log out");
+  await act(async () => { cmdLogout!.click(); });
+  expect(logouts).toEqual(["command-code"]);
+
+  const rowsContainer = win.document.querySelector(".provider-catalog-rows");
+  expect(rowsContainer).not.toBeNull();
+  expect(rows.map(r => r.dataset.accountState)).toEqual(["connected", "connected", "disconnected", "connected"]);
+  for (const row of rows) {
+    expect(row.parentElement).toBe(rowsContainer);
+    expect(row.classList.contains("list-row")).toBe(true);
+    const head = row.querySelector(".provider-catalog-account-row-head");
+    expect(head).not.toBeNull();
+    const slots = [...head!.children];
+    expect(slots).toHaveLength(3);
+    expect(slots[0]!.classList.contains("provider-icon")).toBe(true);
+    expect(slots[1]!.classList.contains("provider-catalog-row-identity")).toBe(true);
+    expect(slots[2]!.classList.contains("provider-catalog-account-actions")).toBe(true);
+  }
+  expect(rows[0]!.querySelector(".provider-catalog-account-status.is-connected .provider-catalog-status-dot")).not.toBeNull();
+  expect(rows[2]!.querySelector(".provider-catalog-account-status .provider-catalog-status-dot")).toBeNull();
+  expect([...rows[2]!.querySelectorAll(".provider-catalog-account-actions .btn")].map(b => b.textContent)).toEqual(["Log in"]);
+  expect([...rows[3]!.querySelectorAll(".provider-catalog-account-actions .btn")].map(b => b.textContent)).toEqual(["Manage", "Add account", "Log out"]);
 });

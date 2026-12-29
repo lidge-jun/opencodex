@@ -139,7 +139,6 @@ test("only drive-absolute images are evidence: relative, UNC, device and rooted 
   for (const exe of ["", null, "explorer.exe"]) {
     const f = fixture();
     f.state.parent = { ...f.state.parent!, exe };
-    // Never positive none from an unproven image.
     expect(inspectDesktopSupervision(f.deps)).toEqual({ kind: "unknown", reason: "image-unqualified", desktopSeen: false });
   }
   const child = fixture(); child.state.child = { ...child.state.child!, exe: null };
@@ -165,6 +164,15 @@ test("one inspection shares a 6 s budget: slow successful reads pass, an exhaust
   const exhausted = fixture(); exhausted.state.readCostMs = 5_900;
   expect(inspectDesktopSupervision(exhausted.deps)).toEqual({ kind: "unknown", reason: "probe-timeout", desktopSeen: true });
   expect(exhausted.state.reads).toBe(1);
+
+  // Installer admission spent 1.2 s on ownership before the two snapshots.
+  const admission = fixture();
+  admission.state.clock = 1_200;
+  admission.state.readCostMs = 2_900;
+  expect(inspectDesktopSupervision({ ...admission.deps, deadlineAt: 7_000 })).toEqual(DESKTOP);
+  expect(admission.state.timeouts).toEqual([3_000, 2_900]);
+  expect(inspectDesktopSupervision({ ...admission.deps, deadlineAt: 7_000 })).toMatchObject({ kind: "unknown", reason: "probe-timeout" });
+  expect(admission.state.reads).toBe(2);
 });
 
 test("the default reader uses a trusted system directory, disables autoloading and sanitizes its environment", () => {
@@ -332,10 +340,8 @@ test("the Node sharedObjects resolver rejects duplicates, malformed, truncated a
   // A namesake at or over the enumeration buffer limit may be truncated — reject rather than trust.
   expect(() => windowsSystemDirectoryFromSharedObjects([...good, "D:\\" + "x".repeat(300) + "\\kernel32.dll"]))
     .toThrow("trusted Windows resolver unavailable");
-  // kernel32 and ntdll must share one parent directory.
   expect(() => windowsSystemDirectoryFromSharedObjects(["C:\\Windows\\System32\\kernel32.dll", "D:\\Other\\ntdll.dll"]))
     .toThrow("trusted Windows resolver unavailable");
-  // An incomplete enumeration (missing ntdll) cannot prove a directory.
   expect(() => windowsSystemDirectoryFromSharedObjects(["C:\\Windows\\System32\\kernel32.dll"]))
     .toThrow("trusted Windows resolver unavailable");
 });
@@ -373,7 +379,6 @@ test("the Node sharedObjects resolver drives the real probe path and fails close
   expect(calls).toHaveLength(before);
   expect(createSupervisionLatch().observe(evidence)).toBe(false);
   expect(planUpdateRuntimeHandling({ ownership: null, serviceInstalled: false, supervision: evidence }).mayReplacePackage).toBe(true);
-  // A throwing resolver fails identically at the pair level: execute is never invoked.
   expect(() => windowsProcessPair(100, spy, { resolveSystemDirectory: () => { throw new Error("trusted Windows resolver unavailable"); } }))
     .toThrow("trusted Windows resolver unavailable");
   expect(calls).toHaveLength(before);

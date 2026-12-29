@@ -119,10 +119,6 @@ describe("configured-weight Codex pool capacity", () => {
       account("prolite", 20, { paused: true }),
       account("business", 30, { needsReauth: true }),
     ], NOW);
-    // #3155: an unrecognized plan string no longer drops the account. The upstream plan
-    // field is unrestricted - the bundled snapshot alone carries 21 names against the small set
-    // calibrated here - so "future-plan" is weighted at the baseline seat instead of being
-    // silently omitted from a coverage figure the operator is reading as complete.
     expect(result.aggregation).toMatchObject({
       includedAccounts: 2,
       excludedAccounts: 3,
@@ -166,9 +162,6 @@ describe("configured-weight Codex pool capacity", () => {
       account("future-plan", 70, { active: true, isMain: true }),
       account("go", 80),
     ], NOW);
-    // Both plans are uncalibrated - and `go` is a REAL shipped plan, not a hypothetical -
-    // so before #3155 a pool made entirely of them aggregated nothing and reported total
-    // exclusion. They now contribute at the baseline weight.
     expect(fallback.aggregation).toMatchObject({
       includedAccounts: 2,
       excludedAccounts: 0,
@@ -227,10 +220,6 @@ describe("configured-weight Codex pool capacity", () => {
       account("valueOf", 100),
       account("unknown", 100),
     ], NOW);
-    // The Object.hasOwn guard still stands: "constructor" must resolve to the numeric
-    // baseline, never to Object.prototype.constructor. #3155 changed what an uncalibrated
-    // plan DOES (baseline weight instead of exclusion), not whether a prototype key can
-    // reach the weight table.
     expect(result.aggregation).toMatchObject({
       includedAccounts: 5,
       excludedAccounts: 0,
@@ -246,8 +235,6 @@ describe("configured-weight Codex pool capacity", () => {
     const result = aggregateCodexPoolCapacity([
       account({ tier: "pro" }, 20, { active: true, isMain: true }),
     ], NOW);
-    // A malformed plan is uncalibrated, not unusable: the account still has a real quota
-    // reading, so it contributes at the baseline weight (#3155).
     expect(result.quota?.weeklyPercent).toBe(20);
     expect(result.aggregation).toMatchObject({ unknownPlanAccounts: 1, includedAccounts: 1 });
     // Unchanged and still the point of this test: a non-string plan is never surfaced as a

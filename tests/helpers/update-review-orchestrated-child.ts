@@ -1,5 +1,5 @@
 // Best-effort regression lint data, not a security boundary or completeness proof.
-// Review rows for the #8103 orchestrated-update modules child/driver/session (orchestrated-child.mjs, orchestrated-node-driver.mjs, orchestrated-session.mjs, orchestrated-pnpm.mjs, orchestrated-tree.mjs, orchestrated-outcome.mjs, orchestrated-token.*, orchestrated-arguments.mjs, orchestrated-admission.mjs), kept apart from the base
+// Review rows for the #8103 orchestrated-update modules child/driver/session (orchestrated-child.mjs, orchestrated-node-driver.mjs, orchestrated-session.mjs, orchestrated-pnpm.mjs, orchestrated-tree.mjs, orchestrated-outcome.mjs, orchestrated-token.mjs, orchestrated-arguments.mjs, orchestrated-admission.mjs), kept apart from the base
 // tables so each group is reviewed on its own. The base tables merge these rows unchanged;
 // a file key may appear in only one table. Row classes follow the base tables: read-only,
 // pre-mutation, guarded (mutation-guard wrapper or a fresh authorizeMutation), or delegated
@@ -22,6 +22,8 @@ export const orchestratedChildReview: UpdateReviewTable = {
       'import { canonicalOrchestratedPnpmOwner, verifyOrchestratedPnpmInstall } from "./orchestrated-pnpm.mjs";',
       'import { resolvePnpmGlobalOwner } from "./pnpm-global-install.mjs";',
       'import { parseOrchestratedUpdateArgs } from "./orchestrated-arguments.mjs";',
+      // Read-only: refuses while an earlier update has not finished putting the state back.
+      'import { interruptedRestoreRefusal } from "./npm-state-snapshot.mjs";',
     ],
     "src/update/orchestrated-outcome.mjs": [
       // Read-only outcome path validation.
@@ -42,10 +44,6 @@ export const orchestratedChildReview: UpdateReviewTable = {
       'import { assertNotRealHomeUnderTest } from "./test-home-guard.mjs";',
       // Read-only: this worker's creation identity and PID scope, stamped into the marker.
       'import { selfHolderIdentity } from "../lib/process-holder.mjs";',
-    ],
-    "src/update/orchestrated-token.ts": [
-      // Read-only plan token implementation re-export.
-      'export { createUpdatePlanToken } from "./orchestrated-token.mjs";',
     ],
     "src/update/orchestrated-tree.mjs": [
       // Read-only installed tree verification.

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, useLayoutEffect, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { useProviderAccountPools, type OAuthAccount } from "../src/hooks/useProviderAccountPools";
@@ -9,8 +9,7 @@ import * as dialogs from "../src/action-dialogs";
 // A pause is persisted by the PUT alone. Everything after it is a follow-up read, and its
 // failure must never be reported as a failed pause (the operator would retry a saved change).
 
-const globals = ["document", "window", "navigator", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<(typeof globals)[number], PropertyDescriptor | undefined>;
+let dom: DomHarness;
 let root: Root | null = null;
 let pools: ReturnType<typeof useProviderAccountPools>;
 let notices: Array<{ key: string; ok: boolean }>;
@@ -38,13 +37,9 @@ function Harness({ apiBase = "/pause-hook" }: { apiBase?: string }) {
 beforeEach(async () => {
   clearFixtureRetry("/pause-hook");
   clearFixtureRetry("/other-server");
-  previous = Object.fromEntries(globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)])) as typeof previous;
-  const win = new Window({ url: "http://localhost" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document }, window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator }, IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-    fetch: { configurable: true, value: (input: RequestInfo | URL, init?: RequestInit) => respond(String(input), init) },
-  });
+  dom = installDom({ url: "http://localhost", omit: ["localStorage"], saveGlobals: ["fetch"] });
+  const win = dom.window;
+  dom.setFetch(((input: RequestInfo | URL, init?: RequestInit) => respond(String(input), init)) as typeof fetch);
   notices = [];
   fetchOauth = async () => {};
   fetchConfig = async () => {};
@@ -57,14 +52,19 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  await act(async () => { root?.unmount(); });
-  root = null;
-  clearFixtureRetry("/pause-hook");
-  clearFixtureRetry("/other-server");
-  for (const key of globals) {
-    const descriptor = previous[key];
-    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-    else delete (globalThis as Record<string, unknown>)[key];
+  try {
+    await dom.unmount(root);
+  } finally {
+    root = null;
+    try {
+      clearFixtureRetry("/pause-hook");
+    } finally {
+      try {
+        clearFixtureRetry("/other-server");
+      } finally {
+        await dom.teardown();
+      }
+    }
   }
 });
 

@@ -1,3 +1,4 @@
+import { CredentialNotSentError, reportRotatedToken, sendTokenRequest, type ReportRotatedToken } from "./credential-protocol/exchange";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { readBoundedResponseBody } from "../lib/bounded-body";
@@ -15,22 +16,26 @@ export class WorkBuddyApiError extends Error {
   }
 }
 
+/** Longer than for other calls: after a timeout nobody knows whether the refresh token was used. */
+const REFRESH_TIMEOUT_MS = 45_000;
+
 /** Fixed-origin, bounded reads; upstream error/profile text never enters diagnostics. */
 export async function workBuddyApi(
-  path: string, headers: Record<string, string>, signal?: AbortSignal, post = false, payload: Json = {},
+  path: string, headers: Record<string, string>, signal?: AbortSignal, post = false, payload: Json = {}, timeoutMs = 15_000,
 ): Promise<Json> {
-  const timeout = AbortSignal.timeout(15_000);
+  const timeout = AbortSignal.timeout(timeoutMs);
   const boundedSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
-  const response = await fetch(`${WORKBUDDY_ORIGIN}${path}`, {
+  const response = await sendTokenRequest(`${WORKBUDDY_ORIGIN}${path}`, {
     method: post ? "POST" : "GET", redirect: "error", signal: boundedSignal,
     headers: { "Content-Type": "application/json", Accept: "application/json", "User-Agent": WORKBUDDY_USER_AGENT, ...headers },
     ...(post ? { body: JSON.stringify(payload) } : {}),
-  }).catch(() => {
+  }).catch((error: unknown) => {
     signal?.throwIfAborted();
+    if (error instanceof CredentialNotSentError) throw error;
     throw new Error("WorkBuddy AI request unavailable");
   });
   const body = await readBoundedResponseBody(response, {
-    signal: boundedSignal, maxBytes: 256 * 1024, totalTimeoutMs: 15_000, inactivityTimeoutMs: 15_000, fatalUtf8: true,
+    signal: boundedSignal, maxBytes: 256 * 1024, totalTimeoutMs: timeoutMs, inactivityTimeoutMs: timeoutMs, fatalUtf8: true,
   }).catch(() => {
     signal?.throwIfAborted();
     throw new Error("WorkBuddy AI response unavailable");
@@ -127,13 +132,16 @@ export async function loginWorkBuddy(ctrl: OAuthController): Promise<OAuthCreden
   return credentials(token, { uid: who.uid, domain, ...(enterpriseId ? { enterpriseId: enterpriseId as string } : {}) });
 }
 
-export async function refreshWorkBuddyToken(refresh: string, signal?: AbortSignal, previous?: OAuthCredentials): Promise<OAuthCredentials> {
+export async function refreshWorkBuddyToken(
+  refresh: string, signal?: AbortSignal, previous?: OAuthCredentials, _accountId?: string, onRotated?: ReportRotatedToken,
+): Promise<OAuthCredentials> {
   const metadata = previous?.workbuddy;
-  if (!metadata || !workBuddyHeaderValue(refresh, 32768)) throw new Error("WorkBuddy AI requires a new browser login");
-  if (metadata.refreshExpiresAt && metadata.refreshExpiresAt <= Date.now()) throw new Error("WorkBuddy AI refresh token expired; sign in again");
+  if (!metadata || !workBuddyHeaderValue(refresh, 32768)) throw Object.assign(new Error("WorkBuddy AI requires a new browser login"), { requestNotSent: true });
+  if (metadata.refreshExpiresAt && metadata.refreshExpiresAt <= Date.now()) throw Object.assign(new Error("WorkBuddy AI refresh token expired; sign in again"), { oauthError: "expired_token" });
   const headers = workBuddyHeaders(undefined, metadata);
   headers["X-Refresh-Token"] = refresh;
   headers["X-Auth-Refresh-Source"] = "plugin";
-  const token = await workBuddyApi("/v2/plugin/auth/token/refresh", headers, signal, true);
+  const token = await workBuddyApi("/v2/plugin/auth/token/refresh", headers, signal, true, {}, REFRESH_TIMEOUT_MS);
+  await reportRotatedToken(token.refreshToken, refresh, onRotated);
   return credentials(token, metadata, previous);
 }

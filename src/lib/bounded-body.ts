@@ -3,7 +3,6 @@ import { idleDeadline } from "./abort";
 /** Maximum number of response-body bytes that may be retained for an error. */
 export const BOUNDED_BODY_MAX_BYTES = 65_536;
 
-/** Default wall-clock and continuous-silence deadlines. */
 export const BOUNDED_BODY_TIMEOUT_MS = 5_000;
 
 export interface BoundedBodyOptions {
@@ -15,7 +14,6 @@ export interface BoundedBodyOptions {
 	 * Reader cancellation and lock release still run. Defaults to false.
 	 */
 	fatalUtf8?: boolean;
-	/** Report UTF-8 validity without rejecting malformed bodies. */
 	reportUtf8Validity?: boolean;
 	/**
 	 * Byte ceiling for retained body data. Defaults to BOUNDED_BODY_MAX_BYTES (64 KiB),
@@ -75,14 +73,6 @@ export interface BoundedBytesResult {
 const TOTAL_TIMEOUT = Symbol("bounded body total timeout");
 const INACTIVITY_TIMEOUT = Symbol("bounded body inactivity timeout");
 
-/**
- * Test-only instrumentation: how many times the retained buffer was reallocated
- * during the most recent read. The accumulator grows geometrically, so this is
- * logarithmic in the body size and independent of how many chunks the peer sends.
- * The per-chunk array it replaced retained one object per chunk instead, which a
- * fragmenting peer can inflate far past the payload ceiling — a property no
- * correctness assertion can see, which is why it is observable here.
- */
 let bufferGrowthsForTests = 0;
 export function boundedBodyBufferGrowthsForTests(): number {
 	return bufferGrowthsForTests;
@@ -192,7 +182,6 @@ export async function readBoundedResponseBytes(
 
 	const onAbort = () => waiting.interrupt({ error: signal?.reason });
 	signal?.addEventListener("abort", onAbort, { once: true });
-	// Close the narrow race between the preflight check and listener install.
 	if (signal?.aborted) onAbort();
 
 	try {
@@ -328,7 +317,6 @@ export async function readBoundedResponseBody(
 
 	const onAbort = () => waiting.interrupt({ error: signal?.reason });
 	signal?.addEventListener("abort", onAbort, { once: true });
-	// Close the narrow race between the preflight check and listener install.
 	if (signal?.aborted) onAbort();
 
 	try {

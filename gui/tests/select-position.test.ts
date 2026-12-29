@@ -1,23 +1,12 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { computeSelectMenuStyle } from "../src/select-position";
 
-const globals = ["window"] as const;
-let previousGlobals: Record<(typeof globals)[number], unknown>;
-let testWindow: Window;
+let dom: DomHarness;
 
-beforeEach(() => {
-  previousGlobals = Object.fromEntries(globals.map((key) => [key, Reflect.get(globalThis, key)])) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/", width: 1024, height: 800 });
-  Object.defineProperty(globalThis, "window", { configurable: true, value: testWindow });
-});
+beforeEach(() => { dom = installDom({ windowOptions: { width: 1024, height: 800 }, omit: ["document", "navigator", "localStorage"], reactActEnvironment: false }); });
 
-afterEach(() => {
-  testWindow.close();
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
-  }
-});
+afterEach(() => { dom.restore(); });
 
 test("opens below by default when there is room under the trigger", () => {
   const style = computeSelectMenuStyle({

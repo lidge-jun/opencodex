@@ -79,7 +79,6 @@ export function decodeBasicString(literal: string): string | null {
   return out;
 }
 
-/** Decode externally authored TOML basic strings on the read-only fallback path. */
 export function decodeTomlBasicString(literal: string): string | null {
   if (literal.length < 2 || !literal.startsWith('"') || !literal.endsWith('"')) return null;
   const inner = literal.slice(1, -1);
@@ -130,15 +129,8 @@ export function matchKeyHead(line: string, key: string): { prefix: string; rest:
   return decoded === key ? { prefix: m[0], rest: line.slice(m[0].length) } : null;
 }
 
-/**
- * For each line, whether it begins outside every string and composite span, or
- * `null` when a span never closes and the scope of later lines is unknown.
- *
- * Line matchers for assignments and table headers must only look at lines that
- * start at top level: `"model_instructions_file" = "x"` written inside a
- * `"""…"""` value or a multi-line array is prose, not syntax. Readers and
- * editors share this so a write and the snapshot read back agree.
- */
+// For each line, whether it begins outside every string and composite span, or `null` when a span
+// never closes and the scope of later lines is unknown.
 export function lexicalLineStarts(lines: readonly string[]): boolean[] | null {
   const starts: boolean[] = [];
   let open: string | null = null;

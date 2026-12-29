@@ -22,7 +22,8 @@ export function extensions(value: unknown, owned: object): Fields {
 function bytesAt(path: string): Buffer | null {
   try { return readFileSync(path); }
   catch (error) {
-    if (isMissingPathError(error)) return null;
+    // A link whose target is gone, for example on a volume that is not mounted, is no empty store.
+    if (isMissingPathError(error) && !lstatSync(path, { throwIfNoEntry: false })) return null;
     throw error;
   }
 }

@@ -1,7 +1,7 @@
 import type { TKey } from "./i18n/shared";
 
 export type KiroDeviceMethod = "builder-id" | "google" | "github" | "iam-identity-center";
-export type KiroDeviceState = "pending" | "select-profile" | "done" | "failed" | "expired" | "cancelled";
+type KiroDeviceState = "pending" | "select-profile" | "done" | "failed" | "expired" | "cancelled";
 export interface KiroIamOptions { startUrl: string; region: string }
 export interface KiroIamProfile { arn: string; name: string; region: string }
 export interface KiroDeviceView {

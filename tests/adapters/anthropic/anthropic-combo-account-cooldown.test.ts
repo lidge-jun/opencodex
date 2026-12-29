@@ -1,12 +1,3 @@
-/**
- * A pooled Anthropic provider must survive one spent account.
- *
- * 2026-09-28, 01:17-05:18 WITA: one account answered `Retry-After: 318747` (88.5 hours, its
- * weekly window gone). The combo layer cooled `anthropic/<model>` itself, so the gateway
- * answered 503 with ZERO upstream sends for four hours while a direct probe showed four of five
- * accounts returning 200. The pool had already cooled the one spent account and would have
- * routed past it.
- */
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -154,7 +145,6 @@ test("a spent pool account does not cool the combo target for the accounts that 
   sentTokens = [];
   const served = await post(config);
   expect(served.status).toBe(200);
-  // The retry left through an account the first request had not spent.
   expect(sentTokens.length).toBeGreaterThan(0);
   // Map each COOLED id back to its own token. `cooled` is a filtered subset of `ids`, so its
   // positions are not account indexes: with accounts 0 and 2 cooled, indexing by position would

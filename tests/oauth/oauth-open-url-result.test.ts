@@ -1,15 +1,3 @@
-/**
- * #5261: a browser that never opened must not look like a login that is working.
- *
- * The launcher used to swallow its own failure and return nothing, which is what left the Codex
- * login route unable to tell a browser that opened from one that never did. These cover the
- * launcher itself and the recovery line it feeds; the route and the CLI block that consume the
- * result are covered where those live.
- *
- * Nothing here opens a real browser. The started case is deliberately untested rather than
- * faked: the launcher command is fixed per platform, so proving it would mean actually
- * launching one on the machine running the suite.
- */
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { removeTreeWithRetry } from "../helpers/remove-tree";

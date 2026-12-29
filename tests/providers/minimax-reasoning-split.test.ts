@@ -377,7 +377,6 @@ describe("MiniMax split reasoning", () => {
 });
 
 describe.each(["MiniMax-M3.1-Flash", "MiniMax-M4"])("%s reasoning wire", (model) => {
-  // Both models use identity effort values and return thinking as reasoning_content.
 
   test("Codex efforts go out as identity reasoning_effort and never disable thinking", () => {
     const route = minimaxRoute(model);

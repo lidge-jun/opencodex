@@ -12,7 +12,6 @@ import {
   deriveProviderPresets,
   providerConfigSeed,
 } from "../../src/providers/derive";
-import { FREE_PROVIDER_DIRECTORY } from "../../src/providers/free-directory";
 import { PROVIDER_REGISTRY, type ProviderRegistryEntry } from "../../src/providers/registry";
 import { DIGITALOCEAN_CHAT_COMPLETION_MODELS } from "../../src/providers/registry/model-seeds";
 import { routedSlug } from "../../src/providers/slug-codec";
@@ -198,14 +197,6 @@ describe("DigitalOcean and Scaleway providers", () => {
       expect(KEY_LOGIN_PROVIDERS[id]).not.toHaveProperty("modelDiscovery");
       expect(KEY_LOGIN_PROVIDERS[id]).not.toHaveProperty("preserveCustomDestination");
     }
-
-    expect(FREE_PROVIDER_DIRECTORY.find(row => row.id === "scaleway")).toMatchObject({
-      supportLevel: "supported",
-      verification: "official",
-      documentationUrl: "https://www.scaleway.com/en/docs/generative-apis/api-cli/using-generative-apis/",
-      modelsUrl: PROVIDERS.scaleway.modelsUrl,
-      lastVerified: "2026-08-01",
-    });
   });
 
   test("lists and validates models through each Bearer-authenticated endpoint", async () => {

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, mock, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { copyTextToClipboard } from "../src/oauth-health-display";
 
 /**
@@ -8,8 +9,7 @@ import { copyTextToClipboard } from "../src/oauth-health-display";
  * path is that deployment's only way to copy a login URL or a doctor command.
  */
 
-const globals = ["document", "window", "navigator"] as const;
-let previous: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let win: Window;
 
 function useClipboard(value: unknown) {
@@ -21,21 +21,11 @@ function useExecCommand(value: unknown) {
 }
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map((k) => [k, Reflect.get(globalThis, k)])) as typeof previous;
-  win = new Window({ url: "http://192.168.0.10:10100/" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document },
-    window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator },
-  });
+  dom = installDom({ url: "http://192.168.0.10:10100/", omit: ["localStorage"], reactActEnvironment: false });
+  win = dom.window;
 });
 
-afterEach(async () => {
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] });
-  }
-  await win.happyDOM?.close?.();
-});
+afterEach(async () => { await dom.teardown(); });
 
 test("falls back to execCommand when the Clipboard API is absent", async () => {
   useClipboard(undefined);

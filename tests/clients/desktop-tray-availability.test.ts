@@ -34,7 +34,6 @@ describe("desktop tray availability", () => {
     expect(availability).toContain('"IsStatusNotifierHostRegistered"');
     expect(availability).toContain("Connection::new_session()");
     expect(availability).toContain('#[cfg(target_os = "linux")]');
-    // A name that merely has an owner is the weaker question this replaces.
     expect(availability).not.toContain("NameHasOwner");
   });
 

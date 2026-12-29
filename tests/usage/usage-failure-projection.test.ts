@@ -31,7 +31,6 @@ describe("failure projection", () => {
 
     expect(snapshot.groups.length).toBe(2);
     const fault = snapshot.groups.find(group => group.cause === "upstream-fault")!;
-    // Two rows that differ only in fields the fingerprint cannot read are one group.
     expect(fault.count).toBe(2);
     expect(fault.firstSeen).toBe(10);
     expect(fault.lastSeen).toBe(30);

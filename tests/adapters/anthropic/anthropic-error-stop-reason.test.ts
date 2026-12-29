@@ -95,7 +95,6 @@ describe("an upstream error stop_reason is a failure, not a stop", () => {
     const error = events.find(e => e.type === "error") as { usage?: { inputTokens?: number } } | undefined;
     expect(error).toBeDefined();
     expect(events.some(e => e.type === "done")).toBe(false);
-    // A failed turn still consumed tokens; dropping usage makes it look free in accounting.
     expect(error?.usage?.inputTokens).toBe(10);
   });
 
@@ -177,11 +176,6 @@ describe("an upstream error stop_reason is a failure, not a stop", () => {
   });
 });
 
-/**
- * A content-filter terminal used to leave the adapter as `done` with stopReason
- * `content_filter`. The bridge then emitted `response.incomplete` without
- * `retryable`, and Codex retried the same refusal five times (#4312).
- */
 describe("an upstream content_filter stop_reason is a non-retryable incomplete", () => {
   const filteredStops = ["refusal", "content_filter"] as const;
 

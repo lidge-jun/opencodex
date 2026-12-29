@@ -23,17 +23,6 @@ import { createTestTranslatorBudget } from "../helpers/translator-budget";
 import { deliverPassthroughResponse } from "../../src/server/responses/passthrough-delivery";
 import { encryptedInput } from "../helpers/agent-task-recovery";
 
-/**
- * #7456: a Responses combo child that answers a `tool_choice`-required request with a buffered
- * `status: "completed"` body carrying zero call items is a false success. The combo used to
- * accept any 200 before commit, so the client received `completed` with nothing to execute and
- * its agent loop ended silently — the hop machinery was only reachable from a non-OK response.
- *
- * The scope is exactly the safe half of the issue's acceptance criteria: buffered non-streaming
- * successful children, requests that explicitly require a tool, judged before any commit.
- * The streaming sibling now owns terminal judgment after commitment; its control below pins
- * that the buffered fallback never replays visible text.
- */
 
 let testDir = "";
 let previousHome: string | undefined;
@@ -298,7 +287,6 @@ describe("combo required-tool contract on buffered children (#7456)", () => {
       expect(response.status).toBe(503);
       const { error } = await response.json() as { error: { message: string; combo?: unknown } };
       expect(error.message).toContain("attempted targets cannot preserve mandatory tool_choice");
-      // #7965: the same refusal is machine-readable as an unsupported request.
       expect(error.combo).toEqual({ cause: "unsupported", targets: 1, attempted: 1, causes: { unsupported: 1 } });
       expect(sends).toBe(0);
     });

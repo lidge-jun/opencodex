@@ -39,10 +39,6 @@ function buildFixtureHome(home: string = mkdtempSync(join(tmpdir(), "ocx-storage
   mkdirSync(join(home, "archived_sessions"));
   writeFileSync(join(home, "archived_sessions", "rollout-old.jsonl"), "d".repeat(50));
 
-  // Real state_5.sqlite/logs_2.sqlite are WAL-mode (devlog 20_codex-storage-structure.md: "every
-  // root sqlite has -wal + -shm siblings live while Codex runs"). Checkpoint+truncate here so the
-  // fixture starts sidecar-free, like a state_5.sqlite would look after Codex fully quits — the
-  // exact starting condition that must NOT gain new -wal/-shm files from a "read-only" scan.
   const state = new Database(join(home, "state_5.sqlite"));
   state.exec("PRAGMA journal_mode=WAL");
   state.exec("CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT NOT NULL, archived INTEGER)");

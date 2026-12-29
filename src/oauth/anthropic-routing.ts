@@ -117,14 +117,9 @@ export class AnthropicAccountCooldownError extends Error {
   }
 }
 
-/**
- * Where a cooldown's length came from. Same vocabulary as `CodexCooldownSource`, because it
- * answers the same question for the same reason: `retry-after` is upstream answering THIS
- * refusal, `reset-derived` is upstream stating when the spent window reopens, and `default`
- * is our own guess. The dashboard renders the first as a rate limit and the rest as quota,
- * which is exactly the distinction a reset-derived cooldown carries -- collapsing it into
- * `retry-after` would report a drained five-hour window as request-rate throttling.
- */
+// Where a cooldown's length came from. Same vocabulary as `CodexCooldownSource`, because it answers
+// the same question for the same reason: `retry-after` is upstream answering THIS refusal,
+// `reset-derived` is upstream stating when the spent window reopens, and `default` is our own guess.
 type AnthropicCooldownSource = "retry-after" | "reset-derived" | "default";
 export type AnthropicQuotaWindow = "five-hour" | "weekly";
 
@@ -299,7 +294,6 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
     return DEFAULT_AUTO_SWITCH_THRESHOLD;
   }
 
-  /** Read live policy at selection, not a credential snapshot captured before an await. */
   function anthropicAccountAutoSwitchThreshold(config: OcxConfig, accountId: string): number {
     return effectiveAnthropicAccountThresholdForInstance(instance, config, getAccountSet(PROVIDER)?.accounts.find(row => row.id === accountId));
   }
@@ -348,11 +342,8 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
     return { instance, accountId, cooldownGeneration: entry.cooldownGeneration, claimedAt: now };
   }
 
-  /**
-   * Clear only the claimed quota cooldown when a fresh, complete usage result proves headroom in
-   * every window that upstream previously reported as rejected. A result read before the claim
-   * (`updatedAt < claimedAt`) is stale and settles nothing.
-   */
+  // Clear only the claimed quota cooldown when a fresh, complete usage result proves headroom in
+  // every window that upstream previously reported as rejected.
   function settleAnthropicCooldownRecovery(
     claim: AnthropicCooldownRecoveryClaim,
     quota: ProviderQuota,
@@ -505,11 +496,6 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
     }
   }
 
-  /**
-   * `rank` compares accounts, restating a family allowance on the weekly scale where the configured
-   * window ranks on weekly usage. Five-hour ranking has no five-hour tie-break, so a fresh Fable
-   * seat's 50 would mask every lower five-hour reading there; it and thresholds keep the family's own percent.
-   */
   function usageScore(config: OcxConfig, accountId: string, model?: string, rank = false): number {
     if (model) {
       const quota = getCachedProviderAccountQuota(PROVIDER, accountId);
@@ -554,32 +540,7 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
       .map(account => account.id);
   }
 
-  /**
-   * How long a quorum answer may be reused before the store is consulted again.
-   *
-   * This predicate now runs on the INITIAL resolution of every Anthropic request, not just after a
-   * 429, so an uncached implementation puts a synchronous file read in front of ordinary traffic:
-   * `getAccountSet` goes through `loadAuthStore`, which has no cache of its own and chmods the
-   * config dir, chmods the secret, reads the whole file and normalizes it on every call.
-   *
-   * Two seconds matches the generic module's `PRESENCE_CACHE_TTL_MS` for the same reason: short
-   * enough that a login in another window is visible before the operator can switch back and send a
-   * prompt, long enough that a burst of requests shares one read. The cache holds a BOOLEAN derived
-   * from a count — never a credential, never an account id.
-   *
-   * Staleness is bounded by consequence, not only by the TTL. Explicit invalidation covers the
-   * roster mutations this module can see (rotation, pool-state reset, affinity clear on account
-   * removal, manual selection), but not one it cannot: a 401 elsewhere flagging an account
-   * `needsReauth` drops the real quorum to one while a cached `true` survives for up to 2s.
-   *
-   * That window is harmless in both directions, which is why it is left rather than plumbed
-   * through the store. A stale `true` only lets the caller ASK for an alternate;
-   * `pickAlternateAnthropicAccount` re-reads the roster through `getEligibleAnthropicAccounts`,
-   * skips the reauth-flagged account and returns `null`, so the 429 surfaces exactly as it would
-   * have. A stale `false` costs one un-rotated 429 and self-corrects on the next read. Neither
-   * can dispatch on an unusable credential, which is the only outcome worth adding a store hook
-   * to prevent.
-   */
+  /** How long a quorum answer may be reused before the store is consulted again. */
   const QUORUM_CACHE_TTL_MS = 2_000;
 
   let quorumCache: { value: boolean; readAt: number } | null = null;
@@ -672,14 +633,7 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
       ...(latest.quota && quotaResetKnown && latest.reset ? { reset: latest.reset } : {}) };
   }
 
-  /**
-   * The local refusal for a pool (or model route) with no admissible account. Retry-After is the
-   * earliest hold among accounts the route can use once they recover. The refusal is a usage limit
-   * only when no account the route can use is admissible and every held one is out on spent quota;
-   * then a client retry before that instant cannot succeed, and Codex should stop and show the
-   * reset instead of retrying. The reset is the earliest known window reset, and is omitted when
-   * any held account's reset is unknown, since that account could reopen first.
-   */
+  /** The local refusal for a pool (or model route) with no admissible account. */
   function anthropicPoolCooldownError(now = Date.now(), decision: AnthropicRouteDecision | null = null, model?: string): AnthropicAccountCooldownError {
     const set = getAccountSet(PROVIDER);
     if (!set) return new AnthropicAccountCooldownError(null, decision?.position);
@@ -719,15 +673,9 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
     return refusal.usageLimit === null ? null : refusal;
   }
 
-  /**
-   * Operator selection order, layered on eligibility exactly as the Codex pool does it
-   * (`selectPriorityTier`): narrow the candidates to the highest tier that still has an account
-   * under its own threshold. An unordered pool returns the same list, so nothing changes until an
-   * order is stored. A strict model route already declares its account order and keeps it.
-   * Bound sessions and a manual choice never reach this; it only shapes a fresh pick or a recovery.
-   * A disabled pool keeps every stored policy inert, in reactive recovery too, so it is not tiered.
-   * `set` lets a caller that already read the store share that read instead of repeating it.
-   */
+  // Operator selection order, layered on eligibility exactly as the Codex pool does it
+  // (`selectPriorityTier`): narrow the candidates to the highest tier that still has an account
+  // under its own threshold.
   function preferredTier(config: OcxConfig, ids: string[], decision: AnthropicRouteDecision | null, model?: string,
     set: { accounts: readonly { id: string; priority?: number }[] } | null = null): string[] {
     if (ids.length <= 1 || !isAnthropicAccountPoolEnabled(config) || usesDeclaredRouteOrder(ids, decision)) return ids;
@@ -887,14 +835,9 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
     return pickNextFillFirstAnthropicAccount(config, active, eligible, decision, model);
   }
 
-  /**
-   * Narrow eligible round-robin placement candidates to accounts with quota headroom under
-   * their effective auto-switch threshold (matching Codex `roundRobinPlacementCandidates` and
-   * Anthropic's `preferredTier` / `fill-first` headroom predicate). Thresholds are preferences,
-   * never eligibility: when no candidate has headroom, fall back to non-model-exhausted accounts
-   * and then the full eligible list. `reset-near-weighted` keeps its own fixed cutoffs and does
-   * not apply `autoSwitchThreshold` here.
-   */
+  // Narrow eligible round-robin placement candidates to accounts with quota headroom under their
+  // effective auto-switch threshold (matching Codex `roundRobinPlacementCandidates` and Anthropic's
+  // `preferredTier` / `fill-first` headroom predicate).
   function roundRobinPlacementCandidates(
     config: OcxConfig,
     eligible: string[],
@@ -906,8 +849,6 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
       return modelAvailable.length > 0 ? modelAvailable : eligible;
     }
     if (eligible.length === 0) return eligible;
-    // Load one fresh account snapshot per pass so peek and commit each see live policy
-    // without caching across a credential await or reloading the auth store per candidate.
     const accountsById = new Map((getAccountSet(PROVIDER)?.accounts ?? []).map(row => [row.id, row]));
     const thresholdOf = (id: string) => effectiveAnthropicAccountThresholdForInstance(instance, config, accountsById.get(id));
     const window = anthropicQuotaWindow(anthropicAccountPoolConfig(config));
@@ -952,10 +893,6 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
     return null;
   }
 
-  /**
-   * Resolve which Anthropic OAuth account should serve this session.
-   * When the pool is disabled, retain the active account unless the operator paused it.
-   */
   function resolveAnthropicAccountForSession(
     sessionKey: string | null | undefined,
     config: OcxConfig,
@@ -1141,11 +1078,6 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
     quorumCache = null;
   }
 
-  /**
-   * Record a 429 for `failedAccountId`, cool it, clear its affinity, and pick a failover
-   * account. Does NOT promote the store active account — caller should promote only after a
-   * successful retry (or token resolve).
-   */
   function rotateAnthropicAccountOn429(
     config: OcxConfig,
     failedAccountId: string,
@@ -1193,7 +1125,6 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
     return next;
   }
 
-  /** Record the account refusal even when this request has no remaining retry sends. */
   function recordAnthropicAccount429(
     config: OcxConfig,
     failedAccountId: string,
@@ -1214,14 +1145,7 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
     rateLimitHeaders?: AnthropicRateLimitHeaders | null,
   ): boolean {
     if (!admitted(config)) return false;
-    // Reactive 429 failover is NOT gated on the pool flag. That flag buys PROACTIVE routing --
-    // session affinity, quota-ranked new-session selection, autoSwitchThreshold, strategy -- all
-    // of which move a HEALTHY request and stay opt-in. Rotating away from an account upstream has
-    // just rate-limited is a different thing: it only ever runs after a refusal, and stranding a
-    // 429 while a second logged-in account sits idle is a defect, not a configuration choice.
-    // Presence is the activation rule, the same one an apiKeyPool of two keys already uses.
-    // A sent turn may finish after its account is paused; its one remaining successor is
-    // still a valid reactive recovery even though the current unpaused quorum is now one.
+    // Reactive 429 failover is NOT gated on the pool flag.
     if (!isAnthropicAccountPoolEnabled(config) && !hasAnthropicFailoverQuorum(now)
       && !getAccountCredentialWithStatus(PROVIDER, failedAccountId)?.paused) return false;
 
@@ -1281,7 +1205,6 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
     return commitAnthropicSelectionRouting(accountId, expectedSelection, committed, options) ? committed : null;
   }
 
-  /** Runs when an account is chosen, or at commit when no turn was taken. A rejected proposal does not undo it. */
   function advanceRotation(accountId: string, options: AnthropicSelectionRoutingOptions): void {
     const rotationStrategy = anthropicPoolStrategy(options.config);
     const weighted = rotationStrategy === "reset-near-weighted";
@@ -1382,10 +1305,6 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
     manualResetPending = true;
   }
 
-  /**
-   * Manual selection resets session affinity and seeds the RR ring so the next
-   * unbound new session honors the operator-chosen account (Codex parity).
-   */
   function resetAnthropicRoutingForManualSelection(accountId: string): void {
     requestAnthropicSessionAffinityReset();
     manualPreference = captureOAuthAccountSelection(PROVIDER);
@@ -1444,7 +1363,6 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
     return getValidAccessTokenForAccount(PROVIDER, accountId);
   }
 
-  /** Resolve through the pool's local-CLI restrictions, then bind the exact returned generation. */
   async function getAnthropicPoolAccessSnapshot(accountId: string): Promise<OAuthAccessSnapshot> {
     const accessToken = await getAnthropicPoolAccessToken(accountId);
     const row = getAccountCredentialWithStatus(PROVIDER, accountId);

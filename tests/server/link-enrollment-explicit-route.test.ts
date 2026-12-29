@@ -184,7 +184,6 @@ test.each(["probe", "confirm-host", "apply"] as const)("a real loopback session 
   expect(existsSync(h.knownHosts) ? readFileSync(h.knownHosts, "utf8") : null).toBe(hosts);
   expect(h.store.links).toEqual([]);
   expect(existsSync(operationsJournalPath())).toBe(false);
-  // The refusal neither consumes the owner's pending confirmation nor changes its route.
   expect((await h.post("admin", stage, body)).status).toBe(stage === "apply" ? 202 : 200);
 });
 

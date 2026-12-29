@@ -1,17 +1,8 @@
 /**
  * Mistral Vibe over the Agent Client Protocol (`vibe-acp`), separate from the Mistral API provider.
- *
- * - D7 Default-Open Delegation + Opt-Out (`restrictToLocalInteractive` + 3-state
- *   `OCX_VIBE_ACP_DELEGATION`), while keeping built-in tool, auto-approve, connector, and MCP
- *   server lockdown enforced via `VIBE_ACP_LOCKDOWN_ENV`, empty `clientCapabilities`, empty
- *   `mcpServers`, and unconditional `session/request_permission` cancellation.
- * - Multi-profile isolation (`VIBE_HOME` + `VIBE_TOKEN_STORE=file` + `VIBE_TEST_DISABLE_KEYRING=1`
- *   + isolated XDG dirs inside private `0o700` profile dirs) with D18 optional labels (`account-2`,
- *   `account-3`, ...) and CLI-reported identity capture.
- * - Unified pool selection (`sticky-cache` default / `round-robin` / `least-used` / `pinned`) +
- *   strict D12 zero-output same-turn 429 failover (never switches mid-stream, after any tool
- *   activity, after a permission request, or during a pending `toolResult` wait, and never falls
- *   back to the Mistral API).
+ * Multi-profile isolation (`VIBE_HOME` + `VIBE_TOKEN_STORE=file` + `VIBE_TEST_DISABLE_KEYRING=1` +
+ * isolated XDG dirs inside private `0o700` profile dirs) with D18 optional labels (`account-2`,
+ * `account-3`, ...) and CLI-reported identity capture.
  */
 import { getConfigDir } from "../../config/paths";
 import { debugProviderDiagnostic } from "../../lib/debug";

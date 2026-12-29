@@ -70,12 +70,6 @@ describe("CLI subcommand help", () => {
     const full = runCli(["help", "--all"]);
     expectSpawnFinished(full, "ocx help --all");
     expect(full.status).toBe(0);
-    // Derived, not frozen: a hard-coded literal here agreed with a stale
-    // literal in help.ts, so the pair stayed self-consistent and wrong
-    // while the registry grew. help.ts keeps its literal on purpose —
-    // importing the export registry there would load node:os/node:path
-    // machinery on the `ocx --help` path — so this assertion is what
-    // holds the two in lockstep.
     expect(full.stdout).toContain(`(${EXPORT_CLIENT_IDS.length} clients)`);
 
     const exportHelp = runCli(["help", "export"]);

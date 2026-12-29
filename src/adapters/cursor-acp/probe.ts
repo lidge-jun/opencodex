@@ -1,7 +1,5 @@
-/**
- * Cursor CLI probe parsers and live model discovery (`--version`, `status`, `--list-models`,
- * and auth error classification). Mirrors GOAT2 `goat2-engine-cursor/src/probe.rs` and `flavor.rs`.
- */
+// Cursor CLI probe parsers and live model discovery (`--version`, `status`, `--list-models`, and auth
+// error classification).
 import { getConfigDir } from "../../config/paths";
 import type { OcxProviderConfig } from "../../types";
 import {
@@ -41,10 +39,7 @@ export interface CursorStatusResult {
   email?: string;
 }
 
-/**
- * Parse human-readable `cursor-agent status` output.
- * Unknown text is never treated as proof of authentication.
- */
+/** Parse human-readable `cursor-agent status` output. */
 export function parseCursorStatus(output: string): CursorStatusResult {
   for (const rawLine of output.split(/\r?\n/)) {
     const line = rawLine.trim();

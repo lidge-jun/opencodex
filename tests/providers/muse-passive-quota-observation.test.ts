@@ -1,11 +1,3 @@
-/**
- * End-to-end cover for the two seams the parser and cache tests cannot reach: the SSE
- * observation that WRITES the quota, and the management route that READS it back.
- *
- * A green parser plus a green cache still leaves the feature able to record nothing --
- * that is exactly the gap an audit flagged here -- so these tests drive the real
- * inspector and the real route handler rather than the helpers underneath them.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -138,7 +130,6 @@ describe("Muse subscription usage observed on the SSE seam", () => {
     inspector.feed(new TextEncoder().encode(usageFrame(50, 60)));
     inspector.finish();
     inspector.dispose();
-    // No attribution target: nothing is filed, and nothing throws.
     expect(getCachedProviderAccountQuota("meta-muse", ACCOUNT_ID)).toBeNull();
   });
 
@@ -219,7 +210,6 @@ describe("provider-level quota row for a passive provider", () => {
     expect(report?.quota?.fiveHourPercent).toBe(21);
     expect(report?.quota?.weeklyPercent).toBe(8);
     expect(report?.source).toBe("meta-muse:subscription-observation");
-    // The observation time IS the report time; both GUI surfaces render it as the age.
     expect(report?.updatedAt).toBe(observedAt);
   });
 
@@ -246,11 +236,6 @@ describe("provider-level quota row for a passive provider", () => {
     expect(response.reports.find(row => row.provider === "meta-muse")).toBeUndefined();
   });
 
-  /*
-   * The provider row answers for the account IN USE, like fetchAnthropicQuota and
-   * fetchKiroQuota do. A fresher observation on an inactive account must not leak into
-   * the row the user reads as "my current usage".
-   */
   test("never promotes an inactive account's observation", async () => {
     writeFileSync(join(testDir, "auth.json"), JSON.stringify({
       "meta-muse": {

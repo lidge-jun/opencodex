@@ -1,10 +1,8 @@
 /**
- * Scoped child-process environment for Antigravity CLI (`agy`) subprocesses.
- *
- * `agy --version` runs offline with only the base scoped allowlist and turn temp directory.
- * Networked `agy acp --sandbox` subprocesses (turns and live model discovery) additionally inherit
- * explicit proxy and custom CA trust variables — or apply the provider row's own `proxy`/`noProxy`
- * override — while still excluding OpenCodex credentials, API keys and unrelated shell state.
+ * Scoped child-process environment for Antigravity CLI (`agy`) subprocesses. Networked `agy acp
+ * --sandbox` subprocesses (turns and live model discovery) additionally inherit explicit proxy and
+ * custom CA trust variables — or apply the provider row's own `proxy`/`noProxy` override — while
+ * still excluding OpenCodex credentials, API keys and unrelated shell state.
  */
 import { statSync } from "node:fs";
 import { isAbsolute } from "node:path";
@@ -66,10 +64,7 @@ export function agyAcpProbeEnv(
   return env;
 }
 
-/**
- * Scoped environment for networked `agy acp` subprocesses.
- * Throws {@link InvalidProviderEgressError} if `provider.proxy` or `provider.noProxy` is malformed.
- */
+/** Scoped environment for networked `agy acp` subprocesses. */
 export function agyAcpNetworkEnv(
   workspace: Pick<TurnWorkspace, "tmp">,
   provider?: Pick<OcxProviderConfig, "proxy" | "noProxy">,

@@ -2,12 +2,8 @@ export type ApiPlane = "machine" | "shared";
 export type UsageTopology = "home" | "hub" | "link" | "unknown";
 export type SharedTransport = "same-origin" | "direct" | "relay";
 
-/**
- * The runtime role the server stated in the served document, or null when it said nothing.
- *
- * Read without removing the tag: unlike the session meta, which is consumed once so a
- * credential does not linger in the DOM, the role is non-secret and may be read again.
- */
+// Read without removing the tag: unlike the session meta, which is consumed once so a credential does not linger
+// in the DOM, the role is non-secret and may be read again.
 export function runtimeRoleFromDocument(): "standalone" | "hub" | "client" | null {
   if (typeof document === "undefined") return null;
   const meta = document.querySelector('meta[name="opencodex-runtime-role"]');
@@ -19,41 +15,11 @@ export function isStandaloneRuntime(): boolean {
   return runtimeRoleFromDocument() === "standalone";
 }
 
-/**
- * Did the server say this proxy is running as a connected client?
- *
- * Anything else — standalone, hub, an older server that sends no tag, a separately hosted
- * GUI, the Vite dev server — is treated as "not connected", which is the state that needs
- * no remote-hub work and makes no remote-hub requests.
- */
 export function isConnectedRuntime(): boolean {
   return runtimeRoleFromDocument() === "client";
 }
 
-/**
- * May this dashboard ask the user to type an admin token?
- *
- * This asks the BIND, not the topology. The server decides whether a typed credential is
- * required with `isApiAuthRequired` — "is the bind hostname non-loopback" — and now states
- * that answer in the served document alongside the role.
- *
- * The role is the wrong predicate, and it was tried first: `standalone` + `hostname:
- * "0.0.0.0"` is an operator who deliberately exposed the dashboard and MUST type the admin
- * token (tests/server/server-management-auth.test.ts, "a non-loopback binding never issues a GUI
- * session from a forged loopback Host"), while a `hub` on loopback still mints its own
- * session. Gating on `role === "hub"` would have hidden the prompt from exactly the
- * operator who needs it.
- *
- * A loopback install mints its own session, so a refusal there is a Host/Origin
- * misconfiguration rather than a missing credential: prompting asks the user a question they
- * did not cause and cannot fix by answering (#3353). The published contract already promises
- * loopback "never asks for a token"
- * (docs-site/src/content/docs/guides/web-dashboard.md, "Sign-in").
- *
- * A missing tag means an older server, a separately hosted GUI, or the Vite dev server; those
- * fall back to the role so a hub dashboard still works against a server that predates the
- * tag, and everything else reads as loopback — the safe default this file already uses.
- */
+// Gate on server-declared bind auth requirement (not topology role) so 0.0.0.0 standalone prompts while loopback never does.
 export function adminTokenPromptAllowed(): boolean {
   if (typeof document !== "undefined") {
     const declared = document
@@ -210,15 +176,6 @@ export function apiBaseForPlane(plane: ApiPlane, targets: ApiTargets): string {
   return targets[plane].baseUrl;
 }
 
-/**
- * Stable identity for the server a dashboard plane actually manages.
- *
- * A relay plane's base URL is always `<machine>/api/machine/hub-relay`, so re-pairing the
- * machine to another hub keeps the same request base. The advertised hub origin and, in
- * link mode, the link id distinguish those logical targets. Rotating the machine API key
- * is not a target change. The key is for in-memory scoping only; the label never carries
- * key material.
- */
 export function apiTargetIdentity(targets: ApiTargets): { key: string; label: string } {
   const linkKey = targets.link?.linkId ? `link:${targets.link.linkId}` : null;
   return {
@@ -227,10 +184,6 @@ export function apiTargetIdentity(targets: ApiTargets): { key: string; label: st
   };
 }
 
-/**
- * A Remote Link Child whose saved connection is missing or names another owner or link answers
- * its machine and link status with `503 { error: "client_state_changed" }` (docs: Remote Link).
- */
 export class ClientStateChangedError extends Error {
   constructor() {
     super("client_state_changed");
@@ -246,15 +199,6 @@ export async function isClientStateChangedResponse(response: Response): Promise<
 
 export async function discoverApiTargets(initialBase: string, signal?: AbortSignal): Promise<ApiTargets> {
   const standalone = standaloneApiTargets(initialBase);
-  // Standalone asks nothing.
-  //
-  // The server states the role in the served document, so a user who never enabled remote
-  // hub makes no request to a remote-hub endpoint — not even one that 404s. Discovery used
-  // to run unconditionally and infer standalone FROM that 404, which meant every dashboard
-  // load probed a feature the operator had not turned on.
-  //
-  // A missing tag means standalone too: an older server, a separately hosted GUI, or the
-  // Vite dev server all read as "no remote topology", which is the safe default.
   if (runtimeRoleFromDocument() !== "client") return standalone;
   let response: Response;
   try {

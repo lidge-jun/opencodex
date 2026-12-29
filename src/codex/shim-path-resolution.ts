@@ -92,7 +92,6 @@ export function isFnmMultishellPath(path: string, posixPaths: boolean): boolean 
   return /(?:^|\/)fnm_multishells?(?:\/|$)/.test(normalized);
 }
 
-/** Find the command the shell would actually use, including an OpenCodex shim. */
 export function findFirstCodexOnPath(deps: CodexPathScanDeps = {}): CodexPathCandidate | null {
   const exists = deps.exists ?? existsSync;
   const shimFile = deps.isShimFile ?? inspectShimFile;
@@ -131,10 +130,6 @@ export function resolveStableFnmCodexPath(
 ): string | null {
   if (!isFnmMultishellPath(path, posixPaths)) return path;
   try {
-    // fnm normally links the temporary directory to the durable installation,
-    // while npm may link the command file again into its package internals.
-    // Resolve only the directory so the command basename remains the stable
-    // installation entry that the installer is allowed to replace.
     const pathTools = posixPaths ? posix : win32;
     const resolvedParent = realpath(pathTools.dirname(path));
     if (!resolvedParent || isFnmMultishellPath(resolvedParent, posixPaths) || !pathTools.isAbsolute(resolvedParent)) return null;

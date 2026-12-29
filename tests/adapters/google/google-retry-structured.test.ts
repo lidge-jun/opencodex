@@ -97,7 +97,6 @@ describe("AI Studio keeps a body-stated retry wait on the raw 429 it returns", (
     expect(upstream.sends()).toBe(1);
     expect(res.status).toBe(429);
     expect(res.headers.get("retry-after")).toBe("3723");
-    // The raw body is untouched: AI Studio keeps the default server error surface.
     expect((await res.json()).error.status).toBe("RESOURCE_EXHAUSTED");
   });
 

@@ -2,12 +2,9 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  labExportDir,
-  labPublicOriginDir,
-  persistConformanceResult,
-  rebuildLabProjection,
-} from "../../src/lab";
+import { labExportDir, labPublicOriginDir } from "../../src/lab/paths";
+import { persistConformanceResult } from "../../src/lab/observe/from-conformance";
+import { rebuildLabProjection } from "../../src/lab/projection/rebuild";
 import { createArtifactStore } from "../../src/lab/artifacts/store";
 import { resolveProtocolExecutionContext } from "../../src/lab/conformance/executor";
 import { discoverScenarios, loadCaseAuthority } from "../../src/lab/conformance/manifest";

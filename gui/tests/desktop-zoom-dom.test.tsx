@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { DesktopZoomControl } from "../src/components/desktop-zoom-control";
@@ -13,10 +14,9 @@ import { useDesktopZoom } from "../src/use-desktop-zoom";
  * shortcut, and written back. Rendered against a stand-in shell that records its commands.
  */
 
-const globals = ["document", "window", "navigator", "localStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
 const LINUX_SHELL = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) OpenCodexDesktop/2.75.0";
 
-let previous: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness | null = null;
 let win: Window;
 let root: Root | null = null;
 let calls: Array<{ command: string; args?: Record<string, unknown> }> = [];
@@ -27,30 +27,23 @@ function Probe({ managed }: { managed: boolean }) {
 }
 
 function mount(node: React.ReactElement, saved?: string, beforeRender?: () => void) {
-  win = new Window({ url: "http://127.0.0.1:10100/", settings: { navigator: { userAgent: LINUX_SHELL } } });
-  previous = Object.fromEntries(globals.map(k => [k, Reflect.get(globalThis, k)])) as typeof previous;
+  dom?.restore();
+  dom = installDom({
+    url: "http://127.0.0.1:10100/",
+    windowOptions: { settings: { navigator: { userAgent: LINUX_SHELL } } },
+    createHost: true,
+  });
+  win = dom.window;
   calls = [];
   if (saved !== undefined) win.localStorage.setItem(ZOOM_STORAGE_KEY, saved);
   Reflect.set(win, "__TAURI_INTERNALS__", {
     invoke: (command: string, args?: Record<string, unknown>) => { calls.push({ command, args }); return Promise.resolve(); },
   });
-  // Plain assignment fails in a whole-suite run: an earlier DOM test leaves `document`
-  // installed as a non-writable global, so only defineProperty works. `writable` stays on so
-  // this file never does the same to the tests that run after it (several of them assign
-  // `localStorage` and `navigator` directly).
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, writable: true, value: win.document },
-    window: { configurable: true, writable: true, value: win },
-    navigator: { configurable: true, writable: true, value: win.navigator },
-    localStorage: { configurable: true, writable: true, value: win.localStorage },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, writable: true, value: true },
-  });
   // The shell injects its polyfill when the document is created, so anything that stands in for it
   // is registered here, before the dashboard has rendered and registered its own listeners.
   beforeRender?.();
-  const host = win.document.createElement("div") as never as HTMLElement;
-  win.document.body.appendChild(host as never);
-  act(() => { root = createRoot(host); root.render(<LanguageProvider>{node}</LanguageProvider>); });
+  const host = dom.host;
+  act(() => { root = dom.trackRoot(createRoot(host)); root.render(<LanguageProvider>{node}</LanguageProvider>); });
   return host;
 }
 
@@ -89,10 +82,13 @@ function wheelOnPage(type: "wheel" | "mousewheel", init: WheelEventInit) {
   return event;
 }
 
-afterEach(() => {
-  if (root) act(() => root!.unmount());
-  root = null;
-  for (const k of globals) Object.defineProperty(globalThis, k, { configurable: true, writable: true, value: previous?.[k] });
+afterEach(async () => {
+  try {
+    await dom?.teardown(root);
+  } finally {
+    root = null;
+    dom = null;
+  }
 });
 
 const zoomCalls = () => calls.filter(call => call.command === "plugin:webview|set_webview_zoom").map(call => call.args?.value);

@@ -1,10 +1,14 @@
+import { refreshAccessToken } from "../helpers/refresh-stored-account";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { getLoginStatus, getValidAccessTokenForAccount, OAuthLoginRequiredError, OAUTH_PROVIDERS, refreshGenericAccountWithLock } from "../../src/oauth";
-import { credentialGeneration, getAccountSet, saveAccountCredential, saveCredential, setAccountPaused } from "../../src/oauth/store";
+import { getLoginStatus, getValidAccessTokenForAccount, OAuthLoginRequiredError, OAUTH_PROVIDERS, } from "../../src/oauth";
+import { credentialGrant } from "../../src/oauth/credential-protocol/grant";
+import { credentialProviderPolicy } from "../../src/oauth/credential-protocol/provider-class";
+import { retireCredentialGrant } from "../../src/oauth/credential-protocol/retired";
+import { credentialGeneration, getAccountSet, mergeAccountCredential, saveAccountCredential, saveCredential, setAccountPaused } from "../../src/oauth/store";
 import type { OAuthCredentials } from "../../src/oauth/types";
 import { handleManagementAPI } from "../../src/server/management-api";
 import type { OcxConfig } from "../../src/types";
@@ -52,7 +56,7 @@ function rejectRefresh(status = 400, payload: unknown = rejection): void {
   globalThis.fetch = (async () => Response.json(payload, { status })) as typeof fetch;
 }
 function refresh(): Promise<string> {
-  return refreshGenericAccountWithLock("kiro", accountId, OAUTH_PROVIDERS.kiro, stored);
+  return refreshAccessToken("kiro", accountId, OAUTH_PROVIDERS.kiro, stored);
 }
 function seedCli(identity = profileArn, registered = true): void {
   const db = new Database(process.env.KIROCLI_DB_PATH!);
@@ -67,7 +71,6 @@ function assertAttention(): void {
   expect(getLoginStatus("kiro").loggedIn).toBe(false);
   expect(getLoginStatus("kiro").accounts?.[0]?.needsReauth).toBe(true);
   expect(getLoginStatus("kiro").accounts?.[0]?.needsReauthReason).toBeUndefined();
-  // Status attention must never quarantine the credential from internal refresh.
   expect(getAccountSet("kiro")!.accounts[0]!.needsReauth).toBeUndefined();
 }
 
@@ -195,6 +198,37 @@ describe("Kiro AWS SSO refresh attention", () => {
     expect(getLoginStatus("kiro").accounts?.[0]?.needsReauth).toBeUndefined();
   });
 
+  test("a token of the CLI keeps the client that it belongs to when its answer is incomplete", async () => {
+    seedCli();
+    const sent: string[][] = [];
+    let complete = false;
+    globalThis.fetch = (async (_input, init) => {
+      const { refreshToken, clientId, clientSecret } = JSON.parse(String(init?.body));
+      sent.push([refreshToken, clientId, clientSecret]);
+      return refreshToken === stored.refresh ? Response.json(rejection, { status: 400 })
+        : Response.json({ ...(complete ? { accessToken: "recovered-access" } : {}), refreshToken: "recovered-refresh", expiresIn: 3600 });
+    }) as typeof fetch;
+    await expect(refresh()).rejects.toThrow();
+    expect(getAccountSet("kiro")!.accounts[0]!.credential).toMatchObject({ refresh: "recovered-refresh", kiro: { clientId: "cli-client", clientSecret: "cli-secret" } });
+    complete = true;
+    expect(await getValidAccessTokenForAccount("kiro", accountId)).toBe("recovered-access");
+    expect(sent.at(-1)).toEqual(["recovered-refresh", "cli-client", "cli-secret"]);
+  });
+
+  test("a login that another process renewed during the recovery through the CLI is used", async () => {
+    seedCli();
+    const renewed = { ...stored, access: "renewed-access", refresh: "renewed-refresh", expires: Date.now() + 3_600_000 };
+    let calls = 0;
+    globalThis.fetch = (async () => {
+      calls += 1;
+      const saved = await mergeAccountCredential("kiro", accountId, renewed, { expectedGeneration: credentialGeneration(getAccountSet("kiro")!.accounts[0]!.credential) });
+      expect(saved.superseded).toBeFalsy();
+      return Response.json(rejection, { status: 400 });
+    }) as typeof fetch;
+    expect(await refresh()).toBe("renewed-access");
+    expect([calls, getAccountSet("kiro")!.accounts[0]!.needsReauth]).toEqual([1, undefined]);
+  });
+
   test("failed matching CLI recovery records attention only after both attempts", async () => {
     seedCli();
     let calls = 0;
@@ -219,6 +253,41 @@ describe("Kiro AWS SSO refresh attention", () => {
     expect(calls).toBe(2);
     expect(getLoginStatus("kiro").loggedIn).toBe(true);
     expect(getLoginStatus("kiro").accounts?.[0]?.needsReauth).toBeUndefined();
+  });
+  test.each(["429", "no connection", "503"])("a dead stored token asks for no login while the CLI's own token only met %s", async failure => {
+    seedCli();
+    const sent: string[] = [];
+    let failing = true;
+    globalThis.fetch = (async (input, init) => {
+      const token = JSON.parse(String(init?.body)).refreshToken;
+      sent.push(token);
+      if (token === stored.refresh) return Response.json({ error: "invalid_grant" }, { status: 400 });
+      if (!failing) return Response.json({ accessToken: "recovered-access", refreshToken: "recovered-refresh", expiresIn: 3600 });
+      if (failure === "no connection") throw Object.assign(new Error("refused"), { code: "ECONNREFUSED", path: String(input) });
+      return Response.json({ error: "slow_down" }, { status: Number(failure) });
+    }) as typeof fetch;
+    expect(await refresh().catch((error: unknown) => error)).not.toBeInstanceOf(OAuthLoginRequiredError);
+    expect(getAccountSet("kiro")!.accounts[0]!.needsReauth).toBeUndefined();
+    failing = false;
+    // Nobody knows what a 503 did to the token of the CLI, so that one is not sent again.
+    const next = await getValidAccessTokenForAccount("kiro", accountId).catch((error: unknown) => error);
+    if (failure === "503") expect(next).toBeInstanceOf(OAuthLoginRequiredError); else expect(next).toBe("recovered-access");
+    expect(sent).toEqual(failure === "503" ? ["test-refresh", "test-cli-refresh"] : ["test-refresh", "test-cli-refresh", "test-cli-refresh"]);
+  });
+  test.each(["invalid_request", "invalid_grant"])("a used stored token lets the CLI's token be sent once, and a refusal (%s) leaves the access token in use", async error => {
+    seedCli();
+    const sent: string[] = [];
+    globalThis.fetch = (async (_input, init) => { sent.push(JSON.parse(String(init?.body)).refreshToken); return Response.json({ ...rejection, error }, { status: 400 }); }) as typeof fetch;
+    retireCredentialGrant(credentialGrant(credentialProviderPolicy("kiro").issuer, stored.refresh), null);
+    stored = { ...stored, expires: Date.now() + 30_000 };
+    await mergeAccountCredential("kiro", accountId, stored, { expectedGeneration: credentialGeneration(getAccountSet("kiro")!.accounts[0]!.credential) });
+    expect(await refresh()).toBe("test-access");
+    expect([sent, getAccountSet("kiro")!.accounts[0]!.needsReauth]).toEqual([["test-cli-refresh"], undefined]);
+    stored = { ...stored, expires: 1 };
+    await mergeAccountCredential("kiro", accountId, stored, { expectedGeneration: credentialGeneration(getAccountSet("kiro")!.accounts[0]!.credential) });
+    await expect(refresh()).rejects.toBeInstanceOf(OAuthLoginRequiredError);
+    expect(sent).toHaveLength(error === "invalid_grant" ? 1 : 2);
+    expect(getAccountSet("kiro")!.accounts[0]!.needsReauth).toBe(true);
   });
   test("terminal grant rejection retains the existing internal quarantine", async () => {
     rejectRefresh(400, { error: "invalid_grant" });
@@ -245,7 +314,7 @@ describe("Kiro AWS SSO refresh attention", () => {
     await dispatched;
     await saveAccountCredential("kiro", accountId, { ...stored, access: "replacement-access", refresh: "replacement-refresh", expires: Date.now() + 3600_000 });
     reject(Response.json(rejection, { status: 400 }));
-    await expect(attempt).rejects.toThrow();
+    expect(await attempt).toBe("replacement-access");
     expect(getLoginStatus("kiro").loggedIn).toBe(true);
     expect(getLoginStatus("kiro").accounts?.[0]?.needsReauth).toBeUndefined();
     expect(JSON.parse(readFileSync(join(home, "auth.json"), "utf8")).kiro.accounts[0].refreshAttentionGeneration).toBeUndefined();

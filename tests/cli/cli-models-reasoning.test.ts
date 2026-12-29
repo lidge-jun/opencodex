@@ -6,12 +6,6 @@ import { parseReasoningArgs, handleModels } from "../../src/cli/models";
 import { handleModelsRuntimeCommand } from "../../src/cli/models-runtime";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
-/**
- * The API validates reasoning ladders (9 tests in catalog-input-modality-enum.test.ts),
- * but the CLI paths carry their own parsing and validation copies: `ocx models add`
- * validates offline before writing config.json, and `ocx models edit` maps flags onto
- * the PUT body ("-" -> null). These tests pin that mapping so CLI and API cannot drift.
- */
 describe("ocx models add --reasoning-efforts parsing", () => {
   test("a valid ladder is canonicalized into Codex order and deduped", () => {
     expect(parseReasoningArgs("max,low,high,low", undefined)).toEqual({

@@ -50,7 +50,6 @@ const CODEX_LINEAGE_COMPONENT_MAX_BYTES = 512;
 const CODEX_LINEAGE_KEY = randomBytes(32);
 let conversationAnchorObserver: ((key: string, familyId: string, threadId: string) => void) | undefined;
 
-/** Register the consumer of derived cohort anchors, or remove it. */
 export function setCodexConversationAnchorObserver(fn?: (key: string, familyId: string, threadId: string) => void): void {
   conversationAnchorObserver = fn;
 }
@@ -61,7 +60,6 @@ export function setCodexConversationAnchorObserver(fn?: (key: string, familyId: 
  * would turn an erased type-only edge into a real cycle.
  */
 export const CODEX_LINEAGE_IDLE_TTL_MS = 24 * 60 * 60_000;
-/** Records per authenticated scope, on the order of the binding map's own 2048-entry cap. */
 export const CODEX_LINEAGE_MAX_ENTRIES = 2048;
 /** Distinct authenticated callers retained. Without this the scope map is the unbounded one. */
 export const CODEX_LINEAGE_MAX_SCOPES = 64;
@@ -103,11 +101,6 @@ export interface CodexThreadLineage {
   readonly rootSessionKey: string;
   readonly parentThreadId?: string;
   readonly parentConversationKey?: string;
-  /**
-   * The key the pre-#4546 rule would have returned for this request -- the RAW parent id -- when
-   * that differs from the key it binds under now. Present so routing can adopt a binding left by
-   * the old rule exactly once; see the lifetime note at the top of this file.
-   */
   readonly legacyConversationKey?: string;
   /** Siblings under the same declared parent, most recently used first. */
   readonly siblingConversationKeys: readonly string[];
@@ -172,35 +165,13 @@ export function codexConversationKeyFor(familyId: string, threadId: string): str
   return key;
 }
 
-/**
- * The cohort anchor's key: the same string on both sides of the derivation.
- *
- * A cohort is identified by one value the whole tree shares, so the key is that value keyed
- * against itself rather than against a member. Using {@link codexConversationKeyFor} keeps one
- * derivation in the module, which is what guarantees a lineage record's `conversationKey` stays
- * byte-identical to the key the thread actually binds under.
- */
+/** The cohort anchor's key: the same string on both sides of the derivation. */
 function cohortKeyFromAnchor(sessionId: string | undefined, fallbackAnchor: string): string {
   const anchor = sessionId ?? fallbackAnchor;
   return codexConversationKeyFor(anchor, anchor);
 }
 
-/**
- * The cohort this request belongs to, or undefined when it names no cohort at all.
- *
- * The session IS the cohort, which is exactly how upstream keys the prompt cache:
- * `prompt_cache_key()` returns `responses_metadata.session_id` (or `{source}:{parent_thread_id}`
- * for an internal session), and `AgentControl.session_id` is the root thread's id, shared with
- * every sub-agent spawned from that root. Two requests carrying the same `prompt_cache_key` must
- * not be served by different accounts, and keying on the session is what makes that structural
- * rather than a hint (#4780).
- *
- * Without a session there is nothing in the headers that names the tree, so the cohort is
- * whatever the parent is already bound to. That lookup is what keeps a chain of parent-only
- * turns converging on one key: anchoring each depth on its own parent would split the cohort
- * again at every hop. When the parent has not been seen in this scope the parent id anchors it,
- * which is the same key that parent derives for itself.
- */
+/** The cohort this request belongs to, or undefined when it names no cohort at all. */
 function cohortConversationKey(
   headers: Headers,
   sessionId: string | undefined,
@@ -308,7 +279,6 @@ function dropLineageRecord(scope: CodexLineageScope, threadId: string): void {
   else scope.childThreadIdsByParent.set(record.parentThreadId, remaining);
 }
 
-/** Records are held in least-recently-used order, so the expired ones are a prefix. */
 function pruneLineageScope(scope: CodexLineageScope, now: number): void {
   for (const [threadId, record] of scope.records) {
     if (now - record.lastUsedAt <= CODEX_LINEAGE_IDLE_TTL_MS) break;
@@ -424,7 +394,6 @@ export function resolveCodexThreadLineage(
   return lineageFor(lineageByScope.get(codexLineageScopeKey(headers)), identity, now);
 }
 
-/** Record this request's thread relation and return the resolved lineage. */
 export function recordCodexThreadLineage(
   headers: Headers,
   now = Date.now(),
@@ -492,15 +461,6 @@ export function codexLineageRootForRequest(headers: Headers, now = Date.now()): 
     ?? identity.conversationKey;
 }
 
-/**
- * The lineage-backed worker/interactive answer.
- *
- * Admission classifies header-only today: a request is worker traffic only when it names a parent
- * AND a distinct `thread-id`, so a fan-out turn that stopped sending the parent header reads as
- * interactive. This keeps that rule and adds what the headers could not say -- a thread already
- * recorded with a parent is worker traffic. Nothing here changes admission; a later lane consumes
- * it.
- */
 export function codexLineageWorkflowLane(headers: Headers, now = Date.now()): CodexWorkflowLane {
   const threadId = boundedLineageComponent(headers.get("thread-id"));
   const parentThreadId = boundedLineageComponent(headers.get("x-codex-parent-thread-id"));

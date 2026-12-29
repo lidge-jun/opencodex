@@ -137,7 +137,6 @@ describe("through a real Home's management routes (T5e2-R1-01, -02)", () => {
     codexHome = installIsolatedCodexHome("ocx-link-ws-status-codex-");
     writeFileSync(join(codexHome.path, "opencodex-catalog.json"), JSON.stringify({ models: [] }));
     writeLinkStore(linkStorePath(), { version: 1, listenerPort: null, links: [{ id: LINK, alias: "tc", direction: "client-initiated", hostKeyFingerprint: "SHA256:abcdefghijklmnop", tunnelPort: 2222, apiKeyId: KEY_ID, createdAt: "2026-11-12T00:00:00.000Z" }] as LinkStore["links"] });
-    // The last run died with the feature on: the next start holds every link (unknown, crash) until the operator clears it.
     mkdirSync(join(dir, "link"), { recursive: true });
     writeFileSync(join(dir, "link", "ws-run-state.json"), '{"version":1,"state":"running"}');
     const { saveConfig } = await import("../../src/config");

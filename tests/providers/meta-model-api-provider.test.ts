@@ -1,17 +1,3 @@
-/**
- * Meta Model API direct provider (`meta-model`).
- *
- * Muse Spark reached opencodex through resellers first (Command Code, OpenCode Zen).
- * This entry adds Meta's own endpoint, built entirely from published spec — no API key
- * was issued, so every value here is a documented claim rather than a probe result.
- *
- * Three of these tests exist because a registry-shape assertion alone would have passed
- * while the runtime was wrong:
- *
- * - the provider id would have captured a LIVE reseller model namespace at route time;
- * - the advertised `minimal` effort would have been rewritten to `low` on the wire;
- * - the note carrying the billing disclosure had no regression at all.
- */
 import { describe, expect, test } from "bun:test";
 import { createResponsesPassthroughAdapter as createResponsesPassthroughAdapterProduction } from "../../src/adapters/openai-responses";
 import { enrichProviderFromRegistry, providerConfigSeed } from "../../src/providers/derive";
@@ -80,12 +66,6 @@ describe("Meta Model API provider (meta-model)", () => {
     expect(seed.modelReasoningEfforts?.["muse-spark-1.3"]).toEqual(["minimal", "low", "medium", "high", "xhigh"]);
   });
 
-  /*
-   * The namespace-theft regression. `meta/muse-spark-1.3` is a live Command Code
-   * selector; the router resolves a `<provider>/<model>` prefix against configured
-   * providers, so an id of `meta` would have silently redirected an already-working
-   * model reference to a different vendor and a different bill.
-   */
   test("meta/muse-spark-1.3 still reaches command-code with the direct provider configured", () => {
     const config: OcxConfig = {
       port: 10100,
@@ -99,7 +79,6 @@ describe("Meta Model API provider (meta-model)", () => {
     expect(route.providerName).toBe("command-code");
     expect(route.modelId).toBe("meta/muse-spark-1.3");
 
-    // The direct provider is still reachable under its own prefix.
     expect(routeModel(config, "meta-model/muse-spark-1.3").providerName).toBe("meta-model");
   });
 
@@ -121,11 +100,6 @@ describe("Meta Model API provider (meta-model)", () => {
     expect(body.reasoning?.effort).toBe("minimal");
   });
 
-  /*
-   * A user may already own a custom provider under this id pointing elsewhere.
-   * preserveCustomDestination stops registry canonicalization from retargeting it and
-   * sending their saved key to Meta.
-   */
   test("a same-named custom provider keeps its own destination", () => {
     expect(entry().preserveCustomDestination).toBe(true);
     const custom: OcxProviderConfig = {

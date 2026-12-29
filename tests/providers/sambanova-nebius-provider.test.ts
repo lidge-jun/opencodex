@@ -12,7 +12,6 @@ import {
   deriveProviderPresets,
   providerConfigSeed,
 } from "../../src/providers/derive";
-import { FREE_PROVIDER_DIRECTORY } from "../../src/providers/free-directory";
 import { resolveProviderModelDiscovery } from "../../src/providers/model-discovery";
 import { PROVIDER_REGISTRY, type ProviderRegistryEntry } from "../../src/providers/registry";
 import { routedSlug } from "../../src/providers/slug-codec";
@@ -127,16 +126,6 @@ describe("SambaNova and Nebius providers", () => {
       },
     });
     expect(registryEntry("nebius").note).toContain("embedding and image-generation rows");
-    expect(FREE_PROVIDER_DIRECTORY.find(row => row.id === "sambanova")).toMatchObject({
-      label: "SambaNova Cloud",
-      lastVerified: "2026-08-02",
-      modelsUrl: PROVIDERS.sambanova.modelsUrl,
-    });
-    expect(FREE_PROVIDER_DIRECTORY.find(row => row.id === "nebius")).toMatchObject({
-      label: "Nebius Token Factory",
-      lastVerified: "2026-08-02",
-      modelsUrl: PROVIDERS.nebius.modelsUrl,
-    });
   });
 
   test("derives CLI and dashboard presets without persisting registry trust policy", () => {

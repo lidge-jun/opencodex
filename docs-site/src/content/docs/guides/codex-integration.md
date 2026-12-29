@@ -1622,7 +1622,7 @@ A local routing URL alone cannot establish which settings OpenCodex wrote.
 
 Files already equal to their saved originals are accepted without rewriting them. A missing file
 is distinct from an empty file. Verified injected hashes still allow normal snapshot restoration,
-and later edits in hash-backed configurations retain the existing owned-field cleanup behavior.
+and later edits in hash-backed configurations retain the existing owned-field cleanup behavior. Without any journal, `ocx restore` removes `opencodex.config.toml` only when the whole file is one OpenCodex generates. If you wrote the file yourself, or added a setting to the generated one, it stays and the command says so. Delete it yourself if you no longer need it.
 
 Sync and `ocx restore back` also reject an existing routed configuration whose hashless journal
 does not match the pre-injection baseline. This prevents a new injection hash from being attached

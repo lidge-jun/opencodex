@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Switch } from "../src/ui";
@@ -15,34 +16,26 @@ import { Switch } from "../src/ui";
  * knob, so clicking the words did nothing.
  */
 
-const globals = ["document", "window", "navigator", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness | null = null;
 let win: Window;
 let root: Root | null = null;
 let host: HTMLElement;
 
 function mount(node: React.ReactElement) {
-  win = new Window({ url: "http://localhost/" });
-  previous = Object.fromEntries(globals.map(k => [k, Reflect.get(globalThis, k)])) as typeof previous;
-  // Plain assignment fails in a whole-suite run: an earlier DOM test leaves
-  // `document` installed as a non-writable global, so only defineProperty works.
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document },
-    window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
-  host = win.document.createElement("div") as never as HTMLElement;
-  win.document.body.appendChild(host as never);
-  act(() => { root = createRoot(host); root.render(node); });
+  dom?.restore();
+  dom = installDom({ omit: ["localStorage"], createHost: true });
+  win = dom.window;
+  host = dom.host;
+  act(() => { root = dom.trackRoot(createRoot(host)); root.render(node); });
   return host;
 }
 
-afterEach(() => {
-  if (root) act(() => root!.unmount());
-  root = null;
-  for (const k of globals) {
-    Object.defineProperty(globalThis, k, { configurable: true, value: previous?.[k] });
+afterEach(async () => {
+  try {
+    await dom?.teardown(root);
+  } finally {
+    root = null;
+    dom = null;
   }
 });
 

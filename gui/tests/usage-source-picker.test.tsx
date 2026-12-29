@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, jest, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
@@ -9,8 +10,7 @@ import { isUsageReport } from "../src/components/v2-usage/usage-validation";
 import { configureApiTargets, installApiAuthFetch, installApiSessionFromHtml, logoutApiSession, resetApiAuthFetchForTests, SESSION_UNAVAILABLE_EVENT, usageSessionSnapshot } from "../src/api";
 import { standaloneApiTargets } from "../src/api-targets";
 
-const names = ["document", "window", "navigator", "localStorage", "sessionStorage", "ResizeObserver", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let old: Map<string, PropertyDescriptor | undefined>;
+let dom: DomHarness;
 let win: Window;
 let root: Root;
 let host: HTMLElement;
@@ -39,25 +39,23 @@ function markedReport(url: string, marker: string) {
 }
 const response = (body: unknown) => Response.json(body, { headers: { "cache-control": "no-store" } });
 beforeEach(() => {
-  old = new Map(names.map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
-  win = new Window({ url: "http://localhost/" });
-  for (const name of names) Object.defineProperty(globalThis, name, { configurable: true, value: name === "IS_REACT_ACT_ENVIRONMENT" ? true : name === "window" ? win : (win as unknown as Record<string, unknown>)[name] });
+  dom = installDom({ lang: "en", windowGlobals: ["sessionStorage", "ResizeObserver"], saveGlobals: ["fetch"] });
+  win = dom.window;
   resetApiAuthFetchForTests();
-  win.localStorage.setItem("ocx-lang", "en");
   calls = [];
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input); calls.push({ url, init });
-    if (url.includes("source-facets")) return response(facets(url));
-    if (url.includes("/devices")) return response({ devices: [{ apiKeyId: "key-a", alias: "Laptop" }] });
-    return response(report(url));
-  }) as typeof fetch;
+  dom.setFetch((async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input); calls.push({ url, init });
+      if (url.includes("source-facets")) return response(facets(url));
+      if (url.includes("/devices")) return response({ devices: [{ apiKeyId: "key-a", alias: "Laptop" }] });
+      return response(report(url));
+    }) as typeof fetch);
 });
 afterEach(async () => {
-  if (root) await act(async () => root.unmount());
-  globalThis.fetch = originalFetch;
-  resetApiAuthFetchForTests();
-  win.close();
-  for (const name of names) { const descriptor = old.get(name); if (descriptor) Object.defineProperty(globalThis, name, descriptor); else Reflect.deleteProperty(globalThis, name); }
+  try {
+    await dom.unmount(root);
+  } finally {
+    try { globalThis.fetch = originalFetch; resetApiAuthFetchForTests(); } finally { await dom.teardown(); }
+  }
 });
 async function mount(props: { connected?: boolean; apiKeyId?: string; topology?: "home" | "hub" | "link" | "unknown" } = {}, apiBase = `http://picker-${++serial}`) {
   host = document.createElement("div"); document.body.append(host);
@@ -863,7 +861,6 @@ test("a new shared session rejects a previous session's late success", async () 
   expect(host.textContent).toContain("No usage recorded yet");
   expect(host.textContent).not.toContain("stale-session-model");
 });
-
 
 test("policy 403 responses do not revoke the Usage session", async () => {
   installSharedSession("ocx_session_policy");

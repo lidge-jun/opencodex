@@ -1,10 +1,9 @@
 /**
- * Atomic, configDir-scoped optional metadata store for local CLI/ACP multi-profile adapters.
- *
- * Stores user-assigned optional display labels (D18) and optional observed account identity
- * metadata (e.g. `account/read` email/planType for `codex-app-server`) in a private `0o600`
- * JSON file inside `configDir`, never mutating upstream CLI-owned `auth.json` files or
- * polluting isolated `CODEX_HOME` / `GROK_HOME` directories.
+ * Atomic, configDir-scoped optional metadata store for local CLI/ACP multi-profile adapters. Stores
+ * user-assigned optional display labels (D18) and optional observed account identity metadata (e.g.
+ * `account/read` email/planType for `codex-app-server`) in a private `0o600` JSON file inside
+ * `configDir`, never mutating upstream CLI-owned `auth.json` files or polluting isolated `CODEX_HOME`
+ * / `GROK_HOME` directories.
  */
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";

@@ -60,23 +60,6 @@ afterEach(() => {
 });
 
 describe("Aside client config", () => {
-  /*
-   * The shape below is not invented: it was read off a real
-   * ~/.aside/u/0/models.json that a user had wired to opencodex BY HAND before
-   * this client existed. Four provider keys, the openai-completions dialect,
-   * the loopback placeholder, and per-model input/contextWindow/maxTokens with
-   * a pi-style thinkingLevelMap.
-   *
-   * Deliberately NOT asserted as equality against the pi document: Aside reuses
-   * buildPiClientConfig, so such a test would compare a function to itself and
-   * prove nothing. Key ORDER also differs from the hand-written file, which is
-   * fine because Aside parses this file rather than diffing it. What must hold
-   * is the key SET and the field vocabulary.
-   *
-   * `compat` is the one key the hand-written file lacked: Aside's Pi runtime sends
-   * its system prompt as `developer` unless told otherwise, and DashScope rejects
-   * that role with a 400 (#8864).
-   */
   test("matches the provider shape observed in a real Aside catalog", () => {
     const document = buildClientConfig("aside", context()) as PiGeneratedConfig;
     expect(Object.keys(document)).toEqual(["providers"]);
@@ -103,16 +86,6 @@ describe("Aside client config", () => {
     expect(unknown.maxTokens).toBeUndefined();
   });
 
-  /**
-   * The defect this client existed to expose: native Anthropic rows reached Aside with no
-   * effort control at all, while the SAME Claude models routed through cursor or
-   * google-antigravity had one. The serializer was never wrong — it emits the control only
-   * for a non-empty ladder, and the providers advertised none.
-   *
-   * This is the SERIALIZER half of the contract. It starts from a hand-built ExportModel, so
-   * it would stay green if enrichment or the catalog dropped the ladder upstream; the
-   * end-to-end guard for that seam lives in tests/server/management-client-config-route.test.ts.
-   */
   test("an Anthropic row with a ladder gets an effort control, one without stays bare", () => {
     const withLadder = buildClientConfig("aside", {
       baseUrl: "http://127.0.0.1:10100/v1",
@@ -174,12 +147,6 @@ describe("Aside client config", () => {
     removeTreeWithRetry(other);
   });
 
-  /*
-   * The whole reason this resolver throws. A machine can hold several accounts,
-   * so defaulting to 0 when the manifest cannot be read would name a real file
-   * belonging to a DIFFERENT account, pass the installed-directory check, and
-   * write into somebody else's catalog.
-   */
   test("refuses to guess an account when the manifest cannot answer", () => {
     expect(() => asideConfigPath({}, home)).toThrow(ClientPathError);
 
@@ -196,16 +163,6 @@ describe("Aside client config", () => {
     expect(() => asideConfigPath({}, home)).toThrow(ClientPathError);
   });
 
-  /*
-   * An operation needs BOTH paths, and both come from the account id in the
-   * manifest. Resolving them independently means a switch landing between the
-   * two calls lets an operation verify one account's install and then write a
-   * different account's catalog.
-   *
-   * Caching cannot fix that: any cache keyed on the manifest re-reads exactly
-   * when the manifest changes, which is the case that needs the consistency. So
-   * the pair is resolved once, and this asserts the derived paths agree.
-   */
   test("both paths come from one account read, so they cannot disagree", () => {
     writeManifest(JSON.stringify({ currentAccountId: 0 }));
     const paths = resolveIntegrationPaths("aside", {}, home);
@@ -225,16 +182,6 @@ describe("Aside client config", () => {
     expect(paths.detectDir).toBe(join("/home/u", ".prime", "agent"));
   });
 
-  /*
-   * The direct writer path, which is the one that stayed broken after the seam
-   * landed. applyIntegration is public and callers may omit resolvedPaths, so
-   * preflight used to resolve configPath while the installation check resolved
-   * detectDir separately. An account switch landing between the two produced a
-   * successful apply that verified one account and wrote the other's catalog.
-   *
-   * The IO seam is where the switch is injected, because that is the moment
-   * between the two resolutions in the original ordering.
-   */
   test("a direct apply checks the install of the very account it writes", () => {
     writeManifest(JSON.stringify({ currentAccountId: 0 }));
     const manifest = join(home, ".aside", "accounts.json");
@@ -248,7 +195,6 @@ describe("Aside client config", () => {
       ...io,
       statKind: (path: string) => {
         statted.push(path);
-        // Aside switches accounts exactly where the second resolution used to be.
         writeFileSync(manifest, JSON.stringify({ currentAccountId: 1 }));
         return io.statKind(path);
       },
@@ -260,12 +206,6 @@ describe("Aside client config", () => {
     });
     expect(applied.ok).toBe(true);
 
-    /*
-     * The property that was violated: the account directory whose existence
-     * authorized the write must be the account the write landed in. With the two
-     * paths resolved separately, the install check statted u/1 while the catalog
-     * was written to u/0 -- an apply authorized by an account it never touched.
-     */
     const accountDirs = statted.filter(path => /[\\/]u[\\/]\d+$/.test(path));
     expect(accountDirs.length).toBeGreaterThan(0);
     const authorized = new Set(accountDirs);
@@ -300,16 +240,6 @@ describe("Aside client config", () => {
     expect(spec.filename).toBe("aside-models.json");
   });
 
-  /*
-   * An unsigned-in Aside is not a broken Aside.
-   *
-   * Mutation must still refuse: there is no account to write. But the read-only
-   * state surface used to answer that refusal with `state: "unsafe"` and
-   * `configPath: ""`, which paints the red Cannot-verify badge and names no
-   * file. Absent `accounts.json` is the ordinary state of an Aside installed and
-   * never launched, so the read reports not-installed and names where the
-   * catalog would go.
-   */
   test("a never-signed-in Aside reads as not installed, not as unverifiable", () => {
     mkdirSync(join(home, ".aside", "cli"), { recursive: true });
 
@@ -353,14 +283,6 @@ describe("Aside client config", () => {
     expect(status.reason).toBe("unresolvable-path");
   });
 
-  /*
-   * The hint lookup absorbs a path REFUSAL and nothing else.
-   *
-   * An unqualified catch there would read the same for a resolver that threw a
-   * TypeError from a typo or an EACCES from a filesystem probe: the badge would
-   * quietly say not-installed while the real cause went unreported. This drives
-   * a non-ClientPathError through the same seam and requires it to escape.
-   */
   test("a hint resolver that throws a programming error is not silently degraded", () => {
     const spec = INTEGRATION_CLIENTS.aside as { unresolvedPathHint?: (env?: NodeJS.ProcessEnv, home?: string) => string };
     const original = spec.unresolvedPathHint;

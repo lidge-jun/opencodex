@@ -1,9 +1,3 @@
-/**
- * A web-search turn whose second round is refused with a 429 rotates the OAuth account and
- * splits the request into two attempt rows. Each row must carry the usage its own account spent:
- * the search round billed account 0, the answer round billed account 1. Reporting the loop's
- * total once at the end put both rounds on account 1 and left account 0's row empty.
- */
 import { afterAll, afterEach, beforeAll, beforeEach, expect, mock, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";

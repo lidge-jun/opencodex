@@ -37,9 +37,9 @@ function printJsonError(code: string, message: string, extra: Record<string, unk
     reason: code, hint: null, status: null, ...extra }, null, 2));
 }
 
-/** No server-controlled diagnostics are included in the machine-readable error. */
-export function accountJsonFailure(status: number | null, message?: string): number {
-  const reason = status === 404 ? "not_found" : status === 409 ? "conflict" : status === null ? "unconfirmed" : "management_request_failed";
+/** No server-controlled diagnostics are included in the machine-readable error. A caller passes only a `code` it knows. */
+export function accountJsonFailure(status: number | null, message?: string, code?: string): number {
+  const reason = code ?? (status === 404 ? "not_found" : status === 409 ? "conflict" : status === null ? "unconfirmed" : "management_request_failed");
   printJsonError(reason, message ?? (status === null ? "Unconfirmed management response." : "Management request failed."), {
     status, hint: "Check the selected proxy and read the current state before retrying.",
   });

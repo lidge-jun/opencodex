@@ -2,11 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { cmdAccount } from "../../src/cli/account";
 import type { AccountDeps } from "../../src/cli/account-api";
 
-/**
- * #4521: `ocx account use` printed "auto-switch (threshold 80%) may override this pin"
- * whether or not the pin was already spent, so the one case that needed a definite sentence
- * got the same hedge as the healthy case. The route now reports the drain it evaluated.
- */
 const BASE_URL = "http://127.0.0.1:10100";
 
 function deps(

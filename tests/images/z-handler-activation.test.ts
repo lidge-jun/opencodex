@@ -28,7 +28,6 @@ import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 const PREV_HOME = process.env.OPENCODEX_HOME;
 
-// --- Activation spies, flipped by the stubbed runners ---
 let imageBridgeRun = false;
 let imageBridgeToolNames: string[] = [];
 let imageBridgeToolChoice: unknown;

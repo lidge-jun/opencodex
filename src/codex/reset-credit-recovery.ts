@@ -108,11 +108,6 @@ export type CodexResetCreditRecoveryCapacity = Readonly<{
 }>;
 
 export type CodexResetCreditRecoveryDependencies = {
-  /**
-   * Stable process-wide identity for one adapter contract. Coordinators may
-   * share a generation flight only when this identity and every executable
-   * dependency are identical.
-   */
   coordinationScope: object;
   /** Revalidates both the supplied generations and current credit availability. */
   revalidate: (
@@ -136,7 +131,6 @@ export type CodexResetCreditRecoveryDependencies = {
   operationTimeoutMs?: number;
   /** Bounded consume transport attempts using the same operationId. Defaults to 2. */
   maxConsumeAttempts?: number;
-  /** Count-only operational signal; account and operation identifiers are omitted. */
   onCapacitySaturated?: (capacity: CodexResetCreditRecoveryCapacity) => void;
 };
 
@@ -428,27 +422,8 @@ function isDispatchOutcome(
     || result.kind === "ambiguous";
 }
 
-/**
- * Proves reset-credit trigger, single-flight, idempotency, cancellation, and
- * one-per-turn invariants without owning account selection, HTTP, or replay.
- *
- * Flight and terminal-generation registries are process-shared so independent
- * request handlers cannot bypass the account/generation fence. This foundation
- * is intentionally process-local; durable crash recovery belongs to the future
- * HTTP adapter that persists and reuses the same operation identity. A future
- * adapter for the main sentinel must advance or invalidate credentialGeneration
- * whenever the physical ChatGPT identity changes.
- *
- * Terminal fences intentionally remain for the process lifetime. Time- or
- * LRU-based eviction could re-authorize an uncertain irreversible consume. A
- * runtime adapter must replace this bounded map with a durable generation-aware
- * ledger before supporting more accounts; only an authoritative idempotency and
- * replay-window contract may define safe retirement. Timed-out adapter work is
- * retired from the public flight registry so its waiters settle, but remains in
- * the orphan registry until the adapter settles. It still counts toward both
- * MAX_TRACKED_RECOVERY_FLIGHTS and MAX_TRACKED_RECOVERY_ACCOUNTS, so an
- * abort-ignoring adapter withholds admission instead of allowing unbounded work.
- */
+// Proves reset-credit trigger, single-flight, idempotency, cancellation, and one-per-turn invariants
+// without owning account selection, HTTP, or replay.
 export class CodexResetCreditRecoveryCoordinator {
   private static readonly activeFlights = new Map<string, RecoveryFlight>();
   /** Public flight promises that still participate in admission capacity. */
@@ -793,8 +768,6 @@ export class CodexResetCreditRecoveryCoordinator {
     };
     CodexResetCreditRecoveryCoordinator.allFlights.add(flight);
 
-    // Start on the next microtask so the creating caller joins before
-    // revalidation can observe the active-waiter count.
     flight.promise = Promise.resolve()
       .then(() => this.runFlightWithDeadline(flight))
       .catch(() => (

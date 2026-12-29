@@ -42,16 +42,9 @@ export function maxSseFramesPerFeed(maxFrameBytes: number): number {
 export type BoundedSseFrame = {
   block: Uint8Array;
   delimiter: Uint8Array;
-  /** A late LF extending a previously returned CR; no new event. */
   continuation?: true;
 };
 
-/**
- * Classify the bytes at `index` as an SSE block delimiter.
- *
- * Returns the delimiter length in bytes, `0` when `index` does not start a
- * delimiter, and `undefined` when more bytes are required to decide.
- */
 export function sseDelimiterLengthAt(
   index: number,
   length: number,
@@ -96,14 +89,7 @@ function copyRange(
   return out;
 }
 
-/**
- * True when a complete SSE block already commits a Responses terminal event.
- *
- * Framing errors in bytes *after* such a block must not retroactively turn an
- * already-completed/failed/incomplete model turn into a transport failure. This
- * helper is used only on the exceptional path, so decoding/JSON parsing has no
- * cost on ordinary framing.
- */
+/** True when a complete SSE block already commits a Responses terminal event. */
 function isResponsesTerminalFrame(block: Uint8Array): boolean {
   const payload = sseDataPayload(new TextDecoder().decode(block));
   if (payload === null) return false;
@@ -299,7 +285,6 @@ export class BoundedSseFrameBuffer {
     return this.candidateBytes + this.delimiterTail.byteLength;
   }
 
-  /** Return the final unterminated block bytes and release all retained state. */
   finish(): Uint8Array {
     if (this.disposed) return EMPTY_BYTES;
     try {

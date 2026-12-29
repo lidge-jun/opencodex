@@ -37,7 +37,6 @@ describe("Command Code finishReason error", () => {
     const error = events.find(e => e.type === "error") as { usage?: { inputTokens?: number; outputTokens?: number } } | undefined;
     expect(error).toBeDefined();
     expect(events.some(e => e.type === "done")).toBe(false);
-    // A failed turn still consumed tokens; dropping usage makes it look free in accounting.
     expect(error?.usage?.inputTokens).toBe(10);
     expect(error?.usage?.outputTokens).toBe(4);
   });

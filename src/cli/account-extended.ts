@@ -4,6 +4,7 @@ import { anthropicProviderIdentityError, cmdAnthropicAccountThreshold } from "./
 import { isReservedCodexAccountWord, reportCodexAccountTargetError, resolveCodexAccountTarget } from "./account-target";
 import { hasPassiveAccountQuota } from "../providers/quota";
 import { isWeeklyAllowancePercent } from "../providers/quota-types";
+import { remainingPercentFromUsed } from "../providers/quota-unified/types";
 import { accountUsage, reportAccountSelectorError } from "./account-usage";
 import { readSecretLine, terminalSafeText } from "./runtime-api";
 import {
@@ -34,10 +35,7 @@ import {
   type AccountDeps, type AccountStdin, type FamilyRows,
   type ProviderQuotaDto, type ProviderQuotaReportDto,
 } from "./account-api";
-import {
-  codexCatalogRefreshPending,
-  warnIfCodexCatalogRefreshPending,
-} from "./account-catalog-refresh";
+import { codexCatalogRefreshPending, warnIfCodexCatalogRefreshPending } from "./account-catalog-refresh";
 import {
   ACCOUNT_IMPORT_DEADLINE_MS,
   ACCOUNT_IMPORT_FORMAT,
@@ -280,12 +278,13 @@ function refreshLine(row: FamilyRows["rows"][number]): string {
 function quotaParts(quota: ProviderQuotaDto): string[] {
   const parts: string[] = [];
   const add = (label: string, percent: number | undefined, resetAt?: number, note?: string) => {
-    if (percent === undefined) return;
-    parts.push(`${label} ${percent}%${note ? ` (${note})` : ""}`);
+    const left = remainingPercentFromUsed(percent);
+    if (left === null) return;
+    parts.push(`${label} ${left}% left${note ? ` (${note})` : ""}`);
     const reset = resetIso(resetAt);
     if (reset) parts.push(`resets ${reset}`);
   };
-  add("5h", quota.fiveHourPercent, quota.fiveHourResetAt);
+  add("5h", quota.fiveHourPercent ?? quota.shortPercent, quota.fiveHourResetAt ?? quota.shortResetAt);
   add("weekly", quota.weeklyPercent, quota.weeklyResetAt);
   add("monthly", quota.monthlyPercent, quota.monthlyResetAt);
   for (const window of quota.customWindows ?? []) add(terminalSafeText(window.displayLabel ?? window.label), window.percent, window.resetAt);

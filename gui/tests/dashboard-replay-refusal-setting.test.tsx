@@ -1,12 +1,11 @@
 import { expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import { installDom } from "./helpers/dom-harness";
 import { act, useLayoutEffect } from "react";
 import { LanguageProvider } from "../src/i18n/provider";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
 import { useDashboardData } from "../src/pages/use-dashboard-data";
 import { DashboardCodexSection } from "../src/pages/dashboard-overview-sections";
 
-const GLOBAL_KEYS = ["window", "document", "navigator", "sessionStorage", "localStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
 type Dashboard = ReturnType<typeof useDashboardData>;
 type SettingsPatch = { replayRefusalRetryable: boolean };
 
@@ -23,8 +22,6 @@ async function withDashboard(
   run: (view: { data: () => Dashboard; control: () => HTMLButtonElement; puts: SettingsPatch[]; posts: string[] }) => Promise<void>,
   getSettings: () => Response | Promise<Response> = () => Response.json({ codexAutoStart: true, replayRefusalRetryable: false }),
 ) {
-  const previous = new Map(GLOBAL_KEYS.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
-  const win = new Window({ url: "http://localhost/" });
   const puts: SettingsPatch[] = [];
   const posts: string[] = [];
   const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -43,15 +40,10 @@ async function withDashboard(
     if (path.endsWith("/api/v2")) return Response.json({ multiAgentMode: "default" });
     return new Response(null, { status: 404 });
   }) as typeof fetch;
-  for (const [key, value] of Object.entries({
-    window: win, document: win.document, navigator: win.navigator,
-    sessionStorage: win.sessionStorage, localStorage: win.localStorage,
-    fetch: fetchImpl, IS_REACT_ACT_ENVIRONMENT: true,
-  })) Object.defineProperty(globalThis, key, { configurable: true, value });
+  const dom = installDom({ windowGlobals: ["sessionStorage"], fetch: fetchImpl, createHost: true });
   clearClientResourceStoresForTests();
   const { createRoot } = await import("react-dom/client");
-  const host = win.document.createElement("div");
-  win.document.body.append(host);
+  const host = dom.host;
   const root = createRoot(host);
   let data: Dashboard;
   function Probe() {
@@ -72,14 +64,9 @@ async function withDashboard(
       puts, posts,
     });
   } finally {
-    await act(async () => root.unmount());
+    await dom.unmount(root);
     clearClientResourceStoresForTests();
-    win.close();
-    for (const key of GLOBAL_KEYS) {
-      const descriptor = previous.get(key);
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else Reflect.deleteProperty(globalThis, key);
-    }
+    await dom.teardown();
   }
 }
 

@@ -57,7 +57,6 @@ function config(): OcxConfig {
         authMode: "oauth",
         models: ["grok-4.6"],
         liveModels: false,
-        // This regression owns the optional Chat wire, not the migrated default.
         modelAdapters: { "grok-4.6": "openai-chat" },
         xaiResponsesDefaultVersion: 1,
       },

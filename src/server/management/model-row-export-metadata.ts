@@ -1,20 +1,3 @@
-/**
- * Effective export metadata for custom `/api/models` rows.
- *
- * A custom row's own fields are the operator's stored OVERRIDE. `/api/models` returns them
- * verbatim because the edit dialog must show what the user set — including an explicit empty
- * "no reasoning" ladder — not what the provider happens to advertise today. But a client
- * export has to serialize what the proxy will actually route: the canonical resolved catalog
- * metadata for the same `provider/modelId`. `listManagementModelRows` resolves that
- * projection here and attaches it additively, so the editor's raw fields and the exporter's
- * effective fields can never overwrite each other.
- *
- * Sources are the ones the routed-row projection already uses — the gathered catalog row for
- * the same slug (the gather materializes custom rows with provider/native inheritance), the
- * registry-enriched provider config, and the ladder resolution in `model-rows.ts`. No
- * independent provider fact tables, and no per-model fetch: everything comes from the roster
- * and config already in hand.
- */
 import { enrichProviderFromRegistry } from "../../providers/derive";
 import { reasoningCapabilitiesFromConfig } from "../../providers/reasoning-capabilities";
 import { modelRecordValue } from "../../reasoning-effort";
@@ -38,15 +21,6 @@ export interface CustomRowOverrideSource {
   defaultReasoningEffort?: string;
 }
 
-/**
- * Resolve the effective export metadata for one custom row.
- *
- * Explicit custom overrides win; resolved gathered facts precede provider-config fallbacks.
- * `effectiveReasoningEfforts` is
- * supplied by the caller because its resolution (declared ladder first, then the enriched
- * provider maps, then the pinned native table, then the catalog hints) lives with the other
- * ladder readers in `model-rows.ts`; here it is an input, resolved once per row.
- */
 export function customRowExportMetadata(
   config: OcxConfig,
   source: CustomRowOverrideSource,
@@ -69,10 +43,6 @@ export function customRowExportMetadata(
   };
   if (enriched) enrichProviderFromRegistry(source.provider, enriched);
 
-  // Gathered resolved context first after the explicit override: the gather already ran the
-  // canonical precedence (operator maps, registry, native clamps) and may have applied a
-  // tighter cap than a config map read here would suggest. Re-reading the config maps ahead
-  // of it would duplicate that policy and could widen past an observed tighter window.
   const contextWindow = source.contextWindow
     ?? catalogRow?.contextWindow
     ?? modelRecordValue(enriched?.modelContextWindows, source.id)
@@ -144,20 +114,7 @@ function declaredDefaultWithin(
   return effectiveReasoningEfforts.includes(declared) ? declared : undefined;
 }
 
-/**
- * The declared default, and nothing else. The ladder-preference fallback
- * (`effectiveModelDefaultReasoningEffort`'s medium → low → first) fabricates a default no
- * source declared; it is right for the picker's own preference order but wrong for an export
- * that claims to carry provider truth, so this projection stops at:
- *
- * 1. the explicit custom default (an override always wins),
- * 2. the gathered catalog row's declared default (the gather only lets it ride when it is a
- *    member of the effective ladder),
- * 3. the operator's per-model record — the same raw map the routed-row reader consults.
- *
- * `declaredDefaultWithin` then drops the answer when it is not a member of the effective
- * ladder, empty ladder included.
- */
+/** The declared default, and nothing else. */
 function defaultEffort(
   source: CustomRowOverrideSource,
   catalogRow: CatalogModel | undefined,

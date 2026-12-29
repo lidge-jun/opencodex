@@ -11,7 +11,6 @@ import {
   deriveProviderPresets,
   providerConfigSeed,
 } from "../../src/providers/derive";
-import { FREE_PROVIDER_DIRECTORY } from "../../src/providers/free-directory";
 import { resolveProviderModelDiscovery } from "../../src/providers/model-discovery";
 import { PROVIDER_REGISTRY } from "../../src/providers/registry";
 import { routedSlug } from "../../src/providers/slug-codec";
@@ -206,15 +205,6 @@ describe("Crusoe provider", () => {
     expect(seed).not.toHaveProperty("directReasoningEffortModels");
     expect(KEY_LOGIN_PROVIDERS.crusoe).not.toHaveProperty("modelDiscovery");
     expect(KEY_LOGIN_PROVIDERS.crusoe).not.toHaveProperty("preserveCustomDestination");
-
-    expect(FREE_PROVIDER_DIRECTORY.find(row => row.id === "crusoe")).toMatchObject({
-      baseUrl: entry.baseUrl,
-      dashboardUrl: entry.dashboardUrl,
-      adapter: entry.adapter,
-      authKind: entry.authKind,
-      discovery: "live",
-      liveModels: true,
-    });
   });
 
   test("validates a key through the Bearer-authenticated model list", async () => {

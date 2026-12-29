@@ -67,7 +67,6 @@ export function cancelQueuedStorageWorkerSpawns(): void {
   spawnCancelEpoch += 1;
 }
 
-/** Track a freshly spawned worker so teardown can wait for it later. */
 export function registerStorageWorker(worker: Worker): void {
   if (liveWorkers.has(worker)) return;
 
@@ -146,11 +145,6 @@ export function queuedStorageWorkerSpawnCount(): number {
   return Math.max(0, workerGate.metrics().active - liveWorkers.size);
 }
 
-/**
- * Terminate a worker and resolve once its thread has actually exited.
- *
- * Safe to call twice: the second call joins the in-flight terminate promise.
- */
 export function terminateStorageWorker(worker: Worker, timeoutMs = 5_000): Promise<void> {
   const tracked = liveWorkers.get(worker);
   if (!tracked) {
@@ -199,11 +193,6 @@ export function terminateStorageWorker(worker: Worker, timeoutMs = 5_000): Promi
   return tracked.terminatePromise;
 }
 
-/**
- * Await every worker this module still tracks (including terminations already
- * in flight). Used by test resets so no storage worker outlives the file that
- * spawned it.
- */
 export async function drainStorageWorkers(timeoutMs = 5_000): Promise<void> {
   const pending = [...liveWorkers.keys()].map(worker => terminateStorageWorker(worker, timeoutMs));
   await Promise.all(pending);

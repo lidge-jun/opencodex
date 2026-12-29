@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import ProviderOverview from "../src/components/provider-workspace/ProviderOverview";
@@ -14,8 +15,7 @@ import { selectOptionValues, selectTrigger, selectValue } from "./helpers/custom
 // target, talks to it same-origin with apiBase "" (App.tsx: VITE_API_BASE || ""). An empty
 // base is a real server, not a missing one: probes and settings reads use root-relative URLs.
 
-const globals = ["document", "window", "navigator", "localStorage", "HTMLElement", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<string, unknown>;
+let dom: DomHarness;
 let win: Window;
 let root: Root | undefined;
 let host: HTMLElement;
@@ -25,35 +25,36 @@ const item: WorkspaceItem = { name: "local vendor", adapter: "openai-chat", base
   hasApiKey: true, models: ["configured"], defaultModel: "configured" };
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)]));
-  win = new Window({ url: "http://localhost/#providers" });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
-  for (const [key, value] of Object.entries({ window: win, document: win.document, navigator: win.navigator,
-    localStorage: win.localStorage, HTMLElement: win.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true })) {
-    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
-  }
-  host = document.createElement("div"); document.body.append(host);
+  dom = installDom({ url: "http://localhost/#providers", navigatorLanguage: "en-US", windowGlobals: ["HTMLElement"], saveGlobals: ["fetch"], createHost: true });
+  win = dom.window;
+  host = dom.host;
   requests = [];
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    requests.push({ url: String(input), init });
-    const url = String(input);
-    if (url === "/api/provider-presets") {
-      return Response.json({ providers: [{ id: item.name, baseUrlChoices: [
-        { id: "region-a", label: "Region A", baseUrl: item.baseUrl },
-        { id: "region-b", label: "Region B", baseUrl: "http://127.0.0.2:9/v1" },
-      ] }] });
-    }
-    if (url.startsWith("/api/provider-request-pacing")) {
-      return Response.json({ enabled: true, queued: 3, nextSlotInMs: 250, lastModelId: "configured" });
-    }
-    return Response.json({ applicable: true, ok: true, latencyMs: 3 });
-  }) as typeof fetch;
+  dom.setFetch((async (input: RequestInfo | URL, init?: RequestInit) => {
+      requests.push({ url: String(input), init });
+      const url = String(input);
+      if (url === "/api/provider-presets") {
+        return Response.json({ providers: [{ id: item.name, baseUrlChoices: [
+          { id: "region-a", label: "Region A", baseUrl: item.baseUrl },
+          { id: "region-b", label: "Region B", baseUrl: "http://127.0.0.2:9/v1" },
+        ] }] });
+      }
+      if (url.startsWith("/api/provider-request-pacing")) {
+        return Response.json({ enabled: true, queued: 3, nextSlotInMs: 250, lastModelId: "configured" });
+      }
+      return Response.json({ applicable: true, ok: true, latencyMs: 3 });
+    }) as typeof fetch);
 });
 afterEach(async () => {
-  await act(async () => { root?.unmount(); }); root = undefined;
-  globalThis.fetch = originalFetch;
-  win.close();
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: previous[key] });
+  try {
+    await dom.unmount(root);
+  } finally {
+    try {
+      root = undefined;
+      globalThis.fetch = originalFetch;
+    } finally {
+      await dom.teardown();
+    }
+  }
 });
 
 async function mount(node: React.ReactNode) {

@@ -3,16 +3,7 @@ import { satisfiesOpenAiStrictSchema } from "../anthropic-output-schema";
 import { STRUCTURED_OUTPUT_NOT_CONFORMING_REASON } from "../../responses/incomplete-reason";
 import { isTruncatedStopReason } from "../../responses/truncated-stop-reason";
 
-/**
- * Schema-constrained final output on the Claude Code CLI route.
- *
- * The CLI has no verified output-schema flag in this adapter's argument set, so the caller's
- * schema is guidance staged in the private system prompt, and the adapter remains the authority:
- * it buffers final text for structured requests, parses and validates it against the original
- * Core-subset schema (or the json_object plain-object check), and releases it only after the
- * terminal result confirms a completed turn. Tool-call events still stream immediately and a
- * tool-use turn is never treated as the schema-validated final answer.
- */
+/** Schema-constrained final output on the Claude Code CLI route. */
 export const CLAUDE_STRUCTURED_OUTPUT_LIMITS = Object.freeze({
   schemaBytes: 64 * 1024,
   schemaDepth: 24,
@@ -309,10 +300,7 @@ function validateJsonObjectText(text: string): { ok: true } | { ok: false; messa
   return { ok: true };
 }
 
-/**
- * Validate one generated instance against an already-admitted Core schema.
- * Exported for generated-instance contract tests; production consumes it through the spec.
- */
+/** Validate one generated instance against an already-admitted Core schema. */
 export function validateClaudeCoreInstance(schema: Record<string, unknown>, value: unknown): boolean {
   validateSchemaStructure(schema);
   const shape = inspectParsedShape(value);
@@ -332,11 +320,7 @@ function buildGuidance(format: NonNullable<OcxParsedRequest["options"]["textForm
     + "When tools are supplied, call only the listed tools and use their returned results; the final answer after those tool results must still conform to this schema.";
 }
 
-/**
- * Preflight structured-output admission for one Claude CLI request.
- * Returns undefined for ordinary turns, throws ClaudeStructuredOutputSchemaError for a refusal
- * that must happen before usage admission or CLI spawn, and otherwise returns the contract.
- */
+/** Preflight structured-output admission for one Claude CLI request. */
 export function prepareClaudeStructuredOutput(parsed: OcxParsedRequest): ClaudeStructuredOutputSpec | undefined {
   const droppedMessagesFormat = !parsed.options.textFormat
     && parsed._droppedMessagesJsonSchemaFormat?.type === "json_schema"
@@ -382,11 +366,7 @@ export function prepareClaudeStructuredOutput(parsed: OcxParsedRequest): ClaudeS
 
 const NON_CONFORMING_MESSAGE = "The provider's final output did not conform to the requested structured output format.";
 
-/**
- * Adapter-boundary guard for structured requests. Buffers final text until validation succeeds;
- * tool calls are released immediately, and a tool-use or truncated turn never validates buffered
- * text as a final structured answer.
- */
+/** Adapter-boundary guard for structured requests. */
 export function createClaudeStructuredOutputEmitter(
   spec: ClaudeStructuredOutputSpec,
   emit: (event: AdapterEvent) => void,

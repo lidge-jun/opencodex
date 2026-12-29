@@ -105,7 +105,6 @@ describe("cache affinity across model detours", () => {
     }
   });
 
-  /** \`a\` is ordered above \`b\`; the persisted operator selection is the lower tier. */
   function orderedConfig(overrides: Partial<OcxConfig> = {}): OcxConfig {
     return makeConfig({
       activeCodexAccountId: "b",
@@ -190,9 +189,6 @@ describe("cache affinity across model detours", () => {
       { modelEligibleAccountIds: new Set(["b"]) },
     )).toMatchObject({ status: "selected", accountId: "b" });
 
-    // Genuine exhaustion drops the binding even when threshold switching is disabled --
-    // the same >=100% boundary a live binding gets -- and the shared selection follows
-    // the account that actually served.
     expect(getEffectiveActiveCodexAccountId(config)).toBe("b");
     expect(resolveCodexAccountForThread("cache-affine-disabled-detour", config, now + 2, "shared")).toBe("b");
   });

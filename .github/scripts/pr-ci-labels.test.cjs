@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const test = require('node:test');
-const { applyCiLabels, CHANGES_JOB, LABELS_STEP } = require('./pr-ci-labels.cjs');
+const { applyCiLabels, CHANGES_JOB, LABELS_STEP, RUST_CHANGES_JOB, RUST_WORKFLOW } = require('./pr-ci-labels.cjs');
 
 const HEAD = 'a'.repeat(40);
 const NEWER = 'b'.repeat(40);
@@ -16,7 +16,7 @@ const changes = (status, labelsAt) => [{ name: 'gates', status: 'queued' }, { na
 
 /** `heads`, `states` and `bases` answer one call each, and `jobs` too for each run. The last answer repeats.
  * `since` changed after the list, and `attempts` answers one call each. */
-function world({ runs = [run(1)], jobs = {}, heads = [HEAD], states = ['open'], bases = ['dev'], since = {}, attempts = [], cancelError, rerunError, ignoresCancel = false, events = [], on = pull, elapsed = 60, open = [7] } = {}) {
+function world({ runs = [run(1)], jobs = {}, heads = [HEAD], states = ['open'], bases = ['dev'], since = {}, attempts = [], cancelError, rerunError, ignoresCancel = false, events = [], on = pull, changedLabel, elapsed = 60, open = [7] } = {}) {
   const calls = [];
   const next = list => list.length > 1 ? list.shift() : list[0];
   const live = new Map(runs.map(item => [item.id, { ...item, ...since }]));
@@ -25,7 +25,13 @@ function world({ runs = [run(1)], jobs = {}, heads = [HEAD], states = ['open'], 
   const actions = {
     listWorkflowRuns: async options => {
       calls.push(['list', options.workflow_id, options.head_sha]);
-      return { data: { workflow_runs: runs.filter(item => item.head_sha === options.head_sha) } };
+      return {
+        data: {
+          workflow_runs: runs.filter(item =>
+            item.head_sha === options.head_sha
+            && (!item.workflow_id || item.workflow_id === options.workflow_id)),
+        },
+      };
     },
     listJobsForWorkflowRun: 'jobs',
     getWorkflowRun: async ({ run_id }) => {
@@ -48,7 +54,7 @@ function world({ runs = [run(1)], jobs = {}, heads = [HEAD], states = ['open'], 
     acted: () => calls.filter(([name]) => name !== 'list'),
     calls,
     apply: () => applyCiLabels({
-      owner: 'o', repo: 'r', pull: on, now: () => clock, sleep: async ms => { clock += ms; },
+      owner: 'o', repo: 'r', pull: on, changedLabel, now: () => clock, sleep: async ms => { clock += ms; },
       core: { info() {}, notice() {}, warning() {} },
       github: {
         paginate: async (route, options) => {
@@ -210,4 +216,52 @@ test('the names this script looks for exist in ci.yml', () => {
   assert.match(ci, new RegExp(`\\n  ${CHANGES_JOB}:\\n    name: ${CHANGES_JOB}\\n`));
   assert.equal(ci.split(`- name: ${LABELS_STEP}\n`).length, 2);
   assert.match(ci, /^run-name: .*\$\{\{ github\.event_name == 'pull_request' && format\(' pr=\{0\}', github\.event\.pull_request\.number\) \|\| '' \}\}$/m);
+
+  const rust = readFileSync(join(__dirname, '..', 'workflows', RUST_WORKFLOW), 'utf8');
+  assert.match(rust, new RegExp(`\\n  changes:\\n    name: ${RUST_CHANGES_JOB}\\n`));
+  assert.equal(rust.split(`- name: ${LABELS_STEP}\n`).length, 2);
+  assert.match(rust, /^run-name: .*\$\{\{ github\.event_name == 'pull_request' && format\(' pr=\{0\}', github\.event\.pull_request\.number\) \|\| '' \}\}$/m);
+});
+
+test('ci:no-reuse also reconciles rust-crates.yml (including under issues.listEvents lag)', async () => {
+  const label = (event, name, seconds) => ({ event, label: { name }, created_at: at(seconds) });
+  const it = world({
+    runs: [run(1, { workflow_id: 'ci.yml' }), run(2, { workflow_id: RUST_WORKFLOW })],
+    jobs: {
+      1: [changes('completed', at(-60))],
+      2: [[{ name: RUST_CHANGES_JOB, status: 'completed', steps: [{ name: LABELS_STEP, started_at: at(-60) }] }]],
+    },
+    events: [label('labeled', 'ci:no-reuse', 0)],
+  });
+  assert.equal(await it.apply(), 'restarted');
+  assert.deepEqual(it.calls.filter(([name]) => name === 'list').map(([, wf]) => wf), ['ci.yml', RUST_WORKFLOW]);
+  assert.deepEqual(it.acted().filter(([op]) => op === 'rerun'), [['rerun', 1], ['rerun', 2]]);
+
+  // Even if issues.listEvents lags and omits the label event, changedLabel + pull.updated_at still restarts rust-crates.yml.
+  const lagged = world({
+    runs: [run(1, { workflow_id: 'ci.yml' }), run(2, { workflow_id: RUST_WORKFLOW })],
+    jobs: {
+      1: [changes('completed', at(-60))],
+      2: [[{ name: RUST_CHANGES_JOB, status: 'completed', steps: [{ name: LABELS_STEP, started_at: at(-60) }] }]],
+    },
+    events: [],
+    changedLabel: 'ci:no-reuse',
+  });
+  assert.equal(await lagged.apply(), 'restarted');
+  assert.deepEqual(lagged.calls.filter(([name]) => name === 'list').map(([, wf]) => wf), ['ci.yml', RUST_WORKFLOW]);
+  assert.deepEqual(lagged.acted().filter(([op]) => op === 'rerun'), [['rerun', 1], ['rerun', 2]]);
+
+  // An unrelated CI label (ci:train) with no rust label events does not touch rust-crates.yml.
+  const trainOnly = world({
+    runs: [run(1, { workflow_id: 'ci.yml' }), run(2, { workflow_id: RUST_WORKFLOW })],
+    jobs: {
+      1: [changes('completed', at(-60))],
+      2: [[{ name: RUST_CHANGES_JOB, status: 'completed', steps: [{ name: LABELS_STEP, started_at: at(-60) }] }]],
+    },
+    events: [],
+    changedLabel: 'ci:train',
+  });
+  assert.equal(await trainOnly.apply(), 'restarted');
+  assert.deepEqual(trainOnly.calls.filter(([name]) => name === 'list').map(([, wf]) => wf), ['ci.yml']);
+  assert.deepEqual(trainOnly.acted().filter(([op]) => op === 'rerun'), [['rerun', 1]]);
 });

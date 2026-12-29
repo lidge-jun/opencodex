@@ -3,7 +3,8 @@
  * ignores SIGTERM, and every case ends with neither the CLI nor the helper left.
  */
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { appendFileSync, existsSync } from "node:fs";
+import { join } from "node:path";
 import { assertEgressBlocked, requireNamespace } from "../../drive/network";
 import { signalProcess } from "../../drive/process-table";
 import { waitUntil } from "../../drive/tree";
@@ -249,6 +250,13 @@ const controls: Record<string, () => Promise<void>> = {
     await run.family();
     answered(await pending);
   }),
+  // The whole message, because it would be a longer one if the case had failed before the teardown.
+  "control-truncated-ledger": () => assert.rejects(withCli("vibe", ["answer"], async run => {
+    await run.assertReaped(await answer(run, {}));
+    const before = run.records();
+    appendFileSync(join(run.homes.bin, "records"), '{"kind":"term",');
+    assert.deepEqual(run.records(), before, "an unfinished row hides complete ones while the proxy runs");
+  }), { message: "incomplete simulator ledger" }),
 };
 
 const cases: Record<string, () => Promise<void>> = {

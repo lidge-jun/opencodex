@@ -8,7 +8,7 @@
  * rendered anyway. Both need a DOM.
  */
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { DetailPanel } from "../src/components/combo-workspace-detail-panel";
@@ -16,29 +16,11 @@ import { LanguageProvider } from "../src/i18n/provider";
 import { emptyDraft } from "../src/combo-workspace-data";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
 
-const globals = ["document", "window", "navigator", "localStorage", "sessionStorage"] as const;
-let previousGlobals: Record<(typeof globals)[number], unknown>;
-let testWindow: Window;
+let dom: DomHarness;
 
-beforeEach(() => {
-  previousGlobals = Object.fromEntries(globals.map(k => [k, Reflect.get(globalThis, k)])) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/#models/combos" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow.window },
-    navigator: { configurable: true, value: testWindow.navigator },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    sessionStorage: { configurable: true, value: testWindow.sessionStorage },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-});
+beforeEach(() => { dom = installDom({ url: "http://localhost/#models/combos", windowGlobals: ["sessionStorage"] }); });
 
-afterEach(() => {
-  testWindow.close();
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
-  }
-});
+afterEach(async () => { await dom.teardown(); });
 
 async function mountDetail(): Promise<{ container: HTMLElement; root: Root }> {
   const { createRoot } = await import("react-dom/client");
@@ -46,7 +28,7 @@ async function mountDetail(): Promise<{ container: HTMLElement; root: Root }> {
   document.body.append(container);
   let root!: Root;
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(
       <LanguageProvider>
         <DetailPanel
@@ -96,7 +78,7 @@ test("a baseline with delimiter-shaped JEV notes resets the target draft", async
   const { createRoot } = await import("react-dom/client");
   const container = document.createElement("div");
   document.body.append(container);
-  const root = createRoot(container);
+  const root = dom.trackRoot(createRoot(container));
   const first = { ...emptyDraft("collision"), strategy: "jev" as const, targets: [
     { provider: "provider-a", model: "model-a", weight: 1, modelProfile: "x,provider-b/model-b:1:y" },
   ] };
@@ -175,7 +157,7 @@ test("an existing JEV combo exposes a lazy Stats tab", async () => {
   clearClientResourceStoresForTests();
   const container = document.createElement("div");
   document.body.append(container);
-  const root = createRoot(container);
+  const root = dom.trackRoot(createRoot(container));
   try {
     await act(async () => {
       root.render(

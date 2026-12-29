@@ -520,7 +520,6 @@ describe("5. Binary discovery, POSIX process-group reap, pre-abort & stderr tail
     const currentNative = join(localBin, "claude.exe");
     writeFileSync(currentNative, "");
     expect(findClaudeCliBinary("claude", () => "C:\\npm\\claude.cmd", home, "win32")).toBe(currentNative);
-    // Native on PATH still wins over fallback home installs.
     expect(findClaudeCliBinary("claude", () => "C:\\bin\\claude.exe", home, "win32")).toBe("C:\\bin\\claude.exe");
   });
 

@@ -1,15 +1,3 @@
-/**
- * Audit F7 (2026-09-14): the Chat inbound effort allowlist omitted "none", so an
- * explicit request to disable reasoning was dropped as if nothing had been asked.
- *
- * "none" is the runtime's disable sentinel, not an unknown string:
- * src/reasoning-effort.ts accepts it and maps it to "omit the reasoning parameter",
- * and the Pi client export maps Pi's "off" level onto it
- * (src/clients/config-export.ts). For Anthropic families that think by default,
- * omitting the field is NOT equivalent to disabling — only an explicit
- * thinking:{type:"disabled"} turns thinking off (src/adapters/anthropic.ts:960-966).
- * So dropping "none" silently re-enabled thinking the caller had turned off.
- */
 import { describe, expect, test } from "bun:test";
 import { chatCompletionsToResponsesBody } from "../../src/chat/inbound";
 import { responsesRequestSchema } from "../../src/responses/schema";

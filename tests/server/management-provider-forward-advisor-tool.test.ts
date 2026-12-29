@@ -1,4 +1,3 @@
-/** forwardAdvisorTool: the per-provider opt-in that lets an Anthropic-compatible gateway receive Claude Code's Advisor tool (#8448). */
 import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";

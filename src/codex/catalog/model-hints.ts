@@ -112,25 +112,8 @@ import type {
   CatalogTrustedOpenAiApiPolicySnapshot,
 } from "../convergence-types";
 
-
-/**
- * Fill the registry seed's per-model numeric capability maps beneath the provider's own
- * values, mutating `prov` in place. The merge is per key — an operator's entry always
- * wins; a model the persisted map never mentions picks up its seed value, bounded
- * by the operator's provider-wide context limit before enrichment can hide its origin.
- *
- * Routing already performs this fill at resolve time (routedProviderConfig in
- * src/router.ts) and the catalog did not, and that divergence is #4570:
- * zhipu-bigmodel-coding/glm-5.3-flash reached the live catalog with correct modalities
- * but no context window, because an install persisted before Flash joined the seed map
- * held a truthy partial `modelContextWindows` that shadowed the whole seed.
- *
- * This lives here and not in enrichProviderFromRegistry because enrichment output is
- * persisted on a management POST, and #1409 (pinned by
- * tests/server/management-provider-validation.test.ts) requires that a save never write
- * registry seed keys into the operator's config. The gather clone is detached and
- * frozen, never saved, so the catalog can see the seed without the config gaining it.
- */
+// Fill the registry seed's per-model numeric capability maps beneath the provider's own values,
+// mutating `prov` in place.
 export function applyRegistryCapabilitySeedFill(name: string, prov: OcxProviderConfig): void {
   // router.ts resolves the canonical OpenAI API provider's token maps with
   // mergePositiveNumberCaps (user values cap the seed rather than replace it), so a
@@ -172,10 +155,6 @@ function anthropicFamilyContextWindow(
   }
 }
 
-/**
- * Resolve the configured context window in exact-model, Anthropic numeric-family,
- * then provider-wide order. Return undefined when the selected value is not positive.
- */
 export function configuredContextWindow(prov: OcxProviderConfig, id: string): number | undefined {
   const configured = modelRecordValue(prov.modelContextWindows, id)
     ?? (prov.adapter === "anthropic" ? anthropicFamilyContextWindow(prov.modelContextWindows, id) : undefined)
@@ -309,12 +288,6 @@ export function captureCatalogModelPolicy(name: string, provider: OcxProviderCon
 
 const userReasoningLists = new WeakMap<OcxProviderConfig, (modelId: string) => boolean>();
 
-/**
- * Remember, for a captured provider, which models have a list of levels that the user wrote. The
- * captured provider mixes them with OpenCodex's own lists, and adding a provider from a preset saves
- * a copy of those. So a list counts as the user's only when no release had it built in for the model,
- * or when the user declared the lists of this provider authoritative.
- */
 export function captureUserReasoningLists(provider: OcxProviderConfig, configured: OcxProviderConfig, registryId: string): void {
   const shipped = Object.hasOwn(shippedReasoningLists, registryId)
     ? (shippedReasoningLists as Record<string, Record<string, string[]>>)[registryId]! : {};
@@ -812,14 +785,7 @@ export function modelInputModalities(
   }
   // GitHub Copilot nests vision support one level down as `capabilities.supports.vision`, so the
   // flat read alone finds nothing and every Copilot model falls through to `["text"]` — Codex then
-  // refuses image attachments on models that accept them (#2941). Precedence is by specificity:
-  // a flat boolean is authoritative when present, the nested boolean is consulted only otherwise,
-  // and a non-boolean at either level decides NOTHING so the signals below still apply. Two things
-  // this ordering deliberately avoids: a deny-wins rule across both levels would flip a provider
-  // reporting flat `true` with nested `false` from image-capable to text-only, changing behaviour
-  // that predates Copilot support; and a truthy test would let the string `"no"` advertise image
-  // input. The payload also carries a SECOND `vision` key under `limits` holding an image count,
-  // which is why this reads one exact path instead of searching `capabilities` for a vision-ish key.
+  // refuses image attachments on models that accept them.
   const nestedSupports = plainRecord(capabilityRecord?.supports);
   const explicitVisionSupport = typeof capabilityRecord?.vision === "boolean"
     ? capabilityRecord.vision
@@ -847,14 +813,6 @@ export function modelInputModalities(
   return nestedInput && nestedInput.length > 0 ? [...new Set(nestedInput)] : undefined;
 }
 
-/**
- * A per-token rate exactly as a /models row publishes it, or undefined when the value is not a
- * usable non-negative number. Providers ship these both as JSON numbers and as decimal strings —
- * OpenRouter encodes free as the string `"0.00000000"` — so both shapes are accepted and nothing
- * else is. The explicit numeric-shape test has to run BEFORE any coercion: `Number("")` and
- * `Number(" ")` are both 0 and `Number(true)` is 1, so a bare `Number(value)` would classify a
- * row with an empty price string as free.
- */
 const DISCOVERED_PRICING_RATE_PATTERN = /^-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?$/;
 
 function discoveredPricingRate(value: unknown): number | undefined {
@@ -960,10 +918,8 @@ export function catalogHintsFromModelsApiItem(providerName: string, item: Provid
   const contextWindow =
     positiveSafeInteger(
       limits?.max_context_length,
-      // GitHub Copilot reports the live context window here instead of in the metadata or
-      // top-level fields used by other OpenAI-compatible catalogs (#3156). Keep the existing
-      // metadata field authoritative when both are present: adding this provider-specific
-      // fallback must not change previously recognized providers.
+      // GitHub Copilot reports the live context window here instead of in the metadata or top-level
+      // fields used by other OpenAI-compatible catalogs.
       capabilityLimits?.max_context_window_tokens,
       metadata?.context_length,
       item.context_length,
@@ -977,12 +933,6 @@ export function catalogHintsFromModelsApiItem(providerName: string, item: Provid
       // supplying a recognized field changes behavior (#1797).
       plainRecord(item.meta)?.n_ctx,
       plainRecord(item.meta)?.n_ctx_train,
-      // A chained OpenCodex hub (and other re-serving gateways) reports the per-model
-      // window on the same capability record this function already reads for
-      // `max_output_tokens` below (#4032). Without it every routed row fell through to
-      // the 128k compatibility floor in parsing.ts while local forward rows kept their
-      // real values. Appended after the recognized fields for the same reason as the
-      // llama.cpp entries above: no provider that already resolves changes behavior.
       capabilityRecord?.context_length,
       // The Grok CLI subscription lane publishes its default rung in `context_window` and the
       // selectable ladder in `context_windows` (`[256000, 500000]` for grok-4.5/4.6/4.7 on
@@ -992,8 +942,6 @@ export function catalogHintsFromModelsApiItem(providerName: string, item: Provid
       // so it outranks the default rung beside it; every other recognized field keeps the
       // precedence it already had, and a lane that publishes no ladder is unaffected.
       widestContextWindowRung(item.context_windows),
-      // OpenGateway publishes a top-level context_window. Keep this last so catalogs
-      // already resolving through any recognized field retain their existing window.
       item.context_window,
       goLimits?.context,
     );

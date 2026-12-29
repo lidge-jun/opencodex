@@ -9,15 +9,15 @@
  * assertion. Only mounting the thing catches them.
  */
 import { afterEach, beforeEach, expect, jest, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import Models from "../src/pages/Models";
 import { LanguageProvider } from "../src/i18n/provider";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
 
-const globals = ["document", "window", "navigator", "localStorage", "sessionStorage"] as const;
-let previousGlobals: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let testWindow: Window;
 const originalFetch = globalThis.fetch;
 
@@ -39,7 +39,7 @@ function installFetch(): { hits: Map<string, number> } {
     if (url.includes("/api/provider-context-caps")) return Response.json({ providers: {} });
     if (url.includes("/api/providers")) return Response.json([{ name: "openai", disabled: false }]);
     if (url.includes("/api/selected-models")) return Response.json({});
-    if (url.includes("/api/combos")) return Response.json([]);
+    if (url.includes("/api/combos")) return Response.json({ combos: [] });
     if (url.includes("/api/config")) return Response.json({ providers: { openai: { defaultModel: "gpt-5" } } });
     if (url.includes("/api/routing-profiles")) return Response.json([]);
     if (url.includes("/api/routing-analytics")) return Response.json(null);
@@ -53,24 +53,16 @@ function installFetch(): { hits: Map<string, number> } {
 
 beforeEach(() => {
   clearClientResourceStoresForTests();
-  previousGlobals = Object.fromEntries(globals.map(k => [k, Reflect.get(globalThis, k)])) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/#models" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow.window },
-    navigator: { configurable: true, value: testWindow.navigator },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    sessionStorage: { configurable: true, value: testWindow.sessionStorage },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  dom = installDom({ url: "http://localhost/#models", windowGlobals: ["sessionStorage"] });
+  testWindow = dom.window;
 });
 
-afterEach(() => {
-  globalThis.fetch = originalFetch;
-  clearClientResourceStoresForTests();
-  testWindow.close();
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
+afterEach(async () => {
+  try {
+    await dom.teardown();
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearClientResourceStoresForTests();
   }
 });
 
@@ -80,7 +72,7 @@ async function mountModels(): Promise<{ container: HTMLElement; root: Root }> {
   document.body.append(container);
   let root!: Root;
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(
       <LanguageProvider>
         <Models apiBase={API_BASE} />
@@ -376,7 +368,7 @@ test("a failed combos reload keeps the workspace instead of replacing it", async
     if (url.includes("/api/provider-context-caps")) return Response.json({ providers: {} });
     if (url.includes("/api/providers")) return Response.json([]);
     if (url.includes("/api/selected-models")) return Response.json({});
-    if (url.includes("/api/combos")) return Response.json([]);
+    if (url.includes("/api/combos")) return Response.json({ combos: [] });
     if (url.includes("/api/config")) return Response.json({ providers: {} });
     return new Response(null, { status: 404 });
   }) as typeof fetch;

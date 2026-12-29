@@ -1,19 +1,3 @@
-/**
- * The Devin adapter resolves its stated-reset wait allowance from
- * OPENCODEX_DEVIN_STATED_RESET_WAIT_MS and defaults to 0, so an admitted HTTP
- * turn never holds shared capacity while sleeping out a provider 429 unless
- * the operator explicitly opts in. The helper-level tests cannot see this:
- * they pass their own maxWaitMs. This file drives the real adapter end to end
- * and asserts the default refusal surfaces without a replay while an opted-in
- * allowance waits and replays — a mock.module spy would also work, but a
- * module mock registered at file scope leaks into every sibling test file Bun
- * loads into the same process.
- *
- * Dropping the adapter's wait resolution for the default case fails these
- * tests fast: the helper would sleep out the stated window, the 5s abort
- * signal cancels that sleep, and the turn ends in the 499 client-closed error
- * instead of the provider's refusal.
- */
 import { describe, expect, test, beforeEach, afterEach } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";

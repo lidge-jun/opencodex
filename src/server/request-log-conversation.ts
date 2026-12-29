@@ -1,7 +1,3 @@
-/**
- * Best-effort chat/session correlation for Logs / usage.jsonl (#330).
- * Opaque ids only — never persist raw emails or Claude Desktop system-hash fallbacks.
- */
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import type { OcxConfig } from "../types";
 import { resolveContextPrincipal, type DataPlaneAdmission } from "./auth-cors";
@@ -25,10 +21,6 @@ export function matchesLogConversationId(stored: string | undefined, query: stri
   return false;
 }
 
-/**
- * Codex/Claude/Cursor priority for Responses-shaped requests:
- * parent thread header > session_id / session-id > thread-id > cursor conversation id.
- */
 export function sessionIdHeaderFromRequest(headers: Headers): string | null {
   return headers.get("session_id") ?? headers.get("session-id");
 }
@@ -103,16 +95,7 @@ function firstSanitizedConversationId(
   return undefined;
 }
 
-/**
- * Conversation namespace for reasoning replay. Unlike the persisted log id, this stays the raw
- * sanitized identity so mixed headers that carry the same conversation still hit one serving
- * record. The request's own thread-id precedes the parent routing identity: a child agent sends
- * both, and letting it resolve to the parent's record lets a successful child route overwrite
- * the parent's serving provenance, which strips the parent's replayed thinking signatures on its
- * next turn (#8632). The parent header stays the fallback for callers that only carry it.
- * Do not hash, and do not prefer session_id over a true per-conversation thread/Cursor
- * identity: session_id can be synthesized from a shared prompt_cache_key.
- */
+/** Conversation namespace for reasoning replay. */
 export function reasoningReplayConversationIdFromResponsesRequest(input: {
   clientThreadId?: string;
   threadIdHeader?: string | null;
@@ -141,14 +124,6 @@ export function conversationIdFromResponsesRequest(input: {
   );
 }
 
-/**
- * A Responses caller that names its conversation only through the body `prompt_cache_key`
- * (Oh My Pi, for one) sends no session header, so its turns bound no affinity lane and reached
- * the ChatGPT Codex backend without the `session_id` it keys prefix reuse on (#9137). The body is
- * read after ingress, so the key is promoted onto the request's own headers there. Any session
- * header the caller sent, `x-session-id` included, wins, and authenticated callers are scoped to
- * their principal exactly as an `x-session-id` is.
- */
 export function promotePromptCacheKeySession(
   headers: Headers,
   body: unknown,
@@ -191,17 +166,11 @@ export function nativeLogConversationIdFromHeaders(headers: Headers): string | u
   );
 }
 
-/** The request-log context's conversation slot; structural so callers need not import request-log. */
 export interface LogConversationSlot {
   conversationId?: string;
   conversationIdIsHermesFallback?: boolean;
 }
 
-/**
- * Record a native log identity. Fills an empty slot or replaces the log-only Hermes fallback,
- * so a native id found late (Responses preparation, a Cursor conversation created mid-turn)
- * still wins. A caller-owned id already in the slot (routed Claude metadata) is kept.
- */
 export function assignNativeLogConversationId(slot: LogConversationSlot, nativeId: string | undefined): void {
   if (!nativeId || (slot.conversationId && !slot.conversationIdIsHermesFallback)) return;
   slot.conversationId = nativeId;
@@ -311,19 +280,7 @@ export function summarizeConversationLogs(entries: readonly TotalsSource[]): Con
   };
 }
 
-/**
- * Request-scoped Go affinity for requests that carry no conversation identity.
- *
- * A sessionless request must still reach OpenCode Go with `x-opencode-session`, because the upstream
- * began rejecting requests without it on 2026-09-06. It must not reuse one global value either, which
- * would smear unrelated probes into a single conversation. So the lane is allocated once per admitted
- * `Request` object and retained for that object's lifetime.
- *
- * The identity has to survive every place the proxy rebuilds a `Request`: translation to the internal
- * Responses shape, compaction, and — the boundary that matters most — the policy fallback retry, where
- * a second candidate would otherwise be handed a freshly minted lane after a retryable failure.
- * `linkRequestSessionLane` carries the allocation across those boundaries.
- */
+/** Request-scoped Go affinity for requests that carry no conversation identity. */
 const requestAllocatedSessionLanes = new WeakMap<Request, string>();
 
 /**

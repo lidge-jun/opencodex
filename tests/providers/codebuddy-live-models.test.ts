@@ -319,7 +319,6 @@ test("an invalid key answers the anonymous envelope and never caches a roster", 
     } as unknown as OcxConfig;
     const models = await gatherRoutedModels(config);
     const ids = models.filter(m => m.provider === "codebuddy-cn").map(m => m.id);
-    // Degraded to the configured selector only — no roster from any other account.
     expect(ids).toEqual(["default"]);
   } finally {
     warn.mockRestore();

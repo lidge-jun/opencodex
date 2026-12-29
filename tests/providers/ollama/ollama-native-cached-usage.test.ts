@@ -3,7 +3,6 @@ import { createOllamaNativeAdapter } from "../../../src/adapters/ollama-native";
 import type { AdapterEvent } from "../../../src/types";
 import { createTestTranslatorBudget } from "../../helpers/translator-budget";
 
-// #8101: the native usage parser dropped prompt_eval_cached_count, so cached input always read 0.
 const adapter = () => createOllamaNativeAdapter({ adapter: "ollama-native", baseUrl: "http://127.0.0.1:11434", models: ["m"] });
 const ndjson = (frames: unknown[]) => new Response(frames.map(frame => JSON.stringify(frame)).join("\n") + "\n",
   { headers: { "content-type": "application/x-ndjson" } });

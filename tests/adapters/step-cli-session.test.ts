@@ -282,7 +282,6 @@ describe("StepCode session", () => {
     );
     expect(delivered).toBe(true);
     expect(fake.replyTo("req_tool")?.payload).toEqual({ content: [{ type: "text", text: "file.txt" }] });
-    // A second delivery must not reach the model twice.
     expect(session.resolveHeldToolResult({ id: "req_tool", method: "sdk_tool.invoke" } as StepFrame, { content: [] })).toBe(false);
     await session.close();
   });

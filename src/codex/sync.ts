@@ -1,5 +1,8 @@
 import { approvedCodexProviders } from "./provider-routing";
 import { currentExternalCodexModelProvider, injectCodexConfig } from "./inject";
+import { finishInterruptedCodexConnection, finishInterruptedCodexWork } from "./journal";
+import { automaticCodexWriteSkip, interruptedCodexChange } from "./change-record";
+import { CONFIG_WRITE_LOCKED_MESSAGE } from "./config-write-lock";
 import { FOREIGN_CODEX_HOME_OWNER_MESSAGE, UNKNOWN_CODEX_HOME_OWNER_MESSAGE, unbackedRoutedRemovalMessage } from "./catalog/routed-removal";
 import { printProjectCodexConfigWarnings, groupProjectCodexConfigWarningsByPath, type ProjectCodexConfigWarning } from "./project-config-warnings";
 import { refreshCodexModelCatalog } from "./refresh";
@@ -53,14 +56,8 @@ export interface CodexSyncResult {
 }
 
 export interface CodexSyncOptions {
-  /**
-   * Explicit `ocx sync` is also the refresh path for side profiles that consume
-   * the OpenCodex catalog without injection. When set, the sync still refreshes
-   * the catalog and models cache even if the Codex integration toggle is OFF or
-   * an external `model_provider` owns config.toml. Config/history injection is
-   * skipped in those two cases. A paginated-history refusal is NOT one of them:
-   * the injector writes config and stands only its relabel unit down.
-   */
+  /** A person asked to connect or sync Codex. See InjectCodexOptions. */
+  explicitConnect?: boolean;
   catalogEvenWhenNotInjected?: boolean;
 }
 
@@ -86,6 +83,28 @@ async function refreshReasoningMetadataForSync(config: OcxConfig, deps: CodexSyn
   if (Object.values(config.providers).some(providerUsesReasoningMetadata)) {
     await deps.refreshReasoningMetadata?.({ waitMs: 2_000 });
   }
+}
+
+/** A sync nobody asked for writes nothing while something is interrupted. That is no failure of the proxy. */
+function recoverySkipped(message: string): CodexSyncResult {
+  return {
+    status: "skipped", skippedReason: "recovery-pending", ok: true, added: 0, catalogPath: null,
+    catalogExists: false, catalogWritten: false, cacheSynced: false, message,
+  };
+}
+
+/** Finish what an interrupted write left, or say why this sync writes nothing. */
+async function refuseUnfinished(finish: () => Promise<string | null>, log: Pick<Console, "error"> | null, automatic = false): Promise<CodexSyncResult | null> {
+  let message: string | null, pending = automatic;
+  try { message = await finish(); }
+  // The home, its lock or a file is not what it should be. That is a failure, whoever asked.
+  catch (error) { message = error instanceof Error ? error.message : String(error); pending = false; }
+  if (message === null) return null;
+  log?.error(message);
+  if (pending && message !== CONFIG_WRITE_LOCKED_MESSAGE) return recoverySkipped(message);
+  return {
+    status: "applied", ok: false, added: 0, catalogPath: null, catalogExists: false, catalogWritten: false, cacheSynced: false, message,
+  };
 }
 
 function reportCodexHomeTarget(
@@ -115,7 +134,6 @@ export async function syncModelsToCodex(
   const gateSnapshot = loadConfig();
   const desiredDisabled = !shouldSyncCodexOnStart(gateSnapshot);
   const catalogEvenWhenNotInjected = options.catalogEvenWhenNotInjected === true;
-  // The client-writers kill switch also covers the catalog, which lives in the Codex home.
   if (desiredDisabled && (!catalogEvenWhenNotInjected || clientWriteRefusal() !== null)) {
     return {
       status: "skipped",
@@ -133,6 +151,18 @@ export async function syncModelsToCodex(
       ),
     };
   }
+  // The catalog is a Codex file too, so this comes before the refresh and not only in the injector.
+  const interrupted = options.explicitConnect ? null : automaticCodexWriteSkip();
+  if (interrupted) {
+    log?.error(interrupted.message);
+    return recoverySkipped(interrupted.message);
+  }
+  const explicitConnect = options.explicitConnect === true;
+  // Finishing an interrupted connection writes config.toml as well, and a caller restarts Codex for that.
+  let configWrites = 0, configChanged = false;
+  const changed = (written: boolean) => { configWrites += written ? 1 : -1; configChanged = configWrites > 0; };
+  // What a sync that does not connect Codex says about the file, once it finished an interrupted connection.
+  const configNote = interruptedCodexChange() === null ? "Codex config untouched" : "an interrupted Codex connection was finished";
   // Catalog gathering precedes injection and can itself write the native
   // catalog/cache. It therefore needs the same unattended service-home veto as
   // the injector, before it gets a chance to create any artifact.
@@ -171,22 +201,25 @@ export async function syncModelsToCodex(
     // Explicit `ocx sync` with the integration OFF: refresh the catalog/cache so
     // side profiles that route to the proxy keep their model list current, but
     // never touch config, journal, or history.
+    const unfinished = await refuseUnfinished(() => finishInterruptedCodexConnection(undefined, changed), log);
+    if (unfinished) return { ...unfinished, ...(configChanged ? { configChanged } : {}) };
     applyProxyEnv(config);
     const refreshed = await refreshCatalogForSync(config, deps, { allowWhenDesiredDisabled: true }, log);
     const message = refreshed.catalogWritten || refreshed.cacheSynced
       ? localClientSkipMessage(
         gateSnapshot,
-        "Codex integration is OFF; catalog and models cache refreshed, Codex config untouched.",
-        "Catalog and models cache refreshed, Codex config untouched.",
+        `Codex integration is OFF; catalog and models cache refreshed, ${configNote}.`,
+        `Catalog and models cache refreshed, ${configNote}.`,
       )
       : localClientSkipMessage(
         gateSnapshot,
-        "Codex integration is OFF; catalog refresh skipped, Codex config untouched.",
-        "Catalog refresh skipped, Codex config untouched.",
+        `Codex integration is OFF; catalog refresh skipped, ${configNote}.`,
+        `Catalog refresh skipped, ${configNote}.`,
       );
     return {
       status: "catalog-only",
       ok: true,
+      ...(configChanged ? { configChanged } : {}),
       ...refreshed,
       message,
       ...(refreshed.comboOmissions.length > 0 ? { comboOmissions: refreshed.comboOmissions } : {}),
@@ -199,27 +232,36 @@ export async function syncModelsToCodex(
       // journal for external providers (inject.ts). This explicit catalog-only sync
       // must not touch config, journal, or history, so refresh the catalog/cache and
       // return without injection.
+      const unfinished = await refuseUnfinished(() => finishInterruptedCodexConnection(undefined, changed), log);
+      if (unfinished) return { ...unfinished, ...(configChanged ? { configChanged } : {}) };
       applyProxyEnv(config);
       const refreshed = await refreshCatalogForSync(config, deps, undefined, log);
+      const externalNote = configNote.replace("config untouched", "config/journal untouched");
       const message = refreshed.catalogWritten || refreshed.cacheSynced
-        ? "External provider owns config.toml; catalog and models cache refreshed, Codex config/journal untouched."
-        : "External provider owns config.toml; catalog refresh skipped, Codex config/journal untouched.";
+        ? `External provider owns config.toml; catalog and models cache refreshed, ${externalNote}.`
+        : `External provider owns config.toml; catalog refresh skipped, ${externalNote}.`;
       return {
         status: "catalog-only",
         ok: true,
+        ...(configChanged ? { configChanged } : {}),
         ...refreshed,
         message,
         ...(refreshed.comboOmissions.length > 0 ? { comboOmissions: refreshed.comboOmissions } : {}),
       };
     }
-    const result = await deps.injectCodexConfig(p, config, {});
+    // The injector would finish an interrupted connection too, but not say that it wrote config.toml.
+    const unfinished = await refuseUnfinished(() => finishInterruptedCodexWork(undefined, !explicitConnect, changed), log, !explicitConnect);
+    if (unfinished) return { ...unfinished, ...(configChanged ? { configChanged } : {}) };
+    const result = await deps.injectCodexConfig(p, config, { ...(explicitConnect ? { explicitConnect } : {}) });
+    configChanged ||= result.configChanged === true;
     if (result.success) log?.log(result.message);
     else log?.error(result.message);
+    if (result.status === "skipped" && result.skippedReason === "recovery-pending") return { ...recoverySkipped(result.message), ...(configChanged ? { configChanged } : {}) };
     reportCodexHomeTarget(log, deps.collectCodexHomeDiagnostic ?? collectOrcaCodexHomeDiagnostic);
     return {
       status: "applied",
       ok: result.success,
-      ...(result.success && result.configChanged === true ? { configChanged: true } : {}),
+      ...(configChanged ? { configChanged } : {}),
       added: 0,
       catalogPath: null,
       catalogExists: false,
@@ -230,23 +272,23 @@ export async function syncModelsToCodex(
     };
   }
 
+  // The preflight writes nothing, so it would refuse what an interrupted connection left. This finishes that first.
+  const unfinished = await refuseUnfinished(() => finishInterruptedCodexWork(undefined, !explicitConnect, changed), log, !explicitConnect);
+  if (unfinished) return { ...unfinished, ...(configChanged ? { configChanged } : {}) };
+
   // Injection has deterministic refusal paths (for example an ambiguous marker-owned TOML
   // table) that do not depend on provider discovery. Exercise the SAME transformation and
   // coordination eligibility before catalog gathering: a known-bad config must not turn a
   // working catalog/cache into the partial result of an otherwise unnecessary refresh.
-  const preflight = await deps.injectCodexConfig(p, config, { validateOnly: true });
+  const preflight = await deps.injectCodexConfig(p, config, { validateOnly: true, ...(explicitConnect ? { explicitConnect } : {}) });
   if (!preflight.success) {
     // A paginated-history refusal used to be downgraded here to a `catalog-only` success.
-    // That is what made the model picker regression silent: the catalog file was rewritten
-    // and reported synchronized while config.toml kept no provider table and no catalog
-    // path, so Codex offered only its native models. The injector now writes config and
-    // stands the relabel unit down instead, so nothing reaches this branch for that reason
-    // and a surviving refusal is a real config/integrity failure again.
     log?.error(preflight.message);
     reportCodexHomeTarget(log, deps.collectCodexHomeDiagnostic ?? collectOrcaCodexHomeDiagnostic);
     return {
       status: "applied",
       ok: false,
+      ...(configChanged ? { configChanged } : {}),
       added: 0,
       catalogPath: null,
       catalogExists: false,
@@ -272,7 +314,7 @@ export async function syncModelsToCodex(
   let refreshOutcome: "committed" | "refused" | undefined;
 
   try {
-    const cat = await deps.refreshCodexModelCatalog(config);
+    const cat = await (explicitConnect ? deps.refreshCodexModelCatalog(config) : deps.refreshCodexModelCatalog(config, undefined, { automatic: true }));
     added = cat.added;
     refreshOutcome = cat.refreshOutcome;
     catalogExists = cat.catalogExists;
@@ -307,21 +349,26 @@ export async function syncModelsToCodex(
     log?.error(warning);
   }
 
-  const result = await deps.injectCodexConfig(p, config, { catalogPath: catalogPathForInjection });
-  if (result.status === "skipped" && result.skippedReason === "client-writers" && (catalogWritten || cacheSynced)) {
-    // The switch was turned on between the two steps. The catalog is written, and callers have to know that.
+  const result = await deps.injectCodexConfig(p, config, { catalogPath: catalogPathForInjection, ...(explicitConnect ? { explicitConnect } : {}) });
+  configChanged ||= result.configChanged === true;
+  if (result.status === "skipped" && (result.skippedReason === "client-writers" || result.skippedReason === "recovery-pending") && (catalogWritten || cacheSynced)) {
+    // The switch was turned on, or a change of Codex was interrupted, between the two steps. The catalog is written, and
+    // callers have to know that.
+    const configLeft = configChanged ? "Codex was not connected. An interrupted change of its config was taken out before" : "the Codex config was not changed";
     return {
       status: "catalog-only",
       ok: true,
-      skippedReason: "client-writers",
+      ...(configChanged ? { configChanged } : {}),
+      skippedReason: result.skippedReason,
       added,
       ...(refreshOutcome ? { refreshOutcome } : {}),
       catalogPath,
       catalogExists,
       catalogWritten,
       cacheSynced,
-      message: "The Codex catalog was refreshed. Then writing client configs was turned off (client-writers), so the Codex config was not changed. "
-        + featureDisabledHint("client-writers"),
+      message: result.skippedReason === "recovery-pending" ? `The Codex catalog was refreshed, and ${configLeft}. ${result.message}`
+        : `The Codex catalog was refreshed. Then writing client configs was turned off (client-writers), so ${configLeft}. `
+          + featureDisabledHint("client-writers"),
       ...(warning ? { warning } : {}),
       ...(comboOmissions.length > 0 ? { comboOmissions } : {}),
     };
@@ -332,9 +379,11 @@ export async function syncModelsToCodex(
       // The apply direction's only policy skips are desired OFF, the hub gate and a sibling
       // instance; carry whichever the injector reported so the caller can say the honest thing.
       skippedReason: result.skippedReason === "hub-gated" || result.skippedReason === "sibling" || result.skippedReason === "client-writers"
+        || result.skippedReason === "recovery-pending"
         ? result.skippedReason
         : "desired_disabled",
       ok: true,
+      ...(configChanged ? { configChanged } : {}),
       added: 0,
       catalogPath: null,
       catalogExists: false,
@@ -345,8 +394,6 @@ export async function syncModelsToCodex(
   }
   if (result.success) log?.log(result.message);
   else log?.error(result.message);
-  // The config was written; only the relabel unit stood down. Carry that as a warning so a
-  // caller reading the structured result sees it without parsing the display message.
   if (result.success && result.historyPreflightFailureReason) {
     const historyWarning = `Codex conversation-history relabel left to Codex's native writer: ${result.historyPreflightFailureReason}.`;
     warning = warning ? `${warning} ${historyWarning}` : historyWarning;
@@ -356,7 +403,7 @@ export async function syncModelsToCodex(
   return {
     status: "applied",
     ok: result.success,
-    ...(result.success && result.configChanged === true ? { configChanged: true } : {}),
+    ...(configChanged ? { configChanged } : {}),
     added,
     ...(refreshOutcome ? { refreshOutcome } : {}),
     catalogPath,

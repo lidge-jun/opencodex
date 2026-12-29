@@ -2,8 +2,6 @@ import { adoptPersistedClaudeCode, mutatePersistedConfig } from "../config";
 import type { OcxConfig } from "../types";
 import { emptyDesktopProfile, type DesktopProfile } from "./desktop-profile";
 
-/** Record the bytes already committed by the gateway writer, before cleanup of
- * the previous mode. Mode and fingerprint belong to one config transaction. */
 export function recordCommittedDesktopGateway(
   config: Pick<OcxConfig, "claudeCode">,
   profile: DesktopProfile | undefined,

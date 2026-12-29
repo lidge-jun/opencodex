@@ -250,9 +250,6 @@ function runCompaction(
     const openDatabase = deps.openDatabase
       ?? ((path: string, flags: number) => new Database(path, flags));
     db = openDatabase(databasePath, sqliteConstants.SQLITE_OPEN_READWRITE);
-    // The path is user-writable foreign state. Re-check its regular-file,
-    // canonical-path and full-width st_dev/st_ino identity immediately after
-    // SQLite opens it, before issuing any pragma or write-capable statement.
     if (!databasePathStillMatches(databasePath, beforeOpenIdentity, deps)) {
       return { ok: false, error: "unsafe_path" };
     }

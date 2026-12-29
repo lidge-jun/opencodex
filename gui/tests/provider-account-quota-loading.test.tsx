@@ -1,12 +1,10 @@
 import { afterEach, beforeEach, expect, jest, test } from "bun:test";
-import { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, useLayoutEffect, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { useProviderAccountPools, type OAuthAccount, type ApiKeyEntry } from "../src/hooks/useProviderAccountPools";
 
-const globals = ["document", "window", "navigator", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<(typeof globals)[number], PropertyDescriptor | undefined>;
-let win: Window;
+let dom: DomHarness;
 let root: Root | null;
 let host: HTMLElement;
 let pools: ReturnType<typeof useProviderAccountPools>;
@@ -129,20 +127,14 @@ test("a roster read during logout cannot verify the current account", async () =
   expect(pools.accountLoadStates.fixture).toBe("ready");
 });
 beforeEach(async () => {
-  previous = Object.fromEntries(globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)])) as typeof previous;
-  win = new Window({ url: "http://localhost" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document }, window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator }, IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
+  dom = installDom({ url: "http://localhost", omit: ["localStorage"], saveGlobals: ["fetch"], createHost: true });
+  host = dom.host;
   requests = [];
   respond = async () => Response.json({ accounts: [], keys: [] });
-  Object.defineProperty(globalThis, "fetch", { configurable: true, value: (input: RequestInfo | URL, init?: RequestInit) => {
-    requests.push({ url: String(input), signal: init?.signal });
-    return respond(String(input), init?.signal, init);
-  } });
-  host = win.document.createElement("div") as unknown as HTMLElement;
-  win.document.body.appendChild(host as never);
+  dom.setFetch(((input: RequestInfo | URL, init?: RequestInit) => {
+      requests.push({ url: String(input), signal: init?.signal });
+      return respond(String(input), init?.signal, init);
+    }) as typeof fetch);
   await act(async () => { root = createRoot(host); root.render(<Harness />); });
 });
 
@@ -217,13 +209,11 @@ for (const kind of ["oauth", "api-key"] as const) {
   });
 }
 afterEach(async () => {
-  if (root) await act(async () => { root!.unmount(); root = null; });
-  for (const key of globals) {
-    const descriptor = previous[key];
-    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-    else Reflect.deleteProperty(globalThis, key);
+  try {
+    if (root) await act(async () => { root!.unmount(); root = null; });
+  } finally {
+    await dom.teardown();
   }
-  await win.happyDOM.close();
 });
 
 test("an OAuth selection refresh hides stale roster until successful reconciliation", async () => {
@@ -496,7 +486,6 @@ test("a hanging fetch reaches its deadline, preserves last-good and clears probe
     else Reflect.deleteProperty(AbortSignal, "timeout");
   }
 });
-
 
 test("quota diagnostics normalize and clear on recovery or management failure", async () => {
   let failure: string | undefined = "dns_failed";

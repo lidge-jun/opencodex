@@ -6,35 +6,12 @@ import { resolveContextPrincipal, type DataPlaneAdmission } from "../auth-cors";
 import type { HandleResponsesOptions } from "./core-options";
 import { resolveChosenTarget } from "./shadow-target-availability";
 
-/**
- * Shadow calls that follow their conversation's provider (#9096).
- *
- * Codex sends title, summary and other helper calls with the same `thread-id`/`session-id`
- * headers as the conversation's ordinary turns. Within the caller's scope, the proxy
- * remembers which provider the last ordinary turn of each conversation was routed to (whether or
- * not that turn later succeeds) and sends an
- * intercepted helper call to the helper model the operator mapped to that provider.
- *
- * The record is process-local, bounded and never persisted. Without a recorded turn, without a
- * mapping for the provider, or when the mapped model does not resolve, the caller keeps the fixed
- * `shadowCallIntercept.model` target and its existing #5618 behavior.
- */
+/** Shadow calls that follow their conversation's provider. */
 export const SHADOW_FOLLOW_CONVERSATION_MAX_ENTRIES = 2048;
 
 /** Route reason recorded when a helper call went to its conversation's provider. */
 export const SHADOW_FOLLOW_CONVERSATION_ROUTE_REASON = "shadow-follow-conversation";
 
-/**
- * The provider of each conversation's last ordinary turn, with the request that recorded it. A
- * later reroute of the same turn may update the record only while that request still owns it.
- *
- * The conversation key is shared by a whole agent tree (one Codex session), so a turn records
- * under its own thread within the session and the session as a whole. A helper call
- * follows its own thread's record first, so a sub-agent turn on another provider never moves the
- * provider its parent's helper calls follow; only a helper call whose thread has no ordinary turn
- * on record falls back to the session's latest turn. A parent-only request (no `thread-id`)
- * belongs to its parent's thread.
- */
 interface ShadowConversation {
   thread: string;
   session: string;
@@ -64,7 +41,6 @@ export function bridgedConversationScope(req: Request, config: OcxConfig, admiss
   return { replayPrincipal: { clientPrincipalId }, ...(localScope ? { shadowFollowLocalScope: localScope } : {}) };
 }
 
-/** Resolve ownership before routing changes the model or a combo changes the request headers. */
 export function resolveConversationRoutingContext(req: Request, config: OcxConfig, options: HandleResponsesOptions) {
   const replayPrincipal = options.replayPrincipal
     ? options.replayPrincipal.clientPrincipalId : resolveContextPrincipal(req, config, options.admission);
@@ -109,7 +85,6 @@ function followTargets(config: OcxConfig): Record<string, string> | undefined {
   return targets && Object.keys(targets).length > 0 ? targets : undefined;
 }
 
-/** Record the provider an ordinary (non-helper) turn of this conversation was routed to. */
 export function rememberConversationProvider(conversation: ShadowConversation | undefined, providerName: string): void {
   if (!conversation) return;
   const { session, thread, threadIndex, owner } = conversation;
@@ -135,10 +110,6 @@ export function refreshConversationProvider(conversation: ShadowConversation | u
   }
 }
 
-/**
- * The helper model mapped to this conversation's last ordinary-turn provider, when it resolves.
- * Returns undefined whenever the caller should keep the fixed shadow-call target.
- */
 export function followedShadowCallTarget(
   config: OcxConfig,
   conversation: ShadowConversation | undefined,

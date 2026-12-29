@@ -1,11 +1,4 @@
 import { unifiedPoolSettingsDto } from "../../src/oauth/pool-settings-capability";
-/**
- * `apiSurfaces` and `protocols` resolution (src/protocols/settings.ts).
- *
- * The Messages surface must never open because a value was malformed: a mistyped explicit value
- * closes it, and only an absent value inherits the legacy `claudeCode.enabled` meaning. Every
- * protocol rollout switch defaults off.
- */
 import { describe, expect, test } from "bun:test";
 import {
   protocolPolicyRevision,
@@ -173,7 +166,6 @@ test("revision retains absent, true, false and invalid inputs masked by other ga
     anthropicAccountPool: { enabled: false, ...(value === undefined ? {} : { nativeMessages: value }) },
     protocols: { rollout: { managedMessagesNative: false, ...(value === undefined ? {} : { managedMessagesNativeOAuth: value }) } },
   })));
-  // Both malformed forms normalize to invalid; every other input state remains distinct.
   expect(new Set(revisions).size).toBe(4);
 });
 

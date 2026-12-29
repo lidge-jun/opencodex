@@ -51,7 +51,6 @@ export type HealthSentinelTiming = {
   failureIntervalMs: number;
   /** A probe without a complete answer by this deadline is a timeout. */
   probeTimeoutMs: number;
-  /** Counted from the sentinel's start; nothing counts before it ends. */
   startupGraceMs: number;
   /** Consecutive timeouts needed before a recovery. */
   failureThreshold: number;
@@ -67,10 +66,6 @@ export type HealthSentinelTiming = {
   maxRecoveriesPerWindow: number;
   /** Ceiling on the backoff multiplier. */
   maxBackoffMultiplier: number;
-  /**
-   * Oldest the final failing observation may be when the kill is issued. Lease, history and log
-   * work runs between the decision and the kill; evidence older than this is discarded.
-   */
   maxEvidenceAgeMs: number;
 };
 
@@ -92,7 +87,6 @@ export const DEFAULT_HEALTH_SENTINEL_TIMING: Readonly<HealthSentinelTiming> = Ob
 export type HealthSentinelDecision =
   | { action: "continue"; note?: string }
   | { action: "recover"; reason: string; consecutiveTimeouts: number; unhealthyMs: number }
-  /** Stop acting for this target; the reason is logged once. */
   | { action: "stand_down"; reason: string };
 
 export type HealthSentinelPolicyState = {

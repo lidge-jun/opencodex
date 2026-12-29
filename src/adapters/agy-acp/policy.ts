@@ -1,16 +1,4 @@
-/**
- * Use policy for the Antigravity ACP provider (plan 080).
- *
- * Every request the proxy admits is allowed by default. An operator can restrict the provider to
- * local, interactive use with `restrictToLocalInteractive` on the provider row or with
- * `OCX_AGY_ACP_DELEGATION=0` at process startup. A restricted provider checks the signals available
- * at admission: a subagent turn (`x-codex-parent-thread-id`), an
- * unattended Codex turn that Codex itself labels (a memory-pipeline turn, an automatic compaction or a spawned thread), a
- * combo member or a combo's internal decision call, a route chosen by subagent fallback, and a
- * request the listener classified as remote. No heuristic beyond those is applied.
- * The process override wins over the saved setting in both directions. Neither setting changes the
- * local built-in tools, which the adapter disables on every session.
- */
+/** Use policy for the Antigravity ACP provider (plan 080). */
 import { detectMemoryModelPhase } from "../../server/responses/memory-models";
 import { isThreadSpawnRequest, isThreadSpawnTurnMetadata } from "../../server/effort-policy";
 import { currentRequestIsLocal } from "../../lib/request-peer-scope";
@@ -43,10 +31,7 @@ export interface AgyAcpPolicyRefusal {
 }
 
 const INTERACTIVE_MESSAGE = "This OpenCodex installation restricts the Antigravity CLI (ACP) provider to interactive, user-directed turns. It refuses subagent, memory, automatic compaction, and combo or fallback requests. Turn off restrictToLocalInteractive for this provider, or start the proxy without OCX_AGY_ACP_DELEGATION=0, to allow them.";
-/**
- * Codex compacts automatically once a thread nears its window. A restricted provider refuses that
- * request, so the refusal names the two ways to compact the conversation anyway.
- */
+/** Codex compacts automatically once a thread nears its window. */
 const AUTO_COMPACTION_MESSAGE = "This OpenCodex installation restricts the Antigravity CLI (ACP) provider to interactive, user-directed turns, so it does not send Codex's automatic compaction there. Run /compact to compact this conversation, or set compactionRouting with \"auto\" in its triggers to compact it automatically on another model.";
 const LOCAL_MESSAGE = "This OpenCodex installation restricts the Antigravity CLI (ACP) provider to local connections on the proxy host. It refuses hub links and connections classified as remote. Turn off restrictToLocalInteractive for this provider, or start the proxy without OCX_AGY_ACP_DELEGATION=0, to allow them.";
 
@@ -80,11 +65,9 @@ function isExplicitUserTurn(value: unknown): boolean {
   }
 }
 
-/**
- * A turn Codex itself labels as unattended, without a parent-thread header: Codex's memory
- * pipeline (`x-openai-subagent: memory_consolidation`, `x-openai-memgen-request`, or memory turn
- * metadata in the header or the body copy) and a spawned thread (`isThreadSpawnRequest`).
- */
+// A turn Codex itself labels as unattended, without a parent-thread header: Codex's memory pipeline
+// (`x-openai-subagent: memory_consolidation`, `x-openai-memgen-request`, or memory turn metadata in the
+// header or the body copy) and a spawned thread (`isThreadSpawnRequest`).
 function isUnattendedCodexTurn({ headers, body, inboundTransport }: AgyAcpPolicySignals): boolean {
   if (inboundTransport !== "websocket"
     && (headers.get("x-openai-subagent") === "memory_consolidation" || headers.has("x-openai-memgen-request"))) return true;

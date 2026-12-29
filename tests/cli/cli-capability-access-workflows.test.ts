@@ -155,7 +155,6 @@ describe("access capability workflows preserve consent and handler grammar", () 
     expect(await handleAccessCommand([
       "key", "set", "Fixture", "--enable", "--expires", "2027-01-31T00:00:00+01:00", "--clear-budgets", "--json",
     ], io.deps)).toBe(0);
-    // The server parses and normalizes the instant; the CLI passes it through untouched.
     expect(io.requests[1]).toEqual({ method: "PATCH", path: "/api/keys", body: {
       id: "fixture-id", disabled: false, expiresAt: "2027-01-31T00:00:00+01:00", budgets: null,
     } });

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
@@ -12,9 +13,7 @@ import Models from "../src/pages/Models";
  * with an on/off switch. It reads and writes the same state as the per-provider catalog, through
  * the same write queue, so the two tabs can never show different answers for one model.
  */
-const globals = ["document", "window", "navigator", "localStorage", "sessionStorage",
-  "IS_REACT_ACT_ENVIRONMENT", "fetch", "setInterval", "clearInterval"] as const;
-let previous: PropertyDescriptor[];
+let dom: DomHarness;
 let win: Window;
 let container: HTMLElement;
 let root: Root;
@@ -42,55 +41,57 @@ const providers = [
 
 beforeEach(() => {
   clearClientResourceStoresForTests();
-  previous = globals.map(key => Object.getOwnPropertyDescriptor(globalThis, key)!);
-  win = new Window({ url: "http://localhost/#models/overall" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document }, window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator }, localStorage: { configurable: true, value: win.localStorage },
-    sessionStorage: { configurable: true, value: win.sessionStorage }, IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-    // Poll ticks are recorded, never scheduled, so a case can run one on demand.
-    setInterval: { configurable: true, value: (tick: () => void) => { ticks.push(tick); return ticks.length; } },
-    clearInterval: { configurable: true, value: () => {} },
-  });
-  puts = []; writes = []; disabled = new Set(["other/xray"]); selected = { other: ["xray"] }; ticks = []; modelsFail = false;
-  extraRows = []; integrationFailure = false;
+  dom = installDom({ url: "http://localhost/#models/overall", windowGlobals: ["sessionStorage"], saveGlobals: ["fetch", "setInterval", "clearInterval"], createHost: true });
+  win = dom.window;
+  container = dom.host;
+  dom.setGlobal("setInterval", (tick: () => void) => { ticks.push(tick); return ticks.length; });
+  dom.setGlobal("clearInterval", () => {});
+  puts = [];
+  writes = [];
+  disabled = new Set(["other/xray"]);
+  selected = { other: ["xray"] };
+  ticks = [];
+  modelsFail = false;
+  extraRows = [];
+  integrationFailure = false;
   win.localStorage.setItem("ocx-models-collapsed:v2", "[]");
-  globalThis.fetch = (async (input, init) => {
-    const path = new URL(String(input)).pathname;
-    if (path === "/api/model-visibility") {
-      const body = JSON.parse(String(init?.body));
-      puts.push(body);
-      return new Promise<Response>(resolve => writes.push(() => {
-        for (const target of body.targets) {
-          const key = target.native ? target.id : body.provider + "/" + target.id;
-          if (body.enabled) disabled.delete(key); else disabled.add(key);
-          const allow = selected[body.provider];
-          if (body.enabled && allow && allow.length > 0 && !allow.includes(target.id)) selected[body.provider] = [...allow, target.id];
-        }
-        resolve(Response.json({ ok: true, clientIntegrations: integrationFailure ? [{ client: "opencode", ok: false, reason: "disk full" }] : [] }));
-      }));
-    }
-    if (path === "/api/models") return modelsFail ? Response.json({ error: "offline" }, { status: 503 }) : Response.json(rows());
-    if (path === "/api/providers") return Response.json(providers);
-    if (path === "/api/selected-models") return Response.json({ selected });
-    if (path === "/api/provider-context-caps") return Response.json({ caps: {} });
-    if (path === "/api/subagent-models") return Response.json({ pickerAvailable: [], pickerOrder: [], pickerOrderMode: null });
-    if (path === "/api/combos") return Response.json({ combos: [] });
-    if (path === "/api/shadow-call-settings") return Response.json({ enabled: false, model: "" });
-    if (path === "/api/v2") return Response.json({ enabled: false, multiAgentMode: "default" });
-    return new Response(null, { status: 404 });
-  }) as typeof fetch;
-  container = win.document.createElement("div") as unknown as HTMLElement;
-  win.document.body.appendChild(container as never);
+  dom.setFetch((async (input, init) => {
+      const path = new URL(String(input)).pathname;
+      if (path === "/api/model-visibility") {
+        const body = JSON.parse(String(init?.body));
+        puts.push(body);
+        return new Promise<Response>(resolve => writes.push(() => {
+          for (const target of body.targets) {
+            const key = target.native ? target.id : body.provider + "/" + target.id;
+            if (body.enabled) disabled.delete(key); else disabled.add(key);
+            const allow = selected[body.provider];
+            if (body.enabled && allow && allow.length > 0 && !allow.includes(target.id)) selected[body.provider] = [...allow, target.id];
+          }
+          resolve(Response.json({ ok: true, clientIntegrations: integrationFailure ? [{ client: "opencode", ok: false, reason: "disk full" }] : [] }));
+        }));
+      }
+      if (path === "/api/models") return modelsFail ? Response.json({ error: "offline" }, { status: 503 }) : Response.json(rows());
+      if (path === "/api/providers") return Response.json(providers);
+      if (path === "/api/selected-models") return Response.json({ selected });
+      if (path === "/api/provider-context-caps") return Response.json({ caps: {} });
+      if (path === "/api/subagent-models") return Response.json({ pickerAvailable: [], pickerOrder: [], pickerOrderMode: null });
+      if (path === "/api/combos") return Response.json({ combos: [] });
+      if (path === "/api/shadow-call-settings") return Response.json({ enabled: false, model: "" });
+      if (path === "/api/v2") return Response.json({ enabled: false, multiAgentMode: "default" });
+      return new Response(null, { status: 404 });
+    }) as typeof fetch);
 });
 
 afterEach(async () => {
-  await act(async () => { root?.unmount(); });
-  clearClientResourceStoresForTests();
-  win.close();
-  globals.forEach((key, i) => {
-    if (previous[i]) Object.defineProperty(globalThis, key, previous[i]); else Reflect.deleteProperty(globalThis, key);
-  });
+  try {
+    await dom.unmount(root);
+  } finally {
+    try {
+      clearClientResourceStoresForTests();
+    } finally {
+      await dom.teardown();
+    }
+  }
 });
 
 async function mount() {

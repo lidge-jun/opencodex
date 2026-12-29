@@ -1,7 +1,3 @@
-/**
- * What one Antigravity CLI account card shows, derived from the management response.
- * Pure: the caller passes the clock, so the same response always gives the same card.
- */
 import type { AccountPoolStrategy } from "../../../../src/providers/account-pool/selector";
 import type { QuotaWindowKind, UnifiedAccountQuota } from "../../../../src/providers/quota-unified/types";
 import type { TKey } from "../../i18n/shared";

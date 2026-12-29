@@ -91,8 +91,6 @@ describe("catalog-sourced capability evidence (#1796)", () => {
   });
 
   test("matching a catalog row does not revoke adapter tool support", () => {
-    // The adapter fallback used to be gated on `catalogRow === undefined`, which
-    // was only safe while the lookup never matched anything.
     writeCatalog([{
       provider: "lidge",
       id: "qwen3.8-27b-nvfp4",

@@ -1,18 +1,3 @@
-/**
- * Audit F4 (2026-09-14): `options.parallelToolCalls === false` had no Anthropic
- * consumer. The caller asked for one tool call at a time and the request went out
- * unconstrained.
- *
- * Anthropic carries that intent as `disable_parallel_tool_use` nested INSIDE
- * `tool_choice`. Per the tool-use docs its per-mode meaning is:
- *   auto -> at most one call; any -> exactly one; tool -> exactly one;
- *   none -> tool use already off, so the flag is irrelevant.
- * The old code also emitted tool_choice only when an explicit choice was set, so a
- * request carrying only parallel_tool_calls:false emitted nothing at all — the
- * implicit default has to be stated for the flag to have somewhere to live.
- *
- * The flag constrains the model's OUTPUT, not execution order.
- */
 import { describe, expect, test } from "bun:test";
 import { createAnthropicAdapter } from "../../../src/adapters/anthropic";
 import type { OcxParsedRequest, OcxProviderConfig, OcxTool } from "../../../src/types";

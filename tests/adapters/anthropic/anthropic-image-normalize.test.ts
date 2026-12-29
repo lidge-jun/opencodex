@@ -332,7 +332,6 @@ describe("normalizeAnthropicImages — real Bun.Image path", () => {
     expect(content[0].cache_control).toEqual({ type: "ephemeral" });
     expect(content[1].type).toBe("text");
     expect(content[1].cache_control).toEqual({ type: "ephemeral", ttl: "1h" });
-    // The image block's own properties must NOT ride along onto a text block.
     expect(content[1].source).toBeUndefined();
   });
 
@@ -355,7 +354,6 @@ describe("normalizeAnthropicImages — real Bun.Image path", () => {
     expect(contentOf(asPng)[0].source?.data).toBe(src); // pass-through
     const asOctet = [userMsg([imageBlock(src, "application/octet-stream")])];
     await normalizeAnthropicImages(asOctet);
-    // Non-Anthropic media type must be transcoded, not ride the png pass verdict.
     expect(contentOf(asOctet)[0].source?.media_type).toBe("image/jpeg");
   });
 });
@@ -778,7 +776,6 @@ describe("bounded parallel first pass (WP170)", () => {
     await g.waitForArrivals(3);
     g.release();
     await run;
-    // Only the three real images encoded; URL + over-limit sources consumed no slot.
     expect(g.stats().arrivals).toBe(3);
     expect(dropped.sort()).toEqual([1, 2]);
   });

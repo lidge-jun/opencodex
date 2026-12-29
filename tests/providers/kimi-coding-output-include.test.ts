@@ -4,8 +4,6 @@ import { parseRequest } from "../../src/responses/parser";
 import { createTranslatorBudget } from "../../src/lib/translator-budget";
 import type { OcxProviderConfig } from "../../src/types";
 
-// #8075: Kimi Code's native Responses endpoint answers 400 for the output.encrypted_content
-// include entry that Codex Desktop sends on every turn.
 const provider: OcxProviderConfig = {
   adapter: "openai-responses", baseUrl: "https://api.kimi.com/coding/v1",
   authMode: "key", apiKey: "test-credential", modelSuffixBracketStrip: true,

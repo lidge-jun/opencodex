@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { ProxyLever } from "../src/components/ui-v2/proxy-lever";
@@ -10,17 +11,12 @@ import { ProxyLever } from "../src/components/ui-v2/proxy-lever";
  * A click (or Enter) is the harmless middle notch; End is the stop.
  */
 async function withLever(exercise: (ui: { lever: HTMLButtonElement; win: Window; calls: string[] }) => Promise<void>) {
-  const win = new Window({ url: "http://localhost/" });
-  const values = { document: win.document, window: win, navigator: win.navigator, IS_REACT_ACT_ENVIRONMENT: true };
-  const previous = Object.fromEntries(Object.keys(values).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+  const dom = installDom({ omit: ["localStorage"], createHost: true });
+  const win = dom.window;
   let root: Root | undefined;
   const calls: string[] = [];
   try {
-    for (const [key, value] of Object.entries(values)) {
-      Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
-    }
-    const container = document.createElement("div");
-    document.body.append(container);
+    const container = dom.host;
     const { createRoot } = await import("react-dom/client");
     root = createRoot(container);
     await act(async () => {
@@ -32,15 +28,7 @@ async function withLever(exercise: (ui: { lever: HTMLButtonElement; win: Window;
     });
     await exercise({ lever: container.querySelector("button")!, win, calls });
   } finally {
-    try {
-      if (root) await act(async () => { root!.unmount(); });
-    } finally {
-      win.close();
-      for (const [key, descriptor] of Object.entries(previous)) {
-        if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-        else Reflect.deleteProperty(globalThis, key);
-      }
-    }
+    await dom.teardown(root);
   }
 }
 

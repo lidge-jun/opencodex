@@ -204,9 +204,6 @@ test("does not touch providers[*].selectedModels", () => {
   expect(config.providers.openrouter!.selectedModels).toEqual([`${FROM}/qwen3.7-max`]);
 });
 
-// ---------------------------------------------------------------------------
-// dropProviderCustomModels — the removal sibling of the rename pass (#1273)
-// ---------------------------------------------------------------------------
 
 function customModelsConfig(models: Array<{ id: string; provider: string; modelId: string }>): OcxConfig {
   return {

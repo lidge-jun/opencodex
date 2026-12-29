@@ -1,5 +1,6 @@
 import { expect, jest, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom } from "./helpers/dom-harness";
 import { act, createElement, useEffect, useState } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
@@ -18,20 +19,12 @@ async function withFilterBar(
   initial: LogFilterState,
   exercise: (ui: { container: HTMLElement; win: Window; filters: () => LogFilterState }) => Promise<void>,
 ): Promise<void> {
-  const win = new Window({ url: "http://localhost/#logs" });
-  const values = {
-    document: win.document, window: win, navigator: win.navigator,
-    localStorage: win.localStorage, IS_REACT_ACT_ENVIRONMENT: true,
-  };
-  const previous = Object.fromEntries(Object.keys(values).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+  const dom = installDom({ url: "http://localhost/#logs", createHost: true });
+  const win = dom.window;
   let root: Root | undefined;
   let current = initial;
   try {
-    for (const [key, value] of Object.entries(values)) {
-      Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
-    }
-    const container = document.createElement("div");
-    document.body.append(container);
+    const container = dom.host;
     function Harness() {
       const [filters, setFilters] = useState(initial);
       useEffect(() => { current = filters; }, [filters]);
@@ -47,15 +40,7 @@ async function withFilterBar(
     await act(async () => { root!.render(createElement(LanguageProvider, null, createElement(Harness))); });
     await exercise({ container, win, filters: () => current });
   } finally {
-    try {
-      if (root) await act(async () => { root!.unmount(); });
-    } finally {
-      win.close();
-      for (const [key, descriptor] of Object.entries(previous)) {
-        if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-        else Reflect.deleteProperty(globalThis, key);
-      }
-    }
+    await dom.teardown(root);
   }
 }
 

@@ -175,7 +175,6 @@ describe("consultAdvisor", () => {
     expect(result.usage?.inputTokens).toBe(120);
     expect(result.usage?.outputTokens).toBe(40);
     expect(seenUrl).toBe("http://advisor.test/v1/chat/completions");
-    // The fence header carries this process's server-owned capability, never a literal.
     expect(seenHeaders[ADVISOR_INTERNAL_HEADER]).toBe(internalCallCapability());
     expect(seenHeaders[ADVISOR_INTERNAL_HEADER]).not.toBe("1");
     expect(decodeAdvisorAdmissionScope(seenHeaders[ADVISOR_ADMISSION_SCOPE_HEADER] ?? null)).toEqual(scope);

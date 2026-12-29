@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { ROLE_INSTRUCTIONS_EXCERPT_CHARS } from "../../src/codex/role-sizing-limits";
@@ -7,10 +8,6 @@ import { clearClientResourceStoresForTests } from "../src/client-resource";
 import { en } from "../src/i18n/en";
 import { LanguageProvider } from "../src/i18n/provider";
 import Subagents from "../src/pages/Subagents";
-
-const globals = [
-  "document", "window", "navigator", "localStorage", "sessionStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT",
-] as const;
 
 const SUGGESTION = {
   sizingModel: "gpt-5.5",
@@ -23,7 +20,7 @@ const SUGGESTION = {
   candidates: [],
 };
 
-let previousGlobals: Record<(typeof globals)[number], PropertyDescriptor | undefined>;
+let dom: DomHarness;
 let testWindow: Window;
 let container: HTMLElement;
 let root: Root | null = null;
@@ -33,68 +30,50 @@ let suggestHold: Promise<void> | null;
 
 beforeEach(() => {
   clearClientResourceStoresForTests();
-  previousGlobals = Object.fromEntries(globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)])) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/" });
-  Object.defineProperty(testWindow.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    sessionStorage: { configurable: true, value: testWindow.sessionStorage },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
+  dom = installDom({ navigatorLanguage: "en-US", windowGlobals: ["sessionStorage"], saveGlobals: ["fetch"], createHost: true });
+  testWindow = dom.window;
+  container = dom.host;
   writes = [];
   injection = { model: "gpt-5.5", effort: "high" };
   suggestHold = null;
-  Object.defineProperty(globalThis, "fetch", {
-    configurable: true,
-    value: async (input: RequestInfo | URL, init?: RequestInit) => {
-      const path = new URL(String(input), "http://localhost/").pathname;
-      const method = init?.method ?? "GET";
-      if (method !== "GET") writes.push({ path, method, body: JSON.parse(String(init?.body)) });
-      if (path === "/api/injection-model/suggest" && method === "POST") {
-        if (suggestHold) await suggestHold;
-        return Response.json(SUGGESTION);
-      }
-      if (path === "/api/injection-model" && method === "PUT") {
-        injection = { ...injection, ...(JSON.parse(String(init?.body)) as typeof injection) };
-        return Response.json({ ok: true, ...injection });
-      }
-      if (path === "/api/injection-model") {
-        return Response.json({
-          ...injection,
-          efforts: ["low", "medium", "high"],
-          available: [
-            { provider: "openai", model: "gpt-5.5", namespaced: "gpt-5.5" },
-            { provider: "anthropic", model: "claude-haiku-4-5", namespaced: "anthropic/claude-haiku-4-5" },
-          ],
-        });
-      }
-      if (path === "/api/subagent-model-fallback") return Response.json({ models: [], pollMs: 45_000, available: ["gpt-5.5"] });
-      if (path === "/api/subagent-models") return Response.json({ available: ["gpt-5.5"], chosen: [] });
-      if (path === "/api/v2") return Response.json({ enabled: false, multiAgentMode: "v1", multiAgentModeHintText: null, keepNativeChatGptOnV1: false });
-      throw new Error(`Unexpected request: ${method} ${path}`);
-    },
-  });
-  container = testWindow.document.createElement("div") as unknown as HTMLElement;
-  testWindow.document.body.appendChild(container);
+  dom.setFetch((async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input), "http://localhost/").pathname;
+        const method = init?.method ?? "GET";
+        if (method !== "GET") writes.push({ path, method, body: JSON.parse(String(init?.body)) });
+        if (path === "/api/injection-model/suggest" && method === "POST") {
+          if (suggestHold) await suggestHold;
+          return Response.json(SUGGESTION);
+        }
+        if (path === "/api/injection-model" && method === "PUT") {
+          injection = { ...injection, ...(JSON.parse(String(init?.body)) as typeof injection) };
+          return Response.json({ ok: true, ...injection });
+        }
+        if (path === "/api/injection-model") {
+          return Response.json({
+            ...injection,
+            efforts: ["low", "medium", "high"],
+            available: [
+              { provider: "openai", model: "gpt-5.5", namespaced: "gpt-5.5" },
+              { provider: "anthropic", model: "claude-haiku-4-5", namespaced: "anthropic/claude-haiku-4-5" },
+            ],
+          });
+        }
+        if (path === "/api/subagent-model-fallback") return Response.json({ models: [], pollMs: 45_000, available: ["gpt-5.5"] });
+        if (path === "/api/subagent-models") return Response.json({ available: ["gpt-5.5"], chosen: [] });
+        if (path === "/api/v2") return Response.json({ enabled: false, multiAgentMode: "v1", multiAgentModeHintText: null, keepNativeChatGptOnV1: false });
+        throw new Error(`Unexpected request: ${method} ${path}`);
+      }) as typeof fetch);
 });
 
 afterEach(async () => {
   try {
-    if (root) {
-      const current = root;
-      await act(async () => { current.unmount(); });
-      root = null;
-    }
+    await dom.unmount(root);
   } finally {
-    clearClientResourceStoresForTests();
-    testWindow.close();
-    for (const key of globals) {
-      const descriptor = previousGlobals[key];
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else Reflect.deleteProperty(globalThis, key);
+    try {
+      root = null;
+      clearClientResourceStoresForTests();
+    } finally {
+      await dom.teardown();
     }
   }
 });

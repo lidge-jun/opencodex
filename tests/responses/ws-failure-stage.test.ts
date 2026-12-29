@@ -24,13 +24,6 @@ import { CodexWsSession } from "../../src/server/responses/codex-ws-session";
 import { prepareCodexWsRequest } from "../../src/server/responses/codex-ws-request";
 import { readAttemptWire } from "../../src/server/responses/attempt-wire-marks";
 
-/**
- * #4191: a long Codex thread died only through the proxy, and every variant of
- * that death arrived as the same one-line message. The reporter could not tell
- * an unanswered socket from one that had already started replying, so the only
- * usable evidence in the whole report was an A/B toggle. These cases hold the
- * transport to naming the stage it failed at.
- */
 
 const CODEX_URL = "https://chatgpt.com/backend-api/codex/responses";
 const BOUNDED_WS_RUNTIME = "1.4.0";
@@ -119,11 +112,6 @@ async function failureMessage(script: (ws: FakeWebSocket) => void): Promise<stri
   return failureMessageOf(response);
 }
 
-/**
- * A failure before the first response event is an honest gateway status whose JSON body
- * carries the message; a failure after the response started is still an errored 200 body.
- * Both shapes carry the same stage detail, which is what these cases read.
- */
 async function failureMessageOf(response: Response): Promise<string> {
   if (response.status >= 500) {
     const body = await response.json() as { error?: { message?: unknown } };
@@ -153,7 +141,6 @@ describe("codex WS failure classification", () => {
   test("separates the four stages a dead exchange can be in", () => {
     expect(classifyCodexWsFailure(stage({ sent: false, elapsedMs: null }))).toBe("before-send");
     expect(classifyCodexWsFailure(stage())).toBe("no-upstream-frame");
-    // Quota control frames prove the upstream answered; they are not a response.
     expect(classifyCodexWsFailure(stage({ upstreamFrames: 3, controlFrames: 3 }))).toBe("no-response-event");
     expect(classifyCodexWsFailure(stage({ upstreamFrames: 9, controlFrames: 2, relayedEvents: 7 })))
       .toBe("after-response-started");
@@ -209,7 +196,6 @@ describe("codex WS failure classification", () => {
       " [cause=before-send request=812B sent=no frames=0 control=0 relayed=0"
       + " first-frame=n/a first-response=n/a elapsed=n/a pings=0 pongs=0]",
     );
-    // A peer that answered pings but never started a response is named as such.
     expect(codexWsFailureDetail(stage({ upstreamFrames: 0, pings: 6, pongs: 6 }))).toContain(" pings=6 pongs=6]");
   });
 });
@@ -217,7 +203,6 @@ describe("codex WS failure classification", () => {
 describe("closedBeforeTerminalMessage", () => {
   test("keeps the close code contiguous and appends the stage last", () => {
     const message = closedBeforeTerminalMessage({ code: 1006, reason: "Connection ended" }, stage());
-    // The close tail is read as one substring by existing callers and tests.
     expect(message).toContain("closed before a Responses terminal event (close 1006 Connection ended)");
     expect(message.endsWith(codexWsFailureDetail(stage()))).toBe(true);
   });
@@ -276,8 +261,6 @@ describe("codexWsUpstreamFetch failure reporting", () => {
   });
 
   test("times the first response event, not only the first frame of any kind", async () => {
-    // #4191: a socket that carried quota frames then a response is "upstream alive
-    // and slow", and first-frame alone cannot separate it from a silent peer.
     const message = await failureMessage(ws => {
       ws.emit("open", {});
       ws.emit("message", { data: JSON.stringify({
@@ -422,7 +405,6 @@ describe("codex ws stage record marker (#4191)", () => {
       noFallback as unknown as typeof fetch,
       BOUNDED_WS_RUNTIME,
     );
-    // handleResponses keeps this reference when the Response resolves, before the body settles.
     const adopted = readCodexWsStage(response);
     const ws = FakeWebSocket.instances[0]!;
     ws.emit("message", { data: JSON.stringify({

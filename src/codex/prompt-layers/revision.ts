@@ -25,12 +25,6 @@ export function updateFingerprintField(hash: Hash, name: string, contents: strin
   if (contents !== null) hash.update(contents);
 }
 
-
-// ---------------------------------------------------------------------------
-// Byte-level hashing. The revision covers COMPLETE file bytes plus existence,
-// so removing the marker while leaving the value intact still changes it.
-// ---------------------------------------------------------------------------
-
 export function readFileOrNull(path: string): string | null {
   try {
     if (!existsSync(path)) return null;

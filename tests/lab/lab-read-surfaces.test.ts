@@ -5,18 +5,13 @@ import { tmpdir } from "node:os";
 import { Database } from "bun:sqlite";
 import { handleLabCommand } from "../../src/cli/lab";
 import { skipsCodexShimAutoRestore } from "../../src/cli/codex-shim-autorestore";
-import {
-  appendLabEvent,
-  assignEventId,
-  observationFromConformanceResult,
-  persistConformanceResult,
-  rebuildLabProjection,
-  subjectIdForSubject,
-  LAB_EVENT_SCHEMA_VERSION,
-  LAB_PRODUCER,
-  LAB_PROJECTION_SPEC_VERSION,
-  LAB_SQLITE_SCHEMA_VERSION,
-} from "../../src/lab";
+import { appendLabEvent } from "../../src/lab/ledger/store";
+import { assignEventId } from "../../src/lab/events/validate";
+import { observationFromConformanceResult, persistConformanceResult } from "../../src/lab/observe/from-conformance";
+import { rebuildLabProjection } from "../../src/lab/projection/rebuild";
+import { subjectIdForSubject } from "../../src/lab/digest";
+import { LAB_EVENT_SCHEMA_VERSION, LAB_PRODUCER, LAB_PROJECTION_SPEC_VERSION } from "../../src/lab/constants";
+import { LAB_SQLITE_SCHEMA_VERSION } from "../../src/lab/projection/schema";
 import { createArtifactStore } from "../../src/lab/artifacts/store";
 import { resolveProtocolExecutionContext } from "../../src/lab/conformance/executor";
 import type { CaseRecord } from "../../src/lab/conformance/types";

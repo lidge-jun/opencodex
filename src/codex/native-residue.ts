@@ -19,6 +19,7 @@ import { Database } from "bun:sqlite";
 import { getConfigDir } from "../config";
 import { catalogHasRoutedEntries, parseCatalogJson } from "./catalog/parsing";
 import { hasOcxRoutedAuthorship } from "./catalog/ownership";
+import { journalIsBlank } from "./journal-file";
 import { codexHistoryBackupId, legacyCodexHistoryBackupId, validateCodexHistoryBackupManifest } from "./history-manifest";
 import {
   hasInjectedCodexRouting,
@@ -385,6 +386,7 @@ function classifyJournal(path: string): NativeRoutedResidueResult {
   const read = readRegularFile(path);
   if (read.kind === "absent") return { kind: "clean" };
   if (read.kind === "indeterminate") return indeterminate("journal", path, read.reason);
+  if (journalIsBlank(path)) return { kind: "clean" };
   let parsed: unknown;
   try {
     parsed = JSON.parse(read.content);
@@ -584,10 +586,6 @@ function classifyHistoryDatabase(path: string, budget: RolloutInspectionBudget):
         return indeterminate("history", resolved.path, "history row has no provider metadata");
       }
     }
-    // A bare opencodex row is not proof that OpenCodex owns a reversible transition: it may
-    // belong to any routed provider and has no native target without the backup manifest.
-    // Keep detecting interrupted metadata on native rows, but let the manifest classifier
-    // below be the authority for provenance-backed routed rows.
     const rollouts = classifyReferencedRollouts(
       "history",
       rows

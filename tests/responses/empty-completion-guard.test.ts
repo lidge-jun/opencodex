@@ -203,7 +203,6 @@ describe("empty-completion guard retry", () => {
       code: EMPTY_COMPLETION_RETRY_FAILED_CODE,
       usage: { inputTokens: 22, outputTokens: 0, totalTokens: 22 },
     });
-    // The silent completed event never reaches the client.
     expect(meaningful.some(event => event.type === "done")).toBe(false);
   });
 
@@ -413,14 +412,6 @@ describe("empty-completion guard retry", () => {
 });
 
 describe("#2472 an empty turn is observable even when the retry guard is off", () => {
-  /**
-   * The guard is opt-in, so by default a turn that completes with no output text and no tool
-   * call passes through untouched and the client records a silent success — the reported
-   * "empty result nobody can explain". This observer changes nothing about the stream; it only
-   * makes the occurrence visible so a user can correlate it and decide whether to enable the
-   * retry. Retrying by default would re-send a turn that may already have had billable side
-   * effects.
-   */
   async function drain(events: AdapterEvent[]): Promise<{ out: AdapterEvent[]; empties: number }> {
     let empties = 0;
     const out: AdapterEvent[] = [];
@@ -436,7 +427,6 @@ describe("#2472 an empty turn is observable even when the retry guard is off", (
       { type: "done" } as AdapterEvent,
     ]);
     expect(empties).toBe(1);
-    // Passthrough: the stream is untouched.
     expect(out.map(e => e.type)).toEqual(["reasoning_delta", "done"]);
   });
 
@@ -498,7 +488,6 @@ describe("#2472 an empty turn is observable even when the retry guard is off", (
 
   test("the notice still names an ordinary route and degrades to a stated placeholder", () => {
     expect(emptyCompletionNotice("fixture", "gpt-5.4")).toContain("fixture/gpt-5.4");
-    // An unusable label must not silently vanish into an empty slot in the sentence.
     expect(emptyCompletionNotice(undefined, "")).toContain("unknown/unknown");
   });
 });

@@ -1,18 +1,3 @@
-/**
- * Audit F2 (2026-09-14): a translated Chat turn lost `max_output_tokens`,
- * `temperature`, `top_p`, `stop` and `user` for EVERY provider on the
- * `openai-responses` adapter, keyed on the adapter string at the Chat ingress.
- *
- * The restriction is real for the canonical ChatGPT backend and wrong as a blanket
- * rule: seven providers share that adapter, and a generic key gateway accepts these
- * controls. Deciding at the ingress was also unsound for combo and policy routes,
- * whose concrete child is chosen later in the Responses pipeline — so an
- * ingress-time strip mutated shared intent before the real target was known.
- *
- * Sanitization now happens on the final outgoing body, gated on
- * isCanonicalOpenAiForwardProvider, which requires adapter openai-responses AND
- * authMode "forward" AND the canonical base URL.
- */
 import { describe, expect, test } from "bun:test";
 import { stripCanonicalForwardSamplingParams } from "../../src/adapters/openai-responses";
 import { chatCompletionsToResponsesBody } from "../../src/chat/inbound";

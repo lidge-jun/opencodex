@@ -135,7 +135,6 @@ test("listener chooses router or relay by UA and live intent; relay preserves th
     for (const desktop of [false, true]) for (const cli of [false, true]) {
       desired = { desktop, cli };
       for (const [ua, , client] of samples) for (const path of ["/v1/messages", "/v1/messages/count_tokens"]) {
-        // Fetch normalizes leading header whitespace before the listener can observe it.
         if (ua?.startsWith(" ")) continue;
         const headers = new Headers({ authorization: "Bearer matrix", "anthropic-version": "2023-06-01" });
         if (ua !== null) headers.set("user-agent", ua);
@@ -270,7 +269,6 @@ test("buildInterceptDesiredClients observes runtime mode changes instead of free
   expect(desiredClients()).toEqual({ desktop: true, cli: false });
   expect(observations).toBe(2);
 
-  // Explicit runtime desktopMode flips to gateway -> immediate effect without disk re-observation.
   config.claudeCode!.desktopMode = "gateway";
   expect(desiredClients()).toEqual({ desktop: false, cli: false });
   expect(observations).toBe(2);
@@ -322,7 +320,6 @@ test("loadPickerRoutesFromCatalog filters account-gated natives by entitlements 
   });
   expect(withEntitlement.nativeSlugs).toEqual([NATIVE_DAYBREAK_BLUE_MODEL, "gpt-6-sol"]);
 
-  // Include mode hides everything not explicitly selected, even when entitled.
   const includeConfig = {
     ...config,
     claudeCode: {

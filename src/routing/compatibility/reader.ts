@@ -27,10 +27,7 @@ function parseNotes(raw: string): string[] {
   }
 }
 
-/**
- * Bounded read-only compatibility verdict snapshot for routing evaluation.
- * One connection + one query for all subject IDs.
- */
+/** Bounded read-only compatibility verdict snapshot for routing evaluation. */
 export function loadCompatibilityEvidenceSnapshot(
   subjectIds: readonly string[],
   configDir?: string,

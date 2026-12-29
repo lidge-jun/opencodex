@@ -881,7 +881,6 @@ describe("Codex CLI update CLI", () => {
     for (const flag of ["--json", "--json=true", "-json", "—json"]) {
       expect(parseCodexCliUpdateArgs([flag, "check"])).toEqual({ action: "check", json: true });
     }
-    // Duplicate detection and positional validation still hold in that order.
     expect(() => parseCodexCliUpdateArgs(["--json", "check", "--json"])).toThrow();
     expect(() => parseCodexCliUpdateArgs(["--json"])).toThrow();
     expect(() => parseCodexCliUpdateArgs(["--json", "apply"])).toThrow();
@@ -1055,10 +1054,6 @@ describe("Codex CLI update CLI", () => {
   });
 });
 
-/**
- * Phase 2 verb. The dry-run plan is the entire surface added here: it resolves an exact
- * registry target and reports the decision, and this slice deliberately adds no apply.
- */
 describe("Codex CLI update plan grammar", () => {
   test("plan defaults to the stable channel and accepts both option spellings", () => {
     expect(parseCodexCliUpdateArgs(["plan"])).toEqual({ action: "plan", json: false, channel: "latest" });
@@ -1089,7 +1084,6 @@ describe("Codex CLI update plan grammar", () => {
       }),
     });
     expect(code).toBe(0);
-    // The plan engine owns inspection; the command must not run a second one.
     expect(inspected).toBe(0);
   });
 });

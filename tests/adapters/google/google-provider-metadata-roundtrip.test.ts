@@ -14,7 +14,6 @@ describe("provider-opaque tool-call metadata (#1735)", () => {
     const metadata: OcxProviderOpaqueToolCallMetadata = { google: { thoughtSignature: SIG_A } };
     const wire = responsesExtraContentFromProviderMetadata(metadata);
     expect(wire).toEqual({ extra_content: { google: { thought_signature: SIG_A } } });
-    // The value is opaque: what comes back out must be byte-identical to what went in.
     expect(providerMetadataFromResponsesFunctionCall(wire)).toEqual(metadata);
   });
 

@@ -11,14 +11,6 @@ import {
 import { PROXY_ENV_KEYS } from "../../src/lib/proxy-env";
 import type { OcxProviderConfig } from "../../src/types";
 
-/**
- * The inference dispatch. Every Responses, Chat, compaction and continuation send reaches the
- * wire through `providerFetch`, so this is where a per-provider route has to be applied for a
- * model call rather than only for discovery.
- *
- * Each case asserts the proxy the request was actually pinned to. A test that only asserted a
- * 200 would pass with the route dropped entirely.
- */
 const proxyKeys = PROXY_ENV_KEYS.flatMap(key => [key, key.toLowerCase()]);
 const originalProxyEnv = Object.fromEntries(proxyKeys.map(key => [key, process.env[key]]));
 
@@ -232,7 +224,6 @@ describe("per-provider egress on the inference dispatch", () => {
           sendWithConnectionPolicy(execute, input, init, { providerName: "vendor", provider: configured }),
       })(TARGET, { method: "POST", body: "{}" });
       expect(response.status).toBe(200);
-      // Decided once, by the boundary that knows the final destination.
       expect(captured.calls).toEqual([{ url: TARGET, proxy: `${PROVIDER_PROXY}/` }]);
     } finally {
       captured.restore();

@@ -220,7 +220,6 @@ describe("ocx account agy status and list", () => {
     expect((await run("add", "unfinished")).code).toBe(5);
     expect((await run("add", "signed-out")).code).toBe(5);
     expect(await run("list")).toEqual({ out: "default (selected)\nsigned-out (signed out)\nwork\n", code: 0 });
-    // Only a signed-in account can be selected. Signing in again and removal need one that exists.
     expect((await run("use", "signed-out")).code).toBe(4);
     for (const action of ["use", "login", "remove"]) expect((await run(action, "gone")).code).toBe(4);
     // An existing account gets as far as the terminal check.
@@ -290,7 +289,7 @@ describe("ocx account low-quota-events", () => {
     stdout.mockClear();
     expect(await cmdAccount(["low-quota-events", "--limit=101"], f.deps)).toBe(0);
     expect(f.calls[1]?.key).toBe("GET /api/codex-auth/low-quota-events?limit=101");
-    expect(printed()).toMatch(/main +weekly +96.5% +- +notice +delivered/);
+    expect(printed()).toMatch(/main +weekly +4% +- +notice +delivered/);
     expect(printed()).toContain("2027-01-15T08:00:00.000Z");
   });
 

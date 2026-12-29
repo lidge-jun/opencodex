@@ -1,10 +1,11 @@
 import type { WorkBuddyCreditBalance } from "../../../../src/providers/workbuddy-credit-balance";
 import { useI18n } from "../../i18n/shared";
+import { cachedNumberFormat, formatMediumDateTime } from "../../intl-formatters";
 import QuotaBars from "../QuotaBars";
 
 export function WorkBuddyCredits({ credits, updatedAt }: { credits: WorkBuddyCreditBalance; updatedAt: number }) {
   const { t, locale } = useI18n();
-  const number = (value: number) => new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(value);
+  const number = (value: number) => cachedNumberFormat(locale, { maximumFractionDigits: 2 }).format(value);
   const quantity = (value: number) => t("quota.workbuddy.amount", { amount: number(value) });
   const percent = credits.total > 0 ? Math.min(100, credits.used / credits.total * 100) : 0;
   return <div data-workbuddy-credits>
@@ -28,7 +29,7 @@ export function WorkBuddyCredits({ credits, updatedAt }: { credits: WorkBuddyCre
       </div>}
       {credits.expiring && <p className="muted">{t("quota.workbuddy.expiring", {
         amount: number(credits.expiring.amount),
-        date: new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(credits.expiring.at),
+        date: formatMediumDateTime(credits.expiring.at, locale) ?? "",
       })}</p>}
     </div>
   </div>;

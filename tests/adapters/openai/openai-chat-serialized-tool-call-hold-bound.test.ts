@@ -22,7 +22,6 @@ describe("bounded streaming hold", () => {
     expect(buffer.ingestStreaming("short tail")).toEqual([]);
     const released = buffer.ingestStreaming(PROSE);
     expect(texts(released)).toBe(BLOCK + "short tail" + PROSE);
-    // Scanning resumes: later text passes straight through.
     expect(buffer.ingestStreaming(" more")).toEqual([{ type: "text_delta", text: " more" }]);
     buffer.dispose();
   });

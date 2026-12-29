@@ -412,9 +412,6 @@ test.skipIf(process.platform === "win32")(
 test.skipIf(process.platform === "win32")(
   "native restore still classifies a symlinked config.toml's target",
   () => {
-    // Regression for the shared ownership probe: a link to a small regular config must
-    // produce the external-provider result, not an early exit that leaves injected
-    // routing pointed at a stopped proxy.
     const root = mkdtempSync(join(tmpdir(), "ocx-restore-link-cfg-"));
     const codexHome = join(root, "codex");
     mkdirSync(codexHome, { recursive: true });
@@ -533,6 +530,37 @@ test("post-gate injector read failure retains undetermined ownership and null ef
       codexDesktopAuthless: { stored: true, effective: null },
       codexClientCompaction: { stored: true, effective: null },
       apply: { applied: false, reason: "ownership_undetermined", retryable: true },
+      authSource: { presentsCodexAccount: null },
+    } });
+  } finally { removeTreeWithRetry(root); }
+}, ISOLATED_TEST_TIMEOUT_MS);
+
+test("a Desktop switch changed while Codex is recovering is reported as waiting, not as in force", () => {
+  const root = mkdtempSync(join(tmpdir(), "ocx-settings-recovering-")), codexHome = join(root, "codex");
+  mkdirSync(codexHome);
+  writeFileSync(join(codexHome, "config.toml"), 'model = "gpt-5"\n');
+  writeFileSync(join(codexHome, "opencodex-restore.json"), JSON.stringify({ version: 2 }));
+  try {
+    const result = runIsolatedSettingsRequest({ root, codexHome,
+      routeConfig: { ...ISOLATED_PROVIDER_CONFIG, clientIntegrations: { codex: true } },
+      scriptBody: `
+        const { writeRuntimePort } = await import("./src/config/process-state");
+        writeRuntimePort({ pid: process.pid, port: config.port });
+        const request = new Request("http://127.0.0.1:10100/api/settings", {
+          method: "PUT", headers: { host: "127.0.0.1:10100", "content-type": "application/json" },
+          body: JSON.stringify({ codexDesktopAuthless: true }),
+        });
+        const response = await handleManagementAPI(request, new URL(request.url), config, {
+          saveConfigPreservingClaudeCode: () => {},
+          getCachedStartupHealth: async () => startupHealthFixture(),
+          createManagementConvergeCodex: catalogConvergenceFactory(() => {}),
+        });
+      `,
+    });
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({ codexDesktopSwitches: {
+      codexDesktopAuthless: { stored: true, effective: null },
+      apply: { applied: false, reason: "native_config_pending", retryable: true, detail: expect.stringContaining("--set-aside-interrupted") },
       authSource: { presentsCodexAccount: null },
     } });
   } finally { removeTreeWithRetry(root); }

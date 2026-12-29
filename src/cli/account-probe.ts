@@ -1,3 +1,4 @@
+import { remainingPercentFromUsed } from "../providers/quota-unified/types";
 import { apiError, apiJson, proxyUnreachable, resolveBaseUrl, type AccountDeps } from "./account-api";
 import { accountUsage, reportAccountSelectorError } from "./account-usage";
 
@@ -28,7 +29,12 @@ function resolveTarget(accounts: unknown, requested: string): { id: string } | {
 function rowLine(row: ProbeRow): string {
   const flags = [row.active ? "active" : "", row.paused ? "paused" : ""].filter(Boolean).map(flag => `[${flag}]`).join("");
   const evidence = [row.httpStatus !== null ? `HTTP ${row.httpStatus}` : "", row.reason ?? "", row.message ?? ""].filter(Boolean).join(" · ");
-  const windows = (row.quota?.customWindows ?? []).map(window => `${window.label} ${Math.round(100 - window.percent)}% left`).join(", ");
+  const windows = (row.quota?.customWindows ?? [])
+    .flatMap(window => {
+      const left = remainingPercentFromUsed(window.percent);
+      return left === null ? [] : [`${window.label} ${left}% left`];
+    })
+    .join(", ");
   return [`${row.accountId} ${row.maskedLabel ?? ""}${flags ? ` ${flags}` : ""}`.trim(), row.status, evidence, windows].filter(Boolean).join("  |  ");
 }
 

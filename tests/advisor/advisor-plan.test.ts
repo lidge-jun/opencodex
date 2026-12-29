@@ -391,7 +391,6 @@ describe("advisor plan — preflight policy", () => {
     expect(payload.advisor_result.status).toBe("advice");
     expect(payload.advisor_result.advice).toBe("Rewrite the refresh window first.");
 
-    // Same request: no second consultation.
     expect(await plan.preflightInject(parsed)).toBe(false);
     expect(calls).toHaveLength(1);
   });
@@ -508,7 +507,6 @@ describe("advisor plan — task isolation", () => {
     const config = configWith({ enabled: true, model: "expert/expert-model", policy: "preflight", contextSharingConsent: "v1" });
     const plan = () => createAdvisorRuntimePlan({ config, workerIdentity: "w", workerModelId: "m", ledger, baseUrlOverride: "http://advisor.test" })!;
 
-    // Two independent identity-less conversations with identical opening prompts both consult.
     expect(await plan().preflightInject(threadlessParsed("identical threadless prompt"))).toBe(true);
     expect(await plan().preflightInject(threadlessParsed("identical threadless prompt"))).toBe(true);
     expect(calls).toHaveLength(2);
@@ -553,7 +551,6 @@ describe("advisor plan — failure lifecycle", () => {
     expect(await plan().preflightInject(parsed)).toBe(false);
     const notice = String(parsed.context.messages.at(-1)!.content);
     expect(notice).toContain("<opencodex_advisor_unavailable>");
-    // The failure notice must not read as genuine advice.
     expect(notice).not.toContain("<opencodex_advisor>");
     expect(notice).not.toContain("<opencodex_advisor_preflight>");
     expect(calls).toBe(1);
@@ -592,7 +589,6 @@ describe("advisor plan — failure lifecycle", () => {
     })!;
 
     const parsed = orientedParsed("cancellation task", "thread-X");
-    // A cancelled consultation injects nothing and must not settle the task.
     expect(await cancelled.preflightInject(parsed)).toBe(false);
     expect(calls).toBe(1);
     expect(parsed.context.messages.every(m => m.role !== "developer")).toBe(true);

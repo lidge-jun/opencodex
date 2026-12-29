@@ -1,12 +1,3 @@
-/**
- * A video the Chat conversion cannot carry is refused at the Chat endpoint with the same
- * `unsupported_input_modality` code the Responses core uses, on the bridge and on the direct
- * (Chat -> IR) lane, before anything is sent upstream.
- *
- * Two cases: a `video_url` outside user content (no conversion carries it; it used to be
- * dropped in silence), and an inline clip over the 50 MiB cap (refused before translation makes
- * request-sized copies, including the Cursor/Kiro usage estimate that serializes the messages).
- */
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -126,8 +117,6 @@ test("a Cursor-routed over-cap clip is refused before the usage estimate seriali
 });
 
 test("the early Cursor/Kiro refusal ends the request before the protocol representability check", async () => {
-  // Under strict protocol rejection, `n: 2` alone would answer unsupported_feature. The video
-  // refusal happens first, at routing, and must not be swallowed by that block's catch.
   const { status, body } = await send(true, "cursor/auto", [
     { role: "user", content: [{ type: "video_url", video_url: { url: oversized() } }] },
   ], { protocols: { unrepresentable: "reject" }, body: { n: 2 } });

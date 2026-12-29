@@ -1,5 +1,6 @@
 import { readManagementJsonBodyOr } from "../../server/management/body";
 import type { OcxConfig } from "../../types";
+import { ConfigWritePublishedError } from "../../config/persist-unlocked";
 import { captureConfigTopLevelRollback } from "../../config/rebase-provenance";
 import { MAIN_CODEX_ACCOUNT_ID, isValidCodexAccountId } from "../account-id";
 import { getEffectiveCodexAutoSwitchThreshold } from "../account-auto-switch";
@@ -25,7 +26,8 @@ export async function handleUseRemainingQuotaRoute(req: Request, url: URL, confi
       setCodexAccountUseRemainingQuota(runtime, body.id, body.useRemainingQuota);
       saveRuntimeConfig(config, runtime);
     } catch (error) {
-      rollback();
+      // The file already has a published change.
+      if (!(error instanceof ConfigWritePublishedError)) rollback();
       throw error;
     }
   }

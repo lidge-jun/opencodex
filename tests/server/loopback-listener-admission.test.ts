@@ -34,7 +34,6 @@ function request(path = "/v1/responses", headers: Record<string, string> = {}): 
 
 describe("loopback listener policy view", () => {
   test("the public listener still demands a credential on a wildcard bind", () => {
-    // The whole point of the separate listener is that this does not change.
     expect(resolveResponsesApiAuth(request(), wildcardConfig)).toBeNull();
   });
 
@@ -72,7 +71,6 @@ describe("loopback listener policy view", () => {
     expect(messagesStart).toBeGreaterThan(countTokensStart);
     expect(chatStart).toBeGreaterThan(messagesStart);
     expect(source.slice(countTokensStart, messagesStart)).toContain(
-      // First-party bindings ride on the same call: only the intercept ingress sets the flag.
       'await handleClaudeCountTokens(req, config, policy, { claudeIntercept: ingress === "claude-intercept" })',
     );
     expect(source.slice(messagesStart, chatStart)).toContain(

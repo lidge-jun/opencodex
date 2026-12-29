@@ -3,6 +3,7 @@ import { managementFetch as fetch } from "../helpers/management-auth";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
+import { releaseWriterLockSync, tryHoldWriterLockSync } from "../../src/integrations/writer-lock";
 import { loadConfig, saveConfig, saveConfigPreservingClaudeCode } from "../../src/config";
 import * as configModule from "../../src/config";
 import { startServer as startServerImpl } from "../../src/server";
@@ -117,7 +118,6 @@ test("GET /api/claude-code returns defaults + available + aliases", async () => 
     expect(d.smallFastModel).toBe("");
     expect(d.modelMap).toEqual({});
     expect(d.available).toContain("mock/test-model");
-    // Aliases preview uses the readable CLI-surface family (devlog 050 / audit 051 #2).
     expect(d.aliases.some((a: { id: string }) => a.id === "ocx-claude-mock--test-model")).toBe(true);
     expect(typeof d.port).toBe("number");
   } finally {
@@ -536,9 +536,6 @@ test("CLI-off reports a tokenless local proxy with foreign CA as residue", async
 
 test("CLI-off keeps a shared env Desktop could own, pinning first-party instead of removing it", async () => {
   usePrivateTestCa();
-  // A legacy install can carry an owned shared proxy and cliFirstParty without a desktopMode
-  // marker. The env is ambiguous while the flag is set, so opt-out must not pin gateway and
-  // remove a connection Desktop may still be using.
   const current = loadConfig();
   current.port = 10100;
   current.claudeCode = { ...current.claudeCode, cliFirstParty: true };
@@ -577,6 +574,62 @@ test("CLI-off pins gateway and clears the env when nothing on disk is ours", asy
     expect(loadConfig().claudeCode).toMatchObject({ desktopMode: "gateway" });
     expect(await (await fetch(new URL("/api/claude-code", server.url))).json())
       .toMatchObject({ cliFirstParty: false, desktopFirstParty: false, sharedProxy: "none" });
+  } finally { await server.stop(true); }
+});
+
+test("a CLI first-party request that fails does not take back a later one that went through", async () => {
+  const current = loadConfig();
+  current.port = 10100;
+  current.claudeCode = { ...current.claudeCode, desktopMode: "gateway" };
+  saveConfig(current);
+  const settings = join(process.env.CLAUDE_CONFIG_DIR!, "settings.json");
+  mkdirSync(process.env.CLAUDE_CONFIG_DIR!, { recursive: true });
+  let free = false;
+  const server = startServer(0, { managementApi: {
+    getClaudeInterceptState: () => ({ proxyPort: 10200, caCertPath: join(testDir, "claude-intercept", "ca.pem"), pickerProxyPort: null }),
+    reconcileClaudeFirstPartySettings: () => free ? { ok: true, action: "applied", changed: true, path: settings }
+      : { ok: false, reason: "busy", path: settings },
+  } });
+  const other = tryHoldWriterLockSync(settings, "claude-settings");
+  if (other.kind !== "held") throw new Error(other.kind);
+  try {
+    const enable = async () => (await fetch(new URL("/api/claude-code", server.url), {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cliFirstParty: true }),
+    })).status;
+    const first = enable();
+    while (loadConfig().claudeCode?.cliFirstParty !== true) await Bun.sleep(5);
+    // The first one has saved its choice and waits for the other writer. The second one comes in the middle of that wait.
+    await Bun.sleep(200);
+    const second = enable();
+    expect(await first).toBe(409);
+    free = true;
+    releaseWriterLockSync(other.lock);
+    expect(await second).toBe(200);
+    expect(loadConfig().claudeCode?.cliFirstParty).toBe(true);
+  } finally { releaseWriterLockSync(other.lock); await server.stop(true); }
+});
+
+test.each([false, true])("CLI first-party %s says what is left when another process is writing Claude's settings", async cliFirstParty => {
+  const current = loadConfig();
+  current.port = 10100;
+  current.claudeCode = { ...current.claudeCode, desktopMode: "gateway" };
+  if (!cliFirstParty) current.claudeCode.cliFirstParty = true;
+  saveConfig(current);
+  const server = startServer(0, { managementApi: {
+    getClaudeInterceptState: () => ({ proxyPort: 10200,
+      caCertPath: join(testDir, "claude-intercept", "ca.pem"), pickerProxyPort: null }),
+    reconcileClaudeFirstPartySettings: () => ({ ok: false, reason: "busy", path: join(testDir, "claude", "settings.json") }),
+  } });
+  try {
+    const response = await fetch(new URL("/api/claude-code", server.url), {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cliFirstParty }),
+    });
+    expect(response.status).toBe(409);
+    const body = await response.json() as Record<string, unknown>;
+    // Off is saved, and the settings still have the proxy. On wrote nothing, so there is nothing left to warn about.
+    if (cliFirstParty) expect(body).toEqual({ error: expect.any(String), code: "busy" });
+    else expect(body).toMatchObject({ code: "busy", cliFirstParty: false, warnings: ["settings_residual"] });
+    expect(loadConfig().claudeCode?.cliFirstParty).toBeUndefined();
   } finally { await server.stop(true); }
 });
 
@@ -739,7 +792,6 @@ test("a rejected PUT does not apply fastMode in memory", async () => {
 });
 
 test("PUT round-trips three-state authMode (devlog 260720 + 260726_claude_auth_auto)", async () => {
-  // The automatic tier follows the installed CLI, so pin its version.
   const versionProbe = spyOn(claudeVersion, "probeInstalledClaudeCodeVersion").mockResolvedValue("2.1.354");
   const server = startServer(0);
   try {
@@ -799,7 +851,6 @@ test("GET exposes the resolved marker mode and its provenance", async () => {
     expect(["proxy", "subscription"]).toContain(get.markerMode);
     expect(["manual", "auto-present", "auto-absent", "auto-unknown"]).toContain(get.authModeOrigin);
     expect(typeof get.admissionKeyActive).toBe("boolean");
-    // The badge must say it is daemon-side: a terminal-exported key is invisible here.
     expect(get.detectionScope).toBe("daemon");
   } finally {
     await server.stop(true);
@@ -826,11 +877,6 @@ test("an unrelated PUT leaves an auto config on auto", async () => {
   }
 });
 
-// THE regression the auto mode nearly shipped with: the migration reads "a claudeCode
-// block with no authMode" as a pre-upgrade subscriber. Post-upgrade, choosing Auto
-// DELETES authMode and merely toggling Claude on creates the block, so without a
-// sentinel written on every persist the next start converts Auto into a sticky manual
-// subscription — auto would survive exactly one proxy lifetime, with no way back.
 test("auto survives a restart instead of being migrated back to subscription", async () => {
   const first = startServer(0);
   try {
@@ -1450,7 +1496,6 @@ test("Claude Desktop apply honors the profile in the request body over daemon-st
       body: JSON.stringify({ mode: "static", profile: edited }),
     });
     expect(apply.status).toBe(200);
-    // The delegated profile wins: persisted state shows sonnet, not the stale opus.
     expect(loadConfig().claudeCode?.desktopProfile?.assignments["mock/test-model"]?.family).toBe("sonnet");
     expect(loadConfig().claudeCode?.desktopProfile?.defaults.sonnet).toBe("mock/test-model");
 

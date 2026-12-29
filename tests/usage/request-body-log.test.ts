@@ -34,7 +34,6 @@ afterEach(() => {
   if (existsSync(TEST_DIR)) removeTreeWithRetry(TEST_DIR);
 });
 
-// #9434: how long the shared reader spent reading, decoding and parsing the body; a whole, bounded ms count.
 const readTime = expect.any(Number);
 
 const body = JSON.stringify({ model: "no-such-provider/no-such-model", input: "hello ".repeat(400), stream: false });

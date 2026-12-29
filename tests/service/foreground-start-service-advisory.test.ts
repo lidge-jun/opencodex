@@ -531,13 +531,6 @@ describe("Windows pre-resume Job-contained advisory teardown", () => {
 
     const failedStop = alreadyReapedStop;
 
-    // Real startWindowsCliChildWithNative fault injection proving atomic containment:
-    // (1) SetInformationJobObject(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE) runs BEFORE CreateProcessW;
-    // (2) PROC_THREAD_ATTRIBUTE_JOB_LIST (0x2000D) attaches child.job atomically inside CreateProcessW;
-    // (3) If either pre-create step fails, CreateProcessW never runs (process === 0n);
-    // (4) If post-create setup (ResumeThread) AND termination both fail through shutdown -> syncCleanup,
-    //     child.job (already armed with kill-on-close & bound atomically to child.process) stays open
-    //     until parent exit so the Windows kernel reaps the suspended process on exit.
     const makeMockNative = (opts: {
       setLimitResult: number;
       jobListAttrResult?: number;
@@ -692,12 +685,6 @@ describe("Windows pre-resume Job-contained advisory teardown", () => {
     await waitForProgress("job attribute failure disposal", () => failJobAttrMock.getDisposed() > 0);
     expect(failJobAttrMock.getDisposed()).toBe(1);
 
-    // (3) Atomic CreateProcessW containment + post-create ResumeThread failure + continuous
-    // TerminateProcess & TerminateJobObject failures through the entire production exit lifecycle
-    // (shutdown stop(false) -> single syncCleanup stop(true)): process was already assigned to
-    // child.job atomically via PROC_THREAD_ATTRIBUTE_JOB_LIST (never AssignProcessToJobObject),
-    // kill-on-close was armed beforehand, and child.job + child.process remain open until parent
-    // exit so Windows kernel JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE reaps the suspended process.
     const postCreateFailMock = makeMockNative({
       setLimitResult: 1,
       jobListAttrResult: 1,
@@ -735,7 +722,6 @@ describe("Windows pre-resume Job-contained advisory teardown", () => {
     expect(postCreateFailMock.calls.filter(call => call === "TerminateProcess").length).toBeGreaterThanOrEqual(3);
     expect(postCreateFailMock.calls.filter(call => call === "TerminateJobObject").length).toBeGreaterThanOrEqual(2);
 
-    // Durable recovery jobs remain incompatible with killOnJobClose.
     expect(() => startWindowsCliChildWithNative({
       executable: "C:\\Program Files\\bun\\bun.exe",
       args: [FOREGROUND_ADVISORY_ARG],

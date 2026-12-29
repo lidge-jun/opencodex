@@ -2,10 +2,9 @@ import type { ProviderAdapter } from "./base";
 import type { AdapterEvent } from "../types";
 import { releaseTranslatedEvent, retainTranslatedEvent, type TranslatorBudget } from "../lib/translator-budget";
 
-/** `display: updates` is the ONLY discriminator: signatures remain opaque.
- * https://platform.claude.com/docs/en/build-with-claude/thinking#progress-updates
- * Buffer one signed block so the visible copy and its replay carrier are atomic.
- */
+// `display: updates` is the ONLY discriminator: signatures remain opaque.
+// https://platform.claude.com/docs/en/build-with-claude/thinking#progress-updates Buffer one signed block
+// so the visible copy and its replay carrier are atomic.
 async function* progressEvents(source: AsyncIterable<AdapterEvent>, budget: TranslatorBudget): AsyncGenerator<AdapterEvent> {
   let thinking: string | undefined;
   let signature: string | undefined;

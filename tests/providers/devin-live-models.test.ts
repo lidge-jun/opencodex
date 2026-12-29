@@ -114,7 +114,6 @@ describe("devin live model discovery", () => {
       "abstain-model": ["text", "image"],
       "text-off-model": ["text"],
     });
-    // The collapse adds a field; the existing projections are unchanged.
     expect(result.contextWindows["vision-model"]).toBe(262_000);
     expect(result.efforts["text-model"]).toEqual(["low", "high"]);
   });

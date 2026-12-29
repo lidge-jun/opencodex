@@ -1,9 +1,3 @@
-/**
- * The compatibility behavior report is documented as "authoritative effective values
- * emitted by the production route/model/adapter resolver", and its hash keys Lab
- * evidence. These cases hold it to that: for one routed model they assert the wire the
- * adapter actually builds, then assert the report describes that same wire.
- */
 import { describe, expect, test } from "bun:test";
 import { resolveProductionBehaviorValues } from "../../src/routing/compatibility/behavior";
 import { createOpenAIChatAdapter } from "../../src/adapters/openai-chat";

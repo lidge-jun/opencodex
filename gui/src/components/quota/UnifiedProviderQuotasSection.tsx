@@ -5,17 +5,12 @@ import { QuotaRefreshControl } from "./QuotaRefreshControl";
 import { UnifiedQuotaCard } from "./UnifiedQuotaCard";
 import "./unified-quota.css";
 
-export interface UnifiedProviderQuotasSectionProps {
+interface UnifiedProviderQuotasSectionProps {
   apiBase: string;
   /** Provider IDs to exclude (e.g. `"openai"` when Codex Pool cards already sit above). */
   excludeProviders?: readonly string[];
 }
 
-/**
- * Live multi-provider quota grid powered by `GET /api/unified-quotas` (`useUnifiedQuotaSnapshot`),
- * expanding `#codex-set` ("Accounts & limits") beyond Codex-only accounts while keeping each
- * configured provider strictly separate.
- */
 export function UnifiedProviderQuotasSection({
   apiBase,
   excludeProviders = [],

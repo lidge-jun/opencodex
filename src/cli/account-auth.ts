@@ -155,7 +155,7 @@ function loginBoolean(args: string[], flag: string): boolean | undefined {
   if (option.value !== "on" && option.value !== "off") throw new CliUsageError(`${flag} must be on or off`, USAGE);
   return option.value === "on";
 }
-function writeLoginInstructions(lines: readonly string[]): void {
+export function writeLoginInstructions(lines: readonly string[]): void {
   const block = lines.filter(line => line !== "").flatMap(line => line.split("\n")).map(terminalSafeText).join("\n");
   if (block) writeStdoutFully(`${block}\n`);
 }

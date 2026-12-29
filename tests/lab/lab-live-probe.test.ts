@@ -2,17 +2,16 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync} from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import {
-  CL03_LIVE_SUITES, createMockTransport, discoverLiveScenarios, evaluateAllApplicableRequiredPassV1,
-  executeInertTool, expandLiveScenario, invokeMcpStub, listInertToolDefinitions, listLiveScenarioIds,
-  loadLiveCaseAuthority, observationFromLiveResult, persistLiveResult, rebuildLabProjection,
-  registerMcpStubTool, routeSubjectApplicableToRequirements, runLiveScenario, runLiveSuite,
-  scenarioManifestDigest, subjectIdForSubject,
-} from "../../src/lab";
+import { CL03_LIVE_SUITES } from "../../src/lab/conformance/types";
+import { scenarioManifestDigest, subjectIdForSubject } from "../../src/lab/digest";
+import { runLiveScenario } from "../../src/lab/live/executor";
+import { discoverLiveScenarios, expandLiveScenario, loadLiveCaseAuthority } from "../../src/lab/live/manifest";
+import { createMockTransport, TransportError } from "../../src/lab/live/transport";
+import { observationFromLiveResult, persistLiveResult } from "../../src/lab/observe/from-live";
+import { rebuildLabProjection } from "../../src/lab/projection/rebuild";
+import { evaluateAllApplicableRequiredPassV1, routeSubjectApplicableToRequirements } from "../../src/lab/projection/verification";
 import { createHostIssuedLabRouteExecutor } from "../../src/lib/lab-live-host";
 import { replayLabLedger } from "../../src/lab/ledger/store";
-import { clearMcpStub } from "../../src/lab/live/mcp-loopback";
-import { TransportError } from "../../src/lab/live/transport";
 import { expandLiveSuiteManifest } from "../../src/lab/live/suite-manifest";
 import type { LabBehaviorValues, LabRouteContext, LiveScenarioRunResult } from "../../src/lab/live/types";
 import type { ProtocolSubjectV1, RouteSubjectV1 } from "../../src/lab/events/types";
@@ -22,7 +21,7 @@ import { removeTreeWithRetry } from "../helpers/remove-tree";
 const HOMES: string[] = [];
 const previousHome = process.env.OPENCODEX_HOME;
 function tempHome(): string { const dir = join(tmpdir(), `ocx-lab-probe-${process.pid}-${Math.random().toString(16).slice(2)}`); mkdirSync(dir, { recursive: true, mode: 0o700 }); HOMES.push(dir); return dir; }
-afterEach(() => { for (const dir of HOMES.splice(0)) { try { removeTreeWithRetry(dir); } catch { /* ignore */ } } if (previousHome === undefined) delete process.env.OPENCODEX_HOME; else process.env.OPENCODEX_HOME = previousHome; clearMcpStub(); });
+afterEach(() => { for (const dir of HOMES.splice(0)) { try { removeTreeWithRetry(dir); } catch { /* ignore */ } } if (previousHome === undefined) delete process.env.OPENCODEX_HOME; else process.env.OPENCODEX_HOME = previousHome; });
 
 function behavior(adapter: string, upstreamProtocol: string): LabBehaviorValues {
   return {
@@ -82,16 +81,7 @@ describe("CL-03 live probe harness", () => {
     expect(scenarioManifestDigest(expandLiveScenario(authority.cases[0]!, authority))).toBe(scenarioManifestDigest(expandLiveScenario(authority.cases[0]!, authority)));
   });
 
-  test("discovers all CL-03 live suites", () => { const authority = loadLiveCaseAuthority(); expect(discoverLiveScenarios(authority, CL03_LIVE_SUITES)).toHaveLength(10); expect(listLiveScenarioIds()).toHaveLength(10); });
-
-  test("runs only applicable live suite scenarios with an injected test transport", async () => {
-    const home = tempHome(); process.env.OPENCODEX_HOME = home; const authority = loadLiveCaseAuthority();
-    const summary = await runLiveSuite(mockRoute(), ["responses-core", "chat-core"], { configDir: home, resolve: async () => [{ address: "93.184.216.34", family: 4 }], transport: createMockTransport({ entries: [{ status: 200, body: authority.cases.find((c) => c.id === "responses-core.live.basic-turn")!.fixture.bytesUtf8 }] }) });
-    expect(summary.total).toBe(1); expect(summary.results[0]?.routeSubject?.subjectKind).toBe("route"); expect(summary.results[0]?.executionAuthority).toBe("test_transport");
-  });
-
-  test("inert tool round-trips validate args and return static results", () => { expect(listInertToolDefinitions().map((t) => t.name)).toContain("lookup"); expect(executeInertTool("lookup", { q: "x" }).output).toBe("RESULT"); expect(() => executeInertTool("lookup", { q: 1 })).toThrow(); });
-  test("MCP lab stub only", () => { registerMcpStubTool({ namespace: "lab", name: "echo" }); expect(invokeMcpStub("lab", "echo", { x: 1 }, { content: [{ type: "text", text: "ECHO" }] }).content[0]?.text).toBe("ECHO"); });
+  test("discovers all CL-03 live suites", () => { const authority = loadLiveCaseAuthority(); expect(discoverLiveScenarios(authority, CL03_LIVE_SUITES)).toHaveLength(10); });
 
   test("test transports can exercise normalization but cannot create live evidence", async () => {
     const home = tempHome(); process.env.OPENCODEX_HOME = home; const authority = loadLiveCaseAuthority(); const caseRecord = authority.cases.find((c) => c.id === "responses-core.live.basic-turn")!;

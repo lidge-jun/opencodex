@@ -1,4 +1,3 @@
-/** A switch that is turned on, or a file that grows, while something is already waiting. */
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -104,7 +103,6 @@ describe("a disabled provider and a subagent turn", () => {
     expect(row).toMatchObject({ provider: "local", model: "grok-4.7", errorCode: "feature_disabled" });
   });
 
-  // These settings name the destination themselves. The switch must neither add a hop nor take one away.
   test.each([
     ["shadow call", { shadowCallIntercept: { enabled: true, model: "xai/grok-4.6", sourceModels: ["grok-4.7"] } }, undefined],
     ["compaction", { compactionRouting: { model: "xai/grok-4.6" } }, { request_kind: "compaction", compaction: { trigger: "manual" } }],

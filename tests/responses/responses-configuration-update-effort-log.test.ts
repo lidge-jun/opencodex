@@ -222,7 +222,6 @@ describe("issue #9578: mid-thread configuration_update reasoning effort logging"
 
     const cfg = canonicalConfig();
 
-    // Turn 1: initial low effort, no configuration_update.
     const t1 = await runTurn(cfg, {
       model: "p/gpt-6.3-astra",
       reasoning: { effort: "low" },
@@ -236,7 +235,6 @@ describe("issue #9578: mid-thread configuration_update reasoning effort logging"
     expect(t1.row.attempts?.[0]?.requestedEffort).toBe("low");
     expect(t1.row.attempts?.[0]?.effectiveEffort).toBeUndefined();
 
-    // Turn 2: switch low -> high via configuration_update.
     const t2 = await runTurn(cfg, {
       model: "p/gpt-6.3-astra",
       reasoning: { effort: "low" },
@@ -253,11 +251,9 @@ describe("issue #9578: mid-thread configuration_update reasoning effort logging"
     expect(t2.row.attempts?.[0]?.effectiveEffort).toBe("high");
     expect(t2.row.attempts?.[0]?.reasoningWireField).toBe("configuration_update");
     expect(t2.row.attempts?.[0]?.reasoningWireValue).toBe("high");
-    // Outbound body stays completely untouched.
     expect(wire[1]!.body.reasoning).toEqual({ effort: "low" });
     expect((wire[1]!.body.input as Array<Record<string, unknown>>)[2]).toEqual(configUpdate("high"));
 
-    // Turn 3: subsequent high turn retains earlier configuration_update without appending another one.
     const t3 = await runTurn(cfg, {
       model: "p/gpt-6.3-astra",
       reasoning: { effort: "low" },
@@ -600,7 +596,6 @@ describe("CLIProxyAPI f545229 parity: previous_response_id continuation effort i
     expect(retried.row.effectiveEffort).toBe("high");
     expect(retried.row.attempts?.[0]?.effectiveEffort).toBe("high");
 
-    // Non-retryable 400 failure continuing from r5 STILL records inherited effectiveEffort: "high".
     clearResponseStateForTests();
     nextMode = "fail-400";
     const failed = await runTurn(cfg, {
@@ -703,7 +698,6 @@ describe("CLIProxyAPI f545229 parity: previous_response_id continuation effort i
       workflowRootId: undefined,
     }, logCtx);
 
-    // 1. Continuation carrying configuration_update updates logCtx & activeAttempt.
     dispatch({
       body: {
         previous_response_id: "resp_s0",
@@ -718,7 +712,6 @@ describe("CLIProxyAPI f545229 parity: previous_response_id continuation effort i
     expect(logCtx.reasoningWireField).toBe("configuration_update");
     expect(attempt.effectiveEffort).toBe("high");
 
-    // 2. Observer remembers completed/steered-successor response IDs for later turns.
     const observe = createNativeSteeringLogObserver(logCtx);
     observe(JSON.stringify({
       type: "response.incomplete",
@@ -738,8 +731,6 @@ describe("CLIProxyAPI f545229 parity: previous_response_id continuation effort i
     expect(lookupConfigurationUpdateEffort(scope, "resp_s1")).toBe("high");
     expect(lookupConfigurationUpdateEffort(scope, "resp_s2")).toBe("high");
 
-    // 3. Subsequent continuation with NO configuration_update and NO explicit reasoning override
-    //    (still carrying base reasoning.effort: "low" from continuationBase) keeps "high".
     dispatch({
       body: {
         previous_response_id: "resp_s2",
@@ -752,7 +743,6 @@ describe("CLIProxyAPI f545229 parity: previous_response_id continuation effort i
     expect(logCtx.effectiveEffort).toBe("high");
     expect(attempt.effectiveEffort).toBe("high");
 
-    // 4. Explicit reasoning override on steering continuation updates effectiveEffort with wireField "reasoning.effort".
     dispatch({
       body: {
         previous_response_id: "resp_s2",
@@ -766,7 +756,6 @@ describe("CLIProxyAPI f545229 parity: previous_response_id continuation effort i
     expect(logCtx.reasoningWireField).toBe("reasoning.effort");
     expect(attempt.effectiveEffort).toBe("medium");
 
-    // 5. response.done with status: "failed" never populates the continuation effort cache.
     logCtx.effectiveEffort = "high";
     logCtx.reasoningWireField = "configuration_update";
     observe(JSON.stringify({
@@ -891,7 +880,6 @@ describe("CLIProxyAPI f545229 parity: previous_response_id continuation effort i
     });
     expect(anon2.effectiveEffort).toBeUndefined();
 
-    // Direct unit check: replayOwnerKey === null without a live connectionScope fails closed.
     const nullScope = buildPassthroughConfigurationUpdateEffortScope({
       openAiOperated: true,
       providerName: "p",
@@ -1078,7 +1066,6 @@ describe("CLIProxyAPI f545229 parity: previous_response_id continuation effort i
         });
       }
 
-      // Continuation repeats the opening baseline `reasoning: { effort: "low" }` (mandatory in injection, default in Codex WS).
       expect(channel.continue({
         type: "response.create",
         model: "gpt-6.3-astra",
@@ -1091,7 +1078,6 @@ describe("CLIProxyAPI f545229 parity: previous_response_id continuation effort i
       // Wait for continuation microtask dispatch to send the continuation response.create frame.
       await new Promise(resolve => setTimeout(resolve, 25));
       expect(socket.sentFrames.filter(frame => frame.type === "response.create")).toHaveLength(2);
-      // Repeated baseline reasoning must NOT clobber the active configuration_update effort!
       expect(logCtx.requestedEffort).toBe("low");
       expect(logCtx.effectiveEffort).toBe("high");
       expect(logCtx.reasoningWireField).toBe("configuration_update");

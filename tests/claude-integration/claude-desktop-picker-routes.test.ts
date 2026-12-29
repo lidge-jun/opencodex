@@ -57,7 +57,6 @@ const security: SecurityRunner = async args => {
   }
 };
 
-/** Start the intercept pair with picker mode wired, as the server lifecycle does. */
 async function startPicker(saved: OcxConfig, onDispatch?: (req: Request) => Response, store = memoryPickerCaStore().store): Promise<number> {
   writeFileSync(join(root, "config.json"), JSON.stringify(saved));
   const requestedProxyPorts: number[] = [];

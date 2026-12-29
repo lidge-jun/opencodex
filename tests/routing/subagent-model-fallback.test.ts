@@ -257,16 +257,6 @@ describe("subagent model fallback chain", () => {
   });
 
 test("the native-main drain sentinel covers the flagships without widening to gpt-5.5", () => {
-    // During a native-main drain with no usable non-main candidate, a sentinel model retains
-    // main as a read-free candidate so final auth returns maintenance and owns the atomic claim.
-    // Anything outside the sentinel set reads as unavailable and the chain advances.
-    //
-    // The predicate used to be spelled ACCOUNT_GATED_NATIVE_OPENAI_MODELS, which was an accident
-    // of the two sets holding the same slugs. Ungating the flagships (2026-09-04) would have
-    // flipped it false and let a drain silently rewrite the operator's configured subagent model.
-    // Widening it to every supported native would have been the opposite error: gpt-5.5 and the
-    // other non-flagship natives would newly raise a maintenance error where they used to fall
-    // back and answer. This pins both edges.
     const now = 1_800_000_000_000;
     const config = cfg({ autoSwitchThreshold: 0 });
     updateAccountQuota(MAIN_CODEX_ACCOUNT_ID, 10, undefined, 20);

@@ -45,3 +45,25 @@ test("malformed identity fields are unsafe, and an older record keeps its rule",
   expect(ownerState(record({}), deps(false))).toBe("dead");
   expect(ownerState(record({}), deps(true))).toBe("live");
 });
+
+test("without a machine ID on either side the PID space decides, and one known side is not enough", () => {
+  const hostless = (alive: boolean | undefined): OwnerDeps => ({ ...deps(alive), hostIdentity: () => undefined });
+  const left = (fields: Record<string, unknown>) => ({ pid: OWNER, startTime: `linux:${BOOT}:900`, ownerScope: HERE, ...fields });
+  expect(ownerState(left({}), hostless(false))).toBe("dead");
+  expect(ownerState(left({}), hostless(true))).toBe("live");
+  expect(ownerState(left({ startTime: `linux:${BOOT}:500` }), hostless(true))).toBe("dead");
+  expect(ownerState(left({ host: HOST }), hostless(false))).toBe("unsafe");
+  expect(ownerState(left({}), deps(false))).toBe("unsafe");
+  expect(ownerState(left({ ownerScope: undefined }), hostless(false))).toBe("unsafe");
+  expect(ownerState(left({ ownerScope: { ...UNPROVABLE_OWNER_SCOPE } }), hostless(false))).toBe("unsafe");
+  expect(ownerState(left({ ownerScope: { ...HERE, pidNamespace: "p".repeat(32) } }), hostless(false))).toBe("unsafe");
+  // Another machine with the same host name: the initial PID namespace has the same number there.
+  expect(ownerState(left({ ownerScope: { ...HERE, boot: "c".repeat(32) } }), hostless(false))).toBe("unsafe");
+  expect(ownerState(left({ ownerScope: { ...HERE, boot: undefined } }), hostless(false))).toBe("unsafe");
+  // Elsewhere than Linux the scope is only the host name.
+  const named = { host: HERE.host };
+  for (const platform of ["win32", "darwin"] as const) {
+    const other: OwnerDeps = { ...hostless(false), platform, holder: { platform, ownScope: named } };
+    expect(ownerState(left({ startTime: undefined, ownerScope: named }), other)).toBe("unsafe");
+  }
+});

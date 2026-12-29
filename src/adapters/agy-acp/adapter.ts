@@ -1,21 +1,8 @@
 /**
  * Antigravity CLI over the Agent Client Protocol (`agy acp`): one ACP session per turn (plan 080).
- *
  * The official binary owns its own sign-in; this adapter never reads, stores or forwards a Google
- * credential. The turn's account comes from ./pool.ts, and a quota refusal before any output moves the
- * turn to another signed-in account (./failover.ts). Gemini and Claude models only. An operator can
- * restrict it to local, interactive turns (see ./policy.ts). runTurn-only: a JSON-RPC session over a child process has no
- * fetch-shaped request, so buildRequest is an identity placeholder and parseStream is disabled.
- *
- * Boundary: the CLI starts in request-review, where every command and any file access outside the
- * workspace (an empty private directory) asks for permission, and this client refuses every ask.
- * `--sandbox` is passed as additional hardening of the agent's terminal commands; Google documents
- * that it has no effect where the sandbox is unavailable, so it is not promised. Allow rules the user
- * set in their own agy settings still apply.
- *
- * Errors carry fixed text only: the child's stderr is drained and only matched against fixed harness
- * failure patterns (./stderr.ts, nothing retained), and child-authored error messages, permission
- * titles and frames never reach a client or a log. Debug diagnostics carry fixed codes, fixed mode labels and numbers.
+ * credential. `--sandbox` is passed as additional hardening of the agent's terminal commands; Google
+ * documents that it has no effect where the sandbox is unavailable, so it is not promised.
  */
 import { debugProviderDiagnostic } from "../../lib/debug";
 import { killTrackedAgyProcesses, trackAgyChild } from "./shutdown";
@@ -667,7 +654,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
         emit(invalidRequest("agy_acp_effort_not_offered", "This reasoning effort has no Antigravity CLI thinking level."));
         return;
       }
-      // Before a kept session is claimed: the client's retry with "auto" must still find it (#10028).
+      // Before a kept session is claimed: the client's retry with "auto" must still find it.
       if (requiresToolCall(parsed.options.toolChoice)) {
         emit(invalidRequest("agy_acp_tool_catalog", AGY_FORCED_TOOL_CHOICE_MESSAGE));
         return;
@@ -1130,7 +1117,10 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
             detach();
             // Snapshot detached helpers before EOF lets the leader exit.
             released = reap(child);
-            try { stdin.end(); } catch { /* already closed */ }
+            const endInput = (): void => { try { stdin.end(); } catch { /* already closed */ } };
+            // Windows confirms a tree only while its leader lives, so there EOF waits for the kill.
+            if (process.platform === "win32") void released.then(endInput, endInput);
+            else endInput();
             try { stdout.destroy(); } catch { /* already closed */ }
           }
           return released;

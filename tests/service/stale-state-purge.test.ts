@@ -57,7 +57,6 @@ describe("snapshot-guarded stale-state purge", () => {
     const stopFn = cliSource.slice(cliSource.indexOf("async function handleStop("), cliSource.indexOf("async function handleUninstall()"));
 
     const snapshotAt = stopFn.indexOf("const stalePidValue = readPidFileValue()");
-    // The orphan probe opts into package-tree fenced identity (#5496); its position is what matters.
     const probeAt = stopFn.indexOf("await findLiveProxy(");
     expect(snapshotAt).toBeGreaterThan(-1);
     expect(probeAt).toBeGreaterThan(-1);
@@ -71,8 +70,6 @@ describe("snapshot-guarded stale-state purge", () => {
   test("gui opens the actual bind host and recover-history surfaces a locked DB", () => {
     const cliSource = readFileSync(repoPath("src", "cli", "index.ts"), "utf8");
     const dispatchSource = readFileSync(repoPath("src", "cli", "dispatch.ts"), "utf8");
-    // The gui URL is chosen by selectDefaultGuiUrl: a hub with the management ingress opens the
-    // loopback-only dashboard, everything else still opens the actual bind host (#4236).
     expect(dispatchSource).toContain("const guiUrl = selectDefaultGuiUrl(config, live, deps.probeHostname)");
     expect(dispatchSource).toContain("const guiHost = probeHostname(live?.hostname ?? config.hostname)");
     const recoverFn = cliSource.slice(cliSource.indexOf("function handleRecoverHistory()"), cliSource.indexOf("await dispatchCommand(head"));

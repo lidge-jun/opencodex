@@ -1,19 +1,5 @@
-/**
- * `xAI Grok (Legacy OAuth)` (`grok-legacy-oauth`) — standalone legacy subscriber provider module.
- *
- * Completely separated from:
- * - `grok-acp` (Grok Build ACP, multi-profile local CLI)
- * - `cursor`   (Grok Build Cursor OAuth, existing Connect/protobuf transport)
- * - `xai`      (xAI Grok API Key, existing public API-key transport)
- *
- * Implements:
- * 1. `https://auth.x.ai` OpenID discovery + RFC 8628 Device Authorization Grant acquisition & refresh
- *    with strict host pinning, `redirect: "error"` refusal (never leaking `device_code` or target URLs),
- *    bounded poll interval/TTL clamping, `slow_down` + `Retry-After` throttling, and clean error kinds.
- * 2. 0-turn `https://cli-chat-proxy.grok.com/v1/billing?format=credits` quota probe with Legacy Privacy
- *    Mode 403 (`[WKE=privacy-mode:legacy]`) terminal detection and clean `needs_login` / `not_eligible`
- *    classification.
- */
+/** `xAI Grok (Legacy OAuth)` (`grok-legacy-oauth`) — standalone legacy subscriber provider module. */
+import { CredentialNotSentError, provenNotSent, reportRotatedToken, type ReportRotatedToken } from "../oauth/credential-protocol/exchange";
 import { abortError, sleepWithAbort } from "../lib/upstream-retry";
 import { XAI_OAUTH_CLIENT_ID, XAI_OAUTH_SCOPE } from "../oauth/xai";
 import type { OAuthController, OAuthCredentials } from "../oauth/types";
@@ -90,10 +76,7 @@ export class GrokLegacyOAuthError extends Error {
   }
 }
 
-/**
- * Deterministic, non-retriable redirect refusal. Carries a fixed message and no `cause` so
- * runtime `TypeError` text embedding target URLs or bearer-equivalent `device_code` never leaks.
- */
+/** Deterministic, non-retriable redirect refusal. */
 export class GrokLegacyOAuthRedirectError extends GrokLegacyOAuthError {
   constructor() {
     super("redirect_refused", "xAI Grok (Legacy OAuth) refused an unexpected HTTP redirect");
@@ -569,16 +552,12 @@ function jitterDelay(attempt: number, random: () => number): number {
 
 /**
  * Refresh a legacy xAI OAuth token against `https://auth.x.ai` with strict `redirect: "error"`,
- * terminal `needs_login` classification, and fallback refresh-token retention when the issuer omits
- * a rotated refresh token.
- *
- * Only HTTP 429 is retried, a bounded number of times: it refuses the request before any rotation.
- * After a lost connection, an unreadable response or a 5xx, xAI may already have rotated the token,
- * and sending the old one again can revoke the grant. The refresh ends and a later one may try again.
+ * terminal `needs_login` classification, and fallback refresh-token retention when the issuer omits a
+ * rotated refresh token.
  */
 export async function refreshGrokLegacyOAuthToken(
   refreshToken: string,
-  deps: GrokLegacyFetchDeps & { maxAttempts?: number } = {},
+  deps: GrokLegacyFetchDeps & { maxAttempts?: number; onRotated?: ReportRotatedToken } = {},
 ): Promise<OAuthCredentials> {
   if (!refreshToken.trim()) {
     throw new GrokLegacyOAuthError("needs_login", "xAI Grok (Legacy OAuth) credentials have no refresh token");
@@ -589,7 +568,10 @@ export async function refreshGrokLegacyOAuthToken(
   const sleep = deps.sleep ?? ((ms: number) => sleepWithAbort(ms, deps.signal));
   const maxAttempts = deps.maxAttempts ?? 3;
 
-  const endpoints = await discoverGrokLegacyOAuthEndpoints({ fetch: fetchFn, signal: deps.signal });
+  const endpoints = await discoverGrokLegacyOAuthEndpoints({ fetch: fetchFn, signal: deps.signal }).catch((cause: unknown) => {
+    // Nothing carried the refresh token yet.
+    throw cause instanceof Error ? Object.assign(cause, { requestNotSent: true }) : cause;
+  });
 
   for (let attempt = 1; ; attempt++) {
     let response: Response;
@@ -613,6 +595,7 @@ export async function refreshGrokLegacyOAuthToken(
       if (isRedirectRefusal(error)) throw new GrokLegacyOAuthRedirectError();
       const name = (error as { name?: string } | undefined)?.name;
       if (name === "AbortError" || name === "TimeoutError") throw error;
+      if (provenNotSent(error, endpoints.tokenEndpoint)) throw new CredentialNotSentError("xAI token endpoint could not be reached", { cause: error });
       throw new GrokLegacyOAuthError(
         "provider_unreachable",
         "xAI token refresh failed: network error",
@@ -628,6 +611,7 @@ export async function refreshGrokLegacyOAuthToken(
       if (!payload) {
         throw new GrokLegacyOAuthError("invalid_response", "xAI OAuth endpoint returned an invalid token payload");
       }
+      await reportRotatedToken(payload.refresh_token, refreshToken, deps.onRotated);
       return credentialsFromPayload(payload, now(), refreshToken);
     }
 
@@ -709,10 +693,7 @@ async function readBoundedJson(response: Response, maxBytes = MAX_QUOTA_BODY_BYT
   }
 }
 
-/**
- * Parse `cli-chat-proxy.grok.com/v1/billing?format=credits` weekly credits envelope.
- * Omitted `creditUsagePercent` is treated as `0` (proto3 default).
- */
+/** Parse `cli-chat-proxy.grok.com/v1/billing?format=credits` weekly credits envelope. */
 export function parseGrokLegacyCreditsBody(value: unknown): { percent: number; resetAt?: number } | null {
   const body = asRecord(value);
   const config = asRecord(body?.config);
@@ -754,10 +735,6 @@ export interface GrokLegacyQuotaProbeInput {
 /**
  * 0-turn billing/credits quota probe for `xAI Grok (Legacy OAuth)` against
  * `https://cli-chat-proxy.grok.com/v1/billing?format=credits`.
- *
- * Never consumes a model turn, uses `redirect: "error"`, enforces a 512 KiB body cap and 8s
- * timeout, treats HTTP 403 `[WKE=privacy-mode:legacy]` as terminal `not_eligible` (stopping
- * before any monthly fallback), and classifies 401 as `needs_login`.
  */
 export async function probeGrokLegacyCreditsQuota(
   input: GrokLegacyQuotaProbeInput,
@@ -1030,7 +1007,7 @@ export async function probeGrokLegacyCreditsQuota(
       checkedAtMs: now(),
     };
   }
-  const percent = normalizePercent((usedCents / limitCents) * 100);
+  const percent = normalizePercent((usedCents * 100) / limitCents);
   if (percent === undefined) {
     return {
       provider: GROK_LEGACY_OAUTH_PROVIDER_ID,

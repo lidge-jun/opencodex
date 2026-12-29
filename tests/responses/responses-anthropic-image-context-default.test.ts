@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { resetNormalizeStateForTests } from "../../src/adapters/anthropic-image-normalize";
 import { completion, fixture, image413 } from "../helpers/anthropic-image-413-fixture";
 
-// Captured on dev 53257cad991a21df2d0c038665824cb48ba8fa8a with the same fixture.
 const devBodyHashes = [
   "c6219a0c13033e32a8e2286d5a93cecda9e7ea0b9c9ce36d81e01c5889881d1d",
   "da2658bbb957f6d312b292a4411a5de0a62bc3a7be29e3e2cedb711dcb2370c9",

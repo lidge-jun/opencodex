@@ -3,20 +3,7 @@ import type { TranslatorBudget } from "../../lib/translator-budget";
 import { isValidCodingAgentToolNamePart } from "./tool-catalog";
 import { anthropicCacheWrite1hTokens } from "../anthropic/cache-retention";
 
-/**
- * Shared stream-json protocol for official coding-agent CLIs (CodeBuddy Code and Qoder CLI).
- *
- * The vendor speaks the Anthropic/Claude-Code `stream-json` protocol ("the naming and protocol
- * align with Anthropic Claude Code v2.1.88"). A headless turn is a newline-delimited JSON stream on stdout:
- *
- *   {"type":"system","subtype":"init", ...}
- *   {"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta",...}}}   (with --include-partial-messages)
- *   {"type":"assistant","message":{"role":"assistant","content":[{"type":"text"|"thinking"|"tool_use",...}]}}
- *   {"type":"result","subtype":"success","is_error":false,"usage":{...},"total_cost_usd":...,"session_id":...}
- *
- * Diagnostics ride stderr and are NOT protocol data. This module is pure: it never spawns a process
- * and never touches the network, so it is unit-testable against captured fixtures.
- */
+/** Shared stream-json protocol for official coding-agent CLIs (CodeBuddy Code and Qoder CLI). */
 
 /** Hard ceiling on a single buffered stdout line, so a runaway frame cannot exhaust memory. */
 export const MAX_STREAM_LINE_BYTES = 8 * 1024 * 1024;
@@ -26,22 +13,16 @@ export const MAX_STREAM_TOTAL_BYTES = 64 * 1024 * 1024;
 export const MAX_TOOL_BLOCK_STARTS = 16;
 /** Hard ceiling on projected conversation history text (characters) to prevent runaway memory. */
 export const MAX_PROJECTED_HISTORY_CHARS = 200_000;
-/**
- * Chars-per-token ratio for deriving the projected-history ceiling from the model context
- * window. Sits between the English/code (~4 chars per token) and CJK (~1.5) extremes: the
- * ceiling is a runaway-memory bound and a coarse guard against cutting history the window can
- * hold, not a token accounting - the caller-side compaction line stays the token authority.
- */
+/** Chars-per-token ratio for deriving the projected-history ceiling from the model context window. */
 const PROJECTED_HISTORY_CHARS_PER_TOKEN = 3;
 /** Absolute ceiling on a window-derived history cap, so runaway metadata cannot unbound stdin. */
 const MAX_PROJECTED_HISTORY_DERIVED_CHARS = 4_000_000;
 
 /**
- * Projected-history character ceiling for a turn, derived from the declared model context
- * window. A missing or non-finite window keeps the legacy flat cap, and the derivation never
- * lowers the cap below it: small windows change nothing, while large windows scale (a 1M-token
- * model keeps 3M characters) until the hard ceiling. The flat 200k cap predates window
- * metadata and cut long replays to roughly 50k-130k tokens of content regardless of the model.
+ * Projected-history character ceiling for a turn, derived from the declared model context window. A
+ * missing or non-finite window keeps the legacy flat cap, and the derivation never lowers the cap
+ * below it: small windows change nothing, while large windows scale (a 1M-token model keeps 3M
+ * characters) until the hard ceiling.
  */
 export function projectedHistoryCharLimit(contextWindowTokens: number | undefined): number {
   if (typeof contextWindowTokens !== "number" || !Number.isFinite(contextWindowTokens) || contextWindowTokens <= 0) {
@@ -71,12 +52,8 @@ export class CodingAgentProtocolError extends Error {
 export type StreamMessage = Record<string, unknown>;
 
 /**
- * Split an async byte stream into JSONL frames.
- *
- * Handles the streaming hazards the task calls out (§二十五): fragmented JSON across chunks, split
- * multi-byte UTF-8 (via the decoder's `stream` mode), partial trailing lines, and multiple frames in
- * one chunk. A non-empty frame that does not parse to a JSON record fails closed so corrupted
- * protocol output cannot be mistaken for a successful response.
+ * Split an async byte stream into JSONL frames. A non-empty frame that does not parse to a JSON
+ * record fails closed so corrupted protocol output cannot be mistaken for a successful response.
  */
 export async function* readJsonLines(
   chunks: AsyncIterable<Uint8Array>,
@@ -160,10 +137,7 @@ function usageFromAnthropicShape(usage: Record<string, unknown>): OcxUsage | und
   // (normalizeCostTokens drops a turn whose cache counters exceed its input).
   const freshInputTokens = count(usage.input_tokens);
   const outputTokens = count(usage.output_tokens);
-  // A snapshot is zero-only when every counter is absent or zero. Testing only the cache-read
-  // field dropped a cache-creation-only snapshot (input/output 0 with, say, 200 cache-creation
-  // tokens), and a capture-only tool leg terminated at message_stop never sees a result frame
-  // that could carry those tokens instead, so the turn under-reported usage and cost.
+  // A snapshot is zero-only when every counter is absent or zero.
   const cacheReadTotal = count(usage.cache_read_input_tokens);
   const cacheCreationTotal = count(usage.cache_creation_input_tokens);
   const cacheCreation1h = anthropicCacheWrite1hTokens(usage, cacheCreationTotal);
@@ -187,18 +161,7 @@ export function usageFromResult(message: StreamMessage): OcxUsage | undefined {
   return usage ? usageFromAnthropicShape(usage) : undefined;
 }
 
-/**
- * Fold a pre-result usage snapshot into the running partial usage.
- *
- * `message_delta` and assistant-frame snapshots are cumulative per message, but a later snapshot
- * can repeat or extend an earlier one, so each field keeps its maximum. The `result` frame stays
- * authoritative for a text-only turn; partial state exists so a capture-only tool-bridge turn —
- * which is terminated at `message_stop` before any result frame can arrive — still reports real
- * token usage instead of zero.
- * This is a cumulative single-message leg: capture-only MCP never answers, and the runner stops
- * at that assistant's message_stop. A completed CLI result is authoritative for an entire turn.
- * This maximum fold is not an accounting interface for a future persistent multi-iteration SDK.
- */
+/** Fold a pre-result usage snapshot into the running partial usage. */
 function mergePartialUsage(previous: OcxUsage | undefined, next: OcxUsage): OcxUsage {
   if (!previous) return next;
   const outputTokens = Math.max(previous.outputTokens, next.outputTokens);
@@ -231,10 +194,7 @@ function observePartialUsage(state: StreamParseState, value: unknown): void {
   if (next) state.partialUsage = mergePartialUsage(state.partialUsage, next);
 }
 
-/**
- * Mutable per-turn parse state shared across frames of one stream (§十二).
- * Thinking and text states are strictly decoupled.
- */
+/** Mutable per-turn parse state shared across frames of one stream (§十二). */
 export interface StreamParseState {
   sawPartialText: boolean;
   sawPartialThinking: boolean;
@@ -244,14 +204,9 @@ export interface StreamParseState {
   /** The final complete assistant block explicitly ends a tool-use response. */
   sawAssistantToolUseStop?: boolean;
   /**
-   * Open tool_use blocks keyed by content-block index. CodeBuddy parallel tool calls arrive
-   * as several tool_use blocks on ONE shared content-block index — intermediate blocks never
-   * receive a stop and only the final block does — while deltas for different indices (for
-   * example a long thinking block) interleave freely (observed 2026-09-25/26: four parallel
-   * calls, one counted stop, "incomplete tool call" 502 at message_stop). A single open-call
-   * slot both mis-attributes argument fragments and miscounts completions. Downstream
-   * assembly keeps a single open call, so each block is buffered and emitted atomically:
-   * when its own stop arrives, or when a new tool_use start reuses its index.
+   * Open tool_use blocks keyed by content-block index. Downstream assembly keeps a single open call,
+   * so each block is buffered and emitted atomically: when its own stop arrives, or when a new
+   * tool_use start reuses its index.
    */
   openToolBlocks?: Map<number, OpenToolBlock>;
   /** Shared request budget for tool identity and buffered argument fragments. */
@@ -338,13 +293,7 @@ function firstAssistantText(content: unknown): string | undefined {
   return parts.length > 0 ? parts.join("\n") : undefined;
 }
 
-/**
- * Map ONE protocol frame to zero or more AdapterEvents.
- *
- * Token-level streaming comes from `stream_event` frames (enabled by `--include-partial-messages`);
- * the complete `assistant` frame is only used as a fallback when no partial deltas were seen, so text
- * and thinking are never emitted twice.
- */
+/** Map ONE protocol frame to zero or more AdapterEvents. */
 export function mapStreamMessageToEvents(message: StreamMessage, state: StreamParseState): AdapterEvent[] {
   const type = asString(message.type);
   const events: AdapterEvent[] = [];
@@ -609,14 +558,6 @@ function toolBlockKey(state: StreamParseState, event: StreamMessage): number {
   return key;
 }
 
-/**
- * Resolve a delta/stop frame to an open tool block. An indexed frame only matches a block
- * opened under the same index — CodeBuddy skips stop frames for thinking blocks, and such a
- * stop must not close a tool block that happens to be open. An index-less frame resolves
- * only when exactly one block is open. Ambiguous argument deltas with multiple open blocks
- * fail the turn. On the CodeBuddy capture path, a missing-index delta or stop cannot match
- * an indexed block; an unmatched stop leaves the block open for terminal accounting.
- */
 function resolveToolBlockKey(state: StreamParseState, event: StreamMessage): number | undefined {
   const index = event.index;
   if (typeof index === "number" && Number.isInteger(index)) {
@@ -641,19 +582,15 @@ function isEmittedToolCallRepeat(state: StreamParseState, id: string, name: stri
   return true;
 }
 
-/**
- * Emit a closed block atomically — start, the buffered fragments in arrival order, end —
- * so the strictly sequential downstream bridge never sees two calls open at once.
- */
+// Emit a closed block atomically — start, the buffered fragments in arrival order, end — so the strictly
+// sequential downstream bridge never sees two calls open at once.
 function closeToolBlock(state: StreamParseState, key: number, events: AdapterEvent[], implicit = false): void {
   const block = state.openToolBlocks?.get(key);
   if (!block || !state.openToolBlocks) return;
   let argumentsJson: string | undefined;
   if (state.completeAssistantToolUse || (state.strictToolBlockCapture && (implicit || block.argParts.length > 0))) {
-    // A second start on this index is an implicit stop only when the previous call's
-    // arguments are already complete. Otherwise a later delta could be assigned to the
-    // wrong call and still produce a superficially successful tool-use turn. An explicit
-    // stop with no deltas retains the CLI's existing empty-arguments representation.
+    // A second start on this index is an implicit stop only when the previous call's arguments are
+    // already complete.
     const rawArgumentsJson = block.argParts.join("");
     let parsedArguments: unknown;
     try {
@@ -724,10 +661,9 @@ function mapRawStreamEvent(event: StreamMessage, state: StreamParseState): Adapt
         events.push({ type: "thinking_delta", thinking });
       }
     } else if (deltaType === "input_json_delta") {
-      // Tool-input streaming. Fragments are buffered under their own block index because
-      // CodeBuddy alternates deltas across interleaved parallel blocks; parsed
-      // unconditionally so a stray frame on a tools-disabled turn is ignored rather than
-      // crashing.
+      // Tool-input streaming. Fragments are buffered under their own block index because CodeBuddy
+      // alternates deltas across interleaved parallel blocks; parsed unconditionally so a stray frame on
+      // a tools-disabled turn is ignored rather than crashing.
       if (
         (state.openToolBlocks?.size ?? 0) > 1
         && (typeof event.index !== "number" || !Number.isInteger(event.index))
@@ -778,11 +714,10 @@ function mapRawStreamEvent(event: StreamMessage, state: StreamParseState): Adapt
         }
         const key = toolBlockKey(state, event);
         if (state.openToolBlocks?.has(key)) {
-          // CodeBuddy reuses one content-block index for a parallel batch: every call in the
-          // batch starts on the same index, intermediate blocks never receive a stop, and only
-          // the final block does (observed 2026-09-26: START 2 alpha, A's complete args, START 2
-          // beta, B's complete args, one STOP 2). A new start implicitly closes the previous
-          // block only after the capture path verifies its arguments form a complete object.
+          // CodeBuddy reuses one content-block index for a parallel batch: every call in the batch starts
+          // on the same index, intermediate blocks never receive a stop, and only the final block does
+          // (observed 2026-09-26: START 2 alpha, A's complete args, START 2 beta, B's complete args, one
+          // STOP 2).
           closeToolBlock(state, key, events, true);
         }
         // Repeats reserve no distinct ID, but each unfinished block retains its own lease.
@@ -844,11 +779,8 @@ function mapRawStreamEvent(event: StreamMessage, state: StreamParseState): Adapt
   }
 
   if (eventType === "message_start") {
-    // Anthropic-shaped streams report input tokens on `message_start.message.usage` and output
-    // tokens later on `message_delta.usage`. A capture-only tool leg is terminated at
-    // `message_stop`, so without this branch the synthesized done(tool_use) undercounts input
-    // tokens whenever the CLI puts them here (and `message_stop` arrives before any assistant
-    // fallback frame that would otherwise carry them).
+    // Anthropic-shaped streams report input tokens on `message_start.message.usage` and output tokens
+    // later on `message_delta.usage`.
     const messageRecord = asRecord(event.message);
     observePartialUsage(state, messageRecord?.usage);
     return events;
@@ -867,13 +799,7 @@ function mapRawStreamEvent(event: StreamMessage, state: StreamParseState): Adapt
   return events;
 }
 
-/**
- * Validate a `system/init` frame against an active capture-only tool bridge.
- *
- * With the bridge armed, the CLI must report exactly the bridge's MCP server as connected: a
- * missing or failed server means the model never saw the advertised catalog, so the turn fails
- * closed instead of silently degrading to a text-only answer.
- */
+/** Validate a `system/init` frame against an active capture-only tool bridge. */
 export function toolBridgeInitError(message: StreamMessage, serverName: string): string | undefined {
   if (message.type !== "system" || message.subtype !== "init") return undefined;
   const servers = message.mcp_servers;
@@ -954,13 +880,7 @@ export function formatMessageForHistory(message: OcxMessage, vendorNameByWire?: 
   return "";
 }
 
-/**
- * Format an isolated OpenCodex message into stream-json user message input lines.
- *
- * In stream-json mode, the official CLI stdin parser (`StreamJsonUtils.parseUserMessage`) only
- * accepts `type: "user"` frames. Writing undocumented `type: "assistant"` frames is rejected.
- * Non-user messages are therefore projected into valid user frames.
- */
+/** Format an isolated OpenCodex message into stream-json user message input lines. */
 export function buildInputLines(
   message: OcxMessage,
   options: { vendorNameByWire?: ReadonlyMap<string, string>; markUnsupportedImages?: boolean } = {},
@@ -1009,17 +929,7 @@ export function buildSystemPrompt(parsed: OcxParsedRequest): string | undefined 
   return parts.length > 0 ? parts.join("\n\n") : undefined;
 }
 
-/**
- * Build the ordered stream-json input lines for a turn (Strategy C: Legal user-message projection).
- *
- * In stream-json mode, the vendor CLI stdin parser strictly accepts `type: "user"` frames
- * (`{"type":"user","message":{"role":"user","content":...}}`).
- * Undocumented `{"type":"assistant",...}` frames are dropped by the vendor parser.
- *
- * Multi-turn history (user, assistant, tool results) is projected into a legal user message:
- * prior conversation turns are structured as bounded context text with tool results as text,
- * clearly demarcated from the current user request. Codex retains tool control; vendor tools are never invoked.
- */
+/** Build the ordered stream-json input lines for a turn (Strategy C: Legal user-message projection). */
 export function buildConversationInput(
   parsed: OcxParsedRequest,
   options: { maxHistoryChars?: number; vendorNameByWire?: ReadonlyMap<string, string>; markUnsupportedImages?: boolean } = {},
@@ -1033,14 +943,12 @@ export function buildConversationInput(
     return buildInputLines(nonDev[0]!, options);
   }
 
-  // Multi-turn conversation or history with tool results:
+  // Multi-turn conversation or history with tool results.
   const historyMessages = nonDev.slice(0, -1);
   const currentMessage = nonDev[nonDev.length - 1]!;
 
-  // History images are collected BEFORE the current message's so the attached blocks
-  // follow conversation order. The projected prose says "Prior conversation context"
-  // then "Current user request", so emitting current-turn images first contradicted
-  // the text the model reads alongside them.
+  // History images are collected BEFORE the current message's so the attached blocks follow conversation
+  // order.
   const historyImageBlocks: WireContentPart[] = [];
   for (const msg of historyMessages) {
     if (!Array.isArray(msg.content)) continue;

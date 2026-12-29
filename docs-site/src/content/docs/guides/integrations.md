@@ -218,6 +218,11 @@ one fails. If compensation also fails, a client file may be left in an intermedi
 the reported client files and retained recovery snapshots before retrying; retained state does not
 mean every client was restored or left unchanged.
 
+If you already removed the OpenCodex entries from a client's config yourself, disabling the client or running `ocx uninstall`
+only drops OpenCodex's record of them and leaves the file alone. It stops when part of an entry is left, when an entry under
+another name still uses the address of OpenCodex, when Kilo or OpenCode has the entry in another of its global config files, or when the client's config directory is missing. The message names the file.
+If the client is gone for good, create that directory again, empty, and run `ocx uninstall` once more.
+
 For Gajae built-in presets, keep the routing choice in `~/.gjc/agent/config.yml`:
 
 ```yaml
@@ -505,6 +510,20 @@ beside the others with `.corrupt` at the end of its name and stops nothing. Clin
 a damaged record, or an edit to one of the files after the interruption, stops the uninstall. Close Cline and follow the message.
 A damaged record, or one whose directory is missing, also stops every other change to Cline. The message names the record. Delete it
 only when the two files are in order or the directory is gone for good.
+
+### Codex
+
+Codex shows `recovering` when OpenCodex was killed while it changed your Codex configuration. `ocx status` and `ocx doctor` say what was interrupted and what to do.
+
+- **Connecting was interrupted.** The next `ocx start`, `ocx sync` or `ocx restore` finishes or undoes it. Edits you made since then stay.
+- **Restoring was interrupted.** OpenCodex changes nothing by itself. Run `ocx restore` to finish, or connect Codex again with its switch, or with `ocx sync` while Codex is switched on. If you added your own `[model_providers.opencodex]` table in the meantime, it stays.
+- **OpenCodex cannot tell which values it wrote.** This can happen when `config.toml` was edited at the same moment, or after a crash of version 2.100.38. Run:
+
+```bash
+ocx restore --set-aside-interrupted
+```
+
+The command saves a private backup in your Codex home and clears the interrupted record. It leaves `config.toml` as it is, so check `openai_base_url`, `experimental_realtime_ws_base_url` and `web_search` yourself. The backup holds the earlier values. Then run `ocx restore`, which removes the routing that still carries the OpenCodex marker. That also switches Codex off. To connect it again, use its switch or run `ocx restore back` while the proxy is running.
 
 ### Before you go back to an older opencodex version
 

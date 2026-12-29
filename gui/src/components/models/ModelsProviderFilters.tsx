@@ -7,7 +7,7 @@ import { CustomModelsSummary, InfoHint } from "../../pages/models-settings-panel
 import { PAGE } from "../../pages/models-shared";
 import { EmptyState, Switch } from "../../ui";
 
-export interface ModelsProviderFiltersProps {
+interface ModelsProviderFiltersProps {
   rowCount: number;
   searchInputRef?: (el: HTMLInputElement | null) => void;
   nativeProviderGroup: boolean;

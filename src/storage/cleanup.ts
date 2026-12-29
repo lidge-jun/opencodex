@@ -1,20 +1,3 @@
-/**
- * Phase 2 archived-session cleanup (issue #42 Option A).
- *
- * Preview + execute for files under `archived_sessions/` only. Active `sessions/`
- * are never touched. Default mode quarantines into `CODEX_HOME/.trash/<epoch>/`;
- * permanent delete is opt-in.
- *
- * Execution is bound to a preview digest. All candidates are staged first; any FS
- * Freezes the thread-ID set under the state write lock, persists a complete
- * satellite-backup.json before any satellite delete commit, then mutates
- * `logs_*` → `memories_*` → `goals_*` → `state_*`. Later failures restore
- * satellite rows before staged files. Success never carries soft `dbWarning` /
- * `failedPaths`.
- *
- * Implementation lives in the `./cleanup/` leaf modules; this file is the
- * stable public surface and re-exports every original name.
- */
 export { ARCHIVED_SESSIONS_DIR, TRASH_DIR } from "./cleanup/paths";
 export {
   logicalRolloutRelPath,

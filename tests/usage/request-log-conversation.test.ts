@@ -208,9 +208,6 @@ describe("reasoningReplayConversationIdFromResponsesRequest", () => {
   });
 
   test("prefers the request's own thread-id, then the parent thread, then cursor, then session_id", () => {
-    // A child agent carries both headers. Its own thread-id must own its replay record, or the
-    // child's route overwrites the parent's serving provenance and the parent loses its
-    // replayed thinking signatures on the next turn (#8632).
     expect(reasoningReplayConversationIdFromResponsesRequest({
       clientThreadId: "parent-thread",
       threadIdHeader: "thread",
@@ -266,14 +263,12 @@ describe("conversationIdFromClaudeMetadata", () => {
     for (const raw of ['{"tk":"only"}', '{ "session_id": "s" }', '["tk"]', "not json"]) {
       expect(conversationIdFromClaudeMetadata({ user_id: raw })).toBe(digest32(raw));
     }
-    // Logs search with any turn's user_id finds the session; older raw-keyed rows still match.
     expect(matchesLogConversationId(digest32(session), turn("turn-3"))).toBe(true);
     expect(matchesLogConversationId(digest32(turn("turn-3")), turn("turn-3"))).toBe(true);
     // An oversized id is never persisted, but its cache key still drops tk.
     const huge = JSON.stringify({ session_id: "s", tk: "t", pad: "x".repeat(5000) });
     expect(conversationIdFromClaudeMetadata({ user_id: huge })).toBeUndefined();
     expect(JSON.parse(claudeSessionUserId(huge))).not.toHaveProperty("tk");
-    // An oversized tk alone does not cost the session its identity (it also gates routing).
     expect(conversationIdFromClaudeMetadata({ user_id: turn("t".repeat(5000)) })).toBe(digest32(session));
   });
 });

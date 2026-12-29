@@ -1,12 +1,5 @@
-/**
- * One Cursor turn's inbound stream pipeline, split out of the live transport so each turn owns its
- * own listeners, Connect backlog, decompression, frame work and terminal settler (#8986).
- *
- * The transport dials and writes the run request; `attachCursorStreamPipeline` attaches everything that
- * reads the response for one binding (event state, push, fail, finish, abort signal). `detach()`
- * removes all of it without settling, so a held run can hand the same HTTP/2 stream to a later
- * request's pipeline without any closure from the earlier turn still reaching it.
- */
+// One Cursor turn's inbound stream pipeline, split out of the live transport so each turn owns its own
+// listeners, Connect backlog, decompression, frame work and terminal settler.
 import type http2 from "node:http2";
 import { fromBinary } from "@bufbuild/protobuf";
 import { CONNECT_FLAG_END_STREAM, CONNECT_FRAME_HEADER_BYTES, ConnectFrameError, consumeConnectFrames } from "./framing";
@@ -62,10 +55,8 @@ export const CURSOR_FIRST_FRAME_TIMEOUT_MS = 30_000;
 export const CURSOR_TIMEOUT_DESTROY_GRACE_MS = 1_000;
 
 /**
- * Single-shot terminal settlement for one Cursor turn: whichever of fail/finish wins first owns
- * the terminal; later calls are no-ops. Prevents double-terminal mutation when multiple sources
- * race (stream error + session error, end + late session error, timeout + destroy error).
- * Exported for direct unit testing — the callbacks are otherwise private to run()/open().
+ * Single-shot terminal settlement for one Cursor turn: whichever of fail/finish wins first owns the
+ * terminal; later calls are no-ops.
  */
 export function createTerminalSettler(hooks: {
   fail: (error: Error) => void;
@@ -91,9 +82,8 @@ export function createTerminalSettler(hooks: {
 }
 
 /**
- * Arm the post-close destroy fallback for a timed-out turn: close() waits for in-flight frames,
- * but a dead socket can ignore it, leaving a stalled TLS session past the timeout. Exported for
- * unit testing with fakes. The timer is unref'd so it never holds the process open.
+ * Arm the post-close destroy fallback for a timed-out turn: close() waits for in-flight frames, but a
+ * dead socket can ignore it, leaving a stalled TLS session past the timeout.
  */
 export function armTimeoutDestroyFallback(
   stream: { destroyed: boolean; destroy: () => void },
@@ -108,12 +98,7 @@ export function armTimeoutDestroyFallback(
   return timer;
 }
 
-/**
- * Classify a Connect end-stream (trailer) frame. Cursor terminates EVERY stream with this
- * frame; success is signalled by the ABSENCE of an `error` field (typically `{}`), not by the
- * absence of the frame. Returns null on success, an Error only on a real Connect error.
- * Mirrors jawcode `parseConnectEndStream` (see devlog 350.98). Exported for unit testing.
- */
+/** Classify a Connect end-stream (trailer) frame. */
 export function parseConnectEndStreamError(payload: Uint8Array): Error | null {
   try {
     const parsed = JSON.parse(new TextDecoder().decode(payload)) as {
@@ -128,11 +113,7 @@ export function parseConnectEndStreamError(payload: Uint8Array): Error | null {
   }
 }
 
-/**
- * Re-check the drain guard at grace-timer fire time and finalize turn 1 only if still drained. A
- * sibling client tool call announced after the timer was armed reopens `openToolCalls`, so this
- * returns `[]` (the pending finalize is revoked); a later drain re-arms it. Pure for unit testing.
- */
+/** Re-check the drain guard at grace-timer fire time and finalize turn 1 only if still drained. */
 export function finalizeAfterDrain(state: ReturnType<typeof createCursorProtobufEventState>): CursorServerMessage[] {
   if (state.terminated) return [];
   if (state.openToolCalls.size > 0) return [];
@@ -237,11 +218,10 @@ export function attachCursorStreamPipeline(
       settler.settleFail(new Error("Cursor transport timed out before first response"));
     }, host.input.firstFrameTimeoutMs ?? CURSOR_FIRST_FRAME_TIMEOUT_MS);
 
-    // Raw Connect backlog with a parse cursor: appends copy only the incoming
-    // chunk (amortized capacity growth), the consumed prefix is reclaimed
-    // lazily, and the RAW used length (headers included) is what the 32 MiB
-    // transport cap bounds — payload-only accounting let tiny-frame/header
-    // floods slip through.
+    // Raw Connect backlog with a parse cursor: appends copy only the incoming chunk (amortized capacity
+    // growth), the consumed prefix is reclaimed lazily, and the RAW used length (headers included) is
+    // what the 32 MiB transport cap bounds — payload-only accounting let tiny-frame/header floods slip
+    // through.
     let backlog = new Uint8Array();
     let backlogStart = 0;
     let backlogEnd = 0;
@@ -301,15 +281,10 @@ export function attachCursorStreamPipeline(
           failAndClear(endError);
           return;
         }
-        // Connect's clean END_STREAM envelope is the protocol terminal. Cursor's RunSSE body can
-        // remain open after this frame (or close through an AbortError), so waiting for HTTP EOF
-        // strands an otherwise completed turn until the outer bridge stall watchdog fires.
-        //
-        // Earlier frames in this serialized frameWork chain have already run. Preserve their real
-        // turnEnded terminal when present; otherwise finalize the clean protocol end once so open
-        // tool calls still fail closed, a text-only turn receives its normal done event, and a
-        // drained client-tool turn does not lose the pending terminal when protocol cleanup clears
-        // its grace timer.
+        // Connect's clean END_STREAM envelope is the protocol terminal. Preserve their real turnEnded
+        // terminal when present; otherwise finalize the clean protocol end once so open tool calls still
+        // fail closed, a text-only turn receives its normal done event, and a drained client-tool turn
+        // does not lose the pending terminal when protocol cleanup clears its grace timer.
         const hasPendingClientToolFinalization = host.pendingFinalize !== undefined;
         if (
           !host.expectedClose
@@ -411,11 +386,9 @@ export function attachCursorStreamPipeline(
         host.updateTransportFlowControl();
         return;
       }
-      // Cursor decode, zero-copy: frame payloads are views into the backlog, so
-      // the charge TRANSFERS — only consumed header bytes leave the counter
-      // (payload bytes stay charged and are released when each frame's work
-      // finishes). An exact 16 MiB payload therefore peaks at 16 MiB + 5, not
-      // at double its size.
+      // Cursor decode, zero-copy: frame payloads are views into the backlog, so the charge TRANSFERS —
+      // only consumed header bytes leave the counter (payload bytes stay charged and are released when
+      // each frame's work finishes).
       const decoded = consumeConnectFrames(
         backlog.subarray(backlogStart, backlogEnd),
         CURSOR_MAX_EFFECTIVE_CONNECT_PAYLOAD_BYTES,
@@ -474,10 +447,7 @@ export function attachCursorStreamPipeline(
         appended = true;
         drainPendingFrames();
       } catch (err) {
-        // Release ONLY when the reservation succeeded but the append never
-        // happened. A failed reservation charged nothing — releasing here
-        // would debit unrelated existing ownership; an appended chunk is owned
-        // by the terminal backlog cleanup.
+        // Release ONLY when the reservation succeeded but the append never happened.
         if (charged && !appended) host.releaseTransportBytes(bytes.byteLength);
         failAndClear(err instanceof Error ? err : new Error(String(err)));
       }
@@ -524,11 +494,10 @@ export function attachCursorStreamPipeline(
         expectedClose: host.expectedClose,
         elapsedMs: Date.now() - host.turnStartedAt,
       });
-      // Settle only after queued frame work drains to quiescence (the chain can
-      // extend itself while draining), then classify the terminal state:
-      // a trailing incomplete frame is a typed failure, and a zero-frame,
-      // zero-byte end without an expected close stays the existing unexpected
-      // EOF — both beat the old silent success.
+      // Settle only after queued frame work drains to quiescence (the chain can extend itself while
+      // draining), then classify the terminal state: a trailing incomplete frame is a typed failure, and
+      // a zero-frame, zero-byte end without an expected close stays the existing unexpected EOF — both
+      // beat the old silent success.
       void (async () => {
         let previous: Promise<void>;
         do {

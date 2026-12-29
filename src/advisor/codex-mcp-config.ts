@@ -13,6 +13,7 @@ import {
   publishConfigWrite,
   withConfigWriteLock,
 } from "../codex/config-write-lock";
+import { settleCodexChangeBeforeEdit } from "../codex/change-record";
 import { encodeBasicString } from "../codex/prompt-layers/encoding";
 import { dominantEol } from "../codex/prompt-layers/toml-edit";
 import { parseTomlWithWideIntegers, rootAssignmentKey, rootSourceLines } from "../codex/toml-source-lines";
@@ -156,6 +157,7 @@ export function syncCodexAdvisorRegistrationWithRecord(
   try {
     const locked = withConfigWriteLock(configPath, (held): RecordedEdit => {
       const canonical = assertConfigWriteDestination(configPath, held);
+      const unsettled = settleCodexChangeBeforeEdit(held);
       const original = readConfig(canonical);
       const content = original ?? "";
       const before = parse(content);
@@ -206,7 +208,7 @@ export function syncCodexAdvisorRegistrationWithRecord(
         throw new Error("The Codex Advisor edit would affect unrelated configuration");
       }
       const off = registration ? clientWriteRefusal() : null;
-      if (off) return { ok: false, changed: false, error: off };
+      if (unsettled ?? off) return { ok: false, changed: false, error: (unsettled ?? off)! };
       publishConfigWrite(configPath, held, (destination, hooks) => atomicWriteFileNoFollowUnclaimed(destination, next, {
         ...hooks,
         validateBeforeRename: (path) => {

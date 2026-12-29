@@ -1,17 +1,3 @@
-/**
- * An explicit custom row outranks the provider-level vision hints.
- *
- * The reported defect: a model the operator had added as a manual custom row with
- * `inputModalities: ["text", "image"]` still had every attachment replaced by the omission
- * marker. The catalog half was already correct — `src/codex/catalog/routed-gather.ts` copies
- * `customModels[].inputModalities` onto the advertised row, which is why the dashboard showed
- * "text, image" — while the request path consulted only `providers[].noVisionModels` and
- * `modelInputModalities` and concluded text-only. One config, two answers.
- *
- * These tests pin the precedence at the request-path seam (`requiresVisionPreprocessing`) and at
- * the shared capability predicate (`modelAcceptsImageInput` / `isVisionSidecarConsumer`), which
- * is what the sidecar picker and the web-search verbalizer read.
- */
 import { describe, expect, test } from "bun:test";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 import {
@@ -90,19 +76,12 @@ describe("custom row outranks provider vision hints", () => {
   });
 
   test("an audio-only custom row is image-incapable in both predicates", () => {
-    // The declaration answers "can this model take an image", not "is it a text model". A row
-    // that lists only audio excludes image input exactly as `["text"]` does, so the wider
-    // `includes("text")` test this branch used to apply made the two predicates disagree and
-    // sent the attachment to a model that cannot read it.
     const config = configWith([{ ...imageRow, inputModalities: ["audio"] }]);
     expect(requiresVisionPreprocessing(config, config.providers[PROVIDER]!, MODEL, PROVIDER)).toBe(true);
     expect(modelAcceptsImageInput(config, { provider: PROVIDER, id: MODEL })).toBe(false);
   });
 
   test("a custom row lets a provider-declared text-only model serve as the routed describer", () => {
-    // `usableRoutedVisionModel` used to AND a provider-only `isModelTextOnly` on top of
-    // `modelAcceptsImageInput`. That second check never saw a custom row, so a describer the
-    // operator had declared image-capable was refused for the very provider hint the row overrides.
     const request = parseRequest({
       model: "main/blind",
       input: [{ type: "message", role: "user", content: [{ type: "input_image", image_url: "data:image/png;base64,aGVsbG8taW1hZ2U=" }] }],
@@ -147,8 +126,6 @@ describe("custom row outranks provider vision hints", () => {
   });
 
   test("an explicit custom row outranks a noVisionModels listing on a native candidate", () => {
-    // The native arm used to check the sidecar hints before the custom row, so a listing the
-    // catalog had already overridden still forced text-only on the request path.
     const config = configWith([imageRow]);
     expect(modelAcceptsImageInput(config, { provider: PROVIDER, id: MODEL, native: true })).toBe(true);
   });

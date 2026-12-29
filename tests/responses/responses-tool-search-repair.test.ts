@@ -532,9 +532,6 @@ describe("routed Responses tool-search compatibility", () => {
   });
 
   test("history-only replay still arms restoration for the lowered call", () => {
-    // A turn may replay tool_search history WITHOUT re-declaring the tool. The history is
-    // lowered to function_call either way, so leaving \`names\` empty would hand the client a
-    // public function_call for what it issued as a private search call.
     const { body, names } = rewriteRoutedToolSearchForUpstream({
       model: "fixture/deepseek-v4-flash",
       tools: [{ type: "function", name: "read_file", parameters: { type: "object" } }],
@@ -560,7 +557,6 @@ describe("routed Responses tool-search compatibility", () => {
   test("overflow keeps suppressing frames for an already-restored routed item", () => {
     const rewrite = createRoutedToolSearchRestoreBlockRewrite(new Set(["tool_search"]));
 
-    // Open and restore a routed item.
     const opened = rewrite(frame("response.output_item.added", {
       output_index: 0,
       item: { type: "function_call", id: "fc_search", name: "tool_search", arguments: "" },

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { useCodexCreditsVisibility } from "../src/hooks/useCodexCreditsVisibility";
 import { CodexAccountPoolPageHead } from "../src/components/codex-account-pool-main-card";
 import CodexAccountPool from "../src/components/CodexAccountPool";
@@ -10,9 +10,7 @@ import { en } from "../src/i18n/en";
 import { I18nContext, interpolate, type TFn } from "../src/i18n/shared";
 
 const t: TFn = (key, vars) => interpolate(en[key], vars);
-const globals = ["document", "window", "navigator", "localStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<string, unknown>;
-let win: Window;
+let dom: DomHarness;
 let host: HTMLElement;
 let root: Root;
 let unmounted: boolean;
@@ -44,28 +42,29 @@ function button() { return host.querySelector<HTMLButtonElement>(".codex-auth-cr
 function writes() { return requests.filter(r => r.init?.method === "PUT"); }
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)]));
-  win = new Window({ url: "http://localhost/" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document }, window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator }, localStorage: { configurable: true, value: win.localStorage },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
-  requests = []; feedback = []; reloads = []; unmounted = false;
+  dom = installDom({ saveGlobals: ["fetch"], createHost: true });
+  host = dom.host;
+  requests = [];
+  feedback = [];
+  reloads = [];
+  unmounted = false;
   reload = async refresh => { reloads.push(refresh); return true; };
   respond = async (_url, init) => response({ showCodexCredits: init?.method === "PUT" ? true : false });
-  Object.defineProperty(globalThis, "fetch", { configurable: true, value: async (input: string, init?: RequestInit) => {
-    requests.push({ url: String(input), init }); return respond(String(input), init);
-  } });
-  host = win.document.createElement("div") as unknown as HTMLElement;
-  win.document.body.appendChild(host as never);
+  dom.setFetch((async (input: string, init?: RequestInit) => {
+      requests.push({ url: String(input), init }); return respond(String(input), init);
+    }) as typeof fetch);
   root = createRoot(host);
 });
 afterEach(async () => {
-  if (!unmounted) await act(async () => { root.unmount(); });
-  clearClientResourceStoresForTests();
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] });
-  await win.happyDOM.close();
+  try {
+    if (!unmounted) await act(async () => { root.unmount(); });
+  } finally {
+    try {
+      clearClientResourceStoresForTests();
+    } finally {
+      await dom.teardown();
+    }
+  }
 });
 
 test("settings stays undefined and switch absent until GET resolves; cleanup aborts the read", async () => {
@@ -177,7 +176,6 @@ test("CodexAccountPool hides main and pool rows after disable even when account 
   expect(host.querySelectorAll(".quota-row--codex-credits")).toHaveLength(0);
   expect(host.textContent).toContain(en["codexAuth.quotaRefreshFailed"]);
 });
-
 
 test("a quota-settings retry cannot cancel a credits write or let its GET overwrite the mutation", async () => {
   const write = deferred<Response>();

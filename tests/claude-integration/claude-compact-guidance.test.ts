@@ -8,12 +8,6 @@ import { anthropicToResponsesTranslation, nativeAnthropicProjection } from "../.
 import { createTranslatorBudget } from "../../src/lib/translator-budget";
 import { messagesConversationToIr } from "../../src/protocols/codecs/messages-ir";
 
-/**
- * The structural shape of Claude Code's compact prompt (observed from 2.1.346, 2.1.348 and 2.1.351
- * on the wire): a text-only preamble, the numbered sections, examples, an optional
- * "Additional Instructions:" section carrying `/compact <args>`, and a closing tool reminder.
- * Section bodies are placeholders; only the anchors matter.
- */
 function compactPrompt(args?: string): string {
   const sections = [
     "1. Primary Request and Intent:", "2. Key Technical Concepts:", "3. Files and Code Sections:", "4. Errors and fixes:",
@@ -89,7 +83,6 @@ describe("compact guidance placement", () => {
     const text = guided(body(compactPrompt("keep it under 500 words")))!;
     expect(text).toContain(`${CLAUDE_COMPACT_GUIDANCE}\n\nAdditional Instructions:\nkeep it under 500 words\n\nREMINDER:`);
     expect(text.indexOf(CLAUDE_COMPACT_GUIDANCE)).toBe(text.lastIndexOf(CLAUDE_COMPACT_GUIDANCE));
-    // The paragraph itself defers to any length or detail the user asked for.
     expect(CLAUDE_COMPACT_GUIDANCE).toContain("ask for a different length or level of detail, follow them instead");
   });
 
@@ -175,7 +168,6 @@ describe("claudeCode.compactGuidance on translated routes", () => {
   });
 
   test("reaches the final prompt of a long synthetic history on both translated lanes", () => {
-    // Issue #9691 reported a 1,937-message synthetic history; keep the same shape offline.
     const history = Array.from({ length: 1_936 }, (_, index) => ({
       role: index % 2 === 0 ? "user" : "assistant",
       content: `history-${index} ${"context ".repeat(64)}`,

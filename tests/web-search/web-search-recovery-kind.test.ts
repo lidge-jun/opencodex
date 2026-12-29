@@ -30,9 +30,6 @@ async function collectSse(stream: ReadableStream<Uint8Array>): Promise<{ event?:
     });
 }
 
-// An account rotation and a key rotation are different operator-facing events, and the
-// rotated fetch's recovery kind is the only place the attempt row records which happened.
-// The loop used to hardcode `key-429` for both.
 test("429 rotation reports the rotator's recovery kind", async () => {
   globalThis.fetch = (() => Promise.resolve(new Response(
     'event: response.completed\ndata: {"type":"response.completed"}\n\n',

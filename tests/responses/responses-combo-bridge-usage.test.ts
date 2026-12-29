@@ -9,11 +9,6 @@ import type { RequestLogContext } from "../../src/server/request-log";
 import type { OcxConfig, OcxUsage } from "../../src/types";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 
-/**
- * A combo child logs into its own context and the combo copies it into the request context when
- * the child commits. The bridge binds the adapter usage on the child, possibly before that commit
- * and normally after it. Only the child that commits may hand its usage to the request context.
- */
 let releaseSpendHome: (() => void) | undefined;
 const reset = (): void => {
   clearComboSelectionState();
@@ -57,13 +52,11 @@ const usageOf = (credits: number): OcxUsage => ({
 
 interface Child {
   provider: string;
-  /** The request context the combo writes the row from. */
   parent: RequestLogContext;
   log: RequestLogContext;
   options: HandleResponsesOptions;
 }
 
-/** Stands in for the bridge: binds usage on the child's own context, as bindKeyUsageFromBridge does. */
 function bind(child: Child, usage: OcxUsage): void {
   child.log.usageFromBridge = true;
   child.log.usage = usage;
@@ -131,7 +124,6 @@ describe("combo hands the committed child's bridge usage to the request context"
     const usage = usageOf(0.05);
     const run = await runCombo(child => {
       bind(child, usage);
-      // The commit has not happened yet, so nothing may reach the request context from here.
       expect(child.parent.usage).toBeUndefined();
       return ok();
     });

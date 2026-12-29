@@ -3,9 +3,6 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-/**
- * bf16.ai account balance and concurrency probe (`GET /v1/me`).
- */
 import {
   clearProviderQuotaCache,
   fetchProviderApiKeyQuotas,

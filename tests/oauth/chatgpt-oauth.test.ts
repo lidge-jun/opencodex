@@ -162,19 +162,19 @@ describe("ChatGPT OAuth constants", () => {
 
 describe("codex-account-store constants sync", () => {
   test("uses same auth.openai.com endpoint as chatgpt.ts", async () => {
-    const source = await Bun.file("src/codex/account-store.ts").text();
-    expect(source).toContain("auth.openai.com/oauth/token");
+    const source = await Bun.file("src/codex/pool-token-exchange.ts").text();
+    expect(source).toContain("codexAccountFetch(id)(CHATGPT_TOKEN_URL");
     expect(source).not.toContain("auth0.openai.com");
   });
 
   test("uses same client_id as chatgpt.ts", async () => {
-    const source = await Bun.file("src/codex/account-store.ts").text();
-    expect(source).toContain("app_EMoamEEZ73f0CkXaXp7hrann");
+    const source = await Bun.file("src/codex/pool-token-exchange.ts").text();
+    expect(source).toContain("client_id: CHATGPT_CLIENT_ID");
     expect(source).not.toContain("DRivsnm2Mu42T3KOpqdtwB3NYviHYzwD");
   });
 
   test("uses official JSON contract for pool and main refresh", async () => {
-    const source = await Bun.file("src/codex/account-store.ts").text();
+    const source = await Bun.file("src/codex/pool-token-exchange.ts").text();
     const mainSource = await Bun.file("src/codex/main-account.ts").text();
     expect(source).toContain('"Content-Type": "application/json"');
     expect(mainSource).toContain('"Content-Type": "application/json"');

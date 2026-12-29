@@ -3,20 +3,16 @@ import { Button } from "@/components/ui-v2/button";
 import { Banner } from "../components/v2-startup/primitives";
 import { IconRefresh } from "../icons";
 import { useI18n } from "../i18n/shared";
+import { cachedDateFormatter } from "../intl-formatters";
 import { fetchLinkDiagnostics, type LinkDiagnosticView, type LinkDiagnosticsView } from "../remote-link-diagnostics-api";
 
 const MISSING = <span className="text-fg-subtle">—</span>;
 
 type DiagnosticsState = { kind: "idle" } | { kind: "loading" } | { kind: "ready"; view: LinkDiagnosticsView } | { kind: "error" };
 
-const dateFormats = new Map<string, Intl.DateTimeFormat>();
+const DIAGNOSTIC_TIME_OPTIONS: Intl.DateTimeFormatOptions = { dateStyle: "short", timeStyle: "medium" };
 function formatTime(locale: string, timestamp: number): string {
-  let format = dateFormats.get(locale);
-  if (!format) {
-    format = new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "medium" });
-    dateFormats.set(locale, format);
-  }
-  return format.format(new Date(timestamp));
+  return cachedDateFormatter(locale, DIAGNOSTIC_TIME_OPTIONS).format(new Date(timestamp));
 }
 
 function stateText(record: LinkDiagnosticView): string | null {
@@ -24,10 +20,6 @@ function stateText(record: LinkDiagnosticView): string | null {
   return record.state ?? null;
 }
 
-/**
- * Read-only view of this runtime's bounded link diagnostics (GET /api/link/diagnostics). It loads
- * only when opened, so the Remote Link page makes no extra request until an operator asks for it.
- */
 export function RemoteLinkDiagnostics({ apiBase }: { apiBase: string }): ReactElement {
   const { t, locale } = useI18n();
   const [open, setOpen] = useState(false);

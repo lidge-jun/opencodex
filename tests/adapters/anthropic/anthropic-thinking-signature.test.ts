@@ -230,7 +230,6 @@ describe("parser ocxr1 decode + anthropic replay", () => {
     });
     const assistant = parsed.context.messages.find(m => m.role === "assistant");
     const thinking = (assistant as unknown as { content: OcxThinkingContent[] }).content.find(p => p.type === "thinking");
-    // placeholder JSON.stringify signature — adapter's validity gate rejects it on replay
     expect(thinking?.signature?.startsWith("{")).toBe(true);
   });
 
@@ -325,7 +324,6 @@ describe("passthrough scrub of ocxr1 envelopes", () => {
         { type: "reasoning", id: "rs_1", summary: [], encrypted_content: OCX_REASONING_PREFIX + Buffer.from(JSON.stringify({ sig: "RealSig1234567890==" })).toString("base64") },
       ],
     };
-    // Build the outgoing request the adapter would send; the ocxr1 envelope must be stripped.
     const req = await adapter.buildRequest(parseRequest(body));
     expect(req.body ?? "").not.toContain(OCX_REASONING_PREFIX);
     expect(req.body ?? "").toContain('"rs_1"'); // reasoning item itself survives

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, useEffect, useState } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
@@ -7,9 +8,8 @@ import ProviderModels from "../src/components/provider-workspace/ProviderModels"
 import type { WorkspaceItem } from "../src/provider-workspace/catalog";
 import type { ModelRow } from "../src/pages/models-shared";
 
-const globals = ["document", "window", "navigator", "localStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
 const originalFetch = globalThis.fetch;
-let previousGlobals: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let testWindow: Window;
 let root: Root | undefined;
 let container: HTMLElement;
@@ -27,38 +27,40 @@ const item: WorkspaceItem = { name: "AiCodeWith", adapter: "openai-chat", baseUr
 const row = (id: string, overrides: Partial<ModelRow> = {}): ModelRow => ({ provider: "AiCodeWith", id, namespaced: `AiCodeWith/${id}`, disabled: false, ...overrides });
 
 beforeEach(() => {
-  previousGlobals = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/#providers/workspace" });
-  Object.defineProperty(testWindow.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
-  custom = []; rows = [row("claude-opus-5")]; posts = []; refreshes = 0; ready = true;
-  postReply = undefined; getReply = undefined;
-  globalThis.fetch = (async (input, init) => {
-    expect(String(input)).toBe("http://localhost:10100/api/custom-models");
-    if (!init?.method || init.method === "GET") return getReply ? getReply() : Response.json(custom);
-    expect(init.method).toBe("POST");
-    const body = JSON.parse(String(init.body)) as { provider: string; modelId: string };
-    posts.push(body);
-    const record = { id: `custom-${posts.length}`, ...body };
-    if (postReply) return postReply(record);
-    custom.push(record);
-    rows.push(row(record.modelId, { provider: record.provider, namespaced: `${record.provider}/${record.modelId}`, custom: true, customId: record.id }));
-    return Response.json({ ...record, catalogRefresh: committed }, { status: 201 });
-  }) as typeof fetch;
+  dom = installDom({ url: "http://localhost/#providers/workspace", navigatorLanguage: "en-US", saveGlobals: ["fetch"] });
+  testWindow = dom.window;
+  custom = [];
+  rows = [row("claude-opus-5")];
+  posts = [];
+  refreshes = 0;
+  ready = true;
+  postReply = undefined;
+  getReply = undefined;
+  dom.setFetch((async (input, init) => {
+      expect(String(input)).toBe("http://localhost:10100/api/custom-models");
+      if (!init?.method || init.method === "GET") return getReply ? getReply() : Response.json(custom);
+      expect(init.method).toBe("POST");
+      const body = JSON.parse(String(init.body)) as { provider: string; modelId: string };
+      posts.push(body);
+      const record = { id: `custom-${posts.length}`, ...body };
+      if (postReply) return postReply(record);
+      custom.push(record);
+      rows.push(row(record.modelId, { provider: record.provider, namespaced: `${record.provider}/${record.modelId}`, custom: true, customId: record.id }));
+      return Response.json({ ...record, catalogRefresh: committed }, { status: 201 });
+    }) as typeof fetch);
 });
 
 afterEach(async () => {
-  if (root) await act(async () => { root!.unmount(); });
-  root = undefined;
-  globalThis.fetch = originalFetch;
-  testWindow.close();
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
+  try {
+    await dom.unmount(root);
+  } finally {
+    try {
+      root = undefined;
+      globalThis.fetch = originalFetch;
+    } finally {
+      await dom.teardown();
+    }
+  }
 });
 
 async function mount(options: { item?: WorkspaceItem; available?: string[]; live?: boolean; selected?: string[] } = {}) {

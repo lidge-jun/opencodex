@@ -27,11 +27,9 @@ export type CodeBuddyAdapterDeps = CodingAgentDeps;
 
 const CODEBUDDY_MCP_SERVER_PATH = fileURLToPath(new URL("./mcp-server.ts", import.meta.url));
 
-/**
- * Tool-bridge contract lines appended to the system prompt when a catalog is advertised.
- * Mirrors the capture-only design: the model may propose calls, the external Codex client
- * alone performs approval, sandboxing, and execution.
- */
+// Tool-bridge contract lines appended to the system prompt when a catalog is advertised. Mirrors the
+// capture-only design: the model may propose calls, the external Codex client alone performs approval,
+// sandboxing, and execution.
 const TOOL_BRIDGE_SYSTEM_PROMPT = [
   "Your built-in tools and user-configured MCP servers are disabled.",
   "When an isolated opencodex MCP catalog is present, you may call only those listed tools.",
@@ -41,12 +39,8 @@ const TOOL_BRIDGE_SYSTEM_PROMPT = [
 ].join("\n");
 
 /**
- * Build the scoped child-process environment for a CodeBuddy turn (§六/§十四).
- *
- * The region switch and credential are layered on top of the shared base env, which never inherits a
- * parent `CODEBUDDY_*`. `CODEBUDDY_CODE_DISABLE_BACKGROUND_TASKS=1` matches the vendor SDK's own
- * single-shot behavior (a `-p` turn stops at the first result and cannot receive cross-turn
- * background push-back).
+ * Build the scoped child-process environment for a CodeBuddy turn (§六/§十四). The region switch and
+ * credential are layered on top of the shared base env, which never inherits a parent `CODEBUDDY_*`.
  */
 export function buildChildEnv(profile: CodeBuddyProfile, apiKey: string): Record<string, string> {
   return {
@@ -57,16 +51,7 @@ export function buildChildEnv(profile: CodeBuddyProfile, apiKey: string): Record
   };
 }
 
-/**
- * Build the headless CLI arguments (§七/§十一).
- *
- * Tool ownership stays with Codex: `--tools ""` disables every built-in tool and `--strict-mcp-config`
- * (with no `--mcp-config`) blocks MCP tools, so the CLI can neither read, write, exec, nor browse the
- * workspace. `-y/--dangerously-skip-permissions` is deliberately NOT passed, so any operation that
- * would require authorization is blocked. The turn is a single text/reasoning pass over stream-json
- * unless the request carries a tool catalog: then the capture-only MCP bridge advertises exactly
- * that catalog (see `tool-bridge.ts` / `mcp-server.ts`) and the CLI still executes nothing itself.
- */
+/** Build the headless CLI arguments (§七/§十一). */
 export function buildArgs(
   profile: CodeBuddyProfile,
   parsed: OcxParsedRequest,

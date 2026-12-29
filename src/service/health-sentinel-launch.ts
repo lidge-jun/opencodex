@@ -1,15 +1,3 @@
-/**
- * Start the opt-in service health sentinel beside a managed service proxy (#6671).
- *
- * The sentinel (health-sentinel-main.ts) is a separate process with its own event loop. It asks
- * this proxy's `/healthz` and, if the proxy stays alive but stops answering, terminates it so the
- * service manager restarts it. This module decides whether to start one, starts it, and stops it
- * on shutdown. It never blocks startup: spawning is synchronous and fire-and-forget, and every
- * failure is logged and ignored.
- *
- * Only a managed service child gets a sentinel. A foreground `ocx start` has nobody to restart it,
- * a desktop sidecar has the app's own supervisor, and a sibling proxy is not the service.
- */
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";

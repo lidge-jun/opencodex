@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, type ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
@@ -16,42 +17,48 @@ import * as ui from "../src/startup-health-ui";
  * destination follow the Desktop reading; every browser reading keeps the original step.
  */
 
-const names = ["document", "window", "navigator", "localStorage", "sessionStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let saved: Record<string, PropertyDescriptor | undefined>;
+let dom: DomHarness | null = null;
 let win: Window;
 let root: Root | undefined;
 let health: unknown;
 
 function install(url: string) {
-  win = new Window({ url });
-  win.localStorage.setItem("ocx-lang", "en");
-  for (const name of names.filter(value => value !== "fetch")) {
-    Object.defineProperty(globalThis, name, { configurable: true, value: name === "IS_REACT_ACT_ENVIRONMENT" ? true : Reflect.get(win, name) });
-  }
+  const prevFetch = dom ? globalThis.fetch : undefined;
+  dom?.restore();
+  dom = installDom({
+    url,
+    lang: "en",
+    windowGlobals: ["sessionStorage"],
+    saveGlobals: ["fetch"],
+    ...(prevFetch ? { fetch: prevFetch } : {}),
+  });
+  win = dom.window;
 }
 
 beforeEach(() => {
-  saved = Object.fromEntries(names.map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
   install("http://localhost/#home");
   clearClientResourceStoresForTests();
-  globalThis.fetch = (async (input: RequestInfo | URL) => {
+  dom!.setFetch((async (input: RequestInfo | URL) => {
     const path = new URL(String(input), "http://localhost/").pathname;
     if (path === "/api/startup-health") return Response.json(typeof health === "function" ? (health as () => unknown)() : health);
     if (path === "/api/config") return Response.json({ providers: {} });
     if (path === "/api/logs") return Response.json({ logs: [] });
     if (path === "/api/settings") return Response.json({ codexAutoStart: true, codexRuntime: { version: "x" } });
     return Response.json({});
-  }) as typeof fetch;
+  }) as typeof fetch);
 });
 
 afterEach(async () => {
-  if (root) await act(async () => { root!.unmount(); });
-  root = undefined;
-  clearClientResourceStoresForTests();
-  win.close();
-  for (const name of names) {
-    if (saved[name]) Object.defineProperty(globalThis, name, saved[name]!);
-    else Reflect.deleteProperty(globalThis, name);
+  try {
+    await dom?.unmount(root);
+  } finally {
+    try {
+      root = undefined;
+      clearClientResourceStoresForTests();
+    } finally {
+      await dom?.teardown();
+      dom = null;
+    }
   }
 });
 

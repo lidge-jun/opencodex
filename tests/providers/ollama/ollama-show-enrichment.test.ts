@@ -111,7 +111,6 @@ describe("ollama /api/show — context enrichment", () => {
       const shows = stub.probe.calls.filter(c => c.url.endsWith("/api/show"));
       expect(shows).toHaveLength(1);
       expect(JSON.parse(shows[0].body)).toEqual({ model: "glm-5.3" });
-      // /v1/models remains the roster call
       expect(stub.probe.calls.some(c => c.url.endsWith("/v1/models"))).toBe(true);
     } finally {
       stub.uninstall();
@@ -224,7 +223,6 @@ describe("ollama /api/show — failure behavior", () => {
       const models = await gatherRoutedModels(withStubbedProviderFetch(config()));
       const found = row(models, "big-model");
       expect(found).toBeDefined();
-      // Bounded reader discarded the oversized payload: no fabricated context window.
       expect(found?.contextWindow).toBeUndefined();
     } finally {
       stub.uninstall();
@@ -351,7 +349,6 @@ describe("ollama /api/show — payload extraction contract", () => {
     expect(ollamaShowMetadataFromPayload({
       model_info: { "general.architecture": "arch", "a.context_length": 1, "b.context_length": 2 },
     })?.contextWindow).toBeUndefined();
-    // Nonsense payloads yield nothing (no fabricated metadata).
     expect(ollamaShowMetadataFromPayload(null)).toBeUndefined();
     expect(ollamaShowMetadataFromPayload("nope")).toBeUndefined();
   });

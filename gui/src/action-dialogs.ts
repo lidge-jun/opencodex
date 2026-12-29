@@ -1,54 +1,24 @@
-/**
- * In-page replacements for the three platform dialogs the desktop app cannot draw.
- *
- * wry implements exactly three `WKUIDelegate` methods — the file open panel, the media
- * capture permission request, and window creation for a navigation action — and WKWebView
- * draws no JavaScript dialog when its UI delegate does not implement the matching panel
- * method. Inside the app `confirm()` therefore returns false without drawing anything,
- * `alert()` draws nothing at all, and `prompt()` cannot collect input. Every consent gate
- * and every result report written against those three was silently declined or silently
- * swallowed while the same dashboard worked in a browser, which is why the failure read as
- * "the app is broken" rather than "the dashboard is broken".
- * See devlog/_fin/260921_app_runtime_ownership/050_webview_dialogs.md.
- *
- * These helpers keep the call-site shape the platform dialogs had — ask, await an answer,
- * act on it — so the surrounding control flow survives the replacement unchanged, above
- * all the part that matters: a refusal still issues no request. They are built
- * imperatively rather than as React components because the callers are hooks, inline event
- * handlers and a shared restart controller rather than one subtree. `admin-token-dialog.ts`
- * already answers the same problem the same way, and this reuses its dismissal, focus and
- * validation behaviour along with the modal classes in `styles.css`.
- */
+// In-page replacements for confirm/alert/prompt: wry/WKWebView does not implement those WKUIDelegate panels.
 import { getActiveLocale, type Locale } from "./i18n/shared";
 import { getCatalogOrFallback, getLoadedCatalog, loadLocaleCatalog } from "./i18n/loader";
 
 /** Keeps element ids unique when two dialogs are opened in one document. */
 let dialogSequence = 0;
 
-export interface ConfirmActionOptions {
+interface ConfirmActionOptions {
   /** The question. Blank lines separate paragraphs, the way `confirm()` rendered them. */
   message: string;
   /** Label of the accepting button. Defaults to the shared OK label. */
   confirmLabel?: string;
   /** `danger` marks an action that destroys, interrupts or disconnects something. */
   tone?: "default" | "danger";
-  /**
-   * Withdraws the question. A consent names a subject, and a dialog that outlives its
-   * subject — the surface unmounted, the backend target changed — is no longer asking about
-   * the thing the user would be approving. Aborting resolves it as a refusal.
-   */
   signal?: AbortSignal;
   /** Replacement focus target if the original trigger was removed while the dialog was open. */
   restoreFocusFallback?: (previouslyFocused: HTMLElement | null) => HTMLElement | null;
-  /**
-   * Overrides the active locale; these dialogs mount synchronously outside the React provider
-   * using the loaded catalog (falling back to English if unloaded), so non-English callers
-   * outside `LanguageProvider` should preload via `loadLocaleCatalog(locale)`.
-   */
   locale?: Locale;
 }
 
-export interface RequestTextValueOptions {
+interface RequestTextValueOptions {
   /** Field label — the string the platform `prompt()` showed above its input. */
   message: string;
   /** Pre-filled value, matching `prompt()`'s second argument. */
@@ -57,10 +27,6 @@ export interface RequestTextValueOptions {
   confirmLabel?: string;
   /** Longest accepted value, when the route states one. */
   maxLength?: number;
-  /**
-   * Mirrors a server contract for immediate feedback. Returns the message to show, or
-   * null to accept. A rejected value keeps the dialog open and issues no request.
-   */
   validate?: (value: string) => string | null;
   /** Withdraws the question; see `ConfirmActionOptions.signal`. */
   signal?: AbortSignal;
@@ -81,13 +47,6 @@ interface ModalShell<T> {
   finish: (value: T) => void;
 }
 
-/**
- * Opens a modal `<dialog>` that resolves exactly once.
- *
- * `cancelValue` answers every dismissal the user did not spell out — Escape, the backdrop,
- * the Cancel button — because a surface that cannot say how it was closed is precisely how
- * the undrawn `confirm()` became indistinguishable from a deliberate refusal.
- */
 function openModal<T>(
   locale: Locale,
   cancelValue: T,
@@ -98,12 +57,6 @@ function openModal<T>(
   if (!getLoadedCatalog(locale)) void loadLocaleCatalog(locale).catch(() => {});
   const messages = getCatalogOrFallback(locale);
   const id = `opencodex-action-dialog-${++dialogSequence}`;
-  /*
-   * Duck-typed rather than `instanceof HTMLElement`. These helpers are reached from a dozen
-   * components, and a constructor identity check binds every one of their callers to a
-   * realm that happens to expose the global — which is not true of a document handed in
-   * from elsewhere, and is not true of most of this package's DOM tests.
-   */
   const active = document.activeElement as { focus?: unknown; isConnected?: boolean } | null;
   const previouslyFocused = typeof active?.focus === "function" ? (active as HTMLElement) : null;
   let settled = false;
@@ -147,22 +100,10 @@ function openModal<T>(
     }
   };
 
-  /*
-   * A dialog mounted on <body> outlives the React subtree that opened it. Navigating with
-   * Back/Forward while one is open would leave it on screen, and accepting it afterwards
-   * would resume a closed-over handler against a page the user has already left — removing
-   * an account or revoking a device from a surface they cannot see. Navigation is therefore
-   * a refusal, using the same two events the shell already treats as leaving a page.
-   */
   function dismissOnNavigation(): void {
     finish(cancelValue);
   }
 
-  /*
-   * Escape at the document, not just at the dialog. With `showModal` the dialog reports its
-   * own "cancel" event and this never fires; without it the element is merely open, so a
-   * dialog-level listener would miss Escape as soon as focus sat anywhere else.
-   */
   function dismissOnEscape(event: KeyboardEvent): void {
     if (event.key === "Escape") finish(cancelValue);
   }
@@ -182,13 +123,6 @@ function openModal<T>(
   if (typeof dialog.showModal === "function") {
     dialog.showModal();
   } else {
-    /*
-     * This path exists for DOM implementations without `showModal` — this package's test
-     * DOM is one. It is not a modality boundary: setting `open` neither makes the rest of
-     * the document inert nor traps focus, and pretending otherwise would be worse than
-     * saying so. Every browser surface the dashboard ships to implements `showModal`, and
-     * takes the branch above. Escape is still answered, at the document.
-     */
     dialog.setAttribute("open", "");
     document.addEventListener("keydown", dismissOnEscape);
   }
@@ -210,12 +144,6 @@ function appendMessage(form: HTMLFormElement, bodyId: string, message: string, t
   return body;
 }
 
-/**
- * Asks for consent and resolves true only when the user accepted.
- *
- * Every other outcome — Cancel, Escape, the backdrop — resolves false, so a caller written
- * as `if (!await confirmAction(...)) return;` keeps the refusal path it already had.
- */
 export function confirmAction(options: ConfirmActionOptions): Promise<boolean> {
   const locale = options.locale ?? getActiveLocale();
   const messages = getCatalogOrFallback(locale);
@@ -253,12 +181,6 @@ export function confirmAction(options: ConfirmActionOptions): Promise<boolean> {
   });
 }
 
-/**
- * Collects one line of text and resolves it, or null when the user declined.
- *
- * Null is the same answer `prompt()` returned on cancel, so callers keep their
- * `if (entered === null) return;` guard and still issue no request on a refusal.
- */
 export function requestTextValue(options: RequestTextValueOptions): Promise<string | null> {
   const locale = options.locale ?? getActiveLocale();
   const messages = getCatalogOrFallback(locale);

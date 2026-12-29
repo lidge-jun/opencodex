@@ -163,7 +163,6 @@ test("Desktop saved:false partial success does not reconcile agent definitions",
   const apply = desktopFirstParty.applyDesktopFirstParty;
   const spy = spyOn(desktopFirstParty, "applyDesktopFirstParty").mockImplementation((...args) => {
     const result = apply(...args);
-    // Lose config persistence after the real settings write, before the mode commit.
     writeFileSync(join(root, "config.json"), "{");
     return result;
   });
@@ -245,7 +244,6 @@ test("a failed save leaves the shared config on, so a retry neither prunes nor r
   expect(refused).toMatchObject({ status: 409, body: { reason: "config_busy" } });
   expect(config.claudeCode?.enabled).toBe(true);
   expect(agentFiles()).toEqual(before);
-  // The same object again: still a real transition, not the repeated-OFF shortcut.
   const retry = await toggleClaude(false);
   expect(retry).toMatchObject({ status: 200, body: { changed: true } });
   expect(agentFiles()).toEqual({});
