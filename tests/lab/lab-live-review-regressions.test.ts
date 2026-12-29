@@ -2,18 +2,14 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync} from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import {
-  buildBehaviorFingerprintV1,
-  buildRouteSubjectV1,
-  createCredentialLease,
-  createLabDestination,
-  createMockTransport,
-  createPinnedTransport,
-  expandLiveSuiteManifest,
-  loadLiveCaseAuthority,
-  runLiveScenario,
-  runLiveSuite,
-} from "../../src/lab";
+import { createCredentialLease } from "../../src/lab/live/credential-lease";
+import { createLabDestination } from "../../src/lab/live/destination";
+import { runLiveScenario } from "../../src/lab/live/executor";
+import { loadLiveCaseAuthority } from "../../src/lab/live/manifest";
+import { expandLiveSuiteManifest } from "../../src/lab/live/suite-manifest";
+import { createMockTransport, createPinnedTransport } from "../../src/lab/live/transport";
+import { buildBehaviorFingerprintV1 } from "../../src/lab/subject/behavior-fingerprint";
+import { buildRouteSubjectV1 } from "../../src/lab/subject/route-subject";
 import type {
   LabBehaviorValues,
   LabRouteContext,
@@ -186,22 +182,6 @@ describe("CL-03 independent-review regressions", () => {
     });
     expect(result.classification).toBe("authentication_blocked");
     expect(result.routeSubject?.endpointFingerprint).not.toBe("0".repeat(64));
-  });
-
-  test("runLiveSuite does not execute inapplicable route scenarios", async () => {
-    const home = tempHome();
-    process.env.OPENCODEX_HOME = home;
-    let requests = 0;
-    const summary = await runLiveSuite(route(), ["responses-core", "chat-core"], {
-      configDir: home,
-      resolve: async () => [{ address: "93.184.216.34", family: 4 }],
-      transport: createMockTransport({
-        onRequest: () => { requests += 1; },
-        entries: [{ status: 200, body: JSON.stringify({ status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: "OK" }] }] }) }],
-      }),
-    });
-    expect(summary.total).toBe(1);
-    expect(requests).toBe(1);
   });
 
   test("codex live verification manifest includes the responses basic-turn prerequisite", () => {

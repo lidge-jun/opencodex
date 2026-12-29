@@ -10,7 +10,6 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { handleLabCommand } from "../../src/cli/lab";
-import { purgeSensitiveEvidence } from "../../src/lab/ledger/purge";
 import {
   ensureLabDirs,
   labCommunityDir,
@@ -22,6 +21,7 @@ import {
   importCommunityEvidenceBundle,
   listCommunityEvidence,
   publicEvidenceId,
+  purgeLocalPublicEvidenceCopies,
   recordLocalPublicOrigin,
   signPublicEvidenceBundle,
   writePublicEvidenceBundle,
@@ -183,11 +183,7 @@ test("corrupt origin classification makes export purge report incomplete instead
   writeFileSync(exportPath, "{", { mode: 0o600 });
   unlinkSync(labPublicPublisherKeyPath(home));
 
-  expect(() => purgeSensitiveEvidence({
-    configDir: home,
-    purgeActions: ["export"],
-    recordedAt: Date.UTC(2026, 7, 14, 19, 0, 0),
-  })).toThrow(/origin|classification|incomplete/i);
+  expect(() => purgeLocalPublicEvidenceCopies(home)).toThrow(/origin|classification|incomplete/i);
   expect(existsSync(exportPath)).toBe(false);
   expect(listCommunityEvidence(home).map((row) => row.bundleId)).toContain(signed.bundleId);
 });

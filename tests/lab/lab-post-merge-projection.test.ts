@@ -1,11 +1,8 @@
 import { expect, test } from "bun:test";
-import {
-  assignEventId,
-  projectVerdicts,
-  subjectIdForSubject,
-  LAB_EVENT_SCHEMA_VERSION,
-  LAB_PRODUCER,
-} from "../../src/lab";
+import { assignEventId } from "../../src/lab/events/validate";
+import { projectVerdicts } from "../../src/lab/projection/verdicts";
+import { subjectIdForSubject } from "../../src/lab/digest";
+import { LAB_EVENT_SCHEMA_VERSION, LAB_PRODUCER } from "../../src/lab/constants";
 import type { SuiteManifestV1 } from "../../src/lab/conformance/suite-manifest";
 import type { ObservationEvent, ProtocolSubjectV1 } from "../../src/lab/events/types";
 import { evaluateAllApplicableRequiredPassV1 } from "../../src/lab/projection/verification";

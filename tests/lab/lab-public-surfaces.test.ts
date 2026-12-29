@@ -3,12 +3,9 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileS
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { handleLabCommand } from "../../src/cli/lab";
-import {
-  labExportDir,
-  labPublicPublisherKeyPath,
-  persistConformanceResult,
-  rebuildLabProjection,
-} from "../../src/lab";
+import { labExportDir, labPublicPublisherKeyPath } from "../../src/lab/paths";
+import { persistConformanceResult } from "../../src/lab/observe/from-conformance";
+import { rebuildLabProjection } from "../../src/lab/projection/rebuild";
 import { labCommunityDir } from "../../src/lab/paths";
 import { createArtifactStore } from "../../src/lab/artifacts/store";
 import { resolveProtocolExecutionContext } from "../../src/lab/conformance/executor";

@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdtempSync} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { labPublicPublisherKeyPath } from "../../src/lab";
+import { labPublicPublisherKeyPath } from "../../src/lab/paths";
 import { publicEvidenceId, signPublicEvidenceBundle } from "../../src/lab/public";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
