@@ -121,6 +121,8 @@ class Registry {
   blocked = false;
   private bytes: string | null = null;
   private children: RecordEntry[] = [];
+  /** Records the startup sweep could not retire, and whether a later launch attempt proved the exit. */
+  private unconfirmed = new Map<RecordEntry, boolean>();
 
   constructor(readonly home: string, readonly epoch: number, readonly lockUnsupported: boolean) {
     this.path = join(home, lockUnsupported ? ownerFile(this.holder, epoch) : FILE);
@@ -159,6 +161,11 @@ class Registry {
     this.blocked = true;
   }
 
+  /** Whether this server succeeds the one that wrote the record and shares its PID space. */
+  private mayRetire(row: RecordEntry): boolean {
+    return row.homeId === this.homeId && row.writerEpoch < this.epoch && samePidSpace(row.ownerScope, ownerScope());
+  }
+
   recover(): void {
     if (this.lockUnsupported) {
       // No proof of exclusion: never read, replace or sweep another owner's registry.
@@ -173,7 +180,7 @@ class Registry {
     const pending = new Set(this.children);
     const signalled: RecordEntry[] = [];
     for (const row of this.children) {
-      if (row.homeId !== this.homeId || row.writerEpoch >= this.epoch || !samePidSpace(row.ownerScope, ownerScope())) continue;
+      if (!this.mayRetire(row)) continue;
       const state = observeHolder(row);
       if (state === "exited") { pending.delete(row); continue; }
       if (state !== "running" || row.pid === process.pid || row.bootId !== this.holder.bootId || !ownerExited(row)) continue;
@@ -189,16 +196,41 @@ class Registry {
     // One deadline for the entire sweep. A delivered signal alone does not prove an exit.
     const deadline = performance.now() + 1_000;
     for (const row of signalled) {
-      while (observeHolder(row) === "running" && performance.now() < deadline) Bun.sleepSync(5);
-      if (observeHolder(row) === "exited") pending.delete(row);
+      // Decide on one observation. A zombie reads as exited, then as unknown while its parent reaps it.
+      for (;;) {
+        const state = observeHolder(row);
+        if (state === "exited") pending.delete(row);
+        if (state === "exited" || performance.now() >= deadline) break;
+        Bun.sleepSync(5);
+      }
     }
     if (pending.size !== this.children.length) this.save([...pending]);
-    if (pending.size) this.block();
+    if (pending.size) {
+      for (const row of pending) this.unconfirmed.set(row, false);
+      console.warn("Managed child launches suspended. OpenCodex could not confirm that every process in owned-processes.json has exited. Each launch attempt checks again.");
+    }
+  }
+
+  /**
+   * A child can exit after the sweep's deadline. Its record goes before any launch is admitted.
+   * An exit stays proved, because the PID can be reused by a process whose identity is unreadable.
+   */
+  private retireUnconfirmed(): void {
+    let waiting = false;
+    for (const [row, proved] of this.unconfirmed) {
+      if (proved) continue;
+      if (this.mayRetire(row) && observeHolder(row) === "exited") this.unconfirmed.set(row, true);
+      else waiting = true;
+    }
+    if (waiting) throw new Error("Managed child cleanup is unconfirmed");
+    this.save(this.children.filter(row => !this.unconfirmed.has(row)));
+    this.unconfirmed.clear();
   }
 
   admit(key?: string): void {
     if (this.blocked) throw new Error("Managed child cleanup is unconfirmed");
     this.check();
+    if (this.unconfirmed.size) this.retireUnconfirmed();
     if (key && this.children.some(row => row.key === key && observeHolder(row) !== "exited")) {
       throw new Error("A managed tunnel is still running");
     }

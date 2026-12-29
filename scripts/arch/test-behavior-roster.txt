@@ -3273,6 +3273,7 @@
 1	a failed receipt after rename preserves the new bytes and still attempts directory sync where supported
 1	a failed recovery copy warns without exposing paths or secret bytes
 1	a failed registry build keeps the last good snapshot instead of persisting an empty one
+1	a failed registry rewrite refuses the launch and a retry still knows the proved exit
 1	a failed restart fences syncs admitted before it and admits new ones after the rollback
 1	a failed restricted remote bind degrades to unavailable instead of throwing
 1	a failed retired-entry check keeps old OS-store references across the save
@@ -4118,8 +4119,12 @@
 2	a reconnect refused because an %s revoke keeps the link down prints the local next step and exits 5
 1	a reconnect with the same link and listener ids names a new connection generation, and a steady tunnel keeps it
 1	a reconnected client after the manager stop is preserved
+1	a record from a later writer epoch keeps launches suspended after its process exits
 1	a record from another PID space gets none of the new evidence, even after EPERM
+1	a record from another PID space keeps launches suspended after its process exits
 1	a record from another PID space naming this PID is not taken as reentrant
+1	a record from another home keeps launches suspended after its process exits
+1	a record from the current writer epoch keeps launches suspended after its process exits
 1	a record without a recorded platform discovers it over the candidate's own route before the proof
 1	a recorded CLI claim is service ownership only when a service is installed
 1	a recorded call is known until its TTL passes
@@ -4173,6 +4178,8 @@
 1	a refused guard creates neither the config nor the originals record
 1	a refused helper gives back only its seed and preserves a pending parent booking
 3	a refused image_gen iteration stops and meters usage: %j
+1	a refused launch attempt remembers the exit of a child recorded after a running one
+1	a refused launch attempt remembers the exit of a child recorded before a running one
 1	a refused newer preflight publishes its verified generation and fences a delayed older answer
 1	a refused or reparse prefix-local Node is not treated as absent for PATH fallback
 1	a refused port change leaves the port of the open socket
@@ -5214,6 +5221,7 @@
 1	an existing sentinel is not re-stamped
 1	an existing snapshot is kept even after the config legitimately changes
 1	an existingCall join reaches the upstream as the caller in Pool mode
+1	an exit proved once stays proved when the reaped PID then reads as unknown
 1	an exit that never arrives settles within the bound and says so
 1	an exit while a second listener owns the lease cannot overwrite a replacement registry
 1	an exit whose stderr cannot be read still reaches the reducer
@@ -5481,6 +5489,7 @@
 10	an unknown or malformed envelope %# records only HTTP status
 1	an unknown provider is a failed request, a missing one a usage error
 1	an unknown revoke's receipt is finished only by repeating that revoke, never by a plain or new one
+1	an unknown state while a signalled child is reaped does not end the wait for its exit
 1	an unlisted combo that is not an expanded selector still rejects the roster
 1	an unlisted top-level key is still forwarded
 1	an unlocated owner refuses start and ensure rather than claiming an unmarked sibling
@@ -7888,6 +7897,7 @@
 7	launcher separates catalog credentials and child environment: %s
 1	launcher source anchors preserve exceptions before handoff and handoff before repair/resolver
 1	launcher trust also checks lexical ancestors of a canonical system target
+1	launches resume after a late exit only when every unconfirmed child is proved exited
 1	leader exit with held pipes reports bounded incomplete cleanup and keeps capacity after cancellation
 1	leading --json preserves validate, export, and confirmed import
 1	leaf is issued by the CA and names every requested host in SAN
