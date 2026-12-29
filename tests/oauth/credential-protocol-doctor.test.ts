@@ -1,7 +1,7 @@
 /** What `ocx doctor` reports about token exchanges, and how the 5xx counts come about. */
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, chmodSync, readdirSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync, chmodSync, readdirSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getValidAccessToken } from "../../src/oauth";
@@ -18,7 +18,7 @@ import { removeTreeWithRetry } from "../helpers/remove-tree";
 const saved = { HOME: process.env.HOME, OPENCODEX_HOME: process.env.OPENCODEX_HOME, CODEX_HOME: process.env.CODEX_HOME };
 let tmp = "", idp: FakeIdp | undefined;
 beforeEach(() => {
-  tmp = mkdtempSync(join(tmpdir(), "ocp1-doctor-"));
+  tmp = realpathSync.native(mkdtempSync(join(tmpdir(), "ocp1-doctor-")));
   Object.assign(process.env, { HOME: tmp, OPENCODEX_HOME: join(tmp, "ocx"), CODEX_HOME: join(tmp, "codex") });
   mkdirSync(join(tmp, "codex"));
   mkdirSync(join(tmp, "ocx"), { mode: 0o700 });

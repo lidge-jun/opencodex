@@ -118,10 +118,14 @@ describe("the self-hosted Linux pool", () => {
 
   test("only the pool runs four workers, with the batch size and limit that go with them", () => {
     const step = jobs.test!.steps.find(candidate => candidate.name === "Test in fresh-process batches")!;
-    const env = (environment: string) => ["BUN_TEST_PARALLEL", "BUN_TEST_BATCH_SIZE", "BUN_TEST_BATCH_TIMEOUT_SECONDS"].map(name =>
-      new Function("runner", `return (${step.env![name]!.replace(/^\$\{\{|\}\}$/g, "")});`)({ environment }));
-    expect(env("self-hosted")).toEqual(["4", "48", "240"]);
-    expect(env("github-hosted")).toEqual(["", "12", "120"]);
+    const env = (environment: string, event_name: string) => ["BUN_TEST_PARALLEL", "BUN_TEST_BATCH_SIZE", "BUN_TEST_BATCH_TIMEOUT_SECONDS"].map(name =>
+      new Function("runner", "github", `return (${step.env![name]!.replace(/^\$\{\{|\}\}$/g, "")});`)({ environment }, { event_name }));
+    for (const event of ["pull_request", "workflow_dispatch"]) {
+      expect(env("self-hosted", event)).toEqual(["4", "48", "240"]);
+    }
+    expect(env("github-hosted", "pull_request")).toEqual(["2", "12", "120"]);
+    expect(env("github-hosted", "workflow_dispatch")).toEqual(["", "12", "120"]);
+    expect(env("unknown", "pull_request")).toEqual(["", "12", "120"]);
     const gui = jobs.gates!.steps.find(candidate => candidate.name === "GUI tests")!.env!.GUI_TEST_WORKERS!;
     const workers = (environment: string) => new Function("runner", `return (${gui.replace(/^\$\{\{|\}\}$/g, "")});`)({ environment });
     expect([workers("self-hosted"), workers("github-hosted")]).toEqual(["4", "1"]);
