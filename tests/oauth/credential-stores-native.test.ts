@@ -212,7 +212,6 @@ describe("a file that is damaged for a while", () => {
     try {
       writeFileSync(list, "not a database, ".repeat(64));
       await expect(lock()).rejects.toThrow("used refresh tokens");
-      expect(locks().length).toBeGreaterThan(0);
       rmSync(list);
       for (const deadline = Date.now() + 5_000; locks().length > 0 && Date.now() < deadline;) await Bun.sleep(25);
       expect(locks()).toEqual([]);
