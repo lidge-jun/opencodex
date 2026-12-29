@@ -1,4 +1,4 @@
-import type { CleanupMode, CleanupResult } from "./cleanup";
+import type { CleanupMode, CleanupResult } from "./cleanup/types";
 import { spawnWorker } from "../lib/worker-embed";
 import { resolveCodexHomeDir } from "../codex/home";
 import { siblingOfLivePort } from "../codex/sibling-start";
@@ -22,9 +22,9 @@ import {
   withStorageWorkerSpawnGate,
 } from "./worker-lifecycle";
 
-export type PolicyJobStatus = "idle" | "running";
+type PolicyJobStatus = "idle" | "running";
 
-export interface PolicyJobOutcome {
+interface PolicyJobOutcome {
   ok: boolean;
   skipped?: PolicySkipReason;
   deferred?: "codex_busy";
@@ -36,7 +36,7 @@ export interface PolicyJobOutcome {
   metadataPersistenceError?: PolicyRunResult["metadataPersistenceError"];
 }
 
-export interface PolicyJobState {
+interface PolicyJobState {
   status: PolicyJobStatus;
   reason?: PolicyRunReason;
   startedAt?: number;
@@ -45,14 +45,14 @@ export interface PolicyJobState {
   lastOutcome?: PolicyJobOutcome;
 }
 
-export interface RequestPolicyRunOptions {
+interface RequestPolicyRunOptions {
   reason: PolicyRunReason;
   force?: boolean;
   codexHome?: string;
   busyTimeoutMs?: number;
 }
 
-export interface PolicyJobTestHooks {
+interface PolicyJobTestHooks {
   /**
    * Block the worker (or in-process run) this many ms after the start-of-job
    * policy load, so concurrent PUTs can race completion metadata writes.

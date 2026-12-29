@@ -26,7 +26,7 @@ type TrackedWorker = {
   reservation?: AdmissionReservation<Worker>;
 };
 
-export const MAX_RESERVED_STORAGE_WORKER_SPAWNS = 16;
+const MAX_RESERVED_STORAGE_WORKER_SPAWNS = 16;
 export class StorageWorkerAdmissionBusyError extends Error {
   readonly code = "storage_mutation_busy";
 
@@ -139,10 +139,6 @@ export function withStorageWorkerSpawnGate<T>(fn: () => Promise<T>): Promise<T> 
     () => undefined,
   );
   return run;
-}
-
-export function queuedStorageWorkerSpawnCount(): number {
-  return Math.max(0, workerGate.metrics().active - liveWorkers.size);
 }
 
 export function terminateStorageWorker(worker: Worker, timeoutMs = 5_000): Promise<void> {

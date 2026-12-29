@@ -60,7 +60,7 @@ export const windowsStopClock: WindowsStopClock = {
 };
 
 export type WindowsStopReason = "access-denied" | "evidence-unreadable" | "unbound-wrapper" | "unverified-budget";
-export type WindowsCheckedStopOutcome = "absent" | "stopped" | "survived" | "denied" | "unknown" | "unverified-budget";
+type WindowsCheckedStopOutcome = "absent" | "stopped" | "survived" | "denied" | "unknown" | "unverified-budget";
 export type WindowsTaskEndResult = "ended" | "not-running" | "denied" | "timed-out" | "failed" | "unverified-registration";
 export type WindowsWinswStopResult = "sent" | "denied" | "failed";
 export type WindowsWinswScmState = "stopped" | "running" | "pending" | "nonexistent" | "unknown";

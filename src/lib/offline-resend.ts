@@ -6,15 +6,15 @@ import { effectiveProxyFor, noProxyMatches } from "./proxy-env";
 import { UpstreamRetryEvidenceError } from "./upstream-retry";
 
 /** Longest configurable offline wait (#7958): five minutes, the span of a laptop sleep/Wi-Fi hop. */
-export const MAX_OFFLINE_RESEND_WAIT_SEC = 300;
+const MAX_OFFLINE_RESEND_WAIT_SEC = 300;
 /** Interval between reachability probes while offline. */
-export const OFFLINE_REACHABILITY_PROBE_INTERVAL_MS = 1_000;
+const OFFLINE_REACHABILITY_PROBE_INTERVAL_MS = 1_000;
 
 const DNS_FAILURE_CODES = new Set(["ENOTFOUND", "EAI_AGAIN"]);
 const MAX_CAUSE_DEPTH = 3;
 
 /** A DNS resolution failure, read from `code` through a bounded cause chain; never from message text. */
-export function isDnsResolutionFailure(error: unknown): boolean {
+function isDnsResolutionFailure(error: unknown): boolean {
   let current: unknown = error instanceof UpstreamRetryEvidenceError ? undefined : error;
   for (let depth = 0; depth < MAX_CAUSE_DEPTH && current instanceof Error; depth++) {
     const code = (current as { code?: unknown }).code;
@@ -29,9 +29,9 @@ export function isDnsResolutionFailure(error: unknown): boolean {
  * the destination became reachable again. Returns false for every later call, and never rejects
  * with the abort reason: a cancelled wait answers false so the caller keeps the original failure.
  */
-export type OfflineResendWait = (error: unknown, signal?: AbortSignal) => Promise<boolean>;
+type OfflineResendWait = (error: unknown, signal?: AbortSignal) => Promise<boolean>;
 
-export interface OfflineResendDependencies {
+interface OfflineResendDependencies {
   resolveHost?: (hostname: string) => Promise<unknown>;
   /** Abortable delay between probes. */
   delay?: (ms: number, signal?: AbortSignal) => Promise<void>;

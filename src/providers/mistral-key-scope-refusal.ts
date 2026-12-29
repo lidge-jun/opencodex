@@ -13,7 +13,7 @@ const MODEL_SCOPE_REFUSAL = /^Model\s+([A-Za-z0-9._:/-]{1,128})\s+is not availab
 const AUTH_ERROR_TYPES = new Set(["authentication_error", "invalid_api_key"]);
 const AUTH_ERROR_CODES = new Set(["invalid_api_key", "authentication_error", "expired_token", "unauthorized"]);
 
-export interface MistralKeyScopeRefusal {
+interface MistralKeyScopeRefusal {
   readonly model: string;
   readonly scope: string;
 }

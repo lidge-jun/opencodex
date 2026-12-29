@@ -15,7 +15,7 @@ import { clearPassiveKeyAccount } from "./passive-key-observation";
 
 export { ProviderApiKeyPausedError, isProviderApiKeyPaused } from "./api-key-pause-state";
 
-export interface ProviderApiKeyPauseResult {
+interface ProviderApiKeyPauseResult {
   ok: boolean;
   activeAccountId: string | null;
   activeAccountChanged: boolean;

@@ -31,7 +31,7 @@ import { atomicWriteFile } from "../config/atomic-write";
 import { withConfigMutationLockSync } from "../config/mutation-lock";
 import { getConfigDir } from "../config/paths";
 
-export interface PersistableCooldown extends StoredRow { revision: number }
+interface PersistableCooldown extends StoredRow { revision: number }
 type StoredRow = { cooldownUntil: number; status?: number; quotaExhausted?: true; exhaustionOnly?: true };
 
 const FILE = "combo-cooldowns.json";

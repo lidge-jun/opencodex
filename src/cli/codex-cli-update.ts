@@ -24,14 +24,13 @@ import {
 } from "../codex/runtime";
 import { CliUsageError, isJsonOption, printData, runCliAction } from "./runtime-api";
 import { codexCliUpdateInspectionDeps } from "../codex/cli-update-inspection-context";
-export { codexCliUpdateInspectionDeps } from "../codex/cli-update-inspection-context";
 import { trustedNodeLauncherContext } from "./launcher-context";
 import type { CodexCliApplyDeps, CodexCliApplyResult } from "../codex/cli-update-apply";
 import { randomUUID } from "node:crypto";
 import { admitCodexCliUpdateJob, readCodexCliUpdateJob, runCodexCliUpdateJob } from "../codex/cli-update-job";
 import { CodexCliJobResultPersistenceError, normalizeCodexCliJobResult } from "../codex/cli-update-job-execution";
 
-export const CODEX_CLI_UPDATE_USAGE = `Usage:
+const CODEX_CLI_UPDATE_USAGE = `Usage:
   ocx system codex-cli-update check [--json]
   ocx system codex-cli-update attest [--json]
   ocx system codex-cli-update attest --candidate <absolute-path> --npm-prefix <absolute-path> --npm-cli <absolute-path> --node <absolute-path> [--json]
@@ -39,14 +38,14 @@ export const CODEX_CLI_UPDATE_USAGE = `Usage:
   ocx system codex-cli-update apply --plan-id <32-hex> --yes [--request-id <key>] [--json]
   ocx system codex-cli-update status <job-id> [--json]`;
 
-export type ParsedCodexCliUpdateArgs =
+type ParsedCodexCliUpdateArgs =
   | Readonly<{ action: "check"; json: boolean }>
   | Readonly<{ action: "plan"; json: boolean; channel: CodexCliUpdateChannel }>
   | Readonly<{ action: "apply"; json: boolean; planId: string; requestId: string }>
   | Readonly<{ action: "status"; json: boolean; jobId: string }>
   | Readonly<{ json: boolean; attest: CodexCliInstallationIdentityInput | "selected" }>;
 
-export interface CodexCliUpdateCommandDeps {
+interface CodexCliUpdateCommandDeps {
   readonly readJob?: typeof readCodexCliUpdateJob;
   readonly inspectInstall?: (deps: CodexCliInstallProvenanceDeps) => Promise<CodexCliInstallReport>;
   readonly inspectIdentity?: (input: CodexCliInstallationIdentityInput) => Promise<CodexCliInstallationIdentityReport>;

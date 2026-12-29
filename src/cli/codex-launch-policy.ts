@@ -1,9 +1,9 @@
 /** Credential authorization is deliberately narrower than Codex's evolving CLI. */
-export const CODEX_TOKEN_SAFE_SWITCHES = [
+const CODEX_TOKEN_SAFE_SWITCHES = [
   "--no-daemon", "--json", "--ephemeral", "--skip-git-repo-check",
   "--no-alt-screen", "--full-auto", "--dangerously-bypass-approvals-and-sandbox", "--search",
 ] as const;
-export const CODEX_TOKEN_SAFE_VALUE_FLAGS = ["--model", "-m", "--sandbox", "-s", "--ask-for-approval", "-a", "--image", "-i"] as const;
+const CODEX_TOKEN_SAFE_VALUE_FLAGS = ["--model", "-m", "--sandbox", "-s", "--ask-for-approval", "-a", "--image", "-i"] as const;
 
 export function codexTokenArgsAreSafe(args: readonly string[]): boolean {
   let command = "interactive", operands = 0, afterSeparator = false;
@@ -37,7 +37,7 @@ export function codexTokenArgsAreSafe(args: readonly string[]): boolean {
 
 // Unknown configuration may introduce a command helper, hook, or new credential consumer.
 // Keep this independent from the provider's exact generated-block comparison.
-export const CODEX_TOKEN_SAFE_CONFIG_KEYS = [
+const CODEX_TOKEN_SAFE_CONFIG_KEYS = [
   "model_provider", "model_providers", "model", "model_reasoning_effort", "model_reasoning_summary",
   "model_verbosity", "approval_policy", "sandbox_mode", "openai_base_url", "features",
 ] as const;

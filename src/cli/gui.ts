@@ -12,7 +12,7 @@ import type { RuntimeApiDeps } from "./runtime-api";
 const GUI_USAGE = "ocx gui [pair [--desktop] --origin <browser-origin> [--json]]";
 const PAIRING_WARNING = "Pairing grants are secret, single-use, and expire quickly. Do not save them.";
 
-export interface GuiCommandDeps extends RuntimeApiDeps {
+interface GuiCommandDeps extends RuntimeApiDeps {
   openDefaultGui: () => Promise<number>;
   loadConfig: () => OcxConfig;
   findLiveProxy?: () => Promise<LiveProxy | null>;

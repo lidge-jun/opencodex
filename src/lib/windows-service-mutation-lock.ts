@@ -8,7 +8,7 @@ import { openWithSecretRepair } from "./windows-secret-repair";
 
 type LockDatabase = Pick<Database, "exec" | "close">;
 
-export interface WindowsServiceMutationLockDeps {
+interface WindowsServiceMutationLockDeps {
   lockPath?: string;
   openDatabase?: (path: string) => LockDatabase;
   hardenDirectory?: (path: string) => void;
@@ -24,7 +24,7 @@ export class WindowsServiceMutationBusyError extends Error {
   }
 }
 
-export class WindowsServiceMutationLockError extends Error {
+class WindowsServiceMutationLockError extends Error {
   readonly code = "WINDOWS_SERVICE_MUTATION_LOCK_FAILED";
 
   constructor(operation: "acquire" | "release", cause: unknown) {
@@ -54,7 +54,7 @@ function isBusy(error: unknown): boolean {
  * effective-user runtime root ignores LOCALAPPDATA/USERPROFILE overrides, so two processes
  * running as the same SID cannot split the lock by changing their environment or config home.
  */
-export function windowsServiceMutationLockPath(): string {
+function windowsServiceMutationLockPath(): string {
   const identity = resolveEffectiveUserIdentity();
   if (identity.platform !== "win32") {
     throw new Error("The Windows service mutation lock is only available on Windows.");

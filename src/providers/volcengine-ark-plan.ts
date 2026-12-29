@@ -1,6 +1,6 @@
 /** Volcengine Ark subscription plan destination identification (Agent Plan & Coding Plan). */
 
-export type VolcengineArkPlan = "agent" | "coding";
+type VolcengineArkPlan = "agent" | "coding";
 
 const VOLCENGINE_ARK_HOST_RE = /^ark\.[a-z0-9-]+\.volces\.com$/i;
 const VOLCENGINE_DEFAULT_REGION = "cn-beijing";

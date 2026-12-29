@@ -399,5 +399,3 @@ export async function handleComboCommand(argv: string[], deps: RuntimeApiDeps = 
     else throw new CliUsageError(`unknown combo command ${sub}`, USAGE);
   });
 }
-
-export const COMBO_USAGE = USAGE;

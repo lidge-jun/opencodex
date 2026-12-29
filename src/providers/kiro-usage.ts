@@ -26,7 +26,7 @@ const REGION_PATTERN = /^[a-z0-9-]{1,32}$/;
 /** Which usage bucket represents the plan allowance, in preference order. */
 const RESOURCE_PRIORITY = ["AGENTIC_REQUEST", "CREDIT"] as const;
 
-export interface KiroUsageContext {
+interface KiroUsageContext {
   /** Keys the usage-state row; always the stored account id, never the active account. */
   accountId: string;
   access: string;

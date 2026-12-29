@@ -59,7 +59,7 @@ export interface WorkflowBudgetPolicy {
  * sends in a minute -- is still refused several times over, and short enough that an ordinary
  * session, which averages far less than a send every two seconds, never approaches it.
  */
-export const WORKFLOW_DEFAULT_WINDOW_MS = 10 * 60_000;
+const WORKFLOW_DEFAULT_WINDOW_MS = 10 * 60_000;
 
 export const DEFAULT_WORKFLOW_BUDGET_POLICY: WorkflowBudgetPolicy = {
   maxConcurrentChildren: 8,
@@ -211,7 +211,7 @@ export function workflowDenialSummary(
 /** Response header naming the ceiling that refused, on a refusal this proxy made itself. */
 export const WORKFLOW_LOCAL_REFUSAL_HEADER = "x-opencodex-local-refusal";
 
-export type WorkflowBudgetEventKind = "refused" | "cleared";
+type WorkflowBudgetEventKind = "refused" | "cleared";
 
 export interface WorkflowBudgetEvent {
   readonly at: number;
@@ -302,7 +302,7 @@ export type WorkflowDecision =
 // Token reservation attached to an admission. `outputCeilingTokens` is the ENFORCEABLE ceiling --
 // the caller's max_output_tokens or the model's documented cap, never an optimistic estimate and
 // never shrunk by a cache-hit expectation.
-export interface WorkflowSpendRequest {
+interface WorkflowSpendRequest {
   /** Stable id of the physical send; settlement is idempotent on this key. */
   readonly sendId: string;
   readonly identityId?: string;
@@ -585,19 +585,6 @@ export function settleWorkflowSpend(
   spendLedger?: SpendReservationLedger,
 ): boolean {
   return (spendLedger ?? sharedSpendLedger()).settle(sendId, usage);
-}
-
-/** Record that the send left for upstream. */
-export function dispatchWorkflowSpend(sendId: string, spendLedger?: SpendReservationLedger): boolean {
-  return (spendLedger ?? sharedSpendLedger()).markDispatched(sendId);
-}
-
-/**
- * Give a reservation back because the send never happened. Refused once dispatched, where
- * settle or markLost is the only honest outcome.
- */
-export function abandonWorkflowSpend(sendId: string, spendLedger?: SpendReservationLedger): boolean {
-  return (spendLedger ?? sharedSpendLedger()).abandon(sendId);
 }
 
 export function workflowSendCeilingReached(

@@ -8,7 +8,7 @@ export interface KeyringBinding {
   AsyncEntry: new (service: string, account: string) => unknown;
 }
 
-export interface KeyringNativeAsset {
+interface KeyringNativeAsset {
   packageName: string;
   filename: string;
 }

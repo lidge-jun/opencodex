@@ -67,7 +67,7 @@ function errorCode(error: unknown): string | undefined {
 }
 
 /** Valid content of the file. Missing file or unparsable JSON is empty; other read errors and a newer format throw. */
-export function readApiKeyCooldownState(path: string): StoredState {
+function readApiKeyCooldownState(path: string): StoredState {
   const empty: StoredState = { rows: [], epochs: epochTable(), allEpoch: 0 };
   let text: string;
   try {
@@ -301,7 +301,7 @@ export class ApiKeyCooldownStore implements ApiKeyCooldownPersistence {
 }
 
 /** Keep only rows whose pool entry still exists and still carries the inline key the row was recorded for. */
-export function rowsMatchingCurrentKeys<T extends ApiKeyCooldownHold>(rows: readonly T[], config: Pick<OcxConfig, "providers">): T[] {
+function rowsMatchingCurrentKeys<T extends ApiKeyCooldownHold>(rows: readonly T[], config: Pick<OcxConfig, "providers">): T[] {
   return rows.filter(row => {
     const entry = config.providers[row.provider]?.apiKeyPool?.find(candidate => candidate.id === row.keyId);
     return entry !== undefined && isInlineApiKey(entry.key)

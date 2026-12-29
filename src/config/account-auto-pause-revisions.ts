@@ -10,7 +10,7 @@ type PolicyConfig = { providers?: unknown; accountAutoPausePolicyRevisions?: unk
 // detached load compares disk with disk and still fences an observed external policy change.
 type Observed = { diskRevision: string; localGen: number; unknown: boolean; fingerprint: string; diskFingerprint: string };
 export type AccountAutoPauseFence = { configPath: string; diskRevision: string; localGen: number; threshold: number; conclusiveOnly: boolean; route: string };
-export type EffectiveAccountAutoPause = { threshold: number; conclusiveOnly: boolean };
+type EffectiveAccountAutoPause = { threshold: number; conclusiveOnly: boolean };
 const observed = new Map<string, Map<string, Observed>>();
 // One process-wide allocator for every new entry and every advance: a deleted and recreated name
 // can never reproduce an old {diskRevision, localGen} pair, even when both read "legacy".
@@ -54,7 +54,7 @@ export function effectiveAccountAutoPause(row: unknown): EffectiveAccountAutoPau
   return typeof threshold === "number" && Number.isInteger(threshold) && threshold >= 1 && threshold <= 100
     ? { threshold, conclusiveOnly: false } : undefined;
 }
-export function accountAutoPauseFingerprint(row: unknown): string {
+function accountAutoPauseFingerprint(row: unknown): string {
   const p = record(row), effective = effectiveAccountAutoPause(p);
   return JSON.stringify([!!p, effective?.threshold ?? null, effective?.conclusiveOnly ?? null, p?.disabled === true, route(p)]);
 }

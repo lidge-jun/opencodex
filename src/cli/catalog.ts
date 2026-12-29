@@ -2,7 +2,7 @@ import { handleRestartScopeAfterWrite, readRestartScope } from "./restart-scope"
 import { pullRemoteCatalog, RemoteCatalogError } from "../codex/catalog/remote";
 import { hasHelpFlag, printSubcommandUsage } from "./help";
 
-export interface CatalogPullEnvelope {
+interface CatalogPullEnvelope {
   schemaVersion: 1;
   ok: boolean;
   status: "updated" | "unchanged" | "failed";

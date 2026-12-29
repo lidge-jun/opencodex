@@ -37,7 +37,7 @@ type WindowsBatchValueKind = "raw" | "path" | "pathList";
 export const DESKTOP_RUNTIME_WAITS = 24;
 
 /** Consecutive Desktop-runtime exits within the minute they started before the package runtime takes over. */
-export const DESKTOP_RUNTIME_QUICK_EXITS = 5;
+const DESKTOP_RUNTIME_QUICK_EXITS = 5;
 
 function windowsBatchSet(name: string, value: string | undefined, kind: WindowsBatchValueKind = "raw"): string | null {
   if (!value) return null;
@@ -390,7 +390,7 @@ export type WindowsTaskLaunchMode =
   | { readonly kind: "interactive" }
   | WindowsTaskHeadlessLaunchMode;
 
-export interface WindowsTaskHeadlessLaunchMode {
+interface WindowsTaskHeadlessLaunchMode {
   readonly kind: "headless";
   /** The BootTrigger `<Delay>` (an XML duration such as `PT30S`), or null for none. */
   readonly bootDelay: string | null;
@@ -1029,7 +1029,7 @@ export function windowsTaskRegistrationMatchesForStop(xml: string, launcher: str
     && (legacy || windowsTaskHasSessionRecoveryTriggers(triggers, userIds));
 }
 
-export type WindowsTaskXmlOwnership = "ours" | "foreign" | "lossy-other" | "unknown";
+type WindowsTaskXmlOwnership = "ours" | "foreign" | "lossy-other" | "unknown";
 
 const WINDOWS_LAUNCHER_BASENAMES = new Set(["opencodex-service-launcher.vbs", "opencodex-service-launcher.js"]);
 const WINDOWS_SHORT_NAME_SEGMENT = /^[^\\]{1,6}~\d+(?:\.[^\\]{1,3})?$/i;
