@@ -155,9 +155,8 @@ export function publishConfigWrite<T>(configPath: string, held: LockHandle, run:
 }
 /** config.toml no longer holds the bytes a writer decided from; nothing was written. */
 export class ConfigWriteContentChanged extends Error {
-  readonly retryable = true;
-  constructor() {
-    super("Codex config.toml changed while OpenCodex was writing it; nothing was overwritten. Retry the command.");
+  constructor(message = "Codex config.toml changed while OpenCodex was writing it; nothing was overwritten. Retry the command.", readonly retryable = true) {
+    super(message);
   }
 }
 const publishedConfigDigests = new WeakMap<LockHandle, string | null>();

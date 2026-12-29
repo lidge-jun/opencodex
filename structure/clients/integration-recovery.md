@@ -223,6 +223,14 @@ never leaves none. A row with a kind only a newer version knows is one of them, 
 fields is a row even when it also has a `tombstone` field. The Cline recovery and the removal of a backup are stricter: any
 line that is neither a valid row nor torn keeps them waiting.
 
+## Files that are not UTF-8
+
+An ordinary UTF-8 read replaces each byte it cannot decode with U+FFFD, and writing that text back would lose the
+person's own characters for good. So a file is decoded with `editableText` in `src/lib/editable-text.ts` before it is
+edited, and one that is not UTF-8 is refused and left as it is. That covers Claude Code's `settings.json`, the Grok
+Build and Codex `config.toml`, Codex role files, `omo.jsonc` and the Antigravity settings. `.zshrc` is not refused,
+because zsh reads any encoding: `src/server/system-env-shell.ts` edits it one character per byte, and the hook is ASCII.
+
 ## Not covered
 
 - No file system replaces or removes a file on the condition of its content. A save between the last comparison and the system call after

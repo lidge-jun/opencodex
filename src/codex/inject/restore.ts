@@ -812,7 +812,7 @@ function restoreCodexConfigInlineImpl(
     if (error instanceof CodexHomeOwnerRefusal) throw error;
     return {
       state: "failed", changed: false, action: "failed", message: error instanceof Error ? error.message : String(error),
-      ...(error instanceof ConfigWriteContentChanged ? { retryable: true } : {}),
+      ...(error instanceof ConfigWriteContentChanged && error.retryable ? { retryable: true } : {}),
     };
   }
 }

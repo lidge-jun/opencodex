@@ -88,6 +88,7 @@ import {
   type CodexInjectionPlanOk,
   readCodexProfileSource,
 } from "./inject/plan";
+import { editableText, NotUtf8Error } from "../lib/editable-text";
 
 export { effectiveLoopbackListenerPort, isLoopbackHostname, shouldInjectApiAuthHeader } from "./loopback-target";
 
@@ -225,8 +226,8 @@ async function injectOrRefuse(port: number, config: OcxConfig | undefined, optio
     if (outcome.success && outcome.status !== "skipped" && !options.validateOnly) closeSettledCodexChange();
     return outcome;
   } catch (error) {
-    if (error instanceof ConfigWriteDestinationChanged) return { success: false, retryable: false, message: error.message };
-    if (error instanceof ConfigWriteLockRefusal || error instanceof ConfigWriteContentChanged) return { success: false, retryable: error instanceof ConfigWriteContentChanged || error.retryable, message: error.message };
+    if (error instanceof ConfigWriteDestinationChanged || error instanceof NotUtf8Error) return { success: false, retryable: false, message: error.message };
+    if (error instanceof ConfigWriteLockRefusal || error instanceof ConfigWriteContentChanged) return { success: false, retryable: error.retryable, message: error.message };
     if (error instanceof CodexHomeOwnerRefusal) return { success: false, ownershipRefusal: error.reason, message: error.message };
     if (error instanceof CodexHistoryPreflightRefusal) return { success: false, historyPreflightFailureReason: error.message, message: `Codex config injection refused: ${error.message}. Existing configuration and history were preserved.` };
     if (error instanceof CodexInjectRefusal) return error.result;
@@ -271,7 +272,7 @@ async function injectCodexConfigImpl(
   // An absent config.toml in an existing home is planned as an empty file. The file itself
   // is created only inside the write boundary, after the pre-images are captured, so any
   // later refusal or failure rolls it back to absent (issue 5422).
-  const rawContent = missingConfig ? "" : readFileSync(CODEX_CONFIG_PATH, "utf-8");
+  const rawContent = missingConfig ? "" : editableText(readFileSync(CODEX_CONFIG_PATH), "Codex config.toml");
   const activeProvider = externalCodexModelProvider(rawContent);
   if (activeProvider) {
     const settled = interruptedCodexRestoreId(), approved = injectApprovedCodexProvider(activeProvider, routingTarget, options.beforeClientWrite ? () => runClientWriteGuard(options.beforeClientWrite) : undefined, options.validateOnly);

@@ -5,6 +5,7 @@ import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { AtomicWriteResidualTempError, AtomicWriteSecretResidualError, atomicWriteFile, getConfigDir } from "../config";
 import { atomicWriteFileNoFollowUnclaimed } from "../config/atomic-write";
+import { editableText, NotUtf8Error } from "../lib/editable-text";
 import { ConfigWriteContentChanged, ConfigWriteDestinationChanged, assertNativeConfigWriteDestination, runConfigWriteChild, withConfigWriteRecovery, publishConfigWrite, configWriteLockFailureMessage, withConfigWriteLock, withConfigWriteLockHeld, type LockHandle } from "./config-write-lock";
 import { settleCodexChangeBeforeEdit } from "./change-record";
 import { codexHomeIsAbsent } from "./codex-home-owner";
@@ -70,10 +71,17 @@ function readConfigText(configPath?: string): string | null {
   const path = configPath ?? activeCodexConfigPath();
   try {
     if (!existsSync(path)) return null;
-    return readFileSync(path, "utf8");
+    return editableText(readFileSync(path), path);
   } catch {
     return null;
   }
+}
+
+/** Why readConfigText returned nothing for a config that is about to be edited. */
+function configNotReadable(path: string): { ok: false; error: string } {
+  try { editableText(readFileSync(path), path); }
+  catch (error) { if (error instanceof NotUtf8Error) return { ok: false, error: error.message }; }
+  return { ok: false, error: `config.toml not readable at ${path}` };
 }
 
 /**
@@ -96,7 +104,7 @@ function editCodexConfigToml(
   const locked = withConfigWriteLockHeld(path, heldConfigWriteLock, (held): ConfigEditResult => {
     const unsettled = settleCodexChangeBeforeEdit(held);
     const content = readConfigText(path);
-    if (content === null) return { ok: false, error: `config.toml not readable at ${path}` };
+    if (content === null) return configNotReadable(path);
     const outcome = edit(content);
     if ("error" in outcome) return { ok: false, error: outcome.error };
     if (outcome.next === content) return { ok: true, changed: false };
@@ -1072,7 +1080,7 @@ function applyConfigEditsAtomically(
   beforeNative: string | null = null,
 ): ConfigEditResult {
   const content = readConfigText(path);
-  if (content === null) return { ok: false, error: `config.toml not readable at ${path}` };
+  if (content === null) return configNotReadable(path);
   const tempPath = `${path}.ocx-migration.${process.pid}.${++migrationEditSeq}`;
   // An inner residual temp (AtomicWriteResidualTempError) keeps its
   // destination-keyed memo: fail-closed while the residual exists.
@@ -1169,7 +1177,7 @@ export function transitionMultiAgentV2(
   const unsettled = settleCodexChangeBeforeEdit(held);
   if (unsettled) return { ok: false, error: unsettled };
   const original = readConfigText(path);
-  if (original === null) return { ok: false, error: `config.toml not readable at ${path}` };
+  if (original === null) return configNotReadable(path);
   const preflightError = transitionConfigError(original, options.threadLimit !== undefined);
   if (preflightError) return { ok: false, error: preflightError };
   const beforeEnabled = isMultiAgentV2Enabled(path);

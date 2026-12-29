@@ -36,6 +36,7 @@ const NOTE_KEYS: Record<GatewayNoteCode, TKey | null> = {
   "no-google-sign-in": "gatewayClients.noteNoGoogleSignIn",
   "agy-follows-app": "gatewayClients.noteAgyFollowsApp",
   "settings-not-json": "gatewayClients.noteSettingsNotJson",
+  "settings-not-utf8": "gatewayClients.noteSettingsNotUtf8",
   "settings-not-object": "gatewayClients.noteSettingsNotObject",
   "no-restore-record": "gatewayClients.noteNoRestoreRecord",
   "agy-version": "gatewayClients.noteAgyVersion",

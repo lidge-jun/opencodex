@@ -2,6 +2,7 @@ import type { AtomicWriteHooks } from "../../config/atomic-write";
 import { existsSync, readFileSync, unlinkSync } from "node:fs";
 import { withConfigMutationLockSync } from "../../config";
 import { atomicWriteFile } from "../../config/atomic-write";
+import { NotUtf8Error } from "../../lib/editable-text";
 import { ConfigWriteContentChanged, ConfigWriteLockRefusal, assertConfigWriteDestination, configDigest, publishConfigWriteTarget, recordPublishedCodexProfile, recordPublishedConfigDigest, removeConfigWriteEntry, watchConfigWriteTargets, withConfigWriteLockHeld, type LockHandle } from "../config-write-lock";
 import { CODEX_CONFIG_PATH, CODEX_PROFILE_PATH } from "../paths";
 import { getCodexHome } from "../paths";
@@ -143,7 +144,9 @@ export function publishCodexConfigIfUnchanged(held: LockHandle, site: CodexConfi
     afterTempWrite: tempPath => { progress?.written(tempPath); if (site !== "compensate") withdraw = noteCodexRestorePublication(held, site === "journal"); },
     validateBeforeRename: target => {
       beforeCodexConfigPublishForTests?.(site);
-      if (readConfigOrNull(target) !== expected) throw new ConfigWriteContentChanged();
+      // The same text over other bytes: the file is not UTF-8, and reading it already replaced some of its characters.
+      if (!holdsText(target, expected)) throw readConfigOrNull(target) === expected
+        ? new ConfigWriteContentChanged(new NotUtf8Error("Codex config.toml").message, false) : new ConfigWriteContentChanged();
       hooks.validateBeforeRename?.(target);
     },
     afterRename: target => {

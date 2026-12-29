@@ -11,6 +11,7 @@ import {
   sanitizeGrokReasoningEfforts,
 } from "./effort";
 import { clientWriteRefusal } from "../features/kill-switches";
+import { editableText } from "../lib/editable-text";
 
 export interface GrokInjectModel {
   id: string;
@@ -1119,7 +1120,7 @@ export function injectGrokConfig(
     const removed = stripGrokConfig({ ...(opts.grokHome !== undefined ? { grokHome: opts.grokHome } : {}) });
     const cleanup = removed.changed
       ? " Removed the previously generated block, which pointed at a loopback address."
-      : "";
+      : removed.ok ? "" : ` A previously generated block may remain. ${removed.message}`;
     return {
       ok: true, // a deliberate policy skip, not a failure — it must never block startup
       changed: removed.changed,
@@ -1136,7 +1137,7 @@ export function injectGrokConfig(
   try {
     const locked = withConfigWriteLock(configPath, (held): GrokInjectResult => {
       const configExisted = existsSync(configPath);
-      const rawContent = configExisted ? readFileSync(configPath, "utf8") : "";
+      const rawContent = configExisted ? editableText(readFileSync(configPath), configPath) : "";
       const eol = dominantEol(rawContent);
       const originalContent = applyEol(rawContent, "\n");
       const originalRegion = findManagedRegion(originalContent);
@@ -1304,7 +1305,7 @@ export function stripGrokConfig(opts: { grokHome?: string } = {}): GrokInjectRes
 
   try {
     const locked = withConfigWriteLock(configPath, (held): GrokInjectResult => {
-      const rawContent = readFileSync(configPath, "utf8");
+      const rawContent = editableText(readFileSync(configPath), configPath);
       const eol = dominantEol(rawContent);
       const content = applyEol(rawContent, "\n");
       const originalRegion = findManagedRegion(content);

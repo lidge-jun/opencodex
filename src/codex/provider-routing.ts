@@ -5,6 +5,7 @@ import { z } from "zod";
 import { loadConfig } from "../config";
 import { shouldSyncCodexOnStart } from "./desired-state";
 import { atomicWriteFile } from "../config/atomic-write";
+import { editableText } from "../lib/editable-text";
 import { withConfigMutationLockSync } from "../config/mutation-lock";
 import { getConfigDir } from "../config/paths";
 import { assertCodexHomeOwner } from "./codex-home-owner";
@@ -86,7 +87,7 @@ function inWriteSection<T>(run: (held: LockHandle, content: string, record: Rout
     const unsettled = settle ? settleCodexChangeBeforeEdit(held) : null;
     if (unsettled) throw new CodexRecoveryNeeded(unsettled);
     watchConfigWriteTargets(held, [CODEX_CONFIG_PATH, recordPath(), JOURNAL_PATH]);
-    const content = readFileSync(CODEX_CONFIG_PATH, "utf8");
+    const content = editableText(readFileSync(CODEX_CONFIG_PATH), "Codex config.toml");
     return run(held, content, readRecord());
   });
   if (!result.ok) throw new ConfigWriteLockRefusal(result);
@@ -113,7 +114,7 @@ export function approvedCodexProviders(): string[] {
 
 /** Capture the exact source before asking; commit refuses a changed provider after the prompt. */
 export function previewCodexProviderConsent(id: string): string {
-  return providerUrl(readFileSync(CODEX_CONFIG_PATH, "utf8"), id).assignment;
+  return providerUrl(editableText(readFileSync(CODEX_CONFIG_PATH), "Codex config.toml"), id).assignment;
 }
 
 export function allowCodexProviderRouting(id: string, expected: string): void {
@@ -145,7 +146,7 @@ export function injectApprovedCodexProvider(id: string, target: CodexRoutingTarg
       if (validateOnly) return { configChanged: false };
       beforeWrite?.();
       if (!shouldSyncCodexOnStart(loadConfig())) return false;
-      if (readFileSync(CODEX_CONFIG_PATH, "utf8") !== content) throw new Error("Codex config changed before publication; retry sync.");
+      if (!readFileSync(CODEX_CONFIG_PATH).equals(Buffer.from(content))) throw new Error("Codex config changed before publication; retry sync.");
       const needed = removeJournalUnderOtherProvider(held);
       if (needed) throw new CodexRecoveryNeeded(needed);
       if (field.url === target.baseUrl) return { configChanged: false };

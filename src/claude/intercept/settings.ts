@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { atomicWriteFile, type AtomicWriteHooks } from "../../config/atomic-write";
 import { readBoundedRegularFileSync } from "../../lib/bounded-file-read";
+import { editableText } from "../../lib/editable-text";
 import { assertNotRealClaudeConfigUnderTest } from "../../lib/test-home-guard";
 import { claudeConfigDir } from "../auth-detect";
 import { invalidateClaudeCodeServedCatalog } from "./cli-catalog";
@@ -85,8 +86,8 @@ function readSettings(
 ): { doc: SettingsDoc } | { error: "missing" | "unreadable" } {
   let raw: string;
   try {
-    raw = options.maxBytes === undefined ? readFileSync(path, "utf8")
-      : readBoundedRegularFileSync(path, options.maxBytes, { followFinalSymlink: true }).toString("utf8");
+    raw = editableText(options.maxBytes === undefined ? readFileSync(path)
+      : readBoundedRegularFileSync(path, options.maxBytes, { followFinalSymlink: true }), path);
   } catch (error) { // no-excuse-ok: catch -- an absent settings file is the fresh-install state.
     return { error: (error as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : "unreadable" };
   }

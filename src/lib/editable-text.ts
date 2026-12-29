@@ -1,0 +1,17 @@
+const strictUtf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+/** A file whose text cannot be written back without losing characters. */
+export class NotUtf8Error extends Error {
+  constructor(path: string) {
+    super(`${path} is not UTF-8 text, and changing it would damage the characters in it; save it as UTF-8 first`);
+    this.name = "NotUtf8Error";
+  }
+}
+
+/**
+ * The text of a person's file that we are about to edit. A plain UTF-8 read replaces every byte it
+ * cannot decode with U+FFFD, and writing that text back loses the parts of the file we leave alone.
+ */
+export function editableText(bytes: Uint8Array, path: string): string {
+  try { return strictUtf8.decode(bytes); } catch { throw new NotUtf8Error(path); }
+}
