@@ -38,17 +38,21 @@ function markedReport(url: string, marker: string) {
     measuredRequests: 0, reportedRequests: 0, estimatedRequests: 0, totalTokens: 0, inputTokens: 0, outputTokens: 0, shareRatio: 0 }] };
 }
 const response = (body: unknown) => Response.json(body, { headers: { "cache-control": "no-store" } });
+type AppCounts = Partial<typeof counts>;
+function mockUsage(readApps?: () => AppCounts | Promise<AppCounts>) {
+  dom.setFetch((async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input); calls.push({ url, init });
+    if (url.includes("source-facets")) return response(readApps ? { ...facets(url), apps: await readApps() } : facets(url));
+    if (url.includes("/devices")) return response({ devices: [{ apiKeyId: "key-a", alias: "Laptop" }] });
+    return response(report(url));
+  }) as typeof fetch);
+}
 beforeEach(() => {
   dom = installDom({ lang: "en", windowGlobals: ["sessionStorage", "ResizeObserver"], saveGlobals: ["fetch"] });
   win = dom.window;
   resetApiAuthFetchForTests();
   calls = [];
-  dom.setFetch((async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input); calls.push({ url, init });
-      if (url.includes("source-facets")) return response(facets(url));
-      if (url.includes("/devices")) return response({ devices: [{ apiKeyId: "key-a", alias: "Laptop" }] });
-      return response(report(url));
-    }) as typeof fetch);
+  mockUsage();
 });
 afterEach(async () => {
   try {
@@ -66,9 +70,13 @@ async function click(button: HTMLButtonElement) { await act(async () => button.c
 function trigger() { return host.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"]')!; }
 function radio(name: string) { return [...document.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(button => button.textContent?.includes(name))!; }
 
-test("monochrome client marks share dark-mode treatment while colored logos remain unchanged", async () => {
+async function openPicker(readApps?: () => AppCounts | Promise<AppCounts>) {
+  if (readApps) mockUsage(readApps);
   await mount();
   await click(trigger());
+}
+test("monochrome client marks share dark-mode treatment while colored logos remain unchanged", async () => {
+  await openPicker();
   for (const [name, mono] of [["Grok", true], ["OpenCode", true], ["Hermes Agent", true], ["Aside", true], ["Codex", false], ["Claude Code", false]] as const) {
     const icon = radio(name).querySelector("img");
     expect(icon).not.toBeNull();
@@ -105,20 +113,13 @@ test("selects app and device independently, searches, and restores focus on Esca
   expect(calls.filter(call => call.url.includes("source-facets")).every(call => { const params = new URL(call.url).searchParams; return !params.has("surface") && call.init?.cache === "no-store"; })).toBe(true);
 });
 
-test("filters usage by Hermes Agent", async () => {
-  await mount();
-  await click(trigger());
-  const hermes = radio("Hermes Agent");
-  expect(hermes.textContent).toContain("4");
-  expect(hermes.querySelector("img")?.getAttribute("src")).toBe("/provider-icons/hermes-agent.svg");
-  await click(hermes);
-  expect(radio("Hermes Agent").getAttribute("aria-checked")).toBe("true");
-  expect(calls.some(call => call.url.includes("/api/usage?") && call.url.includes("client=hermes&device=all"))).toBe(true);
-});
-
-test.each([["Orca", "orca", "orca.svg", true, "9"], ["GOAT", "goat", "goat.svg", true, "8"], ["T3 Code", "t3code", "t3code.svg", false, "7"]] as const)("filters usage by %s", async (name, client, icon, mono, count) => {
-  await mount();
-  await click(trigger());
+test.each([
+  ["Hermes Agent", "hermes", "hermes-agent.svg", true, "4"],
+  ["Orca", "orca", "orca.svg", true, "9"],
+  ["GOAT", "goat", "goat.svg", true, "8"],
+  ["T3 Code", "t3code", "t3code.svg", false, "7"],
+] as const)("filters usage by %s", async (name, client, icon, mono, count) => {
+  await openPicker();
   const row = radio(name);
   expect(row.textContent).toContain(count);
   expect(row.querySelector("img")?.getAttribute("src")).toBe(`/provider-icons/${icon}`);
@@ -128,25 +129,16 @@ test.each([["Orca", "orca", "orca.svg", true, "9"], ["GOAT", "goat", "goat.svg",
   expect(calls.some(call => call.url.includes("/api/usage?") && call.url.includes(`client=${client}&device=all`))).toBe(true);
 });
 
+const { orca: _orca, ...withoutOrca } = counts;
+const { goat: _goat, t3code: _t3code, ...legacyApps } = withoutOrca;
 test("keeps existing app counts when an older proxy omits the Orca, GOAT and T3 Code facets", async () => {
-  const defaultFetch = globalThis.fetch;
-  globalThis.fetch = (async (input, init) => {
-    const url = String(input);
-    if (!url.includes("source-facets")) return defaultFetch(input, init);
-    const { orca: _orca, goat: _goat, t3code: _t3code, ...apps } = counts;
-    return response({ ...facets(url), apps });
-  }) as typeof fetch;
-  await mount();
-  await click(trigger());
+  await openPicker(() => legacyApps);
   expect(radio("Grok").textContent).toContain("3");
-  expect(radio("GOAT").textContent).toContain("—");
-  expect(radio("T3 Code").textContent).toContain("—");
   expect(document.body.textContent).not.toContain("Counts unavailable or incomplete");
-  // That proxy refuses the label as a filter, so the option cannot be chosen there.
-  expect(radio("Orca").disabled).toBe(true);
-  expect(radio("Orca").textContent).toContain("—");
-  expect(radio("GOAT").disabled).toBe(true);
-  expect(radio("T3 Code").disabled).toBe(true);
+  for (const name of ["Orca", "GOAT", "T3 Code"]) {
+    expect(radio(name).disabled).toBe(true);
+    expect(radio(name).textContent).toContain("—");
+  }
   expect(radio("Grok").disabled).toBe(false);
   await click(radio("GOAT"));
   expect(radio("GOAT").getAttribute("aria-checked")).toBe("false");
@@ -164,43 +156,29 @@ test("keeps existing app counts when an older proxy omits the Orca, GOAT and T3 
 });
 
 test("waits for the first valid app roster before allowing a filter that older proxies reject", async () => {
-  const defaultFetch = globalThis.fetch;
-  let finish!: () => void;
-  globalThis.fetch = (async (input, init) => {
-    const url = String(input);
-    if (!url.includes("source-facets")) return defaultFetch(input, init);
-    const { orca: _orca, ...apps } = counts;
-    return new Promise<Response>(resolve => { finish = () => resolve(response({ ...facets(url), apps })); });
-  }) as typeof fetch;
-  await mount();
-  await click(trigger());
+  const first = Promise.withResolvers<AppCounts>();
+  const refresh = Promise.withResolvers<AppCounts>();
+  let scans = 0;
+  await openPicker(() => ++scans === 1 ? first.promise : refresh.promise);
   expect(radio("Grok").disabled).toBe(false);
   for (const name of ["Orca", "GOAT", "T3 Code"]) expect(radio(name).disabled).toBe(true);
   await click(radio("Orca"));
   expect(calls.some(call => call.url.includes("client=orca"))).toBe(false);
-  await act(async () => finish());
+  await act(async () => first.resolve(withoutOrca));
   expect(radio("Orca").disabled).toBe(true);
   expect(radio("GOAT").disabled).toBe(false);
   expect(radio("T3 Code").disabled).toBe(false);
   await act(async () => win.dispatchEvent(new win.Event("focus")));
+  expect(scans).toBe(2);
   expect(radio("Orca").disabled).toBe(true);
   expect(radio("GOAT").disabled).toBe(false);
-  await act(async () => finish());
+  await act(async () => refresh.resolve(withoutOrca));
 });
 
 test("holds the last valid app roster during a refresh until the proxy advertises support", async () => {
-  const defaultFetch = globalThis.fetch;
-  let finishRefresh!: () => void;
+  const refresh = Promise.withResolvers<AppCounts>();
   let scans = 0;
-  globalThis.fetch = (async (input, init) => {
-    const url = String(input);
-    if (!url.includes("source-facets")) return defaultFetch(input, init);
-    const { orca: _orca, goat: _goat, t3code: _t3code, ...apps } = counts;
-    if (++scans === 1) return response({ ...facets(url), apps });
-    return new Promise<Response>(resolve => { finishRefresh = () => resolve(response(facets(url))); });
-  }) as typeof fetch;
-  await mount();
-  await click(trigger());
+  await openPicker(() => ++scans === 1 ? legacyApps : refresh.promise);
   expect(radio("Orca").disabled).toBe(true);
   await act(async () => win.dispatchEvent(new win.Event("focus")));
   expect(scans).toBe(2);
@@ -208,21 +186,14 @@ test("holds the last valid app roster during a refresh until the proxy advertise
   for (const name of ["Orca", "GOAT", "T3 Code"]) expect(radio(name).disabled).toBe(true);
   await click(radio("Orca"));
   expect(calls.some(call => call.url.includes("client=orca"))).toBe(false);
-  await act(async () => finishRefresh());
+  await act(async () => refresh.resolve(counts));
   for (const name of ["Orca", "GOAT", "T3 Code"]) expect(radio(name).disabled).toBe(false);
   expect(radio("Orca").textContent).toContain("9");
 });
 
 test("keeps existing app counts when an older proxy omits the Hermes facet", async () => {
-  const defaultFetch = globalThis.fetch;
-  globalThis.fetch = (async (input, init) => {
-    const url = String(input);
-    if (!url.includes("source-facets")) return defaultFetch(input, init);
-    const { hermes: _hermes, "openviking-vlm": _vlm, "openviking-planner": _planner, vikingbot: _bot, ...apps } = counts;
-    return response({ ...facets(url), apps });
-  }) as typeof fetch;
-  await mount();
-  await click(trigger());
+  const { hermes: _hermes, "openviking-vlm": _vlm, "openviking-planner": _planner, vikingbot: _bot, ...apps } = counts;
+  await openPicker(() => apps);
   expect(radio("Grok").textContent).toContain("3");
   expect(radio("Hermes Agent").textContent).toContain("—");
   expect(radio("VikingBot").textContent).toContain("—");
@@ -230,8 +201,7 @@ test("keeps existing app counts when an older proxy omits the Hermes facet", asy
 });
 
 test("unverified clients explain that traffic may remain unknown", async () => {
-  await mount();
-  await click(trigger());
+  await openPicker();
   await click(radio("Aside"));
   expect(host.textContent).toContain("This app is not identified automatically yet; its traffic may appear as unknown.");
 });
