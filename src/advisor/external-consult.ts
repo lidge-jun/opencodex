@@ -528,7 +528,7 @@ function settleConsultationBody(
           reason: "manual",
           advice: result.advice,
           channel: "manual",
-          ...(sameModel ? { note: ADVISOR_SAME_MODEL_NOTE } : {}),
+          note: sameModel ? ADVISOR_SAME_MODEL_NOTE : undefined,
         }),
         ...(sameModel ? { sameModelAsWorker: true } : {}),
         durationMs: result.durationMs,
@@ -570,18 +570,17 @@ function settleConsultationBody(
 
 async function waitForEntry(entry: ConsultationEntry, waitMs: number, nowMs: () => number): Promise<ExternalAdvisorConsultResponse> {
   if (entry.settled) return entry.settled;
-  if (waitMs <= 0) {
-    return {
-      status: 202,
-      body: {
-        ok: true,
-        status: "in_progress",
-        consultationId: entry.id,
-        advisorModel: entry.advisorModel,
-        elapsedMs: Math.max(0, nowMs() - entry.startedAt),
-      },
-    };
-  }
+  const inProgress = () => ({
+    status: 202,
+    body: {
+      ok: true,
+      status: "in_progress",
+      consultationId: entry.id,
+      advisorModel: entry.advisorModel,
+      elapsedMs: Math.max(0, nowMs() - entry.startedAt),
+    },
+  });
+  if (waitMs <= 0) return inProgress();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timedOut = Symbol("wait-timeout");
   const timeoutPromise = new Promise<typeof timedOut>(resolve => {
@@ -589,19 +588,7 @@ async function waitForEntry(entry: ConsultationEntry, waitMs: number, nowMs: () 
   });
   try {
     const winner = await Promise.race([entry.promise, timeoutPromise]);
-    if (winner === timedOut) {
-      return {
-        status: 202,
-        body: {
-          ok: true,
-          status: "in_progress",
-          consultationId: entry.id,
-          advisorModel: entry.advisorModel,
-          elapsedMs: Math.max(0, nowMs() - entry.startedAt),
-        },
-      };
-    }
-    return winner;
+    return winner === timedOut ? inProgress() : winner;
   } finally {
     if (timer !== undefined) clearTimeout(timer);
   }
