@@ -30,6 +30,11 @@ A server takes `home-lease.sqlite` first and `spend-ledger-owner.sqlite` second
 Releases up to 2.100.38 know only the second one, so an old and a new server refuse each other in either
 start order. If the second lock is refused, the first is released again.
 
+The container image takes both locks before the CLI entry runs and passes them on with
+`handOverServerOwnership`. The server releases them as soon as it holds its own references. A hook for the
+second lock that is registered while the process already holds it runs at once, so stores that open with
+the lock open when the server loads them.
+
 A start against a running server fails at once. A restart replacement waits up to five seconds for its
 own parent. A start against a CLI command, or against a holder the descriptor does not identify, retries
 for up to five seconds and then exits with code 1. It must not exit 0, which service managers

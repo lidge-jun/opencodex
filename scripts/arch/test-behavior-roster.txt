@@ -36431,6 +36431,18 @@
 1	builds the manifest in a build-only stage and keeps Git out of every image layer
 1	persists separate OCX and Codex homes under the read-only root
 1	publishes only the data port with loopback and explicit bind overrides
+# container image at work
+1	M10: it saves the state, serves, passes the healthcheck and keeps unknown fields over a restart
+1	M11: the commands of the guide back up, roll back and restore the volumes
+1	M12: it exits before the server starts and changes no file
+1	a rollback that meets another unfinished restore goes on after the command of the guide
+1	after a failed build the rollback command only starts the current image again
+1	the healthcheck fails for an answer that is not this proxy
+# container image contract
+1	Dockerfile and compose.yaml check the same thing
+1	every language has the same commands, and the backup comes first
+1	nothing presents a restart as a rollback, in any language
+1	the state is prepared inside the server process, as the unprivileged user
 # container token bootstrap
 1	accepts a maximum-size token followed by a shell newline
 1	accepts one trimmed token split across input chunks
@@ -41022,6 +41034,26 @@
 1	fastMode alone promotes an umbrella request, with no caller service_tier
 1	the listed id and the Codex toggle converge on the same wire
 1	the switch leaves a base without a fast variant alone
+# going back to the previous image
+1	M10: nothing is restored when the previous image reads everything
+1	M11: only what it cannot read comes back, with the current logins and the files of the new image
+1	a config raised by a start that failed before the manifest comes back too
+1	a damaged receipt refuses the restore before it begins, so the newer image still starts
+1	a home from before the manifest can go back after its first upgrade
+1	a newer link record brings the whole group back
+1	a newer login store refuses the restore and leaves every file alone
+1	a restore by name can be repeated when only the mode of a file differs
+1	a restore that failed halfway restores the remaining files when it is repeated
+1	a restore to another Codex home is refused and does not block the image that is running
+1	a volume without a snapshot says so
+1	an earlier snapshot can be chosen, and bad names are refused
+1	an image that did not use the volume last has nothing to restore
+1	an interrupted restore blocks every start until it is finished
+1	an update record that cannot be read refuses the start before the state is saved
+1	the npm updater still restores link records of the same format
+1	while one restore is unfinished, only that one can go on
+1	without a default, a restore by name sets none, and the rollback then goes on without a restore
+1	without a sound manifest the restore names the way out and changes nothing
 # google adapter vertex mode
 1	a blank provider project is unset for API keys and ADC
 1	ai-studio default mode is unchanged (no regression)
@@ -50219,6 +50251,10 @@
 1	a live process's lock older than an hour is reclaimed; a fresh one is respected
 1	a lock left by a process that is gone is reclaimed
 1	an overlapping fill whose download would fail skips, and cannot undo the one that succeeds
+# one owner of the volume
+1	a volume that another server uses is refused, and a failed preparation gives it back
+1	state that another image wrote while this one waited for the lock is checked again
+1	the server takes the locks over, opens its stores and gives them back when it stops
 # one resend budget across composed recovery legs
 1	a bridged parent without a spent flag still reports a grant claimed through the bridge
 1	a derived scope observes the parent's spent ambiguous resend
@@ -59935,6 +59971,26 @@
 1	both BigModel Coding Plan rows declare GLM-5.4's 128K output cap and max default
 1	the Gemini API seed gains Gemini 4 and keeps the redirected Flash ids a saved default may name
 1	the immediately previous Google seeds gain gemini-helium without disturbing hand-edited lists or custom destinations
+# saving the state before a new image starts
+1	a container upgrade keeps the copy that a rolled back npm update left
+1	a copy is for the image that ran last, also when that image failed early
+1	a copy that cannot be recorded is removed again
+1	a copy that differs from the original is found
+1	a damaged or later record counts as another image
+1	a failed copy refuses the start and changes no state
+1	a failed copy removes no earlier snapshot, not even a retired one
+1	a home without config.json and manifest is saved, and keeps the way back
+1	a link without a target is refused in place of the config or the manifest, and stays
+1	a new image saves it once, without logins or tokens, and a restart adds nothing
+1	a removal that was cut off blocks no start
+1	an empty volume gets a copy too, and an earlier image that reads its formats can take it over
+1	an image rebuilt with the same version is another image
+1	an image that crashes after changing state keeps the clean copy
+1	an image that failed early keeps its clean copy, whatever takes the home before it starts again
+1	an image that keeps no record is the previous one also for a third image
+1	neither side removes the copy of the other: container start and npm update
+1	old copies are removed only when a later one serves their image too
+1	the start of an image that keeps no record is noticed, also with the same version
 # scanEscapes
 1	a local repoRoot binding is rebound through an aliased import; other helper-named locals stop the rewrite
 1	a partial repo-root import is augmented and a semicolonless import does not swallow the next statement
@@ -62115,6 +62171,23 @@
 # state manifest at startup
 1	each outcome that needs attention warns, and none throws
 1	nothing is written without the spend-ledger owner lock
+# state of a later image
+1	M12: an image refuses formats only a later one reads, and changes no file at all
+1	a broken row that any image may rebuild is left out of the formats of a copy
+1	a damaged manifest does not stop the way back to the image that ran last, which rebuilds it
+1	a damaged manifest stops an upgrade, and the image that ran before still starts and rebuilds it
+1	a damaged manifest whose readable row shows a newer format stops every image
+1	a damaged row of an unknown store stops an upgrade until the manual steps are done
+1	a new volume whose first image failed early is open to a later image
+1	a restore does not call a manifest damaged that it cannot judge
+1	a restore refuses a damaged manifest also when both images read every format
+1	a start that was killed between the baseline manifest and the record is repeated for the same image
+1	an unfinished restore that has lost its manifest names the steps by hand
+1	the marker of a baseline manifest is not a version
+1	the way out of a damaged manifest works whatever else is damaged, for a start and a restore
+1	without a manifest the formats of the recorded image count
+1	without a manifest the record still says for which image a copy is
+1	without a usable record the manifest says for which formats a copy is
 # state registry
 1	an unregistered name of every scanned extension fails with its place
 1	no name is both a store and an exemption

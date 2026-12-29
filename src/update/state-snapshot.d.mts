@@ -11,6 +11,8 @@ export interface StateSnapshotResult {
 export declare function createStateSnapshot(options: Record<string, unknown>): StateSnapshotResult;
 export declare function snapshotPath(home: string, relativePath: string): string;
 export declare function markStateSnapshotSwapped(snapshot?: { path?: string }): void;
+/** For a snapshot without an activation journal. */
+export declare function retireStateSnapshot(snapshot: { path: string }): void;
 export declare function readSnapshotManifest(snapshotDir: string): Record<string, unknown>;
 export declare const snapshotInternalFilenames: readonly string[];
 export declare function settleActivationSnapshot(options: {
