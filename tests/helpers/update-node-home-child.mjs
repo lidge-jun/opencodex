@@ -31,6 +31,8 @@ const dependencies = {
   createLegacyUpdateSession,
   openLauncherActivation: () => ({ record: {attempt: "fixture"}, release() {}, commit: () => ({to:{root: dirname(launcher)}}) }),
   selectorRepairHint: () => "fixture repair hint",
+  // Facts for the boot probation. Nothing serves here, so there is nothing to ask and nobody to judge.
+  observeBeforeUpdate: async () => ({}), watchUpdate: async () => false,
   markStateSnapshotSwapped: () => { throw Error("mock transaction has no snapshot"); },
   console, PKG: "@bitkyc08/opencodex", here: dirname(launcher), dirname, join, resolve, fileURLToPath,
   currentPackageVersion: () => "1.0.0", updateTag: () => "latest",

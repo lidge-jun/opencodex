@@ -81,6 +81,7 @@ for (const platform of ["win32", "linux"] as const) {
           process: { argv: packageOnly ? [process.execPath, ...command.args] : [process.execPath, launcher, "update"], env: {}, execPath: process.execPath, platform, once: () => {},
             exit: (code: number) => { exits.push(code); throw code; } },
           createLegacyUpdateSession, openLauncherActivation,
+          observeBeforeUpdate: async () => ({}), watchUpdate: async () => false,
           console: { log: (line: string) => logs.push(line), warn: (line: string) => logs.push(line), error: (line: string) => logs.push(line) },
           PKG: "@bitkyc08/opencodex", here: join(live, "bin"), dirname, join, resolve, fileURLToPath,
           currentPackageVersion: () => "1.0.0", updateTag: () => "latest",

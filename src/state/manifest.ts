@@ -13,10 +13,10 @@
  *   caller is an export that converted the store and says so.
  */
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteFile, isMissingPathError, type AtomicWriteHooks } from "../config/atomic-write";
 import { getConfigDir } from "../config/paths";
+import { readBoundedRegularFileSync } from "../lib/bounded-file-read";
 import { assertSpendLedgerOwnerHeld } from "../lib/spend-ledger-owner";
 import { heldHomeId } from "../runtime/home-lease";
 import { STATE_STORE_FORMATS, type StateStoreFormat } from "./formats";
@@ -24,6 +24,8 @@ import { isHomeId, STATE_MANIFEST_FILENAME } from "./home-id";
 
 export { STATE_MANIFEST_FILENAME };
 export const STATE_MANIFEST_SCHEMA = 1;
+/** The server reads the manifest while it serves, so nothing at that path may block it or fill its memory. */
+const MAX_MANIFEST_BYTES = 4 * 1024 * 1024;
 
 export type StateManifestStore = Pick<StateStoreFormat, "format" | "minReader" | "kind" | "rollback">;
 
@@ -83,7 +85,7 @@ export function readStateManifest(
   configDir = getConfigDir(), stores: readonly StateStoreFormat[] = STATE_STORE_FORMATS,
 ): StateManifestRead {
   let text: string;
-  try { text = readFileSync(stateManifestPath(configDir), "utf8"); }
+  try { text = readBoundedRegularFileSync(stateManifestPath(configDir), MAX_MANIFEST_BYTES, { followFinalSymlink: true }).toString("utf8"); }
   catch (error) {
     if (isMissingPathError(error)) return { kind: "missing" };
     throw error;
@@ -101,6 +103,16 @@ export function readStateManifest(
     return { kind: "ready", manifest: raw as unknown as StateManifest, text };
   }
   return { kind: "corrupt", readable: { ...raw, homeId, stores: recorded } as Partial<StateManifest> };
+}
+
+let foundAtStartup: StateManifestRead["kind"] | null = null;
+
+/**
+ * What this process found when it recorded the manifest at its start. After "missing" and "corrupt" the rows
+ * in the new manifest are this build's own, so they prove nothing about the stores on disk.
+ */
+export function stateManifestAtStartup(): StateManifestRead["kind"] | null {
+  return foundAtStartup;
 }
 
 /** Bring the manifest in line with the store table. Throws when the file cannot be read or written. */
@@ -146,6 +158,7 @@ export function recordStateManifestAtStartup(
   try {
     assertSpendLedgerOwnerHeld();
     const result = writeStateManifest({ version });
+    foundAtStartup = result.kind === "written" ? result.previous : result.kind === "unchanged" ? "ready" : null;
     if (result.kind === "refused") {
       const names = result.downgrades.map(({ id, recorded, requested }) => `${id} (${recorded}, this build writes ${requested})`);
       warn(`⚠️  ${STATE_MANIFEST_FILENAME} records newer data formats than this build writes: ${names.join(", ")}. The file was left unchanged.`);

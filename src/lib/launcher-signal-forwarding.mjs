@@ -14,14 +14,17 @@ export function forwardLauncherSignals(deps = {}) {
   const parent = deps.parent ?? process;
   let child = null;
   let cleared = false;
+  let requested = false;
   const pending = [];
   const send = signal => { try { child.kill(signal); } catch { /* child already exited */ } };
   const handlers = launcherForwardedSignals(deps.platform ?? process.platform).map(signal => {
-    const handler = () => { if (child) send(signal); else pending.push(signal); };
+    const handler = () => { requested = true; if (child) send(signal); else pending.push(signal); };
     parent.on(signal, handler);
     return [signal, handler];
   });
   return {
+    /** Whether somebody asked the launcher to end, which it passed on. */
+    get requested() { return requested; },
     attach(spawned) {
       if (cleared || child) return;
       child = spawned;

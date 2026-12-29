@@ -2,6 +2,8 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 
 export const LOCAL_ATTESTATION_CHALLENGE_HEADER = "x-opencodex-attestation-challenge";
 export const LOCAL_ATTESTATION_PROOF_HEADER = "x-opencodex-attestation-proof";
+/** Tells the holder of the secret which admin token is in use, without naming it. */
+export const LOCAL_ATTESTATION_ADMIN_TOKEN_HEADER = "x-opencodex-attestation-admin-token";
 
 const BASE64URL_256 = /^[A-Za-z0-9_-]{43}$/;
 
@@ -34,6 +36,16 @@ export function createLocalAttestationProof(
   const payload = attestationPayload(challenge, pid, port);
   if (!payload) return null;
   return createHmac("sha256", secret).update(payload).digest("base64url");
+}
+
+/**
+ * A digest of the active admin token, keyed with the attestation secret and bound to this challenge. The
+ * update controller (src/update/boot-probation-probe.mjs) compares it with the tokens it can read, so that it
+ * sends only the right one.
+ */
+export function createLocalAdminTokenProof(secret: string, challenge: string, pid: number, port: number, token: string): string | null {
+  const payload = isLocalAttestationSecret(secret) ? attestationPayload(challenge, pid, port) : null;
+  return payload === null ? null : createHmac("sha256", secret).update("admin-token\n" + payload + "\n" + token).digest("base64url");
 }
 
 export function verifyLocalAttestationProof(

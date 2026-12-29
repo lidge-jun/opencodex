@@ -109,6 +109,40 @@ test.each([
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
+test.each([
+  ["confirmed", { exitCode: 0, result: { applied: true, healthy: true } }],
+  ["not_judged", { exitCode: 0, result: { applied: true, healthy: true } }],
+  ["failed", { exitCode: 12, result: { applied: true, healthy: false, error: "runtime-unhealthy" } }],
+  ["unverified", { exitCode: 12, result: { applied: true, healthy: false, error: "probation-unverified" } }],
+] as const)("the npm driver reports a boot probation that ends %s", async (verdict, expected) => {
+  const home = realpathSync.native(mkdtempSync(join(tmpdir(), "ocx-verdict-"))), root = join(home, "package");
+  try {
+    for (const dir of ["bin", "src/cli", "node_modules/bun/bin", "node_modules/zod"]) mkdirSync(join(root, dir), { recursive: true });
+    writeFileSync(join(root, "package.json"), JSON.stringify({ version: "2.1.0", dependencies: { bun: "1", zod: "1" } }));
+    writeFileSync(join(root, "bin/ocx.mjs"), "x".repeat(1024)); writeFileSync(join(root, "src/cli/index.ts"), "export {};\n");
+    for (const dep of ["bun", "zod"]) writeFileSync(join(root, "node_modules/" + dep + "/package.json"), "{}");
+    const bun = join(root, "node_modules/bun/bin/bun"); closeSync(openSync(bun, "w")); truncateSync(bun, 10 * 1024 * 1024);
+    let pid = 123;
+    const identity = () => ({ kind: "live" as const, servingRoot: root, healthVersion: "2.1.0", runtime: { pid, port: 1234, hostname: "127.0.0.1", command: ["/bun", "/fixture"] } });
+    const plan = buildOrchestratedPlan({ ...base, cliRoot: root, identity: identity(), runtimeOwner: "unmanaged" }), asked: object[] = [];
+    const result = await (await import("../../src/update/orchestrated-node-driver.mjs")).applyNodeOrchestratedUpdate({ ok: true, mode: "apply" }, {
+      installer: "npm", currentVersion: "2.0.0", cliRoot: root, home, launcher: join(root, "bin/ocx.mjs"), resolveBun: () => ({ path: bun }),
+      plan: () => ({ status: 0, stdout: JSON.stringify(plan) }), identity,
+      spawn: (_exe: string, args: string[]) => {
+        const child = new EventEmitter(); Object.assign(child, { kill: () => true, unref: () => {} });
+        writeFileSync(args[args.indexOf("--orchestrated-result") + 1]!, JSON.stringify({ phase: "installed", activeRoot: root, attempt: "a-1" }));
+        pid = 456;
+        queueMicrotask(() => child.emit("close", 0, null));
+        return child as never;
+      },
+      verdict: async (options: object) => { asked.push(options); return verdict; },
+    });
+    expect(result).toMatchObject(expected);
+    expect(result.result).toMatchObject({ restarted: true, rolledBack: false });
+    expect(asked).toEqual([{ home, packageDir: root, attempt: "a-1", deadline: expect.any(Number) }]);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
 test("Windows Node apply launches with an absent runtime", async () => {
   const home = realpathSync.native(mkdtempSync(join(tmpdir(), "ocx-win-absent-")));
   try {

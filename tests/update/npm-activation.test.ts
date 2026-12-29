@@ -28,6 +28,11 @@ beforeEach(() => {
 });
 afterEach(() => fixture.remove());
 const read = () => JSON.parse(readFileSync(journal, "utf8"));
+/** The proxy confirms only on the verdict of the boot probation, which these tests write themselves. */
+const confirm = (version: string, attempt: string = read().attempt, roots = { home, packageDir }) => {
+  writeFileSync(journal, JSON.stringify({ ...read(), probation: { verdict: { result: "confirmed" } } }) + "\n", { mode: 0o600 });
+  return confirmServingActivation({ ...roots, version, attempt });
+};
 const open = (targetVersion = "2.0.0") => openLauncherActivation({ home, packageDir, currentVersion: JSON.parse(readFileSync(join(packageDir,"package.json"),"utf8")).version, targetVersion, snapshotRequired: false });
 function install(activation: ReturnType<typeof open>, targetVersion = "2.0.0") {
   return transactionalNpmUpdate({ packageDir, stateHome: home, pkgName, targetVersion, tag: "latest", activation,
@@ -61,8 +66,14 @@ test("updates that nothing started keep the last version that served, and the fi
   }
   expect(kept()).toEqual([".ocx-lkg-1.0.0", ".ocx-lkg-2.0.0", ".ocx-lkg-3.0.0"]);
   const { attempt } = read();
-  expect(confirmServingActivation({ home, packageDir, version: "3.0.0", attempt })).toBe(false);
-  expect(confirmServingActivation({ home, packageDir, version: "4.0.0", attempt })).toBe(true);
+  expect(confirm("3.0.0", attempt)).toBe("superseded");
+  const unjudged = () => confirmServingActivation({ home, packageDir, version: "4.0.0", attempt });
+  writeFileSync(journal, JSON.stringify({ ...read(), probation: { verdict: { result: "failed" } } }) + "\n", { mode: 0o600 });
+  expect(unjudged()).toBe("unproven");
+  writeFileSync(journal, JSON.stringify({ ...read(), probation: undefined }) + "\n", { mode: 0o600 });
+  expect(unjudged()).toBe("unproven");
+  expect(read().phase).toBe("swapped");
+  expect(confirm("4.0.0", attempt)).toBe("committed");
   expect(read().phase).toBe("committed");
   // The serving process deletes in the background.
   for (let wait = 0; wait < 200 && kept().length > 1; wait++) await Bun.sleep(10);
@@ -165,7 +176,7 @@ test("the serving proxy never deletes a version that a later update keeps under 
   try { install(second, "3.0.0"); } finally { second.release(); }
   const left = fixture.path(".ocx-removing-123e4567-e89b-42d3-a456-426614174000"), mine = fixture.path(".ocx-removing-notes");
   for (const dir of [left, mine]) mkdirSync(dir);
-  expect(confirmServingActivation({ home, packageDir, version: "3.0.0", attempt: read().attempt })).toBe(true);
+  expect(confirm("3.0.0")).toBe("committed");
   // The lock is free now, but the deletion has only begun.
   const reused = join(home, ".ocx-lkg-1.0.0");
   expect(existsSync(reused)).toBe(false);
@@ -222,7 +233,7 @@ test("starts that never confirm cannot fill the journal", () => {
   expect(kept).toHaveLength(32);
   expect(kept[0]).toEqual(first);
   expect(kept.filter((item: { id: string }) => item.id !== entry.id)).toHaveLength(4);
-  expect(confirmServingActivation({ home, packageDir, version: "2.0.0", attempt: record.attempt })).toBe(true);
+  expect(confirm("2.0.0", record.attempt)).toBe("committed");
 });
 test("a commit leaves a tree alone that no longer matches the journal", () => {
   const first = open("2.0.0");
@@ -566,7 +577,7 @@ test.each(["swapped", "probation"])("a serving proxy commits an attempt in %s, w
     if (phase === "probation") active.probation();
   } finally { active.release(); }
   expect(read()).toMatchObject({ phase, startAttempts: phase === "probation" ? [{ slot: "new" }] : [] });
-  expect(confirmServingActivation({ home, packageDir, version: "2.0.0", attempt })).toBe(true);
+  expect(confirm("2.0.0", attempt)).toBe("committed");
   expect(read().phase).toBe("committed");
 });
 
@@ -584,7 +595,7 @@ describe.skipIf(process.platform === "win32")("ordinary directory layouts", () =
       active.probation();
     } finally { active.release(); }
     expect(runLauncherUpdateStartup({ ...roots, argv: ["node", "ocx", "start"] }).action).toBe("startup");
-    expect(confirmServingActivation({ ...roots, version: "2.0.0", attempt: read().attempt })).toBe(true);
+    expect(confirm("2.0.0", read().attempt, roots)).toBe("committed");
     expect(read().phase).toBe("committed");
   };
 
@@ -597,7 +608,7 @@ describe.skipIf(process.platform === "win32")("ordinary directory layouts", () =
       install(active);
       expect(existsSync(rejected.path)).toBe(true);
     } finally { active.release(); }
-    expect(confirmServingActivation({ home, packageDir, version: "2.0.0", attempt: read().attempt })).toBe(true);
+    expect(confirm("2.0.0")).toBe("committed");
     expect(existsSync(rejected.path)).toBe(true);
   });
 

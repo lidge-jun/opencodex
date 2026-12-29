@@ -55,12 +55,20 @@ export function readSqliteWithoutWriting<T>(path: string, read: (database: Datab
 /** A reader opens the database, its WAL and the WAL index. One more leaves room for another thread. */
 const RESERVED_DESCRIPTORS = process.platform === "win32" ? 0 : 4;
 const reserved: number[] = [];
+let reserving = true;
+
+/**
+ * For a worker that only reads. Descriptors belong to the process, so what a worker sets aside would stay open
+ * after its thread ended.
+ */
+export function reserveNoReaderDescriptors(): void { reserving = false; }
 
 /**
  * Set file descriptors aside for `closeWithoutCheckpoint`, which may have to open a reader when the
  * process has none left. Called before a store opens its database for writing.
  */
 export function reserveReaderDescriptors(): void {
+  if (!reserving) return;
   try { while (reserved.length < RESERVED_DESCRIPTORS) reserved.push(openSync("/dev/null", "r")); }
   catch { /* none to spare now; the next store that opens tries again */ }
 }

@@ -788,6 +788,11 @@
       "count": 8,
       "reason": "split by stop: one case for all stops of a change ran into its 120 s limit on Windows. All combinations stay",
       "replacedBy": "Gemini CLI recovery, for every stop and kind of edit > operation.name > at"
+    },
+    {
+      "name": "the previous version outlives an unproven update > a proxy started from the new tree > commits the activation only after consecutive healthy answers",
+      "reason": "renamed in U-08a: the boot probation verdict replaces the count of healthy answers",
+      "replacedBy": "the previous version outlives an unproven update > a proxy started from the new tree > commits the activation on a confirmed verdict, and never on answers from the port"
     }
   ]
 }

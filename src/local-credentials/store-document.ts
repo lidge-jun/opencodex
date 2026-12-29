@@ -46,21 +46,27 @@ export interface CredentialDocument {
 
 const decoder = new TextDecoder("utf-8", { fatal: true });
 
+/** The document in the bytes of a store, or undefined when they are no UTF-8 or no JSON. */
+export function parseCredentialBytes(id: "auth" | "codex-accounts", bytes: Buffer): unknown {
+  let text: string | undefined;
+  try { text = decoder.decode(bytes); }
+  catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+  }
+  // A damaged file can still name a newer format. Check readable markers
+  // even on a decoding failure, but never use lossy text as credentials.
+  const parsed = parseJsonStore(id, text ?? bytes.toString("utf8"));
+  return text === undefined ? undefined : parsed;
+}
+
 /** Read under the store's own lock. Only a decoding/JSON failure is recoverable by login. */
 export function readCredentialDocument(id: "auth" | "codex-accounts", path: string, access: CredentialStoreAccess): CredentialDocument {
   const bytes = bytesAt(path);
   let raw: unknown = {};
   let needsBackup = false;
   if (bytes !== null) {
-    let text: string | undefined;
-    try { text = decoder.decode(bytes); }
-    catch (error) {
-      if (!(error instanceof TypeError)) throw error;
-    }
-    // A damaged file can still name a newer format. Check readable markers
-    // even on a decoding failure, but never use lossy text as credentials.
-    const parsed = parseJsonStore(id, text ?? bytes.toString("utf8"));
-    if (text === undefined || parsed === undefined) {
+    const parsed = parseCredentialBytes(id, bytes);
+    if (parsed === undefined) {
       if (access !== "login" || isPassiveRead()) throw new Error("Unreadable credential store. Sign in again to recover.");
       needsBackup = true;
     } else raw = parsed;

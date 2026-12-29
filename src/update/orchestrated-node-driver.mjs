@@ -1,4 +1,5 @@
 import { realpathSync } from "node:fs";
+import { awaitVerdict } from "./boot-probation-result.mjs";
 import { decideOrchestratedApply } from "./orchestrated-admission.mjs";
 import { createOrchestratedResultChannel, encodeOrchestratedExpect } from "./orchestrated-session.mjs";
 import { createUpdatePlanToken } from "./orchestrated-token.mjs";
@@ -94,6 +95,13 @@ export async function applyNodeOrchestratedUpdate(request, deps) {
       } catch {
         return { exitCode: 12, result: { ...uncertain().result, applied: targetVerified, error: outcome?.phase === "failed" && outcome.stateRestoreFailed === true ? "state-restore-failed" : "runtime-unverified" } };
       }
+    }
+    // A version that answers can still fail its boot probation. The other side acts on this result, so it waits.
+    if (deps.installer === "npm" && plan.restartRequired && targetVerified && runtimeHealthy && waited.code === 0) {
+      const attempt = { home: deps.home, packageDir: plan.cliPath, attempt: outcome.attempt, deadline: start + BOUND };
+      const verdict = await (deps.verdict ? deps.verdict(attempt) : awaitVerdict(attempt));
+      if (verdict === "unverified") return { exitCode: 12, result: { ...uncertain().result, applied: true, restarted, error: "probation-unverified" } };
+      if (verdict === "failed") runtimeHealthy = false;
     }
     return classifyOrchestratedOutcome({ ...base(), childExited: true, childExitCode: waited.code, outcome,
       previousVerified, targetVerified, runtimeHealthy, restarted });

@@ -15,6 +15,8 @@ import { windowsTrayStopConfirmed } from "../../src/update/tray-update-plan.mjs"
 import { repoPath } from "../helpers/repo-root";
 import { copyUpdateRuntime } from "../helpers/update-runtime-tree";
 import { updateSourceFunction } from "../helpers/update-source-body";
+import { STATE_STORE_FORMATS } from "../../src/state/formats";
+import { readNotes } from "../../src/update/boot-probation-probe.mjs";
 import { runLauncherUpdateStartup } from "../../src/update/launcher-update-flow.mjs";
 
 const PKG = "@bitkyc08/opencodex";
@@ -46,6 +48,14 @@ function writePackage(dir: string, version: string, homeKind: string): void {
   patch("bin/ocx.mjs", "function readNodeUpdateHome(launcherPath, requireLegacy = false) {", `function readNodeUpdateHome(launcherPath, requireLegacy = false) {\n  return { kind: ${homeKind} };`);
   patch("src/update/launcher-service-flow.mjs", "const UPDATE_RECOVERY_READY_MS = 30_000;", "const UPDATE_RECOVERY_READY_MS = 12_000;");
   patch("src/update/backup-confirmation.ts", "CONFIRMATION_INTERVAL_MS = 5_000", "CONFIRMATION_INTERVAL_MS = 500");
+  // Two minutes of watching, in three seconds.
+  patch("src/update/boot-probation.mjs", "windowMs: 120_000", "windowMs: 3_000");
+  patch("src/update/boot-probation.mjs", "pollMs: 5_000", "pollMs: 500");
+  patch("src/update/boot-probation.mjs", "startupMs: 120_000", "startupMs: 10_000");
+  const formats = Object.fromEntries(STATE_STORE_FORMATS.map(store => [store.id, store]));
+  writeFileSync(join(dir, "update-contract.json"), JSON.stringify({ schema: 1, version, buildSha: "c".repeat(40), engines: ["ts"], rollbackFloor: null,
+    reads: Object.fromEntries(Object.entries(formats).map(([id, store]) => [id, [store.oldestReadable, store.format]])),
+    writes: Object.fromEntries(Object.entries(formats).map(([id, store]) => [id, store.format])) }));
 }
 
 const hostControl = () => join(isolated.root, "host-control.log");
@@ -110,7 +120,8 @@ esac
     return existsSync(dir) ? readdirSync(dir).filter(name => name.startsWith("update-")) : [];
   };
 
-  const journalPhase = () => JSON.parse(readFileSync(join(isolated.env.OPENCODEX_HOME!, "update", "journal.json"), "utf8")).phase;
+  const journal = () => JSON.parse(readFileSync(join(isolated.env.OPENCODEX_HOME!, "update", "journal.json"), "utf8"));
+  const journalPhase = () => journal().phase;
   const kept = () => readdirSync(scopeDir).filter(name => name.startsWith(".ocx-failed-") || name.startsWith(".ocx-lkg-"));
 
   test("a new version that crashes on startup is replaced by the previous one, which serves again", async () => {
@@ -146,11 +157,115 @@ esac
     expect(run.status, run.output).toBe(0);
     expect(versionOf(live)).toBe("2.0.0");
     expect((await health())?.version).toBe("2.0.0");
-    expect(await until(() => journalPhase() === "committed"), run.output).toBe(true);
+    expect(await until(() => journalPhase() === "committed"), run.output + JSON.stringify(journal(), null, 1)).toBe(true);
+    const { probation, owner } = journal();
+    expect(probation.verdict).toMatchObject({ result: "confirmed", reasons: [] });
+    expect(probation.verdict.checks.map((check: { ok: boolean }) => check.ok)).toEqual(Array(8).fill(true));
+    // Nothing served before this update, so nobody could say whether the config was in use.
+    expect(probation).toMatchObject({ buildSha: "c".repeat(40), configBefore: "present", runtime: realpathSync(node) });
+    expect(owner.pid).not.toBe(probation.parent.pid);
+    expect(await until(() => { try { process.kill(owner.pid, 0); return false; } catch { return true; } })).toBe(true);
     expect(backups()).toEqual([]);
     expect(versionOf(join(scopeDir,".ocx-lkg-1.0.0"))).toBe("1.0.0");
     expect((await health())?.version).toBe("2.0.0");
   }, 120_000);
+
+  test("without a Node outside the package, the new proxy judges itself by the same rules", async () => {
+    writePackage(live, "1.0.0", '"absent"');
+    writePackage(staged, "2.0.0", '"absent"');
+    const facts = join(live, "src", "update", "boot-probation-start.mjs"), source = readFileSync(facts, "utf8");
+    expect(source.split("runtime: process.execPath,")).toHaveLength(2);
+    writeFileSync(facts, source.replace("runtime: process.execPath,", ""));
+    const run = launch("update");
+    expect(run.status, run.output).toBe(0);
+    expect(await until(() => journalPhase() === "committed"), run.output + JSON.stringify(journal(), null, 1)).toBe(true);
+    expect(journal().owner.pid).toBe(JSON.parse(readFileSync(join(isolated.env.OPENCODEX_HOME!, "runtime-port.json"), "utf8")).pid);
+    expect(journal().probation.verdict.result).toBe("confirmed");
+    // No controller was copied. The launcher only noted which proxy it spawned.
+    const notes = readdirSync(join(isolated.env.OPENCODEX_HOME!, "update", "attempts", journal().attempt));
+    expect(notes.filter(name => !name.startsWith("proxy-"))).toEqual([]);
+  }, 120_000);
+
+  test("a new version that answers but cannot carry a request is judged by the version before, and is not committed", async () => {
+    writePackage(live, "1.0.0", '"absent"');
+    writePackage(staged, "2.0.0", '"absent"');
+    const mark = "\n// the controller of 1.0.0\n", controller = join(live, "src", "update", "boot-probation.mjs");
+    writeFileSync(controller, readFileSync(controller, "utf8") + mark);
+    // The new version may watch as well, and either controller can be first. Here only the one of 1.0.0 is left.
+    for (const [file, from, to] of [
+      ["boot-probation-launch.mjs", "  parseProbationRequest(request);\n  const installRoot", "  return { launched: false, reason: \"test\" };\n  const installRoot"],
+      ["backup-confirmation.ts", 'if (isWatched(record) || deps.updating(home)) return "pending";', 'return "pending";'],
+    ] as const) {
+      const path = join(staged, "src", "update", file), text = readFileSync(path, "utf8");
+      expect(text.split(from)).toHaveLength(2);
+      writeFileSync(path, text.replace(from, to));
+    }
+    const selfCheck = join(staged, "src", "server", "management", "system-self-check.ts"), source = readFileSync(selfCheck, "utf8");
+    const seam = "const events = completedEventCount(stream);";
+    expect(source.split(seam)).toHaveLength(2);
+    writeFileSync(selfCheck, source.replace(seam, "const events = null;"));
+    expect(launch("ensure").output).toContain(String(port));
+    expect(await until(async () => (await health())?.version === "1.0.0")).toBe(true);
+    const old = JSON.parse(readFileSync(join(isolated.env.OPENCODEX_HOME!, "runtime-port.json"), "utf8")).pid;
+
+    // It answers on the port, which is no success. The command says what is wrong, and the watch goes on.
+    const run = launch("update");
+    expect(run.status, run.output).toBe(1);
+    expect(run.output).toContain("the updated proxy does not work (self_check_incomplete_stream)");
+    expect(run.output).not.toContain("until the updated proxy has worked for two minutes");
+    expect(await until(() => journal().probation.verdict !== undefined, 60_000), run.output + JSON.stringify(journal(), null, 1)).toBe(true);
+    const { probation, service, owner, attempt } = journal();
+    expect(probation.verdict).toMatchObject({ result: "failed", reasons: ["self_check_incomplete_stream"] });
+    // Here the version before was running, and it said that it served the file.
+    expect(probation).toMatchObject({ configBefore: "readable", stateUnprovenBefore: expect.any(Array), stateUnreadableBefore: expect.any(Array) });
+    expect(probation.previous.pid).toBe(old);
+    expect(service.readyBefore).toEqual(expect.any(Boolean));
+    expect(owner.epoch).toBe(1);
+    const folder = join(isolated.env.OPENCODEX_HOME!, "update", "attempts", attempt), copies = readdirSync(folder).filter(name => name.startsWith("controller-"));
+    expect(copies).toHaveLength(1);
+    // The updater held the journal when the launcher spawned the new proxy.
+    const { pid: serving } = JSON.parse(readFileSync(join(isolated.env.OPENCODEX_HOME!, "runtime-port.json"), "utf8"));
+    expect(readNotes(isolated.env.OPENCODEX_HOME!, attempt)).toContainEqual(expect.objectContaining({ pid: serving, start: journal().startAttempts.at(-1).id }));
+    expect(readFileSync(join(folder, copies[0]!, "update", "boot-probation.mjs"), "utf8")).toEndWith(mark);
+    // Moving a package is the rollback's part. Until then both versions stay, and the new one serves.
+    expect(journalPhase()).toBe("probation");
+    expect(kept()).toEqual([".ocx-lkg-1.0.0"]);
+    expect((await health())?.version).toBe("2.0.0");
+
+    // The launcher waits for its proxy, so it can say that this was a stop.
+    const { pid } = JSON.parse(readFileSync(join(isolated.env.OPENCODEX_HOME!, "runtime-port.json"), "utf8"));
+    launch("stop");
+    expect(await until(() => journal().probation.lastExit !== undefined, 20_000)).toBe(true);
+    expect(journal().probation.lastExit).toMatchObject({ pid, kind: "stop" });
+    expect(journal().probation.crashes).toBeUndefined();
+  }, 180_000);
+
+  test.each([["works", 0], ["stops working after the first look", 12]] as const)("a remote update waits for the verdict on a version that %s", async (how, status) => {
+    writePackage(live, "1.0.0", '"absent"');
+    writePackage(staged, "2.0.0", '"absent"');
+    if (status !== 0) {
+      const selfCheck = join(staged, "src", "server", "management", "system-self-check.ts"), source = readFileSync(selfCheck, "utf8");
+      const seam = "const events = completedEventCount(stream);";
+      expect(source.split(seam)).toHaveLength(2);
+      // It works until a controller owns the attempt. That is after the look of the updater, which holds the journal, and
+      // before the first look that is judged, however fast the machine is.
+      const record = JSON.stringify(join(isolated.env.OPENCODEX_HOME!, "update", "journal.json"));
+      writeFileSync(selfCheck, source.replace(seam, () => 'const events = JSON.parse(require("node:fs").readFileSync(' + record + ', "utf8")).owner ? null : completedEventCount(stream);'));
+    }
+    expect(launch("ensure").output).toContain(String(port));
+    expect(await until(async () => (await health())?.version === "1.0.0")).toBe(true);
+    const run = launch("update", "--yes", "--json", "--version", "2.0.0");
+    expect(run.status, run.output).toBe(status);
+    expect(journal().probation.verdict?.result, how).toBe(status === 0 ? "confirmed" : "failed");
+    expect(run.output).toContain('"healthy":' + (status === 0));
+    expect(run.output).toContain('"applied":true');
+    if (status !== 0) {
+      expect(run.output).toContain('"error":"runtime-unhealthy"');
+      // The update itself had found it sound, so only the wait for the verdict caught it.
+      expect(run.output).toContain("until the updated proxy has worked for two minutes");
+      expect(journal().probation.verdict.reasons).toEqual(["self_check_incomplete_stream"]);
+    }
+  }, 180_000);
 
   test("four updates of a stopped proxy leave only the snapshot of the last one", () => {
     // Without a runtime record there is nothing to stop, so nothing is started after the swap either.
@@ -166,8 +281,10 @@ esac
       expect(snapshots(), run.output).toHaveLength(1);
       seen.add(snapshots()[0]!);
       expect(seen.size).toBe(round);
-      const manifest = join(live, "package.json");
-      writeFileSync(manifest, readFileSync(manifest, "utf8").replace('"version":"2.0.0"', '"version":"1.0.0"'));
+      for (const file of ["package.json", "update-contract.json"]) {
+        const path = join(live, file);
+        writeFileSync(path, readFileSync(path, "utf8").replace('"version":"2.0.0"', '"version":"1.0.0"'));
+      }
       expect(versionOf(live)).toBe("1.0.0");
     }
   }, 240_000);

@@ -12,7 +12,7 @@ function isNativeZenModel(model: string, provider: OpenCodeZenDestination): bool
 }
 
 /** Repair legacy Zen wire overrides and dependent preferences in file-backed reads only. */
-export function sanitizeOpenCodeZenOverridesForLoad(parsed: unknown): void {
+export function sanitizeOpenCodeZenOverridesForLoad(parsed: unknown, warn: (message: string) => void = console.warn): void {
   const providers = record(record(parsed)?.providers);
   const provider = providers && Object.hasOwn(providers, "opencode-zen")
     ? record(providers["opencode-zen"]) : undefined;
@@ -45,9 +45,9 @@ export function sanitizeOpenCodeZenOverridesForLoad(parsed: unknown): void {
   }
   if (overridesChanged) {
     if (Object.keys(overrides).length === 0) delete provider.modelAdapters;
-    console.warn("OpenCode Zen Gemini and Claude models now use their native APIs; obsolete Chat/Responses overrides were ignored while loading config.json.");
+    warn("OpenCode Zen Gemini and Claude models now use their native APIs; obsolete Chat/Responses overrides were ignored while loading config.json.");
   }
   if (preferencesChanged) {
-    console.warn("OpenCode Zen Gemini and Claude models now use their native APIs; legacy Responses-only hosted-tool preferences were ignored while loading config.json.");
+    warn("OpenCode Zen Gemini and Claude models now use their native APIs; legacy Responses-only hosted-tool preferences were ignored while loading config.json.");
   }
 }

@@ -22,6 +22,7 @@ export const READ_ONLY_POSTS: readonly RouteRow[] = [
   ["POST", "/api/keys/reveal"],
   ["POST", "/api/oauth/accounts/probe"],
   ["POST", "/api/protocols/plan"],
+  ["POST", "/api/system/self-check"],
 ];
 
 /** Signing in and out has to work on every version. Neither changes the configuration. */

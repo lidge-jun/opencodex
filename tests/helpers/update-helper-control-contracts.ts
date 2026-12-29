@@ -4,6 +4,7 @@
 type Contract = readonly [file: string, context: string, call: string, count: number, contract: string];
 import { orchestratedChildReview } from "./update-review-orchestrated-child";
 import { orchestratedEntryReview } from "./update-review-orchestrated-entry";
+import { probationReview } from "./update-review-probation";
 import { rollbackReview } from "./update-review-rollback";
 import { selectorReview } from "./update-review-selector";
 import { signedSupplyReview } from "./update-review-signed-supply";
@@ -130,9 +131,9 @@ const baseHelperControlContracts: readonly Contract[] = [
   ["src/update/transactional-install.mjs","writeRecoveryMarker","writeFileSync(path, JSON.stringify(",1,"recovery marker of an already committed package transaction, beside the missing live package"],
   ["src/update/tray-update-plan.mjs","handoffWindowsTrayForUpdate","io.stop()",1,"callback authorizes tray after import immediately before actual stop"],
   ["src/update/tray-update-plan.mjs","handoffWindowsTrayForUpdate","io.start()",1,"callback authorizes bounded own-tray restoration after attempted stop"],
-  ["src/update/worker-launch.ts","<module>","probeSpawnSync(path, [...SYSTEMD_SCOPE_ARGS,",1,"read-only bounded process/registration/registry probe"],
-  ["src/update/worker-launch.ts","<module>","probeSpawn(path, [...SYSTEMD_SCOPE_ARGS,",1,"read-only bounded process/registration/registry probe"],
-  ["src/update/worker-launch.ts","<module>","probe.kill(\"SIGKILL\")",1,"terminate only this function's exact disposable probe child"],
+  ["src/update/systemd-scope.mjs","<module>","probeSpawnSync(path, [...SYSTEMD_SCOPE_ARGS,",1,"read-only bounded process/registration/registry probe"],
+  ["src/update/systemd-scope.mjs","<module>","probeSpawn(path, [...SYSTEMD_SCOPE_ARGS,",1,"read-only bounded process/registration/registry probe"],
+  ["src/update/systemd-scope.mjs","<module>","probe.kill(\"SIGKILL\")",1,"terminate only this function's exact disposable probe child"],
   ["src/update/guarded-runtime-ops.ts","guardedKillProxy","guardedRun(authorize, kind, native, [pid])",1,"materialize plain data then synchronous authorization and primitive dispatch"],
   ["src/update/guarded-runtime-ops.ts","guardedRemovePid","removePid(materializeMutationData(pid),",1,"same runtime gate immediately before prepared unlink"],
   ["src/update/guarded-runtime-ops.ts","guardedRemoveRuntimePort","removeRuntimePort(undefined,",1,"same runtime gate immediately before record and registry unlink"],
@@ -159,4 +160,4 @@ const baseHelperControlContracts: readonly Contract[] = [
   ["src/update/mutation-guard.mjs","ownedArtifactRmAsync","ownedArtifactRm(target, options, native)",1,"asynchronous form of the bounded private transaction artifact cleanup"],
   ["src/update/mutation-guard.mjs","ownedArtifactRm","native(...data)",1,"bounded private transaction artifact cleanup"]
 ];
-export const helperControlContracts: readonly Contract[] = [...baseHelperControlContracts, ...orchestratedEntryReview.contracts, ...orchestratedChildReview.contracts, ...signedSupplyReview.contracts, ...rollbackReview.contracts, ...selectorReview.contracts];
+export const helperControlContracts: readonly Contract[] = [...baseHelperControlContracts, ...orchestratedEntryReview.contracts, ...orchestratedChildReview.contracts, ...signedSupplyReview.contracts, ...rollbackReview.contracts, ...probationReview.contracts, ...selectorReview.contracts];
