@@ -4,8 +4,7 @@
  * `VIBE_HOME` directory under `<homedir>/.vibe/opencodex-acp-profiles/<name>` with isolated XDG
  * subdirectories, keeping its sign-in state separate from `~/.vibe` and from every other provider.
  */
-import { randomUUID } from "node:crypto";
-import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { withConfigMutationLockSync } from "../../config/mutation-lock";
@@ -21,6 +20,7 @@ import {
   isPrivateDirectory,
   isPrivateNonEmptyFile,
   validAcpProfileName,
+  writePrivateFileAtomic,
 } from "../acp-core/profiles";
 
 export { AcpProfileError as VibeProfileError, validAcpProfileName as validVibeProfileName };
@@ -124,15 +124,7 @@ export function readVibeProfilesMeta(configDir = getConfigDir(), mode: "display"
 }
 
 function writeVibeProfilesMetaUnlocked(meta: VibeProfileMetadataMap, configDir: string): void {
-  mkdirSync(configDir, { recursive: true, mode: 0o700 });
-  const file = join(configDir, VIBE_ACP_PROFILES_META_FILE);
-  const temp = `${file}.${randomUUID()}`;
-  try {
-    writeFileSync(temp, `${JSON.stringify(meta, null, 2)}\n`, { mode: 0o600, flag: "wx" });
-    renameSync(temp, file);
-  } finally {
-    rmSync(temp, { force: true });
-  }
+  writePrivateFileAtomic(configDir, VIBE_ACP_PROFILES_META_FILE, `${JSON.stringify(meta, null, 2)}\n`);
 }
 
 export function updateVibeProfileMeta(
