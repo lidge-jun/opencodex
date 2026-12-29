@@ -674,16 +674,35 @@ describe("Codex browser completion", () => {
     const head = text(marker.slice(0, 9)), rest = text(marker.slice(9));
     const thinking: AdapterEvent[] = [{ type: "thinking_delta", thinking: "Hm." }, { type: "thinking_signature", signature: "sig" }];
     const boundary: AdapterEvent = { type: "assistant_boundary", keepSources: true };
-    expect((await run([head, ...thinking, rest, text("Oui."), done])).output)
+    const visible = (events: AdapterEvent[]) => events.filter(event => event.type !== "heartbeat" && (event.type !== "text_delta" || event.text));
+    expect(visible((await run([head, ...thinking, rest, text("Oui."), done])).output))
       .toEqual([head, boundary, ...thinking, rest, boundary, text("Oui."), done]);
-    const visible = (events: AdapterEvent[]) => events.filter(event => event.type !== "text_delta" || event.text);
     const tool: AdapterEvent = { type: "tool_call_start", name: "exec_command", id: "call_2" };
     for (const end of [[done], [text(""), done], [{ ...done, stopReason: "max_tokens" }], [tool, { type: "tool_call_end" }, done], []] as AdapterEvent[][]) {
       expect(visible((await run([head, ...thinking, ...end])).output)).toEqual(visible([head, ...thinking, ...end]));
     }
-    // Long reasoning is not held back until the turn ends.
-    const long = Array.from({ length: 1_100 }, (): AdapterEvent => ({ type: "thinking_delta", thinking: "Hm." }));
-    expect((await run([head, ...long, done])).output).toEqual([head, boundary, ...long, done]);
+    // Long reasoning is not held back until the turn ends, be it many parts or a few large ones.
+    for (const [length, thinking] of [[1_100, "Hm."], [3, "x".repeat(40_000)]] as const) {
+      const long = Array.from({ length }, (): AdapterEvent => ({ type: "thinking_delta", thinking }));
+      expect(visible((await run([head, ...long, done])).output)).toEqual([head, boundary, ...long, done]);
+    }
+  });
+
+  test("reasoning that waits for more text shows the provider is alive and survives a failed read", async () => {
+    const head = text(marker.slice(0, 9)), failure = new Error("source read failed");
+    const thinking: AdapterEvent[] = [{ type: "thinking_delta", thinking: "Hm." }, { type: "thinking_signature", signature: "sig" }];
+    const guarded = () => guardTerminalEventStream({
+      parsed: browserRequest(), adapterName: "anthropic",
+      firstEvents: (async function* () { try { yield head; yield* thinking; } finally { throw failure; } })(),
+      continuation: () => { throw new Error("no continuation expected"); },
+    });
+    const output: AdapterEvent[] = [];
+    await expect((async () => { for await (const event of guarded()) output.push(event); })()).rejects.toBe(failure);
+    expect(output).toEqual([head, { type: "heartbeat" }, { type: "heartbeat" }, ...thinking]);
+    // A client that leaves meanwhile still learns that the source could not be closed.
+    const left = guarded();
+    for (let i = 0; i < 2; i++) await left.next();
+    await expect(left.return(undefined)).rejects.toBe(failure);
   });
 
   test("does not rebuild a partial browser turn after signed progress exceeds retention", async () => {

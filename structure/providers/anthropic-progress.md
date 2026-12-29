@@ -46,7 +46,8 @@ redacted blocks in order for the internal continuation builders in
 On guarded Anthropic Responses turns with a current `mcp__cua_repl__js` result, the terminal guard
 recognizes a leading `::browser-complete{title="…"}` across text deltas. It closes the marker as
 commentary with an assistant boundary, whatever the length of its title. Reasoning that arrives
-before the marker is complete waits for the next text or for the end of the turn. Text that follows
+before the marker is complete waits for the next text, for the end of the turn, or until 1,024 events
+or more than 64 Ki characters wait. A heartbeat takes the place of each waiting event. Text that follows
 takes the search sources, otherwise the message before the reasoning keeps them. Signed progress
 stays intact for replay and does not count as an answer. Inline answer text needs no extra send. A
 marker-only `end_turn` uses the existing bounded continuation with a separate prompt that preserves

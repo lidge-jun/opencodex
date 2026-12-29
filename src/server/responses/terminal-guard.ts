@@ -82,6 +82,7 @@ class BrowserCompletion {
    * sources of a search. So it waits until text follows, which takes them, or nothing does.
    */
   private held: AdapterEvent[] = [];
+  private heldChars = 0;
   matched = false;
   hasAnswer = false;
 
@@ -99,6 +100,7 @@ class BrowserCompletion {
       if (budget) retainTranslatedEventBatch([boundary], budget);
       yield boundary;
     }
+    this.heldChars = 0;
     yield* this.held.splice(0);
   }
 
@@ -108,8 +110,11 @@ class BrowserCompletion {
       const closesMessage = event.type === "thinking_delta" || event.type === "redacted_thinking" || event.type === "text_delta";
       if (this.headOpen && (closesMessage || (event.type === "thinking_signature" && this.held.length > 0))) {
         this.held.push(event);
+        this.heldChars += JSON.stringify(event).length;
         // Long reasoning must not stay hidden. The marker usually completes, so the answer gets the sources.
-        if (this.held.length === MAX_RETAINED_EVENTS) yield* this.release(true, budget);
+        if (this.held.length === MAX_RETAINED_EVENTS || this.heldChars > MAX_RETAINED_CONTENT_CHARS) yield* this.release(true, budget);
+        // The provider is still working. Without this the bridge could take the wait for a stall.
+        else yield { type: "heartbeat" };
         return;
       }
       yield* this.release();
@@ -393,6 +398,22 @@ export function isTerminalGuardPassthroughOnly(event: AdapterEvent): boolean {
   return event.type === "heartbeat" || event.type === "tool_call_delta";
 }
 
+/** Passes a source on. If reading it fails, the reasoning that still waited for more text goes out first. */
+async function* releaseOnFailure(source: AsyncIterable<AdapterEvent>, browser: BrowserCompletion): AsyncGenerator<AdapterEvent> {
+  let reading = true;
+  try {
+    for await (const event of source) {
+      reading = false;
+      yield event;
+      reading = true;
+    }
+  } catch (error) {
+    // While an event is out, only closing the source can throw: nobody listens any more.
+    if (reading) yield* browser.release();
+    throw error;
+  }
+}
+
 /** Merge two reported usages (canonical Responses convention). Shared with the advisor guard. */
 export function mergeUsage(first: OcxUsage | undefined, second: OcxUsage | undefined, firstIsAttempt = false): OcxUsage | undefined {
   if (!first || !second) {
@@ -464,7 +485,7 @@ export async function* guardTerminalEventStream(options: GuardedEventStreamOptio
     let analysisEnabled = (options.adapterName === "anthropic" || options.adapterName === "openai-chat")
       && maxContinuations > 0 && (continuations < maxContinuations || options.adapterName === "openai-chat");
     let terminalSeen = false;
-    for await (const event of source) {
+    for await (const event of browser ? releaseOnFailure(source, browser) : source) {
       // Liveness markers and tool argument fragments are passed through to the bridge, but
       // neither analyzeTerminalTurn nor buildContinuationRequest consumes them. Retaining the
       // fragments would duplicate arbitrarily large argument payloads in `seen` for no effect.
