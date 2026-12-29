@@ -312,33 +312,33 @@ describe("a worker that only reports its model, through MCP or the CLI", () => {
     }
     // The client may mean the model itself and not the combo that has its name here.
     expect(ask("claude-opus-5-5", "custom/claude-opus-5-5").model).toBe("gpt-6-astra");
+    // As Advisor model that name is the combo, but the fast variant of the model is none.
+    expect(ask("custom/claude-opus-5-5", "claude-opus-5-5")).toEqual({ model: "claude-opus-5-5", sameModel: false });
+    expect(ask("custom/claude-opus-5-5", "claude-opus-5-5--fast").model).toBe("gpt-6-astra");
   });
 
   test.each([
     ["with the list of Desktop names", true],
     ["while that list is missing", false],
-  ])("the names this proxy generates for Claude clients count as the model they stand for, %s", (_name, listed) => {
+  ])("every name of a model matches every other one, on both sides, %s", (_name, listed) => {
     const cfg = config({});
     const custom = { adapter: "openai-chat", baseUrl: "https://example.test/v1", models: ["claude-opus-5-5", "vendor/large~1"], modelAliases: { "claude-opus-5-5": "quick" } };
-    cfg.providers = { ...routes, custom } as unknown as OcxConfig["providers"];
+    cfg.providers = { ...routes, custom, second: { ...custom, modelAliases: {} } } as unknown as OcxConfig["providers"];
     const asked = (reported: string, model: string) => resolveAdvisorModelForReportedWorker(reported, cfg, { model, fallbackModel: "other/expert" }).model;
-    if (listed) buildDesktop3pRegistry(["gpt-6-astra"], [{ provider: "custom", id: "claude-opus-5-5" }]);
+    const forms = (names: (string | null)[]) => names.flatMap(name => ["", "--fast", "--persistent"].flatMap(variant => ["", "[1m]"].map(mark => `${name}${variant}${mark}`)));
+    const generated = (provider: string, id: string) => [aliasForRoute(provider, id), legacyAliasForRoute(provider, id), desktop3pAlias(provider, id), legacyDesktop3pAlias(provider, id)];
+    if (listed) buildDesktop3pRegistry(["gpt-6-astra"], [{ provider: "custom", id: "claude-opus-5-5" }, { provider: "second", id: "claude-opus-5-5" }]);
     else buildDesktop3pRegistry([], []);
     try {
-      for (const [model, names] of [
-        ["custom/claude-opus-5-5", ["custom/claude-opus-5-5", "custom/quick", aliasForRoute("custom", "claude-opus-5-5"), legacyAliasForRoute("custom", "claude-opus-5-5"), desktop3pAlias("custom", "claude-opus-5-5"), legacyDesktop3pAlias("custom", "claude-opus-5-5")]],
-        ["custom/vendor/large~1", ["custom/vendor/large~1", aliasForRoute("custom", "vendor/large~1")]],
-        ["gpt-6-astra", ["gpt-6-astra", aliasForNative("gpt-6-astra"), desktop3pAlias("native", "gpt-6-astra")]],
-      ] as const) {
-        for (const name of names) {
-          for (const variant of ["", "--fast", "--persistent"]) for (const mark of ["", "[1m]"]) {
-            const reported = `${name}${variant}${mark}`;
-            expect([reported, asked(reported, model)]).toEqual([reported, "other/expert"]);
-          }
-          expect([name, asked(name!, `${model}--fast`)]).toEqual([name, "other/expert"]);
-          // It stands for that model only.
-          expect([name, asked(name!, "custom/different")]).toEqual([name, "custom/different"]);
-        }
+      for (const { model, reported } of [
+        { model: ["custom/claude-opus-5-5", "custom/quick"], reported: ["claude-opus-5-5", "elsewhere/claude-opus-5-5", ...generated("custom", "claude-opus-5-5"), ...generated("second", "claude-opus-5-5")] },
+        { model: ["custom/vendor/large~1"], reported: [aliasForRoute("custom", "vendor/large~1"), desktop3pAlias("custom", "vendor/large~1")] },
+        { model: ["gpt-6-astra", "openai/gpt-6-astra"], reported: [aliasForNative("gpt-6-astra"), desktop3pAlias("native", "gpt-6-astra")] },
+      ]) {
+        const missed = forms(model).flatMap(primary => forms([...model, ...reported]).filter(name => asked(name, primary) !== "other/expert").map(name => `${name} for ${primary}`));
+        expect(missed).toEqual([]);
+        // They stand for that model only.
+        expect(forms([...model, ...reported]).filter(name => asked(name, "custom/different") !== "custom/different")).toEqual([]);
       }
     } finally {
       buildDesktop3pRegistry([], []);

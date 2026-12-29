@@ -46,50 +46,57 @@ export function resolveAdvisorModelForRoute(
  * pick between the two models the user has configured, so it needs no proof. Its provider is unknown or the client's
  * own, so the model ids alone are compared. Unlike a routed worker, somebody asked for this consultation: without a
  * different fallback the primary answers, and `sameModel` says that the advice is no independent opinion.
+ *
+ * One model has many names, so both sides are taken for everything their name can mean. In doubt they match: that only
+ * asks the other configured model or adds the warning, while a missed match is an unmarked self-consultation.
  */
 export function resolveAdvisorModelForReportedWorker(
   reported: string,
   config: OcxConfig,
   settings: { model: string; fallbackModel?: string },
 ): { model: string; sameModel: boolean } {
-  /** Claude Code marks a long context window in the name, which no lookup knows. */
-  const unmarked = (ref: string): string => ref.trim().replace(/\[1m\]$/i, "").trim();
-  const bareId = (ref: string): string => ref.slice(ref.indexOf("/") + 1);
   const combos = !preservesPhysicalComboProvider(config);
-  /** Undefined for a combo or policy, which has no single model, also while none of its targets can be used. */
-  const destinationOf = (selector: string): { provider: string; id: string } | undefined => {
-    if (resolvePolicyProfileId(config, selector) !== null || (combos && resolveComboId(config, selector) !== null)) return undefined;
+  /** A combo or policy has no single model, also while none of its targets can be used. */
+  const isGroup = (name: string): boolean => resolvePolicyProfileId(config, name) !== null || (combos && resolveComboId(config, name) !== null);
+  const bareId = (ref: string): string => ref.slice(ref.indexOf("/") + 1);
+  const routedId = (selector: string): string => {
+    if (isGroup(selector)) return "";
     try {
-      const { providerName, modelId } = previewRouteModel(config, selector);
-      return { provider: providerName, id: unmarked(modelId) };
+      return previewRouteModel(config, selector).modelId;
     } catch {
-      return { provider: selector.slice(0, Math.max(0, selector.indexOf("/"))), id: bareId(selector) };
+      return bareId(selector);
     }
   };
+  /** Claude Code marks a long context window in the name, which no lookup knows. */
+  const unmarked = (ref: string): string => ref.trim().replace(/\[1m\]$/i, "").trim();
+  /** The name, and the model whose fast or persistent variant it is. */
+  const spellings = (ref: string): string[] => [unmarked(ref), unmarked(ref).replace(/--(?:fast|persistent)$/i, "")];
   /**
-   * The model ids a reported name can mean. A client may name an alias of this proxy, or a model it reaches without the
-   * proxy, where that alias means nothing. So a name counts as itself even if a combo or policy here has it as an alias.
-   * `combo/` and `policy/` are no model names.
+   * The model ids a name can mean. A client may name an alias of this proxy, or a model it reaches without the proxy, where
+   * that alias means nothing, so a name also counts as itself. `combo/` and `policy/` are no model names.
    */
-  const meanings = (name: string): (string | undefined)[] => {
+  const meanings = (name: string): string[] => {
     // Claude Code and Claude Desktop know routed models only by names this proxy has generated.
     const selector = resolveAlias(name) ?? resolveDesktop3pAlias(name) ?? name;
-    if (selector === "" || parsePolicyModelId(selector) !== null || (combos && parseComboModelId(selector) !== null)) return [];
-    // The user may have given a Claude model another destination. As in Messages requests, the exact name comes before the dateless one.
-    const mapped = [name, name.replace(/-\d{8}$/, "")].map(id => config.claudeCode?.modelMap?.[id]).find(target => typeof target === "string" && target !== "");
-    return [bareId(name), bareId(selector), destinationOf(selector)?.id, mapped && destinationOf(unmarked(mapped))?.id];
+    if (parsePolicyModelId(selector) !== null || (combos && parseComboModelId(selector) !== null)) return [];
+    return [bareId(name), bareId(selector), routedId(selector)];
   };
-  /** The fast or persistent variant of a model is still that model. */
-  const withoutVariant = (id: string): string => id.replace(/--(?:fast|persistent)$/i, "");
-  const names = [unmarked(reported)].flatMap(name => [name, withoutVariant(name)]);
-  const worker = new Set(names.flatMap(meanings).map(id => id && withoutVariant(id).toLowerCase()));
+  /** The user may have given a Claude model another destination. As in Messages requests, the exact name comes before the dateless one. */
+  const mapped = (name: string): string[] => {
+    const target = [name, name.replace(/-\d{8}$/, "")].map(id => config.claudeCode?.modelMap?.[id]).find(value => typeof value === "string" && value !== "");
+    return target ? [routedId(unmarked(target))] : [];
+  };
+  const comparable = (ids: string[]): string[] => ids.flatMap(spellings).filter(id => id !== "").map(id => id.toLowerCase());
+
+  const names = spellings(reported);
+  const worker = new Set(comparable(names.flatMap(name => [...meanings(name), ...mapped(name)])));
   const isWorker = (ref: string): boolean => {
-    const destination = destinationOf(unmarked(ref));
-    if (!destination?.id) return false;
-    const { provider, id } = destination;
-    // Desktop's names are hashes, and the list that decodes them can be missing. The name of this one model is known without it.
-    return worker.has(withoutVariant(id).toLowerCase())
-      || [provider, "native"].some(owner => [id, withoutVariant(id)].some(model => names.includes(desktop3pAlias(owner, model)) || names.includes(legacyDesktop3pAlias(owner, model))));
+    if (isGroup(unmarked(ref))) return false;
+    const ids = spellings(ref).flatMap(meanings);
+    if (comparable(ids).some(id => worker.has(id))) return true;
+    // Desktop's names are hashes, and the list that decodes them can be missing. The names of this one model are known without it.
+    return ["native", ...Object.keys(config.providers)].some(provider =>
+      ids.some(id => names.includes(desktop3pAlias(provider, id)) || names.includes(legacyDesktop3pAlias(provider, id))));
   };
   const model = resolveEffectiveAdvisorModel(settings, { modelId: reported }, isWorker);
   return { model: model ?? settings.model, sameModel: model === null };
