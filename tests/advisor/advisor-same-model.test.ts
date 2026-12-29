@@ -320,10 +320,10 @@ describe("a worker that only reports its model, through MCP or the CLI", () => {
   test.each([
     ["with the list of Desktop names", true],
     ["while that list is missing", false],
-  ])("every name of a model matches every other one, on both sides, %s", (_name, listed) => {
+  ])("every name a worker can report for a model matches every selector of it in the settings, %s", (_name, listed) => {
     const cfg = config({});
     const custom = { adapter: "openai-chat", baseUrl: "https://example.test/v1", models: ["claude-opus-5-5", "vendor/large~1"], modelAliases: { "claude-opus-5-5": "quick" } };
-    cfg.providers = { ...routes, custom, second: { ...custom, modelAliases: {} } } as unknown as OcxConfig["providers"];
+    cfg.providers = { ...routes, custom, second: { ...custom, modelAliases: { "claude-opus-5-5--fast": "swift", "claude-opus-5-5--persistent": "steady" } } } as unknown as OcxConfig["providers"];
     const asked = (reported: string, model: string) => resolveAdvisorModelForReportedWorker(reported, cfg, { model, fallbackModel: "other/expert" }).model;
     const forms = (names: (string | null)[]) => names.flatMap(name => ["", "--fast", "--persistent"].flatMap(variant => ["", "[1m]"].map(mark => `${name}${variant}${mark}`)));
     const generated = (provider: string, id: string) => [aliasForRoute(provider, id), legacyAliasForRoute(provider, id), desktop3pAlias(provider, id), legacyDesktop3pAlias(provider, id)];
@@ -331,7 +331,7 @@ describe("a worker that only reports its model, through MCP or the CLI", () => {
     else buildDesktop3pRegistry([], []);
     try {
       for (const { model, reported } of [
-        { model: ["custom/claude-opus-5-5", "custom/quick"], reported: ["claude-opus-5-5", "elsewhere/claude-opus-5-5", ...generated("custom", "claude-opus-5-5"), ...generated("second", "claude-opus-5-5")] },
+        { model: ["custom/claude-opus-5-5", "custom/quick", "second/swift", "second/steady"], reported: ["claude-opus-5-5", "elsewhere/claude-opus-5-5", ...generated("custom", "claude-opus-5-5"), ...generated("second", "claude-opus-5-5")] },
         { model: ["custom/vendor/large~1"], reported: [aliasForRoute("custom", "vendor/large~1"), desktop3pAlias("custom", "vendor/large~1")] },
         { model: ["gpt-6-astra", "openai/gpt-6-astra"], reported: [aliasForNative("gpt-6-astra"), desktop3pAlias("native", "gpt-6-astra")] },
       ]) {

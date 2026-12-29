@@ -86,14 +86,15 @@ export function resolveAdvisorModelForReportedWorker(
     const target = [name, name.replace(/-\d{8}$/, "")].map(id => config.claudeCode?.modelMap?.[id]).find(value => typeof value === "string" && value !== "");
     return target ? [routedId(unmarked(target))] : [];
   };
-  const comparable = (ids: string[]): string[] => ids.flatMap(spellings).filter(id => id !== "").map(id => id.toLowerCase());
+  /** What a name stands for can be such a variant again. */
+  const everySpelling = (ids: string[]): string[] => ids.flatMap(spellings).filter(id => id !== "");
 
   const names = spellings(reported);
-  const worker = new Set(comparable(names.flatMap(name => [...meanings(name), ...mapped(name)])));
+  const worker = new Set(everySpelling(names.flatMap(name => [...meanings(name), ...mapped(name)])).map(id => id.toLowerCase()));
   const isWorker = (ref: string): boolean => {
     if (isGroup(unmarked(ref))) return false;
-    const ids = spellings(ref).flatMap(meanings);
-    if (comparable(ids).some(id => worker.has(id))) return true;
+    const ids = everySpelling(spellings(ref).flatMap(meanings));
+    if (ids.some(id => worker.has(id.toLowerCase()))) return true;
     // Desktop's names are hashes, and the list that decodes them can be missing. The names of this one model are known without it.
     return ["native", ...Object.keys(config.providers)].some(provider =>
       ids.some(id => names.includes(desktop3pAlias(provider, id)) || names.includes(legacyDesktop3pAlias(provider, id))));
