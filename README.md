@@ -383,6 +383,8 @@ Groq, OpenRouter, [OpenDesign Router](https://go.open-design.ai/?utm_source=affi
 Qwen Cloud, Qoder Global and CN (official PAT + CLI), SiliconFlow, and more. Full list: `ocx init` or the
 [provider docs](https://opencodex.me/guides/providers/).
 
+Jarbird works as an OpenAI-compatible endpoint at `https://jarbird.com/api/v1` (including `/responses`) and as an Anthropic base URL at `https://jarbird.com/anthropic`. Set `provider.zdr: true` to pin sensitive calls to OpenRouter, see [Jarbird safety](https://jarbird.com/safety/).
+
 ## CLI
 
 ```bash
