@@ -270,7 +270,7 @@
   "src/cli/cross-home-owner.ts::findCrossHomeOwnerDetailed": {"lines":155,"branches":65},
   "src/cli/dispatch.ts::commandRunners/restore": {"lines":134,"branches":46},
   "src/cli/doctor-command.ts::runDoctor": {"lines":449,"branches":159},
-  "src/cli/ensure-desired-integrations.ts::ensureClaudeDesktopMatchesDesired": {"lines":70,"branches":47},
+  "src/cli/ensure-desired-integrations.ts::ensureClaudeDesktopMatchesDesired": {"lines":66,"branches":42},
   "src/cli/index.ts::handleStart": {"lines":316,"branches":54},
   "src/cli/index.ts::handleStopUnlocked": {"lines":363,"branches":161},
   "src/cli/init.ts::runInit": {"lines":174,"branches":57},

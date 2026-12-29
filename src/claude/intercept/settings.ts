@@ -335,11 +335,8 @@ function applyAlone(env: ClaudeInterceptEnv, configDir: string, onlyStale = fals
 }
 
 /**
- * Rewrite an env block opencodex already owns when it no longer matches what this run
- * would write — a pre-auth `http://127.0.0.1:<port>` left behind by an upgrade would get
- * a 407 from the now-authenticated proxy until `ocx ensure` or an apply ran. Unlike apply
- * this never creates an absent env: only `stale` (owned) state is rewritten, so the
- * runtime can call it on every start without enabling the integration for anyone else.
+ * Repairs a stale env block that opencodex owns, such as a pre-auth proxy URL an upgrade left behind, which would get
+ * a 407. It never creates an absent one, so every start can call it without connecting anyone.
  */
 export function migrateClaudeInterceptSettings(
   env: ClaudeInterceptEnv,
