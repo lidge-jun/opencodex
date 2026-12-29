@@ -999,12 +999,34 @@ describe.skipIf(!LINUX)("public network", () => {
     const folder = mkdtempSync(join(scratch, "certificate-"));
     const out = join(folder, "rows.jsonl");
     const args = ["--engine-a", "ts", "--engine-b", "ts", "--cases", "R01", "--allow-open-egress", "--out-jsonl", out];
-    const run = Bun.spawn([...OFFLINE, process.execPath, repoPath("native/ocx-e2e/verifier/run-m1.ts"), ...args], { env: { ...process.env, TMPDIR: folder }, stdout: "ignore", stderr: "inherit" });
-    // Outside of a marked namespace the certificate check is the first to start a probe.
-    const guards = () => processesWith(join(folder, "ocx-e2e-probe-")).filter((pid) => readProcess(pid)?.parentPid === run.pid);
-    await waitFor(() => guards().length > 0);
-    for (const guard of guards()) process.kill(guard, "SIGKILL");
+    // A fast probe can finish between two /proc snapshots. Intercept only this test
+    // runner's first probe guard. Wait for real startup, then drop that child by handle.
+    const prefix = join(folder, "ocx-e2e-probe-");
+    const recorded = join(folder, "started");
+    const preload = writeProgram(`
+      import { appendFileSync } from "node:fs";
+      const spawn = Bun.spawn;
+      Bun.spawn = (...args) => {
+        const [argv, options] = args;
+        if (argv[1] !== ${JSON.stringify(repoPath("native/ocx-e2e/drive/guard.ts"))}
+            || !argv[2]?.startsWith(${JSON.stringify(prefix)})) return spawn(...args);
+        Bun.spawn = spawn;
+        const guard = spawn(argv, { ...options, ipc(event, child) {
+          if (event.type === "started") {
+            guard.kill("SIGKILL");
+            appendFileSync(${JSON.stringify(recorded)}, "started");
+          }
+          return options.ipc.call(this, event, child);
+        } });
+        return guard;
+      };
+    `);
+    const run = Bun.spawn([...OFFLINE, process.execPath, "--preload", preload, repoPath("native/ocx-e2e/verifier/run-m1.ts"), ...args], {
+      env: { ...process.env, TMPDIR: folder }, stdout: "ignore", stderr: "inherit",
+    });
     expect(await run.exited).toBe(1);
+    expect(readFileSync(recorded, "utf8")).toBe("started");
+    await waitFor(() => processesWith(prefix).length === 0);
     const row = JSON.parse(readFileSync(out, "utf8"));
     expect(row).toMatchObject({ ts: "PASS", diff: "PASS", verdict: "FAIL", isolation: { customCa: { available: false } } });
     expect(row.evidence).toContain("The certificate check failed: The guard of");
