@@ -41,18 +41,13 @@ export function resolveAdvisorModelForRoute(
   });
 }
 
-/**
- * For a worker that only reported its model, so its provider is unknown and only the model ids are compared. In doubt
- * two names match: that asks the other configured model or sets `sameModel`, while a missed match is an unmarked
- * self-consultation. Somebody asked for this advice, so without a different fallback the primary still answers.
- */
+/** Only model ids are compared, as the provider is unknown. In doubt two names match: a missed match is an unmarked self-consultation. */
 export function resolveAdvisorModelForReportedWorker(
   reported: string,
   config: OcxConfig,
   settings: { model: string; fallbackModel?: string },
 ): { model: string; sameModel: boolean } {
   const combos = !preservesPhysicalComboProvider(config);
-  /** A combo or policy has no single model, also while none of its targets can be used. */
   const isGroup = (name: string): boolean => resolvePolicyProfileId(config, name) !== null || (combos && resolveComboId(config, name) !== null);
   const bareId = (ref: string): string => ref.slice(ref.indexOf("/") + 1);
   const routedId = (selector: string): string => {
@@ -63,26 +58,19 @@ export function resolveAdvisorModelForReportedWorker(
       return bareId(selector);
     }
   };
-  /** Claude Code marks a long context window in the name, which no lookup knows. */
   const unmarked = (ref: string): string => ref.trim().replace(/\[1m\]$/i, "").trim();
-  /** The name, and the model whose fast or persistent variant it is. */
   const spellings = (ref: string): string[] => [unmarked(ref), unmarked(ref).replace(/--(?:fast|persistent)$/i, "")];
-  /**
-   * The model ids a name can mean. A client may name an alias of this proxy, or a model it reaches without the proxy, where
-   * that alias means nothing, so a name also counts as itself. `combo/` and `policy/` are no model names.
-   */
+  /** A client can reach a model without this proxy, where our aliases mean nothing, so a name also counts as itself. */
   const meanings = (name: string): string[] => {
-    // Claude Code and Claude Desktop know routed models only by names this proxy has generated.
     const selector = resolveAlias(name) ?? resolveDesktop3pAlias(name) ?? name;
     if (parsePolicyModelId(selector) !== null || (combos && parseComboModelId(selector) !== null)) return [];
     return [bareId(name), bareId(selector), routedId(selector)];
   };
-  /** The user may have given a Claude model another destination. As in Messages requests, the exact name comes before the dateless one. */
+  /** As in Messages requests, the exact name comes before the dateless one. */
   const mapped = (name: string): string[] => {
     const target = [name, name.replace(/-\d{8}$/, "")].map(id => config.claudeCode?.modelMap?.[id]).find(value => typeof value === "string" && value !== "");
     return target ? [routedId(unmarked(target))] : [];
   };
-  /** What a name stands for can be such a variant again. */
   const everySpelling = (ids: string[]): string[] => ids.flatMap(spellings).filter(id => id !== "");
 
   const names = spellings(reported);
@@ -91,7 +79,7 @@ export function resolveAdvisorModelForReportedWorker(
     if (isGroup(unmarked(ref))) return false;
     const ids = everySpelling(spellings(ref).flatMap(meanings));
     if (ids.some(id => worker.has(id.toLowerCase()))) return true;
-    // Desktop's names are hashes, and the list that decodes them can be missing. The names of this one model are known without it.
+    // Desktop's names are hashes, and the list that decodes them can be missing.
     return ["native", ...Object.keys(config.providers)].some(provider =>
       ids.some(id => names.includes(desktop3pAlias(provider, id)) || names.includes(legacyDesktop3pAlias(provider, id))));
   };

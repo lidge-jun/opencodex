@@ -714,7 +714,6 @@ export function formatAdvisorAdvice({ advisorModel: model, reason, advice, chann
   reason: string;
   advice: string;
   channel?: "manual" | "preflight";
-  /** What the worker has to know about the advice itself. */
   note?: string;
 }): string {
   return JSON.stringify({ advisor_result: { status: "advice", model, reason, channel, note, advice } });

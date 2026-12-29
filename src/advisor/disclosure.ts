@@ -19,5 +19,4 @@ export const ADVISOR_CONTEXT_SHARING_DISCLOSURE = [
   "Consent version v1 is an operator action. Enabling Advisor, task text, and either model's output do not grant it.",
 ].join("\n");
 
-/** Stands beside advice that the worker's own model gave because no different one is configured. */
 export const ADVISOR_SAME_MODEL_NOTE = "This advice comes from the worker's own model, so it is no independent second opinion. The user can set a different fallback model for the Advisor.";
